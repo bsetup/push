@@ -35,8 +35,12 @@ stat  = "/server-stat/"
 
 [security]
 # Обязателен, если ниже не задано ни одного [[tenant]] — иначе отказ при
-# старте (architecture.md, §9, ADR-0006).
-key = "CHANGE-ME-32-BYTES-MINIMUM-SECRET"
+# старте (architecture.md, §9, ADR-0006). Значение обязано совпадать с
+# pull.signature_key в .settings.php портала.
+#
+# Оставлено пустым намеренно: пресет — шаблон, и сервер с ним не стартует,
+# пока ключ не задан здесь либо переменной BSPUSH_SECURITY_KEY.
+key = ""
 algo = "sha1"
 trusted_proxies = []
 test_key = ""

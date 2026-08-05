@@ -1,0 +1,188 @@
+// Package config разбирает конфигурацию bsetup-pushd: TOML-файл, поверх него
+// переопределения из переменных окружения, затем валидация.
+//
+// Схема ключей, умолчания и правила валидации задокументированы в
+// docs/configuration.md — этот пакет обязан ей соответствовать дословно.
+package config
+
+import (
+	"fmt"
+	"time"
+)
+
+// Duration — длительность в TOML, записанная строкой вида "5s" или "24h".
+// Собственный тип нужен потому, что TOML не имеет типа длительности, а хранить
+// её числом секунд означало бы потерять читаемость конфига.
+type Duration time.Duration
+
+func (d Duration) Duration() time.Duration { return time.Duration(d) }
+
+func (d Duration) String() string { return time.Duration(d).String() }
+
+func (d *Duration) UnmarshalText(text []byte) error {
+	v, err := time.ParseDuration(string(text))
+	if err != nil {
+		return fmt.Errorf("разбор длительности %q: %w", text, err)
+	}
+	*d = Duration(v)
+	return nil
+}
+
+func (d Duration) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
+
+type Config struct {
+	Server        Server        `toml:"server"`
+	Listeners     []Listener    `toml:"listener"`
+	Paths         Paths         `toml:"paths"`
+	Security      Security      `toml:"security"`
+	Tenants       Tenants       `toml:"tenants"`
+	TenantList    []Tenant      `toml:"tenant"`
+	Store         Driver        `toml:"store"`
+	Bus           Driver        `toml:"bus"`
+	Presence      Driver        `toml:"presence"`
+	Limits        Limits        `toml:"limits"`
+	Log           Log           `toml:"log"`
+	Observability Observability `toml:"observability"`
+}
+
+type Server struct {
+	Mode              string   `toml:"mode"`
+	InstanceSuffix    string   `toml:"instance_suffix"`
+	ReadHeaderTimeout Duration `toml:"read_header_timeout"`
+	IdleTimeout       Duration `toml:"idle_timeout"`
+	MaxHeaderBytes    int      `toml:"max_header_bytes"`
+	ShutdownDelay     Duration `toml:"shutdown_delay"`
+	ShutdownTimeout   Duration `toml:"shutdown_timeout"`
+}
+
+type Listener struct {
+	Address string `toml:"address"`
+	Routes  []string
+	TLS     TLS `toml:"tls"`
+}
+
+type TLS struct {
+	CertFile string `toml:"cert_file"`
+	KeyFile  string `toml:"key_file"`
+}
+
+type Paths struct {
+	Sub   string `toml:"sub"`
+	SubWS string `toml:"subws"`
+	Pub   string `toml:"pub"`
+	Rest  string `toml:"rest"`
+	Stat  string `toml:"stat"`
+}
+
+type Security struct {
+	Key            string   `toml:"key"`
+	Algo           string   `toml:"algo"`
+	TrustedProxies []string `toml:"trusted_proxies"`
+	TestKey        string   `toml:"test_key"`
+}
+
+type Tenants struct {
+	Source         string   `toml:"source"`
+	DSN            string   `toml:"dsn"`
+	ReloadInterval Duration `toml:"reload_interval"`
+}
+
+type Tenant struct {
+	ID       string   `toml:"id"`
+	Name     string   `toml:"name"`
+	Key      string   `toml:"key"`
+	Algo     string   `toml:"algo"`
+	Hosts    []string `toml:"hosts"`
+	ClientID string   `toml:"client_id"`
+	Enabled  bool     `toml:"enabled"`
+	Limits   Limits   `toml:"limits"`
+}
+
+type Driver struct {
+	Name string `toml:"driver"`
+	DSN  string `toml:"dsn"`
+}
+
+type Limits struct {
+	MaxPayload            int      `toml:"max_payload"`
+	MaxMessagesPerRequest int      `toml:"max_messages_per_request"`
+	MaxChannelsPerRequest int      `toml:"max_channels_per_request"`
+	MaxConnPerChannel     int      `toml:"max_conn_per_channel"`
+	MessageTTL            Duration `toml:"message_ttl"`
+	ChannelTTL            Duration `toml:"channel_ttl"`
+	OnlineTTL             Duration `toml:"online_ttl"`
+	OnlineDelta           Duration `toml:"online_delta"`
+	RateLimitEnabled      bool     `toml:"rate_limit_enabled"`
+	RateLimitPubRPS       int      `toml:"rate_limit_pub_rps"`
+	RateLimitPubBurst     int      `toml:"rate_limit_pub_burst"`
+	RateLimitSubRPS       int      `toml:"rate_limit_sub_rps"`
+	RateLimitSubBurst     int      `toml:"rate_limit_sub_burst"`
+}
+
+type Log struct {
+	Level  string `toml:"level"`
+	Format string `toml:"format"`
+	File   string `toml:"file"`
+}
+
+type Observability struct {
+	Address      string   `toml:"address"`
+	PprofEnabled bool     `toml:"pprof_enabled"`
+	PprofAllow   []string `toml:"pprof_allow"`
+}
+
+// defaults возвращает конфигурацию из умолчаний схемы — слой 1 приоритета
+// (docs/configuration.md §6). Слушатель здесь не подставляется: его
+// отсутствие в файле и явно пустой список различаются, и умолчание
+// применяется уже после разбора файла.
+func defaults() Config {
+	return Config{
+		Server: Server{
+			Mode:              ModeStandalone,
+			ReadHeaderTimeout: Duration(5 * time.Second),
+			IdleTimeout:       Duration(120 * time.Second),
+			MaxHeaderBytes:    1048576,
+			ShutdownDelay:     Duration(5 * time.Second),
+			ShutdownTimeout:   Duration(30 * time.Second),
+		},
+		Paths: Paths{
+			Sub:   "/bitrix/sub/",
+			SubWS: "/bitrix/subws/",
+			Pub:   "/bitrix/pub/",
+			Rest:  "/bitrix/rest/",
+			Stat:  "/server-stat/",
+		},
+		Security: Security{Algo: "sha1"},
+		Tenants: Tenants{
+			Source:         TenantSourceConfig,
+			ReloadInterval: Duration(30 * time.Second),
+		},
+		Limits: defaultLimits(),
+		Log:    Log{Level: "info", Format: "json"},
+		Observability: Observability{
+			Address:    "127.0.0.1:9090",
+			PprofAllow: []string{"127.0.0.1/32", "::1/128"},
+		},
+	}
+}
+
+func defaultLimits() Limits {
+	return Limits{
+		MaxPayload:            1048576,
+		MaxMessagesPerRequest: 100,
+		MaxChannelsPerRequest: 100,
+		MaxConnPerChannel:     100,
+		MessageTTL:            Duration(24 * time.Hour),
+		ChannelTTL:            Duration(24 * time.Hour),
+		OnlineTTL:             Duration(120 * time.Second),
+		OnlineDelta:           Duration(10 * time.Second),
+	}
+}
+
+// defaultListener подставляется, когда в файле нет ни одного [[listener]].
+func defaultListener() Listener {
+	return Listener{
+		Address: "0.0.0.0:8080",
+		Routes:  []string{RouteSub, RoutePub, RouteRest, RouteStat},
+	}
+}

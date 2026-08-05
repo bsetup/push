@@ -1,0 +1,259 @@
+package config
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// Валидатор отклоняет заведомо неработоспособные сочетания (docs/configuration.md
+// §7). Каждый случай — конфигурация, которая синтаксически верна, но работать
+// не может; сообщение обязано называть причину, иначе оператору нечего чинить.
+func TestValidateRejects(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string // подстрока, обязанная быть в сообщении
+	}{
+		{
+			name: "cluster со sqlite в Store",
+			src:  "[server]\nmode=\"cluster\"\n[security]\nkey=\"k\"\n[store]\ndriver=\"sqlite\"\ndsn=\"/tmp/s.db\"\n[bus]\ndsn=\"redis://h/0\"\n[presence]\ndsn=\"redis://h/0\"\n",
+			want: "store",
+		},
+		{
+			name: "cluster с локальной шиной",
+			src:  "[server]\nmode=\"cluster\"\n[security]\nkey=\"k\"\n[store]\ndsn=\"redis://h/0\"\n[bus]\ndriver=\"local\"\n[presence]\ndsn=\"redis://h/0\"\n",
+			want: "bus",
+		},
+		{
+			name: "cluster с presence в памяти",
+			src:  "[server]\nmode=\"cluster\"\n[security]\nkey=\"k\"\n[store]\ndsn=\"redis://h/0\"\n[bus]\ndsn=\"redis://h/0\"\n[presence]\ndriver=\"memory\"\n",
+			want: "presence",
+		},
+		{
+			name: "нет ни ключа подписи, ни арендаторов",
+			src:  "[store]\ndsn=\"/tmp/s.db\"\n",
+			want: "security.key",
+		},
+		{
+			name: "арендатор без ключа",
+			src:  "[store]\ndsn=\"/tmp/s.db\"\n[[tenant]]\nid=\"a\"\nkey=\"\"\n",
+			want: "key",
+		},
+		{
+			name: "два арендатора с одинаковым id",
+			src:  "[store]\ndsn=\"/tmp/s.db\"\n[[tenant]]\nid=\"a\"\nkey=\"k1\"\n[[tenant]]\nid=\"a\"\nkey=\"k2\"\n",
+			want: "id",
+		},
+		{
+			name: "два арендатора с общим хостом",
+			src:  "[store]\ndsn=\"/tmp/s.db\"\n[[tenant]]\nid=\"a\"\nkey=\"k1\"\nhosts=[\"x.ru\"]\n[[tenant]]\nid=\"b\"\nkey=\"k2\"\nhosts=[\"x.ru\"]\n",
+			want: "x.ru",
+		},
+		{
+			name: "два арендатора с одинаковым client_id",
+			src:  "[store]\ndsn=\"/tmp/s.db\"\n[[tenant]]\nid=\"a\"\nkey=\"k1\"\nclient_id=\"c\"\n[[tenant]]\nid=\"b\"\nkey=\"k2\"\nclient_id=\"c\"\n",
+			want: "client_id",
+		},
+		{
+			name: "источник арендаторов sql без dsn",
+			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[tenants]\nsource=\"sql\"\n",
+			want: "tenants.dsn",
+		},
+		{
+			name: "драйвер требует dsn, а его нет",
+			src:  "[security]\nkey=\"k\"\n[store]\ndriver=\"sqlite\"\n",
+			want: "dsn",
+		},
+		{
+			name: "слушатель без маршрутов",
+			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[]\n",
+			want: "routes",
+		},
+		{
+			name: "неизвестный маршрут у слушателя",
+			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"subs\"]\n",
+			want: "subs",
+		},
+		{
+			name: "два слушателя на одном адресе",
+			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"sub\"]\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"pub\"]\n",
+			want: "127.0.0.1:1",
+		},
+		{
+			name: "TLS задан наполовину",
+			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"sub\"]\n[listener.tls]\ncert_file=\"/c.pem\"\n",
+			want: "key_file",
+		},
+		{
+			name: "адрес метрик совпадает с адресом слушателя",
+			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:9090\"\nroutes=[\"sub\"]\n",
+			want: "observability.address",
+		},
+		{
+			name: "неизвестный режим",
+			src:  "[server]\nmode=\"turbo\"\n[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n",
+			want: "turbo",
+		},
+		{
+			name: "неизвестный драйвер Store",
+			src:  "[security]\nkey=\"k\"\n[store]\ndriver=\"mongo\"\ndsn=\"x\"\n",
+			want: "mongo",
+		},
+		{
+			name: "неизвестный алгоритм подписи",
+			src:  "[security]\nkey=\"k\"\nalgo=\"md5\"\n[store]\ndsn=\"/tmp/s.db\"\n",
+			want: "md5",
+		},
+		{
+			name: "неизвестный формат лога",
+			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[log]\nformat=\"xml\"\n",
+			want: "xml",
+		},
+		{
+			name: "битый CIDR в доверенных сетях",
+			src:  "[security]\nkey=\"k\"\ntrusted_proxies=[\"10.0.0.1\"]\n[store]\ndsn=\"/tmp/s.db\"\n",
+			want: "10.0.0.1",
+		},
+		{
+			name: "битый CIDR в списке доступа к pprof",
+			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[observability]\npprof_allow=[\"localhost\"]\n",
+			want: "localhost",
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, _, err := Parse([]byte(c.src), noEnv)
+
+			require.Errorf(t, err, "конфигурация обязана быть отклонена: %s", c.name)
+			assert.Containsf(t, err.Error(), c.want,
+				"сообщение обязано называть причину %q, получено: %v", c.want, err)
+		})
+	}
+}
+
+// Подозрительные, но работоспособные сочетания не блокируют старт — они должны
+// быть видны оператору через config, а не превращаться в отказ.
+func TestValidateWarns(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "sqlite при внешней шине",
+			src:  "[server]\nmode=\"single\"\n[security]\nkey=\"k\"\n[store]\ndriver=\"sqlite\"\ndsn=\"/tmp/s.db\"\n[bus]\ndsn=\"redis://h/0\"\n[presence]\ndsn=\"redis://h/0\"\n",
+			want: "локальной",
+		},
+		{
+			name: "single с памятью в Store",
+			src:  "[server]\nmode=\"single\"\n[security]\nkey=\"k\"\n[store]\ndriver=\"memory\"\n[bus]\ndsn=\"redis://h/0\"\n[presence]\ndsn=\"redis://h/0\"\n",
+			want: "перезапуск",
+		},
+		{
+			name: "single с presence в памяти",
+			src:  "[server]\nmode=\"single\"\n[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[bus]\ndsn=\"redis://h/0\"\n[presence]\ndriver=\"memory\"\n",
+			want: "presence",
+		},
+		{
+			name: "пороги частоты заданы при выключенном ограничении",
+			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[limits]\nrate_limit_pub_rps=10\n",
+			want: "rate_limit_enabled",
+		},
+		{
+			name: "диагностический ключ совпадает с боевым",
+			src:  "[security]\nkey=\"k\"\ntest_key=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n",
+			want: "test_key",
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, warnings, err := Parse([]byte(c.src), noEnv)
+
+			require.NoErrorf(t, err, "предупреждение не должно блокировать старт: %v", err)
+			assert.Truef(t, containsSubstring(warnings, c.want),
+				"ожидалось предупреждение со словом %q, получено: %v", c.want, warnings)
+		})
+	}
+}
+
+// Пресеты из поставки обязаны проходить валидацию, когда ключ подписи задан:
+// они попадают в DEB-пакет и в документацию как готовые к употреблению.
+func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
+	for _, name := range []string{"standalone", "single", "cluster", "bitrix-env", "dev"} {
+		t.Run(name, func(t *testing.T) {
+			src, err := os.ReadFile("../../configs/" + name + ".toml")
+			require.NoError(t, err)
+
+			cfg, _, err := Parse(src, env("BSPUSH_SECURITY_KEY", "supplied-by-operator"))
+
+			require.NoErrorf(t, err, "пресет configs/%s.toml обязан быть валидным при заданном ключе", name)
+			assert.NotEmptyf(t, cfg.Listeners, "пресет обязан объявлять хотя бы один слушатель")
+		})
+	}
+}
+
+// Пресет — шаблон, а не готовая к запуску конфигурация: без ключа подписи он
+// обязан отклоняться. Плейсхолдер вместо пустого значения означал бы сервер,
+// поднятый с общеизвестным ключом (ADR-0006).
+func TestShippedTemplatePresetsRefuseToStartWithoutKey(t *testing.T) {
+	for _, name := range []string{"standalone", "single", "bitrix-env"} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := Load("../../configs/" + name + ".toml")
+
+			require.Errorf(t, err, "пресет configs/%s.toml без ключа обязан отклоняться", name)
+			assert.Containsf(t, err.Error(), "security.key",
+				"отказ обязан прямо называть недостающий ключ: %v", err)
+		})
+	}
+}
+
+// Пресет bitrix-env встаёт под существующие upstream'ы nginx, поэтому его
+// топология — часть контракта поставки (FR-46).
+func TestBitrixEnvPresetTopology(t *testing.T) {
+	src, err := os.ReadFile("../../configs/bitrix-env.toml")
+	require.NoError(t, err)
+	cfg, _, err := Parse(src, env("BSPUSH_SECURITY_KEY", "supplied-by-operator"))
+	require.NoError(t, err)
+
+	require.Lenf(t, cfg.Listeners, 5, "пресет bitrix-env обязан объявлять пять слушателей")
+
+	byAddr := map[string][]string{}
+	for _, l := range cfg.Listeners {
+		byAddr[l.Address] = l.Routes
+	}
+	for _, addr := range []string{"8010", "8011", "8012"} {
+		routes, ok := findByPort(byAddr, addr)
+		require.Truef(t, ok, "слушатель на порту %s обязан быть объявлен", addr)
+		assert.Equalf(t, []string{"sub"}, routes, "порт %s обслуживает только подписку", addr)
+	}
+	for _, addr := range []string{"9010", "9011"} {
+		routes, ok := findByPort(byAddr, addr)
+		require.Truef(t, ok, "слушатель на порту %s обязан быть объявлен", addr)
+		assert.ElementsMatchf(t, []string{"pub", "rest", "stat"}, routes,
+			"порт %s обслуживает публикацию, rest и статистику", addr)
+	}
+}
+
+func findByPort(m map[string][]string, port string) ([]string, bool) {
+	for addr, routes := range m {
+		if strings.HasSuffix(addr, ":"+port) {
+			return routes, true
+		}
+	}
+	return nil, false
+}
+
+func containsSubstring(items []string, want string) bool {
+	for _, s := range items {
+		if strings.Contains(s, want) {
+			return true
+		}
+	}
+	return false
+}

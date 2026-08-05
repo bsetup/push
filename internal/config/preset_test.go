@@ -1,0 +1,118 @@
+package config
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// Режим — это пресет трёх драйверов, а не отдельная ветка поведения
+// (architecture.md §3.1). Пресет обязан подставляться только там, где драйвер
+// не задан явно.
+func TestModePresetFillsDriversWhenNotSet(t *testing.T) {
+	cases := []struct {
+		mode                 string
+		store, bus, presence string
+		extra                string
+	}{
+		{ModeStandalone, DriverSQLite, DriverLocal, DriverMemory, "[store]\ndsn = \"/tmp/s.db\"\n"},
+		{ModeSingle, DriverSQLite, DriverRedis, DriverRedis,
+			"[store]\ndsn = \"/tmp/s.db\"\n[bus]\ndsn = \"redis://h:6379/0\"\n[presence]\ndsn = \"redis://h:6379/0\"\n"},
+		{ModeCluster, DriverRedis, DriverRedis, DriverRedis,
+			"[store]\ndsn = \"redis://h:6379/0\"\n[bus]\ndsn = \"redis://h:6379/0\"\n[presence]\ndsn = \"redis://h:6379/0\"\n"},
+	}
+
+	for _, c := range cases {
+		t.Run(c.mode, func(t *testing.T) {
+			src := "[server]\nmode = \"" + c.mode + "\"\n[security]\nkey = \"k\"\n" + c.extra
+
+			cfg, _, err := Parse([]byte(src), noEnv)
+			require.NoErrorf(t, err, "конфиг режима %s обязан разбираться", c.mode)
+
+			assert.Equalf(t, c.store, cfg.Store.Name, "store.driver в режиме %s", c.mode)
+			assert.Equalf(t, c.bus, cfg.Bus.Name, "bus.driver в режиме %s", c.mode)
+			assert.Equalf(t, c.presence, cfg.Presence.Name, "presence.driver в режиме %s", c.mode)
+		})
+	}
+}
+
+// Точечно заданный драйвер сильнее пресета — иначе режим переставал бы быть
+// набором умолчаний и становился жёсткой связкой.
+func TestExplicitDriverBeatsModePreset(t *testing.T) {
+	src := `
+[server]
+mode = "single"
+[security]
+key = "k"
+[store]
+driver = "memory"
+[bus]
+driver = "local"
+[presence]
+driver = "memory"
+`
+	cfg, _, err := Parse([]byte(src), noEnv)
+	require.NoError(t, err)
+
+	assert.Equalf(t, DriverMemory, cfg.Store.Name, "явный store.driver должен пережить пресет single")
+	assert.Equalf(t, DriverLocal, cfg.Bus.Name, "явный bus.driver должен пережить пресет single")
+	assert.Equalf(t, DriverMemory, cfg.Presence.Name, "явный presence.driver должен пережить пресет single")
+}
+
+// Значения из файла перекрывают умолчания схемы — слой 3 приоритета.
+func TestFileValuesOverrideSchemaDefaults(t *testing.T) {
+	src := `
+[server]
+mode = "standalone"
+read_header_timeout = "9s"
+max_header_bytes = 4096
+[security]
+key = "k"
+algo = "sha256"
+[paths]
+sub = "/x/sub/"
+[store]
+dsn = "/tmp/s.db"
+[limits]
+max_payload = 42
+online_ttl = "60s"
+[log]
+level = "debug"
+format = "text"
+`
+	cfg, _, err := Parse([]byte(src), noEnv)
+	require.NoError(t, err)
+
+	assert.Equalf(t, 9*time.Second, cfg.Server.ReadHeaderTimeout.Duration(), "read_header_timeout из файла")
+	assert.Equalf(t, 4096, cfg.Server.MaxHeaderBytes, "max_header_bytes из файла")
+	assert.Equalf(t, "sha256", cfg.Security.Algo, "security.algo из файла")
+	assert.Equalf(t, "/x/sub/", cfg.Paths.Sub, "paths.sub из файла")
+	assert.Equalf(t, "/bitrix/pub/", cfg.Paths.Pub, "paths.pub не задан в файле — остаётся умолчанием")
+	assert.Equalf(t, 42, cfg.Limits.MaxPayload, "limits.max_payload из файла")
+	assert.Equalf(t, 60*time.Second, cfg.Limits.OnlineTTL.Duration(), "limits.online_ttl из файла")
+	assert.Equalf(t, 10*time.Second, cfg.Limits.OnlineDelta.Duration(), "online_delta не задан — остаётся умолчанием")
+	assert.Equalf(t, "debug", cfg.Log.Level, "log.level из файла")
+	assert.Equalf(t, "text", cfg.Log.Format, "log.format из файла")
+}
+
+// Опечатка в имени ключа обязана быть ошибкой, а не тихо проигнорированной
+// строкой: молча проигнорированный ключ — это настройка, которая не работает,
+// а оператор уверен в обратном.
+func TestUnknownKeyIsRejected(t *testing.T) {
+	src := "[server]\nmode = \"standalone\"\nmodee = \"typo\"\n[security]\nkey = \"k\"\n[store]\ndsn = \"/tmp/s.db\"\n"
+
+	_, _, err := Parse([]byte(src), noEnv)
+
+	require.Errorf(t, err, "неизвестный ключ обязан отклоняться")
+	assert.Containsf(t, err.Error(), "modee", "ошибка обязана называть виновный ключ, иначе её нечем чинить: %v", err)
+}
+
+// TOML-файл со сломанным синтаксисом обязан давать ошибку разбора, а не панику
+// и не молчаливые умолчания.
+func TestBrokenTOMLIsRejected(t *testing.T) {
+	_, _, err := Parse([]byte("[server\nmode = "), noEnv)
+
+	require.Errorf(t, err, "битый TOML обязан отклоняться")
+}
