@@ -1,0 +1,271 @@
+package tenant
+
+import (
+	"context"
+	"sync"
+	"testing"
+
+	"bsetup-push/internal/config"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// Ключ и векторы — со стенда оригинала, те же, что в internal/channel.
+const (
+	regKey     = "labkey0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000labkey"
+	regPriv    = "53579c023fc34a1fe22cb57a74ef5ae7"
+	regSigPriv = "d5aeff98208394a49fcbaef451332ad69f92bcb9" // HMAC-SHA1(regKey, regPriv)
+)
+
+func multiTenantRegistry(t *testing.T) *Registry {
+	t.Helper()
+	r := NewRegistry(Default{Key: "unused", Algo: "sha1"}, NewConfigSource([]config.Tenant{
+		{ID: "a", Key: "key-a", ClientID: "client-a", Hosts: []string{"a.example.org"}, Enabled: true},
+		{ID: "b", Key: "key-b", ClientID: "client-b", Hosts: []string{"b.example.org"}, Enabled: true},
+		{ID: "off", Key: "key-off", ClientID: "client-off", Hosts: []string{"off.example.org"}, Enabled: false},
+	}))
+	require.NoErrorf(t, r.Reload(t.Context()), "загрузка валидного списка обязана проходить")
+	return r
+}
+
+// Резолюция арендатора (FR-41, FR-45): clientId из query — первый признак,
+// заголовок Host — второй; предъявленный, но неизвестный или отключённый
+// идентификатор — ErrUnknownTenant (код 4036), отсутствие признаков при
+// нескольких арендаторах — ErrTenantRequired (код 4025).
+func TestResolveByClientIDAndHost(t *testing.T) {
+	r := multiTenantRegistry(t)
+	ctx := t.Context()
+
+	cases := []struct {
+		name     string
+		clientID string
+		host     string
+		wantID   string
+		wantErr  error
+	}{
+		{name: "по clientId", clientID: "client-a", wantID: "a"},
+		{name: "clientId приоритетнее Host", clientID: "client-a", host: "b.example.org", wantID: "a"},
+		{name: "по Host без clientId", host: "b.example.org", wantID: "b"},
+		{name: "Host сопоставляется без учёта регистра", host: "B.Example.ORG", wantID: "b"},
+		{name: "неизвестный clientId — 4036", clientID: "нет-такого", wantErr: ErrUnknownTenant},
+		{name: "clientId отключённого арендатора — 4036", clientID: "client-off", wantErr: ErrUnknownTenant},
+		{name: "неизвестный clientId не откатывается на Host", clientID: "нет-такого", host: "b.example.org", wantErr: ErrUnknownTenant},
+		{name: "Host отключённого арендатора — 4036", host: "off.example.org", wantErr: ErrUnknownTenant},
+		{name: "ни clientId, ни известного Host — 4025", host: "unknown.example.org", wantErr: ErrTenantRequired},
+		{name: "вовсе без признаков — 4025", wantErr: ErrTenantRequired},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := r.Resolve(ctx, tc.clientID, tc.host)
+			if tc.wantErr != nil {
+				assert.ErrorIsf(t, err, tc.wantErr, "clientID=%q host=%q", tc.clientID, tc.host)
+				return
+			}
+			require.NoErrorf(t, err, "clientID=%q host=%q обязан резолвиться", tc.clientID, tc.host)
+			assert.Equalf(t, tc.wantID, got.ID, "какой арендатор разрешился")
+		})
+	}
+}
+
+// При единственном арендаторе — явном или неявном — коды 4025/4036 не
+// возникают вовсе (docs/compatibility.md §4.4): любые clientId и Host дают его
+// же, поведение однопортальной установки не отличается от установки без
+// мультиарендности.
+func TestResolveSingleTenantIgnoresIdentifiers(t *testing.T) {
+	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
+		{ID: "solo", Key: "key-solo", ClientID: "client-solo", Enabled: true},
+	}))
+	require.NoError(t, r.Reload(t.Context()))
+
+	for _, probe := range [][2]string{
+		{"", ""},
+		{"чужой-clientId", ""},
+		{"", "unknown.example.org"},
+		{"чужой-clientId", "unknown.example.org"},
+	} {
+		got, err := r.Resolve(t.Context(), probe[0], probe[1])
+		require.NoErrorf(t, err, "clientID=%q host=%q: единственный арендатор обязан резолвиться всегда", probe[0], probe[1])
+		assert.Equalf(t, "solo", got.ID, "разрешиться обязан единственный арендатор")
+	}
+}
+
+// Отключённый единственный арендатор — выключенный портал: явный отказ, а не
+// тихое обслуживание.
+func TestResolveSingleDisabledTenantFails(t *testing.T) {
+	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
+		{ID: "solo", Key: "key-solo", Enabled: false},
+	}))
+	require.NoError(t, r.Reload(t.Context()))
+
+	_, err := r.Resolve(t.Context(), "", "")
+	assert.ErrorIsf(t, err, ErrUnknownTenant, "отключённый единственный арендатор не обслуживается")
+}
+
+// Неявный default (FR-42): если ни один арендатор не задан, создаётся
+// единственный с ключом из [security] и общими лимитами; его Verifier обязан
+// проверять реальные подписи.
+func TestImplicitDefaultTenant(t *testing.T) {
+	limits := config.Limits{MaxPayload: 777}
+	r := NewRegistry(Default{Key: regKey, Algo: "sha1", Limits: limits})
+	require.NoError(t, r.Reload(t.Context()))
+
+	got, err := r.Resolve(t.Context(), "", "")
+	require.NoError(t, err)
+	assert.Equalf(t, DefaultID, got.ID, "неявный арендатор называется %q", DefaultID)
+	assert.Truef(t, got.Enabled, "неявный арендатор включён")
+	assert.Equalf(t, limits, got.Limits, "неявный арендатор наследует общие лимиты")
+
+	refs, err := got.Verifier().ParseChannelID(regPriv+"."+regSigPriv, true)
+	require.NoErrorf(t, err, "Verifier неявного арендатора обязан проверять подписи ключом [security]")
+	assert.Len(t, refs, 1)
+}
+
+// Пустой ключ подписи при отсутствии арендаторов — отказ, а не случайный ключ
+// в памяти (ADR-0006, NFR-18). Пакет config отклоняет такую конфигурацию ещё
+// на разборе; реестр держит ту же линию обороны для вызова мимо конфига.
+func TestReloadFailsWithoutTenantsAndKey(t *testing.T) {
+	r := NewRegistry(Default{Algo: "sha1"})
+	err := r.Reload(t.Context())
+	require.Errorf(t, err, "пустой ключ default при пустом списке арендаторов обязан быть фатальным")
+
+	_, err = r.Resolve(t.Context(), "", "")
+	assert.Errorf(t, err, "после неудачной загрузки резолвить нечего")
+}
+
+// Реестр строит Verifier каждому арендатору при загрузке: алгоритм арендатора
+// — свой, при пустом algo наследуется общий security.algo.
+func TestReloadBuildsVerifiersWithAlgoFallback(t *testing.T) {
+	r := NewRegistry(Default{Key: "unused", Algo: "sha1"}, NewConfigSource([]config.Tenant{
+		{ID: "inherit", Key: regKey, Enabled: true},
+		{ID: "own", Key: regKey, Algo: "sha256", ClientID: "client-own", Enabled: true},
+	}))
+	require.NoError(t, r.Reload(t.Context()))
+
+	inherited, err := r.Resolve(t.Context(), "", "")
+	require.ErrorIsf(t, err, ErrTenantRequired, "двое арендаторов без признаков не резолвятся")
+	_ = inherited
+
+	got, err := r.Resolve(t.Context(), "client-own", "")
+	require.NoError(t, err)
+	assert.Equalf(t, "sha256", got.Algo, "свой алгоритм арендатора сохраняется")
+
+	_, err = got.Verifier().ParseChannelID(regPriv+"."+regSigPriv, true)
+	assert.Errorf(t, err, "sha1-подпись не должна сходиться у sha256-арендатора")
+}
+
+// Ошибки загрузки: дубликаты недопустимы и в союзе нескольких источников —
+// правила те же, что у валидатора конфига (FR-41, FR-43), но применённые к
+// объединённому списку.
+func TestReloadRejectsBrokenUnion(t *testing.T) {
+	cases := map[string][]Source{
+		"дубль id между источниками": {
+			NewConfigSource([]config.Tenant{{ID: "x", Key: "k1", Enabled: true}}),
+			NewConfigSource([]config.Tenant{{ID: "x", Key: "k2", Enabled: true}}),
+		},
+		"дубль client_id между источниками": {
+			NewConfigSource([]config.Tenant{{ID: "x", Key: "k1", ClientID: "c", Enabled: true}}),
+			NewConfigSource([]config.Tenant{{ID: "y", Key: "k2", ClientID: "c", Enabled: true}}),
+		},
+		"пересечение hosts между источниками": {
+			NewConfigSource([]config.Tenant{{ID: "x", Key: "k1", Hosts: []string{"h.example.org"}, Enabled: true}}),
+			NewConfigSource([]config.Tenant{{ID: "y", Key: "k2", Hosts: []string{"H.example.org"}, Enabled: true}}),
+		},
+		"пустой id": {
+			NewConfigSource([]config.Tenant{{Key: "k1", Enabled: true}}),
+		},
+		"пустой ключ арендатора": {
+			NewConfigSource([]config.Tenant{{ID: "x", Enabled: true}}),
+		},
+		"неизвестный алгоритм": {
+			NewConfigSource([]config.Tenant{{ID: "x", Key: "k1", Algo: "md5", Enabled: true}}),
+		},
+		"пустой host в списке": {
+			NewConfigSource([]config.Tenant{{ID: "x", Key: "k1", Hosts: []string{""}, Enabled: true}}),
+		},
+		"ошибка источника пробрасывается": {
+			NewSQLSource(nil),
+		},
+	}
+	for name, sources := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := NewRegistry(Default{Key: "unused", Algo: "sha1"}, sources...)
+			assert.Errorf(t, r.Reload(t.Context()), "загрузка обязана отвергнуть союз: %s", name)
+		})
+	}
+}
+
+// Тексты ошибок загрузки не содержат ключей (NFR-22): называть арендатора —
+// можно, его секрет — нельзя.
+func TestReloadErrorsDoNotLeakKeys(t *testing.T) {
+	r := NewRegistry(Default{Key: "unused", Algo: "sha1"}, NewConfigSource([]config.Tenant{
+		{ID: "x", Key: probe, Algo: "md5", Enabled: true},
+	}))
+	err := r.Reload(t.Context())
+	require.Error(t, err)
+	assert.NotContainsf(t, err.Error(), probe, "ключ арендатора не должен попадать в ошибку загрузки")
+}
+
+// Резолюция до первой загрузки — явная ошибка, а не паника и не пустой ответ.
+func TestResolveBeforeReloadFails(t *testing.T) {
+	r := NewRegistry(Default{Key: "unused", Algo: "sha1"})
+	_, err := r.Resolve(t.Context(), "", "")
+	assert.Errorf(t, err, "нельзя резолвить по незагруженному реестру")
+}
+
+// Registry — реализация KeyResolver: смена источника ключей не затрагивает
+// проверку подписей (NFR-11).
+var _ KeyResolver = (*Registry)(nil)
+
+// FromConfig собирает реестр из разобранной конфигурации целиком: [[tenant]]
+// как источник, [security] и [limits] — как параметры неявного default.
+func TestFromConfigEndToEnd(t *testing.T) {
+	src := `
+[store]
+dsn = "/tmp/s.db"
+
+[security]
+key = "` + regKey + `"
+`
+	cfg, _, err := config.Parse([]byte(src), func(string) (string, bool) { return "", false })
+	require.NoError(t, err)
+
+	r := FromConfig(cfg)
+	require.NoError(t, r.Reload(t.Context()))
+
+	got, err := r.Resolve(t.Context(), "", "")
+	require.NoError(t, err)
+	assert.Equalf(t, DefaultID, got.ID, "без [[tenant]] резолвится неявный default")
+
+	_, err = got.Verifier().ParseChannelID(regPriv+"."+regSigPriv, true)
+	assert.NoErrorf(t, err, "ключ [security] дошёл до Verifier через FromConfig")
+}
+
+// Reload и Resolve обязаны быть безопасны при одновременном вызове: фоновая
+// перезагрузка из БД (шаг 4+) не должна останавливать обслуживание запросов.
+// Инвариант держит детектор гонок.
+func TestResolveDuringReloadIsRaceFree(t *testing.T) {
+	r := NewRegistry(Default{Key: regKey, Algo: "sha1"})
+	require.NoError(t, r.Reload(t.Context()))
+
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				require.NoError(t, r.Reload(context.Background()))
+			}
+		}
+	}()
+	for range 200 {
+		_, err := r.Resolve(t.Context(), "", "")
+		require.NoError(t, err)
+	}
+	close(stop)
+	wg.Wait()
+}

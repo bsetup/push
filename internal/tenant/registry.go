@@ -1,0 +1,175 @@
+package tenant
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync/atomic"
+
+	"bsetup-push/internal/channel"
+	"bsetup-push/internal/config"
+)
+
+// DefaultID — идентификатор неявного арендатора, создаваемого при пустом
+// списке (FR-42).
+const DefaultID = "default"
+
+// Default — параметры неявного арендатора: ключ и алгоритм из [security],
+// общие [limits]. Algo служит и запасным алгоритмом для арендаторов без
+// собственного.
+type Default struct {
+	Key    Secret
+	Algo   string
+	Limits config.Limits
+}
+
+// snapshot — неизменяемый результат одной загрузки; single заполнен, когда
+// арендатор ровно один: тогда он резолвится при любых признаках запроса и
+// коды 4025/4036 не возникают вовсе (docs/compatibility.md §4.4).
+type snapshot struct {
+	single     *Tenant
+	byClientID map[string]*Tenant
+	byHost     map[string]*Tenant
+}
+
+// Registry — снимок арендаторов из всех источников с резолюцией по clientId и
+// Host. Реализует KeyResolver. Resolve работает по атомарно подменяемому
+// снимку: фоновая перезагрузка не останавливает обслуживание запросов.
+type Registry struct {
+	def     Default
+	sources []Source
+	snap    atomic.Pointer[snapshot]
+}
+
+func NewRegistry(def Default, sources ...Source) *Registry {
+	return &Registry{def: def, sources: sources}
+}
+
+// FromConfig собирает реестр из разобранной конфигурации: [[tenant]] как
+// источник, [security] и [limits] — как параметры неявного default.
+func FromConfig(cfg config.Config) *Registry {
+	return NewRegistry(
+		Default{Key: Secret(cfg.Security.Key), Algo: cfg.Security.Algo, Limits: cfg.Limits},
+		NewConfigSource(cfg.TenantList),
+	)
+}
+
+// Reload перечитывает все источники и атомарно подменяет снимок; при любой
+// ошибке прежний снимок остаётся действующим. Правила отбраковки повторяют
+// валидатор конфига (docs/configuration.md §7), но применяются к союзу всех
+// источников: конфиг и БД по отдельности могут быть корректны и всё равно
+// конфликтовать между собой.
+func (r *Registry) Reload(ctx context.Context) error {
+	var loaded []Tenant
+	for _, src := range r.sources {
+		part, err := src.Load(ctx)
+		if err != nil {
+			return fmt.Errorf("загрузка арендаторов: %w", err)
+		}
+		loaded = append(loaded, part...)
+	}
+
+	if len(loaded) == 0 {
+		if r.def.Key.Empty() {
+			return errors.New(
+				"не задан ни один арендатор, а ключ [security] пуст: работоспособной конфигурации без ключа подписи не бывает (ADR-0006, NFR-18)")
+		}
+		loaded = []Tenant{{ID: DefaultID, Key: r.def.Key, Algo: r.def.Algo, Enabled: true, Limits: r.def.Limits}}
+	}
+
+	snap, err := r.build(loaded)
+	if err != nil {
+		return err
+	}
+	r.snap.Store(snap)
+	return nil
+}
+
+// build проверяет союз арендаторов и строит каждому Verifier. Идентификаторы
+// арендаторов, clientId и хосты в ошибках допустимы — секретом является
+// только ключ (NFR-22).
+func (r *Registry) build(loaded []Tenant) (*snapshot, error) {
+	snap := &snapshot{byClientID: map[string]*Tenant{}, byHost: map[string]*Tenant{}}
+	seen := map[string]bool{}
+
+	for i := range loaded {
+		t := &loaded[i]
+		if t.ID == "" {
+			return nil, fmt.Errorf("арендатор №%d: пустой id (FR-43)", i+1)
+		}
+		if seen[t.ID] {
+			return nil, fmt.Errorf("арендатор %q объявлен дважды: нарушает изоляцию по tenant_id (FR-43)", t.ID)
+		}
+		seen[t.ID] = true
+		if t.Key.Empty() {
+			return nil, fmt.Errorf("арендатор %q: пустой ключ подписи (ADR-0006)", t.ID)
+		}
+
+		if t.Algo == "" {
+			t.Algo = r.def.Algo
+		}
+		v, err := channel.NewVerifier(t.Algo, t.Key.Bytes())
+		if err != nil {
+			return nil, fmt.Errorf("арендатор %q: %w", t.ID, err)
+		}
+		t.verifier = v
+
+		if t.ClientID != "" {
+			if prev := snap.byClientID[t.ClientID]; prev != nil {
+				return nil, fmt.Errorf("clientId %q объявлен и у арендатора %q, и у %q (FR-41)", t.ClientID, prev.ID, t.ID)
+			}
+			snap.byClientID[t.ClientID] = t
+		}
+		for _, h := range t.Hosts {
+			if h == "" {
+				return nil, fmt.Errorf("арендатор %q: пустая запись в hosts", t.ID)
+			}
+			lower := strings.ToLower(h)
+			if prev := snap.byHost[lower]; prev != nil {
+				return nil, fmt.Errorf("хост %q объявлен и у арендатора %q, и у %q (FR-41)", h, prev.ID, t.ID)
+			}
+			snap.byHost[lower] = t
+		}
+	}
+
+	if len(loaded) == 1 {
+		snap.single = &loaded[0]
+	}
+	return snap, nil
+}
+
+// Resolve определяет арендатора запроса: clientId из query, иначе заголовок
+// Host (без учёта регистра — имена доменов регистронезависимы), иначе —
+// единственный арендатор (FR-41, FR-42). Предъявленный, но неизвестный или
+// отключённый идентификатор — ErrUnknownTenant (4036); отсутствие признаков
+// при нескольких арендаторах — ErrTenantRequired (4025). Неизвестный clientId
+// не откатывается на Host: предъявленный признак либо сработал, либо отказ.
+func (r *Registry) Resolve(_ context.Context, clientID, host string) (*Tenant, error) {
+	snap := r.snap.Load()
+	if snap == nil {
+		return nil, errors.New("реестр арендаторов не загружен: Reload не вызывался или не проходил")
+	}
+
+	if t := snap.single; t != nil {
+		if !t.Enabled {
+			return nil, fmt.Errorf("%w: единственный арендатор %q отключён", ErrUnknownTenant, t.ID)
+		}
+		return t, nil
+	}
+	if clientID != "" {
+		if t := snap.byClientID[clientID]; t != nil && t.Enabled {
+			return t, nil
+		}
+		return nil, fmt.Errorf("%w: clientId %q не принадлежит ни одному включённому арендатору", ErrUnknownTenant, clientID)
+	}
+	if host != "" {
+		if t := snap.byHost[strings.ToLower(host)]; t != nil {
+			if !t.Enabled {
+				return nil, fmt.Errorf("%w: арендатор хоста %q отключён", ErrUnknownTenant, host)
+			}
+			return t, nil
+		}
+	}
+	return nil, ErrTenantRequired
+}
