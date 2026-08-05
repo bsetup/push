@@ -18,6 +18,14 @@ linters:
     - unparam
 
   settings:
+    errcheck:
+      # Вывод CLI в stdout/stderr: ошибку записи туда некуда сообщить, кроме
+      # тех же stdout/stderr. Прямой fmt.Fprint* в файлы и сокеты в проекте
+      # не используется — туда пишут кодеки и http, у которых ошибки проверяются.
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
     govet:
       enable:
         - shadow

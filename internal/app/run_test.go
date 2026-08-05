@@ -1,0 +1,214 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"bsetup-push/internal/config"
+)
+
+// syncBuffer — потокобезопасный буфер: Run пишет лог из своих горутин, тест
+// читает из своей.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// runConfig собирает минимальный работоспособный конфиг шага 1: один
+// слушатель на свободном порту, драйверы без внешних зависимостей, json-лог.
+func runConfig(t *testing.T, address string) config.Config {
+	t.Helper()
+	src := `
+[server]
+mode = "standalone"
+shutdown_timeout = "5s"
+[security]
+key = "k"
+[store]
+driver = "memory"
+[[listener]]
+address = "` + address + `"
+routes = ["sub"]
+[log]
+level = "info"
+format = "json"
+`
+	cfg, _, err := config.Parse([]byte(src), func(string) (string, bool) { return "", false })
+	require.NoErrorf(t, err, "тестовый конфиг обязан быть валидным")
+	return cfg
+}
+
+func startRun(cfg config.Config, warnings []string, out *syncBuffer) (chan error, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, cfg, warnings, out) }()
+	return done, cancel
+}
+
+func waitStarted(t *testing.T, out *syncBuffer) {
+	t.Helper()
+	require.Eventuallyf(t, func() bool { return strings.Contains(out.String(), "процесс запущен") },
+		3*time.Second, 10*time.Millisecond, "Run обязан сообщить о запуске записью «процесс запущен»")
+}
+
+func waitDone(t *testing.T, done chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run не завершился за 5 секунд после команды остановки")
+		return nil
+	}
+}
+
+// Скелет graceful shutdown (FR-47): остановка пишет в лог начало и конец и
+// завершает Run без ошибки — по ней cmd отдаёт код выхода 0.
+func TestRunStopsCleanlyAndLogsShutdownBounds(t *testing.T) {
+	out := &syncBuffer{}
+	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), nil, out)
+	defer cancel()
+	waitStarted(t, out)
+
+	cancel()
+
+	require.NoErrorf(t, waitDone(t, done), "плановая остановка обязана завершаться без ошибки, лог: %q", out.String())
+	assert.Containsf(t, out.String(), "остановка начата", "лог обязан фиксировать начало остановки, лог: %q", out.String())
+	assert.Containsf(t, out.String(), "остановка завершена", "лог обязан фиксировать конец остановки, лог: %q", out.String())
+}
+
+// Критерий шага 1: лог в format = "json" даёт валидный JSON на каждую строку —
+// на всём цикле процесса, от запуска до остановки.
+func TestRunEmitsValidJSONPerLineOverFullLifecycle(t *testing.T) {
+	out := &syncBuffer{}
+	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), []string{"учебное предупреждение"}, out)
+	defer cancel()
+	waitStarted(t, out)
+
+	cancel()
+	require.NoError(t, waitDone(t, done))
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	require.NotEmptyf(t, lines, "цикл процесса обязан оставить записи в логе")
+	for i, line := range lines {
+		assert.Truef(t, json.Valid([]byte(line)), "строка %d лога не является валидным JSON: %q", i, line)
+	}
+}
+
+// Предупреждения валидатора не блокируют запуск, но обязаны быть видны при
+// старте serve (docs/plans/01-current.md §1.2).
+func TestRunLogsConfigWarnings(t *testing.T) {
+	out := &syncBuffer{}
+	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), []string{"первое предупреждение", "второе предупреждение"}, out)
+	defer cancel()
+	waitStarted(t, out)
+
+	cancel()
+	require.NoError(t, waitDone(t, done))
+
+	assert.Containsf(t, out.String(), "первое предупреждение", "лог обязан нести каждое предупреждение валидатора")
+	assert.Containsf(t, out.String(), "второе предупреждение", "лог обязан нести каждое предупреждение валидатора")
+}
+
+// uid процесса генерируется на старте и виден в логе: отсюда же он поедет в
+// шину (шаг 10) и /server-stat/ (шаг 12).
+func TestRunLogsProcessUID(t *testing.T) {
+	out := &syncBuffer{}
+	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), nil, out)
+	defer cancel()
+	waitStarted(t, out)
+
+	cancel()
+	require.NoError(t, waitDone(t, done))
+
+	started := logRecord(t, out.String(), "процесс запущен")
+	uid, _ := started["uid"].(string)
+	assert.Regexpf(t, `.+-\d+-[0-9a-f]{8}$`, uid, "запись о запуске обязана нести uid вида hostname-pid-суффикс, получено %q", uid)
+}
+
+// Слушатель поднимается по-настоящему: адрес из лога принимает HTTP-запрос.
+// Маршрутов до шага 6 нет — важен факт ответа, а не его содержимое.
+func TestRunServesHTTPOnConfiguredListener(t *testing.T) {
+	out := &syncBuffer{}
+	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), nil, out)
+	defer cancel()
+	waitStarted(t, out)
+
+	rec := logRecord(t, out.String(), "слушатель поднят")
+	address, _ := rec["address"].(string)
+	require.NotEmptyf(t, address, "запись о слушателе обязана нести фактический адрес, запись: %v", rec)
+
+	resp, err := http.Get("http://" + address + "/")
+	require.NoErrorf(t, err, "слушатель на %s обязан принимать HTTP-запросы", address)
+	require.NoError(t, resp.Body.Close())
+	assert.Equalf(t, http.StatusNotFound, resp.StatusCode, "до шага 6 маршрутов нет — любой путь отвечает 404")
+
+	cancel()
+	require.NoError(t, waitDone(t, done))
+}
+
+// Занятый адрес — отказ при старте целиком, а не процесс с частью слушателей
+// («явный отказ вместо неработающей конфигурации»).
+func TestRunFailsFastWhenAddressBusy(t *testing.T) {
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoErrorf(t, err, "тесту нужен занятый порт")
+	defer occupied.Close()
+
+	runErr := Run(context.Background(), runConfig(t, occupied.Addr().String()), nil, &syncBuffer{})
+
+	require.Errorf(t, runErr, "занятый адрес обязан валить старт")
+	assert.Containsf(t, runErr.Error(), occupied.Addr().String(), "ошибка обязана называть занятый адрес: %v", runErr)
+}
+
+// Таймауты слушателя приходят из [server]; WriteTimeout не задаётся никогда —
+// он ограничил бы весь цикл записи ответа и убил long-polling, держащий
+// соединение до 40 секунд (architecture.md §8). Тест — страховка от «починки».
+func TestListenerServerCarriesTimeoutsButNeverWriteTimeout(t *testing.T) {
+	srv := newServer(config.Server{
+		ReadHeaderTimeout: config.Duration(7 * time.Second),
+		IdleTimeout:       config.Duration(9 * time.Second),
+		MaxHeaderBytes:    4096,
+	}, slog.Default())
+
+	assert.Equalf(t, 7*time.Second, srv.ReadHeaderTimeout, "read_header_timeout обязан приходить из конфига")
+	assert.Equalf(t, 9*time.Second, srv.IdleTimeout, "idle_timeout обязан приходить из конфига")
+	assert.Equalf(t, 4096, srv.MaxHeaderBytes, "max_header_bytes обязан приходить из конфига")
+	assert.Zerof(t, srv.WriteTimeout, "WriteTimeout обязан оставаться нулевым: он убьёт long-polling (architecture.md §8)")
+}
+
+// logRecord находит в json-логе первую запись с данным msg и разбирает её.
+func logRecord(t *testing.T, logText, msg string) map[string]any {
+	t.Helper()
+	for _, line := range strings.Split(strings.TrimSpace(logText), "\n") {
+		var rec map[string]any
+		require.NoErrorf(t, json.Unmarshal([]byte(line), &rec), "строка лога обязана быть JSON: %q", line)
+		if rec["msg"] == msg {
+			return rec
+		}
+	}
+	t.Fatalf("в логе нет записи %q, лог: %q", msg, logText)
+	return nil
+}
