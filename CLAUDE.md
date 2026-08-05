@@ -1,0 +1,143 @@
+# CLAUDE.md
+
+Краткая навигация по проекту для будущих сессий Claude Code.
+
+## Проект
+
+`bsetup-push` — совместимая замена push-сервера Bitrix (`bx-push-server` 3.1.0, Node.js) на Go.
+Бинарник — `bsetup-pushd`. Это шина доставки коротких сообщений в браузер: клиент держит WebSocket или
+long-polling на маршрут подписки, PHP-модуль `pull` публикует сообщения HTTP-запросом во внутренней
+сети, доступ разграничивают HMAC-подписи на общем ключе.
+
+**Цель — встать вместо оригинала без правки клиентов, а не повторить его построчно.** Всё, что видит
+клиент, воспроизводится точно; всё, что он не видит, спроектировано заново. Граница проходит по
+[`docs/architecture.md`](docs/architecture.md) §2 и зафиксирована в
+[ADR-0001](docs/adr/0001-compatibility-boundary.md).
+
+Три режима работы — это пресеты трёх независимых драйверов, а не ветки кода: `standalone` (sqlite,
+локальная шина, ноль внешних сервисов), `single` (внешняя инфраструктура, один инстанс), `cluster`
+(несколько инстансов).
+
+Факты об оригинале собраны в [`docs/compatibility.md`](docs/compatibility.md) (внешний контракт до
+байта) и [`docs/deployment.md`](docs/deployment.md) (устройство целевой среды); их источник — исходники
+`bx-push-server` 3.1.0 и опыты на стенде с ним.
+
+## Стек
+
+- **Go** 1.26 (см. `go.mod`), сборка `CGO_ENABLED=0`, статический бинарь
+- **HTTP**: стандартный `net/http`; `WriteTimeout` не задаётся сознательно — он убьёт long-polling
+- **WebSocket**: `github.com/coder/websocket` ([ADR-0016](docs/adr/0016-websocket-library.md))
+- **Wire**: `google.golang.org/protobuf`; кодогенерация — `make proto` (buf через `go run`, `protoc` в системе не нужен)
+- **Конфиг**: TOML (`github.com/BurntSushi/toml`) + переопределение через env с префиксом `BSPUSH_`
+- **Хранилища**: `modernc.org/sqlite`, `github.com/redis/go-redis/v9`, `github.com/go-sql-driver/mysql`, `github.com/jackc/pgx/v5`
+- **Логи**: `log/slog` (text в dev, JSON в проде)
+- **Метрики**: `github.com/prometheus/client_golang`
+- **Тесты**: `testing` + `github.com/stretchr/testify`
+
+Обоснование каждой зависимости и отвергнутые альтернативы — в
+[`docs/dependencies.md`](docs/dependencies.md). Новая строка в `go.mod` без записи туда же не
+добавляется.
+
+## Команды
+
+Всё через Makefile — актуальная версия в [`Makefile`](./Makefile):
+
+| Цель | Действие |
+|------|----------|
+| `make build` | Собрать `bin/bsetup-pushd` (статически, `CGO_ENABLED=0`) |
+| `make run` | Локальный запуск на `configs/dev.toml` |
+| `make test` | Тесты с `-race -count=1` |
+| `make test/cover` | Тесты + HTML-отчёт покрытия |
+| `make test/backends` | Тесты драйверов против живых redis/mysql/postgres (нужны DSN в окружении) |
+| `make vet` | `go vet ./...` |
+| `make lint` | `golangci-lint run ./...` |
+| `make tidy` | `go mod tidy -v` |
+| `make audit` | `vet` + `lint` + `test` + `tidy -diff` — обязательно перед коммитом |
+| `make proto` | Сгенерировать Go-код из `api/proto` |
+
+## Стиль кода
+
+При проектировании и написании кода ориентироваться на:
+
+- [Go Language Specification](https://go.dev/ref/spec)
+- [Effective Go](https://go.dev/doc/effective_go)
+- [Standard Go Project Layout (RU)](https://raw.githubusercontent.com/golang-standards/project-layout/refs/heads/master/README_ru.md)
+- Alex Edwards — книги **«Let's Go»** и **«Let's Go Further»**
+- [Alex Edwards Articles › tutorial](https://www.alexedwards.net/blog?tag=tutorial)
+
+## Стиль тестов
+
+При проектировании и написании тестов ориентироваться на Yegor Bugayenko — **«Angry Tests»**
+([манифест принципов](https://raw.githubusercontent.com/yegor256/at/refs/heads/master/README.md)):
+информативные `*f`-сообщения в ассершнах, `require.Eventually` вместо `time.Sleep`, тесты через
+публичный API пакета.
+
+Тестовые векторы (подписи, `mid`, кадры, заголовки) вынимаются из скриптов `smoke.py` и
+`binary_mode.py` стенда оригинала в табличные тесты и golden-файлы. Живой стенд с Node-эталоном не
+поднимаем.
+
+## Архитектурные особенности
+
+- **Единый бинарник** `cmd/bsetup-pushd` — подкоманды `serve | inspect | config | version`; весь DI и
+  лайфсайкл собираются в `internal/app`.
+- **Три ортогональных порта** — `Store` (история и выдача `mid`), `Bus` (доставка между инстансами),
+  `Presence` (метки присутствия и реестр процессов). Интерфейсы объявлены на стороне потребителя, в
+  `internal/push`; реализации в `internal/backend/{memory,sqlite,redis,sqldb}` о потребителе не знают.
+  Режим в конфиге лишь подставляет умолчания драйверов ([ADR-0003](docs/adr/0003-three-ports-and-modes.md)).
+- **`internal/` плоский по слоям** — без `service/`, `repository/`, `handler/`. Единственная
+  допустимая вложенность — семейство взаимозаменяемых реализаций одного интерфейса под
+  `internal/backend/`, по образцу драйверов `database/sql`.
+- **Доменный тип сообщения — сгенерированный protobuf-тип.** Формат провода и есть контракт; это
+  убирает слой конверсий и целый класс ошибок вроде «`created` уехал из `fixed32` в `varint`»
+  ([ADR-0013](docs/adr/0013-protobuf-as-domain-type.md)).
+- **Состав `mid` изменён при сохранении формата** — первые 10 цифр это время создания сообщения, а не
+  дата первого запуска кластера. Это делает возможной сборку мусора и чинит поломку докачки после
+  очистки хранилища ([ADR-0002](docs/adr/0002-message-id.md)). Формат снаружи прежний: 26 десятичных
+  цифр, 13 байт.
+- **Мультиарендность с самого начала** — арендаторы из конфига и/или БД, изоляция логическая по
+  `tenant_id` в ключах и первичных ключах. Однопортальная установка её не замечает: при отсутствии
+  явных арендаторов создаётся неявный `default` ([ADR-0012](docs/adr/0012-multitenancy.md)).
+- **Реестр соединений шардирован** по приватному каналу (256 шардов под `RWMutex`); рассылка копирует
+  список получателей под `RLock` и пишет вне блокировки.
+- **На соединение — одна горутина-писатель** с буферизованным каналом: так сохраняется порядок
+  доставки, который в однопоточном Node получался бесплатно, и появляется backpressure. Переполнение
+  буфера закрывает соединение — клиент переподключится и докачает по `mid`
+  ([ADR-0005](docs/adr/0005-slow-client.md)).
+- **Реестр осознанных отклонений** — `docs/adr/`. Любое расхождение с оригиналом обязано иметь ADR с
+  отвергнутой альтернативой. Отклонения, важные пользователю, продублированы человеческим языком в
+  [`docs/differences.md`](docs/differences.md).
+
+## Принципы работы с кодом
+
+- **Тонкие обработчики**: в `internal/transport` — только разбор запроса, вызов ядра, отображение
+  ошибок и сериализация. Любая логика с `if`/`switch` по бизнес-правилам уезжает в `internal/push`.
+- **Sentinel-ошибки отображаются одним централизованным хелпером**, а не повторяющимися `errors.Is` в
+  каждом обработчике. Ошибка протокола — это тройка «код `40xx` → HTTP-статус → WS close-код».
+- **`request_id` живёт в логгере, а не в каждом `LogAttrs`**: middleware кладёт логгер с атрибутом в
+  контекст, обработчики достают его оттуда. Фоновые и доменные компоненты принимают логгер полем с
+  фолбэком на `slog.Default()`; `slog.SetDefault` вызывается единожды в корне запуска.
+- **Ни одного молчаливого отказа.** Там, где оригинал глотал ошибку, у нас лог уровня `error` или
+  счётчик метрики, а лучше и то и другое. Там, где отказ неустраним, — явный отказ при старте вместо
+  неработающей конфигурации.
+- **Файлы уровня пакета держим компактными** (~250 строк); переросшие режутся по сущностям и
+  протоколам, а не по слоям.
+- **Не вводим новые зависимости без причины.** `go.mod` целенаправленно минимальный; обоснование —
+  в `docs/dependencies.md`.
+- **Не «улучшаем» молча.** Поведение оригинала, выглядящее багом, либо воспроизводится, либо меняется
+  через ADR. Список того, что воспроизводится намеренно, — в `docs/architecture.md` и
+  `docs/differences.md`.
+
+## Документация
+
+| Тема | Файл |
+|---|---|
+| Устройство: порты, режимы, потоки данных, конкурентность | [docs/architecture.md](docs/architecture.md) |
+| Требования, проверяемые утверждения FR/NFR | [docs/requirements.md](docs/requirements.md) |
+| Внешний контракт до последнего байта | [docs/compatibility.md](docs/compatibility.md) |
+| Отличия от оригинала — для пользователя | [docs/differences.md](docs/differences.md) |
+| Справочник конфигурации | [docs/configuration.md](docs/configuration.md) |
+| Разработка: команды, структура, тесты, кодогенерация | [docs/development.md](docs/development.md) |
+| Развёртывание и интеграция с nginx и PHP | [docs/deployment.md](docs/deployment.md) |
+| Реестр зависимостей с обоснованием | [docs/dependencies.md](docs/dependencies.md) |
+| Порядок работ | [docs/plans/00-roadmap.md](docs/plans/00-roadmap.md) |
+| Принятые решения | [docs/adr/](docs/adr/README.md) |

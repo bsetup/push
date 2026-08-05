@@ -1,0 +1,741 @@
+# Конфигурация
+
+Справочник схемы TOML и переменных окружения `bsetup-pushd`. Три порта (Store, Bus, Presence),
+режимы standalone/single/cluster и мультиарендность описаны в [`architecture.md`](architecture.md),
+пределы и коды ошибок — в [`requirements.md`](requirements.md); здесь — только форма конфига и то, как
+его читать. Готовые пресеты лежат в [`configs/`](../configs/): `standalone.toml`, `single.toml`,
+`cluster.toml`, `bitrix-env.toml`, `dev.toml`.
+
+Файл передаётся флагом `-config` любой подкоманде: `bsetup-pushd serve -config prod.toml` запускает
+сервер, `bsetup-pushd config -config prod.toml` проверяет конфигурацию и печатает итоговый набор
+драйверов без запуска (FR-49) — этой подкомандой стоит проверять файл перед каждым дописанным сюда
+изменением. Импорт конфигурации оригинального push-сервера не делается: перенос значений из
+`.settings.php` — ручной, схема соответствия в §8.
+
+## Обзор секций
+
+| Секция | Обязательна | Кардинальность | Назначение |
+|---|---|---|---|
+| `[server]` | да | 1 | режим и рантайм-параметры процесса |
+| `[[listener]]` | нет² | массив | сетевые адреса и включённые на них маршруты |
+| `[paths]` | нет | 1 | литеральные пути маршрутов; умолчания уже bitrix-совместимы |
+| `[security]` | да¹ | 1 | ключ и алгоритм подписи по умолчанию, доверенные сети, диагностика |
+| `[tenants]` | нет | 1 | источник арендаторов из БД (в дополнение к `[[tenant]]`) |
+| `[[tenant]]` | нет | массив | арендаторы, заданные явно в файле |
+| `[store]` | нет³ | 1 | драйвер и DSN хранилища истории и выдачи `mid` |
+| `[bus]` | нет³ | 1 | драйвер и DSN межинстансной шины |
+| `[presence]` | нет³ | 1 | драйвер и DSN присутствия и реестра процессов |
+| `[limits]` | нет | 1 | лимиты FR-33 и ограничение частоты запросов |
+| `[log]` | нет | 1 | уровень, формат и файл логов |
+| `[observability]` | нет | 1 | адрес метрик, `/healthz`, `/readyz`, pprof |
+
+¹ Формально сама секция `[security]` необязательна — обязателен непустой `security.key`, если ни
+одного `[[tenant]]` не задано; см. §7.
+
+² Если в файле нет ни одного `[[listener]]`, действует умолчание: один слушатель `0.0.0.0:8080` со
+всеми четырьмя маршрутами (см. §5).
+
+³ Секция как TOML-таблица необязательна — у каждого ключа внутри есть собственное умолчание (см.
+§5). Но если действующий драйвер — явно заданный или подставленный пресетом `server.mode` — требует
+непустого `dsn` (`sqlite`/`mysql`/`postgres`/`redis` у Store, `redis` у Bus, `redis`/`sql` у
+Presence), пустой `dsn` останавливает старт (см. §7).
+
+## Общие соглашения
+
+Длительности (`*_ttl`, `*_timeout`, `*_delay`, `*_interval`) — строки в формате `time.ParseDuration`
+(`"24h"`, `"120s"`, `"400ms"`). Размеры — целые числа байт. Сети — строки в нотации CIDR (`"10.0.0.0/8"`,
+`"::1/128"`), сопоставляются как сети, а не подстроки (NFR-20). Списки скаляров — обычные TOML-массивы
+в файле и строки через запятую без пробелов в переменной окружения (§6).
+
+Часть значений, которые в оригинале настраиваемы, у `bsetup-pushd` — фиксированные константы внешнего
+контракта (`architecture.md`, §2.1) и в конфиг сознательно не выведены: таймаут long-polling без
+курсора — 40 секунд; интервал WebSocket-ping — 120 секунд; окно коалесцирования исходящих
+WebSocket-сообщений — 400 мс; пол для кодов закрытия WebSocket — 1000; докачка возвращает не более 100
+сообщений на канал и не более 200 суммарно (FR-30); `WriteTimeout` у `http.Server`
+не задаётся никогда — фиксированное значение убило бы long-polling (`architecture.md`, §8). Если
+значение здесь не встречается — значит, оно одно из этих, и переменной под него нет.
+
+## 1. Пример конфигурации: standalone
+
+Один процесс, ноль внешних сервисов. Содержимое [`configs/standalone.toml`](../configs/standalone.toml):
+
+```toml
+# bsetup-pushd — пресет standalone.
+#
+# Один процесс, ноль внешних сервисов: история — в SQLite-файле рядом с
+# бинарём, доставка между инстансами не нужна (инстанс один), присутствие —
+# в памяти процесса. Подходит для одиночного портала без развёрнутой
+# инфраструктуры Redis/СУБД. См. docs/architecture.md, §3.1.
+#
+# Запуск:            bsetup-pushd serve -config standalone.toml
+# Проверка без запуска: bsetup-pushd config -config standalone.toml
+
+[server]
+mode = "standalone"
+instance_suffix = ""
+read_header_timeout = "5s"
+idle_timeout = "120s"
+max_header_bytes = 1048576
+shutdown_delay = "5s"
+shutdown_timeout = "30s"
+
+# Один слушатель, все маршруты — конфигурация по умолчанию, если [[listener]]
+# в файле не задан вовсе.
+[[listener]]
+address = "0.0.0.0:8080"
+routes = ["sub", "pub", "rest", "stat"]
+
+[paths]
+sub   = "/bitrix/sub/"
+subws = "/bitrix/subws/"
+pub   = "/bitrix/pub/"
+rest  = "/bitrix/rest/"
+stat  = "/server-stat/"
+
+[security]
+# Обязателен, если ниже не задано ни одного [[tenant]] — иначе отказ при
+# старте (architecture.md, §9, ADR-0006). В одно-портальной установке это
+# единственный ключ подписи, из него строится неявный арендатор `default`.
+key = "CHANGE-ME-32-BYTES-MINIMUM-SECRET"
+algo = "sha1"
+trusted_proxies = []
+test_key = ""
+
+# Явных [[tenant]] нет — создаётся неявный `default` с ключом из [security].
+
+[store]
+driver = "sqlite"
+dsn = "/var/lib/bsetup-pushd/store.db"
+
+[bus]
+driver = "local"
+dsn = ""
+
+[presence]
+driver = "memory"
+dsn = ""
+
+[limits]
+max_payload = 1048576
+max_messages_per_request = 100
+max_channels_per_request = 100
+max_conn_per_channel = 100
+message_ttl = "24h"
+channel_ttl = "24h"
+online_ttl = "120s"
+rate_limit_enabled = false
+rate_limit_pub_rps = 0
+rate_limit_pub_burst = 0
+rate_limit_sub_rps = 0
+rate_limit_sub_burst = 0
+
+[log]
+level = "info"
+format = "json"
+
+[observability]
+address = "127.0.0.1:9090"
+pprof_enabled = false
+```
+
+## 2. Пример конфигурации: single
+
+Один процесс, но инфраструктура уже развёрнута: присутствие и межинстансная шина — в Redis, история —
+в SQLite-файле рядом с процессом. Промежуточный режим между `standalone` и `cluster` — пресет
+рассчитан на переход к `cluster` без смены драйверов Bus и Presence: при масштабировании меняется
+только `store.driver` (на `mysql`/`postgres`) и добавляются узлы за балансировщиком. Содержимое
+[`configs/single.toml`](../configs/single.toml):
+
+```toml
+# bsetup-pushd — пресет single.
+#
+# Один процесс, но инфраструктура уже развёрнута: присутствие и межинстансная
+# шина — в Redis, история — в SQLite-файле рядом с процессом (сетевая СУБД
+# самой истории тут не нужна, пока инстанс один; замените store.driver на
+# "mysql" или "postgres" с сетевым dsn, если история должна пережить потерю
+# диска процесса). Пресет рассчитан на переход к cluster без смены драйверов
+# Bus и Presence — меняется только Store и добавляются узлы. См.
+# docs/architecture.md, §3.1.
+#
+# Запуск:            bsetup-pushd serve -config single.toml
+# Проверка без запуска: bsetup-pushd config -config single.toml
+
+[server]
+mode = "single"
+instance_suffix = ""
+read_header_timeout = "5s"
+idle_timeout = "120s"
+max_header_bytes = 1048576
+shutdown_delay = "5s"
+shutdown_timeout = "30s"
+
+# Один слушатель, все маршруты — топология не требует разнесения по портам,
+# пока инстанс один.
+[[listener]]
+address = "0.0.0.0:8080"
+routes = ["sub", "pub", "rest", "stat"]
+
+[paths]
+sub   = "/bitrix/sub/"
+subws = "/bitrix/subws/"
+pub   = "/bitrix/pub/"
+rest  = "/bitrix/rest/"
+stat  = "/server-stat/"
+
+[security]
+# Обязателен, если ниже не задано ни одного [[tenant]] — иначе отказ при
+# старте (architecture.md, §9, ADR-0006).
+key = "CHANGE-ME-32-BYTES-MINIMUM-SECRET"
+algo = "sha1"
+trusted_proxies = []
+test_key = ""
+
+# Явных [[tenant]] нет — создаётся неявный `default` с ключом из [security].
+
+[store]
+driver = "sqlite"
+dsn = "/var/lib/bsetup-pushd/store.db"
+
+[bus]
+driver = "redis"
+dsn = "redis://redis.internal:6379/0"
+
+[presence]
+driver = "redis"
+dsn = "redis://redis.internal:6379/1"
+
+[limits]
+max_payload = 1048576
+max_messages_per_request = 100
+max_channels_per_request = 100
+max_conn_per_channel = 100
+message_ttl = "24h"
+channel_ttl = "24h"
+online_ttl = "120s"
+online_delta = "10s"
+rate_limit_enabled = false
+rate_limit_pub_rps = 0
+rate_limit_pub_burst = 0
+rate_limit_sub_rps = 0
+rate_limit_sub_burst = 0
+
+[log]
+level = "info"
+format = "json"
+file = ""
+
+[observability]
+address = "127.0.0.1:9090"
+pprof_enabled = false
+pprof_allow = ["127.0.0.1/32", "::1/128"]
+```
+
+Драйвер `store.driver` в этом пресете — `sqlite`, хотя допустимы и `mysql`/`postgres` (см. §7): для
+одного процесса сетевая СУБД для истории не даёт выигрыша перед локальным файлом, а Redis для Bus и
+Presence уже развёрнут ради последующего перехода на `cluster`, где Store неизбежно станет сетевым.
+
+## 3. Пример конфигурации: cluster
+
+Несколько инстансов за балансировщиком, общее состояние в Redis и PostgreSQL. Файл — конфигурация
+одного узла; на остальных узлах кластера он идентичен, кроме, возможно, адреса слушателей. Показывает
+`[[tenant]]` с поарендным лимитом, `[tenants]` с БД-источником в дополнение к файлу и TLS на
+слушателе. Содержимое [`configs/cluster.toml`](../configs/cluster.toml):
+
+```toml
+# bsetup-pushd — пресет cluster.
+#
+# Несколько инстансов за балансировщиком, общее состояние в Redis и
+# PostgreSQL. Этот файл — конфигурация ОДНОГО инстанса; на остальных узлах
+# кластера он идентичен (адрес слушателей может отличаться, если узел слушает
+# конкретный интерфейс, а не 0.0.0.0). См. docs/architecture.md, §3.1 и §9.
+#
+# Запуск: bsetup-pushd serve -config cluster.toml
+
+[server]
+mode = "cluster"
+instance_suffix = "" # пусто не значит "без суффикса" — случайный суффикс генерируется всегда (ADR-0019); это поле лишь добавляет к нему читаемую метку
+read_header_timeout = "5s"
+idle_timeout = "120s"
+max_header_bytes = 1048576
+shutdown_delay = "5s"
+shutdown_timeout = "30s"
+
+# Публичный слушатель для подписчиков — с TLS, если узел принимает клиентов
+# напрямую, без TLS-терминации на балансировщике.
+[[listener]]
+address = "0.0.0.0:8443"
+routes = ["sub"]
+
+[listener.tls]
+cert_file = "/etc/bsetup-pushd/tls/fullchain.pem"
+key_file  = "/etc/bsetup-pushd/tls/privkey.pem"
+
+# Внутренний слушатель для PHP-бэкенда портала. Из внешней сети закрыт
+# отдельно, на уровне firewall/security group — маршрут публикации
+# предполагается закрытым от внешней сети (NFR-21), сам bsetup-pushd это не
+# проверяет.
+[[listener]]
+address = "10.0.1.10:9000"
+routes = ["pub", "rest", "stat"]
+
+[paths]
+sub   = "/bitrix/sub/"
+subws = "/bitrix/subws/"
+pub   = "/bitrix/pub/"
+rest  = "/bitrix/rest/"
+stat  = "/server-stat/"
+
+[security]
+# Общий ключ не нужен — у каждого арендатора свой, задан ниже явно.
+key = ""
+algo = "sha1"
+trusted_proxies = ["10.0.0.0/8"]
+test_key = ""
+
+# Арендаторы дополнительно подгружаются из таблицы в той же PostgreSQL, что
+# и Store — периодическим опросом с интервалом reload_interval.
+[tenants]
+source = "both"
+dsn = "postgres://bsetup:secret@pg.internal:5432/bsetup_push?sslmode=require"
+reload_interval = "30s"
+
+[[tenant]]
+id = "portal-a"
+name = "Портал А"
+key = "portal-a-signing-key-please-rotate"
+algo = "sha256"
+hosts = ["portal-a.example.com"]
+client_id = ""
+enabled = true
+
+[tenant.limits]
+max_conn_per_channel = 200
+
+[[tenant]]
+id = "portal-b"
+name = "Портал Б"
+key = "portal-b-signing-key-please-rotate"
+algo = "sha1"
+hosts = ["portal-b.example.com"]
+client_id = "portal-b"
+enabled = true
+
+[store]
+driver = "postgres"
+dsn = "postgres://bsetup:secret@pg.internal:5432/bsetup_push?sslmode=require"
+
+[bus]
+driver = "redis"
+dsn = "redis://redis.internal:6379/0"
+
+# Драйвер "sql" общий для presence; диалект определяется по DSN — здесь тот
+# же PostgreSQL, что и Store, но это отдельное подключение, не наследование.
+[presence]
+driver = "sql"
+dsn = "postgres://bsetup:secret@pg.internal:5432/bsetup_push?sslmode=require"
+
+[limits]
+max_payload = 1048576
+max_messages_per_request = 100
+max_channels_per_request = 100
+max_conn_per_channel = 100
+message_ttl = "24h"
+channel_ttl = "24h"
+online_ttl = "120s"
+rate_limit_enabled = false
+rate_limit_pub_rps = 0
+rate_limit_pub_burst = 0
+rate_limit_sub_rps = 0
+rate_limit_sub_burst = 0
+
+[log]
+level = "info"
+format = "json"
+
+[observability]
+address = "127.0.0.1:9090"
+pprof_enabled = false
+```
+
+Добавление первого `[[tenant]]` меняет разрешение арендатора для *всех* запросов: неявный `default`
+пропадает, запрос без совпавшего `clientId`/`Host` получает `4036` вместо тихого попадания в `default`
+(FR-45). `tenant.limits` — не полный список, только переопределяемые ключи; отсутствующие наследуются
+из `[limits]` (см. §5, `tenant[].limits.*`).
+
+## 4. Пресет bitrix-env (пять слушателей)
+
+Топология портов эталонного окружения bitrix-env: три слушателя `sub` для подписчиков и два
+слушателя `pub+rest+stat` для PHP-бэкенда портала. Один процесс — `server.mode = "standalone"`,
+поскольку деление на пять слушателей это только сетевая топология, а не появление второго инстанса.
+Содержимое [`configs/bitrix-env.toml`](../configs/bitrix-env.toml):
+
+```toml
+# bsetup-pushd — пресет bitrix-env.
+#
+# Топология портов эталонного окружения bitrix-env: три sub-порта для
+# подписчиков (браузер, через nginx) и два pub+rest+stat-порта для
+# PHP-бэкенда портала (тот же хост, порты закрыты от внешней сети). Один
+# процесс, mode = "standalone" — bitrix-env разворачивается на одной машине
+# без внешних зависимостей. См. docs/architecture.md, §3.1, FR-46.
+#
+# Ключ подписи в файле не хранится: bitrix-env выставляет переменную
+# окружения BX_PUSH_SECURITY_KEY при установке портала — значение совпадает
+# с pull.value.signature_key из .settings.php (см. docs/configuration.md,
+# §8). Этого достаточно для единственного неявного арендатора `default`.
+#
+# Запуск: bsetup-pushd serve -config bitrix-env.toml
+
+[server]
+mode = "standalone"
+instance_suffix = ""
+read_header_timeout = "5s"
+idle_timeout = "120s"
+max_header_bytes = 1048576
+shutdown_delay = "5s"
+shutdown_timeout = "30s"
+
+[[listener]]
+address = "0.0.0.0:8010"
+routes = ["sub"]
+
+[[listener]]
+address = "0.0.0.0:8011"
+routes = ["sub"]
+
+[[listener]]
+address = "0.0.0.0:8012"
+routes = ["sub"]
+
+[[listener]]
+address = "127.0.0.1:9010"
+routes = ["pub", "rest", "stat"]
+
+[[listener]]
+address = "127.0.0.1:9011"
+routes = ["pub", "rest", "stat"]
+
+[paths]
+sub   = "/bitrix/sub/"
+subws = "/bitrix/subws/"
+pub   = "/bitrix/pub/"
+rest  = "/bitrix/rest/"
+stat  = "/server-stat/"
+
+[security]
+key = "" # см. BX_PUSH_SECURITY_KEY выше — конфигурация без него не стартует
+algo = "sha1"
+trusted_proxies = ["127.0.0.1/32"]
+test_key = ""
+
+[store]
+driver = "sqlite"
+dsn = "/var/lib/bsetup-pushd/store.db"
+
+[bus]
+driver = "local"
+dsn = ""
+
+[presence]
+driver = "memory"
+dsn = ""
+
+[limits]
+max_payload = 1048576
+max_messages_per_request = 100
+max_channels_per_request = 100
+max_conn_per_channel = 100
+message_ttl = "24h"
+channel_ttl = "24h"
+online_ttl = "120s"
+rate_limit_enabled = false
+rate_limit_pub_rps = 0
+rate_limit_pub_burst = 0
+rate_limit_sub_rps = 0
+rate_limit_sub_burst = 0
+
+[log]
+level = "info"
+format = "json"
+
+[observability]
+address = "127.0.0.1:9090"
+pprof_enabled = false
+```
+
+Три `sub`-слушателя равнозначны — обслуживают один и тот же набор маршрутов (`paths.sub` и
+`paths.subws`), а разнесение по портам 8010/8011/8012 нужно на уровне nginx/DNS перед процессом, не
+внутри него. Слушатели `pub+rest+stat` привязаны к `127.0.0.1`, а не `0.0.0.0`: на одной машине
+bitrix-env это самый простой способ закрыть маршрут публикации от внешней сети средствами процесса, а
+не только firewall (NFR-21).
+
+Конфигурация для локальной разработки — [`configs/dev.toml`](../configs/dev.toml), тот же
+`standalone`, но с `log.format = "text"`, `observability.pprof_enabled = true`, файловым ключом
+подписи вместо переменной окружения и SQLite-файлом в `./data` относительно рабочей директории. Её
+запускает `make run`.
+
+## 5. Полный перечень ключей
+
+### `[server]`
+
+| Ключ | Тип | По умолчанию | Переменная окружения | Описание |
+|---|---|---|---|---|
+| `server.mode` | строка: `standalone`\|`single`\|`cluster` | `"standalone"` | `BSPUSH_SERVER_MODE` | пресет драйверов store/bus/presence; точечно заданный драйвер имеет приоритет над пресетом |
+| `server.instance_suffix` | строка | `""` | `BSPUSH_SERVER_INSTANCE_SUFFIX` | читаемая метка, добавляемая к `hostname+pid` при формировании uid процесса, который виден в `/server-stat/`; пусто не отключает суффикс — случайный либо производный от момента запуска суффикс генерируется всегда (`ADR-0019`) |
+| `server.read_header_timeout` | duration | `"5s"` | `BSPUSH_SERVER_READ_HEADER_TIMEOUT` | `http.Server.ReadHeaderTimeout` на каждом слушателе |
+| `server.idle_timeout` | duration | `"120s"` | `BSPUSH_SERVER_IDLE_TIMEOUT` | `http.Server.IdleTimeout` |
+| `server.max_header_bytes` | целое (байты) | `1048576` | `BSPUSH_SERVER_MAX_HEADER_BYTES` | `http.Server.MaxHeaderBytes` |
+| `server.shutdown_delay` | duration | `"5s"` | `BSPUSH_SERVER_SHUTDOWN_DELAY` | пауза между рассылкой `SERVER_RESTART` и закрытием WebSocket кодом `1001` (ADR-0007) |
+| `server.shutdown_timeout` | duration | `"30s"` | `BSPUSH_SERVER_SHUTDOWN_TIMEOUT` | максимальное ожидание завершения активных запросов при `SIGTERM`, затем принудительный выход |
+
+### `[[listener]]`
+
+| Ключ | Тип | По умолчанию | Переменная окружения | Описание |
+|---|---|---|---|---|
+| `listener[].address` | строка `host:port` | обязателен | `BSPUSH_LISTENER_<n>_ADDRESS` | адрес, на котором слушатель принимает соединения |
+| `listener[].routes` | список строк, подмножество `{sub,pub,rest,stat}` | обязателен, ≥ 1 значение | `BSPUSH_LISTENER_<n>_ROUTES` | категории маршрутов на слушателе; `sub` включает оба `paths.sub` и `paths.subws` на одном адресе |
+| `listener[].tls.cert_file` | строка (путь) | `""` | `BSPUSH_LISTENER_<n>_TLS_CERT_FILE` | путь к PEM-сертификату; пусто — TLS выключен |
+| `listener[].tls.key_file` | строка (путь) | `""` | `BSPUSH_LISTENER_<n>_TLS_KEY_FILE` | путь к приватному ключу; обязателен, если задан `cert_file` |
+
+Если в файле нет ни одного `[[listener]]`, действует умолчание: один слушатель `0.0.0.0:8080` со
+всеми четырьмя маршрутами — конфигурация из §1 без `[[listener]]`.
+
+### `[paths]`
+
+| Ключ | Тип | По умолчанию | Переменная окружения | Описание |
+|---|---|---|---|---|
+| `paths.sub` | строка | `"/bitrix/sub/"` | `BSPUSH_PATHS_SUB` | long-polling подписка; маршрутизатор сравнивает по префиксу (FR-15) |
+| `paths.subws` | строка | `"/bitrix/subws/"` | `BSPUSH_PATHS_SUBWS` | WebSocket-апгрейд; маршрутизатор сравнивает точно (FR-15) |
+| `paths.pub` | строка | `"/bitrix/pub/"` | `BSPUSH_PATHS_PUB` | публикация, доверенный маршрут (FR-08) |
+| `paths.rest` | строка | `"/bitrix/rest/"` | `BSPUSH_PATHS_REST` | REST-команды, недоверенный маршрут (FR-08) |
+| `paths.stat` | строка | `"/server-stat/"` | `BSPUSH_PATHS_STAT` | список живых процессов, доверенный маршрут (FR-08, FR-40) |
+
+Маршрут `sub` регистрирует оба пути сразу: и `paths.sub`, и `paths.subws` принимают long-polling
+подписку на одном и том же слушателе, сравнение — по префиксу. Точное совпадение проверяется только
+для WebSocket-апгрейда. В пресете bitrix-env nginx переписывает `/bitrix/sub/` в `/bitrix/subws/` — не
+потому, что иначе апгрейд не пройдёт маршрутизатор `bsetup-pushd` (прошёл бы по любому из двух путей
+маршрута `sub`), а чтобы long-polling и WebSocket настраивались в nginx раздельными `location`-блоками.
+
+### `[security]`
+
+| Ключ | Тип | По умолчанию | Переменная окружения | Описание |
+|---|---|---|---|---|
+| `security.key` | строка | `""` | `BSPUSH_SECURITY_KEY`, алиас `BX_PUSH_SECURITY_KEY` | ключ HMAC неявного арендатора `default`; обязателен, если ниже не задано ни одного `[[tenant]]` (ADR-0006) |
+| `security.algo` | строка: `sha1`\|`sha256`\|`sha384`\|`sha512` | `"sha1"` | `BSPUSH_SECURITY_ALGO` | алгоритм по умолчанию — для `default` и как fallback для `[[tenant]]` без своего `algo` (FR-04) |
+| `security.trusted_proxies` | список CIDR | `[]` | `BSPUSH_SECURITY_TRUSTED_PROXIES` | сети обратных прокси, которым доверяем `X-Forwarded-For`/`X-Real-IP` при определении адреса клиента для логов, метрик и рейт-лимита (NFR-20) |
+| `security.test_key` | строка | `""` | `BSPUSH_SECURITY_TEST_KEY` | аналог `debug.testConnectionKey` оригинала: альтернативный ключ, принимаемый наравне с ключом арендатора при проверке подписи (FR-05); запрос или WebSocket-соединение, чья подпись сошлась по нему, помечается диагностическим — единственный эффект пометки: подавляется запись в лог отказа по превышению `limits.max_payload` (см. §8); пусто — диагностический ключ выключен |
+
+### `[tenants]`
+
+| Ключ | Тип | По умолчанию | Переменная окружения | Описание |
+|---|---|---|---|---|
+| `tenants.source` | строка: `config`\|`sql`\|`both` | `"config"` | `BSPUSH_TENANTS_SOURCE` | откуда брать арендаторов помимо/вместо `[[tenant]]` в файле |
+| `tenants.dsn` | строка | `""` | `BSPUSH_TENANTS_DSN` | строка подключения к таблице арендаторов; обязательна при `source` ∈ `{sql, both}` |
+| `tenants.reload_interval` | duration | `"30s"` | `BSPUSH_TENANTS_RELOAD_INTERVAL` | период опроса таблицы арендаторов при `source` ∈ `{sql, both}` |
+
+### `[[tenant]]`
+
+| Ключ | Тип | По умолчанию | Переменная окружения | Описание |
+|---|---|---|---|---|
+| `tenant[].id` | строка | обязателен | `BSPUSH_TENANT_<n>_ID` | идентификатор арендатора; входит в `tenant_id` в ключах хранилища и первичных ключах таблиц (FR-43) |
+| `tenant[].name` | строка | `""` | `BSPUSH_TENANT_<n>_NAME` | человекочитаемое имя для логов и `inspect` |
+| `tenant[].key` | строка | обязателен | `BSPUSH_TENANT_<n>_KEY` | ключ HMAC этого арендатора |
+| `tenant[].algo` | строка | значение `security.algo` | `BSPUSH_TENANT_<n>_ALGO` | алгоритм подписи этого арендатора |
+| `tenant[].hosts` | список строк | `[]` | `BSPUSH_TENANT_<n>_HOSTS` | значения заголовка `Host`, по которым запрос относится к этому арендатору (FR-41) |
+| `tenant[].client_id` | строка | `""` | `BSPUSH_TENANT_<n>_CLIENT_ID` | значение query-параметра `clientId`, по которому запрос относится к этому арендатору; проверяется раньше `Host` (FR-41) |
+| `tenant[].enabled` | булево | `true` | `BSPUSH_TENANT_<n>_ENABLED` | `false` — арендатор существует в конфиге, но на входе неизвестен (`4036`), данные не удаляются |
+| `tenant[].limits.*` | см. `[limits]` | наследуется из `[limits]` | `BSPUSH_TENANT_<n>_LIMITS_*` | поарендное переопределение любого ключа `[limits]` (FR-44) |
+
+### `[store]`, `[bus]`, `[presence]`
+
+| Ключ | Тип | По умолчанию | Переменная окружения | Описание |
+|---|---|---|---|---|
+| `store.driver` | строка: `memory`\|`sqlite`\|`redis`\|`mysql`\|`postgres` | `"sqlite"` | `BSPUSH_STORE_DRIVER` | драйвер порта Store |
+| `store.dsn` | строка | `""` | `BSPUSH_STORE_DSN` | строка подключения; формат зависит от `driver`, см. таблицу ниже |
+| `bus.driver` | строка: `local`\|`redis` | `"local"` | `BSPUSH_BUS_DRIVER` | драйвер порта Bus |
+| `bus.dsn` | строка | `""` | `BSPUSH_BUS_DSN` | строка подключения; не используется при `driver = "local"` |
+| `presence.driver` | строка: `memory`\|`redis`\|`sql` | `"memory"` | `BSPUSH_PRESENCE_DRIVER` | драйвер порта Presence |
+| `presence.dsn` | строка | `""` | `BSPUSH_PRESENCE_DSN` | строка подключения; при `driver = "sql"` диалект СУБД определяется по DSN |
+
+Формат `dsn` по драйверу:
+
+| Драйвер | Формат `dsn` | Пример |
+|---|---|---|
+| `memory` (Store, Presence) | не используется | — |
+| `local` (Bus) | не используется | — |
+| `sqlite` (Store) | путь к файлу (`modernc.org/sqlite`) | `/var/lib/bsetup-pushd/store.db` |
+| `redis` (Store, Bus, Presence) | Redis URL | `redis://user:pass@host:6379/0` |
+| `mysql` (Store) | DSN `go-sql-driver/mysql` | `user:pass@tcp(host:3306)/dbname?parseTime=true` |
+| `postgres` (Store) | DSN `pgx` (через `pgx/v5/stdlib`) | `postgres://user:pass@host:5432/dbname?sslmode=require` |
+| `sql` (только Presence) | как `mysql`/`postgres`/`sqlite` — диалект по DSN: `postgres://` → PostgreSQL, `mysql://` или вид `user:pass@tcp(...)` → MySQL, иначе — путь к файлу SQLite | `postgres://user:pass@host:5432/dbname` |
+
+### `[limits]`
+
+| Ключ | Тип | По умолчанию | Переменная окружения | Описание |
+|---|---|---|---|---|
+| `limits.max_payload` | целое (байты) | `1048576` | `BSPUSH_LIMITS_MAX_PAYLOAD` | тело запроса больше — `413` (FR-20) |
+| `limits.max_messages_per_request` | целое | `100` | `BSPUSH_LIMITS_MAX_MESSAGES_PER_REQUEST` | превышение — `4016`; лимит на `RequestBatch` целиком, не на отдельный `Request` (FR-34) |
+| `limits.max_channels_per_request` | целое | `100` | `BSPUSH_LIMITS_MAX_CHANNELS_PER_REQUEST` | превышение — `4018`; лимит на батч целиком (FR-34) |
+| `limits.max_conn_per_channel` | целое | `100` | `BSPUSH_LIMITS_MAX_CONN_PER_CHANNEL` | превышение закрывает самую старую связь канала; проверяется только для каналов с публичной частью (FR-35) |
+| `limits.message_ttl` | duration | `"24h"` | `BSPUSH_LIMITS_MESSAGE_TTL` | верхняя граница `expiry` сообщения (FR-29)¹ |
+| `limits.channel_ttl` | duration | `"24h"` | `BSPUSH_LIMITS_CHANNEL_TTL` | TTL индекса канала в Store; продлевается активностью, переписка не обрывает историю целиком (`ADR-0008`) — горизонт, который вычищает фоновый сборщик мусора, отдельно задаёт `message_ttl` |
+| `limits.online_ttl` | duration | `"120s"` | `BSPUSH_LIMITS_ONLINE_TTL` | TTL метки присутствия в Presence²; итоговый TTL записи — сумма с `online_delta` |
+| `limits.online_delta` | duration | `"10s"` | `BSPUSH_LIMITS_ONLINE_DELTA` | добавка к `online_ttl`: итоговый TTL метки присутствия = `online_ttl + online_delta` = 130 секунд при умолчаниях, как в оригинале² |
+| `limits.rate_limit_enabled` | булево | `false` | `BSPUSH_LIMITS_RATE_LIMIT_ENABLED` | включает ограничение частоты запросов на маршрутах публикации и подписки (FR-36, `ADR-0018`) |
+| `limits.rate_limit_pub_rps` | целое | `0` | `BSPUSH_LIMITS_RATE_LIMIT_PUB_RPS` | устойчивая скорость, запросов/с на пару (арендатор, адрес клиента) для маршрута публикации (`paths.pub`, доверенный, внутренний); без эффекта при `rate_limit_enabled = false` |
+| `limits.rate_limit_pub_burst` | целое | `0` | `BSPUSH_LIMITS_RATE_LIMIT_PUB_BURST` | размер всплеска token bucket для `paths.pub`; превышение — код `4029` → HTTP `429` (FR-25) |
+| `limits.rate_limit_sub_rps` | целое | `0` | `BSPUSH_LIMITS_RATE_LIMIT_SUB_RPS` | устойчивая скорость для маршрутов, обращённых к браузеру (`paths.sub`/`paths.subws` и `paths.rest`); без эффекта при `rate_limit_enabled = false` |
+| `limits.rate_limit_sub_burst` | целое | `0` | `BSPUSH_LIMITS_RATE_LIMIT_SUB_BURST` | размер всплеска token bucket для `paths.sub`/`paths.subws` и `paths.rest`; превышение — код `4029` → HTTP `429` (FR-25) |
+
+¹ В FR-29 предел упомянут как `storage.message_ttl` — там имеется в виду настройка, а не отдельная
+секция конфига: `[store]` в TOML-схеме `bsetup-pushd` содержит только `driver` и `dsn` (см. выше), сам
+лимит логически относится к `[limits]`, откуда его при желании переопределяет и `tenant[].limits`.
+
+² Не путать с фиксированным интервалом WebSocket-ping (тоже 120 секунд, но не настраивается — см.
+«Общие соглашения» выше): `online_ttl` — параметр записи в Presence, а не сам итоговый TTL; `ping` —
+протокольная механика транспорта, не связанная с TTL записи присутствия вовсе.
+
+### `[log]`
+
+| Ключ | Тип | По умолчанию | Переменная окружения | Описание |
+|---|---|---|---|---|
+| `log.level` | строка: `debug`\|`info`\|`warn`\|`error` | `"info"` | `BSPUSH_LOG_LEVEL` | уровень `log/slog` |
+| `log.format` | строка: `text`\|`json` | `"json"` | `BSPUSH_LOG_FORMAT` | `text` — для разработки, `json` — для прод (`architecture.md`, §10) |
+| `log.file` | строка (путь) | `""` | `BSPUSH_LOG_FILE` | путь файла лога; пусто — только `stdout`. На заданный путь опирается поставка с `logrotate` (см. `deployment.md`) |
+
+### `[observability]`
+
+| Ключ | Тип | По умолчанию | Переменная окружения | Описание |
+|---|---|---|---|---|
+| `observability.address` | строка `host:port` | `"127.0.0.1:9090"` | `BSPUSH_OBSERVABILITY_ADDRESS` | адрес для `/metrics`, `/healthz`, `/readyz` и (если включён) `/debug/pprof/`; отдельно от `[[listener]]` |
+| `observability.pprof_enabled` | булево | `false` | `BSPUSH_OBSERVABILITY_PPROF_ENABLED` | включает `/debug/pprof/` на `observability.address` (`architecture.md`, §10) |
+| `observability.pprof_allow` | список CIDR | `["127.0.0.1/32", "::1/128"]` | `BSPUSH_OBSERVABILITY_PPROF_ALLOW` | сети, которым разрешён доступ к `/debug/pprof/`; сопоставление по сети, а не подстроке (`ADR-0015`) — без этого списка `pprof_enabled = true` открывает дампы кучи и стеков любому, кто достучится до `observability.address` |
+
+## 6. Переменные окружения
+
+**Вывод имени.** `BSPUSH_` + путь ключа в верхнем регистре, где каждая точка (переход к вложенной
+таблице) заменяется на `_`; сегменты пути, уже написанные через `_` (snake_case), подчёркивание
+сохраняют как есть. Элемент массива таблиц (`[[listener]]`, `[[tenant]]`) адресуется числовым индексом
+на месте имени массива, считая от 0 в порядке объявления в файле.
+
+| Путь ключа | Переменная окружения |
+|---|---|
+| `server.mode` | `BSPUSH_SERVER_MODE` |
+| `store.driver` | `BSPUSH_STORE_DRIVER` |
+| `limits.max_payload` | `BSPUSH_LIMITS_MAX_PAYLOAD` |
+| `listener[0].address` | `BSPUSH_LISTENER_0_ADDRESS` |
+| `listener[2].tls.cert_file` | `BSPUSH_LISTENER_2_TLS_CERT_FILE` |
+| `tenant[1].limits.channel_ttl` | `BSPUSH_TENANT_1_LIMITS_CHANNEL_TTL` |
+| `security.key` | `BSPUSH_SECURITY_KEY` (плюс алиас `BX_PUSH_SECURITY_KEY`, см. ниже) |
+
+Списки-скаляры (`routes`, `hosts`, `trusted_proxies`) в переменной — строка со значениями через
+запятую без пробелов: `BSPUSH_LISTENER_0_ROUTES=sub,pub,rest,stat`.
+
+Через переменные окружения переопределяются только уже объявленные в файле элементы `[[listener]]` и
+`[[tenant]]`, по индексу. Добавить или убрать элемент массива через env нельзя — количество слушателей
+и арендаторов всегда определяет файл; переменная с индексом за пределами объявленного массива
+игнорируется.
+
+**Приоритет**, от низшего к высшему:
+
+1. Умолчание схемы — значения из таблиц §5.
+2. Умолчание пресета `server.mode` — только для `store.driver`, `bus.driver`, `presence.driver`, и
+   только если они не заданы в файле явно (`architecture.md`, §3.1).
+3. Значение из TOML-файла.
+4. Переменная `BSPUSH_<ПУТЬ>`.
+
+Для `security.key` есть добавочный слой: `BX_PUSH_SECURITY_KEY` перекрывает файл (слой 3), но
+проигрывает `BSPUSH_SECURITY_KEY` (слой 4), если заданы оба — итоговый порядок для этого одного ключа:
+умолчание схемы (`""`) < файл < `BX_PUSH_SECURITY_KEY` < `BSPUSH_SECURITY_KEY`. На практике эти два
+источника не пересекаются: `BX_PUSH_SECURITY_KEY` выставляет bitrix-env при установке портала,
+`BSPUSH_SECURITY_KEY` — тот же общий механизм переопределения, что и у любого другого ключа; оба
+принимаются одновременно, чтобы не ломать уже развёрнутые bitrix-env-инсталляции при появлении общего
+префикса `BSPUSH_`.
+
+## 7. Допустимые сочетания драйверов
+
+### Сочетания по режимам
+
+| `server.mode` | `store.driver` | `bus.driver` | `presence.driver` | Когда |
+|---|---|---|---|---|
+| `standalone` | `sqlite` | `local` | `memory` | низкая нагрузка, ноль внешних сервисов |
+| `single` | `sqlite` \| `mysql` \| `postgres` \| `redis` | `redis` | `redis` \| `sql` | один инстанс, инфраструктура уже есть |
+| `cluster` | `mysql` \| `postgres` \| `redis` | `redis` | `redis` \| `sql` | несколько инстансов |
+
+«`sql`» в столбце `presence.driver` — реальное имя драйвера, диалект СУБД определяется по DSN
+(`postgres://` или `mysql://`/`user:pass@tcp(...)` → PostgreSQL/MySQL, иначе — путь к файлу SQLite).
+У `store.driver` литерала `sql` нет — там драйверы называются напрямую (`mysql`, `postgres`,
+`sqlite`); в `architecture.md`, §3.1 «`sql`» в строках `single`/`cluster` для Store — обобщение
+`mysql` и `postgres`, а не отдельное значение конфига.
+
+Любой драйвер можно задать точечно поверх пресета — режим лишь подставляет умолчания для трёх ключей
+драйверов, когда они не заданы явно.
+
+### Валидатор отклоняет (жёсткая ошибка при старте)
+
+| Условие | Причина |
+|---|---|
+| `server.mode = "cluster"` и `store.driver` ∈ `{sqlite, memory}` | история не реплицируется между узлами — у каждого своя |
+| `server.mode = "cluster"` и `bus.driver = "local"` | публикация с одного узла не достигает подписчиков на других — нарушение FR-37 |
+| `server.mode = "cluster"` и `presence.driver = "memory"` | `/server-stat/` и `channelStats` видят только свой процесс — некорректно при нескольких инстансах |
+| `security.key = ""` и массив `[[tenant]]` пуст | работоспособная конфигурация без ключа подписи невозможна (NFR-18, ADR-0006) |
+| `[[tenant]]` с пустым `key` | арендатор не может проверить ни одной подписи |
+| два `[[tenant]]` с одинаковым `id` | нарушает изоляцию по `tenant_id` (FR-43) |
+| два `[[tenant]]` с пересекающимся `hosts` или одинаковым непустым `client_id` | арендатор запроса не может быть определён однозначно (FR-41) |
+| `tenants.source` ∈ `{sql, both}` и `tenants.dsn = ""` | источник БД включён, но подключаться некуда |
+| пустой `dsn` при драйвере, которому он необходим (`sqlite`\|`mysql`\|`postgres`\|`redis` — Store; `redis` — Bus; `redis`\|`sql` — Presence) | без строки подключения драйвер не может открыть соединение |
+| `[[listener]]` с `routes = []` | слушатель не обслуживает ни одного запроса |
+| `listener[].routes` содержит значение вне `{sub, pub, rest, stat}` | опечатка, а не поддерживаемый маршрут |
+| два `[[listener]]` с одинаковым `address` | конфликт биндинга при старте |
+| `listener[].tls` задан частично (только `cert_file` или только `key_file`) | TLS требует оба файла сразу |
+| `observability.address` совпадает с адресом любого `[[listener]]` | конфликт биндинга при старте |
+
+### Валидатор предупреждает (сообщается через `config`/`inspect`, старт не блокируется)
+
+| Условие | Причина |
+|---|---|
+| `store.driver` ∈ `{sqlite, memory}` и `bus.driver = "redis"` | история останется локальной для инстанса — межинстансная шина есть, читать историю с других узлов нечем (`architecture.md`, §3.1) |
+| `server.mode = "single"` и `store.driver = "memory"` | режим предполагает постоянную инфраструктуру, а данные не переживут перезапуск процесса |
+| `server.mode` ∈ `{standalone, single}` и `bus.driver = "redis"` при единственном объявленном инстансе | внешняя шина не даёт выигрыша при одном процессе — не ошибка, совместимо с последующим переходом на `cluster` без смены конфигурации шины |
+| `server.mode = "single"` и `presence.driver = "memory"` | не соответствует смыслу режима («инфраструктура уже есть»), но корректно для одного процесса |
+| `limits.rate_limit_pub_rps > 0` или `limits.rate_limit_sub_rps > 0` при `limits.rate_limit_enabled = false` | значение задано, но проигнорировано, пока `rate_limit_enabled` не выставлен явно |
+| `security.test_key` совпадает с `security.key` или ключом любого `[[tenant]]` | диагностический трафик неотличим от боевого в логах и учитывается в статистике арендатора |
+
+## 8. Соответствие настройкам pull в `.settings.php`
+
+Модуль `pull` настраивается на уровне D7-ядра одной инсталляции Bitrix (`pull.value.*` в
+`.settings.php` конкретного портала), тогда как один процесс `bsetup-pushd` обслуживает несколько
+таких инсталляций (`architecture.md`, §5). Соответствие поэтому не «ключ в ключ на весь конфиг», а
+«ключ `.settings.php` одного портала — атрибуты одного элемента `[[tenant]]`»: каждый портал хранит
+свой `signature_key`, который переносится в `[[tenant]].key` с `hosts`, содержащим `Host` этого
+портала. Перенос ручной — импорт конфигурации оригинала не делается.
+
+| `pull.value.*` в `.settings.php` | Пример значения | Ключ `bsetup-pushd` | Комментарий |
+|---|---|---|---|
+| `signature_key` | секретная строка | `[[tenant]].key` этого портала (или `security.key`, если арендаторов нет) | тот же секрет, байты строки как есть, без hex-декодирования (FR-04) |
+| `signature_algo` | `'sha1'` | `[[tenant]].algo` (или `security.algo`) | умолчания совпадают (`sha1`) |
+| `path_to_listener` | `'http://portal.example.com/bitrix/sub/'` | `paths.sub` + адрес `[[listener]]` с `sub` в `routes` | `.settings.php` хранит полный URL (схема + хост + путь); `paths.*` у `bsetup-pushd` — только путь, хост и схему даёт nginx или адрес слушателя |
+| `path_to_websocket` / `path_to_websocket_secure` | `'ws://portal.example.com/bitrix/subws/'` / `'wss://...'` | `paths.subws` + адрес `[[listener]]` с `sub` в `routes` | тот же слушатель, что и `path_to_listener` — маршрут `sub` регистрирует оба пути разом (§5); `_secure` отличается только схемой, TLS даёт `[[listener]].tls` |
+| `path_to_publish` | `'http://portal.example.com/bitrix/pub/'` | `paths.pub` + адрес `[[listener]]` с `pub` в `routes` | доверенный маршрут публикации, вызывается PHP-бэкендом (FR-08) |
+| `path_to_publish_web` / `path_to_publish_web_secure` | `'http://portal.example.com/bitrix/rest/'` / `'https://...'` | `paths.rest` + адрес `[[listener]]` с `rest` в `routes` | REST-маршрут, обращённый к браузеру, недоверенный (FR-08) |
+| `path_to_mobile_listener` / `path_to_mobile_listener_secure` | `'http://portal.example.com/bitrix/mobile/'` / `'https://...'` | — нет соответствия | слушатель мобильных push-уведомлений (мост к GCM/APNS) оригинала; `bsetup-pushd` мобильные push не реализует, маршрута нет |
+| `nginx_version` | `'4'` | — нет отдельного ключа, но подтверждает совместимость | несмотря на имя, это версия ПРОТОКОЛА модуля `pull`, а не версия nginx; `bsetup-pushd` реализует протокол v4, поэтому ожидаемое здесь значение — `'4'` |
+| `nginx` | `'Y'` / `'N'` | — нет соответствия | флаг «Bitrix управляет конфигом nginx автоматически»; для топологии bitrix-env (`proxy_pass` на порты 8010–9011) этот механизм не используется |
+| `nginx_command_per_hit` | например, `'100'` | `limits.max_messages_per_request` | сколько сообщений PHP укладывает в один запрос публикации |
+
+`nginx` относится к эпохе, когда long-polling и WebSocket обслуживал сам nginx через
+`nginx_http_push_module`, а Bitrix перегенерировал и перезагружал его конфиг. И оригинальный
+Node-сервер, и `bsetup-pushd` работают как отдельный процесс за статичным `proxy_pass`-конфигом nginx —
+этот ключ `.settings.php` читает только сам PHP-модуль, `bsetup-pushd` его не использует и аналога не
+заводит.
+
+`register-client` (динамическая регистрация арендатора, часть `cloudMode`) не реализуется — настройки
+облачной регистрации в `.settings.php` роли не играют. `[[tenant]].client_id` в `bsetup-pushd` — не то
+же самое: это статическое значение, которое оператор прописывает заранее для порталов, передающих
+`?clientId=...` в запросах; для типовой инсталляции (один портал — один арендатор) он не нужен вовсе,
+арендатор определяется по заголовку `Host`.
+
+`security.test_key` соответствия в `.settings.php` не имеет — это диагностический ключ самого
+`bsetup-pushd`, аналог `debug.testConnectionKey` оригинала (см. §5, `[security]`): запрос или
+WebSocket-соединение, подписанное этим ключом вместо ключа арендатора, помечается диагностическим, и
+для него подавляется запись в лог отказа по превышению `limits.max_payload`. Настраивается на стороне
+`bsetup-pushd` независимо от портала и не привязан ни к одному `[[tenant]]`.

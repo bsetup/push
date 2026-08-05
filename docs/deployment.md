@@ -1,0 +1,737 @@
+# Развёртывание и интеграция
+
+Документ описывает установку `bsetup-pushd`, три сценария развёртывания, поставку (systemd, Docker,
+DEB), интеграцию с nginx и PHP-модулем pull, порядок замены работающего оригинала и эксплуатацию.
+Архитектура и границы совместимости — в [`architecture.md`](architecture.md), проверяемые требования —
+в [`requirements.md`](requirements.md), внешний контракт до байта — в `compatibility.md`. Факты об
+устройстве целевой среды (bitrix-env) взяты из исследования оригинала и его окружения.
+
+## 1. Три сценария развёртывания
+
+Три режима конфига (`standalone` | `single` | `cluster`, [architecture.md §3.1](architecture.md))
+дают три сценария на местности. Выбор режима не меняет ни маршруты, ни поведение, видимое клиенту, —
+только состав драйверов Store/Bus/Presence.
+
+| Сценарий | Store | Bus | Presence | Внешние сервисы | Процессов |
+|---|---|---|---|---|---|
+| Standalone на одной машине | sqlite | local | memory | нет | 1 |
+| Один инстанс с внешней инфраструктурой | sqlite \| sql \| redis | redis | redis \| sql | Redis и/или СУБД (уже есть) | 1 |
+| Кластер | redis \| sql | redis | redis \| sql | Redis и/или СУБД | N |
+
+### 1.1. Standalone на одной машине
+
+Ставится только сам `bsetup-pushd` — ни Redis, ни отдельная СУБД не нужны. Пресет `standalone`
+хранит историю в файле sqlite, доставляет сообщения через общий для процесса `hub` (порт `Bus`
+работает как `local`, то есть фактически не задействован — все слушатели процесса делят одну память),
+присутствие держит в памяти.
+
+Настраивается: `[[listener]]` — в дефолтной поставке один слушатель со всеми маршрутами
+(`sub`, `pub`, `rest`, `stat`); `[security].key`; путь к файлу sqlite; при нескольких порталах на
+одном процессе — секции `[[tenant]]`, иначе арендатор один, неявный `default`
+([architecture.md §5](architecture.md)).
+
+Достаточно для одного портала на одной машине без внешней инфраструктуры. Планка в 10 000
+одновременных WebSocket-соединений на инстанс (NFR-23) от выбора Store/Bus/Presence не зависит —
+sqlite ограничивает не число соединений, а темп записи истории. Ограничения сценария: процесс не
+переживает потерю машины, и масштабировать его горизонтально нельзя — `Bus=local` не видит других
+инстансов, а `sqlite`-файл не шарится между хостами. nginx перед процессом не обязателен (слушатель
+поддерживает TLS напрямую), но в связке с существующим порталом обычно уже есть общий nginx-vhost, и
+проще завести туда ещё несколько `location` (раздел 5), чем городить второй TLS-терминатор.
+
+### 1.2. Один инстанс с внешней инфраструктурой
+
+Ставится один процесс `bsetup-pushd`; Redis и/или СУБД этим проектом не разворачиваются —
+предполагается, что они уже есть (например, тот же Redis, который bitrix-env поднимает для портала).
+Это типовой сценарий прямой замены оригинала: один процесс на месте пяти Node-процессов, тот же Redis.
+
+Пресет `single` фиксирует `bus.driver = "redis"` (даже при одном инстансе — задел на добавление
+второго без смены конфига Bus), `store.driver` и `presence.driver` — на выбор `redis` или `sql`
+(`sqlite` для Store тоже допустим, если история не должна пережить потерю Redis отдельно от
+процесса). Настраивается `bus.dsn` (Redis URL) и `store.dsn`/`presence.dsn` (Redis URL либо DSN
+СУБД), плюс то же, что в standalone.
+
+Изнутри одного процесса `Bus`, строго говоря, не обязателен — рассылка идёт через общий `hub`
+независимо от того, на какой из пяти слушателей пришло соединение (`hub` процесс-широкий,
+[architecture.md §3](architecture.md)). Пресет `single` включает `Bus=redis` по умолчанию не потому,
+что это нужно для корректности при одном инстансе, а чтобы добавление второго инстанса позже не
+требовало трогать конфиг Bus.
+
+Достаточно, когда одного процесса хватает по нагрузке, но истории/присутствию нужна устойчивость к
+рестарту процесса без диска, либо когда за данными хочет наблюдать что-то ещё, кроме самого процесса
+(`inspect` с другой машины, раздел 8).
+
+### 1.3. Кластер
+
+Ставится N процессов `bsetup-pushd`, возможно на разных машинах, за общим Redis и/или СУБД; перед
+ними — nginx с upstream-списком на все инстансы. Пресет `cluster` запрещает `sqlite` и `memory` в
+`Store` — валидатор конфига отклоняет такое сочетание, поскольку история и присутствие обязаны быть
+видны всем инстансам одинаково.
+
+Настраивается на каждом инстансе: одинаковые `store.dsn`/`bus.dsn`/`presence.dsn`, свой набор
+`[[listener]]` (если процессы на одной машине делят порты по ролям, как в пресете bitrix-env — 8010, 8011, 8012 под `sub`,
+9010, 9011 под `pub`+`rest`+`stat`, но уже как N отдельных процессов, а не один); в nginx —
+расширенный upstream-список.
+
+Достаточно, когда одного процесса не хватает по нагрузке (выше практического потолка на машину) или
+нужна отказоустойчивость по машинам. Пресет bitrix-env с пятью портами сам по себе кластера не
+требует: пять портов на одном процессе (сценарий 1.2) и пять портов на пяти процессах (этот сценарий)
+дают внешне одинаковую топологию для nginx — разница только в том, переживает ли обслуживание порта
+потерю одного процесса.
+
+## 2. Установка бинаря и systemd-юнит
+
+### 2.1. Раскладка путей
+
+| Путь | Назначение | Владелец | Права |
+|---|---|---|---|
+| `/usr/bin/bsetup-pushd` | статический бинарь | `root:root` | `0755` |
+| `/etc/bsetup-pushd/config.toml` | основной конфиг (содержит `security.key`) | `root:bsetup-push` | `0640` |
+| `/usr/share/bsetup-pushd/examples/*.toml` | пресеты для копирования (`standalone.toml`, `single.toml`, `cluster.toml`, `bitrix-env.toml`, `dev.toml`) | `root:root` | `0755` |
+| `/etc/default/bsetup-pushd` | `EnvironmentFile` — `BSPUSH_*` и `BX_PUSH_SECURITY_KEY` | `root:bsetup-push` | `0640` |
+| `/var/lib/bsetup-pushd/store.db` | файл sqlite (режимы с `store.driver = "sqlite"`); при табличном источнике арендаторов — там же таблица `tenant` | `bsetup-push:bsetup-push` | `0640` |
+| `/var/log/bsetup-pushd/` | файловые логи, только если явно включён файловый sink | `bsetup-push:bsetup-push` | `0750` |
+
+По умолчанию логи идут в stdout и уходят в journald (`journalctl -u bsetup-pushd`) — отдельный
+файловый каталог не используется, пока администратор сам не включит файловый sink в конфиге.
+
+### 2.2. Пример конфигурации
+
+```toml
+[server]
+mode = "standalone"
+instance_suffix = ""
+read_header_timeout = "5s"
+idle_timeout = "120s"
+max_header_bytes = 1048576
+shutdown_delay = "5s"
+shutdown_timeout = "30s"
+
+[[listener]]
+address = ":8000"
+routes  = ["sub", "pub", "rest", "stat"]
+
+[paths]
+sub   = "/bitrix/sub/"
+subws = "/bitrix/subws/"
+pub   = "/bitrix/pub/"
+rest  = "/bitrix/rest/"
+stat  = "/server-stat/"
+
+[security]
+key             = "замени-на-длинный-случайный-секрет"
+algo            = "sha1"
+trusted_proxies = []
+test_key        = ""
+
+[store]
+driver = "sqlite"
+dsn    = "/var/lib/bsetup-pushd/store.db"
+
+[bus]
+driver = "local"
+dsn    = ""
+
+[presence]
+driver = "memory"
+dsn    = ""
+
+[limits]
+max_payload              = 1048576
+max_messages_per_request = 100
+max_channels_per_request = 100
+max_conn_per_channel     = 100
+message_ttl              = "24h"
+channel_ttl              = "24h"
+online_ttl               = "120s"
+rate_limit_enabled       = false
+rate_limit_rps           = 0
+rate_limit_burst         = 0
+
+[log]
+level  = "info"
+format = "json"
+
+[observability]
+address       = "127.0.0.1:9090"   # /metrics, /healthz, /readyz — вне списка [[listener]], наружу не проксируется
+pprof_enabled = false
+```
+
+`/healthz`, `/readyz` и `/metrics` обслуживаются отдельным адресом `[observability]`, а не одним из
+`[[listener]]`: маршруты `sub`/`pub`/`rest`/`stat` — это внешний контракт, а здоровье и метрики —
+эксплуатационная надстройка ([architecture.md §10](architecture.md)). По умолчанию адрес
+loopback-only, наружу через nginx не пробрасывается.
+
+### 2.3. systemd-юнит
+
+```ini
+# /usr/lib/systemd/system/bsetup-pushd.service
+# Юнит DEB-пакета ставится сюда, а не в /lib/systemd/system/: в Debian 13
+# /lib — симлинк на /usr/lib (слияние /usr, DEP17), и пакеты обязаны класть
+# юниты в канонический путь под /usr.
+[Unit]
+Description=bsetup-pushd — push-сервер, совместимый по внешнему интерфейсу с bx-push-server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bsetup-pushd
+Group=bsetup-pushd
+SyslogIdentifier=bsetup-pushd
+
+EnvironmentFile=-/etc/default/bsetup-pushd
+Environment=GOMEMLIMIT=450MiB
+
+ExecStartPre=/usr/bin/bsetup-pushd config -config /etc/bsetup-pushd/config.toml
+ExecStart=/usr/bin/bsetup-pushd serve -config /etc/bsetup-pushd/config.toml
+
+Restart=always
+RestartSec=2
+
+LimitNOFILE=1048576
+
+StateDirectory=bsetup-pushd
+StateDirectoryMode=0750
+LogsDirectory=bsetup-pushd
+LogsDirectoryMode=0750
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/bsetup-pushd /var/log/bsetup-pushd
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Один бинарник — один процесс — один юнит `Type=simple`: супервизор поверх systemd не нужен, в
+отличие от оригинала, где systemd лишь дёргал bash-скрипт `push-server-multi`, а тот руками разбирал
+`ps -ef` в поисках PID запущенных им же процессов.
+`ExecStartPre` прогоняет `config` (FR-49) до старта: неверный конфиг — это отказ юнита с
+понятным логом, а не сервер, упавший на первом запросе.
+
+`LimitNOFILE=1048576` — с запасом выше планки в 10 000 одновременных WS-соединений (NFR-23): каждое
+соединение — один файловый дескриптор, плюс слушающие сокеты, плюс пул соединений к Redis/СУБД.
+
+`GOMEMLIMIT` — мягкий предел кучи для сборщика мусора Go; ориентир — 85–90% от `MemoryMax` cgroup,
+если он задан отдельной строкой в дроп-ине юнита, либо от физической памяти хоста. Без него ГК может
+довести резидентную память процесса до OOM-killer раньше, чем сработает штатная деградация —
+закрытие медленных писателей при переполнении буфера ([ADR-0005](adr/0005-slow-client.md)). OOM-kill —
+это `SIGKILL` без штатного `SIGTERM`-сценария: без рассылки `SERVER_RESTART` подписчикам и без
+ожидания завершения активных запросов ([ADR-0007](adr/0007-graceful-shutdown.md)).
+
+Все порты по умолчанию непривилегированные (`>1024`), `CAP_NET_BIND_SERVICE` не нужен, `AmbientCapabilities`
+в юните не задаются.
+
+Пользователь `bsetup-push` — системный, без домашнего каталога и шелла:
+
+```bash
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin --user-group bsetup-pushd
+sudo systemctl daemon-reload
+sudo systemctl enable --now bsetup-pushd
+systemctl status bsetup-pushd
+journalctl -u bsetup-pushd -f
+```
+
+## 3. Docker
+
+### 3.1. Образ
+
+```Dockerfile
+# build/package/Dockerfile
+FROM golang:1.26 AS build
+WORKDIR /src
+COPY . .
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath \
+    -ldflags="-s -w -X bsetup-push/internal/version.Version=${VERSION}" \
+    -o /out/bsetup-pushd ./cmd/bsetup-pushd
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/bsetup-pushd /usr/bin/bsetup-pushd
+COPY configs/standalone.toml /etc/bsetup-pushd/config.toml
+ENTRYPOINT ["/usr/bin/bsetup-pushd"]
+CMD ["serve", "-config", "/etc/bsetup-pushd/config.toml"]
+```
+
+Финальный слой — `distroless/static`, а не `scratch`: бинарь статический и без cgo (`modernc.org/sqlite`
+и весь остальной набор библиотек — чистый Go), но при подключении к managed Redis/Postgres с TLS
+нужен набор корневых сертификатов, а `distroless/static` его несёт, оставаясь без шелла и без
+пакетного менеджера. Образ уже запускается непривилегированным пользователем (`nonroot`, uid 65532).
+
+### 3.2. Запуск и тома
+
+```bash
+docker run -d --name bsetup-pushd \
+  -p 8010:8010 -p 9010:9010 \
+  -v /etc/bsetup-pushd/config.toml:/etc/bsetup-pushd/config.toml:ro \
+  -v bsetup-push-data:/var/lib/bsetup-pushd \
+  -e GOMEMLIMIT=450MiB \
+  bsetup-pushd:local
+```
+
+Тома: конфиг всегда bind-mount, read-only. Каталог данных `/var/lib/bsetup-pushd` нужен только когда
+`store.driver = "sqlite"` (сценарии standalone/single) — при `store.driver` ∈ `{redis, mysql, postgres}`
+он не используется, том можно не подключать. Каталог сертификатов TLS — только если `[[listener]]` сам терминирует HTTPS/WSS, что
+типично лишь при развёртывании без nginx перед процессом (раздел 1.1).
+
+### 3.3. compose: standalone
+
+```yaml
+services:
+  push:
+    image: bsetup-pushd:local
+    build: .
+    command: ["serve", "-config", "/etc/bsetup-pushd/config.toml"]
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./configs/standalone.toml:/etc/bsetup-pushd/config.toml:ro
+      - push-data:/var/lib/bsetup-pushd
+    environment:
+      - GOMEMLIMIT=450MiB
+    restart: unless-stopped
+volumes:
+  push-data:
+```
+
+### 3.4. compose: связка с Redis
+
+```yaml
+services:
+  push:
+    image: bsetup-pushd:local
+    build: .
+    command: ["serve", "-config", "/etc/bsetup-pushd/config.toml"]
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./configs/single.toml:/etc/bsetup-pushd/config.toml:ro
+    environment:
+      - BSPUSH_STORE_DSN=redis://redis:6379/0
+      - BSPUSH_BUS_DSN=redis://redis:6379/0
+      - BSPUSH_PRESENCE_DSN=redis://redis:6379/0
+      - GOMEMLIMIT=450MiB
+    depends_on:
+      - redis
+    restart: unless-stopped
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis-data:/data
+    restart: unless-stopped
+volumes:
+  redis-data:
+```
+
+`BSPUSH_STORE_DSN`, `BSPUSH_BUS_DSN` и `BSPUSH_PRESENCE_DSN` переопределяют `store.dsn`, `bus.dsn` и
+`presence.dsn` из конфига — любой скалярный ключ TOML переопределим переменной окружения с префиксом
+`BSPUSH_` (путь ключа в верхнем регистре через `_`: `[store].dsn` → `BSPUSH_STORE_DSN`,
+`[security].key` → `BSPUSH_SECURITY_KEY`). Элементы повторяющихся блоков `[[listener]]` и `[[tenant]]`
+переопределяются по индексу, считая от 0 в порядке объявления в файле: `BSPUSH_LISTENER_0_ADDRESS`,
+`BSPUSH_TENANT_1_KEY`. Добавить или убрать элемент массива через переменные окружения нельзя — их
+количество всегда определяет файл.
+
+## 4. Пакеты DEB для Debian 12 и 13
+
+| Файл в пакете | Путь | Роль |
+|---|---|---|
+| бинарь | `/usr/bin/bsetup-pushd` | сам сервер, статический |
+| юнит | `/usr/lib/systemd/system/bsetup-pushd.service` | из раздела 2.3 |
+| conffile | `/etc/bsetup-pushd/config.toml` | дефолт — копия `standalone.toml`, при апгрейде не перезаписывается |
+| conffile | `/etc/default/bsetup-pushd` | пустой шаблон под `BSPUSH_*`/`BX_PUSH_SECURITY_KEY` |
+| пресеты | `/usr/share/bsetup-pushd/examples/*.toml` | справочные копии `single.toml`, `cluster.toml`, `bitrix-env.toml`, `dev.toml` |
+| logrotate | `/etc/logrotate.d/bsetup-pushd` | только для файлового sink, см. ниже |
+| лицензия | `/usr/share/doc/bsetup-pushd/copyright` | текст MIT |
+
+`Depends:` только `adduser` (нужен postinst-скрипту) — больше ничего. Бинарь собран с
+`CGO_ENABLED=0`: ни `libsqlite3`, ни клиентских библиотек СУБД, ни какого-либо динамического
+рантайма, кроме ядра ОС. Это прямая противоположность оригиналу: `%post` его RPM вызывает
+`npm install --omit=dev`, то есть зависимости Node тянутся из сети **на боевой машине в момент
+установки** — на изолированном от интернета
+проде это либо отдельный шаг подготовки зеркала npm, либо установка не проходит вовсе. У DEB-пакета
+`bsetup-pushd` устанавливать заведомо нечего, кроме файлов из самого пакета (NFR-28); `postinst`
+создаёт системного пользователя `bsetup-push` и каталоги `/var/lib/bsetup-pushd`,
+`/var/log/bsetup-pushd` с нужными правами — и на этом останавливается. Ключ подписи он не
+генерирует и не подставляет никуда сам: в топологии bitrix-env ключ портала уже задан переменной
+`BX_PUSH_SECURITY_KEY`, которую выставляет сам bitrix-env (раздел 6.2), и случайное значение,
+молча дописанное `postinst` поверх пустого `security.key`, либо было бы тут же перекрыто (без вреда,
+но и без смысла), либо — при установке без bitrix-env — тихо создало бы работающий, но ни с одним
+порталом не совпадающий ключ: сервер стартовал бы и отвечал `4010`/`4021` на все подписи без единого
+сообщения о причине. Вместо этого `postinst` печатает в вывод инструкцию: задать `security.key` в
+`/etc/bsetup-pushd/config.toml` вручную либо выставить `BSPUSH_SECURITY_KEY`/`BX_PUSH_SECURITY_KEY`
+в `/etc/default/bsetup-pushd`. Сам конфиг `postinst` не правит — `config.toml` conffile, а Debian
+Policy §10.7.3 запрещает maintainer-скриптам его редактировать. Это ровно поведение, которое требует
+[ADR-0006](adr/0006-require-signing-key.md): процесс с пустым `security.key` и без единого
+`[[tenant]]` не стартует, `ExecStartPre` отказывает юнитом с понятным логом ещё до попытки слушать
+порт — забытый ключ обнаруживается сразу, а не первым нерабочим запросом клиента.
+
+`logrotate`-шаблон применяется только когда администратор сам включил файловый sink логов:
+
+```
+# /etc/logrotate.d/bsetup-pushd
+/var/log/bsetup-pushd/*.log {
+    daily
+    rotate 14
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}
+```
+
+`copytruncate`, а не `postrotate`-сигнал: сервер не переоткрывает файл лога по сигналу, поэтому
+безопаснее считать чужим ротатором и мириться с секундной гонкой на подрезании, чем изобретать
+хендлер `SIGHUP`. Дефолтный путь (stdout → journald) от этой гонки свободен вовсе, поэтому он и
+выбран умолчанием.
+
+Один и тот же бинарный артефакт годится для Debian 12 и 13 — у него нет динамических зависимостей,
+которые могли бы разойтись между `bookworm` и `trixie`. Пакеты собираются как два `.deb` из одного
+исходника (`dpkg-buildpackage` с разным `debian/changelog` на дистрибутив), различаются только
+номером ревизии: `bsetup-pushd_1.0.0-1~bookworm1_amd64.deb` и `bsetup-pushd_1.0.0-1~trixie1_amd64.deb`,
+плюс `arm64` для обоих. RPM для el9 пока не делаем.
+
+## 5. Интеграция с nginx
+
+**Маршрут `/bitrix/pub/` обязан быть закрыт от внешней сети.** Публикация — доверенный маршрут
+(FR-08): сервер не требует подписи получателей от того, кто на него пишет, — только длину
+идентификатора канала (FR-11). Это осознанный выбор модели доверия, а не дыра: доверие переносится
+на сетевой периметр. Если `/bitrix/pub/` доступен снаружи, кто угодно пишет в любой приватный канал
+без единой подписи — сообщение о заказе, чужой чат, что угодно. Оригинал держал этот маршрут только
+на внутреннем адресе (`<cluster_web_server>:8895`, не на публичном домене вовсе); замена обязана
+повторить это буквально: отдельный `server`-блок на внутреннем интерфейсе/адресе плюс `allow`/`deny`
+по CIDR ([NFR-20](requirements.md), [NFR-21](requirements.md)) — оба рубежа одновременно, не один
+вместо другого. Маршрут публикации защищён исключительно этой сетевой изоляцией; второго рубежа на
+уровне самого приложения нет и не нужно. `[security].trusted_proxies` к этой защите отношения не
+имеет: это список сетей обратных прокси, которым сервер доверяет заголовку
+`X-Forwarded-For`/`X-Real-IP` при определении адреса клиента для логов, метрик и рейт-лимита, — а не
+список источников, допущенных к публикации.
+
+```nginx
+# http { ... }
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+upstream push_sub {
+    ip_hash;
+    keepalive 1024;
+    server 127.0.0.1:8010;
+    server 127.0.0.1:8011;
+    server 127.0.0.1:8012;
+}
+
+upstream push_pub {
+    keepalive 1024;
+    server 127.0.0.1:9010;
+    server 127.0.0.1:9011;
+}
+```
+
+```nginx
+# внешний server-блок портала (TLS-домен)
+location ^~ /bitrix/subws/ {
+    proxy_pass http://push_sub;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_set_header Host $host;
+    proxy_max_temp_file_size 0;
+    proxy_read_timeout 43800s;   # долгоживущий WS; сервер сам пингует раз в 120с
+    proxy_send_timeout 43800s;
+}
+
+location ^~ /bitrix/sub/ {
+    rewrite ^/bitrix/sub/(.*)$ /bitrix/subws/$1 break;
+    proxy_pass http://push_sub;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_max_temp_file_size 0;
+    proxy_read_timeout 60s;      # long-polling: сервер сам не держит дольше 40с (FR-13)
+}
+
+location ^~ /bitrix/rest/ {
+    proxy_pass http://push_pub;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_read_timeout 10s;
+}
+
+location = /server-stat/ {
+    proxy_pass http://push_pub;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    access_log off;
+}
+```
+
+Мобильные клиенты (`pull.value.path_to_mobile_listener`/`path_to_mobile_listener_secure`, раздел 6)
+подключаются не по пути внутри домена портала, а на отдельные голые `host:port` — без них мобильные
+приложения молча остаются без push, обычный `/bitrix/subws/` их протокол не задействует:
+
+```nginx
+server {
+    listen 8893;
+    server_name _;
+
+    location / {
+        proxy_pass http://push_sub/bitrix/subws/;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_max_temp_file_size 0;
+        proxy_read_timeout 43800s;
+        proxy_send_timeout 43800s;
+    }
+}
+
+server {
+    listen 8894 ssl;
+    server_name _;
+
+    ssl_certificate     /etc/nginx/tls/portal.example.com.crt;
+    ssl_certificate_key /etc/nginx/tls/portal.example.com.key;
+
+    location / {
+        proxy_pass http://push_sub/bitrix/subws/;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_max_temp_file_size 0;
+        proxy_read_timeout 43800s;
+        proxy_send_timeout 43800s;
+    }
+}
+```
+
+```nginx
+# внутренний server-блок: только сеть web-узлов портала, наружу не публикуется
+server {
+    listen 10.0.0.5:8895;
+    server_name _;
+
+    location ^~ /bitrix/pub/ {
+        allow 127.0.0.1;
+        allow 10.0.0.0/24;       # сеть web-узлов, не 0.0.0.0/0
+        deny all;
+        proxy_pass http://push_pub;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_ignore_client_abort on;   # PHP не ждёт ответа — см. ниже
+        proxy_read_timeout 5s;
+    }
+}
+```
+
+`/bitrix/sub/` переписывается в `/bitrix/subws/`, а не проксируется напрямую, — но не потому, что
+без rewrite запрос не совпал бы с маршрутом на сервере: слушатель с `sub` в `routes` регистрирует
+сразу оба пути, `paths.sub` (`/bitrix/sub/`) и `paths.subws` (`/bitrix/subws/`), и запрос по
+буквальному `/bitrix/sub/` сервер принял бы и без rewrite. HTTP-маршруты (long-polling) он сравнивает
+по префиксу, WebSocket-апгрейд — точно (FR-15), но оба литеральных пути у него уже есть. `rewrite`
+нужен исключительно ради удобства конфигурации самого nginx: он сводит два внешних URL к одному, к
+которому применяется единый набор директив, и позволяет держать таймауты long-polling и WebSocket в
+двух разных `location` — с разным `proxy_read_timeout`, разной обработкой `Connection`/`Upgrade` —
+вместо того, чтобы различать транспорт внутри одного блока.
+
+`proxy_ignore_client_abort on` на `/bitrix/pub/` — зеркало серверного поведения: ответ `200`
+отдаётся до фактической записи в хранилище, PHP ставит таймаут чтения ответа в одну секунду и сам
+ответ не разбирает ([ADR-0004](adr/0004-unconfirmed-publish.md)). Без этой директивы nginx считал бы
+обрыв соединения клиентом сигналом остановить проксирование, что для fire-and-forget-публикации
+избыточно и может оборвать её раньше, чем сервер успеет прочитать тело.
+
+## 6. Интеграция с PHP-модулем pull
+
+Блок `pull` в `.settings.php` сайта (или общий для всех сайтов, если инсталляция битрикса
+единственная) — с теми же ключами, что ждёт оригинал; значения путей должны указывать на nginx
+из раздела 5, а не на порты сервера напрямую:
+
+```php
+'pull' => array(
+    'value' => array(
+        'path_to_listener'                 => 'http://portal.example.com/bitrix/sub/',
+        'path_to_listener_secure'          => 'https://portal.example.com/bitrix/sub/',
+        'path_to_modern_listener'          => 'http://portal.example.com/bitrix/sub/',
+        'path_to_modern_listener_secure'   => 'https://portal.example.com/bitrix/sub/',
+        'path_to_websocket'                => 'ws://portal.example.com/bitrix/subws/',
+        'path_to_websocket_secure'         => 'wss://portal.example.com/bitrix/subws/',
+        'path_to_mobile_listener'          => 'ws://portal.example.com:8893/',
+        'path_to_mobile_listener_secure'   => 'wss://portal.example.com:8894/',
+        'path_to_publish'                  => 'http://10.0.0.5:8895/bitrix/pub/',
+        'path_to_publish_web'              => 'http://portal.example.com/bitrix/rest/',
+        'path_to_publish_web_secure'       => 'https://portal.example.com/bitrix/rest/',
+        'nginx_version'                    => '4',
+        'nginx_command_per_hit'            => '100',
+        'nginx'                            => 'Y',
+        'nginx_headers'                    => 'N',
+        'push'                             => 'Y',
+        'websocket'                        => 'Y',
+        'signature_key'                    => '<значение security.key сервера>',
+        'signature_algo'                   => 'sha1',
+        'guest'                            => 'N',
+    ),
+),
+```
+
+| Ключ `.settings.php` | Обязан совпадать с | Последствие рассинхрона |
+|---|---|---|
+| `signature_key` | `[security].key` (или ключ конкретного арендатора из `[[tenant]]`, если порталов несколько) | все подписи невалидны, сервер отвечает `4010`/`4021` на всё |
+| `signature_algo` | `[security].algo` (по умолчанию `sha1`) | то же — алгоритм подписи расходится |
+| `nginx_command_per_hit` | `[limits].max_messages_per_request` (по умолчанию `100`) | PHP укладывает в запрос больше сообщений, чем сервер примет батчем; лишнее даёт `4016` |
+| `path_to_publish` | внутренний адрес из раздела 5, не публичный домен | при указании публичного домена маршрут публикации перестаёт быть закрытым — прямое нарушение требования раздела 5 |
+| `nginx_version` | протокол v4 (`'4'`) | значение фиксировано — сервер не реализует v5 (JSON-RPC/JWT) и отвергает запросы с `token=` или `jsonRpc=true` явно, с логом ([ADR-0011](adr/0011-reject-protocol-v5.md)) |
+| `path_to_mobile_listener`/`path_to_mobile_listener_secure` | порты `8893`/`8894` из раздела 5 | не заданы или указывают мимо — мобильные приложения молча остаются без push, симптом виден только по жалобам пользователей мобильного клиента, в логах сервера ничего не выделяется |
+
+`signature_key` — ровно тот же секрет, что в конфиге сервера: **это единственный общий секрет между
+PHP и `bsetup-pushd`**, разойдясь — портал замолкает целиком, без единого доставленного сообщения.
+При нескольких порталах на одном процессе (`[[tenant]]`) у каждого портала свой ключ, и в
+`.settings.php` именно этого портала должен стоять ключ именно его арендатора:
+
+```toml
+[[tenant]]
+id      = "portal-a"
+hosts   = ["portal-a.example.com"]
+key     = "секрет-портала-a"
+algo    = "sha1"
+enabled = true
+# client_id = "..."   # опционально — тогда арендатор определяется по query, а не по Host
+```
+
+Арендатор портала определяется по `clientId` из query, иначе по заголовку `Host` ([architecture.md
+§5](architecture.md)) — при определении по `Host` значение `hosts` тенанта должно включать домен из
+`path_to_listener`/`path_to_publish_web`, иначе сервер отвечает `4036`.
+
+На маршруте `/bitrix/pub/` это работает иначе: `path_to_publish` указывает на внутренний адрес
+слушателя (`http://10.0.0.5:8895/bitrix/pub/` в примере раздела 5), а не на публичный домен портала —
+заголовок `Host` запроса публикации несёт этот внутренний адрес, а не домен ни одного из тенантов, и
+определить арендатора по `Host` на этом маршруте невозможно. При нескольких порталах на одном
+процессе публикацию поэтому нужно либо снабдить `?clientId=<id арендатора>` в `path_to_publish`
+(тогда арендатор определяется по `client_id` тенанта — он проверяется раньше `Host`, см. выше), либо
+развести порталы по отдельным слушателям: свой `[[listener]]` с `pub` в `routes` на арендатора, каждый
+на своём адресе, без общего `push_pub`. Для одного портала на процессе (неявный `default`) вопрос не
+встаёт — выбирать между несколькими арендаторами не из чего.
+
+Для топологии bitrix-env ключ можно не прописывать в `.settings.php` руками вовсе: bitrix-env сам
+экспортирует переменную окружения `BX_PUSH_SECURITY_KEY` — в окружение Apache (через `SetEnv`) и в
+окружение процесса push-сервера. `bsetup-pushd` эту переменную принимает как есть, поверх значения
+`security.key` из файла — но уступает `BSPUSH_SECURITY_KEY`, если задана и она: итоговый приоритет —
+`BSPUSH_SECURITY_KEY` > `BX_PUSH_SECURITY_KEY` > значение из файла > умолчание. В типовой инсталляции
+bitrix-env `BSPUSH_SECURITY_KEY` не выставляется, поэтому именно `BX_PUSH_SECURITY_KEY` и определяет
+итоговый ключ. Если модуль pull портала сам читает `BX_PUSH_SECURITY_KEY` из окружения Apache при
+формировании `signature_key`, обе стороны получают один и тот же ключ без единой ручной правки.
+Явное значение в `.settings.php` — путь для установок без bitrix-env или там, где
+`BX_PUSH_SECURITY_KEY` не выставляется.
+
+## 7. Замена работающего оригинала
+
+Схема хранилища своя ([architecture.md §2.2](architecture.md)), смешанный кластер «Go рядом с Node
+на одном Redis» не поддерживается ([ADR-0001](adr/0001-compatibility-boundary.md)) — замена
+выполняется переключением, а не постепенным вытеснением трафика.
+
+1. **Подготовка.** Установить `bsetup-pushd` (раздел 4), собрать конфиг с теми же портами, что
+   сейчас занимает Node (`8010`–`8012`, `9010`–`9011` в топологии bitrix-env — пресет
+   `bitrix-env.toml`), тем же `security.key` (значение `SECURITY_KEY` из
+   `/etc/sysconfig/push-server-multi`), и Redis — либо тем же (другой `db`-индекс/отдельный сокет,
+   чтобы не путать ключи двух схем при диагностике; коллизии по именам ключей нет, но раздельность
+   упрощает откат), либо отдельным экземпляром. Проверить конфиг без запуска:
+   `bsetup-pushd config -config /etc/bsetup-pushd/bitrix-env.toml`.
+2. **Остановка оригинала.** `systemctl stop push-server` (или `push-server-multi stop`) и следом
+   `systemctl disable push-server` — иначе автозапуск при следующей перезагрузке снова поднимет
+   оригинал на тех же портах, что и заменивший его `bsetup-pushd`. Порты заняты оригиналом —
+   параллельный запуск на тех же портах невозможен технически, а смешанный кластер и не
+   поддерживается логически.
+3. **Запуск замены.** `systemctl start bsetup-pushd` на тех же портах. Если пути слушателей и порты
+   совпали с тем, что уже проксирует nginx, **конфиг nginx и `.settings.php` менять не нужно вовсе**
+   — это главное практическое следствие сохранённого внешнего контракта.
+4. **Что происходит с историей и курсорами.** Хранилище оригинала не читается и не переносится:
+   схема своя. У клиентов, уже открывших вкладку, на руках старый `mid` — 26 цифр, где первые 10 это
+   `server:startdate` (момент первого запуска кластера, дата в прошлом). После переключения те же 26
+   цифр интерпретируются новым сервером как курсор докачки, где первые 10 цифр — секунды unix-времени
+   ([ADR-0002](adr/0002-message-id.md)). Поскольку `server:startdate` — тоже реальная дата в прошлом,
+   численно старый курсор меньше любого `mid`, который выдаст новый сервер после переключения:
+   докачка по нему просто вернёт всё, что уже успело накопиться в новом (изначально пустом)
+   хранилище, а не упадёт с ошибкой. Дальше клиент получает уже настоящий новый `mid` и продолжает
+   штатно. Разрыв — не более одного цикла докачки, без потери соединения: клиент переподключится (по
+   таймауту long-poll, обрыву WS или следующему циклу) и продолжит с нового курсора, как и
+   спроектировано.
+5. **Проверка.** `bsetup-pushd version` — сверить версию сборки. `curl` на `/server-stat/`
+   (изнутри сети, маршрут доверенный) — в `/server-stat/` одна запись на процесс, а не на слушатель:
+   пресет bitrix-env поднимает один процесс с пятью слушателями, значит записи должно быть ровно
+   одна, а не пять. Поле называется `processUniqueId` и оно уже нового вида (`hostname+pid+суффикс`,
+   а не формат оригинала). В браузере — открыть портал, в DevTools проверить, что WebSocket
+   поднимается на `wss://…/bitrix/subws/` и держится (ping-кадры раз в 120с). Опубликовать тестовое
+   сообщение (штатным действием портала либо `curl` с корректной подписью — схемы подписи в
+   `compatibility.md`) и убедиться, что оно дошло. `curl -f http://127.0.0.1:9090/readyz` — драйверы
+   доступны. `journalctl -u bsetup-pushd` — не должно быть записей уровня `error`, не должно расти
+   `4025`/`4036` (рассинхрон Host/`clientId` тенантов) и записей об отклонённых v5-запросах
+   (несовместимая версия модуля pull на портале).
+6. **Откат.** Не удалять пакет оригинала сразу — оставить установленным, но остановленным, на время
+   контрольного окна. При проблеме: `systemctl stop bsetup-pushd`, `systemctl enable --now push-server`.
+   Поскольку на шаге 1 замена была направлена на отдельный `db`-индекс/сокет Redis, данные оригинала
+   за время пробы не были задеты — он продолжает ровно с того места, на котором был остановлен на
+   шаге 2. Единственная потеря — сообщения, опубликованные исключительно в новый сервер за время
+   пробы: они не попадают ни в старое хранилище, ни (после отката) в новое, которое перестаёт
+   обслуживать трафик. Это симметрично исходному компромиссу переключения: история не переносится ни
+   в одну, ни в другую сторону.
+
+## 8. Эксплуатация
+
+### 8.1. Метрики
+
+Экспортируются на `[observability].address` (по умолчанию `127.0.0.1:9090`, эндпоинт `/metrics`) в
+формате Prometheus, наружу через nginx не публикуются.
+
+| Метрика | Тип | Смысл | Когда тревога |
+|---|---|---|---|
+| `bsetup_push_connections{transport}` | gauge | текущие соединения по `websocket`/`longpoll` | резкое падение — массовый обрыв |
+| `bsetup_push_publish_total{result}` | counter | публикации по результату (`ok`/`error`) | рост доли `error` |
+| `bsetup_push_delivered_total` | counter | сообщений доставлено подписчикам | — |
+| `bsetup_push_store_op_duration_seconds{op}` | histogram | задержка `append`/`since`/`next_id` | растёт p99 — деградация Store |
+| `bsetup_push_writer_buffer_overflow_total` | counter | соединений закрыто из-за переполнения буфера писателя ([ADR-0005](adr/0005-slow-client.md)) | рост — медленная сеть/клиенты |
+| `bsetup_push_bus_disconnect_total` | counter | разрывы Bus | рост — недоступен Redis-шина, межинстансная доставка деградировала |
+| `bsetup_push_driver_up{driver}` | gauge (0/1) | доступность `store`/`bus`/`presence` | `0` — соответствующая часть `/readyz` неготова |
+| `bsetup_push_tenant_rejected_total{code}` | counter | отказы `4025`/`4036` | рост — рассинхрон `Host`/`clientId` арендатора |
+| `bsetup_push_protocol_v5_rejected_total` | counter | отклонённые запросы с `token=`/`jsonRpc=true` | рост — устаревший/несовместимый модуль pull на портале |
+
+### 8.2. Логи
+
+Структурные (`log/slog`, JSON в проде), `request_id` — атрибут логгера в контексте запроса, не
+повторяется вручную в каждой записи ([architecture.md §10](architecture.md)). Ключевые записи:
+
+| Запись (`msg`) | Уровень | Означает |
+|---|---|---|
+| `store append failed` | `error` | Store недоступен: публикация принята и доставлена живым подписчикам, запись потеряна |
+| `legacy text payload not valid json` | `warn` | тело легаси-формата не разобралось как JSON, подставлено как есть (FR-23) |
+| `protocol v5 rejected` | `info` | запрос с `token=`/`jsonRpc=true` отклонён |
+| `unknown tenant` / `missing tenant id` | `warn` | `4036`/`4025` |
+| `bus disconnected` / `bus reconnecting` | `error`/`info` | разрыв межинстансной шины, переподключение с экспоненциальной паузой |
+| `writer buffer overflow, closing connection` | `warn` | медленный подписчик отключён, а не накапливал память безгранично |
+| `shutdown: broadcasting SERVER_RESTART` → `shutdown: closing websockets` → `shutdown: waiting for in-flight requests` → `shutdown: complete` | `info` | последовательность graceful shutdown по `SIGTERM` ([ADR-0007](adr/0007-graceful-shutdown.md)) |
+
+### 8.3. `inspect`
+
+Подкоманда `inspect` читает состояние напрямую через тот же интерфейс Store/Bus/Presence, что и сам
+сервер, — работает одинаково независимо от того, чем сейчас сконфигурирован драйвер: sqlite-файл,
+Redis или СУБД (FR-50). Не нужно знать внутреннюю схему хранилища, чтобы посмотреть, что в нём есть.
+
+```bash
+bsetup-pushd inspect -tenant default -channel <CHANNEL_ID> -config /etc/bsetup-pushd/config.toml
+bsetup-pushd inspect -tenant default -channel <CHANNEL_ID> -history -config /etc/bsetup-pushd/config.toml
+bsetup-pushd inspect -tenant default -channel <CHANNEL_ID> -history -since <mid> -config /etc/bsetup-pushd/config.toml
+bsetup-pushd inspect -tenant default -channel <CHANNEL_ID> -presence -config /etc/bsetup-pushd/config.toml
+bsetup-pushd inspect -tenant default -processes -config /etc/bsetup-pushd/config.toml
+```
+
+`-channel` сам по себе — известен ли канал и есть ли по нему активные соединения. `-channel -history`
+— хранящиеся сообщения канала (`mid`, `tag`, время создания, тело), при `-since` — начиная с курсора;
+удобно проверить, что сообщение действительно записалось, или где проходит граница, за которую уже
+дотянулся GC. `-channel -presence` — метка присутствия и время последнего обновления. `-processes` —
+тот же список живых процессов, что отдаёт `/server-stat/`, но с локальной машины без похода через
+nginx — пригождается, когда `pub`-порт закрыт от той сети, откуда идёт диагностика (раздел 5).

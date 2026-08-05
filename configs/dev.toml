@@ -1,0 +1,68 @@
+# bsetup-pushd — конфигурация для локальной разработки.
+#
+# Используется `make run`. Не для продакшена: ключ подписи захардкожен в
+# файле, данные лежат в ./data относительно рабочей директории, pprof
+# включён.
+
+[server]
+mode = "standalone"
+instance_suffix = "dev"
+read_header_timeout = "5s"
+idle_timeout = "120s"
+max_header_bytes = 1048576
+shutdown_delay = "1s"
+shutdown_timeout = "5s"
+
+[[listener]]
+address = "127.0.0.1:8080"
+routes = ["sub", "pub", "rest", "stat"]
+
+[paths]
+sub   = "/bitrix/sub/"
+subws = "/bitrix/subws/"
+pub   = "/bitrix/pub/"
+rest  = "/bitrix/rest/"
+stat  = "/server-stat/"
+
+[security]
+key = "dev-only-insecure-key-do-not-deploy"
+algo = "sha1"
+trusted_proxies = []
+test_key = "dev-only-test-key"
+
+[store]
+driver = "sqlite"
+dsn = "./data/dev.db"
+
+[bus]
+driver = "local"
+dsn = ""
+
+[presence]
+driver = "memory"
+dsn = ""
+
+[limits]
+max_payload = 1048576
+max_messages_per_request = 100
+max_channels_per_request = 100
+max_conn_per_channel = 100
+message_ttl = "24h"
+channel_ttl = "24h"
+online_ttl = "120s"
+# Итоговый срок жизни метки присутствия = online_ttl + online_delta = 130s:
+# запас нужен потому, что метка обновляется по pong с периодом ровно online_ttl.
+online_delta = "10s"
+rate_limit_enabled = false
+rate_limit_pub_rps = 0
+rate_limit_pub_burst = 0
+rate_limit_sub_rps = 0
+rate_limit_sub_burst = 0
+
+[log]
+level = "debug"
+format = "text"
+
+[observability]
+address = "127.0.0.1:9090"
+pprof_enabled = true

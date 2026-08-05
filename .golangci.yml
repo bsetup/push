@@ -1,0 +1,82 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - gocritic
+    - revive
+    - gosec
+    - unparam
+
+  settings:
+    govet:
+      enable:
+        - shadow
+    revive:
+      # ВНИМАНИЕ: в golangci-lint v2 перечисленный список rules ЗАМЕНЯЕТ набор
+      # revive по умолчанию, а не дополняет его. Указать здесь только два
+      # правила означало бы включить ровно их и выключить все остальные —
+      # ровно наоборот задуманному. Поэтому набор по умолчанию выписан явно,
+      # а ненужное помечено disabled: true. Проверено прогоном на образцах.
+      rules:
+        # Жёсткие требования к именам и комментариям к экспортированным
+        # сущностям отключаем: документация уходит через CLAUDE.md, docs/
+        # и точечные doc-комменты, а не через массовые заглушки.
+        - name: var-naming
+          disabled: true
+        - name: package-comments
+          disabled: true
+        - name: exported
+          disabled: true
+        # Остальной набор по умолчанию.
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: empty-block
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: range
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: superfluous-else
+        - name: time-naming
+        - name: unexported-return
+        - name: unreachable-code
+        - name: var-declaration
+
+  exclusions:
+    rules:
+      # В тестах допустимо больше вольностей.
+      - path: _test\.go
+        linters:
+          - revive
+          - unparam
+          - errcheck
+          - gosec
+          - gocritic
+      # Сгенерированный protobuf.
+      - path: internal/protocol/pb/
+        linters:
+          - revive
+          - gocritic
+          - staticcheck
+          - unused
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
