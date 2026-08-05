@@ -1,0 +1,56 @@
+// Package channel разбирает параметр CHANNEL_ID по грамматике оригинала и
+// проверяет пять схем HMAC-подписи (docs/compatibility.md §3, FR-01–FR-07).
+package channel
+
+import (
+	"encoding/hex"
+	"errors"
+)
+
+// ErrWrongChannelID — список каналов пуст, не разобрался по грамматике или
+// хотя бы одна обязательная подпись не сошлась. Частичного успеха нет: ошибка
+// любого элемента отбрасывает весь список (FR-03). Протокольный код — 4010
+// («Wrong Channel Id.»); отображение в HTTP-статус появится вместе с таблицей
+// кодов в internal/protocol (шаг 3).
+var ErrWrongChannelID = errors.New("неверный CHANNEL_ID")
+
+// ID — канал: 16 сырых байт. В URL и логах живёт как 32 hex-символа строго в
+// нижнем регистре.
+type ID [16]byte
+
+// ParseID разбирает 32-символьную hex-запись канала. Верхний регистр
+// отвергается, а не нормализуется (FR-02): PHP-сторона всегда шлёт нижний,
+// а hex.Decode сам по себе принял бы и верхний.
+func ParseID(s string) (ID, error) {
+	var id ID
+	if len(s) != hex.EncodedLen(len(id)) || !isLowerHex(s) {
+		return ID{}, errors.New("идентификатор канала — это 32 hex-символа в нижнем регистре")
+	}
+	if _, err := hex.Decode(id[:], []byte(s)); err != nil {
+		return ID{}, err
+	}
+	return id, nil
+}
+
+func isLowerHex(s string) bool {
+	for _, c := range []byte(s) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// Hex возвращает каноническую 32-символьную запись канала.
+func (id ID) Hex() string { return hex.EncodeToString(id[:]) }
+
+func (id ID) String() string { return id.Hex() }
+
+// Ref — разобранный элемент CHANNEL_ID: приватный канал и необязательный
+// публичный псевдоним. Публичный канал не существует сам по себе — он лишь
+// отображается в приватный в реестре соединений.
+type Ref struct {
+	Private   ID
+	Public    ID
+	HasPublic bool
+}
