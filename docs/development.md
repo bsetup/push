@@ -95,7 +95,9 @@ internal/
   channel/                  Ref, разбор CHANNEL_ID, Verifier, пять схем HMAC
   tenant/                   арендаторы; интерфейс KeyResolver и его реализации над
                              [[tenant]] конфига и таблицей БД
-  protocol/                 MessageID, легаси-текстовый кодек, коды ошибок 4010–4036
+  protocol/                 MessageID, легаси-текстовый кодек, кодек кадра protobuf
+                             (без length-префикса), коды ошибок 4010–4036 и таблица
+                             отображения «ошибка → код» (CodeOf)
     pb/                      сгенерированный protobuf-код (make proto), коммитится
   push/                     ядро: публикация, подписка, модель доверия, лимиты;
                              consumer-side интерфейсы Store, Bus, Presence

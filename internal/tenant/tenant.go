@@ -17,8 +17,7 @@ import (
 
 // ErrUnknownTenant — предъявленный clientId или Host не принадлежит ни одному
 // включённому арендатору. Протокольный код — 4036 («Wrong Client Id.»);
-// отображение в HTTP-статус появится вместе с таблицей кодов в
-// internal/protocol (шаг 3).
+// отображение живёт одной таблицей в internal/protocol (protocol.CodeOf).
 var ErrUnknownTenant = errors.New("арендатор не найден")
 
 // ErrTenantRequired — арендаторов несколько, а запрос не предъявил ни
