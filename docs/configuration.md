@@ -532,6 +532,29 @@ bitrix-env это самый простой способ закрыть марш
 | `tenants.dsn` | строка | `""` | `BSPUSH_TENANTS_DSN` | строка подключения к таблице арендаторов; обязательна при `source` ∈ `{sql, both}` |
 | `tenants.reload_interval` | duration | `"30s"` | `BSPUSH_TENANTS_RELOAD_INTERVAL` | период опроса таблицы арендаторов при `source` ∈ `{sql, both}` |
 
+Таблица арендаторов называется `tenants` и содержит семь колонок; при `source` ∈ `{sql, both}`
+процесс приводит её к этой схеме сам (`CREATE TABLE IF NOT EXISTS`, строки не трогаются). DDL
+зависит от диалекта и живёт в драйвере — ниже приведён вариант SQLite:
+
+```sql
+CREATE TABLE IF NOT EXISTS tenants (
+    id        TEXT    NOT NULL PRIMARY KEY,
+    name      TEXT    NOT NULL DEFAULT '',
+    sign_key  TEXT    NOT NULL,
+    algo      TEXT    NOT NULL DEFAULT '',
+    hosts     TEXT    NOT NULL DEFAULT '',
+    client_id TEXT    NOT NULL DEFAULT '',
+    enabled   INTEGER NOT NULL DEFAULT 1
+) STRICT;
+```
+
+Колонки повторяют секцию `[[tenant]]` (см. ниже) с двумя отличиями. Ключ подписи назван `sign_key`:
+`key` — зарезервированное слово в MySQL, а имя колонки должно быть одинаковым во всех диалектах.
+Список хостов лежит одной колонкой через запятую (`a.example.org, b.example.org`) — пробелы вокруг
+записей срезаются, пустые пропускаются. Собственных лимитов у записи в таблице нет: арендатор из БД
+наследует общую секцию `[limits]`; арендатору, которому нужны свои лимиты, место в `[[tenant]]`
+конфига.
+
 ### `[[tenant]]`
 
 | Ключ | Тип | По умолчанию | Переменная окружения | Описание |
@@ -567,6 +590,14 @@ bitrix-env это самый простой способ закрыть марш
 | `mysql` (Store) | DSN `go-sql-driver/mysql` | `user:pass@tcp(host:3306)/dbname?parseTime=true` |
 | `postgres` (Store) | DSN `pgx` (через `pgx/v5/stdlib`) | `postgres://user:pass@host:5432/dbname?sslmode=require` |
 | `sql` (только Presence) | как `mysql`/`postgres`/`sqlite` — диалект по DSN: `postgres://` → PostgreSQL, `mysql://` или вид `user:pass@tcp(...)` → MySQL, иначе — путь к файлу SQLite | `postgres://user:pass@host:5432/dbname` |
+
+Драйвер `sqlite` создаёт каталог файла базы при открытии — в пресете `standalone` базу заводить
+больше некому — и дополняет строку подключения параметрами, без которых SQLite ведёт себя неверно
+под нагрузкой: `journal_mode(WAL)`, `busy_timeout(5000)`, `synchronous(NORMAL)` и
+`_txlock=immediate`. Заданное оператором значение любого из них не переопределяется: `dsn` вида
+`/var/lib/bsetup-pushd/store.db?_pragma=journal_mode(DELETE)` оставит выбранный режим журнала. Базы
+в памяти (`:memory:`) не поддерживаются — каждое соединение пула получило бы собственную пустую
+базу.
 
 ### `[limits]`
 
