@@ -191,3 +191,24 @@ func TestMessageIDBytesReturnsCopy(t *testing.T) {
 
 	assert.Equalf(t, labMID, id.String(), "правка возвращённого среза не должна менять идентификатор")
 }
+
+// FR-27: докачка по курсору держится на том, что порядок mid как байтовой
+// строки совпадает с хронологическим. Сравнение объявлено рядом с типом, а не
+// пересобирается в каждом драйвере хранилища: диапазонные запросы GC и выборка
+// «строго после курсора» опираются ровно на этот порядок (ADR-0002, ADR-0008).
+func TestCompareOrdersMessageIDsChronologically(t *testing.T) {
+	older, err := NewMessageID(time.Unix(labMIDCreated, 0), labMIDCounter)
+	require.NoError(t, err)
+	sameSecond, err := NewMessageID(time.Unix(labMIDCreated, 0), labMIDCounter+1)
+	require.NoError(t, err)
+	nextSecond, err := NewMessageID(time.Unix(labMIDCreated+1, 0), 0)
+	require.NoError(t, err)
+
+	assert.Negativef(t, older.Compare(sameSecond),
+		"в пределах одной секунды порядок задаёт счётчик: %s < %s", older, sameSecond)
+	assert.Negativef(t, sameSecond.Compare(nextSecond),
+		"следующая секунда старше любого счётчика предыдущей: %s < %s", sameSecond, nextSecond)
+	assert.Positivef(t, nextSecond.Compare(older), "сравнение антисимметрично")
+	assert.Zerof(t, older.Compare(older), "идентификатор равен самому себе")
+	assert.Negativef(t, (MessageID{}).Compare(older), "нулевой mid меньше любого выданного")
+}

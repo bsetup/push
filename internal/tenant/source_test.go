@@ -49,12 +49,14 @@ func TestConfigSourceCarriesTenantsVerbatim(t *testing.T) {
 	assert.Emptyf(t, b.Algo, "не заданный алгоритм остаётся пустым — его дорешит реестр")
 }
 
-// Источник из БД в шаге 2 — осознанная заглушка: интерфейс зафиксирован,
-// рабочая реализация приходит с первым SQL-драйвером (шаг 4). Заглушка обязана
-// отвечать явной ошибкой, а не пустым списком: тихая пустота маскировала бы
-// невозможность прочитать арендаторов (NFR-13).
-func TestSQLSourceIsAnExplicitStub(t *testing.T) {
-	tenants, err := NewSQLSource(nil).Load(t.Context())
-	require.Errorf(t, err, "заглушка обязана вернуть ошибку, а не молчаливую пустоту")
+// Источник из БД без подключения обязан отвечать явной ошибкой, а не пустым
+// списком: пустота означала бы «арендаторов нет», и реестр молча подставил бы
+// неявного default вместо арендаторов портала (NFR-13). Рабочая загрузка
+// проверяется на живой базе в internal/backend/sqlite — там же, где заводится
+// схема таблицы.
+func TestSQLSourceWithoutDatabaseFailsLoudly(t *testing.T) {
+	tenants, err := NewSQLSource(nil, config.Limits{}).Load(t.Context())
+	require.Errorf(t, err, "источник без подключения обязан вернуть ошибку, а не молчаливую пустоту")
 	assert.Nilf(t, tenants, "list при ошибке должен быть пустым")
+	assert.ErrorContainsf(t, err, "tenants.dsn", "отказ обязан указывать на ключ конфигурации: %v", err)
 }

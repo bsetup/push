@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -34,4 +35,21 @@ func TestParseIDRejectsMalformed(t *testing.T) {
 			assert.Errorf(t, err, "%q не должен разбираться как идентификатор канала", raw)
 		})
 	}
+}
+
+// Нулевой идентификатор канала — это «части нет», а не канал из тридцати двух
+// нулей: получатель публикации, адресованный публичным идентификатором,
+// приходит в хранилище как Ref без приватной части (Receiver.isPrivate = false
+// оригинала). Настоящих каналов с нулевым идентификатором не бывает — они
+// порождаются как md5.
+func TestIDIsZeroTellsMissingPartFromRealChannel(t *testing.T) {
+	existing, err := ParseID("0123456789abcdef0123456789abcdef")
+	require.NoError(t, err)
+
+	assert.Falsef(t, existing.IsZero(), "настоящий канал %s не может считаться отсутствующим", existing)
+	assert.Truef(t, ID{}.IsZero(), "нулевой ID — признак отсутствующей части Ref")
+
+	zeros, err := ParseID(strings.Repeat("0", 32))
+	require.NoErrorf(t, err, "тридцать два нуля — синтаксически корректный идентификатор")
+	assert.Truef(t, zeros.IsZero(), "разобранные тридцать два нуля и zero value типа — одно значение")
 }
