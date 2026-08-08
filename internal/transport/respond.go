@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"log/slog"
 	"net/http"
 
 	"bsetup-push/internal/protocol"
@@ -26,6 +27,10 @@ const (
 	// его нет, а http.Error дописал бы «; charset=utf-8» и изменил байты.
 	contentTypeText = "text/plain"
 
+	// contentTypeBinary — тип тела в binaryMode: ровно один кадр protobuf без
+	// length-префикса (FR-21, docs/compatibility.md §2.3).
+	contentTypeBinary = "application/octet-stream"
+
 	// allowOriginAny стоит на каждом ответе, включая 404 и 413.
 	allowOriginAny = "*"
 
@@ -47,6 +52,37 @@ func writeText(w http.ResponseWriter, status int, body string) {
 	w.WriteHeader(status)
 	if body != "" {
 		_, _ = w.Write([]byte(body))
+	}
+}
+
+// ackReceipt — подтверждение приёма: 200 с пустым телом, отданное до того, как
+// запрос исполнен (ADR-0004). Одного writeText для этого мало, и обе недостачи
+// видны только на живом слушателе:
+//
+//   - Content-Length: 0 — иначе net/http, не зная размера тела заранее, перейдёт
+//     на chunked, и клиент будет ждать закрывающий кусок до конца обработчика;
+//   - явная отправка — иначе ответ пролежит в буфере соединения до того же
+//     момента, и задержка хранилища превратится в задержку подтверждения.
+func ackReceipt(w http.ResponseWriter, log *slog.Logger) {
+	w.Header().Set(headerContentLength, "0")
+	writeText(w, http.StatusOK, "")
+	if err := http.NewResponseController(w).Flush(); err != nil {
+		// Молчать о неудаче нельзя (NFR-13): смысл ADR-0004 в ней и теряется.
+		log.Warn("ответ о приёме не удалось отправить немедленно", slog.Any("error", err))
+	}
+}
+
+// writeFrame отдаёт кадр protobuf. Заголовки те же, что у текстового ответа,
+// кроме типа тела: разрешающий заголовок CORS стоит на каждом ответе (§2.3).
+// Content-Length здесь не объявляется — тело уходит одной записью, и net/http
+// посчитает длину сам.
+func writeFrame(w http.ResponseWriter, status int, body []byte) {
+	h := w.Header()
+	h.Set(headerContentType, contentTypeBinary)
+	h.Set(headerAllowOrigin, allowOriginAny)
+	w.WriteHeader(status)
+	if len(body) > 0 {
+		_, _ = w.Write(body)
 	}
 }
 

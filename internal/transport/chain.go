@@ -23,6 +23,14 @@ const (
 	paramJSONRPC    = "jsonRpc"
 )
 
+// binaryMode сообщает, что запрос идёт в режиме protobuf. Сравнение строгое:
+// «True», «1» и любое другое значение — это отсутствие параметра. Режим
+// определяется только query и никогда Content-Type — PHP его не выставляет
+// вовсе (FR-21, docs/compatibility.md §2.1).
+func binaryMode(r *http.Request) bool {
+	return r.URL.Query().Get(paramBinaryMode) == "true"
+}
+
 // spec — свойства маршрута, от которых зависит обвязка запроса. Доверенность
 // маршрута (FR-08) здесь же: обработчики шагов 7 и 8 берут её отсюда, а не
 // решают заново.

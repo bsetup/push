@@ -24,15 +24,12 @@ const headerMessageExpiry = "Message-Expiry"
 // (docs/compatibility.md §1.4). Маршрут доверенный (FR-08), защищён
 // исключительно сетевой изоляцией (NFR-21).
 func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
-	if rq.http.URL.Query().Get(paramBinaryMode) == "true" {
-		// Тело в этом режиме — protobuf RequestBatch, и разбор его приходит
-		// вместе с маршрутом /rest/ в шаге 8. Опубликовать эти байты как текст
-		// значило бы разослать подписчикам бинарный мусор под видом сообщения,
-		// поэтому здесь честный отказ, а не тихая подмена формата (FR-21).
-		rq.log.Warn("binaryMode на публикации ещё не реализован",
-			slog.String("route", config.RoutePub), slog.Int("step", 8))
-		writeText(w, http.StatusNotImplemented, "")
-		return nil
+	if binaryMode(rq.http) {
+		// Тело в этом режиме — protobuf RequestBatch: получатели, срок жизни и
+		// сами сообщения приходят его полями, а не из query и заголовков
+		// (docs/compatibility.md §1.4). Разбор общий с маршрутом /rest/ —
+		// различается только доверенность.
+		return s.handleCommands(w, rq)
 	}
 
 	body, err := io.ReadAll(rq.http.Body)
@@ -42,22 +39,9 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 		return err
 	}
 
-	// Длина ставится явно: ответ уходит раньше возврата обработчика, а
-	// net/http, не зная размера тела заранее, перешёл бы на chunked — и клиент
-	// ждал бы закрывающий кусок до конца публикации, то есть ровно того, чего
-	// ждать не должен.
-	w.Header().Set(headerContentLength, "0")
-
 	// Ответ — ACK приёма, а не подтверждение доставки: PHP ставит таймаут
 	// чтения в одну секунду и тело не разбирает (ADR-0004).
-	writeText(w, http.StatusOK, "")
-	if err := http.NewResponseController(w).Flush(); err != nil {
-		// Без явной отправки ответ пролежал бы в буфере соединения до возврата
-		// обработчика, то есть до конца публикации: задержка хранилища или шины
-		// превратилась бы в задержку ACK — ровно в то, ради чего написан
-		// ADR-0004. Молчать о неудаче нельзя (NFR-13).
-		rq.log.Warn("ответ публикации не удалось отправить немедленно", slog.Any("error", err))
-	}
+	ackReceipt(w, rq.log)
 
 	// Дальше клиенту уже ничего не сообщить — ответ ушёл. Любой отказ отсюда
 	// виден только в логе (NFR-13).

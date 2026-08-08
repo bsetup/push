@@ -1,11 +1,69 @@
 package push
 
 import (
+	"context"
+	"errors"
 	"fmt"
 
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol/pb"
 )
+
+// Plan — проверенный батч, готовый к исполнению. Двухфазная форма существует
+// ради порядка операций, а не ради красоты: транспорт обязан отдать ACK приёма
+// после проверки батча и до публикации (ADR-0004, docs/compatibility.md §1.4),
+// а решить, можно ли вообще отвечать ACK, нельзя не зная состава команд — это
+// правило ядра, а не транспорта (NFR-12).
+type Plan struct {
+	core *Core
+	req  PublishRequest
+	cmds []command
+}
+
+// Prepare проверяет батч целиком и ни одного драйвера не касается: модель
+// доверия (FR-08–FR-12) и лимиты по всем Request разом (FR-34). Отказ здесь
+// случается до первой записи — и до того, как транспорт ответил приёмом.
+func (c *Core) Prepare(req PublishRequest) (*Plan, error) {
+	if req.Tenant == nil {
+		return nil, errors.New("арендатор запроса не определён")
+	}
+	// Публичный канал соединения проверяется раньше пустоты батча: оригинал
+	// отвечает 4012 ещё до разбора тела (docs/compatibility.md §5.2), и на
+	// /rest/ с неразбираемым телом наблюдаем именно этот порядок.
+	if req.Trust == Untrusted && req.Sender.IsZero() {
+		return nil, fmt.Errorf("%w: недоверенное соединение обязано иметь публичный канал", ErrPublicChannelRequired)
+	}
+	if len(req.Batch.GetRequests()) == 0 {
+		return nil, fmt.Errorf("%w: в батче нет ни одного запроса", ErrWrongRequestData)
+	}
+
+	cmds, err := c.plan(req)
+	if err != nil {
+		return nil, err
+	}
+	return &Plan{core: c, req: req, cmds: cmds}, nil
+}
+
+// HasAnswer сообщает, есть ли по батчу чем ответить. Свойство состава команд, а
+// не результата исполнения: ответ имеют channelStats и serverStats, публикация
+// не имеет — издатель узнаёт об успехе только по коду HTTP (ADR-0004). Пустой
+// ответ команды, у которой ответ предусмотрен, этого свойства не меняет: шов
+// serverStats пуст до шага 12, но маршрут всё равно отвечает кадром.
+func (p *Plan) HasAnswer() bool {
+	for _, cmd := range p.cmds {
+		switch cmd.request.GetCommand().(type) {
+		case *pb.Request_ChannelStats, *pb.Request_ServerStats:
+			return true
+		}
+	}
+	return false
+}
+
+// Run исполняет проверенный батч. Отказать здесь может только выдача
+// идентификатора: остальное проверено в Prepare.
+func (p *Plan) Run(ctx context.Context) (*pb.ResponseBatch, error) {
+	return p.core.execute(ctx, p.req, p.cmds)
+}
 
 // command — разобранный элемент батча. Разбор идёт до исполнения целиком:
 // лимиты считаются по батчу, и отказ обязан случиться до записи первого

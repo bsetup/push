@@ -35,22 +35,17 @@ type PublishRequest struct {
 // Publish исполняет батч и возвращает ответы тех команд, у которых они есть.
 // Публикация сообщений ответа не имеет: издатель узнаёт об успехе только по
 // коду HTTP, а об отказе записи — никак (ADR-0004).
+//
+// Форма для тех вызывающих, которым порядок «проверили — ответили — исполнили»
+// не нужен: текстовая публикация отвечает ещё до разбора тела, а WebSocket-кадр
+// шага 9 не отвечает приёмом вовсе. Бинарным маршрутам нужны обе фазы по
+// отдельности — Prepare и Plan.Run.
 func (c *Core) Publish(ctx context.Context, req PublishRequest) (*pb.ResponseBatch, error) {
-	if req.Tenant == nil {
-		return nil, errors.New("арендатор запроса не определён")
-	}
-	if len(req.Batch.GetRequests()) == 0 {
-		return nil, fmt.Errorf("%w: в батче нет ни одного запроса", ErrWrongRequestData)
-	}
-	if req.Trust == Untrusted && req.Sender.IsZero() {
-		return nil, fmt.Errorf("%w: недоверенное соединение обязано иметь публичный канал", ErrPublicChannelRequired)
-	}
-
-	cmds, err := c.plan(req)
+	plan, err := c.Prepare(req)
 	if err != nil {
 		return nil, err
 	}
-	return c.execute(ctx, req, cmds)
+	return plan.Run(ctx)
 }
 
 // execute исполняет уже проверенный батч. Отказать здесь может только выдача

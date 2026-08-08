@@ -30,13 +30,6 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 	if err != nil {
 		return err
 	}
-	if query.Get(paramBinaryMode) == "true" {
-		// Бинарный ответ подписки приходит вместе с protobuf-кодеком маршрутов
-		// в шаге 8; до тех пор ответ уходит легаси-текстом. Молча подменять
-		// формат нельзя — запись в лог единственное, чем этот шов виден
-		// (docs/plans/01-current.md).
-		rq.log.Warn("binaryMode на маршруте подписки ещё не реализован, ответ уходит легаси-текстом")
-	}
 
 	cursor := parseCursor(query.Get(paramMessageID), rq.log)
 
@@ -51,8 +44,7 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 	if len(sub.Backlog) > 0 {
 		// Накопленное по курсору отдаётся немедленно и соединение закрывается;
 		// само сообщение курсора в выборку не входит (FR-14).
-		s.writeMessages(w, rq, sub.Backlog)
-		return nil
+		return s.writeMessages(w, rq, sub.Backlog)
 	}
 
 	// Ожидание живёт на производном контексте: истечь обязан именно таймаут
@@ -66,8 +58,7 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 	case msg != nil:
 		// Одно сообщение — один ответ: это HTTP-long-poll, а не потоковый
 		// ответ (docs/compatibility.md §1.5 п.3).
-		s.writeMessages(w, rq, []*pb.OutgoingMessage{msg})
-		return nil
+		return s.writeMessages(w, rq, []*pb.OutgoingMessage{msg})
 	case reason.Code() != 0:
 		return closedError{reason: reason}
 	default:
@@ -117,9 +108,41 @@ func (s *Server) writeTimeout(w http.ResponseWriter, rq *request, refs []channel
 	return nil
 }
 
-// writeMessages отдаёт сообщения легаси-текстовым потоком: маркеры без
+// writeMessages отдаёт сообщения в том формате, который выбран при подписке:
+// кадр ResponseBatch в binaryMode и легаси-текстовый поток иначе (FR-21, FR-22).
+func (s *Server) writeMessages(w http.ResponseWriter, rq *request, msgs []*pb.OutgoingMessage) error {
+	if binaryMode(rq.http) {
+		return s.writeBatch(w, rq, msgs)
+	}
+	s.writeLegacy(w, rq, msgs)
+	return nil
+}
+
+// writeBatch — бинарный ответ подписки: все сообщения одним Response внутри
+// одного ResponseBatch (docs/compatibility.md §7.2, вектор стенда §11.1).
+// Сообщение с неразбираемым идентификатором отсюда не выпадает, в отличие от
+// текстовой ветки: на проводе идентификатор — это байты как есть, разбирать их
+// незачем; в курсор такое сообщение всё равно не войдёт.
+func (s *Server) writeBatch(w http.ResponseWriter, rq *request, msgs []*pb.OutgoingMessage) error {
+	data, err := protocol.EncodeFrame(&pb.ResponseBatch{Responses: []*pb.Response{{
+		Command: &pb.Response_OutgoingMessages{
+			OutgoingMessages: &pb.OutgoingMessagesResponse{Messages: msgs},
+		},
+	}}})
+	if err != nil {
+		// Кодирование отказало — писать в ответ ещё нечего, и отказ уезжает в
+		// общую точку отображения целым (NFR-12, NFR-13).
+		return err
+	}
+
+	setLastMessageID(w.Header(), lastMessageID(msgs, rq.log))
+	writeFrame(w, http.StatusOK, data)
+	return nil
+}
+
+// writeLegacy отдаёт сообщения легаси-текстовым потоком: маркеры без
 // разделителя между кадрами, тело подставляется сырым (FR-22, FR-23).
-func (s *Server) writeMessages(w http.ResponseWriter, rq *request, msgs []*pb.OutgoingMessage) {
+func (s *Server) writeLegacy(w http.ResponseWriter, rq *request, msgs []*pb.OutgoingMessage) {
 	enc := protocol.LegacyEncoder{Log: rq.log}
 	stream := make([]protocol.LegacyMessage, 0, len(msgs))
 
@@ -127,16 +150,12 @@ func (s *Server) writeMessages(w http.ResponseWriter, rq *request, msgs []*pb.Ou
 	for _, m := range msgs {
 		id, err := protocol.MessageIDFromBytes(m.GetId())
 		if err != nil {
-			// Сообщение без разбираемого mid клиенту бесполезно: именно им он
-			// продолжает докачку. Молчать об этом нельзя (NFR-13).
+			// Кадр без mid не собрать — поле входит в шаблон, — поэтому в
+			// текстовом режиме сообщение теряется. Молчать нельзя (NFR-13).
 			rq.log.Error("сообщение с неразбираемым идентификатором пропущено", slog.Any("error", err))
 			continue
 		}
 		stream = append(stream, protocol.LegacyMessage{ID: id, Body: m.GetBody()})
-		// Наибольший, а не последний по порядку: mid выдаётся до рассылки, и
-		// порядок буфера соединения может разойтись с порядком идентификаторов.
-		// Курсор обязан быть верхней границей отданного, иначе следующий запрос
-		// докачает уже полученное.
 		if id.Compare(last) > 0 {
 			last = id
 		}
@@ -144,6 +163,28 @@ func (s *Server) writeMessages(w http.ResponseWriter, rq *request, msgs []*pb.Ou
 
 	setLastMessageID(w.Header(), last)
 	writeText(w, http.StatusOK, enc.Encode(stream...))
+}
+
+// lastMessageID — курсор следующего запроса: наибольший разобранный
+// идентификатор ответа, а не последний по порядку. mid выдаётся до рассылки, и
+// порядок буфера соединения может разойтись с порядком идентификаторов; курсор
+// обязан быть верхней границей отданного, иначе следующий запрос докачает уже
+// полученное.
+func lastMessageID(msgs []*pb.OutgoingMessage, log *slog.Logger) protocol.MessageID {
+	var last protocol.MessageID
+	for _, m := range msgs {
+		id, err := protocol.MessageIDFromBytes(m.GetId())
+		if err != nil {
+			// Сообщение уйдёт клиенту, но курсор его не учтёт — значит на
+			// следующем запросе оно придёт повторно (NFR-13).
+			log.Error("идентификатор сообщения не разобран: в курсор оно не войдёт", slog.Any("error", err))
+			continue
+		}
+		if id.Compare(last) > 0 {
+			last = id
+		}
+	}
+	return last
 }
 
 // setLastMessageID ставит курсор следующего запроса. Нулевой идентификатор

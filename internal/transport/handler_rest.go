@@ -1,0 +1,132 @@
+package transport
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+
+	"bsetup-push/internal/channel"
+	"bsetup-push/internal/protocol"
+	"bsetup-push/internal/protocol/pb"
+	"bsetup-push/internal/push"
+)
+
+// handleCommands — приём команд protobuf: маршрут /rest/ целиком и /pub/ в
+// режиме binaryMode=true. Маршруты отличаются только доверенностью и источником
+// отправителя (FR-08, FR-12); формат тела, порядок проверок и форма ответа у
+// них общие (docs/compatibility.md §1.4, §1.6).
+//
+// Порядок повторяет оригинал: размер тела (413) → публичный канал соединения
+// (4012) → разбор тела (4013) → модель доверия и лимиты (4014–4021).
+func (s *Server) handleCommands(w http.ResponseWriter, rq *request) error {
+	body, err := io.ReadAll(rq.http.Body)
+	if err != nil {
+		// Тело переросло предел уже при чтении: отказ транспортный и уезжает в
+		// общую точку отображения (FR-20).
+		return err
+	}
+
+	sender, err := senderOf(rq)
+	if err != nil {
+		return err
+	}
+
+	batch := &pb.RequestBatch{}
+	if err = protocol.DecodeFrame(body, batch); err != nil {
+		// Само тело в текст ошибки не попадает — оно принадлежит порталу
+		// (NFR-22); ошибка protobuf его и не содержит.
+		return fmt.Errorf("%w: %v", push.ErrWrongRequestData, err)
+	}
+
+	plan, err := s.core.Prepare(push.PublishRequest{
+		Tenant: rq.tenant,
+		Trust:  rq.trust,
+		Batch:  batch,
+		Sender: sender,
+	})
+	if err != nil {
+		return err
+	}
+
+	// Чем отвечать, решает состав батча, а не маршрут: у команд с ответом это
+	// кадр ResponseBatch после исполнения, у публикации — подтверждение приёма
+	// до него (ADR-0004, ADR-0022).
+	if plan.HasAnswer() {
+		return answer(w, rq, plan)
+	}
+	return acknowledge(w, rq, plan)
+}
+
+// answer исполняет батч и отдаёт кадр ответа. Контекст запроса живой: ответ ещё
+// не отправлен, и отмена клиентом здесь уместна — писать всё равно станет
+// некому.
+func answer(w http.ResponseWriter, rq *request, plan *push.Plan) error {
+	batch, err := plan.Run(rq.http.Context())
+	if err != nil {
+		return err
+	}
+
+	data, err := protocol.EncodeFrame(batch)
+	if err != nil {
+		return err
+	}
+	// Кадр уходит даже пустым: раз план объявил ответ, клиент ждёт тело именно
+	// этой формы. Пустой ResponseBatch отдаёт, например, шов serverStats — сам
+	// источник статистики приходит в шаге 12.
+	writeFrame(w, http.StatusOK, data)
+	return nil
+}
+
+// acknowledge подтверждает приём и лишь затем исполняет батч. Порядок — из
+// оригинала: connection.close(200) стоит после проверки сообщений и до
+// публикации (ADR-0004).
+func acknowledge(w http.ResponseWriter, rq *request, plan *push.Plan) error {
+	ackReceipt(w, rq.log)
+
+	// Исполнение идёт на контексте, отвязанном от отмены запроса: издатель
+	// уходит сразу за ответом, а net/http на закрытие клиента отменяет контекст
+	// запроса — сообщение терялось бы ровно там, где узнать об этом некому.
+	// Значения контекста (логгер с request_id) при этом сохраняются.
+	if _, err := plan.Run(context.WithoutCancel(rq.http.Context())); err != nil {
+		// Ответ уже ушёл, второго статуса в него не вписать: отказ виден только
+		// в логе (NFR-13).
+		rq.log.Error("публикация не состоялась", slog.Any("error", err))
+	}
+	return nil
+}
+
+// senderOf — публичный канал соединения, который сервер подставит в Sender.id
+// недоверенного источника (FR-12). Доверенному он не нужен: отправителем
+// становится BACKEND, а CHANNEL_ID на бинарной публикации не читается вовсе —
+// получатели приходят полем сообщения.
+//
+// Отсутствие публичного канала — отказ 4012, и он обязан случиться раньше
+// разбора тела: у оригинала эта проверка стоит до декодирования, и приёмочный
+// вектор шлёт на /rest/ заведомо неразбираемое тело, ожидая именно 4012
+// (docs/compatibility.md §5.2). Сюда же сходится всякая беда с CHANNEL_ID:
+// список, не прошедший грамматику или подпись, отбрасывается целиком (FR-03), и
+// публичного канала после этого всё равно нет (§3.5).
+func senderOf(rq *request) (channel.ID, error) {
+	if rq.trust == push.Trusted {
+		return channel.ID{}, nil
+	}
+
+	refs, err := rq.tenant.Verifier().ParseChannelID(rq.http.URL.Query().Get(paramChannelID), true)
+	if err == nil {
+		for _, ref := range refs {
+			if ref.HasPublic {
+				return ref.Public, nil
+			}
+		}
+		err = fmt.Errorf("публичной части нет ни у одного канала списка")
+	}
+
+	// Код отказа причины не несёт, а общая точка отображения пишет коды уровнем
+	// debug: без этой записи 4012 не оставил бы в журнале ни следа (NFR-13).
+	// Идентификаторы каналов в неё не идут — знание приватного id равно праву
+	// читать канал (NFR-22), и ParseChannelID их в текст ошибки не кладёт.
+	rq.log.Warn("публичный канал соединения не определён", slog.Any("error", err))
+	return channel.ID{}, fmt.Errorf("%w: %v", push.ErrPublicChannelRequired, err)
+}

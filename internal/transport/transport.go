@@ -128,7 +128,7 @@ func (s *Server) Handler(routes []string) (http.Handler, error) {
 			rt.add(s.paths.Pub, s.route(specPub, s.handlePublish), http.MethodPost)
 			rt.add(s.paths.Pub, s.route(specPub, s.notImplemented(specPub.name, 12)), http.MethodGet)
 		case config.RouteRest:
-			rt.add(s.paths.Rest, s.route(specRest, s.notImplemented(specRest.name, 8)), http.MethodPost)
+			rt.add(s.paths.Rest, s.route(specRest, s.handleCommands), http.MethodPost)
 		case config.RouteStat:
 			rt.add(s.paths.Stat, s.route(specStat, s.notImplemented(specStat.name, 12)), http.MethodGet)
 		default:

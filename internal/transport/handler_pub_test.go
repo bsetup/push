@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protowire"
 
 	"bsetup-push/internal/backend/memory"
 	"bsetup-push/internal/channel"
@@ -58,11 +60,11 @@ func (h *harness) subscriber(t *testing.T, hexChannel string) <-chan *http.Respo
 
 // subscriberRaw — то же для готового значения CHANNEL_ID: подписка на пару
 // private:public собирается иначе, чем на одиночный приватный канал.
-func (h *harness) subscriberRaw(t *testing.T, channelID string) <-chan *http.Response {
+func (h *harness) subscriberRaw(t *testing.T, channelID string, query ...string) <-chan *http.Response {
 	t.Helper()
 	before := h.core.Hub().Channels()
 	done := make(chan *http.Response, 1)
-	go func() { done <- h.do(get(t, subscribeTargetRaw(channelID))) }()
+	go func() { done <- h.do(get(t, subscribeTargetRaw(channelID, query...))) }()
 	require.Eventuallyf(t, func() bool { return h.core.Hub().Channels() > before },
 		2*time.Second, time.Millisecond, "подписка обязана попасть в реестр соединений до публикации")
 	return done
@@ -435,25 +437,270 @@ func TestPublishAnswersBeforeStoreAppend(t *testing.T) {
 		2*time.Second, time.Millisecond, "отпущенная публикация обязана дойти до записи")
 }
 
-// binaryMode=true на публикации — это шаг 8: тело в нём protobuf RequestBatch,
-// и опубликовать его как текст значило бы разослать подписчикам бинарные байты
-// под видом сообщения. До шага 8 маршрут отвечает 501 с записью в лог: молча
-// подменять формат нельзя (docs/compatibility.md §1.4, FR-21).
-func TestPublishRejectsBinaryModeUntilStep8(t *testing.T) {
+// --- бинарная публикация (FR-21) ---
+
+// binaryPublishTarget — путь бинарной публикации. CHANNEL_ID здесь стоит
+// намеренно: получатели в этом режиме приходят полем сообщения, и query не
+// должен на них влиять вовсе (docs/compatibility.md §1.4).
+func binaryPublishTarget() string {
+	return "/bitrix/pub/?binaryMode=true&hostname=portal.example"
+}
+
+// Обрабатывается весь RequestBatch, а не только requests[0] (ADR-0010), и
+// каждое сообщение каждого Request доходит до получателя.
+func TestBinaryPublishProcessesEveryRequestOfBatch(t *testing.T) {
 	h := newFullHarness(t)
-	done := h.subscriber(t, chanPrivate)
+	cursor := h.publish(t, chanPrivate, `{"n":0}`, 3600)
 
-	resp := h.do(post(t, publishTarget(chanPrivate, "binaryMode=true"), "\x0a\x02\x08\x01"))
+	resp := h.do(postProto(t, binaryPublishTarget(), &pb.RequestBatch{Requests: []*pb.Request{
+		{Command: &pb.Request_IncomingMessages{IncomingMessages: &pb.IncomingMessagesRequest{
+			Messages: []*pb.IncomingMessage{
+				outgoing(`{"n":1}`, 3600, privateReceiver(t, chanPrivate)),
+				outgoing(`{"n":2}`, 3600, privateReceiver(t, chanPrivate)),
+			},
+		}}},
+		{Command: &pb.Request_IncomingMessages{IncomingMessages: &pb.IncomingMessagesRequest{
+			Messages: []*pb.IncomingMessage{outgoing(`{"n":3}`, 3600, privateReceiver(t, chanPrivate))},
+		}}},
+	}}))
 
-	assert.Equalf(t, http.StatusNotImplemented, resp.StatusCode,
-		"бинарная публикация ещё не реализована и обязана отвечать явным отказом")
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "бинарная публикация обязана приниматься")
 	require.NoError(t, resp.Body.Close())
-	rec, ok := h.logs.find("binaryMode на публикации ещё не реализован")
-	require.Truef(t, ok, "шов шага 8 обязан быть виден в логе, лог: %v", h.logs.all())
-	assert.NotEmptyf(t, rec["request_id"], "запись запроса обязана нести request_id (NFR-15)")
+	h.core.Wait()
 
-	assert.Emptyf(t, bodies(frames(t, <-done)),
-		"тело protobuf не должно уходить подписчику как текстовое сообщение")
+	assert.Equalf(t, []string{`{"n":1}`, `{"n":2}`, `{"n":3}`}, h.catchUp(t, chanPrivate, cursor),
+		"каждое сообщение каждого Request батча обязано дойти до получателя (ADR-0010)")
+}
+
+// Тело — ровно одно сообщение RequestBatch, записанное как есть, без
+// length-префикса (FR-21, docs/compatibility.md §7.1). Отрицательная строка без
+// положительной ничего не доказывала бы: 4013 отдаётся и на пустой батч.
+func TestBinaryPublishExpectsNoLengthPrefix(t *testing.T) {
+	batch := incomingBatch(outgoing(`{"n":1}`, 3600, privateReceiver(t, chanPrivate)))
+	raw, err := protocol.EncodeFrame(batch)
+	require.NoErrorf(t, err, "батч обязан кодироваться")
+
+	// Префикс — varint длины, как его написал бы protodelim. Сам байт при этом
+	// остаётся законным ключом поля protobuf, поэтому «разбор отказал» — не
+	// свойство префикса, а совпадение; доказательство здесь положительное: те же
+	// байты без префикса доходят до получателя, с префиксом — нет.
+	prefixed := append(protowire.AppendVarint(nil, uint64(len(raw))), raw...)
+
+	tests := map[string]struct {
+		body string
+		want []string
+	}{
+		"как есть":           {body: string(raw), want: []string{`{"n":1}`}},
+		"с length-префиксом": {body: string(prefixed), want: []string{}},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := newFullHarness(t)
+			cursor := h.publish(t, chanPrivate, `{"n":0}`, 3600)
+
+			r := post(t, binaryPublishTarget(), tt.body)
+			r.Header.Set("Content-Type", "application/octet-stream")
+			resp := h.do(r)
+			require.NoError(t, resp.Body.Close())
+			h.core.Wait()
+
+			assert.Equalf(t, tt.want, h.catchUp(t, chanPrivate, cursor),
+				"тело %q обязано дать %d сообщений", name, len(tt.want))
+		})
+	}
+}
+
+// Режим выбирает только query: тот же Content-Type без binaryMode=true
+// обрабатывается легаси-текстом, потому что PHP заголовок не выставляет вовсе
+// (FR-21, docs/compatibility.md §2.1).
+func TestContentTypeDoesNotSelectBinaryMode(t *testing.T) {
+	for _, query := range []string{"", "binaryMode=True", "binaryMode=1", "binaryMode=false"} {
+		t.Run("query="+query, func(t *testing.T) {
+			h := newFullHarness(t)
+			done := h.subscriber(t, chanPrivate)
+
+			target := publishTarget(chanPrivate)
+			if query != "" {
+				target += "&" + query
+			}
+			r := post(t, target, `{"module_id":"im"}`)
+			r.Header.Set("Content-Type", "application/octet-stream")
+			resp := h.do(r)
+			require.Equalf(t, http.StatusOK, resp.StatusCode, "публикация обязана приниматься")
+			require.NoError(t, resp.Body.Close())
+
+			assert.Equalf(t, []string{`{"module_id":"im"}`}, bodies(frames(t, <-done)),
+				"при query %q тело обязано уйти подписчику текстом", query)
+		})
+	}
+}
+
+// Отправителем доверенного маршрута сервер ставит BACKEND без идентификатора —
+// даже когда в query стоит CHANNEL_ID с публичной частью (FR-12).
+func TestBinaryPublishStampsBackendSender(t *testing.T) {
+	h := newFullHarness(t)
+	done := h.subscriberRaw(t, channelPair(t, chanOther, chanPublic), "binaryMode=true")
+
+	msg := outgoing(`{"n":1}`, 3600, &pb.Receiver{Id: idBytes(t, chanPublic)})
+	msg.Sender = &pb.Sender{Type: pb.SenderType_CLIENT, Id: idBytes(t, chanOther)}
+	resp := h.do(postProto(t, binaryPublishTarget()+"&CHANNEL_ID="+channelPair(t, chanPrivate, chanPublic),
+		incomingBatch(msg)))
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "бинарная публикация обязана приниматься")
+	require.NoError(t, resp.Body.Close())
+
+	msgs := messagesOf(t, batchOf(t, <-done))
+	require.Lenf(t, msgs, 1, "подписчик обязан получить сообщение")
+	assert.Equalf(t, pb.SenderType_BACKEND, msgs[0].GetSender().GetType(),
+		"отправителем доверенного источника сервер ставит BACKEND")
+	assert.Emptyf(t, msgs[0].GetSender().GetId(),
+		"у BACKEND идентификатора нет: публичный канал из query отправителем не становится")
+}
+
+// Публикация подтверждается тем же пустым 200 в text/plain, что и текстовая:
+// это connection.close(200) оригинала, а не ResponseBatch
+// (docs/compatibility.md §1.6).
+func TestBinaryPublishAcknowledgesReceiptAsText(t *testing.T) {
+	h := newFullHarness(t)
+
+	resp := h.do(postProto(t, binaryPublishTarget(),
+		incomingBatch(outgoing(`{"n":1}`, 3600, privateReceiver(t, chanPrivate)))))
+
+	assert.Equalf(t, http.StatusOK, resp.StatusCode, "публикация подтверждается кодом 200")
+	assert.Equalf(t, "text/plain", resp.Header.Get("Content-Type"),
+		"подтверждение приёма текстовое даже в бинарном режиме")
+	assert.Equalf(t, "0", resp.Header.Get("Content-Length"), "длина ответа объявляется явно")
+	assert.Emptyf(t, body(t, resp), "тело подтверждения пустое")
+}
+
+// Команда с ответом отвечает кадром ResponseBatch в application/octet-stream —
+// именно это разбирает PHP-модуль, опрашивая присутствие каналов
+// (docs/compatibility.md §1.4).
+func TestBinaryPublishAnswersChannelStats(t *testing.T) {
+	h := newFullHarness(t)
+
+	resp := h.do(postProto(t, binaryPublishTarget(), statsBatch(
+		&pb.ChannelId{Id: idBytes(t, chanPrivate), IsPrivate: true},
+		&pb.ChannelId{Id: idBytes(t, chanOther), IsPrivate: true},
+	)))
+
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "запрос статистики обязан обслуживаться")
+	assert.Equalf(t, "application/octet-stream", resp.Header.Get("Content-Type"),
+		"ответ команды объявляется application/octet-stream")
+	stats := batchOf(t, resp).GetResponses()[0].GetChannelStats().GetChannels()
+	require.Lenf(t, stats, 2, "ответ обязан описать оба запрошенных канала")
+	assert.Equalf(t, idBytes(t, chanPrivate), stats[0].GetId(), "порядок каналов повторяет порядок запроса")
+	assert.Truef(t, stats[0].GetIsPrivate(), "признак приватности возвращается тем же, каким пришёл")
+}
+
+// Источник статистики процессов приходит в шаге 12; до тех пор команда
+// доверенному разрешена, но ответить ей нечем — уходит пустой кадр, а причина
+// остаётся в логе (NFR-13).
+func TestBinaryServerStatsWithoutSourceAnswersEmptyFrame(t *testing.T) {
+	h := newFullHarness(t)
+
+	resp := h.do(postProto(t, binaryPublishTarget(), serverStatsBatch()))
+
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "команда доверенному разрешена")
+	assert.Equalf(t, "application/octet-stream", resp.Header.Get("Content-Type"),
+		"объявленная форма ответа не зависит от того, собрался ли он")
+	assert.Emptyf(t, batchOf(t, resp).GetResponses(), "шов статистики процессов пуст до шага 12")
+	_, ok := h.logs.find("ответ serverStats не собран")
+	assert.Truef(t, ok, "несобранный ответ обязан быть виден в логе, лог: %v", h.logs.all())
+}
+
+// Лимиты считаются по батчу целиком и на бинарном пути (FR-34, ADR-0010).
+func TestBinaryPublishAppliesBatchLimits(t *testing.T) {
+	tests := map[string]struct {
+		batch *pb.RequestBatch
+		want  protocol.Code
+	}{
+		"сообщений больше предела": {batch: repeatedMessages(t, 101), want: protocol.CodeTooManyMessages},
+		"каналов больше предела":   {batch: incomingBatch(outgoing(`{"n":1}`, 60, repeatedReceivers(t, 101)...)), want: protocol.CodeTooManyChannels},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := newFullHarness(t)
+
+			resp := h.do(postProto(t, binaryPublishTarget(), tt.batch))
+
+			assert.Equalf(t, tt.want.HTTPStatus(), resp.StatusCode, "превышение предела отвечает своим статусом")
+			assert.Equalf(t, tt.want.StatusText(), body(t, resp), "тело отказа — «<код>: <текст>» дословно")
+		})
+	}
+}
+
+// repeatedMessages — батч из count одинаковых сообщений, разложенных по двум
+// Request: предел считается по батчу, а не по отдельному Request (ADR-0010).
+func repeatedMessages(t *testing.T, count int) *pb.RequestBatch {
+	t.Helper()
+	msgs := make([]*pb.IncomingMessage, 0, count)
+	for range count {
+		msgs = append(msgs, outgoing(`{"n":1}`, 60, privateReceiver(t, chanPrivate)))
+	}
+	return &pb.RequestBatch{Requests: []*pb.Request{
+		{Command: &pb.Request_IncomingMessages{IncomingMessages: &pb.IncomingMessagesRequest{Messages: msgs[:1]}}},
+		{Command: &pb.Request_IncomingMessages{IncomingMessages: &pb.IncomingMessagesRequest{Messages: msgs[1:]}}},
+	}}
+}
+
+func repeatedReceivers(t *testing.T, count int) []*pb.Receiver {
+	t.Helper()
+	out := make([]*pb.Receiver, 0, count)
+	for range count {
+		out = append(out, privateReceiver(t, chanPrivate))
+	}
+	return out
+}
+
+// Публикация переживает уход издателя: PHP не разбирает ответ и закрывает
+// соединение, а net/http на это отменяет контекст запроса — на нём сообщение
+// терялось бы в выдаче mid (ADR-0004).
+func TestBinaryPublishSurvivesCancelledRequestContext(t *testing.T) {
+	h := newFullHarness(t)
+	cursor := h.publish(t, chanPrivate, `{"n":0}`, 3600)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	r := postProto(t, binaryPublishTarget(),
+		incomingBatch(outgoing(`{"n":1}`, 3600, privateReceiver(t, chanPrivate))))
+	r = r.WithContext(ctx)
+	cancel()
+
+	resp := h.do(r)
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "публикация обязана приниматься и от ушедшего издателя")
+	require.NoError(t, resp.Body.Close())
+	h.core.Wait()
+
+	assert.Equalf(t, []string{`{"n":1}`}, h.catchUp(t, chanPrivate, cursor),
+		"отменённый контекст запроса не должен отменять уже принятую публикацию")
+}
+
+// brokenStore — хранилище, у которого выдача mid отказывает: так наблюдается
+// отказ исполнения уже после отправленного подтверждения приёма.
+type brokenStore struct {
+	push.Store
+}
+
+func (s *brokenStore) NextID(context.Context, string) (protocol.MessageID, error) {
+	return protocol.MessageID{}, errors.New("хранилище недоступно")
+}
+
+// После подтверждения приёма второй статус в ответ уже не вписать: отказ
+// исполнения виден только в логе (ADR-0004, NFR-13). Статус остаётся 200 в
+// любом случае — доказывает утверждение о теле.
+func TestBinaryPublishHidesExecutionFailureAfterReceipt(t *testing.T) {
+	h := newFullHarness(t, func(o *tuning) {
+		o.Core = newCore(&brokenStore{Store: memory.NewStore(memory.StoreOptions{})}, o.Limits, o.Logger)
+	})
+
+	resp := h.do(postProto(t, binaryPublishTarget(),
+		incomingBatch(outgoing(`{"n":1}`, 3600, privateReceiver(t, chanPrivate)))))
+
+	assert.Equalf(t, http.StatusOK, resp.StatusCode, "приём уже подтверждён, и отказ его не отменяет")
+	assert.Emptyf(t, body(t, resp), "поверх подтверждения приёма отказ не дописывается")
+	_, ok := h.logs.find("публикация не состоялась")
+	assert.Truef(t, ok, "отказ исполнения обязан быть виден в логе, лог: %v", h.logs.all())
 }
 
 // Разбор заголовка повторяет parseInt(value, 10) оригинала, а не строгий
@@ -478,4 +725,80 @@ func TestParseExpiryFollowsParseIntSemantics(t *testing.T) {
 				"заголовок message-expiry %q обязан давать %d секунд", raw, want)
 		})
 	}
+}
+
+// Подтверждение приёма уходит раньше, чем публикация вообще началась
+// (ADR-0004). Нужен настоящий слушатель: рекордер не буферизует ответ и не
+// выбирает кодирование тела, поэтому ни отсутствие явной отправки, ни переход
+// на chunked на нём не видны.
+func TestBinaryPublishAnswersBeforeStoreAppend(t *testing.T) {
+	var store *gatedStore
+	h := newFullHarness(t, func(o *tuning) {
+		store = newGatedStore(o.Limits)
+		o.Core = newCore(store, o.Limits, o.Logger)
+	})
+	srv := httptest.NewServer(h.handler)
+	t.Cleanup(srv.Close)
+	t.Cleanup(store.allow)
+
+	raw, err := protocol.EncodeFrame(incomingBatch(outgoing(`{"n":1}`, 3600, privateReceiver(t, chanPrivate))))
+	require.NoErrorf(t, err, "батч обязан кодироваться")
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+		srv.URL+binaryPublishTarget(), strings.NewReader(string(raw)))
+	require.NoErrorf(t, err, "запрос публикации обязан собираться")
+
+	client := http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(r)
+	require.NoErrorf(t, err, "ответ обязан прийти, пока хранилище держит выдачу mid (ADR-0004)")
+
+	assert.Equalf(t, http.StatusOK, resp.StatusCode, "публикация подтверждается кодом 200")
+	assert.Equalf(t, int64(0), resp.ContentLength, "длина ответа объявлена нулём")
+	assert.Emptyf(t, resp.TransferEncoding,
+		"ответ не chunked: иначе издатель ждал бы закрывающий кусок до конца публикации")
+	assert.Emptyf(t, body(t, resp), "тело подтверждения пустое")
+	assert.Emptyf(t, store.appended, "к моменту ответа запись в хранилище не начиналась")
+
+	store.allow()
+	require.Eventuallyf(t, func() bool { return len(store.appended) == 1 },
+		2*time.Second, time.Millisecond, "отпущенная публикация обязана дойти до записи")
+}
+
+// Батч, смешавший публикацию с командой, у которой есть ответ, отвечает кадром
+// после исполнения — подтверждения приёма у него нет (ADR-0022). Проверяется на
+// живом слушателе: ушедшее подтверждение объявило бы нулевую длину, и кадр
+// ответа до клиента бы не доехал.
+func TestMixedBatchAnswersFrameAfterExecution(t *testing.T) {
+	h := newFullHarness(t)
+	srv := httptest.NewServer(h.handler)
+	t.Cleanup(srv.Close)
+	cursor := h.publish(t, chanPrivate, `{"n":0}`, 3600)
+
+	raw, err := protocol.EncodeFrame(&pb.RequestBatch{Requests: []*pb.Request{
+		{Command: &pb.Request_IncomingMessages{IncomingMessages: &pb.IncomingMessagesRequest{
+			Messages: []*pb.IncomingMessage{outgoing(`{"n":1}`, 3600, privateReceiver(t, chanPrivate))},
+		}}},
+		{Command: &pb.Request_ChannelStats{ChannelStats: &pb.ChannelStatsRequest{
+			Channels: []*pb.ChannelId{{Id: idBytes(t, chanPrivate), IsPrivate: true}},
+		}}},
+	}})
+	require.NoErrorf(t, err, "батч обязан кодироваться")
+
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+		srv.URL+binaryPublishTarget(), strings.NewReader(string(raw)))
+	require.NoErrorf(t, err, "запрос обязан собираться")
+	client := http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(r)
+	require.NoErrorf(t, err, "ответ обязан прийти")
+
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "смешанный батч обязан обслуживаться")
+	assert.Equalf(t, "application/octet-stream", resp.Header.Get("Content-Type"),
+		"батч с командой-ответом отвечает кадром, а не подтверждением приёма")
+	got := batchOf(t, resp)
+	require.Lenf(t, got.GetResponses(), 1, "ответ есть только у channelStats")
+	assert.Lenf(t, got.GetResponses()[0].GetChannelStats().GetChannels(), 1,
+		"ответ статистики описывает запрошенный канал")
+
+	h.core.Wait()
+	assert.Equalf(t, []string{`{"n":1}`}, h.catchUp(t, chanPrivate, cursor),
+		"публикующая часть смешанного батча обязана состояться")
 }
