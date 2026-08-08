@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"bsetup-push/internal/channel"
 	"bsetup-push/internal/config"
 )
 
@@ -46,13 +47,16 @@ func post(t *testing.T, target, payload string) *http.Request {
 
 // --- размер тела (FR-20) ---
 
-// Тело сверх limits.max_payload даёт 413 до входа в разбор и до вызова ядра:
-// маршрут publish в этом шаге отвечает заглушкой, и её отсутствие в логе
-// доказывает, что до обработчика запрос не дошёл.
+// Тело сверх limits.max_payload даёт 413 до входа в разбор и до вызова ядра.
+// Запрос здесь — настоящая публикация с валидным CHANNEL_ID и сроком жизни:
+// дойди она до обработчика, в хранилище осталась бы запись, и её отсутствие
+// доказывает отбраковку до ядра.
 func TestPayloadOverLimitAnswers413BeforeHandler(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) { o.Limits.MaxPayload = 64 })
 
-	resp := h.do(post(t, "/bitrix/pub/", strings.Repeat("x", 65)))
+	r := post(t, publishTarget(chanPrivate), strings.Repeat("x", 65))
+	r.Header.Set("Message-Expiry", "3600")
+	resp := h.do(r)
 
 	assert.Equalf(t, http.StatusRequestEntityTooLarge, resp.StatusCode, "тело сверх предела даёт 413 (FR-20)")
 	assert.Equalf(t, "*", resp.Header.Get("Access-Control-Allow-Origin"),
@@ -61,8 +65,10 @@ func TestPayloadOverLimitAnswers413BeforeHandler(t *testing.T) {
 		"недочитанное тело обязано рвать соединение, иначе его хвост собьёт следующий запрос keep-alive")
 	require.NoError(t, resp.Body.Close())
 
-	_, reached := h.logs.find("маршрут ещё не реализован")
-	assert.Falsef(t, reached, "запрос сверх предела не должен доходить до обработчика маршрута")
+	h.core.Wait()
+	last, err := h.core.LastID(t.Context(), h.tenantOf(t, "", ""), []channel.Ref{{Private: mustID(t, chanPrivate)}})
+	require.NoErrorf(t, err, "последний идентификатор канала обязан читаться")
+	assert.Truef(t, last.IsZero(), "запрос сверх предела не должен доходить до публикации")
 
 	rec, ok := h.logs.find("тело запроса больше предела")
 	require.Truef(t, ok, "отказ по размеру обязан оставлять запись в логе, лог: %v", h.logs.all())
@@ -132,10 +138,10 @@ func TestPayloadLimitIsPerTenant(t *testing.T) {
 		"собственный max_payload арендатора обязан действовать, а не игнорироваться молча")
 }
 
-// Тело без объявленной длины (Transfer-Encoding: chunked) отсекает
-// http.MaxBytesReader уже при чтении: его ошибка обязана становиться тем же
-// 413, а не отказом сервера. Обработчиков с чтением тела в этом шаге ещё нет —
-// проверяется общая точка выхода.
+// Отображение ошибки MaxBytesReader в 413 идёт по типу, а не по тексту: строка
+// с тем же содержимым отказом размера не является. На живом теле тот же путь
+// проверяет TestPublishRejectsOversizedChunkedBody — здесь проверяется сама
+// точка выхода.
 func TestFailMapsMaxBytesErrorTo413(t *testing.T) {
 	h := newFullHarness(t)
 	rec := httptest.NewRecorder()

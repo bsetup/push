@@ -122,9 +122,11 @@ func (s *Server) Handler(routes []string) (http.Handler, error) {
 			rt.add(s.paths.SubWS, s.route(specSub, s.handleSubscribe), http.MethodGet, http.MethodOptions)
 		case config.RoutePub:
 			// POST — публикация, GET — статистика присутствия каналов
-			// (docs/compatibility.md §1.4, FR-52); оба обработчика приходят
-			// позже, но набор методов принадлежит маршруту уже здесь.
-			rt.add(s.paths.Pub, s.route(specPub, s.notImplemented(specPub.name, 7)), http.MethodPost, http.MethodGet)
+			// (docs/compatibility.md §1.4, FR-52). Обработчики разные, поэтому и
+			// записи роутера разные: у одного пути два метода с несовпадающим
+			// поведением, а метод входит в ключ роутера наравне с путём.
+			rt.add(s.paths.Pub, s.route(specPub, s.handlePublish), http.MethodPost)
+			rt.add(s.paths.Pub, s.route(specPub, s.notImplemented(specPub.name, 12)), http.MethodGet)
 		case config.RouteRest:
 			rt.add(s.paths.Rest, s.route(specRest, s.notImplemented(specRest.name, 8)), http.MethodPost)
 		case config.RouteStat:

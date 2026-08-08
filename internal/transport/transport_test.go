@@ -27,6 +27,7 @@ const (
 	// Идентификаторы каналов: настоящие порождаются как md5, тестам важна
 	// только различимость.
 	chanPrivate = "aa000000000000000000000000000001"
+	chanPublic  = "bb000000000000000000000000000002"
 	chanOther   = "cc000000000000000000000000000003"
 
 	// Ключ подписи арендатора: байты строки как есть, без hex-декодирования
@@ -114,14 +115,7 @@ func newHarness(t *testing.T, routes []string, tune ...func(*tuning)) *harness {
 		o.Tenants = testTenants(t, o.Limits)
 	}
 	if o.Core == nil {
-		o.Core = push.New(push.Options{
-			Store:    memory.NewStore(memory.StoreOptions{MessageTTL: o.Limits.MessageTTL.Duration(), ChannelTTL: o.Limits.ChannelTTL.Duration()}),
-			Bus:      memory.NewBus(),
-			Presence: memory.NewPresence(memory.PresenceOptions{OnlineTTL: o.Limits.OnlineTTL.Duration(), OnlineDelta: o.Limits.OnlineDelta.Duration()}),
-			Origin:   "host-1-84213-9f2c7a1b",
-			Limits:   o.Limits,
-			Logger:   logs.logger(),
-		})
+		o.Core = newCore(nil, o.Limits, logs.logger())
 	}
 
 	srv, err := New(o.Options)
@@ -131,6 +125,25 @@ func newHarness(t *testing.T, routes []string, tune ...func(*tuning)) *harness {
 
 	reg, _ := o.Tenants.(*tenant.Registry)
 	return &harness{server: srv, handler: h, core: o.Core, tenants: reg, logs: logs}
+}
+
+// newCore собирает ядро так же, как internal/app, с подменяемым хранилищем:
+// случаю про порядок операций нужен инструментированный Store, а остальным —
+// обычный memory.
+func newCore(store push.Store, limits config.Limits, log *slog.Logger) *push.Core {
+	if store == nil {
+		store = memory.NewStore(memory.StoreOptions{
+			MessageTTL: limits.MessageTTL.Duration(), ChannelTTL: limits.ChannelTTL.Duration(),
+		})
+	}
+	return push.New(push.Options{
+		Store:    store,
+		Bus:      memory.NewBus(),
+		Presence: memory.NewPresence(memory.PresenceOptions{OnlineTTL: limits.OnlineTTL.Duration(), OnlineDelta: limits.OnlineDelta.Duration()}),
+		Origin:   "host-1-84213-9f2c7a1b",
+		Limits:   limits,
+		Logger:   log,
+	})
 }
 
 // newFullHarness — слушатель со всеми четырьмя маршрутами, как в пресете
@@ -217,7 +230,13 @@ func get(t *testing.T, target string) *http.Request {
 // subscribeTarget — путь подписки на приватный канал с подписью схемы №1.
 func subscribeTarget(t *testing.T, hexChannel string, query ...string) string {
 	t.Helper()
-	target := "/bitrix/sub/?CHANNEL_ID=" + channelID(t, hexChannel)
+	return subscribeTargetRaw(channelID(t, hexChannel), query...)
+}
+
+// subscribeTargetRaw — путь подписки на готовое значение CHANNEL_ID: пара
+// private:public собирается иначе, чем одиночный приватный канал.
+func subscribeTargetRaw(channelID string, query ...string) string {
+	target := "/bitrix/sub/?CHANNEL_ID=" + channelID
 	for _, q := range query {
 		target += "&" + q
 	}
@@ -239,6 +258,16 @@ func signPrivate(t *testing.T, hexID string) string {
 func channelID(t *testing.T, hexID string) string {
 	t.Helper()
 	return hexID + "." + signPrivate(t, hexID)
+}
+
+// channelPair — значение CHANNEL_ID для пары private:public со схемой подписи
+// №2. Эта подпись обязательна всегда, вне зависимости от доверенности маршрута
+// (FR-06, docs/compatibility.md §3.5).
+func channelPair(t *testing.T, privHex, pubHex string) string {
+	t.Helper()
+	mac := hmac.New(sha1.New, []byte(testKey))
+	mac.Write([]byte(privHex + ":" + pubHex))
+	return privHex + ":" + pubHex + "." + hex.EncodeToString(mac.Sum(nil))
 }
 
 func idBytes(t *testing.T, hexID string) []byte {

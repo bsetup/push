@@ -18,6 +18,7 @@ const (
 	headerExpires       = "Expires"
 	headerLastMessageID = "Last-Message-Id"
 	headerConnection    = "Connection"
+	headerContentLength = "Content-Length"
 )
 
 const (
