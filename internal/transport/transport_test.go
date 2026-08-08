@@ -1,0 +1,301 @@
+package transport
+
+import (
+	"crypto/hmac"
+	"crypto/sha1" //nolint:gosec // G505: HMAC-SHA1 — алгоритм подписи протокола Bitrix (FR-04), не выбор проекта
+	"encoding/hex"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"bsetup-push/internal/backend/memory"
+	"bsetup-push/internal/channel"
+	"bsetup-push/internal/config"
+	"bsetup-push/internal/protocol"
+	"bsetup-push/internal/protocol/pb"
+	"bsetup-push/internal/push"
+	"bsetup-push/internal/tenant"
+)
+
+const (
+	// Идентификаторы каналов: настоящие порождаются как md5, тестам важна
+	// только различимость.
+	chanPrivate = "aa000000000000000000000000000001"
+	chanOther   = "cc000000000000000000000000000003"
+
+	// Ключ подписи арендатора: байты строки как есть, без hex-декодирования
+	// (FR-04).
+	testKey = "ключ подписи стенда"
+
+	// testPoll — таймаут long-polling в тестах. Боевые 40 секунд проверяются
+	// отдельным утверждением о константе: гонять их по-настоящему на каждом
+	// случае означало бы часовой прогон пакета.
+	testPoll = 150 * time.Millisecond
+)
+
+// testPaths повторяет умолчания [paths] дословно — так же, как testLimits в
+// internal/push выписывает умолчания FR-33: если умолчание уедет, тест обязан
+// говорить об этом прямо, а не подстраиваться.
+func testPaths() config.Paths {
+	return config.Paths{
+		Sub:   "/bitrix/sub/",
+		SubWS: "/bitrix/subws/",
+		Pub:   "/bitrix/pub/",
+		Rest:  "/bitrix/rest/",
+		Stat:  "/server-stat/",
+	}
+}
+
+func testLimits() config.Limits {
+	return config.Limits{
+		MaxPayload:            1048576,
+		MaxMessagesPerRequest: 100,
+		MaxChannelsPerRequest: 100,
+		MaxConnPerChannel:     100,
+		MessageTTL:            config.Duration(24 * time.Hour),
+		ChannelTTL:            config.Duration(24 * time.Hour),
+		OnlineTTL:             config.Duration(120 * time.Second),
+		OnlineDelta:           config.Duration(10 * time.Second),
+	}
+}
+
+func allRoutes() []string {
+	return []string{config.RouteSub, config.RoutePub, config.RouteRest, config.RouteStat}
+}
+
+// harness — транспорт, собранный так же, как его собирает internal/app, плюс
+// доступ к ядру: тесту нужно публиковать сообщения тем же путём, каким это
+// сделает маршрут /pub/ в шаге 7.
+type harness struct {
+	server  *Server
+	handler http.Handler
+	core    *push.Core
+	tenants *tenant.Registry
+	logs    *logBuffer
+}
+
+// tuning — настройки случая: зависимости транспорта плюс лимиты, на которых
+// собираются ядро и реестр арендаторов. Лимиты живут здесь, а не в Options:
+// транспорт их не читает — единственный нужный ему предел он спрашивает у ядра
+// (NFR-12).
+type tuning struct {
+	Options
+	Limits config.Limits
+}
+
+// newHarness поднимает слушатель с набором маршрутов routes. Ядро собирается
+// после применения tune: так случай может задать собственные лимиты, и они
+// дойдут и до ядра, и до реестра арендаторов — иначе поарендный предел
+// проверялся бы против чужого значения.
+func newHarness(t *testing.T, routes []string, tune ...func(*tuning)) *harness {
+	t.Helper()
+	logs := newLogBuffer()
+	o := tuning{
+		Options: Options{
+			Paths:       testPaths(),
+			Logger:      logs.logger(),
+			PollTimeout: testPoll,
+		},
+		Limits: testLimits(),
+	}
+	for _, f := range tune {
+		f(&o)
+	}
+	if o.Tenants == nil {
+		// Реестр строится после tune и на тех же лимитах, что и ядро: неявный
+		// арендатор наследует секцию [limits] целиком, и собранный заранее
+		// реестр нёс бы лимиты, которых случай не задавал.
+		o.Tenants = testTenants(t, o.Limits)
+	}
+	if o.Core == nil {
+		o.Core = push.New(push.Options{
+			Store:    memory.NewStore(memory.StoreOptions{MessageTTL: o.Limits.MessageTTL.Duration(), ChannelTTL: o.Limits.ChannelTTL.Duration()}),
+			Bus:      memory.NewBus(),
+			Presence: memory.NewPresence(memory.PresenceOptions{OnlineTTL: o.Limits.OnlineTTL.Duration(), OnlineDelta: o.Limits.OnlineDelta.Duration()}),
+			Origin:   "host-1-84213-9f2c7a1b",
+			Limits:   o.Limits,
+			Logger:   logs.logger(),
+		})
+	}
+
+	srv, err := New(o.Options)
+	require.NoErrorf(t, err, "транспорт обязан собираться на корректных зависимостях")
+	h, err := srv.Handler(routes)
+	require.NoErrorf(t, err, "обработчик слушателя с маршрутами %v обязан собираться", routes)
+
+	reg, _ := o.Tenants.(*tenant.Registry)
+	return &harness{server: srv, handler: h, core: o.Core, tenants: reg, logs: logs}
+}
+
+// newFullHarness — слушатель со всеми четырьмя маршрутами, как в пресете
+// standalone.
+func newFullHarness(t *testing.T, tune ...func(*tuning)) *harness {
+	t.Helper()
+	return newHarness(t, allRoutes(), tune...)
+}
+
+// do прогоняет запрос через обработчик слушателя.
+func (h *harness) do(r *http.Request) *http.Response {
+	rec := httptest.NewRecorder()
+	h.handler.ServeHTTP(rec, r)
+	return rec.Result()
+}
+
+// tenantOf резолвит арендатора так же, как это делает транспорт.
+func (h *harness) tenantOf(t *testing.T, clientID, host string) *tenant.Tenant {
+	t.Helper()
+	tn, err := h.tenants.Resolve(t.Context(), clientID, host)
+	require.NoErrorf(t, err, "арендатор обязан резолвиться по clientId %q и хосту %q", clientID, host)
+	return tn
+}
+
+// publish отправляет сообщение в приватный канал доверенным источником — тем же
+// путём, каким это сделает маршрут /pub/ в шаге 7, — и возвращает mid, дождавшись
+// записи в хранилище: запись отложена и ответ издателю её не ждёт (ADR-0004).
+func (h *harness) publish(t *testing.T, hexChannel, body string, expiry uint32) protocol.MessageID {
+	t.Helper()
+	tn := h.tenantOf(t, "", "")
+	refs := []channel.Ref{{Private: mustID(t, hexChannel)}}
+
+	// Ждать «непустой mid» нельзя: у канала с историей он непуст и до
+	// публикации, и тест получил бы идентификатор предыдущего сообщения.
+	before, err := h.core.LastID(t.Context(), tn, refs)
+	require.NoErrorf(t, err, "последний идентификатор канала %s обязан читаться", hexChannel)
+
+	_, err = h.core.Publish(t.Context(), push.PublishRequest{
+		Tenant: tn,
+		Trust:  push.Trusted,
+		Batch: &pb.RequestBatch{Requests: []*pb.Request{{
+			Command: &pb.Request_IncomingMessages{IncomingMessages: &pb.IncomingMessagesRequest{
+				Messages: []*pb.IncomingMessage{{
+					Receivers: []*pb.Receiver{{Id: idBytes(t, hexChannel), IsPrivate: true}},
+					Body:      body,
+					Expiry:    expiry,
+				}},
+			}},
+		}}},
+	})
+	require.NoErrorf(t, err, "публикация в канал %s обязана проходить", hexChannel)
+
+	var last protocol.MessageID
+	require.Eventuallyf(t, func() bool {
+		id, err := h.core.LastID(t.Context(), tn, refs)
+		last = id
+		return err == nil && id.Compare(before) > 0
+	}, 2*time.Second, time.Millisecond, "запись публикации в хранилище обязана состояться (ADR-0004)")
+	return last
+}
+
+// testTenants — реестр арендаторов тем же путём, каким его собирает
+// internal/app: через конфигурацию, а не сборкой структуры руками.
+func testTenants(t *testing.T, limits config.Limits, tenants ...config.Tenant) *tenant.Registry {
+	t.Helper()
+	reg := tenant.FromConfig(config.Config{
+		Security:   config.Security{Key: testKey, Algo: "sha1"},
+		Limits:     limits,
+		TenantList: tenants,
+	})
+	require.NoErrorf(t, reg.Reload(t.Context()), "реестр арендаторов обязан загружаться")
+	return reg
+}
+
+// get — GET-запрос с адресом пира: без него RemoteAddr пуст и адрес источника
+// не определяется.
+func get(t *testing.T, target string) *http.Request {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+	r.RemoteAddr = "203.0.113.7:5555"
+	return r
+}
+
+// subscribeTarget — путь подписки на приватный канал с подписью схемы №1.
+func subscribeTarget(t *testing.T, hexChannel string, query ...string) string {
+	t.Helper()
+	target := "/bitrix/sub/?CHANNEL_ID=" + channelID(t, hexChannel)
+	for _, q := range query {
+		target += "&" + q
+	}
+	return target
+}
+
+// signPrivate — подпись приватного канала, схема №1: HMAC от ASCII-записи
+// идентификатора. Тест считает её сам, а не через channel.Verifier, — иначе он
+// проверял бы реализацию самой собой.
+func signPrivate(t *testing.T, hexID string) string {
+	t.Helper()
+	mac := hmac.New(sha1.New, []byte(testKey))
+	mac.Write([]byte(hexID))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// channelID — значение query-параметра CHANNEL_ID для подписки на приватный
+// канал: маршрут sub требует подписи (docs/compatibility.md §3.5).
+func channelID(t *testing.T, hexID string) string {
+	t.Helper()
+	return hexID + "." + signPrivate(t, hexID)
+}
+
+func idBytes(t *testing.T, hexID string) []byte {
+	t.Helper()
+	raw, err := hex.DecodeString(hexID)
+	require.NoErrorf(t, err, "идентификатор канала %q обязан быть hex", hexID)
+	return raw
+}
+
+func mustID(t *testing.T, hexID string) channel.ID {
+	t.Helper()
+	id, err := channel.ParseID(hexID)
+	require.NoErrorf(t, err, "идентификатор канала %q обязан разбираться", hexID)
+	return id
+}
+
+// logBuffer собирает записи лога транспорта: часть требований шага проверяется
+// именно логом — запись об отклонённом признаке v5 (FR-48) и request_id
+// (NFR-15).
+type logBuffer struct {
+	mu      sync.Mutex
+	records []map[string]any
+}
+
+func newLogBuffer() *logBuffer { return &logBuffer{} }
+
+func (b *logBuffer) logger() *slog.Logger { return slog.New(slog.NewJSONHandler(b, nil)) }
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	var rec map[string]any
+	if err := json.Unmarshal(p, &rec); err != nil {
+		return 0, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.records = append(b.records, rec)
+	return len(p), nil
+}
+
+// find возвращает первую запись с данным msg.
+func (b *logBuffer) find(msg string) (map[string]any, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, rec := range b.records {
+		if rec["msg"] == msg {
+			return rec, true
+		}
+	}
+	return nil, false
+}
+
+func (b *logBuffer) all() []map[string]any {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]map[string]any(nil), b.records...)
+}
+
+// discardLogger — логгер, ничего не пишущий: реестр соединений сообщает о
+// закрытии не по воле клиента (NFR-13), и в тестах эти записи только шумят.
+func discardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }

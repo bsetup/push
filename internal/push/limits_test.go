@@ -13,6 +13,20 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
+// Предел размера тела — тоже поарендный ключ (FR-44): транспорт спрашивает его
+// у ядра, потому что правило наследования лимитов принадлежит ядру (NFR-12).
+func TestMaxPayloadPrefersTenantValue(t *testing.T) {
+	core := newCore(t, Options{})
+
+	assert.Equalf(t, 1048576, core.MaxPayload(testTenant(t)),
+		"арендатор без собственного предела наследует общий (FR-33)")
+
+	own := testLimits()
+	own.MaxPayload = 4096
+	assert.Equalf(t, 4096, core.MaxPayload(tenantWithLimits(t, own)),
+		"собственный предел арендатора обязан действовать (FR-44)")
+}
+
 // Лимиты считаются по RequestBatch целиком, а не по отдельному Request
 // (FR-34, ADR-0010): иначе отправитель обходил бы 100/100 дроблением одной
 // публикации на несколько Request внутри одного тела.

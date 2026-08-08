@@ -1,0 +1,187 @@
+package transport
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/netip"
+
+	"bsetup-push/internal/protocol"
+	"bsetup-push/internal/push"
+	"bsetup-push/internal/tenant"
+)
+
+// Query-параметры, которые разбирает транспорт. Остальные (`hostname`,
+// `testKey`, `tag`, `time`, `revision`) принимаются и игнорируются, как и у
+// оригинала (docs/compatibility.md §2.1).
+const (
+	paramChannelID  = "CHANNEL_ID"
+	paramClientID   = "clientId"
+	paramMessageID  = "mid"
+	paramBinaryMode = "binaryMode"
+	paramToken      = "token"
+	paramJSONRPC    = "jsonRpc"
+)
+
+// spec — свойства маршрута, от которых зависит обвязка запроса. Доверенность
+// маршрута (FR-08) здесь же: обработчики шагов 7 и 8 берут её отсюда, а не
+// решают заново.
+type spec struct {
+	name       string
+	trust      push.Trust
+	class      push.RateClass
+	limited    bool
+	needTenant bool
+	preflight  bool
+}
+
+// request — разобранный запрос: то, что обвязка вычислила один раз и передала
+// обработчику, чтобы тот не пересобирал это сам.
+type request struct {
+	http   *http.Request
+	tenant *tenant.Tenant
+	client netip.Addr
+	log    *slog.Logger
+	trust  push.Trust
+}
+
+// handlerFunc — обработчик маршрута. Ошибку он возвращает, а не отображает:
+// перевод ошибки в код живёт единственной точкой (NFR-12).
+type handlerFunc func(w http.ResponseWriter, rq *request) error
+
+// route обвязывает обработчик маршрута общими проверками. Порядок значим и
+// выбран так:
+//
+//  1. request_id — чтобы в логе была видна даже самая ранняя отбраковка (NFR-15);
+//  2. CORS-preflight — безусловен: провалившийся preflight закрывает браузеру и
+//     сам запрос, поэтому он отвечает раньше любых проверок (FR-19);
+//  3. арендатор — резолвится рано, потому что от него зависит порог
+//     max_payload (FR-44); сам отказ резолюции откладывается, так как 413 и
+//     4001 транспортные и обязаны отвечать раньше прикладных кодов арендатора;
+//  4. размер тела — 413 до входа в разбор (FR-20, docs/compatibility.md §5.1);
+//  5. признаки протокола v5 — до передачи в ядро (FR-48, ADR-0011);
+//  6. отложенный отказ резолюции арендатора — 4025/4036 (FR-45);
+//  7. частота запросов — 4029 (FR-36, ADR-0018);
+//  8. обработчик.
+func (s *Server) route(sp spec, h handlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := WithRequestID(r.Context(), s.log, newRequestID())
+		r = r.WithContext(ctx)
+		log := Logger(ctx)
+
+		if sp.preflight && r.Method == http.MethodOptions {
+			writePreflight(w)
+			return
+		}
+
+		client := clientAddr(r, s.trusted)
+
+		var (
+			tn        *tenant.Tenant
+			tenantErr error
+		)
+		if sp.needTenant {
+			tn, tenantErr = s.tenants.Resolve(ctx, r.URL.Query().Get(paramClientID), r.Host)
+		}
+
+		if !s.checkPayload(w, r, log, sp, tn) {
+			return
+		}
+		if s.rejectProtocolV5(w, r, log, sp, client) {
+			return
+		}
+		if tenantErr != nil {
+			s.fail(w, log, tenantErr)
+			return
+		}
+		if sp.limited {
+			if err := s.core.Allow(tn, sp.class, clientKey(client)); err != nil {
+				s.fail(w, log, err)
+				return
+			}
+		}
+
+		if err := h(w, &request{http: r, tenant: tn, client: client, log: log, trust: sp.trust}); err != nil {
+			s.fail(w, log, err)
+		}
+	})
+}
+
+// checkPayload отбраковывает слишком большое тело до любого разбора (FR-20).
+// Объявленная длина проверяется здесь, а тело сверх предела без объявленной
+// длины (Transfer-Encoding: chunked) отсекает http.MaxBytesReader уже при
+// чтении — его ошибка доезжает до fail и превращается в тот же 413.
+func (s *Server) checkPayload(w http.ResponseWriter, r *http.Request, log *slog.Logger, sp spec, tn *tenant.Tenant) bool {
+	limit := int64(s.core.MaxPayload(tn))
+	if limit <= 0 {
+		return true
+	}
+	if r.ContentLength > limit {
+		// Соединение рвётся принудительно: тело мы читать не собираемся, а
+		// оставленный в сокете хвост сбил бы разбор следующего запроса на том
+		// же keep-alive (docs/compatibility.md §5.1).
+		w.Header().Set(headerConnection, "close")
+		log.Warn("тело запроса больше предела",
+			slog.String("route", sp.name), slog.Int64("bytes", r.ContentLength), slog.Int64("limit", limit))
+		writeText(w, http.StatusRequestEntityTooLarge, "")
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	return true
+}
+
+// rejectProtocolV5 отвергает запрос с признаками пятой версии протокола
+// (ADR-0011). Проверка едина для всех маршрутов и обоих транспортов и стоит до
+// передачи в ядро; тихая обработка такого запроса как v4 маскировала бы
+// рассинхрон настройки портала.
+func (s *Server) rejectProtocolV5(w http.ResponseWriter, r *http.Request, log *slog.Logger, sp spec, client netip.Addr) bool {
+	q := r.URL.Query()
+	marker := ""
+	switch {
+	case q.Get(paramToken) != "":
+		marker = paramToken
+	case q.Get(paramJSONRPC) == "true":
+		marker = paramJSONRPC
+	default:
+		return false
+	}
+
+	log.Warn("отклонён запрос протокола v5",
+		slog.String("route", sp.name), slog.String("client", clientKey(client)), slog.String("marker", marker))
+	writeCode(w, protocol.CodeProtocolV5NotSupported)
+	return true
+}
+
+// fail — единственная точка отображения ошибки в ответ (NFR-12): обработчики
+// возвращают ошибку, а не решают, каким кодом на неё отвечать.
+func (s *Server) fail(w http.ResponseWriter, log *slog.Logger, err error) {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		// Тело переросло предел уже при чтении: кода 40xx у этого отказа нет —
+		// он транспортный (FR-20).
+		log.Warn("тело запроса больше предела", slog.Int64("limit", tooLarge.Limit))
+		writeText(w, http.StatusRequestEntityTooLarge, "")
+		return
+	}
+	if code, ok := protocol.CodeOf(err); ok {
+		log.Debug("запрос отклонён", slog.Int("code", int(code)), slog.Any("error", err))
+		writeCode(w, code)
+		return
+	}
+	// Кода нет — значит это отказ сервера, а не запроса. Молчать о нём нельзя
+	// (NFR-13), а придумывать тело сверх таблицы контракта — тем более: 500
+	// уходит с пустым телом по тому же правилу, по которому его отдаёт
+	// getStatusText оригинала при неизвестной причине (FR-25).
+	log.Error("запрос не обслужен", slog.Any("error", err))
+	writeCode(w, protocol.Code(http.StatusInternalServerError))
+}
+
+// clientKey — адрес источника в виде ключа ограничителя частоты. Неразобранный
+// адрес даёт пустой ключ: одна общая корзина честнее, чем строка «invalid IP»,
+// притворяющаяся адресом.
+func clientKey(addr netip.Addr) string {
+	if !addr.IsValid() {
+		return ""
+	}
+	return addr.String()
+}

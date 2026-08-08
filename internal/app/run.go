@@ -1,7 +1,9 @@
 // Package app — DI-корень bsetup-pushd: сборка графа зависимостей по
-// конфигурации, лайфсайкл процесса от старта до graceful shutdown, логгер,
-// request_id в контексте и uid процесса. Таблицы фабрик драйверов трёх портов
-// живут здесь же (ADR-0003); сами драйверы появляются с шага 4.
+// конфигурации, лайфсайкл процесса от старта до graceful shutdown, логгер
+// процесса и uid процесса. Таблицы фабрик драйверов трёх портов живут здесь же
+// (ADR-0003). Логгер запроса с request_id принадлежит транспорту — его
+// единственный производитель, middleware на входе в обработчик
+// (docs/development.md §4).
 package app
 
 import (
@@ -10,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -19,6 +20,8 @@ import (
 
 	"bsetup-push/internal/config"
 	"bsetup-push/internal/push"
+	"bsetup-push/internal/tenant"
+	"bsetup-push/internal/transport"
 	"bsetup-push/internal/version"
 )
 
@@ -82,6 +85,31 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		Logger:   logger,
 	})
 
+	tenants, err := loadTenants(ctx, cfg)
+	if err != nil {
+		return err
+	}
+
+	tr, err := transport.New(transport.Options{
+		Core:           core,
+		Tenants:        tenants,
+		Paths:          cfg.Paths,
+		TrustedProxies: cfg.Security.TrustedProxies,
+		Logger:         logger,
+	})
+	if err != nil {
+		return err
+	}
+
+	// Обработчики собираются до открытия портов: слушатель с непонятным
+	// набором маршрутов неработоспособен, и занимать под него адрес незачем.
+	handlers := make([]http.Handler, len(cfg.Listeners))
+	for i, lc := range cfg.Listeners {
+		if handlers[i], err = tr.Handler(lc.Routes); err != nil {
+			return fmt.Errorf("слушатель %s: %w", lc.Address, err)
+		}
+	}
+
 	listeners, err := listen(cfg.Listeners)
 	if err != nil {
 		return err
@@ -109,10 +137,19 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		collectGarbage(background, st, gcInterval, logger)
 	}()
 
+	// Контекст запросов отменяется первым делом на остановке: http.Server.Shutdown
+	// закрывает слушатели и ждёт возврата обработчиков, но контексты запросов не
+	// трогает, а long-polling держит соединение до сорока секунд — дольше
+	// server.shutdown_timeout. Через BaseContext отмена доходит до каждого
+	// запроса, и припаркованный опрос отвечает немедленно. Рассылка
+	// SERVER_RESTART и пауза перед закрытием — шаг 13 (ADR-0007).
+	requests, stopRequests := context.WithCancel(context.Background())
+	defer stopRequests()
+
 	servers := make([]*http.Server, len(listeners))
 	serveErr := make(chan error, len(listeners))
 	for i, ln := range listeners {
-		srv := newServer(cfg.Server, logger)
+		srv := newServer(requests, cfg.Server, logger, handlers[i])
 		servers[i] = srv
 		logger.Info("слушатель поднят",
 			slog.String("address", ln.Addr().String()),
@@ -139,6 +176,7 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		logger.Error("отказ слушателя", slog.Any("error", cause))
 	}
 
+	stopRequests()
 	shutdown(cfg.Server, servers, logger)
 
 	// Порядок остановки значим: сперва прекращаются фоновые циклы, затем
@@ -150,66 +188,24 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	return cause
 }
 
-// closeDriver закрывает драйвер порта на остановке. Неудача закрытия — запись
-// в лог, а не смена кода выхода: остановка остаётся плановой (FR-47).
-func closeDriver(logger *slog.Logger, port string, drv io.Closer) {
-	if err := drv.Close(); err != nil {
-		logger.Error("драйвер не закрылся", slog.String("port", port), slog.Any("error", err))
+// loadTenants собирает реестр арендаторов и загружает его до открытия портов:
+// пустой ключ подписи обязан валить старт, а не проявляться первой несошедшейся
+// подписью (ADR-0006, NFR-18).
+func loadTenants(ctx context.Context, cfg config.Config) (*tenant.Registry, error) {
+	if cfg.Tenants.Source != config.TenantSourceConfig {
+		// Источник арендаторов в БД реализован (tenant.SQLSource, шаг 4), но не
+		// подключён к конфигурации: отображения tenants.dsn в драйвер и цикла
+		// tenants.reload_interval ещё нет — это шаг 11. Молча обслуживать
+		// запросы одними лишь [[tenant]] из файла нельзя: половина арендаторов
+		// осталась бы неизвестной, и портал получал бы 4036 без объяснений.
+		return nil, fmt.Errorf(
+			"tenants.source = %q: источник арендаторов из БД появится в шаге 11 — пока поддерживается только %q",
+			cfg.Tenants.Source, config.TenantSourceConfig)
 	}
-}
 
-// shutdown останавливает все слушатели в пределах server.shutdown_timeout.
-// Не уложившийся в таймаут слушатель — ошибка в лог, а не смена кода выхода:
-// остановка остаётся плановой (FR-47).
-func shutdown(cfg config.Server, servers []*http.Server, logger *slog.Logger) {
-	logger.Info("остановка начата", slog.Duration("timeout", cfg.ShutdownTimeout.Duration()))
-	ctx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout.Duration())
-	defer cancel()
-
-	var wg sync.WaitGroup
-	for _, srv := range servers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := srv.Shutdown(ctx); err != nil {
-				logger.Error("слушатель не остановился в отведённый таймаут", slog.Any("error", err))
-			}
-		}()
+	registry := tenant.FromConfig(cfg)
+	if err := registry.Reload(ctx); err != nil {
+		return nil, fmt.Errorf("арендаторы: %w", err)
 	}
-	wg.Wait()
-	logger.Info("остановка завершена")
-}
-
-// listen поднимает все адреса из [[listener]] до начала обслуживания: если
-// хоть один занят, процесс отказывает сразу и целиком, а не работает с частью
-// слушателей («явный отказ вместо неработающей конфигурации»).
-func listen(cfgs []config.Listener) ([]net.Listener, error) {
-	listeners := make([]net.Listener, 0, len(cfgs))
-	for _, lc := range cfgs {
-		ln, err := net.Listen("tcp", lc.Address)
-		if err != nil {
-			for _, opened := range listeners {
-				_ = opened.Close()
-			}
-			return nil, fmt.Errorf("слушатель %s: %w", lc.Address, err)
-		}
-		listeners = append(listeners, ln)
-	}
-	return listeners, nil
-}
-
-// newServer собирает http.Server слушателя с таймаутами из [server].
-// WriteTimeout не задаётся сознательно, и появиться он не должен: таймаут
-// ограничивает весь цикл записи ответа и оборвал бы long-polling, который
-// держит соединение открытым до 40 секунд (architecture.md §8).
-func newServer(cfg config.Server, logger *slog.Logger) *http.Server {
-	return &http.Server{
-		// Маршрутов до шага 6 нет: роутер по [paths] приходит вместе с
-		// транспортом, пока любой запрос получает 404.
-		Handler:           http.NotFoundHandler(),
-		ReadHeaderTimeout: cfg.ReadHeaderTimeout.Duration(),
-		IdleTimeout:       cfg.IdleTimeout.Duration(),
-		MaxHeaderBytes:    cfg.MaxHeaderBytes,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
-	}
+	return registry, nil
 }

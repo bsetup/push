@@ -1,0 +1,137 @@
+// Package transport — HTTP-слой bsetup-pushd: роутер по [[listener]], разбор
+// запроса, вызов ядра, отображение ошибок и сериализация ответа. Бизнес-правил
+// здесь нет ни одного — они целиком в internal/push (NFR-12).
+package transport
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/netip"
+	"time"
+
+	"bsetup-push/internal/config"
+	"bsetup-push/internal/push"
+	"bsetup-push/internal/tenant"
+)
+
+// defaultPollTimeout — сколько long-polling ждёт первое сообщение. Значение
+// принадлежит внешнему контракту (FR-13, docs/compatibility.md §1.5) и ключа
+// конфигурации не имеет: клиент модуля pull рассчитывает ровно на него.
+const defaultPollTimeout = 40 * time.Second
+
+// lastIDGrace — срок чтения последнего идентификатора канала, когда контекст
+// запроса уже отменён (остановка процесса). Короткий намеренно: ответ и так
+// отдаётся вдогонку, и растягивать остановку ради заголовка незачем.
+const lastIDGrace = time.Second
+
+// Options — зависимости транспорта. Собираются в DI-корне (internal/app), а не
+// по конструкторам (docs/development.md §4).
+type Options struct {
+	Core    *push.Core
+	Tenants tenant.KeyResolver
+	Paths   config.Paths
+
+	// TrustedProxies — сети обратных прокси в нотации CIDR: только их заголовку
+	// X-Forwarded-For можно верить при определении адреса клиента (NFR-20).
+	TrustedProxies []string
+
+	Logger *slog.Logger
+
+	// PollTimeout вынесен полем ради тестов — по той же причине, что
+	// hub.Options.Buffer и push.Options.Now: сорок секунд ожидания на каждый
+	// случай означали бы часовой прогон пакета. Ноль означает боевое значение.
+	PollTimeout time.Duration
+}
+
+// Server — собранный транспорт процесса. Обработчик слушателя выдаётся
+// отдельно на каждый набор маршрутов: один процесс поднимает произвольное число
+// слушателей, и у каждого свой набор (FR-46).
+type Server struct {
+	core        *push.Core
+	tenants     tenant.KeyResolver
+	paths       config.Paths
+	trusted     []netip.Prefix
+	log         *slog.Logger
+	pollTimeout time.Duration
+}
+
+func New(o Options) (*Server, error) {
+	// Ядро и реестр арендаторов — обязательные зависимости: без них первый же
+	// запрос упёрся бы в разыменование nil в горутине обработчика, то есть в
+	// оборванное соединение без единого внятного сообщения. Отказ при сборке
+	// честнее (NFR-13).
+	if o.Core == nil {
+		return nil, errors.New("транспорт без ядра неработоспособен")
+	}
+	if o.Tenants == nil {
+		return nil, errors.New("транспорт без реестра арендаторов неработоспособен")
+	}
+
+	trusted, err := parseNetworks(o.TrustedProxies)
+	if err != nil {
+		return nil, err
+	}
+
+	s := &Server{
+		core:        o.Core,
+		tenants:     o.Tenants,
+		paths:       o.Paths,
+		trusted:     trusted,
+		log:         o.Logger,
+		pollTimeout: o.PollTimeout,
+	}
+	if s.log == nil {
+		s.log = slog.Default()
+	}
+	if s.pollTimeout <= 0 {
+		s.pollTimeout = defaultPollTimeout
+	}
+	return s, nil
+}
+
+// Свойства маршрутов: доверенность (FR-08), класс ограничителя частоты
+// (ADR-0018) и то, нужен ли маршруту арендатор.
+//
+// Маршрут stat арендатора не требует: запись /server-stat/ описывает процесс, а
+// не портал (docs/compatibility.md §9.2), и требовать на нём clientId в
+// мультиарендной установке значило бы отвечать 4025 на диагностический запрос.
+// Ограничителя частоты у него по той же причине нет — классов ровно два, и оба
+// заданы поарендно (docs/configuration.md §5).
+var (
+	specSub  = spec{name: config.RouteSub, trust: push.Untrusted, class: push.RateSub, limited: true, needTenant: true, preflight: true}
+	specWS   = spec{name: config.RouteSub + "/websocket", trust: push.Untrusted, class: push.RateSub, limited: true, needTenant: true}
+	specPub  = spec{name: config.RoutePub, trust: push.Trusted, class: push.RatePub, limited: true, needTenant: true}
+	specRest = spec{name: config.RouteRest, trust: push.Untrusted, class: push.RateSub, limited: true, needTenant: true}
+	specStat = spec{name: config.RouteStat, trust: push.Trusted}
+)
+
+// Handler собирает обработчик одного слушателя по его набору маршрутов.
+// Порядок регистрации значим: выигрывает первое совпадение
+// (docs/compatibility.md §1.2).
+func (s *Server) Handler(routes []string) (http.Handler, error) {
+	rt := &router{}
+	for _, name := range routes {
+		switch name {
+		case config.RouteSub:
+			// Точная запись апгрейда идёт первой: обычный GET на тот же путь
+			// она пропускает дальше, в префиксные записи маршрута (FR-15).
+			rt.addExact(s.paths.SubWS, s.route(specWS, s.notImplemented(specWS.name, 9)), http.MethodGet)
+			rt.add(s.paths.Sub, s.route(specSub, s.handleSubscribe), http.MethodGet, http.MethodOptions)
+			rt.add(s.paths.SubWS, s.route(specSub, s.handleSubscribe), http.MethodGet, http.MethodOptions)
+		case config.RoutePub:
+			// POST — публикация, GET — статистика присутствия каналов
+			// (docs/compatibility.md §1.4, FR-52); оба обработчика приходят
+			// позже, но набор методов принадлежит маршруту уже здесь.
+			rt.add(s.paths.Pub, s.route(specPub, s.notImplemented(specPub.name, 7)), http.MethodPost, http.MethodGet)
+		case config.RouteRest:
+			rt.add(s.paths.Rest, s.route(specRest, s.notImplemented(specRest.name, 8)), http.MethodPost)
+		case config.RouteStat:
+			rt.add(s.paths.Stat, s.route(specStat, s.notImplemented(specStat.name, 12)), http.MethodGet)
+		default:
+			return nil, fmt.Errorf("маршрут %q не поддерживается", name)
+		}
+	}
+	return rt, nil
+}

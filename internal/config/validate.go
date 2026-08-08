@@ -21,6 +21,7 @@ func (c Config) validate() ([]string, error) {
 	}
 
 	c.checkEnums(add)
+	c.checkPaths(add)
 	c.checkClusterCombination(add)
 	c.checkSecurityAndTenants(add)
 	c.checkDrivers(add)
@@ -61,6 +62,26 @@ func (c Config) checkEnums(add reporter) {
 	}
 	if !oneOf(c.Tenants.Source, TenantSources) {
 		add("tenants.source = %q — допустимы %s", c.Tenants.Source, strings.Join(TenantSources, ", "))
+	}
+}
+
+// checkPaths проверяет литеральные пути маршрутов. Пустой путь опаснее всего:
+// роутер сопоставляет HTTP-маршруты по префиксу, а префикс "" совпадает с любым
+// запросом — маршрут, оставшийся без пути, молча перехватил бы весь слушатель.
+func (c Config) checkPaths(add reporter) {
+	for key, path := range map[string]string{
+		"paths.sub":   c.Paths.Sub,
+		"paths.subws": c.Paths.SubWS,
+		"paths.pub":   c.Paths.Pub,
+		"paths.rest":  c.Paths.Rest,
+		"paths.stat":  c.Paths.Stat,
+	} {
+		switch {
+		case path == "":
+			add("%s пуст: префикс пустой строки совпадает с любым запросом и перехватил бы весь слушатель", key)
+		case !strings.HasPrefix(path, "/"):
+			add("%s = %q не начинается со слэша: путь запроса всегда начинается с него, и такой маршрут недостижим", key, path)
+		}
 	}
 }
 

@@ -190,6 +190,7 @@ type fakeStore struct {
 	since     []*pb.OutgoingMessage
 	sinceErr  error
 	last      protocol.MessageID
+	lastErr   error
 	sinceArgs []channel.Ref
 }
 
@@ -231,7 +232,7 @@ func (s *fakeStore) Since(_ context.Context, _ string, rcpt []channel.Ref, _ pro
 func (s *fakeStore) LastID(_ context.Context, _ string, _ []channel.Ref) (protocol.MessageID, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.last, nil
+	return s.last, s.lastErr
 }
 
 // sinceRefs — каналы, по которым спрашивали историю; nil, если не спрашивали.

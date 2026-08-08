@@ -111,6 +111,9 @@ func (c *Core) Wait() { c.writes.Wait() }
 // любую публикацию, и такая опечатка стоила бы порталу работоспособности.
 func (c *Core) limitsOf(t *tenant.Tenant) config.Limits {
 	l := t.Limits
+	if l.MaxPayload <= 0 {
+		l.MaxPayload = c.limits.MaxPayload
+	}
 	if l.MaxMessagesPerRequest <= 0 {
 		l.MaxMessagesPerRequest = c.limits.MaxMessagesPerRequest
 	}
@@ -145,6 +148,16 @@ func (c *Core) limitsOf(t *tenant.Tenant) config.Limits {
 		l.RateLimitEnabled = c.limits.RateLimitEnabled
 	}
 	return l
+}
+
+// MaxPayload — предел размера тела запроса арендатора (FR-20). Правило
+// наследования лимита принадлежит ядру, поэтому транспорт спрашивает предел
+// здесь, а не складывает его из конфигурации сам (NFR-12, FR-44).
+func (c *Core) MaxPayload(t *tenant.Tenant) int {
+	if t == nil {
+		return c.limits.MaxPayload
+	}
+	return c.limitsOf(t).MaxPayload
 }
 
 // ttlSeconds переводит горизонт конфигурации в единицы поля expiry.

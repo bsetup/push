@@ -152,7 +152,8 @@ func TestRunLogsProcessUID(t *testing.T) {
 }
 
 // Слушатель поднимается по-настоящему: адрес из лога принимает HTTP-запрос.
-// Маршрутов до шага 6 нет — важен факт ответа, а не его содержимое.
+// Слушатель поднят с одним маршрутом sub, поэтому корневой путь не совпадает ни
+// с одним префиксом и получает 404 (docs/compatibility.md §1.2).
 func TestRunServesHTTPOnConfiguredListener(t *testing.T) {
 	out := &syncBuffer{}
 	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), nil, out)
@@ -166,7 +167,7 @@ func TestRunServesHTTPOnConfiguredListener(t *testing.T) {
 	resp, err := http.Get("http://" + address + "/")
 	require.NoErrorf(t, err, "слушатель на %s обязан принимать HTTP-запросы", address)
 	require.NoError(t, resp.Body.Close())
-	assert.Equalf(t, http.StatusNotFound, resp.StatusCode, "до шага 6 маршрутов нет — любой путь отвечает 404")
+	assert.Equalf(t, http.StatusNotFound, resp.StatusCode, "корневой путь не входит ни в один маршрут слушателя")
 
 	cancel()
 	require.NoError(t, waitDone(t, done))
@@ -246,11 +247,11 @@ func runWithin(t *testing.T, cfg config.Config) error {
 // он ограничил бы весь цикл записи ответа и убил long-polling, держащий
 // соединение до 40 секунд (architecture.md §8). Тест — страховка от «починки».
 func TestListenerServerCarriesTimeoutsButNeverWriteTimeout(t *testing.T) {
-	srv := newServer(config.Server{
+	srv := newServer(context.Background(), config.Server{
 		ReadHeaderTimeout: config.Duration(7 * time.Second),
 		IdleTimeout:       config.Duration(9 * time.Second),
 		MaxHeaderBytes:    4096,
-	}, slog.Default())
+	}, slog.Default(), http.NotFoundHandler())
 
 	assert.Equalf(t, 7*time.Second, srv.ReadHeaderTimeout, "read_header_timeout обязан приходить из конфига")
 	assert.Equalf(t, 9*time.Second, srv.IdleTimeout, "idle_timeout обязан приходить из конфига")

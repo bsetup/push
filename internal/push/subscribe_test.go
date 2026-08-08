@@ -212,6 +212,44 @@ func TestConsumeSkipsOwnEnvelopes(t *testing.T) {
 		"собственная публикация не должна возвращаться с шины")
 }
 
+// Last-Message-Id на таймауте long-poll без курсора — реальный последний
+// идентификатор каналов подписки (FR-13). Транспорт ссылки на Store не имеет и
+// иметь не должен (NFR-12), поэтому спрашивает значение у ядра.
+func TestLastIDReturnsStoreValue(t *testing.T) {
+	store := newFakeStore()
+	store.last = cursor(t)
+	core := newCore(t, Options{Store: store})
+
+	id, err := core.LastID(t.Context(), testTenant(t), []channel.Ref{ref(t, chanPrivate)})
+
+	require.NoErrorf(t, err, "чтение последнего идентификатора обязано проходить")
+	assert.Equalf(t, cursor(t).String(), id.String(), "ядро обязано отдать значение хранилища как есть")
+}
+
+// Пустая история — нулевой идентификатор, а не ошибка: заголовок в этом случае
+// уходит пустой строкой (FR-13).
+func TestLastIDOnEmptyHistoryIsZero(t *testing.T) {
+	core := newCore(t, Options{})
+
+	id, err := core.LastID(t.Context(), testTenant(t), []channel.Ref{ref(t, chanPrivate)})
+
+	require.NoErrorf(t, err, "пустая история — не отказ хранилища")
+	assert.Truef(t, id.IsZero(), "у канала без истории последнего идентификатора нет, получено %s", id)
+}
+
+// Отказ хранилища на чтении последнего идентификатора виден клиенту тем же
+// кодом 4011, что и отказ докачки (docs/compatibility.md §5.2).
+func TestLastIDFailsWithLastMessagesCode(t *testing.T) {
+	store := newFakeStore()
+	store.lastErr = errors.New("хранилище недоступно")
+	core := newCore(t, Options{Store: store})
+
+	_, err := core.LastID(t.Context(), testTenant(t), []channel.Ref{ref(t, chanPrivate)})
+
+	assert.Equalf(t, protocol.CodeCouldNotGetLastMessages, codeOf(t, err),
+		"нечитаемый последний идентификатор обязан давать 4011")
+}
+
 // --- вспомогательное ---
 
 // cursor — непустой курсор докачки.

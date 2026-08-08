@@ -1,0 +1,300 @@
+package app
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptrace"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"bsetup-push/internal/config"
+)
+
+// bitrixEnvConfig разбирает поставляемый пресет так же, как это сделает
+// `bsetup-pushd serve -config bitrix-env.toml`. Ключ подписи в файле пуст
+// намеренно — bitrix-env отдаёт его переменной окружения (docs/configuration.md
+// §8), поэтому окружение здесь подставляется явно, а не читается из процесса.
+func bitrixEnvConfig(t *testing.T) config.Config {
+	t.Helper()
+	src, err := os.ReadFile(filepath.Join("..", "..", "configs", "bitrix-env.toml"))
+	require.NoErrorf(t, err, "пресет bitrix-env обязан входить в поставку (FR-46)")
+
+	cfg, _, err := config.Parse(src, func(name string) (string, bool) {
+		if name == "BX_PUSH_SECURITY_KEY" {
+			return "ключ подписи портала", true
+		}
+		return "", false
+	})
+	require.NoErrorf(t, err, "пресет bitrix-env обязан быть валидной конфигурацией")
+	return cfg
+}
+
+// Пресет bitrix-env поднимает ровно пять слушателей на портах оригинала: три
+// под подписку и два под публикацию, rest и статистику (FR-46,
+// docs/compatibility.md §1.1).
+func TestBitrixEnvPresetDeclaresFiveListeners(t *testing.T) {
+	cfg := bitrixEnvConfig(t)
+
+	got := map[string][]string{}
+	for _, l := range cfg.Listeners {
+		got[l.Address] = l.Routes
+	}
+
+	assert.Equalf(t, map[string][]string{
+		"0.0.0.0:8010":   {config.RouteSub},
+		"0.0.0.0:8011":   {config.RouteSub},
+		"0.0.0.0:8012":   {config.RouteSub},
+		"127.0.0.1:9010": {config.RoutePub, config.RouteRest, config.RouteStat},
+		"127.0.0.1:9011": {config.RoutePub, config.RouteRest, config.RouteStat},
+	}, got, "топология портов пресета bitrix-env принадлежит контракту развёртывания")
+}
+
+// Тот же пресет, поднятый по-настоящему: на sub-слушателях недоступны pub, rest
+// и stat, а на pub-слушателях — sub (FR-46). Адреса подменяются свободными
+// портами: занимать 8010–9011 на машине разработчика тест не вправе, а
+// проверяемое свойство — набор маршрутов на слушателе, а не номер порта.
+func TestRunServesBitrixEnvRoutesPerListener(t *testing.T) {
+	cfg := bitrixEnvConfig(t)
+	for i := range cfg.Listeners {
+		cfg.Listeners[i].Address = "127.0.0.1:0"
+	}
+	cfg.Store = config.Driver{Name: config.DriverSQLite, DSN: filepath.Join(t.TempDir(), "store.db")}
+
+	out := &syncBuffer{}
+	done, cancel := startRun(cfg, nil, out)
+	defer cancel()
+	waitStarted(t, out)
+
+	listeners := logRecords(t, out.String(), "слушатель поднят")
+	require.Lenf(t, listeners, 5, "пресет обязан поднять пять слушателей, лог: %q", out.String())
+
+	for _, rec := range listeners {
+		address, _ := rec["address"].(string)
+		routes := stringsOf(rec["routes"])
+		t.Run(strings.Join(routes, "+"), func(t *testing.T) {
+			// Метод значим: он входит в ключ роутера, и чужой метод дал бы
+			// 404 независимо от набора маршрутов слушателя.
+			for _, p := range []struct{ path, route, method string }{
+				{"/bitrix/sub/", config.RouteSub, http.MethodGet},
+				{"/bitrix/subws/", config.RouteSub, http.MethodGet},
+				{"/bitrix/pub/", config.RoutePub, http.MethodGet},
+				{"/bitrix/rest/", config.RouteRest, http.MethodPost},
+				{"/server-stat/", config.RouteStat, http.MethodGet},
+			} {
+				code := probe(t, p.method, "http://"+address+p.path)
+				if contains(routes, p.route) {
+					assert.NotEqualf(t, http.StatusNotFound, code,
+						"маршрут %s включён на слушателе %s и обязан обслуживаться", p.route, address)
+					continue
+				}
+				assert.Equalf(t, http.StatusNotFound, code,
+					"маршрут %s на слушателе %s не включён и обязан отвечать 404", p.route, address)
+			}
+		})
+	}
+
+	cancel()
+	require.NoError(t, waitDone(t, done))
+}
+
+// Тот же пресет на своих настоящих портах: критерий шага говорит именно про
+// 8010–8012 и 9010–9011 (FR-46). Порты выше 1024 и прав не требуют, но занять
+// их на машине разработчика может кто угодно — тогда случай пропускается, а не
+// падает: проверяемое утверждение о пресете от занятости чужого порта не
+// меняется.
+func TestRunBindsBitrixEnvPresetPorts(t *testing.T) {
+	cfg := bitrixEnvConfig(t)
+	cfg.Store = config.Driver{Name: config.DriverSQLite, DSN: filepath.Join(t.TempDir(), "store.db")}
+
+	out := &syncBuffer{}
+	done, cancel := startRun(cfg, nil, out)
+	defer cancel()
+
+	var startErr error
+	started := false
+	require.Eventuallyf(t, func() bool {
+		select {
+		case startErr = <-done:
+			return true
+		default:
+		}
+		started = strings.Contains(out.String(), "процесс запущен")
+		return started
+	}, 5*time.Second, 10*time.Millisecond, "Run обязан либо запуститься, либо отказать")
+
+	if !started {
+		require.Errorf(t, startErr, "Run завершился без ошибки, не дойдя до обслуживания")
+		if strings.Contains(startErr.Error(), "address already in use") {
+			t.Skipf("порты пресета bitrix-env заняты на этой машине: %v", startErr)
+		}
+		t.Fatalf("Run отказал на пресете bitrix-env: %v", startErr)
+	}
+
+	for _, port := range []string{"8010", "8011", "8012"} {
+		assert.NotEqualf(t, http.StatusNotFound, probe(t, http.MethodGet, "http://127.0.0.1:"+port+"/bitrix/sub/"),
+			"порт %s пресета обслуживает подписку", port)
+		assert.Equalf(t, http.StatusNotFound, probe(t, http.MethodGet, "http://127.0.0.1:"+port+"/bitrix/pub/"),
+			"на порту %s публикация недоступна", port)
+	}
+	for _, port := range []string{"9010", "9011"} {
+		assert.NotEqualf(t, http.StatusNotFound, probe(t, http.MethodGet, "http://127.0.0.1:"+port+"/bitrix/pub/"),
+			"порт %s пресета обслуживает публикацию", port)
+		assert.Equalf(t, http.StatusNotFound, probe(t, http.MethodGet, "http://127.0.0.1:"+port+"/bitrix/sub/"),
+			"на порту %s подписка недоступна", port)
+	}
+
+	cancel()
+	require.NoError(t, waitDone(t, done))
+}
+
+// Припаркованный long-poll держит соединение до сорока секунд — дольше
+// server.shutdown_timeout. Остановка обязана укладываться в свой таймаут:
+// контекст запросов отменяется до Shutdown, и опрос отвечает немедленно.
+func TestRunStopsWhileLongPollIsParked(t *testing.T) {
+	cfg := runConfig(t, "127.0.0.1:0")
+	// Таймаут остановки заметно короче сорока секунд опроса: без отмены
+	// контекста запросов Shutdown упрётся именно в него.
+	cfg.Server.ShutdownTimeout = config.Duration(2 * time.Second)
+
+	out := &syncBuffer{}
+	done, cancel := startRun(cfg, nil, out)
+	defer cancel()
+	waitStarted(t, out)
+
+	address, _ := logRecord(t, out.String(), "слушатель поднят")["address"].(string)
+	require.NotEmptyf(t, address, "запись о слушателе обязана нести фактический адрес")
+
+	// Подписка без CHANNEL_ID отвечает сразу, поэтому опрос идёт с настоящим
+	// каналом: он и паркуется на сорок секунд.
+	sent := make(chan struct{})
+	poll := make(chan int, 1)
+	pollErr := make(chan error, 1)
+	go func() {
+		req, err := http.NewRequest(http.MethodGet, "http://"+address+"/bitrix/sub/?CHANNEL_ID="+parkedChannel, nil)
+		if err != nil {
+			pollErr <- err
+			return
+		}
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+			WroteRequest: func(httptrace.WroteRequestInfo) { close(sent) },
+		}))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			pollErr <- err
+			return
+		}
+		_ = resp.Body.Close()
+		poll <- resp.StatusCode
+	}()
+
+	select {
+	case <-sent:
+	case <-time.After(3 * time.Second):
+		t.Fatal("запрос long-polling не ушёл на сервер за три секунды")
+	}
+	// Ожидание — это и утверждение, и точка синхронизации: опрос обязан
+	// парковаться, а не отвечать сразу (FR-13), и к моменту остановки он должен
+	// быть у сервера, иначе тест проверял бы обрыв неустановленного соединения.
+	require.Neverf(t, func() bool { return len(poll) > 0 || len(pollErr) > 0 },
+		300*time.Millisecond, 20*time.Millisecond, "long-poll обязан ждать, а не отвечать немедленно")
+
+	started := time.Now()
+	cancel()
+	require.NoError(t, waitDone(t, done))
+
+	assert.Lessf(t, time.Since(started), 2*time.Second,
+		"остановка обязана укладываться в server.shutdown_timeout, а не ждать сорок секунд опроса")
+	assert.NotContainsf(t, out.String(), "слушатель не остановился в отведённый таймаут",
+		"припаркованный long-poll не должен задерживать остановку, лог: %q", out.String())
+
+	select {
+	case code := <-poll:
+		assert.Equalf(t, http.StatusNotModified, code, "прерванный остановкой опрос отвечает 304, как по таймауту")
+	case err := <-pollErr:
+		t.Fatalf("припаркованный опрос обязан быть обслужен, а не оборван: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("ответ на припаркованный опрос не пришёл за три секунды после остановки")
+	}
+}
+
+// Пустой ключ подписи и ни одного арендатора — отказ при старте, а не
+// случайный ключ в памяти (ADR-0006, NFR-18). Реестр арендаторов загружается до
+// открытия портов именно ради этого.
+func TestRunFailsWithoutSigningKey(t *testing.T) {
+	cfg := runConfig(t, "127.0.0.1:0")
+	cfg.Security.Key = ""
+
+	err := runWithin(t, cfg)
+
+	require.Errorf(t, err, "конфигурация без ключа подписи обязана валить старт")
+	assert.Containsf(t, err.Error(), "ключ", "ошибка обязана называть причину: %v", err)
+}
+
+// Источник арендаторов в БД конфигурацией пока не подключён: молча обслуживать
+// запросы одними лишь [[tenant]] из файла означало бы отвечать 4036 половине
+// порталов без единого сообщения.
+func TestRunRefusesTenantSourceFromDatabase(t *testing.T) {
+	cfg := runConfig(t, "127.0.0.1:0")
+	cfg.Tenants.Source = config.TenantSourceSQL
+	cfg.Tenants.DSN = filepath.Join(t.TempDir(), "tenants.db")
+
+	err := runWithin(t, cfg)
+
+	require.Errorf(t, err, "неподключённый источник арендаторов обязан валить старт")
+	assert.Containsf(t, err.Error(), config.TenantSourceSQL, "ошибка обязана называть источник: %v", err)
+}
+
+// parkedChannel — подписанный CHANNEL_ID для ключа «k» из runConfig: подпись
+// схемы №1, HMAC-SHA1 от ASCII-записи идентификатора канала.
+const parkedChannel = "aa000000000000000000000000000001.d9b23bd4fd20191425f35ac14f06d9d10e820be6"
+
+// probe выполняет запрос заданным методом и возвращает статус ответа.
+func probe(t *testing.T, method, url string) int {
+	t.Helper()
+	req, err := http.NewRequest(method, url, nil)
+	require.NoErrorf(t, err, "запрос %s %s обязан собираться", method, url)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoErrorf(t, err, "слушатель обязан принимать запрос на %s", url)
+	require.NoError(t, resp.Body.Close())
+	return resp.StatusCode
+}
+
+// logRecords находит в json-логе все записи с данным msg.
+func logRecords(t *testing.T, logText, msg string) []map[string]any {
+	t.Helper()
+	var found []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(logText), "\n") {
+		var rec map[string]any
+		require.NoErrorf(t, json.Unmarshal([]byte(line), &rec), "строка лога обязана быть JSON: %q", line)
+		if rec["msg"] == msg {
+			found = append(found, rec)
+		}
+	}
+	return found
+}
+
+func stringsOf(value any) []string {
+	raw, _ := value.([]any)
+	out := make([]string, 0, len(raw))
+	for _, v := range raw {
+		if s, ok := v.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func contains(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}

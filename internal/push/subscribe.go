@@ -62,6 +62,25 @@ func (c *Core) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscripti
 	return sub, nil
 }
 
+// LastID — последний идентификатор каналов подписки: значение заголовка
+// Last-Message-Id, которое long-polling отдаёт по таймауту запроса без курсора
+// (FR-13). Пустая история даёт нулевой идентификатор, а не отказ, — заголовок в
+// этом случае уходит пустой строкой.
+//
+// Метод существует ради транспорта: ссылки на Store у него нет и быть не должно
+// (NFR-12), а отказ чтения обязан прийти клиенту тем же кодом 4011, что и отказ
+// докачки (docs/compatibility.md §5.2).
+func (c *Core) LastID(ctx context.Context, tn *tenant.Tenant, refs []channel.Ref) (protocol.MessageID, error) {
+	if tn == nil {
+		return protocol.MessageID{}, fmt.Errorf("арендатор запроса не определён")
+	}
+	id, err := c.store.LastID(ctx, tn.ID, refs)
+	if err != nil {
+		return protocol.MessageID{}, fmt.Errorf("%w: арендатор %q, каналов %d: %v", ErrLastMessages, tn.ID, len(refs), err)
+	}
+	return id, nil
+}
+
 // Unsubscribe снимает соединение с учёта: запрос завершился или клиент ушёл.
 func (c *Core) Unsubscribe(conn *hub.Conn) {
 	if conn == nil {

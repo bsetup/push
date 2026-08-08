@@ -34,6 +34,18 @@ func TestValidateRejects(t *testing.T) {
 			want: "presence",
 		},
 		{
+			name: "пустой путь маршрута",
+			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[paths]\npub=\"\"\n",
+			// Не просто «paths.pub»: пустая строка попадает и под правило о
+			// ведущем слэше, и такой ассершн прошёл бы без проверки пустоты.
+			want: "перехватил бы весь слушатель",
+		},
+		{
+			name: "путь маршрута без ведущего слэша",
+			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[paths]\nrest=\"bitrix/rest/\"\n",
+			want: "paths.rest",
+		},
+		{
 			name: "нет ни ключа подписи, ни арендаторов",
 			src:  "[store]\ndsn=\"/tmp/s.db\"\n",
 			want: "security.key",

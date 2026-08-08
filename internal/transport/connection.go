@@ -1,0 +1,78 @@
+package transport
+
+import (
+	"context"
+
+	"bsetup-push/internal/hub"
+	"bsetup-push/internal/protocol"
+	"bsetup-push/internal/protocol/pb"
+)
+
+// Connection — соединение реестра глазами транспорта. Реестр в сокет не пишет:
+// он кладёт сообщение в буферизованный канал соединения, а вычитывает его
+// транспорт — long-polling здесь, горутина-писатель WebSocket в шаге 9
+// (docs/architecture.md §8, ADR-0005).
+type Connection struct {
+	conn *hub.Conn
+}
+
+func newConnection(c *hub.Conn) *Connection { return &Connection{conn: c} }
+
+// Next ждёт очередное сообщение соединения. Три исхода различаются парой
+// возвращаемых значений:
+//
+//   - сообщение и hub.ReasonActive — пришло сообщение;
+//   - nil и причина, отличная от hub.ReasonActive, — реестр снял соединение;
+//   - nil и hub.ReasonActive — истёк контекст ожидания.
+func (c *Connection) Next(ctx context.Context) (*pb.OutgoingMessage, hub.Reason) {
+	select {
+	case msg := <-c.conn.Out():
+		return msg, hub.ReasonActive
+
+	case <-c.conn.Done():
+		reason := c.conn.Reason()
+		if reason.Code() != 0 {
+			// Вытеснение лимитом (4029) клиенту важнее очередного сообщения:
+			// связь всё равно занята более новым соединением, и следующий
+			// опрос упрётся в тот же лимит. Само сообщение сохранено в
+			// хранилище и придёт докачкой по mid.
+			return nil, reason
+		}
+		// Переполнение буфера прикладного кода не имеет: сообщение могло
+		// попасть в очередь до снятия, и отдать его честнее, чем потерять.
+		return c.pending(), reason
+
+	case <-ctx.Done():
+		// Когда готовы сразу два случая, select выбирает между ними
+		// равновероятно: сообщение, доставленное ровно на границе таймаута,
+		// иначе примерно в половине случаев проигрывало бы уже истёкшему
+		// контексту. Для эфемерного сообщения (expiry = 0, FR-28) это потеря
+		// навсегда — в хранилище его нет. Однопоточный оригинал такой гонки не
+		// имел вовсе: он писал ответ в тот же момент, когда сообщение
+		// появлялось.
+		return c.pending(), hub.ReasonActive
+	}
+}
+
+// closedError — соединение снято реестром с прикладным кодом. Единственный
+// такой код сегодня — 4029 у вытеснения лимитом max_conn_per_channel (FR-35);
+// отображение в HTTP-статус остаётся общим (protocol.CodeOf).
+type closedError struct {
+	reason hub.Reason
+}
+
+func (e closedError) Error() string {
+	return "соединение снято реестром: " + e.reason.String()
+}
+
+func (e closedError) Code() protocol.Code { return e.reason.Code() }
+
+// pending забирает сообщение, уже лежащее в очереди, не дожидаясь нового.
+func (c *Connection) pending() *pb.OutgoingMessage {
+	select {
+	case msg := <-c.conn.Out():
+		return msg
+	default:
+		return nil
+	}
+}
