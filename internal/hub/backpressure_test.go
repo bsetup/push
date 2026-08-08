@@ -1,0 +1,148 @@
+package hub
+
+import (
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"bsetup-push/internal/channel"
+	"bsetup-push/internal/protocol"
+)
+
+// Медленный подписчик расплачивается за медлительность сам: его буфер
+// переполняется, соединение закрывается, а рассылка остальным не страдает
+// (ADR-0005, NFR-24–NFR-26). Оригинал такого механизма не имел вовсе —
+// однопоточному Node накапливать очередь было некому.
+func TestSlowSubscriberIsClosedAloneOnBufferOverflow(t *testing.T) {
+	const buffer = 2
+	h := New(Options{Buffer: buffer})
+	rcpt := []channel.Ref{privateRef(t, privA)}
+
+	slow := h.Add(tenantA, rcpt, noLimit)
+	fast := h.Add(tenantA, rcpt, noLimit)
+	got := drain(t, fast)
+
+	const count = buffer + 3
+	for i := range count {
+		h.Broadcast(tenantA, rcpt, message(body(i)))
+	}
+
+	require.Eventuallyf(t, func() bool { return slow.Reason() != ReasonActive }, time.Second, time.Millisecond,
+		"переполнение буфера обязано закрыть медленное соединение, а не копить сообщения без предела")
+	assert.Equalf(t, ReasonOverflow, slow.Reason(), "причина закрытия — переполнение буфера писателя")
+	assert.Zerof(t, int(slow.Reason().Code()),
+		"у переполнения буфера прикладного кода нет: механизма backpressure у оригинала не было")
+
+	assert.Equalf(t, ReasonActive, fast.Reason(), "исправное соединение не должно пострадать от соседа по каналу")
+	for i := range count {
+		assert.Equalf(t, body(i), <-got, "исправный подписчик обязан получить все %d сообщений по порядку", count)
+	}
+}
+
+// Лимит связей канала вытесняет самую старую связь, а новое соединение
+// принимается всегда (FR-35). Клиенту вытеснение видно кодом 4029.
+func TestOldestConnectionOfPublicChannelIsEvicted(t *testing.T) {
+	const limit = 100
+	h := New(Options{})
+	subscription := []channel.Ref{pairRef(t, privA, pubA)}
+
+	conns := make([]*Conn, 0, limit+1)
+	for range limit + 1 {
+		conns = append(conns, h.Add(tenantA, subscription, limit))
+	}
+
+	oldest, newest := conns[0], conns[limit]
+	assert.Equalf(t, ReasonEvicted, oldest.Reason(), "при %d-й связи канала закрывается самая старая", limit+1)
+	assert.Equalf(t, protocol.CodeTooManyConnections, oldest.Reason().Code(), "вытеснение видно клиенту кодом 4029")
+	assert.Equalf(t, ReasonActive, newest.Reason(), "новое соединение принимается всегда, даже сверх лимита")
+
+	sent := h.Broadcast(tenantA, []channel.Ref{publicRef(t, pubA)}, message("после вытеснения"))
+	assert.Equalf(t, limit, sent, "после вытеснения на канале остаётся ровно %d связей", limit)
+	assert.Equalf(t, "после вытеснения", next(t, newest).GetBody(), "принятое соединение обязано получать рассылку")
+}
+
+// Канал без публичной части лимитом не ограничивается: проверка оригинала
+// живёт в ветке, где у канала есть publicId (docs/compatibility.md §9.1).
+func TestChannelWithoutPublicPartIsNotLimited(t *testing.T) {
+	const limit = 2
+	h := New(Options{})
+	subscription := []channel.Ref{privateRef(t, privA)}
+
+	conns := make([]*Conn, 0, limit+1)
+	for range limit + 1 {
+		conns = append(conns, h.Add(tenantA, subscription, limit))
+	}
+
+	for i, c := range conns {
+		assert.Equalf(t, ReasonActive, c.Reason(), "соединение №%d приватного канала не должно вытесняться", i+1)
+	}
+	assert.Equalf(t, limit+1, h.Broadcast(tenantA, subscription, message("всем")),
+		"рассылка обязана дойти до всех %d связей приватного канала", limit+1)
+}
+
+// Реестр живёт под одновременной подпиской, отпиской и рассылкой из множества
+// горутин: именно это и ловит -race (NFR-02), а однопоточный оригинал такого
+// класса ошибок не проявлял в принципе.
+func TestRegistryUnderConcurrentPublishAndSubscribe(t *testing.T) {
+	const (
+		subscribers = 32
+		publishers  = 8
+		rounds      = 50
+	)
+	h := New(Options{Buffer: 16})
+	channels := []string{privA, privB}
+
+	var wg sync.WaitGroup
+	for i := range subscribers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ref := pairRef(t, channels[i%len(channels)], pubA)
+			for range rounds {
+				c := h.Add(tenantA, []channel.Ref{ref}, noLimit)
+				for range 4 {
+					select {
+					case <-c.Out():
+					default:
+					}
+				}
+				h.Remove(c)
+			}
+		}()
+	}
+	for i := range publishers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rcpt := []channel.Ref{privateRef(t, channels[i%len(channels)]), publicRef(t, pubA)}
+			for range rounds * len(channels) {
+				h.Broadcast(tenantA, rcpt, message("под нагрузкой"))
+			}
+		}()
+	}
+	wg.Wait()
+
+	assert.Zerof(t, h.Channels(),
+		"после снятия всех соединений реестр обязан остаться пустым, без осиротевших записей")
+}
+
+// drain вычитывает сообщения соединения в буфер теста: без такой горутины
+// «исправный» подписчик отличался бы от медленного только размером буфера.
+func drain(t *testing.T, c *Conn) <-chan string {
+	t.Helper()
+	out := make(chan string, 64)
+	go func() {
+		for {
+			select {
+			case msg := <-c.Out():
+				out <- msg.GetBody()
+			case <-c.Done():
+				return
+			}
+		}
+	}()
+	return out
+}

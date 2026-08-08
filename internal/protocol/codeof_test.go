@@ -65,6 +65,39 @@ func TestCodeOfLeavesForeignErrorsWithoutCode(t *testing.T) {
 	}
 }
 
+// codedStub — ошибка пакета, который таблица errorCodes назвать не может.
+// Именно так устроен internal/push: он импортирует protocol ради MessageID и
+// pb, поэтому обратный импорт был бы циклом.
+type codedStub struct{ code Code }
+
+func (e codedStub) Error() string {
+	return "ошибка пакета, недоступного таблице"
+}
+
+func (e codedStub) Code() Code { return e.code }
+
+// Ошибка, знающая собственный код, отображается через тот же CodeOf: точка
+// отображения остаётся единственной (NFR-12), даже когда таблица до ошибки не
+// дотягивается.
+func TestCodeOfAsksErrorThatKnowsItsOwnCode(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want Code
+	}{
+		{name: "ошибка как есть", err: codedStub{code: CodeTooManyChannels}, want: CodeTooManyChannels},
+		{name: "обёрнутая", err: fmt.Errorf("публикация: %w", codedStub{code: CodeTooManyMessages}), want: CodeTooManyMessages},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := CodeOf(tt.err)
+			require.Truef(t, ok, "ошибка, знающая свой код, обязана его отдавать: %v", tt.err)
+			assert.Equalf(t, tt.want, got, "CodeOf обязан вернуть код самой ошибки, а не подобранный по таблице")
+		})
+	}
+}
+
 // Реальные ошибки разбора приходят обёрнутыми в контекст: тест ходит через
 // публичный API channel и tenant, а не через голые sentinel-значения, — иначе
 // он не заметил бы потерю кода на реальном пути.

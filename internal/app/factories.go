@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 
@@ -11,44 +12,53 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// store — драйвер порта Store глазами процесса: консьюмерский интерфейс ядра
-// плюс то, что нужно лайфсайклу, а ядру нет, — сборщик мусора (ADR-0008) и
-// закрытие. Интерфейс объявлен здесь, у потребителя: сами драйверы о нём не
-// знают и удовлетворяют ему структурно (NFR-08).
-type store interface {
-	push.Store
-	CollectGarbage(ctx context.Context) (int, error)
-	io.Closer
-}
+// Драйверы трёх портов глазами процесса: консьюмерский интерфейс ядра плюс то,
+// что нужно лайфсайклу, а ядру нет, — сборщик мусора (ADR-0008) и закрытие.
+// Интерфейсы объявлены здесь, у потребителя: сами драйверы о них не знают и
+// удовлетворяют структурно (NFR-08).
+type (
+	store interface {
+		push.Store
+		CollectGarbage(ctx context.Context) (int, error)
+		io.Closer
+	}
 
-// storeDeps — всё, что драйверу Store нужно помимо собственной строки
-// подключения. Горизонты живут в общих лимитах, а не в отдельной секции
-// хранилища: они же ограничивают expiry сообщения (FR-29).
-type storeDeps struct {
+	bus interface {
+		push.Bus
+		io.Closer
+	}
+
+	presence interface {
+		push.Presence
+		io.Closer
+	}
+)
+
+// driverDeps — всё, что драйверу нужно помимо собственной строки подключения.
+// Горизонты живут в общих лимитах, а не в отдельной секции хранилища: они же
+// ограничивают expiry сообщения (FR-29) и срок метки присутствия (FR-33).
+type driverDeps struct {
 	Limits config.Limits
 	Logger *slog.Logger
 }
 
-type storeFactory func(ctx context.Context, cfg config.Driver, deps storeDeps) (store, error)
-
-// driverFactory — конструктор драйвера портов Bus и Presence. Подпись
-// уточнится в шаге 5 вместе с их интерфейсами в internal/push; до тех пор тип
-// фиксирует только форму таблицы: имя драйвера из config → конструктор.
-type driverFactory func(config.Driver) (any, error)
+// factory — конструктор драйвера одного порта. Тип общий для трёх таблиц:
+// различаются они только тем, что возвращают.
+type factory[T any] func(ctx context.Context, cfg config.Driver, deps driverDeps) (T, error)
 
 // Таблицы фабрик драйверов трёх портов (ADR-0003). Ключи обязаны быть
 // подмножеством списков допустимых значений в config (NFR-09) — единственный
 // источник правды по именам там, а не здесь. Полный набор — к шагу 11.
 var (
-	storeFactories = map[string]storeFactory{
-		config.DriverMemory: func(_ context.Context, _ config.Driver, deps storeDeps) (store, error) {
-			return memory.NewStore(memory.Options{
+	storeFactories = map[string]factory[store]{
+		config.DriverMemory: func(_ context.Context, _ config.Driver, deps driverDeps) (store, error) {
+			return memory.NewStore(memory.StoreOptions{
 				MessageTTL: deps.Limits.MessageTTL.Duration(),
 				ChannelTTL: deps.Limits.ChannelTTL.Duration(),
 				Logger:     deps.Logger,
 			}), nil
 		},
-		config.DriverSQLite: func(ctx context.Context, cfg config.Driver, deps storeDeps) (store, error) {
+		config.DriverSQLite: func(ctx context.Context, cfg config.Driver, deps driverDeps) (store, error) {
 			return sqlite.NewStore(ctx, cfg.DSN, sqlite.Options{
 				MessageTTL: deps.Limits.MessageTTL.Duration(),
 				ChannelTTL: deps.Limits.ChannelTTL.Duration(),
@@ -56,6 +66,37 @@ var (
 			})
 		},
 	}
-	busFactories      = map[string]driverFactory{}
-	presenceFactories = map[string]driverFactory{}
+
+	busFactories = map[string]factory[bus]{
+		config.DriverLocal: func(_ context.Context, _ config.Driver, _ driverDeps) (bus, error) {
+			return memory.NewBus(), nil
+		},
+	}
+
+	presenceFactories = map[string]factory[presence]{
+		config.DriverMemory: func(_ context.Context, _ config.Driver, deps driverDeps) (presence, error) {
+			return memory.NewPresence(memory.PresenceOptions{
+				OnlineTTL:   deps.Limits.OnlineTTL.Duration(),
+				OnlineDelta: deps.Limits.OnlineDelta.Duration(),
+				Logger:      deps.Logger,
+			}), nil
+		},
+	}
 )
+
+// build выбирает драйвер по имени из конфигурации. Имя, прошедшее валидацию,
+// но не имеющее реализации, — это отказ при старте, а не молчаливая работа без
+// порта: конфигурация с redis-шиной до шага 10 неработоспособна, и узнать об
+// этом эксплуатант обязан сразу, а не по отсутствию доставки.
+func build[T any](ctx context.Context, port string, table map[string]factory[T], cfg config.Driver, deps driverDeps) (T, error) {
+	var zero T
+	f, ok := table[cfg.Name]
+	if !ok {
+		return zero, fmt.Errorf("драйвер %s = %q ещё не реализован", port, cfg.Name)
+	}
+	drv, err := f(ctx, cfg, deps)
+	if err != nil {
+		return zero, fmt.Errorf("драйвер %s = %q: %w", port, cfg.Name, err)
+	}
+	return drv, nil
+}

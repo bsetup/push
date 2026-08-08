@@ -18,6 +18,7 @@ import (
 	"syscall"
 
 	"bsetup-push/internal/config"
+	"bsetup-push/internal/push"
 	"bsetup-push/internal/version"
 )
 
@@ -51,6 +52,36 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		return fmt.Errorf("uid процесса: %w", err)
 	}
 
+	// Драйверы собираются до слушателей: конфигурация с недоступным портом
+	// неработоспособна целиком, и занимать под неё сетевые адреса незачем.
+	deps := driverDeps{Limits: cfg.Limits, Logger: logger}
+	st, err := build(ctx, "store", storeFactories, cfg.Store, deps)
+	if err != nil {
+		return err
+	}
+	defer closeDriver(logger, "store", st)
+
+	bs, err := build(ctx, "bus", busFactories, cfg.Bus, deps)
+	if err != nil {
+		return err
+	}
+	defer closeDriver(logger, "bus", bs)
+
+	pr, err := build(ctx, "presence", presenceFactories, cfg.Presence, deps)
+	if err != nil {
+		return err
+	}
+	defer closeDriver(logger, "presence", pr)
+
+	core := push.New(push.Options{
+		Store:    st,
+		Bus:      bs,
+		Presence: pr,
+		Origin:   uid,
+		Limits:   cfg.Limits,
+		Logger:   logger,
+	})
+
 	listeners, err := listen(cfg.Listeners)
 	if err != nil {
 		return err
@@ -58,6 +89,25 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// Фоновые циклы процесса: приём с шины и сборка мусора. Оба живут своим
+	// контекстом, чтобы остановиться и при плановом сигнале, и при отказе
+	// слушателя.
+	background, stopBackground := context.WithCancel(ctx)
+	defer stopBackground()
+
+	var workers sync.WaitGroup
+	workers.Add(2)
+	go func() {
+		defer workers.Done()
+		if err := core.Consume(background); err != nil {
+			logger.Error("приём с шины прекращён", slog.Any("error", err))
+		}
+	}()
+	go func() {
+		defer workers.Done()
+		collectGarbage(background, st, gcInterval, logger)
+	}()
 
 	servers := make([]*http.Server, len(listeners))
 	serveErr := make(chan error, len(listeners))
@@ -90,7 +140,22 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	}
 
 	shutdown(cfg.Server, servers, logger)
+
+	// Порядок остановки значим: сперва прекращаются фоновые циклы, затем
+	// дожидаются отложенные записи публикаций (ADR-0004) — и только после
+	// этого defer закрывает драйверы, которым эти записи адресованы.
+	stopBackground()
+	workers.Wait()
+	core.Wait()
 	return cause
+}
+
+// closeDriver закрывает драйвер порта на остановке. Неудача закрытия — запись
+// в лог, а не смена кода выхода: остановка остаётся плановой (FR-47).
+func closeDriver(logger *slog.Logger, port string, drv io.Closer) {
+	if err := drv.Close(); err != nil {
+		logger.Error("драйвер не закрылся", slog.String("port", port), slog.Any("error", err))
+	}
 }
 
 // shutdown останавливает все слушатели в пределах server.shutdown_timeout.

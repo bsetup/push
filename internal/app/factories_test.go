@@ -13,6 +13,7 @@ import (
 	"bsetup-push/internal/config"
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
+	"bsetup-push/internal/push"
 )
 
 // NFR-09: имя драйвера, известное таблице фабрик, обязано входить в список
@@ -42,7 +43,7 @@ func TestFactoryKeysAreValidDriverNames(t *testing.T) {
 // того, что даёт конфигурация, и работать: таблица фабрик — единственный путь
 // от имени драйвера в конфиге к его реализации.
 func TestStoreFactoriesBuildWorkingDrivers(t *testing.T) {
-	deps := storeDeps{
+	deps := driverDeps{
 		Limits: config.Limits{
 			MessageTTL: config.Duration(time.Hour),
 			ChannelTTL: config.Duration(time.Hour),
@@ -94,6 +95,55 @@ func TestStoreFactoriesBuildWorkingDrivers(t *testing.T) {
 			assert.Zerof(t, removed, "живое сообщение драйверу %q удалять рано", name)
 		})
 	}
+}
+
+// Шаг 5 заводит первые записи таблиц Bus и Presence. Проверяется не только
+// сборка, но и проводка настроек: срок жизни метки берётся из [limits], и
+// увидеть это можно лишь по тому, что метка действительно протухает.
+func TestBusAndPresenceFactoriesBuildWorkingDrivers(t *testing.T) {
+	deps := driverDeps{
+		Limits: config.Limits{
+			OnlineTTL:   config.Duration(50 * time.Millisecond),
+			OnlineDelta: config.Duration(50 * time.Millisecond),
+		},
+		Logger: slog.Default(),
+	}
+	refs := []channel.Ref{{Private: mustChannelID(t, "aa000000000000000000000000000001")}}
+
+	t.Run(config.DriverMemory+" — presence", func(t *testing.T) {
+		factory, ok := presenceFactories[config.DriverMemory]
+		require.Truef(t, ok, "драйвер присутствия %q обязан быть в таблице фабрик (NFR-09)", config.DriverMemory)
+
+		p, err := factory(t.Context(), config.Driver{Name: config.DriverMemory}, deps)
+		require.NoErrorf(t, err, "фабрика обязана собрать реестр присутствия")
+		t.Cleanup(func() { require.NoError(t, p.Close(), "закрытие драйвера присутствия") })
+
+		require.NoErrorf(t, p.Touch(t.Context(), "portal-a", refs), "собранный драйвер обязан принимать отметку")
+		online, err := p.Online(t.Context(), "portal-a", refs)
+		require.NoErrorf(t, err, "собранный драйвер обязан отвечать о присутствии")
+		require.Equalf(t, []bool{true}, online, "только что отмеченный канал обязан быть онлайн")
+
+		require.Eventuallyf(t, func() bool {
+			got, err := p.Online(t.Context(), "portal-a", refs)
+			return err == nil && !got[0]
+		}, 2*time.Second, 5*time.Millisecond,
+			"online_ttl и online_delta из [limits] обязаны доехать до драйвера: метка обязана протухнуть")
+	})
+
+	t.Run(config.DriverLocal+" — bus", func(t *testing.T) {
+		factory, ok := busFactories[config.DriverLocal]
+		require.Truef(t, ok, "драйвер шины %q обязан быть в таблице фабрик (NFR-09)", config.DriverLocal)
+
+		b, err := factory(t.Context(), config.Driver{Name: config.DriverLocal}, deps)
+		require.NoErrorf(t, err, "фабрика обязана собрать шину")
+		t.Cleanup(func() { require.NoError(t, b.Close(), "закрытие драйвера шины") })
+
+		stream, err := b.Subscribe(t.Context())
+		require.NoErrorf(t, err, "собранная шина обязана открывать поток конвертов")
+		require.NotNilf(t, stream, "поток конвертов обязан существовать даже у локальной шины")
+		require.NoErrorf(t, b.Publish(t.Context(), push.Envelope{Origin: "host-1", Tenant: "portal-a"}),
+			"собранная шина обязана принимать публикацию")
+	})
 }
 
 func mustChannelID(t *testing.T, hexID string) channel.ID {

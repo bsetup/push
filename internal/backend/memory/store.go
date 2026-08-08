@@ -1,7 +1,7 @@
-// Package memory — драйверы портов поверх памяти процесса. В шаге 4 здесь
-// Store; Presence и локальная шина добавляются в шаге 5
-// (docs/architecture.md §3). Данные не переживают перезапуск — это осознанная
-// плата за нулевые внешние зависимости.
+// Package memory — драйверы портов поверх памяти процесса: Store, Presence и
+// локальная шина (драйвер local) — та самая тройка, из которой собран пресет
+// standalone (docs/architecture.md §3). Данные не переживают перезапуск — это
+// осознанная плата за нулевые внешние зависимости.
 package memory
 
 import (
@@ -34,10 +34,10 @@ const (
 	defaultTTL = 24 * time.Hour
 )
 
-// Options — параметры драйвера. Часы вынесены полем потому, что состав mid
+// StoreOptions — параметры драйвера Store. Часы вынесены полем потому, что состав mid
 // завязан на время хранилища (ADR-0002), а проверить и протухание, и защиту
 // от перевода часов назад можно только управляемыми часами.
-type Options struct {
+type StoreOptions struct {
 	MessageTTL time.Duration
 	ChannelTTL time.Duration
 	Now        func() time.Time
@@ -90,7 +90,7 @@ type stored struct {
 	expiresAt time.Time
 }
 
-func NewStore(o Options) *Store {
+func NewStore(o StoreOptions) *Store {
 	s := &Store{
 		now:        o.Now,
 		messageTTL: o.MessageTTL,

@@ -1,0 +1,161 @@
+package push
+
+import (
+	"context"
+	"log/slog"
+	"math"
+	"sync"
+	"time"
+
+	"bsetup-push/internal/config"
+	"bsetup-push/internal/hub"
+	"bsetup-push/internal/tenant"
+)
+
+// Trust — доверенность источника запроса. Свойство маршрута, а не сети и не
+// адреса: /pub/ и /server-stat/ доверенные, /rest/ и любой кадр WebSocket —
+// нет (FR-08). Сам /pub/ защищён исключительно сетевой изоляцией (NFR-21).
+type Trust int
+
+const (
+	Untrusted Trust = iota
+	Trusted
+)
+
+func (t Trust) String() string {
+	if t == Trusted {
+		return "доверенный"
+	}
+	return "недоверенный"
+}
+
+// ServerStatsFunc — источник JSON для команды serverStats и маршрута
+// /server-stat/. Ядро его не собирает: счётчики процесса живут в
+// internal/stats (шаг 12), а здесь остаётся только шов, чтобы команда
+// отвечала тем же телом, что и HTTP-маршрут (docs/compatibility.md §9.2).
+type ServerStatsFunc func(ctx context.Context) (string, error)
+
+// Options — зависимости ядра. Собираются в DI-корне (internal/app), а не по
+// конструкторам доменных пакетов (docs/development.md §4).
+type Options struct {
+	Store       Store
+	Bus         Bus
+	Presence    Presence
+	Hub         *hub.Hub
+	Origin      string
+	Limits      config.Limits
+	ServerStats ServerStatsFunc
+	Logger      *slog.Logger
+
+	// Now — часы ограничителя частоты. Вынесены полем по той же причине, что и
+	// у драйверов: восполнение корзины иначе проверялось бы ожиданием реальной
+	// секунды на каждое утверждение.
+	Now func() time.Time
+}
+
+// Core — ядро: публикация, подписка, модель доверия и лимиты. Транспорта не
+// знает вовсе (NFR-12), драйверов — тоже: только порты Store, Bus, Presence и
+// локальный реестр соединений (NFR-08).
+type Core struct {
+	store       Store
+	bus         Bus
+	presence    Presence
+	hub         *hub.Hub
+	origin      string
+	limits      config.Limits
+	serverStats ServerStatsFunc
+	log         *slog.Logger
+
+	// limiter — ограничитель частоты запросов (FR-36). Живёт в ядре, а не в
+	// транспорте: пороги поарендные, а арендатора знает ядро (NFR-12).
+	limiter *limiter
+
+	// writes — отложенные записи в хранилище: публикация отвечает раньше, чем
+	// они завершатся (ADR-0004), и остановке процесса нужно их дождаться.
+	writes sync.WaitGroup
+}
+
+func New(o Options) *Core {
+	c := &Core{
+		store:       o.Store,
+		bus:         o.Bus,
+		presence:    o.Presence,
+		hub:         o.Hub,
+		origin:      o.Origin,
+		limits:      o.Limits,
+		serverStats: o.ServerStats,
+		log:         o.Logger,
+		limiter:     newLimiter(o.Now),
+	}
+	if c.log == nil {
+		c.log = slog.Default()
+	}
+	if c.hub == nil {
+		c.hub = hub.New(hub.Options{Logger: c.log})
+	}
+	return c
+}
+
+// Hub — локальный реестр соединений процесса. Нужен наружу двоим: статистике
+// (число каналов процесса, шаг 12) и остановке (рассылка SERVER_RESTART,
+// шаг 13); транспорт получает соединения через Subscribe, а не отсюда.
+func (c *Core) Hub() *hub.Hub { return c.hub }
+
+// Wait дожидается завершения отложенных записей. Вызывается на остановке
+// процесса: без этого последняя публикация перед SIGTERM теряла бы историю,
+// хотя клиентам она уже доставлена.
+func (c *Core) Wait() { c.writes.Wait() }
+
+// limitsOf — эффективные лимиты арендатора: его собственные, а незаданные —
+// общие (FR-44). Ноль означает «не задано»: лимит в ноль сообщений отверг бы
+// любую публикацию, и такая опечатка стоила бы порталу работоспособности.
+func (c *Core) limitsOf(t *tenant.Tenant) config.Limits {
+	l := t.Limits
+	if l.MaxMessagesPerRequest <= 0 {
+		l.MaxMessagesPerRequest = c.limits.MaxMessagesPerRequest
+	}
+	if l.MaxChannelsPerRequest <= 0 {
+		l.MaxChannelsPerRequest = c.limits.MaxChannelsPerRequest
+	}
+	if l.MaxConnPerChannel <= 0 {
+		l.MaxConnPerChannel = c.limits.MaxConnPerChannel
+	}
+	if l.MessageTTL <= 0 {
+		l.MessageTTL = c.limits.MessageTTL
+	}
+	if l.RateLimitPubRPS <= 0 {
+		l.RateLimitPubRPS = c.limits.RateLimitPubRPS
+	}
+	if l.RateLimitPubBurst <= 0 {
+		l.RateLimitPubBurst = c.limits.RateLimitPubBurst
+	}
+	if l.RateLimitSubRPS <= 0 {
+		l.RateLimitSubRPS = c.limits.RateLimitSubRPS
+	}
+	if l.RateLimitSubBurst <= 0 {
+		l.RateLimitSubBurst = c.limits.RateLimitSubBurst
+	}
+	// Выключатель наследуется по тому же правилу «нулевое значение — не
+	// задано», и у булева нуля оно означает одностороннее переопределение:
+	// арендатор может включить ограничитель себе при общем выключенном, но не
+	// может выключить себе при общем включённом. Отличить «не задано» от
+	// «задано false» в TOML нечем, а трёхзначный ключ ради этого не заводится:
+	// снять ограничение с отдельного арендатора можно его же порогом.
+	if !l.RateLimitEnabled {
+		l.RateLimitEnabled = c.limits.RateLimitEnabled
+	}
+	return l
+}
+
+// ttlSeconds переводит горизонт конфигурации в единицы поля expiry.
+func ttlSeconds(d time.Duration) uint32 {
+	seconds := int64(d / time.Second)
+	switch {
+	case seconds <= 0:
+		return 0
+	case seconds > math.MaxUint32:
+		return math.MaxUint32
+	default:
+		return uint32(seconds)
+	}
+}

@@ -1,0 +1,176 @@
+package push
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"bsetup-push/internal/config"
+	"bsetup-push/internal/protocol"
+	"bsetup-push/internal/protocol/pb"
+	"bsetup-push/internal/tenant"
+)
+
+// Лимиты считаются по RequestBatch целиком, а не по отдельному Request
+// (FR-34, ADR-0010): иначе отправитель обходил бы 100/100 дроблением одной
+// публикации на несколько Request внутри одного тела.
+func TestBatchLimitsAreCountedOverWholeBatch(t *testing.T) {
+	tests := []struct {
+		name  string
+		batch func(t *testing.T) *pb.RequestBatch
+		want  protocol.Code
+	}{
+		{
+			name: "сто сообщений в двух запросах — в пределах лимита",
+			batch: func(t *testing.T) *pb.RequestBatch {
+				return batch(incoming(messages(t, 50)...), incoming(messages(t, 50)...))
+			},
+		},
+		{
+			name: "сто первое сообщение в двух запросах",
+			batch: func(t *testing.T) *pb.RequestBatch {
+				return batch(incoming(messages(t, 50)...), incoming(messages(t, 51)...))
+			},
+			want: protocol.CodeTooManyMessages,
+		},
+		{
+			name: "сто первый получатель в двух запросах",
+			batch: func(t *testing.T) *pb.RequestBatch {
+				return batch(
+					incoming(message("тело", 60, receivers(t, 0, 50)...)),
+					incoming(message("тело", 60, receivers(t, 50, 51)...)),
+				)
+			},
+			want: protocol.CodeTooManyChannels,
+		},
+		{
+			name: "каналы channelStats считаются в том же лимите",
+			batch: func(t *testing.T) *pb.RequestBatch {
+				return batch(
+					incoming(message("тело", 60, receivers(t, 0, 50)...)),
+					channelStats(channelIDs(t, 50, 51)...),
+				)
+			},
+			want: protocol.CodeTooManyChannels,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newFakeStore()
+			core := newCore(t, Options{Store: store})
+
+			_, err := core.Publish(t.Context(), request(t, Trusted, tt.batch(t)))
+
+			if tt.want == 0 {
+				require.NoErrorf(t, err, "батч в пределах лимита обязан приниматься")
+				return
+			}
+			assert.Equalf(t, tt.want, codeOf(t, err), "превышение лимита обязано давать код %d", int(tt.want))
+			assert.Emptyf(t, store.appends(),
+				"лимит проверяется до записи любого сообщения батча: отказ обязан быть целиком (ADR-0010)")
+		})
+	}
+}
+
+// Лимиты — поарендные (FR-44): арендатор со своим значением упирается в него,
+// а не в общее.
+func TestLimitsComeFromTenant(t *testing.T) {
+	tight := testLimits()
+	tight.MaxMessagesPerRequest = 1
+	reg := tenant.NewRegistry(
+		tenant.Default{Key: testKey, Algo: "sha1", Limits: testLimits()},
+		tenant.NewConfigSource([]config.Tenant{
+			{ID: "portal-tight", Key: testKey, Enabled: true, Limits: tight},
+		}),
+	)
+	require.NoErrorf(t, reg.Reload(t.Context()), "реестр арендаторов обязан загружаться")
+	tn, err := reg.Resolve(t.Context(), "", "")
+	require.NoErrorf(t, err, "единственный арендатор обязан резолвиться")
+
+	core := newCore(t, Options{})
+	b := batch(incoming(messages(t, 2)...))
+
+	_, err = core.Publish(t.Context(), PublishRequest{Tenant: tn, Trust: Trusted, Batch: b})
+
+	assert.Equalf(t, protocol.CodeTooManyMessages, codeOf(t, err),
+		"лимит арендатора (%d) обязан действовать вместо общего (%d)",
+		tight.MaxMessagesPerRequest, testLimits().MaxMessagesPerRequest)
+}
+
+// Батч без единого Request разбирать нечего: 4013 «Wrong Request Data.»
+func TestBatchWithoutRequestsIsRejected(t *testing.T) {
+	tests := map[string]*pb.RequestBatch{
+		"батча нет":      nil,
+		"запросов ноль":  batch(),
+		"пустой элемент": batch(&pb.Request{}),
+	}
+
+	for name, b := range tests {
+		t.Run(name, func(t *testing.T) {
+			core := newCore(t, Options{})
+
+			_, err := core.Publish(t.Context(), request(t, Trusted, b))
+
+			want := protocol.CodeWrongRequestData
+			if name == "пустой элемент" {
+				// Request есть, а команды в нём нет — это уже другой отказ.
+				want = protocol.CodeWrongRequestCommand
+			}
+			assert.Equalf(t, want, codeOf(t, err), "обязан быть код %d", int(want))
+		})
+	}
+}
+
+// Пустой список получателей — 4017 «No channels found.»: подтверждено стендом
+// на всех транспортах.
+func TestMessageWithoutReceiversIsRejected(t *testing.T) {
+	tests := map[string]*pb.Request{
+		"сообщение без получателей": incoming(message("тело", 60)),
+		"channelStats без каналов":  channelStats(),
+	}
+
+	for name, req := range tests {
+		t.Run(name, func(t *testing.T) {
+			core := newCore(t, Options{})
+
+			_, err := core.Publish(t.Context(), request(t, Trusted, batch(req)))
+
+			assert.Equalf(t, protocol.CodeNoChannelsFound, codeOf(t, err), "пустой список каналов обязан давать 4017")
+		})
+	}
+}
+
+// --- вспомогательное ---
+
+// channelHex — различимые идентификаторы каналов для проверок лимитов.
+func channelHex(i int) string { return fmt.Sprintf("%032x", i+1) }
+
+func messages(t *testing.T, count int) []*pb.IncomingMessage {
+	t.Helper()
+	out := make([]*pb.IncomingMessage, 0, count)
+	for i := range count {
+		out = append(out, message(fmt.Sprintf("тело %d", i), 60, privateReceiver(t, chanPrivate)))
+	}
+	return out
+}
+
+func receivers(t *testing.T, from, count int) []*pb.Receiver {
+	t.Helper()
+	out := make([]*pb.Receiver, 0, count)
+	for i := range count {
+		out = append(out, privateReceiver(t, channelHex(from+i)))
+	}
+	return out
+}
+
+func channelIDs(t *testing.T, from, count int) []*pb.ChannelId {
+	t.Helper()
+	out := make([]*pb.ChannelId, 0, count)
+	for i := range count {
+		out = append(out, privateChannelID(t, channelHex(from+i)))
+	}
+	return out
+}

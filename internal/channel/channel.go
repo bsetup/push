@@ -5,6 +5,7 @@ package channel
 import (
 	"encoding/hex"
 	"errors"
+	"fmt"
 )
 
 // ErrWrongChannelID — список каналов пуст, не разобрался по грамматике или
@@ -41,8 +42,25 @@ func isLowerHex(s string) bool {
 	return true
 }
 
+// IDFromBytes принимает канал в том виде, в каком он приходит в protobuf, —
+// сырыми байтами. Единственная проверка формата у оригинала здесь та же, что и
+// у нас: длина ровно 16 байт, никаких требований к содержимому
+// (docs/compatibility.md §4.2; несовпадение — код 4019).
+func IDFromBytes(b []byte) (ID, error) {
+	var id ID
+	if len(b) != len(id) {
+		return ID{}, fmt.Errorf("идентификатор канала — это %d байт, а не %d", len(id), len(b))
+	}
+	copy(id[:], b)
+	return id, nil
+}
+
 // Hex возвращает каноническую 32-символьную запись канала.
 func (id ID) Hex() string { return hex.EncodeToString(id[:]) }
+
+// Bytes — канал на проводе: копия, потому что protobuf-сообщение живёт дольше
+// вызова и не должно получить ссылку на чужой массив.
+func (id ID) Bytes() []byte { return append([]byte(nil), id[:]...) }
 
 func (id ID) String() string { return id.Hex() }
 

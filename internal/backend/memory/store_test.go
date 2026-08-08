@@ -17,7 +17,7 @@ import (
 // не переписывает проверки, а подставляет фабрику.
 func TestStoreSatisfiesPortContract(t *testing.T) {
 	storetest.Run(t, func(t *testing.T, o storetest.Options) storetest.Store {
-		st := NewStore(Options{Now: o.Now, MessageTTL: o.MessageTTL, ChannelTTL: o.ChannelTTL})
+		st := NewStore(StoreOptions{Now: o.Now, MessageTTL: o.MessageTTL, ChannelTTL: o.ChannelTTL})
 		t.Cleanup(func() { _ = st.Close() })
 		return st
 	})
@@ -27,7 +27,7 @@ func TestStoreSatisfiesPortContract(t *testing.T) {
 // умолчанию — часы процесса, горизонт сообщений — сутки (FR-33). Нулевые
 // Options приходят из конфигурации, где ключ просто не задан.
 func TestNewStoreDefaultsToProcessClockAndDayHorizon(t *testing.T) {
-	st := NewStore(Options{})
+	st := NewStore(StoreOptions{})
 	ref := channel.Ref{Private: mustChannelID(t, "aa000000000000000000000000000001")}
 
 	id, err := st.NextID(t.Context(), "portal-a")
@@ -52,7 +52,7 @@ func TestNewStoreDefaultsToProcessClockAndDayHorizon(t *testing.T) {
 // памяти нет вовсе, поэтому тест выставляет состояние арендатора напрямую.
 // Это единственное место, где проверка обходится без публичного API.
 func TestNextIDRefusesExhaustedTenantCounter(t *testing.T) {
-	st := NewStore(Options{})
+	st := NewStore(StoreOptions{})
 	st.tenantLocked("portal-a").counter = 9999999999999998
 
 	last, err := st.NextID(t.Context(), "portal-a")

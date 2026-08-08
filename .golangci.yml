@@ -26,6 +26,14 @@ linters:
         - fmt.Fprint
         - fmt.Fprintf
         - fmt.Fprintln
+    gosec:
+      # G705 (XSS via taint analysis) появилась в gosec 2.23 и срабатывает на
+      # любом fmt.Fprintf в io.Writer, куда приходит значение извне, — включая
+      # stdout и stderr подкоманд CLI. HTML там не рендерится и рендериться не
+      # может, а настоящий вывод клиенту идёт через http.ResponseWriter и
+      # кодеки, где формат задан контрактом (docs/compatibility.md §5).
+      excludes:
+        - G705
     govet:
       enable:
         - shadow

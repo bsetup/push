@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -177,10 +179,67 @@ func TestRunFailsFastWhenAddressBusy(t *testing.T) {
 	require.NoErrorf(t, err, "тесту нужен занятый порт")
 	defer occupied.Close()
 
-	runErr := Run(context.Background(), runConfig(t, occupied.Addr().String()), nil, &syncBuffer{})
+	runErr := runWithin(t, runConfig(t, occupied.Addr().String()))
 
 	require.Errorf(t, runErr, "занятый адрес обязан валить старт")
 	assert.Containsf(t, runErr.Error(), occupied.Addr().String(), "ошибка обязана называть занятый адрес: %v", runErr)
+}
+
+// Драйвер, допустимый конфигом, но ещё не реализованный, — отказ при старте, а
+// не процесс без порта: конфигурация с redis-шиной до шага 10 неработоспособна,
+// и молчаливо запуститься с ней означало бы потерять межинстансную доставку без
+// единого сообщения.
+func TestRunFailsOnDriverWithoutImplementation(t *testing.T) {
+	cfg := runConfig(t, "127.0.0.1:0")
+	cfg.Bus.Name = config.DriverRedis
+
+	err := runWithin(t, cfg)
+
+	require.Errorf(t, err, "нереализованный драйвер обязан валить старт")
+	assert.Containsf(t, err.Error(), config.DriverRedis, "ошибка обязана называть драйвер: %v", err)
+	assert.Containsf(t, err.Error(), "bus", "ошибка обязана называть порт: %v", err)
+}
+
+// Драйвер, который не открылся, — тоже отказ при старте: процесс без хранилища
+// принимал бы публикации и терял их молча.
+//
+// Отсутствующего каталога для этого мало: драйвер sqlite создаёт каталог базы
+// сознательно (шаг 4), чтобы первый запуск в пресете standalone не упирался в
+// «нет такого каталога». Непроходимым путь делает обычный файл на месте
+// каталога — MkdirAll на нём отказывает и подделкой не является: ровно так
+// выглядит опечатка в dsn у эксплуатанта.
+func TestRunFailsWhenStoreCannotBeOpened(t *testing.T) {
+	blocker := filepath.Join(t.TempDir(), "не-каталог")
+	require.NoErrorf(t, os.WriteFile(blocker, []byte("файл на месте каталога"), 0o600),
+		"тесту нужен обычный файл на месте каталога базы")
+
+	cfg := runConfig(t, "127.0.0.1:0")
+	cfg.Store = config.Driver{Name: config.DriverSQLite, DSN: filepath.Join(blocker, "store.db")}
+
+	err := runWithin(t, cfg)
+
+	require.Errorf(t, err, "неоткрывшееся хранилище обязано валить старт")
+	assert.Containsf(t, err.Error(), "store", "ошибка обязана называть порт: %v", err)
+}
+
+// runWithin запускает Run и требует, чтобы он завершился сам. Отказ при старте
+// обязан быть отказом, а не запуском: без этой рамки Run, дошедший до ожидания
+// сигнала, повесил бы весь пакет вместо того, чтобы упасть внятно.
+func runWithin(t *testing.T, cfg config.Config) error {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, cfg, nil, &syncBuffer{}) }()
+
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run не отказал при старте, а ушёл в обслуживание: отказ драйвера остался незамеченным")
+		return nil
+	}
 }
 
 // Таймауты слушателя приходят из [server]; WriteTimeout не задаётся никогда —

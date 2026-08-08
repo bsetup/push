@@ -152,11 +152,25 @@ var errorCodes = []struct {
 	{tenant.ErrUnknownTenant, CodeWrongClientID},
 }
 
+// Coded — ошибка, знающая собственный код. Нужна там, куда таблица errorCodes
+// не дотягивается: internal/push импортирует этот пакет ради MessageID и pb,
+// поэтому назвать его ошибки здесь означало бы цикл импорта. Код при этом
+// по-прежнему объявлен рядом с ошибкой, а отображение остаётся единственной
+// точкой — CodeOf (development.md §4).
+type Coded interface {
+	error
+	Code() Code
+}
+
 // CodeOf — единственная точка отображения ошибки в прикладной код:
 // транспортный слой вызывает её один раз в общей точке выхода обработчика, а
 // не повторяет errors.Is по маршрутам (NFR-12). Работает через обёртки
 // fmt.Errorf("%w: …"). Второе значение отличает «кода нет» от кода 0.
 func CodeOf(err error) (Code, bool) {
+	var coded Coded
+	if errors.As(err, &coded) {
+		return coded.Code(), true
+	}
 	for _, m := range errorCodes {
 		if errors.Is(err, m.err) {
 			return m.code, true
