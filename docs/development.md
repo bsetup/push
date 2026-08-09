@@ -111,7 +111,9 @@ internal/
     sqlite/                  Store(sqlite) через modernc.org/sqlite, без cgo
     redis/                   Store(redis) + Bus(redis) + Presence(redis) через go-redis/v9
     sqldb/                   Store и Presence поверх database/sql: driver=mysql через
-                              go-sql-driver/mysql, driver=postgres через pgx/v5/stdlib
+                              go-sql-driver/mysql, driver=postgres через pgx/v5/stdlib;
+                              у Presence диалект виден из dsn, поэтому его обслуживает и
+                              путь к файлу SQLite (драйвер presence.driver = "sql")
   stats/                     счётчики, /server-stat/
 api/proto/                  .proto — исходники protobuf-схемы, дословно как у оригинала
 configs/                    пресеты конфигурации: standalone.toml, cluster.toml,
@@ -134,14 +136,20 @@ go.mod                       module bsetup-push, go 1.26
 Таблица драйверов из architecture.md §3 не 1-в-1 с каталогами `internal/backend/`: имя драйвера в
 конфиге (`store.driver`, `bus.driver`, `presence.driver`) — это ключ таблицы фабрик в `internal/app`,
 а не имя пакета. `mysql` и `postgres` — два разных ключа, обе реализации живут в одном пакете
-`sqldb/`, различаясь диалектом SQL внутри. Разброс по портам:
+`sqldb/`, различаясь диалектом SQL внутри; у порта Presence ключ, наоборот, один на все диалекты —
+`sql`, а диалект определяется по `dsn` (configuration.md §5). Разброс по портам:
 
 | Пакет | Store | Bus | Presence |
 |---|---|---|---|
 | `memory/` | ✓ (`memory`) | ✓ (`local`, no-op) | ✓ (`memory`) |
 | `sqlite/` | ✓ (`sqlite`) | — | — |
 | `redis/` | ✓ (`redis`) | ✓ (`redis`) | ✓ (`redis`) |
-| `sqldb/` | ✓ (`mysql`, `postgres`) | — | ✓ (`mysql`, `postgres`) |
+| `sqldb/` | ✓ (`mysql`, `postgres`) | — | ✓ (`sql`: mysql, postgres, sqlite) |
+
+Историю сообщений на файле SQLite ведёт `sqlite/`, а не `sqldb/`: второе описание одной и той же
+схемы разъехалось бы при первой правке. По той же причине таблица арендаторов на SQLite принадлежит
+`sqlite/`, а на MySQL и PostgreSQL — `sqldb/`; запрос к ней один на все диалекты и живёт в
+`internal/tenant`.
 
 ## 4. Правила кода
 
