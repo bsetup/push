@@ -49,6 +49,7 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 | `make test` | Тесты с `-race -count=1` |
 | `make test/cover` | Тесты + HTML-отчёт покрытия |
 | `make test/backends` | Тесты драйверов против живых redis/mysql/postgres (нужны DSN в окружении) |
+| `make test/load` | Нагрузочный сценарий WebSocket (NFR-23); `BSPUSH_LOAD_CONNS`, `BSPUSH_LOAD_TRANSPORT=tcp\|pipe` |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` |
 | `make tidy` | `go mod tidy -v` |

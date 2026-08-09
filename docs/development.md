@@ -71,6 +71,7 @@ Makefile через `awk`).
 | `make test` | `go test -race -count=1 ./...` |
 | `make test/cover` | `go test -race -coverprofile=cover.out ./...`, затем `go tool cover -html=cover.out` — без `-count=1`, то есть в отличие от `make test` покрытие может браться из кеша тестов |
 | `make test/backends` | `go test -race -count=1 -tags backends ./internal/backend/...` — драйверы против живых redis/mysql/postgres, нужны DSN в окружении (§5) |
+| `make test/load` | `go test -count=1 -tags load -timeout 30m -run TestWebSocketHoldsManyConnections -v ./internal/transport/` — нагрузочный сценарий WebSocket (NFR-23), §5 |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` через `go run`, конфиг `.golangci.yml` |
 | `make tidy` | `go mod tidy -v` |
@@ -120,8 +121,8 @@ build/package/               systemd-юнит, Dockerfile, packaging DEB для 
 docs/                        architecture.md, requirements.md, compatibility.md,
                              configuration.md, deployment.md, dependencies.md,
                              development.md (этот файл), differences.md, adr/, plans/
-Makefile                     help, build, run, test, test/cover, test/backends, vet, lint, tidy,
-                             audit, proto, clean
+Makefile                     help, build, run, test, test/cover, test/backends, test/load, vet,
+                             lint, tidy, audit, proto, clean
 go.mod                       module bsetup-push, go 1.26
 .golangci.yml                конфиг golangci-lint v2 (§1)
 ```
@@ -240,6 +241,34 @@ namespace от `BSPUSH_*`, это не переопределение конфи
 три сервиса сразу — например, в CI с матрицей по бэкендам, где каждая job поднимает один сервис.
 `memory` и `sqlite` в эту категорию не попадают — оба работают без внешнего процесса и тестируются в
 обычном `make test`.
+
+**Нагрузочный сценарий WebSocket вынесен за тег сборки `load`** — по той же причине, что и тесты
+драйверов: он держит десятки тысяч соединений, и в обычный `make test` ему делать нечего. Настройки —
+переменными окружения:
+
+| Переменная | Умолчание | Смысл |
+|---|---|---|
+| `BSPUSH_LOAD_CONNS` | `10000` | сколько одновременных соединений поднять |
+| `BSPUSH_LOAD_TRANSPORT` | `tcp` | `tcp` — настоящие сокеты петли; `pipe` — соединения в памяти процесса (`net.Pipe`) |
+
+Транспорт `tcp` честнее — он проходит весь путь через ядро, — но упирается в два предела ОС, и оба
+не про сервер, а про то, что клиент живёт в том же процессе. Первый: диапазон эфемерных портов
+(на darwin — `net.inet.ip.portrange.first`…`last`, по умолчанию 49152–65535, то есть около 16 тысяч
+исходящих соединений на процесс независимо от числа слушателей). Второй: `kern.maxfilesperproc`
+(на типовом darwin — 92160 дескрипторов, а соединение стоит двух, клиентского и серверного). Оба
+поднимаются `sysctl` от root; без этого `tcp` годится примерно до десяти тысяч соединений — ровно
+столько, сколько требует NFR-23.
+
+Транспорт `pipe` этих пределов не имеет вовсе: дескрипторы не тратятся, и сценарий упирается только в
+память. Он проходит тот же путь — `http.Server`, апгрейд, сессия, реестр, — минуя лишь сокет ядра,
+поэтому измеряет цену самого соединения на стороне сервера. Клиент в обоих режимах написан вручную
+(рукопожатие текстом, никакого `websocket.Dial`): клиент библиотеки держит на соединение пару буферов
+`bufio` и собственный `http.Transport`, и на сотне тысяч соединений измерялась бы его цена, а не
+серверная.
+
+Период ping в сценарии поднят до часа: облегчённый клиент на ping не отвечает, и на прогоне длиннее
+двух периодов сервер начал бы законно рвать соединения (FR-16). Сам heartbeat проверяется отдельными
+случаями в `internal/transport/handler_ws_test.go`.
 
 ## 6. Откуда берутся тестовые векторы
 
