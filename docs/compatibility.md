@@ -629,7 +629,9 @@ mac := hmac.New(sha1.New, []byte(securityKeyString))   // верно
   ([ADR-0012](adr/0012-multitenancy.md)).
 - **`notification.proto`** (`NotificationBatch`, `IPCMessages`, `IPCLicenses`) не перенесён — это
   формат межпроцессной шины оригинала (Redis pub/sub), внутреннее устройство, а не внешний контракт
-  ([ADR-0001](adr/0001-compatibility-boundary.md)); формат конверта `Bus` у `bsetup-pushd` свой.
+  ([ADR-0001](adr/0001-compatibility-boundary.md)); формат конверта `Bus` у `bsetup-pushd` свой —
+  четыре поля, кодируемые правилами protobuf вручную рядом с драйвером
+  ([ADR-0024](adr/0024-bus-envelope-format.md)).
 - **`RegisterRequest`** (`request.proto`, тег 4 в `Request.command`) остаётся в схеме ради
   побайтового соответствия `.proto`-файлов (FR-24), но обработчик команды `registration` отсутствует:
   запрос с этим `oneof`-вариантом получает `4014: Request command is not allowed.` независимо от

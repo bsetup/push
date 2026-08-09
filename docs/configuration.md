@@ -591,6 +591,12 @@ CREATE TABLE IF NOT EXISTS tenants (
 | `postgres` (Store) | DSN `pgx` (через `pgx/v5/stdlib`) | `postgres://user:pass@host:5432/dbname?sslmode=require` |
 | `sql` (только Presence) | как `mysql`/`postgres`/`sqlite` — диалект по DSN: `postgres://` → PostgreSQL, `mysql://` или вид `user:pass@tcp(...)` → MySQL, иначе — путь к файлу SQLite | `postgres://user:pass@host:5432/dbname` |
 
+Номер базы в адресе `redis` разделяет **ключи**, но не публикации: команды `PUBLISH` и `SUBSCRIBE` в
+Redis к базе не привязаны вовсе, поэтому шина двух установок на одном инстансе Redis разъезжается не
+базой, а именем канала — оно начинается с `bspush:` и в конфигурации пока не задаётся. Практическое
+следствие: инстансы одной установки обязаны смотреть на один Redis, а разные установки, вынужденные
+делить инстанс, изолируются отдельным Redis, а не разными номерами баз.
+
 Драйвер `sqlite` создаёт каталог файла базы при открытии — в пресете `standalone` базу заводить
 больше некому — и дополняет строку подключения параметрами, без которых SQLite ведёт себя неверно
 под нагрузкой: `journal_mode(WAL)`, `busy_timeout(5000)`, `synchronous(NORMAL)` и

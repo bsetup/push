@@ -80,6 +80,9 @@ enabled = true
 driver = "postgres"
 dsn = "postgres://bsetup:secret@pg.internal:5432/bsetup_push?sslmode=require"
 
+# Номер базы шину не изолирует: PUBLISH и SUBSCRIBE в Redis к базе не привязаны.
+# Инстансы одной установки обязаны смотреть на один Redis — общий канал
+# "bspush:bus" и есть кластер.
 [bus]
 driver = "redis"
 dsn = "redis://redis.internal:6379/0"

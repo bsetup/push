@@ -51,10 +51,14 @@ test_key = ""
 driver = "sqlite"
 dsn = "/var/lib/bsetup-pushd/store.db"
 
+# Номер базы в адресе шины ни на что не влияет: PUBLISH и SUBSCRIBE в Redis к
+# базе не привязаны вовсе. Две установки на одном инстансе Redis разъезжаются
+# не базой, а именем канала — оно начинается с "bspush:".
 [bus]
 driver = "redis"
 dsn = "redis://redis.internal:6379/0"
 
+# А вот присутствие — это ключи, и база их разделяет по-настоящему.
 [presence]
 driver = "redis"
 dsn = "redis://redis.internal:6379/1"

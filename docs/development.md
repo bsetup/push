@@ -70,7 +70,7 @@ Makefile через `awk`).
 | `make run` | `go run ./cmd/bsetup-pushd serve -config configs/dev.toml` — локальный запуск, dev-режим (text-логи, `standalone`) |
 | `make test` | `go test -race -count=1 ./...` |
 | `make test/cover` | `go test -race -coverprofile=cover.out ./...`, затем `go tool cover -html=cover.out` — без `-count=1`, то есть в отличие от `make test` покрытие может браться из кеша тестов |
-| `make test/backends` | `go test -race -count=1 -tags backends ./internal/backend/...` — драйверы против живых redis/mysql/postgres, нужны DSN в окружении (§5) |
+| `make test/backends` | `go test -race -count=1 -tags backends ./...` — драйверы и их проводка против живых redis/mysql/postgres, нужны DSN в окружении (§5) |
 | `make test/load` | `go test -count=1 -tags load -timeout 30m -run TestWebSocketHoldsManyConnections -v ./internal/transport/` — нагрузочный сценарий WebSocket (NFR-23), §5 |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` через `go run`, конфиг `.golangci.yml` |
@@ -241,6 +241,11 @@ namespace от `BSPUSH_*`, это не переопределение конфи
 три сервиса сразу — например, в CI с матрицей по бэкендам, где каждая job поднимает один сервис.
 `memory` и `sqlite` в эту категорию не попадают — оба работают без внешнего процесса и тестируются в
 обычном `make test`.
+
+Тег покрывает не только `internal/backend/`: сквозная проводка драйвера из конфигурации живёт в
+`internal/app` (`run_redis_test.go`) и требует того же живого сервиса, поэтому цель гоняет весь
+модуль (`./...`), а не один каталог. Обычный `make test` при этом остаётся без сети: файлы за тегом
+в него не попадают.
 
 **Нагрузочный сценарий WebSocket вынесен за тег сборки `load`** — по той же причине, что и тесты
 драйверов: он держит десятки тысяч соединений, и в обычный `make test` ему делать нечего. Настройки —
