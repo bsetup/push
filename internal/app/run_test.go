@@ -187,18 +187,23 @@ func TestRunFailsFastWhenAddressBusy(t *testing.T) {
 }
 
 // Драйвер, допустимый конфигом, но ещё не реализованный, — отказ при старте, а
-// не процесс без порта: конфигурация с redis-шиной до шага 10 неработоспособна,
-// и молчаливо запуститься с ней означало бы потерять межинстансную доставку без
-// единого сообщения.
+// не процесс без порта: конфигурация с mysql-хранилищем до шага 11
+// неработоспособна, и молчаливо запуститься с ней означало бы принимать
+// публикации и терять их без единого сообщения.
+//
+// До шага 10 тот же случай проверялся на bus.driver = "redis"; шина в Redis
+// теперь реализована, и проверять нереализованное на ней больше нельзя —
+// отказ пришёл бы от разбора пустого dsn, а не от отсутствия драйвера.
 func TestRunFailsOnDriverWithoutImplementation(t *testing.T) {
 	cfg := runConfig(t, "127.0.0.1:0")
-	cfg.Bus.Name = config.DriverRedis
+	cfg.Store.Name = config.DriverMySQL
 
 	err := runWithin(t, cfg)
 
 	require.Errorf(t, err, "нереализованный драйвер обязан валить старт")
-	assert.Containsf(t, err.Error(), config.DriverRedis, "ошибка обязана называть драйвер: %v", err)
-	assert.Containsf(t, err.Error(), "bus", "ошибка обязана называть порт: %v", err)
+	assert.Containsf(t, err.Error(), config.DriverMySQL, "ошибка обязана называть драйвер: %v", err)
+	assert.Containsf(t, err.Error(), "store", "ошибка обязана называть порт: %v", err)
+	assert.Containsf(t, err.Error(), "не реализован", "ошибка обязана называть причину: %v", err)
 }
 
 // Драйвер, который не открылся, — тоже отказ при старте: процесс без хранилища

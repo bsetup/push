@@ -31,8 +31,8 @@ test/cover: ## тесты + HTML-отчёт покрытия
 	go tool cover -html=cover.out
 
 .PHONY: test/backends
-test/backends: ## тесты драйверов против живых redis/mysql/postgres (нужны DSN в окружении)
-	go test -race -count=1 -tags backends ./internal/backend/...
+test/backends: ## тесты против живых redis/mysql/postgres (нужны DSN в окружении)
+	go test -race -count=1 -tags backends ./...
 
 .PHONY: test/load
 test/load: ## нагрузочный сценарий WebSocket (NFR-23); BSPUSH_LOAD_CONNS, BSPUSH_LOAD_TRANSPORT=tcp|pipe

@@ -57,7 +57,7 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 
 	// Драйверы собираются до слушателей: конфигурация с недоступным портом
 	// неработоспособна целиком, и занимать под неё сетевые адреса незачем.
-	deps := driverDeps{Limits: cfg.Limits, Logger: logger}
+	deps := driverDeps{Limits: cfg.Limits, Origin: uid, Logger: logger}
 	st, err := build(ctx, "store", storeFactories, cfg.Store, deps)
 	if err != nil {
 		return err
@@ -76,11 +76,15 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	}
 	defer closeDriver(logger, "presence", pr)
 
+	// Origin берётся из тех же deps, что уехали в драйверы: uid у процесса
+	// один, и FR-38 проверяется по нему дважды — в приёмнике драйвера и в
+	// Core.Consume. Два независимых присваивания могли бы разъехаться, и
+	// разъезд был бы виден только двойной доставкой в бою.
 	core := push.New(push.Options{
 		Store:    st,
 		Bus:      bs,
 		Presence: pr,
-		Origin:   uid,
+		Origin:   deps.Origin,
 		Limits:   cfg.Limits,
 		Logger:   logger,
 	})

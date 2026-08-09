@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"bsetup-push/internal/backend/memory"
+	"bsetup-push/internal/backend/redis"
 	"bsetup-push/internal/backend/sqlite"
 	"bsetup-push/internal/config"
 	"bsetup-push/internal/push"
@@ -39,6 +40,11 @@ type (
 // ограничивают expiry сообщения (FR-29) и срок метки присутствия (FR-33).
 type driverDeps struct {
 	Limits config.Limits
+
+	// Origin — uid процесса (ADR-0019). Нужен шине: конверт несёт его, а
+	// приёмник отбрасывает совпадающие с собственным (FR-38).
+	Origin string
+
 	Logger *slog.Logger
 }
 
@@ -71,6 +77,13 @@ var (
 		config.DriverLocal: func(_ context.Context, _ config.Driver, _ driverDeps) (bus, error) {
 			return memory.NewBus(), nil
 		},
+		config.DriverRedis: func(_ context.Context, cfg config.Driver, deps driverDeps) (bus, error) {
+			return redis.NewBus(redis.BusOptions{
+				DSN:    cfg.DSN,
+				Origin: deps.Origin,
+				Logger: deps.Logger,
+			})
+		},
 	}
 
 	presenceFactories = map[string]factory[presence]{
@@ -80,6 +93,14 @@ var (
 				OnlineDelta: deps.Limits.OnlineDelta.Duration(),
 				Logger:      deps.Logger,
 			}), nil
+		},
+		config.DriverRedis: func(_ context.Context, cfg config.Driver, deps driverDeps) (presence, error) {
+			return redis.NewPresence(redis.PresenceOptions{
+				DSN:         cfg.DSN,
+				OnlineTTL:   deps.Limits.OnlineTTL.Duration(),
+				OnlineDelta: deps.Limits.OnlineDelta.Duration(),
+				Logger:      deps.Logger,
+			})
 		},
 	}
 )

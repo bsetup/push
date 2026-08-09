@@ -146,6 +146,54 @@ func TestBusAndPresenceFactoriesBuildWorkingDrivers(t *testing.T) {
 	})
 }
 
+// Шаг 10 добавляет драйвер redis в таблицы Bus и Presence. Сборка живого
+// Redis не требует: соединение открывается лениво, потому что недоступная шина
+// — это деградация, а не неработоспособная конфигурация
+// (docs/architecture.md §9). Работоспособность собранных драйверов проверяется
+// на живом инстансе — internal/backend/redis за тегом backends.
+func TestRedisFactoriesBuildDriversWithoutConnection(t *testing.T) {
+	deps := driverDeps{
+		Limits: config.Limits{
+			OnlineTTL:   config.Duration(120 * time.Second),
+			OnlineDelta: config.Duration(10 * time.Second),
+		},
+		Origin: "host-1-84213-9f2c7a1b",
+		Logger: slog.Default(),
+	}
+	cfg := config.Driver{Name: config.DriverRedis, DSN: "redis://127.0.0.1:6379/0"}
+
+	t.Run("bus", func(t *testing.T) {
+		factory, ok := busFactories[config.DriverRedis]
+		require.Truef(t, ok, "драйвер шины %q обязан быть в таблице фабрик (NFR-09)", config.DriverRedis)
+
+		b, err := factory(t.Context(), cfg, deps)
+		require.NoErrorf(t, err, "фабрика обязана собрать шину, не открывая соединения")
+		require.NoErrorf(t, b.Close(), "закрытие драйвера шины")
+	})
+
+	t.Run("presence", func(t *testing.T) {
+		factory, ok := presenceFactories[config.DriverRedis]
+		require.Truef(t, ok, "драйвер присутствия %q обязан быть в таблице фабрик (NFR-09)", config.DriverRedis)
+
+		p, err := factory(t.Context(), cfg, deps)
+		require.NoErrorf(t, err, "фабрика обязана собрать реестр присутствия, не открывая соединения")
+		require.NoErrorf(t, p.Close(), "закрытие драйвера присутствия")
+	})
+}
+
+// Неразбираемый адрес — отказ при старте процесса: опечатка в dsn обязана
+// остановить запуск, а не проявиться отсутствием межинстансной доставки.
+func TestRedisFactoriesFailOnMalformedDSN(t *testing.T) {
+	deps := driverDeps{Logger: slog.Default()}
+	cfg := config.Driver{Name: config.DriverRedis, DSN: "не адрес вовсе"}
+
+	_, busErr := busFactories[config.DriverRedis](t.Context(), cfg, deps)
+	_, presenceErr := presenceFactories[config.DriverRedis](t.Context(), cfg, deps)
+
+	require.Errorf(t, busErr, "фабрика шины обязана отказать на неразбираемом dsn")
+	require.Errorf(t, presenceErr, "фабрика присутствия обязана отказать на неразбираемом dsn")
+}
+
 func mustChannelID(t *testing.T, hexID string) channel.ID {
 	t.Helper()
 	id, err := channel.ParseID(hexID)
