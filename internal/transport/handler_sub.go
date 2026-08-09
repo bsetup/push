@@ -124,11 +124,7 @@ func (s *Server) writeMessages(w http.ResponseWriter, rq *request, msgs []*pb.Ou
 // текстовой ветки: на проводе идентификатор — это байты как есть, разбирать их
 // незачем; в курсор такое сообщение всё равно не войдёт.
 func (s *Server) writeBatch(w http.ResponseWriter, rq *request, msgs []*pb.OutgoingMessage) error {
-	data, err := protocol.EncodeFrame(&pb.ResponseBatch{Responses: []*pb.Response{{
-		Command: &pb.Response_OutgoingMessages{
-			OutgoingMessages: &pb.OutgoingMessagesResponse{Messages: msgs},
-		},
-	}}})
+	data, err := protocol.EncodeFrame(&pb.ResponseBatch{Responses: []*pb.Response{outgoingResponse(msgs)}})
 	if err != nil {
 		// Кодирование отказало — писать в ответ ещё нечего, и отказ уезжает в
 		// общую точку отображения целым (NFR-12, NFR-13).
@@ -143,7 +139,15 @@ func (s *Server) writeBatch(w http.ResponseWriter, rq *request, msgs []*pb.Outgo
 // writeLegacy отдаёт сообщения легаси-текстовым потоком: маркеры без
 // разделителя между кадрами, тело подставляется сырым (FR-22, FR-23).
 func (s *Server) writeLegacy(w http.ResponseWriter, rq *request, msgs []*pb.OutgoingMessage) {
-	enc := protocol.LegacyEncoder{Log: rq.log}
+	stream, last := legacyStream(msgs, rq.log)
+	setLastMessageID(w.Header(), last)
+	writeText(w, http.StatusOK, stream)
+}
+
+// legacyStream собирает легаси-текстовый поток и наибольший разобранный
+// идентификатор — курсор следующего запроса. Общий для обоих транспортов:
+// WebSocket отдаёт тем же потоком, только кадром, а не телом ответа.
+func legacyStream(msgs []*pb.OutgoingMessage, log *slog.Logger) (string, protocol.MessageID) {
 	stream := make([]protocol.LegacyMessage, 0, len(msgs))
 
 	var last protocol.MessageID
@@ -152,7 +156,7 @@ func (s *Server) writeLegacy(w http.ResponseWriter, rq *request, msgs []*pb.Outg
 		if err != nil {
 			// Кадр без mid не собрать — поле входит в шаблон, — поэтому в
 			// текстовом режиме сообщение теряется. Молчать нельзя (NFR-13).
-			rq.log.Error("сообщение с неразбираемым идентификатором пропущено", slog.Any("error", err))
+			log.Error("сообщение с неразбираемым идентификатором пропущено", slog.Any("error", err))
 			continue
 		}
 		stream = append(stream, protocol.LegacyMessage{ID: id, Body: m.GetBody()})
@@ -160,9 +164,7 @@ func (s *Server) writeLegacy(w http.ResponseWriter, rq *request, msgs []*pb.Outg
 			last = id
 		}
 	}
-
-	setLastMessageID(w.Header(), last)
-	writeText(w, http.StatusOK, enc.Encode(stream...))
+	return protocol.LegacyEncoder{Log: log}.Encode(stream...), last
 }
 
 // lastMessageID — курсор следующего запроса: наибольший разобранный

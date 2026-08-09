@@ -21,6 +21,12 @@ import (
 // конфигурации не имеет: клиент модуля pull рассчитывает ровно на него.
 const defaultPollTimeout = 40 * time.Second
 
+// defaultPingInterval — период ping на WebSocket-соединении. Значение
+// принадлежит внешнему контракту (FR-16, docs/compatibility.md §8.1) и ключа
+// конфигурации не имеет: отсутствие pong к следующему ping рвёт соединение, и
+// менять этот срок означало бы менять срок обнаружения мёртвого клиента.
+const defaultPingInterval = 120 * time.Second
+
 // lastIDGrace — срок чтения последнего идентификатора канала, когда контекст
 // запроса уже отменён (остановка процесса). Короткий намеренно: ответ и так
 // отдаётся вдогонку, и растягивать остановку ради заголовка незачем.
@@ -43,18 +49,24 @@ type Options struct {
 	// hub.Options.Buffer и push.Options.Now: сорок секунд ожидания на каждый
 	// случай означали бы часовой прогон пакета. Ноль означает боевое значение.
 	PollTimeout time.Duration
+
+	// PingInterval вынесен полем по той же причине: проверять heartbeat на
+	// боевых двух минутах означало бы прогон пакета длиной в четыре. Ноль
+	// означает боевое значение.
+	PingInterval time.Duration
 }
 
 // Server — собранный транспорт процесса. Обработчик слушателя выдаётся
 // отдельно на каждый набор маршрутов: один процесс поднимает произвольное число
 // слушателей, и у каждого свой набор (FR-46).
 type Server struct {
-	core        *push.Core
-	tenants     tenant.KeyResolver
-	paths       config.Paths
-	trusted     []netip.Prefix
-	log         *slog.Logger
-	pollTimeout time.Duration
+	core         *push.Core
+	tenants      tenant.KeyResolver
+	paths        config.Paths
+	trusted      []netip.Prefix
+	log          *slog.Logger
+	pollTimeout  time.Duration
+	pingInterval time.Duration
 }
 
 func New(o Options) (*Server, error) {
@@ -75,18 +87,22 @@ func New(o Options) (*Server, error) {
 	}
 
 	s := &Server{
-		core:        o.Core,
-		tenants:     o.Tenants,
-		paths:       o.Paths,
-		trusted:     trusted,
-		log:         o.Logger,
-		pollTimeout: o.PollTimeout,
+		core:         o.Core,
+		tenants:      o.Tenants,
+		paths:        o.Paths,
+		trusted:      trusted,
+		log:          o.Logger,
+		pollTimeout:  o.PollTimeout,
+		pingInterval: o.PingInterval,
 	}
 	if s.log == nil {
 		s.log = slog.Default()
 	}
 	if s.pollTimeout <= 0 {
 		s.pollTimeout = defaultPollTimeout
+	}
+	if s.pingInterval <= 0 {
+		s.pingInterval = defaultPingInterval
 	}
 	return s, nil
 }
@@ -117,7 +133,7 @@ func (s *Server) Handler(routes []string) (http.Handler, error) {
 		case config.RouteSub:
 			// Точная запись апгрейда идёт первой: обычный GET на тот же путь
 			// она пропускает дальше, в префиксные записи маршрута (FR-15).
-			rt.addExact(s.paths.SubWS, s.route(specWS, s.notImplemented(specWS.name, 9)), http.MethodGet)
+			rt.addExact(s.paths.SubWS, s.route(specWS, s.handleWebSocket), http.MethodGet)
 			rt.add(s.paths.Sub, s.route(specSub, s.handleSubscribe), http.MethodGet, http.MethodOptions)
 			rt.add(s.paths.SubWS, s.route(specSub, s.handleSubscribe), http.MethodGet, http.MethodOptions)
 		case config.RoutePub:

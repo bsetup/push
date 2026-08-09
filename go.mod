@@ -4,6 +4,7 @@ go 1.26
 
 require (
 	github.com/BurntSushi/toml v1.6.0
+	github.com/coder/websocket v1.8.15
 	github.com/stretchr/testify v1.11.1
 	google.golang.org/protobuf v1.36.11
 	modernc.org/sqlite v1.56.0

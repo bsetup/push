@@ -34,6 +34,10 @@ test/cover: ## тесты + HTML-отчёт покрытия
 test/backends: ## тесты драйверов против живых redis/mysql/postgres (нужны DSN в окружении)
 	go test -race -count=1 -tags backends ./internal/backend/...
 
+.PHONY: test/load
+test/load: ## нагрузочный сценарий WebSocket (NFR-23); BSPUSH_LOAD_CONNS, BSPUSH_LOAD_TRANSPORT=tcp|pipe
+	go test -count=1 -tags load -timeout 30m -run TestWebSocketHoldsManyConnections -v ./internal/transport/
+
 .PHONY: vet
 vet: ## go vet
 	go vet ./...

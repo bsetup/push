@@ -10,16 +10,6 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// upgrade — запрос апгрейда WebSocket. Заголовок Connection у браузеров
-// приходит списком («keep-alive, Upgrade» у Firefox), поэтому список и здесь.
-func upgrade(t *testing.T, target string) *http.Request {
-	t.Helper()
-	r := get(t, target)
-	r.Header.Set("Connection", "keep-alive, Upgrade")
-	r.Header.Set("Upgrade", "websocket")
-	return r
-}
-
 // status возвращает статус ответа, закрывая тело.
 func status(t *testing.T, resp *http.Response) int {
 	t.Helper()
@@ -146,38 +136,28 @@ func TestHTTPRoutesMatchByPrefix(t *testing.T) {
 	}
 }
 
-// Путь WebSocket-апгрейда сравнивается точно, HTTP-маршруты — по префиксу
-// (FR-15, docs/compatibility.md §1.2). Асимметрия воспроизводится намеренно:
-// клиентский код различает эти два случая.
-//
-// Обработчик апгрейда приходит в шаге 9; здесь фиксируется само правило —
-// апгрейд на точный путь попадает в отдельную запись роутера, а на путь с
-// суффиксом обслуживается long-polling'ом.
-func TestWebSocketPathIsComparedExactly(t *testing.T) {
+// Обычный GET на путь апгрейда точная запись роутера пропускает дальше, в
+// префиксную запись маршрута sub: она обслуживает только апгрейд
+// (docs/compatibility.md §1.2). Само точное сравнение пути проверяется живым
+// клиентом — TestWebSocketUpgradeIsRejectedOnSuffixedPath.
+func TestPlainGetOnUpgradePathIsServedByPolling(t *testing.T) {
 	h := newFullHarness(t)
 
-	exact := h.do(upgrade(t, "/bitrix/subws/?CHANNEL_ID="+channelID(t, chanPrivate)))
-	assert.Equalf(t, http.StatusNotImplemented, status(t, exact),
-		"апгрейд на точный путь обязан попадать в запись WebSocket (обработчик — шаг 9)")
+	resp := h.do(get(t, "/bitrix/subws/?CHANNEL_ID="+channelID(t, chanPrivate)))
 
-	suffixed := h.do(upgrade(t, "/bitrix/subws/x?CHANNEL_ID="+channelID(t, chanPrivate)))
-	assert.NotEqualf(t, http.StatusNotImplemented, status(t, suffixed),
-		"апгрейд на путь с суффиксом точного сравнения не проходит и обслуживается long-polling'ом")
-
-	plain := h.do(get(t, "/bitrix/subws/"))
-	assert.NotEqualf(t, http.StatusNotImplemented, status(t, plain),
-		"обычный GET на тот же путь запись апгрейда обязана пропускать дальше")
+	assert.Equalf(t, http.StatusNotModified, status(t, resp),
+		"GET без заголовков апгрейда обязан достаться long-polling'у")
 }
 
-// Запрос без заголовков апгрейда записью WebSocket не обслуживается, даже если
-// путь совпал точно: у оригинала апгрейд — отдельное событие сервера, а не
-// маршрут.
+// Запрос без полного набора заголовков апгрейда записью WebSocket не
+// обслуживается, даже если путь совпал точно: у оригинала апгрейд — отдельное
+// событие сервера, а не маршрут.
 func TestWebSocketEntryRequiresUpgradeHeaders(t *testing.T) {
 	h := newFullHarness(t)
-	r := get(t, "/bitrix/subws/")
+	r := get(t, "/bitrix/subws/?CHANNEL_ID="+channelID(t, chanPrivate))
 	r.Header.Set("Upgrade", "websocket") // без Connection: Upgrade апгрейда нет
 
-	assert.NotEqualf(t, http.StatusNotImplemented, status(t, h.do(r)),
+	assert.Equalf(t, http.StatusNotModified, status(t, h.do(r)),
 		"одного заголовка Upgrade для записи апгрейда недостаточно")
 }
 

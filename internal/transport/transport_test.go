@@ -17,6 +17,7 @@ import (
 	"bsetup-push/internal/backend/memory"
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/config"
+	"bsetup-push/internal/hub"
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
 	"bsetup-push/internal/push"
@@ -88,6 +89,16 @@ type harness struct {
 type tuning struct {
 	Options
 	Limits config.Limits
+
+	// Buffer — размер буфера писателя на соединение. Вынесен сюда по той же
+	// причине, что и в hub.Options: проверять переполнение на боевых
+	// шестидесяти четырёх сообщениях означало бы гонять их все ради одного
+	// утверждения (ADR-0005).
+	Buffer int
+
+	// Presence — драйвер присутствия. Подменяется случаю, которому нужно
+	// увидеть сами вызовы Touch, а не их последствия.
+	Presence push.Presence
 }
 
 // newHarness поднимает слушатель с набором маршрутов routes. Ядро собирается
@@ -115,7 +126,7 @@ func newHarness(t *testing.T, routes []string, tune ...func(*tuning)) *harness {
 		o.Tenants = testTenants(t, o.Limits)
 	}
 	if o.Core == nil {
-		o.Core = newCore(nil, o.Limits, logs.logger())
+		o.Core = newCore(nil, o.Limits, logs.logger(), o.Buffer, o.Presence)
 	}
 
 	srv, err := New(o.Options)
@@ -130,7 +141,10 @@ func newHarness(t *testing.T, routes []string, tune ...func(*tuning)) *harness {
 // newCore собирает ядро так же, как internal/app, с подменяемым хранилищем:
 // случаю про порядок операций нужен инструментированный Store, а остальным —
 // обычный memory.
-func newCore(store push.Store, limits config.Limits, log *slog.Logger) *push.Core {
+func newCore(store push.Store, limits config.Limits, log *slog.Logger, buffer int, presence push.Presence) *push.Core {
+	if presence == nil {
+		presence = memory.NewPresence(memory.PresenceOptions{OnlineTTL: limits.OnlineTTL.Duration(), OnlineDelta: limits.OnlineDelta.Duration()})
+	}
 	if store == nil {
 		store = memory.NewStore(memory.StoreOptions{
 			MessageTTL: limits.MessageTTL.Duration(), ChannelTTL: limits.ChannelTTL.Duration(),
@@ -139,7 +153,8 @@ func newCore(store push.Store, limits config.Limits, log *slog.Logger) *push.Cor
 	return push.New(push.Options{
 		Store:    store,
 		Bus:      memory.NewBus(),
-		Presence: memory.NewPresence(memory.PresenceOptions{OnlineTTL: limits.OnlineTTL.Duration(), OnlineDelta: limits.OnlineDelta.Duration()}),
+		Presence: presence,
+		Hub:      hub.New(hub.Options{Buffer: buffer, Logger: log}),
 		Origin:   "host-1-84213-9f2c7a1b",
 		Limits:   limits,
 		Logger:   log,
@@ -203,6 +218,27 @@ func (h *harness) publish(t *testing.T, hexChannel, body string, expiry uint32) 
 		return err == nil && id.Compare(before) > 0
 	}, 2*time.Second, time.Millisecond, "запись публикации в хранилище обязана состояться (ADR-0004)")
 	return last
+}
+
+// publishFast публикует, не дожидаясь записи в хранилище: случаю про
+// коалесцирование важна частота публикаций, а не история, и ожидание записи
+// растянуло бы её за пределы окна.
+func (h *harness) publishFast(t *testing.T, hexChannel, body string) {
+	t.Helper()
+	_, err := h.core.Publish(t.Context(), push.PublishRequest{
+		Tenant: h.tenantOf(t, "", ""),
+		Trust:  push.Trusted,
+		Batch: &pb.RequestBatch{Requests: []*pb.Request{{
+			Command: &pb.Request_IncomingMessages{IncomingMessages: &pb.IncomingMessagesRequest{
+				Messages: []*pb.IncomingMessage{{
+					Receivers: []*pb.Receiver{{Id: idBytes(t, hexChannel), IsPrivate: true}},
+					Body:      body,
+					Expiry:    3600,
+				}},
+			}},
+		}}},
+	})
+	require.NoErrorf(t, err, "публикация в канал %s обязана проходить", hexChannel)
 }
 
 // testTenants — реестр арендаторов тем же путём, каким его собирает

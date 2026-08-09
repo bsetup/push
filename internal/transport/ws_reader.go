@@ -1,0 +1,115 @@
+package transport
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+
+	"github.com/coder/websocket"
+
+	"bsetup-push/internal/protocol"
+	"bsetup-push/internal/protocol/pb"
+	"bsetup-push/internal/push"
+)
+
+// read вычитывает кадры клиента до конца соединения. Читать обязательно даже
+// там, где кадры клиента не обрабатываются: управляющие кадры (ping, pong,
+// close) разбираются библиотекой в том же цикле чтения, и без него не пришёл бы
+// ни pong, ни закрытие.
+//
+// Контекст самого чтения намеренно не отменяемый. Отмена в разгар чтения кадра
+// оставляет поток в неопределённом состоянии, и библиотека обрывает соединение
+// сразу — плановая остановка не успела бы отдать клиенту 1001
+// (docs/compatibility.md §10). Читатель заканчивается закрытием сокета, а
+// закрывает его писатель; ctx остаётся сроком жизни самой сессии.
+func (w *wsSession) read(ctx context.Context) {
+	for {
+		typ, data, err := w.sock.Read(context.WithoutCancel(ctx))
+		if err != nil {
+			// Клиент ушёл, связь оборвалась или соединение закрыто нами же —
+			// это конец сессии, а не отказ (NFR-13: причина в журнале есть).
+			w.rq.log.Debug("чтение соединения прекращено", slog.Any("error", err))
+			return
+		}
+		if !w.binary {
+			// Вне binaryMode обработчик входящих кадров оригинал не подключает
+			// вовсе (websocket.js:23-26): соединение работает только на приём.
+			// Молча выбрасывать кадр всё же нельзя — портал, приславший его,
+			// иначе не узнает о рассинхроне настройки (NFR-13).
+			w.rq.log.Warn("кадр клиента вне binaryMode не обрабатывается",
+				slog.Int("type", int(typ)), slog.Int("bytes", len(data)))
+			continue
+		}
+		if !w.command(ctx, data) {
+			return
+		}
+	}
+}
+
+// command исполняет один батч команд клиента. Возвращает false, когда сессия
+// закончена: отказ на этом транспорте закрывает соединение, а не отвечает
+// статусом (application.js:301-357).
+func (w *wsSession) command(ctx context.Context, data []byte) bool {
+	batch := &pb.RequestBatch{}
+	if err := protocol.DecodeFrame(data, batch); err != nil {
+		// Само тело в текст ошибки не попадает — оно принадлежит порталу
+		// (NFR-22); ошибка protobuf его и не содержит.
+		w.fail(fmt.Errorf("%w: %v", push.ErrWrongRequestData, err))
+		return false
+	}
+
+	plan, err := w.srv.core.Prepare(push.PublishRequest{
+		Tenant: w.rq.tenant,
+		Trust:  w.rq.trust,
+		Batch:  batch,
+		Sender: w.sender,
+	})
+	if err != nil {
+		w.fail(err)
+		return false
+	}
+
+	// Подтверждения приёма у этого транспорта нет вовсе: close(200) оригинала
+	// стоит под условием type === "httprequest" (application.js:376-379).
+	// Поэтому и двухфазность здесь не нужна — есть только исполнение.
+	run := ctx
+	if !plan.HasAnswer() {
+		// Публикация идёт на контексте, отвязанном от отмены: клиент, закрывший
+		// соединение сразу за кадром, иначе отменял бы своё же сообщение
+		// (ADR-0004). Отвечать ему всё равно нечем.
+		run = context.WithoutCancel(ctx)
+	}
+	answer, err := plan.Run(run)
+	if err != nil {
+		if !plan.HasAnswer() {
+			// Публикация. Отказ издателю не виден нигде, кроме журнала
+			// (ADR-0004): соединение из-за него не рвётся — клиент на нём ещё и
+			// подписан, и разрыв стоил бы ему доставки.
+			w.rq.log.Error("публикация не состоялась", slog.Any("error", err))
+			return true
+		}
+		w.fail(err)
+		return false
+	}
+
+	// Ответ уходит через того же писателя, что и доставка, и коалесцируется
+	// наравне с ней: у оригинала getChannelStats зовёт connection.send
+	// (application.js:563-569).
+	for _, resp := range answer.GetResponses() {
+		select {
+		case w.replies <- resp:
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return true
+}
+
+// wsReadLimit — предел размера входящего кадра. Совпадает с max_payload тела
+// HTTP-запроса: оригинал поднимает ws.Server ровно с этим значением
+// (server.js:58-65, FR-20). Превышение библиотека закрывает сама кодом 1009.
+func (w *wsSession) setReadLimit(sock *websocket.Conn) {
+	if limit := w.srv.core.MaxPayload(w.rq.tenant); limit > 0 {
+		sock.SetReadLimit(int64(limit))
+	}
+}

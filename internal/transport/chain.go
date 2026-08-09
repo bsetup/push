@@ -160,28 +160,36 @@ func (s *Server) rejectProtocolV5(w http.ResponseWriter, r *http.Request, log *s
 	return true
 }
 
-// fail — единственная точка отображения ошибки в ответ (NFR-12): обработчики
+// fail — точка отображения ошибки в ответ HTTP (NFR-12): обработчики
 // возвращают ошибку, а не решают, каким кодом на неё отвечать.
 func (s *Server) fail(w http.ResponseWriter, log *slog.Logger, err error) {
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
 		// Тело переросло предел уже при чтении: кода 40xx у этого отказа нет —
-		// он транспортный (FR-20).
+		// он транспортный (FR-20). У WebSocket аналога нет: там предел кадра
+		// стережёт сама библиотека и закрывает соединение кодом 1009.
 		log.Warn("тело запроса больше предела", slog.Int64("limit", tooLarge.Limit))
 		writeText(w, http.StatusRequestEntityTooLarge, "")
 		return
 	}
+	writeCode(w, failCode(log, err))
+}
+
+// failCode — единственная точка отображения ошибки в прикладной код (NFR-12):
+// и статус HTTP, и код кадра закрытия WebSocket берутся отсюда, а не собираются
+// на каждом маршруте заново.
+func failCode(log *slog.Logger, err error) protocol.Code {
 	if code, ok := protocol.CodeOf(err); ok {
 		log.Debug("запрос отклонён", slog.Int("code", int(code)), slog.Any("error", err))
-		writeCode(w, code)
-		return
+		return code
 	}
 	// Кода нет — значит это отказ сервера, а не запроса. Молчать о нём нельзя
 	// (NFR-13), а придумывать тело сверх таблицы контракта — тем более: 500
 	// уходит с пустым телом по тому же правилу, по которому его отдаёт
-	// getStatusText оригинала при неизвестной причине (FR-25).
+	// getStatusText оригинала при неизвестной причине (FR-25). В кадре закрытия
+	// тот же код становится 1000: значения ниже 1000 там недопустимы (FR-18).
 	log.Error("запрос не обслужен", slog.Any("error", err))
-	writeCode(w, protocol.Code(http.StatusInternalServerError))
+	return protocol.Code(http.StatusInternalServerError)
 }
 
 // clientKey — адрес источника в виде ключа ограничителя частоты. Неразобранный

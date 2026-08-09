@@ -115,10 +115,8 @@ func senderOf(rq *request) (channel.ID, error) {
 
 	refs, err := rq.tenant.Verifier().ParseChannelID(rq.http.URL.Query().Get(paramChannelID), true)
 	if err == nil {
-		for _, ref := range refs {
-			if ref.HasPublic {
-				return ref.Public, nil
-			}
+		if id := publicOf(refs); !id.IsZero() {
+			return id, nil
 		}
 		err = fmt.Errorf("публичной части нет ни у одного канала списка")
 	}
