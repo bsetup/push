@@ -139,13 +139,24 @@ func testTenantIsolation(t *testing.T, newStore Factory) {
 	st := newStore(t, clk.options())
 	ref := privateRef(t, chanA)
 
-	put(t, st, tenantA, "письмо портала A", dayExpiry, ref)
+	theirs := put(t, st, tenantA, "письмо портала A", dayExpiry, ref)
 	mine := put(t, st, tenantB, "письмо портала B", dayExpiry, ref)
+	require.Equalf(t, theirs.String(), mine.String(),
+		"счётчик у каждого арендатора свой (ADR-0002), поэтому первые mid обязаны совпасть — на этом и держится проверка ниже")
 
 	got, err := st.Since(t.Context(), tenantB, []channel.Ref{ref}, protocol.MessageID{})
 	require.NoError(t, err)
 	assert.Equalf(t, []string{"письмо портала B"}, bodies(got),
 		"арендатор %q обязан видеть только свою историю по каналу %s (FR-43)", tenantB, chanA)
+
+	// Обе стороны, а не одна: mid у арендаторов совпадают, поэтому ключ тела
+	// обязан нести арендатора. Иначе вторая запись затирает первую, и портал A
+	// читает письмо портала B — своей истории он при этом не теряет, и с одной
+	// стороны подмена не видна вовсе.
+	got, err = st.Since(t.Context(), tenantA, []channel.Ref{ref}, protocol.MessageID{})
+	require.NoError(t, err)
+	assert.Equalf(t, []string{"письмо портала A"}, bodies(got),
+		"арендатор %q обязан читать своё тело сообщения, а не чужое с тем же mid (FR-43)", tenantA)
 
 	last, err := st.LastID(t.Context(), tenantB, []channel.Ref{ref})
 	require.NoError(t, err)

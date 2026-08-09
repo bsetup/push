@@ -186,21 +186,22 @@ func TestRunFailsFastWhenAddressBusy(t *testing.T) {
 	assert.Containsf(t, runErr.Error(), occupied.Addr().String(), "ошибка обязана называть занятый адрес: %v", runErr)
 }
 
-// Драйвер, допустимый конфигом, но ещё не реализованный, — отказ при старте, а
-// не процесс без порта: конфигурация с mysql-хранилищем до шага 11
-// неработоспособна, и молчаливо запуститься с ней означало бы принимать
-// публикации и терять их без единого сообщения.
+// Драйвер, допустимый конфигом, но не имеющий фабрики, — отказ при старте, а
+// не процесс без порта: молчаливо запуститься с таким конфигом означало бы
+// принимать публикации и терять их без единого сообщения.
 //
-// До шага 10 тот же случай проверялся на bus.driver = "redis"; шина в Redis
-// теперь реализована, и проверять нереализованное на ней больше нельзя —
-// отказ пришёл бы от разбора пустого dsn, а не от отсутствия драйвера.
-func TestRunFailsOnDriverWithoutImplementation(t *testing.T) {
-	cfg := runConfig(t, "127.0.0.1:0")
-	cfg.Store.Name = config.DriverMySQL
+// С шага 11 таких имён в конфигурации нет вовсе — множества совпадают
+// (NFR-09), и раньше этот случай проверяли на очередном нереализованном
+// драйвере: до шага 10 на bus.driver = "redis", до шага 11 на
+// store.driver = "mysql". Проверять больше не на чем, поэтому охраняющая
+// ветка вызывается напрямую: она обязана пережить и следующее пополнение
+// списка драйверов.
+func TestBuildFailsOnDriverWithoutImplementation(t *testing.T) {
+	empty := map[string]factory[store]{}
 
-	err := runWithin(t, cfg)
+	_, err := build(t.Context(), "store", empty, config.Driver{Name: config.DriverMySQL}, driverDeps{})
 
-	require.Errorf(t, err, "нереализованный драйвер обязан валить старт")
+	require.Errorf(t, err, "драйвер без фабрики обязан валить старт")
 	assert.Containsf(t, err.Error(), config.DriverMySQL, "ошибка обязана называть драйвер: %v", err)
 	assert.Containsf(t, err.Error(), "store", "ошибка обязана называть порт: %v", err)
 	assert.Containsf(t, err.Error(), "не реализован", "ошибка обязана называть причину: %v", err)

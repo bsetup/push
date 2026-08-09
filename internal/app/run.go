@@ -8,6 +8,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -17,7 +18,10 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 
+	"bsetup-push/internal/backend/sqldb"
+	"bsetup-push/internal/backend/sqlite"
 	"bsetup-push/internal/config"
 	"bsetup-push/internal/push"
 	"bsetup-push/internal/tenant"
@@ -89,10 +93,11 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		Logger:   logger,
 	})
 
-	tenants, err := loadTenants(ctx, cfg)
+	tenants, closeTenants, err := loadTenants(ctx, cfg)
 	if err != nil {
 		return err
 	}
+	defer closeTenants(logger)
 
 	tr, err := transport.New(transport.Options{
 		Core:           core,
@@ -122,9 +127,9 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Фоновые циклы процесса: приём с шины и сборка мусора. Оба живут своим
-	// контекстом, чтобы остановиться и при плановом сигнале, и при отказе
-	// слушателя.
+	// Фоновые циклы процесса: приём с шины, сборка мусора и — когда арендаторы
+	// приходят из БД — их перезагрузка. Все живут своим контекстом, чтобы
+	// остановиться и при плановом сигнале, и при отказе слушателя.
 	background, stopBackground := context.WithCancel(ctx)
 	defer stopBackground()
 
@@ -140,6 +145,13 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		defer workers.Done()
 		collectGarbage(background, st, gcInterval, logger)
 	}()
+	if cfg.Tenants.Source != config.TenantSourceConfig {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			reloadTenants(background, tenants, cfg.Tenants.ReloadInterval.Duration(), logger)
+		}()
+	}
 
 	// Контекст запросов отменяется первым делом на остановке: http.Server.Shutdown
 	// закрывает слушатели и ждёт возврата обработчиков, но контексты запросов не
@@ -194,22 +206,89 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 
 // loadTenants собирает реестр арендаторов и загружает его до открытия портов:
 // пустой ключ подписи обязан валить старт, а не проявляться первой несошедшейся
-// подписью (ADR-0006, NFR-18).
-func loadTenants(ctx context.Context, cfg config.Config) (*tenant.Registry, error) {
+// подписью (ADR-0006, NFR-18). Недоступная база арендаторов — тоже отказ при
+// старте: процесс, не знающий половины порталов, отвечал бы им 4036 без
+// объяснений.
+//
+// Второе возвращаемое значение закрывает подключение к базе арендаторов, если
+// оно открывалось: у источника-конфига закрывать нечего, и вызывающему коду
+// незачем про это знать.
+func loadTenants(ctx context.Context, cfg config.Config) (*tenant.Registry, func(*slog.Logger), error) {
+	var (
+		sources []tenant.Source
+		closeDB = func(*slog.Logger) {}
+	)
+	// source = "sql" означает «вместо [[tenant]]», "both" — «вдобавок к ним»
+	// (docs/configuration.md §5).
+	if cfg.Tenants.Source != config.TenantSourceSQL {
+		sources = append(sources, tenant.NewConfigSource(cfg.TenantList))
+	}
 	if cfg.Tenants.Source != config.TenantSourceConfig {
-		// Источник арендаторов в БД реализован (tenant.SQLSource, шаг 4), но не
-		// подключён к конфигурации: отображения tenants.dsn в драйвер и цикла
-		// tenants.reload_interval ещё нет — это шаг 11. Молча обслуживать
-		// запросы одними лишь [[tenant]] из файла нельзя: половина арендаторов
-		// осталась бы неизвестной, и портал получал бы 4036 без объяснений.
-		return nil, fmt.Errorf(
-			"tenants.source = %q: источник арендаторов из БД появится в шаге 11 — пока поддерживается только %q",
-			cfg.Tenants.Source, config.TenantSourceConfig)
+		db, err := openTenantDB(ctx, cfg.Tenants.DSN)
+		if err != nil {
+			return nil, nil, fmt.Errorf("арендаторы: %w", err)
+		}
+		closeDB = func(logger *slog.Logger) {
+			if err := db.Close(); err != nil {
+				logger.Error("закрытие базы арендаторов", slog.Any("error", err))
+			}
+		}
+		sources = append(sources, tenant.NewSQLSource(db, cfg.Limits))
 	}
 
-	registry := tenant.FromConfig(cfg)
+	registry := tenant.NewRegistry(tenant.DefaultFromConfig(cfg), sources...)
 	if err := registry.Reload(ctx); err != nil {
-		return nil, fmt.Errorf("арендаторы: %w", err)
+		closeDB(slog.Default())
+		return nil, nil, fmt.Errorf("арендаторы: %w", err)
 	}
-	return registry, nil
+	return registry, closeDB, nil
+}
+
+// openTenantDB открывает базу арендаторов и приводит таблицу к схеме. Путь к
+// файлу обслуживает драйвер sqlite, сетевые адреса — sqldb: DDL диалектно
+// зависим и принадлежит драйверу, а запрос к таблице у всех общий
+// (docs/configuration.md §5).
+func openTenantDB(ctx context.Context, dsn string) (*sql.DB, error) {
+	if sqldb.Dialect(dsn) == sqldb.DriverSQLite {
+		db, err := sqlite.Open(ctx, dsn)
+		if err != nil {
+			return nil, err
+		}
+		if err := sqlite.EnsureTenantSchema(ctx, db); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		return db, nil
+	}
+
+	handle, err := sqldb.Open(ctx, sqldb.Dialect(dsn), dsn)
+	if err != nil {
+		return nil, err
+	}
+	if err := sqldb.EnsureTenantSchema(ctx, handle); err != nil {
+		_ = handle.Close()
+		return nil, err
+	}
+	return handle.DB, nil
+}
+
+// reloadTenants перечитывает источники арендаторов раз в
+// tenants.reload_interval: запись правят на работающем процессе, и перезапуск
+// ради нового портала был бы простоем. Отказ загрузки цикл не прекращает и
+// действующий снимок не трогает — база может быть недоступна временно, а
+// обслуживать известных арендаторов процесс обязан и в это время.
+func reloadTenants(ctx context.Context, registry *tenant.Registry, interval time.Duration, logger *slog.Logger) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := registry.Reload(ctx); err != nil && ctx.Err() == nil {
+				logger.Error("перезагрузка арендаторов не удалась", slog.Any("error", err))
+			}
+		}
+	}
 }

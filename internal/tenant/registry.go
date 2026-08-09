@@ -49,10 +49,15 @@ func NewRegistry(def Default, sources ...Source) *Registry {
 // FromConfig собирает реестр из разобранной конфигурации: [[tenant]] как
 // источник, [security] и [limits] — как параметры неявного default.
 func FromConfig(cfg config.Config) *Registry {
-	return NewRegistry(
-		Default{Key: Secret(cfg.Security.Key), Algo: cfg.Security.Algo, Limits: cfg.Limits},
-		NewConfigSource(cfg.TenantList),
-	)
+	return NewRegistry(DefaultFromConfig(cfg), NewConfigSource(cfg.TenantList))
+}
+
+// DefaultFromConfig — параметры неявного арендатора из конфигурации. Отдельно
+// от FromConfig потому, что источников у реестра бывает и не один: при
+// tenants.source ∈ {sql, both} набор собирает DI-корень, а умолчание обязано
+// остаться тем же самым.
+func DefaultFromConfig(cfg config.Config) Default {
+	return Default{Key: Secret(cfg.Security.Key), Algo: cfg.Security.Algo, Limits: cfg.Limits}
 }
 
 // Reload перечитывает все источники и атомарно подменяет снимок; при любой

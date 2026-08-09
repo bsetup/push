@@ -1,0 +1,179 @@
+package sqldb
+
+import (
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+// dialect — всё, чем диалекты СУБД отличаются друг от друга в этом драйвере.
+// Различий ровно пять: плейсхолдеры, имя функции «наибольшее из двух», выражение
+// часов сервера, умение UPDATE ... RETURNING, форма «вставить, если строки ещё
+// нет» — и, конечно, DDL. Всё остальное в запросах общее, поэтому тексты
+// запросов живут рядом с кодом, который их исполняет, а не в трёх копиях.
+type dialect struct {
+	// name — имя диалекта: то же, что store.driver в конфигурации.
+	name string
+	// driver — имя, под которым драйвер зарегистрирован в database/sql.
+	driver string
+
+	// bind переводит "?" в плейсхолдеры диалекта.
+	bind func(query string) string
+	// normalize приводит строку подключения к виду, понятному драйверу.
+	normalize func(dsn string) (string, error)
+
+	// greatest — функция «наибольшее из двух»: у SQLite она называется иначе.
+	greatest string
+	// clock — выражение «текущее время сервера в секундах». Часы для mid берутся
+	// у сервера, а не у вызывающего инстанса (ADR-0002).
+	clock string
+	// returning — умеет ли диалект UPDATE ... RETURNING. Без него значение
+	// приходится читать вторым запросом в той же транзакции.
+	returning bool
+
+	// ignore — хвост INSERT, означающий «пропустить, если строка уже есть».
+	// В MySQL это не INSERT IGNORE: тот глушит заодно и усечение строки, а
+	// молчаливое усечение идентификатора арендатора склеило бы два арендатора
+	// в один ключ (FR-43). Холостое присваивание ключевой колонки такого
+	// побочного действия не имеет.
+	ignore func(keyColumn string) string
+	// renewExpiry — хвост INSERT, означающий «вставить или продлить срок».
+	// Срок у всех строк одного вызова общий, поэтому MySQL обходится обычным
+	// плейсхолдером вместо устаревшего VALUES(col); repeatsExpiry говорит,
+	// что этот плейсхолдер придётся наполнить тем же значением второй раз.
+	renewExpiry    string
+	repeatsExpiry  bool
+	replaceProcess string
+	repeatsProcess bool
+
+	// Схемы по группам таблиц. Пустая группа означает «этот диалект такой
+	// таблицы не обслуживает».
+	storeSchema    []string
+	presenceSchema []string
+	tenantSchema   []string
+}
+
+func dialectByName(name string) (*dialect, error) {
+	switch name {
+	case DriverMySQL:
+		return &mysqlDialect, nil
+	case DriverPostgres:
+		return &postgresDialect, nil
+	case DriverSQLite:
+		return &sqliteDialect, nil
+	default:
+		return nil, fmt.Errorf("sqldb: неизвестный диалект %q", name)
+	}
+}
+
+var mysqlDialect = dialect{
+	name:      DriverMySQL,
+	driver:    "mysql",
+	bind:      func(query string) string { return query },
+	normalize: mysqlDSN,
+	greatest:  "GREATEST",
+	clock:     "UNIX_TIMESTAMP()",
+	returning: false,
+	ignore: func(keyColumn string) string {
+		return " ON DUPLICATE KEY UPDATE " + keyColumn + " = " + keyColumn
+	},
+	renewExpiry:    " ON DUPLICATE KEY UPDATE expires_at = ?",
+	repeatsExpiry:  true,
+	replaceProcess: " ON DUPLICATE KEY UPDATE at = ?, stats = ?",
+	repeatsProcess: true,
+	storeSchema:    mysqlStoreSchema,
+	presenceSchema: mysqlPresenceSchema,
+	tenantSchema:   mysqlTenantSchema,
+}
+
+var postgresDialect = dialect{
+	name:      DriverPostgres,
+	driver:    "pgx",
+	bind:      bindDollar,
+	normalize: func(dsn string) (string, error) { return dsn, nil },
+	greatest:  "GREATEST",
+	clock:     "CAST(EXTRACT(EPOCH FROM now()) AS BIGINT)",
+	returning: true,
+	ignore:    func(string) string { return " ON CONFLICT DO NOTHING" },
+	renewExpiry: " ON CONFLICT (tenant, kind, channel) DO UPDATE SET " +
+		"expires_at = EXCLUDED.expires_at",
+	replaceProcess: " ON CONFLICT (uid) DO UPDATE SET at = EXCLUDED.at, stats = EXCLUDED.stats",
+	storeSchema:    postgresStoreSchema,
+	presenceSchema: postgresPresenceSchema,
+	tenantSchema:   postgresTenantSchema,
+}
+
+// sqliteDialect обслуживает только присутствие: историю сообщений на файле
+// SQLite ведёт отдельный драйвер (internal/backend/sqlite), таблицу арендаторов
+// — он же.
+var sqliteDialect = dialect{
+	name:      DriverSQLite,
+	driver:    "sqlite",
+	bind:      func(query string) string { return query },
+	normalize: func(dsn string) (string, error) { return dsn, nil },
+	greatest:  "max",
+	clock:     "CAST(strftime('%s', 'now') AS INTEGER)",
+	returning: true,
+	ignore:    func(string) string { return " ON CONFLICT DO NOTHING" },
+	renewExpiry: " ON CONFLICT (tenant, kind, channel) DO UPDATE SET " +
+		"expires_at = excluded.expires_at",
+	replaceProcess: " ON CONFLICT (uid) DO UPDATE SET at = excluded.at, stats = excluded.stats",
+	presenceSchema: sqlitePresenceSchema,
+}
+
+// bindDollar переводит "?" в нумерованные плейсхолдеры PostgreSQL. Запросы
+// пишутся в одной нотации и переводятся на входе: две редакции каждого запроса
+// разъезжались бы при первой же правке. Строковых литералов в запросах нет
+// вовсе — значения уходят аргументами, — поэтому знак вопроса всегда
+// плейсхолдер.
+func bindDollar(query string) string {
+	var b strings.Builder
+	b.Grow(len(query) + 8)
+
+	n := 0
+	for _, r := range query {
+		if r != '?' {
+			b.WriteRune(r)
+			continue
+		}
+		n++
+		b.WriteByte('$')
+		b.WriteString(strconv.Itoa(n))
+	}
+	return b.String()
+}
+
+// mysqlDSN приводит адрес вида mysql://user:pass@host:3306/db к нотации
+// go-sql-driver (user:pass@tcp(host:3306)/db). URL допустим потому, что так
+// строка подключения записана в документации (docs/configuration.md §5), а
+// сам драйвер понимает только свою нотацию.
+func mysqlDSN(dsn string) (string, error) {
+	if !strings.HasPrefix(dsn, "mysql://") {
+		return dsn, nil
+	}
+
+	u, err := url.Parse(dsn)
+	if err != nil {
+		// Разобранный адрес в текст ошибки не попадает: в нём пароль (NFR-22).
+		return "", fmt.Errorf("sqldb: адрес mysql не разобран: %w", err)
+	}
+
+	var b strings.Builder
+	if u.User != nil {
+		b.WriteString(u.User.Username())
+		if password, ok := u.User.Password(); ok {
+			b.WriteString(":" + password)
+		}
+		b.WriteString("@")
+	}
+	host := u.Host
+	if u.Port() == "" {
+		host += ":3306"
+	}
+	b.WriteString("tcp(" + host + ")/" + strings.TrimPrefix(u.Path, "/"))
+	if u.RawQuery != "" {
+		b.WriteString("?" + u.RawQuery)
+	}
+	return b.String(), nil
+}

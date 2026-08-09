@@ -57,7 +57,7 @@ type PresenceOptions struct {
 // TTL Redis здесь уборщик — он убирает метки процесса, ушедшего без снятия, и
 // без него они копились бы в общем хранилище вечно. Правило «online_ttl +
 // online_delta» при этом одно на все драйверы порта, включая те, у которых
-// собственного TTL нет вовсе (sqldb, шаг 11).
+// собственного TTL нет вовсе (sqldb).
 type Presence struct {
 	client *goredis.Client
 	prefix string

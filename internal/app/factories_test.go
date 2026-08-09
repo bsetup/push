@@ -16,11 +16,12 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// NFR-09: имя драйвера, известное таблице фабрик, обязано входить в список
-// допустимых значений конфига — иначе фабрика недостижима из конфигурации.
-// Совпадение множеств целиком проверяется с шага 11, когда список драйверов
-// становится полным; до тех пор таблицы — подмножество списков.
-func TestFactoryKeysAreValidDriverNames(t *testing.T) {
+// NFR-09: множества совпадают целиком. До шага 11 таблицы фабрик были
+// подмножеством списков конфига — часть драйверов ещё не существовала; теперь
+// список полон, и расхождение в любую сторону — дефект. Имя, допустимое в
+// конфиге без фабрики, даёт отказ при старте вместо работающей конфигурации;
+// фабрика без имени в конфиге недостижима вовсе.
+func TestFactoryTablesMatchConfigDriverNames(t *testing.T) {
 	ports := []struct {
 		port    string
 		names   []string
@@ -32,16 +33,17 @@ func TestFactoryKeysAreValidDriverNames(t *testing.T) {
 	}
 
 	for _, p := range ports {
-		for _, name := range p.names {
-			assert.Containsf(t, p.allowed, name,
-				"%s.driver = %q есть в таблице фабрик, но не входит в допустимые значения конфига (NFR-09)", p.port, name)
-		}
+		assert.ElementsMatchf(t, p.allowed, p.names,
+			"таблица фабрик %s и список допустимых значений конфига обязаны совпадать (NFR-09): в конфиге %v, в таблице %v",
+			p.port, p.allowed, p.names)
 	}
 }
 
-// Шаг 4 заводит первые две записи таблицы Store. Обе обязаны собираться из
-// того, что даёт конфигурация, и работать: таблица фабрик — единственный путь
-// от имени драйвера в конфиге к его реализации.
+// Драйверы Store, которым не нужен внешний сервис. Обе записи обязаны
+// собираться из того, что даёт конфигурация, и работать: таблица фабрик —
+// единственный путь от имени драйвера в конфиге к его реализации. Остальные
+// три (redis, mysql, postgres) проверяются тем же способом на живых сервисах —
+// за тегом backends.
 func TestStoreFactoriesBuildWorkingDrivers(t *testing.T) {
 	deps := driverDeps{
 		Limits: config.Limits{
@@ -54,9 +56,6 @@ func TestStoreFactoriesBuildWorkingDrivers(t *testing.T) {
 		config.DriverMemory: {Name: config.DriverMemory},
 		config.DriverSQLite: {Name: config.DriverSQLite, DSN: filepath.Join(t.TempDir(), "store.db")},
 	}
-
-	assert.Lenf(t, storeFactories, len(cases),
-		"в шаге 4 таблица фабрик Store состоит ровно из memory и sqlite; остальные драйверы приходят в шаге 11")
 
 	for name, cfg := range cases {
 		t.Run(name, func(t *testing.T) {

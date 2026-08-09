@@ -236,20 +236,6 @@ func TestRunFailsWithoutSigningKey(t *testing.T) {
 	assert.Containsf(t, err.Error(), "ключ", "ошибка обязана называть причину: %v", err)
 }
 
-// Источник арендаторов в БД конфигурацией пока не подключён: молча обслуживать
-// запросы одними лишь [[tenant]] из файла означало бы отвечать 4036 половине
-// порталов без единого сообщения.
-func TestRunRefusesTenantSourceFromDatabase(t *testing.T) {
-	cfg := runConfig(t, "127.0.0.1:0")
-	cfg.Tenants.Source = config.TenantSourceSQL
-	cfg.Tenants.DSN = filepath.Join(t.TempDir(), "tenants.db")
-
-	err := runWithin(t, cfg)
-
-	require.Errorf(t, err, "неподключённый источник арендаторов обязан валить старт")
-	assert.Containsf(t, err.Error(), config.TenantSourceSQL, "ошибка обязана называть источник: %v", err)
-}
-
 // parkedChannel — подписанный CHANNEL_ID для ключа «k» из runConfig: подпись
 // схемы №1, HMAC-SHA1 от ASCII-записи идентификатора канала.
 const parkedChannel = "aa000000000000000000000000000001.d9b23bd4fd20191425f35ac14f06d9d10e820be6"

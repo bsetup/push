@@ -8,6 +8,7 @@ import (
 
 	"bsetup-push/internal/backend/memory"
 	"bsetup-push/internal/backend/redis"
+	"bsetup-push/internal/backend/sqldb"
 	"bsetup-push/internal/backend/sqlite"
 	"bsetup-push/internal/config"
 	"bsetup-push/internal/push"
@@ -52,9 +53,9 @@ type driverDeps struct {
 // различаются они только тем, что возвращают.
 type factory[T any] func(ctx context.Context, cfg config.Driver, deps driverDeps) (T, error)
 
-// Таблицы фабрик драйверов трёх портов (ADR-0003). Ключи обязаны быть
-// подмножеством списков допустимых значений в config (NFR-09) — единственный
-// источник правды по именам там, а не здесь. Полный набор — к шагу 11.
+// Таблицы фабрик драйверов трёх портов (ADR-0003). Ключи обязаны совпадать со
+// списками допустимых значений в config (NFR-09) — единственный источник правды
+// по именам там, а не здесь; совпадение множеств целиком проверяется тестом.
 var (
 	storeFactories = map[string]factory[store]{
 		config.DriverMemory: func(_ context.Context, _ config.Driver, deps driverDeps) (store, error) {
@@ -71,6 +72,19 @@ var (
 				Logger:     deps.Logger,
 			})
 		},
+		config.DriverRedis: func(_ context.Context, cfg config.Driver, deps driverDeps) (store, error) {
+			return redis.NewStore(redis.StoreOptions{
+				DSN:        cfg.DSN,
+				MessageTTL: deps.Limits.MessageTTL.Duration(),
+				ChannelTTL: deps.Limits.ChannelTTL.Duration(),
+				Logger:     deps.Logger,
+			})
+		},
+		// mysql и postgres — два ключа конфигурации на один пакет: диалект
+		// назван прямо, а не выведен из строки подключения, поэтому адрес
+		// чужой СУБД даёт отказ, а не молчаливое подключение не туда.
+		config.DriverMySQL:    sqlStore(config.DriverMySQL),
+		config.DriverPostgres: sqlStore(config.DriverPostgres),
 	}
 
 	busFactories = map[string]factory[bus]{
@@ -102,8 +116,34 @@ var (
 				Logger:      deps.Logger,
 			})
 		},
+		// У присутствия имя драйвера одно на все СУБД: диалект здесь виден из
+		// строки подключения, и отдельных ключей mysql и postgres в конфиге
+		// нет (docs/configuration.md §5).
+		config.DriverSQL: func(ctx context.Context, cfg config.Driver, deps driverDeps) (presence, error) {
+			return sqldb.NewPresence(ctx, sqldb.PresenceOptions{
+				DSN:         cfg.DSN,
+				OnlineTTL:   deps.Limits.OnlineTTL.Duration(),
+				OnlineDelta: deps.Limits.OnlineDelta.Duration(),
+				Logger:      deps.Logger,
+			})
+		},
 	}
 )
+
+// sqlStore — фабрика хранилища на SQL-СУБД названного диалекта. Обе записи
+// таблицы отличаются только именем, и разводить их копией значило бы завести
+// два места, где чинить одну ошибку.
+func sqlStore(driver string) factory[store] {
+	return func(ctx context.Context, cfg config.Driver, deps driverDeps) (store, error) {
+		return sqldb.NewStore(ctx, sqldb.StoreOptions{
+			Driver:     driver,
+			DSN:        cfg.DSN,
+			MessageTTL: deps.Limits.MessageTTL.Duration(),
+			ChannelTTL: deps.Limits.ChannelTTL.Duration(),
+			Logger:     deps.Logger,
+		})
+	}
+}
 
 // build выбирает драйвер по имени из конфигурации. Имя, прошедшее валидацию,
 // но не имеющее реализации, — это отказ при старте, а не молчаливая работа без
