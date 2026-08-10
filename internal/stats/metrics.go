@@ -65,7 +65,7 @@ type Metrics struct {
 
 	connections   *prometheus.GaugeVec
 	published     *prometheus.CounterVec
-	delivered     prometheus.Counter
+	delivered     *prometheus.CounterVec
 	storeOp       *prometheus.HistogramVec
 	overflow      prometheus.Counter
 	busBreaks     prometheus.Counter
@@ -89,12 +89,12 @@ func NewMetrics() *Metrics {
 		}, []string{"transport"}),
 		published: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "bsetup_push_publish_total",
-			Help: "Публикации по результату.",
-		}, []string{"result"}),
-		delivered: prometheus.NewCounter(prometheus.CounterOpts{
+			Help: "Публикации по арендатору и результату.",
+		}, []string{"tenant", "result"}),
+		delivered: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "bsetup_push_delivered_total",
-			Help: "Сообщений доставлено локальным подписчикам.",
-		}),
+			Help: "Сообщений доставлено локальным подписчикам, по арендатору.",
+		}, []string{"tenant"}),
 		storeOp: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "bsetup_push_store_op_duration_seconds",
 			Help:    "Задержка операций хранилища.",
@@ -153,13 +153,12 @@ func (m *Metrics) declareKnownLabels() {
 	for _, transport := range []string{TransportWebSocket, TransportPolling} {
 		m.connections.WithLabelValues(transport)
 	}
-	for _, result := range []string{resultOK, resultError} {
-		m.published.WithLabelValues(result)
-	}
+	// Метки арендатора здесь нет: список арендаторов приходит из конфигурации и
+	// базы, а метрики собираются раньше него — серии заводятся первой публикацией
+	// портала.
 	for _, driver := range []string{DriverStore, DriverBus, DriverPresence} {
 		m.driverUp.WithLabelValues(driver)
 	}
-	m.delivered.Add(0)
 	m.overflow.Add(0)
 	m.busBreaks.Add(0)
 	m.protocolV5.Add(0)
@@ -175,23 +174,26 @@ func (m *Metrics) Handler() http.Handler {
 func (m *Metrics) ConnectionOpened(transport string) { m.connections.WithLabelValues(transport).Inc() }
 func (m *Metrics) ConnectionClosed(transport string) { m.connections.WithLabelValues(transport).Dec() }
 
-// Published считает публикацию по её исходу. Отказ здесь — это отказ выдачи
-// mid: остальное к моменту публикации уже проверено (docs/architecture.md §7.1).
-func (m *Metrics) Published(ok bool) {
+// Published считает публикацию арендатора по её исходу. Отказ здесь — это отказ
+// выдачи mid: остальное к моменту публикации уже проверено
+// (docs/architecture.md §7.1). Размерность tenant допустима именно в метрике:
+// множество арендаторов задано конфигурацией и невелико, а разбор /server-stat/
+// она не задевает вовсе (ADR-0026).
+func (m *Metrics) Published(tenant string, ok bool) {
 	result := resultError
 	if ok {
 		result = resultOK
 	}
-	m.published.WithLabelValues(result).Inc()
+	m.published.WithLabelValues(tenant, result).Inc()
 }
 
 // Delivered считает доставки локальным подписчикам — по числу соединений, а не
 // сообщений: одно сообщение уходит стольким, сколько висит на его каналах.
-func (m *Metrics) Delivered(n int) {
+func (m *Metrics) Delivered(tenant string, n int) {
 	if n <= 0 {
 		return
 	}
-	m.delivered.Add(float64(n))
+	m.delivered.WithLabelValues(tenant).Add(float64(n))
 }
 
 // StoreOp записывает задержку операции хранилища.

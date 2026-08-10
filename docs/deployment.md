@@ -686,17 +686,22 @@ bitrix-env `BSPUSH_SECURITY_KEY` не выставляется, поэтому �
 ### 8.1. Метрики
 
 Экспортируются на `[observability].address` (по умолчанию `127.0.0.1:9090`, эндпоинт `/metrics`) в
-формате Prometheus, наружу через nginx не публикуются.
+формате Prometheus, наружу через nginx не публикуются. Пустой `address` означает, что служебного
+слушателя нет вовсе. Кроме прикладных серий ниже отдаются стандартные `go_*` и `process_*`:
+горутины, память и файловые дескрипторы держателя десяти тысяч соединений нужнее прикладных
+счётчиков.
 
 | Метрика | Тип | Смысл | Когда тревога |
 |---|---|---|---|
 | `bsetup_push_connections{transport}` | gauge | текущие соединения по `websocket`/`longpoll` | резкое падение — массовый обрыв |
-| `bsetup_push_publish_total{result}` | counter | публикации по результату (`ok`/`error`) | рост доли `error` |
-| `bsetup_push_delivered_total` | counter | сообщений доставлено подписчикам | — |
-| `bsetup_push_store_op_duration_seconds{op}` | histogram | задержка `append`/`since`/`next_id` | растёт p99 — деградация Store |
+| `bsetup_push_publish_total{tenant,result}` | counter | публикации по арендатору и результату (`ok`/`error`) | рост доли `error` |
+| `bsetup_push_delivered_total{tenant}` | counter | доставок подписчикам по арендатору (одно сообщение — столько доставок, сколько соединений на его каналах) | — |
+| `bsetup_push_store_op_duration_seconds{op}` | histogram | задержка `next_id`/`append`/`since`/`last_id` | растёт p99 — деградация Store |
 | `bsetup_push_writer_buffer_overflow_total` | counter | соединений закрыто из-за переполнения буфера писателя ([ADR-0005](adr/0005-slow-client.md)) | рост — медленная сеть/клиенты |
 | `bsetup_push_bus_disconnect_total` | counter | разрывы Bus | рост — недоступен Redis-шина, межинстансная доставка деградировала |
-| `bsetup_push_driver_up{driver}` | gauge (0/1) | доступность `store`/`bus`/`presence` | `0` — соответствующая часть `/readyz` неготова |
+| `bsetup_push_driver_up{driver}` | gauge (0/1) | доступность `store`/`bus`/`presence` по последней проверке `/readyz` | `0` у `store` — узел неготов; `0` у `bus`/`presence` — деградация без вывода из ротации ([ADR-0027](adr/0027-readiness-follows-store.md)) |
+| `bsetup_push_driver_errors_total{driver,op}` | counter | отказы драйверов по операциям: `store` (`next_id`, `append`, `since`, `last_id`, `gc`, `ping`), `bus` (`publish`, `subscribe`, `ping`), `presence` (`touch`, `online`, `publish_stats`, `processes`, `ping`), `tenants` (`reload`) | любой устойчивый рост — драйвер отвечает не всегда |
+| `bsetup_push_websocket_errors_total{op}` | counter | отказы WebSocket по стадиям: `upgrade`, `write`, `close`, `encode` | рост `write` — клиенты перестают читать; рост `upgrade` — несовместимый клиент или прокси |
 | `bsetup_push_tenant_rejected_total{code}` | counter | отказы `4025`/`4036` | рост — рассинхрон `Host`/`clientId` арендатора |
 | `bsetup_push_protocol_v5_rejected_total` | counter | отклонённые запросы с `token=`/`jsonRpc=true` | рост — устаревший/несовместимый модуль pull на портале |
 
@@ -705,15 +710,20 @@ bitrix-env `BSPUSH_SECURITY_KEY` не выставляется, поэтому �
 Структурные (`log/slog`, JSON в проде), `request_id` — атрибут логгера в контексте запроса, не
 повторяется вручную в каждой записи ([architecture.md §10](architecture.md)). Ключевые записи:
 
+Записи русскоязычные — как и вся диагностика процесса (NFR-07); ключевые:
+
 | Запись (`msg`) | Уровень | Означает |
 |---|---|---|
-| `store append failed` | `error` | Store недоступен: публикация принята и доставлена живым подписчикам, запись потеряна |
-| `legacy text payload not valid json` | `warn` | тело легаси-формата не разобралось как JSON, подставлено как есть (FR-23) |
-| `protocol v5 rejected` | `info` | запрос с `token=`/`jsonRpc=true` отклонён |
-| `unknown tenant` / `missing tenant id` | `warn` | `4036`/`4025` |
-| `bus disconnected` / `bus reconnecting` | `error`/`info` | разрыв межинстансной шины, переподключение с экспоненциальной паузой |
-| `writer buffer overflow, closing connection` | `warn` | медленный подписчик отключён, а не накапливал память безгранично |
-| `shutdown: broadcasting SERVER_RESTART` → `shutdown: closing websockets` → `shutdown: waiting for in-flight requests` → `shutdown: complete` | `info` | последовательность graceful shutdown по `SIGTERM` ([ADR-0007](adr/0007-graceful-shutdown.md)) |
+| `сообщение не записано в хранилище` | `error` | Store недоступен: публикация принята и доставлена живым подписчикам, запись потеряна |
+| `тело публикации не разбирается как JSON, публикуется как есть` | `warn` | тело легаси-формата подставлено сырым (FR-23, [ADR-0017](adr/0017-legacy-text-raw-body.md)) |
+| `отклонён запрос протокола v5` | `warn` | запрос с `token=`/`jsonRpc=true` отклонён ([ADR-0011](adr/0011-reject-protocol-v5.md)) |
+| `соединение закрыто реестром` | `warn` | вытеснение лимитом канала (`4029`) или переполнение буфера писателя ([ADR-0005](adr/0005-slow-client.md)) |
+| `публикация на шину не удалась` | `error` | межинстансная доставка потеряна, локальная состоялась |
+| `связь с шиной потеряна` | `error` | разрыв межинстансной шины; переподключение — с растущей паузой, счётчик `bsetup_push_bus_disconnect_total` |
+| `тело запроса больше предела` | `warn` | отказ `413`; для запроса, подписанного `security.test_key`, запись подавляется ([ADR-0028](adr/0028-diagnostic-key-is-a-signing-key.md)) |
+| `драйвер недоступен` | `error` | проверка `/readyz` не прошла; порт назван атрибутом `port` |
+| `доступ к pprof запрещён` | `warn` | адрес пира вне `observability.pprof_allow` ([ADR-0015](adr/0015-debug-allowlist-cidr.md)) |
+| `остановка начата` → `остановка: предупреждение SERVER_RESTART разослано` → `остановка: соединения закрываются` → `остановка завершена` | `info` | последовательность мягкой остановки по `SIGTERM` ([ADR-0007](adr/0007-graceful-shutdown.md)) |
 
 ### 8.3. `inspect`
 

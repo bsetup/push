@@ -38,12 +38,14 @@ const (
 // потерянная запись (ADR-0004) не делает публикацию неуспешной, а тревога
 // «публикации не проходят» на ней поднялась бы там, где проходят все.
 type Metrics interface {
-	// Published считает публикацию по её исходу.
-	Published(ok bool)
+	// Published считает публикацию арендатора по её исходу. Арендатор здесь
+	// уместен, в отличие от записи /server-stat/: метрика — наша поверхность,
+	// и размерность в ней ничей разбор не ломает (ADR-0026).
+	Published(tenant string, ok bool)
 
 	// Delivered считает доставки локальным подписчикам — по числу соединений,
 	// до которых сообщение дошло.
-	Delivered(n int)
+	Delivered(tenant string, n int)
 
 	// StoreOp записывает задержку операции хранилища.
 	StoreOp(op string, d time.Duration)
@@ -57,8 +59,8 @@ type Metrics interface {
 // публикации стоило бы дороже пустого вызова.
 type nopMetrics struct{}
 
-func (nopMetrics) Published(bool)                {}
-func (nopMetrics) Delivered(int)                 {}
+func (nopMetrics) Published(string, bool)        {}
+func (nopMetrics) Delivered(string, int)         {}
 func (nopMetrics) StoreOp(string, time.Duration) {}
 func (nopMetrics) DriverFailed(string, string)   {}
 

@@ -20,21 +20,31 @@ import (
 type metricsSpy struct {
 	mu        sync.Mutex
 	published []bool
+	tenants   []string
 	delivered []int
 	storeOps  []string
 	failures  []string
 }
 
-func (m *metricsSpy) Published(ok bool) {
+func (m *metricsSpy) Published(tenant string, ok bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.published = append(m.published, ok)
+	m.tenants = append(m.tenants, tenant)
 }
 
-func (m *metricsSpy) Delivered(n int) {
+func (m *metricsSpy) Delivered(tenant string, n int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.delivered = append(m.delivered, n)
+	m.tenants = append(m.tenants, tenant)
+}
+
+// publishTenants — арендаторы, под которыми считались публикации и доставки.
+func (m *metricsSpy) publishTenants() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.tenants...)
 }
 
 func (m *metricsSpy) StoreOp(op string, _ time.Duration) {
@@ -73,6 +83,8 @@ func TestSuccessfulPublishIsCountedWithItsDeliveries(t *testing.T) {
 	published, delivered, _, _ := spy.snapshot()
 	assert.Equalf(t, []bool{true}, published, "успешная публикация считается ровно один раз")
 	assert.Equalf(t, []int{2}, delivered, "доставки считаются по числу соединений, получивших сообщение")
+	assert.Equalf(t, []string{testTenant(t).ID, testTenant(t).ID}, spy.publishTenants(),
+		"публикация и доставки считаются под арендатором: разбивку по порталам даёт метрика, а не /server-stat/ (ADR-0026)")
 }
 
 // Отказ выдачи mid — единственный отказ, который публикация возвращает

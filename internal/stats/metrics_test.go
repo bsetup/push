@@ -31,9 +31,9 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 	m.ConnectionOpened(TransportWebSocket)
 	m.ConnectionOpened(TransportPolling)
 	m.ConnectionClosed(TransportPolling)
-	m.Published(true)
-	m.Published(false)
-	m.Delivered(3)
+	m.Published("portal-a", true)
+	m.Published("portal-a", false)
+	m.Delivered("portal-a", 3)
 	m.StoreOp(StoreOpAppend, 5*time.Millisecond)
 	m.WriterOverflow()
 	m.BusDisconnected()
@@ -49,9 +49,9 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 	for _, want := range []string{
 		`bsetup_push_connections{transport="websocket"} 1`,
 		`bsetup_push_connections{transport="longpoll"} 0`,
-		`bsetup_push_publish_total{result="ok"} 1`,
-		`bsetup_push_publish_total{result="error"} 1`,
-		`bsetup_push_delivered_total 3`,
+		`bsetup_push_publish_total{result="ok",tenant="portal-a"} 1`,
+		`bsetup_push_publish_total{result="error",tenant="portal-a"} 1`,
+		`bsetup_push_delivered_total{tenant="portal-a"} 3`,
 		`bsetup_push_store_op_duration_seconds_count{op="append"} 1`,
 		`bsetup_push_writer_buffer_overflow_total 1`,
 		`bsetup_push_bus_disconnect_total 1`,
@@ -75,9 +75,6 @@ func TestMetricsDeclareKnownLabelsBeforeFirstEvent(t *testing.T) {
 	for _, want := range []string{
 		`bsetup_push_connections{transport="websocket"} 0`,
 		`bsetup_push_connections{transport="longpoll"} 0`,
-		`bsetup_push_publish_total{result="ok"} 0`,
-		`bsetup_push_publish_total{result="error"} 0`,
-		`bsetup_push_delivered_total 0`,
 		`bsetup_push_writer_buffer_overflow_total 0`,
 		`bsetup_push_bus_disconnect_total 0`,
 		`bsetup_push_protocol_v5_rejected_total 0`,

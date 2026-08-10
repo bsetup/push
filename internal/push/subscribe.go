@@ -146,7 +146,7 @@ func (c *Core) Consume(ctx context.Context) error {
 				// сокетам (FR-38).
 				continue
 			}
-			c.metrics.Delivered(c.hub.Broadcast(env.Tenant, env.Rcpt, env.Message))
+			c.metrics.Delivered(env.Tenant, c.hub.Broadcast(env.Tenant, env.Rcpt, env.Message))
 		}
 	}
 }

@@ -25,7 +25,7 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 ## Стек
 
 - **Go** 1.26 (см. `go.mod`), сборка `CGO_ENABLED=0`, статический бинарь
-- **HTTP**: стандартный `net/http`; `WriteTimeout` не задаётся сознательно — он убьёт long-polling
+- **HTTP**: стандартный `net/http`; у `[[listener]]` `WriteTimeout` не задаётся сознательно — он убьёт long-polling (у служебного слушателя он есть: long-polling там не живёт)
 - **WebSocket**: `github.com/coder/websocket` ([ADR-0016](docs/adr/0016-websocket-library.md))
 - **Wire**: `google.golang.org/protobuf`; кодогенерация — `make proto` (buf через `go run`, `protoc` в системе не нужен)
 - **Конфиг**: TOML (`github.com/BurntSushi/toml`) + переопределение через env с префиксом `BSPUSH_`

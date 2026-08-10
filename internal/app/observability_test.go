@@ -271,7 +271,7 @@ func TestMetricsReflectRealTraffic(t *testing.T) {
 
 	metricsAddress := observabilityAddress(t, out)
 	require.Eventuallyf(t, func() bool {
-		return strings.Contains(scrapeMetrics(t, metricsAddress), `bsetup_push_publish_total{result="ok"} 1`)
+		return strings.Contains(scrapeMetrics(t, metricsAddress), `bsetup_push_publish_total{result="ok",tenant="default"} 1`)
 	}, 3*time.Second, 20*time.Millisecond, "публикация обязана быть видна в /metrics процесса")
 
 	body := scrapeMetrics(t, metricsAddress)

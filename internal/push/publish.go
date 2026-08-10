@@ -95,7 +95,7 @@ func (c *Core) publishMessage(ctx context.Context, req PublishRequest, m outgoin
 		// Без mid сообщение бесполезно клиенту: именно им он продолжит
 		// докачку. Выдавать собственный идентификатор в обход хранилища
 		// нельзя — он обязан быть монотонным для всего арендатора (ADR-0002).
-		c.metrics.Published(false)
+		c.metrics.Published(req.Tenant.ID, false)
 		return fmt.Errorf("выдача mid арендатору %q: %w", req.Tenant.ID, err)
 	}
 
@@ -110,7 +110,7 @@ func (c *Core) publishMessage(ctx context.Context, req PublishRequest, m outgoin
 		Sender:  senderOf(req),
 	}
 
-	c.metrics.Delivered(c.hub.Broadcast(req.Tenant.ID, m.rcpt, msg))
+	c.metrics.Delivered(req.Tenant.ID, c.hub.Broadcast(req.Tenant.ID, m.rcpt, msg))
 	if err := c.bus.Publish(ctx, Envelope{
 		Origin:  c.origin,
 		Tenant:  req.Tenant.ID,
@@ -127,7 +127,7 @@ func (c *Core) publishMessage(ctx context.Context, req PublishRequest, m outgoin
 	// Публикация состоялась: mid выдан, живые подписчики получили сообщение.
 	// Запись в хранилище идёт следом и на этот исход уже не влияет — издатель
 	// о её отказе не узнаёт никогда (ADR-0004).
-	c.metrics.Published(true)
+	c.metrics.Published(req.Tenant.ID, true)
 
 	if msg.GetExpiry() == 0 {
 		// Эфемерное сообщение получает mid и уходит живым подписчикам, но в

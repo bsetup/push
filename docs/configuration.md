@@ -484,7 +484,7 @@ bitrix-env это самый простой способ закрыть марш
 | `server.read_header_timeout` | duration | `"5s"` | `BSPUSH_SERVER_READ_HEADER_TIMEOUT` | `http.Server.ReadHeaderTimeout` на каждом слушателе |
 | `server.idle_timeout` | duration | `"120s"` | `BSPUSH_SERVER_IDLE_TIMEOUT` | `http.Server.IdleTimeout` |
 | `server.max_header_bytes` | целое (байты) | `1048576` | `BSPUSH_SERVER_MAX_HEADER_BYTES` | `http.Server.MaxHeaderBytes` |
-| `server.shutdown_delay` | duration | `"5s"` | `BSPUSH_SERVER_SHUTDOWN_DELAY` | пауза между рассылкой `SERVER_RESTART` и закрытием WebSocket кодом `1001` (ADR-0007) |
+| `server.shutdown_delay` | duration | `"5s"` | `BSPUSH_SERVER_SHUTDOWN_DELAY` | пауза между рассылкой `SERVER_RESTART` и закрытием WebSocket кодом `1001` (ADR-0007). Выдерживается, только если предупреждение кому-то ушло: слушатели к этому моменту закрыты, и новым подписчикам взяться неоткуда |
 | `server.shutdown_timeout` | duration | `"30s"` | `BSPUSH_SERVER_SHUTDOWN_TIMEOUT` | максимальное ожидание завершения активных запросов при `SIGTERM`, затем принудительный выход |
 
 ### `[[listener]]`
@@ -495,6 +495,9 @@ bitrix-env это самый простой способ закрыть марш
 | `listener[].routes` | список строк, подмножество `{sub,pub,rest,stat}` | обязателен, ≥ 1 значение | `BSPUSH_LISTENER_<n>_ROUTES` | категории маршрутов на слушателе; `sub` включает оба `paths.sub` и `paths.subws` на одном адресе |
 | `listener[].tls.cert_file` | строка (путь) | `""` | `BSPUSH_LISTENER_<n>_TLS_CERT_FILE` | путь к PEM-сертификату; пусто — TLS выключен |
 | `listener[].tls.key_file` | строка (путь) | `""` | `BSPUSH_LISTENER_<n>_TLS_KEY_FILE` | путь к приватному ключу; обязателен, если задан `cert_file` |
+
+Пара файлов читается до открытия адресов: нечитаемый сертификат — отказ при старте, а не слушатель,
+отвергающий каждое соединение. Нижняя граница версии — TLS 1.2, ключа конфигурации у неё нет.
 
 Если в файле нет ни одного `[[listener]]`, действует умолчание: один слушатель `0.0.0.0:8080` со
 всеми четырьмя маршрутами — конфигурация из §1 без `[[listener]]`.
@@ -656,9 +659,14 @@ Redis к базе не привязаны вовсе, поэтому шина д
 
 | Ключ | Тип | По умолчанию | Переменная окружения | Описание |
 |---|---|---|---|---|
-| `observability.address` | строка `host:port` | `"127.0.0.1:9090"` | `BSPUSH_OBSERVABILITY_ADDRESS` | адрес для `/metrics`, `/healthz`, `/readyz` и (если включён) `/debug/pprof/`; отдельно от `[[listener]]` |
+| `observability.address` | строка `host:port` | `"127.0.0.1:9090"` | `BSPUSH_OBSERVABILITY_ADDRESS` | адрес для `/metrics`, `/healthz`, `/readyz` и (если включён) `/debug/pprof/`; отдельно от `[[listener]]`. Пустая строка означает, что служебный слушатель не поднимается вовсе; занятый адрес — отказ при старте, как и у `[[listener]]` |
 | `observability.pprof_enabled` | булево | `false` | `BSPUSH_OBSERVABILITY_PPROF_ENABLED` | включает `/debug/pprof/` на `observability.address` (`architecture.md`, §10) |
-| `observability.pprof_allow` | список CIDR | `["127.0.0.1/32", "::1/128"]` | `BSPUSH_OBSERVABILITY_PPROF_ALLOW` | сети, которым разрешён доступ к `/debug/pprof/`; сопоставление по сети, а не подстроке (`ADR-0015`) — без этого списка `pprof_enabled = true` открывает дампы кучи и стеков любому, кто достучится до `observability.address` |
+| `observability.pprof_allow` | список CIDR | `["127.0.0.1/32", "::1/128"]` | `BSPUSH_OBSERVABILITY_PPROF_ALLOW` | сети, которым разрешён доступ к `/debug/pprof/`; сопоставление по сети, а не подстроке (`ADR-0015`) — без этого списка `pprof_enabled = true` открывает дампы кучи и стеков любому, кто достучится до `observability.address`. Сверяется фактический пир соединения, а не `X-Forwarded-For`: заголовок проставляет тот, кто уже дозвонился |
+
+Ответы служебного слушателя: `/healthz` — `200`, пока процесс жив; `/readyz` — `200` или `503` и
+тело со строкой на порт (`store: ok`), где неготовым узел делает только недоступное хранилище
+([ADR-0027](adr/0027-readiness-follows-store.md)); адрес вне `pprof_allow` получает `403`, а
+выключенный `pprof` — `404`: разница отвечает эксплуатанту, какую половину конфигурации чинить.
 
 ## 6. Переменные окружения
 
@@ -735,9 +743,10 @@ Redis к базе не привязаны вовсе, поэтому шина д
 | пустой `dsn` при драйвере, которому он необходим (`sqlite`\|`mysql`\|`postgres`\|`redis` — Store; `redis` — Bus; `redis`\|`sql` — Presence) | без строки подключения драйвер не может открыть соединение |
 | `[[listener]]` с `routes = []` | слушатель не обслуживает ни одного запроса |
 | `listener[].routes` содержит значение вне `{sub, pub, rest, stat}` | опечатка, а не поддерживаемый маршрут |
-| два `[[listener]]` с одинаковым `address` | конфликт биндинга при старте |
+| два `[[listener]]` с одинаковым `address` | конфликт биндинга при старте (нулевой порт исключение: `:0` означает «любой свободный», и такие адреса не конфликтуют) |
 | `listener[].tls` задан частично (только `cert_file` или только `key_file`) | TLS требует оба файла сразу |
-| `observability.address` совпадает с адресом любого `[[listener]]` | конфликт биндинга при старте |
+| `observability.address` совпадает с адресом любого `[[listener]]` | конфликт биндинга при старте (нулевой порт — то же исключение) |
+| `server.mode = "cluster"` и `presence.driver = "sql"` с путём к файлу вместо сетевого адреса | путь к файлу — это база SQLite, у каждого узла своя, и разделяемого состояния в ней нет |
 | `[[tenant]]` с пустым `id` | идентификатор входит в ключи хранилища и первичные ключи таблиц (FR-43) — пустым он быть не может |
 | `[[tenant]]` с `algo` вне `{sha1, sha256, sha384, sha512}` | опечатка, а не поддерживаемый алгоритм |
 | `[[listener]]` с пустым `address` | слушателю негде принимать соединения |
