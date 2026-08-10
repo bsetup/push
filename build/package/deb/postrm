@@ -1,0 +1,37 @@
+#!/bin/sh
+# postrm пакета bsetup-pushd.
+#
+# Учётная запись не удаляется ни при удалении, ни при вычистке: за ней могут
+# остаться файлы вне каталогов пакета, а освобождённый uid достался бы
+# следующему системному пользователю вместе с ними.
+
+set -e
+
+case "$1" in
+  purge)
+    # Полное удаление — единственный случай, когда история переписки и логи
+    # уходят вместе с пакетом. Конфигурационные файлы вычищает сам dpkg: они
+    # объявлены conffiles.
+    rm -rf /var/lib/bsetup-pushd /var/log/bsetup-pushd
+    rmdir --ignore-fail-on-non-empty /etc/bsetup-pushd 2>/dev/null || true
+    # systemctl зовётся только при живом systemd: в контейнере и chroot его нет.
+    [ -d /run/systemd/system ] && systemctl daemon-reload || true
+    ;;
+
+  remove)
+    # Пакет снимают и ставят обратно — данные остаются на месте. Автозапуск
+    # при этом снимается: юнита в системе больше нет.
+    [ -d /run/systemd/system ] && systemctl disable bsetup-pushd.service || true
+    [ -d /run/systemd/system ] && systemctl daemon-reload || true
+    ;;
+
+  upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
+    ;;
+
+  *)
+    echo "postrm: неизвестный аргумент $1" >&2
+    exit 1
+    ;;
+esac
+
+exit 0

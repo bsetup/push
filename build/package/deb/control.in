@@ -1,0 +1,18 @@
+Package: bsetup-pushd
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: @MAINTAINER@
+Section: net
+Priority: optional
+Depends: passwd
+Installed-Size: @INSTALLED_SIZE@
+Description: push-сервер, совместимый по внешнему интерфейсу с bx-push-server
+ Шина доставки коротких сообщений в браузер: клиент держит WebSocket или
+ long-polling на маршрут подписки, PHP-модуль pull публикует сообщения
+ HTTP-запросом во внутренней сети, доступ разграничивают HMAC-подписи на
+ общем ключе.
+ .
+ Ставится вместо оригинального bx-push-server без правки клиентов: маршруты,
+ формат кадров, схемы подписи и коды ошибок воспроизведены дословно.
+ Единственный статический бинарь без внешнего рантайма; история сообщений
+ живёт в SQLite, Redis, MySQL или PostgreSQL — по конфигурации.

@@ -1,0 +1,202 @@
+package packaging
+
+import (
+	"io/fs"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+var maintainerScripts = []string{"/DEBIAN/postinst", "/DEBIAN/prerm", "/DEBIAN/postrm"}
+
+// commands оставляет от скрипта только исполняемую часть: без комментариев и
+// без тел heredoc. Инструкция, которую postinst печатает администратору,
+// законно называет и systemctl enable, и путь к конфигу — спрашивать с неё
+// как с кода значило бы запрещать понятный текст ради формы проверки.
+func commands(script string) string {
+	var kept []string
+	delimiter := ""
+	for _, line := range strings.Split(script, "\n") {
+		if delimiter != "" {
+			if strings.TrimSpace(line) == delimiter {
+				delimiter = ""
+			}
+			continue
+		}
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		if _, rest, ok := strings.Cut(line, "<<"); ok {
+			delimiter = strings.Trim(strings.Fields(rest)[0], "'\"-")
+		}
+		kept = append(kept, line)
+	}
+	return strings.Join(kept, "\n")
+}
+
+// caseBranch возвращает тело ветки case по её метке. Метка ищется среди
+// альтернатив (`remove|deconfigure)`), потому что ветка одна на несколько
+// аргументов dpkg, а спрашивают о каждом по отдельности.
+func caseBranch(t *testing.T, script, label string) string {
+	t.Helper()
+
+	lines := strings.Split(script, "\n")
+	for i, line := range lines {
+		head, _, ok := strings.Cut(strings.TrimSpace(line), ")")
+		if !ok {
+			continue
+		}
+		var matched bool
+		for _, alt := range strings.Split(head, "|") {
+			if strings.TrimSpace(alt) == label {
+				matched = true
+			}
+		}
+		if !matched {
+			continue
+		}
+		var body []string
+		for _, tail := range lines[i+1:] {
+			if strings.Contains(tail, ";;") {
+				return strings.Join(body, "\n")
+			}
+			body = append(body, tail)
+		}
+	}
+	require.Failf(t, "ветка не найдена", "в скрипте нет ветки case для аргумента dpkg %q", label)
+	return ""
+}
+
+func TestMaintainerScriptsAreExecutablePosixShell(t *testing.T) {
+	dest := stage(t, "bookworm", "amd64")
+
+	for _, name := range maintainerScripts {
+		body := string(readTree(t, dest, name))
+
+		assert.Equalf(t, fs.FileMode(0o755), modeOf(t, dest, name), "%s обязан быть исполняемым — его запускает dpkg", name)
+		assert.Truef(t, strings.HasPrefix(body, "#!/bin/sh\n"), "%s обязан начинаться с #!/bin/sh", name)
+		assert.Containsf(t, body, "\nset -e\n", "%s без set -e продолжает работу после первой же неудачи", name)
+
+		cmd := exec.Command("sh", "-n", inTree(t, dest, name))
+		out, err := cmd.CombinedOutput()
+		assert.NoErrorf(t, err, "%s не разбирается оболочкой:\n%s", name, out)
+	}
+}
+
+func TestPostinstCreatesSystemUserAndOpensConfigToIt(t *testing.T) {
+	dest := stage(t, "bookworm", "amd64")
+	configure := caseBranch(t, commands(string(readTree(t, dest, "/DEBIAN/postinst"))), "configure")
+
+	// useradd, а не adduser: в базовой установке Debian 13 пакета adduser нет,
+	// а useradd приезжает с passwd (Priority: required) в обоих дистрибутивах.
+	assert.Containsf(t, configure, "useradd --system", "пользователь пакета обязан быть системным")
+	assert.NotContainsf(t, configure, "adduser", "adduser недоступен на чистой Debian 13")
+	assert.Containsf(t, configure, "--user-group", "одноимённая группа — та, которой открыт конфиг")
+	assert.Containsf(t, configure, "--no-create-home", "домашний каталог сервису не нужен")
+	assert.Containsf(t, configure, "nologin", "у системного пользователя не должно быть шелла")
+	assert.Containsf(t, configure, serviceUser, "имя пользователя обязано совпадать с User= юнита")
+
+	// Дерево пакета распаковывается от root:root — группу конфигу проставляет
+	// postinst, иначе процесс юнита не прочитает собственную конфигурацию.
+	assert.Containsf(t, configure, "chown root:"+serviceUser, "конфиг обязан стать читаемым группе сервиса")
+	assert.Containsf(t, configure, installedConfig, "chown обязан задевать %s", installedConfig)
+	assert.Containsf(t, configure, installedEnv, "chown обязан задевать %s", installedEnv)
+	assert.Containsf(t, configure, "0640", "права конфига обязаны быть восстановлены явно")
+
+	for _, dir := range []string{stateDir, logDir} {
+		assert.Containsf(t, configure, dir, "postinst обязан завести каталог %s до первого запуска", dir)
+	}
+}
+
+// ADR-0006: процесс с пустым security.key не стартует. postinst не
+// придумывает ключ и не правит conffile (Debian Policy §10.7.3) — он
+// печатает, что администратору сделать.
+func TestPostinstNeitherInventsAKeyNorEditsTheConffile(t *testing.T) {
+	dest := stage(t, "bookworm", "amd64")
+	body := string(readTree(t, dest, "/DEBIAN/postinst"))
+
+	for _, forbidden := range []string{"sed -i", ">>", "urandom", "openssl rand", "uuidgen", "tee "} {
+		assert.NotContainsf(t, body, forbidden,
+			"postinst не вправе ни править conffile, ни выдумывать ключ подписи: найдено %q", forbidden)
+	}
+
+	assert.Containsf(t, body, "security.key", "postinst обязан назвать ключ, без которого сервер не стартует")
+	assert.Containsf(t, body, "BSPUSH_SECURITY_KEY", "postinst обязан назвать переменную окружения с ключом")
+	assert.Containsf(t, body, "BX_PUSH_SECURITY_KEY", "postinst обязан назвать переменную, которую выставляет bitrix-env")
+}
+
+// ADR-0031: пакет не включает и не запускает юнит. Ключ подписи пуст, старт
+// всё равно отказал бы (ADR-0006), а провалившийся postinst оставил бы пакет
+// в состоянии «распакован, но не настроен».
+func TestPostinstDoesNotEnableOrStartTheService(t *testing.T) {
+	dest := stage(t, "bookworm", "amd64")
+	body := commands(string(readTree(t, dest, "/DEBIAN/postinst")))
+
+	assert.NotContainsf(t, body, "systemctl enable", "включение юнита — решение администратора, а не установки")
+	assert.NotContainsf(t, body, "systemctl start", "старт с пустым ключом подписи всё равно откажет (ADR-0006)")
+	assert.Containsf(t, body, "daemon-reload", "systemd обязан узнать о новом юните")
+	assert.Containsf(t, body, "try-restart",
+		"апгрейд обязан подхватывать новый бинарь, но только если сервис уже был запущен")
+}
+
+func TestPrermStopsTheServiceOnRemovalButNotOnUpgrade(t *testing.T) {
+	dest := stage(t, "bookworm", "amd64")
+	body := string(readTree(t, dest, "/DEBIAN/prerm"))
+
+	assert.Containsf(t, caseBranch(t, body, "remove"), "systemctl stop",
+		"перед удалением пакета сервис обязан быть остановлен")
+	assert.NotContainsf(t, caseBranch(t, body, "upgrade"), "systemctl stop",
+		"на апгрейде остановка лишняя: новый бинарь подхватывает try-restart из postinst")
+}
+
+func TestPostrmKeepsDataOnRemoveAndDropsItOnPurge(t *testing.T) {
+	dest := stage(t, "bookworm", "amd64")
+	body := string(readTree(t, dest, "/DEBIAN/postrm"))
+
+	purge := caseBranch(t, body, "purge")
+	for _, dir := range []string{stateDir, logDir} {
+		assert.Containsf(t, purge, dir, "purge обязан убрать %s — иначе «полное удаление» оставляет данные", dir)
+	}
+
+	remove := caseBranch(t, body, "remove")
+	for _, dir := range []string{stateDir, logDir} {
+		assert.NotContainsf(t, remove, dir,
+			"remove обязан оставить %s: пакет снимают и ставят обратно, а история переписки не одноразовая", dir)
+	}
+
+	// Учётную запись не удаляем: за ней могут остаться файлы вне каталогов
+	// пакета, и удаление uid отдало бы их следующему системному пользователю.
+	for _, forbidden := range []string{"deluser", "userdel", "delgroup", "groupdel"} {
+		assert.NotContainsf(t, body, forbidden, "postrm не вправе удалять учётную запись: найдено %q", forbidden)
+	}
+}
+
+// В контейнере или chroot systemd нет вовсе, а установка пакета обязана
+// проходить: dpkg -i там делают при сборке образов.
+func TestMaintainerScriptsCallSystemctlOnlyWhenSystemdIsRunning(t *testing.T) {
+	dest := stage(t, "bookworm", "amd64")
+
+	for _, name := range maintainerScripts {
+		for _, line := range strings.Split(commands(string(readTree(t, dest, name))), "\n") {
+			if !strings.Contains(line, "systemctl") {
+				continue
+			}
+			assert.Containsf(t, line, "/run/systemd/system",
+				"вызов systemctl в %s не защищён проверкой живого systemd: %s", name, strings.TrimSpace(line))
+		}
+	}
+}
+
+func TestMaintainerScriptsRefuseUnknownArgument(t *testing.T) {
+	dest := stage(t, "bookworm", "amd64")
+
+	for _, name := range maintainerScripts {
+		body := string(readTree(t, dest, name))
+
+		assert.Containsf(t, caseBranch(t, body, "*"), "exit 1",
+			"%s обязан отказывать на неизвестном аргументе dpkg, а не молча завершаться успехом", name)
+	}
+}

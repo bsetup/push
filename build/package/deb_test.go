@@ -1,0 +1,384 @@
+package packaging
+
+import (
+	"compress/gzip"
+	"crypto/md5" //nolint:gosec // формат DEBIAN/md5sums задан dpkg, выбора алгоритма здесь нет
+	"encoding/hex"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	buildScript = "deb/build.sh"
+
+	testVersion = "1.2.3"
+	// Содержимое поддельного бинаря: стадия раскладки не должна ни собирать
+	// Go, ни отличать настоящий ELF от файла с этим текстом — иначе тесты
+	// раскладки стали бы зависеть от кросс-сборки.
+	fakeBinary = "не ELF, а метка для теста раскладки\n"
+)
+
+// stage раскладывает дерево пакета во временный каталог тем же скриптом,
+// которым его собирает make package/deb. Ни dpkg, ни Docker, ни сеть не
+// нужны: dpkg-deb вызывается отдельной подкомандой скрипта.
+func stage(t *testing.T, dist, arch string) string {
+	t.Helper()
+
+	dest := filepath.Join(t.TempDir(), "tree")
+	binary := filepath.Join(t.TempDir(), "bsetup-pushd")
+	require.NoError(t, os.WriteFile(binary, []byte(fakeBinary), 0o755))
+
+	cmd := exec.Command("bash", buildScript, "stage",
+		"--dest", dest,
+		"--version", testVersion,
+		"--dist", dist,
+		"--arch", arch,
+		"--binary", binary,
+	)
+	out, err := cmd.CombinedOutput()
+	require.NoErrorf(t, err, "%s stage завершился ошибкой:\n%s", buildScript, out)
+
+	return dest
+}
+
+func inTree(t *testing.T, dest, path string) string {
+	t.Helper()
+	return filepath.Join(dest, filepath.FromSlash(strings.TrimPrefix(path, "/")))
+}
+
+func readTree(t *testing.T, dest, path string) []byte {
+	t.Helper()
+	body, err := os.ReadFile(inTree(t, dest, path))
+	require.NoErrorf(t, err, "пакет обязан содержать %s", path)
+	return body
+}
+
+func modeOf(t *testing.T, dest, path string) fs.FileMode {
+	t.Helper()
+	info, err := os.Stat(inTree(t, dest, path))
+	require.NoErrorf(t, err, "пакет обязан содержать %s", path)
+	return info.Mode().Perm()
+}
+
+// treeFiles — все обычные файлы дерева путями от корня пакета.
+func treeFiles(t *testing.T, dest string) []string {
+	t.Helper()
+
+	var files []string
+	require.NoError(t, filepath.WalkDir(dest, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, relErr := filepath.Rel(dest, path)
+		if relErr != nil {
+			return relErr
+		}
+		files = append(files, "/"+filepath.ToSlash(rel))
+		return nil
+	}))
+	sort.Strings(files)
+	return files
+}
+
+// presets — пресеты конфигурации репозитория: пакет обязан нести их все,
+// включая bitrix-env.toml (FR-46), а не выборочный список.
+func presets(t *testing.T) []string {
+	t.Helper()
+	found, err := filepath.Glob(filepath.Join("..", "..", "configs", "*.toml"))
+	require.NoError(t, err)
+	require.NotEmpty(t, found, "в configs/ нет ни одного пресета")
+	return found
+}
+
+func TestPackageInstallsBinaryUnitAndConfig(t *testing.T) {
+	dest := stage(t, "bookworm", "amd64")
+
+	assert.Equalf(t, fakeBinary, string(readTree(t, dest, installedBinary)),
+		"в пакет обязан попасть переданный скрипту бинарь")
+	assert.Equalf(t, fs.FileMode(0o755), modeOf(t, dest, installedBinary), "бинарь ставится исполняемым")
+
+	unitInPackage := readTree(t, dest, "/usr/lib/systemd/system/bsetup-pushd.service")
+	unitInRepo, err := os.ReadFile(unitFilePath)
+	require.NoError(t, err)
+	assert.Equalf(t, string(unitInRepo), string(unitInPackage),
+		"юнит в пакете обязан быть тем же файлом, что лежит в build/package/systemd")
+	assert.Equalf(t, fs.FileMode(0o644), modeOf(t, dest, "/usr/lib/systemd/system/bsetup-pushd.service"),
+		"юнит — не исполняемый файл")
+
+	standalone, err := os.ReadFile(filepath.Join("..", "..", "configs", "standalone.toml"))
+	require.NoError(t, err)
+	assert.Equalf(t, string(standalone), string(readTree(t, dest, installedConfig)),
+		"конфиг по умолчанию — копия пресета standalone")
+	assert.Equalf(t, fs.FileMode(0o640), modeOf(t, dest, installedConfig),
+		"конфиг несёт security.key и не должен читаться всеми (NFR-22)")
+	assert.Equalf(t, fs.FileMode(0o640), modeOf(t, dest, installedEnv),
+		"в /etc/default кладут BSPUSH_SECURITY_KEY — тот же режим, что у конфига")
+}
+
+// Всё, на что ссылается юнит, обязано приезжать тем же пакетом: разъехавшийся
+// путь виден не при установке, а при первом запуске.
+func TestPackageShipsEverythingTheUnitReferences(t *testing.T) {
+	dest := stage(t, "bookworm", "amd64")
+	u := readUnit(t)
+
+	referenced := map[string]string{}
+	for _, key := range []string{"ExecStart", "ExecStartPre"} {
+		for _, line := range u.values(t, "Service", key) {
+			fields := strings.Fields(line)
+			referenced[fields[0]] = key
+			referenced[fields[len(fields)-1]] = key
+		}
+	}
+	referenced[strings.TrimPrefix(u.one(t, "Service", "EnvironmentFile"), "-")] = "EnvironmentFile"
+
+	for path, key := range referenced {
+		assert.FileExistsf(t, inTree(t, dest, path),
+			"юнит ссылается на %s в %s, но пакет этого файла не содержит", path, key)
+	}
+}
+
+func TestPackageShipsEveryPresetAsExample(t *testing.T) {
+	dest := stage(t, "bookworm", "amd64")
+
+	for _, preset := range presets(t) {
+		name := filepath.Base(preset)
+		body, err := os.ReadFile(preset)
+		require.NoError(t, err)
+
+		shipped := "/usr/share/bsetup-pushd/examples/" + name
+		assert.Equalf(t, string(body), string(readTree(t, dest, shipped)),
+			"пресет %s обязан ехать в пакете дословной копией", name)
+		assert.Equalf(t, fs.FileMode(0o644), modeOf(t, dest, shipped),
+			"пресет %s — справочный файл, а не исполняемый", name)
+	}
+
+	assert.FileExistsf(t, inTree(t, dest, "/usr/share/bsetup-pushd/examples/bitrix-env.toml"),
+		"пресет топологии bitrix-env входит в поставку как файл конфигурации (FR-46)")
+}
+
+func TestPackageShipsLicenceAndChangelog(t *testing.T) {
+	dest := stage(t, "trixie", "arm64")
+
+	licence, err := os.ReadFile(filepath.Join("..", "..", "LICENSE"))
+	require.NoError(t, err)
+	assert.Containsf(t, string(readTree(t, dest, "/usr/share/doc/bsetup-pushd/copyright")),
+		strings.TrimSpace(string(licence)),
+		"copyright обязан нести текст лицензии репозитория целиком, а не пересказ")
+
+	packed := readTree(t, dest, "/usr/share/doc/bsetup-pushd/changelog.Debian.gz")
+	reader, err := gzip.NewReader(strings.NewReader(string(packed)))
+	require.NoError(t, err, "changelog обязан быть сжат gzip — так требует Debian Policy §12.7")
+	body, err := io.ReadAll(reader)
+	require.NoError(t, err)
+
+	assert.Containsf(t, string(body), testVersion+"-1~trixie1",
+		"changelog обязан называть версию собираемого пакета, вышло:\n%s", body)
+	assert.Containsf(t, string(body), "trixie", "changelog обязан называть дистрибутив")
+}
+
+func TestPackageContainsNothingBesidesTheDeclaredLayout(t *testing.T) {
+	dest := stage(t, "bookworm", "amd64")
+
+	expected := []string{
+		"/DEBIAN/conffiles",
+		"/DEBIAN/control",
+		"/DEBIAN/md5sums",
+		"/DEBIAN/postinst",
+		"/DEBIAN/postrm",
+		"/DEBIAN/prerm",
+		installedBinary,
+		installedConfig,
+		installedEnv,
+		"/etc/logrotate.d/bsetup-pushd",
+		"/usr/lib/systemd/system/bsetup-pushd.service",
+		"/usr/share/doc/bsetup-pushd/changelog.Debian.gz",
+		"/usr/share/doc/bsetup-pushd/copyright",
+	}
+	for _, preset := range presets(t) {
+		expected = append(expected, "/usr/share/bsetup-pushd/examples/"+filepath.Base(preset))
+	}
+	sort.Strings(expected)
+
+	assert.Equalf(t, expected, treeFiles(t, dest),
+		"состав пакета разошёлся с объявленным в docs/deployment.md §4")
+}
+
+func TestControlNamesDistributionRevisionAndArchitecture(t *testing.T) {
+	for _, tc := range []struct {
+		dist, arch, version string
+	}{
+		{"bookworm", "amd64", testVersion + "-1~bookworm1"},
+		{"bookworm", "arm64", testVersion + "-1~bookworm1"},
+		{"trixie", "amd64", testVersion + "-1~trixie1"},
+		{"trixie", "arm64", testVersion + "-1~trixie1"},
+	} {
+		t.Run(tc.dist+"/"+tc.arch, func(t *testing.T) {
+			fields := controlFields(t, stage(t, tc.dist, tc.arch))
+
+			assert.Equalf(t, "bsetup-pushd", fields["Package"], "имя пакета совпадает с именем бинаря и юнита")
+			assert.Equalf(t, tc.version, fields["Version"],
+				"ревизия обязана нести кодовое имя дистрибутива: один апстрим, два пакета")
+			assert.Equalf(t, tc.arch, fields["Architecture"], "архитектура пакета задаётся сборкой, а не хостом")
+		})
+	}
+}
+
+// NFR-28: установка не требует доступа в сеть. Единственная зависимость —
+// passwd: из него postinst берёт useradd. Пакет adduser зависимостью не
+// годится — в Debian 13 его в базовой установке нет вовсе, и dpkg -i без сети
+// на чистой системе отказал бы; passwd там есть, у него Priority: required.
+// Бинарь собран с CGO_ENABLED=0 и не тянет ни libsqlite3, ни клиентских
+// библиотек СУБД.
+func TestControlDependsOnPasswdAndNothingElse(t *testing.T) {
+	fields := controlFields(t, stage(t, "bookworm", "amd64"))
+
+	assert.Equalf(t, "passwd", fields["Depends"],
+		"любая зависимость сверх passwd — это поход в сеть на боевой машине при установке")
+	assert.Emptyf(t, fields["Recommends"], "Recommends ставятся apt по умолчанию — это тот же поход в сеть")
+	assert.Emptyf(t, fields["Pre-Depends"], "Pre-Depends не нужны: до распаковки пакету ничего не требуется")
+}
+
+func TestControlCarriesSizeMaintainerAndDescription(t *testing.T) {
+	dest := stage(t, "bookworm", "amd64")
+	fields := controlFields(t, dest)
+
+	size, err := strconv.Atoi(fields["Installed-Size"])
+	require.NoErrorf(t, err, "Installed-Size обязан быть числом килобайт, вышло %q", fields["Installed-Size"])
+	assert.Positivef(t, size, "Installed-Size обязан быть больше нуля — apt показывает его до установки")
+
+	assert.Containsf(t, fields["Maintainer"], "@", "Maintainer обязан содержать адрес почты")
+	assert.NotEmptyf(t, fields["Description"], "без Description пакет не показывается в apt search")
+	assert.Containsf(t, fields["Description"], "\n",
+		"Description обязан иметь развёрнутую часть, а не только однострочную аннотацию")
+}
+
+// Под /etc едет только то, что администратор вправе править, и всё такое —
+// conffile: иначе апгрейд пакета молча затрёт правку.
+func TestConffilesCoverEveryFileUnderEtc(t *testing.T) {
+	dest := stage(t, "bookworm", "amd64")
+
+	var underEtc []string
+	for _, path := range treeFiles(t, dest) {
+		if strings.HasPrefix(path, "/etc/") {
+			underEtc = append(underEtc, path)
+		}
+	}
+
+	declared := strings.Fields(string(readTree(t, dest, "/DEBIAN/conffiles")))
+	sort.Strings(declared)
+
+	assert.Equalf(t, underEtc, declared,
+		"список conffiles обязан совпадать с содержимым /etc в пакете")
+}
+
+// md5sums нужен dpkg --verify. Conffiles в него не попадают: их правит
+// администратор, и проверка обязана молчать на изменённом конфиге.
+func TestMd5sumsCoverEveryShippedFileExceptConffiles(t *testing.T) {
+	dest := stage(t, "bookworm", "amd64")
+
+	conffiles := map[string]bool{}
+	for _, path := range strings.Fields(string(readTree(t, dest, "/DEBIAN/conffiles"))) {
+		conffiles[path] = true
+	}
+
+	expected := map[string]string{}
+	for _, path := range treeFiles(t, dest) {
+		if strings.HasPrefix(path, "/DEBIAN/") || conffiles[path] {
+			continue
+		}
+		sum := md5.Sum(readTree(t, dest, path)) //nolint:gosec // формат md5sums задан dpkg
+		expected[strings.TrimPrefix(path, "/")] = hex.EncodeToString(sum[:])
+	}
+
+	listed := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(readTree(t, dest, "/DEBIAN/md5sums"))), "\n") {
+		sum, path, ok := strings.Cut(strings.TrimSpace(line), "  ")
+		require.Truef(t, ok, "строка md5sums %q не в формате «сумма␣␣путь»", line)
+		listed[path] = sum
+	}
+
+	assert.Equalf(t, expected, listed,
+		"md5sums обязан перечислять каждый неконфигурационный файл пакета с верной суммой")
+}
+
+// Версию пакета считает скрипт, а Makefile спрашивает её у него же и вшивает
+// в бинарь через ldflags: иначе `bsetup-pushd version` на машине и имя файла
+// пакета, из которого он поставлен, разошлись бы на ревизию дистрибутива.
+func TestBinaryVersionIsAskedFromTheSameSourceAsControl(t *testing.T) {
+	for _, dist := range []string{"bookworm", "trixie"} {
+		t.Run(dist, func(t *testing.T) {
+			out, err := exec.Command("bash", buildScript, "debversion",
+				"--version", testVersion, "--dist", dist).CombinedOutput()
+			require.NoErrorf(t, err, "подкоманда debversion обязана работать без бинаря и архитектуры:\n%s", out)
+
+			fields := controlFields(t, stage(t, dist, "amd64"))
+
+			assert.Equalf(t, fields["Version"], strings.TrimSpace(string(out)),
+				"debversion обязан печатать ровно ту версию, что попадает в DEBIAN/control")
+		})
+	}
+}
+
+func TestStagingRefusesUnknownDistributionArchitectureOrBinary(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "bsetup-pushd")
+	require.NoError(t, os.WriteFile(binary, []byte(fakeBinary), 0o755))
+
+	// Отказ проверяется и по коду выхода, и по тексту: «упало где-то дальше по
+	// скрипту» — не то же самое, что «отказано с объяснением». Без второй
+	// половины проверки снятая проверка аргумента выглядит исправной, потому
+	// что раскладка всё равно спотыкается на первом же копировании.
+	for _, tc := range []struct {
+		name, says string
+		args       []string
+	}{
+		{"неизвестный дистрибутив", "дистрибутив", []string{"--dist", "sid", "--arch", "amd64", "--binary", binary}},
+		{"неизвестная архитектура", "архитектура", []string{"--dist", "bookworm", "--arch", "riscv64", "--binary", binary}},
+		{"бинаря нет", "бинар", []string{"--dist", "bookworm", "--arch", "amd64", "--binary", "/нет/такого"}},
+		{"версия не задана", "version", []string{"--dist", "bookworm", "--arch", "amd64", "--binary", binary, "--version", ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{buildScript, "stage", "--dest", filepath.Join(t.TempDir(), "tree")}, tc.args...)
+			if !strings.Contains(strings.Join(tc.args, " "), "--version") {
+				args = append(args, "--version", testVersion)
+			}
+
+			out, err := exec.Command("bash", args...).CombinedOutput()
+
+			require.Errorf(t, err, "раскладка обязана отказать: %s\n%s", tc.name, out)
+			assert.Containsf(t, string(out), tc.says,
+				"отказ обязан назвать причину %q, а не свалиться на первом же копировании:\n%s", tc.says, out)
+		})
+	}
+}
+
+// controlFields разбирает DEBIAN/control: продолжения полей (строки с
+// ведущим пробелом у Description) приклеиваются к своему полю.
+func controlFields(t *testing.T, dest string) map[string]string {
+	t.Helper()
+
+	fields := map[string]string{}
+	last := ""
+	body := strings.TrimRight(string(readTree(t, dest, "/DEBIAN/control")), "\n")
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+			require.NotEmptyf(t, last, "продолжение %q не относится ни к одному полю", line)
+			fields[last] += "\n" + strings.TrimSpace(line)
+			continue
+		}
+		key, value, ok := strings.Cut(line, ":")
+		require.Truef(t, ok, "строка control %q не в формате «Поле: значение»", line)
+		last = key
+		fields[key] = strings.TrimSpace(value)
+	}
+	return fields
+}

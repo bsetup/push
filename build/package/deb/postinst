@@ -1,0 +1,75 @@
+#!/bin/sh
+# postinst пакета bsetup-pushd.
+#
+# Делает ровно три вещи: заводит системного пользователя, открывает ему свои
+# каталоги и конфиг, сообщает systemd о новом юните. Ключ подписи он не
+# генерирует и никуда не подставляет (ADR-0006, ADR-0031): случайный ключ либо
+# был бы тут же перекрыт значением bitrix-env, либо тихо создал бы работающий,
+# но ни с одним порталом не совпадающий сервер — тот самый молчаливый отказ,
+# против которого написан ADR-0006. Сам конфиг скрипт не правит: config.toml —
+# conffile, а Debian Policy §10.7.3 запрещает maintainer-скриптам его
+# редактировать.
+#
+# Пути выписаны дословно, а не спрятаны за переменными: скрипт короткий, зато
+# разъехавшийся с юнитом путь виден и в самом файле, и в тесте раскладки.
+
+set -e
+
+case "$1" in
+  configure)
+    # useradd из пакета passwd, а не adduser: в базовой установке Debian 13
+    # пакета adduser нет вовсе, и зависимость на него отказала бы установке
+    # без сети (NFR-28). У passwd Priority: required — он есть в обоих
+    # дистрибутивах.
+    if ! getent passwd bsetup-pushd >/dev/null; then
+      useradd --system --user-group --no-create-home --home-dir /nonexistent \
+              --shell /usr/sbin/nologin bsetup-pushd
+    fi
+
+    # Дерево пакета распаковывается от root:root — группу конфигу и файлу
+    # окружения проставляем здесь, иначе процесс юнита не прочитает
+    # собственную конфигурацию. Права выставляются каждый раз: dpkg
+    # восстанавливает их из архива при замене conffile.
+    chown root:bsetup-pushd /etc/bsetup-pushd/config.toml /etc/default/bsetup-pushd
+    chmod 0640 /etc/bsetup-pushd/config.toml /etc/default/bsetup-pushd
+
+    # Те же каталоги заводит юнит через StateDirectory/LogsDirectory, но до
+    # первого запуска их нет вовсе, а inspect и logrotate ходят туда и без
+    # запущенного сервиса.
+    install -d -o bsetup-pushd -g bsetup-pushd -m 0750 /var/lib/bsetup-pushd
+    install -d -o bsetup-pushd -g bsetup-pushd -m 0750 /var/log/bsetup-pushd
+
+    # systemctl зовётся только при живом systemd: в контейнере и chroot его
+    # нет, а dpkg -i там делают при сборке образов.
+    [ -d /run/systemd/system ] && systemctl daemon-reload || true
+    # Апгрейд обязан подхватить новый бинарь, но не поднимать сервис, который
+    # администратор не поднимал: try-restart трогает только активный юнит.
+    [ -d /run/systemd/system ] && systemctl try-restart bsetup-pushd.service || true
+
+    cat <<'EOF'
+bsetup-pushd установлен, но не запущен.
+
+Сервер не стартует без ключа подписи портала. Задайте его одним из двух
+способов и включите сервис:
+
+  1) security.key в /etc/bsetup-pushd/config.toml
+  2) BSPUSH_SECURITY_KEY (или BX_PUSH_SECURITY_KEY) в /etc/default/bsetup-pushd
+
+  bsetup-pushd config -config /etc/bsetup-pushd/config.toml   # проверка без запуска
+  systemctl enable --now bsetup-pushd
+
+Значение обязано совпадать с pull.signature_key в .settings.php портала.
+Пресеты конфигурации: /usr/share/bsetup-pushd/examples/
+EOF
+    ;;
+
+  abort-upgrade|abort-remove|abort-deconfigure)
+    ;;
+
+  *)
+    echo "postinst: неизвестный аргумент $1" >&2
+    exit 1
+    ;;
+esac
+
+exit 0

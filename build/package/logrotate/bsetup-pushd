@@ -1,0 +1,18 @@
+# /etc/logrotate.d/bsetup-pushd
+#
+# Применяется только когда администратор сам включил файловый sink логов: по
+# умолчанию логи идут в stdout и уходят в journald, где ротацией занимается
+# сам journald.
+#
+# copytruncate, а не сигнал в postrotate: сервер не переоткрывает файл лога по
+# сигналу, поэтому безопаснее мириться с секундной гонкой на подрезании, чем
+# заводить обработчик SIGHUP ради пути, который по умолчанию не используется.
+/var/log/bsetup-pushd/*.log {
+    daily
+    rotate 14
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}

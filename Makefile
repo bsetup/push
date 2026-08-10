@@ -2,8 +2,20 @@
 
 BIN  := bin/bsetup-pushd
 CMD  := ./cmd/bsetup-pushd
+DIST := dist
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+
+# Поставка (шаг 15). PKG_VERSION — апстрим-версия пакета; ревизию и кодовое
+# имя дистрибутива к ней приписывает build/package/deb/build.sh, он же
+# остаётся единственным местом, где эта версия считается.
+PKG_VERSION ?= 1.0.0
+DEB_SCRIPT  := build/package/deb/build.sh
+DEB_DISTS   ?= bookworm trixie
+DEB_ARCHS   ?= amd64 arm64
+IMAGE       ?= bsetup-pushd:local
+
+LDFLAGS = -s -w -X bsetup-push/internal/version.Version=
 
 GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.5.0
 BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.47.2
@@ -15,7 +27,16 @@ help: ## показать список целей
 .PHONY: build
 build: ## собрать бинарь в bin/bsetup-pushd
 	@mkdir -p bin
-	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X bsetup-push/internal/version.Version=$(VERSION)" -o $(BIN) $(CMD)
+	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)$(VERSION)" -o $(BIN) $(CMD)
+
+.PHONY: build/linux
+build/linux: ## кросс-собрать статические бинари linux/amd64 и linux/arm64 в dist/ (NFR-27)
+	@mkdir -p $(DIST)
+	@set -e; for arch in $(DEB_ARCHS); do \
+	  echo "linux/$$arch"; \
+	  GOOS=linux GOARCH=$$arch CGO_ENABLED=0 go build -trimpath \
+	    -ldflags="$(LDFLAGS)$(VERSION)" -o $(DIST)/bsetup-pushd-linux-$$arch $(CMD); \
+	done
 
 .PHONY: run
 run: ## запустить локально в dev-режиме (text-логи, standalone)
@@ -57,6 +78,23 @@ audit: vet lint test ## vet + lint + test (перед коммитом)
 .PHONY: proto
 proto: ## сгенерировать Go-код из api/proto (buf через go run, protoc в системе не нужен)
 	$(BUF) generate
+
+.PHONY: package/deb
+package/deb: ## собрать .deb для Debian 12 и 13 (amd64, arm64) в dist/
+	@mkdir -p $(DIST)
+	@set -e; for dist in $(DEB_DISTS); do for arch in $(DEB_ARCHS); do \
+	  version="$$(bash $(DEB_SCRIPT) debversion --version $(PKG_VERSION) --dist $$dist)"; \
+	  binary="$(DIST)/bsetup-pushd-$$dist-$$arch"; \
+	  echo "$$dist/$$arch: $$version"; \
+	  GOOS=linux GOARCH=$$arch CGO_ENABLED=0 go build -trimpath \
+	    -ldflags="$(LDFLAGS)$$version" -o $$binary $(CMD); \
+	  bash $(DEB_SCRIPT) deb --out $(DIST) --version $(PKG_VERSION) \
+	    --dist $$dist --arch $$arch --binary $$binary; \
+	done; done
+
+.PHONY: package/docker
+package/docker: ## собрать Docker-образ $(IMAGE)
+	docker build -f build/package/Dockerfile --build-arg VERSION=$(VERSION) -t $(IMAGE) .
 
 .PHONY: clean
 clean: ## удалить артефакты сборки

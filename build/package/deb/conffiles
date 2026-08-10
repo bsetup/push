@@ -1,0 +1,3 @@
+/etc/bsetup-pushd/config.toml
+/etc/default/bsetup-pushd
+/etc/logrotate.d/bsetup-pushd

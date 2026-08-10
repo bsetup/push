@@ -1,0 +1,41 @@
+# bsetup-pushd — юнит systemd. DEB-пакет ставит его в
+# /usr/lib/systemd/system/, а не в /lib/systemd/system/: в Debian 13 /lib —
+# симлинк на /usr/lib (слияние /usr, DEP17), и пакеты обязаны класть юниты в
+# канонический путь под /usr. См. docs/deployment.md §2.3.
+
+[Unit]
+Description=bsetup-pushd — push-сервер, совместимый по внешнему интерфейсу с bx-push-server
+Documentation=file:///usr/share/doc/bsetup-pushd/copyright
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bsetup-pushd
+Group=bsetup-pushd
+SyslogIdentifier=bsetup-pushd
+
+EnvironmentFile=-/etc/default/bsetup-pushd
+Environment=GOMEMLIMIT=450MiB
+
+ExecStartPre=/usr/bin/bsetup-pushd config -config /etc/bsetup-pushd/config.toml
+ExecStart=/usr/bin/bsetup-pushd serve -config /etc/bsetup-pushd/config.toml
+
+Restart=always
+RestartSec=2
+
+LimitNOFILE=1048576
+
+StateDirectory=bsetup-pushd
+StateDirectoryMode=0750
+LogsDirectory=bsetup-pushd
+LogsDirectoryMode=0750
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/bsetup-pushd /var/log/bsetup-pushd
+
+[Install]
+WantedBy=multi-user.target

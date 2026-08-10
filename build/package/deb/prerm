@@ -1,0 +1,25 @@
+#!/bin/sh
+# prerm пакета bsetup-pushd: остановка сервиса перед снятием пакета.
+#
+# На апгрейде сервис не останавливается — новый бинарь подхватывает
+# try-restart из postinst, и подписчики переживают замену одним разрывом
+# соединения вместо двух.
+
+set -e
+
+case "$1" in
+  remove|deconfigure)
+    # systemctl зовётся только при живом systemd: в контейнере и chroot его нет.
+    [ -d /run/systemd/system ] && systemctl stop bsetup-pushd.service || true
+    ;;
+
+  upgrade|failed-upgrade)
+    ;;
+
+  *)
+    echo "prerm: неизвестный аргумент $1" >&2
+    exit 1
+    ;;
+esac
+
+exit 0

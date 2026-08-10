@@ -85,11 +85,17 @@ sqlite ограничивает не число соединений, а тем�
 | Путь | Назначение | Владелец | Права |
 |---|---|---|---|
 | `/usr/bin/bsetup-pushd` | статический бинарь | `root:root` | `0755` |
-| `/etc/bsetup-pushd/config.toml` | основной конфиг (содержит `security.key`) | `root:bsetup-push` | `0640` |
-| `/usr/share/bsetup-pushd/examples/*.toml` | пресеты для копирования (`standalone.toml`, `single.toml`, `cluster.toml`, `bitrix-env.toml`, `dev.toml`) | `root:root` | `0755` |
-| `/etc/default/bsetup-pushd` | `EnvironmentFile` — `BSPUSH_*` и `BX_PUSH_SECURITY_KEY` | `root:bsetup-push` | `0640` |
-| `/var/lib/bsetup-pushd/store.db` | файл sqlite (режимы с `store.driver = "sqlite"`); при табличном источнике арендаторов — там же таблица `tenant` | `bsetup-push:bsetup-push` | `0640` |
-| `/var/log/bsetup-pushd/` | файловые логи, только если явно включён файловый sink | `bsetup-push:bsetup-push` | `0750` |
+| `/etc/bsetup-pushd/config.toml` | основной конфиг (содержит `security.key`) | `root:bsetup-pushd` | `0640` |
+| `/usr/share/bsetup-pushd/examples/` | пресеты для копирования (`standalone.toml`, `single.toml`, `cluster.toml`, `bitrix-env.toml`, `dev.toml`) | `root:root` | `0755`, файлы `0644` |
+| `/etc/default/bsetup-pushd` | `EnvironmentFile` — `BSPUSH_*` и `BX_PUSH_SECURITY_KEY` | `root:bsetup-pushd` | `0640` |
+| `/var/lib/bsetup-pushd/store.db` | файл sqlite (режимы с `store.driver = "sqlite"`); при табличном источнике арендаторов — там же таблица `tenant` | `bsetup-pushd:bsetup-pushd` | `0640` |
+| `/var/log/bsetup-pushd/` | файловые логи, только если явно включён файловый sink | `bsetup-pushd:bsetup-pushd` | `0750` |
+
+Системный пользователь и группа называются `bsetup-pushd` — так же, как бинарь, юнит и каталоги: имя
+без конечного «d» встречалось бы в тех же командах рядом с ним и читалось бы как опечатка. Обе
+конфигурации принадлежат `root` и открыты на чтение группе сервиса, потому что несут ключ подписи
+(NFR-22); владельца им проставляет `postinst`, а не архив пакета — дерево `.deb` распаковывается от
+`root:root`, когда группы ещё не существует.
 
 По умолчанию логи идут в stdout и уходят в journald (`journalctl -u bsetup-pushd`) — отдельный
 файловый каталог не используется, пока администратор сам не включит файловый sink в конфиге.
@@ -164,12 +170,14 @@ loopback-only, наружу через nginx не пробрасывается.
 ### 2.3. systemd-юнит
 
 ```ini
-# /usr/lib/systemd/system/bsetup-pushd.service
-# Юнит DEB-пакета ставится сюда, а не в /lib/systemd/system/: в Debian 13
-# /lib — симлинк на /usr/lib (слияние /usr, DEP17), и пакеты обязаны класть
-# юниты в канонический путь под /usr.
+# bsetup-pushd — юнит systemd. DEB-пакет ставит его в
+# /usr/lib/systemd/system/, а не в /lib/systemd/system/: в Debian 13 /lib —
+# симлинк на /usr/lib (слияние /usr, DEP17), и пакеты обязаны класть юниты в
+# канонический путь под /usr. См. docs/deployment.md §2.3.
+
 [Unit]
 Description=bsetup-pushd — push-сервер, совместимый по внешнему интерфейсу с bx-push-server
+Documentation=file:///usr/share/doc/bsetup-pushd/copyright
 After=network-online.target
 Wants=network-online.target
 
@@ -205,6 +213,10 @@ ReadWritePaths=/var/lib/bsetup-pushd /var/log/bsetup-pushd
 WantedBy=multi-user.target
 ```
 
+Файл лежит в репозитории как [`build/package/systemd/bsetup-pushd.service`](../build/package/systemd/bsetup-pushd.service)
+и входит в DEB-пакет ровно в этом виде; цитата выше сверяется с ним тестом, поэтому разойтись они не
+могут.
+
 Один бинарник — один процесс — один юнит `Type=simple`: супервизор поверх systemd не нужен, в
 отличие от оригинала, где systemd лишь дёргал bash-скрипт `push-server-multi`, а тот руками разбирал
 `ps -ef` в поисках PID запущенных им же процессов.
@@ -224,22 +236,32 @@ WantedBy=multi-user.target
 Все порты по умолчанию непривилегированные (`>1024`), `CAP_NET_BIND_SERVICE` не нужен, `AmbientCapabilities`
 в юните не задаются.
 
-Пользователь `bsetup-push` — системный, без домашнего каталога и шелла:
+Пользователь `bsetup-pushd` — системный, без домашнего каталога и шелла. DEB-пакет заводит его сам
+(раздел 4), поэтому команда ниже нужна только при установке бинаря руками, без пакета:
 
 ```bash
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin --user-group bsetup-pushd
+sudo useradd --system --user-group --no-create-home --home-dir /nonexistent \
+             --shell /usr/sbin/nologin bsetup-pushd
 sudo systemctl daemon-reload
 sudo systemctl enable --now bsetup-pushd
 systemctl status bsetup-pushd
 journalctl -u bsetup-pushd -f
 ```
 
+`useradd` из пакета `passwd`, а не `adduser`: в базовой установке Debian 13 пакета `adduser` нет
+вовсе, а `passwd` имеет `Priority: required` и есть в обоих дистрибутивах.
+
 ## 3. Docker
 
 ### 3.1. Образ
 
 ```Dockerfile
-# build/package/Dockerfile
+# Образ bsetup-pushd. Собирается из корня репозитория:
+#
+#   docker build -f build/package/Dockerfile -t bsetup-pushd:local .
+#
+# либо целью make package/docker.
+
 FROM golang:1.26 AS build
 WORKDIR /src
 COPY . .
@@ -247,18 +269,56 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath \
     -ldflags="-s -w -X bsetup-push/internal/version.Version=${VERSION}" \
     -o /out/bsetup-pushd ./cmd/bsetup-pushd
+# Пустой каталог под данные: в финальном слое нет шелла, а создать его там
+# нечем иначе.
+RUN mkdir -p /out/state
 
+# distroless/static, а не scratch: бинарь статический и без cgo, но при
+# подключении к managed Redis и СУБД по TLS нужен набор корневых
+# сертификатов — distroless/static его несёт, оставаясь без шелла и без
+# пакетного менеджера. Тег nonroot запускает процесс от uid 65532.
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/bsetup-pushd /usr/bin/bsetup-pushd
 COPY configs/standalone.toml /etc/bsetup-pushd/config.toml
+
+# Каталог истории для режимов с store.driver = "sqlite". Владелец задаётся
+# здесь, потому что именованный том Docker наследует владельца и права из
+# образа: созданный самим Docker пустой том принадлежал бы root, и процесс от
+# uid 65532 не создал бы в нём файла базы.
+COPY --from=build --chown=65532:65532 /out/state /var/lib/bsetup-pushd
+
+# Служебный слушатель в контейнере обязан слушать не loopback: /healthz и
+# /readyz спрашивает оркестратор снаружи, а умолчание конфигурации —
+# 127.0.0.1:9090. Переменная сильнее файла (docs/configuration.md §6),
+# поэтому переопределение видно и на смонтированном конфиге; разрешившийся
+# адрес всегда печатает bsetup-pushd config.
+ENV BSPUSH_OBSERVABILITY_ADDRESS=0.0.0.0:9090
+
+EXPOSE 8080 9090
+
 ENTRYPOINT ["/usr/bin/bsetup-pushd"]
 CMD ["serve", "-config", "/etc/bsetup-pushd/config.toml"]
 ```
+
+Собирается целью `make package/docker` из корня репозитория (контекст сборки подрезан
+`.dockerignore`: ни истории git, ни локальных баз в слой сборки не попадает).
 
 Финальный слой — `distroless/static`, а не `scratch`: бинарь статический и без cgo (`modernc.org/sqlite`
 и весь остальной набор библиотек — чистый Go), но при подключении к managed Redis/Postgres с TLS
 нужен набор корневых сертификатов, а `distroless/static` его несёт, оставаясь без шелла и без
 пакетного менеджера. Образ уже запускается непривилегированным пользователем (`nonroot`, uid 65532).
+Доустанавливать внутрь контейнера нечего и нечем: инструкции `RUN` в финальном слое нет ни одной.
+
+Две вещи в образе отличаются от установки пакетом, и обе — следствие того, что контейнер видят
+снаружи:
+
+- **`BSPUSH_OBSERVABILITY_ADDRESS=0.0.0.0:9090`.** Умолчание конфигурации — `127.0.0.1:9090`, и проба
+  `/healthz` из оркестратора до него не дошла бы вовсе. Переменная сильнее файла (раздел 6
+  [`configuration.md`](configuration.md)), поэтому переопределение действует и на смонтированный
+  конфиг; разрешившийся адрес всегда печатает `bsetup-pushd config`.
+- **Каталог `/var/lib/bsetup-pushd` приезжает в образе** и принадлежит `65532:65532`. Именованный том
+  Docker наследует владельца и права из образа: без этого каталога том создавался бы пустым и
+  принадлежал `root`, и драйвер `sqlite` не создал бы в нём файла базы.
 
 ### 3.2. Запуск и тома
 
@@ -267,6 +327,7 @@ docker run -d --name bsetup-pushd \
   -p 8010:8010 -p 9010:9010 \
   -v /etc/bsetup-pushd/config.toml:/etc/bsetup-pushd/config.toml:ro \
   -v bsetup-push-data:/var/lib/bsetup-pushd \
+  -e BSPUSH_SECURITY_KEY=... \
   -e GOMEMLIMIT=450MiB \
   bsetup-pushd:local
 ```
@@ -275,6 +336,14 @@ docker run -d --name bsetup-pushd \
 `store.driver = "sqlite"` (сценарии standalone/single) — при `store.driver` ∈ `{redis, mysql, postgres}`
 он не используется, том можно не подключать. Каталог сертификатов TLS — только если `[[listener]]` сам терминирует HTTPS/WSS, что
 типично лишь при развёртывании без nginx перед процессом (раздел 1.1).
+
+Ключ подписи обязателен и здесь: конфигурация в образе — копия пресета `standalone.toml` с пустым
+`security.key`, и без `BSPUSH_SECURITY_KEY` (либо смонтированного конфига с ключом) процесс
+откажет при старте — [ADR-0006](adr/0006-require-signing-key.md).
+
+`HEALTHCHECK` в образе нет: в `distroless` нет ни шелла, ни `curl`, а подкоманды «проверь себя» у
+бинаря нет — подкоманд ровно четыре (`architecture.md` §6). Пробы `/healthz` и `/readyz` выполняет
+оркестратор снаружи, HTTP-запросом на порт `9090`.
 
 ### 3.3. compose: standalone
 
@@ -340,37 +409,63 @@ volumes:
 | бинарь | `/usr/bin/bsetup-pushd` | сам сервер, статический |
 | юнит | `/usr/lib/systemd/system/bsetup-pushd.service` | из раздела 2.3 |
 | conffile | `/etc/bsetup-pushd/config.toml` | дефолт — копия `standalone.toml`, при апгрейде не перезаписывается |
-| conffile | `/etc/default/bsetup-pushd` | пустой шаблон под `BSPUSH_*`/`BX_PUSH_SECURITY_KEY` |
-| пресеты | `/usr/share/bsetup-pushd/examples/*.toml` | справочные копии `single.toml`, `cluster.toml`, `bitrix-env.toml`, `dev.toml` |
-| logrotate | `/etc/logrotate.d/bsetup-pushd` | только для файлового sink, см. ниже |
-| лицензия | `/usr/share/doc/bsetup-pushd/copyright` | текст MIT |
+| conffile | `/etc/default/bsetup-pushd` | шаблон под `BSPUSH_*`/`BX_PUSH_SECURITY_KEY`, все строки закомментированы |
+| conffile | `/etc/logrotate.d/bsetup-pushd` | только для файлового sink, см. ниже |
+| пресеты | `/usr/share/bsetup-pushd/examples/*.toml` | справочные копии всех пресетов репозитория, включая `bitrix-env.toml` (FR-46) |
+| лицензия | `/usr/share/doc/bsetup-pushd/copyright` | текст MIT, дословная копия `LICENSE` |
+| changelog | `/usr/share/doc/bsetup-pushd/changelog.Debian.gz` | версия и дистрибутив пакета |
 
-`Depends:` только `adduser` (нужен postinst-скрипту) — больше ничего. Бинарь собран с
-`CGO_ENABLED=0`: ни `libsqlite3`, ни клиентских библиотек СУБД, ни какого-либо динамического
-рантайма, кроме ядра ОС. Это прямая противоположность оригиналу: `%post` его RPM вызывает
-`npm install --omit=dev`, то есть зависимости Node тянутся из сети **на боевой машине в момент
-установки** — на изолированном от интернета
-проде это либо отдельный шаг подготовки зеркала npm, либо установка не проходит вовсе. У DEB-пакета
-`bsetup-pushd` устанавливать заведомо нечего, кроме файлов из самого пакета (NFR-28); `postinst`
-создаёт системного пользователя `bsetup-push` и каталоги `/var/lib/bsetup-pushd`,
-`/var/log/bsetup-pushd` с нужными правами — и на этом останавливается. Ключ подписи он не
-генерирует и не подставляет никуда сам: в топологии bitrix-env ключ портала уже задан переменной
-`BX_PUSH_SECURITY_KEY`, которую выставляет сам bitrix-env (раздел 6.2), и случайное значение,
-молча дописанное `postinst` поверх пустого `security.key`, либо было бы тут же перекрыто (без вреда,
-но и без смысла), либо — при установке без bitrix-env — тихо создало бы работающий, но ни с одним
-порталом не совпадающий ключ: сервер стартовал бы и отвечал `4010`/`4021` на все подписи без единого
-сообщения о причине. Вместо этого `postinst` печатает в вывод инструкцию: задать `security.key` в
-`/etc/bsetup-pushd/config.toml` вручную либо выставить `BSPUSH_SECURITY_KEY`/`BX_PUSH_SECURITY_KEY`
-в `/etc/default/bsetup-pushd`. Сам конфиг `postinst` не правит — `config.toml` conffile, а Debian
-Policy §10.7.3 запрещает maintainer-скриптам его редактировать. Это ровно поведение, которое требует
+`Depends:` только `passwd` — из него `postinst` берёт `useradd`, — и больше ничего. Пакета `adduser`
+в зависимостях нет намеренно: в базовой установке Debian 13 его нет вовсе, и `dpkg -i` на чистой
+системе без сети отказал бы разрешением зависимости; у `passwd` `Priority: required`, он есть в
+обоих дистрибутивах. Бинарь собран с `CGO_ENABLED=0`: ни `libsqlite3`, ни клиентских библиотек СУБД,
+ни какого-либо динамического рантайма, кроме ядра ОС.
+
+Это прямая противоположность оригиналу: `%post` его RPM вызывает `npm install --omit=dev`, то есть
+зависимости Node тянутся из сети **на боевой машине в момент установки** —
+на изолированном от интернета проде это либо
+отдельный шаг подготовки зеркала npm, либо установка не проходит вовсе. У DEB-пакета `bsetup-pushd`
+устанавливать заведомо нечего, кроме файлов из самого пакета (NFR-28).
+
+Что делают maintainer-скрипты:
+
+| Скрипт | Аргумент dpkg | Действие |
+|---|---|---|
+| `postinst` | `configure` | заводит системного пользователя `bsetup-pushd`, ставит группу и права `0640` конфигурациям, создаёт `/var/lib/bsetup-pushd` и `/var/log/bsetup-pushd`, делает `daemon-reload` и `try-restart`, печатает инструкцию про ключ |
+| `prerm` | `remove`, `deconfigure` | останавливает сервис; на `upgrade` не трогает его вовсе |
+| `postrm` | `remove` | снимает автозапуск и делает `daemon-reload`; данные остаются на месте |
+| `postrm` | `purge` | удаляет `/var/lib/bsetup-pushd` и `/var/log/bsetup-pushd`; conffiles вычищает сам dpkg |
+
+Сервис при установке **не включается и не запускается** — [ADR-0031](adr/0031-package-does-not-start-the-service.md).
+Ключ подписи `postinst` не генерирует и никуда не подставляет: в топологии bitrix-env ключ портала
+уже задан переменной `BX_PUSH_SECURITY_KEY`, которую выставляет сам bitrix-env (раздел 6.2), и
+случайное значение, молча дописанное поверх пустого `security.key`, либо было бы тут же перекрыто
+(без вреда, но и без смысла), либо — при установке без bitrix-env — тихо создало бы работающий, но
+ни с одним порталом не совпадающий ключ: сервер стартовал бы и отвечал `4010`/`4021` на все подписи
+без единого сообщения о причине. Вместо этого `postinst` печатает в вывод инструкцию: задать
+`security.key` в `/etc/bsetup-pushd/config.toml` вручную либо выставить
+`BSPUSH_SECURITY_KEY`/`BX_PUSH_SECURITY_KEY` в `/etc/default/bsetup-pushd`, после чего включить
+сервис самому. Сам конфиг `postinst` не правит — `config.toml` conffile, а Debian Policy §10.7.3
+запрещает maintainer-скриптам его редактировать. Это ровно поведение, которое требует
 [ADR-0006](adr/0006-require-signing-key.md): процесс с пустым `security.key` и без единого
 `[[tenant]]` не стартует, `ExecStartPre` отказывает юнитом с понятным логом ещё до попытки слушать
 порт — забытый ключ обнаруживается сразу, а не первым нерабочим запросом клиента.
+
+Учётная запись `bsetup-pushd` при удалении и вычистке не удаляется: за ней могут остаться файлы вне
+каталогов пакета, а освобождённый uid достался бы вместе с ними следующему системному пользователю.
 
 `logrotate`-шаблон применяется только когда администратор сам включил файловый sink логов:
 
 ```
 # /etc/logrotate.d/bsetup-pushd
+#
+# Применяется только когда администратор сам включил файловый sink логов: по
+# умолчанию логи идут в stdout и уходят в journald, где ротацией занимается
+# сам journald.
+#
+# copytruncate, а не сигнал в postrotate: сервер не переоткрывает файл лога по
+# сигналу, поэтому безопаснее мириться с секундной гонкой на подрезании, чем
+# заводить обработчик SIGHUP ради пути, который по умолчанию не используется.
 /var/log/bsetup-pushd/*.log {
     daily
     rotate 14
@@ -387,11 +482,36 @@ Policy §10.7.3 запрещает maintainer-скриптам его редак
 хендлер `SIGHUP`. Дефолтный путь (stdout → journald) от этой гонки свободен вовсе, поэтому он и
 выбран умолчанием.
 
+### 4.1. Сборка пакетов
+
+```bash
+make package/deb                 # четыре пакета в dist/
+make package/deb PKG_VERSION=1.2.0
+```
+
+Цель кросс-собирает статический бинарь под каждую архитектуру и запечатывает дерево пакета
+`dpkg-deb`; исходного пакета Debian (`.dsc`) не появляется — почему, разобрано в
+[ADR-0030](adr/0030-deb-from-staged-tree.md). `dpkg-deb` берётся из системы, а на машине без него
+(macOS) — из контейнера того же дистрибутива, для которого собирается пакет: другого внешнего
+инструмента сборка не требует.
+
 Один и тот же бинарный артефакт годится для Debian 12 и 13 — у него нет динамических зависимостей,
-которые могли бы разойтись между `bookworm` и `trixie`. Пакеты собираются как два `.deb` из одного
-исходника (`dpkg-buildpackage` с разным `debian/changelog` на дистрибутив), различаются только
-номером ревизии: `bsetup-pushd_1.0.0-1~bookworm1_amd64.deb` и `bsetup-pushd_1.0.0-1~trixie1_amd64.deb`,
-плюс `arm64` для обоих. RPM для el9 пока не делаем.
+которые могли бы разойтись между `bookworm` и `trixie`. Пакеты различаются только ревизией, несущей
+кодовое имя дистрибутива:
+
+```
+dist/bsetup-pushd_1.0.0-1~bookworm1_amd64.deb
+dist/bsetup-pushd_1.0.0-1~bookworm1_arm64.deb
+dist/bsetup-pushd_1.0.0-1~trixie1_amd64.deb
+dist/bsetup-pushd_1.0.0-1~trixie1_arm64.deb
+```
+
+Та же строка вшивается в бинарь через `-ldflags`, поэтому `bsetup-pushd version` на машине печатает
+ровно версию установленного пакета. Порядок сортировки версий dpkg делает апгрейд дистрибутива
+безболезненным: `~` сортируется раньше пустоты, а `bookworm` — раньше `trixie`, значит пакет trixie
+старше пакета bookworm той же версии.
+
+RPM для el9 пока не делаем.
 
 ## 5. Интеграция с nginx
 
