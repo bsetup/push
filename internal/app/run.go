@@ -134,7 +134,7 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	// Служебный слушатель собирается вместе с остальными и до открытия портов:
 	// неразбираемая сеть в observability.pprof_allow — отказ при старте, а не
 	// профилировщик, открытый всем (ADR-0015).
-	observabilityHandler, err := newObservability(cfg.Observability, metrics,
+	observer, err := newObservability(cfg.Observability, metrics,
 		ports{store: st, bus: bs, presence: pr}, logger)
 	if err != nil {
 		return err
@@ -175,13 +175,14 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	defer stopBackground()
 
 	workers := startBackground(background, backgroundDeps{
-		cfg:     cfg,
-		core:    core,
-		store:   st,
-		process: process,
-		tenants: tenants,
-		metrics: metrics,
-		logger:  logger,
+		cfg:      cfg,
+		core:     core,
+		store:    st,
+		process:  process,
+		tenants:  tenants,
+		metrics:  metrics,
+		observer: observer,
+		logger:   logger,
 	})
 
 	// Контекст запросов отменяется на остановке — после паузы shutdown_delay:
@@ -196,7 +197,7 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	servers := make([]*http.Server, 0, len(listeners)+1)
 	serveErr := make(chan error, len(listeners)+1)
 	if serviceListener != nil {
-		srv := newObservabilityServer(cfg, logger, observabilityHandler)
+		srv := newObservabilityServer(cfg, logger, observer)
 		servers = append(servers, srv)
 		logger.Info("служебный слушатель поднят",
 			slog.String("address", serviceListener.Addr().String()),

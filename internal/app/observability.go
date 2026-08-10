@@ -54,18 +54,42 @@ type ports struct {
 	presence pinger
 }
 
-// observability — обработчик служебного слушателя.
+// probeInterval — период фоновой проверки драйверов. Метрика доступности обязана
+// жить и там, где /readyz никто не опрашивает: установка с systemd и Prometheus,
+// но без балансировщика, иначе видела бы вечные нули и читала их как «всё
+// недоступно». Своего ключа конфигурации у периода нет — на наблюдаемое клиентом
+// поведение он не влияет.
+const probeInterval = 30 * time.Second
+
+// observability — служебный слушатель: обработчик его путей и проверка портов.
 type observability struct {
+	mux     *http.ServeMux
 	metrics *stats.Metrics
 	ports   ports
 	log     *slog.Logger
+}
+
+// ServeHTTP отдаёт запрос своему маршрутизатору. Тип отвечает и за обработчик, и
+// за фоновую проверку: спрашивают они одно и то же, и разводить их по разным
+// сущностям значило бы завести два места, где решается, что такое «доступен».
+func (o *observability) ServeHTTP(w http.ResponseWriter, r *http.Request) { o.mux.ServeHTTP(w, r) }
+
+// probe опрашивает все три порта и отражает результат в метриках. Вызывается
+// фоновым циклом; тот же обход делает и /readyz на каждый запрос.
+func (o *observability) probe(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+
+	o.check(ctx, stats.DriverStore, o.ports.store)
+	o.check(ctx, stats.DriverBus, o.ports.bus)
+	o.check(ctx, stats.DriverPresence, o.ports.presence)
 }
 
 // newObservability собирает обработчик служебного слушателя. Ошибку он
 // возвращает ради pprof: список разрешённых сетей разбирается здесь же
 // (ADR-0015), и неразбираемая запись — отказ при старте, а не открытый всем
 // профилировщик.
-func newObservability(cfg config.Observability, m *stats.Metrics, p ports, logger *slog.Logger) (http.Handler, error) {
+func newObservability(cfg config.Observability, m *stats.Metrics, p ports, logger *slog.Logger) (*observability, error) {
 	o := &observability{metrics: m, ports: p, log: logger}
 	if o.log == nil {
 		o.log = slog.Default()
@@ -81,7 +105,8 @@ func newObservability(cfg config.Observability, m *stats.Metrics, p ports, logge
 	if err := o.registerPprof(mux, cfg); err != nil {
 		return nil, err
 	}
-	return mux, nil
+	o.mux = mux
+	return o, nil
 }
 
 // healthz отвечает, пока процесс жив, и драйверов не касается вовсе. Разница с

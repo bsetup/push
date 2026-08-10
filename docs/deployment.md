@@ -699,7 +699,7 @@ bitrix-env `BSPUSH_SECURITY_KEY` не выставляется, поэтому �
 | `bsetup_push_store_op_duration_seconds{op}` | histogram | задержка `next_id`/`append`/`since`/`last_id` | растёт p99 — деградация Store |
 | `bsetup_push_writer_buffer_overflow_total` | counter | соединений закрыто из-за переполнения буфера писателя ([ADR-0005](adr/0005-slow-client.md)) | рост — медленная сеть/клиенты |
 | `bsetup_push_bus_disconnect_total` | counter | разрывы Bus | рост — недоступен Redis-шина, межинстансная доставка деградировала |
-| `bsetup_push_driver_up{driver}` | gauge (0/1) | доступность `store`/`bus`/`presence` по последней проверке `/readyz` | `0` у `store` — узел неготов; `0` у `bus`/`presence` — деградация без вывода из ротации ([ADR-0027](adr/0027-readiness-follows-store.md)) |
+| `bsetup_push_driver_up{driver}` | gauge (0/1) | доступность `store`/`bus`/`presence` по последней проверке — фоновой (раз в 30 секунд) или по запросу `/readyz` | `0` у `store` — узел неготов; `0` у `bus`/`presence` — деградация без вывода из ротации ([ADR-0027](adr/0027-readiness-follows-store.md)) |
 | `bsetup_push_driver_errors_total{driver,op}` | counter | отказы драйверов по операциям: `store` (`next_id`, `append`, `since`, `last_id`, `gc`, `ping`), `bus` (`publish`, `subscribe`, `ping`), `presence` (`touch`, `online`, `publish_stats`, `processes`, `ping`), `tenants` (`reload`) | любой устойчивый рост — драйвер отвечает не всегда |
 | `bsetup_push_websocket_errors_total{op}` | counter | отказы WebSocket по стадиям: `upgrade`, `write`, `close`, `encode` | рост `write` — клиенты перестают читать; рост `upgrade` — несовместимый клиент или прокси |
 | `bsetup_push_tenant_rejected_total{code}` | counter | отказы `4025`/`4036` | рост — рассинхрон `Host`/`clientId` арендатора |

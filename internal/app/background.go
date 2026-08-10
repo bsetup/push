@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"time"
 
 	"bsetup-push/internal/config"
 	"bsetup-push/internal/push"
@@ -19,18 +20,19 @@ import (
 // backgroundDeps — всё, что нужно фоновым циклам. Структурой, а не семью
 // позиционными параметрами: перепутать соседние ничего не стоило бы.
 type backgroundDeps struct {
-	cfg     config.Config
-	core    *push.Core
-	store   store
-	process *stats.Process
-	tenants *tenant.Registry
-	metrics *stats.Metrics
-	logger  *slog.Logger
+	cfg      config.Config
+	core     *push.Core
+	store    store
+	process  *stats.Process
+	tenants  *tenant.Registry
+	metrics  *stats.Metrics
+	observer *observability
+	logger   *slog.Logger
 }
 
-// startBackground запускает фоновые циклы: приём с шины, сборку мусора,
-// публикацию записи процесса и — когда арендаторы приходят из БД — их
-// перезагрузку. Все живут переданным контекстом, чтобы останавливаться и при
+// startBackground запускает фоновые циклы: приём с шины, сборку мусора, проверку
+// доступности драйверов, публикацию записи процесса и — когда арендаторы
+// приходят из БД — их перезагрузку. Все живут переданным контекстом, чтобы останавливаться и при
 // плановом сигнале, и при отказе слушателя.
 func startBackground(ctx context.Context, d backgroundDeps) *sync.WaitGroup {
 	var workers sync.WaitGroup
@@ -49,6 +51,7 @@ func startBackground(ctx context.Context, d backgroundDeps) *sync.WaitGroup {
 		}
 	})
 	run(func() { collectGarbage(ctx, d.store, gcInterval, d.metrics, d.logger) })
+	run(func() { probeDrivers(ctx, d.observer) })
 	run(func() {
 		publishStats(ctx, d.process, d.cfg.Limits.OnlineTTL.Duration(), d.logger)
 	})
@@ -58,4 +61,25 @@ func startBackground(ctx context.Context, d backgroundDeps) *sync.WaitGroup {
 		})
 	}
 	return &workers
+}
+
+// probeDrivers держит метрику доступности драйверов свежей. Первая проверка
+// идёт сразу: до неё gauge стоят нулями, и снимок метрик, сделанный раньше
+// первого тика, читался бы как «все порты недоступны».
+func probeDrivers(ctx context.Context, o *observability) {
+	if o == nil {
+		return
+	}
+	o.probe(ctx)
+
+	ticker := time.NewTicker(probeInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			o.probe(ctx)
+		}
+	}
 }

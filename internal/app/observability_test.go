@@ -346,3 +346,27 @@ func scrapeHandler(t *testing.T, m *stats.Metrics) string {
 	m.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 	return rec.Body.String()
 }
+
+// Доступность драйверов обязана быть видна в /metrics и без внешнего опроса
+// готовности: установка, где /readyz никто не дёргает (systemd плюс Prometheus,
+// без балансировщика), иначе видела бы вечные нули и читала их как «всё
+// недоступно». Первая проверка идёт при старте, дальше — фоновым циклом.
+func TestDriverAvailabilityIsVisibleWithoutReadinessProbe(t *testing.T) {
+	out := &syncBuffer{}
+	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), nil, out)
+	defer cancel()
+	waitStarted(t, out)
+
+	address := observabilityAddress(t, out)
+	require.Eventuallyf(t, func() bool {
+		return strings.Contains(scrapeMetrics(t, address), `bsetup_push_driver_up{driver="store"} 1`)
+	}, 3*time.Second, 20*time.Millisecond,
+		"доступность хранилища обязана попадать в метрики сама, без запроса /readyz")
+
+	body := scrapeMetrics(t, address)
+	assert.Containsf(t, body, `bsetup_push_driver_up{driver="bus"} 1`, "то же и для шины")
+	assert.Containsf(t, body, `bsetup_push_driver_up{driver="presence"} 1`, "то же и для присутствия")
+
+	cancel()
+	require.NoError(t, waitDone(t, done))
+}
