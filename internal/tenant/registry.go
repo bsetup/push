@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -36,6 +37,12 @@ type snapshot struct {
 	single     *Tenant
 	byClientID map[string]*Tenant
 	byHost     map[string]*Tenant
+
+	// list — весь союз источников в порядке идентификатора. Резолюция им не
+	// пользуется вовсе: он нужен перечислению (FR-50), а по картам признаков
+	// перечислить нельзя — арендатор без clientId и без hosts не лежит ни в
+	// одной из них.
+	list []Tenant
 }
 
 // Registry — снимок арендаторов из всех источников с резолюцией по clientId и
@@ -153,7 +160,23 @@ func (r *Registry) build(loaded []Tenant) (*snapshot, error) {
 	if len(loaded) == 1 {
 		snap.single = &loaded[0]
 	}
+	// Список сортируется копией: указатели снимка смотрят в loaded, и
+	// перестановка его элементов увела бы резолюцию к чужому арендатору.
+	snap.list = slices.Clone(loaded)
+	slices.SortFunc(snap.list, func(a, b Tenant) int { return strings.Compare(a.ID, b.ID) })
 	return snap, nil
+}
+
+// All — весь союз источников в порядке идентификатора: список арендаторов
+// подкоманды inspect (FR-50). Отдаёт копии, а не указатели снимка: у читателя
+// нет причин править действующий арендатор, а у правки не было бы ни
+// блокировки, ни срока жизни.
+func (r *Registry) All() []Tenant {
+	snap := r.snap.Load()
+	if snap == nil {
+		return nil
+	}
+	return slices.Clone(snap.list)
 }
 
 // Resolve определяет арендатора запроса: clientId из query, иначе заголовок

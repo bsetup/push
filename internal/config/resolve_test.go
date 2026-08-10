@@ -1,0 +1,68 @@
+package config
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// FR-49: итоговый набор — это то, откуда процесс будет читать и куда писать.
+// Драйвер, строкой подключения не пользующийся, отдаёт её пустой: адрес,
+// оставшийся в файле от прошлой конфигурации, иначе читался бы как
+// действующий.
+func TestResolvedSourcesDropUnusedDSN(t *testing.T) {
+	cfg := Config{
+		Server:   Server{Mode: ModeStandalone},
+		Store:    Driver{Name: DriverMemory, DSN: "/var/lib/старое.db"},
+		Bus:      Driver{Name: DriverLocal},
+		Presence: Driver{Name: DriverMemory},
+		Tenants:  Tenants{Source: TenantSourceConfig, DSN: "bs:s3cr3t@tcp(db:3306)/push"},
+	}
+
+	sources := cfg.ResolvedSources()
+
+	require.Lenf(t, sources, 4, "итоговый набор — три порта и источник арендаторов: %+v", sources)
+	assert.Emptyf(t, sources[0].DSN, "memory-хранилище строкой подключения не пользуется: %+v", sources[0])
+	assert.Emptyf(t, sources[3].DSN, "source = config означает, что база арендаторов не открывается: %+v", sources[3])
+}
+
+// Адрес действующего драйвера печатается, но без пароля (NFR-22).
+func TestResolvedSourcesRedactDSN(t *testing.T) {
+	cfg := Config{
+		Server:   Server{Mode: ModeCluster},
+		Store:    Driver{Name: DriverRedis, DSN: "redis://bs:s3cr3t@10.0.0.1:6379/0"},
+		Bus:      Driver{Name: DriverRedis, DSN: "redis://bs:s3cr3t@10.0.0.1:6379/0"},
+		Presence: Driver{Name: DriverSQL, DSN: "bs:s3cr3t@tcp(db:3306)/push"},
+		Tenants:  Tenants{Source: TenantSourceBoth, DSN: "bs:s3cr3t@tcp(db:3306)/push"},
+	}
+
+	sources := cfg.ResolvedSources()
+
+	for _, s := range sources {
+		assert.NotEmptyf(t, s.DSN, "у источника %q адрес обязан печататься: %+v", s.Label, s)
+		assert.NotContainsf(t, s.DSN, "s3cr3t", "пароль обязан быть скрыт у источника %q: %+v", s.Label, s)
+	}
+}
+
+// Порядок и подписи фиксированы: вывод config читают глазами, и переставленные
+// строки означали бы, что его нельзя сравнить с выводом соседнего узла.
+func TestResolvedSourcesKeepOrder(t *testing.T) {
+	cfg := Config{
+		Store:    Driver{Name: DriverSQLite, DSN: "/var/lib/push.db"},
+		Bus:      Driver{Name: DriverLocal},
+		Presence: Driver{Name: DriverMemory},
+		Tenants:  Tenants{Source: TenantSourceConfig},
+	}
+
+	sources := cfg.ResolvedSources()
+
+	labels := make([]string, 0, len(sources))
+	names := make([]string, 0, len(sources))
+	for _, s := range sources {
+		labels = append(labels, s.Label)
+		names = append(names, s.Name)
+	}
+	assert.Equalf(t, []string{"store", "bus", "presence", "арендаторы"}, labels, "подписи источников")
+	assert.Equalf(t, []string{DriverSQLite, DriverLocal, DriverMemory, TenantSourceConfig}, names, "имена источников")
+}

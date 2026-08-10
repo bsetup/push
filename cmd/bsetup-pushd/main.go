@@ -35,6 +35,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "config":
 		return cmdConfig(args[1:], stdout, stderr)
+	case "inspect":
+		return cmdInspect(args[1:], stdout, stderr)
 	case "serve":
 		return cmdServe(args[1:], stdout, stderr)
 	default:
@@ -47,19 +49,27 @@ func run(args []string, stdout, stderr io.Writer) int {
 func usage(w io.Writer) {
 	fmt.Fprint(w, `использование: bsetup-pushd <подкоманда> [флаги]
 
-  serve   -config <файл>   запустить сервер
-  config  -config <файл>   разобрать и провалидировать конфигурацию без запуска
-  version                  показать версию сборки
+  serve    -config <файл>   запустить сервер
+  inspect  -config <файл>   показать состояние: канал, историю, присутствие,
+                            живые процессы, арендаторов (только чтение)
+  config   -config <файл>   разобрать и провалидировать конфигурацию без запуска
+  version                   показать версию сборки
 `)
+}
+
+// newFlagSet заводит набор флагов подкоманды с общим для всех -config.
+// Остальные флаги подкоманда добавляет сама — до разбора.
+func newFlagSet(name string, stderr io.Writer) (*flag.FlagSet, *string) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	return fs, fs.String("config", "", "путь к TOML-файлу конфигурации")
 }
 
 // loadConfig разбирает флаги подкоманды и конфигурацию. Предупреждения
 // валидатора печатаются здесь — они обязаны быть видны и в config, и при
 // отказе; при успешном разборе их же получает лог serve.
-func loadConfig(name string, args []string, stderr io.Writer) (config.Config, []string, bool) {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	path := fs.String("config", "", "путь к TOML-файлу конфигурации")
+func loadConfig(fs *flag.FlagSet, path *string, args []string, stderr io.Writer) (config.Config, []string, bool) {
+	name := fs.Name()
 	if err := fs.Parse(args); err != nil {
 		return config.Config{}, nil, false
 	}
@@ -82,24 +92,11 @@ func printWarnings(w io.Writer, warnings []string) {
 	}
 }
 
-// cmdConfig — FR-49 в базовой форме: разбор и валидация без сети, печать
-// выбранного пресета и итогового набора драйверов. Полная форма (все
-// источники конфигурации) — в шаге 14.
-func cmdConfig(args []string, stdout, stderr io.Writer) int {
-	cfg, warnings, ok := loadConfig("config", args, stderr)
-	if !ok {
-		return 1
-	}
-	printWarnings(stderr, warnings)
-	fmt.Fprintf(stdout, "конфигурация корректна\nрежим: %s\nstore: %s\nbus: %s\npresence: %s\n",
-		cfg.Server.Mode, cfg.Store.Name, cfg.Bus.Name, cfg.Presence.Name)
-	return 0
-}
-
 // cmdServe — то же, что config, плюс запуск: предупреждения уходят в лог
 // внутри app.Run, сигналы и graceful shutdown — там же.
 func cmdServe(args []string, stdout, stderr io.Writer) int {
-	cfg, warnings, ok := loadConfig("serve", args, stderr)
+	fs, path := newFlagSet("serve", stderr)
+	cfg, warnings, ok := loadConfig(fs, path, args, stderr)
 	if !ok {
 		return 1
 	}
