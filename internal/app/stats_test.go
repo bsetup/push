@@ -43,6 +43,8 @@ routes = ["stat", "pub"]
 [log]
 level = "info"
 format = "json"
+[observability]
+address = "127.0.0.1:0"
 `
 	cfg, _, err := config.Parse([]byte(src), func(string) (string, bool) { return "", false })
 	require.NoErrorf(t, err, "тестовый конфиг обязан быть валидным")

@@ -21,6 +21,10 @@ func NewBus() *Bus { return &Bus{} }
 // Close существует ради единообразия драйверов.
 func (b *Bus) Close() error { return nil }
 
+// Ping отвечает на вопрос /readyz о доступности порта: локальная шина
+// недоступной не бывает.
+func (b *Bus) Ping(context.Context) error { return nil }
+
 // Publish принимает конверт и не делает с ним ничего.
 func (b *Bus) Publish(ctx context.Context, _ push.Envelope) error { return ctx.Err() }
 

@@ -99,6 +99,12 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 			return
 		}
 		if tenantErr != nil {
+			// Отказ резолюции считается здесь, а не в общей точке отображения:
+			// код там один на все отказы, а тревога поднимается именно на
+			// рассинхроне Host/clientId портала (FR-45, NFR-16).
+			if code, ok := protocol.CodeOf(tenantErr); ok {
+				s.metrics.TenantRejected(int(code))
+			}
 			s.fail(w, log, tenantErr)
 			return
 		}
@@ -129,13 +135,31 @@ func (s *Server) checkPayload(w http.ResponseWriter, r *http.Request, log *slog.
 		// оставленный в сокете хвост сбил бы разбор следующего запроса на том
 		// же keep-alive (docs/compatibility.md §5.1).
 		w.Header().Set(headerConnection, "close")
-		log.Warn("тело запроса больше предела",
-			slog.String("route", sp.name), slog.Int64("bytes", r.ContentLength), slog.Int64("limit", limit))
+		if !diagnostic(r, tn) {
+			log.Warn("тело запроса больше предела",
+				slog.String("route", sp.name), slog.Int64("bytes", r.ContentLength), slog.Int64("limit", limit))
+		}
 		writeText(w, http.StatusRequestEntityTooLarge, "")
 		return false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	return true
+}
+
+// diagnostic отвечает, предъявил ли запрос диагностический ключ: подписан ли им
+// CHANNEL_ID (FR-53, docs/configuration.md §5). Единственный эффект пометки —
+// подавление записи в лог об отказе по размеру тела, поэтому и спрашивается она
+// только на этом пути: нагрузочный стенд не должен засорять журнал, а сам отказ
+// остаётся отказом.
+//
+// Оригинал сверял query-параметр testKey с config.debug.testConnectionKey
+// (routing.js:313-314); у нас пометку даёт подпись, а не значение в query, —
+// параметр testKey принимается и игнорируется (docs/compatibility.md §2.1).
+func diagnostic(r *http.Request, tn *tenant.Tenant) bool {
+	if tn == nil {
+		return false
+	}
+	return tn.Verifier().Diagnostic(r.URL.Query().Get(paramChannelID))
 }
 
 // rejectProtocolV5 отвергает запрос с признаками пятой версии протокола
@@ -154,6 +178,7 @@ func (s *Server) rejectProtocolV5(w http.ResponseWriter, r *http.Request, log *s
 		return false
 	}
 
+	s.metrics.ProtocolV5Rejected()
 	log.Warn("отклонён запрос протокола v5",
 		slog.String("route", sp.name), slog.String("client", clientKey(client)), slog.String("marker", marker))
 	writeCode(w, protocol.CodeProtocolV5NotSupported)

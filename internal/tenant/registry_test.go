@@ -2,6 +2,9 @@ package tenant
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha1" //nolint:gosec // G505: HMAC-SHA1 — алгоритм подписи протокола Bitrix (FR-04), не выбор проекта
+	"encoding/hex"
 	"sync"
 	"testing"
 
@@ -268,4 +271,52 @@ func TestResolveDuringReloadIsRaceFree(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+}
+
+// Диагностический ключ общий для всех арендаторов и приходит из [security], а
+// не из записи арендатора (FR-53, docs/configuration.md §5): им подписывают
+// нагрузочный стенд, и заводить его каждому порталу отдельно незачем.
+func TestDiagnosticKeyReachesEveryTenantVerifier(t *testing.T) {
+	const diagKey = "диагностический ключ стенда"
+	reg := FromConfig(config.Config{
+		Security: config.Security{Key: "ключ по умолчанию", Algo: "sha1", TestKey: diagKey},
+		TenantList: []config.Tenant{
+			{ID: "portal-a", Key: "ключ портала A", ClientID: "a", Enabled: true},
+			{ID: "portal-b", Key: "ключ портала B", ClientID: "b", Enabled: true},
+		},
+	})
+	require.NoErrorf(t, reg.Reload(t.Context()), "реестр обязан загружаться")
+
+	for _, clientID := range []string{"a", "b"} {
+		tn, err := reg.Resolve(t.Context(), clientID, "")
+		require.NoErrorf(t, err, "арендатор %q обязан резолвиться", clientID)
+
+		signed := diagChannel(t, diagKey)
+		_, err = tn.Verifier().ParseChannelID(signed, true)
+		require.NoErrorf(t, err, "подпись диагностическим ключом обязана приниматься у арендатора %q", clientID)
+		require.Truef(t, tn.Verifier().Diagnostic(signed),
+			"запрос арендатора %q, подписанный диагностическим ключом, обязан помечаться", clientID)
+	}
+}
+
+// Без security.test_key механизм выключен: подпись, сделанная им, не сходится.
+func TestDiagnosticKeyAbsentWhenNotConfigured(t *testing.T) {
+	const diagKey = "диагностический ключ стенда"
+	reg := FromConfig(config.Config{Security: config.Security{Key: "ключ по умолчанию", Algo: "sha1"}})
+	require.NoErrorf(t, reg.Reload(t.Context()), "реестр обязан загружаться")
+
+	tn, err := reg.Resolve(t.Context(), "", "")
+	require.NoErrorf(t, err, "единственный арендатор обязан резолвиться")
+
+	_, err = tn.Verifier().ParseChannelID(diagChannel(t, diagKey), true)
+	require.Errorf(t, err, "без заданного ключа его подпись сходиться не должна")
+}
+
+// diagChannel — CHANNEL_ID приватного канала, подписанный ключом key (схема №1).
+func diagChannel(t *testing.T, key string) string {
+	t.Helper()
+	const id = "53579c023fc34a1fe22cb57a74ef5ae7"
+	mac := hmac.New(sha1.New, []byte(key))
+	mac.Write([]byte(id))
+	return id + "." + hex.EncodeToString(mac.Sum(nil))
 }

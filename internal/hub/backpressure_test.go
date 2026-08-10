@@ -42,6 +42,44 @@ func TestSlowSubscriberIsClosedAloneOnBufferOverflow(t *testing.T) {
 	}
 }
 
+// Переполнение буфера писателя обязано быть видно не только логом: график
+// «медленные клиенты отваливаются» строится по счётчику, а не по гревшемуся
+// логу (NFR-13, NFR-16, ADR-0005).
+func TestBufferOverflowIsCounted(t *testing.T) {
+	const buffer = 1
+	m := &countingMetrics{}
+	h := New(Options{Buffer: buffer, Metrics: m})
+	rcpt := []channel.Ref{privateRef(t, privA)}
+
+	slow := h.Add(tenantA, rcpt, noLimit)
+	for range buffer + 2 {
+		h.Broadcast(tenantA, rcpt, message("никто не читает"))
+	}
+
+	require.Eventuallyf(t, func() bool { return slow.Reason() == ReasonOverflow }, time.Second, time.Millisecond,
+		"тесту нужно закрытое переполнением соединение")
+	assert.Equalf(t, 1, m.overflows(), "закрытие по переполнению буфера обязано увеличивать счётчик ровно один раз")
+}
+
+// countingMetrics — счётчик случая: реестр обязан сообщать о переполнении
+// наружу, а не хранить его в себе.
+type countingMetrics struct {
+	mu    sync.Mutex
+	count int
+}
+
+func (m *countingMetrics) WriterOverflow() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.count++
+}
+
+func (m *countingMetrics) overflows() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.count
+}
+
 // Лимит связей канала вытесняет самую старую связь, а новое соединение
 // принимается всегда (FR-35). Клиенту вытеснение видно кодом 4029.
 func TestOldestConnectionOfPublicChannelIsEvicted(t *testing.T) {

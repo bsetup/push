@@ -81,6 +81,10 @@ func NewPresence(o PresenceOptions) *Presence {
 // порт, не зная, есть ли за ним соединение.
 func (p *Presence) Close() error { return nil }
 
+// Ping отвечает на вопрос /readyz о доступности порта: присутствие в памяти
+// недоступным не бывает.
+func (p *Presence) Ping(context.Context) error { return nil }
+
 // Touch помечает обе части каждого канала подписки (ADR-0009, FR-39).
 func (p *Presence) Touch(ctx context.Context, tenant string, rcpt []channel.Ref) error {
 	if err := ctx.Err(); err != nil {

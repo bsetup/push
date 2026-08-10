@@ -72,3 +72,11 @@ func mustChannelID(t *testing.T, hexID string) channel.ID {
 	require.NoError(t, err)
 	return id
 }
+
+// Драйверы в памяти доступны всегда: недоступным такой порт не бывает вовсе,
+// и /readyz обязан говорить именно это, а не «проверить нечем» (NFR-17).
+func TestMemoryDriversReportThemselvesAvailable(t *testing.T) {
+	require.NoErrorf(t, NewStore(StoreOptions{}).Ping(t.Context()), "хранилище в памяти доступно всегда")
+	require.NoErrorf(t, NewBus().Ping(t.Context()), "шина в памяти доступна всегда")
+	require.NoErrorf(t, NewPresence(PresenceOptions{}).Ping(t.Context()), "присутствие в памяти доступно всегда")
+}

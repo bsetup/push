@@ -1,0 +1,153 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"bsetup-push/internal/config"
+	"bsetup-push/internal/stats"
+)
+
+// Служебный слушатель процесса: метрики, здоровье и готовность. Живёт на
+// отдельном адресе, а не на одном из [[listener]], сознательно: маршруты
+// sub/pub/rest/stat — внешний контракт, который nginx проксирует наружу, а эти
+// три — внутренняя поверхность эксплуатации (docs/deployment.md §8).
+
+const (
+	pathMetrics = "/metrics"
+	pathHealthz = "/healthz"
+	pathReadyz  = "/readyz"
+)
+
+// probeTimeout — предел одной проверки готовности. Ключа конфигурации у него
+// нет: значение задаёт не эксплуатант, а смысл ответа — балансировщик, ждущий
+// /readyz дольше пары секунд, всё равно считает узел мёртвым по своему
+// таймауту.
+const probeTimeout = 2 * time.Second
+
+// probeOp — имя операции в счётчике отказов драйверов.
+const probeOp = "ping"
+
+// observabilityWriteTimeout — предел записи ответа служебного слушателя.
+// Здесь он уместен, в отличие от [[listener]], где убил бы long-polling
+// (docs/architecture.md §8): дампы pprof и выдача метрик конечны, а
+// зависший сборщик метрик не должен держать соединение вечно. Тридцать
+// секунд — с запасом на профиль CPU по умолчанию.
+const observabilityWriteTimeout = 60 * time.Second
+
+// pinger — драйвер глазами проверки готовности: доступен ли он прямо сейчас.
+// Интерфейс объявлен здесь, у потребителя (NFR-08); драйверы удовлетворяют ему
+// структурно, а сам метод входит в интерфейсы портов этого пакета — новый
+// драйвер обязан уметь отвечать на этот вопрос, иначе /readyz молча считал бы
+// его исправным.
+type pinger interface {
+	Ping(ctx context.Context) error
+}
+
+// ports — драйверы трёх портов глазами наблюдаемости.
+type ports struct {
+	store    pinger
+	bus      pinger
+	presence pinger
+}
+
+// observability — обработчик служебного слушателя.
+type observability struct {
+	metrics *stats.Metrics
+	ports   ports
+	log     *slog.Logger
+}
+
+// newObservability собирает обработчик служебного слушателя. Ошибку он
+// возвращает ради pprof: список разрешённых сетей разбирается здесь же
+// (ADR-0015), и неразбираемая запись — отказ при старте, а не открытый всем
+// профилировщик.
+func newObservability(cfg config.Observability, m *stats.Metrics, p ports, logger *slog.Logger) (http.Handler, error) {
+	o := &observability{metrics: m, ports: p, log: logger}
+	if o.log == nil {
+		o.log = slog.Default()
+	}
+
+	// http.ServeMux здесь уместен, в отличие от маршрутов внешнего контракта:
+	// пути служебные, наши собственные, и воспроизводить на них правила
+	// сопоставления оригинала незачем (docs/compatibility.md §1.2).
+	mux := http.NewServeMux()
+	mux.Handle(pathMetrics, m.Handler())
+	mux.HandleFunc(pathHealthz, o.healthz)
+	mux.HandleFunc(pathReadyz, o.readyz)
+	if err := o.registerPprof(mux, cfg); err != nil {
+		return nil, err
+	}
+	return mux, nil
+}
+
+// healthz отвечает, пока процесс жив, и драйверов не касается вовсе. Разница с
+// /readyz смысловая (NFR-17): перезапуск процесса из-за недоступной СУБД —
+// это потеря всех живых подписок вдобавок к недоступной истории, а перезапуск
+// и есть то, что делает с неотвечающим /healthz любой супервизор.
+func (o *observability) healthz(w http.ResponseWriter, _ *http.Request) {
+	writePlain(w, http.StatusOK, "ok\n")
+}
+
+// readyz опрашивает драйверы и отвечает, готов ли узел принимать нагрузку.
+// Проверка идёт на каждый запрос, а не по фоновому расписанию: ответ обязан
+// описывать текущее состояние, а не то, каким оно было в конце прошлого тика.
+func (o *observability) readyz(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), probeTimeout)
+	defer cancel()
+
+	// Готовность решает только хранилище: узел с мёртвой шиной или мёртвым
+	// присутствием продолжает обслуживать своих подписчиков, и выводить его из
+	// ротации значило бы отнять у них последний работающий узел (ADR-0027).
+	storeOK := o.check(ctx, stats.DriverStore, o.ports.store)
+	busOK := o.check(ctx, stats.DriverBus, o.ports.bus)
+	presenceOK := o.check(ctx, stats.DriverPresence, o.ports.presence)
+
+	status := http.StatusOK
+	if !storeOK {
+		status = http.StatusServiceUnavailable
+	}
+	// Тело называет порты и их состояние, но не текст ошибки драйвера: в нём
+	// бывает строка подключения с паролем, а /readyz читают снаружи процесса
+	// (NFR-22).
+	writePlain(w, status, fmt.Sprintf("%s: %s\n%s: %s\n%s: %s\n",
+		stats.DriverStore, state(storeOK),
+		stats.DriverBus, state(busOK),
+		stats.DriverPresence, state(presenceOK)))
+}
+
+// check опрашивает один драйвер и отражает результат в метриках: gauge — это
+// состояние, счётчик — событие. Драйвер, моргнувший между двумя опросами, по
+// одному только gauge был бы неотличим от исправного (NFR-13).
+func (o *observability) check(ctx context.Context, name string, p pinger) bool {
+	if p == nil {
+		// Порта нет — проверять нечего. Такой конфигурации не бывает: все три
+		// драйвера собираются до слушателей, и отсутствие любого валит старт.
+		return true
+	}
+	err := p.Ping(ctx)
+	o.metrics.DriverUp(name, err == nil)
+	if err != nil {
+		o.metrics.DriverFailed(name, probeOp)
+		o.log.Error("драйвер недоступен", slog.String("port", name), slog.Any("error", err))
+	}
+	return err == nil
+}
+
+func state(ok bool) string {
+	if ok {
+		return "ok"
+	}
+	return "fail"
+}
+
+// writePlain отдаёт служебный ответ. Заголовков внешнего контракта здесь нет
+// вовсе: эту поверхность читает эксплуатация, а не клиент портала.
+func writePlain(w http.ResponseWriter, status int, body string) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(body))
+}

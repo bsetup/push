@@ -22,6 +22,11 @@ type Default struct {
 	Key    Secret
 	Algo   string
 	Limits config.Limits
+
+	// TestKey — диагностический ключ (FR-53). Общий для всех арендаторов, а не
+	// свой у каждого: им подписывают нагрузочный стенд, и к порталу он
+	// отношения не имеет (docs/configuration.md §5).
+	TestKey Secret
 }
 
 // snapshot — неизменяемый результат одной загрузки; single заполнен, когда
@@ -57,7 +62,12 @@ func FromConfig(cfg config.Config) *Registry {
 // tenants.source ∈ {sql, both} набор собирает DI-корень, а умолчание обязано
 // остаться тем же самым.
 func DefaultFromConfig(cfg config.Config) Default {
-	return Default{Key: Secret(cfg.Security.Key), Algo: cfg.Security.Algo, Limits: cfg.Limits}
+	return Default{
+		Key:     Secret(cfg.Security.Key),
+		Algo:    cfg.Security.Algo,
+		Limits:  cfg.Limits,
+		TestKey: Secret(cfg.Security.TestKey),
+	}
 }
 
 // Reload перечитывает все источники и атомарно подменяет снимок; при любой
@@ -118,7 +128,9 @@ func (r *Registry) build(loaded []Tenant) (*snapshot, error) {
 		if err != nil {
 			return nil, fmt.Errorf("арендатор %q: %w", t.ID, err)
 		}
-		t.verifier = v
+		// Диагностический ключ достаётся каждому арендатору: он общий и живёт
+		// в [security], а не в записи портала (FR-53).
+		t.verifier = v.WithTestKey(r.def.TestKey.Bytes())
 
 		if t.ClientID != "" {
 			if prev := snap.byClientID[t.ClientID]; prev != nil {

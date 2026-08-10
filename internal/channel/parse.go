@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"encoding/hex"
 	"fmt"
 	"regexp"
 	"strings"
@@ -50,6 +51,37 @@ func (v *Verifier) ParseChannelID(raw string, verifySignature bool) ([]Ref, erro
 		refs = append(refs, ref)
 	}
 	return refs, nil
+}
+
+// Diagnostic отвечает, подписан ли хоть один канал списка диагностическим
+// ключом (FR-53). Спрашивается на пути отказа, а не на каждом запросе:
+// единственный эффект пометки — подавление записи в лог о превышении
+// max_payload, и считать её заранее незачем.
+//
+// Грамматика здесь не проверяется: элемент, ей не соответствующий, просто
+// пропускается — решение о самом отказе принимает разбор, а не пометка.
+func (v *Verifier) Diagnostic(raw string) bool {
+	if len(v.test) == 0 || raw == "" {
+		return false
+	}
+	for _, part := range strings.Split(raw, "/") {
+		m := channelRe.FindStringSubmatch(part)
+		if m == nil || m[3] == "" {
+			continue
+		}
+		signed := m[1]
+		if m[2] != "" {
+			signed = m[1] + ":" + m[2]
+		}
+		want, err := hex.DecodeString(m[3])
+		if err != nil {
+			continue
+		}
+		if v.testValid([]byte(signed), want) {
+			return true
+		}
+	}
+	return false
 }
 
 // newRef собирает Ref из hex-групп, уже прошедших грамматику; ошибка здесь

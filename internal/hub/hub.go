@@ -32,15 +32,31 @@ const defaultBuffer = 64
 // переполнение на боевом значении означало бы гонять шестьдесят четыре
 // сообщения ради одного утверждения.
 type Options struct {
-	Buffer int
-	Logger *slog.Logger
+	Buffer  int
+	Metrics Metrics
+	Logger  *slog.Logger
 }
+
+// Metrics — наблюдаемость реестра глазами реестра: единственное, о чём он
+// сообщает наружу, — закрытие соединения переполнением буфера писателя
+// (ADR-0005). Интерфейс объявлен здесь, у потребителя (NFR-08); ведёт метрики
+// internal/stats.
+type Metrics interface {
+	WriterOverflow()
+}
+
+// nopMetrics — метрики, которых нет: реестр собирается и без них, а
+// разыменование nil на каждой доставке стоило бы дороже пустого вызова.
+type nopMetrics struct{}
+
+func (nopMetrics) WriterOverflow() {}
 
 // Hub — реестр соединений.
 type Hub struct {
-	shards [shardCount]shard
-	buffer int
-	log    *slog.Logger
+	shards  [shardCount]shard
+	buffer  int
+	metrics Metrics
+	log     *slog.Logger
 }
 
 // key — ключ реестра. Арендатор входит в ключ, а не в отдельную карту:
@@ -61,9 +77,12 @@ type shard struct {
 }
 
 func New(o Options) *Hub {
-	h := &Hub{buffer: o.Buffer, log: o.Logger}
+	h := &Hub{buffer: o.Buffer, metrics: o.Metrics, log: o.Logger}
 	if h.buffer <= 0 {
 		h.buffer = defaultBuffer
+	}
+	if h.metrics == nil {
+		h.metrics = nopMetrics{}
 	}
 	if h.log == nil {
 		h.log = slog.Default()
@@ -186,71 +205,6 @@ func (h *Hub) detach(c *Conn, ref channel.Ref) {
 		delete(ash.alias, ak)
 	}
 	ash.mu.Unlock()
-}
-
-// Broadcast доставляет сообщение локальным соединениям всех получателей и
-// возвращает число доставок. Список получателей копируется под RLock, а
-// передача идёт уже вне блокировки (NFR-24).
-//
-// Дедупликации нет: сообщение, адресованное и приватному каналу, и его
-// псевдониму, придёт соединению дважды — так же, как дважды приходит в
-// докачке (docs/compatibility.md §1.5). Это воспроизведение, а не недосмотр.
-func (h *Hub) Broadcast(tenant string, rcpt []channel.Ref, msg *pb.OutgoingMessage) int {
-	sent := 0
-	for _, ref := range rcpt {
-		id, ok := h.target(tenant, ref)
-		if !ok {
-			continue
-		}
-
-		sh := h.shardOf(id)
-		sh.mu.RLock()
-		list := slices.Clone(sh.conns[key{tenant: tenant, id: id}])
-		sh.mu.RUnlock()
-
-		for _, c := range list {
-			if h.deliver(c, msg) {
-				sent++
-			}
-		}
-	}
-	return sent
-}
-
-// target — приватный канал получателя. Публичный идентификатор переводится по
-// карте трансляции: сообщение доходит до соединений того приватного канала,
-// псевдонимом которого он объявлен.
-func (h *Hub) target(tenant string, ref channel.Ref) (channel.ID, bool) {
-	if !ref.Private.IsZero() {
-		return ref.Private, true
-	}
-	if !ref.HasPublic {
-		return channel.ID{}, false
-	}
-	sh := h.shardOf(ref.Public)
-	sh.mu.RLock()
-	defer sh.mu.RUnlock()
-	id, ok := sh.alias[key{tenant: tenant, id: ref.Public}]
-	return id, ok
-}
-
-// deliver кладёт сообщение в буфер соединения. Переполнение закрывает
-// соединение вместо неограниченного роста памяти: клиент переподключится и
-// докачает пропущенное по mid (ADR-0005).
-func (h *Hub) deliver(c *Conn, msg *pb.OutgoingMessage) bool {
-	select {
-	case <-c.done:
-		return false
-	default:
-	}
-
-	select {
-	case c.out <- msg:
-		return true
-	default:
-		h.drop(c, ReasonOverflow)
-		return false
-	}
 }
 
 // Channels — число каналов, у которых есть локальные подписчики. Считаются

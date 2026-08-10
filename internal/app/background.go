@@ -1,0 +1,61 @@
+package app
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+
+	"bsetup-push/internal/config"
+	"bsetup-push/internal/push"
+	"bsetup-push/internal/stats"
+	"bsetup-push/internal/tenant"
+)
+
+// Фоновые циклы процесса. Вынесено из run.go по сущности: сборка графа
+// зависимостей и то, что процесс делает по расписанию, — разные заботы
+// (NFR-03). Сами циклы живут рядом со своими предметами: сборка мусора в gc.go,
+// публикация записи процесса в stats.go, перезагрузка арендаторов в tenants.go.
+
+// backgroundDeps — всё, что нужно фоновым циклам. Структурой, а не семью
+// позиционными параметрами: перепутать соседние ничего не стоило бы.
+type backgroundDeps struct {
+	cfg     config.Config
+	core    *push.Core
+	store   store
+	process *stats.Process
+	tenants *tenant.Registry
+	metrics *stats.Metrics
+	logger  *slog.Logger
+}
+
+// startBackground запускает фоновые циклы: приём с шины, сборку мусора,
+// публикацию записи процесса и — когда арендаторы приходят из БД — их
+// перезагрузку. Все живут переданным контекстом, чтобы останавливаться и при
+// плановом сигнале, и при отказе слушателя.
+func startBackground(ctx context.Context, d backgroundDeps) *sync.WaitGroup {
+	var workers sync.WaitGroup
+
+	run := func(loop func()) {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			loop()
+		}()
+	}
+
+	run(func() {
+		if err := d.core.Consume(ctx); err != nil {
+			d.logger.Error("приём с шины прекращён", slog.Any("error", err))
+		}
+	})
+	run(func() { collectGarbage(ctx, d.store, gcInterval, d.metrics, d.logger) })
+	run(func() {
+		publishStats(ctx, d.process, d.cfg.Limits.OnlineTTL.Duration(), d.logger)
+	})
+	if d.cfg.Tenants.Source != config.TenantSourceConfig {
+		run(func() {
+			reloadTenants(ctx, d.tenants, d.cfg.Tenants.ReloadInterval.Duration(), d.metrics, d.logger)
+		})
+	}
+	return &workers
+}

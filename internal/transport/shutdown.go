@@ -1,0 +1,72 @@
+package transport
+
+import (
+	"context"
+	"sync"
+)
+
+// Участие транспорта в остановке процесса: дождаться живых WebSocket-сессий.
+// Всё остальное делает internal/app — закрывает слушатели, рассылает
+// SERVER_RESTART через ядро и отменяет контекст запросов (ADR-0007).
+
+// sessions — учёт живых WebSocket-сессий процесса.
+//
+// sync.WaitGroup здесь не годится: апгрейд поднимает счётчик с нуля из своей
+// горутины, а остановка в это же время ждёт, и по контракту WaitGroup это
+// гонка — детектор её и показывает. Пара «счётчик под мьютексом плюс канал
+// простоя» той же гонки не имеет и умеет ждать с контекстом, чего WaitGroup не
+// умеет вовсе.
+type sessions struct {
+	mu    sync.Mutex
+	count int
+	// idle закрыт, пока сессий нет: ожидание тогда возвращается сразу.
+	idle chan struct{}
+}
+
+func newSessions() *sessions {
+	s := &sessions{idle: make(chan struct{})}
+	close(s.idle)
+	return s
+}
+
+// begin ставит сессию на учёт.
+func (s *sessions) begin() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.count == 0 {
+		s.idle = make(chan struct{})
+	}
+	s.count++
+}
+
+// end снимает сессию с учёта.
+func (s *sessions) end() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.count--
+	if s.count == 0 {
+		close(s.idle)
+	}
+}
+
+// wait ждёт, пока живых сессий не останется, или истечения ctx.
+func (s *sessions) wait(ctx context.Context) error {
+	s.mu.Lock()
+	idle := s.idle
+	s.mu.Unlock()
+
+	select {
+	case <-idle:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// WaitSessions ждёт завершения активных WebSocket-сессий или истечения ctx.
+//
+// Сессии считаются отдельно от запросов, потому что http.Server.Shutdown их не
+// видит: апгрейд перехватывает соединение целиком, и сервер про него больше не
+// знает. Вернуться из остановки раньше, чем писатель отправил кадр закрытия,
+// значит оборвать связь вместо обещанного 1001 (docs/compatibility.md §10).
+func (s *Server) WaitSessions(ctx context.Context) error { return s.sessions.wait(ctx) }

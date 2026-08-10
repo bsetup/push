@@ -1,6 +1,9 @@
 package channel
 
 import (
+	"crypto/hmac"
+	"crypto/sha1" //nolint:gosec // G505: HMAC-SHA1 — алгоритм подписи протокола Bitrix (FR-04), не выбор проекта
+	"encoding/hex"
 	"strings"
 	"testing"
 
@@ -123,4 +126,72 @@ func TestParseChannelIDKeepsOrder(t *testing.T) {
 
 	assert.Equalf(t, labPriv, refs[0].Private.Hex(), "первый канал списка")
 	assert.Equalf(t, other, refs[1].Private.Hex(), "второй канал списка")
+}
+
+// testKeySig — подпись схемы №1 диагностическим ключом (FR-53): HMAC-SHA1 от
+// ASCII-записи идентификатора канала на ключе testKey. Считается тестом
+// независимо от Verifier — иначе он проверял бы реализацию самой собой.
+func testKeySig(t *testing.T, key, data string) string {
+	t.Helper()
+	mac := hmac.New(sha1.New, []byte(key))
+	mac.Write([]byte(data))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// Диагностический ключ принимается наравне с ключом арендатора (FR-53,
+// docs/configuration.md §5): подписанный им CHANNEL_ID проходит проверку, а
+// сам факт такой подписи виден отдельно — по нему подавляется журналирование
+// отказа по размеру тела.
+func TestDiagnosticKeyIsAcceptedAlongsideTenantKey(t *testing.T) {
+	const diagKey = "диагностический ключ стенда"
+	v := labVerifier(t).WithTestKey([]byte(diagKey))
+	signed := labPriv + "." + testKeySig(t, diagKey, labPriv)
+
+	refs, err := v.ParseChannelID(signed, true)
+
+	require.NoErrorf(t, err, "подпись диагностическим ключом обязана приниматься наравне с ключом арендатора")
+	require.Lenf(t, refs, 1, "разбор обязан вернуть один канал")
+	assert.Truef(t, v.Diagnostic(signed), "подпись диагностическим ключом обязана помечать запрос диагностическим")
+}
+
+// Обычная подпись арендатора диагностической не считается: пометка обязана
+// различать боевой трафик и стенд, иначе она бессмысленна.
+func TestTenantSignatureIsNotDiagnostic(t *testing.T) {
+	v := labVerifier(t).WithTestKey([]byte("диагностический ключ стенда"))
+	signed := labPriv + "." + labSigPriv
+
+	refs, err := v.ParseChannelID(signed, true)
+
+	require.NoErrorf(t, err, "подпись арендатора обязана приниматься")
+	require.Lenf(t, refs, 1, "разбор обязан вернуть один канал")
+	assert.Falsef(t, v.Diagnostic(signed), "боевая подпись диагностической не является")
+}
+
+// Без заданного диагностического ключа он не принимается вовсе: пустой
+// security.test_key означает выключенный механизм, а не ключ из пустой строки.
+func TestDiagnosticKeyDisabledWhenNotConfigured(t *testing.T) {
+	const diagKey = "диагностический ключ стенда"
+	v := labVerifier(t)
+	signed := labPriv + "." + testKeySig(t, diagKey, labPriv)
+
+	_, err := v.ParseChannelID(signed, true)
+
+	require.Errorf(t, err, "без заданного диагностического ключа его подпись сходиться не должна")
+	assert.Falsef(t, v.Diagnostic(signed), "выключенный механизм не помечает ничего")
+	assert.Falsef(t, v.Diagnostic(labPriv+"."+labSigPriv), "выключенный механизм не помечает и боевую подпись")
+}
+
+// Пара private:public подписывается тем же диагностическим ключом: её подпись
+// проверяется всегда, вне зависимости от маршрута (FR-06), и стенду нужен тот
+// же путь, что и боевому клиенту.
+func TestDiagnosticKeySignsChannelPair(t *testing.T) {
+	const diagKey = "диагностический ключ стенда"
+	v := labVerifier(t).WithTestKey([]byte(diagKey))
+	pair := labPriv + ":" + labPub + "." + testKeySig(t, diagKey, labPriv+":"+labPub)
+
+	refs, err := v.ParseChannelID(pair, false)
+
+	require.NoErrorf(t, err, "пара, подписанная диагностическим ключом, обязана приниматься")
+	require.Lenf(t, refs, 1, "разбор обязан вернуть один канал")
+	assert.Truef(t, v.Diagnostic(pair), "подпись пары диагностическим ключом тоже помечает запрос")
 }

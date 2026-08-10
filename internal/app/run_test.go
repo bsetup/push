@@ -41,6 +41,8 @@ func (b *syncBuffer) String() string {
 
 // runConfig собирает минимальный работоспособный конфиг шага 1: один
 // слушатель на свободном порту, драйверы без внешних зависимостей, json-лог.
+// Служебный слушатель тоже на свободном порту: умолчание 127.0.0.1:9090 занял
+// бы один и тот же адрес во всех случаях пакета разом.
 func runConfig(t *testing.T, address string) config.Config {
 	t.Helper()
 	src := `
@@ -57,6 +59,8 @@ routes = ["sub"]
 [log]
 level = "info"
 format = "json"
+[observability]
+address = "127.0.0.1:0"
 `
 	cfg, _, err := config.Parse([]byte(src), func(string) (string, bool) { return "", false })
 	require.NoErrorf(t, err, "тестовый конфиг обязан быть валидным")

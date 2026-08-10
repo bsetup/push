@@ -16,6 +16,12 @@ import (
 type Verifier struct {
 	algo func() hash.Hash
 	key  []byte
+
+	// test — диагностический ключ (FR-53, security.test_key). Принимается
+	// наравне с ключом арендатора, но подписанный им запрос помечается
+	// диагностическим: для него подавляется журналирование отказа по размеру
+	// тела. Пустой означает выключенный механизм, а не ключ из пустой строки.
+	test []byte
 }
 
 // Допустимые значения security.algo и tenant[].algo — docs/configuration.md §5.
@@ -36,6 +42,17 @@ func NewVerifier(algo string, key []byte) (*Verifier, error) {
 	return &Verifier{algo: newHash, key: append([]byte(nil), key...)}, nil
 }
 
+// WithTestKey возвращает проверяющего с диагностическим ключом. Копией, а не
+// правкой на месте: реестр арендаторов раздаёт верификаторы снимком, и
+// изменение уже выданного означало бы правку действующей проверки подписей на
+// ходу.
+func (v *Verifier) WithTestKey(key []byte) *Verifier {
+	if len(key) == 0 {
+		return v
+	}
+	return &Verifier{algo: v.algo, key: v.key, test: append([]byte(nil), key...)}
+}
+
 func (v *Verifier) digest(data []byte) []byte {
 	mac := hmac.New(v.algo, v.key)
 	mac.Write(data)
@@ -50,5 +67,21 @@ func (v *Verifier) validHex(data []byte, sigHex string) bool {
 	if err != nil {
 		return false
 	}
-	return hmac.Equal(v.digest(data), want)
+	if hmac.Equal(v.digest(data), want) {
+		return true
+	}
+	// Диагностический ключ проверяется вторым и только если задан: обе ветки
+	// идут через hmac.Equal, поэтому время сравнения от того, какой ключ
+	// сошёлся, не зависит (NFR-19).
+	return v.testValid(data, want)
+}
+
+// testValid проверяет подпись диагностическим ключом (FR-53).
+func (v *Verifier) testValid(data, want []byte) bool {
+	if len(v.test) == 0 {
+		return false
+	}
+	mac := hmac.New(v.algo, v.test)
+	mac.Write(data)
+	return hmac.Equal(mac.Sum(nil), want)
 }

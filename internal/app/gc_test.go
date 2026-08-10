@@ -16,6 +16,7 @@ import (
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
+	"bsetup-push/internal/stats"
 )
 
 // Драйверы умеют собирать мусор, но сами себя не вызывают: периодический
@@ -26,7 +27,7 @@ func TestCollectGarbageLoopRunsUntilContextDone(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		collectGarbage(ctx, st, time.Millisecond, slog.Default())
+		collectGarbage(ctx, st, time.Millisecond, stats.NewMetrics(), slog.Default())
 	}()
 
 	require.Eventuallyf(t, func() bool { return st.calls() >= 2 }, 2*time.Second, time.Millisecond,
@@ -49,12 +50,28 @@ func TestCollectGarbageLoopSurvivesDriverFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	go collectGarbage(ctx, st, time.Millisecond, logger)
+	go collectGarbage(ctx, st, time.Millisecond, stats.NewMetrics(), logger)
 
 	require.Eventuallyf(t, func() bool { return st.calls() >= 2 }, 2*time.Second, time.Millisecond,
 		"отказ сборщика не должен прекращать периодический обход")
 	assert.Truef(t, strings.Contains(out.String(), "хранилище недоступно"),
 		"отказ сборщика обязан попадать в лог, лог: %q", out.String())
+}
+
+// Отказ сборщика мусора виден не только логом: по счётчику видно, что
+// хранилище недоступно уже несколько обходов подряд, — а лог такого вопроса не
+// отвечает вовсе (NFR-13, NFR-16).
+func TestCollectGarbageFailureIsCounted(t *testing.T) {
+	st := &countingStore{err: errors.New("хранилище недоступно")}
+	m := stats.NewMetrics()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	go collectGarbage(ctx, st, time.Millisecond, m, discardLogger())
+
+	require.Eventuallyf(t, func() bool {
+		return strings.Contains(scrapeHandler(t, m), `bsetup_push_driver_errors_total{driver="store",op="gc"}`)
+	}, 2*time.Second, time.Millisecond, "отказ сборщика мусора обязан попадать в счётчик отказов драйвера")
 }
 
 // countingStore — хранилище, от которого циклу нужен только CollectGarbage.
@@ -94,6 +111,8 @@ func (s *countingStore) Since(context.Context, string, []channel.Ref, protocol.M
 func (s *countingStore) LastID(context.Context, string, []channel.Ref) (protocol.MessageID, error) {
 	return protocol.MessageID{}, nil
 }
+
+func (s *countingStore) Ping(context.Context) error { return nil }
 
 func (s *countingStore) Close() error { return nil }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/hub"
@@ -48,7 +49,9 @@ func (c *Core) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscripti
 
 	sub := &Subscription{}
 	if !req.Cursor.IsZero() {
+		start := time.Now()
 		msgs, err := c.store.Since(ctx, req.Tenant.ID, req.Refs, req.Cursor)
+		c.observeStore(StoreOpSince, start, err)
 		if err != nil {
 			// Отказ чтения истории виден клиенту — в отличие от отказа записи
 			// при публикации, о котором издатель не узнаёт (ADR-0004).
@@ -74,7 +77,9 @@ func (c *Core) LastID(ctx context.Context, tn *tenant.Tenant, refs []channel.Ref
 	if tn == nil {
 		return protocol.MessageID{}, fmt.Errorf("арендатор запроса не определён")
 	}
+	start := time.Now()
 	id, err := c.store.LastID(ctx, tn.ID, refs)
+	c.observeStore(StoreOpLastID, start, err)
 	if err != nil {
 		return protocol.MessageID{}, fmt.Errorf("%w: арендатор %q, каналов %d: %v", ErrLastMessages, tn.ID, len(refs), err)
 	}
@@ -95,14 +100,24 @@ func (c *Core) Touch(ctx context.Context, conn *hub.Conn) error {
 	if conn == nil {
 		return nil
 	}
-	return c.presence.Touch(ctx, conn.Tenant(), conn.Refs())
+	return c.touchRefs(ctx, conn.Tenant(), conn.Refs())
+}
+
+// touchRefs — единственное место, где ядро зовёт метки присутствия: оба пути,
+// подписка и pong, обязаны считать отказ одинаково (NFR-13).
+func (c *Core) touchRefs(ctx context.Context, tenantID string, refs []channel.Ref) error {
+	err := c.presence.Touch(ctx, tenantID, refs)
+	if err != nil {
+		c.metrics.DriverFailed(DriverPresence, presenceOpTouch)
+	}
+	return err
 }
 
 // touch отмечает присутствие, не проваливая подписку: недоступный Presence
 // делает channelStats неточным, но доставку не затрагивает
 // (docs/architecture.md §9).
 func (c *Core) touch(ctx context.Context, tenantID string, refs []channel.Ref) {
-	if err := c.presence.Touch(ctx, tenantID, refs); err != nil {
+	if err := c.touchRefs(ctx, tenantID, refs); err != nil {
 		c.log.Error("метки присутствия не обновлены",
 			slog.String("tenant", tenantID), slog.Int("channels", len(refs)), slog.Any("error", err))
 	}
@@ -113,6 +128,7 @@ func (c *Core) touch(ctx context.Context, tenantID string, refs []channel.Ref) {
 func (c *Core) Consume(ctx context.Context) error {
 	stream, err := c.bus.Subscribe(ctx)
 	if err != nil {
+		c.metrics.DriverFailed(DriverBus, busOpSubscribe)
 		return fmt.Errorf("подписка на шину: %w", err)
 	}
 
@@ -130,7 +146,7 @@ func (c *Core) Consume(ctx context.Context) error {
 				// сокетам (FR-38).
 				continue
 			}
-			c.hub.Broadcast(env.Tenant, env.Rcpt, env.Message)
+			c.metrics.Delivered(c.hub.Broadcast(env.Tenant, env.Rcpt, env.Message))
 		}
 	}
 }

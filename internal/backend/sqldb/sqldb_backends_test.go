@@ -18,6 +18,9 @@ import (
 
 	gomysql "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
+
+	"bsetup-push/internal/backend/presencetest"
+	"bsetup-push/internal/backend/storetest"
 )
 
 const (
@@ -119,5 +122,26 @@ func liveDialects() map[string]space {
 	return map[string]space{
 		DriverMySQL:    freshMySQL,
 		DriverPostgres: freshPostgres,
+	}
+}
+
+// Доступность порта спрашивается у живой СУБД: /readyz, отвечающий из драйвера,
+// был бы зелёным и при выключенном сервере (NFR-17).
+func TestDriversReportAvailabilityOfLiveDatabase(t *testing.T) {
+	for driver, fresh := range liveDialects() {
+		t.Run(driver, func(t *testing.T) {
+			dsn := fresh(t)
+			st := newTestStore(t, driver, dsn, storetest.Options{})
+			pr := newTestPresence(t, dsn, presencetest.Options{})
+
+			require.NoErrorf(t, st.Ping(t.Context()), "живая СУБД обязана считаться доступным хранилищем")
+			require.NoErrorf(t, pr.Ping(t.Context()), "живая СУБД обязана считаться доступным присутствием")
+
+			// Закрытый пул проверяется на отдельном экземпляре: закрыть тот,
+			// что уберёт t.Cleanup, значит закрыть его дважды.
+			closed := newTestStore(t, driver, dsn, storetest.Options{})
+			require.NoError(t, closed.Close())
+			require.Errorf(t, closed.Ping(t.Context()), "закрытый пул доступным считаться не может")
+		})
 	}
 }

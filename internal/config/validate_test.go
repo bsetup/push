@@ -131,6 +131,12 @@ func TestValidateRejects(t *testing.T) {
 			want: "10.0.0.1",
 		},
 		{
+			name: "кластер с присутствием в файле SQLite",
+			src: "[server]\nmode=\"cluster\"\n[security]\nkey=\"k\"\n[store]\ndriver=\"redis\"\ndsn=\"redis://h/0\"\n" +
+				"[bus]\ndriver=\"redis\"\ndsn=\"redis://h/0\"\n[presence]\ndriver=\"sql\"\ndsn=\"/var/lib/bsetup-pushd/presence.db\"\n",
+			want: "presence.dsn",
+		},
+		{
 			name: "битый CIDR в списке доступа к pprof",
 			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[observability]\npprof_allow=[\"localhost\"]\n",
 			want: "localhost",
@@ -144,6 +150,65 @@ func TestValidateRejects(t *testing.T) {
 			require.Errorf(t, err, "конфигурация обязана быть отклонена: %s", c.name)
 			assert.Containsf(t, err.Error(), c.want,
 				"сообщение обязано называть причину %q, получено: %v", c.want, err)
+		})
+	}
+}
+
+// Нулевой порт означает «любой свободный», и два таких адреса не конфликтуют
+// никогда: их выдаёт ядро, и выдаёт разными. Отказ на совпадении записи
+// запрещал бы совершенно рабочую конфигурацию — ту, на которой поднимаются
+// тесты и одноразовые запуски.
+func TestValidateAllowsRepeatedEphemeralPort(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "два слушателя на нулевом порту",
+			src: "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n" +
+				"[[listener]]\naddress=\"127.0.0.1:0\"\nroutes=[\"sub\"]\n" +
+				"[[listener]]\naddress=\"127.0.0.1:0\"\nroutes=[\"pub\"]\n",
+		},
+		{
+			name: "служебный слушатель на нулевом порту рядом со слушателем",
+			src: "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n" +
+				"[[listener]]\naddress=\"127.0.0.1:0\"\nroutes=[\"sub\"]\n" +
+				"[observability]\naddress=\"127.0.0.1:0\"\n",
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, _, err := Parse([]byte(c.src), noEnv)
+
+			require.NoErrorf(t, err, "нулевой порт конфликтом биндинга не является: %v", err)
+		})
+	}
+}
+
+// Кластер с присутствием в сетевой СУБД — рабочая конфигурация, и отличать её
+// от файла обязан тот же признак, что отвергает файл. Без этого случая проверка
+// «это файл» могла бы считать файлом любую строку подключения и запрещать
+// всё подряд.
+func TestValidateAllowsClusterPresenceOnNetworkDatabase(t *testing.T) {
+	cases := []struct {
+		name string
+		dsn  string
+	}{
+		{name: "postgres по URL", dsn: "postgres://user:pass@db:5432/bspush"},
+		{name: "mysql в форме драйвера", dsn: "user:pass@tcp(db:3306)/bspush"},
+		{name: "mysql по URL", dsn: "mysql://user:pass@db:3306/bspush"},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			src := "[server]\nmode=\"cluster\"\n[security]\nkey=\"k\"\n" +
+				"[store]\ndriver=\"redis\"\ndsn=\"redis://h/0\"\n[bus]\ndriver=\"redis\"\ndsn=\"redis://h/0\"\n" +
+				"[presence]\ndriver=\"sql\"\ndsn=\"" + c.dsn + "\"\n"
+
+			_, _, err := Parse([]byte(src), noEnv)
+
+			require.NoErrorf(t, err, "сетевая СУБД в присутствии кластера обязана приниматься: %v", err)
 		})
 	}
 }

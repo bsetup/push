@@ -51,6 +51,8 @@ routes = ["sub"]
 [log]
 level = "info"
 format = "json"
+[observability]
+address = "127.0.0.1:0"
 `)
 	out, errOut := &syncBuffer{}, &syncBuffer{}
 	done := make(chan int, 1)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol"
@@ -87,11 +88,14 @@ func (c *Core) publishMessage(ctx context.Context, req PublishRequest, m outgoin
 	// (application.js:172-178).
 	c.counters.Message(m.src.GetType())
 
+	start := time.Now()
 	id, err := c.store.NextID(ctx, req.Tenant.ID)
+	c.observeStore(StoreOpNextID, start, err)
 	if err != nil {
 		// Без mid сообщение бесполезно клиенту: именно им он продолжит
 		// докачку. Выдавать собственный идентификатор в обход хранилища
 		// нельзя — он обязан быть монотонным для всего арендатора (ADR-0002).
+		c.metrics.Published(false)
 		return fmt.Errorf("выдача mid арендатору %q: %w", req.Tenant.ID, err)
 	}
 
@@ -106,7 +110,7 @@ func (c *Core) publishMessage(ctx context.Context, req PublishRequest, m outgoin
 		Sender:  senderOf(req),
 	}
 
-	c.hub.Broadcast(req.Tenant.ID, m.rcpt, msg)
+	c.metrics.Delivered(c.hub.Broadcast(req.Tenant.ID, m.rcpt, msg))
 	if err := c.bus.Publish(ctx, Envelope{
 		Origin:  c.origin,
 		Tenant:  req.Tenant.ID,
@@ -115,9 +119,15 @@ func (c *Core) publishMessage(ctx context.Context, req PublishRequest, m outgoin
 	}); err != nil {
 		// Межинстансная доставка потеряна, локальная — состоялась
 		// (docs/architecture.md §9).
+		c.metrics.DriverFailed(DriverBus, busOpPublish)
 		c.log.Error("публикация на шину не удалась",
 			slog.String("tenant", req.Tenant.ID), slog.Any("error", err))
 	}
+
+	// Публикация состоялась: mid выдан, живые подписчики получили сообщение.
+	// Запись в хранилище идёт следом и на этот исход уже не влияет — издатель
+	// о её отказе не узнаёт никогда (ADR-0004).
+	c.metrics.Published(true)
 
 	if msg.GetExpiry() == 0 {
 		// Эфемерное сообщение получает mid и уходит живым подписчикам, но в
@@ -139,7 +149,10 @@ func (c *Core) appendAsync(ctx context.Context, tenantID string, msg *pb.Outgoin
 	c.writes.Add(1)
 	go func() {
 		defer c.writes.Done()
-		if err := c.store.Append(ctx, tenantID, msg, rcpt); err != nil {
+		start := time.Now()
+		err := c.store.Append(ctx, tenantID, msg, rcpt)
+		c.observeStore(StoreOpAppend, start, err)
+		if err != nil {
 			c.log.Error("сообщение не записано в хранилище",
 				slog.String("tenant", tenantID), slog.Any("error", err))
 		}
@@ -157,6 +170,7 @@ func (c *Core) channelStats(ctx context.Context, req PublishRequest, cmd command
 		if err == nil {
 			err = fmt.Errorf("драйвер ответил про %d каналов из %d", len(online), len(ids))
 		}
+		c.metrics.DriverFailed(DriverPresence, presenceOpOnline)
 		c.log.Error("присутствие каналов не прочитано: отвечаем «не в сети»",
 			slog.String("tenant", req.Tenant.ID), slog.Any("error", err))
 		online = make([]bool, len(ids))

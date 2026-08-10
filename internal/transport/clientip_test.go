@@ -2,7 +2,6 @@ package transport
 
 import (
 	"net/http"
-	"net/netip"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -21,9 +20,9 @@ func proxied(t *testing.T, remote string, headers map[string]string) *http.Reque
 	return r
 }
 
-func networks(t *testing.T, cidrs ...string) []netip.Prefix {
+func networks(t *testing.T, cidrs ...string) Allowlist {
 	t.Helper()
-	nets, err := parseNetworks(cidrs)
+	nets, err := NewAllowlist(cidrs)
 	require.NoErrorf(t, err, "сети %v обязаны разбираться: конфиг их уже провалидировал", cidrs)
 	return nets
 }
@@ -144,7 +143,7 @@ func TestClientAddrToleratesUnparsablePeer(t *testing.T) {
 // Список сетей разбирается один раз при сборке транспорта; неразбираемая запись —
 // отказ, а не молчаливое «сеть не совпала ни с чем».
 func TestParseNetworksRejectsNonCIDR(t *testing.T) {
-	_, err := parseNetworks([]string{"10.0.0.0/8", "192.168.1.1"})
+	_, err := NewAllowlist([]string{"10.0.0.0/8", "192.168.1.1"})
 
 	require.Errorf(t, err, "запись без длины префикса не является CIDR и обязана быть отвергнута")
 	assert.Containsf(t, err.Error(), "192.168.1.1", "ошибка обязана называть непринятую запись: %v", err)

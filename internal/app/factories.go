@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"time"
 
 	"bsetup-push/internal/backend/memory"
 	"bsetup-push/internal/backend/redis"
@@ -12,26 +13,33 @@ import (
 	"bsetup-push/internal/backend/sqlite"
 	"bsetup-push/internal/config"
 	"bsetup-push/internal/push"
+	"bsetup-push/internal/stats"
 )
 
 // Драйверы трёх портов глазами процесса: консьюмерский интерфейс ядра плюс то,
 // что нужно лайфсайклу, а ядру нет, — сборщик мусора (ADR-0008) и закрытие.
 // Интерфейсы объявлены здесь, у потребителя: сами драйверы о них не знают и
 // удовлетворяют структурно (NFR-08).
+// Ping входит в интерфейс каждого порта, а не проверяется приведением типа:
+// драйвер, не умеющий отвечать о своей доступности, /readyz считал бы
+// исправным молча (NFR-17).
 type (
 	store interface {
 		push.Store
 		CollectGarbage(ctx context.Context) (int, error)
+		pinger
 		io.Closer
 	}
 
 	bus interface {
 		push.Bus
+		pinger
 		io.Closer
 	}
 
 	presence interface {
 		push.Presence
+		pinger
 		io.Closer
 	}
 )
@@ -45,6 +53,10 @@ type driverDeps struct {
 	// Origin — uid процесса (ADR-0019). Нужен шине: конверт несёт его, а
 	// приёмник отбрасывает совпадающие с собственным (FR-38).
 	Origin string
+
+	// Metrics — метрики процесса. Драйверу они передаются не целиком, а
+	// отдельными колбэками: шине нужен один — счётчик разрывов (NFR-16).
+	Metrics *stats.Metrics
 
 	Logger *slog.Logger
 }
@@ -95,7 +107,11 @@ var (
 			return redis.NewBus(redis.BusOptions{
 				DSN:    cfg.DSN,
 				Origin: deps.Origin,
-				Logger: deps.Logger,
+				// Шов OnDisconnect заведён драйвером в шаге 10 ровно под этот
+				// счётчик: разрыв подписки виден только внутри драйвера, а
+				// межинстансная доставка на нём и прекращается (NFR-16).
+				OnDisconnect: func(int, time.Duration, error) { deps.Metrics.BusDisconnected() },
+				Logger:       deps.Logger,
 			})
 		},
 	}

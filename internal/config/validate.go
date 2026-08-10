@@ -98,6 +98,30 @@ func (c Config) checkClusterCombination(add reporter) {
 	if c.Presence.Name == DriverMemory {
 		add("режим cluster с presence.driver = \"memory\": /server-stat/ и channelStats увидят только свой процесс")
 	}
+	if c.Presence.Name == DriverSQL && fileDSN(c.Presence.DSN) {
+		add("режим cluster с presence.dsn = %q: путь к файлу — это база SQLite, у каждого узла своя, и разделяемого состояния в ней нет", c.Presence.DSN)
+	}
+}
+
+// fileDSN отвечает, указывает ли строка подключения на локальный файл, а не на
+// сетевую СУБД. Проверка узкая намеренно: разбор диалекта целиком живёт в
+// драйвере (sqldb.Dialect), импортировать его сюда нельзя — sqldb зависит от
+// этого пакета через push, и получился бы цикл. Валидатору нужен ответ на один
+// вопрос: «разделяемое ли это состояние», а на него хватает отсутствия схемы
+// подключения.
+func fileDSN(dsn string) bool {
+	trimmed := strings.TrimSpace(dsn)
+	if trimmed == "" {
+		return false
+	}
+	for _, prefix := range []string{"postgres://", "postgresql://", "mysql://"} {
+		if strings.HasPrefix(trimmed, prefix) {
+			return false
+		}
+	}
+	// Форма go-sql-driver/mysql: user:pass@tcp(host:port)/db — схемы у неё нет
+	// вовсе, но и файлом она не является.
+	return !strings.Contains(trimmed, "@tcp(")
 }
 
 func (c Config) checkSecurityAndTenants(add reporter) {
@@ -169,7 +193,7 @@ func (c Config) checkListeners(add reporter) {
 				add("%s: маршрут %q не поддерживается — допустимы %s", where, r, strings.Join(Routes, ", "))
 			}
 		}
-		if l.Address != "" && seenAddr[l.Address] {
+		if bindable(l.Address) && seenAddr[l.Address] {
 			add("два слушателя на одном адресе %q: конфликт биндинга при старте", l.Address)
 		}
 		seenAddr[l.Address] = true
@@ -181,10 +205,26 @@ func (c Config) checkListeners(add reporter) {
 			add("%s: задан tls.key_file без tls.cert_file — TLS требует оба файла", where)
 		}
 
-		if l.Address != "" && l.Address == c.Observability.Address {
+		if bindable(l.Address) && l.Address == c.Observability.Address {
 			add("observability.address %q совпадает с адресом %s: конфликт биндинга при старте", l.Address, where)
 		}
 	}
+}
+
+// bindable отвечает, занимает ли запись конкретный адрес. Пустая — нет, и
+// нулевой порт — тоже: он означает «любой свободный», а такие адреса не
+// конфликтуют никогда, потому что порт выдаёт ядро и выдаёт разный.
+func bindable(address string) bool {
+	if address == "" {
+		return false
+	}
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		// Запись не разбирается как host:port — сравнивать её можно только
+		// целиком, и совпадение двух таких записей конфликтом остаётся.
+		return true
+	}
+	return port != "0"
 }
 
 // checkNetworks проверяет, что списки адресов записаны в нотации CIDR:
@@ -200,38 +240,4 @@ func (c Config) checkNetworks(add reporter) {
 	}
 	validate("security.trusted_proxies", c.Security.TrustedProxies)
 	validate("observability.pprof_allow", c.Observability.PprofAllow)
-}
-
-func (c Config) collectWarnings() []string {
-	var w []string
-	add := func(format string, args ...any) { w = append(w, fmt.Sprintf(format, args...)) }
-
-	storeIsLocal := c.Store.Name == DriverSQLite || c.Store.Name == DriverMemory
-
-	if storeIsLocal && c.Bus.Name == DriverRedis {
-		add("store.driver = %q при bus.driver = \"redis\": история останется локальной для инстанса — межинстансная шина есть, читать историю с других узлов нечем", c.Store.Name)
-	}
-	if c.Server.Mode == ModeSingle && c.Store.Name == DriverMemory {
-		add("режим single со store.driver = \"memory\": данные не переживут перезапуск процесса")
-	}
-	if c.Server.Mode == ModeSingle && c.Presence.Name == DriverMemory {
-		add("режим single с presence.driver = \"memory\": не соответствует смыслу режима, хотя корректно для одного процесса")
-	}
-	if (c.Server.Mode == ModeStandalone || c.Server.Mode == ModeSingle) && c.Bus.Name == DriverRedis {
-		add("режим %s с bus.driver = \"redis\": внешняя шина не даёт выигрыша при одном процессе", c.Server.Mode)
-	}
-	if !c.Limits.RateLimitEnabled && (c.Limits.RateLimitPubRPS > 0 || c.Limits.RateLimitSubRPS > 0) {
-		add("пороги частоты заданы, но limits.rate_limit_enabled = false — значения игнорируются")
-	}
-	if c.Security.TestKey != "" {
-		if c.Security.TestKey == c.Security.Key {
-			add("security.test_key совпадает с security.key: диагностический трафик неотличим от боевого")
-		}
-		for _, t := range c.TenantList {
-			if c.Security.TestKey == t.Key {
-				add("security.test_key совпадает с ключом арендатора %q: диагностический трафик неотличим от боевого", t.ID)
-			}
-		}
-	}
-	return w
 }

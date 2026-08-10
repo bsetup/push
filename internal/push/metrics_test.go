@@ -1,0 +1,209 @@
+package push
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"bsetup-push/internal/channel"
+	"bsetup-push/internal/hub"
+	"bsetup-push/internal/protocol/pb"
+)
+
+// metricsSpy — метрики глазами ядра. Значения задержек не проверяются: часы
+// теста ничего о них не знают, а вот сам факт замера — инвариант (NFR-16).
+type metricsSpy struct {
+	mu        sync.Mutex
+	published []bool
+	delivered []int
+	storeOps  []string
+	failures  []string
+}
+
+func (m *metricsSpy) Published(ok bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.published = append(m.published, ok)
+}
+
+func (m *metricsSpy) Delivered(n int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.delivered = append(m.delivered, n)
+}
+
+func (m *metricsSpy) StoreOp(op string, _ time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.storeOps = append(m.storeOps, op)
+}
+
+func (m *metricsSpy) DriverFailed(driver, op string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.failures = append(m.failures, driver+"/"+op)
+}
+
+func (m *metricsSpy) snapshot() ([]bool, []int, []string, []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]bool(nil), m.published...), append([]int(nil), m.delivered...),
+		append([]string(nil), m.storeOps...), append([]string(nil), m.failures...)
+}
+
+// Публикация считается по исходу, а доставки — по числу соединений, до которых
+// сообщение дошло: одно сообщение уходит стольким, сколько висит на его каналах.
+func TestSuccessfulPublishIsCountedWithItsDeliveries(t *testing.T) {
+	spy := &metricsSpy{}
+	h := hub.New(hub.Options{})
+	core := newCore(t, Options{Hub: h, Metrics: spy})
+	subscription := []channel.Ref{ref(t, chanPrivate)}
+	h.Add(testTenant(t).ID, subscription, 0)
+	h.Add(testTenant(t).ID, subscription, 0)
+
+	_, err := core.Publish(t.Context(), request(t, Trusted,
+		batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))))
+	require.NoErrorf(t, err, "публикация обязана пройти")
+
+	published, delivered, _, _ := spy.snapshot()
+	assert.Equalf(t, []bool{true}, published, "успешная публикация считается ровно один раз")
+	assert.Equalf(t, []int{2}, delivered, "доставки считаются по числу соединений, получивших сообщение")
+}
+
+// Отказ выдачи mid — единственный отказ, который публикация возвращает
+// вызывающему коду: считается и как неуспешная публикация, и как отказ драйвера
+// (docs/architecture.md §7.1, NFR-13).
+func TestPublishWithoutMessageIDIsCountedAsFailure(t *testing.T) {
+	spy := &metricsSpy{}
+	store := newFakeStore()
+	store.nextErr = errors.New("хранилище недоступно")
+	core := newCore(t, Options{Store: store, Metrics: spy})
+
+	_, err := core.Publish(t.Context(), request(t, Trusted,
+		batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))))
+	require.Errorf(t, err, "без mid сообщение бесполезно клиенту — публикация обязана отказать")
+
+	published, _, _, failures := spy.snapshot()
+	assert.Equalf(t, []bool{false}, published, "неудачная публикация обязана попасть в счётчик отказом")
+	assert.Containsf(t, failures, "store/next_id", "отказ выдачи mid обязан считаться отказом драйвера, получено %v", failures)
+}
+
+// Потерянная запись — отказ драйвера, но не отказ публикации: издатель уже
+// получил успех и об этой потере не узнаёт никогда (ADR-0004). Свести их в один
+// счётчик значило бы поднять тревогу «публикации не проходят» там, где они
+// проходят все до единой.
+func TestLostAppendIsCountedAsDriverFailureOnly(t *testing.T) {
+	spy := &metricsSpy{}
+	store := newFakeStore()
+	store.appendErr = errors.New("хранилище недоступно")
+	core := newCore(t, Options{Store: store, Metrics: spy})
+
+	_, err := core.Publish(t.Context(), request(t, Trusted,
+		batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))))
+	require.NoErrorf(t, err, "неудачная запись не меняет ответ издателю")
+	core.Wait()
+
+	published, _, _, failures := spy.snapshot()
+	assert.Equalf(t, []bool{true}, published, "публикация остаётся успешной: ответ издателю уже ушёл")
+	assert.Containsf(t, failures, "store/append", "потерянная запись обязана считаться отказом драйвера, получено %v", failures)
+}
+
+// Задержки хранилища замеряются на каждой операции порта: без next_id и append
+// не увидеть деградацию публикации, без since и last_id — деградацию докачки.
+func TestStoreOperationsAreTimed(t *testing.T) {
+	spy := &metricsSpy{}
+	store := newFakeStore()
+	core := newCore(t, Options{Store: store, Metrics: spy})
+
+	_, err := core.Publish(t.Context(), request(t, Trusted,
+		batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))))
+	require.NoErrorf(t, err, "публикация обязана пройти")
+	core.Wait()
+
+	_, err = core.Subscribe(t.Context(), SubscribeRequest{
+		Tenant: testTenant(t), Refs: []channel.Ref{ref(t, chanPrivate)}, Cursor: cursor(t),
+	})
+	require.NoErrorf(t, err, "подписка с курсором обязана пройти")
+
+	_, err = core.LastID(t.Context(), testTenant(t), []channel.Ref{ref(t, chanPrivate)})
+	require.NoErrorf(t, err, "чтение последнего идентификатора обязано пройти")
+
+	_, _, ops, _ := spy.snapshot()
+	for _, want := range []string{"next_id", "append", "since", "last_id"} {
+		assert.Containsf(t, ops, want, "операция %q обязана попадать в гистограмму задержек, получено %v", want, ops)
+	}
+}
+
+// Отказ шины теряет межинстансную доставку, локальная при этом состоялась
+// (docs/architecture.md §9) — и молчать о потере нельзя (NFR-13).
+func TestBusFailureIsCounted(t *testing.T) {
+	spy := &metricsSpy{}
+	bus := newFakeBus()
+	bus.err = errors.New("шина недоступна")
+	core := newCore(t, Options{Bus: bus, Metrics: spy})
+
+	_, err := core.Publish(t.Context(), request(t, Trusted,
+		batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))))
+	require.NoErrorf(t, err, "отказ шины не меняет ответ издателю")
+
+	_, _, _, failures := spy.snapshot()
+	assert.Containsf(t, failures, "bus/publish", "отказ публикации на шину обязан считаться, получено %v", failures)
+}
+
+// Отказы присутствия подписку и ответ не валят, поэтому в логе они и оставались
+// единственным следом: счётчик — второй след (NFR-13).
+func TestPresenceFailuresAreCounted(t *testing.T) {
+	spy := &metricsSpy{}
+	presence := newFakePresence()
+	presence.err = errors.New("присутствие недоступно")
+	core := newCore(t, Options{Presence: presence, Metrics: spy})
+
+	_, err := core.Subscribe(t.Context(), SubscribeRequest{
+		Tenant: testTenant(t), Refs: []channel.Ref{ref(t, chanPrivate)},
+	})
+	require.NoErrorf(t, err, "недоступное присутствие подписку не валит")
+
+	_, err = core.Publish(t.Context(), request(t, Trusted, batch(channelStats(privateChannelID(t, chanPrivate)))))
+	require.NoErrorf(t, err, "недоступное присутствие ответ channelStats не валит")
+
+	_, _, _, failures := spy.snapshot()
+	assert.Containsf(t, failures, "presence/touch", "отказ метки присутствия обязан считаться, получено %v", failures)
+	assert.Containsf(t, failures, "presence/online", "отказ чтения присутствия обязан считаться, получено %v", failures)
+}
+
+// Доставка с шины считается наравне с локальной публикацией: подписчику всё
+// равно, на каком инстансе опубликовали сообщение, которое он получил.
+func TestDeliveriesFromBusAreCounted(t *testing.T) {
+	spy := &metricsSpy{}
+	bus := newFakeBus()
+	h := hub.New(hub.Options{})
+	core := newCore(t, Options{Bus: bus, Hub: h, Metrics: spy})
+	h.Add(testTenant(t).ID, []channel.Ref{ref(t, chanPrivate)}, 0)
+
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- core.Consume(ctx) }()
+
+	bus.stream <- Envelope{
+		Origin:  "чужой процесс",
+		Tenant:  testTenant(t).ID,
+		Rcpt:    []channel.Ref{ref(t, chanPrivate)},
+		Message: &pb.OutgoingMessage{Body: "с соседнего инстанса"},
+	}
+
+	require.Eventuallyf(t, func() bool {
+		_, delivered, _, _ := spy.snapshot()
+		return len(delivered) > 0
+	}, 2*time.Second, time.Millisecond, "доставка с шины обязана попадать в счётчик")
+
+	stop()
+	require.NoErrorf(t, <-done, "приём с шины завершается по отмене контекста штатно")
+
+	_, delivered, _, _ := spy.snapshot()
+	assert.Equalf(t, []int{1}, delivered, "конверт с шины доставлен одному соединению")
+}

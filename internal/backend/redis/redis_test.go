@@ -103,3 +103,30 @@ func (b *logBuffer) has(msg string) bool {
 	}
 	return false
 }
+
+// Доступность порта спрашивается у живого сервера: /readyz, отвечающий из
+// драйвера, был бы зелёным и при выключенном Redis (NFR-17).
+func TestDriversReportAvailabilityOfLiveServer(t *testing.T) {
+	dsn := requireDSN(t)
+
+	store, err := NewStore(StoreOptions{DSN: dsn, KeyPrefix: testPrefix(t)})
+	require.NoErrorf(t, err, "хранилище обязано открываться на живом Redis")
+	t.Cleanup(func() { _ = store.Close() })
+	bus, err := NewBus(BusOptions{DSN: dsn, KeyPrefix: testPrefix(t)})
+	require.NoErrorf(t, err, "шина обязана открываться на живом Redis")
+	t.Cleanup(func() { require.NoError(t, bus.Close()) })
+	presence, err := NewPresence(PresenceOptions{DSN: dsn, KeyPrefix: testPrefix(t)})
+	require.NoErrorf(t, err, "присутствие обязано открываться на живом Redis")
+	t.Cleanup(func() { require.NoError(t, presence.Close()) })
+
+	require.NoErrorf(t, store.Ping(t.Context()), "живой сервер обязан считаться доступным хранилищем")
+	require.NoErrorf(t, bus.Ping(t.Context()), "живой сервер обязан считаться доступной шиной")
+	require.NoErrorf(t, presence.Ping(t.Context()), "живой сервер обязан считаться доступным присутствием")
+
+	// Закрытый клиент проверяется на отдельном экземпляре: закрыть тот, что
+	// уберёт t.Cleanup, значит закрыть его дважды.
+	closed, err := NewStore(StoreOptions{DSN: dsn, KeyPrefix: testPrefix(t)})
+	require.NoErrorf(t, err, "второе хранилище обязано открываться")
+	require.NoError(t, closed.Close())
+	require.Errorf(t, closed.Ping(t.Context()), "закрытый клиент доступным считаться не может")
+}

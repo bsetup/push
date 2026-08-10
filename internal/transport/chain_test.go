@@ -1,6 +1,9 @@
 package transport
 
 import (
+	"crypto/hmac"
+	"crypto/sha1" //nolint:gosec // G505: HMAC-SHA1 — алгоритм подписи протокола Bitrix (FR-04), не выбор проекта
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +15,7 @@ import (
 
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/config"
+	"bsetup-push/internal/tenant"
 )
 
 // routeProbes — по одному запросу на каждый из четырёх HTTP-маршрутов. Метод
@@ -360,4 +364,64 @@ func TestPreflightAnswersBeforeTenantAndRateLimit(t *testing.T) {
 	assert.Equalf(t, http.StatusOK, resp.StatusCode,
 		"preflight обязан отвечать 200 и без clientId, и при исчерпанной корзине ограничителя")
 	assert.Emptyf(t, body(t, resp), "тело preflight пустое")
+}
+
+// FR-53: соединение, подписанное диагностическим ключом, помечается тестовым, и
+// отказ по размеру тела для него не журналируется. Это воспроизведение
+// testConnectionKey оригинала: нагрузочный стенд не должен засорять лог, а
+// сам отказ остаётся отказом — 413 приходит и ему.
+func TestPayloadRejectionOfDiagnosticRequestIsNotLogged(t *testing.T) {
+	const diagKey = "диагностический ключ стенда"
+	h := newFullHarness(t, func(o *tuning) {
+		o.Limits.MaxPayload = 64
+		o.Tenants = testTenantsWithTestKey(t, o.Limits, diagKey)
+	})
+
+	r := post(t, "/bitrix/pub/?CHANNEL_ID="+diagnosticChannel(t, diagKey, chanPrivate), strings.Repeat("x", 65))
+	r.Header.Set("Message-Expiry", "3600")
+	resp := h.do(r)
+
+	assert.Equalf(t, http.StatusRequestEntityTooLarge, resp.StatusCode,
+		"диагностическая пометка отменяет запись в лог, а не сам отказ (FR-20)")
+	require.NoError(t, resp.Body.Close())
+
+	_, logged := h.logs.find("тело запроса больше предела")
+	assert.Falsef(t, logged, "для диагностического запроса запись в лог обязана подавляться, лог: %v", h.logs.all())
+}
+
+// Тот же отказ у обычного клиента журналируется: подавление действует только по
+// предъявленному диагностическому ключу, а не по одному его наличию в конфиге.
+func TestPayloadRejectionOfOrdinaryRequestIsLoggedWithTestKeyConfigured(t *testing.T) {
+	const diagKey = "диагностический ключ стенда"
+	h := newFullHarness(t, func(o *tuning) {
+		o.Limits.MaxPayload = 64
+		o.Tenants = testTenantsWithTestKey(t, o.Limits, diagKey)
+	})
+
+	r := post(t, publishTarget(chanPrivate), strings.Repeat("x", 65))
+	r.Header.Set("Message-Expiry", "3600")
+	resp := h.do(r)
+	require.NoError(t, resp.Body.Close())
+
+	_, logged := h.logs.find("тело запроса больше предела")
+	assert.Truef(t, logged, "боевой отказ по размеру обязан оставаться в логе, лог: %v", h.logs.all())
+}
+
+// testTenantsWithTestKey — реестр арендаторов с заданным security.test_key.
+func testTenantsWithTestKey(t *testing.T, limits config.Limits, testKey string) *tenant.Registry {
+	t.Helper()
+	reg := tenant.FromConfig(config.Config{
+		Security: config.Security{Key: testKey + " не он", Algo: "sha1", TestKey: testKey},
+		Limits:   limits,
+	})
+	require.NoErrorf(t, reg.Reload(t.Context()), "реестр арендаторов обязан загружаться")
+	return reg
+}
+
+// diagnosticChannel — CHANNEL_ID, подписанный диагностическим ключом (схема №1).
+func diagnosticChannel(t *testing.T, key, hexID string) string {
+	t.Helper()
+	mac := hmac.New(sha1.New, []byte(key))
+	mac.Write([]byte(hexID))
+	return hexID + "." + hex.EncodeToString(mac.Sum(nil))
 }

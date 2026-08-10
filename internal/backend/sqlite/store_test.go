@@ -24,3 +24,15 @@ func TestStoreSatisfiesPortContract(t *testing.T) {
 		return st
 	})
 }
+
+// Проверка доступности спрашивает саму базу, а не отвечает «всё хорошо» из
+// драйвера: иначе /readyz оставался бы зелёным на отобранном файле (NFR-17).
+func TestStorePingFollowsDatabaseAvailability(t *testing.T) {
+	st, err := NewStore(t.Context(), filepath.Join(t.TempDir(), "store.db"), Options{})
+	require.NoErrorf(t, err, "хранилище sqlite обязано открываться на временном файле")
+
+	require.NoErrorf(t, st.Ping(t.Context()), "открытая база обязана считаться доступной")
+
+	require.NoError(t, st.Close())
+	require.Errorf(t, st.Ping(t.Context()), "закрытая база доступной считаться не может")
+}

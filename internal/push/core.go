@@ -61,6 +61,7 @@ type Options struct {
 	Limits      config.Limits
 	ServerStats ServerStatsFunc
 	Counters    Counters
+	Metrics     Metrics
 	Logger      *slog.Logger
 
 	// Now — часы ограничителя частоты. Вынесены полем по той же причине, что и
@@ -81,6 +82,7 @@ type Core struct {
 	limits      config.Limits
 	serverStats ServerStatsFunc
 	counters    Counters
+	metrics     Metrics
 	log         *slog.Logger
 
 	// limiter — ограничитель частоты запросов (FR-36). Живёт в ядре, а не в
@@ -102,11 +104,15 @@ func New(o Options) *Core {
 		limits:      o.Limits,
 		serverStats: o.ServerStats,
 		counters:    o.Counters,
+		metrics:     o.Metrics,
 		log:         o.Logger,
 		limiter:     newLimiter(o.Now),
 	}
 	if c.counters == nil {
 		c.counters = nopCounters{}
+	}
+	if c.metrics == nil {
+		c.metrics = nopMetrics{}
 	}
 	if c.log == nil {
 		c.log = slog.Default()

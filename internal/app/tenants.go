@@ -10,8 +10,13 @@ import (
 	"bsetup-push/internal/backend/sqldb"
 	"bsetup-push/internal/backend/sqlite"
 	"bsetup-push/internal/config"
+	"bsetup-push/internal/stats"
 	"bsetup-push/internal/tenant"
 )
+
+// tenantsOpReload — имя перезагрузки арендаторов в счётчике отказов драйверов.
+// Портом источник арендаторов не является, но отказывает так же молча (NFR-13).
+const tenantsOpReload = "reload"
 
 // loadTenants собирает реестр арендаторов и загружает его до открытия портов:
 // пустой ключ подписи обязан валить старт, а не проявляться первой несошедшейся
@@ -86,7 +91,7 @@ func openTenantDB(ctx context.Context, dsn string) (*sql.DB, error) {
 // ради нового портала был бы простоем. Отказ загрузки цикл не прекращает и
 // действующий снимок не трогает — база может быть недоступна временно, а
 // обслуживать известных арендаторов процесс обязан и в это время.
-func reloadTenants(ctx context.Context, registry *tenant.Registry, interval time.Duration, logger *slog.Logger) {
+func reloadTenants(ctx context.Context, registry *tenant.Registry, interval time.Duration, metrics *stats.Metrics, logger *slog.Logger) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -96,6 +101,7 @@ func reloadTenants(ctx context.Context, registry *tenant.Registry, interval time
 			return
 		case <-ticker.C:
 			if err := registry.Reload(ctx); err != nil && ctx.Err() == nil {
+				metrics.DriverFailed(stats.DriverTenants, tenantsOpReload)
 				logger.Error("перезагрузка арендаторов не удалась", slog.Any("error", err))
 			}
 		}

@@ -1,0 +1,54 @@
+package transport
+
+// Значения метки transport у метрики живых соединений. Строки повторяют
+// константы internal/stats: импортировать их оттуда нельзя — stats импортирует
+// push, а транспорт не должен зависеть от статистики ради двух литералов.
+// Совпадение множеств проверяет тест проводки в internal/app, а именем
+// контракта служит docs/deployment.md §8.1.
+const (
+	TransportWebSocket = "websocket"
+	TransportPolling   = "longpoll"
+)
+
+// Значения метки op у счётчика отказов WebSocket. Стадии соединения, на которых
+// отказ виден только серверу: клиенту на них либо уже ответила библиотека, либо
+// отвечать некому.
+const (
+	wsOpUpgrade = "upgrade"
+	wsOpWrite   = "write"
+	wsOpClose   = "close"
+	wsOpEncode  = "encode"
+)
+
+// Metrics — наблюдаемость транспорта глазами транспорта. Отдельный интерфейс от
+// Counters, хотя часть событий у них общая: Counters ведут суточную выдачу
+// /server-stat/ — внешний контракт, — а Metrics эксплуатационные ряды, и
+// склеенные в один интерфейс они означали бы, что правка одного контракта
+// тянет за собой второй (ADR-0026). Объявлен здесь, у потребителя (NFR-08).
+type Metrics interface {
+	// ConnectionOpened и ConnectionClosed ведут живые соединения по
+	// транспортам: TransportWebSocket или TransportPolling.
+	ConnectionOpened(transport string)
+	ConnectionClosed(transport string)
+
+	// TenantRejected считает отказ резолюции арендатора по коду — 4025 или
+	// 4036 (FR-45).
+	TenantRejected(code int)
+
+	// ProtocolV5Rejected считает запрос, отклонённый по признакам пятой версии
+	// протокола (ADR-0011).
+	ProtocolV5Rejected()
+
+	// WebSocketFailed считает отказ соединения на названной стадии.
+	WebSocketFailed(op string)
+}
+
+// nopMetrics — метрики, которых нет: транспорт собирается и без них, а
+// разыменование nil на каждом соединении стоило бы дороже пустого вызова.
+type nopMetrics struct{}
+
+func (nopMetrics) ConnectionOpened(string) {}
+func (nopMetrics) ConnectionClosed(string) {}
+func (nopMetrics) TenantRejected(int)      {}
+func (nopMetrics) ProtocolV5Rejected()     {}
+func (nopMetrics) WebSocketFailed(string)  {}

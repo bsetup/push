@@ -106,6 +106,9 @@ func NewPresence(ctx context.Context, o PresenceOptions) (*Presence, error) {
 
 func (p *Presence) Close() error { return p.db.Close() }
 
+// Ping отвечает на вопрос /readyz о доступности порта.
+func (p *Presence) Ping(ctx context.Context) error { return p.db.PingContext(ctx) }
+
 // Touch помечает обе части каждого канала подписки (ADR-0009, FR-39). Все
 // метки одного вызова уходят одним запросом: у соединения каналов бывает
 // несколько, и запрос на каждую метку отдельно стоил бы стольких же обращений

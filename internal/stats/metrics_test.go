@@ -1,0 +1,125 @@
+package stats
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// scrape снимает метрики тем же путём, каким их снимет Prometheus: через
+// обработчик, который процесс вешает на /metrics. Проверять внутреннее
+// состояние коллекторов бессмысленно — контрактом является именно выдача.
+func scrape(t *testing.T, m *Metrics) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	m.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	require.Equalf(t, http.StatusOK, rec.Code, "снятие метрик обязано отвечать 200, получено %d", rec.Code)
+	return rec.Body.String()
+}
+
+// NFR-16 перечисляет категории, которые обязаны экспортироваться: соединения по
+// транспортам, публикации и доставки, задержки операций хранилища, переполнения
+// буферов писателей, разрывы шины, отказы драйверов. К ним добавлены отказы, у
+// которых до шага 13 был только лог (NFR-13).
+func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
+	m := NewMetrics()
+
+	m.ConnectionOpened(TransportWebSocket)
+	m.ConnectionOpened(TransportPolling)
+	m.ConnectionClosed(TransportPolling)
+	m.Published(true)
+	m.Published(false)
+	m.Delivered(3)
+	m.StoreOp(StoreOpAppend, 5*time.Millisecond)
+	m.WriterOverflow()
+	m.BusDisconnected()
+	m.DriverUp(DriverStore, true)
+	m.DriverUp(DriverBus, false)
+	m.DriverFailed(DriverPresence, "touch")
+	m.TenantRejected(4036)
+	m.ProtocolV5Rejected()
+	m.WebSocketFailed("upgrade")
+
+	body := scrape(t, m)
+
+	for _, want := range []string{
+		`bsetup_push_connections{transport="websocket"} 1`,
+		`bsetup_push_connections{transport="longpoll"} 0`,
+		`bsetup_push_publish_total{result="ok"} 1`,
+		`bsetup_push_publish_total{result="error"} 1`,
+		`bsetup_push_delivered_total 3`,
+		`bsetup_push_store_op_duration_seconds_count{op="append"} 1`,
+		`bsetup_push_writer_buffer_overflow_total 1`,
+		`bsetup_push_bus_disconnect_total 1`,
+		`bsetup_push_driver_up{driver="store"} 1`,
+		`bsetup_push_driver_up{driver="bus"} 0`,
+		`bsetup_push_driver_errors_total{driver="presence",op="touch"} 1`,
+		`bsetup_push_tenant_rejected_total{code="4036"} 1`,
+		`bsetup_push_protocol_v5_rejected_total 1`,
+		`bsetup_push_websocket_errors_total{op="upgrade"} 1`,
+	} {
+		assert.Containsf(t, body, want, "выдача /metrics обязана содержать серию %q, получено:\n%s", want, body)
+	}
+}
+
+// Серия, появляющаяся только после первого события, ломает тревоги: rate() по
+// отсутствующей серии не считается вовсе, и «ни одной ошибки» неотличимо от «нет
+// такого сервера». Метки, известные заранее, заводятся при сборке нулями.
+func TestMetricsDeclareKnownLabelsBeforeFirstEvent(t *testing.T) {
+	body := scrape(t, NewMetrics())
+
+	for _, want := range []string{
+		`bsetup_push_connections{transport="websocket"} 0`,
+		`bsetup_push_connections{transport="longpoll"} 0`,
+		`bsetup_push_publish_total{result="ok"} 0`,
+		`bsetup_push_publish_total{result="error"} 0`,
+		`bsetup_push_delivered_total 0`,
+		`bsetup_push_writer_buffer_overflow_total 0`,
+		`bsetup_push_bus_disconnect_total 0`,
+		`bsetup_push_protocol_v5_rejected_total 0`,
+		`bsetup_push_driver_up{driver="store"} 0`,
+		`bsetup_push_driver_up{driver="bus"} 0`,
+		`bsetup_push_driver_up{driver="presence"} 0`,
+	} {
+		assert.Containsf(t, body, want, "серия %q обязана существовать до первого события, получено:\n%s", want, body)
+	}
+}
+
+// driver_up — состояние, а не счётчик: значение обязано отражать последнюю
+// проверку, иначе восстановившийся драйвер остался бы «недоступным» навсегда.
+func TestMetricsDriverUpFollowsLastProbe(t *testing.T) {
+	m := NewMetrics()
+
+	m.DriverUp(DriverStore, false)
+	m.DriverUp(DriverStore, true)
+
+	assert.Containsf(t, scrape(t, m), `bsetup_push_driver_up{driver="store"} 1`,
+		"восстановившийся драйвер обязан снова считаться доступным")
+}
+
+// Живые соединения — тоже состояние: закрытие обязано уменьшать значение, иначе
+// метрика показывала бы число подключений за всё время работы процесса.
+func TestMetricsConnectionsFallOnClose(t *testing.T) {
+	m := NewMetrics()
+
+	m.ConnectionOpened(TransportWebSocket)
+	m.ConnectionOpened(TransportWebSocket)
+	m.ConnectionClosed(TransportWebSocket)
+
+	assert.Containsf(t, scrape(t, m), `bsetup_push_connections{transport="websocket"} 1`,
+		"закрытое соединение обязано уходить из счёта живых")
+}
+
+// Метрики процесса — горутины и память — снимаются тем же обходом: держателю
+// десяти тысяч соединений (NFR-23) они нужнее прикладных счётчиков, а
+// собственный реестр их не отдаёт, пока коллекторы не заведены явно.
+func TestMetricsExposeRuntimeCollectors(t *testing.T) {
+	body := scrape(t, NewMetrics())
+
+	assert.Containsf(t, body, "go_goroutines", "выдача обязана нести число горутин процесса")
+	assert.Containsf(t, body, "go_memstats_alloc_bytes", "выдача обязана нести память процесса")
+}

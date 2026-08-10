@@ -93,6 +93,10 @@ func NewStore(ctx context.Context, dsn string, o Options) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// Ping отвечает на вопрос /readyz о доступности порта: спрашивается сама база,
+// а не драйвер, — иначе отобранный файл остался бы «доступным» (NFR-17).
+func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
+
 // Open открывает базу по строке подключения из конфигурации, дополняя её
 // параметрами, без которых драйвер работает неверно под нагрузкой: WAL
 // (читатели не блокируют писателя), busy_timeout (одновременная запись ждёт, а

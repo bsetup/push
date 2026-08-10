@@ -159,8 +159,11 @@ func TestRunBindsBitrixEnvPresetPorts(t *testing.T) {
 func TestRunStopsWhileLongPollIsParked(t *testing.T) {
 	cfg := runConfig(t, "127.0.0.1:0")
 	// Таймаут остановки заметно короче сорока секунд опроса: без отмены
-	// контекста запросов Shutdown упрётся именно в него.
+	// контекста запросов Shutdown упрётся именно в него. Пауза перед закрытием
+	// укорочена по той же причине: проверяется, что опрос не задерживает
+	// остановку, а не длительность самой паузы (ADR-0007).
 	cfg.Server.ShutdownTimeout = config.Duration(2 * time.Second)
+	cfg.Server.ShutdownDelay = config.Duration(100 * time.Millisecond)
 
 	out := &syncBuffer{}
 	done, cancel := startRun(cfg, nil, out)
@@ -215,7 +218,10 @@ func TestRunStopsWhileLongPollIsParked(t *testing.T) {
 
 	select {
 	case code := <-poll:
-		assert.Equalf(t, http.StatusNotModified, code, "прерванный остановкой опрос отвечает 304, как по таймауту")
+		// С шага 13 припаркованный опрос узнаёт об остановке тем же
+		// предупреждением, что и WebSocket: SERVER_RESTART для него — обычное
+		// сообщение, и ответ на него 200, а не 304 (ADR-0007, §10).
+		assert.Equalf(t, http.StatusOK, code, "прерванный остановкой опрос обязан получить предупреждение")
 	case err := <-pollErr:
 		t.Fatalf("припаркованный опрос обязан быть обслужен, а не оборван: %v", err)
 	case <-time.After(3 * time.Second):

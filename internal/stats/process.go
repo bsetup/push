@@ -7,6 +7,13 @@ import (
 	"bsetup-push/internal/push"
 )
 
+// Операции порта присутствия в метке op у счётчика отказов драйверов: их
+// зовёт эта половина пакета, метки каналов — ядро.
+const (
+	presenceOpPublishStats = "publish_stats"
+	presenceOpProcesses    = "processes"
+)
+
 // Presence — та часть порта присутствия, что нужна статистике: опубликовать
 // свою запись и прочитать записи всех живых. Интерфейс объявлен здесь, у
 // потребителя, и от полного push.Presence отличается сознательно — метки
@@ -36,6 +43,11 @@ type ProcessOptions struct {
 	// Функцией, а не значением: реестр соединений меняется каждую секунду.
 	Channels func() int
 	Presence Presence
+
+	// Metrics — метрики процесса. Здесь это конкретный тип, а не интерфейс, в
+	// отличие от прочих потребителей: они бы замкнули импорт в цикл, а метрики
+	// живут в этом же пакете.
+	Metrics *Metrics
 }
 
 // Process — статистика одного процесса: сборка своей записи, её публикация в
@@ -49,6 +61,7 @@ type Process struct {
 	counters    *Counters
 	channels    func() int
 	presence    Presence
+	metrics     *Metrics
 }
 
 func NewProcess(o ProcessOptions) *Process {
@@ -61,6 +74,7 @@ func NewProcess(o ProcessOptions) *Process {
 		counters:    o.Counters,
 		channels:    o.Channels,
 		presence:    o.Presence,
+		metrics:     o.Metrics,
 	}
 	if p.counters == nil {
 		p.counters = NewCounters(CountersOptions{})
@@ -96,6 +110,7 @@ func (p *Process) Publish(ctx context.Context) error {
 		return fmt.Errorf("реестр присутствия не подключён")
 	}
 	if err := p.presence.PublishStats(ctx, p.Snapshot()); err != nil {
+		p.failed(presenceOpPublishStats)
 		return fmt.Errorf("публикация записи процесса %q: %w", p.uid, err)
 	}
 	return nil
@@ -111,7 +126,17 @@ func (p *Process) JSON(ctx context.Context) (string, error) {
 	}
 	living, err := p.presence.Processes(ctx)
 	if err != nil {
+		p.failed(presenceOpProcesses)
 		return "", fmt.Errorf("чтение живых процессов: %w", err)
 	}
 	return encode(living)
+}
+
+// failed считает отказ реестра присутствия. Метрик может не быть вовсе:
+// собирать запись процесса умеет и пакет без наблюдаемости, а проверка на nil
+// дешевле пустой реализации там, где вызовов два.
+func (p *Process) failed(op string) {
+	if p.metrics != nil {
+		p.metrics.DriverFailed(DriverPresence, op)
+	}
 }

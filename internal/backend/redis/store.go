@@ -122,6 +122,9 @@ func NewStore(o StoreOptions) (*Store, error) {
 // хранилище, не зная, есть ли за ним соединение.
 func (s *Store) Close() error { return s.client.Close() }
 
+// Ping отвечает на вопрос /readyz о доступности порта.
+func (s *Store) Ping(ctx context.Context) error { return s.client.Ping(ctx).Err() }
+
 // nextIDScript — вся выдача mid одним скриптом, поэтому она атомарна: Redis
 // исполняет EVAL целиком, не перемежая его другими командами. Секунду скрипт
 // берёт у сервера (redis.call('TIME')), а не у вызывающего инстанса — так

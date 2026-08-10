@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/netip"
 	"time"
 
 	"bsetup-push/internal/config"
@@ -26,6 +25,14 @@ const defaultPollTimeout = 40 * time.Second
 // конфигурации не имеет: отсутствие pong к следующему ping рвёт соединение, и
 // менять этот срок означало бы менять срок обнаружения мёртвого клиента.
 const defaultPingInterval = 120 * time.Second
+
+// defaultWSWriteTimeout — предел одной записи в WebSocket-соединение. Ключа
+// конфигурации у него нет: значение задаёт не эксплуатант, а тот же компромисс,
+// что и у размера буфера писателя (ADR-0005), — сколько сервер готов ждать
+// клиента, переставшего читать. Клиент, набивший окно TCP, иначе держал бы
+// писателя, буфер и сессию бесконечно, и переполнение буфера этот случай не
+// ловит: очередь пуста, потому что сообщение уже забрал писатель.
+const defaultWSWriteTimeout = 10 * time.Second
 
 // lastIDGrace — срок чтения последнего идентификатора канала, когда контекст
 // запроса уже отменён (остановка процесса). Короткий намеренно: ответ и так
@@ -47,6 +54,10 @@ type Options struct {
 	// соединения по транспортам и суточные запросы по имени команды.
 	Counters Counters
 
+	// Metrics — эксплуатационные ряды: те же соединения, отказы резолюции
+	// арендатора, отклонённый протокол v5 и отказы WebSocket (NFR-16).
+	Metrics Metrics
+
 	Logger *slog.Logger
 
 	// PollTimeout вынесен полем ради тестов — по той же причине, что
@@ -58,6 +69,11 @@ type Options struct {
 	// боевых двух минутах означало бы прогон пакета длиной в четыре. Ноль
 	// означает боевое значение.
 	PingInterval time.Duration
+
+	// WSWriteTimeout вынесен полем по той же причине: ждать боевые десять секунд
+	// на каждое утверждение о зависшей записи означало бы минуты прогона. Ноль
+	// означает боевое значение.
+	WSWriteTimeout time.Duration
 }
 
 // Counters — счётчики процесса глазами транспорта (docs/compatibility.md §9.2).
@@ -91,14 +107,21 @@ func (nopCounters) PollingClosed()   {}
 // отдельно на каждый набор маршрутов: один процесс поднимает произвольное число
 // слушателей, и у каждого свой набор (FR-46).
 type Server struct {
-	core         *push.Core
-	tenants      tenant.KeyResolver
-	paths        config.Paths
-	trusted      []netip.Prefix
-	counters     Counters
-	log          *slog.Logger
-	pollTimeout  time.Duration
-	pingInterval time.Duration
+	core           *push.Core
+	tenants        tenant.KeyResolver
+	paths          config.Paths
+	trusted        Allowlist
+	counters       Counters
+	metrics        Metrics
+	log            *slog.Logger
+	pollTimeout    time.Duration
+	pingInterval   time.Duration
+	wsWriteTimeout time.Duration
+
+	// sessions — живые WebSocket-сессии процесса. Считаются отдельно от
+	// запросов: http.Server.Shutdown перехваченного соединения не видит вовсе
+	// (ADR-0007).
+	sessions *sessions
 }
 
 func New(o Options) (*Server, error) {
@@ -113,23 +136,29 @@ func New(o Options) (*Server, error) {
 		return nil, errors.New("транспорт без реестра арендаторов неработоспособен")
 	}
 
-	trusted, err := parseNetworks(o.TrustedProxies)
+	trusted, err := NewAllowlist(o.TrustedProxies)
 	if err != nil {
 		return nil, err
 	}
 
 	s := &Server{
-		core:         o.Core,
-		tenants:      o.Tenants,
-		paths:        o.Paths,
-		trusted:      trusted,
-		counters:     o.Counters,
-		log:          o.Logger,
-		pollTimeout:  o.PollTimeout,
-		pingInterval: o.PingInterval,
+		sessions:       newSessions(),
+		core:           o.Core,
+		tenants:        o.Tenants,
+		paths:          o.Paths,
+		trusted:        trusted,
+		counters:       o.Counters,
+		metrics:        o.Metrics,
+		log:            o.Logger,
+		pollTimeout:    o.PollTimeout,
+		pingInterval:   o.PingInterval,
+		wsWriteTimeout: o.WSWriteTimeout,
 	}
 	if s.counters == nil {
 		s.counters = nopCounters{}
+	}
+	if s.metrics == nil {
+		s.metrics = nopMetrics{}
 	}
 	if s.log == nil {
 		s.log = slog.Default()
@@ -139,6 +168,9 @@ func New(o Options) (*Server, error) {
 	}
 	if s.pingInterval <= 0 {
 		s.pingInterval = defaultPingInterval
+	}
+	if s.wsWriteTimeout <= 0 {
+		s.wsWriteTimeout = defaultWSWriteTimeout
 	}
 	return s, nil
 }

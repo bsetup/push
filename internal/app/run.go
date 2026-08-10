@@ -8,14 +8,12 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
-	"sync"
 	"syscall"
 
 	"bsetup-push/internal/config"
@@ -27,11 +25,10 @@ import (
 )
 
 // Run применяет конфигурацию и ведёт процесс от старта до остановки: логгер,
-// uid процесса, слушатели из [[listener]], ожидание SIGTERM/SIGINT или отмены
-// ctx, затем скелет graceful shutdown — http.Server.Shutdown в пределах
-// server.shutdown_timeout с записями в лог о начале и конце остановки (FR-47).
-// Рассылка SERVER_RESTART, пауза shutdown_delay и закрытие WebSocket кодом
-// 1001 добавляются в шаге 13 — им нужны hub и Bus (ADR-0007).
+// uid процесса, слушатели из [[listener]], служебный слушатель наблюдаемости,
+// ожидание SIGTERM/SIGINT или отмены ctx, затем мягкая остановка — рассылка
+// SERVER_RESTART, пауза shutdown_delay, закрытие WebSocket кодом 1001 и
+// ожидание начатых запросов (FR-47, ADR-0007; порядок шагов — в shutdown.go).
 func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Writer) error {
 	logger, closeLog, err := newLogger(cfg.Log, stdout)
 	if err != nil {
@@ -56,9 +53,13 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		return fmt.Errorf("uid процесса: %w", err)
 	}
 
+	// Метрики собираются раньше драйверов: разрыв шины считается уже её
+	// драйвером, то есть с первой же попытки подключения (NFR-16).
+	metrics := stats.NewMetrics()
+
 	// Драйверы собираются до слушателей: конфигурация с недоступным портом
 	// неработоспособна целиком, и занимать под неё сетевые адреса незачем.
-	deps := driverDeps{Limits: cfg.Limits, Origin: uid, Logger: logger}
+	deps := driverDeps{Limits: cfg.Limits, Origin: uid, Metrics: metrics, Logger: logger}
 	st, err := build(ctx, "store", storeFactories, cfg.Store, deps)
 	if err != nil {
 		return err
@@ -81,9 +82,9 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	// ядру как реестр, статистике как источник числа каналов
 	// (docs/compatibility.md §9.2), — и собранный заранее разрывает зависимость
 	// по кругу «ядру нужны счётчики, статистике нужен реестр».
-	connections := hub.New(hub.Options{Logger: logger})
+	connections := hub.New(hub.Options{Metrics: metrics, Logger: logger})
 	counters := stats.NewCounters(stats.CountersOptions{})
-	process := newProcessStats(cfg, uid, connections, counters, pr)
+	process := newProcessStats(cfg, uid, connections, counters, pr, metrics)
 
 	// Origin берётся из тех же deps, что уехали в драйверы: uid у процесса
 	// один, и FR-38 проверяется по нему дважды — в приёмнике драйвера и в
@@ -98,6 +99,7 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		Limits:      cfg.Limits,
 		ServerStats: process.JSON,
 		Counters:    counters,
+		Metrics:     metrics,
 		Logger:      logger,
 	})
 
@@ -113,6 +115,7 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		Paths:          cfg.Paths,
 		TrustedProxies: cfg.Security.TrustedProxies,
 		Counters:       counters,
+		Metrics:        metrics,
 		Logger:         logger,
 	})
 	if err != nil {
@@ -128,8 +131,27 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		}
 	}
 
+	// Служебный слушатель собирается вместе с остальными и до открытия портов:
+	// неразбираемая сеть в observability.pprof_allow — отказ при старте, а не
+	// профилировщик, открытый всем (ADR-0015).
+	observabilityHandler, err := newObservability(cfg.Observability, metrics,
+		ports{store: st, bus: bs, presence: pr}, logger)
+	if err != nil {
+		return err
+	}
+
 	listeners, err := listen(cfg.Listeners)
 	if err != nil {
+		return err
+	}
+
+	// Служебный адрес открывается после [[listener]]: он вспомогательный, и
+	// занимать его под конфигурацию, которая всё равно не поднимется, незачем.
+	serviceListener, err := listenObservability(cfg.Observability.Address)
+	if err != nil {
+		for _, ln := range listeners {
+			_ = ln.Close()
+		}
 		return err
 	}
 
@@ -152,52 +174,43 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	background, stopBackground := context.WithCancel(ctx)
 	defer stopBackground()
 
-	var workers sync.WaitGroup
-	workers.Add(3)
-	go func() {
-		defer workers.Done()
-		if err := core.Consume(background); err != nil {
-			logger.Error("приём с шины прекращён", slog.Any("error", err))
-		}
-	}()
-	go func() {
-		defer workers.Done()
-		collectGarbage(background, st, gcInterval, logger)
-	}()
-	go func() {
-		defer workers.Done()
-		publishStats(background, process, cfg.Limits.OnlineTTL.Duration(), logger)
-	}()
-	if cfg.Tenants.Source != config.TenantSourceConfig {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			reloadTenants(background, tenants, cfg.Tenants.ReloadInterval.Duration(), logger)
-		}()
-	}
+	workers := startBackground(background, backgroundDeps{
+		cfg:     cfg,
+		core:    core,
+		store:   st,
+		process: process,
+		tenants: tenants,
+		metrics: metrics,
+		logger:  logger,
+	})
 
-	// Контекст запросов отменяется первым делом на остановке: http.Server.Shutdown
-	// закрывает слушатели и ждёт возврата обработчиков, но контексты запросов не
-	// трогает, а long-polling держит соединение до сорока секунд — дольше
-	// server.shutdown_timeout. Через BaseContext отмена доходит до каждого
-	// запроса, и припаркованный опрос отвечает немедленно. Рассылка
-	// SERVER_RESTART и пауза перед закрытием — шаг 13 (ADR-0007).
+	// Контекст запросов отменяется на остановке — после паузы shutdown_delay:
+	// http.Server.Shutdown закрывает слушатели и ждёт возврата обработчиков, но
+	// контексты запросов не трогает, а long-polling держит соединение до сорока
+	// секунд — дольше server.shutdown_timeout. Через BaseContext отмена доходит
+	// до каждого запроса: припаркованный опрос отвечает немедленно, а
+	// WebSocket закрывается кодом 1001 (ADR-0007).
 	requests, stopRequests := context.WithCancel(context.Background())
 	defer stopRequests()
 
-	servers := make([]*http.Server, len(listeners))
-	serveErr := make(chan error, len(listeners))
+	servers := make([]*http.Server, 0, len(listeners)+1)
+	serveErr := make(chan error, len(listeners)+1)
+	if serviceListener != nil {
+		srv := newObservabilityServer(cfg, logger, observabilityHandler)
+		servers = append(servers, srv)
+		logger.Info("служебный слушатель поднят",
+			slog.String("address", serviceListener.Addr().String()),
+			slog.Bool("pprof", cfg.Observability.PprofEnabled))
+		serve(srv, serviceListener, serveErr)
+	}
+
 	for i, ln := range listeners {
 		srv := newServer(requests, cfg.Server, logger, handlers[i])
-		servers[i] = srv
+		servers = append(servers, srv)
 		logger.Info("слушатель поднят",
 			slog.String("address", ln.Addr().String()),
 			slog.Any("routes", cfg.Listeners[i].Routes))
-		go func() {
-			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				serveErr <- fmt.Errorf("слушатель %s: %w", ln.Addr().String(), err)
-			}
-		}()
+		serve(srv, ln, serveErr)
 	}
 
 	logger.Info("процесс запущен",
@@ -215,8 +228,14 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		logger.Error("отказ слушателя", slog.Any("error", cause))
 	}
 
-	stopRequests()
-	shutdown(cfg.Server, servers, logger)
+	stopper{
+		cfg:      cfg.Server,
+		servers:  servers,
+		restart:  func() int { return core.BroadcastShutdown(context.WithoutCancel(ctx)) },
+		release:  stopRequests,
+		sessions: tr.WaitSessions,
+		log:      logger,
+	}.run()
 
 	// Порядок остановки значим: сперва прекращаются фоновые циклы, затем
 	// дожидаются отложенные записи публикаций (ADR-0004) — и только после

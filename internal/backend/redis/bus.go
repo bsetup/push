@@ -119,6 +119,11 @@ func busChannel(prefix string) string { return prefix + ":bus" }
 // не закрытие: порядок остановки процесса задаёт internal/app.
 func (b *Bus) Close() error { return b.client.Close() }
 
+// Ping отвечает на вопрос /readyz о доступности порта. Спрашивается то же
+// соединение, которым идёт публикация, а не подписка: у неё своё, и её разрыв
+// виден счётчиком bsetup_push_bus_disconnect_total.
+func (b *Bus) Ping(ctx context.Context) error { return b.client.Ping(ctx).Err() }
+
 // Publish отправляет конверт остальным инстансам.
 func (b *Bus) Publish(ctx context.Context, env push.Envelope) error {
 	raw, err := encodeEnvelope(env)

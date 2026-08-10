@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"bsetup-push/internal/backend/memory"
@@ -157,4 +158,27 @@ func TestJSONReportsPresenceFailure(t *testing.T) {
 
 	_, err := testProcess(t, pr).JSON(t.Context())
 	require.Errorf(t, err, "отказ чтения реестра обязан доезжать до вызывающего")
+}
+
+// Отказ реестра присутствия на записи процесса до шага 13 был виден только
+// логом цикла публикации, а на чтении живых — телом ответа 500. Счётчик нужен
+// обоим: по нему видно, что кластер разъехался, и тогда, когда /server-stat/
+// никто не запрашивает (NFR-13, NFR-16).
+func TestPresenceFailuresOfProcessRecordAreCounted(t *testing.T) {
+	m := NewMetrics()
+	pr := &fakePresence{
+		publishErr: errors.New("присутствие недоступно"),
+		readErr:    errors.New("присутствие недоступно"),
+	}
+	p := testProcess(t, pr, func(o *ProcessOptions) { o.Metrics = m })
+
+	require.Errorf(t, p.Publish(t.Context()), "отказ публикации обязан доходить до вызывающего цикла")
+	_, err := p.JSON(t.Context())
+	require.Errorf(t, err, "отказ чтения живых процессов обязан доходить до маршрута")
+
+	body := scrape(t, m)
+	assert.Containsf(t, body, `bsetup_push_driver_errors_total{driver="presence",op="publish_stats"} 1`,
+		"неудачная публикация записи процесса обязана считаться, получено:\n%s", body)
+	assert.Containsf(t, body, `bsetup_push_driver_errors_total{driver="presence",op="processes"} 1`,
+		"неудачное чтение живых процессов обязано считаться, получено:\n%s", body)
 }

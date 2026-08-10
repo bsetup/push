@@ -121,6 +121,10 @@ func NewStore(ctx context.Context, o StoreOptions) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// Ping отвечает на вопрос /readyz о доступности порта: у пула это и проверка
+// живого соединения, и попытка открыть новое, если свободных нет.
+func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
+
 // errNoCounter — строки счётчика арендатора ещё нет. Ошибка внутренняя: её
 // видит только NextID, и означает она «заведи строку и повтори».
 var errNoCounter = errors.New("строки счётчика нет")

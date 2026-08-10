@@ -46,6 +46,8 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 	// оригинала (adapter.js:29,101).
 	s.counters.PollingOpened()
 	defer s.counters.PollingClosed()
+	s.metrics.ConnectionOpened(TransportPolling)
+	defer s.metrics.ConnectionClosed(TransportPolling)
 
 	if len(sub.Backlog) > 0 {
 		// Накопленное по курсору отдаётся немедленно и соединение закрывается;

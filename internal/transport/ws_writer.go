@@ -103,6 +103,7 @@ func (w *wsSession) dispatch(ctx context.Context, batch []*pb.Response) bool {
 	if err != nil {
 		// Отказ кодирования — отказ сервера, а не запроса: клиент про него
 		// узнаёт кодом закрытия 1000, журнал — записью уровня error (NFR-13).
+		w.srv.metrics.WebSocketFailed(wsOpEncode)
 		w.fail(err)
 		return false
 	}
@@ -112,8 +113,13 @@ func (w *wsSession) dispatch(ctx context.Context, batch []*pb.Response) bool {
 		// представления нет.
 		return true
 	}
-	if err := w.sock.Write(ctx, typ, data); err != nil {
+	// Срок на запись: клиент, переставший читать, иначе держал бы писателя
+	// вечно (см. defaultWSWriteTimeout).
+	writeCtx, cancel := context.WithTimeout(ctx, w.srv.wsWriteTimeout)
+	defer cancel()
+	if err := w.sock.Write(writeCtx, typ, data); err != nil {
 		// Клиент ушёл или связь оборвалась — писать больше некому.
+		w.srv.metrics.WebSocketFailed(wsOpWrite)
 		w.rq.log.Debug("кадр не отправлен", slog.Any("error", err))
 		return false
 	}
@@ -185,6 +191,7 @@ func (w *wsSession) closeOnContext() {
 // прикладного кода протокола нет вовсе, а значит нет и текстовой причины.
 func (w *wsSession) closeStatus(status websocket.StatusCode) {
 	if err := w.sock.Close(status, ""); err != nil {
+		w.srv.metrics.WebSocketFailed(wsOpClose)
 		w.rq.log.Debug("кадр закрытия не отправлен",
 			slog.Int("code", int(status)), slog.Any("error", err))
 	}

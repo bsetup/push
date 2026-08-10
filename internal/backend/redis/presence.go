@@ -99,6 +99,9 @@ func NewPresence(o PresenceOptions) (*Presence, error) {
 // порт, не зная, есть ли за ним соединение.
 func (p *Presence) Close() error { return p.client.Close() }
 
+// Ping отвечает на вопрос /readyz о доступности порта.
+func (p *Presence) Ping(ctx context.Context) error { return p.client.Ping(ctx).Err() }
+
 // Touch помечает обе части каждого канала подписки (ADR-0009, FR-39). Ключи
 // ставятся одним конвейером: у соединения каналов бывает несколько, и круг
 // запросов на каждый ключ отдельно стоил бы стольких же RTT.

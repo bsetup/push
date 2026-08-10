@@ -15,20 +15,47 @@ const (
 	headerRealIP       = "X-Real-IP"
 )
 
-// parseNetworks переводит записи конфигурации в сети. Валидатор конфига уже
-// проверил нотацию (NFR-20), но собирать транспорт на молча выброшенной записи
-// нельзя: неразбираемая сеть означала бы, что доверия нет там, где эксплуатант
-// его задал.
-func parseNetworks(cidrs []string) ([]netip.Prefix, error) {
+// Allowlist — список доверенных сетей и решение «доверенный ли это адрес».
+// Один примитив на все такие списки, как требует ADR-0015: доверенные прокси
+// здесь же, в транспорте, а список доступа к pprof — в служебном слушателе
+// (internal/app). Экспортирован ради второго: заводить два независимых
+// сопоставления для одного и того же вопроса значило бы чинить ошибку дважды.
+type Allowlist struct {
+	nets []netip.Prefix
+}
+
+// NewAllowlist переводит записи конфигурации в сети. Валидатор конфига уже
+// проверил нотацию (NFR-20), но собирать поверхность на молча выброшенной
+// записи нельзя: неразбираемая сеть означала бы, что доверия нет там, где
+// эксплуатант его задал, — или, у pprof, что ограничения нет вовсе.
+func NewAllowlist(cidrs []string) (Allowlist, error) {
 	nets := make([]netip.Prefix, 0, len(cidrs))
 	for _, s := range cidrs {
 		p, err := netip.ParsePrefix(s)
 		if err != nil {
-			return nil, fmt.Errorf("сеть %q не разбирается как CIDR: %w", s, err)
+			return Allowlist{}, fmt.Errorf("сеть %q не разбирается как CIDR: %w", s, err)
 		}
 		nets = append(nets, p.Masked())
 	}
-	return nets, nil
+	return Allowlist{nets: nets}, nil
+}
+
+// AllowsPeer отвечает, принадлежит ли списку фактический пир соединения.
+// Заголовки цепочки прокси здесь не читаются намеренно: их проставляет тот, кто
+// уже дозвонился, и доверять им в защитном списке означало бы отдавать доступ
+// по значению, которое клиент назначает себе сам.
+func (a Allowlist) AllowsPeer(r *http.Request) bool {
+	addr, ok := parseAddr(r.RemoteAddr)
+	return ok && a.contains(addr)
+}
+
+func (a Allowlist) contains(addr netip.Addr) bool {
+	for _, n := range a.nets {
+		if n.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 // clientAddr — адрес источника запроса для логов, метрик и ограничителя частоты.
@@ -41,15 +68,15 @@ func parseNetworks(cidrs []string) ([]netip.Prefix, error) {
 // только собственные прокси, поэтому первый недоверенный справа и есть первый
 // адрес, за который никто из доверенных не ручается. Целиком доверенная цепочка
 // означает, что клиент сам сидит в доверенной сети, — тогда берётся её начало.
-func clientAddr(r *http.Request, trusted []netip.Prefix) netip.Addr {
+func clientAddr(r *http.Request, trusted Allowlist) netip.Addr {
 	peer, ok := parseAddr(r.RemoteAddr)
-	if !ok || !contains(trusted, peer) {
+	if !ok || !trusted.contains(peer) {
 		return peer
 	}
 
 	if chain := forwardedChain(r.Header.Get(headerForwardedFor)); len(chain) > 0 {
 		for i := len(chain) - 1; i >= 0; i-- {
-			if !contains(trusted, chain[i]) {
+			if !trusted.contains(chain[i]) {
 				return chain[i]
 			}
 		}
@@ -102,12 +129,3 @@ func parseAddr(s string) (netip.Addr, bool) {
 // normalize снимает две формы записи, при которых Contains не сработал бы:
 // IPv4-in-IPv6 (::ffff:10.0.0.1 против сети 10.0.0.0/8) и зону интерфейса.
 func normalize(addr netip.Addr) netip.Addr { return addr.Unmap().WithZone("") }
-
-func contains(nets []netip.Prefix, addr netip.Addr) bool {
-	for _, n := range nets {
-		if n.Contains(addr) {
-			return true
-		}
-	}
-	return false
-}

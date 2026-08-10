@@ -47,9 +47,15 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, rq *request) error {
 	})
 	if err != nil {
 		// Ответ библиотека уже написала сама; молчать об отказе нельзя (NFR-13).
+		s.metrics.WebSocketFailed(wsOpUpgrade)
 		rq.log.Warn("апгрейд WebSocket не состоялся", slog.Any("error", err))
 		return nil
 	}
+
+	// Сессия на учёте с момента апгрейда и до возврата обработчика: остановка
+	// процесса обязана дождаться кадра закрытия (ADR-0007).
+	s.sessions.begin()
+	defer s.sessions.end()
 
 	sess.sock = sock
 	sess.setReadLimit(sock)
@@ -115,6 +121,8 @@ func (w *wsSession) serve() {
 	// снятия с учёта, как incrementConnection оригинала (adapter.js:29,101).
 	w.srv.counters.WebSocketOpened()
 	defer w.srv.counters.WebSocketClosed()
+	w.srv.metrics.ConnectionOpened(TransportWebSocket)
+	defer w.srv.metrics.ConnectionClosed(TransportWebSocket)
 
 	w.conn = sub.Conn
 	w.sender = publicOf(refs)
@@ -164,6 +172,7 @@ func (w *wsSession) close(code protocol.Code) {
 	if err := w.sock.Close(websocket.StatusCode(status), status.StatusText()); err != nil {
 		// Закрытие не доехало до клиента — связь уже разорвана или писать в неё
 		// некому. Молчать нельзя (NFR-13), но и делать из этого отказ нечего.
+		w.srv.metrics.WebSocketFailed(wsOpClose)
 		w.rq.log.Debug("кадр закрытия не отправлен",
 			slog.Int("code", int(status)), slog.Any("error", err))
 	}
