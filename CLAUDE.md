@@ -55,6 +55,9 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 | `make tidy` | `go mod tidy -v` |
 | `make audit` | `vet` + `lint` + `test` + `tidy -diff` — обязательно перед коммитом |
 | `make proto` | Сгенерировать Go-код из `api/proto` |
+| `make build/linux` | Кросс-собрать статические бинари `linux/amd64` и `linux/arm64` в `dist/` |
+| `make package/deb` | Пакеты `.deb` для Debian 12 и 13, обе архитектуры (`PKG_VERSION` задаёт версию) |
+| `make package/docker` | Docker-образ `bsetup-pushd:local` |
 
 ## Стиль кода
 

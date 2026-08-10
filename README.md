@@ -48,6 +48,20 @@ make build
 Развёртывание рядом с существующим bitrix-env, блоки nginx и systemd-юнит — в
 [docs/deployment.md](docs/deployment.md).
 
+## Артефакты поставки
+
+```bash
+make build/linux      # статические бинари linux/amd64 и linux/arm64 в dist/
+make package/deb      # пакеты для Debian 12 и 13, обе архитектуры, в dist/
+make package/docker   # образ bsetup-pushd:local
+```
+
+Пакет ставится без доступа в сеть (`dpkg -i`), заводит системного пользователя и каталоги, но
+сервис не включает: сперва задайте ключ подписи в `/etc/bsetup-pushd/config.toml` либо
+`BSPUSH_SECURITY_KEY` в `/etc/default/bsetup-pushd`, затем `systemctl enable --now bsetup-pushd`.
+Исходники артефактов — в [build/package/](build/package), подробности — в
+[docs/deployment.md](docs/deployment.md), разделы 2–4.
+
 ## Чем отличается от оригинала
 
 Коротко — установка не требует Node.js и доступа в сеть; один процесс вместо пяти и без внешнего

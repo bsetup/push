@@ -67,6 +67,7 @@ Makefile через `awk`).
 |---|---|
 | `make help` | список целей с описаниями |
 | `make build` | `mkdir -p bin`; `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X bsetup-push/internal/version.Version=$(VERSION)" -o bin/bsetup-pushd ./cmd/bsetup-pushd`; `VERSION` — из `git describe --tags --always --dirty`, иначе `dev` |
+| `make build/linux` | кросс-сборка статических бинарей `linux/amd64` и `linux/arm64` в `dist/` (NFR-27); на darwin/arm64 внешний тулчейн не нужен |
 | `make run` | `go run ./cmd/bsetup-pushd serve -config configs/dev.toml` — локальный запуск, dev-режим (text-логи, `standalone`) |
 | `make test` | `go test -race -count=1 ./...` |
 | `make test/cover` | `go test -race -coverprofile=cover.out ./...`, затем `go tool cover -html=cover.out` — без `-count=1`, то есть в отличие от `make test` покрытие может браться из кеша тестов |
@@ -77,6 +78,8 @@ Makefile через `awk`).
 | `make tidy` | `go mod tidy -v` |
 | `make audit` | `vet` → `lint` → `test`, затем `go mod tidy -diff`; обязательное условие любого коммита (NFR-01) |
 | `make proto` | `buf generate` через `go run` — кодогенерация из `api/proto`, `protoc` в системе не нужен (§7) |
+| `make package/deb` | пакеты `.deb` для Debian 12 и 13, обе архитектуры, в `dist/`; версия — `PKG_VERSION` (§10) |
+| `make package/docker` | образ `$(IMAGE)` (по умолчанию `bsetup-pushd:local`) из `build/package/Dockerfile` |
 | `make clean` | `rm -rf bin cover.out dist` |
 
 `make audit` гоняется локально перед коммитом; CI дублирует те же четыре шага, а не изобретает свои.
@@ -121,7 +124,14 @@ api/proto/                  .proto — исходники protobuf-схемы, �
 configs/                    пресеты конфигурации: standalone.toml, cluster.toml,
                              bitrix-env.toml (5 слушателей: 8010/8011/8012 sub, 9010/9011
                              pub+rest+stat), dev.toml (make run)
-build/package/               systemd-юнит, Dockerfile, packaging DEB для Debian 12 и 13
+build/package/               артефакты поставки (шаг 15) и тесты к ним:
+  systemd/                    юнит bsetup-pushd.service — ставится в /usr/lib/systemd/system
+  default/                    шаблон /etc/default/bsetup-pushd (EnvironmentFile)
+  logrotate/                  шаблон /etc/logrotate.d/bsetup-pushd (только файловый sink)
+  Dockerfile                  сборочный слой golang + distroless/static:nonroot
+  deb/                        control.in, conffiles, postinst, prerm, postrm, copyright.head
+                               и build.sh — раскладка дерева пакета и запечатывание dpkg-deb
+  *_test.go                   пакет packaging: тесты состава поставки, без dpkg и без сети
 docs/                        architecture.md, requirements.md, compatibility.md,
                              configuration.md, deployment.md, dependencies.md,
                              development.md (этот файл), differences.md, adr/, plans/
@@ -385,3 +395,43 @@ namespace от `BSPUSH_*`, это не переопределение конфи
   слоя (NFR-12) и структуры конфигурации/DI
 - Yegor Bugayenko, [**«Angry Tests»**](https://raw.githubusercontent.com/yegor256/at/refs/heads/master/README.md) —
   манифест принципов, на котором построен §5
+
+## 10. Артефакты поставки
+
+Всё, что уезжает на целевую машину, лежит в `build/package/` (§3): юнит systemd, шаблоны
+`/etc/default` и `logrotate`, `Dockerfile` и каталог `deb/` с исходниками пакета. Предметных
+Go-пакетов шаг поставки не заводит — зато заводит тесты.
+
+**Дерево пакета собирается без dpkg.** `build/package/deb/build.sh` разделён на две подкоманды:
+`stage` раскладывает дерево обычными файловыми операциями, `deb` запечатывает его `dpkg-deb`
+([ADR-0030](adr/0030-deb-from-staged-tree.md)). Тесты зовут только `stage`, поэтому состав пакета,
+права, `DEBIAN/control`, список `conffiles`, суммы `md5sums` и тексты maintainer-скриптов
+проверяются обычным `go test` на любой машине — без dpkg, Docker и сети. Тесты живут в том же
+каталоге пакетом `packaging`, в котором нет ни одного не-тестового файла: проверять здесь нечего,
+кроме файлов поставки.
+
+**Что именно пришпилено тестами** (`build/package/*_test.go`):
+
+| Тест | Что удерживает |
+|---|---|
+| `systemd_test.go` | пути и подкоманды в `ExecStart`/`ExecStartPre`, непривилегированный пользователь, `ProtectSystem=strict` с `ReadWritePaths`, `LimitNOFILE` выше планки NFR-23, `GOMEMLIMIT` |
+| `deb_test.go` | состав дерева целиком (лишний файл — красный тест), режимы, версия и архитектура в `control`, единственная зависимость `passwd`, `conffiles` = содержимое `/etc`, `md5sums` без conffiles и с верными суммами |
+| `deb_scripts_test.go` | ветки `case` maintainer-скриптов: `postinst` не выдумывает ключ и не правит conffile, не включает и не запускает сервис, `prerm` останавливает только при удалении, `postrm` чистит данные только на `purge` |
+| `docker_test.go` | `CGO_ENABLED=0` и ldflags как в `make build`, отсутствие `RUN` в финальном слое, те же пути, что в пакете, каталог данных с владельцем 65532 |
+| `docs_test.go` | `deployment.md` цитирует юнит, `logrotate` и `Dockerfile` дословно, а таблица §4 не обещает того, чего в пакете нет |
+| `cmd/bsetup-pushd/packaging_test.go` | командная строка `ExecStartPre` — настоящая подкоманда CLI, а конфиг пакета без ключа подписи отвергается (ADR-0006, ADR-0031) |
+
+**Чего тесты не заменяют.** Установка пакета, `systemctl start/status/stop`, апгрейд поверх
+запущенного сервиса и `purge` проверяются прогоном на живых Debian 12 и 13; Docker-образ —
+запуском и пробой `/healthz`. Оба прогона — руками, перед закрытием шага, потому что требуют
+контейнеров с systemd и сборки образа:
+
+```bash
+make package/deb
+docker run -d --name deb12 --privileged --cgroupns=host --network none \
+  -v /sys/fs/cgroup:/sys/fs/cgroup:rw -v "$PWD/dist:/pkg:ro" <образ debian с systemd>
+docker exec deb12 dpkg -i /pkg/bsetup-pushd_<версия>~bookworm1_<арх>.deb
+```
+
+`--network none` здесь не украшение, а половина проверки: NFR-28 требует, чтобы установка
+проходила без доступа в сеть.
