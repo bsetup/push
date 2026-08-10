@@ -727,21 +727,82 @@ bitrix-env `BSPUSH_SECURITY_KEY` не выставляется, поэтому �
 
 ### 8.3. `inspect`
 
-Подкоманда `inspect` читает состояние напрямую через тот же интерфейс Store/Bus/Presence, что и сам
-сервер, — работает одинаково независимо от того, чем сейчас сконфигурирован драйвер: sqlite-файл,
-Redis или СУБД (FR-50). Не нужно знать внутреннюю схему хранилища, чтобы посмотреть, что в нём есть.
+Подкоманда `inspect` читает состояние через те же интерфейсы `Store`, `Presence` и `tenant.Source`,
+которыми пользуется сам сервер, — и работает одинаково независимо от того, чем сейчас
+сконфигурированы драйверы: sqlite-файл, Redis или СУБД (FR-50,
+[ADR-0029](adr/0029-inspect-through-runtime-ports.md)). Знать внутреннюю схему хранилища не нужно.
+Изменять данные подкоманда не умеет, сетевых портов не открывает и в реестр присутствия себя не
+записывает: в `/server-stat/` от запуска `inspect` ничего не появляется.
 
 ```bash
-bsetup-pushd inspect -tenant default -channel <CHANNEL_ID> -config /etc/bsetup-pushd/config.toml
-bsetup-pushd inspect -tenant default -channel <CHANNEL_ID> -history -config /etc/bsetup-pushd/config.toml
-bsetup-pushd inspect -tenant default -channel <CHANNEL_ID> -history -since <mid> -config /etc/bsetup-pushd/config.toml
-bsetup-pushd inspect -tenant default -channel <CHANNEL_ID> -presence -config /etc/bsetup-pushd/config.toml
-bsetup-pushd inspect -tenant default -processes -config /etc/bsetup-pushd/config.toml
+bsetup-pushd inspect -config /etc/bsetup-pushd/config.toml -tenant default -channel <CHANNEL_ID>
+bsetup-pushd inspect -config /etc/bsetup-pushd/config.toml -tenant default -channel <CHANNEL_ID> -history
+bsetup-pushd inspect -config /etc/bsetup-pushd/config.toml -tenant default -channel <CHANNEL_ID> -history -since <mid>
+bsetup-pushd inspect -config /etc/bsetup-pushd/config.toml -tenant default -channel <CHANNEL_ID> -presence
+bsetup-pushd inspect -config /etc/bsetup-pushd/config.toml -processes
+bsetup-pushd inspect -config /etc/bsetup-pushd/config.toml -tenants
 ```
 
-`-channel` сам по себе — известен ли канал и есть ли по нему активные соединения. `-channel -history`
-— хранящиеся сообщения канала (`mid`, `tag`, время создания, тело), при `-since` — начиная с курсора;
-удобно проверить, что сообщение действительно записалось, или где проходит граница, за которую уже
-дотянулся GC. `-channel -presence` — метка присутствия и время последнего обновления. `-processes` —
-тот же список живых процессов, что отдаёт `/server-stat/`, но с локальной машины без похода через
-nginx — пригождается, когда `pub`-порт закрыт от той сети, откуда идёт диагностика (раздел 5).
+`-channel` сам по себе — сводка: есть ли на канале подписчики где-нибудь в кластере и докуда доехала
+его история. `CHANNEL_ID` принимается в грамматике клиента (`compatibility.md` §3.1), несколько
+каналов — через `/`; подпись пары `private:public` проверяется, как и на маршруте публикации,
+одиночный приватный канал принимается без неё. `-tenant` при `-channel` обязателен: пространство
+ключей у каждого арендатора своё, и умолчания здесь нет намеренно.
+
+`-history` — хранящиеся сообщения канала (`mid`, время создания, `expiry`, отправитель, тело), при
+`-since` — строго после курсора. Удобно проверить, что сообщение действительно записалось, или где
+проходит граница, за которую уже дотянулся сборщик мусора. Пределы те же, что у докачки подписчика:
+не более 100 сообщений на канал и не более 200 суммарно (FR-30) — ровно двести записей означают, что
+история ими не заканчивается, и продолжать надо `-since` по последнему показанному `mid`.
+
+`-presence` — метка присутствия по каждой части канала отдельно: приватной и публичной. Обе части —
+два ключа одной метки ([ADR-0009](adr/0009-presence-all-channels.md)), и расхождение между ними как
+раз и видно здесь. Времени последнего обновления метки в выдаче нет: порт `Presence` отвечает на
+единственный вопрос — жива ли метка прямо сейчас; срок её жизни известен и равен
+`limits.online_ttl + limits.online_delta`.
+
+`-processes` — тот же список живых процессов, что отдаёт `/server-stat/`, но с локальной машины без
+похода через nginx: пригождается, когда `pub`-порт закрыт от той сети, откуда идёт диагностика
+(раздел 5). `-tenants` — список арендаторов из всех источников сразу, и из `[[tenant]]`, и из таблицы
+БД; ключ подписи в выдаче скрыт (NFR-22).
+
+Порты открываются по надобности: `-tenants` читается и на машине, где хранилище недоступно, а шина
+не поднимается вовсе — состояния она не хранит.
+
+Вывод — текст, по строке на поле:
+
+```
+$ bsetup-pushd inspect -config /etc/bsetup-pushd/config.toml -tenant default \
+      -channel 53579c023fc34a1fe22cb57a74ef5ae7 -history
+арендатор: default
+канал 1: приватный 53579c023fc34a1fe22cb57a74ef5ae7
+  присутствие: онлайн
+  последний mid: 17863560160000000000000001
+история: 1 (с начала истории, не более 100 на канал и 200 суммарно)
+  mid: 17863560160000000000000001
+    создано: 2026-08-10T09:00:16Z
+    expiry: 86400
+    отправитель: BACKEND
+    тело: "{\"module_id\":\"pull\",\"command\":\"message\",\"params\":{}}"
+```
+
+### 8.4. `config`
+
+Подкоманда `config` разбирает конфигурацию, проверяет её и печатает итоговый набор источников
+состояния — то, что разрешилось из всех четырёх слоёв приоритета (`configuration.md` §6), а не то,
+что записано в файле: адрес хранилища правят и переменной окружения. Сети здесь нет вовсе — ни
+биндинга слушателей, ни подключения к драйверам, — поэтому `config` уместен и на машине, с которой
+Redis и СУБД недоступны. Пароль в строке подключения скрыт (NFR-22).
+
+```
+$ bsetup-pushd config -config /etc/bsetup-pushd/config.toml
+конфигурация корректна
+режим: cluster
+store: redis (dsn: redis://bspush:[скрыто]@10.0.0.10:6379/0)
+bus: redis (dsn: redis://bspush:[скрыто]@10.0.0.10:6379/0)
+presence: redis (dsn: redis://bspush:[скрыто]@10.0.0.10:6379/0)
+арендаторы: config
+```
+
+Предупреждения валидатора уходят в stderr и кода выхода не меняют; неработоспособная конфигурация
+даёт ненулевой код и перечень всех найденных проблем сразу.

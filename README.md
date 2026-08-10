@@ -33,6 +33,15 @@ make build
 ./bin/bsetup-pushd serve  -config configs/standalone.toml
 ```
 
+Посмотреть, что лежит в хранилище и кто сейчас онлайн, можно не поднимая сервер — подкомандой
+`inspect`; она только читает и работает одинаково на любом наборе драйверов
+([docs/deployment.md](docs/deployment.md), §8.3):
+
+```bash
+./bin/bsetup-pushd inspect -config configs/standalone.toml -tenants
+./bin/bsetup-pushd inspect -config configs/standalone.toml -tenant default -channel <CHANNEL_ID> -history
+```
+
 Единственное, что обязательно настроить, — ключ подписи: он должен совпадать с `pull.signature_key`
 в `.settings.php` портала. Без ключа сервер не стартует, а не работает с неверными подписями.
 
