@@ -114,7 +114,9 @@ internal/
                               go-sql-driver/mysql, driver=postgres через pgx/v5/stdlib;
                               у Presence диалект виден из dsn, поэтому его обслуживает и
                               путь к файлу SQLite (драйвер presence.driver = "sql")
-  stats/                     счётчики, /server-stat/
+  stats/                     счётчики процесса (живые соединения по транспортам, суточные
+                              запросы и сообщения) и сборка записи /server-stat/; порт
+                              Presence видит через собственный узкий интерфейс
 api/proto/                  .proto — исходники protobuf-схемы, дословно как у оригинала
 configs/                    пресеты конфигурации: standalone.toml, cluster.toml,
                              bitrix-env.toml (5 слушателей: 8010/8011/8012 sub, 9010/9011
