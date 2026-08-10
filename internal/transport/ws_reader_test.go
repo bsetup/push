@@ -170,7 +170,8 @@ func TestWebSocketIgnoresClientFramesInTextMode(t *testing.T) {
 // её нет и у getStatusText оригинала при пустом reason (FR-25).
 func TestWebSocketRaisesServerFailureToNormalClosure(t *testing.T) {
 	h := newWSHarness(t, func(o *tuning) {
-		o.Core = newCore(&brokenStore{Store: memory.NewStore(memory.StoreOptions{})}, o.Limits, o.Logger, 0, nil)
+		o.Store = &brokenStore{Store: memory.NewStore(memory.StoreOptions{})}
+		o.Core = newCore(o)
 	})
 	c := h.mustDial(t, clientTarget(t, "binaryMode=true"))
 	h.awaitSubscribed(t, 1)

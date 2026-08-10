@@ -411,7 +411,8 @@ func TestPublishAnswersBeforeStoreAppend(t *testing.T) {
 	var store *gatedStore
 	h := newFullHarness(t, func(o *tuning) {
 		store = newGatedStore(o.Limits)
-		o.Core = newCore(store, o.Limits, o.Logger, 0, nil)
+		o.Store = store
+		o.Core = newCore(o)
 	})
 	// Ответ обязан уехать клиенту раньше публикации, а не остаться в буфере
 	// сервера до возврата обработчика — значит нужен настоящий слушатель.
@@ -691,7 +692,8 @@ func (s *brokenStore) NextID(context.Context, string) (protocol.MessageID, error
 // любом случае — доказывает утверждение о теле.
 func TestBinaryPublishHidesExecutionFailureAfterReceipt(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) {
-		o.Core = newCore(&brokenStore{Store: memory.NewStore(memory.StoreOptions{})}, o.Limits, o.Logger, 0, nil)
+		o.Store = &brokenStore{Store: memory.NewStore(memory.StoreOptions{})}
+		o.Core = newCore(o)
 	})
 
 	resp := h.do(postProto(t, binaryPublishTarget(),
@@ -735,7 +737,8 @@ func TestBinaryPublishAnswersBeforeStoreAppend(t *testing.T) {
 	var store *gatedStore
 	h := newFullHarness(t, func(o *tuning) {
 		store = newGatedStore(o.Limits)
-		o.Core = newCore(store, o.Limits, o.Logger, 0, nil)
+		o.Store = store
+		o.Core = newCore(o)
 	})
 	srv := httptest.NewServer(h.handler)
 	t.Cleanup(srv.Close)

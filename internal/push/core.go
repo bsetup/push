@@ -35,6 +35,21 @@ func (t Trust) String() string {
 // отвечала тем же телом, что и HTTP-маршрут (docs/compatibility.md §9.2).
 type ServerStatsFunc func(ctx context.Context) (string, error)
 
+// Counters — суточные счётчики процесса глазами ядра: считать публикуемые
+// сообщения по полю IncomingMessage.type умеет только оно. Интерфейс объявлен
+// здесь, у потребителя (NFR-08); ведёт счётчики internal/stats, а свести тип
+// вне шаблона к «unknown» — правило самого счётчика, а не ядра.
+type Counters interface {
+	Message(kind string)
+}
+
+// nopCounters — счётчики процесса, которых нет. Ядро собирают и без них:
+// в тестах доменных правил статистика лишняя, а разыменование nil на горячем
+// пути публикации стоило бы дороже пустого вызова.
+type nopCounters struct{}
+
+func (nopCounters) Message(string) {}
+
 // Options — зависимости ядра. Собираются в DI-корне (internal/app), а не по
 // конструкторам доменных пакетов (docs/development.md §4).
 type Options struct {
@@ -45,6 +60,7 @@ type Options struct {
 	Origin      string
 	Limits      config.Limits
 	ServerStats ServerStatsFunc
+	Counters    Counters
 	Logger      *slog.Logger
 
 	// Now — часы ограничителя частоты. Вынесены полем по той же причине, что и
@@ -64,6 +80,7 @@ type Core struct {
 	origin      string
 	limits      config.Limits
 	serverStats ServerStatsFunc
+	counters    Counters
 	log         *slog.Logger
 
 	// limiter — ограничитель частоты запросов (FR-36). Живёт в ядре, а не в
@@ -84,8 +101,12 @@ func New(o Options) *Core {
 		origin:      o.Origin,
 		limits:      o.Limits,
 		serverStats: o.ServerStats,
+		counters:    o.Counters,
 		log:         o.Logger,
 		limiter:     newLimiter(o.Now),
+	}
+	if c.counters == nil {
+		c.counters = nopCounters{}
 	}
 	if c.log == nil {
 		c.log = slog.Default()

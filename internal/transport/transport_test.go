@@ -99,6 +99,15 @@ type tuning struct {
 	// Presence — драйвер присутствия. Подменяется случаю, которому нужно
 	// увидеть сами вызовы Touch, а не их последствия.
 	Presence push.Presence
+
+	// ServerStats — источник статистики процессов. Сама сборка записи живёт в
+	// internal/stats и проверяется там: транспорту важно только то, что тело
+	// приходит от ядра (docs/compatibility.md §9.2).
+	ServerStats push.ServerStatsFunc
+
+	// Store — хранилище. Подменяется случаю про порядок операций: ему нужен
+	// инструментированный Append, а остальным — обычный memory.
+	Store push.Store
 }
 
 // newHarness поднимает слушатель с набором маршрутов routes. Ядро собирается
@@ -126,7 +135,7 @@ func newHarness(t *testing.T, routes []string, tune ...func(*tuning)) *harness {
 		o.Tenants = testTenants(t, o.Limits)
 	}
 	if o.Core == nil {
-		o.Core = newCore(nil, o.Limits, logs.logger(), o.Buffer, o.Presence)
+		o.Core = newCore(&o)
 	}
 
 	srv, err := New(o.Options)
@@ -138,26 +147,31 @@ func newHarness(t *testing.T, routes []string, tune ...func(*tuning)) *harness {
 	return &harness{server: srv, handler: h, core: o.Core, tenants: reg, logs: logs}
 }
 
-// newCore собирает ядро так же, как internal/app, с подменяемым хранилищем:
-// случаю про порядок операций нужен инструментированный Store, а остальным —
-// обычный memory.
-func newCore(store push.Store, limits config.Limits, log *slog.Logger, buffer int, presence push.Presence) *push.Core {
+// newCore собирает ядро так же, как internal/app, с подменяемыми зависимостями:
+// случаю про порядок операций нужен инструментированный Store, случаю про
+// присутствие — свой Presence, а остальным хватает memory.
+func newCore(o *tuning) *push.Core {
+	presence := o.Presence
 	if presence == nil {
-		presence = memory.NewPresence(memory.PresenceOptions{OnlineTTL: limits.OnlineTTL.Duration(), OnlineDelta: limits.OnlineDelta.Duration()})
+		presence = memory.NewPresence(memory.PresenceOptions{
+			OnlineTTL: o.Limits.OnlineTTL.Duration(), OnlineDelta: o.Limits.OnlineDelta.Duration(),
+		})
 	}
+	store := o.Store
 	if store == nil {
 		store = memory.NewStore(memory.StoreOptions{
-			MessageTTL: limits.MessageTTL.Duration(), ChannelTTL: limits.ChannelTTL.Duration(),
+			MessageTTL: o.Limits.MessageTTL.Duration(), ChannelTTL: o.Limits.ChannelTTL.Duration(),
 		})
 	}
 	return push.New(push.Options{
-		Store:    store,
-		Bus:      memory.NewBus(),
-		Presence: presence,
-		Hub:      hub.New(hub.Options{Buffer: buffer, Logger: log}),
-		Origin:   "host-1-84213-9f2c7a1b",
-		Limits:   limits,
-		Logger:   log,
+		Store:       store,
+		Bus:         memory.NewBus(),
+		Presence:    presence,
+		Hub:         hub.New(hub.Options{Buffer: o.Buffer, Logger: o.Logger}),
+		Origin:      "host-1-84213-9f2c7a1b",
+		Limits:      o.Limits,
+		ServerStats: o.ServerStats,
+		Logger:      o.Logger,
 	})
 }
 

@@ -39,6 +39,7 @@ func (s *Server) handleCommands(w http.ResponseWriter, rq *request) error {
 		// (NFR-22); ошибка protobuf его и не содержит.
 		return fmt.Errorf("%w: %v", push.ErrWrongRequestData, err)
 	}
+	s.countBatch(batch)
 
 	plan, err := s.core.Prepare(push.PublishRequest{
 		Tenant: rq.tenant,

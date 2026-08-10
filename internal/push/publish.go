@@ -65,7 +65,7 @@ func (c *Core) execute(ctx context.Context, req PublishRequest, cmds []command) 
 			out.Responses = append(out.Responses, c.channelStats(ctx, req, cmd))
 
 		case *pb.Request_ServerStats:
-			resp, err := c.serverStatsResponse(ctx)
+			resp, err := c.ServerStats(ctx)
 			if err != nil {
 				// Команда разрешена, а ответить нечем — это отказ сервера, а
 				// не запроса: молчать о нём нельзя (NFR-13).
@@ -82,6 +82,11 @@ func (c *Core) execute(ctx context.Context, req PublishRequest, cmds []command) 
 // подписчикам, конверт остальным инстансам и лишь затем запись
 // (docs/architecture.md §7.1).
 func (c *Core) publishMessage(ctx context.Context, req PublishRequest, m outgoing) error {
+	// Считается сообщение, дошедшее до публикации, — не пришедшее в запросе:
+	// у оригинала счётчик стоит внутри publish, за проверкой получателей
+	// (application.js:172-178).
+	c.counters.Message(m.src.GetType())
+
 	id, err := c.store.NextID(ctx, req.Tenant.ID)
 	if err != nil {
 		// Без mid сообщение бесполезно клиенту: именно им он продолжит
@@ -170,9 +175,12 @@ func (c *Core) channelStats(ctx context.Context, req PublishRequest, cmd command
 	}}
 }
 
-// serverStatsResponse оборачивает JSON статистики в ответ команды. Тот же
-// JSON отдаёт и GET /server-stat/ (docs/compatibility.md §9.2).
-func (c *Core) serverStatsResponse(ctx context.Context) (*pb.Response, error) {
+// ServerStats — ответ команды serverStats: JSON статистики процессов, обёрнутый
+// в Response. Метод экспортирован ради маршрута /server-stat/: у него нет ни
+// батча, ни арендатора — запись описывает процесс, а не портал (§9.2), — но
+// тело он обязан отдавать то же самое, что и команда. Собирать его в транспорте
+// значило бы завести второе место, где эта форма определена (NFR-12).
+func (c *Core) ServerStats(ctx context.Context) (*pb.Response, error) {
 	if c.serverStats == nil {
 		return nil, errors.New("источник статистики процессов не подключён")
 	}

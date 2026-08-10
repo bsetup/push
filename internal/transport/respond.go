@@ -1,10 +1,12 @@
 package transport
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
 
 	"bsetup-push/internal/protocol"
+	"bsetup-push/internal/protocol/pb"
 )
 
 // Заголовки ответа и их значения — дословно docs/compatibility.md §2.3.
@@ -90,4 +92,46 @@ func writeFrame(w http.ResponseWriter, status int, body []byte) {
 // маршрутах с protobuf-ответом, статус — по таблице кода (FR-25).
 func writeCode(w http.ResponseWriter, code protocol.Code) {
 	writeText(w, code.HTTPStatus(), code.StatusText())
+}
+
+// writeResponse отдаёт ответ команды в форме, которую выбрал режим соединения:
+// кадр ResponseBatch в binaryMode и текст иначе. Ровно это делает
+// Connection.send оригинала (httprequest.js:20-58) — маршрут в выборе формы не
+// участвует.
+func writeResponse(w http.ResponseWriter, rq *request, resp *pb.Response) error {
+	if binaryMode(rq.http) {
+		data, err := protocol.EncodeFrame(&pb.ResponseBatch{Responses: []*pb.Response{resp}})
+		if err != nil {
+			// Писать в ответ ещё нечего: отказ уезжает в общую точку отображения
+			// целым (NFR-12, NFR-13).
+			return err
+		}
+		writeFrame(w, http.StatusOK, data)
+		return nil
+	}
+
+	text, err := textOf(resp)
+	if err != nil {
+		return err
+	}
+	writeText(w, http.StatusOK, text)
+	return nil
+}
+
+// textOf — текстовая форма ответа команды, конвертер Connection.convertResponse
+// оригинала (connection.js:322-345). Сообщения подписки сюда не заходят: у них
+// свой путь с курсором и логгером (writeLegacy), а здесь остаются две выдачи,
+// ради которых текстовый конвертер и существует, — статистика процессов и
+// присутствие каналов.
+func textOf(resp *pb.Response) (string, error) {
+	switch body := resp.GetCommand().(type) {
+	case *pb.Response_ServerStats:
+		return body.ServerStats.GetJson(), nil
+	case *pb.Response_ChannelStats:
+		return protocol.EncodeChannelInfos(body.ChannelStats.GetChannels()), nil
+	default:
+		// Форму, которой у текстового режима нет, молча в пустое тело не
+		// превращаем: это ошибка сборки ответа, а не запроса (NFR-13).
+		return "", fmt.Errorf("ответ команды %T не имеет текстовой формы", resp.GetCommand())
+	}
 }

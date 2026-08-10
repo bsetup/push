@@ -8,7 +8,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -18,13 +17,11 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
-	"time"
 
-	"bsetup-push/internal/backend/sqldb"
-	"bsetup-push/internal/backend/sqlite"
 	"bsetup-push/internal/config"
+	"bsetup-push/internal/hub"
 	"bsetup-push/internal/push"
-	"bsetup-push/internal/tenant"
+	"bsetup-push/internal/stats"
 	"bsetup-push/internal/transport"
 	"bsetup-push/internal/version"
 )
@@ -80,17 +77,28 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	}
 	defer closeDriver(logger, "presence", pr)
 
+	// Реестр соединений собирается здесь, а не внутри ядра: он нужен обоим —
+	// ядру как реестр, статистике как источник числа каналов
+	// (docs/compatibility.md §9.2), — и собранный заранее разрывает зависимость
+	// по кругу «ядру нужны счётчики, статистике нужен реестр».
+	connections := hub.New(hub.Options{Logger: logger})
+	counters := stats.NewCounters(stats.CountersOptions{})
+	process := newProcessStats(cfg, uid, connections, counters, pr)
+
 	// Origin берётся из тех же deps, что уехали в драйверы: uid у процесса
 	// один, и FR-38 проверяется по нему дважды — в приёмнике драйвера и в
 	// Core.Consume. Два независимых присваивания могли бы разъехаться, и
 	// разъезд был бы виден только двойной доставкой в бою.
 	core := push.New(push.Options{
-		Store:    st,
-		Bus:      bs,
-		Presence: pr,
-		Origin:   deps.Origin,
-		Limits:   cfg.Limits,
-		Logger:   logger,
+		Store:       st,
+		Bus:         bs,
+		Presence:    pr,
+		Hub:         connections,
+		Origin:      deps.Origin,
+		Limits:      cfg.Limits,
+		ServerStats: process.JSON,
+		Counters:    counters,
+		Logger:      logger,
 	})
 
 	tenants, closeTenants, err := loadTenants(ctx, cfg)
@@ -104,6 +112,7 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		Tenants:        tenants,
 		Paths:          cfg.Paths,
 		TrustedProxies: cfg.Security.TrustedProxies,
+		Counters:       counters,
 		Logger:         logger,
 	})
 	if err != nil {
@@ -124,6 +133,16 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		return err
 	}
 
+	// Первая запись о процессе уходит в реестр до того, как слушатели начнут
+	// отвечать, а не с первым тиком цикла: иначе /server-stat/ первые две
+	// минуты показывал бы кластер без этого процесса (FR-40, cluster.js:88).
+	// Отказ публикации
+	// старт не валит — присутствие может быть недоступно временно, а
+	// обслуживать клиентов процесс обязан и в это время (NFR-13).
+	if err := process.Publish(ctx); err != nil {
+		logger.Error("первая запись процесса не опубликована", slog.Any("error", err))
+	}
+
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -134,7 +153,7 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	defer stopBackground()
 
 	var workers sync.WaitGroup
-	workers.Add(2)
+	workers.Add(3)
 	go func() {
 		defer workers.Done()
 		if err := core.Consume(background); err != nil {
@@ -144,6 +163,10 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	go func() {
 		defer workers.Done()
 		collectGarbage(background, st, gcInterval, logger)
+	}()
+	go func() {
+		defer workers.Done()
+		publishStats(background, process, cfg.Limits.OnlineTTL.Duration(), logger)
 	}()
 	if cfg.Tenants.Source != config.TenantSourceConfig {
 		workers.Add(1)
@@ -202,93 +225,4 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	workers.Wait()
 	core.Wait()
 	return cause
-}
-
-// loadTenants собирает реестр арендаторов и загружает его до открытия портов:
-// пустой ключ подписи обязан валить старт, а не проявляться первой несошедшейся
-// подписью (ADR-0006, NFR-18). Недоступная база арендаторов — тоже отказ при
-// старте: процесс, не знающий половины порталов, отвечал бы им 4036 без
-// объяснений.
-//
-// Второе возвращаемое значение закрывает подключение к базе арендаторов, если
-// оно открывалось: у источника-конфига закрывать нечего, и вызывающему коду
-// незачем про это знать.
-func loadTenants(ctx context.Context, cfg config.Config) (*tenant.Registry, func(*slog.Logger), error) {
-	var (
-		sources []tenant.Source
-		closeDB = func(*slog.Logger) {}
-	)
-	// source = "sql" означает «вместо [[tenant]]», "both" — «вдобавок к ним»
-	// (docs/configuration.md §5).
-	if cfg.Tenants.Source != config.TenantSourceSQL {
-		sources = append(sources, tenant.NewConfigSource(cfg.TenantList))
-	}
-	if cfg.Tenants.Source != config.TenantSourceConfig {
-		db, err := openTenantDB(ctx, cfg.Tenants.DSN)
-		if err != nil {
-			return nil, nil, fmt.Errorf("арендаторы: %w", err)
-		}
-		closeDB = func(logger *slog.Logger) {
-			if err := db.Close(); err != nil {
-				logger.Error("закрытие базы арендаторов", slog.Any("error", err))
-			}
-		}
-		sources = append(sources, tenant.NewSQLSource(db, cfg.Limits))
-	}
-
-	registry := tenant.NewRegistry(tenant.DefaultFromConfig(cfg), sources...)
-	if err := registry.Reload(ctx); err != nil {
-		closeDB(slog.Default())
-		return nil, nil, fmt.Errorf("арендаторы: %w", err)
-	}
-	return registry, closeDB, nil
-}
-
-// openTenantDB открывает базу арендаторов и приводит таблицу к схеме. Путь к
-// файлу обслуживает драйвер sqlite, сетевые адреса — sqldb: DDL диалектно
-// зависим и принадлежит драйверу, а запрос к таблице у всех общий
-// (docs/configuration.md §5).
-func openTenantDB(ctx context.Context, dsn string) (*sql.DB, error) {
-	if sqldb.Dialect(dsn) == sqldb.DriverSQLite {
-		db, err := sqlite.Open(ctx, dsn)
-		if err != nil {
-			return nil, err
-		}
-		if err := sqlite.EnsureTenantSchema(ctx, db); err != nil {
-			_ = db.Close()
-			return nil, err
-		}
-		return db, nil
-	}
-
-	handle, err := sqldb.Open(ctx, sqldb.Dialect(dsn), dsn)
-	if err != nil {
-		return nil, err
-	}
-	if err := sqldb.EnsureTenantSchema(ctx, handle); err != nil {
-		_ = handle.Close()
-		return nil, err
-	}
-	return handle.DB, nil
-}
-
-// reloadTenants перечитывает источники арендаторов раз в
-// tenants.reload_interval: запись правят на работающем процессе, и перезапуск
-// ради нового портала был бы простоем. Отказ загрузки цикл не прекращает и
-// действующий снимок не трогает — база может быть недоступна временно, а
-// обслуживать известных арендаторов процесс обязан и в это время.
-func reloadTenants(ctx context.Context, registry *tenant.Registry, interval time.Duration, logger *slog.Logger) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if err := registry.Reload(ctx); err != nil && ctx.Err() == nil {
-				logger.Error("перезагрузка арендаторов не удалась", slog.Any("error", err))
-			}
-		}
-	}
 }

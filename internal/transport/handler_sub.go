@@ -41,6 +41,12 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 	}
 	defer s.core.Unsubscribe(sub.Conn)
 
+	// Опрос — живое соединение всё время, пока запрос не ответил: считается он
+	// с регистрации в реестре и до снятия с учёта, как incrementConnection
+	// оригинала (adapter.js:29,101).
+	s.counters.PollingOpened()
+	defer s.counters.PollingClosed()
+
 	if len(sub.Backlog) > 0 {
 		// Накопленное по курсору отдаётся немедленно и соединение закрывается;
 		// само сообщение курсора в выборку не входит (FR-14).

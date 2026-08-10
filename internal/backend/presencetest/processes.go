@@ -27,6 +27,7 @@ func testProcessRoundTrip(t *testing.T, newPresence Factory) {
 	assert.Equalf(t, want.Channels, got[0].Channels, "запись обязана сохранить число каналов")
 	assert.Equalf(t, want.Websockets, got[0].Websockets, "запись обязана сохранить число WebSocket-соединений")
 	assert.Equalf(t, want.Pollings, got[0].Pollings, "запись обязана сохранить число long-poll-соединений")
+	assert.Equalf(t, want.Version, got[0].Version, "запись обязана сохранить версию сборки процесса (NFR-30)")
 	assert.Equalf(t, want.ClusterMode, got[0].ClusterMode, "запись обязана сохранить признак кластера")
 	assert.Equalf(t, want.Limits, got[0].Limits, "запись обязана сохранить лимиты процесса")
 	assert.Equalf(t, want.Daily.Messages, got[0].Daily.Messages, "запись обязана сохранить счётчики суток")
@@ -85,6 +86,7 @@ func processStats(uid string, channels int) push.ProcessStats {
 	return push.ProcessStats{
 		UID:         uid,
 		PID:         84213,
+		Version:     "1.2.3",
 		Channels:    channels,
 		Websockets:  96,
 		Pollings:    32,

@@ -197,7 +197,10 @@ func TestProtocolV5MarkersAreCompiledStrictly(t *testing.T) {
 
 	for _, query := range []string{"jsonRpc=false", "jsonRpc=1", "jsonRpc=True", "token="} {
 		t.Run(query, func(t *testing.T) {
-			resp := h.do(get(t, "/bitrix/pub/?"+query))
+			// Запрос во всём остальном исправен: без CHANNEL_ID статистика
+			// каналов ответила бы 4017, и отказ признака v5 стал бы неотличим
+			// от отказа пустого списка (§1.4).
+			resp := h.do(get(t, "/bitrix/pub/?CHANNEL_ID="+chanPrivate+"&"+query))
 			defer func() { require.NoError(t, resp.Body.Close()) }()
 
 			assert.NotEqualf(t, http.StatusBadRequest, resp.StatusCode,
@@ -254,7 +257,9 @@ func TestRequestIDStampsRecordsOfRequest(t *testing.T) {
 	records := h.logs.all()
 	ids := map[string]bool{}
 	for _, rec := range records {
-		if rec["msg"] != "маршрут ещё не реализован" {
+		// Запрос статистики каналов без CHANNEL_ID оставляет ровно одну запись
+		// на запрос — по ней и видно, что идентификаторы у запросов разные.
+		if rec["msg"] != "список каналов не разобран, статистика соберётся по пустому списку" {
 			continue
 		}
 		id, _ := rec["request_id"].(string)
@@ -298,18 +303,8 @@ func TestTenantResolvedByHostHeader(t *testing.T) {
 		"арендатор обязан определяться по Host, когда clientId не передан")
 }
 
-// Маршрут /server-stat/ арендатора не требует: запись описывает процесс, а не
-// портал (docs/compatibility.md §9.2), и требовать на нём clientId в
-// мультиарендной установке означало бы 4025 на диагностический запрос.
-func TestStatRouteDoesNotRequireTenant(t *testing.T) {
-	h := newFullHarness(t, twoTenants(t))
-
-	resp := h.do(get(t, "/server-stat/"))
-
-	assert.Equalf(t, http.StatusNotImplemented, resp.StatusCode,
-		"stat обязан дойти до обработчика без clientId, а не отвечать 4025")
-	require.NoError(t, resp.Body.Close())
-}
+// Отсутствие требования арендатора у маршрута /server-stat/ проверяется там
+// же, где сам маршрут, — TestStatRouteDoesNotRequireTenant в handler_stat_test.go.
 
 // --- частота запросов (FR-36, ADR-0018) ---
 

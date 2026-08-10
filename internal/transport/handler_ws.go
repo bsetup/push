@@ -111,6 +111,11 @@ func (w *wsSession) serve() {
 	}
 	defer w.srv.core.Unsubscribe(sub.Conn)
 
+	// Соединение живо, пока жива сессия: счёт идёт с регистрации в реестре и до
+	// снятия с учёта, как incrementConnection оригинала (adapter.js:29,101).
+	w.srv.counters.WebSocketOpened()
+	defer w.srv.counters.WebSocketClosed()
+
 	w.conn = sub.Conn
 	w.sender = publicOf(refs)
 	w.replies = make(chan *pb.Response)

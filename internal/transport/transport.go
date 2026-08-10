@@ -43,6 +43,10 @@ type Options struct {
 	// X-Forwarded-For можно верить при определении адреса клиента (NFR-20).
 	TrustedProxies []string
 
+	// Counters — счётчики процесса. Транспорт ведёт две их части: живые
+	// соединения по транспортам и суточные запросы по имени команды.
+	Counters Counters
+
 	Logger *slog.Logger
 
 	// PollTimeout вынесен полем ради тестов — по той же причине, что
@@ -56,6 +60,33 @@ type Options struct {
 	PingInterval time.Duration
 }
 
+// Counters — счётчики процесса глазами транспорта (docs/compatibility.md §9.2).
+// Живые соединения считает он, а не реестр соединений: транспорт у соединения
+// знает только транспорт, и протаскивать этот признак через ядро в hub
+// пришлось бы ради единственного счётчика. Интерфейс объявлен здесь, у
+// потребителя (NFR-08); ведёт счётчики internal/stats.
+type Counters interface {
+	// Request считает команду по имени: incomingMessages, channelStats,
+	// serverStats.
+	Request(command string)
+
+	WebSocketOpened()
+	WebSocketClosed()
+	PollingOpened()
+	PollingClosed()
+}
+
+// nopCounters — счётчики процесса, которых нет: транспорт собирается и без
+// статистики, а разыменование nil на каждом соединении стоило бы дороже
+// пустого вызова.
+type nopCounters struct{}
+
+func (nopCounters) Request(string)   {}
+func (nopCounters) WebSocketOpened() {}
+func (nopCounters) WebSocketClosed() {}
+func (nopCounters) PollingOpened()   {}
+func (nopCounters) PollingClosed()   {}
+
 // Server — собранный транспорт процесса. Обработчик слушателя выдаётся
 // отдельно на каждый набор маршрутов: один процесс поднимает произвольное число
 // слушателей, и у каждого свой набор (FR-46).
@@ -64,6 +95,7 @@ type Server struct {
 	tenants      tenant.KeyResolver
 	paths        config.Paths
 	trusted      []netip.Prefix
+	counters     Counters
 	log          *slog.Logger
 	pollTimeout  time.Duration
 	pingInterval time.Duration
@@ -91,9 +123,13 @@ func New(o Options) (*Server, error) {
 		tenants:      o.Tenants,
 		paths:        o.Paths,
 		trusted:      trusted,
+		counters:     o.Counters,
 		log:          o.Logger,
 		pollTimeout:  o.PollTimeout,
 		pingInterval: o.PingInterval,
+	}
+	if s.counters == nil {
+		s.counters = nopCounters{}
 	}
 	if s.log == nil {
 		s.log = slog.Default()
@@ -142,11 +178,11 @@ func (s *Server) Handler(routes []string) (http.Handler, error) {
 			// записи роутера разные: у одного пути два метода с несовпадающим
 			// поведением, а метод входит в ключ роутера наравне с путём.
 			rt.add(s.paths.Pub, s.route(specPub, s.handlePublish), http.MethodPost)
-			rt.add(s.paths.Pub, s.route(specPub, s.notImplemented(specPub.name, 12)), http.MethodGet)
+			rt.add(s.paths.Pub, s.route(specPub, s.handleChannelStats), http.MethodGet)
 		case config.RouteRest:
 			rt.add(s.paths.Rest, s.route(specRest, s.handleCommands), http.MethodPost)
 		case config.RouteStat:
-			rt.add(s.paths.Stat, s.route(specStat, s.notImplemented(specStat.name, 12)), http.MethodGet)
+			rt.add(s.paths.Stat, s.route(specStat, s.handleServerStats), http.MethodGet)
 		default:
 			return nil, fmt.Errorf("маршрут %q не поддерживается", name)
 		}
