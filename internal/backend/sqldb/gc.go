@@ -9,10 +9,19 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
+// gcBatchTimeout — срок одной порции сборщика. Не store.op_timeout: тот
+// ограничивает операции на пути публикации, а порция сборщика публикаций не
+// держит (блокирует только удаляемые записи), зато на медленном диске и под
+// сбросом грязных страниц InnoDB идёт дольше пяти секунд — отказ по сроку
+// только переделывал бы ту же работу на следующем проходе.
+const gcBatchTimeout = 30 * time.Second
+
 // gcBatch — сколько строк сборщик удаляет одной транзакцией. Транзакция на
 // весь проход держала бы блокировки удаляемых строк до конца прохода, а у
 // большой истории он идёт секундами; транзакция на строку платила бы
-// фиксацией журнала за каждую. Пять тысяч — десятки миллисекунд на порцию.
+// фиксацией журнала за каждую. Тысяча — десятки миллисекунд на порцию; у
+// порций крупнее InnoDB с буфером по умолчанию чаще упирался в сброс грязных
+// страниц, и вставки стенда стояли до секунды.
 const gcBatch = 1000
 
 // CollectGarbage удаляет протухшее и возвращает число удалённых тел сообщений
@@ -144,7 +153,7 @@ func (s *Store) collectChannels(ctx context.Context, horizon string) error {
 // dropChannel убирает строку реестра канала, если тот всё ещё молчит, и его
 // ссылки старше горизонта — одной транзакцией.
 func (s *Store) dropChannel(ctx context.Context, key []any, horizon string) (int, error) {
-	ctx, cancel := s.db.op(ctx)
+	ctx, cancel := context.WithTimeout(ctx, gcBatchTimeout)
 	defer cancel()
 
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
@@ -176,7 +185,7 @@ func (s *Store) dropChannel(ctx context.Context, key []any, horizon string) (int
 // candidates читает порцию ключей обычным, неблокирующим чтением: строка —
 // значения колонок ключа в порядке запроса.
 func (s *Store) candidates(ctx context.Context, width int, query string, args ...any) ([][]any, error) {
-	ctx, cancel := s.db.op(ctx)
+	ctx, cancel := context.WithTimeout(ctx, gcBatchTimeout)
 	defer cancel()
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
@@ -206,7 +215,7 @@ func (s *Store) candidates(ctx context.Context, width int, query string, args ..
 // нечего, и холостой проход не исполняет ни одного DELETE. full — порция
 // полная, и за ней может быть следующая.
 func (s *Store) boundary(ctx context.Context, dst any, query string, limit any) (full bool, err error) {
-	ctx, cancel := s.db.op(ctx)
+	ctx, cancel := context.WithTimeout(ctx, gcBatchTimeout)
 	defer cancel()
 
 	var n int
@@ -219,7 +228,7 @@ func (s *Store) boundary(ctx context.Context, dst any, query string, limit any) 
 // deleteUpTo удаляет порцию одной короткой транзакцией READ COMMITTED и
 // отвечает, сколько удалено.
 func (s *Store) deleteUpTo(ctx context.Context, stage, stmt string, bound any) (int, error) {
-	ctx, cancel := s.db.op(ctx)
+	ctx, cancel := context.WithTimeout(ctx, gcBatchTimeout)
 	defer cancel()
 
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})

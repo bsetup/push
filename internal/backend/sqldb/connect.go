@@ -32,6 +32,13 @@ const (
 	defaultOpTimeout    = 5 * time.Second
 	defaultMaxOpenConns = 32
 
+	// ioTimeout — срок одного чтения или записи сокета MySQL по умолчанию:
+	// страховка от соединения, брошенного сервером без FIN, там, где срока
+	// контекста нет или он длинный. Длиннее срока операции намеренно: порция
+	// сборщика мусора и шаг миграции законно идут дольше пяти секунд, и
+	// срок сокета, равный сроку операции, обрывал бы их на медленном диске.
+	ioTimeout = 30 * time.Second
+
 	// Простаивающие соединения не держатся вечно: СУБД рвёт их по своему
 	// таймауту, и пул из мёртвых соединений давал бы отказ на первой же
 	// операции после затишья.
@@ -84,8 +91,8 @@ func connect(ctx context.Context, d *dialect, dsn string, p Pool) (*sql.DB, erro
 	return db, nil
 }
 
-// mysqlPool — пул go-sql-driver/mysql с умолчаниями сроков: ожидание
-// соединения, чтения и записи — срок операции, ожидание блокировки строки на
+// mysqlPool — пул go-sql-driver/mysql с умолчаниями сроков: подключение — срок
+// операции, чтение и запись сокета — ioTimeout, ожидание блокировки строки на
 // сервере — lockWait. Заданное в строке подключения не переопределяется.
 func mysqlPool(dsn string, p Pool) (*sql.DB, error) {
 	target, err := mysqlDSN(dsn)
@@ -100,10 +107,10 @@ func mysqlPool(dsn string, p Pool) (*sql.DB, error) {
 		cfg.Timeout = p.OpTimeout
 	}
 	if cfg.ReadTimeout == 0 {
-		cfg.ReadTimeout = p.OpTimeout
+		cfg.ReadTimeout = max(ioTimeout, p.OpTimeout)
 	}
 	if cfg.WriteTimeout == 0 {
-		cfg.WriteTimeout = p.OpTimeout
+		cfg.WriteTimeout = max(ioTimeout, p.OpTimeout)
 	}
 	if cfg.Params == nil {
 		cfg.Params = map[string]string{}
