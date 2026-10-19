@@ -29,6 +29,11 @@ func TestMetricLabelValuesAgreeAcrossPackages(t *testing.T) {
 		{stats.DriverStore, push.DriverStore},
 		{stats.DriverBus, push.DriverBus},
 		{stats.DriverPresence, push.DriverPresence},
+		{stats.PublishOK, push.PublishOK},
+		{stats.PublishError, push.PublishError},
+		{stats.PublishOverflow, push.PublishOverflow},
+		{stats.PublishUnstored, push.PublishUnstored},
+		{stats.PublishUnknown, push.PublishUnknown},
 	} {
 		assert.Equalf(t, pair.inStats, pair.inPush,
 			"метка %q обязана совпадать в stats и push", pair.inStats)

@@ -48,7 +48,6 @@ func TestNonCanonicalTargetIsRejectedBeforeRouting(t *testing.T) {
 			assert.Equalf(t, "text/plain", resp.Header.Get("Content-Type"), "отказ уходит text/plain")
 			assert.Equalf(t, "*", resp.Header.Get("Access-Control-Allow-Origin"), "CORS-заголовок стоит и на этом отказе")
 			assert.Emptyf(t, body(t, resp), "тело транспортного отказа пустое")
-			h.core.Wait()
 			assert.Emptyf(t, h.catchUp(t, chanPrivate, cursor),
 				"запрос на %q не должен публиковать в доверенном обработчике", path)
 		})

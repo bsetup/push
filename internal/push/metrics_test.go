@@ -19,17 +19,17 @@ import (
 // теста ничего о них не знают, а вот сам факт замера — инвариант (NFR-16).
 type metricsSpy struct {
 	mu        sync.Mutex
-	published []bool
+	published []string
 	tenants   []string
 	delivered []int
 	storeOps  []string
 	failures  []string
 }
 
-func (m *metricsSpy) Published(tenant string, ok bool) {
+func (m *metricsSpy) Published(tenant, result string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.published = append(m.published, ok)
+	m.published = append(m.published, result)
 	m.tenants = append(m.tenants, tenant)
 }
 
@@ -59,10 +59,10 @@ func (m *metricsSpy) DriverFailed(driver, op string) {
 	m.failures = append(m.failures, driver+"/"+op)
 }
 
-func (m *metricsSpy) snapshot() ([]bool, []int, []string, []string) {
+func (m *metricsSpy) snapshot() ([]string, []int, []string, []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return append([]bool(nil), m.published...), append([]int(nil), m.delivered...),
+	return append([]string(nil), m.published...), append([]int(nil), m.delivered...),
 		append([]string(nil), m.storeOps...), append([]string(nil), m.failures...)
 }
 
@@ -81,14 +81,14 @@ func TestSuccessfulPublishIsCountedWithItsDeliveries(t *testing.T) {
 	require.NoErrorf(t, err, "публикация обязана пройти")
 
 	published, delivered, _, _ := spy.snapshot()
-	assert.Equalf(t, []bool{true}, published, "успешная публикация считается ровно один раз")
+	assert.Equalf(t, []string{PublishOK}, published, "успешная публикация считается ровно один раз")
 	assert.Equalf(t, []int{2}, delivered, "доставки считаются по числу соединений, получивших сообщение")
 	assert.Equalf(t, []string{testTenant(t).ID, testTenant(t).ID}, spy.publishTenants(),
 		"публикация и доставки считаются под арендатором: разбивку по порталам даёт метрика, а не /server-stat/ (ADR-0026)")
 }
 
-// Отказ выдачи mid — единственный отказ, который публикация возвращает
-// вызывающему коду: считается и как неуспешная публикация, и как отказ драйвера
+// Отказ выдачи mid — отказ, который публикация возвращает вызывающему коду:
+// считается и как потерянная публикация, и как отказ драйвера
 // (docs/architecture.md §7.1, NFR-13).
 func TestPublishWithoutMessageIDIsCountedAsFailure(t *testing.T) {
 	spy := &metricsSpy{}
@@ -101,15 +101,16 @@ func TestPublishWithoutMessageIDIsCountedAsFailure(t *testing.T) {
 	require.Errorf(t, err, "без mid сообщение бесполезно клиенту — публикация обязана отказать")
 
 	published, _, _, failures := spy.snapshot()
-	assert.Equalf(t, []bool{false}, published, "неудачная публикация обязана попасть в счётчик отказом")
+	assert.Equalf(t, []string{PublishError}, published, "неудачная публикация обязана попасть в счётчик отказом")
 	assert.Containsf(t, failures, "store/next_id", "отказ выдачи mid обязан считаться отказом драйвера, получено %v", failures)
 }
 
-// Потерянная запись — отказ драйвера, но не отказ публикации: издатель уже
-// получил успех и об этой потере не узнаёт никогда (ADR-0004). Свести их в один
-// счётчик значило бы поднять тревогу «публикации не проходят» там, где они
-// проходят все до единой.
-func TestLostAppendIsCountedAsDriverFailureOnly(t *testing.T) {
+// Потерянная запись — отказ драйвера и публикация с исходом «unstored», но не
+// отказ публикации: mid выдан, живые подписчики сообщение получили, издатель
+// об этой потере не узнаёт никогда (ADR-0004). Свести их в один счётчик
+// значило бы поднять тревогу «публикации не проходят» там, где живые
+// подписчики получили всё (ADR-0039).
+func TestLostAppendIsCountedAsUnstoredPublication(t *testing.T) {
 	spy := &metricsSpy{}
 	store := newFakeStore()
 	store.appendErr = errors.New("хранилище недоступно")
@@ -118,10 +119,9 @@ func TestLostAppendIsCountedAsDriverFailureOnly(t *testing.T) {
 	_, err := core.Publish(t.Context(), request(t, Trusted,
 		batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))))
 	require.NoErrorf(t, err, "неудачная запись не меняет ответ издателю")
-	core.Wait()
 
 	published, _, _, failures := spy.snapshot()
-	assert.Equalf(t, []bool{true}, published, "публикация остаётся успешной: ответ издателю уже ушёл")
+	assert.Equalf(t, []string{PublishUnstored}, published, "публикация считается разосланной без записи")
 	assert.Containsf(t, failures, "store/append", "потерянная запись обязана считаться отказом драйвера, получено %v", failures)
 }
 
@@ -135,7 +135,6 @@ func TestStoreOperationsAreTimed(t *testing.T) {
 	_, err := core.Publish(t.Context(), request(t, Trusted,
 		batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))))
 	require.NoErrorf(t, err, "публикация обязана пройти")
-	core.Wait()
 
 	_, err = core.Subscribe(t.Context(), SubscribeRequest{
 		Tenant: testTenant(t), Refs: []channel.Ref{ref(t, chanPrivate)}, Cursor: cursor(t),

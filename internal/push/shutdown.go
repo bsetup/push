@@ -3,7 +3,6 @@ package push
 import (
 	"context"
 	"log/slog"
-	"time"
 
 	"bsetup-push/internal/protocol/pb"
 )
@@ -25,30 +24,47 @@ const serverRestartBody = `{"module_id":"pull","command":"SERVER_RESTART","param
 // команде планирует переподключение с разбросом, вместо того чтобы принять
 // разрыв за сетевой сбой.
 //
+// Команда идёт конвейером своего арендатора (ADR-0039): её mid больше всех уже
+// разосланных, и всё, что получило mid раньше неё, подписчик получит раньше
+// неё, — клиент продолжит докачку с её mid, не перескочив чужое сообщение.
+// Ожидание ограничено ctx: зависшее хранилище не должно держать остановку
+// дольше её срока.
+//
 // На шину команда не уходит: каждый инстанс останавливается сам и предупреждает
 // собственных подписчиков. Разослать её всему кластеру означало бы объявить
 // остановкой всего кластера перезапуск одного узла.
 func (c *Core) BroadcastShutdown(ctx context.Context) int {
-	return c.hub.BroadcastAll(func(tenant string) *pb.OutgoingMessage {
-		start := time.Now()
-		id, err := c.store.NextID(ctx, tenant)
-		c.observeStore(StoreOpNextID, start, err)
-		if err != nil {
-			// Без mid команду отправлять нечем: клиент запомнил бы выдуманное
-			// значение курсором сессии и продолжил бы им докачку (ADR-0002).
-			// Молчать об этом нельзя (NFR-13).
-			c.log.Error("предупреждение об остановке не собрано",
-				slog.String("tenant", tenant), slog.Any("error", err))
-			return nil
+	tenants := c.hub.Tenants()
+	groups := make([]*group, 0, len(tenants))
+	for _, tn := range tenants {
+		g := newGroup([]draft{{
+			msg: &pb.OutgoingMessage{
+				Body: serverRestartBody,
+				// Эфемерна намеренно: докачивать предупреждение об остановке
+				// после переподключения бессмысленно — оно к тому моменту
+				// устарело (FR-28).
+				Expiry: 0,
+				Sender: &pb.Sender{Type: pb.SenderType_BACKEND},
+			},
+			restart: true,
+		}})
+		// Предел очереди к предупреждению не применяется: одно короткое
+		// сообщение, и отказать в нём — значит оборвать клиента без
+		// предупреждения именно тогда, когда портал публикует больше всего.
+		_ = c.enqueue(tn, g, false)
+		groups = append(groups, g)
+	}
+
+	sent := 0
+	for i, g := range groups {
+		select {
+		case <-g.done:
+			sent += g.sent
+		case <-ctx.Done():
+			c.log.Error("предупреждение об остановке не разослано в отведённый срок",
+				slog.Int("tenants", len(groups)-i), slog.Any("error", ctx.Err()))
+			return sent
 		}
-		return &pb.OutgoingMessage{
-			Id:   id.Bytes(),
-			Body: serverRestartBody,
-			// Эфемерна намеренно: докачивать предупреждение об остановке после
-			// переподключения бессмысленно — оно к тому моменту устарело (FR-28).
-			Expiry:  0,
-			Created: createdSeconds(id),
-			Sender:  &pb.Sender{Type: pb.SenderType_BACKEND},
-		}
-	})
+	}
+	return sent
 }

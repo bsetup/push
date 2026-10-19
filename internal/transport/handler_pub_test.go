@@ -139,9 +139,9 @@ func TestPublishReadsMessageExpiryHeader(t *testing.T) {
 				r.Header.Set("Message-Expiry", tt.header)
 			}
 			require.NoError(t, h.do(r).Body.Close())
-			// Запись отложена и ответа не ждёт (ADR-0004): без ожидания случай
-			// «сообщение не сохранено» был бы неотличим от «ещё не сохранено».
-			h.core.Wait()
+			// Обработчик возвращается, когда группа исполнена (ADR-0039):
+			// «сообщение не сохранено» здесь не может значить «ещё не
+			// сохранено».
 
 			assert.Equalf(t, tt.want, h.catchUp(t, chanPrivate, anchor),
 				"докачка обязана показывать ровно то, что попало в хранилище")
@@ -177,7 +177,6 @@ func TestPublishWarnsOnNonJSONBody(t *testing.T) {
 	r := post(t, publishTarget(chanPrivate), "просто строка")
 	r.Header.Set("Message-Expiry", "3600")
 	require.NoError(t, h.do(r).Body.Close())
-	h.core.Wait()
 
 	rec, ok := h.logs.find("тело публикации не разбирается как JSON, публикуется как есть")
 	require.Truef(t, ok, "невалидный JSON обязан оставлять предупреждение, лог: %v", h.logs.all())
@@ -195,7 +194,6 @@ func TestPublishStampsBackendSender(t *testing.T) {
 	r := post(t, publishTarget(chanPrivate), `{"n":1}`)
 	r.Header.Set("Message-Expiry", "3600")
 	require.NoError(t, h.do(r).Body.Close())
-	h.core.Wait()
 
 	sub, err := h.core.Subscribe(t.Context(), push.SubscribeRequest{
 		Tenant: h.tenantOf(t, "", ""),
@@ -222,7 +220,6 @@ func TestCatchUpConcatenatesFramesWithoutSeparator(t *testing.T) {
 		r.Header.Set("Message-Expiry", "3600")
 		require.NoError(t, h.do(r).Body.Close())
 	}
-	h.core.Wait()
 
 	stream := body(t, h.do(get(t, subscribeTarget(t, chanPrivate, "mid="+anchor.String()))))
 
@@ -267,7 +264,6 @@ func TestPublishSurvivesCancelledRequestContext(t *testing.T) {
 
 	assert.Equalf(t, http.StatusOK, resp.StatusCode, "ушедший клиент не меняет кода ответа")
 	require.NoError(t, resp.Body.Close())
-	h.core.Wait()
 	assert.Equalf(t, []string{`{"n":1}`}, h.catchUp(t, chanPrivate, anchor),
 		"публикация не должна отменяться вместе с запросом, ответ на который уже отдан")
 }
@@ -468,7 +464,6 @@ func TestBinaryPublishProcessesEveryRequestOfBatch(t *testing.T) {
 
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "бинарная публикация обязана приниматься")
 	require.NoError(t, resp.Body.Close())
-	h.core.Wait()
 
 	assert.Equalf(t, []string{`{"n":1}`, `{"n":2}`, `{"n":3}`}, h.catchUp(t, chanPrivate, cursor),
 		"каждое сообщение каждого Request батча обязано дойти до получателя (ADR-0032)")
@@ -505,7 +500,6 @@ func TestBinaryPublishExpectsNoLengthPrefix(t *testing.T) {
 			r.Header.Set("Content-Type", "application/octet-stream")
 			resp := h.do(r)
 			require.NoError(t, resp.Body.Close())
-			h.core.Wait()
 
 			assert.Equalf(t, tt.want, h.catchUp(t, chanPrivate, cursor),
 				"тело %q обязано дать %d сообщений", name, len(tt.want))
@@ -698,7 +692,6 @@ func TestBinaryPublishOfPHPHitWithManyReceiversIsDelivered(t *testing.T) {
 
 			require.Equalf(t, http.StatusOK, resp.StatusCode, "хит PHP %s обязан приниматься, тело: %q", name, body(t, resp))
 			require.NoError(t, resp.Body.Close())
-			h.core.Wait()
 			assert.Equalf(t, []string{`{"event":1}`}, h.catchUp(t, first, cursorFirst),
 				"первое сообщение хита %s обязано дойти до своего первого получателя", name)
 			assert.Equalf(t, []string{`{"event":2}`}, h.catchUp(t, last, cursorLast),
@@ -723,7 +716,6 @@ func TestBinaryPublishSurvivesCancelledRequestContext(t *testing.T) {
 	resp := h.do(r)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "публикация обязана приниматься и от ушедшего издателя")
 	require.NoError(t, resp.Body.Close())
-	h.core.Wait()
 
 	assert.Equalf(t, []string{`{"n":1}`}, h.catchUp(t, chanPrivate, cursor),
 		"отменённый контекст запроса не должен отменять уже принятую публикацию")
@@ -853,7 +845,6 @@ func TestMixedBatchAnswersFrameAfterExecution(t *testing.T) {
 	assert.Lenf(t, got.GetResponses()[0].GetChannelStats().GetChannels(), 1,
 		"ответ статистики описывает запрошенный канал")
 
-	h.core.Wait()
 	assert.Equalf(t, []string{`{"n":1}`}, h.catchUp(t, chanPrivate, cursor),
 		"публикующая часть смешанного батча обязана состояться")
 }

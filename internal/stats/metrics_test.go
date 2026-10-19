@@ -31,8 +31,9 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 	m.ConnectionOpened(TransportWebSocket)
 	m.ConnectionOpened(TransportPolling)
 	m.ConnectionClosed(TransportPolling)
-	m.Published("portal-a", true)
-	m.Published("portal-a", false)
+	for _, result := range []string{PublishOK, PublishError, PublishOverflow, PublishUnstored, PublishUnknown} {
+		m.Published("portal-a", result)
+	}
 	m.Delivered("portal-a", 3)
 	m.StoreOp(StoreOpAppend, 5*time.Millisecond)
 	m.WriterOverflow()
@@ -52,6 +53,9 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 		`bsetup_push_connections{transport="longpoll"} 0`,
 		`bsetup_push_publish_total{result="ok",tenant="portal-a"} 1`,
 		`bsetup_push_publish_total{result="error",tenant="portal-a"} 1`,
+		`bsetup_push_publish_total{result="overflow",tenant="portal-a"} 1`,
+		`bsetup_push_publish_total{result="unstored",tenant="portal-a"} 1`,
+		`bsetup_push_publish_total{result="unknown",tenant="portal-a"} 1`,
 		`bsetup_push_delivered_total{tenant="portal-a"} 3`,
 		`bsetup_push_store_op_duration_seconds_count{op="append"} 1`,
 		`bsetup_push_writer_buffer_overflow_total 1`,

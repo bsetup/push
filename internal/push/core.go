@@ -68,6 +68,21 @@ type Options struct {
 	// у драйверов: восполнение корзины иначе проверялось бы ожиданием реальной
 	// секунды на каждое утверждение.
 	Now func() time.Time
+
+	// StoreTimeout и BusTimeout — сроки операций конвейера публикаций:
+	// store.op_timeout и bus.op_timeout. Драйверы ограничивают операции и сами,
+	// но конвейер один на арендатора, и зависшая операция остановила бы все
+	// его публикации — поэтому срок ставит и ядро, не полагаясь на чужую
+	// реализацию (ADR-0039). Ноль — без срока со стороны ядра.
+	StoreTimeout time.Duration
+	BusTimeout   time.Duration
+
+	// QueueMessages и QueueBytes — предел очереди арендатора; ноль —
+	// умолчание. Вынесены в опции ради тестов, как буфер писателя у
+	// hub.Options: проверять предел в 64 МиБ означало бы гонять их ради одного
+	// утверждения.
+	QueueMessages int
+	QueueBytes    int
 }
 
 // Core — ядро: публикация, подписка, модель доверия и лимиты. Транспорта не
@@ -89,9 +104,13 @@ type Core struct {
 	// транспорте: пороги поарендные, а арендатора знает ядро (NFR-12).
 	limiter *limiter
 
-	// writes — отложенные записи в хранилище: публикация отвечает раньше, чем
-	// они завершатся (ADR-0004), и остановке процесса нужно их дождаться.
-	writes sync.WaitGroup
+	// lines — конвейеры публикаций по арендаторам (line.go, ADR-0039).
+	linesMu       sync.Mutex
+	lines         map[string]*line
+	queueMessages int
+	queueBytes    int
+	storeTimeout  time.Duration
+	busTimeout    time.Duration
 }
 
 func New(o Options) *Core {
@@ -107,6 +126,18 @@ func New(o Options) *Core {
 		metrics:     o.Metrics,
 		log:         o.Logger,
 		limiter:     newLimiter(o.Now),
+
+		lines:         map[string]*line{},
+		queueMessages: o.QueueMessages,
+		queueBytes:    o.QueueBytes,
+		storeTimeout:  o.StoreTimeout,
+		busTimeout:    o.BusTimeout,
+	}
+	if c.queueMessages <= 0 {
+		c.queueMessages = defaultQueueMessages
+	}
+	if c.queueBytes <= 0 {
+		c.queueBytes = defaultQueueBytes
 	}
 	if c.counters == nil {
 		c.counters = nopCounters{}
@@ -127,11 +158,6 @@ func New(o Options) *Core {
 // (число каналов процесса, шаг 12) и остановке (рассылка SERVER_RESTART,
 // шаг 13); транспорт получает соединения через Subscribe, а не отсюда.
 func (c *Core) Hub() *hub.Hub { return c.hub }
-
-// Wait дожидается завершения отложенных записей. Вызывается на остановке
-// процесса: без этого последняя публикация перед SIGTERM теряла бы историю,
-// хотя клиентам она уже доставлена.
-func (c *Core) Wait() { c.writes.Wait() }
 
 // limitsOf — эффективные лимиты арендатора: его собственные, а незаданные —
 // общие (FR-44). Ноль означает «не задано»: лимит в ноль сообщений отверг бы

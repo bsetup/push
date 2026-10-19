@@ -176,15 +176,16 @@ type storeCall struct {
 }
 
 // fakeStore выдаёт mid от фиксированных часов и записывает всё, что ему
-// отдали. gate позволяет задержать Append, не задерживая NextID: именно на
-// этом различии стоит проверка ADR-0004.
+// отдали. gate позволяет задержать Append, не задерживая NextID: entered
+// сообщает, что запись началась и стоит на задвижке, — на этом стоит проверка
+// порядка «запись, затем рассылка» (ADR-0039).
 type fakeStore struct {
 	mu      sync.Mutex
 	counter uint64
 	calls   []storeCall
 
 	gate      chan struct{}
-	appended  chan struct{}
+	entered   chan struct{}
 	nextErr   error
 	appendErr error
 	since     []*pb.OutgoingMessage
@@ -194,7 +195,9 @@ type fakeStore struct {
 	sinceArgs []channel.Ref
 }
 
-func newFakeStore() *fakeStore { return &fakeStore{appended: make(chan struct{}, 64)} }
+func newFakeStore() *fakeStore {
+	return &fakeStore{entered: make(chan struct{}, 1)}
+}
 
 func (s *fakeStore) NextID(_ context.Context, _ string) (protocol.MessageID, error) {
 	s.mu.Lock()
@@ -210,6 +213,12 @@ func (s *fakeStore) Append(_ context.Context, tn string, msg *pb.OutgoingMessage
 	s.mu.Lock()
 	gate, err := s.gate, s.appendErr
 	s.mu.Unlock()
+	// Отметка без ожидания: запись синхронна в конвейере (ADR-0039), и
+	// заполненный канал отметок остановил бы публикации теста.
+	select {
+	case s.entered <- struct{}{}:
+	default:
+	}
 	if gate != nil {
 		<-gate
 	}
@@ -217,8 +226,6 @@ func (s *fakeStore) Append(_ context.Context, tn string, msg *pb.OutgoingMessage
 	s.mu.Lock()
 	s.calls = append(s.calls, storeCall{tenant: tn, msg: msg, rcpt: rcpt})
 	s.mu.Unlock()
-
-	s.appended <- struct{}{}
 	return err
 }
 
@@ -247,17 +254,6 @@ func (s *fakeStore) appends() []storeCall {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]storeCall(nil), s.calls...)
-}
-
-// waitAppend дожидается завершения очередной записи. Ожидание с таймаутом
-// вместо time.Sleep: запись асинхронна по ADR-0004, но не бесконечна.
-func (s *fakeStore) waitAppend(t *testing.T) {
-	t.Helper()
-	select {
-	case <-s.appended:
-	case <-time.After(2 * time.Second):
-		t.Fatalf("запись в хранилище не состоялась за две секунды")
-	}
 }
 
 // fakeBus запоминает конверты и умеет отдавать поток входящих.

@@ -165,19 +165,31 @@ func newDeliveryRig(t *testing.T) *deliveryRig {
 // одно сообщение приватному каналу, expiry > 0 — то есть с записью в историю.
 func (r *deliveryRig) publish(t *testing.T, body string) {
 	t.Helper()
-	_, err := r.core.Publish(context.Background(), PublishRequest{Tenant: testTenant(t), Trust: Trusted,
-		Batch: batch(incoming(message(body, 3600, privateReceiver(t, chanPrivate))))})
-	require.NoErrorf(t, err, "публикация %s обязана приниматься", body)
+	require.NoErrorf(t, r.send(r.request(t, body)), "публикация %s обязана приниматься", body)
+}
+
+// request — запрос публикации одного сообщения с записью в историю. Собирается
+// в горутине теста: require из чужой горутины не останавливает тест
+// (FailNow обязан звать тот, кто его запустил).
+func (r *deliveryRig) request(t *testing.T, body string) PublishRequest {
+	t.Helper()
+	return PublishRequest{Tenant: testTenant(t), Trust: Trusted,
+		Batch: batch(incoming(message(body, 3600, privateReceiver(t, chanPrivate))))}
+}
+
+func (r *deliveryRig) send(req PublishRequest) error {
+	_, err := r.core.Publish(context.Background(), req)
+	return err
 }
 
 // publishAsync — публикация в своей горутине: издатель может стоять на
-// задвижке хранилища, и тест не должен стоять вместе с ним.
-func (r *deliveryRig) publishAsync(t *testing.T, body string) <-chan struct{} {
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		r.publish(t, body)
-	}()
+// задвижке хранилища, и тест не должен стоять вместе с ним. Исход приходит
+// каналом и проверяется в горутине теста.
+func (r *deliveryRig) publishAsync(t *testing.T, body string) <-chan error {
+	t.Helper()
+	req := r.request(t, body)
+	done := make(chan error, 1)
+	go func() { done <- r.send(req) }()
 	return done
 }
 
@@ -229,7 +241,6 @@ func midOf(t *testing.T, m *pb.OutgoingMessage) protocol.MessageID {
 // не было), докачка B не находит (записи ещё нет), а следующее живое C
 // сдвигает курсор за B — и B не придёт уже никогда.
 func TestCursorSubscriberGetsMessageWhoseWriteIsPending(t *testing.T) {
-	t.Skip("шаг 20: П4-01")
 	r := newDeliveryRig(t)
 	got := map[string]bool{}
 
@@ -253,7 +264,7 @@ func TestCursorSubscriberGetsMessageWhoseWriteIsPending(t *testing.T) {
 		got[last.GetBody()] = true
 	}
 	r.core.Unsubscribe(sub.Conn)
-	<-doneB
+	require.NoErrorf(t, <-doneB, "публикация B обязана приниматься")
 	r.waitStored(t, `"B"`, `"C"`)
 
 	again := r.subscribe(t, midOf(t, last), got)
@@ -267,7 +278,6 @@ func TestCursorSubscriberGetsMessageWhoseWriteIsPending(t *testing.T) {
 // mid; на коде до шага 20 это B (mid₂), A приходит в реестр, где клиента уже
 // нет, а докачка с курсором mid₂ не вернёт mid₁ никогда.
 func TestMessageWithSmallerMidIsNotDeliveredAfterLargerOne(t *testing.T) {
-	t.Skip("шаг 20: П4-02")
 	r := newDeliveryRig(t)
 	got := map[string]bool{}
 
@@ -296,8 +306,8 @@ func TestMessageWithSmallerMidIsNotDeliveredAfterLargerOne(t *testing.T) {
 	r.core.Unsubscribe(sub.Conn)
 
 	release()
-	<-doneA
-	<-doneB
+	require.NoErrorf(t, <-doneA, "публикация A обязана приниматься")
+	require.NoErrorf(t, <-doneB, "публикация B обязана приниматься")
 	r.waitStored(t, `"A"`, `"B"`)
 
 	again := r.subscribe(t, midOf(t, first), got)

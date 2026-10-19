@@ -239,7 +239,14 @@ func (h *harness) publish(t *testing.T, hexChannel, body string, expiry uint32) 
 // растянуло бы её за пределы окна.
 func (h *harness) publishFast(t *testing.T, hexChannel, body string) {
 	t.Helper()
-	_, err := h.core.Publish(t.Context(), push.PublishRequest{
+	_, err := h.core.Publish(t.Context(), h.publishRequest(t, hexChannel, body))
+	require.NoErrorf(t, err, "публикация в канал %s обязана проходить", hexChannel)
+}
+
+// publishRequest — доверенная публикация одного сообщения с записью в историю.
+func (h *harness) publishRequest(t *testing.T, hexChannel, body string) push.PublishRequest {
+	t.Helper()
+	return push.PublishRequest{
 		Tenant: h.tenantOf(t, "", ""),
 		Trust:  push.Trusted,
 		Batch: &pb.RequestBatch{Requests: []*pb.Request{{
@@ -251,8 +258,7 @@ func (h *harness) publishFast(t *testing.T, hexChannel, body string) {
 				}},
 			}},
 		}}},
-	})
-	require.NoErrorf(t, err, "публикация в канал %s обязана проходить", hexChannel)
+	}
 }
 
 // testTenants — реестр арендаторов тем же путём, каким его собирает

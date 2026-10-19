@@ -99,12 +99,16 @@ func (s *hookStore) waitAppended(t *testing.T, before int64) {
 }
 
 // publishAsync публикует в своей горутине: издатель может стоять на задвижке
-// хранилища, и тест не должен стоять вместе с ним.
-func (h *harness) publishAsync(t *testing.T, hexChannel, body string) <-chan struct{} {
-	done := make(chan struct{})
+// хранилища, и тест не должен стоять вместе с ним. Запрос собирается, а исход
+// проверяется в горутине теста: require из чужой горутины тест не
+// останавливает (FailNow обязан звать тот, кто его запустил).
+func (h *harness) publishAsync(t *testing.T, hexChannel, body string) <-chan error {
+	t.Helper()
+	req := h.publishRequest(t, hexChannel, body)
+	done := make(chan error, 1)
 	go func() {
-		defer close(done)
-		h.publishFast(t, hexChannel, body)
+		_, err := h.core.Publish(context.Background(), req)
+		done <- err
 	}()
 	return done
 }
@@ -125,7 +129,6 @@ func hookHarness(t *testing.T) (*harness, *hookStore) {
 // историю. Рассылка B его не застала, докачка — тоже, а следующее живое C
 // сдвигает курсор за B.
 func TestLongPollGetsMessageWhoseWriteIsPending(t *testing.T) {
-	t.Skip("шаг 20: П4-01")
 	h, st := hookHarness(t)
 	seed := h.publish(t, chanPrivate, `"seed"`, 3600)
 
@@ -144,7 +147,7 @@ func TestLongPollGetsMessageWhoseWriteIsPending(t *testing.T) {
 
 	done = h.subscriberRaw(t, channelID(t, chanPrivate), "mid="+cursor.String())
 	release()
-	<-doneB
+	require.NoErrorf(t, <-doneB, "публикация B обязана приниматься")
 	st.waitAppended(t, before)
 
 	h.publishFast(t, chanPrivate, `"C"`)
@@ -166,7 +169,6 @@ func TestLongPollGetsMessageWhoseWriteIsPending(t *testing.T) {
 // таймеру: при упорядоченной доставке B не может обогнать A, и тест не должен
 // ждать вечно ни в одном из двух устройств доставки.
 func TestLongPollGetsMessageWithSmallerMidBroadcastLater(t *testing.T) {
-	t.Skip("шаг 20: П4-02")
 	h, st := hookHarness(t)
 	seed := h.publish(t, chanPrivate, `"seed"`, 3600)
 
@@ -185,7 +187,7 @@ func TestLongPollGetsMessageWithSmallerMidBroadcastLater(t *testing.T) {
 	received := bodies(got)
 	cursor := got[len(got)-1].MID
 
-	<-doneA
+	require.NoErrorf(t, <-doneA, "публикация A обязана приниматься")
 	st.waitAppended(t, before+1)
 
 	resp := h.do(get(t, subscribeTarget(t, chanPrivate, "mid="+cursor.String())))
@@ -199,7 +201,6 @@ func TestLongPollGetsMessageWithSmallerMidBroadcastLater(t *testing.T) {
 // Подписчик читает до живого C: всё, что лежит в истории после курсора, к
 // этому моменту обязано прийти — докачкой или живьём.
 func TestWebSocketGetsMessageWhoseWriteIsPending(t *testing.T) {
-	t.Skip("шаг 20: П4-01")
 	var st *hookStore
 	h := newWSHarness(t, func(o *tuning) {
 		st = newHookStore(o.Limits)
@@ -217,7 +218,7 @@ func TestWebSocketGetsMessageWhoseWriteIsPending(t *testing.T) {
 	c := h.mustDial(t, wsTarget(t, chanPrivate, "mid="+seed.String()))
 	h.awaitSubscribed(t, 1)
 	release()
-	<-doneB
+	require.NoErrorf(t, <-doneB, "публикация B обязана приниматься")
 	st.waitAppended(t, before)
 
 	h.publishFast(t, chanPrivate, `"C"`)

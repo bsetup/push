@@ -249,7 +249,7 @@ func TestStopperFollowsShutdownOrder(t *testing.T) {
 	stopper{
 		cfg:     config.Server{ShutdownDelay: config.Duration(20 * time.Millisecond), ShutdownTimeout: config.Duration(2 * time.Second)},
 		servers: []*http.Server{srv},
-		restart: func() int {
+		restart: func(context.Context) int {
 			step("предупреждение")
 			return 1
 		},
@@ -258,14 +258,19 @@ func TestStopperFollowsShutdownOrder(t *testing.T) {
 			step("ожидание сессий")
 			return nil
 		},
+		publications: func(context.Context) error {
+			step("ожидание публикаций")
+			return nil
+		},
 		log: discardLogger(),
 	}.run()
 
 	<-drained
 	mu.Lock()
 	defer mu.Unlock()
-	assert.Equalf(t, []string{"предупреждение", "отмена запросов", "ожидание сессий"}, steps,
-		"остановка обязана предупредить, дать паузу, отменить запросы и лишь затем дождаться сессий")
+	assert.Equalf(t, []string{"предупреждение", "отмена запросов", "ожидание сессий", "ожидание публикаций"}, steps,
+		"остановка обязана предупредить, дать паузу, отменить запросы, дождаться сессий и лишь затем — "+
+			"конвейеров публикаций, чьи ожидающие ушли раньше исполнения (ADR-0039)")
 }
 
 // hangingStore — хранилище, у которого запись висит до release: так выглядят
@@ -287,10 +292,10 @@ func (s *hangingStore) Append(ctx context.Context, tenant string, msg *pb.Outgoi
 
 // Остановка ограничена своими сроками, даже когда хранилище зависло: Run
 // возвращается за shutdown_delay + shutdown_timeout с запасом в секунду. На
-// коде до шага 23 ожидание отложенных записей срока не имеет — в логе уже
-// «остановка завершена», а процесс висит до SIGKILL (П4-04).
+// коде до шага 20 ожидание отложенных записей срока не имело — в логе уже
+// «остановка завершена», а процесс висел до SIGKILL (П4-04); с шага 20
+// конвейеры публикаций ждутся в общем сроке остановки (ADR-0039).
 func TestRunStopsWithinTimeoutsDespiteHangingStore(t *testing.T) {
-	t.Skip("шаг 23: П4-04")
 	hs := &hangingStore{release: make(chan struct{}), entered: make(chan struct{}, 1)}
 	original := storeFactories[config.DriverMemory]
 	storeFactories[config.DriverMemory] = func(ctx context.Context, cfg config.Driver, deps driverDeps) (store, error) {

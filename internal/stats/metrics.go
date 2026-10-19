@@ -44,10 +44,17 @@ const (
 	DriverTenants  = "tenants"
 )
 
-// Значения метки result у bsetup_push_publish_total.
+// Значения метки result у bsetup_push_publish_total — исход сообщения в
+// конвейере арендатора (ADR-0039): ok — записано (или эфемерно) и разослано;
+// error — хранилище не выдало mid; overflow — очередь арендатора полна, отказ
+// до выдачи mid; unstored — mid выдан, запись отказала, разослано только живым;
+// unknown — запись не уложилась в срок, исход неизвестен.
 const (
-	resultOK    = "ok"
-	resultError = "error"
+	PublishOK       = "ok"
+	PublishError    = "error"
+	PublishOverflow = "overflow"
+	PublishUnstored = "unstored"
+	PublishUnknown  = "unknown"
 )
 
 // storeOpBuckets — границы гистограммы задержек хранилища. Половина
@@ -180,16 +187,12 @@ func (m *Metrics) Handler() http.Handler {
 func (m *Metrics) ConnectionOpened(transport string) { m.connections.WithLabelValues(transport).Inc() }
 func (m *Metrics) ConnectionClosed(transport string) { m.connections.WithLabelValues(transport).Dec() }
 
-// Published считает публикацию арендатора по её исходу. Отказ здесь — это отказ
-// выдачи mid: остальное к моменту публикации уже проверено
+// Published считает сообщение арендатора по исходу — одно из значений
+// Publish*: остальное к моменту публикации уже проверено
 // (docs/architecture.md §7.1). Размерность tenant допустима именно в метрике:
 // множество арендаторов задано конфигурацией и невелико, а разбор /server-stat/
 // она не задевает вовсе (ADR-0026).
-func (m *Metrics) Published(tenant string, ok bool) {
-	result := resultError
-	if ok {
-		result = resultOK
-	}
+func (m *Metrics) Published(tenant, result string) {
 	m.published.WithLabelValues(tenant, result).Inc()
 }
 

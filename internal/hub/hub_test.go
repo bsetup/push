@@ -205,41 +205,62 @@ func assertNothing(t *testing.T, c *Conn) {
 	}
 }
 
-// Рассылка всем соединениям процесса нужна остановке (ADR-0007) и считает
+// Рассылка всем соединениям арендатора нужна остановке (ADR-0007) и считает
 // именно соединения: подписчик трёх каналов обязан получить команду один раз, а
 // не по копии на канал. Обычной рассылке дедупликация не нужна и там её нет
 // намеренно (docs/compatibility.md §1.5), здесь — обязательна.
-func TestBroadcastAllReachesEveryConnectionOnce(t *testing.T) {
+func TestBroadcastTenantReachesEveryConnectionOnce(t *testing.T) {
 	h := New(Options{})
 	many := h.Add(tenantA, []channel.Ref{privateRef(t, privA), pairRef(t, privB, pubB)}, noLimit)
-	other := h.Add(tenantB, []channel.Ref{privateRef(t, privA)}, noLimit)
+	single := h.Add(tenantA, []channel.Ref{privateRef(t, privB)}, noLimit)
 
-	sent := h.BroadcastAll(func(tenant string) *pb.OutgoingMessage { return message("остановка " + tenant) })
+	sent := h.BroadcastTenant(tenantA, message("остановка"))
 
 	assert.Equalf(t, 2, sent, "рассылка обязана насчитать по одной доставке на соединение")
-	assert.Equalf(t, "остановка "+tenantA, next(t, many).GetBody(),
-		"подписчик нескольких каналов обязан получить команду ровно один раз")
-	assert.Equalf(t, "остановка "+tenantB, next(t, other).GetBody(),
-		"сообщение собирается на каждого арендатора своё: mid у них независимы (ADR-0002)")
+	assert.Equalf(t, "остановка", next(t, many).GetBody(),
+		"подписчик нескольких каналов обязан получить команду")
 	assert.Emptyf(t, many.Out(), "второй копии команды у соединения быть не должно")
+	assert.Equalf(t, "остановка", next(t, single).GetBody(),
+		"соединение, делящее канал с другим, обязано получить свою копию")
 }
 
-// Арендатор, для которого сообщение собрать не удалось (недоступное хранилище
-// не выдаст mid), пропускается целиком, а рассылка остальным продолжается:
-// остановка не повод терять предупреждение у живых порталов.
-func TestBroadcastAllSkipsTenantWithoutMessage(t *testing.T) {
+// Сообщение одного арендатора не уходит соединениям другого, даже на том же
+// идентификаторе канала: mid у арендаторов независимы (ADR-0002), и чужой
+// курсор сбил бы докачку (FR-43). Каналы обоих арендаторов лежат в одном шарде
+// (общий старший байт), и чужой ключ в шарде не останавливает обход своих:
+// при восьми своих и восьми чужих ключах порядок обхода карты не спрячет
+// обрыв на первом чужом.
+func TestBroadcastTenantSkipsOtherTenants(t *testing.T) {
 	h := New(Options{})
-	skipped := h.Add(tenantA, []channel.Ref{privateRef(t, privA)}, noLimit)
-	served := h.Add(tenantB, []channel.Ref{privateRef(t, privB)}, noLimit)
+	var own, foreign []*Conn
+	for i := range 8 {
+		hexID := fmt.Sprintf("ee%030x", i+1)
+		own = append(own, h.Add(tenantB, []channel.Ref{privateRef(t, hexID)}, noLimit))
+		foreign = append(foreign, h.Add(tenantA, []channel.Ref{privateRef(t, hexID)}, noLimit))
+	}
 
-	sent := h.BroadcastAll(func(tenant string) *pb.OutgoingMessage {
-		if tenant == tenantA {
-			return nil
-		}
-		return message("остановка")
-	})
+	sent := h.BroadcastTenant(tenantB, message("остановка"))
 
-	assert.Equalf(t, 1, sent, "доставка обязана насчитаться только по арендатору, чьё сообщение собралось")
-	assert.Emptyf(t, skipped.Out(), "арендатор без сообщения обязан быть пропущен")
-	assert.Equalf(t, "остановка", next(t, served).GetBody(), "остальные обязаны получить команду")
+	assert.Equalf(t, len(own), sent, "доставка обязана насчитаться по каждому своему соединению")
+	for i, c := range own {
+		assert.Lenf(t, c.Out(), 1, "своё соединение %d обязано получить команду", i)
+	}
+	for i, c := range foreign {
+		assert.Emptyf(t, c.Out(), "соединение %d чужого арендатора команды не получает", i)
+	}
+}
+
+// Арендаторы реестра — те, у кого есть хоть одно соединение, без повторов:
+// остановка собирает по ним предупреждения, и лишний арендатор стоил бы mid,
+// а пропущенный — предупреждения.
+func TestTenantsListsTenantsWithConnections(t *testing.T) {
+	h := New(Options{})
+	h.Add(tenantB, []channel.Ref{privateRef(t, privA), privateRef(t, privB)}, noLimit)
+	gone := h.Add(tenantA, []channel.Ref{privateRef(t, privA)}, noLimit)
+	h.Add(tenantB, []channel.Ref{privateRef(t, privA)}, noLimit)
+
+	assert.Equalf(t, []string{tenantA, tenantB}, h.Tenants(), "оба арендатора с соединениями, по разу")
+
+	h.Remove(gone)
+	assert.Equalf(t, []string{tenantB}, h.Tenants(), "арендатор без соединений из списка выбывает")
 }

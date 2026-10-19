@@ -48,7 +48,7 @@ add('H02-evict-private-only-too', 'hub', [[H+'hub.go', 'if len(b.publics) > 0 &&
 add('H03-no-tenant-in-keys', 'hub', [[H+'hub.go', 'k := key{tenant: c.tenant, id: b.private}\n	list := sh.conns[k]\n	list = append(list, c)', 'k := key{id: b.private}\n	list := sh.conns[k]\n	list = append(list, c)'], [H+'broadcast.go', 'sh.conns[key{tenant: tenant, id: id}]', 'sh.conns[key{id: id}]']])
 add('H04-alias-no-tenant', 'hub', [[H+'alias.go', 'sh.alias[key{tenant: tenant, id: public}] = private', 'sh.alias[key{id: public}] = private'], [H+'broadcast.go', 'sh.alias[key{tenant: tenant, id: ref.Public}]', 'sh.alias[key{id: ref.Public}]']])
 add('H05-allbreak-dup', 'hub', [[H+'broadcast.go', '			if _, dup := seen[c]; dup {\n				continue', '			if _, dup := seen[c]; dup {\n				break']])
-add('H06-allbreak-nilmsg', 'hub', [[H+'broadcast.go', '			if msg == nil {\n				continue', '			if msg == nil {\n				break']])
+add('H06-tenant-filter-break', 'hub', [[H+'broadcast.go', '			if k.tenant != tenant {\n				continue', '			if k.tenant != tenant {\n				break']])
 add('H07-alias-counter-ignored', 'hub', [[H+'alias.go', '	if n := sh.declared[r]; n > 1 {', '	if n := sh.declared[r]; n > 1 && false {']])
 add('H08-undeclare-without-membership', 'hub', [[H+'hub.go', '	if i < 0 || len(b.publics) == 0 {', '	if len(b.publics) == 0 {']])
 add('H09-membership-per-element', 'hub', [[H+'alias.go', '		i, seen := at[ref.Private]\n', '		i, seen := at[ref.Private]\n		seen = false\n']])

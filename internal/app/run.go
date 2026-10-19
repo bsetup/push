@@ -101,6 +101,12 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		Counters:    counters,
 		Metrics:     metrics,
 		Logger:      logger,
+
+		// Сроки операций конвейера публикаций — те же, что у драйверов:
+		// конвейер один на арендатора, и ядро не полагается на то, что
+		// драйвер ограничит операцию сам (ADR-0039).
+		StoreTimeout: cfg.Store.OpTimeout.Duration(),
+		BusTimeout:   cfg.Bus.OpTimeout.Duration(),
 	})
 
 	tenants, closeTenants, err := loadTenants(ctx, cfg)
@@ -230,19 +236,19 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	}
 
 	stopper{
-		cfg:      cfg.Server,
-		servers:  servers,
-		restart:  func() int { return core.BroadcastShutdown(context.WithoutCancel(ctx)) },
-		release:  stopRequests,
-		sessions: tr.WaitSessions,
-		log:      logger,
+		cfg:          cfg.Server,
+		servers:      servers,
+		restart:      core.BroadcastShutdown,
+		release:      stopRequests,
+		sessions:     tr.WaitSessions,
+		publications: core.Drain,
+		log:          logger,
 	}.run()
 
-	// Порядок остановки значим: сперва прекращаются фоновые циклы, затем
-	// дожидаются отложенные записи публикаций (ADR-0004) — и только после
-	// этого defer закрывает драйверы, которым эти записи адресованы.
+	// Порядок остановки значим: конвейеры публикаций дождалась остановка,
+	// затем прекращаются фоновые циклы — и только после этого defer закрывает
+	// драйверы, которыми они пользуются.
 	stopBackground()
 	workers.Wait()
-	core.Wait()
 	return cause
 }

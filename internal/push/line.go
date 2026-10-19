@@ -1,0 +1,202 @@
+package push
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"bsetup-push/internal/channel"
+	"bsetup-push/internal/protocol/pb"
+)
+
+// Конвейер публикаций арендатора (ADR-0039). Публикации одного арендатора
+// исполняет одна горутина, строго по очереди: выдача mid, запись в хранилище,
+// рассылка локальным соединениям, конверт на шину. Порядок mid совпадает с
+// порядком, в котором сообщения становятся видны в истории, расходятся
+// подписчикам и уходят на шину (инвариант I1): клиент с курсором не теряет
+// сообщение, разосланное раньше, чем оно легло в историю (П4-01), и не
+// получает меньший mid после большего (П4-02).
+//
+// Горутина живёт, пока у арендатора есть работа: первая группа в пустую
+// очередь её запускает, опустевшая очередь — останавливает.
+
+const (
+	// defaultQueueMessages и defaultQueueBytes — предел очереди арендатора:
+	// сообщений и байт тел, считая исполняемую группу. Подтверждение приёма
+	// уходит издателю раньше исполнения (ADR-0004), поэтому придержать
+	// издателя нечем, и предел — единственное, что ограничивает память при
+	// хранилище медленнее потока публикаций. Ключей конфигурации у предела
+	// нет — по той же причине, что у буфера писателя (ADR-0005): значение — это
+	// компромисс памяти и терпимости к всплеску, а не настройка эксплуатанта.
+	defaultQueueMessages = 10_000
+	defaultQueueBytes    = 64 << 20
+)
+
+// ErrQueueFull — очередь публикаций арендатора полна: публикация отвергнута до
+// выдачи mid. Прикладного кода у отказа нет — таблица кодов принадлежит
+// контракту и новых значений не приобретает, — поэтому издатель с ответом
+// получает 500, остальные — запись в журнале и метрику.
+var ErrQueueFull = errors.New("очередь публикаций арендатора переполнена")
+
+// draft — сообщение в очереди: всё, кроме mid и времени создания, — их выдаёт
+// хранилище в момент исполнения, иначе порядок mid разошёлся бы с порядком
+// очереди.
+type draft struct {
+	msg  *pb.OutgoingMessage
+	rcpt []channel.Ref
+	kind string
+
+	// restart — SERVER_RESTART: адресован каждому соединению арендатора, а не
+	// каналам, на шину не уходит и публикацией не считается (ADR-0007).
+	restart bool
+}
+
+// group — батч одного издателя. В очередь он встаёт целиком, и mid его
+// сообщения получают подряд, в порядке батча: чужая публикация между ними не
+// вклинится.
+type group struct {
+	drafts []draft
+	bytes  int
+	done   chan struct{}
+
+	// err и sent пишет конвейер до закрытия done, читают — после.
+	err  error
+	sent int
+}
+
+func newGroup(drafts []draft) *group {
+	g := &group{drafts: drafts, done: make(chan struct{})}
+	for _, d := range drafts {
+		g.bytes += len(d.msg.GetBody())
+	}
+	return g
+}
+
+// wait ждёт исполнения группы. Отмена ожидающего исполнения не отменяет:
+// группа уже в очереди, и клиент, ушедший сразу за кадром, иначе отменял бы
+// собственное сообщение — а ответить ему всё равно нечем.
+func (g *group) wait(ctx context.Context) error {
+	select {
+	case <-g.done:
+		return g.err
+	case <-ctx.Done():
+		return fmt.Errorf("ожидание публикации прервано, она исполняется без ожидающего: %w", ctx.Err())
+	}
+}
+
+// line — конвейер одного арендатора: очередь групп и признак живой горутины.
+type line struct {
+	tenant string
+
+	mu    sync.Mutex
+	queue []*group
+	msgs  int
+	bytes int
+	busy  bool
+	idle  chan struct{}
+}
+
+func (c *Core) lineOf(tenantID string) *line {
+	c.linesMu.Lock()
+	defer c.linesMu.Unlock()
+	l := c.lines[tenantID]
+	if l == nil {
+		l = &line{tenant: tenantID}
+		c.lines[tenantID] = l
+	}
+	return l
+}
+
+// enqueue ставит группу в конвейер арендатора. Предел очереди не мешает
+// группе, пришедшей в пустую очередь, — иначе батч крупнее предела не
+// публиковался бы никогда; limited = false снимает предел совсем — так встаёт
+// SERVER_RESTART, которому отказывать нельзя.
+func (c *Core) enqueue(tenantID string, g *group, limited bool) error {
+	l := c.lineOf(tenantID)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if limited && l.msgs > 0 &&
+		(l.msgs+len(g.drafts) > c.queueMessages || l.bytes+g.bytes > c.queueBytes) {
+		return fmt.Errorf("%w: арендатор %q, в очереди сообщений %d и байт %d",
+			ErrQueueFull, tenantID, l.msgs, l.bytes)
+	}
+	l.queue = append(l.queue, g)
+	l.msgs += len(g.drafts)
+	l.bytes += g.bytes
+	if !l.busy {
+		l.busy = true
+		l.idle = make(chan struct{})
+		go c.drive(l)
+	}
+	return nil
+}
+
+// drive — горутина конвейера: исполняет группы по одной, пока очередь не
+// опустеет.
+func (c *Core) drive(l *line) {
+	for {
+		l.mu.Lock()
+		if len(l.queue) == 0 {
+			l.busy = false
+			close(l.idle)
+			l.mu.Unlock()
+			return
+		}
+		g := l.queue[0]
+		l.queue[0] = nil
+		l.queue = l.queue[1:]
+		l.mu.Unlock()
+
+		c.run(l.tenant, g)
+
+		l.mu.Lock()
+		l.msgs -= len(g.drafts)
+		l.bytes -= g.bytes
+		l.mu.Unlock()
+		close(g.done)
+	}
+}
+
+// Drain дожидается, пока опустеют конвейеры всех арендаторов. Остановке это
+// нужно ради групп, чей ожидающий ушёл раньше исполнения: закрыть драйверы под
+// ними значило бы потерять уже принятые публикации.
+func (c *Core) Drain(ctx context.Context) error {
+	for {
+		idle := c.busyLine()
+		if idle == nil {
+			return nil
+		}
+		select {
+		case <-idle:
+		case <-ctx.Done():
+			return fmt.Errorf("конвейеры публикаций не опустели: %w", ctx.Err())
+		}
+	}
+}
+
+// busyLine — сигнал простоя какого-нибудь занятого конвейера или nil.
+func (c *Core) busyLine() <-chan struct{} {
+	c.linesMu.Lock()
+	defer c.linesMu.Unlock()
+	for _, l := range c.lines {
+		l.mu.Lock()
+		busy, idle := l.busy, l.idle
+		l.mu.Unlock()
+		if busy {
+			return idle
+		}
+	}
+	return nil
+}
+
+// opContext — контекст одной операции конвейера. Он не наследует контекст
+// издателя: отмена ожидающего не отменяет исполнение (ADR-0039), а срок —
+// свой у каждой операции. Нулевой срок означает «драйвер ограничит сам».
+func opContext(d time.Duration) (context.Context, context.CancelFunc) {
+	if d <= 0 {
+		return context.WithCancel(context.Background())
+	}
+	return context.WithTimeout(context.Background(), d)
+}

@@ -69,7 +69,6 @@ func TestPayloadOverLimitAnswers413BeforeHandler(t *testing.T) {
 		"недочитанное тело обязано рвать соединение, иначе его хвост собьёт следующий запрос keep-alive")
 	require.NoError(t, resp.Body.Close())
 
-	h.core.Wait()
 	last, err := h.core.LastID(t.Context(), h.tenantOf(t, "", ""), []channel.Ref{{Private: mustID(t, chanPrivate)}})
 	require.NoErrorf(t, err, "последний идентификатор канала обязан читаться")
 	assert.Truef(t, last.IsZero(), "запрос сверх предела не должен доходить до публикации")

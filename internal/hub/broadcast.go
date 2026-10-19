@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"maps"
 	"slices"
 
 	"bsetup-push/internal/channel"
@@ -40,49 +41,52 @@ func (h *Hub) Broadcast(tenant string, rcpt []channel.Ref, msg *pb.OutgoingMessa
 	return sent
 }
 
-// BroadcastAll доставляет сообщение всем соединениям реестра и возвращает число
-// доставок. Нужна остановке процесса: SERVER_RESTART адресован не каналу, а
-// каждому подписчику (ADR-0007).
+// Tenants — арендаторы, у которых в реестре есть хоть одно соединение, по
+// возрастанию. Нужен остановке процесса: SERVER_RESTART каждому арендатору
+// выдаёт mid его собственный конвейер (ADR-0002, ADR-0039).
+func (h *Hub) Tenants() []string {
+	seen := map[string]struct{}{}
+	for i := range h.shards {
+		sh := &h.shards[i]
+		sh.mu.RLock()
+		for k := range sh.conns {
+			seen[k.tenant] = struct{}{}
+		}
+		sh.mu.RUnlock()
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+// BroadcastTenant доставляет сообщение каждому соединению арендатора и
+// возвращает число доставок. Нужна остановке процесса: SERVER_RESTART адресован
+// не каналу, а каждому подписчику (ADR-0007).
 //
 // Считаются соединения, а не каналы: подписчик трёх каналов обязан получить
 // команду один раз. Это отличие от Broadcast, где дедупликации нет намеренно —
 // там она воспроизводила бы поведение оригинала (docs/compatibility.md §1.5), а
 // здесь воспроизводить нечего: своей рассылки «всем» у оригинала не было вовсе.
-//
-// Сообщение собирается на каждого арендатора своё: mid у них независимы
-// (ADR-0002), и build вызывается по разу на арендатора с живыми соединениями.
-// Вернувшийся nil означает «этому арендатору сообщения нет» — его соединения
-// пропускаются, а рассылка остальным продолжается.
-func (h *Hub) BroadcastAll(build func(tenant string) *pb.OutgoingMessage) int {
-	msgs := map[string]*pb.OutgoingMessage{}
+func (h *Hub) BroadcastTenant(tenant string, msg *pb.OutgoingMessage) int {
 	seen := map[*Conn]struct{}{}
 	sent := 0
 
 	for i := range h.shards {
 		sh := &h.shards[i]
 		sh.mu.RLock()
-		conns := make([]*Conn, 0, len(sh.conns))
-		for _, list := range sh.conns {
+		var conns []*Conn
+		for k, list := range sh.conns {
+			if k.tenant != tenant {
+				continue
+			}
 			conns = append(conns, list...)
 		}
 		sh.mu.RUnlock()
 
-		// Сборка сообщения и доставка идут вне блокировки шарда: build ходит в
-		// хранилище за mid, и держать под ним RLock реестра нельзя (NFR-24).
+		// Доставка — вне блокировки шарда, как и у Broadcast (NFR-24).
 		for _, c := range conns {
 			if _, dup := seen[c]; dup {
 				continue
 			}
 			seen[c] = struct{}{}
-
-			msg, built := msgs[c.tenant]
-			if !built {
-				msg = build(c.tenant)
-				msgs[c.tenant] = msg
-			}
-			if msg == nil {
-				continue
-			}
 			if h.deliver(c, msg) {
 				sent++
 			}

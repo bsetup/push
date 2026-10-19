@@ -3,6 +3,7 @@ package push
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -52,23 +53,39 @@ func TestPublishSendsEnvelopeToBus(t *testing.T) {
 	assert.Equalf(t, []channel.Ref{ref(t, chanPrivate)}, sent[0].Rcpt, "конверт обязан нести получателей как есть")
 }
 
-// Ответ вызывающему коду не ждёт записи в хранилище (ADR-0004): PHP-модуль
-// обрывает чтение ответа через секунду и результат записи не читает, а
-// синхронная запись завела бы горячий путь портала в таймауты.
-func TestPublishAnswersBeforeStoreAppendCompletes(t *testing.T) {
+// Сообщение расходится подписчикам только после того, как легло в историю
+// (I1, ADR-0039): клиент, переподключившийся с курсором между рассылкой и
+// записью, иначе не получил бы его ни живьём, ни докачкой (П4-01). Ответ
+// издателю это не задерживает — его транспорт отдаёт до исполнения
+// (ADR-0004), а возврат Publish означает «исполнено».
+func TestPublishBroadcastsOnlyAfterStoreAppendCompletes(t *testing.T) {
 	store := newFakeStore()
 	store.gate = make(chan struct{})
-	core := newCore(t, Options{Store: store})
+	release := sync.OnceFunc(func() { close(store.gate) })
+	t.Cleanup(release)
+	h := hub.New(hub.Options{})
+	core := newCore(t, Options{Store: store, Hub: h})
+	conn := h.Add(testTenant(t).ID, []channel.Ref{ref(t, chanPrivate)}, 0)
 
-	_, err := core.Publish(t.Context(), request(t, Trusted,
-		batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))))
+	req := request(t, Trusted, batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate)))))
+	done := make(chan error, 1)
+	go func() {
+		_, err := core.Publish(context.Background(), req)
+		done <- err
+	}()
 
-	require.NoErrorf(t, err, "публикация обязана завершиться успехом до записи")
-	assert.Emptyf(t, store.appends(), "запись не должна успеть состояться, пока её держит тест")
+	<-store.entered
+	assert.Emptyf(t, conn.Out(), "пока запись не завершилась, рассылать нечего")
+	select {
+	case err := <-done:
+		t.Fatalf("публикация вернулась раньше записи: %v", err)
+	default:
+	}
 
-	close(store.gate)
-	store.waitAppend(t)
-	assert.Lenf(t, store.appends(), 1, "отпущенная запись обязана состояться")
+	release()
+	require.NoErrorf(t, <-done, "отпущенная публикация обязана завершиться успехом")
+	assert.Lenf(t, store.appends(), 1, "сообщение обязано лечь в историю")
+	assert.Equalf(t, "тело", receive(t, conn).GetBody(), "после записи сообщение уходит подписчику")
 }
 
 // Отказ записи не долетает до вызывающего кода никаким кодом ответа — это лог
@@ -82,7 +99,7 @@ func TestPublishHidesStoreFailureFromCaller(t *testing.T) {
 		batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))))
 
 	require.NoErrorf(t, err, "неудачная запись не меняет ответ издателю")
-	store.waitAppend(t)
+	assert.Lenf(t, store.appends(), 1, "запись обязана быть предпринята до возврата")
 }
 
 // expiry ограничивается сверху message_ttl (FR-29) — и в том, что уходит
@@ -98,7 +115,6 @@ func TestPublishClampsExpiryToMessageTTL(t *testing.T) {
 	_, err := core.Publish(t.Context(), request(t, Trusted,
 		batch(incoming(message("тело", week, privateReceiver(t, chanPrivate))))))
 	require.NoErrorf(t, err, "публикация обязана пройти")
-	core.Wait()
 
 	const day = uint32(24 * 60 * 60)
 	assert.Equalf(t, day, receive(t, conn).GetExpiry(), "живому подписчику уходит уже ограниченный expiry")
@@ -118,10 +134,8 @@ func TestPublishSkipsStorageForEphemeralMessage(t *testing.T) {
 		message("обычное", 60, privateReceiver(t, chanPrivate)),
 	))))
 	require.NoErrorf(t, err, "публикация обязана пройти")
-	// Ждём завершения всех отложенных записей, а не одной: иначе проверка
-	// «эфемерное не записано» прошла бы и тогда, когда его запись просто не
-	// успела состояться.
-	core.Wait()
+	// Возврат Publish означает «группа исполнена»: проверка «эфемерное не
+	// записано» не может пройти оттого, что его запись просто не успела.
 
 	assert.Equalf(t, "эфемерное", receive(t, conn).GetBody(), "эфемерное сообщение доставляется живым подписчикам")
 	assert.Equalf(t, "обычное", receive(t, conn).GetBody(), "порядок доставки сохраняется")
