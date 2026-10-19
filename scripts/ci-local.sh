@@ -3,7 +3,7 @@
 # пушит и не запускает сам (план 1.0.0 исполняется локально), поэтому
 # workflow-файлы проверяются здесь тем же набором шагов.
 #
-#   scripts/ci-local.sh                  # job'ы audit и backends из ci.yml
+#   scripts/ci-local.sh                  # job'ы audit, nginx и backends из ci.yml
 #   scripts/ci-local.sh backends         # одна job из ci.yml
 #   scripts/ci-local.sh nightly:vuln     # job из nightly.yml
 #
@@ -11,7 +11,9 @@
 # (--health-cmd) и адреса TEST_*_DSN читаются из самого workflow-файла, а не
 # выписаны здесь второй раз: расходиться копии негде. Сервисы поднимаются
 # временными контейнерами ${BSPUSH_CI_PREFIX:-bspush-ci}-<сервис> на
-# 127.0.0.1 со случайным портом и удаляются при любом исходе. Тулчейн Go —
+# 127.0.0.1 со случайным портом и удаляются при любом исходе; job nginx
+# поднимает свой контейнер сама (test/nginx/run.sh, имя — по
+# BSPUSH_NGINX_PREFIX, сеть отключена) и так же убирает его. Тулчейн Go —
 # тот же go1.26.9: его закрепляет Makefile (GOTOOLCHAIN), а в CI — setup-go.
 #
 # Разбор YAML здесь ровно настолько общий, насколько общ формат наших
@@ -119,7 +121,7 @@ run_job() {
 }
 
 jobs=("$@")
-[ ${#jobs[@]} -gt 0 ] || jobs=(audit backends)
+[ ${#jobs[@]} -gt 0 ] || jobs=(audit nginx backends)
 for j in "${jobs[@]}"; do
   case "$j" in
     nightly:*) run_job .github/workflows/nightly.yml "${j#nightly:}" ;;

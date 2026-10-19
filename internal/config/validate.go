@@ -68,6 +68,8 @@ func (c Config) checkEnums(add reporter) {
 // checkPaths проверяет литеральные пути маршрутов. Пустой путь опаснее всего:
 // роутер сопоставляет HTTP-маршруты по префиксу, а префикс "" совпадает с любым
 // запросом — маршрут, оставшийся без пути, молча перехватил бы весь слушатель.
+// Неканонический путь недостижим: роутер отвергает такой запрос раньше
+// сопоставления (CheckPath, ADR-0033).
 func (c Config) checkPaths(add reporter) {
 	for key, path := range map[string]string{
 		"paths.sub":   c.Paths.Sub,
@@ -76,11 +78,12 @@ func (c Config) checkPaths(add reporter) {
 		"paths.rest":  c.Paths.Rest,
 		"paths.stat":  c.Paths.Stat,
 	} {
-		switch {
-		case path == "":
+		if path == "" {
 			add("%s пуст: префикс пустой строки совпадает с любым запросом и перехватил бы весь слушатель", key)
-		case !strings.HasPrefix(path, "/"):
-			add("%s = %q не начинается со слэша: путь запроса всегда начинается с него, и такой маршрут недостижим", key, path)
+			continue
+		}
+		if err := CheckPath(path); err != nil {
+			add("%s = %q: %v — роутер отвергает такой запрос, и маршрут был бы недостижим", key, path, err)
 		}
 	}
 }

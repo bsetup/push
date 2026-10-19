@@ -67,6 +67,10 @@ test/cover: ## тесты + HTML-отчёт покрытия
 test/backends: ## тесты против живых redis/mysql/postgres (нужны DSN в окружении)
 	go test -race -count=1 -p 1 -tags backends ./...
 
+.PHONY: test/nginx
+test/nginx: ## граница доверия через nginx с конфигом из docs/deployment.md §5 (нужен Docker)
+	bash test/nginx/run.sh
+
 .PHONY: test/load
 test/load: ## нагрузочный сценарий WebSocket (NFR-23); BSPUSH_LOAD_CONNS, BSPUSH_LOAD_TRANSPORT=tcp|pipe
 	go test -count=1 -tags load -timeout 30m -run TestWebSocketHoldsManyConnections -v ./internal/transport/

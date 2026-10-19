@@ -39,6 +39,10 @@ type Metrics interface {
 	// протокола (ADR-0011).
 	ProtocolV5Rejected()
 
+	// TargetRejected считает запрос, отвергнутый роутером за неканонический
+	// request-target (ADR-0033).
+	TargetRejected()
+
 	// WebSocketFailed считает отказ соединения на названной стадии.
 	WebSocketFailed(op string)
 }
@@ -51,4 +55,5 @@ func (nopMetrics) ConnectionOpened(string) {}
 func (nopMetrics) ConnectionClosed(string) {}
 func (nopMetrics) TenantRejected(int)      {}
 func (nopMetrics) ProtocolV5Rejected()     {}
+func (nopMetrics) TargetRejected()         {}
 func (nopMetrics) WebSocketFailed(string)  {}

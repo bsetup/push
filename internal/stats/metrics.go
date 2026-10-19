@@ -73,6 +73,7 @@ type Metrics struct {
 	driverErrors  *prometheus.CounterVec
 	tenantReject  *prometheus.CounterVec
 	protocolV5    prometheus.Counter
+	targetReject  prometheus.Counter
 	websocketErrs *prometheus.CounterVec
 }
 
@@ -124,6 +125,10 @@ func NewMetrics() *Metrics {
 			Name: "bsetup_push_protocol_v5_rejected_total",
 			Help: "Отклонённые запросы с признаками протокола v5 (ADR-0011).",
 		}),
+		targetReject: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "bsetup_push_request_target_rejected_total",
+			Help: "Запросы, отвергнутые за неканонический request-target (ADR-0033).",
+		}),
 		websocketErrs: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "bsetup_push_websocket_errors_total",
 			Help: "Отказы WebSocket-соединений по операциям.",
@@ -133,7 +138,7 @@ func NewMetrics() *Metrics {
 	m.registry.MustRegister(
 		m.connections, m.published, m.delivered, m.storeOp, m.overflow,
 		m.busBreaks, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
-		m.websocketErrs,
+		m.targetReject, m.websocketErrs,
 		// Горутины, память и файловые дескрипторы процесса. Свой реестр их не
 		// отдаёт, пока коллекторы не заведены явно, а держателю десяти тысяч
 		// соединений (NFR-23) они нужнее прикладных счётчиков.
@@ -162,6 +167,7 @@ func (m *Metrics) declareKnownLabels() {
 	m.overflow.Add(0)
 	m.busBreaks.Add(0)
 	m.protocolV5.Add(0)
+	m.targetReject.Add(0)
 }
 
 // Handler — обработчик /metrics. Реестр наружу не отдаётся: единственное, что с
@@ -233,6 +239,10 @@ func (m *Metrics) TenantRejected(code int) {
 // ProtocolV5Rejected считает запросы, отклонённые по признакам пятой версии
 // протокола (ADR-0011).
 func (m *Metrics) ProtocolV5Rejected() { m.protocolV5.Inc() }
+
+// TargetRejected считает запросы, отвергнутые роутером за неканонический
+// request-target (ADR-0033).
+func (m *Metrics) TargetRejected() { m.targetReject.Inc() }
 
 // WebSocketFailed считает отказы WebSocket-соединения по операциям: апгрейд,
 // запись кадра, отправка кадра закрытия, сборка ответа.

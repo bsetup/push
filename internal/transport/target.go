@@ -1,0 +1,73 @@
+package transport
+
+import (
+	"log/slog"
+	"net/http"
+
+	"bsetup-push/internal/config"
+)
+
+// maxLoggedPath — сколько байт пути попадает в запись об отказе. Путь
+// присылает клиент, и сканер, перебирающий обходы, иначе писал бы в журнал
+// столько, сколько позволяет max_header_bytes.
+const maxLoggedPath = 256
+
+// nonCanonical возвращает причину, по которой request-target не принимается,
+// или пустую строку. Проверяется только часть до первого «?»: в query законно
+// бывают «%2F» и «%3A» от encodeURIComponent клиента pull.js и «/» в
+// CHANNEL_ID от PHP (ADR-0033).
+//
+// Форма запроса обязана быть origin-form — путь с «/» в начале: это правило
+// входит в CheckPath. Absolute-form («http://host/путь») и authority-form
+// префикс маршрута не совпадут никогда, а прокси прочтёт их как путь;
+// единственное исключение — «OPTIONS *»: у него маршрута нет, и он получает
+// обычный 404.
+func nonCanonical(r *http.Request) string {
+	if r.Method == http.MethodOptions && target(r) == "*" {
+		return ""
+	}
+	if err := config.CheckPath(rawPath(r)); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// refuseTarget отвечает на неканонический request-target. Отказ транспортный,
+// как 413: кода 40xx у него нет, тело пустое, Content-Type и CORS — как у
+// обычного ответа, иначе браузер увидел бы немую сетевую ошибку. WebSocket-
+// апгрейд получает сырой 400 — ответ, которым библиотека ws оригинала
+// отказывает апгрейду мимо своего пути (abortHandshake): у оригинала путь
+// WebSocket сравнивается точно, и неканонический путь с ним не совпадает
+// никогда (docs/compatibility.md §1.2).
+func (s *Server) refuseTarget(w http.ResponseWriter, r *http.Request, reason string) {
+	s.metrics.TargetRejected()
+
+	path := rawPath(r)
+	if len(path) > maxLoggedPath {
+		path = path[:maxLoggedPath]
+	}
+	log := Logger(WithRequestID(r.Context(), s.log, newRequestID()))
+	log.Warn("неканонический путь запроса отклонён",
+		slog.String("method", r.Method), slog.String("path", path), slog.String("reason", reason),
+		slog.String("client", clientKey(clientAddr(r, s.trusted))))
+
+	if isWebSocketUpgrade(r) {
+		writeHandshakeRefusal(w)
+		return
+	}
+	writeText(w, http.StatusBadRequest, "")
+}
+
+// writeHandshakeRefusal — отказ рукопожатия WebSocket тем же ответом, что
+// abortHandshake библиотеки ws 8: «400 Bad Request», Connection: close,
+// text/html и тело «Bad Request»; net/http добавляет от себя только Date.
+// Закрытие соединения обязательно: клиент апгрейда не ждёт на нём следующего
+// запроса.
+func writeHandshakeRefusal(w http.ResponseWriter) {
+	const text = "Bad Request"
+	h := w.Header()
+	h.Set(headerConnection, "close")
+	h.Set(headerContentType, "text/html")
+	w.WriteHeader(http.StatusBadRequest)
+	_, _ = w.Write([]byte(text))
+}

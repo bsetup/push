@@ -37,3 +37,8 @@ add('X26-pub-ack-after-publish', [[X+'handler_pub.go', '	ackReceipt(w, rq.log)\n
 add('X27-pub-context-cancellable', [[X+'handler_pub.go', 'ctx := context.WithoutCancel(rq.http.Context())', 'ctx := context.Context(rq.http.Context())']])
 add('X28-tenant-err-swallowed', [[X+'chain.go', '			if code, ok := protocol.CodeOf(tenantErr); ok {\n				s.metrics.TenantRejected(int(code))\n			}\n			s.fail(w, log, tenantErr)\n			return', '			if code, ok := protocol.CodeOf(tenantErr); ok {\n				s.metrics.TenantRejected(int(code))\n			}\n			s.fail(w, log, tenantErr)\n			return\n		}\n		if false {']])
 add('X29-expiry-sign-ignored', [[X+'handler_pub.go', 'if raw == "" || raw[0] == \'-\' {', 'if raw == "" {'], [X+'handler_pub.go', 'strings.TrimPrefix(raw, "+")', 'strings.TrimLeft(raw, "+-")']])
+# Канонический request-target (шаг 17, ADR-0033, аудит П3-01).
+add('X30-target-not-checked', [[X+'router.go', '	if reason := nonCanonical(r); reason != "" {', '	if reason := nonCanonical(r); reason != "" && false {']])
+add('X31-query-checked-too', [[X+'target.go', '	if err := config.CheckPath(rawPath(r)); err != nil {', '	if err := config.CheckPath(target(r)); err != nil {']])
+add('X32-options-star-refused', [[X+'target.go', '	if r.Method == http.MethodOptions && target(r) == "*" {', '	if false {']])
+add('X33-upgrade-refused-as-text', [[X+'target.go', '	if isWebSocketUpgrade(r) {\n		writeHandshakeRefusal(w)', '	if false {\n		writeHandshakeRefusal(w)']])

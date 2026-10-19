@@ -65,6 +65,17 @@ WebSocket-апгрейд — исключение: путь сравнивает
 намеренно: клиентский код различает эти два случая, унификация путей сломала бы поведение WS-клиента
 без единой строчки видимой пользователю выгоды.
 
+> **Отклонение ([ADR-0033](adr/0033-canonical-request-target.md)).** До сопоставления
+> request-target обязан быть путём в канонической форме: в части до первого `?` нет `%`, `\`, `//`
+> и сегментов `.` и `..`; absolute-form и authority-form тоже отказ, `OPTIONS *` идёт дальше и
+> получает `404`. Query не проверяется — `%2F` и `%3A` от `encodeURIComponent` в нём законны. Отказ
+> — `400` с пустым телом, `Content-Type: text/plain` и `Access-Control-Allow-Origin: *` (так же и
+> CORS-preflight), у WebSocket-апгрейда — сырой `400`: `Bad Request` в `text/html` с
+> `Connection: close`, как `abortHandshake` библиотеки `ws`. Причина — nginx выбирает `location`
+> по нормализованному пути, а дальше передаёт сырой: `/bitrix/pub/../rest/` попадал через открытый
+> наружу `location /bitrix/rest/` в доверенную публикацию. Оригинал за nginx bitrix-env уязвим так
+> же; настоящие клиенты (pull.js, PHP-модуль, мобильное приложение) неканонических путей не шлют.
+
 ### 1.3. Маршруты, которых нет
 
 `/register-client/` и `/systemctl/` не реализуются — маршруты не регистрируются вовсе. Запрос на эти
@@ -947,6 +958,7 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 | `security.test_key` — ключ подписи, а не значение query-параметра `testKey` | [ADR-0028](adr/0028-diagnostic-key-is-a-signing-key.md), §2.1 |
 | `/healthz`, `/readyz` и `/metrics` на отдельном адресе `[observability]` | [ADR-0027](adr/0027-readiness-follows-store.md), `deployment.md` §8 |
 | Отклонение `token=`/`jsonRpc=true` кодом `4001` | [ADR-0011](adr/0011-reject-protocol-v5.md) |
+| `400` на неканонический request-target (`%`, `\`, `//`, `.`, `..` в пути) до сопоставления маршрута | [ADR-0033](adr/0033-canonical-request-target.md), §1.2 |
 | Мультиарендность без `/register-client/` | [ADR-0012](adr/0012-multitenancy.md) |
 | Сравнение подписи за постоянное время | `requirements.md` NFR-19 |
 | Доверенные сети как CIDR | [ADR-0015](adr/0015-debug-allowlist-cidr.md), `requirements.md` NFR-20 |
@@ -992,3 +1004,4 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 | 22 | В записи `/server-stat/` есть поле `version`, и оно последнее в записи | NFR-30 | §9.2 |
 | 23 | Недоступный реестр присутствия на `/server-stat/` даёт `500`, а не `[null]` | NFR-13 | §9.2 |
 | 24 | Статистика процесса не разделяется по арендаторам | [ADR-0026](adr/0026-process-scoped-statistics.md) | §9.2 |
+| 25 | Неканонический request-target (`%`, `\`, `//`, `.`, `..` в пути до `?`) отвергается `400` до сопоставления маршрута — строже оригинала | [ADR-0033](adr/0033-canonical-request-target.md) | §1.2 |

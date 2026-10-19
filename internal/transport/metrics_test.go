@@ -19,6 +19,7 @@ type metricsSpy struct {
 	closed    []string
 	tenants   []int
 	v5        int
+	target    int
 	websocket []string
 }
 
@@ -44,6 +45,12 @@ func (m *metricsSpy) ProtocolV5Rejected() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.v5++
+}
+
+func (m *metricsSpy) TargetRejected() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.target++
 }
 
 func (m *metricsSpy) WebSocketFailed(op string) {

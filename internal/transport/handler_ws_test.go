@@ -135,10 +135,12 @@ func TestWebSocketUpgradeSucceedsOnExactPath(t *testing.T) {
 // Путь апгрейда сравнивается точно, а HTTP-маршрут — по префиксу: тот же путь с
 // посторонним суффиксом апгрейда не даёт, но long-polling'ом обслуживается
 // (FR-15, docs/compatibility.md §1.2). Асимметрия воспроизводится намеренно —
-// клиентский код различает эти два случая.
+// клиентский код различает эти два случая. Суффикс латиницей: кириллицу клиент
+// кодирует процентами, а такой путь роутер отвергает раньше сопоставления
+// (ADR-0033).
 func TestWebSocketUpgradeIsRejectedOnSuffixedPath(t *testing.T) {
 	h := newWSHarness(t)
-	target := "/bitrix/subws/лишний-суффикс?CHANNEL_ID=" + channelID(t, chanPrivate)
+	target := "/bitrix/subws/extra-suffix?CHANNEL_ID=" + channelID(t, chanPrivate)
 
 	_, resp, err := h.dial(t, target, nil)
 

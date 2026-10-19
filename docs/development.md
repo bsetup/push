@@ -84,6 +84,7 @@ Makefile через `awk`).
 | `make test/cover` | `go test -race -coverprofile=cover.out ./...`, затем `go tool cover -html=cover.out` — без `-count=1`, то есть в отличие от `make test` покрытие может браться из кеша тестов |
 | `make test/backends` | `go test -race -count=1 -p 1 -tags backends ./...` — драйверы и их проводка против живых redis/mysql/postgres, нужны DSN в окружении (§5); пакеты идут по одному до исправления П5-09 шагом 18 |
 | `make test/load` | `go test -count=1 -tags load -timeout 30m -run TestWebSocketHoldsManyConnections -v ./internal/transport/` — нагрузочный сценарий WebSocket (NFR-23), §5 |
+| `make test/nginx` | `bash test/nginx/run.sh` — граница доверия через nginx с конфигом из `deployment.md` §5 в контейнере (нужен Docker), §11 |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` через `go run`, конфиг `.golangci.yml` |
 | `make tidy` | `go mod tidy -v` |
@@ -163,7 +164,8 @@ test/                        харнессы и стенды — не тест�
   bench/publish               нагрузка POST /pub/ (тег harness)
   acceptance/                 жизненный цикл .deb под systemd (deb-lifecycle.sh,
                                systemd.Dockerfile) и сценарии отказа хранилища (e2e.sh)
-.github/workflows/           ci.yml (audit, backends), nightly.yml (vuln)
+  nginx/                      граница доверия через nginx из deployment.md §5 (run.sh)
+.github/workflows/           ci.yml (audit, nginx, backends), nightly.yml (vuln)
 Makefile                     цели §2
 go.mod                       module bsetup-push, go 1.26.0, toolchain go1.26.9
 .golangci.yml                конфиг golangci-lint v2 (§1)
@@ -233,8 +235,8 @@ NFR-12 разрешает транспортному слою делать с о
 **Метрики — тем же правилом.** Реестр Prometheus живёт в `internal/stats`, а события в него подают
 потребители через собственные узкие интерфейсы `Metrics`: в `internal/push` (публикации, доставки,
 задержки хранилища, отказы драйверов), `internal/hub` (переполнение буфера писателя) и
-`internal/transport` (соединения по транспортам, отказы резолюции арендатора, протокол v5, отказы
-WebSocket). Ни один из них клиент Prometheus не импортирует. Значения меток при этом выписаны
+`internal/transport` (соединения по транспортам, отказы резолюции арендатора, протокол v5,
+неканонический request-target, отказы WebSocket). Ни один из них клиент Prometheus не импортирует. Значения меток при этом выписаны
 дважды — в `stats` и у потребителя, — потому что общий пакет констант замкнул бы импорт в цикл
 (`stats` импортирует `push`); совпадение множеств проверяет тест
 `TestMetricLabelValuesAgreeAcrossPackages` в `internal/app`, единственном пакете, который видит все
@@ -513,10 +515,10 @@ docker exec deb12 dpkg -i /pkg/bsetup-pushd_<версия>~bookworm1_<арх>.de
 
 ## 11. CI и его повтор на этой машине
 
-`.github/workflows/ci.yml` — две job'ы на `ubuntu-24.04` с Go 1.26.9 (тот же патч, что в `go.mod`
-и Makefile): **audit** — `make audit`, `make build/harness`, `make lint/workflows`; **backends** —
-`make test/backends` с service-контейнерами `redis:7`, `mysql:8.4`, `postgres:16` и адресами
-`TEST_*_DSN`. `.github/workflows/nightly.yml` — `make vuln` по расписанию: база уязвимостей
+`.github/workflows/ci.yml` — три job'ы на `ubuntu-24.04` с Go 1.26.9 (тот же патч, что в `go.mod`
+и Makefile): **audit** — `make audit`, `make build/harness`, `make lint/workflows`; **nginx** —
+`make test/nginx`; **backends** — `make test/backends` с service-контейнерами `redis:7`,
+`mysql:8.4`, `postgres:16` и адресами `TEST_*_DSN`. `.github/workflows/nightly.yml` — `make vuln` по расписанию: база уязвимостей
 пополняется без нашего участия, и находка в уже закреплённой версии всплывает ночью, а не при
 следующем коммите. Действия закреплены по SHA коммита с версией в комментарии.
 
@@ -524,7 +526,7 @@ docker exec deb12 dpkg -i /pkg/bsetup-pushd_<версия>~bookworm1_<арх>.de
 здесь же: `make lint/workflows` (`actionlint`) и `scripts/ci-local.sh`, повторяющий job'ы:
 
 ```bash
-scripts/ci-local.sh                    # audit и backends из ci.yml
+scripts/ci-local.sh                    # audit, nginx и backends из ci.yml
 scripts/ci-local.sh backends           # одна job
 scripts/ci-local.sh nightly:vuln       # job из nightly.yml
 BSPUSH_CI_PREFIX=bspush-step16 scripts/ci-local.sh backends
@@ -537,3 +539,14 @@ BSPUSH_CI_PREFIX=bspush-step16 scripts/ci-local.sh backends
 любом исходе. Шаги `uses:` (checkout, setup-go) пропускаются: дерево уже здесь, а тулчейн
 закрепляет Makefile. Разбор YAML рассчитан ровно на формат наших файлов (отступы 2, 4, 6, 8); job
 с иным отступом не найдётся, и скрипт откажет явно.
+
+Job **nginx** сервисов не объявляет: `test/nginx/run.sh` сам поднимает один контейнер
+`${BSPUSH_NGINX_PREFIX:-bspush-nginx}-edge` (`nginx:1.26-alpine`, `--network none`) с nginx и
+`bsetup-pushd` на пресете `bitrix-env` и удаляет его при любом исходе. Конфиг nginx он извлекает из
+блоков ```` ```nginx ```` раздела 5 `deployment.md` по их первой строке-комментарию, а не держит
+копию: правка документа меняет и проверяемый конфиг, а исчезнувший блок — явный отказ. Проверяется,
+что обходы (`/bitrix/pub/../rest/`, `%2e%2e`, `//`), которые nginx отправляет в открытый наружу
+`location`, отвергает сам сервер (`400` с его CORS-заголовком и пустым телом), а настоящие URL
+pull.js (`%2F` в query) и PHP (`/` в `CHANNEL_ID`) проходят и доставляют сообщение
+([ADR-0033](adr/0033-canonical-request-target.md)). `BSPUSH_NGINX_BINARY` подставляет готовый
+бинарь вместо сборки — так тот же сценарий показывает обход на старом коде.

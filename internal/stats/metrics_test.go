@@ -42,6 +42,7 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 	m.DriverFailed(DriverPresence, "touch")
 	m.TenantRejected(4036)
 	m.ProtocolV5Rejected()
+	m.TargetRejected()
 	m.WebSocketFailed("upgrade")
 
 	body := scrape(t, m)
@@ -60,6 +61,7 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 		`bsetup_push_driver_errors_total{driver="presence",op="touch"} 1`,
 		`bsetup_push_tenant_rejected_total{code="4036"} 1`,
 		`bsetup_push_protocol_v5_rejected_total 1`,
+		`bsetup_push_request_target_rejected_total 1`,
 		`bsetup_push_websocket_errors_total{op="upgrade"} 1`,
 	} {
 		assert.Containsf(t, body, want, "выдача /metrics обязана содержать серию %q, получено:\n%s", want, body)
@@ -78,6 +80,7 @@ func TestMetricsDeclareKnownLabelsBeforeFirstEvent(t *testing.T) {
 		`bsetup_push_writer_buffer_overflow_total 0`,
 		`bsetup_push_bus_disconnect_total 0`,
 		`bsetup_push_protocol_v5_rejected_total 0`,
+		`bsetup_push_request_target_rejected_total 0`,
 		`bsetup_push_driver_up{driver="store"} 0`,
 		`bsetup_push_driver_up{driver="bus"} 0`,
 		`bsetup_push_driver_up{driver="presence"} 0`,

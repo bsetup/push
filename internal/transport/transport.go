@@ -195,7 +195,7 @@ var (
 // Порядок регистрации значим: выигрывает первое совпадение
 // (docs/compatibility.md §1.2).
 func (s *Server) Handler(routes []string) (http.Handler, error) {
-	rt := &router{}
+	rt := &router{refuse: s.refuseTarget}
 	for _, name := range routes {
 		switch name {
 		case config.RouteSub:

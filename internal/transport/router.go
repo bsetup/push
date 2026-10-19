@@ -19,6 +19,11 @@ type entry struct {
 // первого совпадения по порядку регистрации (docs/compatibility.md §1.2).
 type router struct {
 	entries []entry
+
+	// refuse отвечает на неканонический request-target. Отказ живёт у сервера,
+	// а не у роутера: ему нужны логгер, метрики и доверенные сети для адреса
+	// клиента.
+	refuse func(w http.ResponseWriter, r *http.Request, reason string)
 }
 
 // add регистрирует префиксную запись для перечисленных методов. Метод входит в
@@ -38,6 +43,13 @@ func (rt *router) addExact(path string, handler http.Handler, methods ...string)
 }
 
 func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Канонический вид проверяется раньше сопоставления: сопоставление идёт по
+	// сырому request-target, и путь, который прокси перед сервером
+	// нормализует, иначе достался бы не тому маршруту (ADR-0033).
+	if reason := nonCanonical(r); reason != "" {
+		rt.refuse(w, r, reason)
+		return
+	}
 	for _, e := range rt.entries {
 		if e.matches(r) {
 			e.handler.ServeHTTP(w, r)
