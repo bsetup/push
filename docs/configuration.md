@@ -640,8 +640,8 @@ Redis к базе не привязаны вовсе, поэтому шина д
 | Ключ | Тип | По умолчанию | Переменная окружения | Описание |
 |---|---|---|---|---|
 | `limits.max_payload` | целое (байты) | `1048576` | `BSPUSH_LIMITS_MAX_PAYLOAD` | тело запроса больше — `413` (FR-20) |
-| `limits.max_messages_per_request` | целое | `100` | `BSPUSH_LIMITS_MAX_MESSAGES_PER_REQUEST` | превышение — `4016`; лимит на `RequestBatch` целиком, не на отдельный `Request` (FR-34) |
-| `limits.max_channels_per_request` | целое | `100` | `BSPUSH_LIMITS_MAX_CHANNELS_PER_REQUEST` | превышение — `4018`; лимит на батч целиком (FR-34) |
+| `limits.max_messages_per_request` | целое | `100` | `BSPUSH_LIMITS_MAX_MESSAGES_PER_REQUEST` | превышение — `4016`; лимит на `RequestBatch` целиком, не на отдельный `Request` (FR-34, ADR-0032) |
+| `limits.max_channels_per_request` | целое | `100` | `BSPUSH_LIMITS_MAX_CHANNELS_PER_REQUEST` | превышение — `4018`; лимит на каждый список каналов — получателей одного сообщения, каналы одного `channelStats`, `CHANNEL_ID` текстового `/pub/`; сумма каналов батча — не больше произведения двух пределов (FR-34, ADR-0032) |
 | `limits.max_conn_per_channel` | целое | `100` | `BSPUSH_LIMITS_MAX_CONN_PER_CHANNEL` | превышение закрывает самую старую связь канала; проверяется только для каналов с публичной частью (FR-35) |
 | `limits.message_ttl` | duration | `"24h"` | `BSPUSH_LIMITS_MESSAGE_TTL` | верхняя граница `expiry` сообщения (FR-29)¹ |
 | `limits.channel_ttl` | duration | `"24h"` | `BSPUSH_LIMITS_CHANNEL_TTL` | TTL индекса канала в Store; продлевается активностью, переписка не обрывает историю целиком (`ADR-0008`) — горизонт, который вычищает фоновый сборщик мусора, отдельно задаёт `message_ttl` |

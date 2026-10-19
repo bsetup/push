@@ -176,6 +176,17 @@ func TestRestAppliesTrustModel(t *testing.T) {
 			batch: incomingBatch(outgoing(`{"n":1}`, 60)),
 			want:  protocol.CodeNoChannelsFound,
 		},
+		// Подписанный первым получатель не открывает путь следующим: модель
+		// доверия проверяет каждого (аудит П11-01, мутант S02 — и на этом
+		// маршруте, а не только в тестах ядра).
+		"неподписанный получатель после подписанного": {
+			batch: incomingBatch(outgoing(`{"n":1}`, 60, publicReceiver(t, chanPublic), &pb.Receiver{Id: idBytes(t, chanOther)})),
+			want:  protocol.CodeInvalidChannelSignature,
+		},
+		"приватный получатель после подписанного": {
+			batch: incomingBatch(outgoing(`{"n":1}`, 60, publicReceiver(t, chanPublic), privateReceiver(t, chanPrivate))),
+			want:  protocol.CodePrivateChannelNotAllowed,
+		},
 	}
 
 	for name, tt := range tests {

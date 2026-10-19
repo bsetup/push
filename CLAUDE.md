@@ -50,6 +50,7 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 | `make test/cover` | Тесты + HTML-отчёт покрытия |
 | `make test/backends` | Тесты против живых redis/mysql/postgres, пакеты по одному (нужны DSN в окружении: `TEST_REDIS_DSN` и далее) |
 | `make test/load` | Нагрузочный сценарий WebSocket (NFR-23); `BSPUSH_LOAD_CONNS`, `BSPUSH_LOAD_TRANSPORT=tcp\|pipe` |
+| `make test/nginx` | Граница доверия через nginx с конфигом из `deployment.md` §5 в контейнере (ADR-0033) |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` |
 | `make tidy` | `go mod tidy -v` |
