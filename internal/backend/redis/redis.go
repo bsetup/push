@@ -6,10 +6,12 @@
 package redis
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	goredis "github.com/redis/go-redis/v9"
 )
@@ -20,11 +22,47 @@ import (
 // только префиксом.
 const defaultKeyPrefix = "bspush"
 
+const (
+	// Умолчания границ работы с Redis — те же, что у ключей op_timeout и
+	// max_open_conns. Ноль и отрицательное значение означают «не задано»:
+	// нулевой срок отказывал бы каждой операции.
+	defaultOpTimeout    = 5 * time.Second
+	defaultMaxOpenConns = 32
+)
+
+// pool — срок одной операции порта и размер пула соединений.
+type pool struct {
+	opTimeout    time.Duration
+	maxOpenConns int
+}
+
+func newPool(opTimeout time.Duration, maxOpenConns int) pool {
+	if opTimeout <= 0 {
+		opTimeout = defaultOpTimeout
+	}
+	if maxOpenConns <= 0 {
+		maxOpenConns = defaultMaxOpenConns
+	}
+	return pool{opTimeout: opTimeout, maxOpenConns: maxOpenConns}
+}
+
+// op ограничивает одну операцию порта сроком op_timeout. Замёрзший Redis без
+// него держал бы её ReadTimeout и три повтора — около десяти секунд (П4-06).
+func (p pool) op(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, p.opTimeout)
+}
+
 // newClient открывает клиента по строке подключения. Соединение не
 // проверяется: недоступный Redis — это деградация, а не неработоспособная
 // конфигурация (docs/architecture.md §9), и валить из-за него старт процесса
 // нельзя. Неразбираемый адрес — наоборот, отказ прямо здесь.
-func newClient(dsn string) (*goredis.Client, error) {
+//
+// Размер пула задаёт max_open_conns, а не pool_size из адреса: у ключа
+// конфигурации всегда есть значение, и второе место для одной настройки
+// разъезжалось бы с первым. Сроки чтения и записи из адреса (read_timeout,
+// write_timeout) остаются в силе, а без них действуют умолчания go-redis — три
+// секунды; срок всей операции, с повторами, ограничивает контекст.
+func newClient(dsn string, p pool) (*goredis.Client, error) {
 	// «@» вне учётных данных — пароль, начатый «/», «?» или «#» (или цифрами
 	// перед ними): url.Parse принимает такую строку, но хвост пароля вместе с
 	// «@» и адресом становится путём, и go-redis цитирует его в отказе
@@ -45,6 +83,18 @@ func newClient(dsn string) (*goredis.Client, error) {
 		}
 		return nil, fmt.Errorf("адрес redis не разобран: %w", err)
 	}
+	// PoolSize у go-redis — не предел, а «обычный» размер: сверх него пул
+	// открывает новые соединения, пока не упрётся в MaxActiveConns. Конвейеры
+	// (Pipeline, TxPipeline) по умолчанию берут соединения из отдельного пула
+	// ещё на десять сверх предела — он отключается, и конвейеры идут через
+	// общий пул.
+	opt.PoolSize = p.maxOpenConns
+	opt.MaxActiveConns = p.maxOpenConns
+	opt.PipelinePoolSize = -1
+	// Без этого go-redis не переносит срок контекста на сокет: чтение ждёт
+	// свой ReadTimeout, повторы идут поверх, и операция переживает срок
+	// контекста на несколько секунд.
+	opt.ContextTimeoutEnabled = true
 	return goredis.NewClient(opt), nil
 }
 

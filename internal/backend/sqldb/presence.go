@@ -39,6 +39,12 @@ type PresenceOptions struct {
 	OnlineTTL   time.Duration
 	OnlineDelta time.Duration
 
+	// OpTimeout и MaxOpenConns — presence.op_timeout и
+	// presence.max_open_conns: срок одной операции и предел пула. Ноль —
+	// умолчание.
+	OpTimeout    time.Duration
+	MaxOpenConns int
+
 	// Now — часы драйвера. Вынесены полем потому, что протухание метки иначе
 	// проверялось бы двухминутным ожиданием.
 	Now func() time.Time
@@ -70,7 +76,7 @@ type Presence struct {
 
 // NewPresence открывает подключение и приводит схему к актуальной.
 func NewPresence(ctx context.Context, o PresenceOptions) (*Presence, error) {
-	db, err := Open(ctx, Dialect(o.DSN), o.DSN)
+	db, err := Open(ctx, Dialect(o.DSN), o.DSN, Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns})
 	if err != nil {
 		return nil, err
 	}
@@ -104,13 +110,20 @@ func NewPresence(ctx context.Context, o PresenceOptions) (*Presence, error) {
 func (p *Presence) Close() error { return p.db.Close() }
 
 // Ping отвечает на вопрос /readyz о доступности порта.
-func (p *Presence) Ping(ctx context.Context) error { return p.db.PingContext(ctx) }
+func (p *Presence) Ping(ctx context.Context) error {
+	ctx, cancel := p.db.op(ctx)
+	defer cancel()
+	return p.db.PingContext(ctx)
+}
 
 // Touch помечает обе части каждого канала подписки (ADR-0009, FR-39). Все
 // метки одного вызова уходят одним запросом: у соединения каналов бывает
 // несколько, и запрос на каждую метку отдельно стоил бы стольких же обращений
 // к СУБД.
 func (p *Presence) Touch(ctx context.Context, tenant string, rcpt []channel.Ref) error {
+	ctx, cancel := p.db.op(ctx)
+	defer cancel()
+
 	marks := markKeys(rcpt)
 	if len(marks) == 0 {
 		return nil
@@ -146,6 +159,9 @@ func (p *Presence) Touch(ctx context.Context, tenant string, rcpt []channel.Ref)
 // считается онлайн, если жива хоть одна из них: части — не разные каналы, а
 // два имени одного.
 func (p *Presence) Online(ctx context.Context, tenant string, rcpt []channel.Ref) ([]bool, error) {
+	ctx, cancel := p.db.op(ctx)
+	defer cancel()
+
 	out := make([]bool, len(rcpt))
 	marks := markKeys(rcpt)
 	if len(marks) == 0 {

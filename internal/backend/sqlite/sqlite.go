@@ -43,13 +43,45 @@ const (
 type Options struct {
 	MessageTTL time.Duration
 	ChannelTTL time.Duration
-	Now        func() time.Time
-	Logger     *slog.Logger
+
+	// OpTimeout и MaxOpenConns — store.op_timeout и store.max_open_conns.
+	// Ноль — умолчание.
+	OpTimeout    time.Duration
+	MaxOpenConns int
+
+	Now    func() time.Time
+	Logger *slog.Logger
+}
+
+// Pool — срок одной операции и предел пула соединений с файлом базы
+// (store.op_timeout, store.max_open_conns). Ноль — умолчание.
+type Pool struct {
+	OpTimeout    time.Duration
+	MaxOpenConns int
+}
+
+const (
+	// Умолчания границ — те же, что у ключей конфигурации: нулевой срок
+	// отказывал бы каждой операции, а нулевой предел database/sql понимает
+	// как «без предела».
+	defaultOpTimeout    = 5 * time.Second
+	defaultMaxOpenConns = 32
+)
+
+func (p Pool) withDefaults() Pool {
+	if p.OpTimeout <= 0 {
+		p.OpTimeout = defaultOpTimeout
+	}
+	if p.MaxOpenConns <= 0 {
+		p.MaxOpenConns = defaultMaxOpenConns
+	}
+	return p
 }
 
 // Store — история сообщений в файле SQLite.
 type Store struct {
 	db                *sql.DB
+	pool              Pool
 	now               func() time.Time
 	messageTTL        time.Duration
 	channelTTL        time.Duration
@@ -59,7 +91,7 @@ type Store struct {
 
 // NewStore открывает файл базы и приводит схему к актуальной.
 func NewStore(ctx context.Context, dsn string, o Options) (*Store, error) {
-	db, err := Open(ctx, dsn)
+	db, err := Open(ctx, dsn, Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns})
 	if err != nil {
 		return nil, err
 	}
@@ -70,6 +102,7 @@ func NewStore(ctx context.Context, dsn string, o Options) (*Store, error) {
 
 	s := &Store{
 		db:         db,
+		pool:       Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns}.withDefaults(),
 		now:        o.Now,
 		messageTTL: o.MessageTTL,
 		channelTTL: o.ChannelTTL,
@@ -95,7 +128,16 @@ func (s *Store) Close() error { return s.db.Close() }
 
 // Ping отвечает на вопрос /readyz о доступности порта: спрашивается сама база,
 // а не драйвер, — иначе отобранный файл остался бы «доступным» (NFR-17).
-func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
+func (s *Store) Ping(ctx context.Context) error {
+	ctx, cancel := s.op(ctx)
+	defer cancel()
+	return s.db.PingContext(ctx)
+}
+
+// op ограничивает одну операцию порта сроком store.op_timeout.
+func (s *Store) op(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, s.pool.OpTimeout)
+}
 
 // Open открывает базу по строке подключения из конфигурации, дополняя её
 // параметрами, без которых драйвер работает неверно под нагрузкой: WAL
@@ -106,15 +148,16 @@ func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 //
 // Каталог файла создаётся: в пресете standalone база заводится при первом
 // запуске, и отказ «нет такого каталога» был бы единственным препятствием.
-func Open(ctx context.Context, dsn string) (*sql.DB, error) {
+func Open(ctx context.Context, dsn string, p Pool) (*sql.DB, error) {
 	if strings.TrimSpace(dsn) == "" {
 		return nil, fmt.Errorf("sqlite: пустая строка подключения — драйверу нужен путь к файлу базы")
 	}
+	p = p.withDefaults()
 	path, query, _ := strings.Cut(dsn, "?")
 	if err := ensureDir(path); err != nil {
 		return nil, err
 	}
-	params, err := withDefaults(query)
+	params, err := withDefaults(query, p)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: разбор параметров строки подключения: %w", err)
 	}
@@ -123,6 +166,7 @@ func Open(ctx context.Context, dsn string) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: открытие базы %q: %w", path, err)
 	}
+	db.SetMaxOpenConns(p.MaxOpenConns)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("sqlite: база %q недоступна: %w", path, err)
@@ -145,18 +189,23 @@ func ensureDir(path string) error {
 }
 
 // defaultPragmas — прагмы соединения, применяемые, если оператор не задал свои.
+// busy_timeout среди них нет: его умолчание — срок операции (withDefaults).
 var defaultPragmas = []string{
-	"busy_timeout(5000)",
 	"journal_mode(WAL)",
 	"synchronous(NORMAL)",
 }
 
-func withDefaults(query string) (string, error) {
+// withDefaults дополняет строку подключения умолчаниями. busy_timeout равен
+// сроку операции: ожидание чужой блокировки файла идёт внутри SQLite, и отмену
+// контекста драйвер замечает только после него — с пятью секундами
+// store.op_timeout меньше пяти секунд не действовал бы вовсе.
+func withDefaults(query string, p Pool) (string, error) {
 	q, err := url.ParseQuery(query)
 	if err != nil {
 		return "", err
 	}
-	for _, pragma := range defaultPragmas {
+	pragmas := append([]string{fmt.Sprintf("busy_timeout(%d)", p.OpTimeout.Milliseconds())}, defaultPragmas...)
+	for _, pragma := range pragmas {
 		name, _, _ := strings.Cut(pragma, "(")
 		if !hasPragma(q["_pragma"], name) {
 			q.Add("_pragma", pragma)

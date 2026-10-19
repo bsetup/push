@@ -1,0 +1,145 @@
+package sqldb
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strconv"
+	"time"
+
+	gomysql "github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+
+	"bsetup-push/internal/backend/sqlite"
+)
+
+// Pool — границы работы драйвера с СУБД: срок одной операции порта и предел
+// пула соединений процесса (store.op_timeout, store.max_open_conns и те же
+// ключи у presence). Без них одна зависшая строка счётчика держала бы каждую
+// публикацию без срока, а пул открывал бы по соединению на публикацию — до
+// «Too many connections» у портала на той же СУБД (П5-02).
+type Pool struct {
+	OpTimeout    time.Duration
+	MaxOpenConns int
+}
+
+const (
+	// Умолчания границ — те же, что у ключей конфигурации. Ноль и
+	// отрицательное значение означают «не задано»: нулевой срок отказывал бы
+	// каждой операции, а нулевой предел database/sql понимает как «без
+	// предела» — ровно то, от чего предел заведён.
+	defaultOpTimeout    = 5 * time.Second
+	defaultMaxOpenConns = 32
+
+	// Простаивающие соединения не держатся вечно: СУБД рвёт их по своему
+	// таймауту, и пул из мёртвых соединений давал бы отказ на первой же
+	// операции после затишья.
+	maxIdleConns    = 10
+	connMaxIdleTime = 5 * time.Minute
+)
+
+func (p Pool) withDefaults() Pool {
+	if p.OpTimeout <= 0 {
+		p.OpTimeout = defaultOpTimeout
+	}
+	if p.MaxOpenConns <= 0 {
+		p.MaxOpenConns = defaultMaxOpenConns
+	}
+	return p
+}
+
+// lockWait — срок ожидания блокировки строки на стороне сервера: на пятую
+// часть короче срока операции. Отменённая клиентом операция закрывает своё
+// соединение, а MySQL продолжает ждать блокировку до innodb_lock_wait_timeout
+// (50 с) — и следующая публикация открывает соединение поверх висящего
+// серверного потока. Сервер, сдающийся раньше клиента, возвращает обычную
+// ошибку, и соединение остаётся в пуле.
+func (p Pool) lockWait() time.Duration { return p.OpTimeout - p.OpTimeout/5 }
+
+// connect собирает пул соединений диалекта без проверки связи: строка
+// подключения разбирается здесь, а её ошибки — отказ немедленно.
+func connect(ctx context.Context, d *dialect, dsn string, p Pool) (*sql.DB, error) {
+	var (
+		db  *sql.DB
+		err error
+	)
+	switch d.name {
+	case DriverMySQL:
+		db, err = mysqlPool(dsn, p)
+	case DriverPostgres:
+		db, err = postgresPool(dsn, p)
+	default:
+		// Параметры, без которых SQLite ведёт себя неверно под нагрузкой (WAL,
+		// busy_timeout, immediate-транзакции), подставляет драйвер sqlite —
+		// второго описания у них быть не должно.
+		db, err = sqlite.Open(ctx, dsn, sqlite.Pool{OpTimeout: p.OpTimeout, MaxOpenConns: p.MaxOpenConns})
+	}
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(p.MaxOpenConns)
+	db.SetMaxIdleConns(min(maxIdleConns, p.MaxOpenConns))
+	db.SetConnMaxIdleTime(connMaxIdleTime)
+	return db, nil
+}
+
+// mysqlPool — пул go-sql-driver/mysql с умолчаниями сроков: ожидание
+// соединения, чтения и записи — срок операции, ожидание блокировки строки на
+// сервере — lockWait. Заданное в строке подключения не переопределяется.
+func mysqlPool(dsn string, p Pool) (*sql.DB, error) {
+	target, err := mysqlDSN(dsn)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := gomysql.ParseDSN(target)
+	if err != nil {
+		return nil, fmt.Errorf("sqldb: открытие базы (%s): %w", DriverMySQL, err)
+	}
+	if cfg.Timeout == 0 {
+		cfg.Timeout = p.OpTimeout
+	}
+	if cfg.ReadTimeout == 0 {
+		cfg.ReadTimeout = p.OpTimeout
+	}
+	if cfg.WriteTimeout == 0 {
+		cfg.WriteTimeout = p.OpTimeout
+	}
+	if cfg.Params == nil {
+		cfg.Params = map[string]string{}
+	}
+	if _, set := cfg.Params["innodb_lock_wait_timeout"]; !set {
+		// У MySQL срок ожидания блокировки — целые секунды, не меньше одной.
+		cfg.Params["innodb_lock_wait_timeout"] = strconv.Itoa(max(1, int(p.lockWait()/time.Second)))
+	}
+	connector, err := gomysql.NewConnector(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("sqldb: открытие базы (%s): %w", DriverMySQL, err)
+	}
+	return sql.OpenDB(connector), nil
+}
+
+// postgresPool — пул pgx с умолчаниями сроков: подключение — срок операции,
+// ожидание блокировки на сервере — lockWait. Отменённую по сроку операцию pgx
+// и сам снимает на сервере запросом отмены, закрывая соединение; ожидание,
+// которое сервер обрывает раньше клиента, оставляет соединение в пуле.
+func postgresPool(dsn string, p Pool) (*sql.DB, error) {
+	target, err := postgresDSN(dsn)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := pgx.ParseConfig(target)
+	if err != nil {
+		// Отказ разбора pgx цитирует фрагменты строки — тот же хвост пароля с
+		// «?», что и в параметрах (аудит П3-10). Гарантию даёт только
+		// постоянный текст.
+		return nil, errUnparsedDSN(DriverPostgres)
+	}
+	if cfg.ConnectTimeout == 0 {
+		cfg.ConnectTimeout = p.OpTimeout
+	}
+	if _, set := cfg.RuntimeParams["lock_timeout"]; !set {
+		cfg.RuntimeParams["lock_timeout"] = strconv.FormatInt(max(1, p.lockWait().Milliseconds()), 10)
+	}
+	return stdlib.OpenDB(*cfg), nil
+}

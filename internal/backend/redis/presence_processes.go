@@ -18,6 +18,9 @@ import (
 // драйвера: по нему же запись потом признают мёртвой, и брать его из двух
 // разных источников нельзя.
 func (p *Presence) PublishStats(ctx context.Context, s push.ProcessStats) error {
+	ctx, cancel := p.pool.op(ctx)
+	defer cancel()
+
 	s.At = p.now()
 	raw, err := json.Marshal(s)
 	if err != nil {
@@ -41,6 +44,9 @@ func (p *Presence) PublishStats(ctx context.Context, s push.ProcessStats) error 
 // Список uid'ов ведётся отдельным множеством, а не ищется по образцу: SCAN по
 // общему с хранилищем инстансу обходил бы всё пространство ключей.
 func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
+	ctx, cancel := p.pool.op(ctx)
+	defer cancel()
+
 	index := processIndexKey(p.prefix)
 	uids, err := p.client.SMembers(ctx, index).Result()
 	if err != nil {

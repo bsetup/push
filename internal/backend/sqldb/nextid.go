@@ -29,6 +29,9 @@ func (s *Store) bumpStatement() string {
 
 // NextID выдаёт очередной идентификатор арендатора (ADR-0002).
 func (s *Store) NextID(ctx context.Context, tenant string) (protocol.MessageID, error) {
+	ctx, cancel := s.db.op(ctx)
+	defer cancel()
+
 	sec, counter, err := s.bumpCounter(ctx, tenant)
 	if errors.Is(err, errNoCounter) {
 		// Первое сообщение арендатора: строка счётчика заводится нулями и тут

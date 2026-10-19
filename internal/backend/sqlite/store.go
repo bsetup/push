@@ -27,6 +27,9 @@ const nextIDStatement = `
 
 // NextID выдаёт очередной идентификатор арендатора (ADR-0002).
 func (s *Store) NextID(ctx context.Context, tenant string) (protocol.MessageID, error) {
+	ctx, cancel := s.op(ctx)
+	defer cancel()
+
 	var (
 		sec     int64
 		counter int64
@@ -52,6 +55,9 @@ func (s *Store) NextID(ctx context.Context, tenant string) (protocol.MessageID, 
 // Append сохраняет тело и ссылки на него одной транзакцией: индекс без тела
 // или тело без индекса были бы наполовину записанной публикацией.
 func (s *Store) Append(ctx context.Context, tenant string, msg *pb.OutgoingMessage, rcpt []channel.Ref) error {
+	ctx, cancel := s.op(ctx)
+	defer cancel()
+
 	if msg == nil {
 		return errors.New("сообщение не задано")
 	}

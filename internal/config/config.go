@@ -98,9 +98,18 @@ type Tenant struct {
 	Limits   Limits   `toml:"limits"`
 }
 
+// Driver — секция одного порта: драйвер, адрес и границы работы с сервисом
+// за ним. OpTimeout ограничивает одну операцию порта, MaxOpenConns — число
+// соединений процесса с сервисом (П5-02, П4-06): без них одна зависшая
+// операция держала бы горутину издателя без срока, а пул рос бы до
+// «Too many connections» у соседей по СУБД. Драйверы без сервиса (memory,
+// local) их не читают; ноль и отрицательное значение драйвер заменяет
+// умолчанием, а не понимает как «без предела».
 type Driver struct {
-	Name string `toml:"driver"`
-	DSN  string `toml:"dsn"`
+	Name         string   `toml:"driver"`
+	DSN          string   `toml:"dsn"`
+	OpTimeout    Duration `toml:"op_timeout"`
+	MaxOpenConns int      `toml:"max_open_conns"`
 }
 
 type Limits struct {
@@ -157,12 +166,24 @@ func defaults() Config {
 			Source:         TenantSourceConfig,
 			ReloadInterval: Duration(30 * time.Second),
 		},
-		Limits: defaultLimits(),
-		Log:    Log{Level: "info", Format: "json"},
+		Store:    defaultDriver(),
+		Bus:      defaultDriver(),
+		Presence: defaultDriver(),
+		Limits:   defaultLimits(),
+		Log:      Log{Level: "info", Format: "json"},
 		Observability: Observability{
 			Address:    "127.0.0.1:9090",
 			PprofAllow: []string{"127.0.0.1/32", "::1/128"},
 		},
+	}
+}
+
+// defaultDriver — умолчания секции порта. Имя драйвера здесь не задаётся: его
+// подставляет пресет режима, и только если ключ не задан явно.
+func defaultDriver() Driver {
+	return Driver{
+		OpTimeout:    Duration(5 * time.Second),
+		MaxOpenConns: 32,
 	}
 }
 

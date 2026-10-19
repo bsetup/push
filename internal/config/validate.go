@@ -25,6 +25,7 @@ func (c Config) validate() ([]string, error) {
 	c.checkClusterCombination(add)
 	c.checkSecurityAndTenants(add)
 	c.checkDrivers(add)
+	c.checkPayloadCeiling(add)
 	c.checkListeners(add)
 	c.checkNetworks(add)
 

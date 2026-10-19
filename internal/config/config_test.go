@@ -67,6 +67,14 @@ func TestParseEmptyFileYieldsDocumentedDefaults(t *testing.T) {
 
 	assert.Equalf(t, "config", cfg.Tenants.Source, "tenants.source")
 	assert.Equalf(t, 30*time.Second, cfg.Tenants.ReloadInterval.Duration(), "tenants.reload_interval")
+
+	// Срок операции и предел пула — у каждого из трёх портов свои: хранилище
+	// и присутствие бывают на разных СУБД, а шине нужен срок публикации (П5-02,
+	// П4-06).
+	for port, d := range map[string]Driver{"store": cfg.Store, "bus": cfg.Bus, "presence": cfg.Presence} {
+		assert.Equalf(t, 5*time.Second, d.OpTimeout.Duration(), "%s.op_timeout", port)
+		assert.Equalf(t, 32, d.MaxOpenConns, "%s.max_open_conns", port)
+	}
 }
 
 // Отсутствие [[listener]] в файле — не ошибка: подставляются два слушателя —

@@ -4,9 +4,9 @@ package redis
 
 import (
 	"fmt"
-	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	goredis "github.com/redis/go-redis/v9"
@@ -28,6 +28,17 @@ type proxy struct {
 	mu     sync.Mutex
 	broken bool
 	conns  []net.Conn
+
+	// frozen держит данные в посреднике, не закрывая соединений: так
+	// выглядит замёрзший Redis (docker pause, перегруженный сервер) — TCP
+	// жив, а ответа нет. Пересылка каждого куска берёт его на чтение,
+	// Freeze — на запись.
+	frozen   sync.RWMutex
+	isFrozen bool
+
+	// accepted — сколько соединений посредник принял: так снаружи видно,
+	// сколько соединений открыл пул драйвера.
+	accepted atomic.Int64
 }
 
 func newProxy(t *testing.T, dsn string) *proxy {
@@ -42,9 +53,30 @@ func newProxy(t *testing.T, dsn string) *proxy {
 	go p.serve()
 	t.Cleanup(func() {
 		_ = ln.Close()
+		p.Thaw()
 		p.Break()
 	})
 	return p
+}
+
+// Freeze останавливает пересылку в обе стороны, оставляя соединения
+// открытыми.
+func (p *proxy) Freeze() {
+	p.frozen.Lock()
+	p.mu.Lock()
+	p.isFrozen = true
+	p.mu.Unlock()
+}
+
+// Thaw возобновляет пересылку; повторный вызов безвреден.
+func (p *proxy) Thaw() {
+	p.mu.Lock()
+	was := p.isFrozen
+	p.isFrozen = false
+	p.mu.Unlock()
+	if was {
+		p.frozen.Unlock()
+	}
 }
 
 // dsn — адрес, который видит драйвер вместо настоящего Redis.
@@ -78,13 +110,14 @@ func (p *proxy) serve() {
 		if err != nil {
 			return
 		}
+		p.accepted.Add(1)
 		upstream, err := p.connect(client)
 		if err != nil {
 			_ = client.Close()
 			continue
 		}
-		go pipe(client, upstream)
-		go pipe(upstream, client)
+		go p.pipe(client, upstream)
+		go p.pipe(upstream, client)
 	}
 }
 
@@ -104,7 +137,22 @@ func (p *proxy) connect(client net.Conn) (net.Conn, error) {
 	return upstream, nil
 }
 
-func pipe(dst, src net.Conn) {
-	_, _ = io.Copy(dst, src)
-	_ = dst.Close()
+// pipe пересылает данные кусками, каждый — под разрешением заморозки.
+func (p *proxy) pipe(dst, src net.Conn) {
+	defer func() { _ = dst.Close() }()
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := src.Read(buf)
+		if n > 0 {
+			p.frozen.RLock()
+			_, werr := dst.Write(buf[:n])
+			p.frozen.RUnlock()
+			if werr != nil {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
 }

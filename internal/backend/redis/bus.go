@@ -43,6 +43,11 @@ type BusOptions struct {
 	// KeyPrefix — пространство имён канала pub/sub.
 	KeyPrefix string
 
+	// OpTimeout — bus.op_timeout, срок одной публикации; MaxOpenConns —
+	// bus.max_open_conns, размер пула соединений публикации. Ноль — умолчание.
+	OpTimeout    time.Duration
+	MaxOpenConns int
+
 	// ReconnectDelay и ReconnectMaxDelay — стартовая пауза переподключения и её
 	// потолок; пауза удваивается на каждой неудачной попытке подряд и
 	// сбрасывается на успешной.
@@ -65,6 +70,7 @@ type BusOptions struct {
 // шина не выполняет: своим соединениям сообщение уже разослал hub.
 type Bus struct {
 	client  *goredis.Client
+	pool    pool
 	channel string
 	origin  string
 
@@ -77,13 +83,15 @@ type Bus struct {
 }
 
 func NewBus(o BusOptions) (*Bus, error) {
-	client, err := newClient(o.DSN)
+	pl := newPool(o.OpTimeout, o.MaxOpenConns)
+	client, err := newClient(o.DSN, pl)
 	if err != nil {
 		return nil, err
 	}
 
 	b := &Bus{
 		client:       client,
+		pool:         pl,
 		channel:      busChannel(prefixOr(o.KeyPrefix)),
 		origin:       o.Origin,
 		delay:        o.ReconnectDelay,
@@ -120,14 +128,20 @@ func (b *Bus) Close() error { return b.client.Close() }
 // Ping отвечает на вопрос /readyz о доступности порта. Спрашивается то же
 // соединение, которым идёт публикация, а не подписка: у неё своё, и её разрыв
 // виден счётчиком bsetup_push_bus_disconnect_total.
-func (b *Bus) Ping(ctx context.Context) error { return b.client.Ping(ctx).Err() }
+func (b *Bus) Ping(ctx context.Context) error {
+	ctx, cancel := b.pool.op(ctx)
+	defer cancel()
+	return b.client.Ping(ctx).Err()
+}
 
-// Publish отправляет конверт остальным инстансам.
+// Publish отправляет конверт остальным инстансам — не дольше bus.op_timeout.
 func (b *Bus) Publish(ctx context.Context, env push.Envelope) error {
 	raw, err := encodeEnvelope(env)
 	if err != nil {
 		return err
 	}
+	ctx, cancel := b.pool.op(ctx)
+	defer cancel()
 	if err := b.client.Publish(ctx, b.channel, raw).Err(); err != nil {
 		return fmt.Errorf("публикация конверта на шину: %w", err)
 	}

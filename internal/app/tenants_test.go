@@ -181,7 +181,7 @@ func listenerAddress(t *testing.T, out *syncBuffer) string {
 func openTenantsFile(t *testing.T, dsn string) *sql.DB {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), dsn)
+	db, err := sqlite.Open(t.Context(), dsn, sqlite.Pool{})
 	require.NoErrorf(t, err, "тестовая база арендаторов обязана открываться")
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	require.NoErrorf(t, sqlite.EnsureTenantSchema(t.Context(), db), "схема таблицы арендаторов обязана применяться")

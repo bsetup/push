@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"bsetup-push/internal/config"
@@ -77,12 +78,36 @@ func (o *observability) ServeHTTP(w http.ResponseWriter, r *http.Request) { o.mu
 // probe опрашивает все три порта и отражает результат в метриках. Вызывается
 // фоновым циклом; тот же обход делает и /readyz на каждый запрос.
 func (o *observability) probe(ctx context.Context) {
+	o.checkAll(ctx)
+}
+
+// portStates — ответ одного обхода портов.
+type portStates struct{ store, bus, presence bool }
+
+// checkAll опрашивает три порта одновременно, каждый в пределах probeTimeout.
+// Последовательный обход складывал бы сроки: зависший драйвер шины задерживал
+// бы ответ о хранилище, а /readyz отвечал бы за три срока вместо одного, и
+// балансировщик признал бы узел мёртвым по своему таймауту (П5-16).
+func (o *observability) checkAll(ctx context.Context) portStates {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 
-	o.check(ctx, stats.DriverStore, o.ports.store)
-	o.check(ctx, stats.DriverBus, o.ports.bus)
-	o.check(ctx, stats.DriverPresence, o.ports.presence)
+	var (
+		st portStates
+		wg sync.WaitGroup
+	)
+	ask := func(dst *bool, name string, p pinger) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			*dst = o.check(ctx, name, p)
+		}()
+	}
+	ask(&st.store, stats.DriverStore, o.ports.store)
+	ask(&st.bus, stats.DriverBus, o.ports.bus)
+	ask(&st.presence, stats.DriverPresence, o.ports.presence)
+	wg.Wait()
+	return st
 }
 
 // newObservability собирает обработчик служебного слушателя. Ошибку он
@@ -121,27 +146,22 @@ func (o *observability) healthz(w http.ResponseWriter, _ *http.Request) {
 // Проверка идёт на каждый запрос, а не по фоновому расписанию: ответ обязан
 // описывать текущее состояние, а не то, каким оно было в конце прошлого тика.
 func (o *observability) readyz(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), probeTimeout)
-	defer cancel()
-
 	// Готовность решает только хранилище: узел с мёртвой шиной или мёртвым
 	// присутствием продолжает обслуживать своих подписчиков, и выводить его из
 	// ротации значило бы отнять у них последний работающий узел (ADR-0027).
-	storeOK := o.check(ctx, stats.DriverStore, o.ports.store)
-	busOK := o.check(ctx, stats.DriverBus, o.ports.bus)
-	presenceOK := o.check(ctx, stats.DriverPresence, o.ports.presence)
+	st := o.checkAll(r.Context())
 
 	status := http.StatusOK
-	if !storeOK {
+	if !st.store {
 		status = http.StatusServiceUnavailable
 	}
 	// Тело называет порты и их состояние, но не текст ошибки драйвера: в нём
 	// бывает строка подключения с паролем, а /readyz читают снаружи процесса
 	// (NFR-22).
 	writePlain(w, status, fmt.Sprintf("%s: %s\n%s: %s\n%s: %s\n",
-		stats.DriverStore, state(storeOK),
-		stats.DriverBus, state(busOK),
-		stats.DriverPresence, state(presenceOK)))
+		stats.DriverStore, state(st.store),
+		stats.DriverBus, state(st.bus),
+		stats.DriverPresence, state(st.presence)))
 }
 
 // check опрашивает один драйвер и отражает результат в метриках: gauge — это

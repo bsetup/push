@@ -40,6 +40,28 @@ func TestEnvOverridesFileValues(t *testing.T) {
 	assert.Truef(t, cfg.Observability.PprofEnabled, "булев ключ из окружения")
 }
 
+// Срок операции и предел пула задаются у каждого порта отдельно — файлом и
+// окружением, как и адрес подключения: хранилище и присутствие бывают на
+// разных СУБД (П5-02, П4-06).
+func TestDriverPoolAndTimeoutComeFromFileAndEnv(t *testing.T) {
+	src := "[security]\nkey = \"k\"\n[store]\ndsn = \"/tmp/s.db\"\nop_timeout = \"2s\"\nmax_open_conns = 8\n"
+
+	cfg, _, err := Parse([]byte(src), env(
+		"BSPUSH_PRESENCE_OP_TIMEOUT", "750ms",
+		"BSPUSH_PRESENCE_MAX_OPEN_CONNS", "4",
+		"BSPUSH_BUS_OP_TIMEOUT", "3s",
+		"BSPUSH_BUS_MAX_OPEN_CONNS", "6",
+	))
+	require.NoError(t, err)
+
+	assert.Equalf(t, 2*time.Second, cfg.Store.OpTimeout.Duration(), "store.op_timeout из файла")
+	assert.Equalf(t, 8, cfg.Store.MaxOpenConns, "store.max_open_conns из файла")
+	assert.Equalf(t, 750*time.Millisecond, cfg.Presence.OpTimeout.Duration(), "presence.op_timeout из окружения")
+	assert.Equalf(t, 4, cfg.Presence.MaxOpenConns, "presence.max_open_conns из окружения")
+	assert.Equalf(t, 3*time.Second, cfg.Bus.OpTimeout.Duration(), "bus.op_timeout из окружения")
+	assert.Equalf(t, 6, cfg.Bus.MaxOpenConns, "bus.max_open_conns из окружения")
+}
+
 // Списки-скаляры передаются строкой через запятую без пробелов.
 func TestEnvParsesScalarLists(t *testing.T) {
 	cfg, _, err := Parse([]byte(minimalSrc), env(

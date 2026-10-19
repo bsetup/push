@@ -10,6 +10,7 @@ package sqldb
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	gomysql "github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -380,7 +382,6 @@ func bulkFill(t *testing.T, st *Store, tenant string, n, channels int, t0 time.T
 // соединений — у портала на той же СУБД Too many connections (П5-02).
 // Предел по умолчанию — store.max_open_conns = 32.
 func TestPoolStaysBoundedUnderLockedCounter(t *testing.T) {
-	t.Skip("шаг 18: П5-02")
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
 			dsn := fresh(t)
@@ -419,5 +420,214 @@ func TestPoolStaysBoundedUnderLockedCounter(t *testing.T) {
 
 			assert.LessOrEqualf(t, peak, 32, "%s: при заблокированной строке счётчика пул вырос до %d соединений", driver, peak)
 		})
+	}
+}
+
+// Зависшая строка счётчика не копит соединений на стороне СУБД и не держит
+// публикацию дольше срока операции. Предел пула процесса этого не обещает сам
+// по себе: отменённая по сроку операция закрывает соединение у клиента, а
+// сервер продолжает ждать блокировку ещё innodb_lock_wait_timeout (50 с) или до
+// её снятия у PostgreSQL — и следующая волна публикаций открывает новые
+// соединения поверх висящих. Поэтому считаются соединения на сервере
+// (pg_stat_activity, PROCESSLIST), волнами: 200 публикаций, по сто за раз
+// (П5-02, критерий шага 18).
+func TestLockedCounterNeitherPilesServerConnectionsNorOutlivesOpTimeout(t *testing.T) {
+	const (
+		opTimeout = 2 * time.Second
+		maxConns  = 8
+	)
+	for driver, fresh := range liveDialects() {
+		t.Run(driver, func(t *testing.T) {
+			dsn := fresh(t)
+			probe := serverConnections(t, driver, dsn)
+			st, err := NewStore(t.Context(), StoreOptions{
+				Driver: driver, DSN: probe.dsn, OpTimeout: opTimeout, MaxOpenConns: maxConns,
+			})
+			require.NoErrorf(t, err, "хранилище %s обязано открываться", driver)
+			t.Cleanup(func() { _ = st.Close() })
+			_, err = st.NextID(t.Context(), "hot")
+			require.NoErrorf(t, err, "строка счётчика обязана заводиться")
+
+			unlock := lockCounterRow(t, driver, probe, "hot")
+
+			stop := make(chan struct{})
+			peak := make(chan int, 1)
+			go func() {
+				worst := 0
+				for {
+					worst = max(worst, probe.count(t))
+					select {
+					case <-stop:
+						peak <- worst
+						return
+					case <-time.After(20 * time.Millisecond): // выборка, а не ожидание события
+					}
+				}
+			}()
+
+			var (
+				failed  atomic.Int64
+				slowest atomic.Int64
+			)
+			for range 2 {
+				var wg sync.WaitGroup
+				for range 100 {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						// Страховочный срок теста — втрое длиннее op_timeout: без
+						// срока у самого хранилища вызов иначе висел бы до
+						// снятия блокировки, то есть до конца теста.
+						ctx, cancel := context.WithTimeout(context.Background(), 3*opTimeout)
+						defer cancel()
+						start := time.Now()
+						if _, err := st.NextID(ctx, "hot"); err != nil {
+							failed.Add(1)
+						}
+						elapsed := int64(time.Since(start))
+						for {
+							cur := slowest.Load()
+							if elapsed <= cur || slowest.CompareAndSwap(cur, elapsed) {
+								break
+							}
+						}
+					}()
+				}
+				wg.Wait()
+			}
+			close(stop)
+			worst := <-peak
+			t.Logf("%s: отказов %d, самый долгий %s, соединений на сервере в пике %d",
+				driver, failed.Load(), time.Duration(slowest.Load()), worst)
+
+			assert.Equalf(t, int64(200), failed.Load(), "%s: при заблокированной строке счётчика выдача обязана отказывать", driver)
+			assert.LessOrEqualf(t, time.Duration(slowest.Load()), opTimeout+500*time.Millisecond,
+				"%s: отказ обязан приходить за op_timeout = %s, самый долгий — %s", driver, opTimeout, time.Duration(slowest.Load()))
+			if driver == DriverPostgres {
+				// Отмена по сроку уходит на сервер запросом отмены: серверный
+				// процесс бросает ожидание вместе с клиентом, и соединение
+				// возвращается в пул.
+				assert.LessOrEqualf(t, worst, maxConns,
+					"%s: соединений процесса на сервере СУБД стало %d при max_open_conns = %d", driver, worst, maxConns)
+			} else {
+				// У MySQL отмены запроса нет: отменённая операция закрывает
+				// соединение, а серверный поток дожидается своего
+				// innodb_lock_wait_timeout. Драйвер ставит его на пятую часть
+				// короче срока операции, поэтому висят только операции,
+				// начатые в последней пятой части срока, — не больше одного
+				// пула сверх предела и не дольше этого ожидания (без него было
+				// 150 соединений и 50 секунд).
+				assert.LessOrEqualf(t, worst, 2*maxConns,
+					"%s: соединений процесса на сервере СУБД стало %d при max_open_conns = %d", driver, worst, maxConns)
+				assert.Eventuallyf(t, func() bool { return probe.count(t) <= maxConns }, opTimeout, 50*time.Millisecond,
+					"%s: висящие серверные потоки обязаны уходить за срок ожидания блокировки", driver)
+			}
+			unlock()
+		})
+	}
+}
+
+// Ожидание заблокированной строки обрывает сама СУБД, и раньше срока
+// операции: сервер возвращает обычную ошибку, соединение остаётся в пуле, а
+// серверный поток не переживает своего клиента. Срок ожидания драйвер
+// ставит в строку подключения по умолчанию — на пятую часть короче
+// op_timeout (innodb_lock_wait_timeout у MySQL, lock_timeout у PostgreSQL).
+func TestLockWaitEndsWithServerErrorBeforeOpTimeout(t *testing.T) {
+	const opTimeout = 3 * time.Second
+	for driver, fresh := range liveDialects() {
+		t.Run(driver, func(t *testing.T) {
+			probe := serverConnections(t, driver, fresh(t))
+			st, err := NewStore(t.Context(), StoreOptions{Driver: driver, DSN: probe.dsn, OpTimeout: opTimeout})
+			require.NoErrorf(t, err, "хранилище %s обязано открываться", driver)
+			t.Cleanup(func() { _ = st.Close() })
+			_, err = st.NextID(t.Context(), "hot")
+			require.NoErrorf(t, err, "строка счётчика обязана заводиться")
+			unlock := lockCounterRow(t, driver, probe, "hot")
+			defer unlock()
+
+			start := time.Now()
+			_, err = st.NextID(t.Context(), "hot")
+			elapsed := time.Since(start)
+
+			require.Errorf(t, err, "%s: выдача на заблокированной строке обязана отказывать", driver)
+			assert.Falsef(t, errors.Is(err, context.DeadlineExceeded),
+				"%s: ожидание обязана оборвать СУБД, а не срок операции у клиента: %v", driver, err)
+			var (
+				my *gomysql.MySQLError
+				pg *pgconn.PgError
+			)
+			switch {
+			case errors.As(err, &my):
+				assert.Equalf(t, uint16(1205), my.Number, "%s: ожидается Lock wait timeout exceeded: %v", driver, err)
+			case errors.As(err, &pg):
+				assert.Equalf(t, "55P03", pg.Code, "%s: ожидается lock_not_available: %v", driver, err)
+			default:
+				t.Errorf("%s: ожидалась ошибка ожидания блокировки от сервера, получено %v", driver, err)
+			}
+			assert.Lessf(t, elapsed, opTimeout, "%s: отказ обязан прийти раньше срока операции, пришёл за %s", driver, elapsed)
+		})
+	}
+}
+
+// connProbe — счётчик соединений хранилища на стороне СУБД. Соединения
+// хранилища отличаются от служебных: у MySQL — именем базы теста в
+// PROCESSLIST, у PostgreSQL — application_name, заданным в строке
+// подключения хранилища.
+type connProbe struct {
+	driver string
+	dsn    string // строка подключения хранилища
+	admin  *sql.DB
+	name   string // база MySQL или application_name PostgreSQL
+}
+
+func serverConnections(t *testing.T, driver, dsn string) connProbe {
+	t.Helper()
+	switch driver {
+	case DriverMySQL:
+		cfg, err := gomysql.ParseDSN(dsn)
+		require.NoErrorf(t, err, "строка подключения обязана разбираться")
+		return connProbe{driver: driver, dsn: dsn, admin: openAdmin(t, "mysql", requireEnv(t, mysqlDSNEnv)), name: cfg.DBName}
+	default:
+		u, err := url.Parse(dsn)
+		require.NoErrorf(t, err, "строка подключения обязана разбираться")
+		name := "bspush_pool_" + u.Query().Get("search_path")
+		q := u.Query()
+		q.Set("application_name", name)
+		u.RawQuery = q.Encode()
+		return connProbe{driver: driver, dsn: u.String(), admin: openAdmin(t, "pgx", requireEnv(t, postgresDSNEnv)), name: name}
+	}
+}
+
+func (p connProbe) count(t *testing.T) int {
+	t.Helper()
+	query := `SELECT count(*) FROM pg_stat_activity WHERE application_name = $1`
+	if p.driver == DriverMySQL {
+		query = `SELECT count(*) FROM information_schema.PROCESSLIST WHERE DB = ?`
+	}
+	var n int
+	require.NoErrorf(t, p.admin.QueryRowContext(context.Background(), query, p.name).Scan(&n),
+		"число соединений на сервере обязано читаться")
+	return n
+}
+
+// lockCounterRow держит строку счётчика арендатора заблокированной открытой
+// транзакцией служебного соединения — того, что хранилище не считает своим.
+func lockCounterRow(t *testing.T, driver string, p connProbe, tenant string) func() {
+	t.Helper()
+	conn, err := p.admin.Conn(t.Context())
+	require.NoErrorf(t, err, "служебное соединение обязано открываться")
+	stmt := "UPDATE `" + p.name + "`.counters SET counter = counter WHERE tenant = ?"
+	if driver != DriverMySQL {
+		u, perr := url.Parse(p.dsn)
+		require.NoErrorf(t, perr, "строка подключения обязана разбираться")
+		stmt = `UPDATE ` + u.Query().Get("search_path") + `.counters SET counter = counter WHERE tenant = $1`
+	}
+	tx, err := conn.BeginTx(t.Context(), nil)
+	require.NoErrorf(t, err, "транзакция удержания обязана открываться")
+	_, err = tx.ExecContext(t.Context(), stmt, tenant)
+	require.NoErrorf(t, err, "строка счётчика обязана блокироваться")
+	return func() {
+		require.NoError(t, tx.Rollback(), "транзакция удержания обязана откатываться")
+		require.NoError(t, conn.Close(), "служебное соединение обязано закрываться")
 	}
 }

@@ -64,7 +64,7 @@ func loadTenants(ctx context.Context, cfg config.Config) (*tenant.Registry, func
 // (docs/configuration.md §5).
 func openTenantDB(ctx context.Context, dsn string) (*sql.DB, error) {
 	if sqldb.Dialect(dsn) == sqldb.DriverSQLite {
-		db, err := sqlite.Open(ctx, dsn)
+		db, err := sqlite.Open(ctx, dsn, sqlite.Pool{})
 		if err != nil {
 			return nil, err
 		}
@@ -75,7 +75,7 @@ func openTenantDB(ctx context.Context, dsn string) (*sql.DB, error) {
 		return db, nil
 	}
 
-	handle, err := sqldb.Open(ctx, sqldb.Dialect(dsn), dsn)
+	handle, err := sqldb.Open(ctx, sqldb.Dialect(dsn), dsn, sqldb.Pool{})
 	if err != nil {
 		return nil, err
 	}

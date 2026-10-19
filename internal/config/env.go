@@ -118,13 +118,6 @@ func bindings(c *Config) []binding {
 		{envName("tenants", "dsn"), str(&c.Tenants.DSN)},
 		{envName("tenants", "reload_interval"), duration(&c.Tenants.ReloadInterval)},
 
-		{envName("store", "driver"), str(&c.Store.Name)},
-		{envName("store", "dsn"), str(&c.Store.DSN)},
-		{envName("bus", "driver"), str(&c.Bus.Name)},
-		{envName("bus", "dsn"), str(&c.Bus.DSN)},
-		{envName("presence", "driver"), str(&c.Presence.Name)},
-		{envName("presence", "dsn"), str(&c.Presence.DSN)},
-
 		{envName("log", "level"), str(&c.Log.Level)},
 		{envName("log", "format"), str(&c.Log.Format)},
 		{envName("log", "file"), str(&c.Log.File)},
@@ -134,6 +127,9 @@ func bindings(c *Config) []binding {
 		{envName("observability", "pprof_allow"), list(&c.Observability.PprofAllow)},
 	}
 
+	bs = append(bs, driverBindings(&c.Store, "store")...)
+	bs = append(bs, driverBindings(&c.Bus, "bus")...)
+	bs = append(bs, driverBindings(&c.Presence, "presence")...)
 	bs = append(bs, limitBindings(&c.Limits, "limits")...)
 
 	// Массивы адресуются индексом; добавить элемент через окружение нельзя —
@@ -166,6 +162,17 @@ func bindings(c *Config) []binding {
 	}
 
 	return bs
+}
+
+// driverBindings — ключи секции порта: у [store], [bus] и [presence] набор
+// один и тот же.
+func driverBindings(d *Driver, section string) []binding {
+	return []binding{
+		{envName(section, "driver"), str(&d.Name)},
+		{envName(section, "dsn"), str(&d.DSN)},
+		{envName(section, "op_timeout"), duration(&d.OpTimeout)},
+		{envName(section, "max_open_conns"), integer(&d.MaxOpenConns)},
+	}
 }
 
 // limitBindings переиспользуется для общих [limits] и для поарендных

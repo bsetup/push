@@ -36,6 +36,11 @@ type StoreOptions struct {
 	MessageTTL time.Duration
 	ChannelTTL time.Duration
 
+	// OpTimeout и MaxOpenConns — store.op_timeout и store.max_open_conns:
+	// срок одной операции и предел пула соединений с СУБД. Ноль — умолчание.
+	OpTimeout    time.Duration
+	MaxOpenConns int
+
 	// Now подменяет часы хранилища. В бою поле пусто: секунду для mid выдаёт
 	// сама СУБД внутри атомарной операции (ADR-0002), а протухание и горизонты
 	// сборщика мусора считаются по часам процесса. Задаётся только там, где
@@ -69,7 +74,7 @@ type Store struct {
 
 // NewStore открывает подключение и приводит схему к актуальной.
 func NewStore(ctx context.Context, o StoreOptions) (*Store, error) {
-	db, err := Open(ctx, o.Driver, o.DSN)
+	db, err := Open(ctx, o.Driver, o.DSN, Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns})
 	if err != nil {
 		return nil, err
 	}
@@ -115,4 +120,8 @@ func (s *Store) Close() error { return s.db.Close() }
 
 // Ping отвечает на вопрос /readyz о доступности порта: у пула это и проверка
 // живого соединения, и попытка открыть новое, если свободных нет.
-func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
+func (s *Store) Ping(ctx context.Context) error {
+	ctx, cancel := s.db.op(ctx)
+	defer cancel()
+	return s.db.PingContext(ctx)
+}

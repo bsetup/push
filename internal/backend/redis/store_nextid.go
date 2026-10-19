@@ -40,6 +40,9 @@ var nextIDScript = goredis.NewScript(`
 
 // NextID выдаёт очередной идентификатор арендатора (ADR-0002).
 func (s *Store) NextID(ctx context.Context, tenant string) (protocol.MessageID, error) {
+	ctx, cancel := s.pool.op(ctx)
+	defer cancel()
+
 	raw, err := nextIDScript.Run(ctx, s.client, []string{s.counterKey(tenant)}, s.midSecond()).Result()
 	if err != nil {
 		return protocol.MessageID{}, fmt.Errorf("выдача mid арендатору %q: %w", tenant, err)

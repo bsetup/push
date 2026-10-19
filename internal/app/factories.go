@@ -79,17 +79,21 @@ var (
 		},
 		config.DriverSQLite: func(ctx context.Context, cfg config.Driver, deps driverDeps) (store, error) {
 			return sqlite.NewStore(ctx, cfg.DSN, sqlite.Options{
-				MessageTTL: deps.Limits.MessageTTL.Duration(),
-				ChannelTTL: deps.Limits.ChannelTTL.Duration(),
-				Logger:     deps.Logger,
+				MessageTTL:   deps.Limits.MessageTTL.Duration(),
+				ChannelTTL:   deps.Limits.ChannelTTL.Duration(),
+				OpTimeout:    cfg.OpTimeout.Duration(),
+				MaxOpenConns: cfg.MaxOpenConns,
+				Logger:       deps.Logger,
 			})
 		},
 		config.DriverRedis: func(_ context.Context, cfg config.Driver, deps driverDeps) (store, error) {
 			return redis.NewStore(redis.StoreOptions{
-				DSN:        cfg.DSN,
-				MessageTTL: deps.Limits.MessageTTL.Duration(),
-				ChannelTTL: deps.Limits.ChannelTTL.Duration(),
-				Logger:     deps.Logger,
+				DSN:          cfg.DSN,
+				MessageTTL:   deps.Limits.MessageTTL.Duration(),
+				ChannelTTL:   deps.Limits.ChannelTTL.Duration(),
+				OpTimeout:    cfg.OpTimeout.Duration(),
+				MaxOpenConns: cfg.MaxOpenConns,
+				Logger:       deps.Logger,
 			})
 		},
 		// mysql и postgres — два ключа конфигурации на один пакет: диалект
@@ -105,8 +109,10 @@ var (
 		},
 		config.DriverRedis: func(_ context.Context, cfg config.Driver, deps driverDeps) (bus, error) {
 			return redis.NewBus(redis.BusOptions{
-				DSN:    cfg.DSN,
-				Origin: deps.Origin,
+				DSN:          cfg.DSN,
+				Origin:       deps.Origin,
+				OpTimeout:    cfg.OpTimeout.Duration(),
+				MaxOpenConns: cfg.MaxOpenConns,
 				// Шов OnDisconnect заведён драйвером в шаге 10 ровно под этот
 				// счётчик: разрыв подписки виден только внутри драйвера, а
 				// межинстансная доставка на нём и прекращается (NFR-16).
@@ -126,10 +132,12 @@ var (
 		},
 		config.DriverRedis: func(_ context.Context, cfg config.Driver, deps driverDeps) (presence, error) {
 			return redis.NewPresence(redis.PresenceOptions{
-				DSN:         cfg.DSN,
-				OnlineTTL:   deps.Limits.OnlineTTL.Duration(),
-				OnlineDelta: deps.Limits.OnlineDelta.Duration(),
-				Logger:      deps.Logger,
+				DSN:          cfg.DSN,
+				OnlineTTL:    deps.Limits.OnlineTTL.Duration(),
+				OnlineDelta:  deps.Limits.OnlineDelta.Duration(),
+				OpTimeout:    cfg.OpTimeout.Duration(),
+				MaxOpenConns: cfg.MaxOpenConns,
+				Logger:       deps.Logger,
 			})
 		},
 		// У присутствия имя драйвера одно на все СУБД: диалект здесь виден из
@@ -137,10 +145,12 @@ var (
 		// нет (docs/configuration.md §5).
 		config.DriverSQL: func(ctx context.Context, cfg config.Driver, deps driverDeps) (presence, error) {
 			return sqldb.NewPresence(ctx, sqldb.PresenceOptions{
-				DSN:         cfg.DSN,
-				OnlineTTL:   deps.Limits.OnlineTTL.Duration(),
-				OnlineDelta: deps.Limits.OnlineDelta.Duration(),
-				Logger:      deps.Logger,
+				DSN:          cfg.DSN,
+				OnlineTTL:    deps.Limits.OnlineTTL.Duration(),
+				OnlineDelta:  deps.Limits.OnlineDelta.Duration(),
+				OpTimeout:    cfg.OpTimeout.Duration(),
+				MaxOpenConns: cfg.MaxOpenConns,
+				Logger:       deps.Logger,
 			})
 		},
 	}
@@ -152,11 +162,13 @@ var (
 func sqlStore(driver string) factory[store] {
 	return func(ctx context.Context, cfg config.Driver, deps driverDeps) (store, error) {
 		return sqldb.NewStore(ctx, sqldb.StoreOptions{
-			Driver:     driver,
-			DSN:        cfg.DSN,
-			MessageTTL: deps.Limits.MessageTTL.Duration(),
-			ChannelTTL: deps.Limits.ChannelTTL.Duration(),
-			Logger:     deps.Logger,
+			Driver:       driver,
+			DSN:          cfg.DSN,
+			MessageTTL:   deps.Limits.MessageTTL.Duration(),
+			ChannelTTL:   deps.Limits.ChannelTTL.Duration(),
+			OpTimeout:    cfg.OpTimeout.Duration(),
+			MaxOpenConns: cfg.MaxOpenConns,
+			Logger:       deps.Logger,
 		})
 	}
 }

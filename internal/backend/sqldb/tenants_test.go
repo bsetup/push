@@ -96,7 +96,7 @@ func TestEnsureTenantSchemaIsIdempotent(t *testing.T) {
 func TestTenantSourceFailsLoudlyWithoutTable(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
-			db, err := Open(t.Context(), driver, fresh(t))
+			db, err := Open(t.Context(), driver, fresh(t), Pool{})
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, db.Close()) })
 
@@ -112,7 +112,7 @@ func TestTenantSourceFailsLoudlyWithoutTable(t *testing.T) {
 func openTenantDB(t *testing.T, driver, dsn string) *DB {
 	t.Helper()
 
-	db, err := Open(t.Context(), driver, dsn)
+	db, err := Open(t.Context(), driver, dsn, Pool{})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	require.NoErrorf(t, EnsureTenantSchema(t.Context(), db), "схема таблицы арендаторов обязана применяться")

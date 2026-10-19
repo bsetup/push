@@ -19,6 +19,9 @@ import (
 // разных источников нельзя. Время лежит и отдельной колонкой — по ней идёт
 // вычистка мёртвых, а разбирать ради неё JSON каждой записи незачем.
 func (p *Presence) PublishStats(ctx context.Context, s push.ProcessStats) error {
+	ctx, cancel := p.db.op(ctx)
+	defer cancel()
+
 	s.At = p.now()
 	raw, err := json.Marshal(s)
 	if err != nil {
@@ -38,6 +41,9 @@ func (p *Presence) PublishStats(ctx context.Context, s push.ProcessStats) error 
 
 // Processes отдаёт живые записи, вычищая мёртвые прямо на чтении (FR-40).
 func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
+	ctx, cancel := p.db.op(ctx)
+	defer cancel()
+
 	rows, err := p.db.QueryContext(ctx, `SELECT uid, at, stats FROM presence_processes`)
 	if err != nil {
 		return nil, fmt.Errorf("чтение записей процессов: %w", err)

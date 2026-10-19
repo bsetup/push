@@ -67,7 +67,7 @@ func TestEnsureTenantSchemaIsIdempotent(t *testing.T) {
 // означала бы «арендаторов нет», и реестр молча подставил бы неявного default
 // вместо арендаторов портала (NFR-13).
 func TestTenantSourceFailsLoudlyWithoutTable(t *testing.T) {
-	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "empty.db"))
+	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "empty.db"), Pool{})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 
@@ -79,7 +79,7 @@ func TestTenantSourceFailsLoudlyWithoutTable(t *testing.T) {
 
 func openTenantDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "tenants.db"))
+	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "tenants.db"), Pool{})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	require.NoErrorf(t, EnsureTenantSchema(t.Context(), db), "схема таблицы арендаторов обязана применяться")

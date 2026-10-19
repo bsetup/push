@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"bsetup-push/internal/backend/sqlite"
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/config"
 	"bsetup-push/internal/protocol"
@@ -209,4 +210,37 @@ func driverNames[V any](factories map[string]V) []string {
 		names = append(names, name)
 	}
 	return names
+}
+
+// Срок операции из [store] доезжает до драйвера: без этого ключ был бы
+// записан в конфигурации и не действовал. Видно это по отказу выдачи mid при
+// чужой блокировке файла sqlite — он приходит за op_timeout, а не за пять
+// секунд умолчания.
+func TestStoreFactoryPassesOpTimeoutToDriver(t *testing.T) {
+	const opTimeout = 300 * time.Millisecond
+	path := filepath.Join(t.TempDir(), "store.db")
+	cfg := config.Driver{
+		Name: config.DriverSQLite, DSN: path,
+		OpTimeout: config.Duration(opTimeout), MaxOpenConns: 2,
+	}
+	st, err := build(t.Context(), "store", storeFactories, cfg, driverDeps{Logger: discardLogger()})
+	require.NoErrorf(t, err, "фабрика обязана собрать хранилище")
+	t.Cleanup(func() { require.NoError(t, st.Close()) })
+
+	other, err := sqlite.Open(t.Context(), path, sqlite.Pool{})
+	require.NoErrorf(t, err, "второе подключение к файлу обязано открываться")
+	t.Cleanup(func() { require.NoError(t, other.Close()) })
+	tx, err := other.BeginTx(t.Context(), nil)
+	require.NoErrorf(t, err, "чужая транзакция записи обязана начинаться")
+	t.Cleanup(func() { _ = tx.Rollback() })
+	_, err = tx.ExecContext(t.Context(), `INSERT INTO counters (tenant, last_sec, counter) VALUES ('чужой', 1, 1)`)
+	require.NoErrorf(t, err, "чужая запись обязана брать блокировку файла")
+
+	start := time.Now()
+	_, err = st.NextID(t.Context(), "portal-a")
+	elapsed := time.Since(start)
+
+	require.Errorf(t, err, "выдача при чужой блокировке обязана отказывать")
+	assert.Lessf(t, elapsed, opTimeout+time.Second, "store.op_timeout = %s обязан доехать до драйвера: отказ пришёл за %s",
+		opTimeout, elapsed)
 }

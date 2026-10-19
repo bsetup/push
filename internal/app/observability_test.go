@@ -111,6 +111,65 @@ func TestReadyzKeepsNodeWithBrokenBusAndPresence(t *testing.T) {
 	assert.Containsf(t, body, `bsetup_push_driver_up{driver="presence"} 0`, "мёртвое присутствие обязано быть видно метрикой")
 }
 
+// barrierProbe — порт, отвечающий только тогда, когда опрошены все порты
+// сразу. Последовательный обход на нём упирается в срок проверки на первом же
+// порту: остальных он не спросит, пока первый не ответит.
+type barrierProbe struct {
+	arrived *sync.WaitGroup
+	all     chan struct{}
+}
+
+func newBarrier(n int) func() *barrierProbe {
+	var wg sync.WaitGroup
+	wg.Add(n)
+	all := make(chan struct{})
+	go func() { wg.Wait(); close(all) }()
+	return func() *barrierProbe { return &barrierProbe{arrived: &wg, all: all} }
+}
+
+func (p *barrierProbe) Ping(ctx context.Context) error {
+	p.arrived.Done()
+	select {
+	case <-p.all:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Порты опрашиваются одновременно: медленный драйвер не прибавляет своё
+// ожидание к соседним, и ответ /readyz укладывается в один срок проверки, а не
+// в три подряд (П5-16).
+func TestReadyzAsksPortsConcurrently(t *testing.T) {
+	probe := newBarrier(3)
+	h, _ := newObservabilityHarness(t, config.Observability{}, ports{
+		store: probe(), bus: probe(), presence: probe(),
+	})
+
+	rec := ask(t, h, "/readyz")
+
+	assert.Equalf(t, http.StatusOK, rec.Code,
+		"все три порта обязаны быть опрошены одновременно: последовательный обход ждал бы первого до срока, тело: %q",
+		rec.Body.String())
+}
+
+// Фоновая проверка идёт тем же одновременным обходом (П5-16): иначе метрика
+// доступности отставала бы на сумму сроков трёх портов.
+func TestBackgroundProbeAsksPortsConcurrently(t *testing.T) {
+	probe := newBarrier(3)
+	m := stats.NewMetrics()
+	o, err := newObservability(config.Observability{}, m, ports{store: probe(), bus: probe(), presence: probe()}, discardLogger())
+	require.NoErrorf(t, err, "служебный обработчик обязан собираться")
+
+	o.probe(t.Context())
+
+	body := ask(t, o, "/metrics").Body.String()
+	for _, port := range []string{"store", "bus", "presence"} {
+		assert.Containsf(t, body, `bsetup_push_driver_up{driver="`+port+`"} 1`,
+			"порт %s обязан быть опрошен вместе с остальными", port)
+	}
+}
+
 // Отказ проверки — событие, а не только состояние: по счётчику видно, что
 // драйвер моргал между двумя опросами, а по gauge — нет (NFR-13).
 func TestFailedProbeIsCountedAsDriverError(t *testing.T) {

@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 	"time"
@@ -65,7 +66,7 @@ func TestNextIDRefusesExhaustedTenantCounter(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, st.Close()) })
 
-	db, err := Open(t.Context(), path)
+	db, err := Open(t.Context(), path, Pool{})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	_, err = db.ExecContext(t.Context(),
@@ -100,7 +101,7 @@ func TestOpenCreatesDirectoryForDatabaseFile(t *testing.T) {
 // Пустая строка подключения — отказ при открытии, а не база во временном
 // файле неизвестно где: «явный отказ вместо неработающей конфигурации».
 func TestOpenRejectsEmptyDSN(t *testing.T) {
-	_, err := Open(t.Context(), "   ")
+	_, err := Open(t.Context(), "   ", Pool{})
 	require.Errorf(t, err, "без пути к файлу драйверу нечего открывать")
 	assert.ErrorContainsf(t, err, "путь к файлу", "отказ обязан объяснять, чего не хватает: %v", err)
 }
@@ -108,13 +109,13 @@ func TestOpenRejectsEmptyDSN(t *testing.T) {
 // Параметры соединения, без которых драйвер работает неверно под нагрузкой,
 // проставляются сами, но заданные оператором не переопределяются.
 func TestWithDefaultsKeepsOperatorParameters(t *testing.T) {
-	params, err := withDefaults("")
+	params, err := withDefaults("", Pool{}.withDefaults())
 	require.NoError(t, err)
 	for _, want := range []string{"busy_timeout%285000%29", "journal_mode%28WAL%29", "_txlock=immediate"} {
 		assert.Containsf(t, params, want, "умолчание %q обязано попасть в строку подключения: %s", want, params)
 	}
 
-	params, err = withDefaults("_pragma=journal_mode(DELETE)&_txlock=exclusive")
+	params, err = withDefaults("_pragma=journal_mode(DELETE)&_txlock=exclusive", Pool{}.withDefaults())
 	require.NoError(t, err)
 	assert.Containsf(t, params, "journal_mode%28DELETE%29", "выбор оператора обязан остаться: %s", params)
 	assert.NotContainsf(t, params, "journal_mode%28WAL%29", "умолчание не должно дублировать заданное: %s", params)
@@ -134,5 +135,46 @@ func message(id protocol.MessageID, body string) *pb.OutgoingMessage {
 		Body:    body,
 		Expiry:  3600,
 		Created: uint32(id.Created().Unix()), //nolint:gosec // старшие 10 цифр mid — секунды, в uint32 они помещаются до 2106 года
+	}
+}
+
+// Чужая запись, держащая файл, не задерживает операцию дольше
+// store.op_timeout. Отмену контекста драйвер замечает только после
+// busy_timeout — ожидание блокировки файла идёт внутри SQLite, — поэтому
+// busy_timeout по умолчанию равен сроку операции, а не пяти секундам.
+func TestForeignWriteLockFailsWithinOpTimeout(t *testing.T) {
+	const opTimeout = 300 * time.Millisecond
+	path := filepath.Join(t.TempDir(), "store.db")
+	st, err := NewStore(t.Context(), path, Options{OpTimeout: opTimeout})
+	require.NoErrorf(t, err, "хранилище обязано открываться")
+	t.Cleanup(func() { require.NoError(t, st.Close()) })
+
+	other, err := Open(t.Context(), path, Pool{})
+	require.NoErrorf(t, err, "второе подключение к файлу обязано открываться")
+	t.Cleanup(func() { require.NoError(t, other.Close()) })
+	tx, err := other.BeginTx(t.Context(), nil)
+	require.NoErrorf(t, err, "чужая транзакция записи обязана начинаться")
+	t.Cleanup(func() { _ = tx.Rollback() })
+	_, err = tx.ExecContext(t.Context(), `INSERT INTO counters (tenant, last_sec, counter) VALUES ('чужой', 1, 1)`)
+	require.NoErrorf(t, err, "чужая запись обязана брать блокировку файла")
+
+	start := time.Now()
+	_, err = st.NextID(context.Background(), testTenant)
+	elapsed := time.Since(start)
+
+	require.Errorf(t, err, "выдача при чужой блокировке файла обязана отказывать по сроку")
+	assert.Lessf(t, elapsed, opTimeout+time.Second,
+		"отказ обязан прийти за op_timeout = %s, а не за пять секунд busy_timeout: пришёл за %s", opTimeout, elapsed)
+}
+
+// Предел пула и его умолчание доезжают до database/sql: нулевой предел
+// database/sql понимает как «без предела».
+func TestStorePoolIsBounded(t *testing.T) {
+	for want, set := range map[int]int{4: 4, 32: 0} {
+		st, err := NewStore(t.Context(), filepath.Join(t.TempDir(), "store.db"), Options{MaxOpenConns: set})
+		require.NoErrorf(t, err, "хранилище обязано открываться")
+		got := st.db.Stats().MaxOpenConnections
+		require.NoError(t, st.Close())
+		assert.Equalf(t, want, got, "max_open_conns = %d обязан давать предел пула %d", set, want)
 	}
 }

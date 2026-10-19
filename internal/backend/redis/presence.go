@@ -39,6 +39,11 @@ type PresenceOptions struct {
 	OnlineTTL   time.Duration
 	OnlineDelta time.Duration
 
+	// OpTimeout и MaxOpenConns — presence.op_timeout и
+	// presence.max_open_conns. Ноль — умолчание.
+	OpTimeout    time.Duration
+	MaxOpenConns int
+
 	// Now — часы драйвера. Вынесены полем по той же причине, что и у Store:
 	// протухание метки иначе проверялось бы двухминутным ожиданием.
 	Now func() time.Time
@@ -56,6 +61,7 @@ type PresenceOptions struct {
 // собственного TTL нет вовсе (sqldb).
 type Presence struct {
 	client *goredis.Client
+	pool   pool
 	prefix string
 	// ttl — итоговый срок жизни метки, online_ttl + online_delta.
 	ttl time.Duration
@@ -64,13 +70,15 @@ type Presence struct {
 }
 
 func NewPresence(o PresenceOptions) (*Presence, error) {
-	client, err := newClient(o.DSN)
+	pl := newPool(o.OpTimeout, o.MaxOpenConns)
+	client, err := newClient(o.DSN, pl)
 	if err != nil {
 		return nil, err
 	}
 
 	p := &Presence{
 		client: client,
+		pool:   pl,
 		prefix: prefixOr(o.KeyPrefix),
 		ttl:    o.OnlineTTL + o.OnlineDelta,
 		now:    o.Now,
@@ -96,12 +104,19 @@ func NewPresence(o PresenceOptions) (*Presence, error) {
 func (p *Presence) Close() error { return p.client.Close() }
 
 // Ping отвечает на вопрос /readyz о доступности порта.
-func (p *Presence) Ping(ctx context.Context) error { return p.client.Ping(ctx).Err() }
+func (p *Presence) Ping(ctx context.Context) error {
+	ctx, cancel := p.pool.op(ctx)
+	defer cancel()
+	return p.client.Ping(ctx).Err()
+}
 
 // Touch помечает обе части каждого канала подписки (ADR-0009, FR-39). Ключи
 // ставятся одним конвейером: у соединения каналов бывает несколько, и круг
 // запросов на каждый ключ отдельно стоил бы стольких же RTT.
 func (p *Presence) Touch(ctx context.Context, tenant string, rcpt []channel.Ref) error {
+	ctx, cancel := p.pool.op(ctx)
+	defer cancel()
+
 	if len(rcpt) == 0 {
 		return nil
 	}
@@ -123,6 +138,9 @@ func (p *Presence) Touch(ctx context.Context, tenant string, rcpt []channel.Ref)
 // считается онлайн, если жива хоть одна из них: части — не разные каналы, а
 // два имени одного.
 func (p *Presence) Online(ctx context.Context, tenant string, rcpt []channel.Ref) ([]bool, error) {
+	ctx, cancel := p.pool.op(ctx)
+	defer cancel()
+
 	out := make([]bool, len(rcpt))
 	keys := make([]string, 0, 2*len(rcpt))
 	// bounds[i] — конец диапазона ключей получателя i: ответ обязан идти

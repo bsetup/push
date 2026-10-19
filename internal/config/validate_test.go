@@ -137,6 +137,18 @@ func TestValidateRejects(t *testing.T) {
 			want: "presence.dsn",
 		},
 		{
+			// Потолок — 16 МиБ: тело выше него не принимает ни одно хранилище
+			// при настройках по умолчанию (П5-13).
+			name: "max_payload выше 16 МиБ",
+			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_payload=16777217\n",
+			want: "limits.max_payload",
+		},
+		{
+			name: "max_payload арендатора выше 16 МиБ",
+			src:  "[store]\ndsn=\"/tmp/s.db\"\n[[tenant]]\nid=\"a\"\nkey=\"k\"\n[tenant.limits]\nmax_payload=33554432\n",
+			want: "tenant[0].limits.max_payload",
+		},
+		{
 			name: "битый CIDR в списке доступа к pprof",
 			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[observability]\npprof_allow=[\"localhost\"]\n",
 			want: "localhost",
@@ -177,6 +189,18 @@ func TestNonPositiveLimitsAreRejected(t *testing.T) {
 			require.Errorf(t, err, "лимит %s обязан отвергаться валидатором", name)
 		})
 	}
+}
+
+// Сам потолок допустим: граница — «не больше 16 МиБ», а не «меньше», и
+// конфигурация с ровно 16 МиБ обязана стартовать (П5-13).
+func TestMaxPayloadAtCeilingIsAccepted(t *testing.T) {
+	src := "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_payload=16777216\n" +
+		"[[tenant]]\nid=\"a\"\nkey=\"k\"\n[tenant.limits]\nmax_payload=16777216\n"
+
+	cfg, _, err := Parse([]byte(src), noEnv)
+
+	require.NoErrorf(t, err, "max_payload ровно 16 МиБ обязан приниматься")
+	assert.Equalf(t, 16777216, cfg.Limits.MaxPayload, "limits.max_payload")
 }
 
 // Нулевой порт означает «любой свободный», и два таких адреса не конфликтуют

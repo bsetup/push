@@ -29,6 +29,9 @@ import (
 func (s *Store) Since(
 	ctx context.Context, tenant string, rcpt []channel.Ref, cursor protocol.MessageID,
 ) ([]*pb.OutgoingMessage, error) {
+	ctx, cancel := s.op(ctx)
+	defer cancel()
+
 	keys, err := indexKeys(rcpt)
 	if err != nil {
 		return nil, err
@@ -151,6 +154,9 @@ func (s *Store) bodies(ctx context.Context, tenant string, ids []string) (map[st
 // указывающий на уже протухшее сообщение, работает и дальше, потому что
 // докачка идёт по mid, а не по позиции.
 func (s *Store) LastID(ctx context.Context, tenant string, rcpt []channel.Ref) (protocol.MessageID, error) {
+	ctx, cancel := s.op(ctx)
+	defer cancel()
+
 	keys, err := indexKeys(rcpt)
 	if err != nil {
 		return protocol.MessageID{}, err

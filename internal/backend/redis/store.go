@@ -37,6 +37,11 @@ type StoreOptions struct {
 	MessageTTL time.Duration
 	ChannelTTL time.Duration
 
+	// OpTimeout и MaxOpenConns — store.op_timeout и store.max_open_conns:
+	// срок одной операции и размер пула соединений. Ноль — умолчание.
+	OpTimeout    time.Duration
+	MaxOpenConns int
+
 	// Now подменяет часы хранилища. В бою поле пусто: секунду для mid выдаёт
 	// сам Redis внутри атомарной операции (ADR-0002), а протухание и горизонты
 	// сборщика мусора считаются по часам процесса. Задаётся только там, где
@@ -58,6 +63,7 @@ type StoreOptions struct {
 // нет вовсе (sqldb).
 type Store struct {
 	client *goredis.Client
+	pool   pool
 	prefix string
 
 	messageTTL time.Duration
@@ -77,13 +83,15 @@ type Store struct {
 }
 
 func NewStore(o StoreOptions) (*Store, error) {
-	client, err := newClient(o.DSN)
+	p := newPool(o.OpTimeout, o.MaxOpenConns)
+	client, err := newClient(o.DSN, p)
 	if err != nil {
 		return nil, err
 	}
 
 	s := &Store{
 		client:     client,
+		pool:       p,
 		prefix:     prefixOr(o.KeyPrefix),
 		messageTTL: o.MessageTTL,
 		channelTTL: o.ChannelTTL,
@@ -115,4 +123,8 @@ func NewStore(o StoreOptions) (*Store, error) {
 func (s *Store) Close() error { return s.client.Close() }
 
 // Ping отвечает на вопрос /readyz о доступности порта.
-func (s *Store) Ping(ctx context.Context) error { return s.client.Ping(ctx).Err() }
+func (s *Store) Ping(ctx context.Context) error {
+	ctx, cancel := s.pool.op(ctx)
+	defer cancel()
+	return s.client.Ping(ctx).Err()
+}

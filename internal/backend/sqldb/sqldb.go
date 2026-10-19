@@ -14,16 +14,8 @@ package sqldb
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
-	"time"
-
-	_ "github.com/go-sql-driver/mysql" // драйвер database/sql под именем "mysql"
-	"github.com/jackc/pgx/v5/pgconn"
-	_ "github.com/jackc/pgx/v5/stdlib" // драйвер database/sql под именем "pgx"
-
-	"bsetup-push/internal/backend/sqlite"
 )
 
 // Имена диалектов. Совпадают со значениями store.driver в конфигурации, но
@@ -35,23 +27,21 @@ const (
 	DriverSQLite   = "sqlite"
 )
 
-// Пул соединений. Верхней границы у него нет: ключа конфигурации под неё не
-// заведено, а произвольное число здесь было бы хуже отсутствия — оно
-// ограничивало бы пропускную способность на глаз. Простаивающие соединения при
-// этом не держатся вечно: СУБД рвёт их по своему таймауту, и живой пул из
-// мёртвых соединений давал бы отказ на первой же операции после затишья.
-const (
-	maxIdleConns    = 10
-	connMaxIdleTime = 5 * time.Minute
-)
-
 // DB — подключение вместе с диалектом. Диалект нужен всем запросам, а
 // database/sql его не хранит: одно и то же *sql.DB отвечает и на "?" MySQL, и
 // на "$1" PostgreSQL — но только своим.
 type DB struct {
 	*sql.DB
 
-	d *dialect
+	d    *dialect
+	pool Pool
+}
+
+// op ограничивает одну операцию порта сроком store.op_timeout (или
+// presence.op_timeout): зависшая СУБД обязана давать отказ, а не держать
+// горутину издателя без срока.
+func (db *DB) op(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, db.pool.OpTimeout)
 }
 
 // Dialect определяет диалект по строке подключения (docs/configuration.md §5):
@@ -72,10 +62,11 @@ func Dialect(dsn string) string {
 
 // Open открывает подключение к СУБД названного диалекта и проверяет его
 // пингом: конфигурация, указывающая на недоступную базу, неработоспособна
-// целиком, и узнать об этом эксплуатант обязан при старте.
+// целиком, и узнать об этом эксплуатант обязан при старте. Границы пула —
+// pool; нулевые поля означают умолчания.
 //
 // Строка подключения в текст ошибки не попадает ни разу: в ней пароль (NFR-22).
-func Open(ctx context.Context, driver, dsn string) (*DB, error) {
+func Open(ctx context.Context, driver, dsn string, pool Pool) (*DB, error) {
 	d, err := dialectByName(driver)
 	if err != nil {
 		return nil, err
@@ -83,41 +74,22 @@ func Open(ctx context.Context, driver, dsn string) (*DB, error) {
 	if strings.TrimSpace(dsn) == "" {
 		return nil, fmt.Errorf("sqldb: пустая строка подключения для драйвера %q", driver)
 	}
+	pool = pool.withDefaults()
 
-	if d.name == DriverSQLite {
-		// Параметры, без которых SQLite ведёт себя неверно под нагрузкой (WAL,
-		// busy_timeout, immediate-транзакции), подставляет драйвер sqlite —
-		// второго описания у них быть не должно.
-		db, openErr := sqlite.Open(ctx, dsn)
-		if openErr != nil {
-			return nil, openErr
-		}
-		return &DB{DB: db, d: d}, nil
-	}
-
-	target, err := d.normalize(dsn)
+	db, err := connect(ctx, d, dsn, pool)
 	if err != nil {
 		return nil, err
 	}
-	db, err := sql.Open(d.driver, target)
-	if err != nil {
-		return nil, fmt.Errorf("sqldb: открытие базы (%s): %w", driver, err)
-	}
-	db.SetMaxIdleConns(maxIdleConns)
-	db.SetConnMaxIdleTime(connMaxIdleTime)
-	if err := db.PingContext(ctx); err != nil {
+	pingCtx, cancel := context.WithTimeout(ctx, pool.OpTimeout)
+	defer cancel()
+	if err := db.PingContext(pingCtx); err != nil {
 		_ = db.Close()
-		// pgx разбирает строку подключения сам и только при первом
-		// подключении, а его отказ разбора цитирует фрагменты строки — тот
-		// же хвост пароля с «?», что и в параметрах (аудит П3-10). Сам pgx
-		// признаёт: гарантию даёт только постоянный текст.
-		var unparsed *pgconn.ParseConfigError
-		if errors.As(err, &unparsed) {
-			return nil, errUnparsedDSN(driver)
+		if d.name == DriverSQLite {
+			return nil, err
 		}
 		return nil, fmt.Errorf("sqldb: база недоступна (%s): %w", driver, err)
 	}
-	return &DB{DB: db, d: d}, nil
+	return &DB{DB: db, d: d, pool: pool}, nil
 }
 
 // migrate применяет схему. Все выражения идемпотентны (IF NOT EXISTS), поэтому
