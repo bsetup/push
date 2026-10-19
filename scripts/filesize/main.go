@@ -27,12 +27,7 @@ const limit = 300
 // режется (docs/plans/00-roadmap.md). Список только убывает: файл,
 // вернувшийся в предел, обязан уйти отсюда тем же коммитом, иначе проверка
 // откажет — запись, переставшая быть нужной, тоже ошибка.
-var exceptions = map[string]int{
-	"internal/backend/redis/presence.go": 18,
-	"internal/backend/redis/store.go":    18,
-	"internal/backend/sqldb/presence.go": 18,
-	"internal/backend/sqldb/store.go":    18,
-}
+var exceptions = map[string]int{}
 
 func main() {
 	problems, err := check(os.DirFS("."), limit, exceptions)

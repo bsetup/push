@@ -2,18 +2,14 @@ package redis
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
 
 	"bsetup-push/internal/channel"
-	"bsetup-push/internal/push"
 )
 
 const (
@@ -162,92 +158,6 @@ func (p *Presence) Online(ctx context.Context, tenant string, rcpt []channel.Ref
 	return out, nil
 }
 
-// PublishStats публикует запись этого процесса, проставляя ей время по часам
-// драйвера: по нему же запись потом признают мёртвой, и брать его из двух
-// разных источников нельзя.
-func (p *Presence) PublishStats(ctx context.Context, s push.ProcessStats) error {
-	s.At = p.now()
-	raw, err := json.Marshal(s)
-	if err != nil {
-		return fmt.Errorf("кодирование записи процесса %q: %w", s.UID, err)
-	}
-
-	index := processIndexKey(p.prefix)
-	pipe := p.client.Pipeline()
-	pipe.Set(ctx, p.processKey(s.UID), raw, p.ttl)
-	pipe.SAdd(ctx, index, s.UID)
-	// Срок индекса продлевается вместе с записью: иначе кластер, остановленный
-	// целиком, оставил бы в хранилище множество uid'ов навсегда.
-	pipe.Expire(ctx, index, p.ttl)
-	if _, err := pipe.Exec(ctx); err != nil {
-		return fmt.Errorf("публикация записи процесса %q: %w", s.UID, err)
-	}
-	return nil
-}
-
-// Processes отдаёт живые записи, вычищая мёртвые прямо на чтении (FR-40).
-// Список uid'ов ведётся отдельным множеством, а не ищется по образцу: SCAN по
-// общему с хранилищем инстансу обходил бы всё пространство ключей.
-func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
-	index := processIndexKey(p.prefix)
-	uids, err := p.client.SMembers(ctx, index).Result()
-	if err != nil {
-		return nil, fmt.Errorf("чтение индекса процессов: %w", err)
-	}
-	if len(uids) == 0 {
-		return nil, nil
-	}
-
-	keys := make([]string, len(uids))
-	for i, uid := range uids {
-		keys[i] = p.processKey(uid)
-	}
-	values, err := p.client.MGet(ctx, keys...).Result()
-	if err != nil {
-		return nil, fmt.Errorf("чтение записей процессов: %w", err)
-	}
-
-	now := p.now()
-	out := make([]push.ProcessStats, 0, len(uids))
-	var dead []string
-	for i, v := range values {
-		s, ok := decodeProcess(v)
-		if !ok || !s.At.Add(p.ttl).After(now) {
-			dead = append(dead, uids[i])
-			continue
-		}
-		out = append(out, s)
-	}
-	p.forget(ctx, index, dead)
-
-	// Порядок — по uid: у выдачи /server-stat/ порядок контрактом не задан, а
-	// устойчивый ответ читать и сравнивать проще, чем случайный.
-	slices.SortFunc(out, func(a, b push.ProcessStats) int { return strings.Compare(a.UID, b.UID) })
-	return out, nil
-}
-
-// forget убирает мёртвые записи из индекса и хранилища. Отказ уборки не
-// отменяет ответ: выдача уже собрана, а неубранная запись протухнет по TTL.
-func (p *Presence) forget(ctx context.Context, index string, dead []string) {
-	if len(dead) == 0 {
-		return
-	}
-
-	keys := make([]string, len(dead))
-	for i, uid := range dead {
-		keys[i] = p.processKey(uid)
-	}
-	pipe := p.client.Pipeline()
-	pipe.SRem(ctx, index, dead)
-	pipe.Del(ctx, keys...)
-	if _, err := pipe.Exec(ctx); err != nil {
-		p.log.Error("мёртвые записи процессов не вычищены",
-			slog.Int("processes", len(dead)), slog.Any("error", err))
-		return
-	}
-	p.log.Info("записи мёртвых процессов вычищены", slog.Any("uids", dead))
-}
-
 // markAlive отвечает, жива ли метка. Значение — срок в наносекундах: чужая
 // запись в наше пространство имён не должна выглядеть как присутствие.
 func (p *Presence) markAlive(v any, now time.Time) bool {
@@ -262,20 +172,6 @@ func (p *Presence) markAlive(v any, now time.Time) bool {
 		return false
 	}
 	return time.Unix(0, nanos).After(now)
-}
-
-// decodeProcess разбирает запись процесса. Отсутствие ключа и битая запись —
-// одно и то же для вызывающего: такой процесс считается мёртвым.
-func decodeProcess(v any) (push.ProcessStats, bool) {
-	raw, ok := v.(string)
-	if !ok {
-		return push.ProcessStats{}, false
-	}
-	var s push.ProcessStats
-	if err := json.Unmarshal([]byte(raw), &s); err != nil {
-		return push.ProcessStats{}, false
-	}
-	return s, true
 }
 
 // markKeys — ключи метки одного канала: приватный, публичный или оба.
@@ -296,9 +192,3 @@ func (p *Presence) markKeys(tenant string, ref channel.Ref) []string {
 func markKey(prefix, tenant string, kind markKind, id channel.ID) string {
 	return prefix + ":online:" + string(kind) + ":" + id.String() + ":" + tenant
 }
-
-// processKey — запись одного процесса.
-func (p *Presence) processKey(uid string) string { return p.prefix + ":proc:" + uid }
-
-// processIndexKey — множество uid'ов процессов, публиковавших записи.
-func processIndexKey(prefix string) string { return prefix + ":procs" }

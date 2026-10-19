@@ -1,0 +1,99 @@
+package sqldb
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+
+	"bsetup-push/internal/push"
+)
+
+// Реестр процессов для /server-stat/ (FR-40): запись этого процесса и выдача
+// живых с вычисткой мёртвых. Метки присутствия каналов — в presence.go.
+
+// PublishStats публикует запись этого процесса, проставляя ей время по часам
+// драйвера: по нему же запись потом признают мёртвой, и брать его из двух
+// разных источников нельзя. Время лежит и отдельной колонкой — по ней идёт
+// вычистка мёртвых, а разбирать ради неё JSON каждой записи незачем.
+func (p *Presence) PublishStats(ctx context.Context, s push.ProcessStats) error {
+	s.At = p.now()
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return fmt.Errorf("кодирование записи процесса %q: %w", s.UID, err)
+	}
+
+	args := []any{s.UID, s.At.UnixNano(), string(raw)}
+	if p.d.repeatsProcess {
+		args = append(args, s.At.UnixNano(), string(raw))
+	}
+	stmt := `INSERT INTO presence_processes (uid, at, stats) VALUES (?, ?, ?)` + p.d.replaceProcess
+	if _, err := p.db.ExecContext(ctx, p.d.bind(stmt), args...); err != nil {
+		return fmt.Errorf("публикация записи процесса %q: %w", s.UID, err)
+	}
+	return nil
+}
+
+// Processes отдаёт живые записи, вычищая мёртвые прямо на чтении (FR-40).
+func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
+	rows, err := p.db.QueryContext(ctx, `SELECT uid, at, stats FROM presence_processes`)
+	if err != nil {
+		return nil, fmt.Errorf("чтение записей процессов: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	deadline := p.now().Add(-p.ttl).UnixNano()
+	var (
+		out  []push.ProcessStats
+		dead []string
+	)
+	for rows.Next() {
+		var (
+			uid  string
+			at   int64
+			raw  string
+			stat push.ProcessStats
+		)
+		if err := rows.Scan(&uid, &at, &raw); err != nil {
+			return nil, fmt.Errorf("чтение записей процессов: %w", err)
+		}
+		// Битая запись — тот же мёртвый процесс: читать её всё равно нечем.
+		if at <= deadline || json.Unmarshal([]byte(raw), &stat) != nil {
+			dead = append(dead, uid)
+			continue
+		}
+		out = append(out, stat)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("чтение записей процессов: %w", err)
+	}
+	p.forget(ctx, dead)
+
+	// Порядок — по uid: у выдачи /server-stat/ порядок контрактом не задан, а
+	// устойчивый ответ читать и сравнивать проще, чем случайный.
+	slices.SortFunc(out, func(a, b push.ProcessStats) int { return strings.Compare(a.UID, b.UID) })
+	return out, nil
+}
+
+// forget убирает мёртвые записи процессов. Отказ уборки не отменяет ответ:
+// выдача уже собрана, а неубранная запись мёртвой и останется.
+func (p *Presence) forget(ctx context.Context, dead []string) {
+	if len(dead) == 0 {
+		return
+	}
+
+	args := make([]any, len(dead))
+	for i, uid := range dead {
+		args[i] = uid
+	}
+	stmt := `DELETE FROM presence_processes WHERE uid IN (?` + //nolint:gosec // G202: склеиваются только placeholders
+		strings.Repeat(", ?", len(dead)-1) + `)`
+	if _, err := p.db.ExecContext(ctx, p.d.bind(stmt), args...); err != nil {
+		p.log.Error("мёртвые записи процессов не вычищены",
+			slog.Int("processes", len(dead)), slog.Any("error", err))
+		return
+	}
+	p.log.Info("записи мёртвых процессов вычищены", slog.Any("uids", dead))
+}
