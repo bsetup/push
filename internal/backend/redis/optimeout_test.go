@@ -90,17 +90,22 @@ func TestOperationsOnFrozenRedisFailWithinOpTimeout(t *testing.T) {
 
 // Пул соединений ограничен max_open_conns: операции сверх предела ждут
 // свободного соединения в пределах своего срока, а не открывают новые. Без
-// предела go-redis держал бы до десяти соединений на ядро, и на замёрзшем
-// Redis каждая ждущая операция открывала бы своё (П5-02).
+// предела go-redis держал бы до десяти соединений на ядро, а конвейеры брали
+// бы ещё десять из своего пула сверх предела (П5-02). Соединения считает
+// посредник: пока Redis заморожен и ни одна операция ещё не вышла по сроку,
+// каждое принятое соединение открыто — закрыть его нечем.
 func TestPoolStaysWithinMaxOpenConns(t *testing.T) {
-	const maxConns = 4
+	const (
+		maxConns  = 4
+		opTimeout = 2 * time.Second
+	)
 	dsn := requireDSN(t)
 	px := newProxy(t, dsn)
 	prefix := testPrefix(t)
 	t.Cleanup(func() { dropKeys(t, prefix) })
 
 	pr, err := NewPresence(PresenceOptions{
-		DSN: px.dsn(), KeyPrefix: prefix, OpTimeout: 300 * time.Millisecond, MaxOpenConns: maxConns,
+		DSN: px.dsn(), KeyPrefix: prefix, OpTimeout: opTimeout, MaxOpenConns: maxConns,
 	})
 	require.NoErrorf(t, err, "присутствие обязано собираться")
 	t.Cleanup(func() { _ = pr.Close() })
@@ -117,9 +122,16 @@ func TestPoolStaysWithinMaxOpenConns(t *testing.T) {
 			_ = pr.Touch(context.Background(), "portal-a", refs)
 		}()
 	}
-	wg.Wait()
+	t.Cleanup(wg.Wait)
 
-	opened := px.accepted.Load() - before
-	assert.LessOrEqualf(t, opened, int64(maxConns),
-		"пятьдесят ждущих операций открыли %d соединений при max_open_conns = %d", opened, maxConns)
+	// Выборка в первой половине срока операции: позже операции начнут
+	// выходить по сроку и закрывать соединения, и новое соединение на месте
+	// закрытого — не рост пула.
+	peak := int64(0)
+	for until := time.Now().Add(opTimeout / 2); time.Now().Before(until); {
+		peak = max(peak, px.accepted.Load()-before)
+		time.Sleep(5 * time.Millisecond) // выборка, а не ожидание события
+	}
+	assert.LessOrEqualf(t, peak, int64(maxConns),
+		"пятьдесят ждущих операций открыли %d соединений разом при max_open_conns = %d", peak, maxConns)
 }

@@ -52,6 +52,11 @@ type dialect struct {
 	repeatsExpiry  bool
 	replaceProcess string
 	repeatsProcess bool
+	// touchChannel — хвост INSERT в реестр активности каналов: «вставить или
+	// поднять last_mid до наибольшего». repeatsMid — то же, что repeatsExpiry:
+	// MySQL наполняет плейсхолдер вторым разом.
+	touchChannel string
+	repeatsMid   bool
 
 	// Миграции по группам таблиц (ADR-0034): шаг i переводит схему из
 	// версии i в i+1. Пустая группа означает «этот диалект такой таблицы не
@@ -95,6 +100,8 @@ var mysqlDialect = dialect{
 	repeatsExpiry:  true,
 	replaceProcess: " ON DUPLICATE KEY UPDATE at = ?, stats = ?",
 	repeatsProcess: true,
+	touchChannel:   " ON DUPLICATE KEY UPDATE last_mid = GREATEST(last_mid, ?)",
+	repeatsMid:     true,
 	storeSteps:     [][]string{mysqlStoreSchema},
 	presenceSteps:  [][]string{mysqlPresenceSchema},
 	tenantSteps:    [][]string{mysqlTenantSchema},
@@ -115,12 +122,14 @@ var postgresDialect = dialect{
 	renewExpiry: " ON CONFLICT (tenant, kind, channel) DO UPDATE SET " +
 		"expires_at = EXCLUDED.expires_at",
 	replaceProcess: " ON CONFLICT (uid) DO UPDATE SET at = EXCLUDED.at, stats = EXCLUDED.stats",
-	storeSteps:     [][]string{postgresStoreSchema},
-	presenceSteps:  [][]string{postgresPresenceSchema},
-	tenantSteps:    [][]string{postgresTenantSchema},
-	versionSchema:  postgresVersionSchema,
-	exclusive:      postgresExclusive,
-	denied:         postgresDenied,
+	touchChannel: " ON CONFLICT (tenant, public, channel) DO UPDATE SET " +
+		"last_mid = GREATEST(channel_activity.last_mid, EXCLUDED.last_mid)",
+	storeSteps:    [][]string{postgresStoreSchema},
+	presenceSteps: [][]string{postgresPresenceSchema},
+	tenantSteps:   [][]string{postgresTenantSchema},
+	versionSchema: postgresVersionSchema,
+	exclusive:     postgresExclusive,
+	denied:        postgresDenied,
 }
 
 // sqliteDialect обслуживает только присутствие: историю сообщений на файле

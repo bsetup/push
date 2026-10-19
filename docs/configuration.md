@@ -623,7 +623,8 @@ Redis к базе не привязаны вовсе, поэтому шина д
 
 Схему своих таблиц драйверы заводят сами при старте и ведут её версию в таблице `schema_version`
 — строка на группу таблиц ([ADR-0034](adr/0034-schema-version-and-migrations.md)):
-`store.driver` ∈ `{sqlite, mysql, postgres}` — `counters`, `messages`, `channel_index`;
+`store.driver` ∈ `{sqlite, mysql, postgres}` — `counters`, `messages`, `channel_index` (у MySQL и
+PostgreSQL ещё `channel_activity` — реестр последней записи в канал для сборщика мусора);
 `presence.driver = "sql"` — `presence_marks` и `presence_processes`; источник арендаторов в БД —
 `tenants`. Версия совпала — старт обходится одним `SELECT` и не исполняет ни одного DDL, поэтому
 работающему процессу хватает прав `SELECT`, `INSERT`, `UPDATE`, `DELETE`; права на DDL нужны

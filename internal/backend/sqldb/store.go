@@ -70,6 +70,10 @@ type Store struct {
 	midSecond func() sql.NullInt64
 
 	log *slog.Logger
+
+	// gcHold — шов теста: зовётся внутри каждой транзакции сборщика мусора
+	// перед фиксацией, чтобы держать её открытой и смотреть на блокировки.
+	gcHold func(stage string)
 }
 
 // NewStore открывает подключение и приводит схему к актуальной.

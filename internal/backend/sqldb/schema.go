@@ -72,13 +72,30 @@ var mysqlStoreSchema = []string{
 	// public отделяет публичное пространство идентификаторов от приватного:
 	// одни и те же 16 байт в них — разные ключи, как channel:messages: и
 	// pubchannel:messages: в оригинале. Порядок колонок первичного ключа задан
-	// под запрос докачки: равенство по трём первым, диапазон по mid.
+	// под запрос докачки: равенство по трём первым, диапазон по mid. Индекс по
+	// mid — под сборщик мусора: удаление ссылок старше message_ttl не знает ни
+	// арендатора, ни канала, и без него шло бы полным проходом по таблице, а
+	// у InnoDB — ещё и с блокировками каждой прочитанной записи (П5-01).
 	`CREATE TABLE IF NOT EXISTS channel_index (
 		tenant  VARCHAR(190) NOT NULL,
 		public  TINYINT      NOT NULL,
 		channel CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
 		mid     CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-		PRIMARY KEY (tenant, public, channel, mid)
+		PRIMARY KEY (tenant, public, channel, mid),
+		KEY channel_index_mid (mid)
+	)` + mysqlTable,
+
+	// channel_activity — реестр индексов каналов для сборщика мусора: mid
+	// последней записи в канал. Индекс канала, молчащего дольше channel_ttl,
+	// находится по нему индексом по last_mid, а не группировкой всей
+	// channel_index (ADR-0025, ADR-0008).
+	`CREATE TABLE IF NOT EXISTS channel_activity (
+		tenant   VARCHAR(190) NOT NULL,
+		public   TINYINT      NOT NULL,
+		channel  CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+		last_mid CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+		PRIMARY KEY (tenant, public, channel),
+		KEY channel_activity_last_mid (last_mid)
 	)` + mysqlTable,
 }
 
@@ -106,6 +123,18 @@ var postgresStoreSchema = []string{
 		mid     TEXT     COLLATE "C" NOT NULL,
 		PRIMARY KEY (tenant, public, channel, mid)
 	)`,
+
+	`CREATE INDEX IF NOT EXISTS channel_index_mid ON channel_index (mid)`,
+
+	`CREATE TABLE IF NOT EXISTS channel_activity (
+		tenant   TEXT     NOT NULL,
+		public   SMALLINT NOT NULL,
+		channel  TEXT     NOT NULL,
+		last_mid TEXT     COLLATE "C" NOT NULL,
+		PRIMARY KEY (tenant, public, channel)
+	)`,
+
+	`CREATE INDEX IF NOT EXISTS channel_activity_last_mid ON channel_activity (last_mid)`,
 }
 
 // Метки присутствия: kind различает приватную и публичную части канала — это

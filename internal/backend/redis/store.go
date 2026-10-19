@@ -80,6 +80,10 @@ type Store struct {
 	midSecond func() int64
 
 	log *slog.Logger
+
+	// gcPause — шов теста: зовётся между выборкой индексов каналов без
+	// активности и их удалением, с ключами выборки.
+	gcPause func(keys []string)
 }
 
 func NewStore(o StoreOptions) (*Store, error) {

@@ -113,7 +113,6 @@ func TestStoreRefusesEvictingMaxmemoryPolicy(t *testing.T) {
 // индекс (ZRANGE) и удаляет его (DEL) двумя командами, и запись, попавшая
 // между ними, исчезает вместе с индексом (П5-07: 14 свежих сообщений).
 func TestCollectGarbageRaceKeepsFreshMessages(t *testing.T) {
-	t.Skip("шаг 18: П5-07")
 	const channels = 20_000
 	t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	clock := storestress.NewClock(t0)
@@ -175,6 +174,45 @@ func TestCollectGarbageRaceKeepsFreshMessages(t *testing.T) {
 		}
 	}
 	assert.Zerof(t, lost, "сборка мусора параллельно с записью унесла %d свежих сообщений из %d", lost, channels)
+}
+
+// Запись, попавшая между выборкой молчащих индексов каналов и их удалением,
+// не уносится вместе с индексом: удаление перепроверяет время последней записи
+// в реестре и делает это атомарно, одним скриптом. На коде до шага 18 выборка
+// (ZRANGE) и удаление (DEL) шли двумя командами, и свежее сообщение исчезало
+// (П5-07). Здесь гонка поставлена точкой остановки, а не нагрузкой.
+func TestCollectGarbageRechecksActivityBeforeDropping(t *testing.T) {
+	t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	clock := storestress.NewClock(t0)
+	o := StoreOptions{KeyPrefix: testPrefix(t), Now: clock.Now, MessageTTL: 24 * time.Hour, ChannelTTL: time.Hour}
+	gc := openStress(t, o)
+	writer := openStress(t, o)
+	stale, quiet := storestress.Ref(t, 1), storestress.Ref(t, 2)
+	_, err := storestress.Publish(t.Context(), writer, "portal", "старое", 86400, stale)
+	require.NoErrorf(t, err, "старое сообщение обязано записываться")
+	_, err = storestress.Publish(t.Context(), writer, "portal", "старое тихое", 86400, quiet)
+	require.NoErrorf(t, err, "старое сообщение обязано записываться")
+	clock.Set(t0.Add(2 * time.Hour))
+
+	var fresh protocol.MessageID
+	gc.gcPause = func(keys []string) {
+		require.Lenf(t, keys, 2, "в выборку обязаны попасть оба молчащих канала: %v", keys)
+		fresh, err = storestress.Publish(context.Background(), writer, "portal", "свежее", 86400, stale)
+		require.NoErrorf(t, err, "свежее сообщение обязано записываться")
+	}
+	_, err = gc.CollectGarbage(t.Context())
+	require.NoErrorf(t, err, "сборка мусора обязана проходить")
+
+	got, err := writer.Since(t.Context(), "portal", []channel.Ref{stale}, protocol.MessageID{})
+	require.NoErrorf(t, err, "история канала обязана читаться")
+	bodies := make([]string, 0, len(got))
+	for _, m := range got {
+		bodies = append(bodies, m.GetBody())
+	}
+	assert.Containsf(t, bodies, "свежее", "сообщение %s, записанное между выборкой и удалением, обязано уцелеть: %v", fresh, bodies)
+	left, err := writer.Since(t.Context(), "portal", []channel.Ref{quiet}, protocol.MessageID{})
+	require.NoErrorf(t, err, "история канала обязана читаться")
+	assert.Emptyf(t, left, "индекс канала, так и молчавшего дольше channel_ttl, обязан уйти целиком")
 }
 
 // Многобайтное тело в мегабайт — как есть: Redis хранит байты, а не строки.

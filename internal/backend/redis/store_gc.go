@@ -54,28 +54,37 @@ func (s *Store) collectBodies(ctx context.Context, now time.Time) (int, error) {
 
 	removed := 0
 	for {
-		keys, err := s.client.ZRangeArgs(ctx, goredis.ZRangeArgs{
-			Key: registry, ByScore: true, Start: "-inf", Stop: deadline, Offset: 0, Count: gcBatch,
-		}).Result()
-		if err != nil {
-			return removed, fmt.Errorf("чтение реестра сообщений: %w", err)
-		}
-		if len(keys) == 0 {
-			return removed, nil
-		}
-
-		gone, err := s.client.Del(ctx, keys...).Result()
-		if err != nil {
-			return removed, fmt.Errorf("удаление протухших сообщений: %w", err)
-		}
-		removed += int(gone)
-		if err := s.client.ZRem(ctx, registry, toMembers(keys)...).Err(); err != nil {
-			return removed, fmt.Errorf("очистка реестра сообщений: %w", err)
-		}
-		if len(keys) < gcBatch {
-			return removed, nil
+		gone, more, err := s.collectBodyBatch(ctx, registry, deadline)
+		removed += gone
+		if err != nil || !more {
+			return removed, err
 		}
 	}
+}
+
+// collectBodyBatch — одна порция collectBodies, своей операцией со сроком
+// store.op_timeout.
+func (s *Store) collectBodyBatch(ctx context.Context, registry, deadline string) (removed int, more bool, err error) {
+	ctx, cancel := s.pool.op(ctx)
+	defer cancel()
+
+	keys, err := s.client.ZRangeArgs(ctx, goredis.ZRangeArgs{
+		Key: registry, ByScore: true, Start: "-inf", Stop: deadline, Offset: 0, Count: gcBatch,
+	}).Result()
+	if err != nil {
+		return 0, false, fmt.Errorf("чтение реестра сообщений: %w", err)
+	}
+	if len(keys) == 0 {
+		return 0, false, nil
+	}
+	gone, err := s.client.Del(ctx, keys...).Result()
+	if err != nil {
+		return 0, false, fmt.Errorf("удаление протухших сообщений: %w", err)
+	}
+	if err := s.client.ZRem(ctx, registry, toMembers(keys)...).Err(); err != nil {
+		return int(gone), false, fmt.Errorf("очистка реестра сообщений: %w", err)
+	}
+	return int(gone), len(keys) == gcBatch, nil
 }
 
 // collectIndexes убирает индексы каналов без активности целиком и подрезает
@@ -87,22 +96,11 @@ func (s *Store) collectIndexes(ctx context.Context, now time.Time) error {
 	silent := strconv.FormatInt(now.Add(-s.channelTTL).Unix(), 10)
 
 	for {
-		keys, err := s.client.ZRangeArgs(ctx, goredis.ZRangeArgs{
-			Key: registry, ByScore: true, Start: "-inf", Stop: "(" + silent, Offset: 0, Count: gcBatch,
-		}).Result()
+		more, err := s.dropSilentBatch(ctx, registry, silent)
 		if err != nil {
-			return fmt.Errorf("чтение реестра индексов: %w", err)
+			return err
 		}
-		if len(keys) == 0 {
-			break
-		}
-		if err := s.client.Del(ctx, keys...).Err(); err != nil {
-			return fmt.Errorf("удаление индексов каналов без активности: %w", err)
-		}
-		if err := s.client.ZRem(ctx, registry, toMembers(keys)...).Err(); err != nil {
-			return fmt.Errorf("очистка реестра индексов: %w", err)
-		}
-		if len(keys) < gcBatch {
+		if !more {
 			break
 		}
 	}
@@ -111,33 +109,92 @@ func (s *Store) collectIndexes(ctx context.Context, now time.Time) error {
 	if !ok {
 		return nil
 	}
+	// Реестр здесь только читается, поэтому страницы не съезжают: живые
+	// индексы из выборки не исчезают, а опустевший ZSET Redis удалит сам — его
+	// запись в реестре доживёт до собственного channel_ttl и уйдёт правилом
+	// выше.
 	for offset := int64(0); ; offset += gcBatch {
-		// Реестр здесь только читается, поэтому страницы не съезжают: живые
-		// индексы из выборки не исчезают, а опустевший ZSET Redis удалит сам —
-		// его запись в реестре доживёт до собственного channel_ttl и уйдёт
-		// правилом выше.
-		keys, err := s.client.ZRangeArgs(ctx, goredis.ZRangeArgs{
-			Key: registry, ByScore: true, Start: silent, Stop: "+inf", Offset: offset, Count: gcBatch,
-		}).Result()
-		if err != nil {
-			return fmt.Errorf("чтение реестра индексов: %w", err)
-		}
-		if len(keys) == 0 {
-			return nil
-		}
-
-		pipe := s.client.Pipeline()
-		for _, key := range keys {
-			pipe.ZRemRangeByLex(ctx, key, "-", "("+horizon.String())
-		}
-		if _, err := pipe.Exec(ctx); err != nil {
-			return fmt.Errorf("удаление протухших ссылок индекса: %w", err)
-		}
-		if len(keys) < gcBatch {
-			return nil
+		more, err := s.trimBatch(ctx, registry, silent, horizon.String(), offset)
+		if err != nil || !more {
+			return err
 		}
 	}
 }
+
+// dropSilentBatch — одна порция удаления молчащих индексов, своей операцией
+// со сроком store.op_timeout.
+func (s *Store) dropSilentBatch(ctx context.Context, registry, silent string) (more bool, err error) {
+	ctx, cancel := s.pool.op(ctx)
+	defer cancel()
+
+	keys, err := s.client.ZRangeArgs(ctx, goredis.ZRangeArgs{
+		Key: registry, ByScore: true, Start: "-inf", Stop: "(" + silent, Offset: 0, Count: gcBatch,
+	}).Result()
+	if err != nil {
+		return false, fmt.Errorf("чтение реестра индексов: %w", err)
+	}
+	if len(keys) == 0 {
+		return false, nil
+	}
+	if s.gcPause != nil {
+		s.gcPause(keys)
+	}
+	// Ключи реестра идут в KEYS скрипта: Redis исполняет его целиком, не
+	// перемежая другими командами, и запись, успевшая между выборкой и
+	// удалением, видна скрипту новым рангом в реестре.
+	dropped, err := dropSilentScript.Run(ctx, s.client, append([]string{registry}, keys...), silent).Int()
+	if err != nil {
+		return false, fmt.Errorf("удаление индексов каналов без активности: %w", err)
+	}
+	// Порция, из которой не ушло ни одного индекса, — каждый её канал ожил;
+	// ранг у них теперь свежий, и в следующую выборку они не попадут, но и
+	// крутить цикл на них незачем.
+	return len(keys) == gcBatch && dropped > 0, nil
+}
+
+// trimBatch — одна порция подрезки головы живых индексов.
+func (s *Store) trimBatch(ctx context.Context, registry, silent, horizon string, offset int64) (more bool, err error) {
+	ctx, cancel := s.pool.op(ctx)
+	defer cancel()
+
+	keys, err := s.client.ZRangeArgs(ctx, goredis.ZRangeArgs{
+		Key: registry, ByScore: true, Start: silent, Stop: "+inf", Offset: offset, Count: gcBatch,
+	}).Result()
+	if err != nil {
+		return false, fmt.Errorf("чтение реестра индексов: %w", err)
+	}
+	if len(keys) == 0 {
+		return false, nil
+	}
+	pipe := s.client.Pipeline()
+	for _, key := range keys {
+		pipe.ZRemRangeByLex(ctx, key, "-", "("+horizon)
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		return false, fmt.Errorf("удаление протухших ссылок индекса: %w", err)
+	}
+	return len(keys) == gcBatch, nil
+}
+
+// dropSilentScript удаляет индексы каналов, молчащих дольше channel_ttl, с
+// перепроверкой ранга в реестре. Выборка и удаление двумя командами теряли
+// запись, успевшую между ними: Append продлевает ранг индекса в реестре в той
+// же транзакции, что пишет ссылку, но DEL о нём не знал и уносил индекс вместе
+// со свежей ссылкой (П5-07). KEYS[1] — реестр индексов, остальные — индексы
+// выборки; ARGV[1] — горизонт молчания в секундах. Отвечает числом удалённых.
+var dropSilentScript = goredis.NewScript(`
+	local silent = tonumber(ARGV[1])
+	local dropped = 0
+	for i = 2, #KEYS do
+		local rank = redis.call('ZSCORE', KEYS[1], KEYS[i])
+		if rank and tonumber(rank) < silent then
+			redis.call('DEL', KEYS[i])
+			redis.call('ZREM', KEYS[1], KEYS[i])
+			dropped = dropped + 1
+		end
+	end
+	return dropped
+`)
 
 // toMembers переводит список ключей в аргументы ZREM: члены реестра — это сами
 // ключи, и второго представления у них нет.

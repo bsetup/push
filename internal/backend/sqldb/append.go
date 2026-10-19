@@ -1,10 +1,13 @@
 package sqldb
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -62,6 +65,24 @@ func (s *Store) Append(ctx context.Context, tenant string, msg *pb.OutgoingMessa
 		tenant, id.String(), body, expiresAt,
 	); err != nil {
 		return fmt.Errorf("запись тела сообщения %s: %w", id, err)
+	}
+	// Реестр активности — раньше ссылок и в порядке ключа: сборщик мусора
+	// берёт блокировки в том же порядке — сначала строку реестра, затем
+	// ссылки её канала, — и две транзакции не встречаются крест-накрест
+	// (deadlock стоил бы публикации её записи в историю).
+	slices.SortFunc(keys, func(a, b indexKey) int {
+		return cmp.Or(cmp.Compare(a.publicFlag(), b.publicFlag()), strings.Compare(a.channel, b.channel))
+	})
+	for _, k := range keys {
+		args := []any{tenant, k.publicFlag(), k.channel, id.String()}
+		if s.d.repeatsMid {
+			args = append(args, id.String())
+		}
+		if _, err := tx.ExecContext(ctx,
+			s.d.bind(`INSERT INTO channel_activity (tenant, public, channel, last_mid) VALUES (?, ?, ?, ?)`+
+				s.d.touchChannel), args...); err != nil {
+			return fmt.Errorf("отметка активности канала %s: %w", k.channel, err)
+		}
 	}
 	for _, k := range keys {
 		// Та же семантика множества, что у ZADD оригинала: повторная запись
