@@ -15,14 +15,18 @@
 новый локальный Go она не останавливает, а на go1.27 `golangci-lint` v2.5.0 не работает вовсе.
 Прямой `go test` мимо `make` идёт на локальном Go; тесты обязаны быть зелёными и на нём.
 
-Больше ничего: `golangci-lint`, `buf` и `govulncheck` в систему не устанавливаются, все запускаются
-через `go run` с версией, зашитой в `Makefile`:
+Больше ничего: `golangci-lint`, `buf`, `govulncheck` и `actionlint` в систему не устанавливаются,
+все запускаются через `go run` с версией, зашитой в `Makefile`:
 
 ```
 GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.5.0
 BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.47.2
 GOVULNCHECK   := go run golang.org/x/vuln/cmd/govulncheck@v1.8.0
+ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 ```
+
+Сверх того `make mutate` нужен `python3` (только стандартная библиотека), `make ci-local` и стенды
+`test/acceptance/` — Docker.
 
 Первый запуск `make lint` или `make proto` один раз тянет модуль инструмента в `GOMODCACHE` — для
 этого нужна сеть. Требованию NFR-28 («установка пакета не требует доступа в сеть») это не
@@ -78,20 +82,25 @@ Makefile через `awk`).
 | `make run` | `go run ./cmd/bsetup-pushd serve -config configs/dev.toml` — локальный запуск, dev-режим (text-логи, `standalone`) |
 | `make test` | `go test -race -count=1 -shuffle=on ./...` — порядок тестов внутри пакета случаен на каждом прогоне, и зависимость одного теста от состояния, оставленного другим, всплывает сразу; зерно печатается в выводе (`-test.shuffle N`) и повторяет порядок |
 | `make test/cover` | `go test -race -coverprofile=cover.out ./...`, затем `go tool cover -html=cover.out` — без `-count=1`, то есть в отличие от `make test` покрытие может браться из кеша тестов |
-| `make test/backends` | `go test -race -count=1 -tags backends ./...` — драйверы и их проводка против живых redis/mysql/postgres, нужны DSN в окружении (§5) |
+| `make test/backends` | `go test -race -count=1 -p 1 -tags backends ./...` — драйверы и их проводка против живых redis/mysql/postgres, нужны DSN в окружении (§5); пакеты идут по одному до исправления П5-09 шагом 18 |
 | `make test/load` | `go test -count=1 -tags load -timeout 30m -run TestWebSocketHoldsManyConnections -v ./internal/transport/` — нагрузочный сценарий WebSocket (NFR-23), §5 |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` через `go run`, конфиг `.golangci.yml` |
 | `make tidy` | `go mod tidy -v` |
 | `make filesize` | `go run ./scripts/filesize` — проверка NFR-03 (§4): файл рабочего кода не длиннее 300 строк |
-| `make audit` | `vet` → `lint` → `test` → `filesize`, затем `go mod tidy -diff`; обязательное условие любого коммита (NFR-01) |
+| `make auditskips` | `go run ./scripts/auditskips` — пропуски `t.Skip("шаг N: ID")` в тестах совпадают с таблицей «Тесты, ждущие своего шага» в `docs/plans/02-audit.md` (§5) |
+| `make audit` | `vet` → `lint` → `test` → `filesize` → `auditskips`, затем `go mod tidy -diff`; обязательное условие любого коммита (NFR-01) |
 | `make vuln` | `govulncheck ./...` через `go run` — известные уязвимости в достижимом коде, включая стандартную библиотеку закреплённого тулчейна; нужна сеть (база vuln.go.dev), поэтому в `audit` не входит и идёт ночным прогоном CI |
+| `make lint/workflows` | `actionlint` через `go run` по `.github/workflows/` (§11) |
+| `make build/harness` | `go build -tags harness ./test/...` — харнессы компилируются, чтобы не сгнить (§5) |
+| `make mutate` | `python3 -I scripts/mutate/mutate.py $(MUTANTS) $(IDS)` — мутационная проверка тестов на копии дерева (§5) |
+| `make ci-local` | `bash scripts/ci-local.sh` — job'ы CI на этой машине, сервисы — временными контейнерами (§11) |
 | `make proto` | `buf generate` через `go run` — кодогенерация из `api/proto`, `protoc` в системе не нужен (§7) |
 | `make package/deb` | пакеты `.deb` для Debian 12 и 13, обе архитектуры, в `dist/`; версия — `PKG_VERSION` (§10) |
 | `make package/docker` | образ `$(IMAGE)` (по умолчанию `bsetup-pushd:local`) из `build/package/Dockerfile` |
 | `make clean` | `rm -rf bin cover.out dist` |
 
-`make audit` гоняется локально перед коммитом; CI дублирует те же четыре шага, а не изобретает свои.
+`make audit` гоняется локально перед коммитом; CI повторяет те же цели, а не изобретает свои (§11).
 
 ## 3. Структура репозитория
 
@@ -144,10 +153,25 @@ build/package/               артефакты поставки (шаг 15) и 
 docs/                        architecture.md, requirements.md, compatibility.md,
                              configuration.md, deployment.md, dependencies.md,
                              development.md (этот файл), differences.md, adr/, plans/
+scripts/
+  filesize/                  проверка NFR-03 (make filesize, входит в audit)
+  auditskips/                сверка пропусков тестов с реестром аудита (make auditskips)
+  mutate/                    прогонщик мутантов и наборы sets/{core,transport,sabotage}.py
+  ci-local.sh                повтор job'ов .github/workflows на этой машине
+test/                        харнессы и стенды — не тесты Go, а программы и сценарии:
+  stress/lp, stress/ws        стресс доставки long-polling и WebSocket (тег harness)
+  bench/publish               нагрузка POST /pub/ (тег harness)
+  acceptance/                 жизненный цикл .deb под systemd (deb-lifecycle.sh,
+                               systemd.Dockerfile) и сценарии отказа хранилища (e2e.sh)
+.github/workflows/           ci.yml (audit, backends), nightly.yml (vuln)
 Makefile                     цели §2
 go.mod                       module bsetup-push, go 1.26.0, toolchain go1.26.9
 .golangci.yml                конфиг golangci-lint v2 (§1)
 ```
+
+Под `internal/backend/` рядом с контрактными наборами живёт `storestress` — нагрузочные проверки
+порта Store поверх живых драйверов, целиком за тегом `backends`; под `internal/config/testdata/`
+— `hostile/`, враждебные конфигурации аудита (§5).
 
 `internal/` плоский по слоям — без `service/`, `repository/`, `handler/`. Единственная допустимая
 вложенность — семейство взаимозаменяемых реализаций одного интерфейса под общей крышей, как у
@@ -299,6 +323,37 @@ namespace от `BSPUSH_*`, это не переопределение конфи
 `internal/app` (`run_redis_test.go`) и требует того же живого сервиса, поэтому цель гоняет весь
 модуль (`./...`), а не один каталог. Обычный `make test` при этом остаётся без сети: файлы за тегом
 в него не попадают.
+
+Пакеты в `make test/backends` идут по одному (`-p 1`): на пустом PostgreSQL одновременный первый
+DDL из разных пакетов падает на `pg_type_typname_nsp_index` (находка П5-09). Шаг 18 исправляет
+это блокировкой на время миграции и снимает ограничение. Тест
+`TestStoreRefusesEvictingMaxmemoryPolicy` ждёт, кроме `TEST_REDIS_DSN`, отдельный Redis с
+политикой `allkeys-lru` в `TEST_REDIS_LRU_DSN`: переключать политику общего тестового инстанса
+нельзя, с ним одновременно работают соседние тесты.
+
+**Тесты-доказательства аудита** (`docs/plans/02-audit.md`) живут рядом с кодом, как обычные.
+Тест, доказывающий ещё не исправленный дефект, утверждает правильное поведение и первой строкой
+вызывает `t.Skip("шаг N: ID")` — номер шага, закрывающего находку, и её идентификатор; у
+фазз-цели так пропускается затравка с известным расхождением. Снять пропуск — значит увидеть
+красный: свидетельство, не падающее без пропуска, не доказывает ничего. Шаг, исправивший дефект,
+снимает пропуск и строку таблицы «Тесты, ждущие своего шага» одним коммитом; разошедшиеся таблица
+и код — отказ `make auditskips`. Сверка текстовая и видит файлы за любыми тегами.
+
+**Фазз-цели** (`fuzz_test.go` в `internal/channel`, `protocol`, `push`, `config`, `transport`) в
+обычном `go test` прогоняются на затравках, как табличные тесты. Поиск — `go test -run '^$' -fuzz
+'^FuzzName$' -fuzztime 30s ./internal/<пакет>`; цель `make fuzz` с корпусами и ночной прогон —
+шаг 24. Дифференциальные цели сверяют транспорт с эталоном оригинала, выписанным в тесте по
+спецификациям ECMAScript и WHATWG URL.
+
+**Мутационная проверка** — `make mutate MUTANTS=core IDS="C06 C07"`: прогонщик копирует дерево
+во временный каталог, применяет каждую подмену из набора (`scripts/mutate/sets/`) и гоняет тесты
+её пакета. Исходы — убит, выжил, не применён (подмена разошлась с кодом), не собирается; код выхода
+нулевой, только если все отобранные мутанты убиты. Выживший мутант — дыра в тестах, итог прогона
+по наборам ведётся в `02-audit.md`.
+
+**Харнессы** (`test/stress/`, `test/bench/`) — программы `package main` за тегом `harness`: их
+запускают против живого процесса (`make run`), а не в `go test`. `make build/harness` и job audit
+в CI их компилируют, чтобы они не сгнили между шагами, которые ими пользуются.
 
 **Нагрузочный сценарий WebSocket вынесен за тег сборки `load`** — по той же причине, что и тесты
 драйверов: он держит десятки тысяч соединений, и в обычный `make test` ему делать нечего. Настройки —
@@ -452,3 +507,30 @@ docker exec deb12 dpkg -i /pkg/bsetup-pushd_<версия>~bookworm1_<арх>.de
 
 `--network none` здесь не украшение, а половина проверки: NFR-28 требует, чтобы установка
 проходила без доступа в сеть.
+
+## 11. CI и его повтор на этой машине
+
+`.github/workflows/ci.yml` — две job'ы на `ubuntu-24.04` с Go 1.26.9 (тот же патч, что в `go.mod`
+и Makefile): **audit** — `make audit`, `make build/harness`, `make lint/workflows`; **backends** —
+`make test/backends` с service-контейнерами `redis:7`, `mysql:8.4`, `postgres:16` и адресами
+`TEST_*_DSN`. `.github/workflows/nightly.yml` — `make vuln` по расписанию: база уязвимостей
+пополняется без нашего участия, и находка в уже закреплённой версии всплывает ночью, а не при
+следующем коммите. Действия закреплены по SHA коммита с версией в комментарии.
+
+План 1.0.0 исполняется локально, CI ничего не запускает сам, поэтому workflow-файлы проверяются
+здесь же: `make lint/workflows` (`actionlint`) и `scripts/ci-local.sh`, повторяющий job'ы:
+
+```bash
+scripts/ci-local.sh                    # audit и backends из ci.yml
+scripts/ci-local.sh backends           # одна job
+scripts/ci-local.sh nightly:vuln       # job из nightly.yml
+BSPUSH_CI_PREFIX=bspush-step16 scripts/ci-local.sh backends
+```
+
+Скрипт не держит второй копии описания job'ов: шаги (`run:`), образы сервисов, их окружение,
+порты, проверки готовности (`--health-cmd`) и `TEST_*_DSN` он читает из самого workflow-файла.
+Сервисы поднимаются временными контейнерами `${BSPUSH_CI_PREFIX:-bspush-ci}-<сервис>` на
+`127.0.0.1` со случайным портом — адрес в `TEST_*_DSN` подменяется на выданный — и удаляются при
+любом исходе. Шаги `uses:` (checkout, setup-go) пропускаются: дерево уже здесь, а тулчейн
+закрепляет Makefile. Разбор YAML рассчитан ровно на формат наших файлов (отступы 2, 4, 6, 8); job
+с иным отступом не найдётся, и скрипт откажет явно.

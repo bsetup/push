@@ -24,7 +24,7 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 
 ## Стек
 
-- **Go** 1.26 (см. `go.mod`), сборка `CGO_ENABLED=0`, статический бинарь
+- **Go** 1.26, патч закреплён: `toolchain go1.26.9` в `go.mod` и `GOTOOLCHAIN` в Makefile; сборка `CGO_ENABLED=0`, статический бинарь
 - **HTTP**: стандартный `net/http`; у `[[listener]]` `WriteTimeout` не задаётся сознательно — он убьёт long-polling (у служебного слушателя он есть: long-polling там не живёт)
 - **WebSocket**: `github.com/coder/websocket` ([ADR-0016](docs/adr/0016-websocket-library.md))
 - **Wire**: `google.golang.org/protobuf`; кодогенерация — `make proto` (buf через `go run`, `protoc` в системе не нужен)
@@ -46,14 +46,19 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 |------|----------|
 | `make build` | Собрать `bin/bsetup-pushd` (статически, `CGO_ENABLED=0`) |
 | `make run` | Локальный запуск на `configs/dev.toml` |
-| `make test` | Тесты с `-race -count=1` |
+| `make test` | Тесты с `-race -count=1 -shuffle=on` |
 | `make test/cover` | Тесты + HTML-отчёт покрытия |
-| `make test/backends` | Тесты против живых redis/mysql/postgres (нужны DSN в окружении: `TEST_REDIS_DSN` и далее) |
+| `make test/backends` | Тесты против живых redis/mysql/postgres, пакеты по одному (нужны DSN в окружении: `TEST_REDIS_DSN` и далее) |
 | `make test/load` | Нагрузочный сценарий WebSocket (NFR-23); `BSPUSH_LOAD_CONNS`, `BSPUSH_LOAD_TRANSPORT=tcp\|pipe` |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` |
 | `make tidy` | `go mod tidy -v` |
-| `make audit` | `vet` + `lint` + `test` + `tidy -diff` — обязательно перед коммитом |
+| `make audit` | `vet` + `lint` + `test` + `filesize` + `auditskips` + `tidy -diff` — обязательно перед коммитом |
+| `make vuln` | `govulncheck` (нужна сеть, в `audit` не входит; ночной прогон CI) |
+| `make mutate` | Мутационная проверка: `MUTANTS=core\|transport\|sabotage`, `IDS="C06 R01"` |
+| `make build/harness` | Собрать харнессы `test/` (тег `harness`) |
+| `make lint/workflows` | `actionlint` по `.github/workflows` |
+| `make ci-local` | Повторить job'ы CI на временных контейнерах (`scripts/ci-local.sh`) |
 | `make proto` | Сгенерировать Go-код из `api/proto` |
 | `make build/linux` | Кросс-собрать статические бинари `linux/amd64` и `linux/arm64` в `dist/` |
 | `make package/deb` | Пакеты `.deb` для Debian 12 и 13, обе архитектуры (`PKG_VERSION` задаёт версию) |
