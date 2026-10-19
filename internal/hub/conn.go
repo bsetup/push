@@ -66,6 +66,10 @@ type Conn struct {
 	out    chan *pb.OutgoingMessage
 	done   chan struct{}
 
+	// binds — участие в приватных каналах, по одному на канал (alias.go).
+	// Собирается в Add до регистрации и дальше не меняется.
+	binds []binding
+
 	once   sync.Once
 	reason atomic.Int32
 }

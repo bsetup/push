@@ -57,6 +57,13 @@ type Hub struct {
 	buffer  int
 	metrics Metrics
 	log     *slog.Logger
+
+	// attachPause и detachPause — швы теста гонки псевдонимов (П4-03): зовутся
+	// вне блокировок между шагом карты псевдонимов и шагом списка соединений
+	// канала — у attach после объявления псевдонимов, у detach после снятия
+	// членства. В работе nil, и проверка на nil — вся их цена.
+	attachPause func()
+	detachPause func()
 }
 
 // key — ключ реестра. Арендатор входит в ключ, а не в отдельную карту:
@@ -69,11 +76,14 @@ type key struct {
 
 // shard — часть реестра под собственной блокировкой. conns хранит соединения
 // в порядке подключения: вытеснение по лимиту забирает самое старое, и
-// порядок — это его единственный источник (FR-35).
+// порядок — это его единственный источник (FR-35). alias и declared — карта
+// псевдонимов и счётчик их объявлений; живут в шарде публичного
+// идентификатора (alias.go, ADR-0038).
 type shard struct {
-	mu    sync.RWMutex
-	conns map[key][]*Conn
-	alias map[key]channel.ID
+	mu       sync.RWMutex
+	conns    map[key][]*Conn
+	alias    map[key]channel.ID
+	declared map[aliasRef]int
 }
 
 func New(o Options) *Hub {
@@ -90,6 +100,7 @@ func New(o Options) *Hub {
 	for i := range h.shards {
 		h.shards[i].conns = map[key][]*Conn{}
 		h.shards[i].alias = map[key]channel.ID{}
+		h.shards[i].declared = map[aliasRef]int{}
 	}
 	return h
 }
@@ -99,6 +110,10 @@ func New(o Options) *Hub {
 // публичной частью, и при превышении самая старая связь закрывается, а новое
 // соединение принимается всегда (FR-35). Нулевой лимит означает «не
 // проверять».
+//
+// Связь с приватным каналом у соединения одна, сколько бы элементов подписки
+// этот канал ни называли, — как во множестве соединений оригинала
+// (adapter.js:31-58): копии на элемент и вытеснения самого себя быть не может.
 func (h *Hub) Add(tenant string, refs []channel.Ref, maxPerChannel int) *Conn {
 	c := &Conn{
 		tenant: tenant,
@@ -106,15 +121,11 @@ func (h *Hub) Add(tenant string, refs []channel.Ref, maxPerChannel int) *Conn {
 		out:    make(chan *pb.OutgoingMessage, h.buffer),
 		done:   make(chan struct{}),
 	}
+	c.binds = bindingsOf(c.refs)
 
 	var evicted []*Conn
-	for _, ref := range c.refs {
-		if ref.Private.IsZero() {
-			// Подписка без приватной части невозможна: публичный
-			// идентификатор — псевдоним, транслировать его не во что.
-			continue
-		}
-		if victim := h.attach(c, ref, maxPerChannel); victim != nil {
+	for _, b := range c.binds {
+		if victim := h.attach(c, b, maxPerChannel); victim != nil {
 			evicted = append(evicted, victim)
 		}
 	}
@@ -127,28 +138,38 @@ func (h *Hub) Add(tenant string, refs []channel.Ref, maxPerChannel int) *Conn {
 	return c
 }
 
-// attach регистрирует соединение на одном канале подписки и возвращает
+// attach регистрирует соединение на одном приватном канале и возвращает
 // вытесненное лимитом соединение, если оно нашлось.
-func (h *Hub) attach(c *Conn, ref channel.Ref, maxPerChannel int) *Conn {
-	var victim *Conn
+//
+// Псевдонимы объявляются раньше членства в списке канала: так у всякого
+// соединения, которое уже видно в списке, объявление учтено, и снятие, идущее
+// следом, не опустит счётчик ниже настоящего (ADR-0038).
+func (h *Hub) attach(c *Conn, b binding, maxPerChannel int) *Conn {
+	for _, pub := range b.publics {
+		h.declare(c.tenant, pub, b.private)
+	}
+	if len(b.publics) > 0 && h.attachPause != nil {
+		h.attachPause()
+	}
 
-	sh := h.shardOf(ref.Private)
+	var victim *Conn
+	sh := h.shardOf(b.private)
 	sh.mu.Lock()
-	k := key{tenant: c.tenant, id: ref.Private}
+	k := key{tenant: c.tenant, id: b.private}
 	list := sh.conns[k]
 	list = append(list, c)
-	if ref.HasPublic && maxPerChannel > 0 && len(list) > maxPerChannel {
+	if len(b.publics) > 0 && maxPerChannel > 0 && len(list) > maxPerChannel {
 		victim = list[0]
 		list = slices.Delete(list, 0, 1)
 	}
 	sh.conns[k] = list
 	sh.mu.Unlock()
 
-	if ref.HasPublic {
-		ash := h.shardOf(ref.Public)
-		ash.mu.Lock()
-		ash.alias[key{tenant: c.tenant, id: ref.Public}] = ref.Private
-		ash.mu.Unlock()
+	if victim != nil {
+		// Членство вытесненного в этом канале снято здесь, под блокировкой
+		// шарда, — значит, здесь же снимаются и его объявления для канала:
+		// когда до него дойдёт drop, членства в канале у него уже не будет.
+		h.undeclareFor(victim, b.private)
 	}
 	return victim
 }
@@ -157,13 +178,11 @@ func (h *Hub) attach(c *Conn, ref channel.Ref, maxPerChannel int) *Conn {
 func (h *Hub) Remove(c *Conn) { h.drop(c, ReasonRemoved) }
 
 // drop снимает соединение со всех его каналов и закрывает его причиной r.
-// Повторный вызов безвреден: причину сохраняет первый.
+// Повторный вызов безвреден: причину сохраняет первый, а снимается только то
+// членство, которое ещё есть.
 func (h *Hub) drop(c *Conn, r Reason) {
-	for _, ref := range c.refs {
-		if ref.Private.IsZero() {
-			continue
-		}
-		h.detach(c, ref)
+	for _, b := range c.binds {
+		h.detach(c, b)
 	}
 	if !c.close(r) || r == ReasonRemoved {
 		return
@@ -175,36 +194,35 @@ func (h *Hub) drop(c *Conn, r Reason) {
 		slog.Int("code", int(r.Code())))
 }
 
-// detach снимает соединение с одного канала и освобождает запись карты
-// трансляции, если канал остался без подписчиков.
-func (h *Hub) detach(c *Conn, ref channel.Ref) {
-	sh := h.shardOf(ref.Private)
+// detach снимает соединение с одного приватного канала, а вместе с членством —
+// и его объявления псевдонимов для этого канала. Членства нет (соединение уже
+// вытеснено или снято) — снимать нечего: объявление живёт ровно столько же,
+// сколько членство, и счётчик не уходит вниз на повторном снятии.
+func (h *Hub) detach(c *Conn, b binding) {
+	sh := h.shardOf(b.private)
 	sh.mu.Lock()
-	k := key{tenant: c.tenant, id: ref.Private}
+	k := key{tenant: c.tenant, id: b.private}
 	list := sh.conns[k]
-	if i := slices.Index(list, c); i >= 0 {
+	i := slices.Index(list, c)
+	if i >= 0 {
 		list = slices.Delete(list, i, i+1)
-	}
-	empty := len(list) == 0
-	if empty {
-		delete(sh.conns, k)
-	} else {
-		sh.conns[k] = list
+		if len(list) == 0 {
+			delete(sh.conns, k)
+		} else {
+			sh.conns[k] = list
+		}
 	}
 	sh.mu.Unlock()
 
-	if !ref.HasPublic || !empty {
+	if i < 0 || len(b.publics) == 0 {
 		return
 	}
-	ak := key{tenant: c.tenant, id: ref.Public}
-	ash := h.shardOf(ref.Public)
-	ash.mu.Lock()
-	// Псевдоним мог быть переназначен другим соединением на другой приватный
-	// канал — тогда он не наш, и трогать его нельзя.
-	if ash.alias[ak] == ref.Private {
-		delete(ash.alias, ak)
+	if h.detachPause != nil {
+		h.detachPause()
 	}
-	ash.mu.Unlock()
+	for _, pub := range b.publics {
+		h.undeclare(c.tenant, pub, b.private)
+	}
 }
 
 // Channels — число каналов, у которых есть локальные подписчики. Считаются
