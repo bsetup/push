@@ -6,3 +6,4 @@ cover.out
 .DS_Store
 /dist/
 .idea/
+__pycache__/
