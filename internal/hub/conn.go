@@ -88,7 +88,8 @@ func (c *Conn) Reason() Reason { return Reason(c.reason.Load()) }
 // (FR-44).
 func (c *Conn) Tenant() string { return c.tenant }
 
-// Refs — каналы подписки в том же порядке, в каком их прислал клиент.
+// Refs — каналы подписки в том виде, в каком их получил Add: в порядке
+// клиента и без повторов — ядро убирает их раньше (ADR-0037).
 func (c *Conn) Refs() []channel.Ref { return c.refs }
 
 // close срабатывает единожды: повторное выбытие (снятие уже вытесненного

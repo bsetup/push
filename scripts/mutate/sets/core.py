@@ -32,7 +32,9 @@ add('P09-untrusted-sender-id-dropped', 'push', [[P+'publish.go', 'return &pb.Sen
 add('P10-channel-total-checked-only-at-end', 'push', [[P+'validate.go', '		if channels > total {\n			return nil, fmt.Errorf("%w: больше %d по всему батчу", ErrTooManyChannels, total)\n		}\n		cmds = append(cmds, cmd)\n	}\n	return cmds, nil', '		cmds = append(cmds, cmd)\n	}\n	if channels > total+1 {\n		return nil, fmt.Errorf("%w: больше %d по всему батчу", ErrTooManyChannels, total)\n	}\n	return cmds, nil']])
 add('P13-channel-limit-per-list-ignored', 'push', [[P+'validate.go', '	if len(list) > limit {', '	if len(list) > limit*2 {']])
 add('P11-ttlSeconds-negative-wraps', 'push', [[P+'core.go', '	case seconds <= 0:\n		return 0\n', '']])
-add('P12-subscribe-touch-skipped', 'push', [[P+'subscribe.go', '	c.touch(ctx, req.Tenant.ID, req.Refs)\n	return sub, nil', '	return sub, nil']])
+add('P12-subscribe-touch-skipped', 'push', [[P+'subscribe.go', '	c.touch(ctx, req.Tenant.ID, refs)\n	return sub, nil', '	return sub, nil']])
+add('P14-subscription-limit-ignored', 'push', [[P+'subscribe.go', 'if len(req.Refs) > limits.MaxChannelsPerRequest {', 'if len(req.Refs) > limits.MaxChannelsPerRequest*2 {']])
+add('P15-subscription-repeats-kept', 'push', [[P+'subscribe.go', '	refs := uniqueRefs(req.Refs)', '	refs := req.Refs']])
 R = 'internal/protocol/'
 add('R01-mid-high-nibble-9', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 >= 9 || c&0x0f > 9 {']])
 add('R02-mid-nibble-and', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 > 9 && c&0x0f > 9 {']])
@@ -42,11 +44,14 @@ add('R05-legacy-id-is-created', 'protocol', [[R+'legacy.go', 'strconv.FormatUint
 add('R06-4029-is-400', 'protocol', [[R+'codes.go', '	case CodeTooManyConnections:\n		return http.StatusTooManyRequests\n', '']])
 H = 'internal/hub/'
 add('H01-broadcast-break', 'hub', [[H+'broadcast.go', '		if !ok {\n			continue\n		}', '		if !ok {\n			break\n		}']])
-add('H02-evict-private-only-too', 'hub', [[H+'hub.go', 'if ref.HasPublic && maxPerChannel > 0 && len(list) > maxPerChannel {', 'if maxPerChannel > 0 && len(list) > maxPerChannel {']])
-add('H03-no-tenant-in-keys', 'hub', [[H+'hub.go', 'k := key{tenant: c.tenant, id: ref.Private}\n	list := sh.conns[k]\n	list = append(list, c)', 'k := key{id: ref.Private}\n	list := sh.conns[k]\n	list = append(list, c)'], [H+'broadcast.go', 'sh.conns[key{tenant: tenant, id: id}]', 'sh.conns[key{id: id}]']])
-add('H04-alias-no-tenant', 'hub', [[H+'hub.go', 'ash.alias[key{tenant: c.tenant, id: ref.Public}] = ref.Private', 'ash.alias[key{id: ref.Public}] = ref.Private'], [H+'broadcast.go', 'sh.alias[key{tenant: tenant, id: ref.Public}]', 'sh.alias[key{id: ref.Public}]']])
+add('H02-evict-private-only-too', 'hub', [[H+'hub.go', 'if len(b.publics) > 0 && maxPerChannel > 0 && len(list) > maxPerChannel {', 'if maxPerChannel > 0 && len(list) > maxPerChannel {']])
+add('H03-no-tenant-in-keys', 'hub', [[H+'hub.go', 'k := key{tenant: c.tenant, id: b.private}\n	list := sh.conns[k]\n	list = append(list, c)', 'k := key{id: b.private}\n	list := sh.conns[k]\n	list = append(list, c)'], [H+'broadcast.go', 'sh.conns[key{tenant: tenant, id: id}]', 'sh.conns[key{id: id}]']])
+add('H04-alias-no-tenant', 'hub', [[H+'alias.go', 'sh.alias[key{tenant: tenant, id: public}] = private', 'sh.alias[key{id: public}] = private'], [H+'broadcast.go', 'sh.alias[key{tenant: tenant, id: ref.Public}]', 'sh.alias[key{id: ref.Public}]']])
 add('H05-allbreak-dup', 'hub', [[H+'broadcast.go', '			if _, dup := seen[c]; dup {\n				continue', '			if _, dup := seen[c]; dup {\n				break']])
 add('H06-allbreak-nilmsg', 'hub', [[H+'broadcast.go', '			if msg == nil {\n				continue', '			if msg == nil {\n				break']])
+add('H07-alias-counter-ignored', 'hub', [[H+'alias.go', '	if n := sh.declared[r]; n > 1 {', '	if n := sh.declared[r]; n > 1 && false {']])
+add('H08-undeclare-without-membership', 'hub', [[H+'hub.go', '	if i < 0 || len(b.publics) == 0 {', '	if len(b.publics) == 0 {']])
+add('H09-membership-per-element', 'hub', [[H+'alias.go', '		i, seen := at[ref.Private]\n', '		i, seen := at[ref.Private]\n		seen = false\n']])
 T = 'internal/tenant/'
 add('T01-host-case-sensitive', 'tenant', [[T+'registry.go', 'if t := snap.byHost[strings.ToLower(host)]; t != nil {', 'if t := snap.byHost[host]; t != nil {']])
 add('T02-testkey-not-propagated', 'tenant', [[T+'registry.go', 't.verifier = v.WithTestKey(r.def.TestKey.Bytes())', 't.verifier = v']])
