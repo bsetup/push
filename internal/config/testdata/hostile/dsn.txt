@@ -5,6 +5,11 @@
 #
 # Формат строки: драйвер<TAB>dsn<TAB>секрет — подстрока, которой не должно
 # быть в выводе. Строки, начинающиеся с «#», и пустые пропускаются.
+#
+# Последние пять добавила рецензия шага 17: пароль начинается с «/», «?» или
+# «#» (или с цифр перед ними). url.Parse такую строку принимает — начало
+# пароля становится портом, хвост вместе с «@» и адресом уходит в путь, query
+# или фрагмент, — и пароль печатался целиком и в config, и в отказе драйвера.
 mysql	u:SECRETPW4@tcp(127.0.0.1:1)/db	SECRETPW4
 mysql	user:MYSQLSECRET2@tcp(127.0.0.1:1)/db	MYSQLSECRET2
 mysql	mysql://user:pa%zzMYSQLSECRET@127.0.0.1:1/db	MYSQLSECRET
@@ -21,3 +26,8 @@ postgres	postgres://user:pa/ss?PGSLASHSECRET@127.0.0.1:1/db	PGSLASHSECRET
 redis	redis://:pa%zzREDISSECRET@127.0.0.1:1/0	REDISSECRET
 redis	redis://:REDISSECRET2@127.0.0.1:1/0	REDISSECRET2
 redis	redis://default:REDISUSERSECRET@127.0.0.1:1/0	REDISUSERSECRET
+redis	redis://:/REDISLEADSLASHSECRET@127.0.0.1:1/0	REDISLEADSLASHSECRET
+redis	redis://:123/REDISDIGITSECRET@127.0.0.1:1/0	REDISDIGITSECRET
+postgres	postgres://user:/PGLEADSLASHSECRET@127.0.0.1:1/db	PGLEADSLASHSECRET
+postgres	postgres://user:12#PGFRAGSECRET@127.0.0.1:1/db	PGFRAGSECRET
+mysql	mysql://user:12?MYQUERYSECRET@127.0.0.1:1/db	MYQUERYSECRET

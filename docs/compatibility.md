@@ -68,8 +68,8 @@ WebSocket-апгрейд — исключение: путь сравнивает
 
 > **Отклонение ([ADR-0033](adr/0033-canonical-request-target.md)).** До сопоставления
 > request-target обязан быть путём в канонической форме: в части до первого `?` нет `%`, `\`, `//`
-> и сегментов `.` и `..`; absolute-form и authority-form тоже отказ, `OPTIONS *` идёт дальше и
-> получает `404`. Query не проверяется — `%2F` и `%3A` от `encodeURIComponent` в нём законны. Отказ
+> и сегментов `.` и `..`; absolute-form и authority-form тоже отказ, `OPTIONS *` идёт дальше и,
+> как у оригинала, получает `404` роутера. Query не проверяется — `%2F` и `%3A` от `encodeURIComponent` в нём законны. Отказ
 > — `400` с пустым телом, `Content-Type: text/plain` и `Access-Control-Allow-Origin: *` (так же и
 > CORS-preflight), у WebSocket-апгрейда — сырой `400`: `Bad Request` в `text/html` с
 > `Connection: close`, как `abortHandshake` библиотеки `ws`. Причина — nginx выбирает `location`

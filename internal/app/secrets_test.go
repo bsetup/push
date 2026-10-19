@@ -78,3 +78,35 @@ func TestDriverStartupErrorsQuoteNoFragmentOfPassword(t *testing.T) {
 		})
 	}
 }
+
+// Строка, где «@» оказался вне учётных данных, драйвер отвергает до разбора
+// своим разборщиком и постоянным текстом. Пароль, начатый «/», «?» или «#»
+// (или цифрами перед ними), url.Parse читает как порт и путь: go-redis
+// цитировал хвост пароля как путь или номер базы, pgx — как имя базы в отказе
+// подключения, а go-sql-driver получал от mysqlDSN склейку, граница пароля в
+// которой случайна. Отказ обязан называть причину — «не разобран», — а не
+// оказаться обычным «база недоступна» с тем, что драйвер успел понять.
+func TestDriverRefusesDSNWithAtOutsideUserinfo(t *testing.T) {
+	deps := driverDeps{Limits: runConfig(t, "127.0.0.1:0").Limits, Metrics: stats.NewMetrics(), Logger: discardLogger()}
+	forms := []struct{ driver, dsn, secret string }{
+		{"mysql", "mysql://user:/MYATSECRET@127.0.0.1:1/db", "MYATSECRET"},
+		{"mysql", "mysql://user:12#MYATSECRET@127.0.0.1:1/db", "MYATSECRET"},
+		{"postgres", "postgres://user:/PGATSECRET@127.0.0.1:1/db", "PGATSECRET"},
+		{"postgres", "postgres://user:12?PGATSECRET@127.0.0.1:1/db", "PGATSECRET"},
+		{"redis", "redis://:/RDATSECRET@127.0.0.1:1/0", "RDATSECRET"},
+		{"redis", "redis://:12#RDATSECRET@127.0.0.1:1/0", "RDATSECRET"},
+	}
+
+	for _, f := range forms {
+		t.Run(f.dsn, func(t *testing.T) {
+			st, err := build(context.Background(), "store", storeFactories, config.Driver{Name: f.driver, DSN: f.dsn}, deps)
+			if err == nil {
+				_ = st.Close()
+			}
+
+			require.Errorf(t, err, "строка с «@» вне учётных данных обязана отвергаться при сборке драйвера %s", f.driver)
+			assert.Containsf(t, err.Error(), "не разобран", "отказ обязан называть причину: %v", err)
+			assert.NotContainsf(t, err.Error(), f.secret, "отказ не цитирует пароль: %v", err)
+		})
+	}
+}

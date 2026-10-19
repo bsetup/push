@@ -126,13 +126,18 @@ func listenerTLS(cfg config.TLS) (*tls.Config, error) {
 // server.shutdown_timeout. Он и стоит первым параметром, хотя не является
 // контекстом самого вызова: линтер требует такого порядка, а второго контекста
 // у функции нет.
+//
+// Общий обработчик «OPTIONS *» выключен: иначе net/http отвечает на такой
+// запрос 200 сам, не показывая его роутеру, а оригинал отдаёт его своему
+// роутеру и получает 404 (routing.js:258-269; ADR-0033).
 func newServer(requests context.Context, cfg config.Server, logger *slog.Logger, handler http.Handler) *http.Server {
 	return &http.Server{
-		Handler:           handler,
-		BaseContext:       func(net.Listener) context.Context { return requests },
-		ReadHeaderTimeout: cfg.ReadHeaderTimeout.Duration(),
-		IdleTimeout:       cfg.IdleTimeout.Duration(),
-		MaxHeaderBytes:    cfg.MaxHeaderBytes,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
+		Handler:                      handler,
+		DisableGeneralOptionsHandler: true,
+		BaseContext:                  func(net.Listener) context.Context { return requests },
+		ReadHeaderTimeout:            cfg.ReadHeaderTimeout.Duration(),
+		IdleTimeout:                  cfg.IdleTimeout.Duration(),
+		MaxHeaderBytes:               cfg.MaxHeaderBytes,
+		ErrorLog:                     slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
 }

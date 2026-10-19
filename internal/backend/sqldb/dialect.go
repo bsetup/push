@@ -91,7 +91,7 @@ var postgresDialect = dialect{
 	name:      DriverPostgres,
 	driver:    "pgx",
 	bind:      bindDollar,
-	normalize: func(dsn string) (string, error) { return dsn, nil },
+	normalize: postgresDSN,
 	greatest:  "GREATEST",
 	clock:     "CAST(EXTRACT(EPOCH FROM now()) AS BIGINT)",
 	returning: true,
@@ -154,7 +154,7 @@ func mysqlDSN(dsn string) (string, error) {
 	}
 
 	u, err := url.Parse(dsn)
-	if err != nil {
+	if err != nil || atOutsideUserinfo(u) {
 		// Ни строка, ни ошибка разбора в текст отказа не попадают: *url.Error
 		// цитирует строку целиком, а и его Err — её фрагмент (`invalid port
 		// ":pa" after host` — это начало пароля с «/»). Отказ уходит в
@@ -188,4 +188,30 @@ func mysqlDSN(dsn string) (string, error) {
 func errUnparsedDSN(driver string) error {
 	return fmt.Errorf("sqldb: строка подключения %s не разобрана; символы «/ ? # @ %%» в пароле URL "+
 		"записываются как %%2F %%3F %%23 %%40 %%25", driver)
+}
+
+// postgresDSN пропускает строку к pgx как есть, кроме одного случая: URL, в
+// котором «@» стоит вне учётных данных. pgx разбирает такую строку успешно —
+// пароль, начатый «/», становится путём, — и в отказе подключения печатает
+// хвост пароля как имя базы (`database=<хвост>@…`). Строки, которых url.Parse
+// не принимает, остаются pgx: его отказ разбора подменяется в Open, а
+// многоадресные URL, которые pgx понимает, а url.Parse — нет, отвергать
+// нельзя.
+func postgresDSN(dsn string) (string, error) {
+	if !strings.Contains(dsn, "://") {
+		return dsn, nil
+	}
+	if u, err := url.Parse(dsn); err == nil && atOutsideUserinfo(u) {
+		return "", errUnparsedDSN(DriverPostgres)
+	}
+	return dsn, nil
+}
+
+// atOutsideUserinfo отвечает, оказался ли «@» вне учётных данных — в пути,
+// query или фрагменте. Так url.Parse читает пароль, начатый «/», «?» или «#»
+// (или цифрами перед ними): начало пароля — порт, остальное вместе с «@» и
+// адресом — путь (mysql://u:/секрет@host/db). Граница пароля в такой строке не
+// там, где её видит разбор, и любой текст о ней цитировал бы пароль.
+func atOutsideUserinfo(u *url.URL) bool {
+	return strings.Contains(u.Path+u.RawQuery+u.Fragment, "@")
 }

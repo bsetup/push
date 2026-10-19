@@ -1,7 +1,10 @@
 package app
 
 import (
+	"bufio"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"os"
@@ -308,4 +311,36 @@ func contains(list []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// «OPTIONS *» доходит до роутера и получает его 404 — text/plain и разрешающий
+// заголовок CORS, — как у оригинала: Node отдаёт такой запрос обработчику
+// request, Router.match("OPTIONS", "*") не находит маршрута, и
+// routing.processRequest отвечает 404 (routing.js:258-269). net/http по
+// умолчанию перехватывает «OPTIONS *» своим обработчиком и отвечает 200, не
+// показывая запрос роутеру; рекордер этого не видит — проверка на живом
+// слушателе (ADR-0033).
+func TestListenerAnswersOptionsStarWithRouterNotFound(t *testing.T) {
+	out := &syncBuffer{}
+	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), nil, out)
+	defer func() { cancel(); _ = waitDone(t, done) }()
+	waitStarted(t, out)
+	listeners := logRecords(t, out.String(), "слушатель поднят")
+	require.Lenf(t, listeners, 1, "слушатель один, лог: %q", out.String())
+	address, _ := listeners[0]["address"].(string)
+
+	conn, err := net.Dial("tcp", address)
+	require.NoErrorf(t, err, "подключение к слушателю %s", address)
+	defer func() { _ = conn.Close() }()
+	require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+	_, err = io.WriteString(conn, "OPTIONS * HTTP/1.1\r\nHost: portal.example\r\nConnection: close\r\n\r\n")
+	require.NoErrorf(t, err, "запрос уходит")
+
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	require.NoErrorf(t, err, "ответ читается")
+	require.NoError(t, resp.Body.Close())
+
+	assert.Equalf(t, http.StatusNotFound, resp.StatusCode, "OPTIONS * — запрос без маршрута, как у оригинала")
+	assert.Equalf(t, "text/plain", resp.Header.Get("Content-Type"), "ответ — 404 роутера, а не net/http")
+	assert.Equalf(t, "*", resp.Header.Get("Access-Control-Allow-Origin"), "404 роутера несёт CORS")
 }

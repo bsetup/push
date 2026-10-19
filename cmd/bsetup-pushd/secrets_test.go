@@ -61,6 +61,6 @@ func auditDSN(t *testing.T) []auditForm {
 		require.Lenf(t, f, 3, "строка набора — драйвер, DSN и секрет через табуляцию: %q", line)
 		out = append(out, auditForm{driver: f[0], dsn: f[1], secret: f[2]})
 	}
-	require.Lenf(t, out, 16, "в наборе аудита шестнадцать форм DSN")
+	require.Lenf(t, out, 21, "в наборе аудита двадцать одна форма DSN")
 	return out
 }

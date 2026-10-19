@@ -37,6 +37,8 @@ func TestRedactDSNHidesPassword(t *testing.T) {
 		{"postgres незакрытая кавычка", "host=db password='s3cr3t dbname=push", "[скрыто]"},
 		{"postgres URL с косой и вопросом в пароле", "postgres://bs:pa/ss?s3cr3t@db:5432/push", "[скрыто]"},
 		{"redis с битым процентом в пароле", "redis://:pa%zzs3cr3t@db:6379/0", "[скрыто]"},
+		{"redis с паролем, начатым косой", "redis://:/s3cr3t@db:6379/0", "[скрыто]"},
+		{"postgres с цифрами и решёткой в начале пароля", "postgres://bs:12#s3cr3t@db:5432/push", "[скрыто]"},
 		{"учётные данные без схемы и не в нотации mysql", "bs:s3cr3t@db:3306/push", "[скрыто]"},
 		{"путь к файлу sqlite", "/var/lib/bsetup-pushd/push.db", "/var/lib/bsetup-pushd/push.db"},
 		{"sqlite с параметрами", "file:./data/push.db?_pragma=busy_timeout(5000)", "file:./data/push.db?_pragma=busy_timeout(5000)"},
@@ -69,7 +71,7 @@ func TestRedactDSNKeepsAddressReadable(t *testing.T) {
 type auditDSN struct{ driver, dsn, secret string }
 
 // readAuditDSN читает формы DSN с паролем, собранные аудитом П3, П8 и V3
-// (testdata/hostile/dsn.txt): шестнадцать строк, каждая — драйвер, строка и
+// (testdata/hostile/dsn.txt): двадцать одна строка, каждая — драйвер, строка и
 // секрет через табуляцию.
 func readAuditDSN(t *testing.T) []auditDSN {
 	t.Helper()
@@ -84,7 +86,7 @@ func readAuditDSN(t *testing.T) []auditDSN {
 		require.Lenf(t, f, 3, "строка набора — драйвер, DSN и секрет через табуляцию: %q", line)
 		out = append(out, auditDSN{driver: f[0], dsn: f[1], secret: f[2]})
 	}
-	require.Lenf(t, out, 16, "в наборе аудита шестнадцать форм DSN")
+	require.Lenf(t, out, 21, "в наборе аудита двадцать одна форма DSN")
 	return out
 }
 
