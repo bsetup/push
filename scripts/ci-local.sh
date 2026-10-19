@@ -85,10 +85,14 @@ start_services() {
       done
       docker exec "$c" sh -c "$health" >/dev/null 2>&1 || { echo "ci-local: $name не готов: $health" >&2; exit 1; }
     fi
-    for p in $(printf '%s\n' "$svc" | sed -n -E 's/^ +- [0-9]+:([0-9]+)$/\1/p'); do
-      host_port=$(docker port "$c" "$p/tcp" | head -1)
-      remap+=("127.0.0.1:$p=$host_port")
-    done
+    # Ключ подмены — порт хоста из workflow, а не порт контейнера: два
+    # сервиса одного образа (redis и redis-lru) слушают внутри один и тот же
+    # порт, а в TEST_*_DSN различаются портом хоста.
+    while read -r hp cp; do
+      [ -n "$hp" ] || continue
+      host_port=$(docker port "$c" "$cp/tcp" | head -1)
+      remap+=("127.0.0.1:$hp=$host_port")
+    done < <(printf '%s\n' "$svc" | sed -n -E 's/^ +- ([0-9]+):([0-9]+)$/\1 \2/p')
   done
 }
 

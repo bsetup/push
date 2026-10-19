@@ -29,7 +29,10 @@ func (s *Store) bumpStatement() string {
 
 // NextID выдаёт очередной идентификатор арендатора (ADR-0002).
 func (s *Store) NextID(ctx context.Context, tenant string) (protocol.MessageID, error) {
-	ctx, cancel := s.db.op(ctx)
+	ctx, cancel, err := s.begin(ctx)
+	if err != nil {
+		return protocol.MessageID{}, err
+	}
 	defer cancel()
 
 	sec, counter, err := s.bumpCounter(ctx, tenant)

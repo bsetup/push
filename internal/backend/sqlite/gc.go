@@ -25,6 +25,15 @@ import (
 func (s *Store) CollectGarbage(ctx context.Context) (int, error) {
 	now := s.now()
 
+	// Сборщик пишет в тот же файл, что и публикации, и встаёт в ту же
+	// очередь записи. Срока у него нет: большая история чистится дольше
+	// store.op_timeout, а публикации ждут очереди в пределах своего.
+	release, err := s.write(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("сборка мусора: %w", err)
+	}
+	defer release()
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("сборка мусора: %w", err)

@@ -29,9 +29,6 @@ import (
 func (s *Store) Since(
 	ctx context.Context, tenant string, rcpt []channel.Ref, cursor protocol.MessageID,
 ) ([]*pb.OutgoingMessage, error) {
-	ctx, cancel := s.pool.op(ctx)
-	defer cancel()
-
 	keys, err := indexKeys(rcpt)
 	if err != nil {
 		return nil, err
@@ -39,6 +36,11 @@ func (s *Store) Since(
 	if len(keys) == 0 {
 		return nil, nil
 	}
+	ctx, cancel, err := s.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
 
 	// Курсор — исключающая нижняя граница: сам он клиенту второй раз не
 	// приходит (FR-14). Нулевой курсор означает «с начала истории», и в
@@ -156,9 +158,6 @@ func (s *Store) bodies(ctx context.Context, tenant string, ids []string) (map[st
 // указывающий на уже протухшее сообщение, работает и дальше, потому что
 // докачка идёт по mid, а не по позиции.
 func (s *Store) LastID(ctx context.Context, tenant string, rcpt []channel.Ref) (protocol.MessageID, error) {
-	ctx, cancel := s.pool.op(ctx)
-	defer cancel()
-
 	keys, err := indexKeys(rcpt)
 	if err != nil {
 		return protocol.MessageID{}, err
@@ -166,6 +165,11 @@ func (s *Store) LastID(ctx context.Context, tenant string, rcpt []channel.Ref) (
 	if len(keys) == 0 {
 		return protocol.MessageID{}, nil
 	}
+	ctx, cancel, err := s.begin(ctx)
+	if err != nil {
+		return protocol.MessageID{}, err
+	}
+	defer cancel()
 
 	pipe := s.client.Pipeline()
 	cmds := make([]*goredis.StringSliceCmd, len(keys))

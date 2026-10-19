@@ -11,7 +11,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"log/slog"
 	"math"
 	"net/url"
 	"os"
@@ -21,37 +20,6 @@ import (
 
 	_ "modernc.org/sqlite" // драйвер database/sql регистрируется под именем "sqlite"
 )
-
-const (
-	// maxPerKey и maxTotal — пределы докачки (FR-30): не более ста сообщений
-	// на ключ индекса и не более двухсот суммарно. В оригинале оба зашиты в
-	// код, и у нас они тоже не настраиваются. Числа принадлежат контракту
-	// порта, а не драйверу: каждая реализация объявляет их у себя, а
-	// совпадение держит общий контрактный набор тестов (NFR-10).
-	maxPerKey = 100
-	maxTotal  = 200
-
-	// defaultTTL — умолчание обоих горизонтов (FR-33). Нулевое значение в
-	// Options означает «не задано»: горизонт в ноль секунд протухал бы всё
-	// сразу.
-	defaultTTL = 24 * time.Hour
-)
-
-// Options — параметры драйвера. Часы вынесены полем потому, что состав mid
-// завязан на время хранилища (ADR-0002): у sqlite база живёт внутри процесса,
-// поэтому часы процесса и есть часы файла базы.
-type Options struct {
-	MessageTTL time.Duration
-	ChannelTTL time.Duration
-
-	// OpTimeout и MaxOpenConns — store.op_timeout и store.max_open_conns.
-	// Ноль — умолчание.
-	OpTimeout    time.Duration
-	MaxOpenConns int
-
-	Now    func() time.Time
-	Logger *slog.Logger
-}
 
 // Pool — срок одной операции и предел пула соединений с файлом базы
 // (store.op_timeout, store.max_open_conns). Ноль — умолчание.
@@ -76,67 +44,6 @@ func (p Pool) withDefaults() Pool {
 		p.MaxOpenConns = defaultMaxOpenConns
 	}
 	return p
-}
-
-// Store — история сообщений в файле SQLite.
-type Store struct {
-	db                *sql.DB
-	pool              Pool
-	now               func() time.Time
-	messageTTL        time.Duration
-	channelTTL        time.Duration
-	messageTTLSeconds uint32
-	log               *slog.Logger
-}
-
-// NewStore открывает файл базы и приводит схему к актуальной.
-func NewStore(ctx context.Context, dsn string, o Options) (*Store, error) {
-	db, err := Open(ctx, dsn, Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns})
-	if err != nil {
-		return nil, err
-	}
-	if err := Migrate(ctx, db, componentStore, storeSteps); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-
-	s := &Store{
-		db:         db,
-		pool:       Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns}.withDefaults(),
-		now:        o.Now,
-		messageTTL: o.MessageTTL,
-		channelTTL: o.ChannelTTL,
-		log:        o.Logger,
-	}
-	if s.now == nil {
-		s.now = time.Now
-	}
-	if s.messageTTL <= 0 {
-		s.messageTTL = defaultTTL
-	}
-	if s.channelTTL <= 0 {
-		s.channelTTL = defaultTTL
-	}
-	if s.log == nil {
-		s.log = slog.Default()
-	}
-	s.messageTTLSeconds = ttlSeconds(s.messageTTL)
-	return s, nil
-}
-
-func (s *Store) Close() error { return s.db.Close() }
-
-// Ping отвечает на вопрос /readyz о доступности порта: спрашивается сама база,
-// а не драйвер, — иначе отобранный файл остался бы «доступным» (NFR-17).
-func (s *Store) Ping(ctx context.Context) error {
-	ctx, cancel := s.op(ctx)
-	defer cancel()
-	return s.db.PingContext(ctx)
-}
-
-// op ограничивает одну операцию порта сроком store.op_timeout.
-func (s *Store) op(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(ctx, s.pool.OpTimeout)
 }
 
 // Open открывает базу по строке подключения из конфигурации, дополняя её
@@ -193,6 +100,9 @@ func ensureDir(path string) error {
 var defaultPragmas = []string{
 	"journal_mode(WAL)",
 	"synchronous(NORMAL)",
+	// Журнал WAL после контрольной точки обрезается до этого размера, а не
+	// остаётся на диске таким, каким его раздуло пиковой нагрузкой (П5-11).
+	"journal_size_limit(67108864)",
 }
 
 // withDefaults дополняет строку подключения умолчаниями. busy_timeout равен

@@ -34,7 +34,7 @@ func TestOperationsOnFrozenRedisFailWithinOpTimeout(t *testing.T) {
 	bus, err := NewBus(BusOptions{DSN: px.dsn(), Origin: "host-a-1-a", KeyPrefix: prefix, OpTimeout: opTimeout})
 	require.NoErrorf(t, err, "шина обязана собираться")
 	t.Cleanup(func() { _ = bus.Close() })
-	st, err := NewStore(StoreOptions{DSN: px.dsn(), KeyPrefix: prefix, OpTimeout: opTimeout})
+	st, err := NewStore(t.Context(), StoreOptions{DSN: px.dsn(), KeyPrefix: prefix, OpTimeout: opTimeout})
 	require.NoErrorf(t, err, "хранилище обязано собираться")
 	t.Cleanup(func() { _ = st.Close() })
 	pr, err := NewPresence(PresenceOptions{DSN: px.dsn(), KeyPrefix: prefix, OpTimeout: opTimeout})

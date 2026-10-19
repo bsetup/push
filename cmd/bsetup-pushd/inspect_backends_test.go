@@ -125,7 +125,7 @@ func seedLiveStore(t *testing.T, driver, dsn string, rcpt []channel.Ref, body st
 			MessageTTL: 24 * time.Hour, ChannelTTL: 24 * time.Hour,
 		})
 	case "redis":
-		st, err = redis.NewStore(redis.StoreOptions{
+		st, err = redis.NewStore(t.Context(), redis.StoreOptions{
 			DSN: dsn, MessageTTL: 24 * time.Hour, ChannelTTL: 24 * time.Hour,
 		})
 	default:

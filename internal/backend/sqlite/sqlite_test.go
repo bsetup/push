@@ -178,3 +178,30 @@ func TestStorePoolIsBounded(t *testing.T) {
 		assert.Equalf(t, want, got, "max_open_conns = %d обязан давать предел пула %d", set, want)
 	}
 }
+
+// Журнал WAL после контрольной точки обрезается до 64 МиБ, а не остаётся
+// таким, каким его раздуло пиковой нагрузкой; заданное оператором значение
+// не переопределяется (П5-11).
+func TestJournalSizeIsLimitedByDefault(t *testing.T) {
+	for dsn, want := range map[string]int64{
+		"store.db": 64 << 20,
+		"store.db?_pragma=journal_size_limit(1000)": 1000,
+	} {
+		db, err := Open(t.Context(), filepath.Join(t.TempDir(), dsn), Pool{})
+		require.NoErrorf(t, err, "база %q обязана открываться", dsn)
+		var got int64
+		require.NoErrorf(t, db.QueryRowContext(t.Context(), `PRAGMA journal_size_limit`).Scan(&got),
+			"journal_size_limit обязан читаться")
+		require.NoError(t, db.Close())
+		assert.Equalf(t, want, got, "journal_size_limit у %q", dsn)
+	}
+}
+
+// Флаг проверки целостности — наш, а не драйвера SQLite: неразборчивое
+// значение — отказ, а не молча выбранное умолчание.
+func TestQuickCheckFlagRejectsUnknownValue(t *testing.T) {
+	_, err := NewStore(t.Context(), filepath.Join(t.TempDir(), "store.db")+"?_quick_check=maybe", Options{})
+
+	require.Errorf(t, err, "неизвестное значение _quick_check обязано отвергаться")
+	assert.ErrorContainsf(t, err, "_quick_check", "отказ обязан называть параметр: %v", err)
+}

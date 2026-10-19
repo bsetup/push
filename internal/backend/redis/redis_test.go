@@ -109,7 +109,7 @@ func (b *logBuffer) has(msg string) bool {
 func TestDriversReportAvailabilityOfLiveServer(t *testing.T) {
 	dsn := requireDSN(t)
 
-	store, err := NewStore(StoreOptions{DSN: dsn, KeyPrefix: testPrefix(t)})
+	store, err := NewStore(t.Context(), StoreOptions{DSN: dsn, KeyPrefix: testPrefix(t)})
 	require.NoErrorf(t, err, "хранилище обязано открываться на живом Redis")
 	t.Cleanup(func() { _ = store.Close() })
 	bus, err := NewBus(BusOptions{DSN: dsn, KeyPrefix: testPrefix(t)})
@@ -125,7 +125,7 @@ func TestDriversReportAvailabilityOfLiveServer(t *testing.T) {
 
 	// Закрытый клиент проверяется на отдельном экземпляре: закрыть тот, что
 	// уберёт t.Cleanup, значит закрыть его дважды.
-	closed, err := NewStore(StoreOptions{DSN: dsn, KeyPrefix: testPrefix(t)})
+	closed, err := NewStore(t.Context(), StoreOptions{DSN: dsn, KeyPrefix: testPrefix(t)})
 	require.NoErrorf(t, err, "второе хранилище обязано открываться")
 	require.NoError(t, closed.Close())
 	require.Errorf(t, closed.Ping(t.Context()), "закрытый клиент доступным считаться не может")

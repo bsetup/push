@@ -27,7 +27,7 @@ func TestStoreSatisfiesPortContract(t *testing.T) {
 
 	storetest.Run(t, func(t *testing.T, o storetest.Options) storetest.Store {
 		prefix := testPrefix(t) + ":" + strconv.FormatInt(seq.Add(1), 10)
-		st, err := NewStore(StoreOptions{
+		st, err := NewStore(t.Context(), StoreOptions{
 			DSN:        requireDSN(t),
 			KeyPrefix:  prefix,
 			Now:        o.Now,
@@ -48,7 +48,7 @@ func TestStoreSatisfiesPortContract(t *testing.T) {
 func TestCollectGarbageTrimsIndexOfActiveChannel(t *testing.T) {
 	clock := &fixedClock{at: time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)}
 	prefix := testPrefix(t)
-	st, err := NewStore(StoreOptions{
+	st, err := NewStore(t.Context(), StoreOptions{
 		DSN:        requireDSN(t),
 		KeyPrefix:  prefix,
 		Now:        clock.Now,
@@ -89,7 +89,7 @@ func TestCollectGarbageTrimsIndexOfActiveChannel(t *testing.T) {
 func TestAppendSetsJanitorTTL(t *testing.T) {
 	clock := &fixedClock{at: time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)}
 	prefix := testPrefix(t)
-	st, err := NewStore(StoreOptions{
+	st, err := NewStore(t.Context(), StoreOptions{
 		DSN:        requireDSN(t),
 		KeyPrefix:  prefix,
 		Now:        clock.Now,
@@ -161,7 +161,7 @@ func (c *fixedClock) advance(d time.Duration) {
 // — тот, где поле пусто, — не исполнялся бы ни разу.
 func TestNextIDTakesSecondFromRedisClock(t *testing.T) {
 	prefix := testPrefix(t)
-	st, err := NewStore(StoreOptions{DSN: requireDSN(t), KeyPrefix: prefix})
+	st, err := NewStore(t.Context(), StoreOptions{DSN: requireDSN(t), KeyPrefix: prefix})
 	require.NoError(t, err)
 	t.Cleanup(func() { dropKeys(t, prefix) })
 	t.Cleanup(func() { require.NoError(t, st.Close()) })

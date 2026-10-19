@@ -143,16 +143,25 @@ func TestCollectGarbageOnLargeHistory(t *testing.T) {
 // каждая такая публикация теряется для истории (П5-11; аудит П5 мерил
 // задержки до 4,85 с).
 func TestConcurrentWritersOnOnePoolNeverStarve(t *testing.T) {
-	t.Skip("шаг 18: П5-11")
 	st := openStress(t, filepath.Join(t.TempDir(), "store.db"), nil)
 
 	storestress.Fill(t, st, "portal", 10_000, 1_000, 4, 86400, 0)
 }
 
+// Писатели одного процесса не встречаются внутри SQLite вовсе: запись ждёт
+// очереди процесса, а не обработчика занятости. Чтобы встреча была видна
+// сразу, busy_timeout здесь — 20 мс: два писателя, столкнувшиеся на
+// блокировке файла, получили бы SQLITE_BUSY почти на каждой публикации, а с
+// очередью не получают ни разу (П5-11).
+func TestWritersOfOnePoolNeverMeetInsideSQLite(t *testing.T) {
+	st := openStress(t, filepath.Join(t.TempDir(), "store.db")+"?_pragma=busy_timeout(20)", nil)
+
+	storestress.Fill(t, st, "portal", 2000, 100, 8, 86400, 0)
+}
+
 // Файл, в который процесс не может писать, — отказ при старте, а не сервер,
 // который отвечает /readyz и теряет каждую публикацию (П5-10).
 func TestReadOnlyDatabaseFailsAtStartup(t *testing.T) {
-	t.Skip("шаг 18: П5-10")
 	if os.Geteuid() == 0 {
 		t.Skip("под root права файла запись не ограничивают")
 	}
@@ -176,7 +185,44 @@ func TestReadOnlyDatabaseFailsAtStartup(t *testing.T) {
 // Испорченные страницы в середине базы — отказ при старте, а не сервер,
 // который стартует и отказывает потом на чтении истории (П5-10).
 func TestCorruptedPagesFailAtStartup(t *testing.T) {
-	t.Skip("шаг 18: П5-10")
+	path := corruptedDatabase(t)
+
+	st, err := NewStore(t.Context(), path, Options{})
+	if err == nil {
+		_ = st.Close()
+	}
+
+	require.Errorf(t, err, "база с испорченными страницами обязана отвергаться при старте")
+	assert.ErrorContainsf(t, err, "повреждена", "отказ обязан называть причину: %v", err)
+}
+
+// quick_check читает базу целиком, поэтому сам он идёт только у небольшого
+// файла — иначе старт большой базы длился бы дольше TimeoutStartSec, — а
+// флаг _quick_check в строке подключения включает его всегда или выключает
+// совсем (П5-10).
+func TestQuickCheckRunsBySizeOrByFlag(t *testing.T) {
+	path := corruptedDatabase(t)
+	start := func(dsn string) error {
+		st, err := NewStore(t.Context(), dsn, Options{})
+		if err == nil {
+			_ = st.Close()
+		}
+		return err
+	}
+
+	require.NoErrorf(t, start(path+"?_quick_check=0"), "_quick_check=0 выключает проверку целостности")
+
+	saved := quickCheckLimit
+	quickCheckLimit = 1024
+	t.Cleanup(func() { quickCheckLimit = saved })
+	require.NoErrorf(t, start(path), "файл больше предела без флага при старте не проверяется")
+	require.Errorf(t, start(path+"?_quick_check=1"), "_quick_check=1 проверяет файл любого размера")
+}
+
+// corruptedDatabase — файл базы с историей и испорченными страницами в
+// середине.
+func corruptedDatabase(t *testing.T) string {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "corrupt.db")
 	st, err := NewStore(t.Context(), path, Options{})
 	require.NoErrorf(t, err, "база обязана заводиться")
@@ -186,22 +232,16 @@ func TestCorruptedPagesFailAtStartup(t *testing.T) {
 	}
 	_, err = st.db.ExecContext(t.Context(), "PRAGMA wal_checkpoint(TRUNCATE)")
 	require.NoErrorf(t, err, "журнал WAL обязан сливаться в файл")
-	require.NoError(t, st.Close())
+	require.NoErrorf(t, st.Close(), "база обязана закрываться")
 
 	f, err := os.OpenFile(path, os.O_RDWR, 0) //nolint:gosec // G304: путь из t.TempDir
-	require.NoError(t, err)
+	require.NoErrorf(t, err, "файл базы обязан открываться на запись")
 	fi, err := f.Stat()
-	require.NoError(t, err)
+	require.NoErrorf(t, err, "размер файла базы обязан читаться")
 	_, err = f.WriteAt([]byte(strings.Repeat("\xde\xad", 2048)), fi.Size()/2)
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-
-	st, err = NewStore(t.Context(), path, Options{})
-	if err == nil {
-		_ = st.Close()
-	}
-
-	require.Errorf(t, err, "база с испорченными страницами обязана отвергаться при старте")
+	require.NoErrorf(t, err, "порча страниц обязана записываться")
+	require.NoErrorf(t, f.Close(), "файл базы обязан закрываться")
+	return path
 }
 
 // Файл, который вовсе не база sqlite, отвергается при старте уже сейчас:

@@ -33,7 +33,7 @@ func openStress(t *testing.T, o StoreOptions) *Store {
 	if o.KeyPrefix == "" {
 		o.KeyPrefix = testPrefix(t)
 	}
-	st, err := NewStore(o)
+	st, err := NewStore(t.Context(), o)
 	require.NoErrorf(t, err, "хранилище redis обязано собираться")
 	prefix := o.KeyPrefix
 	t.Cleanup(func() { dropKeys(t, prefix) })
@@ -93,13 +93,12 @@ func TestNextIDSurvivesScriptFlush(t *testing.T) {
 // политику на общем тестовом Redis переключать нельзя, соседние пакеты
 // работают с ним одновременно.
 func TestStoreRefusesEvictingMaxmemoryPolicy(t *testing.T) {
-	t.Skip("шаг 18: П5-05")
 	dsn := os.Getenv("TEST_REDIS_LRU_DSN")
 	if dsn == "" {
 		t.Skip("TEST_REDIS_LRU_DSN не задан: нужен Redis с maxmemory-policy allkeys-lru")
 	}
 
-	st, err := NewStore(StoreOptions{DSN: dsn, KeyPrefix: testPrefix(t)})
+	st, err := NewStore(t.Context(), StoreOptions{DSN: dsn, KeyPrefix: testPrefix(t)})
 	if err == nil {
 		err = st.Ping(t.Context())
 		_ = st.Close()

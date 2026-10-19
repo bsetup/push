@@ -18,18 +18,20 @@ import (
 // Append сохраняет тело и ссылки на него одной транзакцией: индекс без тела
 // или тело без индекса были бы наполовину записанной публикацией.
 func (s *Store) Append(ctx context.Context, tenant string, msg *pb.OutgoingMessage, rcpt []channel.Ref) error {
-	ctx, cancel := s.pool.op(ctx)
-	defer cancel()
-
 	if msg == nil {
 		return errors.New("сообщение не задано")
 	}
 	// Два тихих выхода, воспроизводящих оригинал: эфемерное сообщение
 	// (expiry = 0, FR-28) и публикация без получателей не пишут ничего и не
-	// считаются ошибкой.
+	// считаются ошибкой — и Redis для них не нужен вовсе.
 	if msg.GetExpiry() == 0 || len(rcpt) == 0 {
 		return nil
 	}
+	ctx, cancel, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer cancel()
 
 	id, err := protocol.MessageIDFromBytes(msg.GetId())
 	if err != nil {

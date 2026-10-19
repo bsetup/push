@@ -33,6 +33,13 @@ const gcBatch = 500
 // здесь роль уборщика — он подчищает за процессом, который сборку мусора не
 // выполнил вовсе.
 func (s *Store) CollectGarbage(ctx context.Context) (int, error) {
+	// Политика вытеснения — раньше сборки: на Redis, который был недоступен
+	// при старте, она ещё не проверена.
+	_, cancel, err := s.begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("сборка мусора: %w", err)
+	}
+	cancel()
 	now := s.now()
 
 	removed, err := s.collectBodies(ctx, now)

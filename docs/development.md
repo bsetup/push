@@ -528,8 +528,9 @@ docker exec deb12 dpkg -i /pkg/bsetup-pushd_<версия>~bookworm1_<арх>.de
 
 `.github/workflows/ci.yml` — три job'ы на `ubuntu-24.04` с Go 1.26.9 (тот же патч, что в `go.mod`
 и Makefile): **audit** — `make audit`, `make build/harness`, `make lint/workflows`; **nginx** —
-`make test/nginx`; **backends** — `make test/backends` с service-контейнерами `redis:7`,
-`mysql:8.4`, `postgres:16` и адресами `TEST_*_DSN`. `.github/workflows/nightly.yml` — `make vuln` по расписанию: база уязвимостей
+`make test/nginx`; **backends** — `make test/backends` с service-контейнерами `redis:7`, второго
+`redis:7` с политикой `allkeys-lru` (её выставляет проверка готовности: команду запуска
+service-контейнеру не задать), `mysql:8.4`, `postgres:16` и адресами `TEST_*_DSN`. `.github/workflows/nightly.yml` — `make vuln` по расписанию: база уязвимостей
 пополняется без нашего участия, и находка в уже закреплённой версии всплывает ночью, а не при
 следующем коммите. Действия закреплены по SHA коммита с версией в комментарии.
 
@@ -546,8 +547,8 @@ BSPUSH_CI_PREFIX=bspush-step16 scripts/ci-local.sh backends
 Скрипт не держит второй копии описания job'ов: шаги (`run:`), образы сервисов, их окружение,
 порты, проверки готовности (`--health-cmd`) и `TEST_*_DSN` он читает из самого workflow-файла.
 Сервисы поднимаются временными контейнерами `${BSPUSH_CI_PREFIX:-bspush-ci}-<сервис>` на
-`127.0.0.1` со случайным портом — адрес в `TEST_*_DSN` подменяется на выданный — и удаляются при
-любом исходе. Шаги `uses:` (checkout, setup-go) пропускаются: дерево уже здесь, а тулчейн
+`127.0.0.1` со случайным портом — адрес в `TEST_*_DSN` подменяется на выданный по порту хоста из
+workflow (у двух Redis порт контейнера один и тот же) — и удаляются при любом исходе. Шаги `uses:` (checkout, setup-go) пропускаются: дерево уже здесь, а тулчейн
 закрепляет Makefile. Разбор YAML рассчитан ровно на формат наших файлов (отступы 2, 4, 6, 8); job
 с иным отступом не найдётся, и скрипт откажет явно.
 

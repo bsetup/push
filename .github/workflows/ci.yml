@@ -59,6 +59,19 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
+      # Второй Redis — с политикой вытеснения allkeys-lru: его ждёт проверка
+      # отказа хранилища на такой политике (П5-05). Команду запуска
+      # service-контейнеру GitHub Actions задать нельзя, поэтому политику
+      # выставляет проверка готовности — до первого шага и повторно.
+      redis-lru:
+        image: redis:7
+        ports:
+          - 6380:6379
+        options: >-
+          --health-cmd "redis-cli config set maxmemory-policy allkeys-lru && redis-cli ping"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
       mysql:
         image: mysql:8.4
         env:
@@ -89,6 +102,7 @@ jobs:
       # инстансов, а не переопределение конфигурации (development.md §5).
       # MySQL — под root: тесты заводят базу на каждый прогон контракта.
       TEST_REDIS_DSN: redis://127.0.0.1:6379/0
+      TEST_REDIS_LRU_DSN: redis://127.0.0.1:6380/0
       TEST_MYSQL_DSN: root:rootpw@tcp(127.0.0.1:3306)/bspush
       TEST_POSTGRES_DSN: postgres://bspush:pw@127.0.0.1:5432/bspush?sslmode=disable
     steps:

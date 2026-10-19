@@ -61,12 +61,34 @@ func Dialect(dsn string) string {
 }
 
 // Open открывает подключение к СУБД названного диалекта и проверяет его
-// пингом: конфигурация, указывающая на недоступную базу, неработоспособна
-// целиком, и узнать об этом эксплуатант обязан при старте. Границы пула —
-// pool; нулевые поля означают умолчания.
+// пингом. Им пользуется источник арендаторов (internal/app): процесс, не
+// знающий половины порталов, отвечал бы им 4036 без объяснений, поэтому
+// недоступная база арендаторов — отказ при старте. Хранилище и присутствие
+// собираются без проверки связи (gate.go, ADR-0035). Границы пула — pool;
+// нулевые поля означают умолчания.
 //
 // Строка подключения в текст ошибки не попадает ни разу: в ней пароль (NFR-22).
 func Open(ctx context.Context, driver, dsn string, pool Pool) (*DB, error) {
+	db, err := openPool(ctx, driver, dsn, pool)
+	if err != nil {
+		return nil, err
+	}
+	pingCtx, cancel := db.op(ctx)
+	defer cancel()
+	if err := db.PingContext(pingCtx); err != nil {
+		_ = db.Close()
+		if db.d.name == DriverSQLite {
+			return nil, err
+		}
+		return nil, fmt.Errorf("sqldb: база недоступна (%s): %w", driver, err)
+	}
+	return db, nil
+}
+
+// openPool собирает пул без проверки связи: строка подключения разбирается
+// здесь, и её ошибки — отказ немедленно, а связь проверит подготовка драйвера
+// (gate) — при сборке и потом, пока она не удастся.
+func openPool(ctx context.Context, driver, dsn string, pool Pool) (*DB, error) {
 	d, err := dialectByName(driver)
 	if err != nil {
 		return nil, err
@@ -79,15 +101,6 @@ func Open(ctx context.Context, driver, dsn string, pool Pool) (*DB, error) {
 	db, err := connect(ctx, d, dsn, pool)
 	if err != nil {
 		return nil, err
-	}
-	pingCtx, cancel := context.WithTimeout(ctx, pool.OpTimeout)
-	defer cancel()
-	if err := db.PingContext(pingCtx); err != nil {
-		_ = db.Close()
-		if d.name == DriverSQLite {
-			return nil, err
-		}
-		return nil, fmt.Errorf("sqldb: база недоступна (%s): %w", driver, err)
 	}
 	return &DB{DB: db, d: d, pool: pool}, nil
 }

@@ -79,14 +79,18 @@ type Store struct {
 	// mid обязан быть общим для кластера, а протухание считается локально.
 	midSecond func() int64
 
-	log *slog.Logger
+	log  *slog.Logger
+	gate gate
 
 	// gcPause — шов теста: зовётся между выборкой индексов каналов без
 	// активности и их удалением, с ключами выборки.
 	gcPause func(keys []string)
 }
 
-func NewStore(o StoreOptions) (*Store, error) {
+// NewStore собирает хранилище и готовит его к работе: связь и политика
+// вытеснения (store_check.go). Политика allkeys-* — отказ; недоступный Redis —
+// нет: подготовка пройдёт при первой удачной связи (ADR-0035).
+func NewStore(ctx context.Context, o StoreOptions) (*Store, error) {
 	p := newPool(o.OpTimeout, o.MaxOpenConns)
 	client, err := newClient(o.DSN, p)
 	if err != nil {
@@ -119,6 +123,10 @@ func NewStore(o StoreOptions) (*Store, error) {
 		s.log = slog.Default()
 	}
 	s.messageTTLSeconds = ttlSeconds(s.messageTTL)
+	if err := s.start(ctx); err != nil {
+		_ = client.Close()
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -128,7 +136,10 @@ func (s *Store) Close() error { return s.client.Close() }
 
 // Ping отвечает на вопрос /readyz о доступности порта.
 func (s *Store) Ping(ctx context.Context) error {
-	ctx, cancel := s.pool.op(ctx)
+	ctx, cancel, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
 	defer cancel()
 	return s.client.Ping(ctx).Err()
 }

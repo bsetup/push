@@ -86,8 +86,8 @@ var (
 				Logger:       deps.Logger,
 			})
 		},
-		config.DriverRedis: func(_ context.Context, cfg config.Driver, deps driverDeps) (store, error) {
-			return redis.NewStore(redis.StoreOptions{
+		config.DriverRedis: func(ctx context.Context, cfg config.Driver, deps driverDeps) (store, error) {
+			return redis.NewStore(ctx, redis.StoreOptions{
 				DSN:          cfg.DSN,
 				MessageTTL:   deps.Limits.MessageTTL.Duration(),
 				ChannelTTL:   deps.Limits.ChannelTTL.Duration(),

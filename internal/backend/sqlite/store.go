@@ -2,154 +2,128 @@ package sqlite
 
 import (
 	"context"
-	"errors"
+	"database/sql"
 	"fmt"
+	"log/slog"
 	"time"
-
-	"google.golang.org/protobuf/proto"
-
-	"bsetup-push/internal/channel"
-	"bsetup-push/internal/protocol"
-	"bsetup-push/internal/protocol/pb"
 )
 
-// nextIDStatement — вся выдача mid одним выражением, поэтому она атомарна без
-// явной транзакции: SQLite выполняет одиночный INSERT ... ON CONFLICT в
-// собственной транзакции. max(last_sec, :now) — та самая защита от перевода
-// часов назад: секундная часть замирает на предыдущем максимуме, а
-// монотонность держит счётчик (ADR-0002, FR-32).
-const nextIDStatement = `
-	INSERT INTO counters (tenant, last_sec, counter) VALUES (?, ?, 1)
-	ON CONFLICT (tenant) DO UPDATE SET
-		last_sec = max(counters.last_sec, excluded.last_sec),
-		counter  = counters.counter + 1
-	RETURNING last_sec, counter`
+const (
+	// maxPerKey и maxTotal — пределы докачки (FR-30): не более ста сообщений
+	// на ключ индекса и не более двухсот суммарно. В оригинале оба зашиты в
+	// код, и у нас они тоже не настраиваются. Числа принадлежат контракту
+	// порта, а не драйверу: каждая реализация объявляет их у себя, а
+	// совпадение держит общий контрактный набор тестов (NFR-10).
+	maxPerKey = 100
+	maxTotal  = 200
 
-// NextID выдаёт очередной идентификатор арендатора (ADR-0002).
-func (s *Store) NextID(ctx context.Context, tenant string) (protocol.MessageID, error) {
+	// defaultTTL — умолчание обоих горизонтов (FR-33). Нулевое значение в
+	// Options означает «не задано»: горизонт в ноль секунд протухал бы всё
+	// сразу.
+	defaultTTL = 24 * time.Hour
+)
+
+// Options — параметры драйвера. Часы вынесены полем потому, что состав mid
+// завязан на время хранилища (ADR-0002): у sqlite база живёт внутри процесса,
+// поэтому часы процесса и есть часы файла базы.
+type Options struct {
+	MessageTTL time.Duration
+	ChannelTTL time.Duration
+
+	// OpTimeout и MaxOpenConns — store.op_timeout и store.max_open_conns.
+	// Ноль — умолчание.
+	OpTimeout    time.Duration
+	MaxOpenConns int
+
+	Now    func() time.Time
+	Logger *slog.Logger
+}
+
+// Store — история сообщений в файле SQLite.
+type Store struct {
+	db   *sql.DB
+	pool Pool
+	// writer — очередь записи процесса: одна запись в файл за раз.
+	// Обработчик занятости SQLite несправедлив — ждущее соединение спит с
+	// растущей паузой, а соседи по пулу тем временем перехватывают блокировку
+	// снова и снова, и запись голодала до busy_timeout (П5-11). Канал отдаёт
+	// очередь в порядке прихода и ждёт не дольше срока операции.
+	writer            chan struct{}
+	now               func() time.Time
+	messageTTL        time.Duration
+	channelTTL        time.Duration
+	messageTTLSeconds uint32
+	log               *slog.Logger
+}
+
+// NewStore открывает файл базы, приводит схему к актуальной и проверяет, что
+// с файлом можно работать: пробной записью и, у небольшой базы, quick_check.
+// Файл только для чтения или с испорченными страницами — отказ при старте, а
+// не сервер, который отвечает /readyz и теряет каждую публикацию (П5-10).
+// Недоступности, от которой процесс стоило бы ждать, у локального файла не
+// бывает: любой отказ здесь — неработоспособная конфигурация (ADR-0035).
+func NewStore(ctx context.Context, dsn string, o Options) (*Store, error) {
+	check, dsn, err := integrityMode(dsn)
+	if err != nil {
+		return nil, err
+	}
+	db, err := Open(ctx, dsn, Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns})
+	if err != nil {
+		return nil, err
+	}
+	if err := prepare(ctx, db, dsn, check); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
+	s := &Store{
+		db:         db,
+		writer:     make(chan struct{}, 1),
+		pool:       Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns}.withDefaults(),
+		now:        o.Now,
+		messageTTL: o.MessageTTL,
+		channelTTL: o.ChannelTTL,
+		log:        o.Logger,
+	}
+	if s.now == nil {
+		s.now = time.Now
+	}
+	if s.messageTTL <= 0 {
+		s.messageTTL = defaultTTL
+	}
+	if s.channelTTL <= 0 {
+		s.channelTTL = defaultTTL
+	}
+	if s.log == nil {
+		s.log = slog.Default()
+	}
+	s.messageTTLSeconds = ttlSeconds(s.messageTTL)
+	return s, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+// Ping отвечает на вопрос /readyz о доступности порта: спрашивается сама база,
+// а не драйвер, — иначе отобранный файл остался бы «доступным» (NFR-17).
+func (s *Store) Ping(ctx context.Context) error {
 	ctx, cancel := s.op(ctx)
 	defer cancel()
-
-	var (
-		sec     int64
-		counter int64
-	)
-	if err := s.db.QueryRowContext(ctx, nextIDStatement, tenant, s.now().Unix()).Scan(&sec, &counter); err != nil {
-		return protocol.MessageID{}, fmt.Errorf("выдача mid арендатору %q: %w", tenant, err)
-	}
-	if counter < 0 {
-		return protocol.MessageID{}, fmt.Errorf("счётчик арендатора %q испорчен: %d", tenant, counter)
-	}
-
-	id, err := protocol.NewMessageID(time.Unix(sec, 0), uint64(counter))
-	if err != nil {
-		// Счётчик арендатора исчерпан. Испорченный mid хуже отказа: он сломал
-		// бы докачку у всех клиентов арендатора разом, поэтому отказываем
-		// явно и счётчик не откатываем — следующая попытка обязана упереться
-		// в тот же предел.
-		return protocol.MessageID{}, fmt.Errorf("выдача mid арендатору %q: %w", tenant, err)
-	}
-	return id, nil
+	return s.db.PingContext(ctx)
 }
 
-// Append сохраняет тело и ссылки на него одной транзакцией: индекс без тела
-// или тело без индекса были бы наполовину записанной публикацией.
-func (s *Store) Append(ctx context.Context, tenant string, msg *pb.OutgoingMessage, rcpt []channel.Ref) error {
-	ctx, cancel := s.op(ctx)
-	defer cancel()
-
-	if msg == nil {
-		return errors.New("сообщение не задано")
-	}
-	// Два тихих выхода, воспроизводящих оригинал: эфемерное сообщение
-	// (expiry = 0, FR-28) и публикация без получателей не пишут ничего и не
-	// считаются ошибкой.
-	if msg.GetExpiry() == 0 || len(rcpt) == 0 {
-		return nil
-	}
-
-	id, err := protocol.MessageIDFromBytes(msg.GetId())
-	if err != nil {
-		return fmt.Errorf("сообщение пришло без выданного mid: %w", err)
-	}
-	keys, err := indexKeys(rcpt)
-	if err != nil {
-		return err
-	}
-
-	msg = clampExpiry(msg, s.messageTTLSeconds)
-	body, err := proto.Marshal(msg)
-	if err != nil {
-		return fmt.Errorf("кодирование сообщения %s: %w", id, err)
-	}
-	// Срок жизни отсчитывается от времени, зашитого в mid: это часы
-	// хранилища, единственные, по которым согласованы и порядок, и горизонты
-	// сборщика мусора (ADR-0002).
-	expiresAt := id.Created().Add(time.Duration(msg.GetExpiry()) * time.Second).Unix()
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("запись сообщения %s: %w", id, err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO messages (tenant, mid, body, expires_at) VALUES (?, ?, ?, ?)
-		 ON CONFLICT (tenant, mid) DO UPDATE SET body = excluded.body, expires_at = excluded.expires_at`,
-		tenant, id.String(), body, expiresAt,
-	); err != nil {
-		return fmt.Errorf("запись тела сообщения %s: %w", id, err)
-	}
-	for _, k := range keys {
-		// OR IGNORE — та же семантика множества, что у ZADD оригинала:
-		// повторная запись того же mid не создаёт второй ссылки.
-		if _, err := tx.ExecContext(ctx,
-			`INSERT OR IGNORE INTO channel_index (tenant, public, channel, mid) VALUES (?, ?, ?, ?)`,
-			tenant, k.public, k.channel, id.String(),
-		); err != nil {
-			return fmt.Errorf("запись ссылки на сообщение %s в канал %s: %w", id, k.channel, err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("фиксация записи сообщения %s: %w", id, err)
-	}
-	return nil
+// op ограничивает одну операцию порта сроком store.op_timeout.
+func (s *Store) op(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, s.pool.OpTimeout)
 }
 
-// indexKey — ключ индекса канала в том виде, в каком он ложится в таблицу.
-type indexKey struct {
-	public  bool
-	channel string
-}
-
-// indexKeys раскладывает получателей по ключам индекса: приватный ключ — если
-// приватная часть есть, публичный — если объявлен публичный псевдоним. Ref без
-// единого идентификатора — ошибка вызывающего кода, а не пустая работа.
-func indexKeys(rcpt []channel.Ref) ([]indexKey, error) {
-	keys := make([]indexKey, 0, len(rcpt))
-	for i, r := range rcpt {
-		if r.Private.IsZero() && !r.HasPublic {
-			return nil, fmt.Errorf("получатель №%d не адресует ни одного канала", i+1)
-		}
-		if !r.Private.IsZero() {
-			keys = append(keys, indexKey{channel: r.Private.Hex()})
-		}
-		if r.HasPublic {
-			keys = append(keys, indexKey{public: true, channel: r.Public.Hex()})
-		}
+// write занимает очередь записи процесса на время одной записи: отказ — срок
+// операции вышел раньше, чем подошла очередь. Освобождает очередь
+// возвращённая функция.
+func (s *Store) write(ctx context.Context) (func(), error) {
+	select {
+	case s.writer <- struct{}{}:
+		return func() { <-s.writer }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("очередь записи в файл базы: %w", ctx.Err())
 	}
-	return keys, nil
-}
-
-// clampExpiry ограничивает срок жизни сообщения потолком message_ttl (FR-29).
-// Ограниченное значение попадает и в хранимое тело: выдача обязана совпадать с
-// тем, что хранилище на самом деле удержит. Исходное сообщение при этом не
-// меняется — оно принадлежит вызывающему коду и уходит живым подписчикам.
-func clampExpiry(msg *pb.OutgoingMessage, ceiling uint32) *pb.OutgoingMessage {
-	if msg.GetExpiry() <= ceiling {
-		return msg
-	}
-	clamped, _ := proto.Clone(msg).(*pb.OutgoingMessage)
-	clamped.Expiry = ceiling
-	return clamped
 }

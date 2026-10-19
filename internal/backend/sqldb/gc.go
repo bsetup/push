@@ -41,6 +41,13 @@ const gcBatch = 1000
 // следующего, но не оставляет ссылки на удалённое тело — тело живёт ровно
 // свой срок, а ссылку на протухшее выдача и так пропускает.
 func (s *Store) CollectGarbage(ctx context.Context) (int, error) {
+	// Схема — раньше сборки: на базе, которая была недоступна при старте,
+	// таблиц сборщика может ещё не быть.
+	_, cancel, err := s.begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("сборка мусора: %w", err)
+	}
+	cancel()
 	now := s.now()
 
 	removed, err := s.collectBodies(ctx, now.Unix())

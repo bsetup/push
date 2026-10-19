@@ -69,7 +69,8 @@ type Store struct {
 	// считается локально.
 	midSecond func() sql.NullInt64
 
-	log *slog.Logger
+	log  *slog.Logger
+	gate gate
 
 	// gcHold — шов теста: зовётся внутри каждой транзакции сборщика мусора
 	// перед фиксацией, чтобы держать её открытой и смотреть на блокировки.
@@ -78,7 +79,7 @@ type Store struct {
 
 // NewStore открывает подключение и приводит схему к актуальной.
 func NewStore(ctx context.Context, o StoreOptions) (*Store, error) {
-	db, err := Open(ctx, o.Driver, o.DSN, Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns})
+	db, err := openPool(ctx, o.Driver, o.DSN, Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns})
 	if err != nil {
 		return nil, err
 	}
@@ -86,10 +87,6 @@ func NewStore(ctx context.Context, o StoreOptions) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf(
 			"sqldb: историю сообщений на диалекте %s ведёт отдельный драйвер store.driver = %q", db.d.name, db.d.name)
-	}
-	if err := migrate(ctx, db, componentStore, db.d.storeSteps); err != nil {
-		_ = db.Close()
-		return nil, err
 	}
 
 	s := &Store{
@@ -117,6 +114,11 @@ func NewStore(ctx context.Context, o StoreOptions) (*Store, error) {
 		s.log = slog.Default()
 	}
 	s.messageTTLSeconds = ttlSeconds(s.messageTTL)
+	s.gate.prepare = prepareDB(db, componentStore, db.d.storeSteps)
+	if err := s.gate.start(ctx, "хранилище", s.log); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -125,7 +127,21 @@ func (s *Store) Close() error { return s.db.Close() }
 // Ping отвечает на вопрос /readyz о доступности порта: у пула это и проверка
 // живого соединения, и попытка открыть новое, если свободных нет.
 func (s *Store) Ping(ctx context.Context) error {
-	ctx, cancel := s.db.op(ctx)
+	ctx, cancel, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
 	defer cancel()
 	return s.db.PingContext(ctx)
+}
+
+// begin открывает одну операцию порта: срок store.op_timeout и готовность
+// драйвера — связь и схема, если они ещё не подтверждены (gate).
+func (s *Store) begin(ctx context.Context) (context.Context, context.CancelFunc, error) {
+	ctx, cancel := s.db.op(ctx)
+	if err := s.gate.pass(ctx); err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	return ctx, cancel, nil
 }

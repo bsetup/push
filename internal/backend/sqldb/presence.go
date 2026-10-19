@@ -72,16 +72,14 @@ type Presence struct {
 	// для неё ровно столько же, сколько записей.
 	mu      sync.Mutex
 	sweptAt time.Time
+
+	gate gate
 }
 
 // NewPresence открывает подключение и приводит схему к актуальной.
 func NewPresence(ctx context.Context, o PresenceOptions) (*Presence, error) {
-	db, err := Open(ctx, Dialect(o.DSN), o.DSN, Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns})
+	db, err := openPool(ctx, Dialect(o.DSN), o.DSN, Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns})
 	if err != nil {
-		return nil, err
-	}
-	if err := migrate(ctx, db, componentPresence, db.d.presenceSteps); err != nil {
-		_ = db.Close()
 		return nil, err
 	}
 
@@ -104,14 +102,33 @@ func NewPresence(ctx context.Context, o PresenceOptions) (*Presence, error) {
 	if p.log == nil {
 		p.log = slog.Default()
 	}
+	p.gate.prepare = prepareDB(db, componentPresence, db.d.presenceSteps)
+	if err := p.gate.start(ctx, "присутствие", p.log); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return p, nil
+}
+
+// begin открывает одну операцию порта: срок presence.op_timeout и готовность
+// драйвера (gate).
+func (p *Presence) begin(ctx context.Context) (context.Context, context.CancelFunc, error) {
+	ctx, cancel := p.db.op(ctx)
+	if err := p.gate.pass(ctx); err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	return ctx, cancel, nil
 }
 
 func (p *Presence) Close() error { return p.db.Close() }
 
 // Ping отвечает на вопрос /readyz о доступности порта.
 func (p *Presence) Ping(ctx context.Context) error {
-	ctx, cancel := p.db.op(ctx)
+	ctx, cancel, err := p.begin(ctx)
+	if err != nil {
+		return err
+	}
 	defer cancel()
 	return p.db.PingContext(ctx)
 }
@@ -121,13 +138,15 @@ func (p *Presence) Ping(ctx context.Context) error {
 // несколько, и запрос на каждую метку отдельно стоил бы стольких же обращений
 // к СУБД.
 func (p *Presence) Touch(ctx context.Context, tenant string, rcpt []channel.Ref) error {
-	ctx, cancel := p.db.op(ctx)
-	defer cancel()
-
 	marks := markKeys(rcpt)
 	if len(marks) == 0 {
 		return nil
 	}
+	ctx, cancel, err := p.begin(ctx)
+	if err != nil {
+		return fmt.Errorf("отметка присутствия арендатора %q: %w", tenant, err)
+	}
+	defer cancel()
 
 	until := p.now().Add(p.ttl).UnixNano()
 	args := make([]any, 0, 4*len(marks)+1)
@@ -159,14 +178,16 @@ func (p *Presence) Touch(ctx context.Context, tenant string, rcpt []channel.Ref)
 // считается онлайн, если жива хоть одна из них: части — не разные каналы, а
 // два имени одного.
 func (p *Presence) Online(ctx context.Context, tenant string, rcpt []channel.Ref) ([]bool, error) {
-	ctx, cancel := p.db.op(ctx)
-	defer cancel()
-
 	out := make([]bool, len(rcpt))
 	marks := markKeys(rcpt)
 	if len(marks) == 0 {
 		return out, nil
 	}
+	ctx, cancel, err := p.begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("чтение присутствия арендатора %q: %w", tenant, err)
+	}
+	defer cancel()
 
 	args := make([]any, 0, 2*len(marks)+2)
 	args = append(args, tenant, p.now().UnixNano())
