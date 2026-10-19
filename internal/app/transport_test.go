@@ -175,6 +175,7 @@ func TestRunStopsWhileLongPollIsParked(t *testing.T) {
 
 	// Подписка без CHANNEL_ID отвечает сразу, поэтому опрос идёт с настоящим
 	// каналом: он и паркуется на сорок секунд.
+	client := testClient(t)
 	sent := make(chan struct{})
 	poll := make(chan int, 1)
 	pollErr := make(chan error, 1)
@@ -187,7 +188,7 @@ func TestRunStopsWhileLongPollIsParked(t *testing.T) {
 		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
 			WroteRequest: func(httptrace.WroteRequestInfo) { close(sent) },
 		}))
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := client.Do(req)
 		if err != nil {
 			pollErr <- err
 			return
@@ -246,12 +247,30 @@ func TestRunFailsWithoutSigningKey(t *testing.T) {
 // схемы №1, HMAC-SHA1 от ASCII-записи идентификатора канала.
 const parkedChannel = "aa000000000000000000000000000001.d9b23bd4fd20191425f35ac14f06d9d10e820be6"
 
-// probe выполняет запрос заданным методом и возвращает статус ответа.
+// testClient — HTTP-клиент тестов пакета: свой транспорт без keep-alive, а не
+// http.DefaultClient. Общий транспорт открывает соединение впрок, когда второй
+// запрос приходит раньше, чем первый вернул своё в пул; неиспользованное, оно
+// висит у сервера в состоянии StateNew, и http.Server.Shutdown ждёт такое до
+// пяти секунд — ровно столько, сколько waitDone отводит на всю остановку. Без
+// keep-alive соединение закрывается вместе с ответом, а пул закрывается ещё и
+// на t.Cleanup — на случай, если тест забыл тело ответа.
+func testClient(t *testing.T) *http.Client {
+	t.Helper()
+	transport := &http.Transport{DisableKeepAlives: true}
+	t.Cleanup(transport.CloseIdleConnections)
+	return &http.Client{Transport: transport}
+}
+
+// probe выполняет запрос заданным методом и возвращает статус ответа. Пул
+// клиента закрывается до возврата: следующий шаг теста — часто остановка, и
+// к ней у сервера не должно остаться ни одного соединения этого запроса.
 func probe(t *testing.T, method, url string) int {
 	t.Helper()
-	req, err := http.NewRequest(method, url, nil)
+	client := testClient(t)
+	defer client.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(t.Context(), method, url, nil)
 	require.NoErrorf(t, err, "запрос %s %s обязан собираться", method, url)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	require.NoErrorf(t, err, "слушатель обязан принимать запрос на %s", url)
 	require.NoError(t, resp.Body.Close())
 	return resp.StatusCode

@@ -54,7 +54,7 @@ func TestRunPublishesToRedisBusWithProcessUID(t *testing.T) {
 	_, err = ps.Receive(t.Context())
 	require.NoErrorf(t, err, "подписка на канал шины обязана подтверждаться")
 
-	resp, err := http.Post(
+	resp, err := testClient(t).Post(
 		"http://"+address+"/bitrix/pub/?CHANNEL_ID=aa000000000000000000000000000001",
 		"text/plain", strings.NewReader("тело публикации"))
 	require.NoErrorf(t, err, "маршрут публикации обязан принимать запрос")

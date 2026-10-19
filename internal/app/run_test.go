@@ -168,10 +168,8 @@ func TestRunServesHTTPOnConfiguredListener(t *testing.T) {
 	address, _ := rec["address"].(string)
 	require.NotEmptyf(t, address, "запись о слушателе обязана нести фактический адрес, запись: %v", rec)
 
-	resp, err := http.Get("http://" + address + "/")
-	require.NoErrorf(t, err, "слушатель на %s обязан принимать HTTP-запросы", address)
-	require.NoError(t, resp.Body.Close())
-	assert.Equalf(t, http.StatusNotFound, resp.StatusCode, "корневой путь не входит ни в один маршрут слушателя")
+	assert.Equalf(t, http.StatusNotFound, probe(t, http.MethodGet, "http://"+address+"/"),
+		"корневой путь не входит ни в один маршрут слушателя")
 
 	cancel()
 	require.NoError(t, waitDone(t, done))

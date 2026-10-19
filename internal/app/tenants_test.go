@@ -162,7 +162,7 @@ format = "json"
 func publishAs(t *testing.T, address, clientID string) int {
 	t.Helper()
 
-	resp, err := http.Post(
+	resp, err := testClient(t).Post(
 		"http://"+address+"/bitrix/pub/?CHANNEL_ID=aa000000000000000000000000000001&clientId="+clientID,
 		"text/plain", strings.NewReader("тело"))
 	require.NoErrorf(t, err, "маршрут публикации обязан отвечать")

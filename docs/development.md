@@ -8,13 +8,20 @@
 
 ## 1. Требования к окружению
 
-Единственное, что нужно поставить, — **Go 1.26** (версия зафиксирована в `go.mod`, без директивы
-`toolchain`). Больше ничего: `golangci-lint` и `buf` в систему не устанавливаются, оба запускаются
+Единственное, что нужно поставить, — **Go 1.26** или новее. Патч закреплён: `go.mod` несёт
+`go 1.26.0` и директиву `toolchain go1.26.9`, а `Makefile` экспортирует `GOTOOLCHAIN ?= go1.26.9`.
+Так всё, что запускает `make`, идёт на одном патче, даже если в системе стоит Go новее: первый
+запуск скачает go1.26.9 в кеш модулей. Директивы `toolchain` самой по себе для этого мало — более
+новый локальный Go она не останавливает, а на go1.27 `golangci-lint` v2.5.0 не работает вовсе.
+Прямой `go test` мимо `make` идёт на локальном Go; тесты обязаны быть зелёными и на нём.
+
+Больше ничего: `golangci-lint`, `buf` и `govulncheck` в систему не устанавливаются, все запускаются
 через `go run` с версией, зашитой в `Makefile`:
 
 ```
 GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.5.0
 BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.47.2
+GOVULNCHECK   := go run golang.org/x/vuln/cmd/govulncheck@v1.8.0
 ```
 
 Первый запуск `make lint` или `make proto` один раз тянет модуль инструмента в `GOMODCACHE` — для
@@ -69,14 +76,16 @@ Makefile через `awk`).
 | `make build` | `mkdir -p bin`; `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X bsetup-push/internal/version.Version=$(VERSION)" -o bin/bsetup-pushd ./cmd/bsetup-pushd`; `VERSION` — из `git describe --tags --always --dirty`, иначе `dev` |
 | `make build/linux` | кросс-сборка статических бинарей `linux/amd64` и `linux/arm64` в `dist/` (NFR-27); на darwin/arm64 внешний тулчейн не нужен |
 | `make run` | `go run ./cmd/bsetup-pushd serve -config configs/dev.toml` — локальный запуск, dev-режим (text-логи, `standalone`) |
-| `make test` | `go test -race -count=1 ./...` |
+| `make test` | `go test -race -count=1 -shuffle=on ./...` — порядок тестов внутри пакета случаен на каждом прогоне, и зависимость одного теста от состояния, оставленного другим, всплывает сразу; зерно печатается в выводе (`-test.shuffle N`) и повторяет порядок |
 | `make test/cover` | `go test -race -coverprofile=cover.out ./...`, затем `go tool cover -html=cover.out` — без `-count=1`, то есть в отличие от `make test` покрытие может браться из кеша тестов |
 | `make test/backends` | `go test -race -count=1 -tags backends ./...` — драйверы и их проводка против живых redis/mysql/postgres, нужны DSN в окружении (§5) |
 | `make test/load` | `go test -count=1 -tags load -timeout 30m -run TestWebSocketHoldsManyConnections -v ./internal/transport/` — нагрузочный сценарий WebSocket (NFR-23), §5 |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` через `go run`, конфиг `.golangci.yml` |
 | `make tidy` | `go mod tidy -v` |
-| `make audit` | `vet` → `lint` → `test`, затем `go mod tidy -diff`; обязательное условие любого коммита (NFR-01) |
+| `make filesize` | `go run ./scripts/filesize` — проверка NFR-03 (§4): файл рабочего кода не длиннее 300 строк |
+| `make audit` | `vet` → `lint` → `test` → `filesize`, затем `go mod tidy -diff`; обязательное условие любого коммита (NFR-01) |
+| `make vuln` | `govulncheck ./...` через `go run` — известные уязвимости в достижимом коде, включая стандартную библиотеку закреплённого тулчейна; нужна сеть (база vuln.go.dev), поэтому в `audit` не входит и идёт ночным прогоном CI |
 | `make proto` | `buf generate` через `go run` — кодогенерация из `api/proto`, `protoc` в системе не нужен (§7) |
 | `make package/deb` | пакеты `.deb` для Debian 12 и 13, обе архитектуры, в `dist/`; версия — `PKG_VERSION` (§10) |
 | `make package/docker` | образ `$(IMAGE)` (по умолчанию `bsetup-pushd:local`) из `build/package/Dockerfile` |
@@ -135,9 +144,8 @@ build/package/               артефакты поставки (шаг 15) и 
 docs/                        architecture.md, requirements.md, compatibility.md,
                              configuration.md, deployment.md, dependencies.md,
                              development.md (этот файл), differences.md, adr/, plans/
-Makefile                     help, build, run, test, test/cover, test/backends, test/load, vet,
-                             lint, tidy, audit, proto, clean
-go.mod                       module bsetup-push, go 1.26
+Makefile                     цели §2
+go.mod                       module bsetup-push, go 1.26.0, toolchain go1.26.9
 .golangci.yml                конфиг golangci-lint v2 (§1)
 ```
 
@@ -228,6 +236,15 @@ WebSocket). Ни один из них клиент Prometheus не импорт�
 `internal/transport` — не `request.go` + `response.go` на весь пакет, а по маршруту, который
 обслуживает файл (`handler_pub.go`, `handler_sub.go`, `handler_rest.go`, `handler_stat.go`,
 `handler_ws.go`), каждый со своей моделью доверия и форматом ответа.
+
+Соглашение проверяет `scripts/filesize` в составе `make audit`: `.go`-файл рабочего кода длиннее
+300 строк — отказ. Запас до трёхсот оставлен под комментарии, объясняющие решение (NFR-06).
+Тесты не проверяются — табличный тест растёт строками таблицы, а не сущностями; сгенерированный
+код (заголовок `// Code generated … DO NOT EDIT.`) и `testdata/` — тоже. Файлы, переросшие предел
+до появления проверки, перечислены в самой программе вместе с шагом плана, где каждый режется.
+Список только убывает: запись о файле, вернувшемся в предел или исчезнувшем, — тоже отказ, поэтому
+разрезанный файл уходит из списка тем же коммитом. Правило плана сверх проверки: файл длиннее 270
+строк режется при первой правке, не дожидаясь трёхсот.
 
 **Комментарии объясняют «почему», а не «что»** (NFR-06). Комментарий уместен там, где решение
 неочевидно из кода — какой инвариант нужно сохранить, почему выбран именно этот порядок операций,

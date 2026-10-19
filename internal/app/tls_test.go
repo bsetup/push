@@ -38,10 +38,14 @@ func TestRunServesHTTPSOnListenerWithTLS(t *testing.T) {
 	address, _ := logRecord(t, out.String(), "слушатель поднят")["address"].(string)
 	require.NotEmptyf(t, address, "запись о слушателе обязана нести фактический адрес")
 
-	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
+	// Без keep-alive по той же причине, что и у testClient: остановке не
+	// должно достаться соединение, открытое впрок.
+	transport := &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{
 		RootCAs:    pool,
 		MinVersion: tls.VersionTLS12,
-	}}}
+	}}
+	t.Cleanup(transport.CloseIdleConnections)
+	client := &http.Client{Transport: transport}
 	rq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+address+"/bitrix/sub/", nil)
 	require.NoErrorf(t, err, "запрос обязан собираться")
 

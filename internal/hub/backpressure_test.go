@@ -23,11 +23,17 @@ func TestSlowSubscriberIsClosedAloneOnBufferOverflow(t *testing.T) {
 
 	slow := h.Add(tenantA, rcpt, noLimit)
 	fast := h.Add(tenantA, rcpt, noLimit)
-	got := drain(t, fast)
 
+	// Исправный подписчик вычитывается синхронно, после каждой рассылки: у
+	// него никогда не копится больше одного сообщения при буфере в два.
+	// Отдельная горутина-читатель здесь не годится — рассылка не ждёт её
+	// вовсе, и при GOMAXPROCS=1 она не успевала проснуться: исправное
+	// соединение переполнялось наравне с медленным, а тест ждал вечно.
 	const count = buffer + 3
 	for i := range count {
 		h.Broadcast(tenantA, rcpt, message(body(i)))
+		assert.Equalf(t, body(i), next(t, fast).GetBody(),
+			"исправный подписчик обязан получить все %d сообщений по порядку", count)
 	}
 
 	require.Eventuallyf(t, func() bool { return slow.Reason() != ReasonActive }, time.Second, time.Millisecond,
@@ -37,9 +43,6 @@ func TestSlowSubscriberIsClosedAloneOnBufferOverflow(t *testing.T) {
 		"у переполнения буфера прикладного кода нет: механизма backpressure у оригинала не было")
 
 	assert.Equalf(t, ReasonActive, fast.Reason(), "исправное соединение не должно пострадать от соседа по каналу")
-	for i := range count {
-		assert.Equalf(t, body(i), <-got, "исправный подписчик обязан получить все %d сообщений по порядку", count)
-	}
 }
 
 // Переполнение буфера писателя обязано быть видно не только логом: график
@@ -165,22 +168,4 @@ func TestRegistryUnderConcurrentPublishAndSubscribe(t *testing.T) {
 
 	assert.Zerof(t, h.Channels(),
 		"после снятия всех соединений реестр обязан остаться пустым, без осиротевших записей")
-}
-
-// drain вычитывает сообщения соединения в буфер теста: без такой горутины
-// «исправный» подписчик отличался бы от медленного только размером буфера.
-func drain(t *testing.T, c *Conn) <-chan string {
-	t.Helper()
-	out := make(chan string, 64)
-	go func() {
-		for {
-			select {
-			case msg := <-c.Out():
-				out <- msg.GetBody()
-			case <-c.Done():
-				return
-			}
-		}
-	}()
-	return out
 }

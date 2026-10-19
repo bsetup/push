@@ -265,7 +265,7 @@ func TestMetricsReflectRealTraffic(t *testing.T) {
 		strings.NewReader(`{"module_id":"im"}`))
 	require.NoErrorf(t, err, "запрос публикации обязан собираться")
 	publish.Header.Set("Message-Expiry", "3600")
-	resp, err := http.DefaultClient.Do(publish)
+	resp, err := testClient(t).Do(publish)
 	require.NoErrorf(t, err, "публикация обязана дойти до слушателя")
 	require.NoError(t, resp.Body.Close())
 
@@ -314,7 +314,7 @@ func scrapeMetrics(t *testing.T, address string) string {
 	t.Helper()
 	rq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+"/metrics", nil)
 	require.NoErrorf(t, err, "запрос метрик обязан собираться")
-	resp, err := http.DefaultClient.Do(rq)
+	resp, err := testClient(t).Do(rq)
 	require.NoErrorf(t, err, "служебный слушатель обязан отдавать метрики")
 	defer func() { require.NoError(t, resp.Body.Close()) }()
 	body, err := io.ReadAll(resp.Body)

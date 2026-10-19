@@ -6,6 +6,13 @@ DIST := dist
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
+# Тулчейн Go закреплён на одном патче для всего, что запускает make: audit,
+# сборка, линтер и govulncheck идут на той же версии, что записана в go.mod
+# директивой toolchain. Без этого локальный Go новее (go1.27) молча
+# перехватывал бы сборку: golangci-lint v2.5.0 на нём не работает вовсе.
+GOTOOLCHAIN ?= go1.26.9
+export GOTOOLCHAIN
+
 # Поставка (шаг 15). PKG_VERSION — апстрим-версия пакета; ревизию и кодовое
 # имя дистрибутива к ней приписывает build/package/deb/build.sh, он же
 # остаётся единственным местом, где эта версия считается.
@@ -19,6 +26,7 @@ LDFLAGS = -s -w -X bsetup-push/internal/version.Version=
 
 GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.5.0
 BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.47.2
+GOVULNCHECK   := go run golang.org/x/vuln/cmd/govulncheck@v1.8.0
 
 .PHONY: help
 help: ## показать список целей
@@ -43,8 +51,8 @@ run: ## запустить локально в dev-режиме (text-логи, 
 	go run $(CMD) serve -config configs/dev.toml
 
 .PHONY: test
-test: ## прогнать тесты с -race
-	go test -race -count=1 ./...
+test: ## прогнать тесты с -race в случайном порядке
+	go test -race -count=1 -shuffle=on ./...
 
 .PHONY: test/cover
 test/cover: ## тесты + HTML-отчёт покрытия
@@ -71,9 +79,17 @@ lint: ## golangci-lint (через go run, конфиг — .golangci.yml)
 tidy: ## привести go.mod в актуальный вид
 	go mod tidy -v
 
+.PHONY: filesize
+filesize: ## проверить NFR-03: файл рабочего кода не длиннее 300 строк
+	go run ./scripts/filesize
+
 .PHONY: audit
-audit: vet lint test ## vet + lint + test (перед коммитом)
+audit: vet lint test filesize ## vet + lint + test + filesize (перед коммитом)
 	go mod tidy -diff
+
+.PHONY: vuln
+vuln: ## govulncheck по известным уязвимостям (нужна сеть; в audit не входит)
+	$(GOVULNCHECK) ./...
 
 .PHONY: proto
 proto: ## сгенерировать Go-код из api/proto (buf через go run, protoc в системе не нужен)

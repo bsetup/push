@@ -4,6 +4,6 @@ version: v2
 # в системе не нужны, а версия генератора совпадает с версией рантайма
 # google.golang.org/protobuf в go.mod.
 plugins:
-  - local: ["go", "run", "google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11"]
+  - local: ["go", "run", "google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12"]
     out: internal/protocol/pb
     opt: paths=source_relative
