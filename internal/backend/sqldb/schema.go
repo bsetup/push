@@ -88,7 +88,7 @@ var mysqlStoreSchema = []string{
 	// channel_activity — реестр индексов каналов для сборщика мусора: mid
 	// последней записи в канал. Индекс канала, молчащего дольше channel_ttl,
 	// находится по нему индексом по last_mid, а не группировкой всей
-	// channel_index (ADR-0025, ADR-0008).
+	// channel_index (ADR-0036).
 	`CREATE TABLE IF NOT EXISTS channel_activity (
 		tenant   VARCHAR(190) NOT NULL,
 		public   TINYINT      NOT NULL,

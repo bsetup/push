@@ -169,3 +169,44 @@ func relay(dst, src net.Conn) {
 	_, _ = io.Copy(dst, src)
 	_ = dst.Close()
 }
+
+// Версия пишется после каждого шага миграции: у MySQL DDL фиксируется сам, и
+// оборванная на втором шаге миграция, записывай она версию только в конце,
+// на следующем старте повторила бы и первый шаг — а его выражения повтора не
+// обязаны выдерживать. У PostgreSQL миграция — одна транзакция: обрыв
+// откатывает её целиком, и повтор начинается с нуля (ADR-0034).
+func TestMigrationRecordsEachStepAndResumesAfterFailure(t *testing.T) {
+	for driver, fresh := range liveDialects() {
+		t.Run(driver, func(t *testing.T) {
+			db, err := Open(t.Context(), driver, fresh(t), Pool{})
+			require.NoErrorf(t, err, "%s: база обязана открываться", driver)
+			t.Cleanup(func() { _ = db.Close() })
+
+			broken := [][]string{
+				{`CREATE TABLE step_one (id INT)`},
+				{`CREATE TABLE IF NOT EXISTS step_two (id INT)`, `THIS IS NOT SQL`},
+			}
+			require.Errorf(t, migrate(t.Context(), db, "probe", broken), "%s: шаг с ошибкой обязан ронять миграцию", driver)
+
+			v, err := readVersion(t.Context(), db.DB, db.d, "probe")
+			if driver == DriverMySQL {
+				require.NoErrorf(t, err, "%s: версия выполненного шага обязана быть записана", driver)
+				assert.Equalf(t, 1, v, "%s: записана версия последнего выполненного шага", driver)
+			} else {
+				assert.Errorf(t, err, "%s: оборванная миграция откатывается целиком, версии нет (получено %d)", driver, v)
+			}
+
+			// Первый шаг повтора не выдерживает: таблица уже есть. Повторить
+			// его могла бы только миграция, не записавшая версию после него.
+			fixed := [][]string{
+				{`CREATE TABLE step_one (id INT)`},
+				{`CREATE TABLE IF NOT EXISTS step_two (id INT)`},
+			}
+			require.NoErrorf(t, migrate(t.Context(), db, "probe", fixed),
+				"%s: повтор обязан продолжиться с записанной версии", driver)
+			v, err = readVersion(t.Context(), db.DB, db.d, "probe")
+			require.NoErrorf(t, err, "%s: версия обязана читаться", driver)
+			assert.Equalf(t, 2, v, "%s: после повтора записана версия обоих шагов", driver)
+		})
+	}
+}

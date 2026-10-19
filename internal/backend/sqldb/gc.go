@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"time"
-
-	"bsetup-push/internal/protocol"
 )
 
 // gcBatchTimeout — срок одной порции сборщика. Не store.op_timeout: тот
@@ -36,7 +34,7 @@ const gcBatch = 1000
 //     оригинала, который его не продлевал и раз в сутки терял историю
 //     активного канала разом.
 //
-// Ни одно правило не блокирует публикации (П5-01, блокер Б4). Граница
+// Ни одно правило не блокирует публикации (П5-01, блокер Б4; ADR-0036). Граница
 // порции находится обычным чтением по индексу — по сроку тела, по mid
 // ссылки, по mid последней записи в канал из реестра channel_activity, — без
 // блокировок и без полного прохода: холостой проход не берёт ни одной.
@@ -44,7 +42,7 @@ const gcBatch = 1000
 // COMMITTED: у InnoDB при этом блокируются только удаляемые записи, а не
 // промежутки между ними, а вставка нового сообщения — с новым mid и сроком в
 // будущем — ложится в другой конец индекса. Каждая порция — отдельная
-// операция со своим store.op_timeout.
+// операция со своим сроком gcBatchTimeout.
 //
 // Порции независимы: оборванный проход оставляет часть протухшего до
 // следующего, но не оставляет ссылки на удалённое тело — тело живёт ровно
@@ -132,6 +130,13 @@ func (s *Store) collectChannels(ctx context.Context, horizon string) error {
 		if err != nil || len(keys) == 0 {
 			return err
 		}
+		if s.gcPause != nil {
+			channels := make([]string, len(keys))
+			for i, key := range keys {
+				channels[i] = text(key[2])
+			}
+			s.gcPause(channels)
+		}
 		dropped := 0
 		for _, key := range keys {
 			gone, err := s.dropChannel(ctx, key, horizon)
@@ -178,91 +183,6 @@ func (s *Store) dropChannel(ctx context.Context, key []any, horizon string) (int
 		append(key[:3:3], horizon)...); err != nil {
 		return 0, err
 	}
-	s.hold("каналы")
+	s.hold("каналы", text(key[2]))
 	return 1, tx.Commit()
-}
-
-// candidates читает порцию ключей обычным, неблокирующим чтением: строка —
-// значения колонок ключа в порядке запроса.
-func (s *Store) candidates(ctx context.Context, width int, query string, args ...any) ([][]any, error) {
-	ctx, cancel := context.WithTimeout(ctx, gcBatchTimeout)
-	defer cancel()
-
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	var out [][]any
-	for rows.Next() {
-		row := make([]any, width)
-		ptrs := make([]any, width)
-		for i := range row {
-			ptrs[i] = &row[i]
-		}
-		if err := rows.Scan(ptrs...); err != nil {
-			return nil, err
-		}
-		out = append(out, row)
-	}
-	return out, rows.Err()
-}
-
-// boundary находит границу порции — наибольшее значение среди gcBatch
-// первых по индексу — обычным, неблокирующим чтением: чужая незафиксированная
-// строка ему не видна и не помеха. Пустая выборка — граница NULL, удалять
-// нечего, и холостой проход не исполняет ни одного DELETE. full — порция
-// полная, и за ней может быть следующая.
-func (s *Store) boundary(ctx context.Context, dst any, query string, limit any) (full bool, err error) {
-	ctx, cancel := context.WithTimeout(ctx, gcBatchTimeout)
-	defer cancel()
-
-	var n int
-	if err := s.db.QueryRowContext(ctx, query, limit, gcBatch).Scan(&n, dst); err != nil {
-		return false, err
-	}
-	return n == gcBatch, nil
-}
-
-// deleteUpTo удаляет порцию одной короткой транзакцией READ COMMITTED и
-// отвечает, сколько удалено.
-func (s *Store) deleteUpTo(ctx context.Context, stage, stmt string, bound any) (int, error) {
-	ctx, cancel := context.WithTimeout(ctx, gcBatchTimeout)
-	defer cancel()
-
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	res, err := tx.ExecContext(ctx, s.d.bind(stmt), bound)
-	if err != nil {
-		return 0, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, err
-	}
-	s.hold(stage)
-	return int(n), tx.Commit()
-}
-
-// hold — шов теста внутри открытой транзакции сборщика (gcHold).
-func (s *Store) hold(stage string) {
-	if s.gcHold != nil {
-		s.gcHold(stage)
-	}
-}
-
-// horizon — mid начала указанной секунды в том виде, в каком он лежит в
-// колонке: граница диапазонного запроса сборщика мусора (ADR-0008). До эпохи
-// Unix границы не существует — тогда чистить нечего и правило пропускается.
-func horizon(at time.Time) (string, bool) {
-	id, err := protocol.NewMessageID(at, 0)
-	if err != nil {
-		return "", false
-	}
-	return id.String(), true
 }

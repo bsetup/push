@@ -14,36 +14,41 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"bsetup-push/internal/backend/storestress"
+	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol"
 )
 
 // Открытая транзакция сборщика мусора не запирает публикации — ни в другой
-// канал, ни в тот, чьи протухшие тела и ссылки она удаляет: у издателя срок ожидания
-// блокировки — секунда (innodb_lock_wait_timeout = 1, lock_timeout = 1 с), и
-// ожидание дольше него было бы отказом. Транзакция держится открытой швом
-// gcHold на каждой своей стадии; пока она открыта, ожидающих блокировок нет
-// вовсе (performance_schema.data_lock_waits у MySQL, неполученные pg_locks у
-// PostgreSQL), а у MySQL сборщик не держит ни одной блокировки промежутка — только
-// записи, которые удаляет. На коде до шага 18 сборщик шёл одной транзакцией
-// REPEATABLE READ полным проходом по channel_index, и блокировки следующего
-// ключа запирали вставку в любой канал на всё время прохода (П5-01, блокер Б4;
-// критерий шага 18).
+// канал, ни в тот, чьи протухшие тела и ссылки она удаляет: у издателя срок
+// ожидания блокировки — секунда (innodb_lock_wait_timeout = 1, lock_timeout =
+// 1 с), и ожидание дольше него было бы отказом. Транзакция держится открытой
+// швом gcHold на каждой своей стадии; пока она открыта, ожидающих блокировок в
+// базе теста нет (performance_schema.data_lock_waits у MySQL, неполученные
+// pg_locks соединений теста у PostgreSQL), а у MySQL сборщик не держит ни одной
+// блокировки промежутка — только записи, которые удаляет. На стадии «каналы»
+// транзакция удаляет строку реестра одного канала: публикация именно в этот
+// канал ждёт эту строку — одно ожидание, до фиксации, — и проходит после неё.
+// На коде до шага 18 сборщик шёл одной транзакцией REPEATABLE READ полным
+// проходом по channel_index, и блокировки следующего ключа запирали вставку в
+// любой канал на всё время прохода (П5-01, блокер Б4; критерий шага 18).
 func TestOpenGCTransactionBlocksNoPublisher(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
 			dsn := fresh(t)
+			locks := newLockProbe(t, driver, dsn)
 			t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 			clock := storestress.NewClock(t0)
-			st := openStress(t, driver, dsn, clock.Now)
+			st := openStress(t, driver, locks.tag(t, dsn, "gc"), clock.Now)
 			storestress.Fill(t, st, "portal", 300, 30, 1, 3600, 0)
 			clock.Set(t0.Add(25 * time.Hour))
-			pub := openStress(t, driver, impatient(t, driver, dsn), clock.Now)
-			locks := newLockProbe(t, driver)
+			pub := openStress(t, driver, locks.tag(t, impatient(t, driver, dsn), "pub"), clock.Now)
+			patient := openStress(t, driver, locks.tag(t, dsn, "patient"), clock.Now)
 
-			holds := make(chan string)
+			type hold struct{ stage, channel string }
+			holds := make(chan hold)
 			release := make(chan struct{})
-			st.gcHold = func(stage string) {
-				holds <- stage
+			st.gcHold = func(stage, channel string) {
+				holds <- hold{stage, channel}
 				<-release
 			}
 			done := make(chan error, 1)
@@ -53,24 +58,57 @@ func TestOpenGCTransactionBlocksNoPublisher(t *testing.T) {
 				done <- err
 			}()
 
-			stages := 0
-			for stage := range holds {
-				stages++
-				for name, ref := range map[string]int{"другой канал": 1000, "канал, который чистится": 0} {
-					_, err := storestress.Publish(t.Context(), pub, "portal", "свежее", 3600, storestress.Ref(t, ref))
+			stages := map[string]int{}
+			var dropped *channel.Ref
+			for h := range holds {
+				stages[h.stage]++
+				probes := map[string]channel.Ref{"другой канал": storestress.Ref(t, 1000)}
+				if h.channel == "" {
+					probes["канал, чьи тела и ссылки удаляются"] = storestress.Ref(t, 0)
+				}
+				for name, ref := range probes {
+					_, err := storestress.Publish(t.Context(), pub, "portal", "свежее", 3600, ref)
 					assert.NoErrorf(t, err, "%s, стадия «%s»: публикация в %s при открытой транзакции сборщика обязана проходить",
-						driver, stage, name)
+						driver, h.stage, name)
 				}
 				assert.Zerof(t, locks.waits(t), "%s, стадия «%s»: при открытой транзакции сборщика никто не ждёт блокировок",
-					driver, stage)
+					driver, h.stage)
 				if driver == DriverMySQL {
-					assert.Zerof(t, locks.gaps(t, dbName(t, dsn)),
-						"%s, стадия «%s»: сборщик держит блокировки промежутков, а не только удаляемых записей", driver, stage)
+					assert.Zerof(t, locks.gaps(t),
+						"%s, стадия «%s»: сборщик держит блокировки промежутков, а не только удаляемых записей", driver, h.stage)
+				}
+				if h.channel == "" || dropped != nil {
+					release <- struct{}{}
+					continue
+				}
+
+				// Публикация в канал, чью строку реестра транзакция удаляет:
+				// ждёт ровно эту строку и проходит после фиксации.
+				id, err := channel.ParseID(h.channel)
+				require.NoErrorf(t, err, "идентификатор удаляемого канала обязан разбираться")
+				dropped = &channel.Ref{Private: id}
+				published := make(chan error, 1)
+				go func() {
+					_, err := storestress.Publish(context.Background(), patient, "portal", "в удаляемый", 3600, *dropped)
+					published <- err
+				}()
+				require.Eventuallyf(t, func() bool { return locks.waits(t) == 1 }, 5*time.Second, 10*time.Millisecond,
+					"%s: публикация в удаляемый канал обязана ждать строку реестра", driver)
+				select {
+				case err := <-published:
+					t.Fatalf("%s: публикация в удаляемый канал прошла при открытой транзакции сборщика: %v", driver, err)
+				default:
 				}
 				release <- struct{}{}
+				require.NoErrorf(t, <-published, "%s: публикация в удаляемый канал обязана пройти после фиксации", driver)
 			}
 			require.NoErrorf(t, <-done, "%s: сборка мусора обязана проходить", driver)
-			assert.Positivef(t, stages, "%s: шов gcHold обязан сработать хоть раз — иначе проверять было нечего", driver)
+			for _, stage := range []string{"тела", "ссылки", "каналы"} {
+				assert.Positivef(t, stages[stage], "%s: шов gcHold обязан сработать на стадии «%s»", driver, stage)
+			}
+			require.NotNilf(t, dropped, "%s: стадия «каналы» обязана удалить хоть один канал", driver)
+			assert.Containsf(t, history(t, st, *dropped), "в удаляемый",
+				"%s: публикация, дождавшаяся строки реестра, обязана остаться в истории", driver)
 		})
 	}
 }
@@ -116,6 +154,67 @@ func TestIdleCollectGarbageWaitsForNoLock(t *testing.T) {
 	}
 }
 
+// Канал, оживший между выборкой молчащих каналов и их удалением, не теряет ни
+// строки реестра, ни истории: удаление перепроверяет last_mid в той же
+// транзакции. Иначе при message_ttl > channel_ttl активный канал терял бы
+// ссылки старше channel_ttl, но младше message_ttl, — ровно то, от чего
+// ADR-0008. Гонка поставлена точкой остановки gcPause, а не нагрузкой.
+func TestCollectGarbageKeepsChannelRevivedBeforeDrop(t *testing.T) {
+	for driver, fresh := range liveDialects() {
+		t.Run(driver, func(t *testing.T) {
+			t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+			clock := storestress.NewClock(t0)
+			st, err := NewStore(t.Context(), StoreOptions{
+				Driver: driver, DSN: fresh(t), Now: clock.Now, MessageTTL: 24 * time.Hour, ChannelTTL: time.Hour,
+			})
+			require.NoErrorf(t, err, "%s: хранилище обязано открываться", driver)
+			t.Cleanup(func() { _ = st.Close() })
+			revived, quiet := storestress.Ref(t, 1), storestress.Ref(t, 2)
+			for body, ref := range map[string]channel.Ref{"старое": revived, "старое тихое": quiet} {
+				_, perr := storestress.Publish(t.Context(), st, "portal", body, 86400, ref)
+				require.NoErrorf(t, perr, "%s: публикация «%s» обязана проходить", driver, body)
+			}
+			clock.Set(t0.Add(2 * time.Hour))
+
+			paused := 0
+			st.gcPause = func(channels []string) {
+				paused++
+				require.ElementsMatchf(t, []string{revived.Private.Hex(), quiet.Private.Hex()}, channels,
+					"%s: в выборку обязаны попасть оба молчащих канала", driver)
+				_, perr := storestress.Publish(context.Background(), st, "portal", "свежее", 86400, revived)
+				require.NoErrorf(t, perr, "%s: свежая публикация обязана проходить", driver)
+			}
+			_, err = st.CollectGarbage(t.Context())
+			require.NoErrorf(t, err, "%s: сборка мусора обязана проходить", driver)
+			require.Equalf(t, 1, paused, "%s: точка остановки обязана сработать ровно раз", driver)
+			st.gcPause = nil
+
+			assert.Equalf(t, []string{"старое", "свежее"}, history(t, st, revived),
+				"%s: канал, оживший между выборкой и удалением, сохраняет историю младше message_ttl", driver)
+			assert.Emptyf(t, history(t, st, quiet), "%s: канал, так и молчавший, уходит целиком", driver)
+
+			// Строка реестра тоже уцелела: следующий проход в ту же минуту
+			// канал не трогает — он для него живой.
+			_, err = st.CollectGarbage(t.Context())
+			require.NoErrorf(t, err, "%s: повторная сборка мусора обязана проходить", driver)
+			assert.Equalf(t, []string{"старое", "свежее"}, history(t, st, revived),
+				"%s: у ожившего канала обязана уцелеть и строка реестра", driver)
+		})
+	}
+}
+
+// history — тела истории канала в порядке mid.
+func history(t *testing.T, st *Store, ref channel.Ref) []string {
+	t.Helper()
+	got, err := st.Since(t.Context(), "portal", []channel.Ref{ref}, protocol.MessageID{})
+	require.NoErrorf(t, err, "история канала обязана читаться")
+	bodies := make([]string, 0, len(got))
+	for _, m := range got {
+		bodies = append(bodies, m.GetBody())
+	}
+	return bodies
+}
+
 // impatient — строка подключения издателя с секундным сроком ожидания
 // блокировки строки: ожидание дольше — отказ публикации.
 func impatient(t *testing.T, driver, dsn string) string {
@@ -151,29 +250,54 @@ func normalizedDSN(t *testing.T, st *Store, dsn string) string {
 	return normalized
 }
 
-// lockProbe — взгляд на блокировки сервера со служебного соединения.
+// lockProbe — взгляд на блокировки сервера со служебного соединения. Считает
+// только своё: пакеты тестов идут параллельно на одном сервере, и чужое
+// ожидание не должно краснить этот тест. У MySQL своё — блокировки в базе
+// теста, у PostgreSQL — соединения с application_name, выданными tag.
 type lockProbe struct {
 	driver string
 	admin  *sql.DB
+	db     string   // база MySQL теста
+	apps   []string // application_name соединений теста у PostgreSQL
 }
 
-func newLockProbe(t *testing.T, driver string) lockProbe {
+func newLockProbe(t *testing.T, driver, dsn string) *lockProbe {
 	t.Helper()
 	if driver == DriverMySQL {
-		return lockProbe{driver: driver, admin: openAdmin(t, "mysql", requireEnv(t, mysqlDSNEnv))}
+		return &lockProbe{driver: driver, admin: openAdmin(t, "mysql", requireEnv(t, mysqlDSNEnv)), db: dbName(t, dsn)}
 	}
-	return lockProbe{driver: driver, admin: openAdmin(t, "pgx", requireEnv(t, postgresDSNEnv))}
+	return &lockProbe{driver: driver, admin: openAdmin(t, "pgx", requireEnv(t, postgresDSNEnv))}
 }
 
-// waits — сколько запросов блокировок сейчас ждут.
-func (p lockProbe) waits(t *testing.T) int {
+// tag — строка подключения, соединения которой проба считает своими.
+func (p *lockProbe) tag(t *testing.T, dsn, role string) string {
 	t.Helper()
-	query := `SELECT count(*) FROM pg_locks WHERE NOT granted`
 	if p.driver == DriverMySQL {
-		query = `SELECT count(*) FROM performance_schema.data_lock_waits`
+		return dsn
 	}
-	var n int
-	require.NoErrorf(t, p.admin.QueryRowContext(context.Background(), query).Scan(&n), "ожидания блокировок обязаны читаться")
+	tagged, app := tagged(t, p.driver, dsn, "bspush_"+role)
+	p.apps = append(p.apps, app)
+	return tagged
+}
+
+// waits — сколько запросов блокировок теста сейчас ждут.
+func (p *lockProbe) waits(t *testing.T) int {
+	t.Helper()
+	var (
+		n   int
+		err error
+	)
+	if p.driver == DriverMySQL {
+		err = p.admin.QueryRowContext(context.Background(),
+			`SELECT count(*) FROM performance_schema.data_lock_waits w
+			   JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+			  WHERE l.OBJECT_SCHEMA = ?`, p.db).Scan(&n)
+	} else {
+		err = p.admin.QueryRowContext(context.Background(),
+			`SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+			  WHERE NOT l.granted AND a.application_name = ANY($1)`, p.apps).Scan(&n)
+	}
+	require.NoErrorf(t, err, "ожидания блокировок обязаны читаться")
 	return n
 }
 
@@ -182,7 +306,7 @@ func (p lockProbe) waits(t *testing.T) int {
 // не трогает, а издатели одного арендатора ждут на ней друг друга. У
 // PostgreSQL ожидание строки видно как ожидание транзакции, без таблицы,
 // поэтому сборщик узнаётся по application_name своих соединений.
-func (p lockProbe) blockedByGC(t *testing.T, db, app string) int {
+func (p *lockProbe) blockedByGC(t *testing.T, db, app string) int {
 	t.Helper()
 	var (
 		n   int
@@ -223,12 +347,12 @@ func tagged(t *testing.T, driver, dsn, tag string) (string, string) {
 
 // gaps — сколько блокировок промежутков (gap и next-key) держится в базе
 // теста: у READ COMMITTED их быть не должно, только блокировки записей.
-func (p lockProbe) gaps(t *testing.T, db string) int {
+func (p *lockProbe) gaps(t *testing.T) int {
 	t.Helper()
 	var n int
 	require.NoErrorf(t, p.admin.QueryRowContext(context.Background(),
 		`SELECT count(*) FROM performance_schema.data_locks
-		  WHERE OBJECT_SCHEMA = ? AND LOCK_TYPE = 'RECORD' AND LOCK_MODE NOT LIKE '%REC_NOT_GAP%'`, db).Scan(&n),
+		  WHERE OBJECT_SCHEMA = ? AND LOCK_TYPE = 'RECORD' AND LOCK_MODE NOT LIKE '%REC_NOT_GAP%'`, p.db).Scan(&n),
 		"блокировки обязаны читаться")
 	return n
 }

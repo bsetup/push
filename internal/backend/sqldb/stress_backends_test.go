@@ -381,7 +381,7 @@ func TestCollectGarbageDoesNotBlockPublishers(t *testing.T) {
 			clock := storestress.NewClock(t0.Add(25 * time.Hour))
 			st := openStress(t, driver, gcDSN, clock.Now)
 			bulkFill(t, st, "portal", n, channels, t0)
-			locks := newLockProbe(t, driver)
+			locks := newLockProbe(t, driver, dsn)
 			db := ""
 			if driver == DriverMySQL {
 				db = dbName(t, dsn)

@@ -72,9 +72,11 @@ func Migrate(ctx context.Context, db *sql.DB, component string, steps [][]string
 				return fmt.Errorf("sqlite: миграция схемы %s до версии %d: %w", component, i+1, err)
 			}
 		}
-	}
-	if err := writeVersion(ctx, tx, component, want); err != nil {
-		return err
+		// Версия — за каждым шагом, как и у сетевых СУБД; у SQLite в той же
+		// транзакции, поэтому обрыв откатывает и шаги, и версии.
+		if err := writeVersion(ctx, tx, component, i+1); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("sqlite: фиксация миграции схемы %s: %w", component, err)
@@ -90,14 +92,10 @@ func readVersion(ctx context.Context, q querier, component string) (int, error) 
 	return v, err
 }
 
-// writeVersion записывает версию компонента. Удаление и вставка, а не
-// «вставить или обновить»: под блокировкой миграции соседей у записи нет.
+// writeVersion записывает версию компонента одним выражением.
 func writeVersion(ctx context.Context, tx *sql.Tx, component string, version int) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM schema_version WHERE component = ?`, component); err != nil {
-		return fmt.Errorf("sqlite: запись версии схемы %s: %w", component, err)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO schema_version (component, version) VALUES (?, ?)`, component, version); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (component, version) VALUES (?, ?)
+		ON CONFLICT (component) DO UPDATE SET version = excluded.version`, component, version); err != nil {
 		return fmt.Errorf("sqlite: запись версии схемы %s: %w", component, err)
 	}
 	return nil

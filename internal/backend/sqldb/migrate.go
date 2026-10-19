@@ -88,18 +88,31 @@ func migrate(ctx context.Context, db *DB, component string, steps [][]string) er
 						component, i+1, db.d.name, err))
 				}
 			}
-		}
-		// Удаление и вставка, а не «вставить или обновить»: форма последнего
-		// у диалектов своя, а под блокировкой миграции соседей у записи нет.
-		if _, err := c.ExecContext(ctx, db.d.bind(`DELETE FROM schema_version WHERE component = ?`), component); err != nil {
-			return fmt.Errorf("sqldb: запись версии схемы %s: %w", component, err)
-		}
-		if _, err := c.ExecContext(ctx,
-			db.d.bind(`INSERT INTO schema_version (component, version) VALUES (?, ?)`), component, want); err != nil {
-			return fmt.Errorf("sqldb: запись версии схемы %s: %w", component, err)
+			// Версия — сразу за шагом, а не в конце: DDL MySQL фиксируется
+			// сам, и миграция, оборванная на следующем шаге, иначе повторила
+			// бы и этот. У PostgreSQL запись идёт в той же транзакции.
+			if err := writeVersion(ctx, c, db.d, component, i+1); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
+}
+
+// writeVersion записывает версию компонента одним выражением: две команды
+// подряд у MySQL — два автокоммита, и обрыв между ними терял бы запись.
+func writeVersion(ctx context.Context, c conn, d *dialect, component string, version int) error {
+	stmt := `INSERT INTO schema_version (component, version) VALUES (?, ?)
+		ON CONFLICT (component) DO UPDATE SET version = EXCLUDED.version`
+	args := []any{component, version}
+	if d.name == DriverMySQL {
+		stmt = `INSERT INTO schema_version (component, version) VALUES (?, ?) ON DUPLICATE KEY UPDATE version = ?`
+		args = append(args, version)
+	}
+	if _, err := c.ExecContext(ctx, d.bind(stmt), args...); err != nil {
+		return fmt.Errorf("sqldb: запись версии схемы %s: %w", component, err)
+	}
+	return nil
 }
 
 // readVersion читает версию схемы компонента: нет строки — sql.ErrNoRows.
