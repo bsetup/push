@@ -3,6 +3,7 @@
 package redis
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -28,6 +29,46 @@ func TestBusSatisfiesPortContract(t *testing.T) {
 		t.Cleanup(func() { _ = b.Close() })
 		return b
 	})
+}
+
+// Отмена контекста закрывает поток сразу, даже когда горутина приёма уже
+// стоит в чтении из сокета: go-redis читает ответ на context.Background и
+// отмену сам не замечает, поэтому без явного закрытия подписки поток закрылся
+// бы только по сроку тишины — через тридцать секунд, на которые затянулась бы
+// и остановка процесса. Контрактный случай «поток закрывается по отмене»
+// ловил это лишь тогда, когда горутина успевала войти в чтение раньше отмены
+// (около 15 % прогонов); здесь она туда введена приёмом конверта.
+func TestBusStreamClosesOnCancelWhileReading(t *testing.T) {
+	dsn := requireDSN(t)
+	prefix := testPrefix(t)
+
+	b, err := NewBus(BusOptions{DSN: dsn, Origin: "host-b-1-b", KeyPrefix: prefix})
+	require.NoErrorf(t, err, "шина обязана открываться")
+	t.Cleanup(func() { _ = b.Close() })
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stream, err := b.Subscribe(ctx)
+	require.NoErrorf(t, err, "подписка на шину обязана открываться")
+
+	sender, err := NewBus(BusOptions{DSN: dsn, Origin: "host-a-1-a", KeyPrefix: prefix})
+	require.NoErrorf(t, err, "шина издателя обязана открываться")
+	t.Cleanup(func() { _ = sender.Close() })
+	require.NoErrorf(t, sender.Publish(t.Context(), envelope("вход в чтение")), "публикация конверта обязана пройти")
+	select {
+	case _, ok := <-stream:
+		require.Truef(t, ok, "поток обязан отдать конверт до отмены")
+	case <-time.After(5 * time.Second):
+		t.Fatal("конверт не пришёл за пять секунд")
+	}
+
+	cancel()
+
+	select {
+	case _, ok := <-stream:
+		assert.Falsef(t, ok, "после отмены контекста поток обязан закрыться, а не отдавать конверты")
+	case <-time.After(time.Second):
+		t.Fatal("отмена контекста не закрыла поток за секунду: горутина приёма ждёт срока тишины")
+	}
 }
 
 // Мусор в канале шины не валит поток: чужая или битая запись пропускается с

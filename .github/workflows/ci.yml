@@ -1,0 +1,87 @@
+# CI: те же цели Makefile, что гоняются локально перед коммитом (NFR-01), —
+# CI их повторяет, а не изобретает свои. Тот же набор job'ов поднимается на
+# этой машине скриптом scripts/ci-local.sh: образы сервисов, их окружение и
+# адреса TEST_*_DSN он читает отсюда, поэтому расходиться им негде.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          # Тот же патч, что в go.mod (toolchain) и Makefile (GOTOOLCHAIN).
+          go-version: "1.26.9"
+      - name: make audit
+        run: make audit
+      - name: make build/harness
+        run: make build/harness
+      - name: make lint/workflows
+        run: make lint/workflows
+
+  backends:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: rootpw
+          MYSQL_DATABASE: bspush
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -prootpw --silent"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: bspush
+          POSTGRES_PASSWORD: pw
+          POSTGRES_DB: bspush
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U bspush"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      # Отдельное пространство имён от BSPUSH_*: это адреса тестовых
+      # инстансов, а не переопределение конфигурации (development.md §5).
+      # MySQL — под root: тесты заводят базу на каждый прогон контракта.
+      TEST_REDIS_DSN: redis://127.0.0.1:6379/0
+      TEST_MYSQL_DSN: root:rootpw@tcp(127.0.0.1:3306)/bspush
+      TEST_POSTGRES_DSN: postgres://bspush:pw@127.0.0.1:5432/bspush?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26.9"
+      - name: make test/backends
+        run: make test/backends

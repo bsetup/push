@@ -27,6 +27,7 @@ LDFLAGS = -s -w -X bsetup-push/internal/version.Version=
 GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.5.0
 BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.47.2
 GOVULNCHECK   := go run golang.org/x/vuln/cmd/govulncheck@v1.8.0
+ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
 .PHONY: help
 help: ## показать список целей
@@ -98,6 +99,10 @@ audit: vet lint test filesize auditskips ## vet + lint + test + filesize + audit
 vuln: ## govulncheck по известным уязвимостям (нужна сеть; в audit не входит)
 	$(GOVULNCHECK) ./...
 
+.PHONY: lint/workflows
+lint/workflows: ## actionlint по .github/workflows
+	$(ACTIONLINT)
+
 .PHONY: build/harness
 build/harness: ## собрать харнессы test/ (тег harness): компилируются, чтобы не сгнить
 	go build -tags harness ./test/...
@@ -105,6 +110,10 @@ build/harness: ## собрать харнессы test/ (тег harness): ком
 .PHONY: mutate
 mutate: ## мутационная проверка: MUTANTS=core|transport|sabotage [IDS="C06 R01"]
 	python3 -I scripts/mutate/mutate.py $(MUTANTS) $(IDS)
+
+.PHONY: ci-local
+ci-local: ## повторить job'ы CI локально: audit и backends на временных контейнерах
+	bash scripts/ci-local.sh
 
 .PHONY: proto
 proto: ## сгенерировать Go-код из api/proto (buf через go run, protoc в системе не нужен)

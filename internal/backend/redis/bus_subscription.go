@@ -1,0 +1,142 @@
+package redis
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"time"
+
+	goredis "github.com/redis/go-redis/v9"
+
+	"bsetup-push/internal/push"
+)
+
+// Жизнь подписки шины: приём конвертов, разрыв и переподключение с растущей
+// паузой (docs/architecture.md §9). Публикация и сборка драйвера — в bus.go.
+
+// run ведёт подписку от первого подключения до отмены контекста: читает, а на
+// разрыве переподключается с растущей паузой.
+func (b *Bus) run(ctx context.Context, ps *goredis.PubSub, cause error, stream chan<- push.Envelope) {
+	defer close(stream)
+
+	attempt := 0
+	for ctx.Err() == nil {
+		if ps == nil {
+			attempt++
+			delay := b.backoff(attempt)
+			b.reportBreak(attempt, delay, cause)
+			if !sleep(ctx, delay) {
+				return
+			}
+			if ps, cause = b.open(ctx); cause != nil {
+				continue
+			}
+			attempt = 0
+			b.log.Info("подписка на шину восстановлена")
+		}
+
+		cause = b.receive(ctx, ps, stream)
+		_ = ps.Close()
+		ps = nil
+	}
+}
+
+// open подписывается на канал шины и дожидается подтверждения: Subscribe лишь
+// пишет команду, а установленной подписка становится по ответу сервера.
+func (b *Bus) open(ctx context.Context) (*goredis.PubSub, error) {
+	ps := b.client.Subscribe(ctx, b.channel)
+	if _, err := ps.Receive(ctx); err != nil {
+		_ = ps.Close()
+		return nil, fmt.Errorf("подписка на канал шины: %w", err)
+	}
+	return ps, nil
+}
+
+// receive читает канал шины до разрыва или отмены контекста. Отмену чтение из
+// сокета само не замечает — go-redis читает ответ на context.Background, — и
+// без закрытия подписки по отмене поток закрывался бы только по сроку
+// тишины, затягивая на него остановку процесса.
+func (b *Bus) receive(ctx context.Context, ps *goredis.PubSub, stream chan<- push.Envelope) error {
+	stop := context.AfterFunc(ctx, func() { _ = ps.Close() })
+	defer stop()
+	for {
+		raw, err := ps.ReceiveTimeout(ctx, b.readIdle)
+		if err != nil {
+			var netErr net.Error
+			if ctx.Err() != nil || !errors.As(err, &netErr) || !netErr.Timeout() {
+				return err
+			}
+			if perr := ps.Ping(ctx); perr != nil {
+				return perr
+			}
+			continue
+		}
+
+		msg, ok := raw.(*goredis.Message)
+		if !ok {
+			// Подтверждение подписки и понг: полезной нагрузки в них нет.
+			continue
+		}
+		env, err := decodeEnvelope([]byte(msg.Payload))
+		if err != nil {
+			// Канал общий, и написать в него может кто угодно: одно постороннее
+			// сообщение не имеет права уносить с собой межинстансную доставку
+			// целиком (NFR-13).
+			b.log.Error("конверт с шины не разобран", slog.Any("error", err))
+			continue
+		}
+		if env.Origin == b.origin {
+			// Собственная публикация: своим соединениям она доставлена при
+			// публикации, и второй раз ушла бы тем же сокетам (FR-38).
+			continue
+		}
+
+		select {
+		case stream <- env:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// reportBreak сообщает о разрыве: лог обязателен (NFR-13), метрика придёт в
+// шаг 13 через шов OnDisconnect (NFR-16).
+func (b *Bus) reportBreak(attempt int, delay time.Duration, cause error) {
+	b.log.Error("связь с шиной потеряна",
+		slog.Int("attempt", attempt),
+		slog.Duration("retry_in", delay),
+		slog.Any("error", cause))
+	if b.onDisconnect != nil {
+		b.onDisconnect(attempt, delay, cause)
+	}
+}
+
+// backoff — пауза перед попыткой номер attempt: удвоение от стартовой до
+// потолка. Сдвиг ограничен явно, иначе на длинной аварии он ушёл бы за
+// разрядность и пауза схлопнулась бы в ноль.
+func (b *Bus) backoff(attempt int) time.Duration {
+	const maxShift = 32
+	if attempt < 1 {
+		attempt = 1
+	}
+	shift := min(attempt-1, maxShift)
+	delay := b.delay << shift
+	if delay <= 0 || delay > b.maxDelay {
+		return b.maxDelay
+	}
+	return delay
+}
+
+// sleep ждёт паузу, отвечая false, если ждать больше некому.
+func sleep(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
