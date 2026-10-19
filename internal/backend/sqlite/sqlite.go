@@ -95,7 +95,7 @@ func NewStore(ctx context.Context, dsn string, o Options) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := migrate(ctx, db, storeSchema); err != nil {
+	if err := Migrate(ctx, db, componentStore, storeSteps); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -224,18 +224,6 @@ func hasPragma(pragmas []string, name string) bool {
 		}
 	}
 	return false
-}
-
-// migrate применяет схему. Все выражения идемпотентны (IF NOT EXISTS), поэтому
-// открытие существующей базы ничего не меняет, а отдельная таблица версий не
-// нужна до первой несовместимой правки схемы.
-func migrate(ctx context.Context, db *sql.DB, schema []string) error {
-	for _, stmt := range schema {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			return fmt.Errorf("sqlite: применение схемы: %w", err)
-		}
-	}
-	return nil
 }
 
 // ttlSeconds переводит горизонт в единицы поля expiry — uint32 секунд.

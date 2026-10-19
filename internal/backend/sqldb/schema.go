@@ -15,9 +15,38 @@ package sqldb
 // мусора. Отсюда же ascii_bin у MySQL и COLLATE "C" у PostgreSQL: сравнение
 // обязано идти по байтам, а не по правилам локали.
 //
+// Текстовые колонки MySQL сравниваются по utf8mb4_0900_bin — по байтам и без
+// дополнения пробелами: при сравнении по умолчанию (utf8mb4_0900_ai_ci)
+// арендаторы Portal и portal, café и cafe делили бы счётчик, историю и строку
+// таблицы арендаторов (П5-04), а utf8mb4_bin дополняет пробелами и склеил бы
+// «a» и «a ». Нужен MySQL 8.0.17 или новее — в том числе Percona Server 8.0.
+// У PostgreSQL сравнение на равенство по байтам и так.
+//
 // Длина 190 у идентификаторов арендатора и процесса — предел индексируемой
 // строки utf8mb4 в InnoDB: четыре байта на символ, 767 байт на колонку
 // префиксного индекса.
+//
+// Все выражения — CREATE ... IF NOT EXISTS: DDL у MySQL не транзакционный, и
+// шаг миграции, оборванный посередине, повторяется целиком (ADR-0034). До тега
+// 1.0.0 правки схемы идут в первый шаг: версия 1 — схема на теге.
+
+// mysqlTable — хвост CREATE TABLE у MySQL: движок и сравнение по байтам.
+const mysqlTable = ` ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin`
+
+// Таблица версий схемы: компонент — строкой, а не таблицей, потому что у
+// хранилища, присутствия и арендаторов база бывает общей.
+const (
+	mysqlVersionSchema = `CREATE TABLE IF NOT EXISTS schema_version (
+		component VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+		version   INT NOT NULL,
+		PRIMARY KEY (component)
+	)` + mysqlTable
+
+	postgresVersionSchema = `CREATE TABLE IF NOT EXISTS schema_version (
+		component TEXT    NOT NULL PRIMARY KEY,
+		version   INTEGER NOT NULL
+	)`
+)
 
 var mysqlStoreSchema = []string{
 	`CREATE TABLE IF NOT EXISTS counters (
@@ -25,18 +54,20 @@ var mysqlStoreSchema = []string{
 		last_sec BIGINT       NOT NULL,
 		counter  BIGINT       NOT NULL,
 		PRIMARY KEY (tenant)
-	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+	)` + mysqlTable,
 
-	// MEDIUMBLOB, а не BLOB: у BLOB потолок 65 535 байт, а limits.max_payload
-	// по умолчанию 1 048 576 (FR-33) — сообщение обрезалось бы на записи.
+	// LONGBLOB, а не MEDIUMBLOB: потолок limits.max_payload — 16 МиБ ровно
+	// (П5-13), а в колонке лежит сообщение целиком, с mid, сроком и
+	// отправителем, и у MEDIUMBLOB (16 МиБ без байта) сообщение у самого
+	// потолка не поместилось бы. Хранится значение одинаково.
 	`CREATE TABLE IF NOT EXISTS messages (
 		tenant     VARCHAR(190) NOT NULL,
 		mid        CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-		body       MEDIUMBLOB   NOT NULL,
+		body       LONGBLOB     NOT NULL,
 		expires_at BIGINT       NOT NULL,
 		PRIMARY KEY (tenant, mid),
 		KEY messages_expires_at (expires_at)
-	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+	)` + mysqlTable,
 
 	// public отделяет публичное пространство идентификаторов от приватного:
 	// одни и те же 16 байт в них — разные ключи, как channel:messages: и
@@ -48,7 +79,7 @@ var mysqlStoreSchema = []string{
 		channel CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
 		mid     CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
 		PRIMARY KEY (tenant, public, channel, mid)
-	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+	)` + mysqlTable,
 }
 
 var postgresStoreSchema = []string{
@@ -90,14 +121,14 @@ var mysqlPresenceSchema = []string{
 		expires_at BIGINT       NOT NULL,
 		PRIMARY KEY (tenant, kind, channel),
 		KEY presence_marks_expires_at (expires_at)
-	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+	)` + mysqlTable,
 
 	`CREATE TABLE IF NOT EXISTS presence_processes (
 		uid   VARCHAR(190) NOT NULL,
 		at    BIGINT       NOT NULL,
 		stats MEDIUMTEXT   NOT NULL,
 		PRIMARY KEY (uid)
-	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+	)` + mysqlTable,
 }
 
 var postgresPresenceSchema = []string{
@@ -151,7 +182,7 @@ var mysqlTenantSchema = []string{
 		client_id VARCHAR(190)  NOT NULL DEFAULT '',
 		enabled   TINYINT       NOT NULL DEFAULT 1,
 		PRIMARY KEY (id)
-	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+	)` + mysqlTable,
 }
 
 var postgresTenantSchema = []string{

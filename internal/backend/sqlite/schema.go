@@ -1,5 +1,15 @@
 package sqlite
 
+// Компоненты схемы — группы таблиц со своей версией в schema_version.
+const (
+	componentStore   = "store"
+	componentTenants = "tenants"
+)
+
+// storeSteps — миграции порта Store: шаг i переводит схему из версии i в i+1
+// (ADR-0034). До тега 1.0.0 шаг один: версия 1 — схема на теге.
+var storeSteps = [][]string{storeSchema}
+
 // storeSchema — схема порта Store. Раскладка своя, а не перенесённая из Redis
 // (docs/architecture.md §2.2): совместимость с оригиналом по хранилищу
 // сознательно не поддерживается (ADR-0001).

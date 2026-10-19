@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"bsetup-push/internal/backend/sqlite"
 	"bsetup-push/internal/backend/storestress"
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol"
@@ -160,7 +161,6 @@ func TestLargeAndMultibyteBodiesRoundTrip(t *testing.T) {
 // общих нет (FR-43). На коде до шага 18 у MySQL колонка tenant сравнивается
 // по utf8mb4_0900_ai_ci, и Portal читает историю portal (П5-04).
 func TestTenantsDifferingByCaseAreIsolated(t *testing.T) {
-	t.Skip("шаг 18: П5-04")
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
 			st := openStress(t, driver, fresh(t), nil)
@@ -186,7 +186,6 @@ func TestTenantsDifferingByCaseAreIsolated(t *testing.T) {
 // до шага 18 каждый старт исполняет CREATE TABLE IF NOT EXISTS и без права
 // CREATE отказывает (П5-08).
 func TestStoreStartsWithDMLOnlyUserOnMigratedSchema(t *testing.T) {
-	t.Skip("шаг 18: П5-08")
 	t.Run(DriverMySQL, func(t *testing.T) {
 		dsn := freshMySQL(t)
 		openStress(t, DriverMySQL, dsn, nil)
@@ -234,6 +233,66 @@ func TestStoreStartsWithDMLOnlyUserOnMigratedSchema(t *testing.T) {
 	})
 }
 
+// Пользователь с одними правами DML на пустой схеме получает отказ,
+// называющий причину, а не голое «CREATE command denied»: первый старт обязан
+// идти под пользователем с правом на DDL (ADR-0034).
+func TestDMLOnlyUserOnEmptySchemaIsToldWhy(t *testing.T) {
+	t.Run(DriverMySQL, func(t *testing.T) {
+		cfg, err := gomysql.ParseDSN(freshMySQL(t))
+		require.NoErrorf(t, err, "строка подключения обязана разбираться")
+		admin := openAdmin(t, "mysql", requireEnv(t, mysqlDSNEnv))
+		user := "dml_" + cfg.DBName
+		execAdmin(t, admin, "DROP USER IF EXISTS '"+user+"'@'%'")
+		execAdmin(t, admin, "CREATE USER '"+user+"'@'%' IDENTIFIED BY 'pw'")
+		t.Cleanup(func() { _, _ = admin.ExecContext(context.Background(), "DROP USER IF EXISTS '"+user+"'@'%'") })
+		execAdmin(t, admin, "GRANT SELECT, INSERT, UPDATE, DELETE ON "+cfg.DBName+".* TO '"+user+"'@'%'")
+		cfg.User, cfg.Passwd = user, "pw"
+
+		_, err = NewStore(t.Context(), StoreOptions{Driver: DriverMySQL, DSN: cfg.FormatDSN()})
+
+		require.Errorf(t, err, "пустая схема без прав на DDL обязана давать отказ")
+		assert.Containsf(t, err.Error(), "прав на DDL", "отказ обязан называть причину: %v", err)
+	})
+	t.Run(DriverPostgres, func(t *testing.T) {
+		u, err := url.Parse(freshPostgres(t))
+		require.NoErrorf(t, err, "строка подключения обязана разбираться")
+		schema := u.Query().Get("search_path")
+		admin := openAdmin(t, "pgx", requireEnv(t, postgresDSNEnv))
+		role := "dml_" + schema
+		execAdmin(t, admin, "DROP ROLE IF EXISTS "+role)
+		execAdmin(t, admin, "CREATE ROLE "+role+" LOGIN PASSWORD 'pw'")
+		t.Cleanup(func() {
+			_, _ = admin.ExecContext(context.Background(), "DROP OWNED BY "+role)
+			_, _ = admin.ExecContext(context.Background(), "DROP ROLE IF EXISTS "+role)
+		})
+		execAdmin(t, admin, "GRANT USAGE ON SCHEMA "+schema+" TO "+role)
+		u.User = url.UserPassword(role, "pw")
+
+		_, err = NewStore(t.Context(), StoreOptions{Driver: DriverPostgres, DSN: u.String()})
+
+		require.Errorf(t, err, "пустая схема без прав на DDL обязана давать отказ")
+		assert.Containsf(t, err.Error(), "прав на DDL", "отказ обязан называть причину: %v", err)
+	})
+}
+
+// Схема, заведённая более новой версией программы, — отказ при старте
+// (ADR-0034): откатить её нечем, а работать с незнакомыми таблицами нельзя.
+func TestNewerSchemaIsRefusedAtStartup(t *testing.T) {
+	for driver, fresh := range liveDialects() {
+		t.Run(driver, func(t *testing.T) {
+			dsn := fresh(t)
+			st := openStress(t, driver, dsn, nil)
+			_, err := st.db.ExecContext(t.Context(), st.d.bind(`UPDATE schema_version SET version = ? WHERE component = ?`), 99, "store")
+			require.NoErrorf(t, err, "версия схемы обязана записываться")
+
+			_, err = NewStore(t.Context(), StoreOptions{Driver: driver, DSN: dsn})
+
+			require.Errorf(t, err, "схема новее программы обязана отвергаться")
+			assert.ErrorIsf(t, err, sqlite.ErrSchemaNewer, "отказ обязан называться схемой новее программы: %v", err)
+		})
+	}
+}
+
 func openAdmin(t *testing.T, driver, dsn string) *sql.DB {
 	t.Helper()
 	db, err := sql.Open(driver, dsn)
@@ -253,7 +312,6 @@ func execAdmin(t *testing.T, db *sql.DB, stmt string) {
 // коде до шага 18 у PostgreSQL одновременные CREATE TABLE IF NOT EXISTS
 // падают на pg_type_typname_nsp_index (П5-09: 7 отказов из 8).
 func TestConcurrentFirstStartsOnEmptyDatabase(t *testing.T) {
-	t.Skip("шаг 18: П5-09")
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
 			for round := range 6 {

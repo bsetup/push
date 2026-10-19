@@ -10,7 +10,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"bsetup-push/internal/backend/storetest"
+	"bsetup-push/internal/channel"
 	"bsetup-push/internal/config"
+	"bsetup-push/internal/protocol"
+	"bsetup-push/internal/protocol/pb"
 	"bsetup-push/internal/tenant"
 )
 
@@ -70,6 +74,50 @@ func TestTenantSourceResolvesLikeConfigSource(t *testing.T) {
 			require.Errorf(t, err, "выключенная запись таблицы не обслуживается")
 			assert.ErrorIsf(t, err, tenant.ErrUnknownTenant,
 				"выключенный арендатор даёт 4036, а не другую ошибку: %v", err)
+		})
+	}
+}
+
+// Идентификаторы арендаторов в таблице сравниваются по байтам: Portal и
+// portal, café и cafe — разные арендаторы, и у каждого своя запись, свой ключ и
+// своя история. На коде до шага 18 у MySQL колонка id сравнивалась по
+// utf8mb4_0900_ai_ci, и вторая запись упиралась в первичный ключ первой (П5-04,
+// критерий шага 18: изоляция через SQL-источник арендаторов).
+func TestTenantsDifferingByCaseAreDistinctInTenantTable(t *testing.T) {
+	for driver, fresh := range liveDialects() {
+		t.Run(driver, func(t *testing.T) {
+			dsn := fresh(t)
+			db := openTenantDB(t, driver, dsn)
+			pairs := [][2]string{{"Portal", "portal"}, {"café", "cafe"}}
+			for _, pair := range pairs {
+				for _, id := range pair {
+					insertTenant(t, db, id, "", "ключ-"+id, "", "", "client-"+id, 1)
+				}
+			}
+
+			registry := tenant.NewRegistry(tenant.Default{Algo: "sha1"}, tenant.NewSQLSource(db.DB, config.Limits{}))
+			require.NoErrorf(t, registry.Reload(t.Context()), "загрузка арендаторов из таблицы обязана пройти")
+			st := newTestStore(t, driver, dsn, storetest.Options{})
+			ref := channel.Ref{Private: mustChannelID(t, "aa000000000000000000000000000001")}
+
+			for _, pair := range pairs {
+				owner, other := pair[0], pair[1]
+				got, err := registry.Resolve(t.Context(), "client-"+owner, "")
+				require.NoErrorf(t, err, "арендатор %q обязан резолвиться по своему clientId", owner)
+				require.Equalf(t, owner, got.ID, "clientId арендатора %q обязан вести к нему же", owner)
+				assert.Equalf(t, []byte("ключ-"+owner), got.Key.Bytes(), "у арендатора %q свой ключ", owner)
+
+				id, err := st.NextID(t.Context(), got.ID)
+				require.NoErrorf(t, err, "выдача mid арендатору %q обязана проходить", owner)
+				require.NoErrorf(t, st.Append(t.Context(), got.ID, &pb.OutgoingMessage{
+					Id: id.Bytes(), Body: "секрет " + owner, Expiry: 3600,
+					Created: uint32(id.Created().Unix()), //nolint:gosec // G115: секунды mid вмещаются в uint32 до 2106 года
+				}, []channel.Ref{ref}), "запись арендатора %q обязана проходить", owner)
+
+				history, err := st.Since(t.Context(), other, []channel.Ref{ref}, protocol.MessageID{})
+				require.NoErrorf(t, err, "история арендатора %q обязана читаться", other)
+				assert.Emptyf(t, history, "арендатор %q не должен видеть историю арендатора %q", other, owner)
+			}
 		})
 	}
 }

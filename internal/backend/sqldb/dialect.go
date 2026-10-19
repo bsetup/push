@@ -1,10 +1,16 @@
 package sqldb
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
+
+	gomysql "github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // dialect — всё, чем диалекты СУБД отличаются друг от друга в этом драйвере.
@@ -47,11 +53,18 @@ type dialect struct {
 	replaceProcess string
 	repeatsProcess bool
 
-	// Схемы по группам таблиц. Пустая группа означает «этот диалект такой
-	// таблицы не обслуживает».
-	storeSchema    []string
-	presenceSchema []string
-	tenantSchema   []string
+	// Миграции по группам таблиц (ADR-0034): шаг i переводит схему из
+	// версии i в i+1. Пустая группа означает «этот диалект такой таблицы не
+	// обслуживает».
+	storeSteps    [][]string
+	presenceSteps [][]string
+	tenantSteps   [][]string
+
+	// versionSchema — таблица версий схемы; exclusive исполняет миграцию под
+	// блокировкой диалекта; denied узнаёт отказ DDL по правам.
+	versionSchema string
+	exclusive     func(ctx context.Context, db *sql.DB, f func(conn) error) error
+	denied        func(err error) bool
 }
 
 func dialectByName(name string) (*dialect, error) {
@@ -82,9 +95,12 @@ var mysqlDialect = dialect{
 	repeatsExpiry:  true,
 	replaceProcess: " ON DUPLICATE KEY UPDATE at = ?, stats = ?",
 	repeatsProcess: true,
-	storeSchema:    mysqlStoreSchema,
-	presenceSchema: mysqlPresenceSchema,
-	tenantSchema:   mysqlTenantSchema,
+	storeSteps:     [][]string{mysqlStoreSchema},
+	presenceSteps:  [][]string{mysqlPresenceSchema},
+	tenantSteps:    [][]string{mysqlTenantSchema},
+	versionSchema:  mysqlVersionSchema,
+	exclusive:      mysqlExclusive,
+	denied:         mysqlDenied,
 }
 
 var postgresDialect = dialect{
@@ -99,9 +115,12 @@ var postgresDialect = dialect{
 	renewExpiry: " ON CONFLICT (tenant, kind, channel) DO UPDATE SET " +
 		"expires_at = EXCLUDED.expires_at",
 	replaceProcess: " ON CONFLICT (uid) DO UPDATE SET at = EXCLUDED.at, stats = EXCLUDED.stats",
-	storeSchema:    postgresStoreSchema,
-	presenceSchema: postgresPresenceSchema,
-	tenantSchema:   postgresTenantSchema,
+	storeSteps:     [][]string{postgresStoreSchema},
+	presenceSteps:  [][]string{postgresPresenceSchema},
+	tenantSteps:    [][]string{postgresTenantSchema},
+	versionSchema:  postgresVersionSchema,
+	exclusive:      postgresExclusive,
+	denied:         postgresDenied,
 }
 
 // sqliteDialect обслуживает только присутствие: историю сообщений на файле
@@ -119,7 +138,20 @@ var sqliteDialect = dialect{
 	renewExpiry: " ON CONFLICT (tenant, kind, channel) DO UPDATE SET " +
 		"expires_at = excluded.expires_at",
 	replaceProcess: " ON CONFLICT (uid) DO UPDATE SET at = excluded.at, stats = excluded.stats",
-	presenceSchema: sqlitePresenceSchema,
+	presenceSteps:  [][]string{sqlitePresenceSchema},
+}
+
+// mysqlDenied узнаёт отказ по правам: 1142 — нет права на команду над
+// таблицей (CREATE), 1044 — нет доступа к базе.
+func mysqlDenied(err error) bool {
+	var my *gomysql.MySQLError
+	return errors.As(err, &my) && (my.Number == 1142 || my.Number == 1044)
+}
+
+// postgresDenied узнаёт отказ по правам: SQLSTATE 42501 insufficient_privilege.
+func postgresDenied(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "42501"
 }
 
 // bindDollar переводит "?" в нумерованные плейсхолдеры PostgreSQL. Запросы

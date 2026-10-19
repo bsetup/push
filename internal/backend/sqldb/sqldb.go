@@ -91,15 +91,3 @@ func Open(ctx context.Context, driver, dsn string, pool Pool) (*DB, error) {
 	}
 	return &DB{DB: db, d: d, pool: pool}, nil
 }
-
-// migrate применяет схему. Все выражения идемпотентны (IF NOT EXISTS), поэтому
-// открытие существующей базы ничего не меняет, а отдельная таблица версий не
-// нужна до первой несовместимой правки схемы.
-func migrate(ctx context.Context, db *DB, schema []string) error {
-	for _, stmt := range schema {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			return fmt.Errorf("sqldb: применение схемы (%s): %w", db.d.name, err)
-		}
-	}
-	return nil
-}

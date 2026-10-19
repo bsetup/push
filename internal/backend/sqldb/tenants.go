@@ -12,9 +12,9 @@ import (
 // Таблицу на файле SQLite заводит драйвер sqlite (шаг 4): она у него уже есть,
 // и второе описание одной и той же таблицы разъехалось бы при первой правке.
 func EnsureTenantSchema(ctx context.Context, db *DB) error {
-	if len(db.d.tenantSchema) == 0 {
+	if len(db.d.tenantSteps) == 0 {
 		return fmt.Errorf(
 			"sqldb: таблицу арендаторов на диалекте %s заводит отдельный драйвер", db.d.name)
 	}
-	return migrate(ctx, db, db.d.tenantSchema)
+	return migrate(ctx, db, componentTenants, db.d.tenantSteps)
 }

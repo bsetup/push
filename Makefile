@@ -60,12 +60,12 @@ test/cover: ## тесты + HTML-отчёт покрытия
 	go test -race -coverprofile=cover.out ./...
 	go tool cover -html=cover.out
 
-# Пакеты идут по одному (-p 1): на пустом PostgreSQL одновременный первый
-# DDL из разных пакетов падает на pg_type_typname_nsp_index — это находка
-# П5-09, исправляет её шаг 18, и тогда ограничение снимается.
+# Пакеты идут параллельно, как и в make test: схему на общей базе заводит
+# миграция под блокировкой (ADR-0034), а пространства данных тестов
+# различаются меткой прогона (П5-09, П5-19).
 .PHONY: test/backends
 test/backends: ## тесты против живых redis/mysql/postgres (нужны DSN в окружении)
-	go test -race -count=1 -p 1 -tags backends ./...
+	go test -race -count=1 -tags backends ./...
 
 .PHONY: test/nginx
 test/nginx: ## граница доверия через nginx с конфигом из docs/deployment.md §5 (нужен Docker)

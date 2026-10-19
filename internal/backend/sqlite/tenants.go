@@ -32,5 +32,5 @@ var tenantSchema = []string{
 // tenants.source ∈ {sql, both}: в пресете standalone базу заводить больше
 // некому.
 func EnsureTenantSchema(ctx context.Context, db *sql.DB) error {
-	return migrate(ctx, db, tenantSchema)
+	return Migrate(ctx, db, componentTenants, [][]string{tenantSchema})
 }

@@ -80,7 +80,7 @@ func NewPresence(ctx context.Context, o PresenceOptions) (*Presence, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := migrate(ctx, db, db.d.presenceSchema); err != nil {
+	if err := migrate(ctx, db, componentPresence, db.d.presenceSteps); err != nil {
 		_ = db.Close()
 		return nil, err
 	}

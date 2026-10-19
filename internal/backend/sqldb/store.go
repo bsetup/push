@@ -78,12 +78,12 @@ func NewStore(ctx context.Context, o StoreOptions) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(db.d.storeSchema) == 0 {
+	if len(db.d.storeSteps) == 0 {
 		_ = db.Close()
 		return nil, fmt.Errorf(
 			"sqldb: историю сообщений на диалекте %s ведёт отдельный драйвер store.driver = %q", db.d.name, db.d.name)
 	}
-	if err := migrate(ctx, db, db.d.storeSchema); err != nil {
+	if err := migrate(ctx, db, componentStore, db.d.storeSteps); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
