@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -49,4 +51,44 @@ func TestRedactDSNKeepsAddressReadable(t *testing.T) {
 	got := RedactDSN("redis://bs:s3cr3t@redis-01.internal:6379/3")
 
 	require.Containsf(t, got, "redis-01.internal:6379/3", "адрес обязан остаться читаемым: %q", got)
+}
+
+// auditDSN — одна форма строки подключения из набора аудита: драйвер,
+// строка и секрет, которого не должно быть в выводе.
+type auditDSN struct{ driver, dsn, secret string }
+
+// readAuditDSN читает формы DSN с паролем, собранные аудитом П3, П8 и V3
+// (testdata/hostile/dsn.txt): шестнадцать строк, каждая — драйвер, строка и
+// секрет через табуляцию.
+func readAuditDSN(t *testing.T) []auditDSN {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "hostile", "dsn.txt"))
+	require.NoErrorf(t, err, "набор форм DSN аудита обязан читаться")
+	var out []auditDSN
+	for _, line := range strings.Split(string(raw), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		f := strings.Split(line, "\t")
+		require.Lenf(t, f, 3, "строка набора — драйвер, DSN и секрет через табуляцию: %q", line)
+		out = append(out, auditDSN{driver: f[0], dsn: f[1], secret: f[2]})
+	}
+	require.Lenf(t, out, 16, "в наборе аудита шестнадцать форм DSN")
+	return out
+}
+
+// Ни одна из форм DSN, собранных аудитом, не выходит из RedactDSN с паролем:
+// её печатает подкоманда config, а config зовётся из ExecStartPre юнита — то
+// есть пароль ушёл бы в journald при каждом старте (NFR-22). На коде до шага
+// 17 пароль остаётся у четырёх форм PostgreSQL: key=value, key=value с
+// кавычками и URL с «/» и «?» в пароле (П3-08, П8-03; блокер Б5).
+func TestRedactDSNHidesPasswordOfEveryAuditForm(t *testing.T) {
+	t.Skip("шаг 17: П3-08")
+	for _, f := range readAuditDSN(t) {
+		t.Run(f.driver+" "+f.secret, func(t *testing.T) {
+			got := RedactDSN(f.dsn)
+
+			assert.NotContainsf(t, got, f.secret, "пароль формы %s обязан исчезнуть из печати, получено %q", f.driver, got)
+		})
+	}
 }

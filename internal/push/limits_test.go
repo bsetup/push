@@ -160,6 +160,36 @@ func TestMessageWithoutReceiversIsRejected(t *testing.T) {
 	}
 }
 
+// PHP-модуль pull кладёт все события хита в один Request: событие режется на
+// сообщения по max_channels получателей, и до ста сообщений идут одним
+// IncomingMessagesRequest (protobuftransport.php:243-313). Оригинал проверяет
+// лимит каналов на каждое сообщение (application.js:407-414), поэтому хит
+// [100+50] или [60+60] получателей им принимается. На коде до шага 17 лимит —
+// сумма по батчу: такой хит получает 4018, а PHP ответа не читает, и события
+// хита теряются молча (П2-01, блокер Б2).
+func TestPHPHitWithManyReceiversInOneRequestIsAccepted(t *testing.T) {
+	t.Skip("шаг 17: П2-01")
+	tests := map[string][]int{
+		"событие на 150 получателей: [100+50]": {100, 50},
+		"два события по 60: [60+60]":           {60, 60},
+	}
+	for name, split := range tests {
+		t.Run(name, func(t *testing.T) {
+			core := newCore(t, Options{})
+			var msgs []*pb.IncomingMessage
+			from := 0
+			for _, n := range split {
+				msgs = append(msgs, message("событие", 60, receivers(t, from, n)...))
+				from += n
+			}
+
+			_, err := core.Publish(t.Context(), request(t, Trusted, batch(incoming(msgs...))))
+
+			require.NoErrorf(t, err, "хит PHP с сообщениями %v получателей в одном Request обязан приниматься", split)
+		})
+	}
+}
+
 // Лимит каналов на запрос — поарендный (FR-44): собственное значение
 // арендатора сильнее общего. Аудит П11-03: мутант «лимит каналов арендатора
 // игнорируется» выживал — тест на поарендный лимит держал только размер тела.
