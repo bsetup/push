@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -447,7 +448,7 @@ func binaryPublishTarget() string {
 	return "/bitrix/pub/?binaryMode=true&hostname=portal.example"
 }
 
-// Обрабатывается весь RequestBatch, а не только requests[0] (ADR-0010), и
+// Обрабатывается весь RequestBatch, а не только requests[0] (ADR-0032), и
 // каждое сообщение каждого Request доходит до получателя.
 func TestBinaryPublishProcessesEveryRequestOfBatch(t *testing.T) {
 	h := newFullHarness(t)
@@ -470,7 +471,7 @@ func TestBinaryPublishProcessesEveryRequestOfBatch(t *testing.T) {
 	h.core.Wait()
 
 	assert.Equalf(t, []string{`{"n":1}`, `{"n":2}`, `{"n":3}`}, h.catchUp(t, chanPrivate, cursor),
-		"каждое сообщение каждого Request батча обязано дойти до получателя (ADR-0010)")
+		"каждое сообщение каждого Request батча обязано дойти до получателя (ADR-0032)")
 }
 
 // Тело — ровно одно сообщение RequestBatch, записанное как есть, без
@@ -610,14 +611,16 @@ func TestBinaryServerStatsWithoutSourceAnswersEmptyFrame(t *testing.T) {
 	assert.Truef(t, ok, "несобранный ответ обязан быть виден в логе, лог: %v", h.logs.all())
 }
 
-// Лимиты считаются по батчу целиком и на бинарном пути (FR-34, ADR-0010).
+// Лимиты действуют и на бинарном пути (FR-34, ADR-0032): сообщения — суммой по
+// батчу, каналы — на каждый список.
 func TestBinaryPublishAppliesBatchLimits(t *testing.T) {
 	tests := map[string]struct {
 		batch *pb.RequestBatch
 		want  protocol.Code
 	}{
-		"сообщений больше предела": {batch: repeatedMessages(t, 101), want: protocol.CodeTooManyMessages},
-		"каналов больше предела":   {batch: incomingBatch(outgoing(`{"n":1}`, 60, repeatedReceivers(t, 101)...)), want: protocol.CodeTooManyChannels},
+		"сообщений больше предела":   {batch: repeatedMessages(t, 101), want: protocol.CodeTooManyMessages},
+		"каналов больше предела":     {batch: incomingBatch(outgoing(`{"n":1}`, 60, repeatedReceivers(t, 101)...)), want: protocol.CodeTooManyChannels},
+		"channelStats из 101 канала": {batch: statsBatch(repeatedChannelIDs(t, 101)...), want: protocol.CodeTooManyChannels},
 	}
 
 	for name, tt := range tests {
@@ -633,7 +636,8 @@ func TestBinaryPublishAppliesBatchLimits(t *testing.T) {
 }
 
 // repeatedMessages — батч из count одинаковых сообщений, разложенных по двум
-// Request: предел считается по батчу, а не по отдельному Request (ADR-0010).
+// Request: предел сообщений считается по батчу, а не по отдельному Request
+// (ADR-0032).
 func repeatedMessages(t *testing.T, count int) *pb.RequestBatch {
 	t.Helper()
 	msgs := make([]*pb.IncomingMessage, 0, count)
@@ -646,6 +650,15 @@ func repeatedMessages(t *testing.T, count int) *pb.RequestBatch {
 	}}
 }
 
+func repeatedChannelIDs(t *testing.T, count int) []*pb.ChannelId {
+	t.Helper()
+	out := make([]*pb.ChannelId, 0, count)
+	for range count {
+		out = append(out, &pb.ChannelId{Id: idBytes(t, chanPrivate), IsPrivate: true})
+	}
+	return out
+}
+
 func repeatedReceivers(t *testing.T, count int) []*pb.Receiver {
 	t.Helper()
 	out := make([]*pb.Receiver, 0, count)
@@ -653,6 +666,45 @@ func repeatedReceivers(t *testing.T, count int) []*pb.Receiver {
 		out = append(out, privateReceiver(t, chanPrivate))
 	}
 	return out
+}
+
+// Хит PHP-модуля — один POST с одним Request, в котором событие порезано на
+// сообщения по max_channels получателей (protobuftransport.php:243-313). Хит
+// [100+50] — одно событие на сто пятьдесят пользователей, [60+60] — два события
+// по шестьдесят: оба принимаются и доходят до получателей обоих сообщений. До
+// шага 17 лимит каналов был суммой по батчу, и такой хит получал 4018, которого
+// PHP не читает (П2-01, блокер Б2).
+func TestBinaryPublishOfPHPHitWithManyReceiversIsDelivered(t *testing.T) {
+	for name, split := range map[string][]int{"[100+50]": {100, 50}, "[60+60]": {60, 60}} {
+		t.Run(name, func(t *testing.T) {
+			h := newFullHarness(t)
+			hexOf := func(i int) string { return fmt.Sprintf("dd%030x", i) }
+			first, last := hexOf(0), hexOf(split[0]+split[1]-1)
+			cursorFirst := h.publish(t, first, `{"n":0}`, 3600)
+			cursorLast := h.publish(t, last, `{"n":0}`, 3600)
+
+			var msgs []*pb.IncomingMessage
+			from := 0
+			for i, n := range split {
+				rcpt := make([]*pb.Receiver, 0, n)
+				for j := range n {
+					rcpt = append(rcpt, privateReceiver(t, hexOf(from+j)))
+				}
+				msgs = append(msgs, outgoing(fmt.Sprintf(`{"event":%d}`, i+1), 3600, rcpt...))
+				from += n
+			}
+
+			resp := h.do(postProto(t, binaryPublishTarget(), incomingBatch(msgs...)))
+
+			require.Equalf(t, http.StatusOK, resp.StatusCode, "хит PHP %s обязан приниматься, тело: %q", name, body(t, resp))
+			require.NoError(t, resp.Body.Close())
+			h.core.Wait()
+			assert.Equalf(t, []string{`{"event":1}`}, h.catchUp(t, first, cursorFirst),
+				"первое сообщение хита %s обязано дойти до своего первого получателя", name)
+			assert.Equalf(t, []string{`{"event":2}`}, h.catchUp(t, last, cursorLast),
+				"второе сообщение хита %s обязано дойти до своего последнего получателя", name)
+		})
+	}
 }
 
 // Публикация переживает уход издателя: PHP не разбирает ответ и закрывает

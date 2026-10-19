@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 
 	"bsetup-push/internal/channel"
+	"bsetup-push/internal/config"
 	"bsetup-push/internal/protocol/pb"
 )
 
@@ -21,8 +23,8 @@ type Plan struct {
 }
 
 // Prepare проверяет батч целиком и ни одного драйвера не касается: модель
-// доверия (FR-08–FR-12) и лимиты по всем Request разом (FR-34). Отказ здесь
-// случается до первой записи — и до того, как транспорт ответил приёмом.
+// доверия (FR-08–FR-12) и лимиты (FR-34, ADR-0032). Отказ здесь случается до
+// первой записи — и до того, как транспорт ответил приёмом.
 func (c *Core) Prepare(req PublishRequest) (*Plan, error) {
 	if req.Tenant == nil {
 		return nil, errors.New("арендатор запроса не определён")
@@ -66,9 +68,10 @@ func (p *Plan) Run(ctx context.Context) (*pb.ResponseBatch, error) {
 }
 
 // command — разобранный элемент батча. Разбор идёт до исполнения целиком:
-// лимиты считаются по батчу, и отказ обязан случиться до записи первого
-// сообщения (ADR-0010). Заодно это избавляет от второй проверки подписей —
-// HMAC на каждого получателя считается ровно один раз.
+// число сообщений и сумма каналов считаются по батчу, и отказ обязан
+// случиться до записи первого сообщения (ADR-0032). Заодно это избавляет от
+// второй проверки подписей — HMAC на каждого получателя считается ровно один
+// раз.
 type command struct {
 	request  *pb.Request
 	messages []outgoing
@@ -91,7 +94,10 @@ type channelSource interface {
 }
 
 // plan разбирает и проверяет батч целиком: модель доверия (FR-08–FR-11) и
-// лимиты по всем Request разом (FR-34).
+// лимиты (FR-34, ADR-0032). Пределов три: сообщений — суммой по батчу, каналов
+// — на каждый список (получатели одного IncomingMessage, каналы одного
+// channelStats), как у оригинала, и суммы каналов по батчу — произведением
+// первых двух.
 func (c *Core) plan(req PublishRequest) ([]command, error) {
 	limits := c.limitsOf(req.Tenant)
 	var (
@@ -99,6 +105,8 @@ func (c *Core) plan(req PublishRequest) ([]command, error) {
 		messages int
 		channels int
 	)
+	perList := limits.MaxChannelsPerRequest
+	total := batchChannelLimit(limits)
 
 	for _, r := range req.Batch.GetRequests() {
 		cmd := command{request: r}
@@ -110,7 +118,7 @@ func (c *Core) plan(req PublishRequest) ([]command, error) {
 				if messages > limits.MaxMessagesPerRequest {
 					return nil, fmt.Errorf("%w: больше %d за один запрос", ErrTooManyMessages, limits.MaxMessagesPerRequest)
 				}
-				rcpt, err := validateChannels(req, m.GetReceivers())
+				rcpt, err := validateChannels(req, m.GetReceivers(), perList)
 				if err != nil {
 					return nil, err
 				}
@@ -119,7 +127,7 @@ func (c *Core) plan(req PublishRequest) ([]command, error) {
 			}
 
 		case *pb.Request_ChannelStats:
-			refs, err := validateChannels(req, body.ChannelStats.GetChannels())
+			refs, err := validateChannels(req, body.ChannelStats.GetChannels(), perList)
 			if err != nil {
 				return nil, err
 			}
@@ -144,25 +152,42 @@ func (c *Core) plan(req PublishRequest) ([]command, error) {
 			return nil, fmt.Errorf("%w: oneof command не заполнен", ErrWrongRequestCommand)
 		}
 
-		if channels > limits.MaxChannelsPerRequest {
-			return nil, fmt.Errorf("%w: больше %d за один запрос", ErrTooManyChannels, limits.MaxChannelsPerRequest)
+		if channels > total {
+			return nil, fmt.Errorf("%w: больше %d по всему батчу", ErrTooManyChannels, total)
 		}
 		cmds = append(cmds, cmd)
 	}
 	return cmds, nil
 }
 
+// batchChannelLimit — предел суммы каналов по батчу: сообщений в нём не больше
+// max_messages_per_request, у каждого не больше max_channels_per_request
+// получателей, и тот же потолок распространяется на каналы channelStats,
+// которые сообщениями не считаются (ADR-0032). Произведение, не умещающееся в
+// int, означает «без предела» — переполнение превратило бы его в отказ всему.
+func batchChannelLimit(l config.Limits) int {
+	m, ch := l.MaxMessagesPerRequest, l.MaxChannelsPerRequest
+	if m > 0 && ch > math.MaxInt/m {
+		return math.MaxInt
+	}
+	return m * ch
+}
+
 // validateChannels проверяет список каналов по модели доверия и переводит его
 // в адреса. Проверки идут в том же порядке, что у оригинала: пустой список,
-// затем каждый канал по отдельности.
+// длина списка против max_channels_per_request, затем каждый канал по
+// отдельности (application.js:429-470).
 //
 // Длина идентификатора проверяется у обоих источников, хотя оригинал делает
 // это только в доверенной ветке: короткий идентификатор недоверенного дальше
 // по стеку нечем представить — канал это ровно 16 байт, — поэтому отказ
 // неизбежен, и он честнее кодом 4019, чем 4021 «подпись не сошлась».
-func validateChannels[T channelSource](req PublishRequest, list []T) ([]channel.Ref, error) {
+func validateChannels[T channelSource](req PublishRequest, list []T, limit int) ([]channel.Ref, error) {
 	if len(list) == 0 {
 		return nil, fmt.Errorf("%w: список каналов пуст", ErrNoChannels)
+	}
+	if len(list) > limit {
+		return nil, fmt.Errorf("%w: %d в одном списке при пределе %d", ErrTooManyChannels, len(list), limit)
 	}
 
 	refs := make([]channel.Ref, 0, len(list))

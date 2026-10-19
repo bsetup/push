@@ -100,8 +100,8 @@ func TestWebSocketIsCountedWhileSessionIsAlive(t *testing.T) {
 	}, wsWait, time.Millisecond, "закрытое соединение обязано сниматься с учёта")
 }
 
-// Команды считаются по имени, по одной записи на Request батча: лимиты и
-// проверки у нас идут по батчу целиком (ADR-0010), и счёт — тоже.
+// Команды считаются по имени, по одной записи на Request батча: исполняются
+// все Request батча, а не только первый (ADR-0032), и счёт — тоже.
 func TestCommandsAreCountedByName(t *testing.T) {
 	spy := &countersSpy{}
 	h := newFullHarness(t, withCounters(spy))

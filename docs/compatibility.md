@@ -107,10 +107,17 @@ WebSocket-апгрейд — исключение: путь сравнивает
 - Режим (текст/protobuf) выбирается **только** параметром `binaryMode=true` в query, никогда по
   `Content-Type` — PHP его не выставляет вовсе (FR-21).
 - В `binaryMode=true` обрабатывается весь `RequestBatch` целиком
-  ([ADR-0010](adr/0010-request-batch.md)), а не только `requests[0]`; в реальном трафике PHP всегда
-  заворачивает ровно один `Request` в батч и делает отдельный `POST` на каждый, поэтому разница не
-  наблюдаема на боевом трафике модуля `pull` — но наблюдаема для любого другого клиента, приславшего
-  несколько `Request` в одном теле.
+  ([ADR-0032](adr/0032-channel-limit-per-list.md)), а не только `requests[0]`; в реальном трафике
+  PHP всегда заворачивает ровно один `Request` в батч и делает отдельный `POST` на каждый, поэтому
+  разница не наблюдаема на боевом трафике модуля `pull` — но наблюдаема для любого другого клиента,
+  приславшего несколько `Request` в одном теле.
+- **Предел каналов — на каждый список, как у оригинала** (`application.js:429-436`): получатели
+  одного `IncomingMessage` и каналы одного `channelStats` сравниваются с `max_channels_per_request`
+  по отдельности. Именно под это написан PHP-модуль: он режет событие на сообщения по
+  `limit_max_channels_per_request` получателей и кладёт до `limit_max_messages_per_request` таких
+  сообщений — все события хита разом — в один `Request` (`protobuftransport.php:243-313`), так что
+  хит [100+50] или [60+60] получателей обязан приниматься. Сообщения считаются суммой по батчу, а
+  сумма каналов батча не больше произведения двух пределов (§9.1).
 - **В `binaryMode=true` query `CHANNEL_ID` не читается вовсе**: получатели, срок жизни и сами
   сообщения приходят полями `IncomingMessage`. Обратное верно для текстового режима, где `CHANNEL_ID`
   — единственный источник получателей: одно и то же значение параметра на двух режимах значит разное,
@@ -453,9 +460,9 @@ mac := hmac.New(sha1.New, []byte(securityKeyString))   // верно
 | `4013` | Wrong Request Data. | 400 | тело не разобралось как `RequestBatch` | как в оригинале |
 | `4014` | Request command is not allowed. | 400 | недоверенный запросил `serverStats`/`registration`; у нас же — `registration` от любого источника (§7.3) | расширено: `registration` отклоняется всегда, не только для недоверенного |
 | `4015` | Wrong Request Command. | 400 | `oneof command` пуст либо не распознан | как в оригинале |
-| `4016` | Request exceeded the maximum number of messages. | 400 | сумма сообщений превышает `max_messages_per_request` | считается по `RequestBatch` целиком, см. [ADR-0010](adr/0010-request-batch.md) |
+| `4016` | Request exceeded the maximum number of messages. | 400 | сумма сообщений превышает `max_messages_per_request` | считается по `RequestBatch` целиком, а не по `Request`, см. [ADR-0032](adr/0032-channel-limit-per-list.md) |
 | `4017` | No channels found. | 400 | пустой список получателей/каналов у команды | как в оригинале |
-| `4018` | Request exceeded the maximum number of channels. | 400 | сумма каналов превышает `max_channels_per_request` | считается по `RequestBatch` целиком, [ADR-0010](adr/0010-request-batch.md) |
+| `4018` | Request exceeded the maximum number of channels. | 400 | список каналов (получатели одного сообщения, каналы одного `channelStats`) длиннее `max_channels_per_request` | как в оригинале; сверх того сумма каналов батча не больше произведения пределов, [ADR-0032](adr/0032-channel-limit-per-list.md) |
 | `4019` | Request has an invalid channel id. | 400 | доверенный прислал получателя не 16 байт | как в оригинале |
 | `4020` | Private channel is not allowed. | 400 | недоверенный адресует приватный канал | как в оригинале |
 | `4021` | Channel has an invalid signature. | 400 | подпись публичного канала-получателя (схема №3) не сошлась | как в оригинале |
@@ -587,7 +594,7 @@ mac := hmac.New(sha1.New, []byte(securityKeyString))   // верно
 
 | Сообщение | Поле | Тег | Тип | Комментарий |
 |---|---|---|---|---|
-| `RequestBatch` | `requests` | 1 | `repeated Request` | у нас обрабатываются все элементы, см. [ADR-0010](adr/0010-request-batch.md) |
+| `RequestBatch` | `requests` | 1 | `repeated Request` | у нас обрабатываются все элементы, см. [ADR-0032](adr/0032-channel-limit-per-list.md) |
 | `Request` | `incomingMessages` | 1 | `IncomingMessagesRequest` | `oneof command` |
 | | `channelStats` | 2 | `ChannelStatsRequest` | |
 | | `serverStats` | 3 | `ServerStatsRequest` | доверенный источник, недоверенный → `4014` |
@@ -733,8 +740,8 @@ mac := hmac.New(sha1.New, []byte(securityKeyString))   // верно
 | Лимит | Умолчание | Код при превышении | Где считается |
 |---|---|---|---|
 | `max_payload` | 1 048 576 байт | `413` (транспортный, не прикладной) | тело HTTP-запроса и кадр WebSocket |
-| `max_messages_per_request` | 100 | `4016` | сумма по `RequestBatch` целиком, [ADR-0010](adr/0010-request-batch.md) |
-| `max_channels_per_request` | 100 | `4018` | сумма по `RequestBatch` целиком, [ADR-0010](adr/0010-request-batch.md); канал с публичной частью занимает две позиции — он даёт двух получателей |
+| `max_messages_per_request` | 100 | `4016` | сумма по `RequestBatch` целиком, [ADR-0032](adr/0032-channel-limit-per-list.md) |
+| `max_channels_per_request` | 100 | `4018` | на каждый список каналов — получателей одного `IncomingMessage`, каналы одного `channelStats`, `CHANNEL_ID` текстового `/pub/` (канал с публичной частью занимает в нём две позиции — он даёт двух получателей); сумма каналов батча — не больше произведения двух пределов, [ADR-0032](adr/0032-channel-limit-per-list.md) |
 | `max_conn_per_channel` | 100 | `4029` (закрывается самая старая связь, новое соединение принимается всегда; только для каналов с публичной частью) | на канал |
 | `limits.message_ttl` | 86400 с | — (потолок для `expiry`) | публикация |
 | `limits.channel_ttl` | 86400 с | — (TTL индекса канала, не замораживается, [ADR-0008](adr/0008-channel-ttl-and-gc.md)) | хранилище |
@@ -932,7 +939,7 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 | Состав `mid` (unix-время + счётчик арендатора) | [ADR-0002](adr/0002-message-id.md) |
 | GC индекса канала, TTL не замораживается | [ADR-0008](adr/0008-channel-ttl-and-gc.md) |
 | Presence по всем каналам соединения | [ADR-0009](adr/0009-presence-all-channels.md) |
-| Лимиты по `RequestBatch` целиком | [ADR-0010](adr/0010-request-batch.md) |
+| Обработка всех `Request` батча, сумма сообщений по батчу, сумма каналов батча не больше произведения пределов | [ADR-0032](adr/0032-channel-limit-per-list.md) |
 | Отказ при пустом ключе подписи | [ADR-0006](adr/0006-require-signing-key.md) |
 | Закрытие соединения при переполнении буфера писателя | [ADR-0005](adr/0005-slow-client.md) |
 | `SERVER_RESTART` при остановке (тело — см. §10, не зафиксировано побайтово) | [ADR-0007](adr/0007-graceful-shutdown.md) |
@@ -962,7 +969,7 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 | 1 | Состав `mid`: unix-время + счётчик арендатора вместо `startdate` + глобальный `INCR` | [ADR-0002](adr/0002-message-id.md) | §6.1 |
 | 2 | TTL индекса канала не замораживается, чистит GC | [ADR-0008](adr/0008-channel-ttl-and-gc.md) | §9.1 |
 | 3 | Presence по всем каналам соединения, не только по первому | [ADR-0009](adr/0009-presence-all-channels.md) | §8.1 |
-| 4 | Лимиты `4016`/`4018` считаются по `RequestBatch` целиком | [ADR-0010](adr/0010-request-batch.md) | §5.2, §9.1 |
+| 4 | Обрабатываются все `Request` батча; `4016` — по сумме сообщений батча, `4018` — по списку, как у оригинала, и по сумме каналов батча сверх произведения пределов | [ADR-0032](adr/0032-channel-limit-per-list.md) | §1.4, §5.2, §9.1 |
 | 5 | Пустой ключ подписи — отказ при старте, не случайный ключ в памяти | [ADR-0006](adr/0006-require-signing-key.md) | §3.2 |
 | 6 | Переполнение буфера писателя закрывает соединение | [ADR-0005](adr/0005-slow-client.md) | §8.2 |
 | 7 | `SERVER_RESTART` перед остановкой (тело не зафиксировано побайтово) | [ADR-0007](adr/0007-graceful-shutdown.md) | §10 |

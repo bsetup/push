@@ -29,7 +29,8 @@ add('P06-zero-limit-not-inherited', 'push', [[P+'core.go', 'if l.MaxMessagesPerR
 add('P07-ttl0-makes-ephemeral', 'push', [[P+'publish.go', 'if ceiling > 0 && expiry > ceiling {', 'if expiry > ceiling {']])
 add('P08-presence-short-answer-panics', 'push', [[P+'publish.go', 'if err != nil || len(online) != len(ids) {', 'if err != nil {']])
 add('P09-untrusted-sender-id-dropped', 'push', [[P+'publish.go', 'return &pb.Sender{Type: pb.SenderType_CLIENT, Id: req.Sender.Bytes()}', 'return &pb.Sender{Type: pb.SenderType_CLIENT}']])
-add('P10-channel-limit-checked-only-at-end', 'push', [[P+'validate.go', '		if channels > limits.MaxChannelsPerRequest {\n			return nil, fmt.Errorf("%w: больше %d за один запрос", ErrTooManyChannels, limits.MaxChannelsPerRequest)\n		}\n		cmds = append(cmds, cmd)\n	}\n	return cmds, nil', '		cmds = append(cmds, cmd)\n	}\n	if channels > limits.MaxChannelsPerRequest+1 {\n		return nil, fmt.Errorf("%w: больше %d за один запрос", ErrTooManyChannels, limits.MaxChannelsPerRequest)\n	}\n	return cmds, nil']])
+add('P10-channel-total-checked-only-at-end', 'push', [[P+'validate.go', '		if channels > total {\n			return nil, fmt.Errorf("%w: больше %d по всему батчу", ErrTooManyChannels, total)\n		}\n		cmds = append(cmds, cmd)\n	}\n	return cmds, nil', '		cmds = append(cmds, cmd)\n	}\n	if channels > total+1 {\n		return nil, fmt.Errorf("%w: больше %d по всему батчу", ErrTooManyChannels, total)\n	}\n	return cmds, nil']])
+add('P13-channel-limit-per-list-ignored', 'push', [[P+'validate.go', '	if len(list) > limit {', '	if len(list) > limit*2 {']])
 add('P11-ttlSeconds-negative-wraps', 'push', [[P+'core.go', '	case seconds <= 0:\n		return 0\n', '']])
 add('P12-subscribe-touch-skipped', 'push', [[P+'subscribe.go', '	c.touch(ctx, req.Tenant.ID, req.Refs)\n	return sub, nil', '	return sub, nil']])
 R = 'internal/protocol/'

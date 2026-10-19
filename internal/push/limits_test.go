@@ -2,6 +2,7 @@ package push
 
 import (
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -30,9 +31,11 @@ func TestMaxPayloadPrefersTenantValue(t *testing.T) {
 		"собственный предел арендатора обязан действовать (FR-44)")
 }
 
-// Лимиты считаются по RequestBatch целиком, а не по отдельному Request
-// (FR-34, ADR-0010): иначе отправитель обходил бы 100/100 дроблением одной
-// публикации на несколько Request внутри одного тела.
+// Лимиты (FR-34, ADR-0032): сообщения считаются суммой по RequestBatch, а
+// каналы — на каждый список отдельно, как у оригинала (application.js:407-433):
+// получатели одного IncomingMessage и каналы одного channelStats. Сумма
+// получателей по батчу ограничена произведением двух пределов — без этого
+// отправитель раздувал бы батч дроблением channelStats на множество Request.
 func TestBatchLimitsAreCountedOverWholeBatch(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -53,24 +56,48 @@ func TestBatchLimitsAreCountedOverWholeBatch(t *testing.T) {
 			want: protocol.CodeTooManyMessages,
 		},
 		{
-			name: "сто первый получатель в двух запросах",
+			name: "сто получателей у одного сообщения — в пределах лимита",
 			batch: func(t *testing.T) *pb.RequestBatch {
-				return batch(
-					incoming(message("тело", 60, receivers(t, 0, 50)...)),
-					incoming(message("тело", 60, receivers(t, 50, 51)...)),
-				)
+				return batch(incoming(message("тело", 60, receivers(t, 0, 100)...)))
+			},
+		},
+		{
+			name: "сто первый получатель одного сообщения",
+			batch: func(t *testing.T) *pb.RequestBatch {
+				return batch(incoming(message("тело", 60, receivers(t, 0, 101)...)))
 			},
 			want: protocol.CodeTooManyChannels,
 		},
 		{
-			name: "каналы channelStats считаются в том же лимите",
+			name: "по сто получателей у сообщений разных запросов",
 			batch: func(t *testing.T) *pb.RequestBatch {
 				return batch(
-					incoming(message("тело", 60, receivers(t, 0, 50)...)),
-					channelStats(channelIDs(t, 50, 51)...),
+					incoming(message("тело", 60, receivers(t, 0, 100)...)),
+					incoming(message("тело", 60, receivers(t, 100, 100)...)),
 				)
 			},
+		},
+		{
+			name: "сто каналов channelStats — в пределах лимита",
+			batch: func(t *testing.T) *pb.RequestBatch {
+				return batch(channelStats(channelIDs(t, 0, 100)...))
+			},
+		},
+		{
+			name: "channelStats из ста одного канала",
+			batch: func(t *testing.T) *pb.RequestBatch {
+				return batch(channelStats(channelIDs(t, 0, 101)...))
+			},
 			want: protocol.CodeTooManyChannels,
+		},
+		{
+			name: "каналы channelStats не складываются с получателями сообщений",
+			batch: func(t *testing.T) *pb.RequestBatch {
+				return batch(
+					incoming(message("тело", 60, receivers(t, 0, 100)...)),
+					channelStats(channelIDs(t, 100, 100)...),
+				)
+			},
 		},
 	}
 
@@ -87,7 +114,7 @@ func TestBatchLimitsAreCountedOverWholeBatch(t *testing.T) {
 			}
 			assert.Equalf(t, tt.want, codeOf(t, err), "превышение лимита обязано давать код %d", int(tt.want))
 			assert.Emptyf(t, store.appends(),
-				"лимит проверяется до записи любого сообщения батча: отказ обязан быть целиком (ADR-0010)")
+				"лимит проверяется до записи любого сообщения батча: отказ обязан быть целиком (ADR-0032)")
 		})
 	}
 }
@@ -165,10 +192,9 @@ func TestMessageWithoutReceiversIsRejected(t *testing.T) {
 // IncomingMessagesRequest (protobuftransport.php:243-313). Оригинал проверяет
 // лимит каналов на каждое сообщение (application.js:407-414), поэтому хит
 // [100+50] или [60+60] получателей им принимается. На коде до шага 17 лимит —
-// сумма по батчу: такой хит получает 4018, а PHP ответа не читает, и события
-// хита теряются молча (П2-01, блокер Б2).
+// сумма по батчу: такой хит получал 4018, а PHP ответа не читает, и события
+// хита терялись молча (П2-01, блокер Б2).
 func TestPHPHitWithManyReceiversInOneRequestIsAccepted(t *testing.T) {
-	t.Skip("шаг 17: П2-01")
 	tests := map[string][]int{
 		"событие на 150 получателей: [100+50]": {100, 50},
 		"два события по 60: [60+60]":           {60, 60},
@@ -188,6 +214,74 @@ func TestPHPHitWithManyReceiversInOneRequestIsAccepted(t *testing.T) {
 			require.NoErrorf(t, err, "хит PHP с сообщениями %v получателей в одном Request обязан приниматься", split)
 		})
 	}
+}
+
+// Сумма получателей и каналов по батчу ограничена произведением двух пределов
+// (ADR-0032): сообщений в батче не больше max_messages_per_request, и у каждого
+// не больше max_channels_per_request получателей, а channelStats сообщением не
+// считается — без общего предела батч из тысячи channelStats по сто каналов
+// прошёл бы целиком. Пределы здесь арендатора: два сообщения по три
+// получателя — ровно шесть, седьмой канал любой команды — отказ.
+func TestBatchChannelTotalIsBoundedByProductOfLimits(t *testing.T) {
+	own := testLimits()
+	own.MaxMessagesPerRequest = 2
+	own.MaxChannelsPerRequest = 3
+	full := func(t *testing.T) []*pb.Request {
+		return []*pb.Request{
+			incoming(message("тело", 60, receivers(t, 0, 3)...), message("тело", 60, receivers(t, 3, 3)...)),
+		}
+	}
+	tests := []struct {
+		name  string
+		extra func(t *testing.T) []*pb.Request
+		want  protocol.Code
+	}{
+		{name: "ровно произведение", extra: func(*testing.T) []*pb.Request { return nil }},
+		{
+			name:  "канал channelStats сверх произведения",
+			extra: func(t *testing.T) []*pb.Request { return []*pb.Request{channelStats(channelIDs(t, 6, 1)...)} },
+			want:  protocol.CodeTooManyChannels,
+		},
+		{
+			name: "три channelStats, каждый в пределе, вместе сверх произведения",
+			extra: func(t *testing.T) []*pb.Request {
+				return []*pb.Request{
+					channelStats(channelIDs(t, 0, 1)...), channelStats(channelIDs(t, 1, 1)...), channelStats(channelIDs(t, 2, 1)...),
+				}
+			},
+			want: protocol.CodeTooManyChannels,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			core := newCore(t, Options{})
+
+			_, err := core.Publish(t.Context(), PublishRequest{Tenant: tenantWithLimits(t, own), Trust: Trusted,
+				Batch: batch(append(full(t), tt.extra(t)...)...)})
+
+			if tt.want == 0 {
+				require.NoErrorf(t, err, "шесть получателей при пределах 2×3 обязаны приниматься")
+				return
+			}
+			assert.Equalf(t, tt.want, codeOf(t, err), "сумма каналов батча сверх 2×3 обязана давать 4018")
+		})
+	}
+}
+
+// Произведение пределов, не умещающееся в int, не превращается в отказ всему:
+// валидатор диапазонов у пределов сверху нет, а переполнение дало бы
+// отрицательную границу и 4018 на первом же получателе.
+func TestBatchChannelTotalSurvivesHugeLimits(t *testing.T) {
+	own := testLimits()
+	own.MaxMessagesPerRequest = math.MaxInt/2 + 1
+	own.MaxChannelsPerRequest = 4
+	core := newCore(t, Options{})
+
+	_, err := core.Publish(t.Context(), PublishRequest{Tenant: tenantWithLimits(t, own), Trust: Trusted,
+		Batch: batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))})
+
+	require.NoErrorf(t, err, "сообщение с одним получателем при огромных пределах обязано приниматься")
 }
 
 // Лимит каналов на запрос — поарендный (FR-44): собственное значение

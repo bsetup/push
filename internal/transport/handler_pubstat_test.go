@@ -95,8 +95,8 @@ func TestChannelStatsUnparsableChannelIDAnswers4017AndLogs(t *testing.T) {
 	assert.Truef(t, found, "беда разбора обязана оставлять запись в журнале")
 }
 
-// Лимит каналов на запрос действует и здесь: 101 канал даёт 4018
-// (FR-34, ADR-0010).
+// Лимит каналов на список действует и здесь: 101 канал даёт 4018
+// (FR-34, ADR-0032).
 func TestChannelStatsOverChannelLimitAnswers4018(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) { o.Limits.MaxChannelsPerRequest = 2 })
 
@@ -104,7 +104,7 @@ func TestChannelStatsOverChannelLimitAnswers4018(t *testing.T) {
 
 	assert.Equalf(t, http.StatusBadRequest, resp.StatusCode, "превышение лимита каналов обязано отклоняться")
 	assert.Equalf(t, "4018: Request exceeded the maximum number of channels.", body(t, resp),
-		"лимит каналов считается по запросу целиком")
+		"лимит каналов считается по списку CHANNEL_ID целиком")
 }
 
 // Форму ответа выбирает режим соединения: в binaryMode это кадр
