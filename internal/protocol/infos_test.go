@@ -46,6 +46,20 @@ func TestChannelInfosKeepOnlyPrivateAndOnline(t *testing.T) {
 		"офлайн-канал и публичный канал в выдачу попадать не должны")
 }
 
+// Фильтр пропускает неподходящий канал и идёт дальше, а не останавливается на
+// нём: онлайн-канал после офлайн обязан попасть в ответ. Аудит П11-07: мутант
+// «break вместо continue» выживал — в тестах выше подходящий канал стоит
+// первым.
+func TestChannelInfosFilterDoesNotStopAtFirstSkip(t *testing.T) {
+	got := EncodeChannelInfos([]*pb.ChannelStats{
+		statsOf(t, privTwo, true, false),
+		statsOf(t, privOne, true, true),
+	})
+
+	require.Equalf(t, `{"infos":[{"channel":"aa000000000000000000000000000001","subscribers":1}]}`, got,
+		"онлайн-канал после офлайн обязан попасть в ответ")
+}
+
 // Порядок ответа — порядок запроса: у channelStats он сохраняется
 // (docs/compatibility.md §7.2), и текстовая форма его не переставляет.
 func TestChannelInfosKeepRequestOrder(t *testing.T) {

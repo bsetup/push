@@ -1,0 +1,13 @@
+# Враждебная конфигурация аудита П8 (контроль): явный [[tenant]] с id default вместе с security.key.
+# Ожидание: решение шага 22: явный default против неявного.
+# На d3ed41c: принят.
+[store]
+dsn="data/tendefault.db"
+[security]
+key="k"
+[[tenant]]
+id="default"
+key="k2"
+
+[observability]
+address="127.0.0.1:0"

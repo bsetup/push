@@ -1,0 +1,17 @@
+# Враждебная конфигурация аудита П8 (П8-02): paths.sub, paths.subws и paths.pub совпадают.
+# Ожидание: отказ: пути маршрутов различны (шаг 22).
+# На d3ed41c: принят.
+[security]
+key = "k"
+[store]
+dsn = "data/n.db"
+[observability]
+address = "127.0.0.1:19091"
+[[listener]]
+address = "127.0.0.1:18081"
+routes=["sub","pub","rest","stat"]
+
+[paths]
+sub="/x/"
+subws="/x/"
+pub="/x/"

@@ -1,0 +1,14 @@
+# Враждебная конфигурация аудита П8 (контроль): путь sqlite с @ и : и ключи арендаторов.
+# Ожидание: путь печатается как есть, ключи — нет.
+# На d3ed41c: принят.
+[security]
+key="SIGNKEY123"
+[tenants]
+source="both"
+dsn="/p/with@at:colon/x.db"
+[store]
+driver="sqlite"
+dsn="/p/with@at:colon/x.db"
+[[tenant]]
+id="a"
+key="TENANTSECRET"

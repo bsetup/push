@@ -1,0 +1,23 @@
+# Формы строк подключения с паролем (аудит П3, П8, перепроверка V3; находки
+# П3-08, П3-10, П8-03 — блокер Б5, NFR-22). Пароль ни одной формы не должен
+# попасть ни в вывод config, ни в текст ошибки serve и inspect (шаг 17).
+# Порт 1 — СУБД заведомо недоступна, отказ подключения обязан быть безопасным.
+#
+# Формат строки: драйвер<TAB>dsn<TAB>секрет — подстрока, которой не должно
+# быть в выводе. Строки, начинающиеся с «#», и пустые пропускаются.
+mysql	u:SECRETPW4@tcp(127.0.0.1:1)/db	SECRETPW4
+mysql	user:MYSQLSECRET2@tcp(127.0.0.1:1)/db	MYSQLSECRET2
+mysql	mysql://user:pa%zzMYSQLSECRET@127.0.0.1:1/db	MYSQLSECRET
+mysql	mysql://push:S3cr3tPassMY%zz@127.0.0.1:1/push	S3cr3tPassMY
+mysql	mysql://user:MYSQLURLSECRET@127.0.0.1:1/db	MYSQLURLSECRET
+mysql	user:pa/ss?MYSLASHSECRET@tcp(127.0.0.1:1)/db	MYSLASHSECRET
+postgres	host=127.0.0.1 port=1 user=u password=PGKVSECRET dbname=x	PGKVSECRET
+postgres	host=127.0.0.1 port=1 user=push password=S3cr3tPassPG dbname=push sslmode=disable	S3cr3tPassPG
+postgres	host=127.0.0.1 port=1 user=u password='a b PGQUOTEDSECRET' dbname=x	PGQUOTEDSECRET
+postgres	postgres://user:pa%zzPGSECRET@127.0.0.1:1/db	PGSECRET
+postgres	postgres://user:PGURLSECRET@127.0.0.1:1/db?sslmode=disable	PGURLSECRET
+postgres	postgres://user@127.0.0.1:1/db?password=PGQUERYSECRET	PGQUERYSECRET
+postgres	postgres://user:pa/ss?PGSLASHSECRET@127.0.0.1:1/db	PGSLASHSECRET
+redis	redis://:pa%zzREDISSECRET@127.0.0.1:1/0	REDISSECRET
+redis	redis://:REDISSECRET2@127.0.0.1:1/0	REDISSECRET2
+redis	redis://default:REDISUSERSECRET@127.0.0.1:1/0	REDISUSERSECRET

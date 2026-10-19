@@ -195,3 +195,39 @@ func TestDiagnosticKeySignsChannelPair(t *testing.T) {
 	require.Lenf(t, refs, 1, "разбор обязан вернуть один канал")
 	assert.Truef(t, v.Diagnostic(pair), "подпись пары диагностическим ключом тоже помечает запрос")
 }
+
+// Без диагностического ключа подпись, посчитанная на пустом ключе, не
+// сходится: «ключа нет» не значит «ключ — пустая строка», иначе HMAC от
+// пустого ключа, который посчитает кто угодно, открывал бы любой канал. Аудит
+// П11-02: мутант, убиравший эту проверку, выживал.
+func TestEmptyKeySignatureIsNeverAccepted(t *testing.T) {
+	mac := hmac.New(sha1.New, nil)
+	mac.Write([]byte(labPriv))
+	emptyKeySig := hex.EncodeToString(mac.Sum(nil))
+
+	_, err := labVerifier(t).ParseChannelID(labPriv+"."+emptyKeySig, true)
+
+	assert.ErrorIsf(t, err, ErrWrongChannelID, "подпись пустым ключом не должна сходиться при выключенном test_key")
+}
+
+// Включённый диагностический ключ добавляет одну верную подпись, а не
+// открывает любые: чужая подпись по-прежнему отвергается. Аудит П11-02:
+// мутант «test_key задан — подпись верна» выживал.
+func TestForeignSignatureIsRejectedWithTestKeyConfigured(t *testing.T) {
+	v := labVerifier(t).WithTestKey([]byte("диагностический ключ стенда"))
+
+	_, err := v.ParseChannelID(labPriv+"."+strings.Repeat("0", 40), true)
+
+	assert.ErrorIsf(t, err, ErrWrongChannelID, "включённый test_key не должен открывать произвольные подписи")
+}
+
+// Пометка диагностического запроса смотрит на CHANNEL_ID, который разбор ещё
+// мог не пропустить: элемент вне грамматики пропускается, а не роняет
+// обработчик. Аудит П11-12: мутант условия разбора доходил до паники.
+func TestDiagnosticSkipsUngrammaticalElement(t *testing.T) {
+	v := labVerifier(t).WithTestKey([]byte("диагностический ключ стенда"))
+
+	assert.NotPanicsf(t, func() { v.Diagnostic("мусор/" + labPriv) },
+		"пометка не должна падать на элементе вне грамматики")
+	assert.Falsef(t, v.Diagnostic("мусор/"+labPriv), "элемент вне грамматики диагностическим не делает ничего")
+}

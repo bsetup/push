@@ -107,6 +107,40 @@ func TestUntrustedSourceMustSignEveryPublicReceiver(t *testing.T) {
 	}
 }
 
+// Подпись и запрет приватного канала проверяются у каждого получателя, а не
+// только у первого: подписанный первым получатель не открывает путь
+// неподписанному или приватному следом. Аудит П11-01: мутант «проверять только
+// первого» выживал, потому что тесты выше держат по одному получателю.
+func TestUntrustedSourceChecksEveryReceiverNotOnlyFirst(t *testing.T) {
+	tests := []struct {
+		name   string
+		second func(t *testing.T) *pb.Receiver
+		want   protocol.Code
+	}{
+		{
+			name:   "второй получатель без подписи",
+			second: func(t *testing.T) *pb.Receiver { return &pb.Receiver{Id: idBytes(t, chanOther)} },
+			want:   protocol.CodeInvalidChannelSignature,
+		},
+		{
+			name:   "второй получатель приватный",
+			second: func(t *testing.T) *pb.Receiver { return privateReceiver(t, chanPrivate) },
+			want:   protocol.CodePrivateChannelNotAllowed,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			core := newCore(t, Options{})
+			b := batch(incoming(message("тело", 60, publicReceiver(t, chanPublic), tt.second(t))))
+
+			_, err := core.Publish(t.Context(), request(t, Untrusted, b))
+
+			assert.Equalf(t, tt.want, codeOf(t, err), "%s после подписанного обязан давать %d", tt.name, tt.want)
+		})
+	}
+}
+
 // Доверенному подписи получателей не нужны — проверяется только длина
 // идентификатора в 16 байт (FR-11).
 func TestTrustedSourceNeedsNoReceiverSignature(t *testing.T) {

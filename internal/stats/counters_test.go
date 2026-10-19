@@ -1,11 +1,13 @@
 package stats
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -78,6 +80,23 @@ func TestMessageTypeOutsidePatternBecomesUnknown(t *testing.T) {
 				"тип %q обязан лечь в ключ %q", tc.kind, tc.key)
 		})
 	}
+}
+
+// Число ключей суточного счётчика сообщений ограничено: тип сообщения задаёт
+// клиент, и на коде до шага 23 сто тысяч разных типов — сто тысяч ключей в
+// памяти процесса до местной полуночи (П3-05). Предел выбирает шаг 23; здесь
+// утверждается только то, что он есть и далеко не равен числу типов.
+func TestDailyMessageTypesAreBounded(t *testing.T) {
+	t.Skip("шаг 23: П3-05")
+	c := newTestCounters(noon)
+
+	const kinds = 100_000
+	for i := range kinds {
+		c.Message(fmt.Sprintf("t%d", i))
+	}
+
+	assert.LessOrEqualf(t, len(c.Daily().Messages), kinds/10,
+		"%d разных типов сообщений не должны давать столько же ключей суточного счётчика", kinds)
 }
 
 // Суточные счётчики сбрасываются в местную полночь и только они: живые

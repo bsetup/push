@@ -1,0 +1,15 @@
+# Враждебная конфигурация аудита П8 (контроль): таблица [observability] объявлена дважды.
+# Ожидание: отказ «разбор TOML».
+# На d3ed41c: отказ.
+[security]
+key = "k"
+[store]
+dsn = "x.db"
+[observability]
+address = "127.0.0.1:19090"
+
+[observability]
+address = "0.0.0.0:19090"
+[[listener]]
+address = "127.0.0.1:19090"
+routes=["sub"]

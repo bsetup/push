@@ -1,0 +1,16 @@
+# Враждебная конфигурация аудита П8 (П8-02): отрицательный max_payload и rate_limit без rps.
+# Ожидание: отказ: знак лимита (шаг 22).
+# На d3ed41c: принят.
+[security]
+key = "k"
+[store]
+dsn = "data/n.db"
+[observability]
+address = "127.0.0.1:19091"
+[[listener]]
+address = "127.0.0.1:18081"
+routes=["sub","pub","rest","stat"]
+
+[limits]
+max_payload = -5
+rate_limit_enabled=true

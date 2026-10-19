@@ -327,6 +327,37 @@ func TestRateLimitUnderConcurrentCalls(t *testing.T) {
 	wg.Wait()
 }
 
+// Уборка корзин не превращает каждый новый источник в проход по всему
+// реестру. На коде до шага 23 порог уборки не растёт после уборки, которая
+// никого не вынесла, и при потоке новых адресов, ни один из которых не успел
+// восполниться, каждый запрос платит O(n) под общей блокировкой (П4-09:
+// 40 тысяч корзин — 285 мкс на запрос). Проверяется отношением, а не
+// абсолютом: тысяча новых источников при 32 тысячах корзин против той же
+// тысячи сразу за порогом уборки.
+func TestRateLimitSweepCostDoesNotGrowWithBucketCount(t *testing.T) {
+	t.Skip("шаг 23: П4-09")
+	clock := time.Unix(1_800_000_000, 0)
+	l := newLimiter(func() time.Time { return clock })
+	seq := 0
+	add := func(n int) time.Duration {
+		start := time.Now()
+		for range n {
+			seq++
+			l.allow(rateKey{tenant: "t", class: RateSub, client: fmt.Sprintf("10.%d", seq)}, 1, 1)
+		}
+		return time.Since(start)
+	}
+
+	add(defaultSweepAt)
+	small := add(1000)
+	add(32_000 - l.size())
+	large := add(1000)
+
+	assert.Lessf(t, large, 8*small,
+		"тысяча новых источников при %d корзинах обязана стоить сопоставимо с той же тысячей при пороге уборки: %s против %s",
+		l.size(), large, small)
+}
+
 // twoTenants — два арендатора одного реестра, различимые по clientId.
 func twoTenants(t *testing.T) (*tenant.Tenant, *tenant.Tenant) {
 	t.Helper()

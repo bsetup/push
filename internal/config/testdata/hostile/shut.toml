@@ -1,0 +1,14 @@
+# Враждебная конфигурация аудита П8 (П8-02): отрицательный shutdown_timeout, нулевой read_header_timeout, отрицательный max_header_bytes.
+# Ожидание: отказ: знак и диапазон (шаг 22).
+# На d3ed41c: принят.
+[security]
+key = "k"
+[store]
+dsn = "x.db"
+[observability]
+address = "127.0.0.1:19090"
+
+[server]
+shutdown_timeout = "-1s"
+read_header_timeout = "0s"
+max_header_bytes = -1

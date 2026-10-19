@@ -1,0 +1,53 @@
+"""Мутанты ядра: channel, push, protocol, hub, tenant (аудит П11, gremlins и
+ручные точки). Каждый — подмена в рабочем коде, которую обязан поймать хотя бы
+один тест пакета pkg; выживший мутант — дыра в тестах (docs/plans/02-audit.md,
+П11-01…П11-12)."""
+MUTANTS = []
+def add(id, pkg, edits, run=None):
+    d = {'id': id, 'pkg': pkg, 'edits': edits}
+    if run:
+        d['run'] = run
+    MUTANTS.append(d)
+C = 'internal/channel/'
+add('C01-sub-no-private-sig', 'channel', [[C+'parse.go', 'case verifySignature:', 'case verifySignature && false:']])
+add('C02-pair-sig-not-verified', 'channel', [[C+'parse.go', 'if sigHex == "" || !v.validHex([]byte(privHex+":"+pubHex), sigHex) {', 'if sigHex == "" {']])
+add('C03-pair-signs-private-only', 'channel', [[C+'parse.go', 'v.validHex([]byte(privHex+":"+pubHex), sigHex)', 'v.validHex([]byte(privHex), sigHex)']])
+add('C04-only-first-element', 'channel', [[C+'parse.go', 'parts := strings.Split(raw, "/")', 'parts := strings.Split(raw, "/")[:1]']])
+add('C05-skip-bad-element', 'channel', [[C+'parse.go', 'return nil, fmt.Errorf("%w: элемент %d не соответствует грамматике", ErrWrongChannelID, i+1)', 'continue']])
+add('C06-testkey-accepts-anything', 'channel', [[C+'verify.go', '	return v.testValid(data, want)\n}', '	return len(v.test) > 0\n}']])
+add('C07-empty-testkey-is-a-key', 'channel', [[C+'verify.go', '	if len(v.test) == 0 {\n		return false\n	}\n	mac := hmac.New(v.algo, v.test)', '	mac := hmac.New(v.algo, v.test)']])
+add('C08-public-receiver-unprefixed', 'channel', [[C+'schemes.go', '[]byte("public:"+pub.Hex())', '[]byte(pub.Hex())']])
+add('C09-diagnostic-nil-match-panics', 'channel', [[C+'parse.go', 'if m == nil || m[3] == "" {', 'if m == nil && m[3] == "" {']])
+add('C10-sig-from-testkey-only-when-main-fails-removed', 'channel', [[C+'verify.go', '	if hmac.Equal(v.digest(data), want) {\n		return true\n	}', '']])
+P = 'internal/push/'
+add('P01-untrusted-private-allowed', 'push', [[P+'validate.go', '			if item.GetIsPrivate() {\n				return nil, fmt.Errorf("%w: канал %s", ErrPrivateChannelNotAllowed, id)\n			}\n', '']])
+add('P02-stats-channels-not-counted', 'push', [[P+'validate.go', '			channels += len(refs)\n', '']])
+add('P03-tenant-channels-limit-ignored', 'push', [[P+'core.go', 'if l.MaxChannelsPerRequest <= 0 {', 'if true {']])
+add('P04-tenant-ttl-ignored', 'push', [[P+'core.go', 'if l.MessageTTL <= 0 {', 'if true {']])
+add('P05-tenant-connlimit-ignored', 'push', [[P+'core.go', 'if l.MaxConnPerChannel <= 0 {', 'if true {']])
+add('P06-zero-limit-not-inherited', 'push', [[P+'core.go', 'if l.MaxMessagesPerRequest <= 0 {', 'if l.MaxMessagesPerRequest < 0 {']])
+add('P07-ttl0-makes-ephemeral', 'push', [[P+'publish.go', 'if ceiling > 0 && expiry > ceiling {', 'if expiry > ceiling {']])
+add('P08-presence-short-answer-panics', 'push', [[P+'publish.go', 'if err != nil || len(online) != len(ids) {', 'if err != nil {']])
+add('P09-untrusted-sender-id-dropped', 'push', [[P+'publish.go', 'return &pb.Sender{Type: pb.SenderType_CLIENT, Id: req.Sender.Bytes()}', 'return &pb.Sender{Type: pb.SenderType_CLIENT}']])
+add('P10-channel-limit-checked-only-at-end', 'push', [[P+'validate.go', '		if channels > limits.MaxChannelsPerRequest {\n			return nil, fmt.Errorf("%w: больше %d за один запрос", ErrTooManyChannels, limits.MaxChannelsPerRequest)\n		}\n		cmds = append(cmds, cmd)\n	}\n	return cmds, nil', '		cmds = append(cmds, cmd)\n	}\n	if channels > limits.MaxChannelsPerRequest+1 {\n		return nil, fmt.Errorf("%w: больше %d за один запрос", ErrTooManyChannels, limits.MaxChannelsPerRequest)\n	}\n	return cmds, nil']])
+add('P11-ttlSeconds-negative-wraps', 'push', [[P+'core.go', '	case seconds <= 0:\n		return 0\n', '']])
+add('P12-subscribe-touch-skipped', 'push', [[P+'subscribe.go', '	c.touch(ctx, req.Tenant.ID, req.Refs)\n	return sub, nil', '	return sub, nil']])
+R = 'internal/protocol/'
+add('R01-mid-high-nibble-9', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 >= 9 || c&0x0f > 9 {']])
+add('R02-mid-nibble-and', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 > 9 && c&0x0f > 9 {']])
+add('R03-mid-hex-letters', 'protocol', [[R+'messageid.go', 'if len(s) != midDigits || !isDecimal(s) {', 'if len(s) != midDigits {']])
+add('R04-infos-break', 'protocol', [[R+'infos.go', '		if !ch.GetIsOnline() || !ch.GetIsPrivate() {\n			continue', '		if !ch.GetIsOnline() || !ch.GetIsPrivate() {\n			break']])
+add('R05-legacy-id-is-created', 'protocol', [[R+'legacy.go', 'strconv.FormatUint(m.ID.Counter(), 10)', 'strconv.FormatInt(m.ID.Created().Unix(), 10)']])
+add('R06-4029-is-400', 'protocol', [[R+'codes.go', '	case CodeTooManyConnections:\n		return http.StatusTooManyRequests\n', '']])
+H = 'internal/hub/'
+add('H01-broadcast-break', 'hub', [[H+'broadcast.go', '		if !ok {\n			continue\n		}', '		if !ok {\n			break\n		}']])
+add('H02-evict-private-only-too', 'hub', [[H+'hub.go', 'if ref.HasPublic && maxPerChannel > 0 && len(list) > maxPerChannel {', 'if maxPerChannel > 0 && len(list) > maxPerChannel {']])
+add('H03-no-tenant-in-keys', 'hub', [[H+'hub.go', 'k := key{tenant: c.tenant, id: ref.Private}\n	list := sh.conns[k]\n	list = append(list, c)', 'k := key{id: ref.Private}\n	list := sh.conns[k]\n	list = append(list, c)'], [H+'broadcast.go', 'sh.conns[key{tenant: tenant, id: id}]', 'sh.conns[key{id: id}]']])
+add('H04-alias-no-tenant', 'hub', [[H+'hub.go', 'ash.alias[key{tenant: c.tenant, id: ref.Public}] = ref.Private', 'ash.alias[key{id: ref.Public}] = ref.Private'], [H+'broadcast.go', 'sh.alias[key{tenant: tenant, id: ref.Public}]', 'sh.alias[key{id: ref.Public}]']])
+add('H05-allbreak-dup', 'hub', [[H+'broadcast.go', '			if _, dup := seen[c]; dup {\n				continue', '			if _, dup := seen[c]; dup {\n				break']])
+add('H06-allbreak-nilmsg', 'hub', [[H+'broadcast.go', '			if msg == nil {\n				continue', '			if msg == nil {\n				break']])
+T = 'internal/tenant/'
+add('T01-host-case-sensitive', 'tenant', [[T+'registry.go', 'if t := snap.byHost[strings.ToLower(host)]; t != nil {', 'if t := snap.byHost[host]; t != nil {']])
+add('T02-testkey-not-propagated', 'tenant', [[T+'registry.go', 't.verifier = v.WithTestKey(r.def.TestKey.Bytes())', 't.verifier = v']])
+add('T03-disabled-clientid-resolves', 'tenant', [[T+'registry.go', 'if t := snap.byClientID[clientID]; t != nil && t.Enabled {', 'if t := snap.byClientID[clientID]; t != nil {']])
+add('T04-unknown-clientid-falls-to-host', 'tenant', [[T+'registry.go', '			return t, nil\n		}\n		return nil, fmt.Errorf("%w: clientId %q не принадлежит ни одному включённому арендатору", ErrUnknownTenant, clientID)\n	}', '			return t, nil\n		}\n	}']])

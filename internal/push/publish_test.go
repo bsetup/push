@@ -182,6 +182,32 @@ func TestChannelStatsAnswersOfflineWhenPresenceFails(t *testing.T) {
 	assert.Falsef(t, stats[0].GetIsOnline(), "при недоступном Presence канал отвечает «не в сети»")
 }
 
+// shortPresence — драйвер присутствия, ответивший короче запроса: так ведёт
+// себя сломанный или чужой драйвер, а не исправный.
+type shortPresence struct{ *fakePresence }
+
+func (shortPresence) Online(context.Context, string, []channel.Ref) ([]bool, error) {
+	return []bool{}, nil
+}
+
+// Ответ Presence короче списка каналов не роняет запрос, а читается как
+// «никто не онлайн» — так же, как отказ драйвера. Аудит П11-06: защита от
+// короткого ответа не была покрыта, и мутант без неё доходил до паники.
+func TestShortPresenceAnswerReadsAsOffline(t *testing.T) {
+	core := newCore(t, Options{Presence: shortPresence{newFakePresence()}})
+
+	var resp *pb.ResponseBatch
+	var err error
+	require.NotPanicsf(t, func() {
+		resp, err = core.Publish(t.Context(), request(t, Trusted, batch(channelStats(privateChannelID(t, chanPrivate)))))
+	}, "короткий ответ Presence не должен ронять запрос")
+
+	require.NoErrorf(t, err, "короткий ответ Presence не должен отменять ответ клиенту")
+	stats := resp.GetResponses()[0].GetChannelStats().GetChannels()
+	require.Lenf(t, stats, 1, "ответ обязан прийти по каждому запрошенному каналу")
+	assert.Falsef(t, stats[0].GetIsOnline(), "при коротком ответе Presence канал отвечает «не в сети»")
+}
+
 // serverStats доверенному источнику отдаёт тот же JSON, что и GET
 // /server-stat/, обёрнутый в JsonResponse (docs/compatibility.md §9.2).
 func TestServerStatsReturnsJSONFromSource(t *testing.T) {

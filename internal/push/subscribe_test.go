@@ -141,6 +141,53 @@ func TestSubscribeAppliesTenantConnectionLimit(t *testing.T) {
 	assert.Equalf(t, hub.ReasonActive, second.Conn.Reason(), "новое соединение принимается даже сверх лимита")
 }
 
+// Повтор канала в CHANNEL_ID — одна подписка, а не две: на коде до шага 19
+// соединение регистрируется по каналу дважды, получает каждое сообщение
+// дважды и при max_conn_per_channel = 1 вытесняет само себя (П4-08).
+func TestRepeatedChannelInSubscriptionDoesNotEvictItself(t *testing.T) {
+	t.Skip("шаг 19: П4-08")
+	tight := testLimits()
+	tight.MaxConnPerChannel = 1
+	tn := tenantWithLimits(t, tight)
+	core := newCore(t, Options{})
+	pair := channel.Ref{Private: mustID(t, chanPrivate), Public: mustID(t, chanPublic), HasPublic: true}
+
+	sub, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: tn, Refs: []channel.Ref{pair, pair}})
+	require.NoErrorf(t, err, "подписка с повтором канала обязана проходить")
+	assert.Equalf(t, hub.ReasonActive, sub.Conn.Reason(), "повтор канала не должен вытеснять соединение им самим")
+
+	_, err = core.Publish(t.Context(), PublishRequest{Tenant: tn, Trust: Trusted,
+		Batch: batch(incoming(message("одно", 60, privateReceiver(t, chanPrivate))))})
+	require.NoErrorf(t, err, "публикация обязана приниматься")
+
+	assert.Equalf(t, "одно", receive(t, sub.Conn).GetBody(), "подписчик обязан получить сообщение")
+	select {
+	case extra := <-sub.Conn.Out():
+		t.Fatalf("сообщение доставлено повторно: %q", extra.GetBody())
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// Число каналов в CHANNEL_ID подписки ограничено: на коде до шага 19 предела
+// нет, и одна подписка на десятки тысяч каналов — это память реестра и
+// O(N) работы под блокировкой шарда при каждом снятии (П3-06; 14 000 повторов
+// — 15,5 мс на одно снятие и 872 КиБ на соединение).
+func TestSubscribeRejectsChannelListBeyondLimit(t *testing.T) {
+	t.Skip("шаг 19: П3-06")
+	refs := make([]channel.Ref, 14000)
+	for i := range refs {
+		refs[i] = channel.Ref{Private: mustID(t, channelHex(i))}
+	}
+	core := newCore(t, Options{})
+
+	sub, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: refs})
+	if err == nil {
+		core.Unsubscribe(sub.Conn)
+	}
+
+	require.Errorf(t, err, "подписка на %d каналов обязана отвергаться кодом отказа", len(refs))
+}
+
 // Снятая подписка перестаёт получать публикации.
 func TestUnsubscribeStopsDelivery(t *testing.T) {
 	core := newCore(t, Options{})

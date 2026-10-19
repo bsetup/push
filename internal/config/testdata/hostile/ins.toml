@@ -1,0 +1,12 @@
+# Враждебная конфигурация аудита П8 (П8-05): inspect на базе sqlite, которой ещё нет (каталог есть).
+# Ожидание: inspect: отказ, ни одного созданного файла (шаг 22).
+# На d3ed41c: inspect создаёт пустую базу.
+[security]
+key="k"
+[store]
+dsn="data/i/s.db"
+[observability]
+address="127.0.0.1:19094"
+[[listener]]
+address="127.0.0.1:18094"
+routes=["sub","pub","rest","stat"]

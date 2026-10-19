@@ -1,0 +1,16 @@
+# Враждебная конфигурация аудита П8 (П8-02): listener на 0.0.0.0:19091 и служебный на 127.0.0.1:19091.
+# Ожидание: отказ: wildcard перекрывает loopback того же порта (шаг 22).
+# На d3ed41c: принят.
+[security]
+key = "k"
+[store]
+dsn = "data/n.db"
+[observability]
+address = "127.0.0.1:19091"
+[[listener]]
+address = "127.0.0.1:18081"
+routes=["sub","pub","rest","stat"]
+
+[[listener]]
+address="0.0.0.0:19091"
+routes=["sub"]

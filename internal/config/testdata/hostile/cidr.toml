@@ -1,0 +1,8 @@
+# Враждебная конфигурация аудита П8 (контроль): trusted_proxies адресами, а не сетями.
+# Ожидание: отказ «trusted_proxies».
+# На d3ed41c: отказ.
+[security]
+key="k"
+trusted_proxies=["10.0.0.1","::1"]
+[store]
+dsn="x"

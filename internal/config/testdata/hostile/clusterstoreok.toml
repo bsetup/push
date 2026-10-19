@@ -1,0 +1,13 @@
+# Враждебная конфигурация аудита П8 (контроль): режим cluster без bus.dsn.
+# Ожидание: отказ «bus.dsn».
+# На d3ed41c: отказ.
+[server]
+mode="cluster"
+[security]
+key="k"
+[store]
+driver="mysql"
+dsn="u:p@tcp(h)/d"
+[presence]
+driver="sql"
+dsn="u:p@tcp(h)/d"

@@ -1,0 +1,10 @@
+# Враждебная конфигурация аудита П8 (П8-02): адрес слушателя без порта.
+# Ожидание: отказ: адрес не разбирается net.SplitHostPort (шаг 22).
+# На d3ed41c: принят, serve падает.
+[security]
+key="k"
+[store]
+dsn="x"
+[[listener]]
+address="notanaddr"
+routes=["sub"]

@@ -3,11 +3,14 @@ package push
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"bsetup-push/internal/channel"
 	"bsetup-push/internal/config"
+	"bsetup-push/internal/hub"
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
 	"bsetup-push/internal/tenant"
@@ -155,6 +158,40 @@ func TestMessageWithoutReceiversIsRejected(t *testing.T) {
 			assert.Equalf(t, protocol.CodeNoChannelsFound, codeOf(t, err), "пустой список каналов обязан давать 4017")
 		})
 	}
+}
+
+// Лимит каналов на запрос — поарендный (FR-44): собственное значение
+// арендатора сильнее общего. Аудит П11-03: мутант «лимит каналов арендатора
+// игнорируется» выживал — тест на поарендный лимит держал только размер тела.
+func TestTenantChannelLimitApplies(t *testing.T) {
+	own := testLimits()
+	own.MaxChannelsPerRequest = 1
+	core := newCore(t, Options{})
+
+	_, err := core.Publish(t.Context(), PublishRequest{Tenant: tenantWithLimits(t, own), Trust: Trusted,
+		Batch: batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate), privateReceiver(t, chanOther))))})
+
+	assert.Equalf(t, protocol.CodeTooManyChannels, codeOf(t, err),
+		"второй получатель при собственном лимите арендатора в один канал обязан давать 4018")
+}
+
+// Потолок expiry — тоже поарендный (FR-29, FR-44): сообщение арендатора с
+// message_ttl в минуту уходит подписчику с expiry не больше минуты. Аудит
+// П11-03: мутант «потолок арендатора игнорируется» выживал.
+func TestTenantMessageTTLCapsExpiry(t *testing.T) {
+	own := testLimits()
+	own.MessageTTL = config.Duration(time.Minute)
+	h := hub.New(hub.Options{})
+	core := newCore(t, Options{Hub: h})
+	tn := tenantWithLimits(t, own)
+	conn := h.Add(tn.ID, []channel.Ref{ref(t, chanPrivate)}, 0)
+
+	_, err := core.Publish(t.Context(), PublishRequest{Tenant: tn, Trust: Trusted,
+		Batch: batch(incoming(message("тело", 3600, privateReceiver(t, chanPrivate))))})
+	require.NoErrorf(t, err, "публикация обязана приниматься")
+
+	assert.Equalf(t, uint32(60), receive(t, conn).GetExpiry(),
+		"expiry сообщения обязан упираться в message_ttl арендатора, а не в общий")
 }
 
 // --- вспомогательное ---

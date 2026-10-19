@@ -14,7 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"bsetup-push/internal/channel"
 	"bsetup-push/internal/config"
+	"bsetup-push/internal/protocol/pb"
 )
 
 // Критерий шага 13: по сигналу остановки живой подписчик получает
@@ -264,4 +266,70 @@ func TestStopperFollowsShutdownOrder(t *testing.T) {
 	defer mu.Unlock()
 	assert.Equalf(t, []string{"предупреждение", "отмена запросов", "ожидание сессий"}, steps,
 		"остановка обязана предупредить, дать паузу, отменить запросы и лишь затем дождаться сессий")
+}
+
+// hangingStore — хранилище, у которого запись висит до release: так выглядят
+// MySQL и PostgreSQL за полуоткрытым TCP, когда у операции нет срока.
+type hangingStore struct {
+	store
+	release chan struct{}
+	entered chan struct{}
+}
+
+func (s *hangingStore) Append(ctx context.Context, tenant string, msg *pb.OutgoingMessage, rcpt []channel.Ref) error {
+	select {
+	case s.entered <- struct{}{}:
+	default:
+	}
+	<-s.release
+	return s.store.Append(ctx, tenant, msg, rcpt)
+}
+
+// Остановка ограничена своими сроками, даже когда хранилище зависло: Run
+// возвращается за shutdown_delay + shutdown_timeout с запасом в секунду. На
+// коде до шага 23 ожидание отложенных записей срока не имеет — в логе уже
+// «остановка завершена», а процесс висит до SIGKILL (П4-04).
+func TestRunStopsWithinTimeoutsDespiteHangingStore(t *testing.T) {
+	t.Skip("шаг 23: П4-04")
+	hs := &hangingStore{release: make(chan struct{}), entered: make(chan struct{}, 1)}
+	original := storeFactories[config.DriverMemory]
+	storeFactories[config.DriverMemory] = func(ctx context.Context, cfg config.Driver, deps driverDeps) (store, error) {
+		s, err := original(ctx, cfg, deps)
+		hs.store = s
+		return hs, err
+	}
+	t.Cleanup(func() { storeFactories[config.DriverMemory] = original })
+	t.Cleanup(func() { close(hs.release) })
+
+	cfg := runConfig(t, "127.0.0.1:0")
+	cfg.Listeners[0].Routes = []string{config.RouteSub, config.RoutePub}
+	cfg.Server.ShutdownDelay = config.Duration(100 * time.Millisecond)
+	cfg.Server.ShutdownTimeout = config.Duration(time.Second)
+
+	out := &syncBuffer{}
+	done, cancel := startRun(cfg, nil, out)
+	defer cancel()
+	waitStarted(t, out)
+	address, _ := logRecord(t, out.String(), "слушатель поднят")["address"].(string)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+		"http://"+address+"/bitrix/pub/?CHANNEL_ID=aa000000000000000000000000000001", strings.NewReader(`{"n":1}`))
+	require.NoErrorf(t, err, "запрос публикации обязан собираться")
+	req.Header.Set("Message-Expiry", "3600")
+	resp, err := testClient(t).Do(req)
+	require.NoErrorf(t, err, "публикация обязана дойти до слушателя")
+	require.NoError(t, resp.Body.Close())
+	select {
+	case <-hs.entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("запись публикации не дошла до хранилища за три секунды")
+	}
+
+	cancel()
+	budget := cfg.Server.ShutdownDelay.Duration() + cfg.Server.ShutdownTimeout.Duration() + time.Second
+	select {
+	case <-done:
+	case <-time.After(budget):
+		t.Fatalf("Run не вернулся за %s (shutdown_delay + shutdown_timeout + 1 с): остановка ждёт зависшую запись без срока", budget)
+	}
 }

@@ -108,3 +108,44 @@ max_payload = 1
 	assert.Equalf(t, 4096, cfg.Limits.MaxPayload, "общий лимит не должен перезаписываться поарендным")
 	assert.Equalf(t, 1, cfg.TenantList[0].Limits.MaxPayload, "поарендный лимит применён")
 }
+
+// Хост арендатора сравнивается без учёта регистра — так его разрешает реестр
+// (FR-41), — поэтому два арендатора с хостами, различающимися только
+// регистром, — та же коллизия, что и с одинаковыми. На коде до шага 22 её
+// замечает только реестр при старте serve, а config называет конфигурацию
+// корректной (П11-10).
+func TestTenantHostsDifferingOnlyByCaseAreRejected(t *testing.T) {
+	t.Skip("шаг 22: П11-10")
+	src := `
+[store]
+dsn = "x.db"
+[[tenant]]
+id = "a"
+key = "k"
+hosts = ["A.example"]
+[[tenant]]
+id = "b"
+key = "k"
+hosts = ["a.example"]
+`
+	_, _, err := Parse([]byte(src), noEnv)
+
+	require.Errorf(t, err, "хосты A.example и a.example — один хост для реестра арендаторов")
+}
+
+// Пустая строка в hosts арендатора — не хост: на коде до шага 22 config её
+// пропускает, а реестр отвергает при старте (П11-10).
+func TestEmptyTenantHostIsRejected(t *testing.T) {
+	t.Skip("шаг 22: П11-10")
+	src := `
+[store]
+dsn = "x.db"
+[[tenant]]
+id = "a"
+key = "k"
+hosts = [""]
+`
+	_, _, err := Parse([]byte(src), noEnv)
+
+	require.Errorf(t, err, "пустая запись в hosts обязана отвергаться разбором")
+}

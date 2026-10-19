@@ -59,9 +59,12 @@ test/cover: ## тесты + HTML-отчёт покрытия
 	go test -race -coverprofile=cover.out ./...
 	go tool cover -html=cover.out
 
+# Пакеты идут по одному (-p 1): на пустом PostgreSQL одновременный первый
+# DDL из разных пакетов падает на pg_type_typname_nsp_index — это находка
+# П5-09, исправляет её шаг 18, и тогда ограничение снимается.
 .PHONY: test/backends
 test/backends: ## тесты против живых redis/mysql/postgres (нужны DSN в окружении)
-	go test -race -count=1 -tags backends ./...
+	go test -race -count=1 -p 1 -tags backends ./...
 
 .PHONY: test/load
 test/load: ## нагрузочный сценарий WebSocket (NFR-23); BSPUSH_LOAD_CONNS, BSPUSH_LOAD_TRANSPORT=tcp|pipe
@@ -83,13 +86,25 @@ tidy: ## привести go.mod в актуальный вид
 filesize: ## проверить NFR-03: файл рабочего кода не длиннее 300 строк
 	go run ./scripts/filesize
 
+.PHONY: auditskips
+auditskips: ## сверить t.Skip("шаг N: ID") тестов с реестром docs/plans/02-audit.md
+	go run ./scripts/auditskips
+
 .PHONY: audit
-audit: vet lint test filesize ## vet + lint + test + filesize (перед коммитом)
+audit: vet lint test filesize auditskips ## vet + lint + test + filesize + auditskips (перед коммитом)
 	go mod tidy -diff
 
 .PHONY: vuln
 vuln: ## govulncheck по известным уязвимостям (нужна сеть; в audit не входит)
 	$(GOVULNCHECK) ./...
+
+.PHONY: build/harness
+build/harness: ## собрать харнессы test/ (тег harness): компилируются, чтобы не сгнить
+	go build -tags harness ./test/...
+
+.PHONY: mutate
+mutate: ## мутационная проверка: MUTANTS=core|transport|sabotage [IDS="C06 R01"]
+	python3 -I scripts/mutate/mutate.py $(MUTANTS) $(IDS)
 
 .PHONY: proto
 proto: ## сгенерировать Go-код из api/proto (buf через go run, protoc в системе не нужен)

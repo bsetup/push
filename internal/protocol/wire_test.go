@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"bsetup-push/internal/protocol/pb"
@@ -152,6 +153,28 @@ func TestDecodeFrameAcceptsEmptyBody(t *testing.T) {
 
 	require.NoErrorf(t, DecodeFrame(nil, &got), "пустое тело — это пустой батч, а не ошибка")
 	assert.Emptyf(t, got.GetRequests(), "в пустом батче нет запросов")
+}
+
+// Разбор кадра предельного размера не раздувает память на порядок больше
+// самого кадра. На коде до шага 23 кадр в 1 МиБ из пустых Request (поле 1,
+// длина 0) разбирается целиком — полмиллиона сообщений-структур, 54 МиБ
+// выделений, — и только потом валидатор отвергает батч (П3-11). Число полей
+// считается до разбора, по protowire.
+func TestDecodeFrameOfEmptyRequestsStaysProportionalToFrame(t *testing.T) {
+	t.Skip("шаг 23: П3-11")
+	data := bytes.Repeat([]byte{0x0a, 0x00}, 1<<19)
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	var got pb.RequestBatch
+	_ = DecodeFrame(data, &got)
+	runtime.ReadMemStats(&after)
+
+	allocated := after.TotalAlloc - before.TotalAlloc
+	assert.LessOrEqualf(t, allocated, uint64(8*len(data)),
+		"разбор кадра в %d КиБ выделил %d КиБ: память обязана расти не больше чем в восемь раз от кадра",
+		len(data)/1024, allocated/1024)
 }
 
 // Golden-файл здесь — ВХОД, а не ожидаемый выход: байты зафиксированы один раз

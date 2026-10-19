@@ -1,0 +1,423 @@
+//go:build backends
+
+// Проверки драйвера sqldb на живых MySQL и PostgreSQL из аудита П5
+// (docs/plans/02-audit.md): конкуренция процессов, крайние случаи выдачи mid,
+// изоляция арендаторов, права, первый старт, сборка мусора и пул соединений.
+// Тесты, доказывающие ещё не исправленный дефект, пропускаются с номером
+// шага, который его закрывает.
+package sqldb
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	gomysql "github.com/go-sql-driver/mysql"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"bsetup-push/internal/backend/storestress"
+	"bsetup-push/internal/channel"
+	"bsetup-push/internal/protocol"
+)
+
+func openStress(t *testing.T, driver, dsn string, now func() time.Time) *Store {
+	t.Helper()
+	st, err := NewStore(t.Context(), StoreOptions{Driver: driver, DSN: dsn, Now: now})
+	require.NoErrorf(t, err, "хранилище %s обязано открываться", driver)
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
+// Два процесса на одной базе выдают mid без повторов и в порядке счётчика:
+// часы и счётчик берутся у сервера внутри одной атомарной операции (ADR-0002).
+func TestTwoPoolsIssueOrderedIDsOnLiveDatabase(t *testing.T) {
+	for driver, fresh := range liveDialects() {
+		t.Run(driver, func(t *testing.T) {
+			dsn := fresh(t)
+			a := openStress(t, driver, dsn, nil)
+			b := openStress(t, driver, dsn, nil)
+
+			storestress.ConcurrentNextID(t, []storestress.Store{a, b}, "portal", 8, 100)
+		})
+	}
+}
+
+// Очистка хранилища в ту же секунду, что и последняя выдача, не даёт mid
+// меньше уже выданного: клиент с курсором иначе не увидит новых сообщений до
+// следующей секунды или навсегда (FR-32). На коде до шага 21 новая строка
+// счётчика заводится с текущей секундой и счётчиком с единицы (П5-06).
+func TestWipeInSameSecondNeverIssuesSmallerID(t *testing.T) {
+	t.Skip("шаг 21: П5-06")
+	for driver, fresh := range liveDialects() {
+		t.Run(driver, func(t *testing.T) {
+			dsn := fresh(t)
+			st := openStress(t, driver, dsn, nil)
+			for round := range 5 {
+				var last protocol.MessageID
+				for range 50 {
+					id, err := st.NextID(t.Context(), "portal")
+					require.NoErrorf(t, err, "выдача mid обязана проходить")
+					last = id
+				}
+				_, err := st.db.ExecContext(t.Context(), "DROP TABLE counters")
+				require.NoErrorf(t, err, "очистка таблицы счётчиков обязана проходить")
+				st = openStress(t, driver, dsn, nil)
+
+				after, err := st.NextID(t.Context(), "portal")
+				require.NoErrorf(t, err, "выдача mid после очистки обязана проходить")
+				assert.Positivef(t, after.Compare(last),
+					"раунд %d: mid после очистки %s обязан быть больше уже выданного %s", round, after, last)
+			}
+		})
+	}
+}
+
+// Секунда mid — секунда сервера без округления вверх: mid из будущей секунды
+// обгоняет курсоры других процессов, выдающих mid в текущей. На коде до шага
+// 21 PostgreSQL берёт CAST(EXTRACT(EPOCH …)), а приведение к целому округляет
+// (П5-12).
+func TestServerSecondIsNotRoundedUp(t *testing.T) {
+	t.Skip("шаг 21: П5-12")
+	for driver, fresh := range liveDialects() {
+		t.Run(driver, func(t *testing.T) {
+			st := openStress(t, driver, fresh(t), nil)
+			ahead := 0
+			for range 40 {
+				id, err := st.NextID(t.Context(), "portal")
+				require.NoErrorf(t, err, "выдача mid обязана проходить")
+				if id.Created().After(time.Now()) {
+					ahead++
+				}
+				// Пауза — не ожидание события, а выборка: следующий вызов
+				// попадает на другую долю секунды.
+				time.Sleep(37 * time.Millisecond)
+			}
+			assert.Zerof(t, ahead, "%s: mid с секундой из будущего — %d из 40", driver, ahead)
+		})
+	}
+}
+
+// Счётчик арендатора упирается в предел шестнадцати цифр явным отказом, а не
+// испорченным mid, и чужого арендатора не задевает (ADR-0020).
+func TestCounterOverflowFailsWithoutTouchingOtherTenant(t *testing.T) {
+	for driver, fresh := range liveDialects() {
+		t.Run(driver, func(t *testing.T) {
+			st := openStress(t, driver, fresh(t), nil)
+			_, err := st.NextID(t.Context(), "portal")
+			require.NoErrorf(t, err, "первая выдача обязана заводить строку счётчика")
+			_, err = st.db.ExecContext(t.Context(), st.d.bind("UPDATE counters SET counter = ? WHERE tenant = ?"),
+				int64(9999999999999998), "portal")
+			require.NoErrorf(t, err, "счётчик обязан подводиться к пределу")
+
+			_, err = st.NextID(t.Context(), "portal")
+			require.NoErrorf(t, err, "последнее допустимое значение счётчика обязано выдаваться")
+			_, err = st.NextID(t.Context(), "portal")
+			assert.Errorf(t, err, "выдача за пределом обязана отказывать")
+			_, err = st.NextID(t.Context(), "portal")
+			assert.Errorf(t, err, "отказ за пределом обязан повторяться, а не откатывать счётчик")
+			_, err = st.NextID(t.Context(), "other")
+			assert.NoErrorf(t, err, "исчерпанный счётчик одного арендатора не задевает другого")
+		})
+	}
+}
+
+// Тела мегабайтного размера и многобайтные — как есть, без усечения: потолок
+// max_payload по умолчанию 1 МиБ, и MEDIUMBLOB у MySQL выбран ради него.
+func TestLargeAndMultibyteBodiesRoundTrip(t *testing.T) {
+	bodies := map[string]string{
+		"1 МиБ ASCII":  strings.Repeat("a", 1<<20),
+		"1 МиБ эмодзи": strings.Repeat("😀", (1<<20)/4),
+		"8 МиБ ASCII":  strings.Repeat("b", 8<<20),
+	}
+	for driver, fresh := range liveDialects() {
+		t.Run(driver, func(t *testing.T) {
+			st := openStress(t, driver, fresh(t), nil)
+			for name, body := range bodies {
+				ref := storestress.RandomRef(t)
+				_, err := storestress.Publish(t.Context(), st, "portal", body, 3600, ref)
+				require.NoErrorf(t, err, "%s: тело обязано записываться", name)
+
+				got, err := st.Since(t.Context(), "portal", []channel.Ref{ref}, protocol.MessageID{})
+				require.NoErrorf(t, err, "%s: история обязана читаться", name)
+				require.Lenf(t, got, 1, "%s: в истории канала ровно одно сообщение", name)
+				assert.Truef(t, got[0].GetBody() == body, "%s: тело обязано вернуться без изменений", name)
+			}
+		})
+	}
+}
+
+// Арендаторы, чьи идентификаторы различаются регистром, диакритикой или
+// хвостовым пробелом, — разные арендаторы: ни счётчика, ни истории у них
+// общих нет (FR-43). На коде до шага 18 у MySQL колонка tenant сравнивается
+// по utf8mb4_0900_ai_ci, и Portal читает историю portal (П5-04).
+func TestTenantsDifferingByCaseAreIsolated(t *testing.T) {
+	t.Skip("шаг 18: П5-04")
+	for driver, fresh := range liveDialects() {
+		t.Run(driver, func(t *testing.T) {
+			st := openStress(t, driver, fresh(t), nil)
+			ref := storestress.Ref(t, 7)
+			for _, pair := range [][2]string{{"Portal", "portal"}, {"café", "cafe"}, {"a", "a "}} {
+				owner, other := pair[0], pair[1]
+				_, err := storestress.Publish(t.Context(), st, owner, "секрет "+owner, 3600, ref)
+				require.NoErrorf(t, err, "публикация арендатора %q обязана проходить", owner)
+
+				got, err := st.Since(t.Context(), other, []channel.Ref{ref}, protocol.MessageID{})
+				require.NoErrorf(t, err, "история арендатора %q обязана читаться", other)
+				assert.Emptyf(t, got, "арендатор %q не должен видеть историю арендатора %q", other, owner)
+				last, err := st.LastID(t.Context(), other, []channel.Ref{ref})
+				require.NoErrorf(t, err, "последний mid арендатора %q обязан читаться", other)
+				assert.Truef(t, last.IsZero(), "у арендатора %q нет своих сообщений, а LastID = %s", other, last)
+			}
+		})
+	}
+}
+
+// Пользователь с одними правами DML стартует на уже заведённой схеме: схему
+// заводит миграция под правами владельца, а работает процесс без DDL. На коде
+// до шага 18 каждый старт исполняет CREATE TABLE IF NOT EXISTS и без права
+// CREATE отказывает (П5-08).
+func TestStoreStartsWithDMLOnlyUserOnMigratedSchema(t *testing.T) {
+	t.Skip("шаг 18: П5-08")
+	t.Run(DriverMySQL, func(t *testing.T) {
+		dsn := freshMySQL(t)
+		openStress(t, DriverMySQL, dsn, nil)
+		cfg, err := gomysql.ParseDSN(dsn)
+		require.NoErrorf(t, err, "строка подключения обязана разбираться")
+
+		admin := openAdmin(t, "mysql", requireEnv(t, mysqlDSNEnv))
+		user := "dml_" + cfg.DBName
+		execAdmin(t, admin, "DROP USER IF EXISTS '"+user+"'@'%'")
+		execAdmin(t, admin, "CREATE USER '"+user+"'@'%' IDENTIFIED BY 'pw'")
+		t.Cleanup(func() { _, _ = admin.ExecContext(context.Background(), "DROP USER IF EXISTS '"+user+"'@'%'") })
+		execAdmin(t, admin, "GRANT SELECT, INSERT, UPDATE, DELETE ON "+cfg.DBName+".* TO '"+user+"'@'%'")
+		cfg.User, cfg.Passwd = user, "pw"
+
+		st, err := NewStore(t.Context(), StoreOptions{Driver: DriverMySQL, DSN: cfg.FormatDSN()})
+		if err == nil {
+			_ = st.Close()
+		}
+		require.NoErrorf(t, err, "пользователь с правами DML обязан стартовать на заведённой схеме")
+	})
+	t.Run(DriverPostgres, func(t *testing.T) {
+		dsn := freshPostgres(t)
+		openStress(t, DriverPostgres, dsn, nil)
+		u, err := url.Parse(dsn)
+		require.NoErrorf(t, err, "строка подключения обязана разбираться")
+		schema := u.Query().Get("search_path")
+
+		admin := openAdmin(t, "pgx", requireEnv(t, postgresDSNEnv))
+		role := "dml_" + schema
+		execAdmin(t, admin, "DROP ROLE IF EXISTS "+role)
+		execAdmin(t, admin, "CREATE ROLE "+role+" LOGIN PASSWORD 'pw'")
+		t.Cleanup(func() {
+			_, _ = admin.ExecContext(context.Background(), "DROP OWNED BY "+role)
+			_, _ = admin.ExecContext(context.Background(), "DROP ROLE IF EXISTS "+role)
+		})
+		execAdmin(t, admin, "GRANT USAGE ON SCHEMA "+schema+" TO "+role)
+		execAdmin(t, admin, "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "+schema+" TO "+role)
+		u.User = url.UserPassword(role, "pw")
+
+		st, err := NewStore(t.Context(), StoreOptions{Driver: DriverPostgres, DSN: u.String()})
+		if err == nil {
+			_ = st.Close()
+		}
+		require.NoErrorf(t, err, "роль с правами DML обязана стартовать на заведённой схеме")
+	})
+}
+
+func openAdmin(t *testing.T, driver, dsn string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open(driver, dsn)
+	require.NoErrorf(t, err, "административное подключение %s обязано открываться", driver)
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func execAdmin(t *testing.T, db *sql.DB, stmt string) {
+	t.Helper()
+	_, err := db.ExecContext(context.Background(), stmt)
+	require.NoErrorf(t, err, "административное выражение обязано проходить: %s", stmt)
+}
+
+// Несколько процессов, стартующих одновременно на пустой базе, заводят схему
+// без отказов: первый старт кластера — это именно одновременный старт. На
+// коде до шага 18 у PostgreSQL одновременные CREATE TABLE IF NOT EXISTS
+// падают на pg_type_typname_nsp_index (П5-09: 7 отказов из 8).
+func TestConcurrentFirstStartsOnEmptyDatabase(t *testing.T) {
+	t.Skip("шаг 18: П5-09")
+	for driver, fresh := range liveDialects() {
+		t.Run(driver, func(t *testing.T) {
+			for round := range 6 {
+				dsn := fresh(t)
+				var (
+					wg     sync.WaitGroup
+					mu     sync.Mutex
+					failed []string
+				)
+				for range 8 {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						err := startOnce(driver, dsn)
+						if err != nil {
+							mu.Lock()
+							failed = append(failed, err.Error())
+							mu.Unlock()
+						}
+					}()
+				}
+				wg.Wait()
+				assert.Emptyf(t, failed, "раунд %d: %d из 8 одновременных стартов отказали", round, len(failed))
+			}
+		})
+	}
+}
+
+// startOnce — старт процесса глазами хранилища: Store и Presence на одной базе.
+func startOnce(driver, dsn string) error {
+	st, err := NewStore(context.Background(), StoreOptions{Driver: driver, DSN: dsn})
+	if err != nil {
+		return err
+	}
+	_ = st.Close()
+	pr, err := NewPresence(context.Background(), PresenceOptions{DSN: dsn})
+	if err != nil {
+		return err
+	}
+	return pr.Close()
+}
+
+// Сборка мусора не останавливает публикации в другие каналы. На коде до шага
+// 18 MySQL исполняет DELETE FROM channel_index WHERE mid < ? полным проходом
+// без индекса по mid одной транзакцией REPEATABLE READ: блокировки следующего
+// ключа запирают вставку в любой канал на всё время прохода (П5-01, блокер
+// Б4: 2 млн строк — публикации ждали 18 с, у портала Too many connections).
+// Здесь миллион строк: сборка идёт около четырёх секунд, и публикация в чужой
+// канал ждёт её до 2,6 с.
+func TestCollectGarbageDoesNotBlockPublishers(t *testing.T) {
+	t.Skip("шаг 18: П5-01")
+	const n, channels = 1_000_000, 10_000
+	for driver, fresh := range liveDialects() {
+		t.Run(driver, func(t *testing.T) {
+			dsn := fresh(t)
+			t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+			clock := storestress.NewClock(t0.Add(25 * time.Hour))
+			st := openStress(t, driver, dsn, clock.Now)
+			bulkFill(t, st, "portal", n, channels, t0)
+
+			probe := openStress(t, driver, dsn, clock.Now)
+			stop := make(chan struct{})
+			results := make(chan storestress.Latency, 4)
+			for i := range 4 {
+				ref := storestress.Ref(t, channels+100+i)
+				if i >= 2 {
+					ref = storestress.Ref(t, i)
+				}
+				go func() { results <- storestress.Probe(probe, "portal", stop, ref) }()
+			}
+			removed, err := st.CollectGarbage(context.Background())
+			close(stop)
+			var worst time.Duration
+			for range 4 {
+				p := <-results
+				worst = max(worst, p.Max)
+				assert.Zerof(t, p.Errors, "публикации во время сборки мусора не должны отказывать, первая: %v", p.First)
+			}
+
+			require.NoErrorf(t, err, "сборка мусора обязана проходить")
+			assert.Equalf(t, n/2, removed, "сборщик обязан удалить ровно протухшую половину истории")
+			assert.Lessf(t, worst, time.Second,
+				"%s: публикация в другой канал во время сборки мусора ждала %s", driver, worst)
+		})
+	}
+}
+
+// bulkFill кладёт n сообщений по channels каналам многострочными INSERT
+// мимо Append — ради скорости заполнения: половина создана в t0, половина в
+// t0+20h, срок у всех сутки.
+func bulkFill(t *testing.T, st *Store, tenant string, n, channels int, t0 time.Time) {
+	t.Helper()
+	body := []byte("\x12\x01m\x18\x80\xa3\x05")
+	const batch = 500
+	for start := 0; start < n; start += batch {
+		var mq, iq strings.Builder
+		mq.WriteString("INSERT INTO messages (tenant, mid, body, expires_at) VALUES ")
+		iq.WriteString("INSERT INTO channel_index (tenant, public, channel, mid) VALUES ")
+		var margs, iargs []any
+		for i := start; i < min(start+batch, n); i++ {
+			created := t0
+			if i >= n/2 {
+				created = t0.Add(20 * time.Hour)
+			}
+			id, err := protocol.NewMessageID(created, uint64(i+1)) //nolint:gosec // G115: i неотрицателен
+			require.NoErrorf(t, err, "mid заполнения обязан собираться")
+			if i > start {
+				mq.WriteString(",")
+				iq.WriteString(",")
+			}
+			mq.WriteString("(?,?,?,?)")
+			iq.WriteString("(?,?,?,?)")
+			margs = append(margs, tenant, id.String(), body, created.Add(24*time.Hour).Unix())
+			iargs = append(iargs, tenant, 0, fmt.Sprintf("%032x", i%channels+1), id.String())
+		}
+		_, err := st.db.ExecContext(t.Context(), st.d.bind(mq.String()), margs...)
+		require.NoErrorf(t, err, "заполнение messages обязано проходить")
+		_, err = st.db.ExecContext(t.Context(), st.d.bind(iq.String()), iargs...)
+		require.NoErrorf(t, err, "заполнение channel_index обязано проходить")
+	}
+}
+
+// Пул соединений процесса ограничен сверху: зависшая строка счётчика не
+// превращает каждую публикацию в новое соединение к СУБД. На коде до шага 18
+// у пула нет предела, и триста ожидающих публикаций открывают до трёхсот
+// соединений — у портала на той же СУБД Too many connections (П5-02).
+// Предел по умолчанию — store.max_open_conns = 32.
+func TestPoolStaysBoundedUnderLockedCounter(t *testing.T) {
+	t.Skip("шаг 18: П5-02")
+	for driver, fresh := range liveDialects() {
+		t.Run(driver, func(t *testing.T) {
+			dsn := fresh(t)
+			st := openStress(t, driver, dsn, nil)
+			_, err := st.NextID(t.Context(), "hot")
+			require.NoErrorf(t, err, "строка счётчика обязана заводиться")
+
+			normalized, err := st.d.normalize(dsn)
+			require.NoErrorf(t, err, "строка подключения обязана нормализоваться")
+			locker := openAdmin(t, st.d.driver, normalized)
+			tx, err := locker.BeginTx(t.Context(), nil)
+			require.NoErrorf(t, err, "транзакция удержания обязана открываться")
+			_, err = tx.ExecContext(t.Context(), st.d.bind("UPDATE counters SET counter = counter WHERE tenant = ?"), "hot")
+			require.NoErrorf(t, err, "строка счётчика обязана блокироваться")
+
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			var wg sync.WaitGroup
+			var started atomic.Int64
+			for range 300 {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					started.Add(1)
+					_, _ = st.NextID(ctx, "hot")
+				}()
+			}
+			peak := 0
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				peak = max(peak, st.db.Stats().OpenConnections)
+				time.Sleep(10 * time.Millisecond) // выборка, а не ожидание события
+			}
+			require.NoError(t, tx.Rollback())
+			wg.Wait()
+
+			assert.LessOrEqualf(t, peak, 32, "%s: при заблокированной строке счётчика пул вырос до %d соединений", driver, peak)
+		})
+	}
+}

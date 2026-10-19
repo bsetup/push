@@ -1,0 +1,9 @@
+# Враждебная конфигурация аудита П8 (П8-02): observability.address без порта.
+# Ожидание: отказ: адрес не разбирается (шаг 22).
+# На d3ed41c: принят.
+[security]
+key="k"
+[store]
+dsn="x"
+[observability]
+address="bad"

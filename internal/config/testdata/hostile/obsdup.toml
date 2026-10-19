@@ -1,0 +1,13 @@
+# Враждебная конфигурация аудита П8 (контроль): служебный слушатель на адресе listener.
+# Ожидание: отказ «совпадает с адресом listener».
+# На d3ed41c: отказ.
+[security]
+key = "k"
+[store]
+dsn = "x.db"
+[observability]
+address = "127.0.0.1:19090"
+
+[[listener]]
+address = "127.0.0.1:19090"
+routes=["sub"]

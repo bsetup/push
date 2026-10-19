@@ -1,0 +1,9 @@
+# Враждебная конфигурация аудита П8 (контроль): rate_limit_enabled без rps.
+# Ожидание: принят с умолчаниями ограничителя.
+# На d3ed41c: принят.
+[security]
+key="k"
+[store]
+dsn="x"
+[limits]
+rate_limit_enabled=true

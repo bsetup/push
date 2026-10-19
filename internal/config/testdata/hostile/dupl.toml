@@ -1,0 +1,19 @@
+# Враждебная конфигурация аудита П8 (П8-02): localhost:18081 и 127.0.0.1:18081 — один адрес после разрешения.
+# Ожидание: отказ: адреса совпадают после разрешения (шаг 22).
+# На d3ed41c: принят, serve: address already in use.
+[security]
+key = "k"
+[store]
+dsn = "data/n.db"
+[observability]
+address = "127.0.0.1:19091"
+[[listener]]
+address = "127.0.0.1:18081"
+routes=["sub","pub","rest","stat"]
+
+[[listener]]
+address="127.0.0.1:18082"
+routes=["sub"]
+[[listener]]
+address="localhost:18081"
+routes=["pub"]

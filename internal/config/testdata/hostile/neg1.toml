@@ -1,0 +1,13 @@
+# Враждебная конфигурация аудита П8 (П8-02): отрицательные max_payload и max_messages_per_request.
+# Ожидание: отказ: знак лимита (шаг 22).
+# На d3ed41c: принят, лимит молча выключен.
+[security]
+key = "k"
+[store]
+dsn = "x.db"
+[observability]
+address = "127.0.0.1:19090"
+
+[limits]
+max_payload = -5
+max_messages_per_request = -1

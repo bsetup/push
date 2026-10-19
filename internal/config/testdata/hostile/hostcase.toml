@@ -1,0 +1,16 @@
+# Враждебная конфигурация аудита П8 (П11-10): хосты арендаторов различаются только регистром.
+# Ожидание: отказ в config, как в Registry.Reload (шаг 22).
+# На d3ed41c: config принят, serve отказ «хост … объявлен и у арендатора».
+[store]
+dsn="data/hostcase.db"
+[[tenant]]
+id="a"
+key="k"
+hosts=["A.example.com"]
+[[tenant]]
+id="b"
+key="k2"
+hosts=["a.example.com"]
+
+[observability]
+address="127.0.0.1:0"

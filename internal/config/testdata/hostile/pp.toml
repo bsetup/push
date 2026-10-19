@@ -1,0 +1,14 @@
+# Враждебная конфигурация аудита П8 (контроль): pprof включён, список pprof_allow пуст.
+# Ожидание: принят; каждый запрос к pprof — отказ с WARN.
+# На d3ed41c: принят.
+[security]
+key="k"
+[store]
+dsn="data/pp.db"
+[observability]
+pprof_enabled=true
+address="127.0.0.1:19096"
+pprof_allow=[]
+[[listener]]
+address="127.0.0.1:18096"
+routes=["sub"]

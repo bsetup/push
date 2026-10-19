@@ -1,0 +1,214 @@
+//go:build backends
+
+package redis
+
+import (
+	"context"
+	"math/rand/v2"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"bsetup-push/internal/backend/storestress"
+	"bsetup-push/internal/channel"
+	"bsetup-push/internal/protocol"
+)
+
+// Проверки Store поверх живого Redis из аудита П5 (docs/plans/02-audit.md):
+// конкуренция клиентов, очистка и вытеснение ключа счётчика, гонка сборщика
+// мусора с записью. Тесты, доказывающие ещё не исправленный дефект,
+// пропускаются с номером шага, который его закрывает.
+
+func openStress(t *testing.T, o StoreOptions) *Store {
+	t.Helper()
+	if o.DSN == "" {
+		o.DSN = requireDSN(t)
+	}
+	if o.KeyPrefix == "" {
+		o.KeyPrefix = testPrefix(t)
+	}
+	st, err := NewStore(o)
+	require.NoErrorf(t, err, "хранилище redis обязано собираться")
+	prefix := o.KeyPrefix
+	t.Cleanup(func() { dropKeys(t, prefix) })
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
+// Два клиента одного префикса выдают mid без повторов и в порядке счётчика:
+// секунда и счётчик берутся одним скриптом на сервере (ADR-0002).
+func TestTwoClientsIssueOrderedIDs(t *testing.T) {
+	a := openStress(t, StoreOptions{})
+	b := openStress(t, StoreOptions{})
+
+	storestress.ConcurrentNextID(t, []storestress.Store{a, b}, "portal", 8, 150)
+}
+
+// Очистка ключа счётчика в ту же секунду, что и последняя выдача, не даёт mid
+// меньше уже выданного (FR-32). На коде до шага 21 счётчик заводится заново с
+// единицы в текущей секунде (П5-06).
+func TestWipeInSameSecondNeverIssuesSmallerID(t *testing.T) {
+	t.Skip("шаг 21: П5-06")
+	st := openStress(t, StoreOptions{})
+	raw := rawClient(t)
+	for round := range 5 {
+		var last protocol.MessageID
+		for range 50 {
+			id, err := st.NextID(t.Context(), "portal")
+			require.NoErrorf(t, err, "выдача mid обязана проходить")
+			last = id
+		}
+		require.NoErrorf(t, raw.Del(t.Context(), st.counterKey("portal")).Err(), "ключ счётчика обязан удаляться")
+
+		after, err := st.NextID(t.Context(), "portal")
+		require.NoErrorf(t, err, "выдача mid после очистки обязана проходить")
+		assert.Positivef(t, after.Compare(last),
+			"раунд %d: mid после очистки %s обязан быть больше уже выданного %s", round, after, last)
+	}
+}
+
+// Сброс кеша скриптов на сервере (SCRIPT FLUSH, перезапуск Redis) не ломает
+// выдачу mid: драйвер обязан загрузить скрипт заново, а не отказывать.
+func TestNextIDSurvivesScriptFlush(t *testing.T) {
+	st := openStress(t, StoreOptions{})
+	_, err := st.NextID(t.Context(), "portal")
+	require.NoErrorf(t, err, "первая выдача обязана загрузить скрипт")
+
+	require.NoErrorf(t, rawClient(t).ScriptFlush(t.Context()).Err(), "кеш скриптов обязан сбрасываться")
+
+	_, err = st.NextID(t.Context(), "portal")
+	assert.NoErrorf(t, err, "выдача mid после SCRIPT FLUSH обязана проходить")
+}
+
+// Redis с политикой вытеснения allkeys-* выбрасывает ключ счётчика под
+// давлением памяти, и mid начинают выдаваться заново с единицы — меньше уже
+// разосланных (FR-32). Такой Redis обязан отвергаться при старте; на коде до
+// шага 18 политика не проверяется вовсе (П5-05). Нужен отдельный инстанс:
+// политику на общем тестовом Redis переключать нельзя, соседние пакеты
+// работают с ним одновременно.
+func TestStoreRefusesEvictingMaxmemoryPolicy(t *testing.T) {
+	t.Skip("шаг 18: П5-05")
+	dsn := os.Getenv("TEST_REDIS_LRU_DSN")
+	if dsn == "" {
+		t.Skip("TEST_REDIS_LRU_DSN не задан: нужен Redis с maxmemory-policy allkeys-lru")
+	}
+
+	st, err := NewStore(StoreOptions{DSN: dsn, KeyPrefix: testPrefix(t)})
+	if err == nil {
+		err = st.Ping(t.Context())
+		_ = st.Close()
+	}
+
+	require.Errorf(t, err, "Redis с политикой вытеснения allkeys-* обязан отвергаться при старте")
+}
+
+// Сборщик мусора, идущий одновременно с записью в каналы, молчавшие дольше
+// channel_ttl, не уносит свежие сообщения. На коде до шага 18 проход читает
+// индекс (ZRANGE) и удаляет его (DEL) двумя командами, и запись, попавшая
+// между ними, исчезает вместе с индексом (П5-07: 14 свежих сообщений).
+func TestCollectGarbageRaceKeepsFreshMessages(t *testing.T) {
+	t.Skip("шаг 18: П5-07")
+	const channels = 20_000
+	t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	clock := storestress.NewClock(t0)
+	o := StoreOptions{KeyPrefix: testPrefix(t), Now: clock.Now, MessageTTL: 24 * time.Hour, ChannelTTL: time.Hour}
+	gc := openStress(t, o)
+	storestress.Fill(t, gc, "portal", channels, channels, 32, 86400, 0)
+	clock.Set(t0.Add(2 * time.Hour))
+	writer := openStress(t, o)
+
+	order := rand.Perm(channels)
+	ids := make([]protocol.MessageID, channels)
+	start := make(chan struct{})
+	var (
+		wg      sync.WaitGroup
+		next    atomic.Int64
+		failed  atomic.Int64
+		gcError error
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		<-start
+		_, gcError = gc.CollectGarbage(context.Background())
+	}()
+	for range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= channels {
+					return
+				}
+				c := order[i]
+				id, err := storestress.Publish(context.Background(), writer, "portal", "свежее", 86400, storestress.Ref(t, c))
+				if err != nil {
+					failed.Add(1)
+				}
+				ids[c] = id
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	require.NoErrorf(t, gcError, "сборка мусора обязана проходить")
+	require.Zerof(t, failed.Load(), "запись свежих сообщений не должна отказывать")
+
+	lost := 0
+	for c := range channels {
+		got, err := writer.Since(t.Context(), "portal", []channel.Ref{storestress.Ref(t, c)}, protocol.MessageID{})
+		require.NoErrorf(t, err, "история канала обязана читаться")
+		found := false
+		for _, m := range got {
+			found = found || string(m.GetId()) == string(ids[c].Bytes())
+		}
+		if !found {
+			lost++
+		}
+	}
+	assert.Zerof(t, lost, "сборка мусора параллельно с записью унесла %d свежих сообщений из %d", lost, channels)
+}
+
+// Многобайтное тело в мегабайт — как есть: Redis хранит байты, а не строки.
+func TestMultibyteBodyRoundTrips(t *testing.T) {
+	st := openStress(t, StoreOptions{})
+	body := strings.Repeat("😀", (1<<20)/4)
+	ref := storestress.RandomRef(t)
+
+	_, err := storestress.Publish(t.Context(), st, "portal", body, 3600, ref)
+	require.NoErrorf(t, err, "мегабайтное тело обязано записываться")
+	got, err := st.Since(t.Context(), "portal", []channel.Ref{ref}, protocol.MessageID{})
+
+	require.NoErrorf(t, err, "история обязана читаться")
+	require.Lenf(t, got, 1, "в истории канала ровно одно сообщение")
+	assert.Truef(t, got[0].GetBody() == body, "тело обязано вернуться без изменений")
+}
+
+// Сборщик мусора на крупной истории удаляет ровно протухшую половину, а
+// активный канал сохраняет свежую (ADR-0008).
+func TestCollectGarbageOnLargeHistory(t *testing.T) {
+	const n, channels = 20_000, 1_000
+	t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	clock := storestress.NewClock(t0)
+	st := openStress(t, StoreOptions{Now: clock.Now, MessageTTL: 24 * time.Hour, ChannelTTL: 24 * time.Hour})
+	storestress.Fill(t, st, "portal", n/2, channels, 16, 86400, 0)
+	clock.Set(t0.Add(20 * time.Hour))
+	storestress.Fill(t, st, "portal", n/2, channels, 16, 86400, 0)
+	clock.Set(t0.Add(25 * time.Hour))
+
+	removed, err := st.CollectGarbage(t.Context())
+
+	require.NoErrorf(t, err, "сборка мусора обязана проходить")
+	assert.Equalf(t, n/2, removed, "сборщик обязан удалить ровно протухшую половину истории")
+	got, err := st.Since(t.Context(), "portal", []channel.Ref{storestress.Ref(t, 1)}, protocol.MessageID{})
+	require.NoErrorf(t, err, "история активного канала обязана читаться")
+	assert.Lenf(t, got, n/2/channels, "у активного канала обязана уцелеть свежая половина истории")
+}

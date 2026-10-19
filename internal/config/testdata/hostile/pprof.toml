@@ -1,0 +1,11 @@
+# Враждебная конфигурация аудита П8 (контроль): pprof на wildcard-адресе со списком pprof_allow по умолчанию.
+# Ожидание: принят.
+# На d3ed41c: принят.
+[security]
+key="k"
+[store]
+dsn="x"
+[observability]
+pprof_enabled=true
+address="0.0.0.0:9090"
+pprof_allow=[]

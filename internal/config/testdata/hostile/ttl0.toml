@@ -1,0 +1,14 @@
+# Враждебная конфигурация аудита П8 (П8-02): нулевые online_ttl и message_ttl, отрицательный channel_ttl.
+# Ожидание: отказ: знак и диапазон длительностей (шаг 22).
+# На d3ed41c: принят.
+[security]
+key = "k"
+[store]
+dsn = "x.db"
+[observability]
+address = "127.0.0.1:19090"
+
+[limits]
+online_ttl = "0s"
+message_ttl = "0s"
+channel_ttl = "-5s"

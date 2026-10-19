@@ -1,0 +1,8 @@
+# Враждебная конфигурация аудита П8 (контроль): security.algo в верхнем регистре.
+# Ожидание: отказ «security.algo».
+# На d3ed41c: отказ.
+[security]
+key="k"
+algo="SHA1"
+[store]
+dsn="x"

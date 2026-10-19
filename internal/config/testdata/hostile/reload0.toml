@@ -1,0 +1,14 @@
+# Враждебная конфигурация аудита П8 (П8-01): tenants.reload_interval = 0 при source = sql.
+# Ожидание: отказ: reload_interval > 0 (шаг 22).
+# На d3ed41c: config принят, serve паникует в time.NewTicker.
+[security]
+key = "k"
+[store]
+dsn = "x.db"
+[observability]
+address = "127.0.0.1:19090"
+
+[tenants]
+source = "sql"
+dsn = "data/t.db"
+reload_interval = "0s"

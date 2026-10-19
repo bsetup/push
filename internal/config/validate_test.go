@@ -154,6 +154,31 @@ func TestValidateRejects(t *testing.T) {
 	}
 }
 
+// Нулевые и отрицательные лимиты и длительности — не «без предела», а ошибка
+// конфигурации: на коде до шага 22 валидатор их пропускает, и max_payload = 0
+// молча выключает предел размера тела, а нулевой message_ttl делает каждое
+// сообщение эфемерным (П8-02, П11-09).
+func TestNonPositiveLimitsAreRejected(t *testing.T) {
+	t.Skip("шаг 22: П8-02")
+	cases := map[string]string{
+		"max_payload = 0":               "max_payload = 0",
+		"max_messages_per_request = -5": "max_messages_per_request = -5",
+		"max_channels_per_request = 0":  "max_channels_per_request = 0",
+		"message_ttl = 0s":              "message_ttl = \"0s\"",
+		"max_conn_per_channel = -1":     "max_conn_per_channel = -1",
+	}
+
+	for name, line := range cases {
+		t.Run(name, func(t *testing.T) {
+			src := "[store]\ndsn = \"x.db\"\n[security]\nkey = \"k\"\n[limits]\n" + line + "\n"
+
+			_, _, err := Parse([]byte(src), noEnv)
+
+			require.Errorf(t, err, "лимит %s обязан отвергаться валидатором", name)
+		})
+	}
+}
+
 // Нулевой порт означает «любой свободный», и два таких адреса не конфликтуют
 // никогда: их выдаёт ядро, и выдаёт разными. Отказ на совпадении записи
 // запрещал бы совершенно рабочую конфигурацию — ту, на которой поднимаются
