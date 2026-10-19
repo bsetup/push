@@ -25,7 +25,7 @@ func Parse(src []byte, getenv func(string) (string, bool)) (Config, []string, er
 	applyModePreset(&cfg, md, getenv)
 
 	if len(cfg.Listeners) == 0 {
-		cfg.Listeners = []Listener{defaultListener()}
+		cfg.Listeners = defaultListeners()
 	}
 
 	warnings, err := cfg.validate()

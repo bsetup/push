@@ -1,6 +1,10 @@
 package config
 
 import (
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -115,4 +119,43 @@ func TestBrokenTOMLIsRejected(t *testing.T) {
 	_, _, err := Parse([]byte("[server\nmode = "), noEnv)
 
 	require.Errorf(t, err, "битый TOML обязан отклоняться")
+}
+
+// Доверенные маршруты — pub и stat — защищены только сетевой изоляцией
+// (NFR-21): ни подписи, ни ключа у публикующего они не спрашивают. Поэтому
+// конфигурация, которую человек получает не думая, — умолчание без
+// [[listener]], пресеты standalone и single (первый же — пакетный conffile)
+// и пресет bitrix-env, — держит pub, rest и stat на loopback, а наружу слушает
+// только sub (аудит П3-02). rest с ними же: в nginx из deployment.md §5 он
+// проксируется в тот же upstream, что и pub.
+func TestShippedConfigurationsKeepTrustedRoutesOnLoopback(t *testing.T) {
+	sources := map[string][]byte{"умолчание без [[listener]]": nil}
+	for _, name := range []string{"standalone", "single", "bitrix-env"} {
+		src, err := os.ReadFile(filepath.Join("..", "..", "configs", name+".toml"))
+		require.NoErrorf(t, err, "пресет %s обязан читаться", name)
+		sources[name] = src
+	}
+
+	for name, src := range sources {
+		t.Run(name, func(t *testing.T) {
+			cfg, _, err := Parse(src, env("BSPUSH_SECURITY_KEY", "k", "BSPUSH_STORE_DSN", "/tmp/s.db"))
+			require.NoErrorf(t, err, "конфигурация %s обязана разбираться", name)
+
+			var outward bool
+			for _, l := range cfg.Listeners {
+				host, _, err := net.SplitHostPort(l.Address)
+				require.NoErrorf(t, err, "адрес слушателя %q", l.Address)
+				loopback := host == "localhost" || net.ParseIP(host).IsLoopback()
+				for _, r := range l.Routes {
+					if r != RouteSub {
+						assert.Truef(t, loopback, "маршрут %s слушает %s — наружу, а должен на loopback", r, l.Address)
+					}
+				}
+				if !loopback && slices.Contains(l.Routes, RouteSub) {
+					outward = true
+				}
+			}
+			assert.Truef(t, outward, "подписка обязана слушать не только loopback: браузеру нужен sub, слушатели: %+v", cfg.Listeners)
+		})
+	}
 }

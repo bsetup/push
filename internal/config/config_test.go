@@ -69,14 +69,17 @@ func TestParseEmptyFileYieldsDocumentedDefaults(t *testing.T) {
 	assert.Equalf(t, 30*time.Second, cfg.Tenants.ReloadInterval.Duration(), "tenants.reload_interval")
 }
 
-// Отсутствие [[listener]] в файле — не ошибка: подставляется один слушатель со
-// всеми маршрутами (docs/configuration.md §5, раздел [[listener]]).
-func TestParseWithoutListenersAddsDefaultOne(t *testing.T) {
+// Отсутствие [[listener]] в файле — не ошибка: подставляются два слушателя —
+// подписка наружу и доверенные маршруты на loopback (docs/configuration.md §5,
+// раздел [[listener]]; аудит П3-02).
+func TestParseWithoutListenersAddsDefaultPair(t *testing.T) {
 	cfg, _, err := Parse(nil, env("BSPUSH_SECURITY_KEY", "k", "BSPUSH_STORE_DSN", "/tmp/s.db"))
 	require.NoError(t, err)
 
-	require.Lenf(t, cfg.Listeners, 1, "должен подставиться ровно один слушатель по умолчанию")
-	assert.Equalf(t, "0.0.0.0:8080", cfg.Listeners[0].Address, "адрес слушателя по умолчанию")
-	assert.ElementsMatchf(t, []string{"sub", "pub", "rest", "stat"}, cfg.Listeners[0].Routes,
-		"слушатель по умолчанию обслуживает все четыре маршрута")
+	require.Lenf(t, cfg.Listeners, 2, "должны подставиться два слушателя по умолчанию: %+v", cfg.Listeners)
+	assert.Equalf(t, "0.0.0.0:8080", cfg.Listeners[0].Address, "адрес подписки по умолчанию")
+	assert.Equalf(t, []string{"sub"}, cfg.Listeners[0].Routes, "наружу по умолчанию слушает только подписка")
+	assert.Equalf(t, "127.0.0.1:9010", cfg.Listeners[1].Address, "адрес доверенных маршрутов по умолчанию")
+	assert.Equalf(t, []string{"pub", "rest", "stat"}, cfg.Listeners[1].Routes,
+		"публикация, rest и статистика по умолчанию — на loopback")
 }

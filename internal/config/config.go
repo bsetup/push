@@ -179,10 +179,14 @@ func defaultLimits() Limits {
 	}
 }
 
-// defaultListener подставляется, когда в файле нет ни одного [[listener]].
-func defaultListener() Listener {
-	return Listener{
-		Address: "0.0.0.0:8080",
-		Routes:  []string{RouteSub, RoutePub, RouteRest, RouteStat},
+// defaultListeners подставляются, когда в файле нет ни одного [[listener]]:
+// наружу — только подписка, а публикация, rest и статистика — на loopback.
+// Доверенные маршруты защищены только сетевой изоляцией (NFR-21), и
+// конфигурация, которую получают не думая, не должна открывать их миру (аудит
+// П3-02); nginx на той же машине до loopback достаёт.
+func defaultListeners() []Listener {
+	return []Listener{
+		{Address: "0.0.0.0:8080", Routes: []string{RouteSub}},
+		{Address: "127.0.0.1:9010", Routes: []string{RoutePub, RouteRest, RouteStat}},
 	}
 }
