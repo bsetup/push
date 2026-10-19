@@ -19,11 +19,11 @@ import (
 // секунды), — не несёт пароля ни одной формы DSN, собранной аудитом
 // (internal/config/testdata/hostile/dsn.txt). Хранилище строится той же
 // таблицей фабрик, что и в Run: проверяется весь путь «драйвер → обёртка
-// build». На коде до шага 17 пароль уходит в текст у четырёх форм: ошибка
-// разбора URL (*url.Error) цитирует строку целиком — у mysql:// и redis:// с
-// битым «%» и у postgres:// с «/» и «?» в пароле (П3-10; блокер Б5, NFR-22).
+// build». До шага 17 пароль уходил в текст у четырёх форм: ошибка разбора URL
+// (*url.Error) цитирует строку целиком — у mysql:// и redis:// с битым «%», —
+// а pgx цитирует хвост пароля с «/» и «?» как параметр (П3-10; блокер Б5,
+// NFR-22).
 func TestDriverStartupErrorsCarryNoPassword(t *testing.T) {
-	t.Skip("шаг 17: П3-10")
 	raw, err := os.ReadFile(filepath.Join("..", "config", "testdata", "hostile", "dsn.txt"))
 	require.NoErrorf(t, err, "набор форм DSN аудита обязан читаться")
 	deps := driverDeps{Limits: runConfig(t, "127.0.0.1:0").Limits, Metrics: stats.NewMetrics(), Logger: discardLogger()}
@@ -47,6 +47,34 @@ func TestDriverStartupErrorsCarryNoPassword(t *testing.T) {
 
 			require.Errorf(t, err, "СУБД на порту 1 недоступна — отказ обязан быть")
 			assert.NotContainsf(t, err.Error(), secret, "текст отказа драйвера %s обязан обходиться без пароля: %v", driver, err)
+		})
+	}
+}
+
+// Отказ разбора строки подключения не цитирует и её фрагментов. *url.Error.Err
+// выглядит безопасным — строки целиком в нём нет, — но для пароля с «/»
+// разборщик принимает его начало за порт и называет его: `invalid port
+// ":<начало пароля>" after host`. Поэтому драйверы отвечают на неразобранную
+// строку постоянным текстом (NFR-22).
+func TestDriverStartupErrorsQuoteNoFragmentOfPassword(t *testing.T) {
+	deps := driverDeps{Limits: runConfig(t, "127.0.0.1:0").Limits, Metrics: stats.NewMetrics(), Logger: discardLogger()}
+	forms := []struct{ driver, dsn, fragment string }{
+		{"mysql", "mysql://user:PWFRAGMENTMY/tail@127.0.0.1:1/db", "PWFRAGMENTMY"},
+		{"postgres", "postgres://user:PWFRAGMENTPG/tail@127.0.0.1:1/db", "PWFRAGMENTPG"},
+		{"redis", "redis://:PWFRAGMENTRD/tail@127.0.0.1:1/0", "PWFRAGMENTRD"},
+	}
+
+	for _, f := range forms {
+		t.Run(f.driver, func(t *testing.T) {
+			st, err := build(context.Background(), "store", storeFactories, config.Driver{Name: f.driver, DSN: f.dsn}, deps)
+			if err == nil {
+				err = st.Ping(context.Background())
+				_ = st.Close()
+			}
+
+			require.Errorf(t, err, "строка с «/» в пароле не разбирается — отказ обязан быть")
+			assert.NotContainsf(t, err.Error(), f.fragment,
+				"текст отказа драйвера %s не должен цитировать начало пароля: %v", f.driver, err)
 		})
 	}
 }

@@ -11,8 +11,9 @@ import (
 )
 
 // NFR-22: строку подключения печатают подкоманды config и inspect, а в ней
-// живёт пароль СУБД. Форм у строки две — URL (redis, postgres) и своя у mysql,
-// — и обе обязаны выходить наружу без пароля.
+// живёт пароль СУБД. Форм у строки три — URL (redis, postgres, mysql://),
+// ключ=значение PostgreSQL и своя у mysql, — и все обязаны выходить наружу без
+// пароля, а строка, граница пароля в которой неизвестна, — скрытой целиком.
 func TestRedactDSNHidesPassword(t *testing.T) {
 	cases := []struct {
 		name string
@@ -27,6 +28,16 @@ func TestRedactDSNHidesPassword(t *testing.T) {
 		{"mysql", "bs:s3cr3t@tcp(db:3306)/push?parseTime=true", "bs:[скрыто]@tcp(db:3306)/push?parseTime=true"},
 		{"mysql с собакой в пароле", "bs:p@ss@tcp(db:3306)/push", "bs:[скрыто]@tcp(db:3306)/push"},
 		{"mysql без пароля", "bs@tcp(db:3306)/push", "bs@tcp(db:3306)/push"},
+		{"mysql с косой и вопросом в пароле", "bs:pa/ss?s3cr3t@tcp(db:3306)/push?parseTime=true", "bs:[скрыто]@tcp(db:3306)/push?parseTime=true"},
+		{"mysql:// с паролем", "mysql://bs:s3cr3t@db:3306/push", "mysql://bs:[скрыто]@db:3306/push"},
+		{"postgres ключ=значение", "host=db port=5432 user=bs password=s3cr3t dbname=push", "host=db port=5432 user=bs password=[скрыто] dbname=push"},
+		{"postgres ключ=значение в кавычках", "host=db password='a b s3cr3t' dbname=push", "host=db password=[скрыто] dbname=push"},
+		{"postgres ключ = значение с пробелами", "host=db password = s3cr3t dbname=push", "host=db password = [скрыто] dbname=push"},
+		{"postgres кавычка с экранированием", `host=db password='it\'s s3cr3t' dbname=push`, "host=db password=[скрыто] dbname=push"},
+		{"postgres незакрытая кавычка", "host=db password='s3cr3t dbname=push", "[скрыто]"},
+		{"postgres URL с косой и вопросом в пароле", "postgres://bs:pa/ss?s3cr3t@db:5432/push", "[скрыто]"},
+		{"redis с битым процентом в пароле", "redis://:pa%zzs3cr3t@db:6379/0", "[скрыто]"},
+		{"учётные данные без схемы и не в нотации mysql", "bs:s3cr3t@db:3306/push", "[скрыто]"},
 		{"путь к файлу sqlite", "/var/lib/bsetup-pushd/push.db", "/var/lib/bsetup-pushd/push.db"},
 		{"sqlite с параметрами", "file:./data/push.db?_pragma=busy_timeout(5000)", "file:./data/push.db?_pragma=busy_timeout(5000)"},
 		{"пустая строка", "", ""},
@@ -79,11 +90,10 @@ func readAuditDSN(t *testing.T) []auditDSN {
 
 // Ни одна из форм DSN, собранных аудитом, не выходит из RedactDSN с паролем:
 // её печатает подкоманда config, а config зовётся из ExecStartPre юнита — то
-// есть пароль ушёл бы в journald при каждом старте (NFR-22). На коде до шага
-// 17 пароль остаётся у четырёх форм PostgreSQL: key=value, key=value с
+// есть пароль ушёл бы в journald при каждом старте (NFR-22). До шага 17
+// пароль оставался у четырёх форм PostgreSQL: key=value, key=value с
 // кавычками и URL с «/» и «?» в пароле (П3-08, П8-03; блокер Б5).
 func TestRedactDSNHidesPasswordOfEveryAuditForm(t *testing.T) {
-	t.Skip("шаг 17: П3-08")
 	for _, f := range readAuditDSN(t) {
 		t.Run(f.driver+" "+f.secret, func(t *testing.T) {
 			got := RedactDSN(f.dsn)

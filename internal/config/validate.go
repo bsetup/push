@@ -99,7 +99,9 @@ func (c Config) checkClusterCombination(add reporter) {
 		add("режим cluster с presence.driver = \"memory\": /server-stat/ и channelStats увидят только свой процесс")
 	}
 	if c.Presence.Name == DriverSQL && fileDSN(c.Presence.DSN) {
-		add("режим cluster с presence.dsn = %q: путь к файлу — это база SQLite, у каждого узла своя, и разделяемого состояния в ней нет", c.Presence.DSN)
+		// Адрес печатается без пароля: отказ валидатора уходит в journald
+		// так же, как вывод config (NFR-22).
+		add("режим cluster с presence.dsn = %q: путь к файлу — это база SQLite, у каждого узла своя, и разделяемого состояния в ней нет", RedactDSN(c.Presence.DSN))
 	}
 }
 

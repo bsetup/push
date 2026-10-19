@@ -155,8 +155,11 @@ func mysqlDSN(dsn string) (string, error) {
 
 	u, err := url.Parse(dsn)
 	if err != nil {
-		// Разобранный адрес в текст ошибки не попадает: в нём пароль (NFR-22).
-		return "", fmt.Errorf("sqldb: адрес mysql не разобран: %w", err)
+		// Ни строка, ни ошибка разбора в текст отказа не попадают: *url.Error
+		// цитирует строку целиком, а и его Err — её фрагмент (`invalid port
+		// ":pa" after host` — это начало пароля с «/»). Отказ уходит в
+		// journald на каждом перезапуске юнита (NFR-22; аудит П3-10).
+		return "", errUnparsedDSN(DriverMySQL)
 	}
 
 	var b strings.Builder
@@ -176,4 +179,13 @@ func mysqlDSN(dsn string) (string, error) {
 		b.WriteString("?" + u.RawQuery)
 	}
 	return b.String(), nil
+}
+
+// errUnparsedDSN — отказ разбора строки подключения. Текст постоянный: строку,
+// которую не удалось разобрать, нельзя и надёжно отредактировать — граница
+// пароля в ней неизвестна, — поэтому ни она, ни ошибка разборщика с её
+// фрагментами в текст не попадают (NFR-22). Вместо них — самая частая причина.
+func errUnparsedDSN(driver string) error {
+	return fmt.Errorf("sqldb: строка подключения %s не разобрана; символы «/ ? # @ %%» в пароле URL "+
+		"записываются как %%2F %%3F %%23 %%40 %%25", driver)
 }

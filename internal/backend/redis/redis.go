@@ -6,7 +6,9 @@
 package redis
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
 
 	goredis "github.com/redis/go-redis/v9"
 )
@@ -24,7 +26,15 @@ const defaultKeyPrefix = "bspush"
 func newClient(dsn string) (*goredis.Client, error) {
 	opt, err := goredis.ParseURL(dsn)
 	if err != nil {
-		// В текст ошибки не попадает сам DSN: в нём пароль (NFR-22).
+		// Отказ url.Parse цитирует строку целиком, а его Err — её фрагмент
+		// (`invalid URL escape "%zz"` — два символа пароля): ни то ни другое в
+		// текст не попадает (NFR-22; аудит П3-10). Остальные отказы go-redis
+		// называют схему, номер базы или имя параметра — пароля в них нет.
+		var unparsed *url.Error
+		if errors.As(err, &unparsed) {
+			return nil, errors.New("адрес redis не разобран как URL; символы «/ ? # @ %» в пароле " +
+				"записываются как %2F %3F %23 %40 %25")
+		}
 		return nil, fmt.Errorf("адрес redis не разобран: %w", err)
 	}
 	return goredis.NewClient(opt), nil

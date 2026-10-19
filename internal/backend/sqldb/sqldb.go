@@ -14,11 +14,13 @@ package sqldb
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	_ "github.com/go-sql-driver/mysql" // драйвер database/sql под именем "mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib" // драйвер database/sql под именем "pgx"
 
 	"bsetup-push/internal/backend/sqlite"
@@ -105,6 +107,14 @@ func Open(ctx context.Context, driver, dsn string) (*DB, error) {
 	db.SetConnMaxIdleTime(connMaxIdleTime)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
+		// pgx разбирает строку подключения сам и только при первом
+		// подключении, а его отказ разбора цитирует фрагменты строки — тот
+		// же хвост пароля с «?», что и в параметрах (аудит П3-10). Сам pgx
+		// признаёт: гарантию даёт только постоянный текст.
+		var unparsed *pgconn.ParseConfigError
+		if errors.As(err, &unparsed) {
+			return nil, errUnparsedDSN(driver)
+		}
 		return nil, fmt.Errorf("sqldb: база недоступна (%s): %w", driver, err)
 	}
 	return &DB{DB: db, d: d}, nil

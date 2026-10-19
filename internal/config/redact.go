@@ -1,6 +1,10 @@
 package config
 
-import "strings"
+import (
+	"net/url"
+	"regexp"
+	"strings"
+)
 
 // Redacted — то, чем подменяется секрет во всех текстовых представлениях
 // конфигурации (NFR-22). Своя константа, а не заимствованная у tenant.Secret:
@@ -11,69 +15,181 @@ const Redacted = "[скрыто]"
 // эксплуатанту нужно знать, к какому именно серверу подключится процесс, и
 // печатать строку целиком ради этого нельзя (NFR-22).
 //
-// Форм у строки две, и обе разбираются здесь без url.Parse: у mysql своя
-// нотация (user:pass@tcp(host:port)/db), которую url.Parse принимает за схему
-// с непрозрачной частью, а разводить редакцию по двум путям значило бы завести
-// два места, где чинить один недосмотр.
+// Форм у строки три, и у каждой своё правило, где кончается пароль: URL
+// (redis, postgres, mysql://), ключ=значение PostgreSQL (libpq) и нотация
+// go-sql-driver (user:pass@tcp(host:port)/db). Разбор здесь свой, без
+// драйверов: config их не импортирует (docs/development.md §4), а драйвер
+// понимает только свою форму. Строка, которую не удалось разобрать ни одним
+// правилом, скрывается целиком: где в ней пароль, сказать нельзя, а угадывать
+// значит однажды угадать неверно (аудит П3-08, П8-03).
 func RedactDSN(dsn string) string {
-	return redactQuery(redactCredentials(dsn))
+	switch {
+	case dsn == "":
+		return ""
+	case keyValueForm.MatchString(dsn):
+		// Проверка идёт раньше URL: значение ключа само может содержать "://"
+		// (sslrootcert=file://…), а URL с ключа=значения не начинается никогда.
+		return redactKeyValue(dsn)
+	case strings.Contains(dsn, "://"):
+		return redactURL(dsn)
+	default:
+		return redactMySQL(dsn)
+	}
 }
 
-// redactCredentials подменяет пароль учётных данных перед адресом. Границу
-// «учётные данные / адрес» задаёт последний '@' до начала пути: пароль может
-// содержать и '@', и ':', и оба случая встречаются в паролях, сгенерированных
-// панелью управления СУБД.
-func redactCredentials(dsn string) string {
-	start, limit := authority(dsn)
-	at := strings.LastIndex(dsn[start:limit], "@")
-	if at < 0 {
-		return dsn
-	}
-	at += start
+// keyValueForm узнаёт форму libpq: первым идёт ключ, за ним «=».
+var keyValueForm = regexp.MustCompile(`^\s*[A-Za-z_][A-Za-z0-9_]*\s*=`)
 
-	colon := strings.Index(dsn[start:at], ":")
-	if colon < 0 {
-		// Пользователь без пароля — скрывать нечего.
-		return dsn
-	}
-	return dsn[:start+colon+1] + Redacted + dsn[at:]
-}
-
-// authority возвращает границы части строки, в которой могут стоять учётные
-// данные: у URL-формы это участок между "://" и началом пути, у mysql-формы —
-// всё до последнего '/', за которым идёт имя базы.
-func authority(dsn string) (start, limit int) {
-	if i := strings.Index(dsn, "://"); i >= 0 {
-		start = i + len("://")
-		limit = len(dsn)
-		if j := strings.IndexAny(dsn[start:], "/?#"); j >= 0 {
-			limit = start + j
+// redactKeyValue разбирает форму libpq: пары «ключ=значение» через пробелы,
+// пробелы вокруг «=» допустимы, значение — либо слово до пробела, либо строка
+// в одинарных кавычках с экранированием обратной косой чертой. Значение
+// ключа-пароля подменяется, остальное переносится как было. Нарушенная
+// грамматика — незакрытая кавычка, ключ без «=» — скрывает строку целиком:
+// граница пароля в такой строке неизвестна.
+func redactKeyValue(dsn string) string {
+	var b strings.Builder
+	i := 0
+	for {
+		j := skipSpaces(dsn, i)
+		b.WriteString(dsn[i:j])
+		if j == len(dsn) {
+			return b.String()
 		}
-		return start, limit
+
+		keyEnd := j
+		for keyEnd < len(dsn) && dsn[keyEnd] != '=' && !isSpace(dsn[keyEnd]) {
+			keyEnd++
+		}
+		eq := skipSpaces(dsn, keyEnd)
+		if eq == len(dsn) || dsn[eq] != '=' {
+			return Redacted
+		}
+		start := skipSpaces(dsn, eq+1)
+		end, ok := valueEnd(dsn, start)
+		if !ok {
+			return Redacted
+		}
+
+		b.WriteString(dsn[j:start])
+		if isPasswordKey(dsn[j:keyEnd]) {
+			b.WriteString(Redacted)
+		} else {
+			b.WriteString(dsn[start:end])
+		}
+		i = end
 	}
-	if i := strings.LastIndex(dsn, "/"); i >= 0 {
-		return 0, i
+}
+
+// valueEnd возвращает конец значения, начинающегося с позиции i.
+func valueEnd(s string, i int) (int, bool) {
+	if i < len(s) && s[i] == '\'' {
+		for i++; i < len(s); i++ {
+			switch s[i] {
+			case '\\':
+				i++
+			case '\'':
+				return i + 1, true
+			}
+		}
+		return 0, false
 	}
-	return 0, len(dsn)
+	for i < len(s) && !isSpace(s[i]) {
+		if s[i] == '\\' {
+			i++
+		}
+		i++
+	}
+	return min(i, len(s)), true
+}
+
+func skipSpaces(s string, i int) int {
+	for i < len(s) && isSpace(s[i]) {
+		i++
+	}
+	return i
+}
+
+func isSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+// redactURL скрывает пароль учётных данных и параметры-пароли в query. Границы
+// частей берёт url.Parse, а не поиск символов: пароль с неэкранированными «/»,
+// «?» или «#» иначе резался бы по ним, и хвост пароля печатался бы как путь
+// или параметры. Строку, которую url.Parse не принял, не примет и драйвер —
+// она скрывается целиком.
+func redactURL(dsn string) string {
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return Redacted
+	}
+	u.RawQuery = redactQuery(u.RawQuery)
+	if _, has := u.User.Password(); !has {
+		return u.String()
+	}
+
+	// Пароль подставляется после сборки строки, а не через url.UserPassword:
+	// там он был бы экранирован, и вместо отметки читатель увидел бы
+	// процентную кашу. Остальное собирает сам url.URL — тем же правилом, что
+	// url.URL.Redacted.
+	u.User = url.User(u.User.Username())
+	full := u.String()
+	head := u.Scheme + "://" + u.User.String()
+	return head + ":" + Redacted + full[len(head):]
+}
+
+// redactMySQL разбирает нотацию go-sql-driver тем же правилом, что сам
+// драйвер: имя базы — после последнего «/», учётные данные — до последнего «@»
+// перед ним, пароль — после первого «:». Пароль может содержать и «@», и «/»,
+// и «?» — такие пароли выдаёт панель управления СУБД. Строка без «@» — путь к
+// файлу SQLite или адрес без пользователя: скрывать в ней нечего, кроме
+// параметра-пароля.
+func redactMySQL(dsn string) string {
+	limit := strings.LastIndex(dsn, "/")
+	if limit < 0 {
+		limit = len(dsn)
+	}
+	at := strings.LastIndex(dsn[:limit], "@")
+	if at < 0 {
+		return withQueryRedacted(dsn)
+	}
+	if !mysqlAddress.MatchString(dsn[at+1 : limit]) {
+		// За «@» не адрес драйвера — значит, «@» и «/» стоят не там, где их
+		// ждёт это правило, и граница пароля неизвестна.
+		return Redacted
+	}
+	if colon := strings.Index(dsn[:at], ":"); colon >= 0 {
+		dsn = dsn[:colon+1] + Redacted + dsn[at:]
+	}
+	return withQueryRedacted(dsn)
+}
+
+// mysqlAddress — то, что go-sql-driver ждёт между учётными данными и именем
+// базы: сеть и адрес в скобках, любая часть может отсутствовать.
+var mysqlAddress = regexp.MustCompile(`^[a-z0-9]*(\(.*\))?$`)
+
+// withQueryRedacted скрывает параметры-пароли после первого «?».
+func withQueryRedacted(dsn string) string {
+	base, query, found := strings.Cut(dsn, "?")
+	if !found {
+		return dsn
+	}
+	return base + "?" + redactQuery(query)
 }
 
 // redactQuery подменяет значение параметра, названного паролем: у PostgreSQL
-// пароль передают и так, а не только в учётных данных.
-func redactQuery(dsn string) string {
-	mark := strings.Index(dsn, "?")
-	if mark < 0 {
-		return dsn
+// пароль передают и так, а не только в учётных данных. Порядок параметров
+// сохраняется — строка обязана остаться узнаваемой.
+func redactQuery(query string) string {
+	if query == "" {
+		return ""
 	}
-
-	params := strings.Split(dsn[mark+1:], "&")
+	params := strings.Split(query, "&")
 	for i, p := range params {
-		eq := strings.Index(p, "=")
-		if eq < 0 || !isPasswordKey(p[:eq]) {
-			continue
+		key, _, found := strings.Cut(p, "=")
+		if found && isPasswordKey(key) {
+			params[i] = key + "=" + Redacted
 		}
-		params[i] = p[:eq+1] + Redacted
 	}
-	return dsn[:mark+1] + strings.Join(params, "&")
+	return strings.Join(params, "&")
 }
 
 func isPasswordKey(key string) bool {
