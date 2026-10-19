@@ -60,6 +60,7 @@ func Run(t *testing.T, newPresence Factory) {
 	t.Run("Online сохраняет порядок запроса", func(t *testing.T) { testOnlineKeepsOrder(t, newPresence) })
 	t.Run("Online не видит меток чужого арендатора", func(t *testing.T) { testTenantIsolation(t, newPresence) })
 	t.Run("Online на пустом списке не ошибка", func(t *testing.T) { testOnlineWithoutChannels(t, newPresence) })
+	t.Run("список наибольшей допустимой длины — одним вызовом", func(t *testing.T) { testListAtCeiling(t, newPresence) })
 
 	t.Run("запись процесса переживает круг", func(t *testing.T) { testProcessRoundTrip(t, newPresence) })
 	t.Run("запись процесса обновляется по uid", func(t *testing.T) { testProcessReplacedByUID(t, newPresence) })

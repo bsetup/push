@@ -46,11 +46,21 @@ func (c *Core) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscripti
 		// пришёл список или неразбираемым (4010).
 		return nil, fmt.Errorf("%w: подписка без каналов", channel.ErrWrongChannelID)
 	}
+	limits := c.limitsOf(req.Tenant)
+	if len(req.Refs) > limits.MaxChannelsPerRequest {
+		// Предел считается по списку, как его прислал клиент, и до всякой
+		// работы: ни истории, ни реестра, ни присутствия (ADR-0037).
+		return nil, fmt.Errorf("%w: %d в CHANNEL_ID подписки при пределе %d",
+			ErrTooManyChannels, len(req.Refs), limits.MaxChannelsPerRequest)
+	}
+	// Дальше список — без повторов: реестр, докачка и присутствие получают
+	// каждый канал по разу (П4-08, ADR-0037).
+	refs := uniqueRefs(req.Refs)
 
 	sub := &Subscription{}
 	if !req.Cursor.IsZero() {
 		start := time.Now()
-		msgs, err := c.store.Since(ctx, req.Tenant.ID, req.Refs, req.Cursor)
+		msgs, err := c.store.Since(ctx, req.Tenant.ID, refs, req.Cursor)
 		c.observeStore(StoreOpSince, start, err)
 		if err != nil {
 			// Отказ чтения истории виден клиенту — в отличие от отказа записи
@@ -60,9 +70,31 @@ func (c *Core) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscripti
 		sub.Backlog = msgs
 	}
 
-	sub.Conn = c.hub.Add(req.Tenant.ID, req.Refs, c.limitsOf(req.Tenant).MaxConnPerChannel)
-	c.touch(ctx, req.Tenant.ID, req.Refs)
+	sub.Conn = c.hub.Add(req.Tenant.ID, refs, limits.MaxConnPerChannel)
+	c.touch(ctx, req.Tenant.ID, refs)
 	return sub, nil
+}
+
+// uniqueRefs — каналы подписки без повторов, в порядке первого появления.
+// Повтор канала у клиента не значит ничего, кроме повтора: подписи
+// одинаковых элементов совпадают, и разобранные Ref тоже. Оригинал держит
+// соединения канала во множестве (Set), поэтому живая доставка у него и так
+// одна, а докачка и отметка присутствия повторов не убирают; у нас они
+// убираются сразу для всех потребителей (ADR-0037).
+func uniqueRefs(refs []channel.Ref) []channel.Ref {
+	if len(refs) < 2 {
+		return refs
+	}
+	seen := make(map[channel.Ref]struct{}, len(refs))
+	out := make([]channel.Ref, 0, len(refs))
+	for _, r := range refs {
+		if _, dup := seen[r]; dup {
+			continue
+		}
+		seen[r] = struct{}{}
+		out = append(out, r)
+	}
+	return out
 }
 
 // LastID — последний идентификатор каналов подписки: значение заголовка

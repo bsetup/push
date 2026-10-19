@@ -149,6 +149,19 @@ func TestValidateRejects(t *testing.T) {
 			want: "tenant[0].limits.max_payload",
 		},
 		{
+			// Потолок — 1000: CHANNEL_ID подписки такой длины ещё помещается
+			// одним запросом отметки присутствия у SQL-драйверов (П3-12,
+			// ADR-0037).
+			name: "max_channels_per_request выше 1000",
+			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_channels_per_request=1001\n",
+			want: "limits.max_channels_per_request = 1001",
+		},
+		{
+			name: "max_channels_per_request арендатора выше 1000",
+			src:  "[store]\ndsn=\"/tmp/s.db\"\n[[tenant]]\nid=\"a\"\nkey=\"k\"\n[tenant.limits]\nmax_channels_per_request=65536\n",
+			want: "tenant[0].limits.max_channels_per_request",
+		},
+		{
 			name: "битый CIDR в списке доступа к pprof",
 			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[observability]\npprof_allow=[\"localhost\"]\n",
 			want: "localhost",
@@ -201,6 +214,20 @@ func TestMaxPayloadAtCeilingIsAccepted(t *testing.T) {
 
 	require.NoErrorf(t, err, "max_payload ровно 16 МиБ обязан приниматься")
 	assert.Equalf(t, 16777216, cfg.Limits.MaxPayload, "limits.max_payload")
+}
+
+// Потолок числа каналов в списке тоже включительный: ровно 1000 — рабочая
+// конфигурация и для общей секции, и для арендатора (П3-12, ADR-0037).
+func TestMaxChannelsPerRequestAtCeilingIsAccepted(t *testing.T) {
+	src := "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_channels_per_request=1000\n" +
+		"[[tenant]]\nid=\"a\"\nkey=\"k\"\n[tenant.limits]\nmax_channels_per_request=1000\n"
+
+	cfg, _, err := Parse([]byte(src), noEnv)
+
+	require.NoErrorf(t, err, "max_channels_per_request ровно 1000 обязан приниматься")
+	assert.Equalf(t, 1000, cfg.Limits.MaxChannelsPerRequest, "limits.max_channels_per_request")
+	assert.Equalf(t, MaxChannelsPerListCeiling, cfg.Limits.MaxChannelsPerRequest,
+		"потолок валидатора и есть то значение, которое драйверы присутствия обязаны принимать")
 }
 
 // Нулевой порт означает «любой свободный», и два таких адреса не конфликтуют

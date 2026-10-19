@@ -1,6 +1,8 @@
 package presencetest
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -8,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"bsetup-push/internal/channel"
+	"bsetup-push/internal/config"
 )
 
 // Метка ставится по всем каналам соединения, а не только по первому: у
@@ -112,4 +115,23 @@ func testOnlineWithoutChannels(t *testing.T, newPresence Factory) {
 
 	require.NoErrorf(t, err, "пустой список каналов — не отказ драйвера")
 	assert.Emptyf(t, got, "на пустой запрос отвечают пустым списком, а не догадкой")
+}
+
+// Список каналов наибольшей допустимой длины — потолок max_channels_per_request,
+// каждый канал с обеими частями — отмечается и читается одним вызовом. Ядро
+// отдаёт драйверу CHANNEL_ID подписки целиком, а SQL-драйвер строит из него
+// один запрос с плейсхолдером на каждое значение метки: у SQLite их не больше
+// 32 766, у MySQL и PostgreSQL — 65 535 (П3-12, ADR-0037).
+func testListAtCeiling(t *testing.T, newPresence Factory) {
+	p := newPresence(t, newClock().options())
+	refs := make([]channel.Ref, config.MaxChannelsPerListCeiling)
+	for i := range refs {
+		refs[i] = pairRef(t, fmt.Sprintf("%032x", 2*i+1), fmt.Sprintf("%032x", 2*i+2))
+	}
+
+	touch(t, p, tenantA, refs...)
+
+	got := online(t, p, tenantA, refs...)
+	assert.Equalf(t, -1, slices.Index(got, false),
+		"все %d каналов списка наибольшей длины обязаны быть онлайн", len(refs))
 }
