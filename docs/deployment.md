@@ -437,15 +437,25 @@ PostgreSQL — 16 (на нём идут тесты драйвера); Redis — 
 ```Dockerfile
 # Образ bsetup-pushd. Собирается из корня репозитория:
 #
-#   docker build -f build/package/Dockerfile -t bsetup-pushd:local .
+#   docker buildx build -f build/package/Dockerfile -t bsetup-pushd:local .
 #
-# либо целью make package/docker.
+# либо целями make package/docker (образ этой машины) и make package/oci
+# (linux/amd64 и linux/arm64 одним архивом OCI, воспроизводимо).
 
-FROM golang:1.26 AS build
+# Сборка идёт на платформе сборочной машины и кросс-компилирует под целевую:
+# эмуляции не нужно ни для одной архитектуры манифеста (П10-14). Базы — по
+# digest, тулчейн — тот же патч, что toolchain в go.mod, флаги — те же, что у
+# make build/linux, поэтому бинарь образа совпадает с бинарём выпуска байт в
+# байт (ADR-0047).
+FROM --platform=$BUILDPLATFORM golang:1.26.9@sha256:37cfcca63222ec499bec5e8ad7aad52dbf7529db36d5812b8eae2f0621aa92d6 AS build
+ENV GOTOOLCHAIN=local
 WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
 COPY . .
+ARG TARGETOS TARGETARCH
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath \
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs=false \
     -ldflags="-s -w -X bsetup-push/internal/version.Version=${VERSION}" \
     -o /out/bsetup-pushd ./cmd/bsetup-pushd
 # Пустой каталог под данные: в финальном слое нет шелла, а создать его там
@@ -456,76 +466,124 @@ RUN mkdir -p /out/state
 # подключении к managed Redis и СУБД по TLS нужен набор корневых
 # сертификатов — distroless/static его несёт, оставаясь без шелла и без
 # пакетного менеджера. Тег nonroot запускает процесс от uid 65532.
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:516757106de35205efb70b91ba03f6f1298424a0678c603255cf2852a7000087
+ARG VERSION=dev
+ARG REVISION=unknown
+ARG CREATED=1970-01-01T00:00:00Z
+LABEL org.opencontainers.image.title="bsetup-pushd" \
+      org.opencontainers.image.description="Push-сервер, совместимый по внешнему интерфейсу с bx-push-server" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}" \
+      org.opencontainers.image.created="${CREATED}" \
+      org.opencontainers.image.source="https://github.com/bsetup/push" \
+      org.opencontainers.image.documentation="https://github.com/bsetup/push/blob/main/docs/deployment.md" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.base.name="gcr.io/distroless/static-debian13:nonroot"
+
 COPY --from=build /out/bsetup-pushd /usr/bin/bsetup-pushd
-COPY configs/standalone.toml /etc/bsetup-pushd/config.toml
+COPY build/package/config/config.toml /etc/bsetup-pushd/config.toml
+COPY LICENSE THIRD_PARTY_LICENSES /usr/share/doc/bsetup-pushd/
 
 # Каталог истории для режимов с store.driver = "sqlite". Владелец задаётся
 # здесь, потому что именованный том Docker наследует владельца и права из
 # образа: созданный самим Docker пустой том принадлежал бы root, и процесс от
-# uid 65532 не создал бы в нём файла базы.
+# uid 65532 не создал бы в нём файла базы. VOLUME не объявлен: анонимный том
+# на каждый docker run без -v остаётся висеть после docker rm.
 COPY --from=build --chown=65532:65532 /out/state /var/lib/bsetup-pushd
 
-# Служебный слушатель в контейнере обязан слушать не loopback: /healthz и
-# /readyz спрашивает оркестратор снаружи, а умолчание конфигурации —
-# 127.0.0.1:9090. Переменная сильнее файла (docs/configuration.md §6),
-# поэтому переопределение видно и на смонтированном конфиге; разрешившийся
-# адрес всегда печатает bsetup-pushd config.
+# Служебный слушатель и слушатель публикации в контейнере обязаны слушать не
+# loopback: /healthz спрашивает оркестратор снаружи, публикует PHP-бэкенд с
+# другой машины, а loopback контейнера снаружи недоступен. Публикацию
+# закрывает публикация порта: 9010 — только на 127.0.0.1 хоста или во
+# внутреннюю сеть (NFR-21). Переменная сильнее файла (docs/configuration.md
+# §6) и адресует слушатель по индексу — listener[1] конфигурации образа;
+# разрешившиеся адреса всегда печатает bsetup-pushd config.
 ENV BSPUSH_OBSERVABILITY_ADDRESS=0.0.0.0:9090
+ENV BSPUSH_LISTENER_1_ADDRESS=0.0.0.0:9010
 
-EXPOSE 8080 9090
+EXPOSE 8080 9010 9090
 
+# Мягкая остановка — SIGTERM, как у юнита (ADR-0007); ей нужно до
+# shutdown_delay + shutdown_timeout, поэтому docker stop -t 45 (§3.2).
+STOPSIGNAL SIGTERM
 ENTRYPOINT ["/usr/bin/bsetup-pushd"]
 CMD ["serve", "-config", "/etc/bsetup-pushd/config.toml"]
 ```
 
-Собирается целью `make package/docker` из корня репозитория (контекст сборки подрезан
-`.dockerignore`: ни истории git, ни локальных баз в слой сборки не попадает).
+Собирается целями `make package/docker` (образ платформы этой машины в Docker) и `make package/oci`
+(`linux/amd64` и `linux/arm64` одним архивом OCI) из корня репозитория; контекст сборки подрезан
+`.dockerignore`: ни истории git, ни локальных баз в слой сборки не попадает. Сборочный слой идёт на
+платформе сборочной машины (`--platform=$BUILDPLATFORM`) и кросс-компилирует под целевую —
+эмуляции не нужно ни для одной архитектуры, и сборка `linux/amd64` на arm64 больше не падает «exec
+format error» (аудит П10-14). Базы закреплены по digest, флаги сборки — те же, что у `make
+build/linux`, поэтому бинарь образа совпадает с бинарём выпуска и пакета байт в байт, а архив OCI
+одного коммита — сам с собой ([ADR-0047](adr/0047-release-from-tag.md)).
 
-Финальный слой — `distroless/static`, а не `scratch`: бинарь статический и без cgo (`modernc.org/sqlite`
-и весь остальной набор библиотек — чистый Go), но при подключении к managed Redis/Postgres с TLS
-нужен набор корневых сертификатов, а `distroless/static` его несёт, оставаясь без шелла и без
-пакетного менеджера. Образ уже запускается непривилегированным пользователем (`nonroot`, uid 65532).
-Доустанавливать внутрь контейнера нечего и нечем: инструкции `RUN` в финальном слое нет ни одной.
+Финальный слой — `distroless/static` на Debian 13, а не `scratch`: бинарь статический и без cgo
+(`modernc.org/sqlite` и весь остальной набор библиотек — чистый Go), но при подключении к managed
+Redis/Postgres с TLS нужен набор корневых сертификатов, а `distroless/static` его несёт, оставаясь
+без шелла и без пакетного менеджера. Образ запускается непривилегированным пользователем (`nonroot`,
+uid 65532). Доустанавливать внутрь контейнера нечего и нечем: инструкции `RUN` в финальном слое нет
+ни одной. Метки OCI называют версию (`org.opencontainers.image.version`), коммит (`…revision`),
+момент сборки (`…created`, время коммита) и репозиторий (`…source`); в
+`/usr/share/doc/bsetup-pushd/` лежат `LICENSE` и `THIRD_PARTY_LICENSES` — по тому же пути, что в
+пакете. Уязвимости проверяет `make scan/image` (trivy, HIGH и CRITICAL с исправлением — отказ).
 
-Две вещи в образе отличаются от установки пакетом, и обе — следствие того, что контейнер видят
+Три вещи в образе отличаются от установки пакетом, и все — следствие того, что контейнер видят
 снаружи:
 
 - **`BSPUSH_OBSERVABILITY_ADDRESS=0.0.0.0:9090`.** Умолчание конфигурации — `127.0.0.1:9090`, и проба
   `/healthz` из оркестратора до него не дошла бы вовсе. Переменная сильнее файла (раздел 6
   [`configuration.md`](configuration.md)), поэтому переопределение действует и на смонтированный
   конфиг; разрешившийся адрес всегда печатает `bsetup-pushd config`.
+- **`BSPUSH_LISTENER_1_ADDRESS=0.0.0.0:9010`.** Публикация, `rest` и статистика конфигурации образа
+  слушают `127.0.0.1:9010` — внутри контейнера это его собственный loopback, и PHP-бэкенд снаружи до
+  него не достал бы. Образ открывает этот слушатель во все адреса контейнера, а закрывает его
+  публикация порта: `9010` — только на `127.0.0.1` хоста или во внутреннюю сеть (§3.2, NFR-21).
+  Переменная адресует слушатель по индексу — `listener[1]` конфигурации образа; у смонтированного
+  конфига со своим составом слушателей она действует на его `listener[1]` (у `standalone.toml` и
+  `single.toml` это тоже `pub`), и такой конфиг задаёт её сам: `-e
+  BSPUSH_LISTENER_1_ADDRESS=<адрес своего listener[1]>`. Пересечение с другим слушателем на том же
+  порту валидатор отвергает при старте.
 - **Каталог `/var/lib/bsetup-pushd` приезжает в образе** и принадлежит `65532:65532`. Именованный том
   Docker наследует владельца и права из образа: без этого каталога том создавался бы пустым и
-  принадлежал `root`, и драйвер `sqlite` не создал бы в нём файла базы.
+  принадлежал `root`, и драйвер `sqlite` не создал бы в нём файла базы. `VOLUME` не объявлен
+  сознательно: анонимный том на каждый `docker run` без `-v` остаётся висеть после `docker rm`, а
+  каталог нужен только `store.driver = "sqlite"`.
 
 ### 3.2. Запуск и тома
 
 ```bash
 docker run -d --name bsetup-pushd \
-  -p 8010:8010 -p 9010:9010 \
+  -p 8080:8080 -p 127.0.0.1:9010:9010 -p 127.0.0.1:9090:9090 \
   -v /etc/bsetup-pushd/config.toml:/etc/bsetup-pushd/config.toml:ro \
   -v bsetup-push-data:/var/lib/bsetup-pushd \
   -e BSPUSH_SECURITY_KEY=... \
-  -e GOMEMLIMIT=450MiB \
+  --memory 1g -e GOMEMLIMIT=900MiB \
+  --stop-timeout 45 \
   bsetup-pushd:local
 ```
+
+Наружу публикуется только подписка (`8080`); публикация (`9010`) и служебный порт (`9090`) — на
+`127.0.0.1` хоста: маршрут публикации доверенный и не спрашивает подписи, закрывает его только сеть
+(раздел 5, NFR-21). PHP-бэкенд на другой машине — повод опубликовать `9010` на внутреннем адресе
+хоста (`-p 10.0.0.5:9010:9010`), а не на всех. `config` и `serve` при этом предупреждают, что `pub`
+и `stat` слушают все адреса: внутри контейнера это ожидаемо, закрывает маршрут публикация порта.
 
 Тома: конфиг всегда bind-mount, read-only. Каталог данных `/var/lib/bsetup-pushd` нужен только когда
 `store.driver = "sqlite"` (сценарии standalone/single) — при `store.driver` ∈ `{redis, mysql, postgres}`
 он не используется, том можно не подключать. Каталог сертификатов TLS — только если `[[listener]]` сам терминирует HTTPS/WSS, что
 типично лишь при развёртывании без nginx перед процессом (раздел 1.1).
 
-Ключ подписи обязателен и здесь: конфигурация в образе — копия пресета `standalone.toml` с пустым
-`security.key`, и без `BSPUSH_SECURITY_KEY` (либо смонтированного конфига с ключом) процесс
-откажет при старте — [ADR-0006](adr/0006-require-signing-key.md).
+Ключ подписи обязателен и здесь: конфигурация в образе — тот же минимальный conffile, что ставит
+пакет, с пустым `security.key`, и без `BSPUSH_SECURITY_KEY` (либо смонтированного конфига с ключом)
+процесс откажет при старте — [ADR-0006](adr/0006-require-signing-key.md).
 
-Публикация, `rest` и статистика в том же пресете слушают `127.0.0.1:9010`, а внутри контейнера это
-его собственный loopback: снаружи контейнера маршрут публикации недоступен. Если PHP-бэкенд
-публикует в контейнер, адрес второго слушателя задаётся явно — `BSPUSH_LISTENER_1_ADDRESS=0.0.0.0:9010`
-для пресета из образа, — а порт `9010` публикуется только во внутреннюю сеть, не наружу хоста
-(раздел 5, NFR-21). `config` и `serve` при этом предупреждают, что `pub` и `stat` слушают все адреса:
-внутри контейнера это ожидаемо, закрывает маршрут публикация порта.
+Память — парой, как и у юнита (§2.3): `--memory` и `GOMEMLIMIT` около 90 % от него; `GOMEMLIMIT` без
+предела контейнера только гоняет сборщик мусора. Остановка — `SIGTERM` (`STOPSIGNAL` образа) и до
+`shutdown_delay` + `shutdown_timeout`, поэтому `--stop-timeout 45` (или `docker stop -t 45`,
+`stop_grace_period: 45s` в compose): по умолчанию Docker ждёт 10 секунд и добивает процесс
+`SIGKILL` посреди рассылки `SERVER_RESTART` (аудит П10-10).
 
 `HEALTHCHECK` в образе нет: в `distroless` нет ни шелла, ни `curl`, а подкоманды «проверь себя» у
 бинаря нет — подкоманд ровно четыре (`architecture.md` §6). Пробы `/healthz` и `/readyz` выполняет
@@ -545,7 +603,9 @@ services:
       - ./configs/standalone.toml:/etc/bsetup-pushd/config.toml:ro
       - push-data:/var/lib/bsetup-pushd
     environment:
-      - GOMEMLIMIT=450MiB
+      - GOMEMLIMIT=900MiB
+    mem_limit: 1g
+    stop_grace_period: 45s
     restart: unless-stopped
 volumes:
   push-data:
@@ -567,7 +627,9 @@ services:
       - BSPUSH_STORE_DSN=redis://redis:6379/0
       - BSPUSH_BUS_DSN=redis://redis:6379/0
       - BSPUSH_PRESENCE_DSN=redis://redis:6379/0
-      - GOMEMLIMIT=450MiB
+      - GOMEMLIMIT=900MiB
+    mem_limit: 1g
+    stop_grace_period: 45s
     depends_on:
       - redis
     restart: unless-stopped

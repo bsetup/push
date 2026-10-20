@@ -3,11 +3,14 @@ package packaging
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"bsetup-push/internal/config"
 )
 
 const dockerfilePath = "Dockerfile"
@@ -58,10 +61,119 @@ func TestDockerfileBuildsTheSameStaticBinaryAsMake(t *testing.T) {
 
 	assert.Containsf(t, joined, "CGO_ENABLED=0",
 		"образ обязан нести статический бинарь: с cgo он потащит libc целевого дистрибутива (NFR-27)")
-	assert.Containsf(t, joined, "bsetup-push/internal/version.Version=",
+	assert.Containsf(t, joined, "bsetup-push/internal/version.Version=${VERSION}",
 		"версия обязана вшиваться через ldflags и в образе тоже (NFR-30)")
 	assert.Containsf(t, joined, "-trimpath",
 		"-trimpath задан и в make build: пути сборочной машины в бинаре не нужны")
+	// ADR-0047: бинарь образа совпадает с бинарём build/linux байт в байт —
+	// те же флаги, без отметки VCS (в контексте сборки нет .git).
+	assert.Containsf(t, joined, "-buildvcs=false", "флаги сборки — те же, что у build/linux")
+	assert.Containsf(t, joined, "GOTOOLCHAIN=local",
+		"тулчейн образа — закреплённый, а не скачанный по директиве go.mod посреди сборки")
+}
+
+// П10-14: buildx linux/amd64 на машине arm64 падал «exec format error» —
+// сборочный слой запускался под целевой платформой. Сборка идёт под
+// платформой сборочной машины и кросс-компилирует под целевую: эмуляции не
+// нужно ни для одной архитектуры манифеста.
+func TestDockerfileCrossCompilesOnTheBuildPlatform(t *testing.T) {
+	all := dockerfile(t)
+
+	assert.Truef(t, strings.HasPrefix(all[0], "FROM --platform=$BUILDPLATFORM "),
+		"сборочный слой обязан идти на $BUILDPLATFORM, вышло: %s", all[0])
+	joined := strings.Join(all, "\n")
+	assert.Containsf(t, joined, "ARG TARGETOS TARGETARCH", "целевая платформа приходит от buildx")
+	assert.Containsf(t, joined, "GOOS=$TARGETOS GOARCH=$TARGETARCH", "go build кросс-компилирует под целевую платформу")
+	for _, instruction := range finalStage(t) {
+		assert.NotContainsf(t, instruction, "RUN ", "финальный слой без RUN — ему не нужна эмуляция: %q", instruction)
+	}
+}
+
+// Базы закреплены по digest (П1-06, П10-12): тег плавает, и образ одного
+// коммита собирался бы из разных баз. Тег golang — тот же патч, что
+// toolchain в go.mod.
+func TestDockerfilePinsBaseImagesByDigest(t *testing.T) {
+	gomod, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
+	require.NoError(t, err)
+	toolchain := regexp.MustCompile(`(?m)^toolchain go(\S+)$`).FindSubmatch(gomod)
+	require.NotNil(t, toolchain, "go.mod обязан закреплять тулчейн")
+
+	pinned := regexp.MustCompile(`^FROM (--platform=\S+ )?(\S+):(\S+)@sha256:[0-9a-f]{64}( AS \S+)?$`)
+	var froms int
+	for _, instruction := range dockerfile(t) {
+		if !strings.HasPrefix(instruction, "FROM ") {
+			continue
+		}
+		froms++
+		m := pinned.FindStringSubmatch(instruction)
+		if !assert.NotNilf(t, m, "база не закреплена по digest: %s", instruction) {
+			continue
+		}
+		if m[2] == "golang" {
+			assert.Equalf(t, string(toolchain[1]), m[3], "тег golang — патч toolchain из go.mod")
+		}
+	}
+	assert.Equalf(t, 2, froms, "два слоя: сборка и финальный")
+	assert.Containsf(t, finalStage(t)[0], "distroless/static-debian13:nonroot@",
+		"финальный слой — distroless/static на Debian 13 (П10-12: у debian12 — tzdata DLA-4792-1)")
+}
+
+// П10-12: OCI-метки — версия и коммит видны в реестре и в docker inspect без
+// запуска образа; source связывает образ ghcr.io с репозиторием.
+func TestDockerfileLabelsTheImage(t *testing.T) {
+	stage := strings.Join(finalStage(t), "\n")
+
+	for label, value := range map[string]string{
+		"org.opencontainers.image.title":    `"bsetup-pushd"`,
+		"org.opencontainers.image.version":  `"${VERSION}"`,
+		"org.opencontainers.image.revision": `"${REVISION}"`,
+		"org.opencontainers.image.created":  `"${CREATED}"`,
+		"org.opencontainers.image.source":   `"https://github.com/bsetup/push"`,
+		"org.opencontainers.image.licenses": `"MIT"`,
+	} {
+		assert.Containsf(t, stage, label+"="+value, "метка %s=%s", label, value)
+	}
+}
+
+// Образ останавливается тем же SIGTERM, что и юнит, — мягкая остановка с
+// SERVER_RESTART (ADR-0007). VOLUME не объявлен сознательно: анонимный том
+// на каждый docker run без -v остаётся висеть после docker rm, а каталог
+// данных нужен только store.driver = "sqlite" — том подключают явно (§3.2).
+func TestDockerfileStopsWithSIGTERMAndDeclaresNoVolume(t *testing.T) {
+	stage := finalStage(t)
+
+	assert.Containsf(t, stage, "STOPSIGNAL SIGTERM", "сигнал остановки задан явно")
+	for _, instruction := range stage {
+		assert.Falsef(t, strings.HasPrefix(instruction, "VOLUME "), "VOLUME плодит анонимные тома: %s", instruction)
+	}
+}
+
+// Б7 (П10-13): в образе — LICENSE и THIRD_PARTY_LICENSES, по тому же пути,
+// что в пакете.
+func TestDockerfileShipsLicenses(t *testing.T) {
+	assert.Containsf(t, finalStage(t), "COPY LICENSE THIRD_PARTY_LICENSES /usr/share/doc/bsetup-pushd/",
+		"образ обязан нести лицензию проекта и лицензии вкомпилированных модулей")
+}
+
+// Шаг 17 держит pub конфигурации образа на loopback — внутри контейнера это
+// его собственный loopback, и публикация снаружи была невозможна. Образ
+// открывает слушатель pub во все адреса контейнера, а закрывает его
+// публикация порта на 127.0.0.1 хоста (deployment.md §3.2, NFR-21).
+// Переменная адресует слушатель по индексу, поэтому индекс сверяется с
+// конфигурацией образа.
+func TestDockerfileOpensPublicationInsideTheContainer(t *testing.T) {
+	stage := strings.Join(finalStage(t), "\n")
+	assert.Containsf(t, stage, "ENV BSPUSH_LISTENER_1_ADDRESS=0.0.0.0:9010", "слушатель pub образа — на все адреса контейнера")
+	assert.Containsf(t, stage, "EXPOSE 8080 9010 9090", "образ объявляет порты подписки, публикации и служебный")
+
+	src, err := os.ReadFile(conffileSource)
+	require.NoError(t, err)
+	cfg, _, err := config.Parse(src, keyEnv)
+	require.NoError(t, err)
+	require.Greater(t, len(cfg.Listeners), 1)
+	assert.Equalf(t, []string{"pub", "rest", "stat"}, cfg.Listeners[1].Routes,
+		"listener[1] конфигурации образа — тот, что несёт pub: переменная обязана попадать в него")
+	assert.Equalf(t, "127.0.0.1:9010", cfg.Listeners[1].Address, "порт pub конфигурации образа — 9010")
 }
 
 // Финальный слой — distroless/static: в нём нет ни шелла, ни пакетного
@@ -105,8 +217,8 @@ func TestDockerfileKeepsThePackagedPaths(t *testing.T) {
 	}
 
 	assert.Containsf(t, copies, installedBinary, "бинарь в образе обязан лежать по тому же пути, что в пакете: %v", copies)
-	assert.Equalf(t, "configs/standalone.toml", copies[installedConfig],
-		"в образ обязан запекаться пресет standalone: dev-пресет несёт захардкоженный ключ и включённый pprof")
+	assert.Equalf(t, "build/package/config/"+filepath.Base(installedConfig), copies[installedConfig],
+		"в образ запекается тот же минимальный conffile, что ставит пакет")
 	assert.Containsf(t, stage, "ENTRYPOINT [\""+installedBinary+"\"]",
 		"ENTRYPOINT обязан быть самим бинарём: так docker run <образ> version работает без обвязки")
 	assert.Containsf(t, stage, "\"serve\", \"-config\", \""+installedConfig+"\"",

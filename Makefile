@@ -196,9 +196,57 @@ test/deb: ## жизненный цикл .deb под systemd без сети н�
 	    $(DEB_TEST_OLD) $(DEB_TEST_NEW); \
 	done
 
+# Образ (шаг 25): метки OCI, момент сборки из SOURCE_DATE_EPOCH, без
+# аттестаций buildx — в provenance время сборки, и образ одного коммита
+# перестал бы совпадать байт в байт (ADR-0047). CREATED — тот же момент в
+# RFC 3339 для метки org.opencontainers.image.created.
+IMAGE_NAME    ?= ghcr.io/bsetup/push
+OCI_PLATFORMS ?= linux/amd64,linux/arm64
+OCI_ARCHIVE   ?= $(DIST)/bsetup-pushd-$(VERSION)-oci.tar
+CREATED        = $(shell date -u -d @$(SOURCE_DATE_EPOCH) +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r $(SOURCE_DATE_EPOCH) +%Y-%m-%dT%H:%M:%SZ)
+DOCKER_BUILD   = docker buildx build -f build/package/Dockerfile --provenance=false --sbom=false \
+	--build-arg VERSION=$(VERSION) --build-arg REVISION=$(REVISION) --build-arg CREATED=$(CREATED) \
+	--build-arg SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)
+
 .PHONY: package/docker
-package/docker: ## собрать Docker-образ $(IMAGE)
-	docker build -f build/package/Dockerfile --build-arg VERSION=$(VERSION) -t $(IMAGE) .
+package/docker: ## собрать Docker-образ $(IMAGE) под платформу этой машины
+	$(DOCKER_BUILD) --load -t $(IMAGE) .
+
+.PHONY: package/oci
+package/oci: ## образ linux/amd64 и linux/arm64 одним архивом OCI в dist/ (без эмуляции, воспроизводимо)
+	@mkdir -p $(DIST)
+	$(DOCKER_BUILD) --platform $(OCI_PLATFORMS) \
+	  --output type=oci,dest=$(OCI_ARCHIVE),name=$(IMAGE_NAME):$(VERSION),rewrite-timestamp=true .
+
+.PHONY: test/image
+test/image: ## образ $(IMAGE): version, метки, лицензии, /healthz, публикация снаружи, остановка (нужен Docker)
+	bash test/acceptance/image.sh $(IMAGE) $(VERSION)
+
+# trivy — образом по digest, только в контейнере; кеш базы уязвимостей — в
+# .cache/trivy под .gitignore. Отказ — HIGH или CRITICAL, у которой есть
+# исправление: неисправленную нечем закрыть, кроме смены базы (П10-12).
+TRIVY_IMAGE := aquasec/trivy:0.76.0@sha256:2416d1f74045b57274df1a340eee6b510cacd73c66a6ccb8da092b117eb7d222
+TRIVY_CACHE ?= .cache/trivy
+TRIVY_SCAN  = --no-progress --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+
+.PHONY: scan/image
+scan/image: ## trivy по образу $(IMAGE) в Docker: HIGH/CRITICAL с исправлением — отказ (нужна сеть)
+	@mkdir -p $(TRIVY_CACHE)
+	docker run --rm --name $${BSPUSH_CI_PREFIX:-bspush-ci}-trivy -v /var/run/docker.sock:/var/run/docker.sock \
+	  -v $(abspath $(TRIVY_CACHE)):/root/.cache/trivy $(TRIVY_IMAGE) image $(TRIVY_SCAN) $(IMAGE)
+
+# Архив выпуска сканируется по платформе: из макета OCI с несколькими
+# платформами trivy берёт первую и --platform не слушает (scripts/oci).
+.PHONY: scan/oci
+scan/oci: ## trivy по каждой платформе архива $(OCI_ARCHIVE): HIGH/CRITICAL с исправлением — отказ (нужна сеть)
+	@mkdir -p $(TRIVY_CACHE)
+	@set -e; for arch in $(ARCHS); do \
+	  rm -rf .cache/scan/$$arch; \
+	  go run ./scripts/oci layout $(OCI_ARCHIVE) linux/$$arch .cache/scan/$$arch; \
+	  echo "trivy: $(OCI_ARCHIVE) linux/$$arch"; \
+	  docker run --rm --name $${BSPUSH_CI_PREFIX:-bspush-ci}-trivy -v $(abspath .cache/scan)/$$arch:/layout:ro \
+	    -v $(abspath $(TRIVY_CACHE)):/root/.cache/trivy $(TRIVY_IMAGE) image $(TRIVY_SCAN) --input /layout; \
+	done; rm -rf .cache/scan
 
 .PHONY: release
 release: ## выпуск из тега vX.Y.Z[-пре] на чистом дереве: полный набор в dist/release/ (ADR-0047)

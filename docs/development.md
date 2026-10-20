@@ -103,7 +103,11 @@ Makefile через `awk`).
 | `make package/deb` | пакеты `.deb` для Debian 12 и 13, обе архитектуры, в `dist/` из бинарей `build/linux`; версия пакета выводится из `VERSION` (§10) |
 | `make test/deb` | жизненный цикл пакета под systemd без сети на Debian 12 и 13 (`test/acceptance/deb-lifecycle.sh`): два пакета архитектуры этой машины — кандидат `0.0.1-rc.1` и выпуск `0.0.1`, — установка, отказ без ключа с `StartLimitBurst`, песочница и пробы `/healthz`, `/readyz`, `/metrics`, апгрейд с неизменным и изменённым conffile, удаление, purge, установка поверх оставшейся группы (§10) |
 | `make lint/deb` | `package/deb`, затем `lintian --fail-on error,warning --pedantic` по пакетам текущей `VERSION` во временном контейнере без сети (`test/acceptance/lintian.sh`): замечание сверх подавленных файлом пакета — отказ (`deployment.md` §4.2) |
-| `make package/docker` | образ `$(IMAGE)` (по умолчанию `bsetup-pushd:local`) из `build/package/Dockerfile` |
+| `make package/docker` | образ `$(IMAGE)` (по умолчанию `bsetup-pushd:local`) платформы этой машины из `build/package/Dockerfile` (`docker buildx build --load`): `VERSION`, `REVISION`, `CREATED` и `SOURCE_DATE_EPOCH` — аргументами сборки, без аттестаций buildx |
+| `make package/oci` | тот же образ под `linux/amd64` и `linux/arm64` одним архивом OCI `dist/bsetup-pushd-<версия>-oci.tar` (`--output type=oci,rewrite-timestamp=true`, имя `$(IMAGE_NAME):<версия>`): кросс-компиляция без эмуляции, архив одного коммита воспроизводим ([ADR-0047](adr/0047-release-from-tag.md)) |
+| `make test/image` | `bash test/acceptance/image.sh $(IMAGE) $(VERSION)` — версия, метки, пользователь, `STOPSIGNAL`, отсутствие `VOLUME`, лицензии в образе, `/healthz` и `/readyz` снаружи, публикация на `9010` снаружи контейнера, мягкая остановка с кодом 0 (нужен Docker) |
+| `make scan/image` | trivy (образ по digest, в контейнере) по образу `$(IMAGE)` в Docker: HIGH и CRITICAL с исправлением — отказ; кеш базы — `.cache/trivy` (нужна сеть) |
+| `make scan/oci` | то же по каждой платформе архива `$(OCI_ARCHIVE)`: макет OCI платформы готовит `go run ./scripts/oci layout` — trivy из многоплатформенного макета берёт первую платформу и `--platform` не слушает |
 | `make release` | `bash scripts/release.sh` — выпуск из тега `vX.Y.Z[-пре]` на HEAD на чистом дереве; без тега, с двумя тегами версии и на грязном дереве (включая неотслеживаемые файлы) отказывает до сборки; полный набор — в `dist/release/` (§10, [ADR-0047](adr/0047-release-from-tag.md)) |
 | `make clean` | `rm -rf bin cover.out dist` |
 

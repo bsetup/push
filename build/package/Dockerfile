@@ -1,14 +1,24 @@
 # Образ bsetup-pushd. Собирается из корня репозитория:
 #
-#   docker build -f build/package/Dockerfile -t bsetup-pushd:local .
+#   docker buildx build -f build/package/Dockerfile -t bsetup-pushd:local .
 #
-# либо целью make package/docker.
+# либо целями make package/docker (образ этой машины) и make package/oci
+# (linux/amd64 и linux/arm64 одним архивом OCI, воспроизводимо).
 
-FROM golang:1.26 AS build
+# Сборка идёт на платформе сборочной машины и кросс-компилирует под целевую:
+# эмуляции не нужно ни для одной архитектуры манифеста (П10-14). Базы — по
+# digest, тулчейн — тот же патч, что toolchain в go.mod, флаги — те же, что у
+# make build/linux, поэтому бинарь образа совпадает с бинарём выпуска байт в
+# байт (ADR-0047).
+FROM --platform=$BUILDPLATFORM golang:1.26.9@sha256:37cfcca63222ec499bec5e8ad7aad52dbf7529db36d5812b8eae2f0621aa92d6 AS build
+ENV GOTOOLCHAIN=local
 WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
 COPY . .
+ARG TARGETOS TARGETARCH
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath \
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs=false \
     -ldflags="-s -w -X bsetup-push/internal/version.Version=${VERSION}" \
     -o /out/bsetup-pushd ./cmd/bsetup-pushd
 # Пустой каталог под данные: в финальном слое нет шелла, а создать его там
@@ -19,24 +29,45 @@ RUN mkdir -p /out/state
 # подключении к managed Redis и СУБД по TLS нужен набор корневых
 # сертификатов — distroless/static его несёт, оставаясь без шелла и без
 # пакетного менеджера. Тег nonroot запускает процесс от uid 65532.
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:516757106de35205efb70b91ba03f6f1298424a0678c603255cf2852a7000087
+ARG VERSION=dev
+ARG REVISION=unknown
+ARG CREATED=1970-01-01T00:00:00Z
+LABEL org.opencontainers.image.title="bsetup-pushd" \
+      org.opencontainers.image.description="Push-сервер, совместимый по внешнему интерфейсу с bx-push-server" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}" \
+      org.opencontainers.image.created="${CREATED}" \
+      org.opencontainers.image.source="https://github.com/bsetup/push" \
+      org.opencontainers.image.documentation="https://github.com/bsetup/push/blob/main/docs/deployment.md" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.base.name="gcr.io/distroless/static-debian13:nonroot"
+
 COPY --from=build /out/bsetup-pushd /usr/bin/bsetup-pushd
-COPY configs/standalone.toml /etc/bsetup-pushd/config.toml
+COPY build/package/config/config.toml /etc/bsetup-pushd/config.toml
+COPY LICENSE THIRD_PARTY_LICENSES /usr/share/doc/bsetup-pushd/
 
 # Каталог истории для режимов с store.driver = "sqlite". Владелец задаётся
 # здесь, потому что именованный том Docker наследует владельца и права из
 # образа: созданный самим Docker пустой том принадлежал бы root, и процесс от
-# uid 65532 не создал бы в нём файла базы.
+# uid 65532 не создал бы в нём файла базы. VOLUME не объявлен: анонимный том
+# на каждый docker run без -v остаётся висеть после docker rm.
 COPY --from=build --chown=65532:65532 /out/state /var/lib/bsetup-pushd
 
-# Служебный слушатель в контейнере обязан слушать не loopback: /healthz и
-# /readyz спрашивает оркестратор снаружи, а умолчание конфигурации —
-# 127.0.0.1:9090. Переменная сильнее файла (docs/configuration.md §6),
-# поэтому переопределение видно и на смонтированном конфиге; разрешившийся
-# адрес всегда печатает bsetup-pushd config.
+# Служебный слушатель и слушатель публикации в контейнере обязаны слушать не
+# loopback: /healthz спрашивает оркестратор снаружи, публикует PHP-бэкенд с
+# другой машины, а loopback контейнера снаружи недоступен. Публикацию
+# закрывает публикация порта: 9010 — только на 127.0.0.1 хоста или во
+# внутреннюю сеть (NFR-21). Переменная сильнее файла (docs/configuration.md
+# §6) и адресует слушатель по индексу — listener[1] конфигурации образа;
+# разрешившиеся адреса всегда печатает bsetup-pushd config.
 ENV BSPUSH_OBSERVABILITY_ADDRESS=0.0.0.0:9090
+ENV BSPUSH_LISTENER_1_ADDRESS=0.0.0.0:9010
 
-EXPOSE 8080 9090
+EXPOSE 8080 9010 9090
 
+# Мягкая остановка — SIGTERM, как у юнита (ADR-0007); ей нужно до
+# shutdown_delay + shutdown_timeout, поэтому docker stop -t 45 (§3.2).
+STOPSIGNAL SIGTERM
 ENTRYPOINT ["/usr/bin/bsetup-pushd"]
 CMD ["serve", "-config", "/etc/bsetup-pushd/config.toml"]
