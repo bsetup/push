@@ -981,6 +981,7 @@ bitrix-env `BSPUSH_SECURITY_KEY` не выставляется, поэтому �
 | `сообщение go-redis` | `warn` | собственное сообщение библиотеки Redis (неудавшееся подключение, сброшенное соединение pub/sub) в атрибуте `message`; раньше оно шло в stderr мимо журнала |
 | `метки присутствия не обновлены`, `метки присутствия не продлены по pong` | `error` | `Presence` недоступен: `channelStats` и `/server-stat/` неточны, доставка не затронута; счётчик `bsetup_push_driver_errors_total{driver="presence",op="touch"}` |
 | `тело запроса больше предела` | `warn` | отказ `413`; для запроса, подписанного `security.test_key`, запись подавляется ([ADR-0028](adr/0028-diagnostic-key-is-a-signing-key.md)) |
+| `тело запроса не дочитано в отведённый срок` | `warn` | отказ `408`: тело не пришло за `server.read_body_timeout` ([ADR-0045](adr/0045-bounded-client-resources.md)) |
 | `драйвер недоступен` | `error` | проверка `/readyz` не прошла; порт назван атрибутом `port` |
 | `доступ к pprof запрещён` | `warn` | адрес пира вне `observability.pprof_allow` ([ADR-0015](adr/0015-debug-allowlist-cidr.md)) |
 | `остановка начата` → `остановка: предупреждение SERVER_RESTART разослано` → `остановка: соединения закрываются` → `остановка завершена` | `info` | последовательность мягкой остановки по `SIGTERM` ([ADR-0007](adr/0007-graceful-shutdown.md)); «остановка завершена» — последняя запись процесса, после неё драйверы уже закрыты ([ADR-0042](adr/0042-bounded-shutdown-and-signals.md)) |

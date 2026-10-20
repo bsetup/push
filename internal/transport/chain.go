@@ -199,6 +199,15 @@ func (s *Server) fail(w http.ResponseWriter, log *slog.Logger, err error) {
 		writeText(w, http.StatusRequestEntityTooLarge, "")
 		return
 	}
+	if errors.Is(err, errBodyTimeout) {
+		// Тело не дочитано в срок (П3-07): отказ транспортный, как и 413, —
+		// кода 40xx у него нет. Соединение закрывается: недочитанный хвост
+		// сбил бы разбор следующего запроса на том же keep-alive.
+		log.Warn("тело запроса не дочитано в отведённый срок", slog.Any("error", err))
+		w.Header().Set(headerConnection, "close")
+		writeText(w, http.StatusRequestTimeout, "")
+		return
+	}
 	writeCode(w, failCode(log, err))
 }
 

@@ -129,13 +129,14 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	shelf.put("tenants", func() error { closeTenants(logger); return nil })
 
 	tr, err := transport.New(transport.Options{
-		Core:           core,
-		Tenants:        tenants,
-		Paths:          cfg.Paths,
-		TrustedProxies: cfg.Security.TrustedProxies,
-		Counters:       counters,
-		Metrics:        metrics,
-		Logger:         logger,
+		Core:            core,
+		Tenants:         tenants,
+		Paths:           cfg.Paths,
+		TrustedProxies:  cfg.Security.TrustedProxies,
+		Counters:        counters,
+		Metrics:         metrics,
+		Logger:          logger,
+		ReadBodyTimeout: cfg.Server.ReadBodyTimeout.Duration(),
 	})
 	if err != nil {
 		return err

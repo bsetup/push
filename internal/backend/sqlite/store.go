@@ -59,6 +59,11 @@ type Store struct {
 	channelTTL        time.Duration
 	messageTTLSeconds uint32
 	log               *slog.Logger
+
+	// gcPortion — строк в порции сборщика мусора; gcPause — шов теста между
+	// порциями (gc.go). В работе — defaultGCPortion и nil.
+	gcPortion int
+	gcPause   func()
 }
 
 // NewStore открывает файл базы, приводит схему к актуальной и проверяет, что
@@ -114,6 +119,7 @@ func NewStore(ctx context.Context, dsn string, o Options) (*Store, error) {
 	if s.log == nil {
 		s.log = slog.Default()
 	}
+	s.gcPortion = defaultGCPortion
 	s.messageTTLSeconds = ttlSeconds(s.messageTTL)
 	return s, nil
 }

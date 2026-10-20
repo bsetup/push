@@ -2,7 +2,6 @@ package transport
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -33,7 +32,7 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 		return s.handleCommands(w, rq)
 	}
 
-	body, err := io.ReadAll(rq.http.Body)
+	body, err := s.readBody(w, rq.http)
 	if err != nil {
 		// Тело переросло предел уже при чтении: отказ транспортный и уезжает в
 		// общую точку отображения (FR-20).

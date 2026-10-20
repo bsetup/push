@@ -70,6 +70,16 @@ type limiter struct {
 
 	mu      sync.Mutex
 	buckets map[rateKey]*bucket
+
+	// next — порог следующей уборки: не меньше sweepAt и вдвое больше корзин,
+	// переживших прошлую (П4-09). Иначе при потоке новых источников, ни один
+	// из которых не успел восполниться, каждый новый ключ платил бы проход по
+	// всему реестру под общей блокировкой; с удвоением цена уборки на ключ —
+	// постоянная, как у роста среза.
+	next int
+
+	// sweeps — число проходов уборки; нужно тесту на её цену.
+	sweeps int
 }
 
 func newLimiter(now func() time.Time) *limiter {
@@ -102,8 +112,9 @@ func (l *limiter) allow(k rateKey, rps, burst int) bool {
 	case ok:
 		b.tokens = math.Min(float64(burst), b.tokens+now.Sub(b.at).Seconds()*float64(rps))
 	default:
-		if len(l.buckets) >= l.sweepAt {
+		if len(l.buckets) >= max(l.sweepAt, l.next) {
 			l.sweep(now)
+			l.next = 2 * len(l.buckets)
 		}
 		b = &bucket{tokens: float64(burst)}
 		l.buckets[k] = b
@@ -124,11 +135,19 @@ func (l *limiter) allow(k rateKey, rps, burst int) bool {
 // ни одного решения ограничителя — она только освобождает память.
 // Вызывается под уже взятой блокировкой.
 func (l *limiter) sweep(now time.Time) {
+	l.sweeps++
 	for k, b := range l.buckets {
 		if !now.Before(b.fullAt) {
 			delete(l.buckets, k)
 		}
 	}
+}
+
+// sweepCount — число проходов уборки.
+func (l *limiter) sweepCount() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.sweeps
 }
 
 // size — число живых корзин. Нужно тесту на рост памяти: наблюдать его снаружи

@@ -161,7 +161,6 @@ func TestDecodeFrameAcceptsEmptyBody(t *testing.T) {
 // выделений, — и только потом валидатор отвергает батч (П3-11). Число полей
 // считается до разбора, по protowire.
 func TestDecodeFrameOfEmptyRequestsStaysProportionalToFrame(t *testing.T) {
-	t.Skip("шаг 23: П3-11")
 	data := bytes.Repeat([]byte{0x0a, 0x00}, 1<<19)
 
 	var before, after runtime.MemStats
@@ -228,3 +227,32 @@ func TestGoldenFrameKeepsFieldNumbersAndWireTypes(t *testing.T) {
 // отвергнут» значило бы придумать гарантию, которой у протокола нет. Сторону
 // отправителя закрепляет TestEncodeFrameHasNoLengthPrefix, а запрет самого
 // пакета protodelim — guard-тест.
+
+// Подсчёт вложенных сообщений до разбора не отвергает настоящих батчей: ни
+// наибольшего по пределам — сто сообщений по сто получателей (ADR-0032), — ни
+// крошечного из команд без полей.
+func TestDecodeFrameAcceptsLegitimateBatches(t *testing.T) {
+	var msgs []*pb.IncomingMessage
+	for i := range 100 {
+		var rcpt []*pb.Receiver
+		for j := range 100 {
+			rcpt = append(rcpt, &pb.Receiver{Id: bytes.Repeat([]byte{byte(i), byte(j)}, 8), Signature: bytes.Repeat([]byte{1}, 20)})
+		}
+		msgs = append(msgs, &pb.IncomingMessage{Receivers: rcpt, Body: `{"n":1}`, Expiry: 60})
+	}
+	large := &pb.RequestBatch{Requests: []*pb.Request{{
+		Command: &pb.Request_IncomingMessages{IncomingMessages: &pb.IncomingMessagesRequest{Messages: msgs}},
+	}}}
+	small := &pb.RequestBatch{}
+	for range 10 {
+		small.Requests = append(small.Requests, &pb.Request{Command: &pb.Request_ServerStats{ServerStats: &pb.ServerStatsRequest{}}})
+	}
+
+	for name, batch := range map[string]*pb.RequestBatch{"наибольший": large, "из пустых команд": small} {
+		data, err := EncodeFrame(batch)
+		require.NoErrorf(t, err, "%s батч кодируется", name)
+		var got pb.RequestBatch
+		require.NoErrorf(t, DecodeFrame(data, &got), "%s батч обязан разбираться", name)
+		assert.Lenf(t, got.GetRequests(), len(batch.GetRequests()), "%s батч разобран целиком", name)
+	}
+}

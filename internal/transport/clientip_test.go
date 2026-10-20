@@ -148,3 +148,18 @@ func TestParseNetworksRejectsNonCIDR(t *testing.T) {
 	require.Errorf(t, err, "запись без длины префикса не является CIDR и обязана быть отвергнута")
 	assert.Containsf(t, err.Error(), "192.168.1.1", "ошибка обязана называть непринятую запись: %v", err)
 }
+
+// Цепочка X-Forwarded-For читается по всем строкам заголовка, а не по первой
+// (П3-03): клиент вправе прислать свою строку, и прокси, дописывающий адрес
+// отдельной строкой, оказывается во второй. По первой строке клиент назначал
+// бы себе адрес сам — и обходил бы ограничитель частоты по источнику.
+func TestClientAddrReadsEveryForwardedForLine(t *testing.T) {
+	r := proxied(t, "10.0.0.1:443", nil)
+	r.Header.Add(headerForwardedFor, "198.51.100.7")
+	r.Header.Add(headerForwardedFor, "203.0.113.9")
+
+	got := clientAddr(r, networks(t, "10.0.0.0/8"))
+
+	assert.Equalf(t, "203.0.113.9", got.String(),
+		"источник — правый недоверенный адрес всей цепочки, а не первая строка, которую прислал клиент")
+}

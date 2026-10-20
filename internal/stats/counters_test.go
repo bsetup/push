@@ -87,7 +87,6 @@ func TestMessageTypeOutsidePatternBecomesUnknown(t *testing.T) {
 // памяти процесса до местной полуночи (П3-05). Предел выбирает шаг 23; здесь
 // утверждается только то, что он есть и далеко не равен числу типов.
 func TestDailyMessageTypesAreBounded(t *testing.T) {
-	t.Skip("шаг 23: П3-05")
 	c := newTestCounters(noon)
 
 	const kinds = 100_000
@@ -97,6 +96,26 @@ func TestDailyMessageTypesAreBounded(t *testing.T) {
 
 	assert.LessOrEqualf(t, len(c.Daily().Messages), kinds/10,
 		"%d разных типов сообщений не должны давать столько же ключей суточного счётчика", kinds)
+}
+
+// Сверх предела типов новый тип считается под «unknown» — тем же ключом, что и
+// тип вне шаблона, — а уже заведённые типы считаются дальше: портал с десятком
+// настоящих типов предела не замечает, а клиент, перебирающий типы, не растит
+// карту без конца (П3-05, ADR-0045).
+func TestTypesBeyondLimitAreCountedAsUnknown(t *testing.T) {
+	c := newTestCounters(noon)
+	c.Message("im_message")
+	for i := range maxDailyTypes {
+		c.Message(fmt.Sprintf("t%d", i))
+	}
+	c.Message("im_message")
+	c.Message("ещё_один")
+
+	daily := c.Daily().Messages
+	assert.LessOrEqualf(t, len(daily), maxDailyTypes+1, "ключей не больше предела и «unknown»")
+	assert.EqualValuesf(t, 2, daily["im_message"], "заведённый тип считается и после предела")
+	assert.Positivef(t, daily[unknownMessageType], "новый тип сверх предела — под «unknown»")
+	assert.NotContainsf(t, daily, "ещё_один", "новый тип сверх предела ключом не заводится")
 }
 
 // Суточные счётчики сбрасываются в местную полночь и только они: живые

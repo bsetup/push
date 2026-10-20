@@ -41,6 +41,10 @@ const defaultWSWriteTimeout = 10 * time.Second
 // обрыву (П6-04).
 const defaultCloseGrace = time.Second
 
+// defaultReadBodyTimeout — срок чтения тела, когда он не задан: умолчание
+// server.read_body_timeout.
+const defaultReadBodyTimeout = 30 * time.Second
+
 // lastIDGrace — срок чтения последнего идентификатора канала, когда контекст
 // запроса уже отменён (остановка процесса). Короткий намеренно: ответ и так
 // отдаётся вдогонку, и растягивать остановку ради заголовка незачем.
@@ -85,6 +89,10 @@ type Options struct {
 	// CloseGrace вынесен полем по той же причине. Ноль означает боевое
 	// значение.
 	CloseGrace time.Duration
+
+	// ReadBodyTimeout — server.read_body_timeout: срок чтения тела запроса
+	// (П3-07). Ноль означает умолчание конфигурации — 30 секунд.
+	ReadBodyTimeout time.Duration
 }
 
 // Counters — счётчики процесса глазами транспорта (docs/compatibility.md §9.2).
@@ -129,6 +137,7 @@ type Server struct {
 	pingInterval   time.Duration
 	wsWriteTimeout time.Duration
 	closeGrace     time.Duration
+	bodyTimeout    time.Duration
 
 	// sessions — живые WebSocket-сессии процесса. Считаются отдельно от
 	// запросов: http.Server.Shutdown перехваченного соединения не видит вовсе
@@ -175,6 +184,7 @@ func New(o Options) (*Server, error) {
 		pingInterval:   o.PingInterval,
 		wsWriteTimeout: o.WSWriteTimeout,
 		closeGrace:     o.CloseGrace,
+		bodyTimeout:    o.ReadBodyTimeout,
 	}
 	if s.counters == nil {
 		s.counters = nopCounters{}
@@ -196,6 +206,9 @@ func New(o Options) (*Server, error) {
 	}
 	if s.closeGrace <= 0 {
 		s.closeGrace = defaultCloseGrace
+	}
+	if s.bodyTimeout <= 0 {
+		s.bodyTimeout = defaultReadBodyTimeout
 	}
 	return s, nil
 }

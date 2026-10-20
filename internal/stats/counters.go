@@ -24,6 +24,14 @@ var messageTypePattern = regexp.MustCompile(`^[a-zA-Z0-9_*-]{1,32}$`)
 // включая незаполненный (docs/compatibility.md §9.2, подтверждено стендом).
 const unknownMessageType = "unknown"
 
+// maxDailyTypes — сколько разных типов сообщений суточный счётчик заводит
+// ключами. Тип приходит из тела публикации, и шаблон его не ограничивает
+// числом: клиент, перебирающий типы, растил бы карту и выдачу /server-stat/
+// без конца (П3-05). Тип сверх предела считается под «unknown» — тем же
+// ключом, что и тип вне шаблона; настоящих типов у портала — десятки
+// (ADR-0045).
+const maxDailyTypes = 1000
+
 // CountersOptions — параметры счётчиков. Часы вынесены полем по той же причине,
 // что и у драйверов: сброс на границе суток иначе проверялся бы ожиданием
 // местной полуночи.
@@ -84,6 +92,9 @@ func (c *Counters) Message(kind string) {
 	defer c.mu.Unlock()
 
 	c.rollover()
+	if _, known := c.messages[kind]; !known && len(c.messages) >= maxDailyTypes {
+		kind = unknownMessageType
+	}
 	c.messages[kind]++
 }
 

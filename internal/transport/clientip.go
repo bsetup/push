@@ -74,7 +74,10 @@ func clientAddr(r *http.Request, trusted Allowlist) netip.Addr {
 		return peer
 	}
 
-	if chain := forwardedChain(r.Header.Get(headerForwardedFor)); len(chain) > 0 {
+	// Строк заголовка бывает несколько — клиент вправе прислать свою, а прокси
+	// дописать адрес отдельной строкой, — и цепочка — все они по порядку:
+	// по одной первой строке клиент назначал бы себе адрес сам (П3-03).
+	if chain := forwardedChain(strings.Join(r.Header.Values(headerForwardedFor), ",")); len(chain) > 0 {
 		for i := len(chain) - 1; i >= 0; i-- {
 			if !trusted.contains(chain[i]) {
 				return chain[i]
