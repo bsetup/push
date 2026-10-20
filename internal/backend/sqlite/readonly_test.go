@@ -130,3 +130,19 @@ func TestReadOnlyStoreRefusesFileWithoutSchema(t *testing.T) {
 	require.NoError(t, statErr)
 	assert.Zerof(t, info.Size(), "файл без схемы остаётся нетронутым")
 }
+
+// Схема старше программы — отказ: открытие на чтение её не мигрирует, это
+// делает serve.
+func TestReadOnlyStoreRefusesOlderSchema(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "store.db")
+	writer, err := NewStore(t.Context(), dsn, fixedOptions())
+	require.NoError(t, err)
+	_, err = writer.db.ExecContext(t.Context(), `UPDATE schema_version SET version = 0 WHERE component = 'store'`)
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+
+	_, err = NewStore(t.Context(), dsn, readOnlyOptions())
+
+	require.Errorf(t, err, "схема старше программы обязана отвергаться")
+	assert.Containsf(t, err.Error(), "версии 0, а программа ждёт", "отказ обязан называть версии: %v", err)
+}
