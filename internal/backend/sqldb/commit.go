@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/push"
@@ -75,9 +74,11 @@ func (s *Store) commit(ctx context.Context, tenant string, drafts []push.Draft, 
 	if err != nil {
 		return nil, err
 	}
-	ids, err := issue(tenant, sec, last, len(drafts))
+	// Исчерпанный счётчик (ADR-0020) — отказ: транзакция откатывается, и
+	// следующая попытка упрётся в тот же предел.
+	ids, err := protocol.IssueRange(sec, last-int64(len(drafts))+1, len(drafts))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("выдача mid арендатору %q: %w", tenant, err)
 	}
 	rows, err := s.rows(ids, drafts, keys)
 	if err != nil {
@@ -136,23 +137,4 @@ func (s *Store) reserve(ctx context.Context, tx *sql.Tx, tenant string, n int) (
 func (s *Store) freshCounterStatement() string {
 	return `INSERT INTO counters (tenant, last_sec, counter) VALUES (?, COALESCE(?, ` + s.d.clock + `) + 1, 0)` +
 		s.d.ignore("tenant")
-}
-
-// issue собирает mid партии из выданной секунды и последнего значения
-// счётчика. Исчерпанный счётчик (ADR-0020) — отказ: транзакция откатывается,
-// и следующая попытка упрётся в тот же предел, а не выдаст испорченный mid.
-func issue(tenant string, sec, last int64, n int) ([]protocol.MessageID, error) {
-	first := last - int64(n) + 1
-	if first < 1 {
-		return nil, fmt.Errorf("счётчик арендатора %q испорчен: %d", tenant, last)
-	}
-	ids := make([]protocol.MessageID, n)
-	for i := range ids {
-		id, err := protocol.NewMessageID(time.Unix(sec, 0), uint64(first)+uint64(i)) //nolint:gosec // first проверен выше: положителен
-		if err != nil {
-			return nil, fmt.Errorf("выдача mid арендатору %q: %w", tenant, err)
-		}
-		ids[i] = id
-	}
-	return ids, nil
 }

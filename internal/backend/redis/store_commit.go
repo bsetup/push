@@ -46,16 +46,11 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 		// mid её неизвестны.
 		return nil, fmt.Errorf("%w: запись партии арендатора %q: %w", push.ErrUncertain, tenant, err)
 	}
-	ids := make([]protocol.MessageID, len(drafts))
-	for i := range ids {
-		if first < 1 {
-			return nil, fmt.Errorf("%w: счётчик арендатора %q испорчен: %d", push.ErrUncertain, tenant, first)
-		}
-		id, err := protocol.NewMessageID(time.Unix(sec, 0), uint64(first)+uint64(i)) //nolint:gosec // first проверен: положителен
-		if err != nil {
-			return nil, fmt.Errorf("%w: выдача mid арендатору %q: %w", push.ErrUncertain, tenant, err)
-		}
-		ids[i] = id
+	ids, err := protocol.IssueRange(sec, first, len(drafts))
+	if err != nil {
+		// Скрипт отработал, а выданное не собирается в mid: партия записана,
+		// но разослать её нечем.
+		return nil, fmt.Errorf("%w: выдача mid арендатору %q: %w", push.ErrUncertain, tenant, err)
 	}
 	return ids, nil
 }
@@ -87,6 +82,8 @@ func (s *Store) commitArgs(tenant string, drafts []push.Draft) ([]string, []any,
 		if d.Message.GetExpiry() == 0 || len(refs) == 0 {
 			continue
 		}
+		// Не protocol.EncodeIssued: mid выдаёт скрипт, и тело хранится без
+		// id и created — их ставит Since по ключу тела.
 		expiry := min(d.Message.GetExpiry(), s.messageTTLSeconds)
 		body, err := proto.Marshal(&pb.OutgoingMessage{Body: d.Message.GetBody(), Expiry: expiry, Sender: d.Message.GetSender()})
 		if err != nil {

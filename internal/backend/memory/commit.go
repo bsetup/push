@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
 	"bsetup-push/internal/push"
@@ -50,23 +48,18 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 
 	td := s.tenantLocked(tenant)
 	sec := s.second(td)
-	ids := make([]protocol.MessageID, len(drafts))
+	// Исчерпанный счётчик (ADR-0020) — отказ: партия не фиксируется вовсе,
+	// счётчик не сдвигается, и следующая попытка упрётся в тот же предел.
+	ids, err := protocol.IssueRange(sec, int64(td.counter)+1, len(drafts)) //nolint:gosec // счётчик не больше шестнадцати цифр
+	if err != nil {
+		return nil, fmt.Errorf("выдача mid арендатору %q: %w", tenant, err)
+	}
 	rows := make([]row, 0, len(drafts))
-	next := td.counter
 	for i, d := range drafts {
-		next++
-		id, err := protocol.NewMessageID(time.Unix(sec, 0), next)
-		if err != nil {
-			// Счётчик арендатора исчерпан (ADR-0020). Партия не фиксируется
-			// вовсе: счётчик не сдвигается, и следующая попытка упрётся в тот
-			// же предел, а не выдаст испорченный mid.
-			return nil, fmt.Errorf("выдача mid арендатору %q: %w", tenant, err)
-		}
-		ids[i] = id
 		if d.Message.GetExpiry() == 0 || len(keys[i]) == 0 {
 			continue
 		}
-		r, err := s.encode(id, d.Message)
+		r, err := s.encode(ids[i], d.Message)
 		if err != nil {
 			return nil, err
 		}
@@ -75,7 +68,7 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 	}
 
 	td.lastSec = sec
-	td.counter = next
+	td.counter += uint64(len(drafts))
 	for _, r := range rows {
 		td.msgs[r.id] = stored{body: r.body, expiresAt: r.expiresAt}
 		for _, k := range r.keys {
@@ -99,20 +92,13 @@ func (s *Store) second(td *tenantData) int64 {
 	return sec
 }
 
-// encode — хранимое представление сообщения: свой mid, секунды mid в created
-// (других часов у сообщения нет, ADR-0002) и срок, срезанный потолком
-// message_ttl (FR-29). Срок жизни отсчитывается от времени, зашитого в mid.
+// encode — строка истории: сообщение в проводном виде с выданным mid и срок,
+// срезанный потолком message_ttl (FR-29) и отсчитанный от секунд mid.
 func (s *Store) encode(id protocol.MessageID, msg *pb.OutgoingMessage) (row, error) {
 	expiry := min(msg.GetExpiry(), s.messageTTLSeconds)
-	body, err := proto.Marshal(&pb.OutgoingMessage{
-		Id:      id.Bytes(),
-		Body:    msg.GetBody(),
-		Expiry:  expiry,
-		Created: uint32(id.Created().Unix()), //nolint:gosec // секунды mid помещаются в uint32 до 2106 года, как и fixed32 схемы
-		Sender:  msg.GetSender(),
-	})
+	body, err := protocol.EncodeIssued(id, msg, expiry)
 	if err != nil {
-		return row{}, fmt.Errorf("кодирование сообщения %s: %w", id, err)
+		return row{}, err
 	}
 	return row{id: id, body: body, expiresAt: id.Created().Add(time.Duration(expiry) * time.Second)}, nil
 }

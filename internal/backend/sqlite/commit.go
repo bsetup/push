@@ -5,10 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
 	"bsetup-push/internal/protocol"
-	"bsetup-push/internal/protocol/pb"
 	"bsetup-push/internal/push"
 )
 
@@ -61,9 +58,11 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 	if err = tx.QueryRowContext(ctx, reserveStatement, tenant, now+1, len(drafts), now).Scan(&sec, &last); err != nil {
 		return nil, fmt.Errorf("выдача mid арендатору %q: %w", tenant, err)
 	}
-	ids, err := issue(tenant, sec, last, len(drafts))
+	// Исчерпанный счётчик (ADR-0020) — отказ: транзакция откатывается, и
+	// следующая попытка упрётся в тот же предел.
+	ids, err := protocol.IssueRange(sec, last-int64(len(drafts))+1, len(drafts))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("выдача mid арендатору %q: %w", tenant, err)
 	}
 
 	bodies, err := tx.PrepareContext(ctx, `INSERT INTO messages (tenant, mid, body, expires_at) VALUES (?, ?, ?, ?)`)
@@ -80,10 +79,13 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 		if d.Message.GetExpiry() == 0 || len(keys[i]) == 0 {
 			continue
 		}
-		body, expiresAt, err := s.encode(ids[i], d.Message)
+		// Срок — под потолком message_ttl (FR-29), отсчёт — от секунд mid.
+		expiry := min(d.Message.GetExpiry(), s.messageTTLSeconds)
+		body, err := protocol.EncodeIssued(ids[i], d.Message, expiry)
 		if err != nil {
 			return nil, err
 		}
+		expiresAt := ids[i].Created().Add(time.Duration(expiry) * time.Second).Unix()
 		mid := ids[i].String()
 		if _, err := bodies.ExecContext(ctx, tenant, mid, body, expiresAt); err != nil {
 			return nil, fmt.Errorf("запись тела сообщения %s: %w", mid, err)
@@ -102,7 +104,8 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 
 // draftKeys раскладывает получателей каждого черновика по ключам индекса до
 // начала транзакции: ошибка вызывающего кода не должна стоить ей очереди
-// записи.
+// записи. Копия есть у каждого драйвера: ключ индекса у каждого свой, а
+// общего пакета под backend/ раскладка не допускает (docs/development.md §3).
 func draftKeys(drafts []push.Draft) ([][]indexKey, error) {
 	keys := make([][]indexKey, len(drafts))
 	for i, d := range drafts {
@@ -116,41 +119,4 @@ func draftKeys(drafts []push.Draft) ([][]indexKey, error) {
 		keys[i] = k
 	}
 	return keys, nil
-}
-
-// issue собирает mid партии из выданной секунды и последнего значения
-// счётчика. Исчерпанный счётчик (ADR-0020) — отказ: транзакция откатывается,
-// и следующая попытка упрётся в тот же предел, а не выдаст испорченный mid.
-func issue(tenant string, sec, last int64, n int) ([]protocol.MessageID, error) {
-	first := last - int64(n) + 1
-	if first < 1 {
-		return nil, fmt.Errorf("счётчик арендатора %q испорчен: %d", tenant, last)
-	}
-	ids := make([]protocol.MessageID, n)
-	for i := range ids {
-		id, err := protocol.NewMessageID(time.Unix(sec, 0), uint64(first)+uint64(i)) //nolint:gosec // first проверен выше: положителен
-		if err != nil {
-			return nil, fmt.Errorf("выдача mid арендатору %q: %w", tenant, err)
-		}
-		ids[i] = id
-	}
-	return ids, nil
-}
-
-// encode — хранимое представление сообщения и его срок: свой mid, секунды mid
-// в created (других часов у сообщения нет, ADR-0002) и срок, срезанный
-// потолком message_ttl (FR-29). Срок жизни отсчитывается от времени mid.
-func (s *Store) encode(id protocol.MessageID, msg *pb.OutgoingMessage) ([]byte, int64, error) {
-	expiry := min(msg.GetExpiry(), s.messageTTLSeconds)
-	body, err := proto.Marshal(&pb.OutgoingMessage{
-		Id:      id.Bytes(),
-		Body:    msg.GetBody(),
-		Expiry:  expiry,
-		Created: uint32(id.Created().Unix()), //nolint:gosec // секунды mid помещаются в uint32 до 2106 года, как и fixed32 схемы
-		Sender:  msg.GetSender(),
-	})
-	if err != nil {
-		return nil, 0, fmt.Errorf("кодирование сообщения %s: %w", id, err)
-	}
-	return body, id.Created().Add(time.Duration(expiry) * time.Second).Unix(), nil
 }

@@ -9,10 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
 	"bsetup-push/internal/protocol"
-	"bsetup-push/internal/protocol/pb"
 	"bsetup-push/internal/push"
 )
 
@@ -55,7 +52,9 @@ type batchRows struct {
 }
 
 // draftKeys раскладывает получателей каждого черновика по ключам индекса до
-// начала транзакции. Канал, названный получателем дважды, второй ссылки не
+// начала транзакции. Копия есть у каждого драйвера: ключ индекса у каждого
+// свой, а общего пакета под backend/ раскладка не допускает
+// (docs/development.md §3). Канал, названный получателем дважды, второй ссылки не
 // получает — семантика множества, как у ZADD оригинала.
 func draftKeys(drafts []push.Draft) ([][]indexKey, error) {
 	keys := make([][]indexKey, len(drafts))
@@ -82,10 +81,13 @@ func (s *Store) rows(ids []protocol.MessageID, drafts []push.Draft, keys [][]ind
 		if d.Message.GetExpiry() == 0 || len(keys[i]) == 0 {
 			continue
 		}
-		body, expiresAt, err := s.encode(ids[i], d.Message)
+		// Срок — под потолком message_ttl (FR-29), отсчёт — от секунд mid.
+		expiry := min(d.Message.GetExpiry(), s.messageTTLSeconds)
+		body, err := protocol.EncodeIssued(ids[i], d.Message, expiry)
 		if err != nil {
 			return batchRows{}, err
 		}
+		expiresAt := ids[i].Created().Add(time.Duration(expiry) * time.Second).Unix()
 		mid := ids[i].String()
 		out.messages = append(out.messages, message{mid: mid, body: body, expiresAt: expiresAt})
 		for _, k := range keys[i] {
@@ -184,22 +186,4 @@ func (s *Store) execRows(ctx context.Context, tx *sql.Tx, head string, n int, ta
 // compareKeys — порядок ключей индекса: пространство, затем канал.
 func compareKeys(a, b indexKey) int {
 	return cmp.Or(cmp.Compare(a.publicFlag(), b.publicFlag()), strings.Compare(a.channel, b.channel))
-}
-
-// encode — хранимое представление сообщения и его срок: свой mid, секунды mid
-// в created (других часов у сообщения нет, ADR-0002) и срок, срезанный
-// потолком message_ttl (FR-29). Срок жизни отсчитывается от времени mid.
-func (s *Store) encode(id protocol.MessageID, msg *pb.OutgoingMessage) ([]byte, int64, error) {
-	expiry := min(msg.GetExpiry(), s.messageTTLSeconds)
-	body, err := proto.Marshal(&pb.OutgoingMessage{
-		Id:      id.Bytes(),
-		Body:    msg.GetBody(),
-		Expiry:  expiry,
-		Created: uint32(id.Created().Unix()), //nolint:gosec // секунды mid помещаются в uint32 до 2106 года, как и fixed32 схемы
-		Sender:  msg.GetSender(),
-	})
-	if err != nil {
-		return nil, 0, fmt.Errorf("кодирование сообщения %s: %w", id, err)
-	}
-	return body, id.Created().Add(time.Duration(expiry) * time.Second).Unix(), nil
 }
