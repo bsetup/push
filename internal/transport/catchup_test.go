@@ -66,15 +66,21 @@ func TestWebSocketGetsMessageFromBacklogAndLiveOnce(t *testing.T) {
 		"живая копия B, уже отданного докачкой, клиенту не уходит — следом приходит только C")
 }
 
-// Долгое чтение истории не закрывает WebSocket переполнением буфера писателя:
-// десять сообщений за время чтения при буфере в четыре доходят по разу и по
-// порядку, соединение живо.
+// Живое, пришедшее за время долгого чтения истории, WebSocket-клиент получает
+// докачкой — по разу и по порядку, — а соединение остаётся живым. Сообщений
+// ровно столько, сколько вмещает буфер писателя: больше буфера подряд
+// переживает только сборщик, получивший процессор между рассылками, а
+// дождаться его через живой TCP нечем. Что сборщик забирает живое за время
+// чтения и буфер не переполняется, детерминированно доказывает
+// push.TestSlowHistoryReadDoesNotOverflowWriterBuffer (synctest); здесь —
+// что транспорт отдаёт собранное клиенту.
 func TestWebSocketSurvivesSlowHistoryRead(t *testing.T) {
+	const buffer = 4
 	var st *hookStore
 	h := newWSHarness(t, func(o *tuning) {
 		st = newHookStore(o.Limits)
 		o.Store = st
-		o.Buffer = 4
+		o.Buffer = buffer
 		o.Core = newCore(o)
 	})
 	seed := h.publish(t, chanPrivate, `"seed"`, 3600)
@@ -84,18 +90,20 @@ func TestWebSocketSurvivesSlowHistoryRead(t *testing.T) {
 	c := h.mustDial(t, wsTarget(t, chanPrivate, "mid="+seed.String()))
 	<-held
 	var want []string
-	for i := range 10 {
+	for i := range buffer {
 		body := fmt.Sprintf(`"m%d"`, i)
 		h.publishFast(t, chanPrivate, body)
 		want = append(want, body)
 	}
 	release()
 
+	var got []string
 	next := func() []string {
 		_, data, err := read(t, c)
-		require.NoErrorf(t, err, "соединение обязано пережить долгое чтение истории; получено: %v", want)
+		require.NoErrorf(t, err, "соединение обязано пережить долгое чтение истории; получено: %v", got)
 		fs, err := protocol.DecodeLegacy(string(data))
 		require.NoErrorf(t, err, "кадр WebSocket обязан быть легаси-потоком")
+		got = append(got, bodies(fs)...)
 		return bodies(fs)
 	}
 	assert.Equalf(t, want, readBodies(t, h, next, want[len(want)-1], len(want)),

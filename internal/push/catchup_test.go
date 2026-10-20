@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -89,32 +90,48 @@ func TestSubscriberGetsMessagePublishedWhileHistoryIsRead(t *testing.T) {
 // Долгое чтение истории не переполняет буфер писателя: живые сообщения,
 // пришедшие за это время, копятся в подписке и уходят клиенту следом за
 // докачкой, в порядке mid, а соединение остаётся живым (ADR-0005, ADR-0039).
+//
+// Сборщик — горутина, и отставание её, как и писателя транспорта, ограничено
+// буфером соединения: больше буфера подряд без неё рассылка не переживёт ни у
+// какого кода. Поэтому публикации идут очередями по размеру буфера, и между
+// очередями synctest.Wait дожидается, пока все горутины пузыря встанут, —
+// сборщик к этому времени забрал разосланное и снова ждёт. Без этого тест
+// проверял бы планировщик: издатель и конвейер передают друг другу процессор
+// через runnext, и под нагрузкой сборщик не получал его пять рассылок подряд.
+// Без сборщика буфер в четыре переполняется на пятом сообщении при любом
+// планировании.
 func TestSlowHistoryReadDoesNotOverflowWriterBuffer(t *testing.T) {
-	st := &historyStore{}
-	h := hub.New(hub.Options{Buffer: 4})
-	r := &deliveryRig{core: newCore(t, Options{Store: st, Hub: h}), store: st, refs: deliveryRefs(t)}
-	r.publish(t, `"seed"`)
-	cursor := r.lastStored(t)
+	synctest.Test(t, func(t *testing.T) {
+		const buffer = 4
+		st := &historyStore{}
+		h := hub.New(hub.Options{Buffer: buffer})
+		r := &deliveryRig{core: newCore(t, Options{Store: st, Hub: h}), store: st, refs: deliveryRefs(t)}
+		r.publish(t, `"seed"`)
+		cursor := r.lastStored(t)
 
-	held, release := r.store.gateSince()
-	t.Cleanup(release)
-	done := r.subscribeAsync(t, cursor)
-	<-held
-	var want []string
-	for i := range 10 {
-		body := `"m` + string(rune('0'+i)) + `"`
-		r.publish(t, body)
-		want = append(want, body)
-	}
-	release()
-	got := <-done
-	require.NoErrorf(t, got.err, "подписка с курсором обязана проходить")
-	t.Cleanup(func() { r.core.Unsubscribe(got.sub.Conn) })
+		held, release := r.store.gateSince()
+		t.Cleanup(release)
+		done := r.subscribeAsync(t, cursor)
+		<-held
+		var want []string
+		for i := range 10 {
+			body := `"m` + string(rune('0'+i)) + `"`
+			r.publish(t, body)
+			want = append(want, body)
+			if len(want)%buffer == 0 {
+				synctest.Wait()
+			}
+		}
+		release()
+		got := <-done
+		require.NoErrorf(t, got.err, "подписка с курсором обязана проходить")
+		t.Cleanup(func() { r.core.Unsubscribe(got.sub.Conn) })
 
-	assert.Equalf(t, hub.ReasonActive, got.sub.Conn.Reason(),
-		"десять сообщений за время чтения истории при буфере в четыре не закрывают соединение")
-	assert.Equalf(t, want, received(got.sub), "всё пришедшее за время чтения доходит по разу и по порядку")
-	assertAscending(t, got.sub.Backlog)
+		assert.Equalf(t, hub.ReasonActive, got.sub.Conn.Reason(),
+			"десять сообщений за время чтения истории при буфере в четыре не закрывают соединение")
+		assert.Equalf(t, want, received(got.sub), "всё пришедшее за время чтения доходит по разу и по порядку")
+		assertAscending(t, got.sub.Backlog)
+	})
 }
 
 // Сообщение, которое подписка увидела и в истории, и в живом потоке, клиент
