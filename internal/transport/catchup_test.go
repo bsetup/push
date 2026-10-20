@@ -2,6 +2,7 @@ package transport
 
 import (
 	"fmt"
+	"net/http"
 	"slices"
 	"testing"
 
@@ -28,7 +29,8 @@ func readBodies(t *testing.T, h *wsHarness, read func() []string, last string, w
 }
 
 // Сообщение, отданное WebSocket-клиенту докачкой, не приходит ему второй раз
-// живьём: B лёг в историю раньше подписки, а разослан — уже после неё.
+// живьём: подписка встала в реестр раньше партии B, историю прочитала, когда
+// B уже лёг в неё, а разослан B — уже после этого.
 func TestWebSocketGetsMessageFromBacklogAndLiveOnce(t *testing.T) {
 	var st *hookStore
 	h := newWSHarness(t, func(o *tuning) {
@@ -38,12 +40,15 @@ func TestWebSocketGetsMessageFromBacklogAndLiveOnce(t *testing.T) {
 	})
 	seed := h.publish(t, chanPrivate, `"seed"`, 3600)
 
+	readHeld, releaseRead := st.gateRead()
+	t.Cleanup(releaseRead)
+	c := h.mustDial(t, wsTarget(t, chanPrivate, "mid="+seed.String()))
+	<-readHeld
 	held, release := st.gateStored()
 	t.Cleanup(release)
 	doneB := h.publishAsync(t, chanPrivate, `"B"`)
 	<-held
-
-	c := h.mustDial(t, wsTarget(t, chanPrivate, "mid="+seed.String()))
+	releaseRead()
 	next := func() []string {
 		_, data, err := read(t, c)
 		require.NoErrorf(t, err, "кадр обязан прийти")
@@ -99,20 +104,32 @@ func TestWebSocketSurvivesSlowHistoryRead(t *testing.T) {
 
 // Long-polling не отдаёт повторно сообщение своего курсора: B ушёл клиенту
 // докачкой раньше, чем был разослан, и следующий опрос с курсором B ждёт
-// нового, а не получает B ещё раз.
+// нового, а не получает B ещё раз. Первый опрос встаёт в реестр раньше
+// партии B и читает историю, когда B уже в ней; второй ждёт, пока партия B
+// разослана (ADR-0040), — курсор в множестве Seen остаётся второй мерой.
 func TestLongPollDoesNotRepeatCursorMessage(t *testing.T) {
 	h, st := hookHarness(t)
 	seed := h.publish(t, chanPrivate, `"seed"`, 3600)
 
+	readHeld, releaseRead := st.gateRead()
+	t.Cleanup(releaseRead)
+	first := make(chan *http.Response, 1)
+	target := subscribeTarget(t, chanPrivate, "mid="+seed.String())
+	go func() { first <- h.do(get(t, target)) }()
+	<-readHeld
 	held, release := st.gateStored()
 	t.Cleanup(release)
 	doneB := h.publishAsync(t, chanPrivate, `"B"`)
 	<-held
+	releaseRead()
 
-	got := frames(t, h.do(get(t, subscribeTarget(t, chanPrivate, "mid="+seed.String()))))
+	got := frames(t, <-first)
 	require.Equalf(t, []string{`"B"`}, bodies(got), "докачка отдаёт B, уже лежащий в истории")
 
-	done := h.subscriberRaw(t, channelID(t, chanPrivate), "mid="+got[len(got)-1].MID.String())
+	done := make(chan *http.Response, 1)
+	next := subscribeTargetRaw(channelID(t, chanPrivate), "mid="+got[len(got)-1].MID.String())
+	go func() { done <- h.do(get(t, next)) }()
+	giveRegistration(func() bool { return h.core.Hub().Channels() > 0 })
 	release()
 	require.NoErrorf(t, <-doneB, "публикация B обязана приниматься")
 	h.publishFast(t, chanPrivate, `"C"`)

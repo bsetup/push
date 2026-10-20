@@ -2,6 +2,7 @@ package push
 
 import (
 	"context"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -276,6 +277,34 @@ func (r *deliveryRig) subscribe(t *testing.T, cursor protocol.MessageID, got map
 	return sub
 }
 
+// await дожидается подписки, начатой subscribeAsync, и складывает её
+// докачку в got. Подписка с курсором ждёт партию, которую конвейер
+// исполняет сейчас (ADR-0040), поэтому тест, держащий партию на задвижке,
+// подписывается в своей горутине.
+func (r *deliveryRig) await(t *testing.T, pending <-chan subscribed, got map[string]bool) *Subscription {
+	t.Helper()
+	res := <-pending
+	require.NoErrorf(t, res.err, "подписка с курсором обязана проходить")
+	sub := res.sub
+	for _, m := range sub.Backlog {
+		got[m.GetBody()] = true
+	}
+	return sub
+}
+
+// giveRegistration даёт подписке, начатой subscribeAsync, встать в реестр:
+// подписка, не ждущая партии, встаёт сразу, а ждущая — не встанет, пока
+// партию держат, и тогда ожидание кончается по сроку. Больше в реестре этого
+// стенда никого нет.
+func (r *deliveryRig) giveRegistration() {
+	for deadline := time.Now().Add(200 * time.Millisecond); time.Now().Before(deadline); {
+		if r.core.Hub().Channels() > 0 {
+			return
+		}
+		runtime.Gosched()
+	}
+}
+
 // nextLive забирает очередное живое сообщение соединения или nil по истечении
 // limit.
 func nextLive(sub *Subscription, limit time.Duration) *pb.OutgoingMessage {
@@ -312,8 +341,10 @@ func TestCursorSubscriberGetsMessageWhoseWriteIsPending(t *testing.T) {
 	doneB := r.publishAsync(t, `"B"`)
 	<-held
 
-	sub := r.subscribe(t, cursorA, got)
+	pending := r.subscribeAsync(t, cursorA)
+	r.giveRegistration()
 	release()
+	sub := r.await(t, pending, got)
 	r.publish(t, `"C"`)
 	var last *pb.OutgoingMessage
 	for last == nil || last.GetBody() != `"C"` {
@@ -373,4 +404,65 @@ func TestMessageWithSmallerMidIsNotDeliveredAfterLargerOne(t *testing.T) {
 
 	require.Truef(t, got[`"A"`] && got[`"B"`],
 		"и A, и B лежат в истории и обязаны дойти до клиента; получено: %v", got)
+}
+
+// Партия становится видна в истории целиком, а расходится по сообщению: между
+// фиксацией и рассылкой её сообщения видны докачке (ADR-0040). Клиент
+// long-polling, прочитавший партию из истории, переподключается с курсором её
+// последнего mid, и его новая подписка не должна получить живьём начало той же
+// партии: mid меньше курсора — инверсия порядка, а для клиента — повтор. На
+// шаге 20 в этом окне стояло одно сообщение, и его покрывал курсор в
+// множестве Seen; у партии их несколько. Первая подписка читает историю, пока
+// партия видна, но не разослана (задвижки чтения и фиксации); вторая
+// подписка, вставшая в реестр раньше, чем рассылку отпустили, — это и есть
+// окно.
+func TestReconnectAfterReadingPartitionFromHistoryGetsNoEarlierLive(t *testing.T) {
+	r := newDeliveryRig(t)
+	got := map[string]bool{}
+
+	r.publish(t, `"seed"`)
+	r.waitStored(t, `"seed"`)
+	seed, err := r.core.LastID(context.Background(), testTenant(t), r.refs)
+	require.NoErrorf(t, err, "курсор после seed обязан читаться")
+
+	readHeld, releaseRead := r.store.gateRead()
+	t.Cleanup(releaseRead)
+	reading := r.subscribeAsync(t, seed)
+	<-readHeld
+
+	storedHeld, releaseStored := r.store.gateStored()
+	t.Cleanup(releaseStored)
+	done := make(chan error, 1)
+	req := PublishRequest{Tenant: testTenant(t), Trust: Trusted, Batch: batch(incoming(
+		message(`"A1"`, 3600, privateReceiver(t, chanPrivate)),
+		message(`"A2"`, 3600, privateReceiver(t, chanPrivate)),
+	))}
+	go func() { done <- r.send(req) }()
+	<-storedHeld
+
+	releaseRead()
+	first := r.await(t, reading, got)
+	require.Lenf(t, first.Backlog, 2, "партия видна докачке целиком ещё до рассылки")
+	r.core.Unsubscribe(first.Conn)
+	cursor := midOf(t, first.Backlog[1])
+
+	pending := r.subscribeAsync(t, cursor)
+	r.giveRegistration()
+	releaseStored()
+	require.NoErrorf(t, <-done, "публикация партии обязана приниматься")
+	second := r.await(t, pending, got)
+	t.Cleanup(func() { r.core.Unsubscribe(second.Conn) })
+
+	r.publish(t, `"B"`)
+	for {
+		m := nextLive(second, 2*time.Second)
+		require.NotNilf(t, m, "живое B обязано дойти до переподключившегося клиента")
+		if second.Seen(m) {
+			continue
+		}
+		require.Equalf(t, `"B"`, m.GetBody(),
+			"после курсора %s клиент обязан получить живьём B, а получил %s с mid %s — начало уже прочитанной партии",
+			cursor, m.GetBody(), midOf(t, m))
+		break
+	}
 }

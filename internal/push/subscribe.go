@@ -71,6 +71,11 @@ func (c *Core) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscripti
 	// каждый канал по разу (П4-08, ADR-0037).
 	refs := uniqueRefs(req.Refs)
 
+	if !req.Cursor.IsZero() {
+		if err := c.settle(ctx, req.Tenant.ID); err != nil {
+			return nil, fmt.Errorf("подписка с курсором %s ждала партию публикаций: %w", req.Cursor, err)
+		}
+	}
 	// Соединение встаёт в реестр раньше, чем читается история (I2,
 	// ADR-0039): сообщение, записанное после выборки, иначе разошлось бы,
 	// пока соединения в реестре ещё нет, и не досталось бы клиенту никак.
@@ -83,6 +88,37 @@ func (c *Core) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscripti
 	}
 	c.touch(ctx, req.Tenant.ID, refs)
 	return sub, nil
+}
+
+// settle ждёт, пока конвейер арендатора закончит партию, которую исполняет
+// сейчас (ADR-0040). Партия видна в истории целиком раньше, чем разослана, и
+// клиент, прочитавший её докачкой, переподключается с курсором её последнего
+// mid ещё до рассылки начала партии: подписка, вставшая в реестр в этом окне,
+// получила бы живьём mid меньше курсора — повтор и инверсию. Всё, что клиент
+// мог прочитать из истории до этого вызова, зафиксировано партией, которая
+// исполняется сейчас или уже закончена; следующая партия фиксируется позже и
+// несёт mid больше курсора. Подписке без курсора ждать нечего: истории она не
+// читала. Ожидание ограничено сроками операций конвейера и контекстом
+// подписки.
+func (c *Core) settle(ctx context.Context, tenantID string) error {
+	c.linesMu.Lock()
+	l := c.lines[tenantID]
+	c.linesMu.Unlock()
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	part, busy := l.part, l.busy
+	l.mu.Unlock()
+	if !busy || part == nil {
+		return nil
+	}
+	select {
+	case <-part:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // uniqueRefs — каналы подписки без повторов, в порядке первого появления.

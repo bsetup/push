@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -41,6 +42,8 @@ type hookStore struct {
 	storedHeld chan struct{}
 	holdSince  chan struct{}
 	sinceHeld  chan struct{}
+	holdRead   chan struct{}
+	readHeld   chan struct{}
 	committed  atomic.Int64
 
 	// lastRefs — каналы последнего вызова LastID.
@@ -66,10 +69,28 @@ func (s *hookStore) gateSince() (held <-chan struct{}, release func()) {
 	return entered, sync.OnceFunc(func() { close(hold) })
 }
 
+// gateRead задерживает следующее чтение истории до выборки: всё, что
+// зафиксируется за время задержки, в неё попадёт.
+func (s *hookStore) gateRead() (held <-chan struct{}, release func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	hold, entered := make(chan struct{}), make(chan struct{})
+	s.holdRead, s.readHeld = hold, entered
+	return entered, sync.OnceFunc(func() { close(hold) })
+}
+
 func (s *hookStore) Since(ctx context.Context, tenant string, rcpt []channel.Ref, cursor protocol.MessageID) ([]*pb.OutgoingMessage, error) {
+	s.mu.Lock()
+	hold, entered := s.holdRead, s.readHeld
+	s.holdRead, s.readHeld = nil, nil
+	s.mu.Unlock()
+	if hold != nil {
+		close(entered)
+		<-hold
+	}
 	msgs, err := s.Store.Since(ctx, tenant, rcpt, cursor)
 	s.mu.Lock()
-	hold, entered := s.holdSince, s.sinceHeld
+	hold, entered = s.holdSince, s.sinceHeld
 	s.holdSince, s.sinceHeld = nil, nil
 	s.mu.Unlock()
 	if hold != nil {
@@ -152,6 +173,19 @@ func (h *harness) publishAsync(t *testing.T, hexChannel, body string) <-chan err
 	return done
 }
 
+// giveRegistration даёт подписке с курсором встать в реестр: подписка, не
+// ждущая партии, встаёт сразу, а ждущая партию, которую тест держит на
+// задвижке, — не встанет, пока её не отпустят (ADR-0040); тогда ожидание
+// кончается по сроку.
+func giveRegistration(registered func() bool) {
+	for deadline := time.Now().Add(200 * time.Millisecond); time.Now().Before(deadline); {
+		if registered() {
+			return
+		}
+		runtime.Gosched()
+	}
+}
+
 func hookHarness(t *testing.T) (*harness, *hookStore) {
 	t.Helper()
 	var st *hookStore
@@ -184,7 +218,12 @@ func TestLongPollGetsMessageWhoseWriteIsPending(t *testing.T) {
 	doneB := h.publishAsync(t, chanPrivate, `"B"`)
 	<-held
 
-	done = h.subscriberRaw(t, channelID(t, chanPrivate), "mid="+cursor.String())
+	channels := h.core.Hub().Channels()
+	target := subscribeTargetRaw(channelID(t, chanPrivate), "mid="+cursor.String())
+	pending := make(chan *http.Response, 1)
+	go func() { pending <- h.do(get(t, target)) }()
+	done = pending
+	giveRegistration(func() bool { return h.core.Hub().Channels() > channels })
 	release()
 	require.NoErrorf(t, <-doneB, "публикация B обязана приниматься")
 	st.waitCommitted(t, before)
@@ -255,7 +294,7 @@ func TestWebSocketGetsMessageWhoseWriteIsPending(t *testing.T) {
 	<-held
 
 	c := h.mustDial(t, wsTarget(t, chanPrivate, "mid="+seed.String()))
-	h.awaitSubscribed(t, 1)
+	giveRegistration(func() bool { return h.core.Hub().Channels() > 0 })
 	release()
 	require.NoErrorf(t, <-doneB, "публикация B обязана приниматься")
 	st.waitCommitted(t, before)
