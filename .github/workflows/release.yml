@@ -1,0 +1,63 @@
+# Выпуск (шаг 25, ADR-0047): по тегу vX.Y.Z[-пре] — тот же make release, что
+# собирается локально: версия из тега, полный набор в dist/release/ —
+# бинари linux/amd64 и linux/arm64, четыре .deb (bookworm и trixie на обе
+# архитектуры), SBOM, THIRD_PARTY_LICENSES, архив OCI обеих платформ и
+# SHA256SUMS. Перед выкладкой — make audit и trivy по каждой платформе
+# образа; затем GitHub Release с набором и образ в ghcr.io — тем же архивом
+# OCI, а не пересборкой. Пререлиз (тег с «-») не получает тег latest.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      # Полная история: make release проверяет тег на HEAD и берёт из
+      # коммита SOURCE_DATE_EPOCH.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26.9"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: make audit
+        run: make audit
+      - name: make release
+        run: make release
+      - name: make scan/oci
+        run: make scan/oci OCI_ARCHIVE="dist/release/bsetup-pushd-${GITHUB_REF_NAME#v}-oci.tar"
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          flags=()
+          if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/release/* --verify-tag \
+            --title "bsetup-pushd $version" --generate-notes "${flags[@]}"
+      - name: ghcr.io
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          archive="oci-archive:dist/release/bsetup-pushd-$version-oci.tar:$version"
+          skopeo copy --all --dest-creds "$GITHUB_ACTOR:$GH_TOKEN" "$archive" "docker://$image:$version"
+          if [[ "$version" != *-* ]]; then
+            skopeo copy --all --dest-creds "$GITHUB_ACTOR:$GH_TOKEN" "$archive" "docker://$image:latest"
+          fi

@@ -46,6 +46,47 @@ jobs:
       - name: make test/nginx
         run: make test/nginx
 
+  # Поставка (шаг 25): lintian по пакетам и жизненный цикл .deb под systemd
+  # без сети на Debian 12 и 13 — установка, отказ без ключа, песочница и
+  # пробы, апгрейд с неизменным и изменённым conffile, remove, purge.
+  # Контейнеры поднимают сами цели (test/acceptance/*.sh) и убирают их с томами.
+  deb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26.9"
+      - name: make lint/deb
+        run: make lint/deb
+      - name: make test/deb
+        run: make test/deb
+
+  # Образ (шаг 25): сборка под платформу раннера, проверка запуском, trivy;
+  # затем архив OCI linux/amd64 и linux/arm64 — кросс-компиляцией, без
+  # эмуляции — и trivy по каждой платформе. Экспорт OCI нескольких платформ
+  # требует builder'а docker-container: его заводит setup-buildx-action.
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26.9"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: make package/docker
+        run: make package/docker
+      - name: make test/image
+        run: make test/image
+      - name: make scan/image
+        run: make scan/image
+      - name: make package/oci
+        run: make package/oci
+      - name: make scan/oci
+        run: make scan/oci
+
   backends:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

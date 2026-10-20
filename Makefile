@@ -137,6 +137,17 @@ licenses: ## пересобрать THIRD_PARTY_LICENSES go-licenses (нужна
 	GOBIN=$(TOOLS) go install github.com/google/go-licenses/v2@$(GO_LICENSES_VERSION)
 	go run ./scripts/licenses -tool $(TOOLS)/go-licenses -out THIRD_PARTY_LICENSES
 
+# SBOM выпуска — по платформе, без серийного номера и метки времени: SBOM
+# одного тега воспроизводим, как и остальной набор.
+.PHONY: sbom
+sbom: ## SBOM CycloneDX бинарей linux/amd64 и linux/arm64 в dist/ (cyclonedx-gomod; нужна сеть при установке)
+	GOBIN=$(TOOLS) go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@$(CYCLONEDX_VERSION)
+	@mkdir -p $(DIST)
+	@set -e; for arch in $(ARCHS); do \
+	  GOOS=linux GOARCH=$$arch CGO_ENABLED=0 $(TOOLS)/cyclonedx-gomod app -json -licenses -std \
+	    -noserial -notimestamp -main cmd/bsetup-pushd -output $(DIST)/bsetup-pushd-$(VERSION)-linux-$$arch.cdx.json; \
+	done
+
 .PHONY: lint/workflows
 lint/workflows: ## actionlint по .github/workflows
 	$(ACTIONLINT)
@@ -204,7 +215,8 @@ IMAGE_NAME    ?= ghcr.io/bsetup/push
 OCI_PLATFORMS ?= linux/amd64,linux/arm64
 OCI_ARCHIVE   ?= $(DIST)/bsetup-pushd-$(VERSION)-oci.tar
 CREATED        = $(shell date -u -d @$(SOURCE_DATE_EPOCH) +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r $(SOURCE_DATE_EPOCH) +%Y-%m-%dT%H:%M:%SZ)
-DOCKER_BUILD   = docker buildx build -f build/package/Dockerfile --provenance=false --sbom=false \
+DOCKER_BUILD_FLAGS ?=
+DOCKER_BUILD   = docker buildx build -f build/package/Dockerfile --provenance=false --sbom=false $(DOCKER_BUILD_FLAGS) \
 	--build-arg VERSION=$(VERSION) --build-arg REVISION=$(REVISION) --build-arg CREATED=$(CREATED) \
 	--build-arg SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)
 
