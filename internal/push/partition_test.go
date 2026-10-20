@@ -278,6 +278,9 @@ func (s *pickyStore) Commit(ctx context.Context, tn string, drafts []Draft) ([]p
 		return nil, ctx.Err()
 	case "!обрыв":
 		return nil, fmt.Errorf("%w: обрыв связи на фиксации", ErrUncertain)
+	case "!срок":
+		// Собственный срок драйвера, истёкший раньше срока операции ядра.
+		return nil, fmt.Errorf("срок соединения истёк: %w", context.DeadlineExceeded)
 	}
 	return s.fakeStore.Commit(ctx, tn, drafts)
 }
@@ -305,21 +308,29 @@ func TestTwoPoisonMessagesInARowDoNotTakeNeighbours(t *testing.T) {
 // Неизвестный исход посреди повтора — хранилище не отвечает: повтор
 // останавливается, сообщение с неизвестным исходом — unknown, а
 // неповторённый остаток — error (фиксации не было), с записью в журнале.
-// Исход приходит сразу, а не по сроку, — иначе повтор остановил бы и бюджет.
+// Исход приходит сразу, а не по сроку ядра, — иначе повтор остановил бы и
+// бюджет; и журнал называет причиной хранилище, а не бюджет, даже когда
+// драйвер отказал собственным сроком.
 func TestRetryStopsAtUnknownOutcome(t *testing.T) {
-	store := &pickyStore{fakeStore: newFakeStore()}
-	spy := &metricsSpy{}
-	sink := &logSink{}
-	core := newCore(t, Options{Store: store, StoreTimeout: time.Second, Metrics: spy, Logger: sink.logger()})
+	for _, body := range []string{"!обрыв", "!срок"} {
+		t.Run(body, func(t *testing.T) {
+			store := &pickyStore{fakeStore: newFakeStore()}
+			spy := &metricsSpy{}
+			sink := &logSink{}
+			core := newCore(t, Options{Store: store, StoreTimeout: time.Second, Metrics: spy, Logger: sink.logger()})
 
-	_, err := core.Publish(t.Context(), publishBodies(t, "a", "!обрыв", "b", "c"))
+			_, err := core.Publish(t.Context(), publishBodies(t, "a", body, "b", "c"))
 
-	require.Errorf(t, err, "ожидающий узнаёт об отказе")
-	assert.Equalf(t, []int{4, 1, 1}, store.attempts(), "после неизвестного исхода повтор не идёт дальше")
-	published, _, _, _ := spy.snapshot()
-	assert.Equalf(t, []string{PublishOK, PublishUnknown, PublishError, PublishError}, published,
-		"оборванное — unknown, неповторённый остаток — error")
-	assert.Containsf(t, sink.String(), "остановлен", "журнал называет остановку повтора")
+			require.Errorf(t, err, "ожидающий узнаёт об отказе")
+			assert.Equalf(t, []int{4, 1, 1}, store.attempts(), "после неизвестного исхода повтор не идёт дальше")
+			published, _, _, _ := spy.snapshot()
+			assert.Equalf(t, []string{PublishOK, PublishUnknown, PublishError, PublishError}, published,
+				"оборванное — unknown, неповторённый остаток — error")
+			assert.Containsf(t, sink.String(), "остановлен", "журнал называет остановку повтора")
+			assert.NotContainsf(t, sink.String(), "бюджет",
+				"повтор остановил неизвестный исход, а не бюджет: до конца бюджета %s было далеко", time.Second)
+		})
+	}
 }
 
 // Повтор по одному ограничен бюджетом времени — сроком операции хранилища на
@@ -355,20 +366,29 @@ func TestRetryFitsTimeBudget(t *testing.T) {
 // срок операции — для висящего хранилища это лишний срок у конвейера,
 // издателя и подписок с курсором.
 func TestRetryAttemptIsCappedByRemainingBudget(t *testing.T) {
-	const opTimeout = 200 * time.Millisecond
-	store := &pickyStore{fakeStore: newFakeStore(), slow: 150 * time.Millisecond}
+	// Бюджет кончается через opTimeout после начала повтора, а без потолка
+	// висящий повтор кончился бы через slow+opTimeout: порог — посередине,
+	// с запасом slow/2 в обе стороны.
+	const (
+		opTimeout = 400 * time.Millisecond
+		slow      = 300 * time.Millisecond
+		threshold = opTimeout + slow/2
+	)
+	store := &pickyStore{fakeStore: newFakeStore(), slow: slow}
 	spy := &metricsSpy{}
-	core := newCore(t, Options{Store: store, StoreTimeout: opTimeout, Metrics: spy})
+	sink := &logSink{}
+	core := newCore(t, Options{Store: store, StoreTimeout: opTimeout, Metrics: spy, Logger: sink.logger()})
 
 	start := time.Now()
 	_, err := core.Publish(t.Context(), publishBodies(t, "!долго", "!висит", "после"))
 	elapsed := time.Since(start)
 
 	require.Errorf(t, err, "ожидающий узнаёт об отказе")
-	assert.Lessf(t, elapsed, opTimeout+opTimeout*3/8,
+	assert.Lessf(t, elapsed, threshold,
 		"висящий повтор в конце бюджета обязан кончиться вместе с бюджетом %s, а не через полный срок операции: прошло %s",
 		opTimeout, elapsed)
 	published, _, _, _ := spy.snapshot()
 	assert.Equalf(t, []string{PublishError, PublishUnknown, PublishError}, published,
 		"медленный отказ — error, обрезанный бюджетом — unknown, остаток — error")
+	assert.Containsf(t, sink.String(), "бюджет", "повтор, обрезанный остатком бюджета, журнал называет исчерпанием бюджета")
 }

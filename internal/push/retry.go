@@ -1,6 +1,7 @@
 package push
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -51,9 +52,9 @@ func (c *Core) retry(tenantID string, items []item, cause error) {
 		case errors.Is(err, ErrUncertain):
 			c.unknown(tenantID, items[i:i+1], err)
 			reason := "исход фиксации неизвестен, хранилище не отвечает"
-			if c.storeTimeout <= 0 || limit < c.storeTimeout {
-				// Срок этому повтору поставил остаток бюджета, а не срок
-				// операции хранилища.
+			if errors.Is(err, context.DeadlineExceeded) && !time.Now().Before(deadline) {
+				// Повтор оборвал срок, и бюджет к этому моменту кончился:
+				// остановил его бюджет, а не отказ хранилища посреди срока.
 				reason = fmt.Sprintf("бюджет %s исчерпан на неизвестном исходе", budget)
 			}
 			if rest := items[i+1:]; len(rest) > 0 {
