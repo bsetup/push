@@ -527,7 +527,8 @@ volumes:
 | conffile | `/etc/logrotate.d/bsetup-pushd` | только для файлового sink, см. ниже |
 | пресеты | `/usr/share/bsetup-pushd/examples/*.toml` | справочные копии всех пресетов репозитория, включая `bitrix-env.toml` (FR-46): пресет целиком копируется на место conffile |
 | подавления lintian | `/usr/share/lintian/overrides/bsetup-pushd` | сознательные замечания `lintian` с причиной у каждого (§4.2) |
-| лицензия | `/usr/share/doc/bsetup-pushd/copyright` | текст MIT, дословная копия `LICENSE` |
+| лицензия | `/usr/share/doc/bsetup-pushd/copyright` | DEP-5: исходники bsetup-pushd — MIT, текст — дословная копия `LICENSE`; отсылка к лицензиям вкомпилированных модулей |
+| сторонние лицензии | `/usr/share/doc/bsetup-pushd/THIRD_PARTY_LICENSES` | тексты лицензий и уведомлений (NOTICE) стандартной библиотеки Go и каждого вкомпилированного модуля, для MPL-2.0 — ссылка на исходный код версии (`make licenses`) |
 | changelog | `/usr/share/doc/bsetup-pushd/changelog.Debian.gz` | версия и дистрибутив пакета |
 
 `Depends:` только `passwd` — из него `postinst` берёт `useradd`, — и больше ничего. Пакета `adduser`

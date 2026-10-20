@@ -1,5 +1,15 @@
-bsetup-pushd — совместимая замена push-сервера Bitrix (bx-push-server) на Go.
-
-Текст лицензии ниже приведён дословной копией файла LICENSE репозитория:
-второе изложение тех же условий разошлось бы с первым при первой же правке.
-
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: bsetup-pushd
+Upstream-Contact: Феликс Антуфьев <felix@etih.tech>
+Source: https://github.com/bsetup/push
+Comment: bsetup-pushd — совместимая замена push-сервера Bitrix
+ (bx-push-server) на Go.
+ .
+ Бинарь /usr/bin/bsetup-pushd статический: в него вкомпилированы
+ стандартная библиотека Go и модули Go под разрешительными лицензиями и
+ MPL-2.0. Их перечень с версиями, тексты лицензий, уведомления (NOTICE) и
+ ссылки на исходный код модулей под MPL-2.0 — в
+ /usr/share/doc/bsetup-pushd/THIRD_PARTY_LICENSES.
+ .
+ Текст MIT ниже — дословная копия файла LICENSE репозитория: второе
+ изложение тех же условий разошлось бы с первым при первой же правке.

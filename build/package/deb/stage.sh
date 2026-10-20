@@ -39,9 +39,24 @@ stage_tree() {
     install_file "$preset" "/usr/share/bsetup-pushd/examples/$(basename "$preset")" 0644
   done
 
+  # copyright — DEP-5: заголовок с отсылкой к лицензиям вкомпилированных
+  # модулей, абзац исходников bsetup-pushd и текст MIT из LICENSE в форме поля
+  # (отступ в пробел, пустая строка — «.»). Copyright берётся из LICENSE же.
+  local holder
+  holder=$(sed -n 's/^Copyright (c) //p' "$root/LICENSE" | head -1)
+  [ -n "$holder" ] || die "в LICENSE нет строки «Copyright (c) …»"
   mkdir -p "$tree/usr/share/doc/bsetup-pushd"
-  { cat "$pkg/deb/copyright.head"; cat "$root/LICENSE"; } > "$tree/usr/share/doc/bsetup-pushd/copyright"
+  {
+    cat "$pkg/deb/copyright.head"
+    printf '\nFiles: *\nCopyright: %s\nLicense: MIT\n\nLicense: MIT\n' "$holder"
+    sed -e 's/[[:space:]]*$//' -e 's/^$/./' -e 's/^/ /' "$root/LICENSE"
+  } > "$tree/usr/share/doc/bsetup-pushd/copyright"
   chmod 0644 "$tree/usr/share/doc/bsetup-pushd/copyright"
+
+  # Тексты лицензий всего, что вкомпилировано в бинарь (Б7), — файл,
+  # собранный make licenses. Не сжат, как и copyright: это юридические
+  # уведомления, и в образе без gzip их тоже читают как есть.
+  install_file "$root/THIRD_PARTY_LICENSES"         /usr/share/doc/bsetup-pushd/THIRD_PARTY_LICENSES 0644
 
   {
     echo "bsetup-pushd ($debversion) $dist; urgency=medium"

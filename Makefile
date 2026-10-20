@@ -47,6 +47,13 @@ BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.47.2
 GOVULNCHECK   := go run golang.org/x/vuln/cmd/govulncheck@v1.8.0
 ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
+# Инструменты выпуска (шаг 25) ставятся go install в bin/tools, а не зовутся
+# go run: анализ идёт под GOOS=linux, а go run собрал бы сам инструмент под
+# linux, и на macOS он не запустился бы.
+TOOLS               := $(abspath bin/tools)
+GO_LICENSES_VERSION := v2.0.1
+CYCLONEDX_VERSION   := v1.12.0
+
 .PHONY: help
 help: ## показать список целей
 	@awk 'BEGIN{FS=":.*?## "} /^[a-zA-Z_\/\-]+:.*?## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -124,6 +131,11 @@ audit: vet lint test filesize auditskips trace ## vet + lint + test + filesize +
 .PHONY: vuln
 vuln: ## govulncheck по известным уязвимостям (нужна сеть; в audit не входит)
 	$(GOVULNCHECK) ./...
+
+.PHONY: licenses
+licenses: ## пересобрать THIRD_PARTY_LICENSES go-licenses (нужна сеть): после любого изменения go.mod
+	GOBIN=$(TOOLS) go install github.com/google/go-licenses/v2@$(GO_LICENSES_VERSION)
+	go run ./scripts/licenses -tool $(TOOLS)/go-licenses -out THIRD_PARTY_LICENSES
 
 .PHONY: lint/workflows
 lint/workflows: ## actionlint по .github/workflows
