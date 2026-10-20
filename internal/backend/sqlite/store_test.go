@@ -3,6 +3,7 @@ package sqlite
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -18,6 +19,11 @@ func TestStoreSatisfiesPortContract(t *testing.T) {
 			Now:        o.Now,
 			MessageTTL: o.MessageTTL,
 			ChannelTTL: o.ChannelTTL,
+			// Контракт проверяет смысл, а не скорость: партия в 10 000 ссылок
+			// под -race при параллельном прогоне всего модуля (make
+			// test/backends, рядом нагрузка MySQL и PostgreSQL) однажды не
+			// уложилась в умолчание 5 с при 0,9 с в одиночку (шаг 23).
+			OpTimeout: 30 * time.Second,
 		})
 		require.NoErrorf(t, err, "хранилище sqlite обязано открываться на временном файле")
 		t.Cleanup(func() { require.NoError(t, st.Close()) })

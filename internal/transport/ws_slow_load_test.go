@@ -31,7 +31,9 @@ import (
 //	BSPUSH_LOAD_SLOW=2000 BSPUSH_LOAD_BUFFER=262144 make test/load
 //
 // Транспорт — net.Pipe: запись в него ждёт чтения, поэтому «медленный клиент»
-// здесь буквально медленный, без буферов ядра между ним и писателем.
+// здесь буквально медленный, без буферов ядра между ним и писателем. Куча
+// меряется у процесса целиком, поэтому сценарий идёт своим запуском go test:
+// остаток десяти тысяч соединений соседнего случая исказил бы замер.
 func TestSlowClientsKeepMemoryBounded(t *testing.T) {
 	const (
 		messages = 200
@@ -158,15 +160,16 @@ func TestSlowClientsKeepMemoryBounded(t *testing.T) {
 	sampled.Wait()
 
 	limit := uint64(float64(clients)*float64(buffer)*1.2) + 64<<20
+	peak := peakHeap.Load()
 	t.Logf("клиентов %d, буфер %s, сообщений %d по %s за %s", clients, mib(uint64(buffer)), messages, mib(body),
 		time.Since(start).Round(time.Millisecond))
-	t.Logf("куча: база %s, пик %s (предел %s); стеки: база %s, пик %s; RSS пиковый %s",
-		mib(base.HeapInuse), mib(peakHeap.Load()), mib(limit), mib(base.StackInuse), mib(peakStack.Load()), mib(peakRSS(t)))
+	t.Logf("куча процесса: с подключёнными клиентами %s, пик %s (предел %s); стеки: %s → %s; пиковый RSS %s",
+		mib(base.HeapInuse), mib(peak), mib(limit), mib(base.StackInuse), mib(peakStack.Load()), mib(peakRSS(t)))
 	t.Logf("закрыто переполнением или уходом: %d из %d", closed.Load(), clients)
 
-	assert.LessOrEqualf(t, peakHeap.Load(), limit,
-		"пик HeapInuse обязан укладываться в N × max_buffer_bytes × 1,2 + 64 МиБ = %s, вышло %s",
-		mib(limit), mib(peakHeap.Load()))
+	assert.LessOrEqualf(t, peak, limit,
+		"пик HeapInuse сценария обязан укладываться в N × max_buffer_bytes × 1,2 + 64 МиБ = %s, вышло %s",
+		mib(limit), mib(peak))
 }
 
 // loadPublication — доверенная публикация эфемерного сообщения в канал

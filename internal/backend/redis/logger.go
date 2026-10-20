@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 
 	goredis "github.com/redis/go-redis/v9"
 
@@ -20,12 +21,17 @@ import (
 // adoptLog ставит логгер библиотеки ровно один раз.
 var adoptLog sync.Once
 
+// libraryRepeats — прореживатель сообщений go-redis: один на процесс, как и
+// сам логгер библиотеки. Указателем, а не значением: тест заводит свежий, и
+// горутины клиентов соседних тестов читают его одновременно.
+var libraryRepeats atomic.Pointer[logrepeat.Repeats]
+
+func init() { libraryRepeats.Store(logrepeat.New(logrepeat.DefaultWindow, nil)) }
+
 // useProcessLog направляет сообщения go-redis в slog.Default() — в тот логгер,
 // который DI-корень делает логгером процесса (slog.SetDefault в app.Run).
 func useProcessLog() {
-	adoptLog.Do(func() {
-		goredis.SetLogger(libraryLog{repeats: logrepeat.New(logrepeat.DefaultWindow, nil)})
-	})
+	adoptLog.Do(func() { goredis.SetLogger(libraryLog{}) })
 }
 
 // libraryLog — логгер go-redis поверх slog. Уровень — warn: библиотека
@@ -33,14 +39,12 @@ func useProcessLog() {
 // ошибкой и пишется вызывающим. При недоступном Redis библиотека повторяет
 // одно и то же на каждую попытку подключения — записи прореживаются по строке
 // формата (logrepeat).
-type libraryLog struct {
-	repeats *logrepeat.Repeats
-}
+type libraryLog struct{}
 
-func (l libraryLog) Printf(ctx context.Context, format string, v ...any) {
+func (libraryLog) Printf(ctx context.Context, format string, v ...any) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	l.repeats.Log(ctx, slog.Default(), slog.LevelWarn, "go-redis/"+format, "сообщение go-redis",
+	libraryRepeats.Load().Log(ctx, slog.Default(), slog.LevelWarn, "go-redis/"+format, "сообщение go-redis",
 		slog.String("message", fmt.Sprintf(format, v...)))
 }

@@ -83,7 +83,7 @@ Makefile через `awk`).
 | `make test` | `go test -race -count=1 -shuffle=on ./...` — порядок тестов внутри пакета случаен на каждом прогоне, и зависимость одного теста от состояния, оставленного другим, всплывает сразу; зерно печатается в выводе (`-test.shuffle N`) и повторяет порядок |
 | `make test/cover` | `go test -race -coverprofile=cover.out ./...`, затем `go tool cover -html=cover.out` — без `-count=1`, то есть в отличие от `make test` покрытие может браться из кеша тестов |
 | `make test/backends` | `go test -race -count=1 -tags backends ./...` — драйверы и их проводка против живых redis/mysql/postgres, нужны DSN в окружении (§5); пакеты идут параллельно, как и в `make test` |
-| `make test/load` | `go test -count=1 -tags load -timeout 30m -run TestWebSocketHoldsManyConnections -v ./internal/transport/` — нагрузочный сценарий WebSocket (NFR-23), §5 |
+| `make test/load` | два запуска `go test -count=1 -tags load -timeout 30m -v ./internal/transport/`: `TestWebSocketHoldsManyConnections` — нагрузочный сценарий WebSocket (NFR-23, куча, стеки и RSS на соединение), и отдельным процессом `TestSlowClientsKeepMemoryBounded` — тысяча медленных клиентов на `pipe` против предела `N × max_buffer_bytes × 1,2 + 64 МиБ` (NFR-26, ADR-0043), §5 |
 | `make test/nginx` | `bash test/nginx/run.sh` — граница доверия через nginx с конфигом из `deployment.md` §5 в контейнере (нужен Docker), §11 |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` через `go run`, конфиг `.golangci.yml` |
@@ -404,6 +404,8 @@ Redis идёт без общей транзакции, и это основно�
 |---|---|---|
 | `BSPUSH_LOAD_CONNS` | `10000` | сколько одновременных соединений поднять |
 | `BSPUSH_LOAD_TRANSPORT` | `tcp` | `tcp` — настоящие сокеты петли; `pipe` — соединения в памяти процесса (`net.Pipe`) |
+| `BSPUSH_LOAD_SLOW` | `1000` | сколько медленных клиентов поднимает `TestSlowClientsKeepMemoryBounded` (транспорт у него всегда `pipe`) |
+| `BSPUSH_LOAD_BUFFER` | `131072` | `max_buffer_bytes` этого сценария, байт |
 
 Транспорт `tcp` честнее — он проходит весь путь через ядро, — но упирается в два предела ОС, и оба
 не про сервер, а про то, что клиент живёт в том же процессе. Первый: диапазон эфемерных портов

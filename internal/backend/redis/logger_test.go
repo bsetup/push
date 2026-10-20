@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"bsetup-push/internal/logrepeat"
 )
 
 // lockedBuffer — журнал случая: go-redis пишет из своих горутин.
@@ -36,6 +38,10 @@ func (b *lockedBuffer) String() string {
 // живой Redis для него не нужен.
 func TestLibraryMessagesGoToProcessLog(t *testing.T) {
 	var out lockedBuffer
+	// Прореживатель свежий: соседние тесты пакета (за тегом backends) уже
+	// подключались к закрытым портам, и запись той же строки формата в
+	// пределах окна была бы законно подавлена.
+	libraryRepeats.Store(logrepeat.New(logrepeat.DefaultWindow, nil))
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&out, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
