@@ -3,14 +3,17 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"bsetup-push/internal/backend/sqldb"
 	"bsetup-push/internal/backend/sqlite"
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol/pb"
@@ -91,7 +94,10 @@ func TestInspectAnswersIdenticallyOnDifferentDrivers(t *testing.T) {
 // совпасть дословно, вплоть до формулировки «последний mid: нет».
 func TestInspectAnswersIdenticallyOnMemoryAndFileStore(t *testing.T) {
 	memoryOut := inspectStore(t, `driver = "memory"`, "")
-	sqliteOut := inspectStore(t, `driver = "sqlite"`, filepath.Join(t.TempDir(), "push.db"))
+	// Базу заводит сервер: inspect только читает (ADR-0041).
+	dbPath := filepath.Join(t.TempDir(), "push.db")
+	seedSQLite(t, dbPath)
+	sqliteOut := inspectStore(t, `driver = "sqlite"`, dbPath)
 
 	require.Equalf(t, memoryOut, sqliteOut,
 		"ответ на пустом канале обязан не зависеть от драйвера хранилища:\n%s\n---\n%s", memoryOut, sqliteOut)
@@ -136,6 +142,11 @@ func inspectOn(t *testing.T, presenceDriver, presenceDSN, body string) string {
 	dsn := ""
 	if presenceDSN != "" {
 		dsn = fmt.Sprintf("dsn = %q", presenceDSN)
+		// Реестр присутствия на файле заводит сервер: inspect только читает
+		// (ADR-0041).
+		pr, err := sqldb.NewPresence(t.Context(), sqldb.PresenceOptions{DSN: presenceDSN})
+		require.NoErrorf(t, err, "завести реестр присутствия")
+		require.NoErrorf(t, pr.Close(), "закрыть реестр присутствия")
 	}
 	path := writeConfig(t, fmt.Sprintf(`
 [server]
@@ -212,5 +223,31 @@ func TestNoTenantMutationSubcommands(t *testing.T) {
 		code := run([]string{name}, &out, &errOut)
 
 		require.NotZerof(t, code, "подкоманды %q не должно существовать", name)
+	}
+}
+
+// Критерий шага 22: inspect на несуществующем пути к базе — ненулевой код и ни
+// одного созданного файла или каталога (П8-05). Конфигурации — враждебные
+// ins.toml и ins2.toml аудита с путём, перенесённым во временный каталог.
+func TestInspectOnMissingDatabaseFailsAndCreatesNothing(t *testing.T) {
+	for _, name := range []string{"ins.toml", "ins2.toml"} {
+		t.Run(name, func(t *testing.T) {
+			src, err := os.ReadFile(filepath.Join("..", "..", "internal", "config", "testdata", "hostile", name))
+			require.NoErrorf(t, err, "враждебная конфигурация %s", name)
+			work := t.TempDir()
+			dsn := regexp.MustCompile(`dsn="([^"]+)"`).FindSubmatch(src)
+			require.NotNilf(t, dsn, "в %s обязан быть store.dsn", name)
+			cfg := strings.Replace(string(src), string(dsn[1]), filepath.Join(work, string(dsn[1])), 1)
+			path := writeConfig(t, cfg)
+			var out, errOut bytes.Buffer
+
+			code := run([]string{"inspect", "-config", path, "-tenant", "default", "-channel", cliPriv, "-history"}, &out, &errOut)
+
+			require.NotZerof(t, code, "inspect без базы обязан отказывать, stdout: %q", out.String())
+			assert.Containsf(t, errOut.String(), "не создаёт", "отказ обязан объяснять, почему базы нет: %q", errOut.String())
+			entries, err := os.ReadDir(work)
+			require.NoError(t, err)
+			assert.Emptyf(t, entries, "inspect не создаёт ни файла, ни каталога: %v", entries)
+		})
 	}
 }

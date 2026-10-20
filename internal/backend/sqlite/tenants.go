@@ -34,3 +34,9 @@ var tenantSchema = []string{
 func EnsureTenantSchema(ctx context.Context, db *sql.DB) error {
 	return Migrate(ctx, db, componentTenants, [][]string{tenantSchema})
 }
+
+// CheckTenantSchema сверяет версию схемы арендаторов, ничего не меняя:
+// открытие базы на чтение таблицу не заводит (ADR-0041).
+func CheckTenantSchema(ctx context.Context, db *sql.DB) error {
+	return CheckVersion(ctx, db, componentTenants, [][]string{tenantSchema})
+}

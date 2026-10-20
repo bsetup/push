@@ -59,6 +59,12 @@ type driverDeps struct {
 	Metrics *stats.Metrics
 
 	Logger *slog.Logger
+
+	// ReadOnly — драйверы только на чтение: так их открывает inspect
+	// (ADR-0041). Файл SQLite не создаётся, схема не мигрирует, а лишь
+	// сверяется. Драйверы memory и redis флаг не читают: заводить у них
+	// нечего.
+	ReadOnly bool
 }
 
 // factory — конструктор драйвера одного порта. Тип общий для трёх таблиц:
@@ -83,6 +89,7 @@ var (
 				ChannelTTL:   deps.Limits.ChannelTTL.Duration(),
 				OpTimeout:    cfg.OpTimeout.Duration(),
 				MaxOpenConns: cfg.MaxOpenConns,
+				ReadOnly:     deps.ReadOnly,
 				Logger:       deps.Logger,
 			})
 		},
@@ -150,6 +157,7 @@ var (
 				OnlineDelta:  deps.Limits.OnlineDelta.Duration(),
 				OpTimeout:    cfg.OpTimeout.Duration(),
 				MaxOpenConns: cfg.MaxOpenConns,
+				ReadOnly:     deps.ReadOnly,
 				Logger:       deps.Logger,
 			})
 		},
@@ -168,6 +176,7 @@ func sqlStore(driver string) factory[store] {
 			ChannelTTL:   deps.Limits.ChannelTTL.Duration(),
 			OpTimeout:    cfg.OpTimeout.Duration(),
 			MaxOpenConns: cfg.MaxOpenConns,
+			ReadOnly:     deps.ReadOnly,
 			Logger:       deps.Logger,
 		})
 	}

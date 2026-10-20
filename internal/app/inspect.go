@@ -22,7 +22,9 @@ import (
 //
 // Изменять состояние inspect не умеет: из портов вызываются только читающие
 // методы, запись процесса в реестр присутствия не публикуется, сборщик мусора
-// не запускается, слушатели не открываются.
+// не запускается, слушатели не открываются. Драйверы и база арендаторов
+// открываются только на чтение (ADR-0041): файл SQLite, которого нет, не
+// создаётся, схема не мигрирует.
 
 // InspectOptions — что показать и куда написать.
 type InspectOptions struct {
@@ -74,7 +76,7 @@ func Inspect(ctx context.Context, cfg config.Config, o InspectOptions) error {
 	// Реестр арендаторов собирается из тех же источников, что и у рантайма:
 	// арендатор, заведённый строкой в таблице БД, обязан быть виден наравне с
 	// записанным в [[tenant]] (FR-50).
-	tenants, closeTenants, err := loadTenants(ctx, cfg)
+	tenants, closeTenants, err := loadTenants(ctx, cfg, readOnly)
 	if err != nil {
 		return err
 	}
@@ -182,7 +184,7 @@ func (o InspectOptions) open(ctx context.Context, cfg config.Config, logger *slo
 	// Метрики drivers собирает, потому что их требует общая подпись фабрик;
 	// реестр здесь свой и никуда не отдаётся — эта запись процесса живёт
 	// столько же, сколько сама команда.
-	deps := driverDeps{Limits: cfg.Limits, Metrics: stats.NewMetrics(), Logger: logger}
+	deps := driverDeps{Limits: cfg.Limits, Metrics: stats.NewMetrics(), Logger: logger, ReadOnly: true}
 
 	if len(o.Channel) > 0 || o.Processes {
 		if drivers.presence, err = build(ctx, "presence", presenceFactories, cfg.Presence, deps); err != nil {

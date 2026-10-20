@@ -41,6 +41,9 @@ type StoreOptions struct {
 	OpTimeout    time.Duration
 	MaxOpenConns int
 
+	// ReadOnly — хранилище только на чтение (inspect, ADR-0041).
+	ReadOnly bool
+
 	// Now подменяет часы хранилища. В бою поле пусто: секунду для mid выдаёт
 	// сама СУБД внутри атомарной операции (ADR-0002), а протухание и горизонты
 	// сборщика мусора считаются по часам процесса. Задаётся только там, где
@@ -87,7 +90,7 @@ type Store struct {
 
 // NewStore открывает подключение и приводит схему к актуальной.
 func NewStore(ctx context.Context, o StoreOptions) (*Store, error) {
-	db, err := openPool(ctx, o.Driver, o.DSN, Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns})
+	db, err := openPool(ctx, o.Driver, o.DSN, Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns, ReadOnly: o.ReadOnly})
 	if err != nil {
 		return nil, err
 	}

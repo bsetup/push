@@ -109,7 +109,7 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		BusTimeout:   cfg.Bus.OpTimeout.Duration(),
 	})
 
-	tenants, closeTenants, err := loadTenants(ctx, cfg)
+	tenants, closeTenants, err := loadTenants(ctx, cfg, readWrite)
 	if err != nil {
 		return err
 	}

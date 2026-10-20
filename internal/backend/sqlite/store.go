@@ -35,6 +35,11 @@ type Options struct {
 	OpTimeout    time.Duration
 	MaxOpenConns int
 
+	// ReadOnly открывает существующую базу только на чтение — для inspect
+	// (ADR-0041): без создания файла и каталога, без миграции и пробной
+	// записи.
+	ReadOnly bool
+
 	Now    func() time.Time
 	Logger *slog.Logger
 }
@@ -62,16 +67,28 @@ type Store struct {
 // не сервер, который отвечает /readyz и теряет каждую публикацию (П5-10).
 // Недоступности, от которой процесс стоило бы ждать, у локального файла не
 // бывает: любой отказ здесь — неработоспособная конфигурация (ADR-0035).
+//
+// С o.ReadOnly база только читается (ADR-0041): существующий файл, схема
+// нужной версии, никаких изменений ни в файле, ни рядом с ним.
 func NewStore(ctx context.Context, dsn string, o Options) (*Store, error) {
 	check, dsn, err := integrityMode(dsn)
 	if err != nil {
 		return nil, err
 	}
-	db, err := Open(ctx, dsn, Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns})
-	if err != nil {
-		return nil, err
+	pool := Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns}
+	var db *sql.DB
+	if o.ReadOnly {
+		if db, err = OpenReadOnly(ctx, dsn, pool); err != nil {
+			return nil, err
+		}
+		err = CheckVersion(ctx, db, componentStore, storeSteps)
+	} else {
+		if db, err = Open(ctx, dsn, pool); err != nil {
+			return nil, err
+		}
+		err = prepare(ctx, db, dsn, check)
 	}
-	if err := prepare(ctx, db, dsn, check); err != nil {
+	if err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -79,7 +96,7 @@ func NewStore(ctx context.Context, dsn string, o Options) (*Store, error) {
 	s := &Store{
 		db:         db,
 		writer:     make(chan struct{}, 1),
-		pool:       Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns}.withDefaults(),
+		pool:       pool.withDefaults(),
 		now:        o.Now,
 		messageTTL: o.MessageTTL,
 		channelTTL: o.ChannelTTL,

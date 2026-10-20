@@ -19,9 +19,13 @@ import (
 // ключи у presence). Без них одна зависшая строка счётчика держала бы каждую
 // публикацию без срока, а пул открывал бы по соединению на публикацию — до
 // «Too many connections» у портала на той же СУБД (П5-02).
+//
+// ReadOnly — подключение только на чтение (inspect, ADR-0041): файл SQLite
+// открывается без создания, схема не мигрирует, а лишь сверяется по версии.
 type Pool struct {
 	OpTimeout    time.Duration
 	MaxOpenConns int
+	ReadOnly     bool
 }
 
 const (
@@ -76,6 +80,12 @@ func connect(ctx context.Context, d *dialect, dsn string, p Pool) (*sql.DB, erro
 		db, err = mysqlPool(dsn, p)
 	case DriverPostgres:
 		db, err = postgresPool(dsn, p)
+	case DriverSQLite:
+		if p.ReadOnly {
+			db, err = sqlite.OpenReadOnly(ctx, dsn, sqlite.Pool{OpTimeout: p.OpTimeout, MaxOpenConns: p.MaxOpenConns})
+			break
+		}
+		fallthrough
 	default:
 		// Параметры, без которых SQLite ведёт себя неверно под нагрузкой (WAL,
 		// busy_timeout, immediate-транзакции), подставляет драйвер sqlite —

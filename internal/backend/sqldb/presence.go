@@ -41,6 +41,9 @@ type PresenceOptions struct {
 	OpTimeout    time.Duration
 	MaxOpenConns int
 
+	// ReadOnly — присутствие только на чтение (inspect, ADR-0041).
+	ReadOnly bool
+
 	// Now — часы драйвера. Вынесены полем потому, что протухание метки иначе
 	// проверялось бы двухминутным ожиданием.
 	Now func() time.Time
@@ -74,7 +77,7 @@ type Presence struct {
 
 // NewPresence открывает подключение и приводит схему к актуальной.
 func NewPresence(ctx context.Context, o PresenceOptions) (*Presence, error) {
-	db, err := openPool(ctx, Dialect(o.DSN), o.DSN, Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns})
+	db, err := openPool(ctx, Dialect(o.DSN), o.DSN, Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns, ReadOnly: o.ReadOnly})
 	if err != nil {
 		return nil, err
 	}

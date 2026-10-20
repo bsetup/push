@@ -85,7 +85,8 @@ func (g *gate) start(ctx context.Context, port string, log *slog.Logger) error {
 	return nil
 }
 
-// prepareDB — работы старта на сетевой СУБД: связь, затем схема компонента.
+// prepareDB — работы старта на сетевой СУБД: связь, затем схема компонента;
+// у подключения на чтение схема не мигрирует, а только сверяется (ADR-0041).
 // Отказ связи — недоступность; отказ миграции — неработоспособная
 // конфигурация, если это права или схема новее программы, и недоступность в
 // остальных случаях (обрыв, срок ожидания блокировки миграции). У файла SQLite
@@ -101,6 +102,14 @@ func prepareDB(db *DB, component string, steps [][]string) func(ctx context.Cont
 				return &refusal{err}
 			}
 			return err
+		}
+		if db.pool.ReadOnly {
+			// Связь есть, и ответ о схеме сам не изменится, пока не
+			// стартует serve: любой отказ сверки — отказ конфигурации.
+			if err = checkVersion(ctx, db, component, steps); err != nil {
+				return &refusal{err}
+			}
+			return nil
 		}
 		err = migrate(ctx, db, component, steps)
 		if err != nil && (db.d.name == DriverSQLite || db.d.denied(err) || errors.Is(err, sqlite.ErrSchemaNewer)) {

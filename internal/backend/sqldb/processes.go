@@ -81,7 +81,11 @@ func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("чтение записей процессов: %w", err)
 	}
-	p.forget(ctx, dead)
+	// Подключение на чтение мёртвых не вычищает: inspect ничего не меняет
+	// (ADR-0041), а запись мёртвой и останется до уборки сервером.
+	if !p.db.pool.ReadOnly {
+		p.forget(ctx, dead)
+	}
 
 	// Порядок — по uid: у выдачи /server-stat/ порядок контрактом не задан, а
 	// устойчивый ответ читать и сравнивать проще, чем случайный.

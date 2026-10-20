@@ -70,6 +70,14 @@ func seedStore(t *testing.T, dbPath, tenantID string, rcpt []channel.Ref, bodies
 	return ids
 }
 
+// serverCreated заводит пустую базу хранилища тем же драйвером, что и
+// рантайм: inspect базу не создаёт, а только читает (ADR-0041).
+func serverCreated(t *testing.T, dbPath string) string {
+	t.Helper()
+	seedStore(t, dbPath, "default", nil)
+	return dbPath
+}
+
 func privateRef(t *testing.T, hexID string) []channel.Ref {
 	t.Helper()
 	id, err := channel.ParseID(hexID)
@@ -107,7 +115,7 @@ func TestInspectShowsChannelPresenceAndLastMessageID(t *testing.T) {
 // Пустая история — это ответ, а не отсутствие ответа: «сообщения не было» и
 // «канал не спрашивали» обязаны различаться в выводе.
 func TestInspectShowsEmptyChannelExplicitly(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "push.db")
+	dbPath := serverCreated(t, filepath.Join(t.TempDir(), "push.db"))
 	var out bytes.Buffer
 
 	err := Inspect(t.Context(), storeConfig(t, dbPath), InspectOptions{
@@ -189,7 +197,7 @@ func TestInspectRejectsMalformedChannelID(t *testing.T) {
 // [[listener]] и observability.address он не занимает, иначе диагностику
 // нельзя было бы запустить на машине с работающим процессом.
 func TestInspectOpensNoListeners(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "push.db")
+	dbPath := serverCreated(t, filepath.Join(t.TempDir(), "push.db"))
 	cfg := inspectConfig(t, fmt.Sprintf(`
 [server]
 mode = "standalone"
@@ -259,7 +267,7 @@ func openPresence(t *testing.T, presencePath string) *sqldb.Presence {
 // чего смотрят -presence.
 func TestInspectShowsPresenceOfEachChannelPart(t *testing.T) {
 	dir := t.TempDir()
-	dbPath, presencePath := filepath.Join(dir, "push.db"), filepath.Join(dir, "presence.db")
+	dbPath, presencePath := serverCreated(t, filepath.Join(dir, "push.db")), filepath.Join(dir, "presence.db")
 	priv, err := channel.ParseID(inspectPriv)
 	require.NoErrorf(t, err, "разбор приватного канала")
 	pub, err := channel.ParseID(inspectPub)
@@ -283,7 +291,7 @@ func TestInspectShowsPresenceOfEachChannelPart(t *testing.T) {
 // означать отсутствие метки, а не отсутствие вопроса.
 func TestInspectSummaryShowsOnlineChannel(t *testing.T) {
 	dir := t.TempDir()
-	dbPath, presencePath := filepath.Join(dir, "push.db"), filepath.Join(dir, "presence.db")
+	dbPath, presencePath := serverCreated(t, filepath.Join(dir, "push.db")), filepath.Join(dir, "presence.db")
 	require.NoErrorf(t, openPresence(t, presencePath).Touch(t.Context(), "default",
 		privateRef(t, inspectPriv)), "поставить метку присутствия")
 	var out bytes.Buffer
@@ -301,7 +309,7 @@ func TestInspectSummaryShowsOnlineChannel(t *testing.T) {
 // от обхода карты, и два запуска подряд иначе не сравнить между собой.
 func TestInspectSortsProcessesByUID(t *testing.T) {
 	dir := t.TempDir()
-	dbPath, presencePath := filepath.Join(dir, "push.db"), filepath.Join(dir, "presence.db")
+	dbPath, presencePath := serverCreated(t, filepath.Join(dir, "push.db")), filepath.Join(dir, "presence.db")
 	pr := openPresence(t, presencePath)
 	for _, uid := range []string{"я-узел", "а-узел"} {
 		require.NoErrorf(t, pr.PublishStats(t.Context(), push.ProcessStats{UID: uid, At: time.Now()}),
@@ -325,7 +333,7 @@ func TestInspectSortsProcessesByUID(t *testing.T) {
 // локальной машины, без похода через nginx.
 func TestInspectShowsLiveProcesses(t *testing.T) {
 	dir := t.TempDir()
-	dbPath, presencePath := filepath.Join(dir, "push.db"), filepath.Join(dir, "presence.db")
+	dbPath, presencePath := serverCreated(t, filepath.Join(dir, "push.db")), filepath.Join(dir, "presence.db")
 	require.NoErrorf(t, openPresence(t, presencePath).PublishStats(t.Context(), push.ProcessStats{
 		UID: "узел-1-42-ab", PID: 42, At: time.Now(), Version: "тест", Channels: 3, Websockets: 2, Pollings: 1,
 	}), "опубликовать запись процесса")
@@ -347,7 +355,7 @@ func TestInspectShowsLiveProcesses(t *testing.T) {
 // которого нет.
 func TestInspectDoesNotRegisterItselfAmongProcesses(t *testing.T) {
 	dir := t.TempDir()
-	dbPath, presencePath := filepath.Join(dir, "push.db"), filepath.Join(dir, "presence.db")
+	dbPath, presencePath := serverCreated(t, filepath.Join(dir, "push.db")), filepath.Join(dir, "presence.db")
 	openPresence(t, presencePath) // реестр заводится, но пуст
 	var out bytes.Buffer
 

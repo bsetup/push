@@ -27,7 +27,7 @@ const tenantsOpReload = "reload"
 // Второе возвращаемое значение закрывает подключение к базе арендаторов, если
 // оно открывалось: у источника-конфига закрывать нечего, и вызывающему коду
 // незачем про это знать.
-func loadTenants(ctx context.Context, cfg config.Config) (*tenant.Registry, func(*slog.Logger), error) {
+func loadTenants(ctx context.Context, cfg config.Config, access dbAccess) (*tenant.Registry, func(*slog.Logger), error) {
 	var (
 		sources []tenant.Source
 		closeDB = func(*slog.Logger) {}
@@ -38,7 +38,7 @@ func loadTenants(ctx context.Context, cfg config.Config) (*tenant.Registry, func
 		sources = append(sources, tenant.NewConfigSource(cfg.TenantList))
 	}
 	if cfg.Tenants.Source != config.TenantSourceConfig {
-		db, err := openTenantDB(ctx, cfg.Tenants.DSN)
+		db, err := openTenantDB(ctx, cfg.Tenants.DSN, access)
 		if err != nil {
 			return nil, nil, fmt.Errorf("арендаторы: %w", err)
 		}
@@ -58,28 +58,45 @@ func loadTenants(ctx context.Context, cfg config.Config) (*tenant.Registry, func
 	return registry, closeDB, nil
 }
 
-// openTenantDB открывает базу арендаторов и приводит таблицу к схеме. Путь к
-// файлу обслуживает драйвер sqlite, сетевые адреса — sqldb: DDL диалектно
-// зависим и принадлежит драйверу, а запрос к таблице у всех общий
-// (docs/configuration.md §5).
-func openTenantDB(ctx context.Context, dsn string) (*sql.DB, error) {
+// dbAccess — как открывается база арендаторов: рантайм заводит таблицу сам,
+// inspect только читает (ADR-0041).
+type dbAccess bool
+
+const (
+	readWrite dbAccess = false
+	readOnly  dbAccess = true
+)
+
+// openTenantDB открывает базу арендаторов и приводит таблицу к схеме — или, на
+// чтение, только сверяет её версию. Путь к файлу обслуживает драйвер sqlite,
+// сетевые адреса — sqldb: DDL диалектно зависим и принадлежит драйверу, а
+// запрос к таблице у всех общий (docs/configuration.md §5).
+func openTenantDB(ctx context.Context, dsn string, access dbAccess) (*sql.DB, error) {
 	if sqldb.Dialect(dsn) == sqldb.DriverSQLite {
-		db, err := sqlite.Open(ctx, dsn, sqlite.Pool{})
+		open, ensure := sqlite.Open, sqlite.EnsureTenantSchema
+		if access == readOnly {
+			open, ensure = sqlite.OpenReadOnly, sqlite.CheckTenantSchema
+		}
+		db, err := open(ctx, dsn, sqlite.Pool{})
 		if err != nil {
 			return nil, err
 		}
-		if err := sqlite.EnsureTenantSchema(ctx, db); err != nil {
+		if err := ensure(ctx, db); err != nil {
 			_ = db.Close()
 			return nil, err
 		}
 		return db, nil
 	}
 
-	handle, err := sqldb.Open(ctx, sqldb.Dialect(dsn), dsn, sqldb.Pool{})
+	ensure := sqldb.EnsureTenantSchema
+	if access == readOnly {
+		ensure = sqldb.CheckTenantSchema
+	}
+	handle, err := sqldb.Open(ctx, sqldb.Dialect(dsn), dsn, sqldb.Pool{ReadOnly: bool(access)})
 	if err != nil {
 		return nil, err
 	}
-	if err := sqldb.EnsureTenantSchema(ctx, handle); err != nil {
+	if err := ensure(ctx, handle); err != nil {
 		_ = handle.Close()
 		return nil, err
 	}

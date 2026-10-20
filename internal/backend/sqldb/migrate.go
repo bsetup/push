@@ -99,6 +99,28 @@ func migrate(ctx context.Context, db *DB, component string, steps [][]string) er
 	})
 }
 
+// checkVersion сверяет версию схемы компонента с программой, ничего не
+// меняя: подключение на чтение (inspect, ADR-0041) схему не заводит и не
+// мигрирует — это работа serve.
+func checkVersion(ctx context.Context, db *DB, component string, steps [][]string) error {
+	if db.d.name == DriverSQLite {
+		return sqlite.CheckVersion(ctx, db.DB, component, steps)
+	}
+	want := len(steps)
+	v, err := readVersion(ctx, db.DB, db.d, component)
+	switch {
+	case err != nil:
+		return fmt.Errorf("sqldb: схема %s (%s) не заведена — подключение на чтение её не заводит, это делает serve: %w",
+			component, db.d.name, err)
+	case v > want:
+		return sqlite.NewerSchema(component, v, want)
+	case v < want:
+		return fmt.Errorf("sqldb: схема %s (%s) версии %d, а программа ждёт %d — миграцию делает serve, "+
+			"подключение на чтение схему не меняет", component, db.d.name, v, want)
+	}
+	return nil
+}
+
 // writeVersion записывает версию компонента одним выражением: две команды
 // подряд у MySQL — два автокоммита, и обрыв между ними терял бы запись.
 func writeVersion(ctx context.Context, c conn, d *dialect, component string, version int) error {

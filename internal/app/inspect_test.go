@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -186,8 +187,7 @@ dsn = %q
 func TestInspectListsTenantsWithoutOpeningStore(t *testing.T) {
 	var out bytes.Buffer
 	// Адрес хранилища — каталог: открыть его как базу нельзя, и открытие
-	// провалилось бы явно. Несуществующий путь для этого не годится — файл
-	// базы драйвер создаёт сам.
+	// провалилось бы явно.
 	cfg := inspectConfig(t, fmt.Sprintf(`
 [server]
 mode = "standalone"
@@ -219,4 +219,51 @@ driver = "memory"
 
 	require.NoErrorf(t, err, "список арендаторов обязан отдаваться и на неявном default")
 	assert.Containsf(t, out.String(), "default", "неявный арендатор обязан быть в списке: %q", out.String())
+}
+
+// inspect только читает (ADR-0041): базы SQLite, которой ещё нет, он не
+// заводит — ни файла, ни каталога, ни схемы, — а отказывает с объяснением
+// (П8-05). Запуск от root до первого старта сервиса иначе оставлял бы
+// принадлежащую root базу, которую сервис не открыл бы (П8-14).
+func TestInspectCreatesNothingWhereDatabaseIsMissing(t *testing.T) {
+	cases := map[string]struct {
+		section string
+		opts    InspectOptions
+	}{
+		"хранилище sqlite": {
+			section: "[store]\ndriver = \"sqlite\"\ndsn = %q\n",
+			opts:    InspectOptions{Tenant: "default", Channel: inspectPriv, History: true},
+		},
+		"присутствие sql на файле": {
+			section: "[store]\ndriver = \"memory\"\n[presence]\ndriver = \"sql\"\ndsn = %q\n",
+			opts:    InspectOptions{Processes: true},
+		},
+		"арендаторы из файла": {
+			section: "[store]\ndriver = \"memory\"\n[tenants]\nsource = \"both\"\ndsn = %q\n",
+			opts:    InspectOptions{Tenants: true},
+		},
+	}
+	for name, c := range cases {
+		for _, nested := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, вложенный каталог %v", name, nested), func(t *testing.T) {
+				dir := t.TempDir()
+				path := filepath.Join(dir, "base.db")
+				if nested {
+					path = filepath.Join(dir, "новый", "base.db")
+				}
+				cfg := inspectConfig(t, "[security]\nkey = \"k\"\n"+fmt.Sprintf(c.section, path))
+				var out bytes.Buffer
+				opts := c.opts
+				opts.Out = &out
+
+				err := Inspect(t.Context(), cfg, opts)
+
+				require.Errorf(t, err, "inspect без базы обязан отказывать, вывод: %q", out.String())
+				assert.Containsf(t, err.Error(), "не создаёт", "отказ обязан объяснять, почему базы нет: %v", err)
+				entries, readErr := os.ReadDir(dir)
+				require.NoError(t, readErr)
+				assert.Emptyf(t, entries, "inspect не создаёт ни файла, ни каталога: %v", entries)
+			})
+		}
+	}
 }
