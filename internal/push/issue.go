@@ -20,7 +20,7 @@ import (
 // ждало бы тот же срок операции того же недоступного хранилища.
 func (c *Core) run(tenantID string, g *group) {
 	for i, d := range g.drafts {
-		g.issued = i
+		g.issued, g.minted = i, false
 		if err := c.issue(tenantID, g, d); err != nil {
 			c.lose(tenantID, g.drafts[i:], err)
 			g.err = err
@@ -41,7 +41,17 @@ func (c *Core) runGuarded(tenantID string, g *group) {
 			c.log.Error("исполнение публикации упало с паникой",
 				slog.String("tenant", tenantID), slog.String("panic", fmt.Sprint(p)),
 				slog.String("stack", stack()))
-			c.lose(tenantID, g.drafts[g.issued:], err)
+			rest := g.drafts[g.issued:]
+			if g.minted {
+				// mid выдан, а дальше — запись, рассылка или шина —
+				// упало: запись могла и состояться, исход неизвестен, как у
+				// записи, не уложившейся в срок.
+				c.unknown(tenantID, rest[0], err)
+				rest = rest[1:]
+			}
+			if len(rest) > 0 {
+				c.lose(tenantID, rest, err)
+			}
 			g.err = err
 		}
 	}()
@@ -60,6 +70,7 @@ func (c *Core) issue(tenantID string, g *group, d draft) error {
 	if err != nil {
 		return err
 	}
+	g.minted = true
 	d.msg.Id = id.Bytes()
 	d.msg.Created = createdSeconds(id)
 
@@ -151,6 +162,15 @@ func (c *Core) lose(tenantID string, rest []draft, err error) {
 	}
 	c.log.Error("публикация потеряна: mid не выдан",
 		slog.String("tenant", tenantID), slog.Int("messages", len(rest)), slog.Any("error", err))
+}
+
+// unknown сообщает о сообщении, упавшем после выдачи mid.
+func (c *Core) unknown(tenantID string, d draft, err error) {
+	if !d.restart {
+		c.metrics.Published(tenantID, PublishUnknown)
+	}
+	c.log.Error("публикация упала после выдачи mid: исход неизвестен",
+		slog.String("tenant", tenantID), slog.String("mid", midString(d.msg)), slog.Any("error", err))
 }
 
 // refuse сообщает о группе, отвергнутой очередью: до выдачи mid, как и отказ

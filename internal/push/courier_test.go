@@ -179,7 +179,10 @@ func TestDrainWaitsForBusQueueWithinDeadline(t *testing.T) {
 
 	short, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer stop()
-	require.ErrorIsf(t, core.Drain(short), context.DeadlineExceeded, "висящий конверт держит Drain до срока")
+	drained := core.Drain(short)
+	require.ErrorIsf(t, drained, context.DeadlineExceeded, "висящий конверт держит Drain до срока")
+	assert.Containsf(t, drained.Error(), "очередь шины арендатора",
+		"отказ называет, чья очередь не опустела: здесь — шина, потеряны конверты остальным инстансам, получено %q", drained)
 
 	bus.open()
 	require.NoErrorf(t, core.Drain(t.Context()), "ушедший конверт отпускает Drain")

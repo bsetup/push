@@ -369,7 +369,10 @@ func TestDrainWaitsForOrphanedGroupWithinDeadline(t *testing.T) {
 
 	short, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer stop()
-	require.ErrorIsf(t, core.Drain(short), context.DeadlineExceeded, "незавершённая группа держит Drain до срока")
+	err := core.Drain(short)
+	require.ErrorIsf(t, err, context.DeadlineExceeded, "незавершённая группа держит Drain до срока")
+	assert.Containsf(t, err.Error(), "очередь конвейера публикаций",
+		"отказ называет, чья очередь не опустела: здесь — конвейер, потеряны сообщения, получено %q", err)
 
 	store.open()
 	require.NoErrorf(t, core.Drain(t.Context()), "исполненная группа отпускает Drain")
@@ -409,4 +412,37 @@ func TestPanickingStoreDoesNotStopLine(t *testing.T) {
 		"оба сообщения упавшей группы — исход error, следующее — ok")
 	assert.Containsf(t, sink.String(), "драйвер сломался", "запись о панике несёт её значение")
 	assert.Containsf(t, sink.String(), "goroutine", "запись о панике несёт стек")
+}
+
+// panickyAppendStore — хранилище, первая запись которого паникует: mid уже
+// выдан.
+type panickyAppendStore struct {
+	*fakeStore
+	once sync.Once
+}
+
+func (s *panickyAppendStore) Append(ctx context.Context, tn string, msg *pb.OutgoingMessage, rcpt []channel.Ref) error {
+	s.once.Do(func() { panic("запись сломалась") })
+	return s.fakeStore.Append(ctx, tn, msg, rcpt)
+}
+
+// Паника после выдачи mid — не «mid не выдан»: запись могла и состояться, и
+// исход сообщения неизвестен, как у записи, не уложившейся в срок. Остаток
+// группы mid не получил — он потерян (ADR-0039).
+func TestPanicAfterMidIsUnknownOutcome(t *testing.T) {
+	spy := &metricsSpy{}
+	sink := &logSink{}
+	core := newCore(t, Options{Store: &panickyAppendStore{fakeStore: newFakeStore()}, Metrics: spy, Logger: sink.logger()})
+
+	err := outcome(t, runAsync(context.Background(), core, publishBatch(t, 2, 1)), 2*time.Second,
+		"паника заклинила конвейер")
+	require.Errorf(t, err, "группа, на которой упал драйвер, обязана получить отказ")
+	err = outcome(t, runAsync(context.Background(), core, publishBatch(t, 1, 1)), 2*time.Second,
+		"после паники конвейер встал")
+	require.NoErrorf(t, err, "следующая публикация арендатора обязана пройти")
+
+	published, _, _, _ := spy.snapshot()
+	assert.Equalf(t, []string{PublishUnknown, PublishError, PublishOK}, published,
+		"упавшее после выдачи mid — unknown, не получившее mid — error, следующее — ok")
+	assert.Containsf(t, sink.String(), "исход неизвестен", "журнал называет исход упавшего после выдачи mid")
 }

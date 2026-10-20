@@ -110,17 +110,18 @@ func (c *Core) forwardGuarded(env Envelope) {
 	c.forward(env)
 }
 
-// busyCourier — сигнал простоя какого-нибудь занятого отправителя или nil.
-func (c *Core) busyCourier() <-chan struct{} {
+// busyCourier — какой-нибудь занятый отправитель: его имя для отказа и сигнал
+// простоя, или nil.
+func (c *Core) busyCourier() (string, <-chan struct{}) {
 	c.linesMu.Lock()
 	defer c.linesMu.Unlock()
-	for _, k := range c.couriers {
+	for tenantID, k := range c.couriers {
 		k.mu.Lock()
-		busy, idle := k.busy, k.idle
+		busy, idle, queued := k.busy, k.idle, k.msgs
 		k.mu.Unlock()
 		if busy {
-			return idle
+			return fmt.Sprintf("очередь шины арендатора %q (конвертов: %d; висит шина)", tenantID, queued), idle
 		}
 	}
-	return nil
+	return "", nil
 }
