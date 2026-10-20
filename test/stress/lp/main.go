@@ -1,17 +1,21 @@
 //go:build harness
 
-// Command lp — стресс доставки long-polling на живом процессе: клиент по
+// Command lp — стресс доставки на живом процессе: клиенты long-polling по
 // правилу pull.js (курсор — mid последнего события ответа, на 304 —
-// Last-Message-Id) против нескольких параллельных издателей POST /pub/, как
-// воркеры PHP. Итог — сколько опубликованных с expiry > 0 сообщений до
-// клиента не дошло; ненулевой итог — код выхода 1.
+// Last-Message-Id) и подписчики WebSocket на одном канале против нескольких
+// параллельных издателей POST /pub/, как воркеры PHP. Итог по каждому
+// клиенту — сколько опубликованных с expiry > 0 сообщений до него не дошло и
+// сколько раз он получил mid меньше уже полученного (инверсия). Ненулевой
+// итог — код выхода 1.
 //
 // Харнесс аудита (перепроверка V1, находки П4-01 и П4-02,
 // docs/plans/02-audit.md): на коде до шага 20 он терял 6–13 % сообщений.
-// Собирается с тегом harness (make build/harness), запускается против
-// процесса, поднятого make run:
+// Критерий шага 20 — N клиентов long-polling, M подписчиков WebSocket,
+// восемь издателей и не меньше тысячи сообщений. Собирается с тегом harness
+// (make build/harness), запускается против процесса, поднятого make run:
 //
-//	go run -tags harness ./test/stress/lp -base http://127.0.0.1:8080
+//	go run -tags harness ./test/stress/lp -base http://127.0.0.1:8080 \
+//	    -clients 4 -ws 4 -pubs 8 -per 125 -rounds 1
 package main
 
 import (
@@ -20,34 +24,31 @@ import (
 	"encoding/hex"
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"math/rand/v2"
-	"net/http"
 	"os"
 	"strings"
 	"sync"
 	"time"
-
-	"bsetup-push/internal/protocol"
 )
 
-// answer — ответ одного опроса: с каким курсором спрашивали и что пришло.
-type answer struct {
-	cursor string
-	status int
-	mids   []string
-	bodies []string
+type config struct {
+	base    string
+	key     string
+	pubs    int
+	per     int
+	rounds  int
+	jitter  int
+	expiry  string
+	clients int
+	ws      int
 }
 
-type config struct {
-	base   string
-	key    string
-	pubs   int
-	per    int
-	rounds int
-	jitter int
-	expiry string
+// tally — итог одного клиента: сколько опубликованного не дошло и сколько
+// раз mid пошёл назад.
+type tally struct {
+	lost       int
+	inversions int
 }
 
 func main() {
@@ -59,141 +60,72 @@ func main() {
 	flag.IntVar(&c.rounds, "rounds", 10, "раундов, каждый на своём канале")
 	flag.IntVar(&c.jitter, "jitter", 5, "наибольшая пауза издателя между публикациями, мс")
 	flag.StringVar(&c.expiry, "expiry", "3600", "значение заголовка Message-Expiry")
+	flag.IntVar(&c.clients, "clients", 1, "клиентов long-polling на канале раунда")
+	flag.IntVar(&c.ws, "ws", 0, "подписчиков WebSocket на канале раунда")
 	flag.Parse()
 
-	lost, total := 0, 0
+	var lp, ws tally
+	total := 0
 	for r := range c.rounds {
-		l := round(c, r)
-		lost += l
+		l, w := round(c, r)
+		lp.lost += l.lost
+		lp.inversions += l.inversions
+		ws.lost += w.lost
+		ws.inversions += w.inversions
 		total += c.pubs * c.per
 	}
-	fmt.Printf("итого: потеряно %d из %d (%.1f%%)\n", lost, total, 100*float64(lost)/float64(total))
-	if lost > 0 {
+	fmt.Printf("итого: опубликовано %d; long-polling (%d клиентов): потеряно %d, инверсий %d; "+
+		"WebSocket (%d подписчиков): потеряно %d, инверсий %d\n",
+		total, c.clients, lp.lost, lp.inversions, c.ws, ws.lost, ws.inversions)
+	if lp.lost+lp.inversions+ws.lost+ws.inversions > 0 {
 		os.Exit(1)
 	}
 }
 
-// round — один канал: опорное сообщение даёт курсор, издатели публикуют,
-// клиент опрашивает до полуторасекундной тишины после конца публикаций.
-func round(c config, r int) int {
+// round — один канал: подписчики WebSocket встают первыми, опорное сообщение
+// даёт курсор клиентам long-polling, издатели публикуют, клиенты опрашивают
+// до полуторасекундной тишины после конца публикаций.
+func round(c config, r int) (lp, ws tally) {
 	ch := fmt.Sprintf("%032x", rand.Uint64()) //nolint:gosec // G404: случайный канал прогона, не секрет
 	mac := hmac.New(sha1.New, []byte(c.key))
 	mac.Write([]byte(ch))
 	channelID := ch + "." + hex.EncodeToString(mac.Sum(nil))
 
-	pollClient := &http.Client{Timeout: 60 * time.Second}
-	post := func(cl *http.Client, body string) {
-		req, err := http.NewRequest(http.MethodPost, c.base+"/bitrix/pub/?CHANNEL_ID="+ch, strings.NewReader(body))
-		if err != nil {
-			log.Fatalf("запрос публикации: %v", err)
-		}
-		req.Header.Set("Message-Expiry", c.expiry)
-		res, err := cl.Do(req)
-		if err != nil {
-			log.Fatalf("публикация: %v", err)
-		}
-		_, _ = io.Copy(io.Discard, res.Body)
-		_ = res.Body.Close()
-	}
-	poll := func(cursor string) answer {
-		u := c.base + "/bitrix/sub/?CHANNEL_ID=" + channelID
-		if cursor != "" {
-			u += "&mid=" + cursor
-		}
-		res, err := pollClient.Get(u)
-		if err != nil {
-			log.Fatalf("опрос: %v", err)
-		}
-		raw, err := io.ReadAll(res.Body)
-		_ = res.Body.Close()
-		if err != nil {
-			log.Fatalf("тело опроса: %v", err)
-		}
-		out := answer{cursor: cursor, status: res.StatusCode}
-		switch res.StatusCode {
-		case http.StatusOK:
-			frames, err := protocol.DecodeLegacy(string(raw))
-			if err != nil {
-				log.Fatalf("ответ опроса не разбирается: %v", err)
-			}
-			for _, f := range frames {
-				out.mids = append(out.mids, f.MID.String())
-				out.bodies = append(out.bodies, f.Text)
-			}
-		case http.StatusNotModified:
-			out.mids = []string{res.Header.Get("Last-Message-Id")}
-		default:
-			log.Fatalf("опрос: статус %d: %s", res.StatusCode, raw)
-		}
-		return out
+	subscribers := make([]*wsClient, c.ws)
+	for i := range subscribers {
+		subscribers[i] = dialWS(c.base, channelID)
 	}
 
-	publishers := make([]*http.Client, c.pubs+1)
-	for i := range publishers {
-		publishers[i] = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 1}}
+	pollers := make([]*poller, c.clients)
+	for i := range pollers {
+		pollers[i] = newPoller(c.base, channelID)
 	}
+	seed(c, ch, pollers)
 
-	// Опорное сообщение: клиент подписан без курсора и получает его живьём.
-	seedDone := make(chan answer, 1)
-	go func() { seedDone <- poll("") }()
-	time.Sleep(150 * time.Millisecond) // клиенту — время встать в реестр
-	post(publishers[c.pubs], `"seed"`)
-	seed := <-seedDone
-	if seed.status != http.StatusOK || len(seed.mids) == 0 {
-		log.Fatalf("опорное сообщение не пришло: статус %d", seed.status)
-	}
-	cursor := seed.mids[len(seed.mids)-1]
-
-	received := map[string]bool{}
 	var mu sync.Mutex
 	var lastPub time.Time
 	published := make(chan struct{})
-	clientDone := make(chan struct{})
-	go func() {
-		defer close(clientDone)
-		for {
-			select {
-			case <-published:
+	var clients sync.WaitGroup
+	for _, p := range pollers {
+		clients.Add(1)
+		go func() {
+			defer clients.Done()
+			p.run(published, func() bool {
 				mu.Lock()
-				quiet := time.Since(lastPub) > 1500*time.Millisecond
-				mu.Unlock()
-				if quiet {
-					return
-				}
-			default:
-			}
-			got := make(chan answer, 1)
-			go func(cur string) { got <- poll(cur) }(cursor)
-			var a answer
-			select {
-			case a = <-got:
-			case <-published:
-				// После конца публикаций сорок секунд 304 ждать незачем.
-				select {
-				case a = <-got:
-				case <-time.After(2 * time.Second):
-					return
-				}
-			}
-			switch {
-			case a.status == http.StatusOK:
-				for _, b := range a.bodies {
-					received[b] = true
-				}
-				cursor = a.mids[len(a.mids)-1]
-			case a.status == http.StatusNotModified && a.mids[0] != "":
-				cursor = a.mids[0]
-			}
-		}
-	}()
+				defer mu.Unlock()
+				return time.Since(lastPub) > 1500*time.Millisecond
+			})
+		}()
+	}
 
 	var wg sync.WaitGroup
 	for p := range c.pubs {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			pub := newPublisher(c, ch)
 			for i := range c.per {
-				post(publishers[p], fmt.Sprintf(`"p%d-%d"`, p, i))
+				pub.post(fmt.Sprintf(`"p%d-%d"`, p, i))
 				mu.Lock()
 				lastPub = time.Now()
 				mu.Unlock()
@@ -205,16 +137,95 @@ func round(c config, r int) int {
 	}
 	wg.Wait()
 	close(published)
-	<-clientDone
+	clients.Wait()
 
-	lost := 0
+	want := make([]string, 0, c.pubs*c.per)
 	for p := range c.pubs {
 		for i := range c.per {
-			if !received[fmt.Sprintf(`"p%d-%d"`, p, i)] {
-				lost++
-			}
+			want = append(want, fmt.Sprintf(`"p%d-%d"`, p, i))
 		}
 	}
-	fmt.Printf("раунд %d: потеряно %d из %d\n", r, lost, c.pubs*c.per)
-	return lost
+	for _, s := range subscribers {
+		s.waitFor(want, 3*time.Second)
+	}
+
+	var report []string
+	for i, p := range pollers {
+		t := p.d.score(want)
+		lp.lost += t.lost
+		lp.inversions += t.inversions
+		report = append(report, fmt.Sprintf("lp%d %d/%d", i, t.lost, t.inversions))
+	}
+	for i, s := range subscribers {
+		t := s.d.score(want)
+		ws.lost += t.lost
+		ws.inversions += t.inversions
+		report = append(report, fmt.Sprintf("ws%d %d/%d", i, t.lost, t.inversions))
+		s.close()
+	}
+	fmt.Printf("раунд %d: опубликовано %d; потеряно/инверсий по клиентам: %s\n",
+		r, len(want), strings.Join(report, ", "))
+	return lp, ws
+}
+
+// seed — опорное сообщение: клиенты long-polling подписаны без курсора и
+// получают его живьём, его mid и становится их курсором.
+func seed(c config, ch string, pollers []*poller) {
+	var wg sync.WaitGroup
+	for _, p := range pollers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p.first()
+		}()
+	}
+	time.Sleep(150 * time.Millisecond) // клиентам — время встать в реестр
+	newPublisher(c, ch).post(`"seed"`)
+	wg.Wait()
+	for i, p := range pollers {
+		if p.cursor == "" {
+			log.Fatalf("опорное сообщение не пришло клиенту %d", i)
+		}
+	}
+}
+
+// delivered — что увидел клиент: тела по разу и mid в порядке доставки.
+type delivered struct {
+	mu       sync.Mutex
+	bodies   map[string]bool
+	max      string
+	inverted int
+}
+
+func (d *delivered) add(mid, body string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.bodies == nil {
+		d.bodies = map[string]bool{}
+	}
+	d.bodies[body] = true
+	if mid < d.max {
+		d.inverted++
+	}
+	if mid > d.max {
+		d.max = mid
+	}
+}
+
+func (d *delivered) has(body string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.bodies[body]
+}
+
+func (d *delivered) score(want []string) tally {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	t := tally{inversions: d.inverted}
+	for _, b := range want {
+		if !d.bodies[b] {
+			t.lost++
+		}
+	}
+	return t
 }
