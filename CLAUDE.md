@@ -63,9 +63,16 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 | `make lint/workflows` | `actionlint` по `.github/workflows` |
 | `make ci-local` | Повторить job'ы CI на временных контейнерах (`scripts/ci-local.sh`) |
 | `make proto` | Сгенерировать Go-код из `api/proto` |
+| `make licenses` | Пересобрать `THIRD_PARTY_LICENSES` (go-licenses; после любого изменения `go.mod`) |
+| `make release` | Выпуск из тега `vX.Y.Z[-пре]` на чистом дереве: полный набор в `dist/release/` |
+| `make test/deb` | Жизненный цикл `.deb` под systemd без сети на Debian 12 и 13 |
+| `make lint/deb` | `lintian` по пакетам, замечание сверх подавленных — отказ |
+| `make test/image` | Проверка образа запуском: версия, метки, лицензии, пробы, остановка |
+| `make scan/image`, `make scan/oci` | trivy по образу и по каждой платформе архива OCI |
 | `make build/linux` | Кросс-собрать статические бинари `linux/amd64` и `linux/arm64` в `dist/` |
-| `make package/deb` | Пакеты `.deb` для Debian 12 и 13, обе архитектуры (`PKG_VERSION` задаёт версию) |
-| `make package/docker` | Docker-образ `bsetup-pushd:local` |
+| `make package/deb` | Пакеты `.deb` для Debian 12 и 13, обе архитектуры (версия — `VERSION`) |
+| `make package/docker` | Docker-образ `bsetup-pushd:local` платформы этой машины |
+| `make package/oci` | Образ `linux/amd64,arm64` архивом OCI в `dist/` |
 
 ## Стиль кода
 
