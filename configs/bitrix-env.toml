@@ -1,10 +1,23 @@
 # bsetup-pushd — пресет bitrix-env.
 #
-# Топология портов эталонного окружения bitrix-env: три sub-порта для
-# подписчиков (браузер, через nginx) и два pub+rest+stat-порта для
-# PHP-бэкенда портала (тот же хост, порты закрыты от внешней сети). Один
-# процесс, mode = "standalone" — bitrix-env разворачивается на одной машине
-# без внешних зависимостей. См. docs/architecture.md, §3.1, FR-46.
+# Топология портов эталонного окружения bitrix-env (push-server-multi с
+# /etc/sysconfig/push-server-multi: BASE_SUB=801, ID_SUB=5, BASE_PUB=901,
+# ID_PUB=1): шесть sub-портов 8010–8015 для подписчиков (браузер, через nginx,
+# upstream nodejs_sub) и два pub+rest+stat-порта 9010–9011 для PHP-бэкенда
+# портала (upstream nodejs_pub). У оригинала это восемь процессов Node, здесь —
+# один процесс с восемью слушателями: mode = "standalone", bitrix-env
+# разворачивается на одной машине без внешних зависимостей. См.
+# docs/architecture.md, §3.1, FR-46.
+#
+# Адрес слушателей — WS_HOST оригинала: все восемь процессов Node слушают
+# его (поле "hostname" их конфигов). Умолчание оригинала — 127.0.0.1, оно же
+# здесь. Роль bitrix-env переписывает WS_HOST на внутренний адрес хоста
+# (bx_netaddr), и nginx ходит на upstream'ы по нему — тогда адрес задаётся
+# переменными BSPUSH_LISTENER_0_ADDRESS … BSPUSH_LISTENER_7_ADDRESS в
+# /etc/default/bsetup-pushd: значение WS_HOST из
+# /etc/sysconfig/push-server-multi с портом своего слушателя (там же
+# заготовлены строки). Порядок слушателей ниже — часть этого контракта:
+# 0–5 — sub 8010–8015, 6–7 — pub 9010–9011.
 #
 # Ключ подписи в файле не хранится: bitrix-env выставляет переменную
 # окружения BX_PUSH_SECURITY_KEY при установке портала — значение совпадает
@@ -23,15 +36,27 @@ shutdown_delay = "5s"
 shutdown_timeout = "30s"
 
 [[listener]]
-address = "0.0.0.0:8010"
+address = "127.0.0.1:8010"
 routes = ["sub"]
 
 [[listener]]
-address = "0.0.0.0:8011"
+address = "127.0.0.1:8011"
 routes = ["sub"]
 
 [[listener]]
-address = "0.0.0.0:8012"
+address = "127.0.0.1:8012"
+routes = ["sub"]
+
+[[listener]]
+address = "127.0.0.1:8013"
+routes = ["sub"]
+
+[[listener]]
+address = "127.0.0.1:8014"
+routes = ["sub"]
+
+[[listener]]
+address = "127.0.0.1:8015"
 routes = ["sub"]
 
 [[listener]]

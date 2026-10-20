@@ -26,6 +26,24 @@
 #BSPUSH_BUS_DSN=redis://127.0.0.1:6379/0
 #BSPUSH_PRESENCE_DSN=redis://127.0.0.1:6379/0
 
+# Пресет bitrix-env (/usr/share/bsetup-pushd/examples/bitrix-env.toml): адрес
+# слушателей — WS_HOST из /etc/sysconfig/push-server-multi оригинала. Пресет
+# слушает 127.0.0.1 — умолчание оригинала; если bitrix-env переписал WS_HOST
+# на внутренний адрес хоста и nginx ходит на upstream'ы по нему, раскомментируйте
+# строки и подставьте его вместо WS_HOST. Индекс — номер слушателя в пресете:
+# 0–5 — sub 8010–8015, 6–7 — pub+rest+stat 9010–9011.
+#BSPUSH_LISTENER_0_ADDRESS=WS_HOST:8010
+#BSPUSH_LISTENER_1_ADDRESS=WS_HOST:8011
+#BSPUSH_LISTENER_2_ADDRESS=WS_HOST:8012
+#BSPUSH_LISTENER_3_ADDRESS=WS_HOST:8013
+#BSPUSH_LISTENER_4_ADDRESS=WS_HOST:8014
+#BSPUSH_LISTENER_5_ADDRESS=WS_HOST:8015
+#BSPUSH_LISTENER_6_ADDRESS=WS_HOST:9010
+#BSPUSH_LISTENER_7_ADDRESS=WS_HOST:9011
+# nginx на другом хосте проставляет X-Forwarded-For — его адрес в доверенных
+# сетях, иначе в журнале и ограничителе частоты будет адрес nginx.
+#BSPUSH_SECURITY_TRUSTED_PROXIES=127.0.0.1/32,WS_HOST/32
+
 # Уровень и формат логов: debug|info|warn|error и text|json.
 #BSPUSH_LOG_LEVEL=info
 #BSPUSH_LOG_FORMAT=json

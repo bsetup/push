@@ -141,7 +141,7 @@ internal/
                               Presence видит через собственный узкий интерфейс
 api/proto/                  .proto — исходники protobuf-схемы, дословно как у оригинала
 configs/                    пресеты конфигурации: standalone.toml, cluster.toml,
-                             bitrix-env.toml (5 слушателей: 8010/8011/8012 sub, 9010/9011
+                             bitrix-env.toml (8 слушателей: 8010–8015 sub, 9010/9011
                              pub+rest+stat), dev.toml (make run)
 build/package/               артефакты поставки (шаг 15) и тесты к ним:
   systemd/                    юнит bsetup-pushd.service — ставится в /usr/lib/systemd/system

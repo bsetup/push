@@ -370,39 +370,35 @@ func TestShippedTemplatePresetsRefuseToStartWithoutKey(t *testing.T) {
 }
 
 // Пресет bitrix-env встаёт под существующие upstream'ы nginx, поэтому его
-// топология — часть контракта поставки (FR-46).
+// топология — часть контракта поставки (FR-46): шесть sub-портов 8010–8015 и
+// два pub+rest+stat-порта 9010–9011, как у push-server-multi с ID_SUB=5 и
+// ID_PUB=1 (П2-02), все на одном адресе — WS_HOST оригинала, по умолчанию
+// 127.0.0.1. Порядок слушателей — тоже контракт: по индексу их адреса
+// переопределяет /etc/default/bsetup-pushd.
 func TestBitrixEnvPresetTopology(t *testing.T) {
 	src, err := os.ReadFile("../../configs/bitrix-env.toml")
 	require.NoError(t, err)
 	cfg, _, err := Parse(src, env("BSPUSH_SECURITY_KEY", "supplied-by-operator"))
 	require.NoError(t, err)
 
-	require.Lenf(t, cfg.Listeners, 5, "пресет bitrix-env обязан объявлять пять слушателей")
-
-	byAddr := map[string][]string{}
-	for _, l := range cfg.Listeners {
-		byAddr[l.Address] = l.Routes
+	require.Lenf(t, cfg.Listeners, 8, "пресет bitrix-env обязан объявлять восемь слушателей: %+v", cfg.Listeners)
+	want := []struct {
+		address string
+		routes  []string
+	}{
+		{"127.0.0.1:8010", []string{"sub"}},
+		{"127.0.0.1:8011", []string{"sub"}},
+		{"127.0.0.1:8012", []string{"sub"}},
+		{"127.0.0.1:8013", []string{"sub"}},
+		{"127.0.0.1:8014", []string{"sub"}},
+		{"127.0.0.1:8015", []string{"sub"}},
+		{"127.0.0.1:9010", []string{"pub", "rest", "stat"}},
+		{"127.0.0.1:9011", []string{"pub", "rest", "stat"}},
 	}
-	for _, addr := range []string{"8010", "8011", "8012"} {
-		routes, ok := findByPort(byAddr, addr)
-		require.Truef(t, ok, "слушатель на порту %s обязан быть объявлен", addr)
-		assert.Equalf(t, []string{"sub"}, routes, "порт %s обслуживает только подписку", addr)
+	for i, w := range want {
+		assert.Equalf(t, w.address, cfg.Listeners[i].Address, "адрес listener[%d]", i)
+		assert.Equalf(t, w.routes, cfg.Listeners[i].Routes, "маршруты listener[%d]", i)
 	}
-	for _, addr := range []string{"9010", "9011"} {
-		routes, ok := findByPort(byAddr, addr)
-		require.Truef(t, ok, "слушатель на порту %s обязан быть объявлен", addr)
-		assert.ElementsMatchf(t, []string{"pub", "rest", "stat"}, routes,
-			"порт %s обслуживает публикацию, rest и статистику", addr)
-	}
-}
-
-func findByPort(m map[string][]string, port string) ([]string, bool) {
-	for addr, routes := range m {
-		if strings.HasSuffix(addr, ":"+port) {
-			return routes, true
-		}
-	}
-	return nil, false
 }
 
 func containsSubstring(items []string, want string) bool {

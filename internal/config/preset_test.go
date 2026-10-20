@@ -128,6 +128,10 @@ func TestBrokenTOMLIsRejected(t *testing.T) {
 // и пресет bitrix-env, — держит pub, rest и stat на loopback, а наружу слушает
 // только sub (аудит П3-02). rest с ними же: в nginx из deployment.md §5 он
 // проксируется в тот же upstream, что и pub.
+//
+// У пресета bitrix-env наружу не слушает никто: все его слушатели — на WS_HOST
+// оригинала, по умолчанию 127.0.0.1, и браузер приходит к ним через nginx
+// (П2-02); внутренний адрес задаёт оператор переменными окружения.
 func TestShippedConfigurationsKeepTrustedRoutesOnLoopback(t *testing.T) {
 	sources := map[string][]byte{"умолчание без [[listener]]": nil}
 	for _, name := range []string{"standalone", "single", "bitrix-env"} {
@@ -154,6 +158,10 @@ func TestShippedConfigurationsKeepTrustedRoutesOnLoopback(t *testing.T) {
 				if !loopback && slices.Contains(l.Routes, RouteSub) {
 					outward = true
 				}
+			}
+			if name == "bitrix-env" {
+				assert.Falsef(t, outward, "у bitrix-env все слушатели — на WS_HOST, по умолчанию loopback: %+v", cfg.Listeners)
+				return
 			}
 			assert.Truef(t, outward, "подписка обязана слушать не только loopback: браузеру нужен sub, слушатели: %+v", cfg.Listeners)
 		})

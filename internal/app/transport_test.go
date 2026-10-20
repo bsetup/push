@@ -38,10 +38,10 @@ func bitrixEnvConfig(t *testing.T) config.Config {
 	return cfg
 }
 
-// Пресет bitrix-env поднимает ровно пять слушателей на портах оригинала: три
-// под подписку и два под публикацию, rest и статистику (FR-46,
-// docs/compatibility.md §1.1).
-func TestBitrixEnvPresetDeclaresFiveListeners(t *testing.T) {
+// Пресет bitrix-env поднимает ровно восемь слушателей на портах оригинала:
+// шесть под подписку и два под публикацию, rest и статистику, — все на WS_HOST
+// оригинала, по умолчанию 127.0.0.1 (FR-46, П2-02, docs/compatibility.md §1.1).
+func TestBitrixEnvPresetDeclaresEightListeners(t *testing.T) {
 	cfg := bitrixEnvConfig(t)
 
 	got := map[string][]string{}
@@ -49,12 +49,12 @@ func TestBitrixEnvPresetDeclaresFiveListeners(t *testing.T) {
 		got[l.Address] = l.Routes
 	}
 
+	sub := []string{config.RouteSub}
+	pub := []string{config.RoutePub, config.RouteRest, config.RouteStat}
 	assert.Equalf(t, map[string][]string{
-		"0.0.0.0:8010":   {config.RouteSub},
-		"0.0.0.0:8011":   {config.RouteSub},
-		"0.0.0.0:8012":   {config.RouteSub},
-		"127.0.0.1:9010": {config.RoutePub, config.RouteRest, config.RouteStat},
-		"127.0.0.1:9011": {config.RoutePub, config.RouteRest, config.RouteStat},
+		"127.0.0.1:8010": sub, "127.0.0.1:8011": sub, "127.0.0.1:8012": sub,
+		"127.0.0.1:8013": sub, "127.0.0.1:8014": sub, "127.0.0.1:8015": sub,
+		"127.0.0.1:9010": pub, "127.0.0.1:9011": pub,
 	}, got, "топология портов пресета bitrix-env принадлежит контракту развёртывания")
 }
 
@@ -75,7 +75,7 @@ func TestRunServesBitrixEnvRoutesPerListener(t *testing.T) {
 	waitStarted(t, out)
 
 	listeners := logRecords(t, out.String(), "слушатель поднят")
-	require.Lenf(t, listeners, 5, "пресет обязан поднять пять слушателей, лог: %q", out.String())
+	require.Lenf(t, listeners, 8, "пресет обязан поднять восемь слушателей, лог: %q", out.String())
 
 	for _, rec := range listeners {
 		address, _ := rec["address"].(string)

@@ -380,21 +380,36 @@ pprof_enabled = false
 (FR-45). `tenant.limits` — не полный список, только переопределяемые ключи; отсутствующие наследуются
 из `[limits]` (см. §5, `tenant[].limits.*`).
 
-## 4. Пресет bitrix-env (пять слушателей)
+## 4. Пресет bitrix-env (восемь слушателей)
 
-Топология портов эталонного окружения bitrix-env: три слушателя `sub` для подписчиков и два
-слушателя `pub+rest+stat` для PHP-бэкенда портала. Один процесс — `server.mode = "standalone"`,
-поскольку деление на пять слушателей это только сетевая топология, а не появление второго инстанса.
-Содержимое [`configs/bitrix-env.toml`](../configs/bitrix-env.toml):
+Топология портов эталонного окружения bitrix-env — та, что поднимает `push-server-multi` с
+`/etc/sysconfig/push-server-multi` (`ID_SUB=5`, `ID_PUB=1`): шесть слушателей `sub` на 8010–8015 для
+подписчиков и два слушателя `pub+rest+stat` на 9010–9011 для PHP-бэкенда портала. У оригинала это
+восемь процессов Node, здесь — один процесс, `server.mode = "standalone"`: деление на восемь
+слушателей — только сетевая топология, а не появление второго инстанса. Содержимое
+[`configs/bitrix-env.toml`](../configs/bitrix-env.toml):
 
 ```toml
 # bsetup-pushd — пресет bitrix-env.
 #
-# Топология портов эталонного окружения bitrix-env: три sub-порта для
-# подписчиков (браузер, через nginx) и два pub+rest+stat-порта для
-# PHP-бэкенда портала (тот же хост, порты закрыты от внешней сети). Один
-# процесс, mode = "standalone" — bitrix-env разворачивается на одной машине
-# без внешних зависимостей. См. docs/architecture.md, §3.1, FR-46.
+# Топология портов эталонного окружения bitrix-env (push-server-multi с
+# /etc/sysconfig/push-server-multi: BASE_SUB=801, ID_SUB=5, BASE_PUB=901,
+# ID_PUB=1): шесть sub-портов 8010–8015 для подписчиков (браузер, через nginx,
+# upstream nodejs_sub) и два pub+rest+stat-порта 9010–9011 для PHP-бэкенда
+# портала (upstream nodejs_pub). У оригинала это восемь процессов Node, здесь —
+# один процесс с восемью слушателями: mode = "standalone", bitrix-env
+# разворачивается на одной машине без внешних зависимостей. См.
+# docs/architecture.md, §3.1, FR-46.
+#
+# Адрес слушателей — WS_HOST оригинала: все восемь процессов Node слушают
+# его (поле "hostname" их конфигов). Умолчание оригинала — 127.0.0.1, оно же
+# здесь. Роль bitrix-env переписывает WS_HOST на внутренний адрес хоста
+# (bx_netaddr), и nginx ходит на upstream'ы по нему — тогда адрес задаётся
+# переменными BSPUSH_LISTENER_0_ADDRESS … BSPUSH_LISTENER_7_ADDRESS в
+# /etc/default/bsetup-pushd: значение WS_HOST из
+# /etc/sysconfig/push-server-multi с портом своего слушателя (там же
+# заготовлены строки). Порядок слушателей ниже — часть этого контракта:
+# 0–5 — sub 8010–8015, 6–7 — pub 9010–9011.
 #
 # Ключ подписи в файле не хранится: bitrix-env выставляет переменную
 # окружения BX_PUSH_SECURITY_KEY при установке портала — значение совпадает
@@ -413,15 +428,27 @@ shutdown_delay = "5s"
 shutdown_timeout = "30s"
 
 [[listener]]
-address = "0.0.0.0:8010"
+address = "127.0.0.1:8010"
 routes = ["sub"]
 
 [[listener]]
-address = "0.0.0.0:8011"
+address = "127.0.0.1:8011"
 routes = ["sub"]
 
 [[listener]]
-address = "0.0.0.0:8012"
+address = "127.0.0.1:8012"
+routes = ["sub"]
+
+[[listener]]
+address = "127.0.0.1:8013"
+routes = ["sub"]
+
+[[listener]]
+address = "127.0.0.1:8014"
+routes = ["sub"]
+
+[[listener]]
+address = "127.0.0.1:8015"
 routes = ["sub"]
 
 [[listener]]
@@ -465,6 +492,9 @@ max_conn_per_channel = 100
 message_ttl = "24h"
 channel_ttl = "24h"
 online_ttl = "120s"
+# Итоговый срок жизни метки присутствия = online_ttl + online_delta = 130s:
+# запас нужен потому, что метка обновляется по pong с периодом ровно online_ttl.
+online_delta = "10s"
 rate_limit_enabled = false
 rate_limit_pub_rps = 0
 rate_limit_pub_burst = 0
@@ -480,11 +510,21 @@ address = "127.0.0.1:9090"
 pprof_enabled = false
 ```
 
-Три `sub`-слушателя равнозначны — обслуживают один и тот же набор маршрутов (`paths.sub` и
-`paths.subws`), а разнесение по портам 8010/8011/8012 нужно на уровне nginx/DNS перед процессом, не
-внутри него. Слушатели `pub+rest+stat` привязаны к `127.0.0.1`, а не `0.0.0.0`: на одной машине
-bitrix-env это самый простой способ закрыть маршрут публикации от внешней сети средствами процесса, а
-не только firewall (NFR-21).
+Шесть `sub`-слушателей равнозначны — обслуживают один и тот же набор маршрутов (`paths.sub` и
+`paths.subws`), а разнесение по портам 8010–8015 нужно nginx bitrix-env (upstream `nodejs_sub`), не
+процессу.
+
+Адрес всех восьми слушателей — `WS_HOST` оригинала: все процессы Node слушают его (поле `hostname`
+их конфигов). Умолчание оригинала — `127.0.0.1`, оно же в пресете. Роль bitrix-env переписывает
+`WS_HOST` на внутренний адрес хоста, и nginx ходит на upstream'ы `nodejs_sub` и `nodejs_pub` по нему;
+тогда адрес задают переменные `BSPUSH_LISTENER_0_ADDRESS` … `BSPUSH_LISTENER_7_ADDRESS` — значение
+`WS_HOST` из `/etc/sysconfig/push-server-multi` с портом своего слушателя. Строки заготовлены
+закомментированными в `/etc/default/bsetup-pushd`; индекс — номер слушателя в пресете: 0–5 — `sub`
+8010–8015, 6–7 — `pub` 9010–9011, поэтому порядок `[[listener]]` в пресете — часть контракта.
+Внутренний адрес — не wildcard: доверенные `pub` и `stat` на нём открыты только внутренней сети
+(NFR-21); `0.0.0.0` вместо него валидатор примет, но предупредит. Если nginx стоит на другом хосте,
+его адрес добавляют в `security.trusted_proxies`, иначе в журнале и ограничителе частоты будет адрес
+nginx, а не клиента.
 
 Конфигурация для локальной разработки — [`configs/dev.toml`](../configs/dev.toml), тот же
 `standalone`, но с `log.format = "text"`, `observability.pprof_enabled = true`, файловым ключом
