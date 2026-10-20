@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,5 +103,24 @@ func TestRedactDSNHidesPasswordOfEveryAuditForm(t *testing.T) {
 
 			assert.NotContainsf(t, got, f.secret, "пароль формы %s обязан исчезнуть из печати, получено %q", f.driver, got)
 		})
+	}
+}
+
+// Правило «@ вне учётных данных» — одно на RedactDSN и драйверы redis и sqldb:
+// пароль, начатый «/», «?» или «#», url.Parse читает как порт и путь, query
+// или фрагмент, и граница пароля в такой строке неизвестна.
+func TestAtOutsideUserinfo(t *testing.T) {
+	for dsn, want := range map[string]bool{
+		"redis://:/s3cret@host:6379/0":     true,
+		"mysql://u:?s3cret@h:3306/db":      true,
+		"postgres://u:#s3cret@h/db":        true,
+		"postgres://u:12/s3cret@h:5432/db": true,
+		"redis://u:s3cret@host:6379/0":     false,
+		"postgres://u:s%2F3cret@h/db":      false,
+		"redis://host:6379/0":              false,
+	} {
+		u, err := url.Parse(dsn)
+		require.NoErrorf(t, err, "url.Parse принимает %q", dsn)
+		assert.Equalf(t, want, AtOutsideUserinfo(u), "«@» вне учётных данных в %q", dsn)
 	}
 }

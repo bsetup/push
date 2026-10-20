@@ -10,10 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"strings"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
+
+	"bsetup-push/internal/config"
 )
 
 // defaultKeyPrefix — общее пространство имён ключей и каналов pub/sub. Номер
@@ -67,7 +68,7 @@ func newClient(dsn string, p pool) (*goredis.Client, error) {
 	// перед ними): url.Parse принимает такую строку, но хвост пароля вместе с
 	// «@» и адресом становится путём, и go-redis цитирует его в отказе
 	// (`invalid URL path: /<хвост>@…`, `invalid database number: "<хвост>@…"`).
-	if u, perr := url.Parse(dsn); perr == nil && strings.Contains(u.Path+u.RawQuery+u.Fragment, "@") {
+	if u, perr := url.Parse(dsn); perr == nil && config.AtOutsideUserinfo(u) {
 		return nil, errUnparsedDSN
 	}
 	opt, err := goredis.ParseURL(dsn)

@@ -124,7 +124,7 @@ func isSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\
 // разбор, — и строка скрывается целиком.
 func redactURL(dsn string) string {
 	u, err := url.Parse(dsn)
-	if err != nil || strings.Contains(u.Path+u.RawQuery+u.Fragment, "@") {
+	if err != nil || AtOutsideUserinfo(u) {
 		return Redacted
 	}
 	u.RawQuery = redactQuery(u.RawQuery)
@@ -140,6 +140,21 @@ func redactURL(dsn string) string {
 	full := u.String()
 	head := u.Scheme + "://" + u.User.String()
 	return head + ":" + Redacted + full[len(head):]
+}
+
+// AtOutsideUserinfo отвечает, оказался ли «@» разобранного URL вне учётных
+// данных — в пути, query или фрагменте. Так url.Parse читает пароль, начатый
+// «/», «?» или «#» (или цифрами перед ними): начало пароля — порт, остальное
+// вместе с «@» и адресом — путь (redis://:/секрет@host/0). Граница пароля в
+// такой строке не там, где её видит разбор, и любой текст о ней — в том числе
+// отказ разборщика драйвера — цитировал бы пароль.
+//
+// Правило одно на четыре места: RedactDSN скрывает такую строку целиком, а
+// драйверы redis и sqldb (mysql://, postgres://) отвергают её постоянным
+// текстом до своих разборщиков. Живёт здесь, потому что config драйверов не
+// импортирует (docs/development.md §4), а драйверы config — могут.
+func AtOutsideUserinfo(u *url.URL) bool {
+	return strings.Contains(u.Path+u.RawQuery+u.Fragment, "@")
 }
 
 // redactMySQL разбирает нотацию go-sql-driver тем же правилом, что сам

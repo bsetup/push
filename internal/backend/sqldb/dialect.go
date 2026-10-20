@@ -11,6 +11,8 @@ import (
 
 	gomysql "github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"bsetup-push/internal/config"
 )
 
 // dialect — всё, чем диалекты СУБД отличаются друг от друга в этом драйвере.
@@ -198,7 +200,7 @@ func mysqlDSN(dsn string) (string, error) {
 	}
 
 	u, err := url.Parse(dsn)
-	if err != nil || atOutsideUserinfo(u) {
+	if err != nil || config.AtOutsideUserinfo(u) {
 		// Ни строка, ни ошибка разбора в текст отказа не попадают: *url.Error
 		// цитирует строку целиком, а и его Err — её фрагмент (`invalid port
 		// ":pa" after host` — это начало пароля с «/»). Отказ уходит в
@@ -230,8 +232,34 @@ func mysqlDSN(dsn string) (string, error) {
 // пароля в ней неизвестна, — поэтому ни она, ни ошибка разборщика с её
 // фрагментами в текст не попадают (NFR-22). Вместо них — самая частая причина.
 func errUnparsedDSN(driver string) error {
-	return fmt.Errorf("sqldb: строка подключения %s не разобрана; символы «/ ? # @ %%» в пароле URL "+
+	return fmt.Errorf("sqldb: строка подключения %s не разобрана как URL; символы «/ ? # @ %%» в пароле "+
 		"записываются как %%2F %%3F %%23 %%40 %%25", driver)
+}
+
+// postgresRefusal переводит отказ разбора pgx в текст без строки
+// подключения. Строку, которую pgx не разобрал, отредактировать нельзя —
+// отказ постоянный, но свой у каждой формы: у URL подсказка про
+// экранирование, у ключ=значение — про кавычки. Строку, которая разобралась,
+// а отвергнут её параметр (sslmode, connect_timeout, target_session_attrs),
+// pgx называет причиной без самой строки: подсказка про пароль там только
+// сбивала бы с толку. Причина берётся из копии отказа с пустой строкой
+// подключения — пароля в ней нет по построению.
+func postgresRefusal(err error) error {
+	var pce *pgconn.ParseConfigError
+	if !errors.As(err, &pce) {
+		return errUnparsedDSN(DriverPostgres)
+	}
+	bare := *pce
+	bare.ConnString = ""
+	reason := strings.TrimPrefix(bare.Error(), "cannot parse ``: ")
+	switch {
+	case strings.HasPrefix(reason, "failed to parse as URL"):
+		return errUnparsedDSN(DriverPostgres)
+	case strings.HasPrefix(reason, "failed to parse as keyword/value"):
+		return errors.New("sqldb: строка подключения postgres в форме ключ=значение не разобрана; значение с пробелом, " +
+			"«'» или «\\» записывается в одинарных кавычках, а «'» и «\\» внутри него — через «\\»")
+	}
+	return fmt.Errorf("sqldb: строка подключения postgres разобрана, но параметр отвергнут: %s", reason)
 }
 
 // postgresDSN пропускает строку к pgx как есть, кроме одного случая: URL, в
@@ -245,17 +273,8 @@ func postgresDSN(dsn string) (string, error) {
 	if !strings.Contains(dsn, "://") {
 		return dsn, nil
 	}
-	if u, err := url.Parse(dsn); err == nil && atOutsideUserinfo(u) {
+	if u, err := url.Parse(dsn); err == nil && config.AtOutsideUserinfo(u) {
 		return "", errUnparsedDSN(DriverPostgres)
 	}
 	return dsn, nil
-}
-
-// atOutsideUserinfo отвечает, оказался ли «@» вне учётных данных — в пути,
-// query или фрагменте. Так url.Parse читает пароль, начатый «/», «?» или «#»
-// (или цифрами перед ними): начало пароля — порт, остальное вместе с «@» и
-// адресом — путь (mysql://u:/секрет@host/db). Граница пароля в такой строке не
-// там, где её видит разбор, и любой текст о ней цитировал бы пароль.
-func atOutsideUserinfo(u *url.URL) bool {
-	return strings.Contains(u.Path+u.RawQuery+u.Fragment, "@")
 }

@@ -148,9 +148,9 @@ func postgresPool(dsn string, p Pool) (*sql.DB, error) {
 	cfg, err := pgx.ParseConfig(target)
 	if err != nil {
 		// Отказ разбора pgx цитирует фрагменты строки — тот же хвост пароля с
-		// «?», что и в параметрах (аудит П3-10). Гарантию даёт только
-		// постоянный текст.
-		return nil, errUnparsedDSN(DriverPostgres)
+		// «?», что и в параметрах (аудит П3-10), — поэтому строка в текст не
+		// попадает ни целиком, ни частью (postgresRefusal).
+		return nil, postgresRefusal(err)
 	}
 	if cfg.ConnectTimeout == 0 {
 		cfg.ConnectTimeout = p.OpTimeout
