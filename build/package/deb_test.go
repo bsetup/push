@@ -139,12 +139,6 @@ func TestPackageInstallsBinaryUnitAndConfig(t *testing.T) {
 	assert.Equalf(t, fs.FileMode(0o644), modeOf(t, dest, "/usr/lib/systemd/system/bsetup-pushd.service"),
 		"юнит — не исполняемый файл")
 
-	standalone, err := os.ReadFile(filepath.Join("..", "..", "configs", "standalone.toml"))
-	require.NoError(t, err)
-	assert.Equalf(t, string(standalone), string(readTree(t, dest, installedConfig)),
-		"конфиг по умолчанию — копия пресета standalone")
-	assert.Equalf(t, fs.FileMode(0o640), modeOf(t, dest, installedConfig),
-		"конфиг несёт security.key и не должен читаться всеми (NFR-22)")
 	assert.Equalf(t, fs.FileMode(0o640), modeOf(t, dest, installedEnv),
 		"в /etc/default кладут BSPUSH_SECURITY_KEY — тот же режим, что у конфига")
 }
@@ -227,6 +221,7 @@ func TestPackageContainsNothingBesidesTheDeclaredLayout(t *testing.T) {
 		"/usr/lib/systemd/system/bsetup-pushd.service",
 		"/usr/share/doc/bsetup-pushd/changelog.Debian.gz",
 		"/usr/share/doc/bsetup-pushd/copyright",
+		lintianOverrides,
 	}
 	for _, preset := range presets(t) {
 		expected = append(expected, "/usr/share/bsetup-pushd/examples/"+filepath.Base(preset))

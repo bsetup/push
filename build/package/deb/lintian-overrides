@@ -1,0 +1,22 @@
+# Подавления lintian для bsetup-pushd (docs/deployment.md §4, аудит П10-08,
+# П10-16). Каждое — сознательное решение, а не тишина ради тишины.
+
+# Бинарь статический по построению: CGO_ENABLED=0, весь набор библиотек —
+# чистый Go (NFR-27). Именно это делает пакет устанавливаемым без сети и без
+# зависимостей сверх passwd (NFR-28).
+bsetup-pushd: statically-linked-binary [usr/bin/bsetup-pushd]
+
+# postinst перезапускает уже работающий сервис после апгрейда (try-restart,
+# ADR-0031). deb-systemd-invoke из init-system-helpers потянул бы зависимость
+# сверх passwd (NFR-28); вызов защищён проверкой /run/systemd/system и в
+# контейнере или chroot не выполняется.
+bsetup-pushd: maintainer-script-calls-systemctl [postinst:*]
+
+# Справка — bsetup-pushd -h и подкоманды с -h; руководство — в
+# docs/deployment.md и docs/configuration.md репозитория.
+bsetup-pushd: no-manual-page [usr/bin/bsetup-pushd]
+
+# Конфигурации несут ключ подписи портала и открыты только группе сервиса
+# (NFR-22); владельца и права им проставляет postinst.
+bsetup-pushd: non-standard-file-perm 0640 != 0644 [etc/bsetup-pushd/config.toml]
+bsetup-pushd: non-standard-file-perm 0640 != 0644 [etc/default/bsetup-pushd]

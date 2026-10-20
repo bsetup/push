@@ -27,9 +27,10 @@ stage_tree() {
 
   install_file "$binary"                             /usr/bin/bsetup-pushd                            0755
   install_file "$pkg/systemd/bsetup-pushd.service"   /usr/lib/systemd/system/bsetup-pushd.service     0644
-  install_file "$root/configs/standalone.toml"       /etc/bsetup-pushd/config.toml                    0640
+  install_file "$pkg/config/config.toml"             /etc/bsetup-pushd/config.toml                    0640
   install_file "$pkg/default/bsetup-pushd"           /etc/default/bsetup-pushd                        0640
   install_file "$pkg/logrotate/bsetup-pushd"         /etc/logrotate.d/bsetup-pushd                    0644
+  install_file "$pkg/deb/lintian-overrides"          /usr/share/lintian/overrides/bsetup-pushd        0644
 
   # Пресеты едут все, какие есть в репозитории, а не выбранный список: забытый
   # в списке файл обнаружился бы на чужой машине, где его нечем заменить.

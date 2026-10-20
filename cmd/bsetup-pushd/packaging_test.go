@@ -41,11 +41,10 @@ func TestUnitPreflightIsARealSubcommand(t *testing.T) {
 	args := unitCommand(t, "ExecStartPre")
 	require.Greaterf(t, len(args), 1, "ExecStartPre обязан содержать подкоманду, а не только путь к бинарю")
 
-	// Файл, который ставит пакет, — копия пресета standalone; путь из юнита
-	// на машине разработчика не существует, поэтому подменяется на источник
-	// той же копии.
+	// Путь из юнита на машине разработчика не существует, поэтому подменяется
+	// на источник файла, который туда ставит пакет, — минимальный conffile.
 	args = append([]string{}, args[1:]...)
-	args[len(args)-1] = filepath.Join("..", "..", "configs", "standalone.toml")
+	args[len(args)-1] = filepath.Join("..", "..", "build", "package", "config", "config.toml")
 
 	var out, errOut bytes.Buffer
 	code := run(args, &out, &errOut)
@@ -59,7 +58,7 @@ func TestUnitPreflightIsARealSubcommand(t *testing.T) {
 // не запускает сервис. Обещание postinst — «сервер не стартует без ключа» —
 // обязано быть правдой, иначе инструкция вводит в заблуждение.
 func TestPackagedConfigRefusesUntilSigningKeyIsSet(t *testing.T) {
-	shipped := filepath.Join("..", "..", "configs", "standalone.toml")
+	shipped := filepath.Join("..", "..", "build", "package", "config", "config.toml")
 
 	var out, errOut bytes.Buffer
 	code := run([]string{"config", "-config", shipped}, &out, &errOut)

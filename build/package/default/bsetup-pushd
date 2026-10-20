@@ -1,37 +1,20 @@
-# /etc/default/bsetup-pushd — переменные окружения юнита bsetup-pushd.
+# /etc/default/bsetup-pushd — окружение юнита bsetup-pushd (EnvironmentFile).
 #
-# Файл читается юнитом как EnvironmentFile и является conffile: апгрейд
-# пакета его не перезаписывает. Формат — KEY=VALUE по одной паре на строку,
-# без экспорта и без подстановок оболочки (systemd читает файл сам, а не
-# исполняет).
-#
-# Любой скалярный ключ конфигурации переопределяется переменной с префиксом
-# BSPUSH_ — путь ключа в верхнем регистре через подчёркивание
-# ([store].dsn → BSPUSH_STORE_DSN). Полный порядок приоритета — в
-# docs/configuration.md §6.
+# Conffile: апгрейд пакета его не перезаписывает. Формат — KEY=VALUE по
+# строке, без export и подстановок оболочки. Любой скалярный ключ
+# конфигурации переопределяется переменной BSPUSH_<СЕКЦИЯ>_<КЛЮЧ>
+# ([store].dsn → BSPUSH_STORE_DSN), порядок приоритета — docs/configuration.md §6.
 
-# Ключ подписи портала. Обязателен, если в конфигурации не задано ни одного
-# [[tenant]] и security.key оставлен пустым: без него процесс не стартует
-# (ADR-0006). Значение обязано совпадать с pull.signature_key в
-# .settings.php портала.
+# Ключ подписи портала — pull.signature_key из .settings.php. Без него и без
+# security.key в config.toml сервер не стартует (ADR-0006).
+# BX_PUSH_SECURITY_KEY — то же значение под именем, которое выставляет bitrix-env.
 #BSPUSH_SECURITY_KEY=
-
-# То же значение под именем, которое выставляет bitrix-env. Принимается
-# наравне с BSPUSH_SECURITY_KEY.
 #BX_PUSH_SECURITY_KEY=
 
-# Адреса драйверов, если история, шина и присутствие живут во внешней
-# инфраструктуре (режимы single и cluster).
-#BSPUSH_STORE_DSN=redis://127.0.0.1:6379/0
-#BSPUSH_BUS_DSN=redis://127.0.0.1:6379/0
-#BSPUSH_PRESENCE_DSN=redis://127.0.0.1:6379/0
-
-# Пресет bitrix-env (/usr/share/bsetup-pushd/examples/bitrix-env.toml): адрес
-# слушателей — WS_HOST из /etc/sysconfig/push-server-multi оригинала. Пресет
-# слушает 127.0.0.1 — умолчание оригинала; если bitrix-env переписал WS_HOST
-# на внутренний адрес хоста и nginx ходит на upstream'ы по нему, раскомментируйте
-# строки и подставьте его вместо WS_HOST. Индекс — номер слушателя в пресете:
-# 0–5 — sub 8010–8015, 6–7 — pub+rest+stat 9010–9011.
+# Пресет bitrix-env (/usr/share/bsetup-pushd/examples/bitrix-env.toml) слушает
+# 127.0.0.1 — умолчание WS_HOST оригинала. Если bitrix-env переписал WS_HOST в
+# /etc/sysconfig/push-server-multi на внутренний адрес хоста, подставьте его.
+# Индекс — номер слушателя пресета: 0–5 — sub 8010–8015, 6–7 — pub 9010–9011.
 #BSPUSH_LISTENER_0_ADDRESS=WS_HOST:8010
 #BSPUSH_LISTENER_1_ADDRESS=WS_HOST:8011
 #BSPUSH_LISTENER_2_ADDRESS=WS_HOST:8012
@@ -44,10 +27,6 @@
 # сетях, иначе в журнале и ограничителе частоты будет адрес nginx.
 #BSPUSH_SECURITY_TRUSTED_PROXIES=127.0.0.1/32,WS_HOST/32
 
-# Уровень и формат логов: debug|info|warn|error и text|json.
-#BSPUSH_LOG_LEVEL=info
-#BSPUSH_LOG_FORMAT=json
-
-# Мягкий предел кучи для сборщика мусора Go. Умолчание задано в юните;
-# ориентир — 85–90% от MemoryMax cgroup либо от физической памяти хоста.
-#GOMEMLIMIT=450MiB
+# Память процесса — не здесь, а парой MemoryMax и GOMEMLIMIT в дроп-ине юнита
+# (docs/deployment.md §2.3): GOMEMLIMIT без MemoryMax только гоняет сборщик
+# мусора впустую.

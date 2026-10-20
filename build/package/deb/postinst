@@ -21,8 +21,16 @@ case "$1" in
     # пакета adduser нет вовсе, и зависимость на него отказала бы установке
     # без сети (NFR-28). У passwd Priority: required — он есть в обоих
     # дистрибутивах.
+    #
+    # Группа заводится отдельно и раньше пользователя: с --user-group useradd
+    # отказывает, если одноимённая группа уже есть — осталась от прежней
+    # установки или заведена администратором, — и пакет застревал в состоянии
+    # «распакован, но не настроен» (П10-07).
+    if ! getent group bsetup-pushd >/dev/null; then
+      groupadd --system bsetup-pushd
+    fi
     if ! getent passwd bsetup-pushd >/dev/null; then
-      useradd --system --user-group --no-create-home --home-dir /nonexistent \
+      useradd --system --gid bsetup-pushd --no-create-home --home-dir /nonexistent \
               --shell /usr/sbin/nologin bsetup-pushd
     fi
 

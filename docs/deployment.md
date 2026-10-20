@@ -289,7 +289,8 @@ WantedBy=multi-user.target
 (раздел 4), поэтому команда ниже нужна только при установке бинаря руками, без пакета:
 
 ```bash
-sudo useradd --system --user-group --no-create-home --home-dir /nonexistent \
+getent group bsetup-pushd >/dev/null || sudo groupadd --system bsetup-pushd
+sudo useradd --system --gid bsetup-pushd --no-create-home --home-dir /nonexistent \
              --shell /usr/sbin/nologin bsetup-pushd
 sudo systemctl daemon-reload
 sudo systemctl enable --now bsetup-pushd
@@ -521,10 +522,11 @@ volumes:
 |---|---|---|
 | бинарь | `/usr/bin/bsetup-pushd` | сам сервер, статический |
 | юнит | `/usr/lib/systemd/system/bsetup-pushd.service` | из раздела 2.3 |
-| conffile | `/etc/bsetup-pushd/config.toml` | дефолт — копия `standalone.toml`, при апгрейде не перезаписывается |
-| conffile | `/etc/default/bsetup-pushd` | шаблон под `BSPUSH_*`/`BX_PUSH_SECURITY_KEY`, все строки закомментированы |
+| conffile | `/etc/bsetup-pushd/config.toml` | минимальный: только `security.key` (пустой) и путь к базе SQLite, остальное — умолчания режима `standalone`; при апгрейде не перезаписывается |
+| conffile | `/etc/default/bsetup-pushd` | шаблон под `BSPUSH_*`/`BX_PUSH_SECURITY_KEY` и адреса слушателей пресета bitrix-env, все строки закомментированы |
 | conffile | `/etc/logrotate.d/bsetup-pushd` | только для файлового sink, см. ниже |
-| пресеты | `/usr/share/bsetup-pushd/examples/*.toml` | справочные копии всех пресетов репозитория, включая `bitrix-env.toml` (FR-46) |
+| пресеты | `/usr/share/bsetup-pushd/examples/*.toml` | справочные копии всех пресетов репозитория, включая `bitrix-env.toml` (FR-46): пресет целиком копируется на место conffile |
+| подавления lintian | `/usr/share/lintian/overrides/bsetup-pushd` | сознательные замечания `lintian` с причиной у каждого (§4.2) |
 | лицензия | `/usr/share/doc/bsetup-pushd/copyright` | текст MIT, дословная копия `LICENSE` |
 | changelog | `/usr/share/doc/bsetup-pushd/changelog.Debian.gz` | версия и дистрибутив пакета |
 
@@ -544,7 +546,7 @@ volumes:
 
 | Скрипт | Аргумент dpkg | Действие |
 |---|---|---|
-| `postinst` | `configure` | заводит системного пользователя `bsetup-pushd`, ставит группу и права `0640` конфигурациям, создаёт `/var/lib/bsetup-pushd` и `/var/log/bsetup-pushd`, делает `daemon-reload` и `try-restart`, печатает инструкцию про ключ |
+| `postinst` | `configure` | заводит системную группу и пользователя `bsetup-pushd` (группу — отдельно и только если её нет), ставит группу и права `0640` конфигурациям, создаёт `/var/lib/bsetup-pushd` и `/var/log/bsetup-pushd`, делает `daemon-reload` и `try-restart`, печатает инструкцию про ключ |
 | `prerm` | `remove`, `deconfigure` | останавливает сервис; на `upgrade` не трогает его вовсе |
 | `postrm` | `remove` | снимает автозапуск и делает `daemon-reload`; данные остаются на месте |
 | `postrm` | `purge` | удаляет `/var/lib/bsetup-pushd` и `/var/log/bsetup-pushd`; conffiles вычищает сам dpkg |
@@ -633,6 +635,36 @@ dist/bsetup-pushd_1.0.0-1~trixie1_arm64.deb
 `trixie`, значит пакет trixie старше пакета bookworm той же версии.
 
 RPM для el9 пока не делаем.
+
+### 4.2. Апгрейд, conffile и lintian
+
+`/etc/bsetup-pushd/config.toml` пакета минимален и между версиями не меняется: в нём названы только
+ключ подписи и путь к базе, а всё остальное — умолчания режима `standalone`, которые приходят с
+бинарём. Неизменность держит тест (`TestConffilesStayTheSameBetweenVersions`) — для всех трёх
+conffile'ов. Поэтому правка администратора — свой ключ, скопированный на место conffile пресет
+`bitrix-env.toml` — апгрейдом не трогается и вопроса dpkg не вызывает: dpkg спрашивает, только
+если conffile изменился и у администратора, и в новом пакете.
+
+Если такая версия всё же выйдет (об этом скажут заметки к выпуску), неинтерактивная установка —
+Ansible, unattended-upgrades, скрипт без tty — обязана сказать dpkg, чей файл оставить; иначе
+`dpkg` отказывает с «end of file on stdin at conffile prompt», и пакет остаётся недонастроенным
+(аудит П10-03):
+
+```bash
+DEBIAN_FRONTEND=noninteractive apt-get install -y \
+  -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold ./bsetup-pushd_<версия>.deb
+# или напрямую
+dpkg -i --force-confdef --force-confold bsetup-pushd_<версия>.deb
+```
+
+Правка администратора остаётся на месте, файл новой версии ложится рядом как
+`config.toml.dpkg-dist` — его сравнивают с действующим вручную.
+
+`lintian` по пакетам чист, кроме четырёх сознательных замечаний — они подавлены файлом
+`/usr/share/lintian/overrides/bsetup-pushd` с причиной у каждого: статический бинарь (NFR-27),
+`systemctl` в `postinst` вместо `deb-systemd-invoke` (зависимость сверх `passwd` нарушила бы
+NFR-28), отсутствие man-страницы (справка — `bsetup-pushd -h`) и права `0640` у конфигураций
+(NFR-22). Проверка — `make lint/deb`.
 
 ## 5. Интеграция с nginx
 

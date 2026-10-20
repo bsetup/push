@@ -159,6 +159,13 @@ package/deb: build/linux ## собрать .deb для Debian 12 и 13 (amd64, a
 	    --dist $$dist --arch $$arch --binary $(DIST)/bsetup-pushd-linux-$$arch; \
 	done; done
 
+# Файлы пакетов текущей VERSION: в dist/ могут лежать пакеты других версий.
+DEB_FILES = $(foreach d,$(DEB_DISTS),$(foreach a,$(ARCHS),$(DIST)/bsetup-pushd_$(shell bash $(DEB_SCRIPT) debversion --version $(VERSION) --dist $(d))_$(a).deb))
+
+.PHONY: lint/deb
+lint/deb: package/deb ## lintian по пакетам VERSION (нужен Docker): замечание сверх подавленных — отказ
+	bash test/acceptance/lintian.sh $(DEB_FILES)
+
 .PHONY: package/docker
 package/docker: ## собрать Docker-образ $(IMAGE)
 	docker build -f build/package/Dockerfile --build-arg VERSION=$(VERSION) -t $(IMAGE) .

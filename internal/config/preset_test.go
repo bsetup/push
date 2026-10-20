@@ -139,6 +139,10 @@ func TestShippedConfigurationsKeepTrustedRoutesOnLoopback(t *testing.T) {
 		require.NoErrorf(t, err, "пресет %s обязан читаться", name)
 		sources[name] = src
 	}
+	// Conffile пакета и образа (шаг 25) — тоже поставляемая конфигурация.
+	conffile, err := os.ReadFile(filepath.Join("..", "..", "build", "package", "config", "config.toml"))
+	require.NoError(t, err, "conffile пакета обязан читаться")
+	sources["conffile пакета"] = conffile
 
 	for name, src := range sources {
 		t.Run(name, func(t *testing.T) {
