@@ -220,6 +220,12 @@ DOCKER_BUILD   = docker buildx build -f build/package/Dockerfile --provenance=fa
 	--build-arg VERSION=$(VERSION) --build-arg REVISION=$(REVISION) --build-arg CREATED=$(CREATED) \
 	--build-arg SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)
 
+# Пакеты выпуска — те самые файлы dist/release/<версия>/, что уходят в GitHub
+# Release, а не пересобранные (job release, release.yml).
+.PHONY: lint/release
+lint/release: ## lintian по пакетам выпуска dist/release/$(VERSION)/ (нужен Docker)
+	bash test/acceptance/lintian.sh $(wildcard $(DIST)/release/$(VERSION)/*.deb)
+
 .PHONY: package/docker
 package/docker: ## собрать Docker-образ $(IMAGE) под платформу этой машины
 	$(DOCKER_BUILD) --load -t $(IMAGE) .
@@ -261,7 +267,7 @@ scan/oci: ## trivy по каждой платформе архива $(OCI_ARCHI
 	done; rm -rf .cache/scan
 
 .PHONY: release
-release: ## выпуск из тега vX.Y.Z[-пре] на чистом дереве: полный набор в dist/release/ (ADR-0047)
+release: ## выпуск из тега vX.Y.Z[-пре] на чистом дереве (RELEASE_TAG — если тегов несколько): dist/release/<версия>/ (ADR-0047)
 	@bash scripts/release.sh
 
 .PHONY: clean

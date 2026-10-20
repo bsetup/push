@@ -108,7 +108,8 @@ Makefile через `awk`).
 | `make test/image` | `bash test/acceptance/image.sh $(IMAGE) $(VERSION)` — версия, метки, пользователь, `STOPSIGNAL`, отсутствие `VOLUME`, лицензии в образе, `/healthz` и `/readyz` снаружи, публикация на `9010` снаружи контейнера, мягкая остановка с кодом 0 (нужен Docker) |
 | `make scan/image` | trivy (образ по digest, в контейнере) по образу `$(IMAGE)` в Docker: HIGH и CRITICAL с исправлением — отказ; кеш базы — `.cache/trivy` (нужна сеть) |
 | `make scan/oci` | то же по каждой платформе архива `$(OCI_ARCHIVE)`: макет OCI платформы готовит `go run ./scripts/oci layout` — trivy из многоплатформенного макета берёт первую платформу и `--platform` не слушает |
-| `make release` | `bash scripts/release.sh` — выпуск из тега `vX.Y.Z[-пре]` на HEAD на чистом дереве; без тега, с двумя тегами версии и на грязном дереве (включая неотслеживаемые файлы) отказывает до сборки; полный набор — в `dist/release/` (§10, [ADR-0047](adr/0047-release-from-tag.md)) |
+| `make release` | `bash scripts/release.sh` — выпуск из тега `vX.Y.Z[-пре]` на HEAD на чистом дереве (`RELEASE_TAG` — если тегов версии на HEAD несколько); без тега, с двумя тегами без `RELEASE_TAG`, с пререлизом с цифры и на грязном дереве (включая неотслеживаемые файлы) отказывает до сборки; полный набор с самопроверкой — в `dist/release/<версия>/` (§10, [ADR-0047](adr/0047-release-from-tag.md)) |
+| `make lint/release` | lintian по пакетам выпуска `dist/release/$(VERSION)/*.deb` — тем самым файлам, что уходят в GitHub Release (job `release`) |
 | `make clean` | `rm -rf bin cover.out dist` |
 
 `make audit` гоняется локально перед коммитом; CI повторяет те же цели, а не изобретает свои (§11).
@@ -585,16 +586,25 @@ systemd и `--network none` — половина проверки, NFR-28 тре
 
 ```bash
 git tag -a v1.0.0-rc.1 -m v1.0.0-rc.1
-make release        # dist/release/: бинари, 4 .deb, SBOM, THIRD_PARTY_LICENSES, архив OCI, SHA256SUMS
+make release                          # dist/release/1.0.0-rc.1/: бинари, 4 .deb, SBOM,
+                                      # THIRD_PARTY_LICENSES, архив OCI, SHA256SUMS
+git tag -a v1.0.0 -m v1.0.0           # приёмка без правок — тот же коммит
+RELEASE_TAG=v1.0.0 make release       # тегов версии на HEAD два — тег называется явно
 ```
 
+Тег — semver без метаданных сборки, пререлиз — с буквы (`-rc.1`, `-beta.2`): пререлиз с цифры
+(`v1.0.0-1`) дал бы версию dpkg старше выпуска, и скрипт его отвергает. Без тега на HEAD, с двумя
+тегами версии без `RELEASE_TAG`, с `RELEASE_TAG` не на HEAD и на грязном дереве — отказ до сборки.
 Скрипт собирает `build/linux`, `package/deb`, `sbom` и `package/oci` с `VERSION` тега,
 `SOURCE_DATE_EPOCH` коммита и образом без кеша сборки (слой из кеша несёт mtime той сборки, что
-его положила), складывает набор с именами без «`~`» и проверяет его: `version` бинаря этой
-архитектуры, версию dpkg и бинарь каждого пакета, метку версии и бинарь образа каждой платформы
-(`scripts/oci inspect`). Двойная сборка одного тега даёт одинаковый `SHA256SUMS`
-([ADR-0047](adr/0047-release-from-tag.md)). `THIRD_PARTY_LICENSES` в выпуск идёт из репозитория:
-его полноту держит `make audit`, а пересобирает `make licenses`.
+его положила), складывает набор в `dist/release/<версия>/` с именами без «`~`» и проверяет его:
+`version` бинаря этой архитектуры, версию dpkg и бинарь каждого пакета, ровно платформы
+`linux/amd64` и `linux/arm64` образа, у каждой — метку версии, ревизию коммита тега и бинарь
+выпуска (`scripts/oci inspect`). Любой отказ проверки — выпуск без `SHA256SUMS` и код выхода не
+ноль; упавшая команда называет свою строку. Двойная сборка одного тега даёт одинаковый
+`SHA256SUMS` ([ADR-0047](adr/0047-release-from-tag.md)). `THIRD_PARTY_LICENSES` в выпуск идёт из
+репозитория: его полноту держит `make audit`, а пересобирает `make licenses`. Самопроверку держат
+тесты `build/package/release_flow_test.go` на подменных `make`, `go` и `docker`.
 
 ## 11. CI и его повтор на этой машине
 
@@ -608,9 +618,18 @@ containerd недоступен); **backends** — `make test/backends` с servi
 service-контейнеру не задать), `mysql:8.4`, `postgres:16` и адресами `TEST_*_DSN`. `.github/workflows/nightly.yml` — `make vuln` по расписанию: база уязвимостей
 пополняется без нашего участия, и находка в уже закреплённой версии всплывает ночью, а не при
 следующем коммите; там же job `fuzz` — `make fuzz FUZZTIME=60s`. `.github/workflows/release.yml` —
-по тегу `v*`: `make audit`, `make release`, `make scan/oci` по архиву выпуска, затем GitHub Release с
-набором `dist/release/` и образ в `ghcr.io/<репозиторий>` тем же архивом OCI (`skopeo copy --all`),
-пререлиз — без тега `latest`. Действия закреплены по SHA коммита с версией в комментарии.
+по тегу `v*` с `RELEASE_TAG` — именем этого тега: `make audit`, `make release`, `make lint/release`
+(lintian по самим `.deb` выпуска), `make scan/oci` по архиву выпуска, затем выкладка. Порядок
+выкладки: образ в `ghcr.io/<репозиторий>` под тегом версии — тем же архивом OCI (`skopeo copy --all`,
+вход — `skopeo login --password-stdin`, токен не попадает в командную строку); GitHub Release —
+черновиком с набором `dist/release/<версия>/`; публикация черновика — последним шагом; тег `latest`
+образа — после неё и только не для пререлиза. Упавший посреди job оставляет черновик, а не
+опубликованный неполный выпуск, и красный job; перезапуск идемпотентен: образ той же версии
+перезаписывается теми же байтами, файлы черновика или выпуска заменяются (`--clobber`), публикация
+опубликованного — без изменений. `actions/checkout` — с `persist-credentials: false` (токен с правом
+записи не лежит в `.git/config` на время сборки), `setup-go` — без кеша. Действия закреплены по SHA
+коммита с версией в комментарии. Путь выкладки проверен локально без реестра: `skopeo copy --all
+oci-archive:<архив>:<версия> dir:<каталог>` в контейнере без сети (отчёт шага 25, круг исправлений 1).
 
 План 1.0.0 исполняется локально, CI ничего не запускает сам, поэтому workflow-файлы проверяются
 здесь же: `make lint/workflows` (`actionlint`) и `scripts/ci-local.sh`, повторяющий job'ы:

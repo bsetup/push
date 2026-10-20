@@ -1,23 +1,30 @@
 #!/usr/bin/env bash
 # release.sh — выпуск из тега (шаг 25, ADR-0047): make release.
 #
-#   scripts/release.sh            # полный набор выпуска в dist/release/
+#   scripts/release.sh            # полный набор выпуска в dist/release/<версия>/
 #   scripts/release.sh version    # версия выпуска: тег vX.Y.Z[-пре] на HEAD без «v»
+#   RELEASE_TAG=v1.0.0 make release   # тег явно — если их на HEAD несколько
 #
 # Версия выпуска берётся только из тега на HEAD и только на чистом дереве:
 # бинарь, пакеты и образ получают одну и ту же строку (NFR-30, П10-01), а
 # выпуск собирается ровно из того, что лежит в теге. Неотслеживаемый файл —
-# тоже грязь: контекст сборки образа (COPY . .) увёз бы его в слой.
+# тоже грязь: контекст сборки образа (COPY . .) увёз бы его в слой. После
+# приёмки кандидата без правок на тот же коммит ставится тег выпуска, и тегов
+# версии на HEAD становится два: тогда выпуск называет свой тег RELEASE_TAG
+# (в CI — имя тега, по которому он запущен).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 die() { echo "release: $*" >&2; exit 1; }
+# Ни одного молчаливого отказа: упавшая команда под set -e называет себя.
+trap 'echo "release: отказ в строке $LINENO: $BASH_COMMAND" >&2' ERR
 
-# semver без метаданных сборки: «+» в версии dpkg законен, но версию образа и
-# тег реестра он ломает, а выпуск обязан нести одну строку везде.
-semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+# semver без метаданных сборки, пререлиз — с буквы. «+» в версии dpkg законен,
+# но версию образа и тег реестра он ломает. Пререлиз с цифры (v1.0.0-1) дал
+# бы версию dpkg 1.0.0-1-1~bookworm1 — старше выпуска 1.0.0-1~bookworm1.
+semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[A-Za-z][0-9A-Za-z-]*(\.[0-9A-Za-z-]+)*)?$'
 
 release_version() {
   git rev-parse --git-dir >/dev/null 2>&1 || die "каталог $root — не репозиторий git"
@@ -27,16 +34,25 @@ release_version() {
   [ -z "$dirty" ] || die "дерево не чистое — выпуск собирается только из закоммиченного:
 $dirty"
 
-  local tags=() tag
-  while IFS= read -r tag; do
-    [[ $tag =~ $semver ]] && tags+=("$tag")
-  done < <(git tag --points-at HEAD)
-  case ${#tags[@]} in
-    0) die "нет тега vX.Y.Z[-пре] на HEAD ($(git rev-parse --short HEAD)) — выпуск собирается только из тега" ;;
-    1) ;;
-    *) die "несколько тегов версии на HEAD: ${tags[*]} — версия выпуска неоднозначна" ;;
-  esac
-  echo "${tags[0]#v}"
+  local head tags tag
+  head=$(git rev-parse --short HEAD)
+  tags=$(git tag --points-at HEAD --list 'v[0-9]*')
+  if [ -n "${RELEASE_TAG:-}" ]; then
+    tag=$RELEASE_TAG
+    grep -qxF -- "$tag" <<<"$tags" || die "тег $tag не стоит на HEAD ($head) — выпуск собирается только из тега на HEAD"
+  else
+    case $(grep -c . <<<"$tags" || true) in
+      0) die "нет тега vX.Y.Z[-пре] на HEAD ($head) — выпуск собирается только из тега" ;;
+      1) tag=$tags ;;
+      *) die "несколько тегов версии на HEAD: $(tr '\n' ' ' <<<"$tags")— укажите тег выпуска: RELEASE_TAG=<тег> make release" ;;
+    esac
+  fi
+
+  if [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9] ]]; then
+    die "пререлиз тега $tag начинается с цифры: версия dpkg вышла бы старше выпуска; пререлиз — с буквы (rc.1, beta.2)"
+  fi
+  [[ $tag =~ $semver ]] || die "тег $tag не вида vX.Y.Z[-пре] (semver без метаданных сборки, пререлиз — с буквы)"
+  echo "${tag#v}"
 }
 
 case "${1:-build}" in
@@ -51,7 +67,7 @@ esac
 version=$(release_version)
 sde=$(git log -1 --format=%ct HEAD)
 revision=$(git rev-parse HEAD)
-out=dist/release
+out="dist/release/$version"
 dists=(bookworm trixie)
 archs=(amd64 arm64)
 echo "release: выпуск $version, коммит $revision, SOURCE_DATE_EPOCH=$sde"
@@ -83,7 +99,9 @@ cp THIRD_PARTY_LICENSES "$out/"
 # Проверка набора: версия у бинаря, пакетов и образа — тег. Бинарь этой
 # архитектуры запускается в контейнере без сети (сам файл уходит туда через
 # stdin, монтировать нечего); пакеты и образ обеих архитектур несут ровно
-# этот бинарь — сверяется sha256, — значит и версию.
+# этот бинарь — сверяется sha256, — значит и версию. Каждый результат — в
+# переменную присваиванием: отказ команды останавливает выпуск, а не
+# превращается в пустой цикл проверок.
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 digest() { sha256 "$1" | cut -d' ' -f1; }
 fail=0
@@ -92,30 +110,37 @@ check() { if [ "$2" = "$3" ]; then echo "release: OK   $1"; else echo "release: 
 host=$(go env GOARCH)
 probe_image="debian:13-slim@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f"
 printed=$(docker run --rm -i --network none --name "${BSPUSH_CI_PREFIX:-bspush}-release-probe" "$probe_image" \
-  sh -c 'cat > /b && chmod +x /b && /b version' < "$out/bsetup-pushd-$version-linux-$host")
+  sh -c 'cat > /b && chmod +x /b && /b version' < "$out/bsetup-pushd-$version-linux-$host") ||
+  die "бинарь linux/$host не запустился в контейнере"
 check "bsetup-pushd version (linux/$host)" "$printed" "$version"
 
 for dist in "${dists[@]}"; do
   for arch in "${archs[@]}"; do
     deb="$out/bsetup-pushd_${version}_${dist}_${arch}.deb"
-    data=$(ar t "$deb" | grep '^data\.tar')
-    control=$(ar t "$deb" | grep '^control\.tar')
-    check "$dist/$arch: версия пакета" \
-      "$(ar p "$deb" "$control" | tar -xOJf - ./control | sed -n 's/^Version: //p')" \
+    members=$(ar t "$deb") || die "$deb не читается как архив ar"
+    control=$(grep '^control\.tar' <<<"$members") || die "$deb без control.tar"
+    data=$(grep '^data\.tar' <<<"$members") || die "$deb без data.tar"
+    debversion=$(ar p "$deb" "$control" | tar -xOJf - ./control | sed -n 's/^Version: //p')
+    check "$dist/$arch: версия пакета" "$debversion" \
       "$(bash build/package/deb/build.sh debversion --version "$version" --dist "$dist")"
-    check "$dist/$arch: бинарь пакета — бинарь выпуска" \
-      "$(ar p "$deb" "$data" | tar -xOJf - ./usr/bin/bsetup-pushd | sha256 | cut -d' ' -f1)" \
-      "$(digest "$out/bsetup-pushd-$version-linux-$arch")"
+    shipped=$(ar p "$deb" "$data" | tar -xOJf - ./usr/bin/bsetup-pushd | sha256 | cut -d' ' -f1)
+    check "$dist/$arch: бинарь пакета — бинарь выпуска" "$shipped" "$(digest "$out/bsetup-pushd-$version-linux-$arch")"
   done
 done
 
+# Образ: ровно две платформы, у каждой — метка версии тега, метка ревизии
+# коммита тега и бинарь выпуска своей архитектуры.
+inspected=$(go run ./scripts/oci inspect "$out/bsetup-pushd-$version-oci.tar") ||
+  die "scripts/oci inspect не прочитал архив образа — образ не проверен"
+check "платформы образа" "$(cut -d' ' -f1 <<<"$inspected" | sort | tr '\n' ' ')" "linux/amd64 linux/arm64 "
 while read -r plat labels; do
   arch=${plat#linux/}
   check "образ $plat: метка версии" "$(sed -n 's/^version=\([^ ]*\).*/\1/p' <<<"$labels")" "$version"
+  check "образ $plat: ревизия" "$(sed -n 's/.*revision=\([^ ]*\).*/\1/p' <<<"$labels")" "$revision"
   check "образ $plat: бинарь образа — бинарь выпуска" "$(sed -n 's/.*binary=\([0-9a-f]*\).*/\1/p' <<<"$labels")" \
     "$(digest "$out/bsetup-pushd-$version-linux-$arch")"
-done < <(go run ./scripts/oci inspect "$out/bsetup-pushd-$version-oci.tar")
-[ "$fail" -eq 0 ] || die "набор выпуска не прошёл проверку"
+done <<<"$inspected"
+[ "$fail" -eq 0 ] || die "набор выпуска не прошёл проверку — SHA256SUMS не записан"
 
 (cd "$out" && sha256 -- * > SHA256SUMS)
 echo "release: готово — $out"

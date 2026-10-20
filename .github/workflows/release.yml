@@ -1,10 +1,17 @@
 # Выпуск (шаг 25, ADR-0047): по тегу vX.Y.Z[-пре] — тот же make release, что
-# собирается локально: версия из тега, полный набор в dist/release/ —
+# собирается локально: версия из тега, полный набор в dist/release/<версия>/ —
 # бинари linux/amd64 и linux/arm64, четыре .deb (bookworm и trixie на обе
 # архитектуры), SBOM, THIRD_PARTY_LICENSES, архив OCI обеих платформ и
-# SHA256SUMS. Перед выкладкой — make audit и trivy по каждой платформе
-# образа; затем GitHub Release с набором и образ в ghcr.io — тем же архивом
-# OCI, а не пересборкой. Пререлиз (тег с «-») не получает тег latest.
+# SHA256SUMS. Перед выкладкой — make audit, lintian по пакетам выпуска и trivy
+# по каждой платформе образа.
+#
+# Порядок выкладки (docs/development.md §11): образ в ghcr.io под тегом
+# версии — тем же архивом OCI, а не пересборкой; затем GitHub Release
+# черновиком с набором; публикация черновика — последним шагом, тег latest
+# образа — после неё и только не для пререлиза. Упавший посреди job оставляет
+# черновик, а не опубликованный неполный выпуск; перезапуск идемпотентен: образ
+# той же версии перезаписывается теми же байтами, файлы черновика или
+# выпуска — --clobber.
 name: release
 
 on:
@@ -25,39 +32,68 @@ jobs:
     permissions:
       contents: write
       packages: write
+    env:
+      # Тег, по которому запущен выпуск: на коммите их бывает два — кандидат и
+      # выпуск после приёмки без правок (scripts/release.sh, RELEASE_TAG).
+      RELEASE_TAG: ${{ github.ref_name }}
+      GH_REPO: ${{ github.repository }}
     steps:
-      # Полная история: make release проверяет тег на HEAD и берёт из
-      # коммита SOURCE_DATE_EPOCH.
+      # Полная история — make release проверяет тег на HEAD и берёт из коммита
+      # SOURCE_DATE_EPOCH. Токен с правом записи не остаётся в .git/config на
+      # время make audit и make release.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
+      # Без кеша setup-go: модули и сборка с других веток в выпуск не попадают.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: "1.26.9"
+          cache: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: make audit
         run: make audit
       - name: make release
         run: make release
+      - name: make lint/release
+        run: make lint/release VERSION="${RELEASE_TAG#v}"
       - name: make scan/oci
-        run: make scan/oci OCI_ARCHIVE="dist/release/bsetup-pushd-${GITHUB_REF_NAME#v}-oci.tar"
-      - name: GitHub Release
+        run: |
+          version="${RELEASE_TAG#v}"
+          make scan/oci OCI_ARCHIVE="dist/release/$version/bsetup-pushd-$version-oci.tar"
+      - name: ghcr.io — тег версии
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          flags=()
-          if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" dist/release/* --verify-tag \
-            --title "bsetup-pushd $version" --generate-notes "${flags[@]}"
-      - name: ghcr.io
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          archive="oci-archive:dist/release/bsetup-pushd-$version-oci.tar:$version"
-          skopeo copy --all --dest-creds "$GITHUB_ACTOR:$GH_TOKEN" "$archive" "docker://$image:$version"
-          if [[ "$version" != *-* ]]; then
-            skopeo copy --all --dest-creds "$GITHUB_ACTOR:$GH_TOKEN" "$archive" "docker://$image:latest"
+          printf '%s' "$GH_TOKEN" | skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          skopeo copy --all "oci-archive:dist/release/$version/bsetup-pushd-$version-oci.tar:$version" "docker://$image:$version"
+          skopeo logout ghcr.io
+      - name: GitHub Release — черновик
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "dist/release/$version"/* --clobber
+          else
+            flags=()
+            if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
+            gh release create "$RELEASE_TAG" "dist/release/$version"/* --draft --verify-tag \
+              --title "bsetup-pushd $version" --generate-notes "${flags[@]}"
           fi
+      - name: GitHub Release — публикация
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$RELEASE_TAG" --draft=false
+      - name: ghcr.io — тег latest
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf '%s' "$GH_TOKEN" | skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          skopeo copy --all "oci-archive:dist/release/$version/bsetup-pushd-$version-oci.tar:$version" "docker://$image:latest"
+          skopeo logout ghcr.io

@@ -64,7 +64,7 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 | `make ci-local` | Повторить job'ы CI на временных контейнерах (`scripts/ci-local.sh`) |
 | `make proto` | Сгенерировать Go-код из `api/proto` |
 | `make licenses` | Пересобрать `THIRD_PARTY_LICENSES` (go-licenses; после любого изменения `go.mod`) |
-| `make release` | Выпуск из тега `vX.Y.Z[-пре]` на чистом дереве: полный набор в `dist/release/` |
+| `make release` | Выпуск из тега `vX.Y.Z[-пре]` на чистом дереве (`RELEASE_TAG`, если тегов несколько): `dist/release/<версия>/` |
 | `make test/deb` | Жизненный цикл `.deb` под systemd без сети на Debian 12 и 13 |
 | `make lint/deb` | `lintian` по пакетам, замечание сверх подавленных — отказ |
 | `make test/image` | Проверка образа запуском: версия, метки, лицензии, пробы, остановка |

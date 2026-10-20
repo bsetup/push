@@ -11,8 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// releaseRepo — временный репозиторий git с рабочими копиями Makefile и
-// scripts/release.sh, закоммиченными одним коммитом. Клон настоящего
+// releaseRepo — временный репозиторий git с рабочими копиями Makefile,
+// scripts/release.sh и скрипта сборки пакета (из него берётся версия dpkg),
+// закоммиченными одним коммитом. Клон настоящего
 // репозитория здесь не годится: он взял бы закоммиченные файлы, а не те, что
 // сейчас правятся, и тест проверял бы вчерашний Makefile. Глобальная
 // конфигурация git отрезана (HOME — пустой каталог): глобальный excludesfile
@@ -22,12 +23,18 @@ func releaseRepo(t *testing.T) string {
 	t.Helper()
 
 	dir := t.TempDir()
-	for _, f := range []string{"Makefile", filepath.Join("scripts", "release.sh")} {
+	for _, f := range []string{
+		"Makefile",
+		filepath.Join("scripts", "release.sh"),
+		filepath.Join("build", "package", "deb", "build.sh"),
+		filepath.Join("build", "package", "deb", "stage.sh"),
+	} {
 		body, err := os.ReadFile(filepath.Join("..", "..", f))
 		require.NoErrorf(t, err, "файл репозитория %s", f)
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, filepath.Dir(f)), 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, f), body, 0o644))
 	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "THIRD_PARTY_LICENSES"), []byte("лицензии\n"), 0o644))
 
 	git(t, dir, "init", "-q", "-b", "main")
 	git(t, dir, "add", ".")
@@ -66,11 +73,11 @@ func makeRelease(t *testing.T, dir string) (string, error) {
 	return string(out), err
 }
 
-func releaseVersion(t *testing.T, dir string) (string, error) {
+func releaseVersion(t *testing.T, dir string, env ...string) (string, error) {
 	t.Helper()
 	cmd := exec.Command("bash", filepath.Join("scripts", "release.sh"), "version")
 	cmd.Dir = dir
-	cmd.Env = gitEnv(t)
+	cmd.Env = append(gitEnv(t), env...)
 	out, err := cmd.Output()
 	if exit, ok := err.(*exec.ExitError); ok {
 		return string(exit.Stderr), err
@@ -144,10 +151,10 @@ func TestReleaseRefusesMalformedOrAmbiguousTag(t *testing.T) {
 		tags       []string
 	}{
 		{"тег без «v»", "нет тега vX.Y.Z", []string{"1.0.0"}},
-		{"две части версии", "нет тега vX.Y.Z", []string{"v1.0"}},
-		{"ведущий ноль", "нет тега vX.Y.Z", []string{"v1.01.0"}},
-		{"метаданные сборки", "нет тега vX.Y.Z", []string{"v1.0.0+build.1"}},
-		{"два тега версии на коммите", "несколько тегов", []string{"v1.0.0-rc.1", "v1.0.0"}},
+		{"две части версии", "не вида vX.Y.Z", []string{"v1.0"}},
+		{"ведущий ноль", "не вида vX.Y.Z", []string{"v1.01.0"}},
+		{"метаданные сборки", "не вида vX.Y.Z", []string{"v1.0.0+build.1"}},
+		{"два тега версии без RELEASE_TAG", "RELEASE_TAG", []string{"v1.0.0-rc.1", "v1.0.0"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := releaseRepo(t)
@@ -160,5 +167,49 @@ func TestReleaseRefusesMalformedOrAmbiguousTag(t *testing.T) {
 			require.Errorf(t, err, "тег %v обязан быть отвергнут, вышло %q", tc.tags, got)
 			assert.Containsf(t, got, tc.says, "отказ обязан назвать причину")
 		})
+	}
+}
+
+// Пререлиз с цифры (v1.0.0-1) даёт версию dpkg 1.0.0-1-1~bookworm1, а она
+// старше выпуска 1.0.0-1~bookworm1: апгрейд с выпуска на «кандидата» прошёл
+// бы как обновление. Пререлиз обязан начинаться с буквы — rc, beta, alpha.
+func TestReleaseRefusesPrereleaseStartingWithADigit(t *testing.T) {
+	dir := releaseRepo(t)
+	git(t, dir, "tag", "v1.0.0-1")
+
+	got, err := releaseVersion(t, dir)
+
+	require.Errorf(t, err, "тег v1.0.0-1 обязан быть отвергнут, вышло %q", got)
+	assert.Containsf(t, got, "пререлиз", "отказ обязан назвать пререлиз причиной: %s", got)
+	assert.Containsf(t, got, "с буквы", "отказ обязан сказать, каким пререлиз бывает: %s", got)
+}
+
+// Шаг 27 ставит v1.0.0-rc.1, а после приёмки без правок — v1.0.0 на тот же
+// коммит. Тег выпуска тогда выбирается явно — RELEASE_TAG (в CI —
+// GITHUB_REF_NAME), и он обязан стоять на HEAD.
+func TestReleaseTagIsChosenExplicitlyAmongSeveral(t *testing.T) {
+	dir := releaseRepo(t)
+	git(t, dir, "tag", "-a", "v1.0.0-rc.1", "-m", "кандидат")
+	git(t, dir, "tag", "-a", "v1.0.0", "-m", "выпуск")
+
+	for tag, want := range map[string]string{"v1.0.0-rc.1": "1.0.0-rc.1", "v1.0.0": "1.0.0"} {
+		got, err := releaseVersion(t, dir, "RELEASE_TAG="+tag)
+
+		require.NoErrorf(t, err, "RELEASE_TAG=%s: %s", tag, got)
+		assert.Equalf(t, want, got, "версия выпуска — выбранный тег без «v»")
+	}
+}
+
+func TestReleaseRefusesChosenTagNotOnHead(t *testing.T) {
+	dir := releaseRepo(t)
+	git(t, dir, "tag", "v1.0.0-rc.1")
+	git(t, dir, "commit", "-q", "--allow-empty", "-m", "правка после кандидата")
+	git(t, dir, "tag", "v1.0.0")
+
+	for _, tag := range []string{"v1.0.0-rc.1", "v2.0.0"} {
+		got, err := releaseVersion(t, dir, "RELEASE_TAG="+tag)
+
+		require.Errorf(t, err, "RELEASE_TAG=%s не на HEAD обязан быть отвергнут, вышло %q", tag, got)
+		assert.Containsf(t, got, "не стоит на HEAD", "отказ обязан назвать причину: %s", got)
 	}
 }

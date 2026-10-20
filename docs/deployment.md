@@ -742,7 +742,7 @@ volumes:
 ```bash
 make package/deb                         # четыре пакета в dist/, версия — git describe
 make package/deb VERSION=1.2.0           # явная версия
-make release                             # выпуск из тега vX.Y.Z[-пре]: всё в dist/release/
+make release                             # выпуск из тега vX.Y.Z[-пре]: всё в dist/release/<версия>/
 ```
 
 Цель кросс-собирает статический бинарь под каждую архитектуру (`make build/linux`) и запечатывает

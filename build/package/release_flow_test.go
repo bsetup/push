@@ -1,0 +1,152 @@
+package packaging
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// Подменные инструменты выпуска: make раскладывает в dist/ поддельный набор
+// (бинари, пакеты с настоящими control и data, SBOM, архив), go отвечает
+// GOARCH и отчётом scripts/oci по сценарию FAKE_OCI, docker печатает версию
+// из присланного бинаря. Настоящие — git, ar, tar и sha256: самопроверка
+// выпуска читает пакеты так же, как на настоящем наборе.
+const fakeMake = `#!/usr/bin/env bash
+set -euo pipefail
+for a in "$@"; do case "$a" in VERSION=*) V=${a#VERSION=} ;; esac; done
+mkdir -p dist
+for arch in amd64 arm64; do
+  printf 'бинарь %s %s\n' "$V" "$arch" > "dist/bsetup-pushd-linux-$arch"
+  printf '{"arch":"%s"}\n' "$arch" > "dist/bsetup-pushd-$V-linux-$arch.cdx.json"
+done
+printf 'архив\n' > "dist/bsetup-pushd-$V-oci.tar"
+for dist in bookworm trixie; do
+  dv=$(bash build/package/deb/build.sh debversion --version "$V" --dist "$dist")
+  for arch in amd64 arm64; do
+    w=$(mktemp -d)
+    mkdir -p "$w/c" "$w/d/usr/bin"
+    printf 'Package: bsetup-pushd\nVersion: %s\n' "$dv" > "$w/c/control"
+    cp "dist/bsetup-pushd-linux-$arch" "$w/d/usr/bin/bsetup-pushd"
+    (cd "$w/c" && COPYFILE_DISABLE=1 tar -cJf ../control.tar.xz ./control)
+    (cd "$w/d" && COPYFILE_DISABLE=1 tar -cJf ../data.tar.xz ./usr/bin/bsetup-pushd)
+    printf '2.0\n' > "$w/debian-binary"
+    (cd "$w" && ar rcS pkg.deb debian-binary control.tar.xz data.tar.xz)
+    mv "$w/pkg.deb" "dist/bsetup-pushd_${dv}_${arch}.deb"
+    rm -rf "$w"
+  done
+done
+`
+
+const fakeGo = `#!/usr/bin/env bash
+set -euo pipefail
+sum() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+case "$1 $2" in
+  "env GOARCH") echo arm64 ;;
+  "run ./scripts/oci")
+    archive=$4
+    V=$(basename "$archive"); V=${V#bsetup-pushd-}; V=${V%-oci.tar}
+    rev=$(git rev-parse HEAD)
+    case "${FAKE_OCI:-ok}" in
+      fail) echo "oci: архив не читается" >&2; exit 1 ;;
+      foreign) rev=0123456789abcdef0123456789abcdef01234567 ;;
+      label) V=0.0.0-чужая ;;
+    esac
+    for arch in amd64 arm64; do
+      [ "${FAKE_OCI:-ok}" = one ] && [ "$arch" = arm64 ] && continue
+      bin="dist/bsetup-pushd-linux-$arch"
+      [ "${FAKE_OCI:-ok}" = binary ] && [ "$arch" = amd64 ] && bin="dist/bsetup-pushd-linux-arm64"
+      echo "linux/$arch version=$V revision=$rev binary=$(sum "$bin")"
+    done ;;
+  *) echo "подменный go: $*" >&2; exit 2 ;;
+esac
+`
+
+const fakeDocker = `#!/usr/bin/env bash
+read -r _ version _
+echo "$version"
+`
+
+// runRelease — make release в репозитории dir настоящим make, а внутренние
+// make, go и docker — подменные.
+func runRelease(t *testing.T, dir string, env ...string) (string, error) {
+	t.Helper()
+
+	realMake, err := exec.LookPath("make")
+	require.NoError(t, err, "make обязан быть в системе")
+
+	bin := t.TempDir()
+	for name, body := range map[string]string{"make": fakeMake, "go": fakeGo, "docker": fakeDocker} {
+		require.NoError(t, os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755))
+	}
+
+	cmd := exec.Command(realMake, "--no-print-directory", "release")
+	cmd.Dir = dir
+	cmd.Env = append(gitEnv(t), append([]string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}, env...)...)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// Набор выпуска ложится в dist/release/<версия>/ — критерий шага 27 ждёт
+// dist/release/1.0.0/ рядом с dist/release/1.0.0-rc.1/ того же коммита.
+func TestReleaseLaysOutTheSetUnderItsVersion(t *testing.T) {
+	dir := releaseRepo(t)
+	git(t, dir, "tag", "v1.0.0-rc.1")
+
+	out, err := runRelease(t, dir)
+	require.NoErrorf(t, err, "make release на подменных инструментах:\n%s", out)
+
+	entries, err := os.ReadDir(filepath.Join(dir, "dist", "release", "1.0.0-rc.1"))
+	require.NoErrorf(t, err, "набор выпуска обязан лежать в dist/release/1.0.0-rc.1:\n%s", out)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	want := []string{
+		"SHA256SUMS", "THIRD_PARTY_LICENSES",
+		"bsetup-pushd-1.0.0-rc.1-linux-amd64", "bsetup-pushd-1.0.0-rc.1-linux-amd64.cdx.json",
+		"bsetup-pushd-1.0.0-rc.1-linux-arm64", "bsetup-pushd-1.0.0-rc.1-linux-arm64.cdx.json",
+		"bsetup-pushd-1.0.0-rc.1-oci.tar",
+		"bsetup-pushd_1.0.0-rc.1_bookworm_amd64.deb", "bsetup-pushd_1.0.0-rc.1_bookworm_arm64.deb",
+		"bsetup-pushd_1.0.0-rc.1_trixie_amd64.deb", "bsetup-pushd_1.0.0-rc.1_trixie_arm64.deb",
+	}
+	sort.Strings(names)
+	assert.Equalf(t, want, names, "состав набора выпуска")
+
+	sums, err := os.ReadFile(filepath.Join(dir, "dist", "release", "1.0.0-rc.1", "SHA256SUMS"))
+	require.NoError(t, err)
+	assert.Equalf(t, len(want)-1, strings.Count(string(sums), "\n"), "SHA256SUMS перечисляет каждый файл набора, кроме себя:\n%s", sums)
+	assert.Containsf(t, out, "release: OK   образ linux/arm64: ревизия", "самопроверка образа обязана пройти:\n%s", out)
+}
+
+// Самопроверка образа обязана останавливать выпуск: отчёт scripts/oci читался
+// подстановкой процесса, а её код выхода bash не проверяет даже под
+// set -euo pipefail, — упавший inspect и архив с одной платформой давали
+// «готово» без единой проверки образа.
+func TestReleaseRefusesWhenTheImageSelfCheckFails(t *testing.T) {
+	for _, tc := range []struct{ scenario, says string }{
+		{"fail", "scripts/oci"},
+		{"one", "платформы образа"},
+		{"foreign", "ревизия"},
+		{"label", "метка версии"},
+		{"binary", "бинарь образа"},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			dir := releaseRepo(t)
+			git(t, dir, "tag", "v1.0.0-rc.1")
+
+			out, err := runRelease(t, dir, "FAKE_OCI="+tc.scenario)
+
+			require.Errorf(t, err, "make release обязан отказать при FAKE_OCI=%s:\n%s", tc.scenario, out)
+			assert.Containsf(t, out, tc.says, "отказ обязан назвать причину %q:\n%s", tc.says, out)
+			assert.NotContainsf(t, out, "release: готово", "отказавший выпуск не объявляется готовым:\n%s", out)
+			assert.NoFileExistsf(t, filepath.Join(dir, "dist", "release", "1.0.0-rc.1", "SHA256SUMS"),
+				"у непроверенного набора нет SHA256SUMS — его нечем выложить")
+		})
+	}
+}
