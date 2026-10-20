@@ -80,9 +80,29 @@ func startServe(t *testing.T) *serveProcess {
 		<-p.exited
 	})
 
-	require.Eventuallyf(t, func() bool { return strings.Contains(p.out.String(), "процесс запущен") },
-		10*time.Second, 10*time.Millisecond, "serve обязан сообщить о запуске, вывод: %s", p.out.String())
+	p.eventually(t, func() bool { return strings.Contains(p.out.String(), "процесс запущен") },
+		10*time.Second, "serve обязан сообщить о запуске")
 	return p
+}
+
+// eventually ждёт условия не дольше limit и, не дождавшись, падает с выводом
+// процесса на момент отказа: аргументы Eventuallyf вычисляются до ожидания, и
+// вывод в его сообщении был бы тем, что был до него.
+func (p *serveProcess) eventually(t *testing.T, cond func() bool, limit time.Duration, what string) {
+	t.Helper()
+	if !assert.Eventually(t, cond, limit, 10*time.Millisecond) {
+		t.Fatalf("%s, вывод: %s", what, p.out.String())
+	}
+}
+
+// done сообщает, завершился ли процесс.
+func (p *serveProcess) done() bool {
+	select {
+	case <-p.exited:
+		return true
+	default:
+		return false
+	}
 }
 
 // record — значение атрибута key в первой записи журнала с данным msg.
@@ -174,13 +194,13 @@ func TestSighupDoesNotStopServe(t *testing.T) {
 	metrics := p.record(t, "служебный слушатель поднят", "address")
 
 	p.signal(t, syscall.SIGHUP)
-	require.Eventuallyf(t, func() bool { return strings.Contains(p.out.String(), "SIGHUP игнорируется") },
-		5*time.Second, 10*time.Millisecond, "SIGHUP обязан оставить запись в журнале, вывод: %s", p.out.String())
-
-	select {
-	case <-p.exited:
+	// Ждём либо записи, либо смерти процесса — и смерть проверяем первой: без
+	// перехвата SIGHUP убивает процесс раньше, чем тот успел бы что-то
+	// записать, и отказ обязан называть причину, а не «нет записи».
+	p.eventually(t, func() bool { return p.done() || strings.Contains(p.out.String(), "SIGHUP игнорируется") },
+		5*time.Second, "SIGHUP обязан оставить запись в журнале")
+	if p.done() {
 		t.Fatalf("SIGHUP завершил процесс: %v, вывод: %s", p.err, p.out.String())
-	default:
 	}
 	resp, err := http.Get("http://" + metrics + "/healthz") //nolint:noctx // проба живого процесса
 	require.NoErrorf(t, err, "после SIGHUP процесс обязан отвечать")

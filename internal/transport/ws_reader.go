@@ -68,7 +68,6 @@ func (w *wsSession) command(ctx context.Context, data []byte) bool {
 		return false
 	}
 	w.srv.countBatch(batch)
-	warnNotJSON(w.rq.log, batch)
 
 	plan, err := w.srv.core.Prepare(push.PublishRequest{
 		Tenant: w.rq.tenant,
@@ -80,6 +79,7 @@ func (w *wsSession) command(ctx context.Context, data []byte) bool {
 		w.fail(err)
 		return false
 	}
+	w.srv.warnNotJSON(w.rq, notJSON(batch))
 
 	// Подтверждения приёма у этого транспорта нет вовсе: close(200) оригинала
 	// стоит под условием type === "httprequest" (application.js:376-379).

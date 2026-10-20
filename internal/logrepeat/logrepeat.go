@@ -24,7 +24,8 @@ const DefaultWindow = time.Minute
 
 // maxKeys — сколько ключей прореживатель помнит. Ключи у потребителей
 // ограничены по построению (маршрут, арендатор, строка формата), предел —
-// страховка: ключ сверх него пишется без прореживания, а не копит память.
+// страховка: ключи сверх него делят одну общую корзину «прочие» и
+// прореживаются вместе — не копят память и не идут в журнал каждый раз.
 const maxKeys = 1024
 
 // Repeats — прореживатель записей. Нулевой указатель — рабочее значение: такой
@@ -35,6 +36,16 @@ type Repeats struct {
 
 	mu   sync.Mutex
 	keys map[string]*state
+
+	// others — общее окно ключей, которым не нашлось места в keys.
+	others state
+
+	// swept — время последней уборки, sweeps — число её проходов (тесту).
+	// Заполненная таблица убирается не чаще раза в окно: ключ, заведённый
+	// после прошлой уборки, раньше окна не истечёт, и проход по всей таблице
+	// на каждый новый ключ ничего бы не освобождал (тот же шаблон, что П4-09).
+	swept  time.Time
+	sweeps int
 }
 
 // state — окно одного ключа.
@@ -81,34 +92,51 @@ func (r *Repeats) allow(key string) (bool, int) {
 	defer r.mu.Unlock()
 
 	now := r.now()
-	if s, ok := r.keys[key]; ok {
-		if now.Before(s.until) {
-			s.suppressed++
-			return false, 0
-		}
-		suppressed := s.suppressed
-		s.until, s.suppressed = now.Add(r.window), 0
-		return true, suppressed
+	s, ok := r.keys[key]
+	if !ok {
+		s = r.admit(key, now)
 	}
+	if now.Before(s.until) {
+		s.suppressed++
+		return false, 0
+	}
+	suppressed := s.suppressed
+	s.until, s.suppressed = now.Add(r.window), 0
+	return true, suppressed
+}
 
-	if len(r.keys) >= maxKeys {
+// admit заводит окно нового ключа, а при заполненной таблице отдаёт общее
+// окно «прочих». Вызывается под r.mu.
+func (r *Repeats) admit(key string, now time.Time) *state {
+	if len(r.keys) >= maxKeys && !now.Before(r.swept.Add(r.window)) {
 		r.sweep(now)
 	}
-	if len(r.keys) < maxKeys {
-		r.keys[key] = &state{until: now.Add(r.window)}
+	if len(r.keys) >= maxKeys {
+		return &r.others
 	}
-	return true, 0
+	s := &state{}
+	r.keys[key] = s
+	return s
 }
 
 // sweep забывает ключи, чьи окна закончились: такой ключ на следующей записи
 // всё равно прошёл бы. Счёт подавленных у них теряется — его хранят метрики.
 // Вызывается под r.mu.
 func (r *Repeats) sweep(now time.Time) {
+	r.swept = now
+	r.sweeps++
 	for key, s := range r.keys {
 		if !now.Before(s.until) {
 			delete(r.keys, key)
 		}
 	}
+}
+
+// passes — число проходов уборки; нужно тесту на её цену.
+func (r *Repeats) passes() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.sweeps
 }
 
 // size — число запомненных ключей; нужно тесту на ограниченность памяти.

@@ -1,0 +1,98 @@
+package transport
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/coder/websocket"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"bsetup-push/internal/protocol"
+	"bsetup-push/internal/protocol/pb"
+)
+
+// notJSONRecords — записи предупреждения FR-23 в журнале обвязки.
+func notJSONRecords(h *harness) []map[string]any {
+	var found []map[string]any
+	for _, rec := range h.logs.all() {
+		if strings.Contains(fmt.Sprint(rec["msg"]), "не разбирается как JSON") {
+			found = append(found, rec)
+		}
+	}
+	return found
+}
+
+// notJSONMessages — батч из n сообщений с телом не JSON к одному получателю.
+func notJSONMessages(n int, rcpt *pb.Receiver) *pb.RequestBatch {
+	msgs := make([]*pb.IncomingMessage, 0, n)
+	for i := range n {
+		msgs = append(msgs, outgoing(fmt.Sprintf("не json %d", i), 60, rcpt))
+	}
+	return incomingBatch(msgs...)
+}
+
+// Предупреждение FR-23 — о том, что публикуется: отвергнутый батч не
+// публикуется вовсе, и писать о его телах нечего. На коде шага 23 до
+// исправления проверка шла до модели доверия, и один запрос /rest/ из пяти
+// тысяч сообщений с неверной подписью оставлял пять тысяч записей warn —
+// недоверенный клиент заливал журнал, не опубликовав ни одного сообщения.
+func TestRefusedBatchLeavesNoNotJSONWarning(t *testing.T) {
+	const messages = 500
+	unsigned := func(t *testing.T) *pb.Receiver { return &pb.Receiver{Id: idBytes(t, chanPublic)} }
+
+	t.Run("/rest/", func(t *testing.T) {
+		h := newFullHarness(t)
+		resp := h.do(postProto(t, restTarget(channelPair(t, chanPrivate, chanPublic)), notJSONMessages(messages, unsigned(t))))
+		assert.Equalf(t, protocol.CodeInvalidChannelSignature.StatusText(), body(t, resp),
+			"батч с неподписанным получателем обязан отвергаться 4021")
+		assert.Zerof(t, len(notJSONRecords(h)),
+			"отвергнутый батч не публикуется, и предупреждать о его телах нечего: записей FR-23 %d на %d сообщений",
+			len(notJSONRecords(h)), messages)
+	})
+
+	t.Run("WebSocket", func(t *testing.T) {
+		h := newWSHarness(t)
+		c := h.mustDial(t, clientTarget(t, "binaryMode=true"))
+		h.awaitSubscribed(t, 1)
+
+		wsSend(t, c, notJSONMessages(messages, unsigned(t)))
+		_, _, err := read(t, c)
+		assert.Equalf(t, websocket.StatusCode(protocol.CodeInvalidChannelSignature), websocket.CloseStatus(err),
+			"батч с неподписанным получателем обязан закрывать соединение кодом 4021: %v", err)
+		assert.Zerof(t, len(notJSONRecords(h.harness)),
+			"отвергнутый батч не публикуется, и предупреждать о его телах нечего: записей FR-23 %d на %d сообщений",
+			len(notJSONRecords(h.harness)), messages)
+	})
+}
+
+// Принятые сообщения с телом не JSON предупреждают о себе прореженно: одна
+// запись на батч с их числом, и повторы по арендатору в окне только
+// считаются (logrepeat). Публикация портала, шлющего не JSON потоком, иначе
+// писала бы строку журнала на каждое сообщение.
+func TestNotJSONWarningIsThinnedPerTenant(t *testing.T) {
+	h := newFullHarness(t)
+	target := restTarget(channelPair(t, chanPrivate, chanPublic))
+
+	resp := h.do(postProto(t, target, notJSONMessages(20, publicReceiver(t, chanPublic))))
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "батч с подписанным получателем обязан приниматься")
+	require.NoError(t, resp.Body.Close())
+
+	records := notJSONRecords(h)
+	require.Lenf(t, records, 1, "батч из двадцати сообщений не JSON — одна запись, а не по записи на сообщение: записей %d",
+		len(records))
+	assert.EqualValuesf(t, 20, records[0]["messages"], "запись называет число сообщений батча: %v", records[0])
+	assert.NotEmptyf(t, records[0]["request_id"], "запись пишется при публикации, с request_id: %v", records[0])
+
+	resp = h.do(postProto(t, target, notJSONMessages(3, publicReceiver(t, chanPublic))))
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "второй батч обязан приниматься")
+	require.NoError(t, resp.Body.Close())
+	r := post(t, publishTarget(chanPrivate), "и текстовая публикация")
+	r.Header.Set("Message-Expiry", "60")
+	require.NoError(t, h.do(r).Body.Close())
+
+	assert.Lenf(t, notJSONRecords(h), 1,
+		"повторы арендатора в окне прореживаются — и с /rest/, и с текстовой /pub/: записей %d", len(notJSONRecords(h)))
+}

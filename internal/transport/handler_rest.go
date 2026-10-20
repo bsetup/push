@@ -45,7 +45,6 @@ func (s *Server) handleCommands(w http.ResponseWriter, rq *request) error {
 		return fmt.Errorf("%w: %v", push.ErrWrongRequestData, err)
 	}
 	s.countBatch(batch)
-	warnNotJSON(rq.log, batch)
 
 	plan, err := s.core.Prepare(push.PublishRequest{
 		Tenant: rq.tenant,
@@ -56,6 +55,7 @@ func (s *Server) handleCommands(w http.ResponseWriter, rq *request) error {
 	if err != nil {
 		return err
 	}
+	s.warnNotJSON(rq, notJSON(batch))
 
 	// Чем отвечать, решает состав батча, а не маршрут: у команд с ответом это
 	// кадр ResponseBatch после исполнения, у публикации — подтверждение приёма

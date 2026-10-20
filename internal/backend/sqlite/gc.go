@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
 
@@ -40,9 +41,7 @@ func (s *Store) CollectGarbage(ctx context.Context) (int, error) {
 		return int(removed), fmt.Errorf("удаление протухших сообщений: %w", err)
 	}
 	if horizon, ok := horizon(now.Add(-s.messageTTL)); ok {
-		if _, err := s.collectPortions(ctx,
-			`DELETE FROM channel_index WHERE rowid IN (SELECT rowid FROM channel_index WHERE mid < ? LIMIT ?)`,
-			horizon); err != nil {
+		if err := s.dropStaleRefs(ctx, horizon); err != nil {
 			return int(removed), fmt.Errorf("удаление протухших ссылок индекса: %w", err)
 		}
 	}
@@ -55,13 +54,9 @@ func (s *Store) CollectGarbage(ctx context.Context) (int, error) {
 }
 
 // collectPortions исполняет выражение удаления порциями по gcPortion строк,
-// пока порция не выйдет неполной, и возвращает число удалённых строк.
-//
-// Отдельного индекса по mid у channel_index нет сознательно: он стоил бы
-// вставки на каждую ссылку каждой публикации (замер шага 23 — около 6 %
-// доставки на sqlite), а порции без него дёшевы — протухшие ссылки самые
-// старые, лежат в начале таблицы, и порция находит их сразу; таблицу целиком
-// просматривает только последняя, неполная, — как и прежний однократный проход.
+// пока порция не выйдет неполной, и возвращает число удалённых строк. Годится
+// там, где протухшее находится по индексу (тела — по expires_at): неполная
+// последняя порция тогда тоже дешёвая.
 func (s *Store) collectPortions(ctx context.Context, stmt string, arg any) (int64, error) {
 	var total int64
 	for {
@@ -78,6 +73,55 @@ func (s *Store) collectPortions(ctx context.Context, stmt string, arg any) (int6
 		}
 		s.paused()
 	}
+}
+
+// dropStaleRefs удаляет ссылки индекса старше горизонта message_ttl окнами
+// rowid по gcPortion строк: каждая порция под очередью записи смотрит не
+// больше окна, а таблицу проходит весь проход целиком, но по частям.
+//
+// Отдельного индекса по mid у channel_index нет сознательно: он стоил бы
+// вставки на каждую ссылку каждой публикации (замер шага 23 — около 6 %
+// доставки на sqlite). Без него поиск протухшего выражением «mid < горизонта
+// LIMIT n» на последней, неполной порции просматривал всю таблицу под
+// очередью: на миллионе ссылок публикация ждала около 70 мс, на пяти
+// миллионах — 350 мс, и отказ такой порции по сроку операции обрывал проход
+// раньше уборки каналов без активности (круг исправлений 1 шага 23). Ссылки,
+// записанные после начала прохода, лежат за последним окном — они свежие.
+func (s *Store) dropStaleRefs(ctx context.Context, horizon string) error {
+	first, last, err := s.refSpan(ctx)
+	if err != nil || last < first {
+		return err
+	}
+	window := int64(s.gcPortion)
+	for from := first; from <= last; from += window {
+		if _, err = s.portion(ctx, func(ctx context.Context) (int64, error) {
+			res, execErr := s.db.ExecContext(ctx,
+				`DELETE FROM channel_index WHERE rowid >= ? AND rowid < ? AND mid < ?`, from, from+window, horizon)
+			if execErr != nil {
+				return 0, execErr
+			}
+			return res.RowsAffected()
+		}); err != nil {
+			return err
+		}
+		s.paused()
+	}
+	return nil
+}
+
+// refSpan — наименьший и наибольший rowid индекса; у пустой таблицы — пустой
+// диапазон.
+func (s *Store) refSpan(ctx context.Context) (first, last int64, err error) {
+	ctx, cancel := s.op(ctx)
+	defer cancel()
+	var lo, hi sql.NullInt64
+	if err = s.db.QueryRowContext(ctx, `SELECT min(rowid), max(rowid) FROM channel_index`).Scan(&lo, &hi); err != nil {
+		return 0, 0, err
+	}
+	if !lo.Valid {
+		return 0, -1, nil
+	}
+	return lo.Int64, hi.Int64, nil
 }
 
 // dropIdleChannels удаляет индексы каналов без активности дольше channel_ttl.

@@ -120,3 +120,71 @@ func TestCollectGarbageKeepsChannelRevivedBetweenSelectionAndDrop(t *testing.T) 
 	require.NoError(t, err)
 	assert.Lenf(t, got, 2, "оживший канал сохраняет индекс целиком: и старую ссылку, и только что записанную")
 }
+
+// Ссылки индекса проходятся порциями и тогда, когда протухшего среди них нет:
+// порция под очередью записи смотрит не больше gcPortion строк индекса, и
+// хвост прохода не держит очередь на просмотре всей таблицы. На коде шага 23
+// до круга исправлений 1 последняя, неполная порция удаления ссылок искала
+// протухшее по всей таблице одним выражением под очередью: на миллионе ссылок
+// публикация ждала её около 70 мс, на пяти миллионах — 350 мс, а отказ этой
+// порции по сроку операции оставлял неубранными индексы каналов без
+// активности.
+func TestCollectGarbageScansIndexInPortions(t *testing.T) {
+	t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	clock := &gcClock{at: t0}
+	st, err := NewStore(t.Context(), filepath.Join(t.TempDir(), "store.db"), Options{Now: clock.Now})
+	require.NoErrorf(t, err, "хранилище sqlite обязано открываться")
+	t.Cleanup(func() { _ = st.Close() })
+
+	const live = 200
+	drafts := make([]push.Draft, 0, live)
+	for i := range live {
+		drafts = append(drafts, gcDraft(t, i, 3600))
+	}
+	_, err = st.Commit(t.Context(), "portal", drafts)
+	require.NoErrorf(t, err, "история обязана записываться")
+
+	st.gcPortion = 10
+	pauses := 0
+	st.gcPause = func() { pauses++ }
+	removed, err := st.CollectGarbage(t.Context())
+
+	require.NoErrorf(t, err, "сборка мусора обязана проходить")
+	assert.Zerof(t, removed, "живое не удаляется")
+	assert.GreaterOrEqualf(t, pauses, live/10-1,
+		"%d ссылок порциями по 10 строк — очередь записи свободна между порциями, а не держится на всей таблице: пауз %d",
+		live, pauses)
+	got, err := st.Since(t.Context(), "portal", gcDraft(t, 0, 0).Rcpt, protocol.MessageID{})
+	require.NoError(t, err)
+	assert.Lenf(t, got, live/20, "ссылки канала на месте: сборщик ничего живого не тронул")
+}
+
+// Ссылки старше message_ttl уходят все: окна прохода смыкаются без зазоров. Тела за этими ссылками уже удалены, и
+// Since пропускает ссылку без тела, поэтому пропуск окна не виден докачке — он
+// виден только растущей таблицей, и проверяется он поэтому по ней.
+func TestCollectGarbageRemovesEveryStaleRef(t *testing.T) {
+	t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	clock := &gcClock{at: t0}
+	st, err := NewStore(t.Context(), filepath.Join(t.TempDir(), "store.db"),
+		Options{Now: clock.Now, MessageTTL: time.Hour, ChannelTTL: 48 * time.Hour})
+	require.NoErrorf(t, err, "хранилище sqlite обязано открываться")
+	t.Cleanup(func() { _ = st.Close() })
+
+	// 99 ссылок — rowid с 1 по 99, порция 7: последнее окно начинается ровно
+	// на последней строке и состоит из неё одной.
+	const stale = 99
+	drafts := make([]push.Draft, 0, stale)
+	for i := range stale {
+		drafts = append(drafts, gcDraft(t, i, 60))
+	}
+	_, err = st.Commit(t.Context(), "portal", drafts)
+	require.NoErrorf(t, err, "история обязана записываться")
+	clock.set(t0.Add(2 * time.Hour))
+
+	st.gcPortion = 7
+	_, err = st.CollectGarbage(t.Context())
+	require.NoErrorf(t, err, "сборка мусора обязана проходить")
+	var left int
+	require.NoError(t, st.db.QueryRowContext(t.Context(), `SELECT count(*) FROM channel_index`).Scan(&left))
+	assert.Zerof(t, left, "ссылок старше message_ttl обязано не остаться ни в одном окне, осталось %d из %d", left, stale)
+}

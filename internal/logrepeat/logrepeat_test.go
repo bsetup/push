@@ -157,8 +157,10 @@ func TestNilRepeatsLogsEverything(t *testing.T) {
 	assert.Lenf(t, j.records(t), 3, "без прореживателя каждая запись обязана дойти до журнала")
 }
 
-// Число ключей ограничено: ключ, которого прореживатель не может завести,
-// пишется без прореживания, а память не растёт с каждым новым ключом.
+// Число ключей ограничено: ключи сверх предела делят одну общую корзину
+// «прочие» и прореживаются вместе, а память не растёт с каждым новым ключом.
+// На коде до круга исправлений 1 ключ сверх предела писался каждый раз — поток
+// новых ключей на заполненной таблице шёл в журнал без прореживания.
 func TestKeyCountIsBounded(t *testing.T) {
 	var j journal
 	c := newClock()
@@ -169,12 +171,47 @@ func TestKeyCountIsBounded(t *testing.T) {
 		r.Log(t.Context(), log, slog.LevelWarn, fmt.Sprintf("k%d", i), "отказ")
 	}
 	assert.LessOrEqualf(t, r.size(), maxKeys, "ключей не больше %d", maxKeys)
-	assert.Lenf(t, j.records(t), maxKeys+100, "каждый новый ключ обязан пройти первой записью")
+	assert.Equalf(t, maxKeys+1, len(j.records(t)),
+		"каждый заведённый ключ проходит первой записью, а сто ключей сверх предела — одной на всех")
 
 	// Окна старых ключей закончились — их место освобождается под новые.
 	c.advance(2 * time.Minute)
 	r.Log(t.Context(), log, slog.LevelWarn, "свежий", "отказ")
 	r.Log(t.Context(), log, slog.LevelWarn, "свежий", "отказ")
-	assert.Lenf(t, j.records(t), maxKeys+101,
-		"после уборки отживших окон новый ключ обязан прореживаться: второй его повтор подавлен")
+	assert.Equalf(t, maxKeys+2, len(j.records(t)),
+		"после уборки отживших окон новый ключ заводится своим: второй его повтор подавлен")
+}
+
+// Уборка заполненной таблицы — не чаще раза в окно: раньше окна ни один ключ,
+// заведённый после прошлой уборки, не истечёт, и проход по тысяче ключей на
+// каждый новый ключ был бы ценой без пользы — тот же шаблон, что П4-09 у
+// ограничителя частоты. Тест считает проходы уборки, а не время. На коде до
+// круга исправлений 1 каждый новый ключ при заполненной таблице платил полный
+// проход.
+func TestFullTableSweepsAtMostOncePerWindow(t *testing.T) {
+	var j journal
+	c := newClock()
+	r := New(time.Minute, c.Now)
+	log := j.logger(slog.LevelInfo)
+
+	for i := range maxKeys {
+		r.Log(t.Context(), log, slog.LevelWarn, fmt.Sprintf("живой%d", i), "отказ")
+	}
+	const burst = 10000
+	for i := range burst {
+		r.Log(t.Context(), log, slog.LevelWarn, fmt.Sprintf("новый%d", i), "отказ")
+	}
+	assert.LessOrEqualf(t, r.passes(), 1, "%d новых ключей при заполненной таблице — не больше одной уборки, вышло %d",
+		burst, r.passes())
+
+	c.advance(30 * time.Second)
+	for i := range burst {
+		r.Log(t.Context(), log, slog.LevelWarn, fmt.Sprintf("ещё%d", i), "отказ")
+	}
+	assert.LessOrEqualf(t, r.passes(), 1, "внутри окна уборка не повторяется, вышло %d", r.passes())
+
+	c.advance(time.Minute)
+	r.Log(t.Context(), log, slog.LevelWarn, "после окна", "отказ")
+	assert.Equalf(t, 2, r.passes(), "по истечении окна таблица убирается снова")
+	assert.Lessf(t, r.size(), maxKeys, "уборка после окна освобождает место отжившими ключами")
 }

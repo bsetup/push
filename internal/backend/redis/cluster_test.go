@@ -42,8 +42,8 @@ func TestClusterDeliversBetweenProcesses(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
 
-	a := newNode(t, BusOptions{DSN: dsn, Origin: "host-a-84213-9f2c7a1b", KeyPrefix: prefix})
-	b := newNode(t, BusOptions{DSN: dsn, Origin: "host-b-11111-0badc0de", KeyPrefix: prefix})
+	a := newNode(t, BusOptions{DSN: dsn, Origin: "host-a-84213-9f2c7a1b", KeyPrefix: prefix}, nil)
+	b := newNode(t, BusOptions{DSN: dsn, Origin: "host-b-11111-0badc0de", KeyPrefix: prefix}, nil)
 	connA, connB := a.subscribe(t), b.subscribe(t)
 	waitSubscribed(t, prefix, 2)
 
@@ -67,6 +67,10 @@ func TestClusterSurvivesRedisOutage(t *testing.T) {
 	px := newProxy(t, dsn)
 	breaks := &breakLog{}
 
+	// Реестр процессов у узлов общий, как в бою (redis или SQL): процесс A
+	// снимает соединения после разрыва, только видя в нём другой инстанс
+	// (ADR-0044).
+	registry := memory.NewPresence(memory.PresenceOptions{})
 	a := newNode(t, BusOptions{
 		DSN:               px.dsn(),
 		Origin:            "host-a-84213-9f2c7a1b",
@@ -74,8 +78,8 @@ func TestClusterSurvivesRedisOutage(t *testing.T) {
 		ReconnectDelay:    20 * time.Millisecond,
 		ReconnectMaxDelay: 80 * time.Millisecond,
 		OnDisconnect:      breaks.record,
-	})
-	b := newNode(t, BusOptions{DSN: dsn, Origin: "host-b-11111-0badc0de", KeyPrefix: prefix})
+	}, registry)
+	b := newNode(t, BusOptions{DSN: dsn, Origin: "host-b-11111-0badc0de", KeyPrefix: prefix}, registry)
 	connA, connB := a.subscribe(t), b.subscribe(t)
 	waitSubscribed(t, prefix, 2)
 
@@ -127,14 +131,21 @@ func TestClusterSurvivesRedisOutage(t *testing.T) {
 }
 
 // node — процесс кластера в пределах теста: своё ядро, свой реестр соединений
-// и своя шина. Общего с соседом у него ровно то, что общее и в бою, — Redis.
+// и своя шина. Общего с соседом у него ровно то, что общее и в бою, — Redis и,
+// если передан, реестр присутствия; nil — у узла свой.
 type node struct {
 	core   *push.Core
 	tenant *tenant.Tenant
 }
 
-func newNode(t *testing.T, o BusOptions) *node {
+func newNode(t *testing.T, o BusOptions, presence *memory.Presence) *node {
 	t.Helper()
+	if presence == nil {
+		presence = memory.NewPresence(memory.PresenceOptions{})
+	}
+	// Запись процесса — та, что в бою публикует фоновый цикл статистики.
+	require.NoErrorf(t, presence.PublishStats(t.Context(), push.ProcessStats{UID: o.Origin}),
+		"запись процесса %q обязана публиковаться", o.Origin)
 
 	bus, err := NewBus(o)
 	require.NoErrorf(t, err, "шина процесса %q обязана открываться", o.Origin)
@@ -144,7 +155,7 @@ func newNode(t *testing.T, o BusOptions) *node {
 	core := push.New(push.Options{
 		Store:    memory.NewStore(memory.StoreOptions{MessageTTL: limits.MessageTTL.Duration(), ChannelTTL: limits.ChannelTTL.Duration()}),
 		Bus:      bus,
-		Presence: memory.NewPresence(memory.PresenceOptions{}),
+		Presence: presence,
 		Origin:   o.Origin,
 		Limits:   limits,
 		Logger:   slog.New(slog.DiscardHandler),

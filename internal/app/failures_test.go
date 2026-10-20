@@ -49,10 +49,14 @@ func TestTenantReloadFailureIsLoggedAndCounted(t *testing.T) {
 	require.Eventuallyf(t, func() bool {
 		return strings.Contains(scrapeHandler(t, m), `bsetup_push_driver_errors_total{driver="tenants",op="reload"}`)
 	}, 2*time.Second, 5*time.Millisecond, "отказ перезагрузки арендаторов обязан считаться")
-	require.Eventuallyf(t, func() bool {
+	if !assert.Eventually(t, func() bool {
 		return strings.Contains(out.String(), "перезагрузка арендаторов не удалась")
 	},
-		2*time.Second, 5*time.Millisecond, "отказ перезагрузки арендаторов обязан оставить запись, журнал: %s", out.String())
+		2*time.Second, 5*time.Millisecond) {
+		// Журнал собирается после ожидания: аргументы Eventuallyf вычисляются
+		// до него, и в сообщении был бы журнал на момент вызова.
+		t.Fatalf("отказ перезагрузки арендаторов обязан оставить запись, журнал: %s", out.String())
+	}
 }
 
 // Разрыв подписки шины виден и записью, и счётчиком разрывов: таблица фабрик

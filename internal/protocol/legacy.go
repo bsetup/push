@@ -88,7 +88,7 @@ func (e LegacyEncoder) Append(dst []byte, m LegacyMessage) []byte {
 // кадра она не влияет, тело подставляется сырым в любом случае, — а браузерный
 // клиент тело, не ставшее JSON, молча пропускает (docs/compatibility.md §6.3).
 // Зовётся при публикации, один раз на сообщение (П7-02).
-func ValidLegacyBody(body string) bool { return json.Valid([]byte(body)) }
+func ValidLegacyBody(body []byte) bool { return json.Valid(body) }
 
 func (e LegacyEncoder) now() time.Time {
 	if e.Now == nil {

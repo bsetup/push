@@ -72,7 +72,14 @@ func (s *shelf) close(ctx context.Context) {
 		select {
 		case <-done[i]:
 		case <-ctx.Done():
-			s.log.Error("драйвер не закрылся в отведённый таймаут", slog.String("port", it.name))
+			// Срок вышел, пока ждали зависшего соседа: закрывшийся к этому
+			// моменту драйвер отказом не считается — select из двух готовых
+			// случаев выбирает наугад.
+			select {
+			case <-done[i]:
+			default:
+				s.log.Error("драйвер не закрылся в отведённый таймаут", slog.String("port", it.name))
+			}
 		}
 	}
 }

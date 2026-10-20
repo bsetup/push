@@ -52,15 +52,10 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 		rq.log.Warn("публиковать нечего: тело запроса пусто", slog.String("route", config.RoutePub))
 		return nil
 	}
-	if !protocol.ValidLegacyBody(string(body)) {
+	if !protocol.ValidLegacyBody(body) {
 		// На байты публикации проверка не влияет: тело подставляется в кадр как
-		// есть (ADR-0017). Её единственное следствие — эта запись, и делается
-		// она здесь, на приёме, а не только при отдаче подписчику: невалидный
-		// JSON браузерный клиент молча пропускает (docs/compatibility.md §6.3),
-		// и без предупреждения потеря сообщения выглядела бы беспричинной
-		// (FR-23). Само тело в лог не идёт — оно принадлежит порталу (NFR-22).
-		rq.log.Warn("тело публикации не разбирается как JSON, публикуется как есть",
-			slog.Int("body_bytes", len(body)))
+		// есть (ADR-0017). Её единственное следствие — эта запись (FR-23).
+		s.warnNotJSON(rq, 1)
 	}
 	if err := s.publish(rq, nodeString(body)); err != nil {
 		publishFailed(rq.log, err)
@@ -68,19 +63,36 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 	return nil
 }
 
-// warnNotJSON — то же предупреждение FR-23 у публикации protobuf: тело
-// каждого сообщения батча, не разбираемое как JSON, пишется в журнал при
-// публикации — один раз на сообщение, а не на каждого его подписчика при
-// отдаче (П7-02). Тело в журнал не идёт: оно принадлежит порталу (NFR-22).
-func warnNotJSON(log *slog.Logger, batch *pb.RequestBatch) {
+// warnNotJSON — предупреждение FR-23 о принятых сообщениях, чьё тело не
+// разбирается как JSON. Публикуются они как есть, но браузерный клиент такое
+// сообщение молча пропускает (docs/compatibility.md §6.3), и без записи потеря
+// выглядела бы беспричинной. Запись делается при публикации — один раз на
+// сообщение, а не на подписчика при отдаче (П7-02), — и только о принятом:
+// отвергнутый моделью доверия или лимитами батч не публикуется, и недоверенный
+// клиент не должен заливать журнал телами, которые никуда не уйдут. Одна запись
+// на запрос с числом таких сообщений, повторы по арендатору прореживаются
+// (logrepeat): портал, шлющий не JSON потоком, иначе писал бы строку на
+// сообщение. Тела в журнале нет — оно принадлежит порталу (NFR-22).
+func (s *Server) warnNotJSON(rq *request, messages int) {
+	if messages == 0 {
+		return
+	}
+	s.repeats.Log(rq.http.Context(), rq.log, slog.LevelWarn, "not-json/"+rq.tenant.ID,
+		"тело публикации не разбирается как JSON, публикуется как есть", slog.Int("messages", messages))
+}
+
+// notJSON — сколько публикуемых сообщений батча несут тело, не разбираемое
+// как JSON.
+func notJSON(batch *pb.RequestBatch) int {
+	n := 0
 	for _, r := range batch.GetRequests() {
 		for _, m := range r.GetIncomingMessages().GetMessages() {
-			if !protocol.ValidLegacyBody(m.GetBody()) {
-				log.Warn("тело публикации не разбирается как JSON, публикуется как есть",
-					slog.Int("body_bytes", len(m.GetBody())))
+			if !protocol.ValidLegacyBody([]byte(m.GetBody())) {
+				n++
 			}
 		}
 	}
+	return n
 }
 
 // publish собирает батч из одного сообщения и отдаёт его ядру. Тело запроса

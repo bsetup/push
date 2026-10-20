@@ -48,10 +48,11 @@ const (
 // Операции портов Bus и Presence в метке op. Наружу они не нужны: за пределами
 // ядра эти порты никто не дёргает.
 const (
-	busOpPublish     = "publish"
-	busOpSubscribe   = "subscribe"
-	presenceOpTouch  = "touch"
-	presenceOpOnline = "online"
+	busOpPublish        = "publish"
+	busOpSubscribe      = "subscribe"
+	presenceOpTouch     = "touch"
+	presenceOpOnline    = "online"
+	presenceOpProcesses = "processes"
 )
 
 // Metrics — наблюдаемость ядра глазами ядра: исход публикации, число доставок,
