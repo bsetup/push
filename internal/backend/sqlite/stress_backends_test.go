@@ -38,7 +38,7 @@ func TestTwoPoolsOnOneFileIssueOrderedIDs(t *testing.T) {
 	a := openStress(t, path, nil)
 	b := openStress(t, path, nil)
 
-	storestress.ConcurrentNextID(t, []storestress.Store{a, b}, "portal", 16, 100)
+	storestress.ConcurrentCommit(t, []storestress.Store{a, b}, "portal", 16, 100)
 }
 
 // Шестьдесят четыре издателя на двух пулах одного файла и параллельное

@@ -7,11 +7,28 @@ package push
 
 import (
 	"context"
+	"errors"
 
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
 )
+
+// Draft — сообщение партии Store.Commit: тело, срок, отправитель и
+// получатели. Id и Created в Message пусты — их выдаёт Commit, и других
+// источников mid нет (ADR-0002). Message принадлежит вызывающему: драйвер его
+// не меняет, а пишет своё представление.
+type Draft struct {
+	Message *pb.OutgoingMessage
+	Rcpt    []channel.Ref
+}
+
+// ErrUncertain — драйвер не знает, зафиксирована ли партия: ответ на
+// фиксацию потерян — обрыв связи на COMMIT, ответ скрипта Redis не дошёл.
+// Повторять такую партию нельзя: повтор выдал бы тем же сообщениям новые mid,
+// и в истории они оказались бы дважды. Любой другой отказ Commit означает, что
+// партия не зафиксирована (ADR-0040).
+var ErrUncertain = errors.New("исход фиксации партии неизвестен")
 
 // Store — история сообщений, докачка по курсору и выдача монотонных
 // идентификаторов. Все операции изолированы по арендатору: значение tenant

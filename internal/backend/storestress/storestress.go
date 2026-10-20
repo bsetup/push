@@ -29,6 +29,7 @@ import (
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
+	"bsetup-push/internal/push"
 )
 
 // Store — порт целиком, как его видит контрактный набор.
@@ -75,14 +76,38 @@ func RandomRef(t testing.TB) channel.Ref {
 	return channel.Ref{Private: id}
 }
 
-// Publish выдаёт mid и записывает сообщение — путь публикации ядра без ядра.
+// Publish фиксирует одно сообщение партией из одного черновика — путь
+// публикации ядра без ядра.
 func Publish(ctx context.Context, st Store, tenant, body string, expiry uint32, rcpt ...channel.Ref) (protocol.MessageID, error) {
-	id, err := st.NextID(ctx, tenant)
+	ids, err := st.Commit(ctx, tenant, []push.Draft{{Message: &pb.OutgoingMessage{Body: body, Expiry: expiry}, Rcpt: rcpt}})
 	if err != nil {
 		return protocol.MessageID{}, err
 	}
-	msg := &pb.OutgoingMessage{Id: id.Bytes(), Body: body, Expiry: expiry, Created: uint32(id.Created().Unix())} //nolint:gosec // G115: секунды mid — 10 цифр, uint32 их вмещает до 2106 года
-	return id, st.Append(ctx, tenant, msg, rcpt)
+	if len(ids) != 1 {
+		return protocol.MessageID{}, fmt.Errorf("партия из одного черновика выдала %d mid", len(ids))
+	}
+	return ids[0], nil
+}
+
+// PastFreshSecond публикует в канал, пока секунда mid не уйдёт дальше той, с
+// которой заведён счётчик, и отдаёт последний выданный mid. Свежий счётчик
+// заводится на секунду вперёд (П5-06), и mid «из будущего» в его первую
+// секунду — не округление часов, а правило; защита от очистки в ту же секунду
+// тоже действует с этого момента (ADR-0040).
+func PastFreshSecond(t *testing.T, st Store, tenant string, ref channel.Ref) protocol.MessageID {
+	t.Helper()
+	first, err := Publish(t.Context(), st, tenant, "заводит счётчик", 3600, ref)
+	require.NoErrorf(t, err, "первая публикация арендатора %q обязана проходить", tenant)
+	var last protocol.MessageID
+	require.Eventuallyf(t, func() bool {
+		id, err := Publish(context.Background(), st, tenant, "ждёт секунду", 3600, ref)
+		if err != nil {
+			return false
+		}
+		last = id
+		return id.Created().After(first.Created())
+	}, 5*time.Second, 50*time.Millisecond, "часы хранилища обязаны обогнать секунду %s свежего счётчика", first)
+	return last
 }
 
 // issued — один выданный mid и кто его получил.
@@ -93,31 +118,43 @@ type issued struct {
 	seq    int
 }
 
-// ConcurrentNextID выдаёт mid из нескольких независимых экземпляров драйвера —
-// «процессов» на одной базе — и проверяет FR-27 и FR-32 на живой СУБД: ни
-// повторов, ни повторов счётчика, порядок счётчика совпадает с порядком mid, а
-// у каждого исполнителя mid строго растёт.
-func ConcurrentNextID(t *testing.T, stores []Store, tenant string, workers, per int) {
+// ConcurrentCommit фиксирует партии из нескольких независимых экземпляров
+// драйвера — «процессов» на одной базе — и проверяет FR-27 и FR-32 на живой
+// СУБД: ни повторов, ни дыр счётчика, порядок счётчика совпадает с порядком
+// mid, а у каждого исполнителя mid строго растёт. Партии — от одного до
+// четырёх сообщений: mid каждой обязаны идти подряд.
+func ConcurrentCommit(t *testing.T, stores []Store, tenant string, workers, per int) {
 	t.Helper()
 	var (
-		mu   sync.Mutex
-		all  []issued
-		wg   sync.WaitGroup
-		errs atomic.Int64
+		mu    sync.Mutex
+		all   []issued
+		wg    sync.WaitGroup
+		errs  atomic.Int64
+		holes atomic.Int64
 	)
 	for si, st := range stores {
 		for w := range workers {
+			ref := Ref(t, si*workers+w)
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				local := make([]issued, 0, per)
+				local := make([]issued, 0, per*4)
 				for i := range per {
-					id, err := st.NextID(context.Background(), tenant)
+					drafts := make([]push.Draft, 1+i%4)
+					for j := range drafts {
+						drafts[j] = push.Draft{Message: &pb.OutgoingMessage{Body: "m", Expiry: 60}, Rcpt: []channel.Ref{ref}}
+					}
+					ids, err := st.Commit(context.Background(), tenant, drafts)
 					if err != nil {
 						errs.Add(1)
 						continue
 					}
-					local = append(local, issued{id: id, store: si, worker: w, seq: i})
+					for j, id := range ids {
+						if j > 0 && id.Counter() != ids[j-1].Counter()+1 {
+							holes.Add(1)
+						}
+						local = append(local, issued{id: id, store: si, worker: w, seq: len(local)})
+					}
 				}
 				mu.Lock()
 				all = append(all, local...)
@@ -127,8 +164,8 @@ func ConcurrentNextID(t *testing.T, stores []Store, tenant string, workers, per 
 	}
 	wg.Wait()
 
-	require.Zerof(t, errs.Load(), "NextID под конкурентной нагрузкой не должен отказывать")
-	require.Lenf(t, all, len(stores)*workers*per, "каждый вызов NextID обязан выдать mid")
+	require.Zerof(t, errs.Load(), "Commit под конкурентной нагрузкой не должен отказывать")
+	require.Zerof(t, holes.Load(), "mid одной партии обязаны идти подряд")
 
 	seen := map[protocol.MessageID]bool{}
 	counters := map[uint64]bool{}
@@ -136,6 +173,9 @@ func ConcurrentNextID(t *testing.T, stores []Store, tenant string, workers, per 
 		assert.Falsef(t, seen[x.id], "mid %s выдан дважды", x.id)
 		assert.Falsef(t, counters[x.id.Counter()], "счётчик %d выдан дважды (mid %s)", x.id.Counter(), x.id)
 		seen[x.id], counters[x.id.Counter()] = true, true
+	}
+	for c := uint64(1); c <= uint64(len(all)); c++ {
+		require.Truef(t, counters[c], "счётчик %d не выдан никому: у партий нет права на дыры", c)
 	}
 
 	slices.SortFunc(all, func(a, b issued) int { return compareUint(a.id.Counter(), b.id.Counter()) })

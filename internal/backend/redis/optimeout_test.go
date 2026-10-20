@@ -4,6 +4,8 @@ package redis
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -57,6 +59,15 @@ func TestOperationsOnFrozenRedisFailWithinOpTimeout(t *testing.T) {
 			_, err := st.NextID(ctx, "portal-a")
 			return err
 		},
+		"Store.Commit": func(ctx context.Context) error {
+			_, err := st.Commit(ctx, "portal-a", []push.Draft{commitDraft("в заморозку", refs...)})
+			if err != nil && !errors.Is(err, push.ErrUncertain) {
+				// Скрипт ушёл, ответа нет: фиксация могла и пройти, и
+				// повторять такую партию ядро не вправе (ADR-0040).
+				return fmt.Errorf("отказ партии на замёрзшем Redis обязан быть неизвестным исходом: %w", err)
+			}
+			return err
+		},
 		"Store.LastID": func(ctx context.Context) error {
 			_, err := st.LastID(ctx, "portal-a", refs)
 			return err
@@ -82,6 +93,7 @@ func TestOperationsOnFrozenRedisFailWithinOpTimeout(t *testing.T) {
 			elapsed := time.Since(start)
 
 			require.Errorf(t, err, "%s на замёрзшем Redis обязана отказывать", name)
+			assert.NotContainsf(t, err.Error(), "обязан быть неизвестным исходом", "%s: %v", name, err)
 			assert.Lessf(t, elapsed, limit, "%s на замёрзшем Redis обязана сдаваться за op_timeout = %s, шла %s",
 				name, opTimeout, elapsed)
 		})

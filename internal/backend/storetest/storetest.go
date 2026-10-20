@@ -27,6 +27,7 @@ import (
 // push.Store его нет — но обязателен он для любого драйвера (ADR-0008).
 type Store interface {
 	push.Store
+	Commit(ctx context.Context, tenant string, drafts []push.Draft) ([]protocol.MessageID, error)
 	CollectGarbage(ctx context.Context) (int, error)
 }
 
@@ -70,6 +71,13 @@ func Run(t *testing.T, newStore Factory) {
 	t.Run("NextID считает счётчик отдельно по арендаторам", func(t *testing.T) { testNextIDPerTenant(t, newStore) })
 	t.Run("NextID переживает очистку хранилища и перевод часов", func(t *testing.T) { testNextIDResilient(t, newStore) })
 	t.Run("NextID атомарен под конкурентной нагрузкой", func(t *testing.T) { testNextIDConcurrent(t, newStore) })
+
+	t.Run("Commit выдаёт партии mid подряд", func(t *testing.T) { testCommitIssuesConsecutiveIDs(t, newStore) })
+	t.Run("Commit считает счётчик отдельно по арендаторам", func(t *testing.T) { testCommitCountsPerTenant(t, newStore) })
+	t.Run("Commit виден читателю только целиком", func(t *testing.T) { testCommitIsVisibleAsWhole(t, newStore) })
+	t.Run("Commit после очистки в ту же секунду не даёт меньшего mid", func(t *testing.T) { testCommitAfterWipeInSameSecond(t, newStore) })
+	t.Run("Commit с отказом посреди партии не оставляет ни mid, ни строки", func(t *testing.T) { testCommitFailureLeavesNothing(t, newStore) })
+	t.Run("Commit партии 100 сообщений по 100 получателям", func(t *testing.T) { testCommitLargePartition(t, newStore) })
 
 	t.Run("Since отдаёт накопленное строго после курсора", func(t *testing.T) { testSinceAfterCursor(t, newStore) })
 	t.Run("Since отсекает историю по 100 на ключ и 200 суммарно", func(t *testing.T) { testSinceLimits(t, newStore) })

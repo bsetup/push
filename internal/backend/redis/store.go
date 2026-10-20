@@ -82,6 +82,10 @@ type Store struct {
 	log  *slog.Logger
 	gate gate
 
+	// commit — скрипт партии (store_commit_script.go). Поле, а не переменная
+	// пакета, — ради теста, подменяющего его копией с обрывом посередине.
+	commit *goredis.Script
+
 	// gcPause — шов теста: зовётся между выборкой индексов каналов без
 	// активности и их удалением, с ключами выборки.
 	gcPause func(keys []string)
@@ -106,6 +110,7 @@ func NewStore(ctx context.Context, o StoreOptions) (*Store, error) {
 		now:        o.Now,
 		midSecond:  func() int64 { return serverClock },
 		log:        o.Logger,
+		commit:     newCommitScript(),
 	}
 	if o.Now != nil {
 		s.midSecond = func() int64 { return o.Now().Unix() }

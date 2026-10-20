@@ -57,6 +57,9 @@ type dialect struct {
 	// MySQL наполняет плейсхолдер вторым разом.
 	touchChannel string
 	repeatsMid   bool
+	// touchChannels — то же для многострочной вставки партии: значение новой
+	// строки называется по имени, а не плейсхолдером.
+	touchChannels string
 
 	// Миграции по группам таблиц (ADR-0034): шаг i переводит схему из
 	// версии i в i+1. Пустая группа означает «этот диалект такой таблицы не
@@ -102,12 +105,16 @@ var mysqlDialect = dialect{
 	repeatsProcess: true,
 	touchChannel:   " ON DUPLICATE KEY UPDATE last_mid = GREATEST(last_mid, ?)",
 	repeatsMid:     true,
-	storeSteps:     [][]string{mysqlStoreSchema},
-	presenceSteps:  [][]string{mysqlPresenceSchema},
-	tenantSteps:    [][]string{mysqlTenantSchema},
-	versionSchema:  mysqlVersionSchema,
-	exclusive:      mysqlExclusive,
-	denied:         mysqlDenied,
+	// Псевдоним новой строки (AS new) — с MySQL 8.0.19; функция VALUES() в
+	// этом месте устарела с 8.0.20.
+	touchChannels: " AS new ON DUPLICATE KEY UPDATE " +
+		"last_mid = GREATEST(channel_activity.last_mid, new.last_mid)",
+	storeSteps:    [][]string{mysqlStoreSchema},
+	presenceSteps: [][]string{mysqlPresenceSchema},
+	tenantSteps:   [][]string{mysqlTenantSchema},
+	versionSchema: mysqlVersionSchema,
+	exclusive:     mysqlExclusive,
+	denied:        mysqlDenied,
 }
 
 var postgresDialect = dialect{
@@ -116,13 +123,17 @@ var postgresDialect = dialect{
 	bind:      bindDollar,
 	normalize: postgresDSN,
 	greatest:  "GREATEST",
-	clock:     "CAST(EXTRACT(EPOCH FROM now()) AS BIGINT)",
+	// floor, а не одно приведение: CAST к целому округляет, и mid во второй
+	// половине секунды получал бы секунду из будущего (П5-12).
+	clock:     "CAST(floor(EXTRACT(EPOCH FROM now())) AS BIGINT)",
 	returning: true,
 	ignore:    func(string) string { return " ON CONFLICT DO NOTHING" },
 	renewExpiry: " ON CONFLICT (tenant, kind, channel) DO UPDATE SET " +
 		"expires_at = EXCLUDED.expires_at",
 	replaceProcess: " ON CONFLICT (uid) DO UPDATE SET at = EXCLUDED.at, stats = EXCLUDED.stats",
 	touchChannel: " ON CONFLICT (tenant, public, channel) DO UPDATE SET " +
+		"last_mid = GREATEST(channel_activity.last_mid, EXCLUDED.last_mid)",
+	touchChannels: " ON CONFLICT (tenant, public, channel) DO UPDATE SET " +
 		"last_mid = GREATEST(channel_activity.last_mid, EXCLUDED.last_mid)",
 	storeSteps:    [][]string{postgresStoreSchema},
 	presenceSteps: [][]string{postgresPresenceSchema},

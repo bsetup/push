@@ -28,6 +28,8 @@ import (
 	"bsetup-push/internal/backend/storestress"
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol"
+	"bsetup-push/internal/protocol/pb"
+	"bsetup-push/internal/push"
 )
 
 func openStress(t *testing.T, driver, dsn string, now func() time.Time) *Store {
@@ -47,7 +49,7 @@ func TestTwoPoolsIssueOrderedIDsOnLiveDatabase(t *testing.T) {
 			a := openStress(t, driver, dsn, nil)
 			b := openStress(t, driver, dsn, nil)
 
-			storestress.ConcurrentNextID(t, []storestress.Store{a, b}, "portal", 8, 100)
+			storestress.ConcurrentCommit(t, []storestress.Store{a, b}, "portal", 8, 100)
 		})
 	}
 }
@@ -55,26 +57,29 @@ func TestTwoPoolsIssueOrderedIDsOnLiveDatabase(t *testing.T) {
 // Очистка хранилища в ту же секунду, что и последняя выдача, не даёт mid
 // меньше уже выданного: клиент с курсором иначе не увидит новых сообщений до
 // следующей секунды или навсегда (FR-32). На коде до шага 21 новая строка
-// счётчика заводится с текущей секундой и счётчиком с единицы (П5-06).
+// счётчика заводится с текущей секундой и счётчиком с единицы (П5-06); теперь
+// — на секунду вперёд. Счётчик, сам заведённый в ту же секунду, что и
+// очистка, от неё не защищает, поэтому каждый раунд сначала ждёт, пока часы
+// сервера обгонят его первую секунду (ADR-0040). Очистка — строк, а не
+// таблицы: версия схемы записана (ADR-0034), и пропавшую таблицу старт не
+// заводит заново.
 func TestWipeInSameSecondNeverIssuesSmallerID(t *testing.T) {
-	t.Skip("шаг 21: П5-06")
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
-			dsn := fresh(t)
-			st := openStress(t, driver, dsn, nil)
-			for round := range 5 {
-				var last protocol.MessageID
+			st := openStress(t, driver, fresh(t), nil)
+			ref := storestress.RandomRef(t)
+			for round := range 3 {
+				last := storestress.PastFreshSecond(t, st, "portal", ref)
 				for range 50 {
-					id, err := st.NextID(t.Context(), "portal")
-					require.NoErrorf(t, err, "выдача mid обязана проходить")
+					id, err := storestress.Publish(t.Context(), st, "portal", "до очистки", 3600, ref)
+					require.NoErrorf(t, err, "публикация обязана проходить")
 					last = id
 				}
-				_, err := st.db.ExecContext(t.Context(), "DROP TABLE counters")
+				_, err := st.db.ExecContext(t.Context(), "DELETE FROM counters")
 				require.NoErrorf(t, err, "очистка таблицы счётчиков обязана проходить")
-				st = openStress(t, driver, dsn, nil)
 
-				after, err := st.NextID(t.Context(), "portal")
-				require.NoErrorf(t, err, "выдача mid после очистки обязана проходить")
+				after, err := storestress.Publish(t.Context(), st, "portal", "после очистки", 3600, ref)
+				require.NoErrorf(t, err, "публикация после очистки обязана проходить")
 				assert.Positivef(t, after.Compare(last),
 					"раунд %d: mid после очистки %s обязан быть больше уже выданного %s", round, after, last)
 			}
@@ -85,16 +90,18 @@ func TestWipeInSameSecondNeverIssuesSmallerID(t *testing.T) {
 // Секунда mid — секунда сервера без округления вверх: mid из будущей секунды
 // обгоняет курсоры других процессов, выдающих mid в текущей. На коде до шага
 // 21 PostgreSQL берёт CAST(EXTRACT(EPOCH …)), а приведение к целому округляет
-// (П5-12).
+// (П5-12). Первая секунда свежего счётчика — на секунду вперёд по правилу
+// (П5-06), поэтому выборка начинается, когда часы её обогнали.
 func TestServerSecondIsNotRoundedUp(t *testing.T) {
-	t.Skip("шаг 21: П5-12")
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
 			st := openStress(t, driver, fresh(t), nil)
+			ref := storestress.RandomRef(t)
+			storestress.PastFreshSecond(t, st, "portal", ref)
 			ahead := 0
 			for range 40 {
-				id, err := st.NextID(t.Context(), "portal")
-				require.NoErrorf(t, err, "выдача mid обязана проходить")
+				id, err := storestress.Publish(t.Context(), st, "portal", "проба", 3600, ref)
+				require.NoErrorf(t, err, "публикация обязана проходить")
 				if id.Created().After(time.Now()) {
 					ahead++
 				}
@@ -108,24 +115,32 @@ func TestServerSecondIsNotRoundedUp(t *testing.T) {
 }
 
 // Счётчик арендатора упирается в предел шестнадцати цифр явным отказом, а не
-// испорченным mid, и чужого арендатора не задевает (ADR-0020).
+// испорченным mid, и чужого арендатора не задевает (ADR-0020). Партия, не
+// помещающаяся в остаток, не фиксируется вовсе — меньшая проходит (ADR-0040).
 func TestCounterOverflowFailsWithoutTouchingOtherTenant(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
 			st := openStress(t, driver, fresh(t), nil)
-			_, err := st.NextID(t.Context(), "portal")
-			require.NoErrorf(t, err, "первая выдача обязана заводить строку счётчика")
+			ref := storestress.RandomRef(t)
+			_, err := storestress.Publish(t.Context(), st, "portal", "заводит счётчик", 3600, ref)
+			require.NoErrorf(t, err, "первая публикация обязана заводить строку счётчика")
 			_, err = st.db.ExecContext(t.Context(), st.d.bind("UPDATE counters SET counter = ? WHERE tenant = ?"),
 				int64(9999999999999998), "portal")
 			require.NoErrorf(t, err, "счётчик обязан подводиться к пределу")
 
-			_, err = st.NextID(t.Context(), "portal")
+			_, err = st.Commit(t.Context(), "portal", []push.Draft{
+				{Message: &pb.OutgoingMessage{Body: "a", Expiry: 3600}, Rcpt: []channel.Ref{ref}},
+				{Message: &pb.OutgoingMessage{Body: "b", Expiry: 3600}, Rcpt: []channel.Ref{ref}},
+			})
+			assert.Errorf(t, err, "партия, не помещающаяся в остаток счётчика, обязана отказывать")
+			last, err := storestress.Publish(t.Context(), st, "portal", "последнее", 3600, ref)
 			require.NoErrorf(t, err, "последнее допустимое значение счётчика обязано выдаваться")
-			_, err = st.NextID(t.Context(), "portal")
+			assert.Equalf(t, uint64(9999999999999999), last.Counter(), "предельное значение — шестнадцать девяток")
+			_, err = storestress.Publish(t.Context(), st, "portal", "за пределом", 3600, ref)
 			assert.Errorf(t, err, "выдача за пределом обязана отказывать")
-			_, err = st.NextID(t.Context(), "portal")
+			_, err = storestress.Publish(t.Context(), st, "portal", "снова", 3600, ref)
 			assert.Errorf(t, err, "отказ за пределом обязан повторяться, а не откатывать счётчик")
-			_, err = st.NextID(t.Context(), "other")
+			_, err = storestress.Publish(t.Context(), st, "other", "сосед", 3600, ref)
 			assert.NoErrorf(t, err, "исчерпанный счётчик одного арендатора не задевает другого")
 		})
 	}

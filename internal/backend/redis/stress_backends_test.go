@@ -47,27 +47,30 @@ func TestTwoClientsIssueOrderedIDs(t *testing.T) {
 	a := openStress(t, StoreOptions{})
 	b := openStress(t, StoreOptions{})
 
-	storestress.ConcurrentNextID(t, []storestress.Store{a, b}, "portal", 8, 150)
+	storestress.ConcurrentCommit(t, []storestress.Store{a, b}, "portal", 8, 150)
 }
 
 // Очистка ключа счётчика в ту же секунду, что и последняя выдача, не даёт mid
 // меньше уже выданного (FR-32). На коде до шага 21 счётчик заводится заново с
-// единицы в текущей секунде (П5-06).
+// единицы в текущей секунде (П5-06); теперь — на секунду вперёд. Счётчик, сам
+// заведённый в ту же секунду, что и очистка, от неё не защищает, поэтому
+// каждый раунд сначала ждёт, пока часы сервера обгонят его первую секунду
+// (ADR-0040).
 func TestWipeInSameSecondNeverIssuesSmallerID(t *testing.T) {
-	t.Skip("шаг 21: П5-06")
 	st := openStress(t, StoreOptions{})
 	raw := rawClient(t)
-	for round := range 5 {
-		var last protocol.MessageID
+	ref := storestress.RandomRef(t)
+	for round := range 3 {
+		last := storestress.PastFreshSecond(t, st, "portal", ref)
 		for range 50 {
-			id, err := st.NextID(t.Context(), "portal")
-			require.NoErrorf(t, err, "выдача mid обязана проходить")
+			id, err := storestress.Publish(t.Context(), st, "portal", "до очистки", 3600, ref)
+			require.NoErrorf(t, err, "публикация обязана проходить")
 			last = id
 		}
 		require.NoErrorf(t, raw.Del(t.Context(), st.counterKey("portal")).Err(), "ключ счётчика обязан удаляться")
 
-		after, err := st.NextID(t.Context(), "portal")
-		require.NoErrorf(t, err, "выдача mid после очистки обязана проходить")
+		after, err := storestress.Publish(t.Context(), st, "portal", "после очистки", 3600, ref)
+		require.NoErrorf(t, err, "публикация после очистки обязана проходить")
 		assert.Positivef(t, after.Compare(last),
 			"раунд %d: mid после очистки %s обязан быть больше уже выданного %s", round, after, last)
 	}

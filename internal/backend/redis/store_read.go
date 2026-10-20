@@ -95,25 +95,24 @@ func (s *Store) Since(
 				slog.String("tenant", tenant), slog.String("mid", mid), slog.Any("error", err))
 			continue
 		}
-		if !s.aliveAt(mid, msg.GetExpiry(), now) {
+		id, err := protocol.ParseMessageID(mid)
+		if err != nil {
+			s.log.Error("ссылка индекса не разбирается как mid", slog.String("mid", mid), slog.Any("error", err))
 			continue
 		}
+		if !id.Created().Add(time.Duration(msg.GetExpiry()) * time.Second).After(now) {
+			// Срок вышел по часам драйвера: судит драйвер, а не TTL ключа —
+			// у Redis TTL здесь уборщик. Начало отсчёта — время mid, а не
+			// поле created тела: часы у хранения одни.
+			continue
+		}
+		// Тело хранится без mid и created: их выдал скрипт партии, и других
+		// значений у сообщения быть не может (store_commit.go).
+		msg.Id = id.Bytes()
+		msg.Created = uint32(id.Created().Unix()) //nolint:gosec // секунды mid помещаются в uint32 до 2106 года
 		out = append(out, &msg)
 	}
 	return out, nil
-}
-
-// aliveAt отвечает, жив ли ещё срок сообщения по часам драйвера. Судит именно
-// драйвер, а не TTL ключа: правило одно на все драйверы порта, а у Redis TTL
-// здесь роль уборщика. Начало отсчёта — время, зашитое в mid (ADR-0002), а не
-// поле created тела: часы у хранения одни.
-func (s *Store) aliveAt(mid string, expiry uint32, now time.Time) bool {
-	id, err := protocol.ParseMessageID(mid)
-	if err != nil {
-		s.log.Error("ссылка индекса не разбирается как mid", slog.String("mid", mid), slog.Any("error", err))
-		return false
-	}
-	return id.Created().Add(time.Duration(expiry) * time.Second).After(now)
 }
 
 // bodies достаёт тела одним MGET по уникальным идентификаторам: повторы в
