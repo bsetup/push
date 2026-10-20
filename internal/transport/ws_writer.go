@@ -195,7 +195,7 @@ func (w *wsSession) closeOnContext() {
 // closeStatus закрывает соединение штатным кодом транспорта — тем, у которого
 // прикладного кода протокола нет вовсе, а значит нет и текстовой причины.
 func (w *wsSession) closeStatus(status websocket.StatusCode) {
-	if err := w.sock.Close(status, ""); err != nil {
+	if err := w.closeWithin(status, ""); err != nil {
 		w.srv.metrics.WebSocketFailed(wsOpClose)
 		w.rq.log.Debug("кадр закрытия не отправлен",
 			slog.Int("code", int(status)), slog.Any("error", err))

@@ -44,6 +44,10 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	// логгер явно, пишет туда же, куда и корень процесса.
 	slog.SetDefault(logger)
 
+	// SIGHUP перехватывается раньше всего прочего: действие по умолчанию у
+	// него — завершение без мягкой остановки (П8-06).
+	defer ignoreHangup(logger)()
+
 	for _, w := range warnings {
 		logger.Warn("предупреждение конфигурации", slog.String("warning", w))
 	}
@@ -59,24 +63,29 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 
 	// Драйверы собираются до слушателей: конфигурация с недоступным портом
 	// неработоспособна целиком, и занимать под неё сетевые адреса незачем.
+	// Драйверы и база арендаторов закрываются в конце остановки — в её сроке
+	// и до записи «остановка завершена» (shelf); при отказе старта — сразу.
+	shelf := &shelf{log: logger}
+	defer shelf.closeWithin(cfg.Server.ShutdownTimeout.Duration())
+
 	deps := driverDeps{Limits: cfg.Limits, Origin: uid, Metrics: metrics, Logger: logger}
 	st, err := build(ctx, "store", storeFactories, cfg.Store, deps)
 	if err != nil {
 		return err
 	}
-	defer closeDriver(logger, "store", st)
+	shelf.put("store", st.Close)
 
 	bs, err := build(ctx, "bus", busFactories, cfg.Bus, deps)
 	if err != nil {
 		return err
 	}
-	defer closeDriver(logger, "bus", bs)
+	shelf.put("bus", bs.Close)
 
 	pr, err := build(ctx, "presence", presenceFactories, cfg.Presence, deps)
 	if err != nil {
 		return err
 	}
-	defer closeDriver(logger, "presence", pr)
+	shelf.put("presence", pr.Close)
 
 	// Реестр соединений собирается здесь, а не внутри ядра: он нужен обоим —
 	// ядру как реестр, статистике как источник числа каналов
@@ -113,7 +122,7 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	if err != nil {
 		return err
 	}
-	defer closeTenants(logger)
+	shelf.put("tenants", func() error { closeTenants(logger); return nil })
 
 	tr, err := transport.New(transport.Options{
 		Core:           core,
@@ -175,9 +184,12 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	defer stop()
 
 	// Фоновые циклы процесса: приём с шины, сборка мусора и — когда арендаторы
-	// приходят из БД — их перезагрузка. Все живут своим контекстом, чтобы
-	// остановиться и при плановом сигнале, и при отказе слушателя.
-	background, stopBackground := context.WithCancel(ctx)
+	// приходят из БД — их перезагрузка. Живут своим контекстом, а не
+	// контекстом сигнала: в паузе остановки подписчики ещё подключены, и
+	// конверты остальных инстансов доходят до них так же, как публикации
+	// этого (П4-05). Останавливает циклы сама остановка — после ожидания
+	// сессий и публикаций.
+	background, stopBackground := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopBackground()
 
 	workers := startBackground(background, backgroundDeps{
@@ -203,25 +215,7 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	stopRequests := func() { cancelRequests(transport.ErrShutdown) }
 	defer stopRequests()
 
-	servers := make([]*http.Server, 0, len(listeners)+1)
-	serveErr := make(chan error, len(listeners)+1)
-	if serviceListener != nil {
-		srv := newObservabilityServer(cfg, logger, observer)
-		servers = append(servers, srv)
-		logger.Info("служебный слушатель поднят",
-			slog.String("address", serviceListener.Addr().String()),
-			slog.Bool("pprof", cfg.Observability.PprofEnabled))
-		serve(srv, serviceListener, serveErr)
-	}
-
-	for i, ln := range listeners {
-		srv := newServer(requests, cfg.Server, logger, handlers[i])
-		servers = append(servers, srv)
-		logger.Info("слушатель поднят",
-			slog.String("address", ln.Addr().String()),
-			slog.Any("routes", cfg.Listeners[i].Routes))
-		serve(srv, ln, serveErr)
-	}
+	up := startServers(requests, cfg, logger, observer, serviceListener, listeners, handlers)
 
 	logger.Info("процесс запущен",
 		slog.String("version", version.String()),
@@ -234,24 +228,27 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	var cause error
 	select {
 	case <-ctx.Done():
-	case cause = <-serveErr:
+	case cause = <-up.errs:
 		logger.Error("отказ слушателя", slog.Any("error", cause))
 	}
+	// Перехват сигналов снимается сразу: второй SIGTERM или Ctrl-C во время
+	// остановки завершает процесс действием по умолчанию — оператор, которому
+	// не хочется ждать shutdown_delay + shutdown_timeout, не обязан звать
+	// SIGKILL (П4-04, П8-13).
+	stop()
 
 	stopper{
 		cfg:          cfg.Server,
-		servers:      servers,
+		early:        up.early,
+		late:         up.late,
 		restart:      core.BroadcastShutdown,
 		release:      stopRequests,
 		sessions:     tr.WaitSessions,
 		publications: core.Drain,
+		background:   func() { stopBackground(); workers.Wait() },
+		retire:       process.Remove,
+		shelf:        shelf,
 		log:          logger,
 	}.run()
-
-	// Порядок остановки значим: конвейеры публикаций дождалась остановка,
-	// затем прекращаются фоновые циклы — и только после этого defer закрывает
-	// драйверы, которыми они пользуются.
-	stopBackground()
-	workers.Wait()
 	return cause
 }

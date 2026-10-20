@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -34,14 +36,7 @@ func TestRunWarnsSubscriberAndClosesWithGoingAway(t *testing.T) {
 	defer cancel()
 	waitStarted(t, out)
 
-	address, _ := logRecord(t, out.String(), "слушатель поднят")["address"].(string)
-	require.NotEmptyf(t, address, "запись о слушателе обязана нести фактический адрес")
-
-	conn, resp, err := websocket.Dial(t.Context(),
-		"ws://"+address+"/bitrix/subws/?CHANNEL_ID="+parkedChannel, nil)
-	require.NoErrorf(t, err, "апгрейд обязан проходить")
-	require.Equalf(t, http.StatusSwitchingProtocols, resp.StatusCode, "апгрейд отвечает 101")
-	defer func() { _ = conn.CloseNow() }()
+	conn := dialSubscriber(t, out, listenerAddress(t, out))
 
 	cancel()
 
@@ -81,17 +76,14 @@ func TestRunHoldsShutdownDelayBetweenWarningAndClose(t *testing.T) {
 	defer cancel()
 	waitStarted(t, out)
 
-	address, _ := logRecord(t, out.String(), "слушатель поднят")["address"].(string)
-	conn, _, err := websocket.Dial(t.Context(), "ws://"+address+"/bitrix/subws/?CHANNEL_ID="+parkedChannel, nil)
-	require.NoErrorf(t, err, "апгрейд обязан проходить")
-	defer func() { _ = conn.CloseNow() }()
+	conn := dialSubscriber(t, out, listenerAddress(t, out))
 
 	readCtx, cancelRead := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelRead()
 
 	started := time.Now()
 	cancel()
-	_, _, err = conn.Read(readCtx)
+	_, _, err := conn.Read(readCtx)
 	require.NoErrorf(t, err, "предупреждение обязано прийти")
 	warned := time.Since(started)
 
@@ -237,23 +229,47 @@ func TestStopperFollowsShutdownOrder(t *testing.T) {
 		steps = append(steps, name)
 	}
 
-	drained := make(chan struct{})
-	srv := &http.Server{Handler: http.NotFoundHandler(), ReadHeaderTimeout: time.Second}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoErrorf(t, err, "тесту нужен настоящий слушатель: Shutdown закрывает именно его")
-	go func() {
-		_ = srv.Serve(listener)
-		close(drained)
-	}()
+	// Два настоящих слушателя: Shutdown закрывает именно их. Ранний — без
+	// маршрута pub, поздний — с ним (П4-05).
+	serveOn := func() (*http.Server, string, chan struct{}) {
+		srv := &http.Server{Handler: http.NotFoundHandler(), ReadHeaderTimeout: time.Second}
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoErrorf(t, err, "тесту нужен настоящий слушатель")
+		drained := make(chan struct{})
+		go func() {
+			_ = srv.Serve(listener)
+			close(drained)
+		}()
+		return srv, listener.Addr().String(), drained
+	}
+	early, earlyAddr, earlyDrained := serveOn()
+	late, lateAddr, lateDrained := serveOn()
+	accepts := func(address string) bool {
+		c, err := net.Dial("tcp", address)
+		if err != nil {
+			return false
+		}
+		_ = c.Close()
+		return true
+	}
 
 	stopper{
-		cfg:     config.Server{ShutdownDelay: config.Duration(20 * time.Millisecond), ShutdownTimeout: config.Duration(2 * time.Second)},
-		servers: []*http.Server{srv},
+		cfg:   config.Server{ShutdownDelay: config.Duration(20 * time.Millisecond), ShutdownTimeout: config.Duration(2 * time.Second)},
+		early: []*http.Server{early},
+		late:  []*http.Server{late},
 		restart: func(context.Context) int {
 			step("предупреждение")
 			return 1
 		},
-		release: func() { step("отмена запросов") },
+		release: func() {
+			step("отмена запросов")
+			if accepts(lateAddr) {
+				step("pub ещё принимает")
+			}
+			if !accepts(earlyAddr) {
+				step("sub уже закрыт")
+			}
+		},
 		sessions: func(context.Context) error {
 			step("ожидание сессий")
 			return nil
@@ -262,39 +278,79 @@ func TestStopperFollowsShutdownOrder(t *testing.T) {
 			step("ожидание публикаций")
 			return nil
 		},
+		background: func() { step("фоновые циклы") },
+		retire: func(context.Context) error {
+			step("снятие записи процесса")
+			return nil
+		},
+		shelf: &shelf{log: discardLogger(), items: []shelved{{name: "store", close: func() error {
+			step("закрытие драйверов")
+			return nil
+		}}}},
 		log: discardLogger(),
 	}.run()
 
-	<-drained
+	<-earlyDrained
+	<-lateDrained
+	assert.Falsef(t, accepts(lateAddr), "к концу остановки закрыт и слушатель публикации")
 	mu.Lock()
 	defer mu.Unlock()
-	assert.Equalf(t, []string{"предупреждение", "отмена запросов", "ожидание сессий", "ожидание публикаций"}, steps,
-		"остановка обязана предупредить, дать паузу, отменить запросы, дождаться сессий и лишь затем — "+
-			"конвейеров публикаций, чьи ожидающие ушли раньше исполнения (ADR-0039)")
+	assert.Equalf(t, []string{
+		"предупреждение", "отмена запросов", "pub ещё принимает", "sub уже закрыт",
+		"ожидание сессий", "ожидание публикаций", "фоновые циклы", "снятие записи процесса", "закрытие драйверов",
+	}, steps,
+		"остановка обязана предупредить, дать паузу, отменить запросы (слушатель публикации до этого принимает), "+
+			"дождаться сессий, конвейеров публикаций, чьи ожидающие ушли раньше исполнения (ADR-0039), "+
+			"фоновых циклов — и лишь затем снять запись процесса и закрыть драйверы")
 }
 
-// hangingStore — хранилище, у которого фиксация висит до release: так
-// выглядят MySQL и PostgreSQL за полуоткрытым TCP, когда у операции нет срока.
+// hangingStore — хранилище, у которого всё, что ходит в сервис, висит до
+// release и срока не слушает: фиксация, проверка доступности, сборка мусора и
+// закрытие. Так выглядят MySQL и PostgreSQL за полуоткрытым TCP у драйвера,
+// не уважающего срок: sql.DB.Close ждёт начатые запросы, а они не кончаются.
 type hangingStore struct {
 	store
 	release chan struct{}
 	entered chan struct{}
 }
 
-func (s *hangingStore) Commit(ctx context.Context, tenant string, drafts []push.Draft) ([]protocol.MessageID, error) {
+func (s *hangingStore) hang() {
 	select {
 	case s.entered <- struct{}{}:
 	default:
 	}
 	<-s.release
+}
+
+func (s *hangingStore) Commit(ctx context.Context, tenant string, drafts []push.Draft) ([]protocol.MessageID, error) {
+	s.hang()
 	return s.store.Commit(ctx, tenant, drafts)
+}
+
+func (s *hangingStore) Ping(ctx context.Context) error {
+	s.hang()
+	return s.store.Ping(ctx)
+}
+
+func (s *hangingStore) CollectGarbage(ctx context.Context) (int, error) {
+	s.hang()
+	return s.store.CollectGarbage(ctx)
+}
+
+func (s *hangingStore) Close() error {
+	s.hang()
+	return s.store.Close()
 }
 
 // Остановка ограничена своими сроками, даже когда хранилище зависло: Run
 // возвращается за shutdown_delay + shutdown_timeout с запасом в секунду. На
 // коде до шага 20 ожидание отложенных записей срока не имело — в логе уже
 // «остановка завершена», а процесс висел до SIGKILL (П4-04); с шага 20
-// конвейеры публикаций ждутся в общем сроке остановки (ADR-0039).
+// конвейеры публикаций ждутся в общем сроке остановки (ADR-0039), а с шага 23
+// — и фоновые циклы, и закрытие драйверов: проверка доступности висит в Ping,
+// закрытие — в Close, и без срока Run не возвращался вовсе. «Остановка
+// завершена» — последняя запись журнала: по ней видно, что процесс дошёл до
+// конца, а не повис на закрытии.
 func TestRunStopsWithinTimeoutsDespiteHangingStore(t *testing.T) {
 	hs := &hangingStore{release: make(chan struct{}), entered: make(chan struct{}, 1)}
 	original := storeFactories[config.DriverMemory]
@@ -335,6 +391,52 @@ func TestRunStopsWithinTimeoutsDespiteHangingStore(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(budget):
-		t.Fatalf("Run не вернулся за %s (shutdown_delay + shutdown_timeout + 1 с): остановка ждёт зависшую запись без срока", budget)
+		t.Fatalf("Run не вернулся за %s (shutdown_delay + shutdown_timeout + 1 с): остановка ждёт зависшее хранилище без срока, лог: %s",
+			budget, out.String())
 	}
+	assert.Equalf(t, "остановка завершена", lastRecord(t, out.String())["msg"],
+		"«остановка завершена» обязана быть последней записью журнала, лог: %s", out.String())
+}
+
+// lastRecord — последняя запись JSON-журнала.
+func lastRecord(t *testing.T, log string) map[string]any {
+	t.Helper()
+	lines := strings.Split(strings.TrimSpace(log), "\n")
+	require.NotEmptyf(t, lines, "журнал пуст")
+	var rec map[string]any
+	require.NoErrorf(t, json.Unmarshal([]byte(lines[len(lines)-1]), &rec), "последняя строка журнала обязана быть JSON: %q", lines[len(lines)-1])
+	return rec
+}
+
+// brokenCloseStore — хранилище, чьё закрытие отказывает.
+type brokenCloseStore struct{ store }
+
+func (s *brokenCloseStore) Close() error {
+	_ = s.store.Close()
+	return errors.New("файл базы не закрылся")
+}
+
+// «Остановка завершена» — последняя запись журнала: всё, что остановка делает
+// после неё, иначе было бы видно в журнале уже после слов о завершении, и по
+// журналу нельзя было бы понять, дошёл ли процесс до конца (П4-04). На коде до
+// шага 23 драйверы закрывались после этой записи, и отказ закрытия шёл следом.
+func TestShutdownCompletedIsTheLastRecord(t *testing.T) {
+	original := storeFactories[config.DriverMemory]
+	storeFactories[config.DriverMemory] = func(ctx context.Context, cfg config.Driver, deps driverDeps) (store, error) {
+		s, err := original(ctx, cfg, deps)
+		return &brokenCloseStore{store: s}, err
+	}
+	t.Cleanup(func() { storeFactories[config.DriverMemory] = original })
+
+	out := &syncBuffer{}
+	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), nil, out)
+	defer cancel()
+	waitStarted(t, out)
+
+	cancel()
+	require.NoError(t, waitDone(t, done))
+
+	assert.Containsf(t, out.String(), "драйвер не закрылся", "отказ закрытия обязан попасть в журнал: %s", out.String())
+	assert.Equalf(t, "остановка завершена", lastRecord(t, out.String())["msg"],
+		"«остановка завершена» обязана быть последней записью журнала, лог: %s", out.String())
 }

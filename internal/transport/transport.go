@@ -35,6 +35,12 @@ const defaultPingInterval = 120 * time.Second
 // ловит: очередь пуста, потому что сообщение уже забрал писатель.
 const defaultWSWriteTimeout = 10 * time.Second
 
+// defaultCloseGrace — сколько закрытие WebSocket ждёт ответного кадра
+// клиента. Ключа конфигурации у срока нет: исправный клиент отвечает за одно
+// время доставки, а молчащего ждать незачем — он и так узнает о закрытии по
+// обрыву (П6-04).
+const defaultCloseGrace = time.Second
+
 // lastIDGrace — срок чтения последнего идентификатора канала, когда контекст
 // запроса уже отменён (остановка процесса). Короткий намеренно: ответ и так
 // отдаётся вдогонку, и растягивать остановку ради заголовка незачем.
@@ -75,6 +81,10 @@ type Options struct {
 	// на каждое утверждение о зависшей записи означало бы минуты прогона. Ноль
 	// означает боевое значение.
 	WSWriteTimeout time.Duration
+
+	// CloseGrace вынесен полем по той же причине. Ноль означает боевое
+	// значение.
+	CloseGrace time.Duration
 }
 
 // Counters — счётчики процесса глазами транспорта (docs/compatibility.md §9.2).
@@ -118,11 +128,16 @@ type Server struct {
 	pollTimeout    time.Duration
 	pingInterval   time.Duration
 	wsWriteTimeout time.Duration
+	closeGrace     time.Duration
 
 	// sessions — живые WebSocket-сессии процесса. Считаются отдельно от
 	// запросов: http.Server.Shutdown перехваченного соединения не видит вовсе
 	// (ADR-0007).
 	sessions *sessions
+
+	// acceptPause — шов теста учёта сессии (П11-11): зовётся сразу за
+	// апгрейдом. В работе nil, и проверка на nil — вся его цена.
+	acceptPause func()
 
 	// repeats прореживает записи об отказах, которые приходят потоком:
 	// протокол v5 и неканонический путь (logrepeat). Метрики считают каждый.
@@ -159,6 +174,7 @@ func New(o Options) (*Server, error) {
 		pollTimeout:    o.PollTimeout,
 		pingInterval:   o.PingInterval,
 		wsWriteTimeout: o.WSWriteTimeout,
+		closeGrace:     o.CloseGrace,
 	}
 	if s.counters == nil {
 		s.counters = nopCounters{}
@@ -177,6 +193,9 @@ func New(o Options) (*Server, error) {
 	}
 	if s.wsWriteTimeout <= 0 {
 		s.wsWriteTimeout = defaultWSWriteTimeout
+	}
+	if s.closeGrace <= 0 {
+		s.closeGrace = defaultCloseGrace
 	}
 	return s, nil
 }

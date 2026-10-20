@@ -1,10 +1,13 @@
 package transport
 
 import (
+	"bufio"
 	"context"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -27,7 +30,19 @@ import (
 func (s *Server) handleWebSocket(w http.ResponseWriter, rq *request) error {
 	sess := &wsSession{srv: s, rq: rq, binary: binaryMode(rq.http)}
 
-	sock, err := websocket.Accept(w, rq.http, &websocket.AcceptOptions{
+	// Сессия встаёт на учёт до ответа 101 и снимается с возвратом обработчика:
+	// остановка процесса обязана дождаться кадра закрытия (ADR-0007), а
+	// http.Server.Shutdown перехваченного соединения уже не видит. Учёт после
+	// апгрейда оставлял окно, в котором Shutdown вернулся, а сессии на учёте
+	// ещё нет (П11-11).
+	s.sessions.begin()
+	defer s.sessions.end()
+
+	// Сокет перехватывается через обёртку, запоминающую соединение:
+	// библиотека его прячет, а закрытие с коротким сроком ставит срок прямо
+	// на сокете (closeWithin, П6-04).
+	hijacked := &hijackRecorder{ResponseWriter: w}
+	sock, err := websocket.Accept(hijacked, rq.http, &websocket.AcceptOptions{
 		// Сжатие выключено: оригинал поднимает ws.Server с
 		// perMessageDeflate: false (docs/compatibility.md §8.1).
 		CompressionMode: websocket.CompressionDisabled,
@@ -52,12 +67,12 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, rq *request) error {
 		return nil
 	}
 
-	// Сессия на учёте с момента апгрейда и до возврата обработчика: остановка
-	// процесса обязана дождаться кадра закрытия (ADR-0007).
-	s.sessions.begin()
-	defer s.sessions.end()
+	if s.acceptPause != nil {
+		s.acceptPause()
+	}
 
 	sess.sock = sock
+	sess.raw = hijacked.conn
 	sess.setReadLimit(sock)
 
 	// Соединение живёт, пока обработчик не вернулся: после апгрейда net/http за
@@ -78,6 +93,10 @@ type wsSession struct {
 	rq     *request
 	sock   *websocket.Conn
 	binary bool
+
+	// raw — перехваченный сокет под библиотекой: на нём ставится срок
+	// закрытия (closeWithin). nil, если перехват шёл мимо обёртки.
+	raw net.Conn
 
 	// conn — соединение в реестре. Появляется после подписки; до неё сессия ещё
 	// никому не адресуема.
@@ -174,7 +193,7 @@ func (w *wsSession) fail(err error) {
 // подъёма (websocket.js:52-58, FR-18).
 func (w *wsSession) close(code protocol.Code) {
 	status := protocol.Code(code.CloseCode())
-	if err := w.sock.Close(websocket.StatusCode(status), status.StatusText()); err != nil {
+	if err := w.closeWithin(websocket.StatusCode(status), status.StatusText()); err != nil {
 		// Закрытие не доехало до клиента — связь уже разорвана или писать в неё
 		// некому. Молчать нельзя (NFR-13), но и делать из этого отказ нечего.
 		w.srv.metrics.WebSocketFailed(wsOpClose)
@@ -195,3 +214,30 @@ func publicOf(refs []channel.Ref) channel.ID {
 	}
 	return channel.ID{}
 }
+
+// closeWithin закрывает соединение кадром закрытия, ожидая ответного не
+// дольше closeGrace. Библиотека ждёт ответный кадр до пяти секунд, и молчащий
+// клиент затягивал на них остановку сверх shutdown_delay (П6-04); срок ставится
+// прямо на сокет, поэтому обрывает и запись кадра, и ожидание ответа, после
+// чего библиотека закрывает соединение сама — как CloseNow.
+func (w *wsSession) closeWithin(status websocket.StatusCode, reason string) error {
+	if w.raw != nil {
+		_ = w.raw.SetDeadline(time.Now().Add(w.srv.closeGrace))
+	}
+	return w.sock.Close(status, reason)
+}
+
+// hijackRecorder — ResponseWriter, запоминающий перехваченное соединение.
+// Остальное — заголовки и статус 101 — идёт к обёрнутому как есть.
+type hijackRecorder struct {
+	http.ResponseWriter
+	conn net.Conn
+}
+
+func (h *hijackRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := http.NewResponseController(h.ResponseWriter).Hijack()
+	h.conn = conn
+	return conn, rw, err
+}
+
+func (h *hijackRecorder) Unwrap() http.ResponseWriter { return h.ResponseWriter }

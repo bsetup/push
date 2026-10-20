@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
+	"time"
 
 	"bsetup-push/internal/config"
 )
@@ -18,12 +20,108 @@ import (
 // обслуживание сети — разные заботы, и растить один файл сверх ~250 строк
 // незачем (NFR-03).
 
-// closeDriver закрывает драйвер порта на остановке. Неудача закрытия — запись
-// в лог, а не смена кода выхода: остановка остаётся плановой (FR-47).
+// closeDriver закрывает драйвер порта. Неудача закрытия — запись в лог, а не
+// смена кода выхода. Им закрывает свои драйверы inspect; serve закрывает их
+// в сроке остановки (shelf).
 func closeDriver(logger *slog.Logger, port string, drv io.Closer) {
 	if err := drv.Close(); err != nil {
 		logger.Error("драйвер не закрылся", slog.String("port", port), slog.Any("error", err))
 	}
+}
+
+// shelf — то, что процесс закрывает на выходе: драйверы портов и база
+// арендаторов. Закрытие идёт в сроке остановки и до записи «остановка
+// завершена» (П4-04): sql.DB.Close ждёт начатые запросы, и драйвер за
+// полуоткрытым TCP держал бы процесс без срока. Неудача закрытия — запись в
+// лог, а не смена кода выхода: остановка остаётся плановой (FR-47).
+type shelf struct {
+	log    *slog.Logger
+	items  []shelved
+	closed bool
+}
+
+type shelved struct {
+	name  string
+	close func() error
+}
+
+func (s *shelf) put(name string, closeFn func() error) {
+	s.items = append(s.items, shelved{name: name, close: closeFn})
+}
+
+// close закрывает всё разом и ждёт не дольше ctx: драйверы друг от друга не
+// зависят, и зависший не должен оставлять незакрытыми остальных. Повторный
+// вызов ничего не делает.
+func (s *shelf) close(ctx context.Context) {
+	if s == nil || s.closed {
+		return
+	}
+	s.closed = true
+
+	done := make([]chan struct{}, len(s.items))
+	for i, it := range s.items {
+		done[i] = make(chan struct{})
+		go func() {
+			defer close(done[i])
+			if err := it.close(); err != nil {
+				s.log.Error("драйвер не закрылся", slog.String("port", it.name), slog.Any("error", err))
+			}
+		}()
+	}
+	for i, it := range s.items {
+		select {
+		case <-done[i]:
+		case <-ctx.Done():
+			s.log.Error("драйвер не закрылся в отведённый таймаут", slog.String("port", it.name))
+		}
+	}
+}
+
+// closeWithin закрывает всё в сроке timeout: так закрывается собранное при
+// отказе старта, у которого общего срока остановки ещё нет.
+func (s *shelf) closeWithin(timeout time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	s.close(ctx)
+}
+
+// liveServers — поднятые серверы процесса, разделённые по шагу остановки, и
+// канал их неожиданных отказов.
+type liveServers struct {
+	early, late []*http.Server
+	errs        chan error
+}
+
+// startServers поднимает служебный слушатель и [[listener]]. Слушатели
+// делятся на закрываемые первым шагом остановки и закрываемые вместе с
+// отменой запросов: слушатель с маршрутом pub принимает публикации портала до
+// конца паузы — подписчики ещё подключены, и сообщение, опубликованное в
+// паузе, доходит до них (П4-05).
+func startServers(requests context.Context, cfg config.Config, logger *slog.Logger, observer http.Handler,
+	serviceListener net.Listener, listeners []net.Listener, handlers []http.Handler) liveServers {
+	up := liveServers{errs: make(chan error, len(listeners)+1)}
+	if serviceListener != nil {
+		srv := newObservabilityServer(cfg, logger, observer)
+		up.early = append(up.early, srv)
+		logger.Info("служебный слушатель поднят",
+			slog.String("address", serviceListener.Addr().String()),
+			slog.Bool("pprof", cfg.Observability.PprofEnabled))
+		serve(srv, serviceListener, up.errs)
+	}
+
+	for i, ln := range listeners {
+		srv := newServer(requests, cfg.Server, logger, handlers[i])
+		if slices.Contains(cfg.Listeners[i].Routes, config.RoutePub) {
+			up.late = append(up.late, srv)
+		} else {
+			up.early = append(up.early, srv)
+		}
+		logger.Info("слушатель поднят",
+			slog.String("address", ln.Addr().String()),
+			slog.Any("routes", cfg.Listeners[i].Routes))
+		serve(srv, ln, up.errs)
+	}
+	return up
 }
 
 // serve запускает сервер на слушателе. Неожиданный отказ уезжает в errs —

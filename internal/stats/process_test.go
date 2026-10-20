@@ -18,8 +18,18 @@ import (
 type fakePresence struct {
 	published []push.ProcessStats
 	living    []push.ProcessStats
+	removed   []string
 	publishErr,
-	readErr error
+	readErr,
+	removeErr error
+}
+
+func (p *fakePresence) RemoveStats(_ context.Context, uid string) error {
+	if p.removeErr != nil {
+		return p.removeErr
+	}
+	p.removed = append(p.removed, uid)
+	return nil
 }
 
 func (p *fakePresence) PublishStats(_ context.Context, s push.ProcessStats) error {
@@ -181,4 +191,21 @@ func TestPresenceFailuresOfProcessRecordAreCounted(t *testing.T) {
 		"неудачная публикация записи процесса обязана считаться, получено:\n%s", body)
 	assert.Containsf(t, body, `bsetup_push_driver_errors_total{driver="presence",op="processes"} 1`,
 		"неудачное чтение живых процессов обязано считаться, получено:\n%s", body)
+}
+
+// Штатная остановка снимает запись своего процесса — по своему uid, — а отказ
+// снятия доходит до вызывающего и считается, как и прочие отказы реестра
+// процессов (П6-17, NFR-13).
+func TestProcessRemovesOwnRecord(t *testing.T) {
+	m := NewMetrics()
+	pr := &fakePresence{}
+	p := testProcess(t, pr, func(o *ProcessOptions) { o.Metrics = m })
+
+	require.NoErrorf(t, p.Remove(t.Context()), "снятие записи обязано пройти")
+	assert.Equalf(t, []string{"push-node-3-84213-9f2c7a1b"}, pr.removed, "снимается запись своего процесса, и только она")
+
+	pr.removeErr = errors.New("присутствие недоступно")
+	require.Errorf(t, p.Remove(t.Context()), "отказ снятия обязан доходить до вызывающего")
+	assert.Containsf(t, scrape(t, m), `bsetup_push_driver_errors_total{driver="presence",op="remove_stats"} 1`,
+		"неудачное снятие записи процесса обязано считаться")
 }

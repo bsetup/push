@@ -353,6 +353,8 @@ func (p *fakePresence) PublishStats(_ context.Context, s ProcessStats) error {
 	return p.err
 }
 
+func (p *fakePresence) RemoveStats(context.Context, string) error { return nil }
+
 func (p *fakePresence) Processes(_ context.Context) ([]ProcessStats, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

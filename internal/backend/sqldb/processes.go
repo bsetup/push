@@ -93,6 +93,20 @@ func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
 	return out, nil
 }
 
+// RemoveStats снимает запись процесса uid (П6-17): штатно остановленный
+// процесс уходит из выдачи сразу. Записи нет — не отказ.
+func (p *Presence) RemoveStats(ctx context.Context, uid string) error {
+	ctx, cancel, err := p.begin(ctx)
+	if err != nil {
+		return fmt.Errorf("снятие записи процесса %q: %w", uid, err)
+	}
+	defer cancel()
+	if _, err := p.db.ExecContext(ctx, p.d.bind(`DELETE FROM presence_processes WHERE uid = ?`), uid); err != nil {
+		return fmt.Errorf("снятие записи процесса %q: %w", uid, err)
+	}
+	return nil
+}
+
 // forget убирает мёртвые записи процессов. Отказ уборки не отменяет ответ:
 // выдача уже собрана, а неубранная запись мёртвой и останется.
 func (p *Presence) forget(ctx context.Context, dead []string) {

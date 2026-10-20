@@ -74,6 +74,27 @@ func testProcessExpires(t *testing.T, newPresence Factory) {
 	assert.Emptyf(t, processes(t, p), "через online_ttl + online_delta запись мёртвого процесса обязана исчезнуть")
 }
 
+// Снятая запись процесса исчезает из выдачи сразу, чужая остаётся: штатно
+// остановленный процесс иначе ещё online_ttl + online_delta числился бы живым
+// в /server-stat/ остальных инстансов (П6-17). Снять запись, которой нет, —
+// не отказ: процесс, чей реестр уже вычистил его как мёртвого, останавливается
+// так же штатно.
+func testProcessRemoved(t *testing.T, newPresence Factory) {
+	c := newClock()
+	p := newPresence(t, c.options())
+	gone := processStats("host-1-84213-9f2c7a1b", 1)
+	other := processStats("host-2-11111-0badc0de", 7)
+	require.NoErrorf(t, p.PublishStats(t.Context(), gone), "публикация обязана пройти")
+	require.NoErrorf(t, p.PublishStats(t.Context(), other), "публикация второго процесса обязана пройти")
+
+	require.NoErrorf(t, p.RemoveStats(t.Context(), gone.UID), "снятие записи обязано пройти")
+
+	got := processes(t, p)
+	require.Lenf(t, got, 1, "в выдаче остаётся только чужая запись, получено %v", got)
+	assert.Equalf(t, other.UID, got[0].UID, "снимается только названная запись")
+	assert.NoErrorf(t, p.RemoveStats(t.Context(), gone.UID), "снятие уже снятой записи — не отказ")
+}
+
 func processes(t *testing.T, p push.Presence) []push.ProcessStats {
 	t.Helper()
 	got, err := p.Processes(t.Context())

@@ -4,7 +4,10 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"os"
+	"os/signal"
 	"sync"
+	"syscall"
 	"time"
 
 	"bsetup-push/internal/config"
@@ -13,26 +16,41 @@ import (
 // Мягкая остановка процесса по ADR-0007 и FR-47. Порядок шагов — договорённость
 // с клиентом, а не деталь реализации:
 //
-//  1. слушатели закрываются — новые запросы не принимаются, начатые доживают;
+//  1. закрываются слушатели без маршрута pub — новые подписки не принимаются,
+//     начатые запросы доживают;
 //  2. подписчикам уходит SERVER_RESTART — браузерный клиент планирует
 //     переподключение с разбросом, а не принимает разрыв за сетевой сбой;
-//  3. пауза shutdown_delay — время на то, чтобы команда дошла;
+//  3. пауза shutdown_delay — время на то, чтобы команда дошла; публикации
+//     портала в паузе принимаются и доходят до ещё подключённых подписчиков;
 //  4. контекст запросов отменяется — WebSocket закрывается кодом 1001,
-//     припаркованный long-poll отвечает немедленно;
+//     припаркованный long-poll отвечает немедленно, — и закрываются
+//     слушатели с маршрутом pub (П4-05);
 //  5. процесс ждёт завершения начатых запросов и живых WebSocket-сессий;
 //  6. процесс ждёт, пока опустеют конвейеры публикаций: группы, чей ожидающий
 //     ушёл раньше исполнения, исполняются без него (ADR-0039), и закрыть
-//     драйверы под ними значило бы потерять уже принятые публикации.
+//     драйверы под ними значило бы потерять уже принятые публикации;
+//  7. останавливаются фоновые циклы, запись процесса снимается из реестра
+//     присутствия (П6-17), закрываются драйверы и база арендаторов.
 //
-// Шаг 1 идёт первым, а не последним: пока держится пауза, узел уже не должен
-// принимать новые подписки — они всё равно оборвались бы через мгновение.
+// Все ожидания — в общем сроке shutdown_delay + shutdown_timeout (П4-04):
+// зависший драйвер не держит процесс дольше обещанного, а «остановка
+// завершена» — последняя запись журнала.
+
+// closeFloor — сколько остановка даёт последним шагам (фоновым циклам,
+// снятию записи процесса, закрытию драйверов), если общий срок уже съеден
+// зависшим хранилищем: исправный драйвер закрывается за миллисекунды, и
+// бросать его незакрытым из-за чужого зависания незачем.
+const closeFloor = 250 * time.Millisecond
 
 // stopper — остановка процесса со всеми её участниками. Структурой, а не
-// шестью позиционными параметрами: порядок шагов и так требует комментария на
+// позиционными параметрами: порядок шагов и так требует комментария на
 // каждый, и путать их местами в вызове было бы слишком легко.
 type stopper struct {
-	cfg     config.Server
-	servers []*http.Server
+	cfg config.Server
+
+	// early закрываются первым шагом, late — вместе с отменой запросов: у
+	// них маршрут pub (П4-05).
+	early, late []*http.Server
 
 	// restart рассылает SERVER_RESTART и возвращает число доставок. Срок —
 	// общий срок остановки: предупреждение идёт конвейером арендатора, и
@@ -51,6 +69,13 @@ type stopper struct {
 	// арендаторов; не дождавшись, называет чью (Core.Drain).
 	publications func(ctx context.Context) error
 
+	// background останавливает фоновые циклы и ждёт их; retire снимает
+	// запись процесса из реестра присутствия; shelf — драйверы и база
+	// арендаторов. Любое из них может отсутствовать.
+	background func()
+	retire     func(ctx context.Context) error
+	shelf      *shelf
+
 	log *slog.Logger
 }
 
@@ -62,25 +87,21 @@ func (s stopper) run() {
 		slog.Duration("delay", s.cfg.ShutdownDelay.Duration()),
 		slog.Duration("timeout", s.cfg.ShutdownTimeout.Duration()))
 
-	ctx, cancel := context.WithTimeout(context.Background(),
-		s.cfg.ShutdownDelay.Duration()+s.cfg.ShutdownTimeout.Duration())
+	deadline := time.Now().Add(s.cfg.ShutdownDelay.Duration() + s.cfg.ShutdownTimeout.Duration())
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 
 	// Shutdown закрывает слушатели немедленно и дальше ждёт возврата
 	// обработчиков — поэтому он запускается до паузы, а дожидаются его после.
-	drained := make(chan struct{})
-	go func() {
-		defer close(drained)
-		s.drain(ctx)
-	}()
+	earlyDone := s.drain(ctx, s.early)
 
 	warned := s.restart(ctx)
 	s.log.Info("остановка: предупреждение SERVER_RESTART разослано", slog.Int("connections", warned))
 
 	// Пауза выдерживается ради тех, кому предупреждение ушло. Предупреждать
-	// было некого — ждать нечего: слушатели уже закрыты, и новым подписчикам
-	// взяться неоткуда, а перезапуск простаивающего узла иначе стоил бы
-	// shutdown_delay на ровном месте.
+	// было некого — ждать нечего: слушатели подписки уже закрыты, и новым
+	// подписчикам взяться неоткуда, а перезапуск простаивающего узла иначе
+	// стоил бы shutdown_delay на ровном месте.
 	if warned > 0 {
 		select {
 		case <-time.After(s.cfg.ShutdownDelay.Duration()):
@@ -90,7 +111,9 @@ func (s stopper) run() {
 
 	s.log.Info("остановка: соединения закрываются")
 	s.release()
-	<-drained
+	lateDone := s.drain(ctx, s.late)
+	<-earlyDone
+	<-lateDone
 
 	if err := s.sessions(ctx); err != nil {
 		// Сессия, не закрывшаяся в отведённый срок, — запись в лог, а не смена
@@ -105,14 +128,39 @@ func (s stopper) run() {
 		// Молчать нельзя ни о том, ни о другом (NFR-13).
 		s.log.Error("публикации не дождались в отведённый таймаут", slog.Any("error", err))
 	}
+
+	s.finish(deadline)
 	s.log.Info("остановка завершена")
 }
 
-// drain останавливает все слушатели. Не уложившийся в таймаут слушатель —
-// ошибка в лог, а не смена кода выхода: остановка остаётся плановой (FR-47).
-func (s stopper) drain(ctx context.Context) {
+// finish — последние шаги остановки: фоновые циклы, запись процесса, драйверы.
+// Порядок значим: циклы пользуются драйверами и сами публикуют запись
+// процесса, поэтому останавливаются первыми. Срок — остаток общего, но не
+// меньше closeFloor.
+func (s stopper) finish(deadline time.Time) {
+	ctx, cancel := context.WithDeadline(context.Background(), later(deadline, time.Now().Add(closeFloor)))
+	defer cancel()
+
+	if s.background != nil && !within(ctx, s.background) {
+		s.log.Error("фоновые циклы не остановились в отведённый таймаут: драйвер не отвечает")
+	}
+	if s.retire != nil {
+		if err := s.retire(ctx); err != nil {
+			// Запись не снята — процесс исчезнет из /server-stat/ по сроку
+			// online_ttl + online_delta, как после kill -9 (FR-40).
+			s.log.Error("запись процесса не снята из реестра присутствия", slog.Any("error", err))
+		}
+	}
+	s.shelf.close(ctx)
+}
+
+// drain останавливает слушатели и сообщает о конце каналом. Не уложившийся в
+// таймаут слушатель — ошибка в лог, а не смена кода выхода: остановка остаётся
+// плановой (FR-47).
+func (s stopper) drain(ctx context.Context, servers []*http.Server) <-chan struct{} {
+	done := make(chan struct{})
 	var wg sync.WaitGroup
-	for _, srv := range s.servers {
+	for _, srv := range servers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -121,5 +169,59 @@ func (s stopper) drain(ctx context.Context) {
 			}
 		}()
 	}
-	wg.Wait()
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	return done
+}
+
+// within исполняет f и ждёт её не дольше ctx. Не дождавшись, отвечает false;
+// f при этом продолжает своё в собственной горутине — процесс завершается и
+// без неё.
+func within(ctx context.Context, f func()) bool {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f()
+	}()
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// later — более поздний из двух моментов.
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+// ignoreHangup перехватывает SIGHUP: действие по умолчанию у него —
+// завершение процесса без мягкой остановки, а перечитывания конфигурации у
+// процесса нет вовсе (П8-06). Сигнал оставляет запись в журнале — по ней видно,
+// что reload ничего не сделал; перезапуск с новой конфигурацией — systemctl
+// restart. Возвращённая функция снимает перехват.
+func ignoreHangup(log *slog.Logger) func() {
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-hup:
+				log.Warn("SIGHUP игнорируется: перечитывания конфигурации нет, новая конфигурация — перезапуском")
+			case <-done:
+				return
+			}
+		}
+	}()
+	return func() {
+		signal.Stop(hup)
+		close(done)
+	}
 }

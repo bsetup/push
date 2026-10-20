@@ -65,6 +65,7 @@ func Run(t *testing.T, newPresence Factory) {
 	t.Run("запись процесса переживает круг", func(t *testing.T) { testProcessRoundTrip(t, newPresence) })
 	t.Run("запись процесса обновляется по uid", func(t *testing.T) { testProcessReplacedByUID(t, newPresence) })
 	t.Run("мёртвая запись процесса вычищается", func(t *testing.T) { testProcessExpires(t, newPresence) })
+	t.Run("снятая запись процесса исчезает сразу", func(t *testing.T) { testProcessRemoved(t, newPresence) })
 }
 
 // clock — управляемые часы драйвера. Читают их горутины драйвера, поэтому

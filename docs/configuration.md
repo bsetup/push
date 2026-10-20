@@ -542,8 +542,8 @@ nginx, а не клиента.
 | `server.read_header_timeout` | duration | `"5s"` | `BSPUSH_SERVER_READ_HEADER_TIMEOUT` | `http.Server.ReadHeaderTimeout` на каждом слушателе |
 | `server.idle_timeout` | duration | `"120s"` | `BSPUSH_SERVER_IDLE_TIMEOUT` | `http.Server.IdleTimeout` |
 | `server.max_header_bytes` | целое (байты) | `1048576` | `BSPUSH_SERVER_MAX_HEADER_BYTES` | `http.Server.MaxHeaderBytes` |
-| `server.shutdown_delay` | duration | `"5s"` | `BSPUSH_SERVER_SHUTDOWN_DELAY` | пауза между рассылкой `SERVER_RESTART` и закрытием WebSocket кодом `1001` (ADR-0007). Выдерживается, только если предупреждение кому-то ушло: слушатели к этому моменту закрыты, и новым подписчикам взяться неоткуда |
-| `server.shutdown_timeout` | duration | `"30s"` | `BSPUSH_SERVER_SHUTDOWN_TIMEOUT` | максимальное ожидание завершения активных запросов при `SIGTERM`, затем принудительный выход |
+| `server.shutdown_delay` | duration | `"5s"` | `BSPUSH_SERVER_SHUTDOWN_DELAY` | пауза между рассылкой `SERVER_RESTART` и закрытием WebSocket кодом `1001` (ADR-0007). Выдерживается, только если предупреждение кому-то ушло: слушатели подписки к этому моменту закрыты, и новым подписчикам взяться неоткуда; слушатели с маршрутом `pub` в паузе принимают публикации (ADR-0042) |
+| `server.shutdown_timeout` | duration | `"30s"` | `BSPUSH_SERVER_SHUTDOWN_TIMEOUT` | сколько остановка по `SIGTERM` ждёт сверх паузы: начатые запросы, WebSocket-сессии, конвейеры публикаций, фоновые циклы и закрытие драйверов — всё в общем сроке `shutdown_delay` + `shutdown_timeout`, затем выход (ADR-0042). Второй `SIGTERM` во время остановки завершает процесс сразу |
 
 ### `[[listener]]`
 

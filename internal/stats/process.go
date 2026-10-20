@@ -12,6 +12,7 @@ import (
 const (
 	presenceOpPublishStats = "publish_stats"
 	presenceOpProcesses    = "processes"
+	presenceOpRemoveStats  = "remove_stats"
 )
 
 // Presence — та часть порта присутствия, что нужна статистике: опубликовать
@@ -21,6 +22,7 @@ const (
 type Presence interface {
 	PublishStats(ctx context.Context, s push.ProcessStats) error
 	Processes(ctx context.Context) ([]push.ProcessStats, error)
+	RemoveStats(ctx context.Context, uid string) error
 }
 
 // ProcessOptions — из чего собирается запись процесса. Неизменные свойства
@@ -112,6 +114,20 @@ func (p *Process) Publish(ctx context.Context) error {
 	if err := p.presence.PublishStats(ctx, p.Snapshot()); err != nil {
 		p.failed(presenceOpPublishStats)
 		return fmt.Errorf("публикация записи процесса %q: %w", p.uid, err)
+	}
+	return nil
+}
+
+// Remove снимает запись процесса из реестра присутствия — на штатной
+// остановке, чтобы процесс ушёл из /server-stat/ сразу, а не через
+// online_ttl + online_delta (П6-17).
+func (p *Process) Remove(ctx context.Context) error {
+	if p.presence == nil {
+		return fmt.Errorf("реестр присутствия не подключён")
+	}
+	if err := p.presence.RemoveStats(ctx, p.uid); err != nil {
+		p.failed(presenceOpRemoveStats)
+		return fmt.Errorf("снятие записи процесса %q: %w", p.uid, err)
 	}
 	return nil
 }

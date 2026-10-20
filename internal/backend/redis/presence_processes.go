@@ -89,6 +89,22 @@ func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
 	return out, nil
 }
 
+// RemoveStats снимает запись процесса uid из индекса и хранилища одним
+// конвейером (П6-17): штатно остановленный процесс уходит из выдачи сразу.
+// Записи нет — не отказ: SREM и DEL отсутствующего ничего не меняют.
+func (p *Presence) RemoveStats(ctx context.Context, uid string) error {
+	ctx, cancel := p.pool.op(ctx)
+	defer cancel()
+
+	pipe := p.client.Pipeline()
+	pipe.SRem(ctx, processIndexKey(p.prefix), uid)
+	pipe.Del(ctx, p.processKey(uid))
+	if _, err := pipe.Exec(ctx); err != nil {
+		return fmt.Errorf("снятие записи процесса %q: %w", uid, err)
+	}
+	return nil
+}
+
 // forget убирает мёртвые записи из индекса и хранилища. Отказ уборки не
 // отменяет ответ: выдача уже собрана, а неубранная запись протухнет по TTL.
 func (p *Presence) forget(ctx context.Context, index string, dead []string) {

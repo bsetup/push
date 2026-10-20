@@ -169,6 +169,18 @@ func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
 	return out, nil
 }
 
+// RemoveStats снимает запись процесса uid (П6-17): штатно остановленный
+// процесс уходит из выдачи сразу. Записи нет — не отказ.
+func (p *Presence) RemoveStats(ctx context.Context, uid string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.procs, uid)
+	return nil
+}
+
 // markKeys — ключи метки одного канала: приватный, публичный или оба.
 func markKeys(tenant string, ref channel.Ref) []markKey {
 	keys := make([]markKey, 0, 2)
