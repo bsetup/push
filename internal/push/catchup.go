@@ -18,8 +18,8 @@ import (
 // этого списка долгое чтение истории переполнило бы буфер писателя, и
 // соединение закрылось бы раньше первого кадра (ADR-0005). Хранятся указатели
 // на сообщения рассылки — те же, что у остальных соединений, — а не копии тел.
-// Сверх предела сообщения остаются в буфере писателя с его правилом
-// переполнения: клиент переподключится и докачает по mid.
+// Упёршись в предел, подписка не ручается за докачку без пропусков и
+// отказывает кодом 4011: клиент повторит запрос с тем же курсором.
 const catchUpLimit = 1000
 
 // catchUp читает историю после курсора, пока соединение уже стоит в реестре,
@@ -30,11 +30,14 @@ func (c *Core) catchUp(ctx context.Context, tenantID string, refs []channel.Ref,
 	start := time.Now()
 	msgs, err := c.store.Since(ctx, tenantID, refs, cursor)
 	c.observeStore(StoreOpSince, start, err)
-	early := live.stop()
+	early, full := live.stop()
 	if err != nil {
 		// Отказ чтения истории виден клиенту — в отличие от отказа записи
 		// при публикации, о котором издатель не узнаёт (ADR-0004).
 		return fmt.Errorf("%w: арендатор %q, курсор %s: %v", ErrLastMessages, tenantID, cursor, err)
+	}
+	if err := intact(sub.Conn, full); err != nil {
+		return fmt.Errorf("%w: арендатор %q, курсор %s", err, tenantID, cursor)
 	}
 
 	sub.seen = make(map[string]struct{}, len(msgs)+1)
@@ -63,14 +66,34 @@ func (c *Core) catchUp(ctx context.Context, tenantID string, refs []channel.Ref,
 	return nil
 }
 
+// intact проверяет, что живое за время чтения истории собрано целиком. Докачка
+// отвечает за всё до своего последнего mid, а у разосланного, но не собранного
+// туда нет пути: long-polling с непустой докачкой отвечает только ею. Поэтому
+// сбор, упёршийся в предел, и соединение, которое реестр снял за это время,
+// — отказ, а не дырявая докачка.
+func intact(conn *hub.Conn, full bool) error {
+	switch r := conn.Reason(); {
+	case r == hub.ReasonEvicted:
+		// Вытеснение лимитом канала — тем же кодом 4029, что и вытеснение
+		// после подписки (FR-35).
+		return ErrEvicted
+	case r != hub.ReasonActive:
+		return fmt.Errorf("%w: соединение снято за время чтения истории (%s)", ErrLastMessages, r)
+	case full:
+		return fmt.Errorf("%w: живых сообщений за время чтения истории не меньше %d", ErrLastMessages, catchUpLimit)
+	}
+	return nil
+}
+
 // collector копит живые сообщения соединения, пока подписка читает историю.
 type collector struct {
+	conn *hub.Conn
 	done chan struct{}
 	got  chan []*pb.OutgoingMessage
 }
 
 func collect(conn *hub.Conn) *collector {
-	k := &collector{done: make(chan struct{}), got: make(chan []*pb.OutgoingMessage, 1)}
+	k := &collector{conn: conn, done: make(chan struct{}), got: make(chan []*pb.OutgoingMessage, 1)}
 	go func() {
 		var early []*pb.OutgoingMessage
 		for len(early) < catchUpLimit {
@@ -78,7 +101,11 @@ func collect(conn *hub.Conn) *collector {
 			case m := <-conn.Out():
 				early = append(early, m)
 			case <-k.done:
-				k.got <- early
+				// Сигнал остановки и сообщение в буфере бывают готовы
+				// одновременно, и select выбирает между ними случайно; всё,
+				// что разослано до возврата Since, уже лежит в буфере — его
+				// и дочитываем, не дожидаясь нового.
+				k.got <- k.drain(early)
 				return
 			}
 		}
@@ -88,9 +115,24 @@ func collect(conn *hub.Conn) *collector {
 	return k
 }
 
-// stop прекращает сбор и отдаёт собранное. Пришедшее после остаётся в буфере
-// соединения — его вычитает писатель транспорта.
-func (k *collector) stop() []*pb.OutgoingMessage {
+// drain дочитывает буфер соединения без ожидания, до предела списка.
+func (k *collector) drain(early []*pb.OutgoingMessage) []*pb.OutgoingMessage {
+	for len(early) < catchUpLimit {
+		select {
+		case m := <-k.conn.Out():
+			early = append(early, m)
+		default:
+			return early
+		}
+	}
+	return early
+}
+
+// stop прекращает сбор и отдаёт собранное и признак, что список упёрся в
+// предел. Пришедшее после остаётся в буфере соединения — его вычитает писатель
+// транспорта, и mid у него больше всего, что вернула выборка (I1).
+func (k *collector) stop() ([]*pb.OutgoingMessage, bool) {
 	close(k.done)
-	return <-k.got
+	early := <-k.got
+	return early, len(early) >= catchUpLimit
 }

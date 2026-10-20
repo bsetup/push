@@ -51,6 +51,11 @@ var (
 	// (4021, FR-10).
 	ErrInvalidChannelSignature = newError(protocol.CodeInvalidChannelSignature, "подпись публичного канала не сошлась")
 
+	// ErrEvicted — соединение вытеснено лимитом max_conn_per_channel, пока
+	// подписка читала историю (FR-35, ADR-0039): тот же 4029, что и у
+	// вытеснения после подписки.
+	ErrEvicted = newError(protocol.CodeTooManyConnections, "соединение вытеснено лимитом соединений канала")
+
 	// ErrTooManyRequests — превышена частота запросов источника (FR-36,
 	// ADR-0018). Код тот же 4029 → HTTP 429, что и у max_conn_per_channel:
 	// собственного кода у ограничителя нет, потому что таблица 4001 и

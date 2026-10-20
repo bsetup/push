@@ -2,10 +2,7 @@ package push
 
 import (
 	"context"
-	"errors"
-	"runtime"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -183,45 +180,122 @@ func assertAscending(t *testing.T, msgs []*pb.OutgoingMessage) {
 	}
 }
 
-// drainingStore — история, чтение которой возвращается только после того, как
-// живые сообщения соединения собраны подпиской: выборка отдаёт заданное.
-type drainingStore struct {
+// broadcastingStore — история, во время чтения которой расходятся живые
+// сообщения: Since синхронно рассылает live через реестр, делает during и
+// отдаёт out, не дожидаясь, соберёт ли подписка разосланное. Так выглядит
+// запись, разосланная между чтениями двух ключей подписки: SQL-драйверы и
+// Redis читают ключи без общей транзакции.
+type broadcastingStore struct {
 	*fakeStore
-	conn *hub.Conn
-	out  []*pb.OutgoingMessage
+	hub    *hub.Hub
+	tenant string
+	refs   []channel.Ref
+	live   []*pb.OutgoingMessage
+	out    []*pb.OutgoingMessage
+	during func()
 }
 
-func (s *drainingStore) Since(context.Context, string, []channel.Ref, protocol.MessageID) ([]*pb.OutgoingMessage, error) {
-	deadline := time.Now().Add(2 * time.Second)
-	for len(s.conn.Out()) > 0 {
-		if time.Now().After(deadline) {
-			return nil, errors.New("живые сообщения за время чтения истории никто не собрал")
-		}
-		runtime.Gosched()
+func (s *broadcastingStore) Since(context.Context, string, []channel.Ref, protocol.MessageID) ([]*pb.OutgoingMessage, error) {
+	for _, m := range s.live {
+		s.hub.Broadcast(s.tenant, s.refs, m)
+	}
+	if s.during != nil {
+		s.during()
 	}
 	return s.out, nil
 }
 
-// Выборка истории обрезается пределами докачки (FR-30), и живое сообщение,
-// пришедшее за время чтения, бывает меньше последнего в ней. Клиент берёт
-// курсором mid последнего события ответа, поэтому докачка с живыми
-// сообщениями обязана идти по возрастанию mid: иначе курсор откатился бы, и
-// следующий запрос повторил бы отданное.
-func TestCatchUpOrdersLiveMessagesAmongHistory(t *testing.T) {
-	h := hub.New(hub.Options{})
-	refs := deliveryRefs(t)
-	conn := h.Add(testTenant(t).ID, refs, 0)
-	mid := func(n uint64) []byte {
-		id, err := protocol.NewMessageID(base, n)
-		require.NoErrorf(t, err, "mid обязан собираться")
-		return id.Bytes()
+// numbered — сообщение с mid номер n от часов теста.
+func numbered(t *testing.T, n uint64, body string) *pb.OutgoingMessage {
+	t.Helper()
+	id, err := protocol.NewMessageID(base, n)
+	require.NoErrorf(t, err, "mid обязан собираться")
+	return &pb.OutgoingMessage{Id: id.Bytes(), Body: body}
+}
+
+func backlogBodies(sub *Subscription) []string {
+	out := make([]string, 0, len(sub.Backlog))
+	for _, m := range sub.Backlog {
+		out = append(out, m.GetBody())
 	}
-	store := &drainingStore{fakeStore: newFakeStore(), conn: conn, out: []*pb.OutgoingMessage{{Id: mid(5), Body: "m5"}}}
+	return out
+}
+
+// Сообщение, разосланное во время чтения истории и в выборку не попавшее,
+// обязано войти в докачку — и встать в ней по возрастанию mid. Long-polling с
+// непустой докачкой отвечает только ею и снимает соединение: оставшееся в
+// буфере пропало бы, а курсор клиента ушёл бы за него (m5 > m3). Сбор не
+// должен зависеть от того, успела ли его горутина встать в ожидание, —
+// пятьдесят прогонов ловят случайный выбор select почти наверняка.
+func TestMessageBroadcastDuringHistoryReadJoinsBacklog(t *testing.T) {
+	for i := range 50 {
+		h := hub.New(hub.Options{})
+		store := &broadcastingStore{fakeStore: newFakeStore(), hub: h, tenant: testTenant(t).ID, refs: deliveryRefs(t),
+			live: []*pb.OutgoingMessage{numbered(t, 3, "m3")}, out: []*pb.OutgoingMessage{numbered(t, 5, "m5")}}
+		core := newCore(t, Options{Store: store, Hub: h})
+
+		sub, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: deliveryRefs(t), Cursor: cursor(t)})
+		require.NoErrorf(t, err, "прогон %d: подписка с курсором обязана проходить", i)
+
+		require.Equalf(t, []string{"m3", "m5"}, backlogBodies(sub),
+			"прогон %d: m3, разосланное во время чтения, входит в докачку перед m5 из истории", i)
+		core.Unsubscribe(sub.Conn)
+	}
+}
+
+// Список живых за время чтения ограничен (ADR-0039); упёршись в предел,
+// подписка не может ручаться, что докачка без пропусков, — и отказывает
+// кодом 4011, а клиент повторит запрос с тем же курсором.
+func TestCatchUpBeyondLiveLimitFailsWithLastMessages(t *testing.T) {
+	h := hub.New(hub.Options{Buffer: 2000})
+	live := make([]*pb.OutgoingMessage, 0, 1001)
+	for i := range 1001 {
+		live = append(live, numbered(t, uint64(10+i), "живое"))
+	}
+	store := &broadcastingStore{fakeStore: newFakeStore(), hub: h, tenant: testTenant(t).ID, refs: deliveryRefs(t), live: live}
 	core := newCore(t, Options{Store: store, Hub: h})
-	h.Broadcast(testTenant(t).ID, refs, &pb.OutgoingMessage{Id: mid(3), Body: "m3"})
 
-	sub := &Subscription{Conn: conn}
-	require.NoErrorf(t, core.catchUp(t.Context(), testTenant(t).ID, refs, cursor(t), sub), "докачка обязана собираться")
+	_, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: deliveryRefs(t), Cursor: cursor(t)})
 
-	assert.Equalf(t, []string{"m3", "m5"}, received(sub), "живое m3 встаёт перед m5 из истории")
+	assert.Equalf(t, protocol.CodeCouldNotGetLastMessages, codeOf(t, err),
+		"тысяча одно живое сообщение за время чтения истории — отказ 4011, а не докачка с возможной дырой")
+	assert.Zerof(t, h.Channels(), "отказавшая подписка обязана сняться с реестра")
+}
+
+// Соединение, закрытое переполнением буфера во время чтения истории, могло
+// потерять разосланное — докачка без него дырявая, и подписка отказывает
+// кодом 4011 (ADR-0005, ADR-0039).
+func TestCatchUpWithOverflowedConnectionFailsWithLastMessages(t *testing.T) {
+	h := hub.New(hub.Options{Buffer: 1})
+	live := make([]*pb.OutgoingMessage, 0, 1002)
+	for i := range 1002 {
+		live = append(live, numbered(t, uint64(10+i), "живое"))
+	}
+	store := &broadcastingStore{fakeStore: newFakeStore(), hub: h, tenant: testTenant(t).ID, refs: deliveryRefs(t), live: live}
+	core := newCore(t, Options{Store: store, Hub: h})
+
+	_, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: deliveryRefs(t), Cursor: cursor(t)})
+
+	assert.Equalf(t, protocol.CodeCouldNotGetLastMessages, codeOf(t, err),
+		"переполнение буфера во время чтения истории — отказ 4011")
+}
+
+// Соединение, вытесненное лимитом канала, пока подписка читала историю,
+// получает 4029, как и вытесненное после подписки (FR-35): отдавать докачку
+// снятому соединению нельзя — то, что разослано после вытеснения, до неё не
+// дошло.
+func TestCatchUpOfEvictedConnectionFailsWithTooManyConnections(t *testing.T) {
+	tight := testLimits()
+	tight.MaxConnPerChannel = 1
+	tn := tenantWithLimits(t, tight)
+	pair := []channel.Ref{{Private: mustID(t, chanPrivate), Public: mustID(t, chanPublic), HasPublic: true}}
+	h := hub.New(hub.Options{})
+	store := &broadcastingStore{fakeStore: newFakeStore(), hub: h, tenant: tn.ID, refs: pair}
+	store.during = func() { h.Add(tn.ID, pair, 1) }
+	core := newCore(t, Options{Store: store, Hub: h})
+
+	_, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: tn, Refs: pair, Cursor: cursor(t)})
+
+	assert.Equalf(t, protocol.CodeTooManyConnections, codeOf(t, err),
+		"вытесненная во время чтения истории подписка получает 4029")
 }
