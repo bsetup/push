@@ -203,6 +203,7 @@ func TestSenderIsAlwaysSetByServer(t *testing.T) {
 
 			_, err := core.Publish(t.Context(), request(t, tt.trust, batch(incoming(msg))))
 			require.NoErrorf(t, err, "публикация обязана пройти")
+			require.NoErrorf(t, core.Drain(t.Context()), "очередь шины обязана опустеть")
 
 			sent := bus.envelopes()
 			require.Lenf(t, sent, 1, "публикация обязана уйти на шину ровно одним конвертом")

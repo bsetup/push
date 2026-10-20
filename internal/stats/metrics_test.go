@@ -35,6 +35,7 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 		m.Published("portal-a", result)
 	}
 	m.Delivered("portal-a", 3)
+	m.PublishQueue("portal-a", 7)
 	m.StoreOp(StoreOpAppend, 5*time.Millisecond)
 	m.WriterOverflow()
 	m.BusDisconnected()
@@ -57,6 +58,7 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 		`bsetup_push_publish_total{result="unstored",tenant="portal-a"} 1`,
 		`bsetup_push_publish_total{result="unknown",tenant="portal-a"} 1`,
 		`bsetup_push_delivered_total{tenant="portal-a"} 3`,
+		`bsetup_push_publish_queue_messages{tenant="portal-a"} 7`,
 		`bsetup_push_store_op_duration_seconds_count{op="append"} 1`,
 		`bsetup_push_writer_buffer_overflow_total 1`,
 		`bsetup_push_bus_disconnect_total 1`,

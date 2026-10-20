@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -61,9 +62,12 @@ type group struct {
 	bytes  int
 	done   chan struct{}
 
-	// err и sent пишет конвейер до закрытия done, читают — после.
-	err  error
-	sent int
+	// err и sent пишет конвейер до закрытия done, читают — после. issued —
+	// номер сообщения, которое конвейер исполняет: по нему паника отличает
+	// разосланное от потерянного.
+	err    error
+	sent   int
+	issued int
 }
 
 func newGroup(drafts []draft) *group {
@@ -125,6 +129,7 @@ func (c *Core) enqueue(tenantID string, g *group, limited bool) error {
 	l.queue = append(l.queue, g)
 	l.msgs += len(g.drafts)
 	l.bytes += g.bytes
+	c.metrics.PublishQueue(tenantID, l.msgs)
 	if !l.busy {
 		l.busy = true
 		l.idle = make(chan struct{})
@@ -149,22 +154,27 @@ func (c *Core) drive(l *line) {
 		l.queue = l.queue[1:]
 		l.mu.Unlock()
 
-		c.run(l.tenant, g)
+		c.runGuarded(l.tenant, g)
 
 		l.mu.Lock()
 		l.msgs -= len(g.drafts)
 		l.bytes -= g.bytes
+		c.metrics.PublishQueue(l.tenant, l.msgs)
 		l.mu.Unlock()
 		close(g.done)
 	}
 }
 
-// Drain дожидается, пока опустеют конвейеры всех арендаторов. Остановке это
-// нужно ради групп, чей ожидающий ушёл раньше исполнения: закрыть драйверы под
-// ними значило бы потерять уже принятые публикации.
+// Drain дожидается, пока опустеют конвейеры и очереди шины всех арендаторов.
+// Остановке это нужно ради групп, чей ожидающий ушёл раньше исполнения, и ради
+// конвертов, ещё не ушедших на шину: закрыть драйверы под ними значило бы
+// потерять уже принятые публикации.
 func (c *Core) Drain(ctx context.Context) error {
 	for {
 		idle := c.busyLine()
+		if idle == nil {
+			idle = c.busyCourier()
+		}
 		if idle == nil {
 			return nil
 		}
@@ -200,3 +210,6 @@ func opContext(d time.Duration) (context.Context, context.CancelFunc) {
 	}
 	return context.WithTimeout(context.Background(), d)
 }
+
+// stack — стек текущей горутины для записи о панике.
+func stack() string { return string(debug.Stack()) }

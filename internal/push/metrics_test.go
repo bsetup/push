@@ -24,6 +24,27 @@ type metricsSpy struct {
 	delivered []int
 	storeOps  []string
 	failures  []string
+	queued    map[string]int
+}
+
+func (m *metricsSpy) PublishQueue(tenant string, messages int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.queued == nil {
+		m.queued = map[string]int{}
+	}
+	m.queued[tenant] = messages
+}
+
+// waitQueued дожидается, пока очередь конвейера арендатора, как её видит
+// метрика, станет равна want.
+func (m *metricsSpy) waitQueued(t *testing.T, tenant string, want int) {
+	t.Helper()
+	require.Eventuallyf(t, func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.queued[tenant] == want
+	}, 5*time.Second, time.Millisecond, "очередь конвейера арендатора %q обязана дойти до %d сообщений", tenant, want)
 }
 
 func (m *metricsSpy) Published(tenant, result string) {
@@ -161,6 +182,7 @@ func TestBusFailureIsCounted(t *testing.T) {
 	_, err := core.Publish(t.Context(), request(t, Trusted,
 		batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))))
 	require.NoErrorf(t, err, "отказ шины не меняет ответ издателю")
+	require.NoErrorf(t, core.Drain(t.Context()), "очередь шины обязана опустеть")
 
 	_, _, _, failures := spy.snapshot()
 	assert.Containsf(t, failures, "bus/publish", "отказ публикации на шину обязан считаться, получено %v", failures)

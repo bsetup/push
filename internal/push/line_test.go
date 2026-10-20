@@ -149,16 +149,17 @@ func TestQueueIsBoundedByMessageCount(t *testing.T) {
 	sink := &logSink{}
 	core := newCore(t, Options{Store: store, Metrics: spy, Logger: sink.logger()})
 
-	// Умолчание — десять тысяч сообщений: сто батчей по сто, первый стоит
-	// в конвейере на выдаче mid.
+	// Умолчание — десять тысяч сообщений (ADR-0039): сто батчей по сто,
+	// первый стоит в конвейере на выдаче mid. Число выписано здесь, а не взято
+	// из кода: уедет умолчание — тест обязан сказать об этом прямо.
+	const limit = 10_000
 	var waits []<-chan error
 	waits = append(waits, runAsync(context.Background(), core, publishBatch(t, 100, 1)))
 	<-store.held
-	for range defaultQueueMessages/100 - 1 {
+	for range limit/100 - 1 {
 		waits = append(waits, runAsync(context.Background(), core, publishBatch(t, 100, 1)))
 	}
-	require.Eventuallyf(t, func() bool { return queued(core, testTenant(t).ID) == defaultQueueMessages },
-		5*time.Second, time.Millisecond, "очередь обязана принять ровно %d сообщений", defaultQueueMessages)
+	spy.waitQueued(t, testTenant(t).ID, limit)
 
 	err := outcome(t, runAsync(t.Context(), core, publishBatch(t, 1, 1)), 2*time.Second,
 		"сообщение сверх предела встало в очередь за стоящим конвейером")
@@ -173,20 +174,20 @@ func TestQueueIsBoundedByMessageCount(t *testing.T) {
 	for i, w := range waits {
 		require.NoErrorf(t, <-w, "принятый батч %d обязан исполниться", i)
 	}
-	assert.Zerof(t, queued(core, testTenant(t).ID), "исполненные группы освобождают очередь")
+	spy.waitQueued(t, testTenant(t).ID, 0)
 }
 
 // Очередь ограничена и байтами тел: десять тысяч сообщений по мегабайту — это
 // десять гигабайт, и предел по числу от этого не спас бы.
 func TestQueueIsBoundedByBytes(t *testing.T) {
 	store := newGatedNext(t)
-	core := newCore(t, Options{Store: store, QueueBytes: 1000})
+	spy := &metricsSpy{}
+	core := newCore(t, Options{Store: store, Metrics: spy, QueueBytes: 1000})
 
 	first := runAsync(context.Background(), core, publishBatch(t, 1, 400))
 	<-store.held
 	second := runAsync(context.Background(), core, publishBatch(t, 1, 600))
-	require.Eventuallyf(t, func() bool { return queued(core, testTenant(t).ID) == 2 },
-		2*time.Second, time.Millisecond, "тысяча байт тел обязана помещаться в очередь")
+	spy.waitQueued(t, testTenant(t).ID, 2)
 
 	err := outcome(t, runAsync(t.Context(), core, publishBatch(t, 1, 1)), 2*time.Second,
 		"байт сверх предела встал в очередь за стоящим конвейером")
@@ -205,14 +206,6 @@ func TestQueueAdmitsOversizedBatchWhenEmpty(t *testing.T) {
 	_, err := core.Publish(t.Context(), publishBatch(t, 3, 20))
 
 	require.NoErrorf(t, err, "батч крупнее предела в пустую очередь обязан приниматься")
-}
-
-// queued — сообщений в очереди арендатора, считая исполняемую группу.
-func queued(c *Core, tenantID string) int {
-	l := c.lineOf(tenantID)
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.msgs
 }
 
 // Зависшее хранилище отказывает за срок операции, и конвейер не встаёт
@@ -329,8 +322,9 @@ func TestCanceledWaiterDoesNotCancelPublication(t *testing.T) {
 // (ADR-0039).
 func TestBatchIsIssuedAsOneGroupInBatchOrder(t *testing.T) {
 	store := newGatedNext(t)
+	spy := &metricsSpy{}
 	h := hub.New(hub.Options{})
-	core := newCore(t, Options{Store: store, Hub: h})
+	core := newCore(t, Options{Store: store, Hub: h, Metrics: spy})
 	conn := h.Add(testTenant(t).ID, []channel.Ref{ref(t, chanPrivate)}, 0)
 
 	first := runAsync(context.Background(), core, request(t, Trusted, batch(
@@ -341,8 +335,7 @@ func TestBatchIsIssuedAsOneGroupInBatchOrder(t *testing.T) {
 	second := runAsync(context.Background(), core, request(t, Trusted, batch(
 		incoming(message("b1", 60, privateReceiver(t, chanPrivate)), message("b2", 60, privateReceiver(t, chanPrivate))),
 	)))
-	require.Eventuallyf(t, func() bool { return queued(core, testTenant(t).ID) == 5 },
-		2*time.Second, time.Millisecond, "оба батча обязаны встать в очередь")
+	spy.waitQueued(t, testTenant(t).ID, 5)
 
 	store.open()
 	require.NoErrorf(t, <-first, "первый батч обязан исполниться")
@@ -381,4 +374,39 @@ func TestDrainWaitsForOrphanedGroupWithinDeadline(t *testing.T) {
 	store.open()
 	require.NoErrorf(t, core.Drain(t.Context()), "исполненная группа отпускает Drain")
 	assert.Lenf(t, store.appends(), 1, "осиротевшая группа обязана исполниться и лечь в историю")
+}
+
+// panickyStore — хранилище, первая выдача mid которого паникует: так выглядит
+// ошибка в драйвере.
+type panickyStore struct {
+	*fakeStore
+	once sync.Once
+}
+
+func (s *panickyStore) NextID(ctx context.Context, tn string) (protocol.MessageID, error) {
+	s.once.Do(func() { panic("драйвер сломался") })
+	return s.fakeStore.NextID(ctx, tn)
+}
+
+// Паника драйвера в конвейере не роняет процесс и не клинит арендатора:
+// группа получает отказ, о панике — запись error со стеком, а следующая
+// публикация того же арендатора проходит. Раньше такую панику ловил net/http
+// в горутине обработчика; горутина конвейера ловит её сама.
+func TestPanickingStoreDoesNotStopLine(t *testing.T) {
+	spy := &metricsSpy{}
+	sink := &logSink{}
+	core := newCore(t, Options{Store: &panickyStore{fakeStore: newFakeStore()}, Metrics: spy, Logger: sink.logger()})
+
+	err := outcome(t, runAsync(context.Background(), core, publishBatch(t, 2, 1)), 2*time.Second,
+		"паника заклинила конвейер")
+	require.Errorf(t, err, "группа, на которой упал драйвер, обязана получить отказ")
+	err = outcome(t, runAsync(context.Background(), core, publishBatch(t, 1, 1)), 2*time.Second,
+		"после паники конвейер встал")
+	require.NoErrorf(t, err, "следующая публикация арендатора обязана пройти")
+
+	published, _, _, _ := spy.snapshot()
+	assert.Equalf(t, []string{PublishError, PublishError, PublishOK}, published,
+		"оба сообщения упавшей группы — исход error, следующее — ok")
+	assert.Containsf(t, sink.String(), "драйвер сломался", "запись о панике несёт её значение")
+	assert.Containsf(t, sink.String(), "goroutine", "запись о панике несёт стек")
 }

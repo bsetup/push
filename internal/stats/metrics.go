@@ -72,6 +72,7 @@ type Metrics struct {
 
 	connections   *prometheus.GaugeVec
 	published     *prometheus.CounterVec
+	publishQueue  *prometheus.GaugeVec
 	delivered     *prometheus.CounterVec
 	storeOp       *prometheus.HistogramVec
 	overflow      prometheus.Counter
@@ -99,6 +100,10 @@ func NewMetrics() *Metrics {
 			Name: "bsetup_push_publish_total",
 			Help: "Публикации по арендатору и результату.",
 		}, []string{"tenant", "result"}),
+		publishQueue: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "bsetup_push_publish_queue_messages",
+			Help: "Сообщений в очереди конвейера публикаций арендатора, считая исполняемую группу (ADR-0039).",
+		}, []string{"tenant"}),
 		delivered: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "bsetup_push_delivered_total",
 			Help: "Сообщений доставлено локальным подписчикам, по арендатору.",
@@ -143,7 +148,7 @@ func NewMetrics() *Metrics {
 	}
 
 	m.registry.MustRegister(
-		m.connections, m.published, m.delivered, m.storeOp, m.overflow,
+		m.connections, m.published, m.publishQueue, m.delivered, m.storeOp, m.overflow,
 		m.busBreaks, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
 		m.targetReject, m.websocketErrs,
 		// Горутины, память и файловые дескрипторы процесса. Свой реестр их не
@@ -194,6 +199,13 @@ func (m *Metrics) ConnectionClosed(transport string) { m.connections.WithLabelVa
 // она не задевает вовсе (ADR-0026).
 func (m *Metrics) Published(tenant, result string) {
 	m.published.WithLabelValues(tenant, result).Inc()
+}
+
+// PublishQueue — сколько сообщений в очереди конвейера арендатора, считая
+// исполняемую группу: предел — 10 000 (ADR-0039), и приближение к нему —
+// хранилище не успевает за потоком публикаций.
+func (m *Metrics) PublishQueue(tenant string, messages int) {
+	m.publishQueue.WithLabelValues(tenant).Set(float64(messages))
 }
 
 // Delivered считает доставки локальным подписчикам — по числу соединений, а не

@@ -20,12 +20,32 @@ import (
 // ждало бы тот же срок операции того же недоступного хранилища.
 func (c *Core) run(tenantID string, g *group) {
 	for i, d := range g.drafts {
+		g.issued = i
 		if err := c.issue(tenantID, g, d); err != nil {
 			c.lose(tenantID, g.drafts[i:], err)
 			g.err = err
 			return
 		}
 	}
+}
+
+// runGuarded исполняет группу, переживая панику драйвера. Раньше панику в
+// NextID или Append ловил net/http в горутине обработчика; горутина конвейера
+// одна на арендатора, и упавшая без перехвата роняла бы процесс, а перехват без
+// исхода оставил бы ожидающих без ответа. Сообщения, не исполненные до
+// паники, получают исход error; конвейер идёт дальше.
+func (c *Core) runGuarded(tenantID string, g *group) {
+	defer func() {
+		if p := recover(); p != nil {
+			err := fmt.Errorf("паника при исполнении публикации: %v", p)
+			c.log.Error("исполнение публикации упало с паникой",
+				slog.String("tenant", tenantID), slog.String("panic", fmt.Sprint(p)),
+				slog.String("stack", stack()))
+			c.lose(tenantID, g.drafts[g.issued:], err)
+			g.err = err
+		}
+	}()
+	c.run(tenantID, g)
 }
 
 // issue — путь одного сообщения: mid, запись, рассылка, шина
@@ -57,7 +77,9 @@ func (c *Core) issue(tenantID string, g *group, d draft) error {
 	sent := c.hub.Broadcast(tenantID, d.rcpt, d.msg)
 	g.sent += sent
 	c.metrics.Delivered(tenantID, sent)
-	c.forward(tenantID, d)
+	// Шину конвейер не ждёт: конверт встаёт в очередь отправителя арендатора
+	// (courier.go) в порядке mid и уходит своей горутиной.
+	c.ship(Envelope{Origin: c.origin, Tenant: tenantID, Rcpt: d.rcpt, Message: d.msg})
 	c.metrics.Published(tenantID, result)
 	return nil
 }
@@ -101,16 +123,16 @@ func (c *Core) write(tenantID string, d draft) string {
 	}
 }
 
-// forward отправляет конверт остальным инстансам. Отказ теряет межинстансную
-// доставку, локальная уже состоялась (docs/architecture.md §9).
-func (c *Core) forward(tenantID string, d draft) {
+// forward отправляет конверт остальным инстансам в сроке bus.op_timeout. Отказ
+// теряет межинстансную доставку, локальная уже состоялась
+// (docs/architecture.md §9).
+func (c *Core) forward(env Envelope) {
 	ctx, cancel := opContext(c.busTimeout)
 	defer cancel()
-	err := c.bus.Publish(ctx, Envelope{Origin: c.origin, Tenant: tenantID, Rcpt: d.rcpt, Message: d.msg})
-	if err != nil {
+	if err := c.bus.Publish(ctx, env); err != nil {
 		c.metrics.DriverFailed(DriverBus, busOpPublish)
 		c.log.Error("публикация на шину не удалась",
-			slog.String("tenant", tenantID), slog.Any("error", err))
+			slog.String("tenant", env.Tenant), slog.Any("error", err))
 	}
 }
 

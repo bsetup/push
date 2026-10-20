@@ -45,6 +45,9 @@ func TestPublishSendsEnvelopeToBus(t *testing.T) {
 	_, err := core.Publish(t.Context(), request(t, Trusted,
 		batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))))
 	require.NoErrorf(t, err, "публикация обязана пройти")
+	// Конверт уходит своей горутиной отправителя (ADR-0039); Drain дожидается
+	// его, как и остановка процесса.
+	require.NoErrorf(t, core.Drain(t.Context()), "очередь шины обязана опустеть")
 
 	sent := bus.envelopes()
 	require.Lenf(t, sent, 1, "на шину обязан уйти ровно один конверт")

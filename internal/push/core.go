@@ -83,6 +83,12 @@ type Options struct {
 	// утверждения.
 	QueueMessages int
 	QueueBytes    int
+
+	// BusQueueMessages и BusQueueBytes — предел очереди отправителя в шину
+	// арендатора; ноль — умолчание. Вынесены в опции ради тестов, как и
+	// предел очереди конвейера.
+	BusQueueMessages int
+	BusQueueBytes    int
 }
 
 // Core — ядро: публикация, подписка, модель доверия и лимиты. Транспорта не
@@ -111,6 +117,12 @@ type Core struct {
 	queueBytes    int
 	storeTimeout  time.Duration
 	busTimeout    time.Duration
+
+	// couriers — отправители в шину по арендаторам (courier.go); под той же
+	// linesMu, что и конвейеры.
+	couriers         map[string]*courier
+	busQueueMessages int
+	busQueueBytes    int
 }
 
 func New(o Options) *Core {
@@ -132,6 +144,16 @@ func New(o Options) *Core {
 		queueBytes:    o.QueueBytes,
 		storeTimeout:  o.StoreTimeout,
 		busTimeout:    o.BusTimeout,
+
+		couriers:         map[string]*courier{},
+		busQueueMessages: o.BusQueueMessages,
+		busQueueBytes:    o.BusQueueBytes,
+	}
+	if c.busQueueMessages <= 0 {
+		c.busQueueMessages = defaultBusQueueMessages
+	}
+	if c.busQueueBytes <= 0 {
+		c.busQueueBytes = defaultBusQueueBytes
 	}
 	if c.queueMessages <= 0 {
 		c.queueMessages = defaultQueueMessages

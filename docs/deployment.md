@@ -900,12 +900,13 @@ bitrix-env `BSPUSH_SECURITY_KEY` не выставляется, поэтому �
 |---|---|---|---|
 | `bsetup_push_connections{transport}` | gauge | текущие соединения по `websocket`/`longpoll` | резкое падение — массовый обрыв |
 | `bsetup_push_publish_total{tenant,result}` | counter | сообщения по арендатору и исходу в конвейере публикаций ([ADR-0039](adr/0039-write-before-broadcast.md)): `ok` — записано (или эфемерно) и разослано; `error` — хранилище не выдало `mid`, сообщение потеряно; `overflow` — очередь арендатора полна, отказ до выдачи `mid`; `unstored` — `mid` выдан, запись отказала, разослано только живым подписчикам; `unknown` — запись не уложилась в срок, исход неизвестен | любой рост `error`/`overflow` — потеря сообщений; рост `unstored`/`unknown` — история неполна, докачка не вернёт их |
+| `bsetup_push_publish_queue_messages{tenant}` | gauge | сообщений в очереди конвейера публикаций арендатора, считая исполняемую группу ([ADR-0039](adr/0039-write-before-broadcast.md)); предел — 10 000 | устойчиво растёт к пределу — Store не успевает за потоком публикаций, дальше `publish_total{result="overflow"}` |
 | `bsetup_push_delivered_total{tenant}` | counter | доставок подписчикам по арендатору (одно сообщение — столько доставок, сколько соединений на его каналах) | — |
 | `bsetup_push_store_op_duration_seconds{op}` | histogram | задержка `next_id`/`append`/`since`/`last_id` | растёт p99 — деградация Store |
 | `bsetup_push_writer_buffer_overflow_total` | counter | соединений закрыто из-за переполнения буфера писателя ([ADR-0005](adr/0005-slow-client.md)) | рост — медленная сеть/клиенты |
 | `bsetup_push_bus_disconnect_total` | counter | разрывы Bus | рост — недоступен Redis-шина, межинстансная доставка деградировала |
 | `bsetup_push_driver_up{driver}` | gauge (0/1) | доступность `store`/`bus`/`presence` по последней проверке — фоновой (раз в 30 секунд) или по запросу `/readyz` | `0` у `store` — узел неготов; `0` у `bus`/`presence` — деградация без вывода из ротации ([ADR-0027](adr/0027-readiness-follows-store.md)) |
-| `bsetup_push_driver_errors_total{driver,op}` | counter | отказы драйверов по операциям: `store` (`next_id`, `append`, `since`, `last_id`, `gc`, `ping`), `bus` (`publish`, `subscribe`, `ping`), `presence` (`touch`, `online`, `publish_stats`, `processes`, `ping`), `tenants` (`reload`) | любой устойчивый рост — драйвер отвечает не всегда |
+| `bsetup_push_driver_errors_total{driver,op}` | counter | отказы драйверов по операциям: `store` (`next_id`, `append`, `since`, `last_id`, `gc`, `ping`), `bus` (`publish` — в том числе конверты, не поместившиеся в очередь шины арендатора, `subscribe`, `ping`), `presence` (`touch`, `online`, `publish_stats`, `processes`, `ping`), `tenants` (`reload`) | любой устойчивый рост — драйвер отвечает не всегда |
 | `bsetup_push_websocket_errors_total{op}` | counter | отказы WebSocket по стадиям: `upgrade`, `write`, `close`, `encode` | рост `write` — клиенты перестают читать; рост `upgrade` — несовместимый клиент или прокси |
 | `bsetup_push_tenant_rejected_total{code}` | counter | отказы `4025`/`4036` | рост — рассинхрон `Host`/`clientId` арендатора |
 | `bsetup_push_protocol_v5_rejected_total` | counter | отклонённые запросы с `token=`/`jsonRpc=true` | рост — устаревший/несовместимый модуль pull на портале |
@@ -929,6 +930,8 @@ bitrix-env `BSPUSH_SECURITY_KEY` не выставляется, поэтому �
 | `неканонический путь запроса отклонён` | `warn` | `400` до выбора маршрута; атрибуты `path` (до 256 байт), `reason`, `method`, `client` ([ADR-0033](adr/0033-canonical-request-target.md)) |
 | `соединение закрыто реестром` | `warn` | вытеснение лимитом канала (`4029`) или переполнение буфера писателя ([ADR-0005](adr/0005-slow-client.md)) |
 | `публикация на шину не удалась` | `error` | межинстансная доставка потеряна, локальная состоялась |
+| `конверт не отправлен на шину: очередь шины полна` | `error` | шина не успевает или зависла: очередь отправителя арендатора (10 000 конвертов, 64 МиБ) полна, конверт не ушёл остальным инстансам; запись и локальная доставка состоялись ([ADR-0039](adr/0039-write-before-broadcast.md)) |
+| `исполнение публикации упало с паникой`, `публикация на шину упала с паникой` | `error` | ошибка в драйвере: атрибуты `panic` и `stack`; неисполненные сообщения группы — исход `error`, конвейер и отправитель работают дальше |
 | `связь с шиной потеряна` | `error` | разрыв межинстансной шины; переподключение — с растущей паузой, счётчик `bsetup_push_bus_disconnect_total` |
 | `тело запроса больше предела` | `warn` | отказ `413`; для запроса, подписанного `security.test_key`, запись подавляется ([ADR-0028](adr/0028-diagnostic-key-is-a-signing-key.md)) |
 | `драйвер недоступен` | `error` | проверка `/readyz` не прошла; порт назван атрибутом `port` |

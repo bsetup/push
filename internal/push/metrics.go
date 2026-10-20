@@ -65,6 +65,10 @@ type Metrics interface {
 	// до которых сообщение дошло.
 	Delivered(tenant string, n int)
 
+	// PublishQueue — сколько сообщений в очереди конвейера арендатора, считая
+	// исполняемую группу (ADR-0039): по ней видно, как близко переполнение.
+	PublishQueue(tenant string, messages int)
+
 	// StoreOp записывает задержку операции хранилища.
 	StoreOp(op string, d time.Duration)
 
@@ -79,6 +83,7 @@ type nopMetrics struct{}
 
 func (nopMetrics) Published(string, string)      {}
 func (nopMetrics) Delivered(string, int)         {}
+func (nopMetrics) PublishQueue(string, int)      {}
 func (nopMetrics) StoreOp(string, time.Duration) {}
 func (nopMetrics) DriverFailed(string, string)   {}
 
