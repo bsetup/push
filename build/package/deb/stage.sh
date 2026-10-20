@@ -34,8 +34,11 @@ stage_tree() {
 
   # Пресеты едут все, какие есть в репозитории, а не выбранный список: забытый
   # в списке файл обнаружился бы на чужой машине, где его нечем заменить.
+  # Кроме dev.toml — конфигурации make run с общеизвестным ключом подписи и
+  # pprof: conffile отсылает администратора в examples/, ей там не место.
   local preset
   for preset in "$root"/configs/*.toml; do
+    [ "$(basename "$preset")" = dev.toml ] && continue
     install_file "$preset" "/usr/share/bsetup-pushd/examples/$(basename "$preset")" 0644
   done
 

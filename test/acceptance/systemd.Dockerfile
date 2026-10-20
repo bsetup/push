@@ -6,8 +6,11 @@
 ARG BASE=debian:12@sha256:2c037a04925515fdd6ea85ea14a682d0e79931f5e9f5d07b6dbfc6ba12f9e858
 FROM ${BASE}
 ENV DEBIAN_FRONTEND=noninteractive
+# policy-rc.d базового образа Docker («exit 101») запрещает сервисам
+# стартовать при сборке образов; стенд изображает хост, и deb-systemd-invoke
+# здесь обязан работать, как на машине администратора.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends systemd systemd-sysv dbus procps passwd curl ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* /usr/sbin/policy-rc.d
 STOPSIGNAL SIGRTMIN+3
 CMD ["/lib/systemd/systemd"]

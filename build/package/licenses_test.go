@@ -128,16 +128,51 @@ func TestThirdPartyLicensesCarryTheGoStandardLibrary(t *testing.T) {
 }
 
 // Каждая запись несёт текст лицензии, а модуль под MPL-2.0 — ссылку на
-// исходный код вкомпилированной версии (MPL-2.0 §3.2).
+// исходный код вкомпилированной версии (MPL-2.0 §3.2). Ссылка строится тем же
+// правилом, что у генератора (scripts/licenses): путь модуля — не библиотеки,
+// которая бывает его подкаталогом, — с экранированием заглавных букв зеркала
+// модулей Go («!» и строчная).
 func TestThirdPartyLicensesCarryTextsAndSourceForMPL(t *testing.T) {
+	modules := buildModules(t, "amd64")
+	for module, version := range buildModules(t, "arm64") {
+		modules[module] = version
+	}
+
 	for _, e := range licenseEntries(t) {
 		_, text, ok := strings.Cut(e.Body, strings.Repeat("-", 80)+"\n")
 		require.Truef(t, ok, "запись %s без разделителя перед текстом лицензии", e.Name)
 		assert.Greaterf(t, len(strings.TrimSpace(text)), 100, "текст лицензии %s %s пуст или обрезан", e.Name, e.Version)
 
-		if e.License == "MPL-2.0" {
-			assert.Containsf(t, e.Body, "Исходный код (MPL-2.0, §3.2): https://proxy.golang.org/"+e.Name+"/@v/"+e.Version+".zip",
-				"модуль %s под MPL-2.0 обязан нести ссылку на исходный код своей версии", e.Name)
+		if e.License != "MPL-2.0" {
+			continue
 		}
+		module := ""
+		for m := range modules {
+			if (e.Name == m || strings.HasPrefix(e.Name, m+"/")) && len(m) > len(module) {
+				module = m
+			}
+		}
+		require.NotEmptyf(t, module, "библиотека %s под MPL-2.0 не принадлежит модулю сборки", e.Name)
+		assert.Containsf(t, e.Body, "Исходный код (MPL-2.0, §3.2): https://proxy.golang.org/"+escapeModulePath(module)+"/@v/"+e.Version+".zip\n",
+			"модуль %s под MPL-2.0 обязан нести ссылку на исходный код своей версии", module)
 	}
+}
+
+// escapeModulePath — путь модуля в зеркале модулей Go: заглавная буква —
+// «!» и строчная (golang.org/x/mod/module.EscapePath).
+func escapeModulePath(module string) string {
+	var b strings.Builder
+	for _, r := range module {
+		if r >= 'A' && r <= 'Z' {
+			b.WriteByte('!')
+			r += 'a' - 'A'
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func TestEscapeModulePathFollowsTheModuleMirror(t *testing.T) {
+	assert.Equal(t, "github.com/!burnt!sushi/toml", escapeModulePath("github.com/BurntSushi/toml"))
+	assert.Equal(t, "github.com/go-sql-driver/mysql", escapeModulePath("github.com/go-sql-driver/mysql"))
 }

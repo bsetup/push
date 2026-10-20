@@ -16,10 +16,9 @@ const lintianOverrides = "/usr/share/lintian/overrides/bsetup-pushd"
 // тега, поэтому у каждой строки обязан быть комментарий-обоснование, а
 // список тегов — закрытым: новый тег — новое решение, а не дописанная строка.
 var acceptedLintianTags = map[string]string{
-	"statically-linked-binary":          "бинарь статический по построению (NFR-27)",
-	"maintainer-script-calls-systemctl": "deb-systemd-invoke потянул бы зависимость сверх passwd (NFR-28)",
-	"no-manual-page":                    "справка — bsetup-pushd -h и docs/",
-	"non-standard-file-perm":            "конфигурации несут ключ подписи (NFR-22)",
+	"statically-linked-binary": "бинарь статический по построению (NFR-27)",
+	"no-manual-page":           "справка — bsetup-pushd -h и docs/",
+	"non-standard-file-perm":   "конфигурации несут ключ подписи (NFR-22)",
 }
 
 func TestLintianOverridesAreJustifiedAndClosed(t *testing.T) {

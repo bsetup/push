@@ -120,7 +120,7 @@ I2); окно — задержка шины, при здоровом Redis — �
 |---|---|---|---|
 | `/usr/bin/bsetup-pushd` | статический бинарь | `root:root` | `0755` |
 | `/etc/bsetup-pushd/config.toml` | основной конфиг (содержит `security.key`) | `root:bsetup-pushd` | `0640` |
-| `/usr/share/bsetup-pushd/examples/` | пресеты для копирования (`standalone.toml`, `single.toml`, `cluster.toml`, `bitrix-env.toml`, `dev.toml`) | `root:root` | `0755`, файлы `0644` |
+| `/usr/share/bsetup-pushd/examples/` | пресеты для копирования (`standalone.toml`, `single.toml`, `cluster.toml`, `bitrix-env.toml`); конфигурация разработки `dev.toml` с общеизвестным ключом в поставку не входит | `root:root` | `0755`, файлы `0644` |
 | `/etc/default/bsetup-pushd` | `EnvironmentFile` — `BSPUSH_*` и `BX_PUSH_SECURITY_KEY` | `root:bsetup-pushd` | `0640` |
 | `/var/lib/bsetup-pushd/store.db` | файл sqlite (режимы с `store.driver = "sqlite"`); при табличном источнике арендаторов — там же таблица `tenant` | `bsetup-pushd:bsetup-pushd` | `0640` |
 | `/var/log/bsetup-pushd/` | файловые логи, только если явно включён файловый sink | `bsetup-pushd:bsetup-pushd` | `0750` |
@@ -662,7 +662,7 @@ volumes:
 | conffile | `/etc/bsetup-pushd/config.toml` | минимальный: только `security.key` (пустой) и путь к базе SQLite, остальное — умолчания режима `standalone`; при апгрейде не перезаписывается |
 | conffile | `/etc/default/bsetup-pushd` | шаблон под `BSPUSH_*`/`BX_PUSH_SECURITY_KEY` и адреса слушателей пресета bitrix-env, все строки закомментированы |
 | conffile | `/etc/logrotate.d/bsetup-pushd` | только для файлового sink, см. ниже |
-| пресеты | `/usr/share/bsetup-pushd/examples/*.toml` | справочные копии всех пресетов репозитория, включая `bitrix-env.toml` (FR-46): пресет целиком копируется на место conffile |
+| пресеты | `/usr/share/bsetup-pushd/examples/*.toml` | справочные копии пресетов репозитория, включая `bitrix-env.toml` (FR-46), кроме `dev.toml`: пресет целиком копируется на место conffile |
 | подавления lintian | `/usr/share/lintian/overrides/bsetup-pushd` | сознательные замечания `lintian` с причиной у каждого (§4.2) |
 | лицензия | `/usr/share/doc/bsetup-pushd/copyright` | DEP-5: исходники bsetup-pushd — MIT, текст — дословная копия `LICENSE`; отсылка к лицензиям вкомпилированных модулей |
 | сторонние лицензии | `/usr/share/doc/bsetup-pushd/THIRD_PARTY_LICENSES` | тексты лицензий и уведомлений (NOTICE) стандартной библиотеки Go и каждого вкомпилированного модуля, для MPL-2.0 — ссылка на исходный код версии (`make licenses`) |
@@ -799,11 +799,14 @@ dpkg -i --force-confdef --force-confold bsetup-pushd_<версия>.deb
 Правка администратора остаётся на месте, файл новой версии ложится рядом как
 `config.toml.dpkg-dist` — его сравнивают с действующим вручную.
 
-`lintian` по пакетам чист, кроме четырёх сознательных замечаний — они подавлены файлом
-`/usr/share/lintian/overrides/bsetup-pushd` с причиной у каждого: статический бинарь (NFR-27),
-`systemctl` в `postinst` вместо `deb-systemd-invoke` (зависимость сверх `passwd` нарушила бы
-NFR-28), отсутствие man-страницы (справка — `bsetup-pushd -h`) и права `0640` у конфигураций
-(NFR-22). Проверка — `make lint/deb`.
+`lintian` по пакетам чист, кроме трёх сознательных замечаний — они подавлены файлом
+`/usr/share/lintian/overrides/bsetup-pushd` с причиной и указателем на файл у каждого: статический
+бинарь (NFR-27), отсутствие man-страницы (справка — `bsetup-pushd -h`) и права `0640` у
+конфигураций (NFR-22). Запуском и остановкой юнита maintainer-скрипты управляют через
+`deb-systemd-invoke` из `init-system-helpers` — он уважает `policy-rc.d`, а пакет в bookworm и
+trixie `Essential: yes`, зависимость сверх `passwd` не нужна; `systemctl` остаётся для
+`daemon-reload` и для снятия автозапуска при удалении: `deb-systemd-helper` снимает только ссылки,
+которые завёл сам, а юнит включает администратор (ADR-0031). Проверка — `make lint/deb`.
 
 ## 5. Интеграция с nginx
 

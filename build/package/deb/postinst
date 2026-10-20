@@ -47,12 +47,14 @@ case "$1" in
     install -d -o bsetup-pushd -g bsetup-pushd -m 0750 /var/lib/bsetup-pushd
     install -d -o bsetup-pushd -g bsetup-pushd -m 0750 /var/log/bsetup-pushd
 
-    # systemctl зовётся только при живом systemd: в контейнере и chroot его
-    # нет, а dpkg -i там делают при сборке образов.
+    # systemd трогается только живой: в контейнере и chroot его нет, а dpkg -i
+    # там делают при сборке образов. Юнитом управляет deb-systemd-invoke из
+    # init-system-helpers — он уважает policy-rc.d, а пакет в bookworm и
+    # trixie Essential: yes, зависимости сверх passwd не нужно (NFR-28).
     [ -d /run/systemd/system ] && systemctl daemon-reload || true
     # Апгрейд обязан подхватить новый бинарь, но не поднимать сервис, который
     # администратор не поднимал: try-restart трогает только активный юнит.
-    [ -d /run/systemd/system ] && systemctl try-restart bsetup-pushd.service || true
+    [ -d /run/systemd/system ] && deb-systemd-invoke try-restart bsetup-pushd.service || true
 
     cat <<'EOF'
 bsetup-pushd установлен, но не запущен.
@@ -63,8 +65,8 @@ bsetup-pushd установлен, но не запущен.
   1) security.key в /etc/bsetup-pushd/config.toml
   2) BSPUSH_SECURITY_KEY (или BX_PUSH_SECURITY_KEY) в /etc/default/bsetup-pushd
 
-  bsetup-pushd config -config /etc/bsetup-pushd/config.toml   # проверка без запуска
-  systemctl enable --now bsetup-pushd
+  проверка без запуска:  bsetup-pushd config -config /etc/bsetup-pushd/config.toml
+  включение и старт:     systemctl enable --now bsetup-pushd
 
 Значение обязано совпадать с pull.signature_key в .settings.php портала.
 Пресеты конфигурации: /usr/share/bsetup-pushd/examples/
