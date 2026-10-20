@@ -4,7 +4,18 @@ BIN  := bin/bsetup-pushd
 CMD  := ./cmd/bsetup-pushd
 DIST := dist
 
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+# Версия сборки (NFR-30, П10-01): тег vX.Y.Z[-пре] без «v»; вне тега —
+# git describe (dev-сборка), без git — dev. Одна строка уходит в бинарь,
+# пакеты и образ; make release берёт её только из тега на чистом дереве
+# (scripts/release.sh, ADR-0047).
+VERSION ?= $(shell git describe --tags --always --dirty --match 'v[0-9]*' 2>/dev/null | sed 's/^v//' | grep . || echo dev)
+
+# Воспроизводимость (П10-06): момент сборки — время коммита HEAD. Им датируются
+# changelog пакета, mtime файлов .deb и слои образа; двойная сборка одного
+# коммита даёт те же байты.
+SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
+REVISION          ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
+export SOURCE_DATE_EPOCH
 
 # Тулчейн Go закреплён на одном патче для всего, что запускает make: audit,
 # сборка, линтер и govulncheck идут на той же версии, что записана в go.mod
@@ -13,19 +24,23 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GOTOOLCHAIN ?= go1.26.9
 export GOTOOLCHAIN
 
-# Поставка (шаг 15). PKG_VERSION — апстрим-версия пакета; ревизию и кодовое
-# имя дистрибутива к ней приписывает build/package/deb/build.sh, он же
-# остаётся единственным местом, где эта версия считается.
-PKG_VERSION ?= 1.0.0
+# Поставка (шаги 15, 25). Версию пакета из VERSION выводит
+# build/package/deb/build.sh (пререлиз — «~», ревизия с кодовым именем
+# дистрибутива), он же остаётся единственным местом, где она считается.
 DEB_SCRIPT  := build/package/deb/build.sh
 DEB_DISTS   ?= bookworm trixie
-DEB_ARCHS   ?= amd64 arm64
+ARCHS       ?= amd64 arm64
 IMAGE       ?= bsetup-pushd:local
 
 # Фаззинг (шаг 24): срок поиска на одну цель; ночной прогон CI берёт 60s.
 FUZZTIME ?= 30s
 
-LDFLAGS = -s -w -X bsetup-push/internal/version.Version=
+LDFLAGS = -s -w -X bsetup-push/internal/version.Version=$(VERSION)
+
+# Бинари поставки собираются без отметки VCS: в сборке образа её нет (контекст
+# без .git), и бинарь dist/, пакета и образа одной архитектуры совпадают байт
+# в байт (ADR-0047).
+GOBUILD_DIST = CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="$(LDFLAGS)"
 
 GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.5.0
 BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.47.2
@@ -39,15 +54,14 @@ help: ## показать список целей
 .PHONY: build
 build: ## собрать бинарь в bin/bsetup-pushd
 	@mkdir -p bin
-	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)$(VERSION)" -o $(BIN) $(CMD)
+	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN) $(CMD)
 
 .PHONY: build/linux
 build/linux: ## кросс-собрать статические бинари linux/amd64 и linux/arm64 в dist/ (NFR-27)
 	@mkdir -p $(DIST)
-	@set -e; for arch in $(DEB_ARCHS); do \
-	  echo "linux/$$arch"; \
-	  GOOS=linux GOARCH=$$arch CGO_ENABLED=0 go build -trimpath \
-	    -ldflags="$(LDFLAGS)$(VERSION)" -o $(DIST)/bsetup-pushd-linux-$$arch $(CMD); \
+	@set -e; for arch in $(ARCHS); do \
+	  echo "linux/$$arch $(VERSION)"; \
+	  GOOS=linux GOARCH=$$arch $(GOBUILD_DIST) -o $(DIST)/bsetup-pushd-linux-$$arch $(CMD); \
 	done
 
 .PHONY: run
@@ -135,22 +149,23 @@ ci-local: ## повторить job'ы CI локально: audit и backends н
 proto: ## сгенерировать Go-код из api/proto (buf через go run, protoc в системе не нужен)
 	$(BUF) generate
 
+# Пакет несёт тот же бинарь, что build/linux кладёт в dist/: один артефакт на
+# архитектуру для обоих дистрибутивов, выпуска и образа (ADR-0047).
 .PHONY: package/deb
-package/deb: ## собрать .deb для Debian 12 и 13 (amd64, arm64) в dist/
-	@mkdir -p $(DIST)
-	@set -e; for dist in $(DEB_DISTS); do for arch in $(DEB_ARCHS); do \
-	  version="$$(bash $(DEB_SCRIPT) debversion --version $(PKG_VERSION) --dist $$dist)"; \
-	  binary="$(DIST)/bsetup-pushd-$$dist-$$arch"; \
-	  echo "$$dist/$$arch: $$version"; \
-	  GOOS=linux GOARCH=$$arch CGO_ENABLED=0 go build -trimpath \
-	    -ldflags="$(LDFLAGS)$$version" -o $$binary $(CMD); \
-	  bash $(DEB_SCRIPT) deb --out $(DIST) --version $(PKG_VERSION) \
-	    --dist $$dist --arch $$arch --binary $$binary; \
+package/deb: build/linux ## собрать .deb для Debian 12 и 13 (amd64, arm64) в dist/ с версией VERSION
+	@set -e; for dist in $(DEB_DISTS); do for arch in $(ARCHS); do \
+	  echo "$$dist/$$arch: $$(bash $(DEB_SCRIPT) debversion --version $(VERSION) --dist $$dist)"; \
+	  bash $(DEB_SCRIPT) deb --out $(DIST) --version $(VERSION) \
+	    --dist $$dist --arch $$arch --binary $(DIST)/bsetup-pushd-linux-$$arch; \
 	done; done
 
 .PHONY: package/docker
 package/docker: ## собрать Docker-образ $(IMAGE)
 	docker build -f build/package/Dockerfile --build-arg VERSION=$(VERSION) -t $(IMAGE) .
+
+.PHONY: release
+release: ## выпуск из тега vX.Y.Z[-пре] на чистом дереве: полный набор в dist/release/ (ADR-0047)
+	@bash scripts/release.sh
 
 .PHONY: clean
 clean: ## удалить артефакты сборки

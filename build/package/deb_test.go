@@ -22,32 +22,56 @@ const (
 	buildScript = "deb/build.sh"
 
 	testVersion = "1.2.3"
-	// Содержимое поддельного бинаря: стадия раскладки не должна ни собирать
-	// Go, ни отличать настоящий ELF от файла с этим текстом — иначе тесты
-	// раскладки стали бы зависеть от кросс-сборки.
-	fakeBinary = "не ELF, а метка для теста раскладки\n"
+	// Момент сборки, который тест подаёт раскладке: им обязаны быть датированы
+	// changelog и mtime каждого файла дерева (П10-06).
+	testSourceDateEpoch = 1760000000
 )
 
-// stage раскладывает дерево пакета во временный каталог тем же скриптом,
-// которым его собирает make package/deb. Ни dpkg, ни Docker, ни сеть не
+// elfMachine — поле e_machine заголовка ELF по архитектуре Debian.
+var elfMachine = map[string]byte{"amd64": 0x3e, "arm64": 0xb7}
+
+// fakeELF — заголовок ELF64 little-endian под архитектуру и метка после него.
+// Раскладка проверяет архитектуру бинаря по заголовку (П10-11), но собирать Go
+// ради теста раскладки незачем: настоящего исполняемого содержимого ей не
+// нужно.
+func fakeELF(arch string) []byte {
+	header := make([]byte, 64)
+	copy(header, []byte{0x7f, 'E', 'L', 'F', 2, 1, 1})
+	header[16] = 2 // ET_EXEC
+	header[18] = elfMachine[arch]
+	header[20] = 1 // EV_CURRENT
+	return append(header, "метка теста раскладки\n"...)
+}
+
+// stageArgs раскладывает дерево пакета скриптом сборки с заданным бинарём и
+// возвращает каталог дерева, вывод и ошибку. Ни dpkg, ни Docker, ни сеть не
 // нужны: dpkg-deb вызывается отдельной подкомандой скрипта.
-func stage(t *testing.T, dist, arch string) string {
+func stageWith(t *testing.T, dist, arch string, binary []byte, extraEnv ...string) (string, string, error) {
 	t.Helper()
 
 	dest := filepath.Join(t.TempDir(), "tree")
-	binary := filepath.Join(t.TempDir(), "bsetup-pushd")
-	require.NoError(t, os.WriteFile(binary, []byte(fakeBinary), 0o755))
+	path := filepath.Join(t.TempDir(), "bsetup-pushd")
+	require.NoError(t, os.WriteFile(path, binary, 0o755))
 
 	cmd := exec.Command("bash", buildScript, "stage",
 		"--dest", dest,
 		"--version", testVersion,
 		"--dist", dist,
 		"--arch", arch,
-		"--binary", binary,
+		"--binary", path,
 	)
+	cmd.Env = append(os.Environ(), append([]string{"SOURCE_DATE_EPOCH=" + strconv.Itoa(testSourceDateEpoch)}, extraEnv...)...)
 	out, err := cmd.CombinedOutput()
-	require.NoErrorf(t, err, "%s stage завершился ошибкой:\n%s", buildScript, out)
+	return dest, string(out), err
+}
 
+// stage раскладывает дерево пакета тем же скриптом, которым его собирает make
+// package/deb, с бинарём той же архитектуры.
+func stage(t *testing.T, dist, arch string) string {
+	t.Helper()
+
+	dest, out, err := stageWith(t, dist, arch, fakeELF(arch))
+	require.NoErrorf(t, err, "%s stage завершился ошибкой:\n%s", buildScript, out)
 	return dest
 }
 
@@ -103,7 +127,7 @@ func presets(t *testing.T) []string {
 func TestPackageInstallsBinaryUnitAndConfig(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 
-	assert.Equalf(t, fakeBinary, string(readTree(t, dest, installedBinary)),
+	assert.Equalf(t, fakeELF("amd64"), readTree(t, dest, installedBinary),
 		"в пакет обязан попасть переданный скрипту бинарь")
 	assert.Equalf(t, fs.FileMode(0o755), modeOf(t, dest, installedBinary), "бинарь ставится исполняемым")
 
@@ -311,15 +335,43 @@ func TestMd5sumsCoverEveryShippedFileExceptConffiles(t *testing.T) {
 		"md5sums обязан перечислять каждый неконфигурационный файл пакета с верной суммой")
 }
 
-// Версию пакета считает скрипт, а Makefile спрашивает её у него же и вшивает
-// в бинарь через ldflags: иначе `bsetup-pushd version` на машине и имя файла
-// пакета, из которого он поставлен, разошлись бы на ревизию дистрибутива.
-func TestBinaryVersionIsAskedFromTheSameSourceAsControl(t *testing.T) {
+// Версию пакета скрипт выводит из версии продукта — той же строки, что вшита в
+// бинарь, — а не берёт отдельной (ADR-0047): пререлиз semver становится «~»,
+// иначе dpkg считал бы 1.0.0-rc.1 новее 1.0.0 и апгрейд с кандидата на выпуск
+// был бы понижением; dev-сборка из хеша коммита получает «0~» — версия dpkg
+// обязана начинаться с цифры и не может обгонять настоящие выпуски.
+func TestDebVersionDerivesFromTheProductVersion(t *testing.T) {
+	for _, tc := range []struct {
+		version, dist, want string
+	}{
+		{"1.0.0", "bookworm", "1.0.0-1~bookworm1"},
+		{"1.0.0", "trixie", "1.0.0-1~trixie1"},
+		{"1.0.0-rc.1", "bookworm", "1.0.0~rc.1-1~bookworm1"},
+		{"1.0.0-rc.1", "trixie", "1.0.0~rc.1-1~trixie1"},
+		// git describe после кандидата и после выпуска
+		{"1.0.0-rc.1-3-gabc1234", "bookworm", "1.0.0~rc.1-3-gabc1234-1~bookworm1"},
+		{"1.0.0-3-gabc1234", "bookworm", "1.0.0-3-gabc1234-1~bookworm1"},
+		{"70a24d4-dirty", "bookworm", "0~70a24d4-dirty-1~bookworm1"},
+		{"dev", "trixie", "0~dev-1~trixie1"},
+	} {
+		t.Run(tc.version+"/"+tc.dist, func(t *testing.T) {
+			out, err := exec.Command("bash", buildScript, "debversion",
+				"--version", tc.version, "--dist", tc.dist).CombinedOutput()
+			require.NoErrorf(t, err, "подкоманда debversion обязана работать без бинаря и архитектуры:\n%s", out)
+
+			assert.Equalf(t, tc.want, strings.TrimSpace(string(out)), "версия пакета из версии продукта %q", tc.version)
+		})
+	}
+}
+
+// debversion и раскладка считают версию одним кодом: строка, которую печатает
+// debversion, обязана быть ровно той, что попадает в DEBIAN/control.
+func TestDebversionPrintsWhatControlCarries(t *testing.T) {
 	for _, dist := range []string{"bookworm", "trixie"} {
 		t.Run(dist, func(t *testing.T) {
 			out, err := exec.Command("bash", buildScript, "debversion",
 				"--version", testVersion, "--dist", dist).CombinedOutput()
-			require.NoErrorf(t, err, "подкоманда debversion обязана работать без бинаря и архитектуры:\n%s", out)
+			require.NoErrorf(t, err, "debversion:\n%s", out)
 
 			fields := controlFields(t, stage(t, dist, "amd64"))
 
@@ -331,7 +383,7 @@ func TestBinaryVersionIsAskedFromTheSameSourceAsControl(t *testing.T) {
 
 func TestStagingRefusesUnknownDistributionArchitectureOrBinary(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "bsetup-pushd")
-	require.NoError(t, os.WriteFile(binary, []byte(fakeBinary), 0o755))
+	require.NoError(t, os.WriteFile(binary, fakeELF("amd64"), 0o755))
 
 	// Отказ проверяется и по коду выхода, и по тексту: «упало где-то дальше по
 	// скрипту» — не то же самое, что «отказано с объяснением». Без второй
@@ -345,6 +397,7 @@ func TestStagingRefusesUnknownDistributionArchitectureOrBinary(t *testing.T) {
 		{"неизвестная архитектура", "архитектура", []string{"--dist", "bookworm", "--arch", "riscv64", "--binary", binary}},
 		{"бинаря нет", "бинар", []string{"--dist", "bookworm", "--arch", "amd64", "--binary", "/нет/такого"}},
 		{"версия не задана", "version", []string{"--dist", "bookworm", "--arch", "amd64", "--binary", binary, "--version", ""}},
+		{"символ вне версии dpkg", "версия", []string{"--dist", "bookworm", "--arch", "amd64", "--binary", binary, "--version", "1.0.0/beta"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := append([]string{buildScript, "stage", "--dest", filepath.Join(t.TempDir(), "tree")}, tc.args...)

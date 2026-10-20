@@ -77,8 +77,8 @@ Makefile через `awk`).
 | Цель | Действие |
 |---|---|
 | `make help` | список целей с описаниями |
-| `make build` | `mkdir -p bin`; `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X bsetup-push/internal/version.Version=$(VERSION)" -o bin/bsetup-pushd ./cmd/bsetup-pushd`; `VERSION` — из `git describe --tags --always --dirty`, иначе `dev` |
-| `make build/linux` | кросс-сборка статических бинарей `linux/amd64` и `linux/arm64` в `dist/` (NFR-27); на darwin/arm64 внешний тулчейн не нужен |
+| `make build` | `mkdir -p bin`; `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X bsetup-push/internal/version.Version=$(VERSION)" -o bin/bsetup-pushd ./cmd/bsetup-pushd`; `VERSION` — тег `vX.Y.Z[-пре]` без «v» либо `git describe --tags --always --dirty`, без git — `dev` |
+| `make build/linux` | кросс-сборка статических бинарей `linux/amd64` и `linux/arm64` в `dist/bsetup-pushd-linux-<арх>` (NFR-27) с `-buildvcs=false`: тот же файл уходит в пакеты, выпуск и совпадает с бинарём образа ([ADR-0047](adr/0047-release-from-tag.md)); на darwin/arm64 внешний тулчейн не нужен |
 | `make run` | `go run ./cmd/bsetup-pushd serve -config configs/dev.toml` — локальный запуск, dev-режим (text-логи, `standalone`) |
 | `make test` | `go test -race -count=1 -shuffle=on ./...` — порядок тестов внутри пакета случаен на каждом прогоне, и зависимость одного теста от состояния, оставленного другим, всплывает сразу; зерно печатается в выводе (`-test.shuffle N`) и повторяет порядок |
 | `make test/cover` | `go test -race -coverprofile=cover.out ./...`, затем `go tool cover -html=cover.out` — без `-count=1`, то есть в отличие от `make test` покрытие может браться из кеша тестов |
@@ -99,8 +99,9 @@ Makefile через `awk`).
 | `make mutate` | `python3 -I scripts/mutate/mutate.py $(MUTANTS) $(IDS)` — мутационная проверка тестов на копии дерева (§5) |
 | `make ci-local` | `bash scripts/ci-local.sh` — job'ы CI на этой машине, сервисы — временными контейнерами (§11) |
 | `make proto` | `buf generate` через `go run` — кодогенерация из `api/proto`, `protoc` в системе не нужен (§7) |
-| `make package/deb` | пакеты `.deb` для Debian 12 и 13, обе архитектуры, в `dist/`; версия — `PKG_VERSION` (§10) |
+| `make package/deb` | пакеты `.deb` для Debian 12 и 13, обе архитектуры, в `dist/` из бинарей `build/linux`; версия пакета выводится из `VERSION` (§10) |
 | `make package/docker` | образ `$(IMAGE)` (по умолчанию `bsetup-pushd:local`) из `build/package/Dockerfile` |
+| `make release` | `bash scripts/release.sh` — выпуск из тега `vX.Y.Z[-пре]` на HEAD на чистом дереве; без тега, с двумя тегами версии и на грязном дереве (включая неотслеживаемые файлы) отказывает до сборки; полный набор — в `dist/release/` (§10, [ADR-0047](adr/0047-release-from-tag.md)) |
 | `make clean` | `rm -rf bin cover.out dist` |
 
 `make audit` гоняется локально перед коммитом; CI повторяет те же цели, а не изобретает свои (§11).
