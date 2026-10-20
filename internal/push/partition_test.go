@@ -102,10 +102,10 @@ func TestPoisonMessageDoesNotTakeNeighbours(t *testing.T) {
 	assert.Containsf(t, sink.String(), "повтор по одному", "журнал называет повтор партии")
 }
 
-// Два отказа повтора подряд — уже не яд, а хранилище, отказывающее всем:
-// повтор останавливается, и остаток партии теряется сразу, а не ждёт срока
-// операции на каждом сообщении (ADR-0040).
-func TestRetryStopsAfterTwoConsecutiveFailures(t *testing.T) {
+// Хранилище, отказывающее всем быстро и определённо, получает повтор каждого
+// сообщения партии: отказ одного не повод считать отказавшими остальные, а
+// время повтора ограничено бюджетом (ADR-0040). Каждое сообщение — error.
+func TestRetryThroughDefiniteFailuresLosesEachSeparately(t *testing.T) {
 	store := newFakeStore()
 	store.commitErr = errors.New("хранилище отказывает всем")
 	spy := &metricsSpy{}
@@ -115,11 +115,11 @@ func TestRetryStopsAfterTwoConsecutiveFailures(t *testing.T) {
 	_, err := core.Publish(t.Context(), publishBatch(t, 5, 1))
 
 	require.Errorf(t, err, "потерянные сообщения обязаны дойти до ожидающего отказом")
-	assert.Equalf(t, []int{5, 1, 1}, store.partitions(), "после двух отказов подряд повтор останавливается")
+	assert.Equalf(t, []int{5, 1, 1, 1, 1, 1}, store.partitions(), "определённые отказы повтор не останавливают")
 	published, _, _, _ := spy.snapshot()
 	assert.Equalf(t, []string{PublishError, PublishError, PublishError, PublishError, PublishError}, published,
 		"каждое сообщение партии — исход error")
-	assert.Containsf(t, sink.String(), "остановлен", "журнал называет остановку повтора")
+	assert.Containsf(t, sink.String(), "повтор по одному", "журнал называет повтор партии")
 }
 
 // Неизвестный исход фиксации партию не повторяет — повтор выдал бы тем же
@@ -143,6 +143,7 @@ func TestUncertainPartitionIsNeitherRetriedNorDelivered(t *testing.T) {
 		"каждое сообщение партии — исход unknown")
 	assert.Emptyf(t, conn.Out(), "без известного mid рассылать нечего")
 	assert.Containsf(t, sink.String(), "исход фиксации неизвестен", "журнал называет исход неизвестным")
+	assert.NotContainsf(t, sink.String(), `mid=""`, "mid партии с неизвестным исходом неизвестен — пустого атрибута в записи нет")
 }
 
 // panicOnDelivered — метрики, первая доставка которых паникует: так выглядит
@@ -175,6 +176,8 @@ func TestPanicDuringDeliveryIsUnknownOnlyForThatMessage(t *testing.T) {
 		"упавшее на рассылке — unknown, следующее — ok")
 	assertDelivered(t, conn, "первое", "второе")
 	assert.Containsf(t, sink.String(), "рассылка сломалась", "запись о панике несёт её значение")
+	assert.Regexpf(t, `исход фиксации неизвестен.* mid=\d{26}`, sink.String(),
+		"зафиксированное сообщение с неизвестной судьбой рассылки журнал называет по mid")
 }
 
 // panicOnce — счётчики процесса, первый вызов которых паникует: паника вне
@@ -225,4 +228,147 @@ func assertDelivered(t *testing.T, conn *hub.Conn, bodies ...string) {
 	}
 	assert.Equalf(t, strings.Join(bodies, ","), strings.Join(got, ","), "доставлены ровно эти сообщения и в этом порядке")
 	assert.Emptyf(t, conn.Out(), "лишних доставок нет")
+}
+
+// pickyStore — хранилище, у которого судьбу партии решает её содержимое:
+// партия из нескольких сообщений, где есть тело на «!», отказывает
+// определённо и сразу; одиночное сообщение ведёт себя по телу: «!яд» —
+// определённый отказ, «!долго» — определённый отказ через паузу, «!висит» —
+// ответа нет до срока операции, «!обрыв» — сразу неизвестный исход (обрыв
+// связи на фиксации). Остальное фиксируется.
+type pickyStore struct {
+	*fakeStore
+	slow time.Duration
+
+	mu    sync.Mutex
+	calls []int
+}
+
+// attempts — размеры партий всех вызовов Commit, включая отказавшие.
+func (s *pickyStore) attempts() []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]int(nil), s.calls...)
+}
+
+func (s *pickyStore) Commit(ctx context.Context, tn string, drafts []Draft) ([]protocol.MessageID, error) {
+	s.mu.Lock()
+	s.calls = append(s.calls, len(drafts))
+	s.mu.Unlock()
+	if len(drafts) > 1 {
+		for _, d := range drafts {
+			if strings.HasPrefix(d.Message.GetBody(), "!") {
+				return nil, errors.New("партия отвергнута хранилищем")
+			}
+		}
+		return s.fakeStore.Commit(ctx, tn, drafts)
+	}
+	switch drafts[0].Message.GetBody() {
+	case "!яд":
+		return nil, errors.New("тело не принято хранилищем")
+	case "!долго":
+		select {
+		case <-time.After(s.slow):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return nil, errors.New("отказ после долгого ожидания блокировки")
+	case "!висит":
+		<-ctx.Done()
+		return nil, ctx.Err()
+	case "!обрыв":
+		return nil, fmt.Errorf("%w: обрыв связи на фиксации", ErrUncertain)
+	}
+	return s.fakeStore.Commit(ctx, tn, drafts)
+}
+
+// Два ядовитых сообщения подряд — всё ещё ядовитые сообщения, а не
+// отказывающее хранилище: повтор по одному идёт дальше, и чужие сообщения
+// партии проходят (ADR-0040).
+func TestTwoPoisonMessagesInARowDoNotTakeNeighbours(t *testing.T) {
+	store := &pickyStore{fakeStore: newFakeStore()}
+	spy := &metricsSpy{}
+	h := hub.New(hub.Options{})
+	core := newCore(t, Options{Store: store, Hub: h, Metrics: spy})
+	conn := h.Add(testTenant(t).ID, []channel.Ref{ref(t, chanPrivate)}, 0)
+
+	_, err := core.Publish(t.Context(), publishBodies(t, "до", "!яд", "!яд", "после", "в конце"))
+
+	require.Errorf(t, err, "ожидающий узнаёт, что сообщения его батча потеряны")
+	assert.Equalf(t, []int{5, 1, 1, 1, 1, 1}, store.attempts(), "повтор по одному проходит всю партию")
+	published, _, _, _ := spy.snapshot()
+	assert.Equalf(t, []string{PublishOK, PublishError, PublishError, PublishOK, PublishOK}, published,
+		"два ядовитых — потеряны, соседи — разосланы")
+	assertDelivered(t, conn, "до", "после", "в конце")
+}
+
+// Неизвестный исход посреди повтора — хранилище не отвечает: повтор
+// останавливается, сообщение с неизвестным исходом — unknown, а
+// неповторённый остаток — error (фиксации не было), с записью в журнале.
+// Исход приходит сразу, а не по сроку, — иначе повтор остановил бы и бюджет.
+func TestRetryStopsAtUnknownOutcome(t *testing.T) {
+	store := &pickyStore{fakeStore: newFakeStore()}
+	spy := &metricsSpy{}
+	sink := &logSink{}
+	core := newCore(t, Options{Store: store, StoreTimeout: time.Second, Metrics: spy, Logger: sink.logger()})
+
+	_, err := core.Publish(t.Context(), publishBodies(t, "a", "!обрыв", "b", "c"))
+
+	require.Errorf(t, err, "ожидающий узнаёт об отказе")
+	assert.Equalf(t, []int{4, 1, 1}, store.attempts(), "после неизвестного исхода повтор не идёт дальше")
+	published, _, _, _ := spy.snapshot()
+	assert.Equalf(t, []string{PublishOK, PublishUnknown, PublishError, PublishError}, published,
+		"оборванное — unknown, неповторённый остаток — error")
+	assert.Containsf(t, sink.String(), "остановлен", "журнал называет остановку повтора")
+}
+
+// Повтор по одному ограничен бюджетом времени — сроком операции хранилища на
+// всю фазу повтора: хранилище, отказывающее медленно через раз, иначе держало
+// бы конвейер, издателя и подписки с курсором до размера партии сроков
+// операции (ADR-0040).
+func TestRetryFitsTimeBudget(t *testing.T) {
+	const opTimeout = 120 * time.Millisecond
+	store := &pickyStore{fakeStore: newFakeStore(), slow: 50 * time.Millisecond}
+	spy := &metricsSpy{}
+	sink := &logSink{}
+	core := newCore(t, Options{Store: store, StoreTimeout: opTimeout, Metrics: spy, Logger: sink.logger()})
+	var bodies []string
+	for i := range 10 {
+		bodies = append(bodies, "!долго", fmt.Sprintf("ok%d", i))
+	}
+
+	start := time.Now()
+	_, err := core.Publish(t.Context(), publishBodies(t, bodies...))
+	elapsed := time.Since(start)
+
+	require.Errorf(t, err, "ожидающий узнаёт об отказе")
+	assert.Lessf(t, elapsed, 3*opTimeout, "партия с повтором укладывается в срок операции и бюджет повтора, прошло %s", elapsed)
+	assert.Lessf(t, len(store.attempts()), 1+len(bodies), "бюджет исчерпан раньше, чем повторена вся партия: %v", store.attempts())
+	published, _, _, _ := spy.snapshot()
+	assert.Lenf(t, published, len(bodies), "исход есть у каждого сообщения партии")
+	assert.Equalf(t, PublishError, published[len(published)-1], "неповторённый остаток — error")
+	assert.Containsf(t, sink.String(), "бюджет", "журнал называет исчерпанный бюджет повтора")
+}
+
+// Каждый повтор ограничен остатком бюджета, а не полным сроком операции:
+// повтор, начатый в конце бюджета, иначе продлевал бы фазу повтора ещё на
+// срок операции — для висящего хранилища это лишний срок у конвейера,
+// издателя и подписок с курсором.
+func TestRetryAttemptIsCappedByRemainingBudget(t *testing.T) {
+	const opTimeout = 200 * time.Millisecond
+	store := &pickyStore{fakeStore: newFakeStore(), slow: 150 * time.Millisecond}
+	spy := &metricsSpy{}
+	core := newCore(t, Options{Store: store, StoreTimeout: opTimeout, Metrics: spy})
+
+	start := time.Now()
+	_, err := core.Publish(t.Context(), publishBodies(t, "!долго", "!висит", "после"))
+	elapsed := time.Since(start)
+
+	require.Errorf(t, err, "ожидающий узнаёт об отказе")
+	assert.Lessf(t, elapsed, opTimeout+opTimeout*3/8,
+		"висящий повтор в конце бюджета обязан кончиться вместе с бюджетом %s, а не через полный срок операции: прошло %s",
+		opTimeout, elapsed)
+	published, _, _, _ := spy.snapshot()
+	assert.Equalf(t, []string{PublishError, PublishUnknown, PublishError}, published,
+		"медленный отказ — error, обрезанный бюджетом — unknown, остаток — error")
 }

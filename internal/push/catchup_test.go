@@ -393,3 +393,29 @@ func TestTrimmedCatchUpOnRealLineDeliversEverythingOnce(t *testing.T) {
 		"докачка и оставшееся в буфере — все тысяча пять сообщений, по разу и по порядку")
 	assert.Equalf(t, []string{CatchUpLimit}, spy.truncations(), "обрезка по пределу считается")
 }
+
+// Подписка, ушедшая, пока ждала партию конвейера, — обычный уход клиента или
+// остановка процесса, а не отказ сервера: отказ — тем же кодом 4011, что у
+// чтения истории, которое ждёт за ней (ADR-0040), и транспорт пишет его на
+// debug, а не 500 с записью error. В реестре такой подписки нет.
+func TestSubscriptionLeavingWhileWaitingForPartitionIsCode4011(t *testing.T) {
+	r := newDeliveryRig(t)
+	r.publish(t, `"A"`)
+	cursor := r.lastStored(t)
+
+	held, release := r.store.gateCommit()
+	t.Cleanup(release)
+	doneB := r.publishAsync(t, `"B"`)
+	<-held
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := r.core.Subscribe(ctx, SubscribeRequest{Tenant: testTenant(t), Refs: r.refs, Cursor: cursor})
+
+	require.ErrorIsf(t, err, ErrLastMessages, "ушедшая во время ожидания партии подписка — код 4011: %v", err)
+	code, ok := protocol.CodeOf(err)
+	assert.Truef(t, ok && code == protocol.CodeCouldNotGetLastMessages, "код отказа — 4011, получено %d (%t)", code, ok)
+	assert.Zerof(t, r.core.Hub().Channels(), "подписка, не дождавшаяся партии, в реестр не встаёт")
+	release()
+	require.NoErrorf(t, <-doneB, "публикация B обязана приниматься")
+}

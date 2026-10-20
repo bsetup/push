@@ -73,7 +73,11 @@ func (c *Core) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscripti
 
 	if !req.Cursor.IsZero() {
 		if err := c.settle(ctx, req.Tenant.ID); err != nil {
-			return nil, fmt.Errorf("подписка с курсором %s ждала партию публикаций: %w", req.Cursor, err)
+			// Клиент ушёл или процесс останавливается — тем же кодом 4011,
+			// что у чтения истории, которое стояло бы следом: это не отказ
+			// сервера, и транспорт пишет его на debug.
+			return nil, fmt.Errorf("%w: подписка с курсором %s не дождалась партии публикаций: %v",
+				ErrLastMessages, req.Cursor, err)
 		}
 	}
 	// Соединение встаёт в реестр раньше, чем читается история (I2,

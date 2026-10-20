@@ -15,12 +15,6 @@ import (
 // фиксация одной операцией хранилища, рассылка в порядке mid и то, как
 // сообщается каждый исход.
 
-// retryFailures — сколько отказов подряд останавливают повтор партии по
-// одному: одно отказавшее сообщение — ядовитое, два подряд — хранилище,
-// отказывающее всем, и повтор по одному стоил бы срока операции на каждое
-// (ADR-0040).
-const retryFailures = 2
-
 // item — сообщение партии вместе с группой, которой оно принадлежит.
 type item struct {
 	g *group
@@ -60,7 +54,7 @@ func (c *Core) runPart(tenantID string, part []*group) {
 		}
 	}
 
-	ids, err := c.commit(tenantID, items)
+	ids, err := c.commit(tenantID, items, c.storeTimeout)
 	switch {
 	case err == nil:
 		for i, it := range items {
@@ -77,43 +71,15 @@ func (c *Core) runPart(tenantID string, part []*group) {
 	}
 }
 
-// retry повторяет партию, отказавшую определённо, по одному сообщению в
-// порядке очереди: ядовитое сообщение получает свой отказ, а не уносит соседей
-// по партии. Отказ — партия не зафиксирована, поэтому mid повтора не
-// столкнутся с её строками и пойдут в том же порядке (I1).
-func (c *Core) retry(tenantID string, items []item, cause error) {
-	c.log.Warn("партия публикаций отказала: повтор по одному",
-		slog.String("tenant", tenantID), slog.Int("messages", len(items)), slog.Any("error", cause))
-	failed := 0
-	for i, it := range items {
-		if failed == retryFailures {
-			c.lose(tenantID, items[i:], fmt.Errorf("повтор по одному остановлен после %d отказов подряд: %w", failed, cause))
-			return
-		}
-		ids, err := c.commit(tenantID, items[i:i+1])
-		switch {
-		case err == nil:
-			failed = 0
-			c.deliver(tenantID, it, ids[0])
-		case errors.Is(err, ErrUncertain):
-			failed++
-			c.unknown(tenantID, items[i:i+1], err)
-		default:
-			failed++
-			c.lose(tenantID, items[i:i+1], err)
-		}
-		cause = err
-	}
-}
-
-// commit фиксирует сообщения партии одной операцией в сроке хранилища.
+// commit фиксирует сообщения партии одной операцией в сроке limit — сроке
+// операции хранилища или остатке бюджета повтора.
 // Срок ставит ядро, не полагаясь на драйвер: конвейер один на арендатора, и
 // зависшая операция остановила бы все его публикации. Отказ по сроку — исход
 // неизвестен: фиксация могла пройти, а ответ потеряться. Паника драйвера —
 // тоже: раньше её ловил net/http в горутине обработчика, а горутина конвейера
 // одна на арендатора, и упавшая без перехвата роняла бы процесс.
-func (c *Core) commit(tenantID string, items []item) (ids []protocol.MessageID, err error) {
-	ctx, cancel := opContext(c.storeTimeout)
+func (c *Core) commit(tenantID string, items []item, limit time.Duration) (ids []protocol.MessageID, err error) {
+	ctx, cancel := opContext(limit)
 	defer cancel()
 	drafts := make([]Draft, len(items))
 	for i, it := range items {
@@ -193,9 +159,13 @@ func (c *Core) lose(tenantID string, items []item, err error) {
 // быть, а живым подписчикам не разосланы.
 func (c *Core) unknown(tenantID string, items []item, err error) {
 	if n := c.report(tenantID, items, err, PublishUnknown); n > 0 {
-		c.log.Error("публикация не разослана: исход фиксации неизвестен",
-			slog.String("tenant", tenantID), slog.Int("messages", n),
-			slog.String("mid", midString(items[0].d.msg)), slog.Any("error", err))
+		attrs := []any{slog.String("tenant", tenantID), slog.Int("messages", n)}
+		if mid := midString(items[0].d.msg); mid != "" {
+			// mid есть только у зафиксированного сообщения, чья рассылка
+			// упала; у партии с неизвестным исходом фиксации его нет.
+			attrs = append(attrs, slog.String("mid", mid))
+		}
+		c.log.Error("публикация не разослана: исход фиксации неизвестен", append(attrs, slog.Any("error", err))...)
 	}
 }
 
