@@ -58,8 +58,11 @@ echo "release: выпуск $version, коммит $revision, SOURCE_DATE_EPOCH=
 
 rm -rf "$out"
 mkdir -p "$out"
+# Образ выпуска — без кеша сборки: слой из кеша несёт mtime той сборки, что
+# его положила, — rewrite-timestamp только срезает время новее
+# SOURCE_DATE_EPOCH, — и архив зависел бы от истории сборок на машине.
 make --no-print-directory VERSION="$version" SOURCE_DATE_EPOCH="$sde" REVISION="$revision" \
-  build/linux package/deb sbom package/oci
+  DOCKER_BUILD_FLAGS="--no-cache" build/linux package/deb sbom package/oci
 
 for arch in "${archs[@]}"; do
   cp "dist/bsetup-pushd-linux-$arch" "$out/bsetup-pushd-$version-linux-$arch"

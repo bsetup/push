@@ -156,14 +156,17 @@ api/proto/                  .proto — исходники protobuf-схемы, �
 configs/                    пресеты конфигурации: standalone.toml, cluster.toml,
                              bitrix-env.toml (8 слушателей: 8010–8015 sub, 9010/9011
                              pub+rest+stat), dev.toml (make run)
-build/package/               артефакты поставки (шаг 15) и тесты к ним:
+build/package/               артефакты поставки (шаги 15, 25) и тесты к ним:
   systemd/                    юнит bsetup-pushd.service — ставится в /usr/lib/systemd/system
+  config/                     минимальный conffile /etc/bsetup-pushd/config.toml пакета и образа
   default/                    шаблон /etc/default/bsetup-pushd (EnvironmentFile)
   logrotate/                  шаблон /etc/logrotate.d/bsetup-pushd (только файловый sink)
-  Dockerfile                  сборочный слой golang + distroless/static:nonroot
+  Dockerfile                  сборка на $BUILDPLATFORM + distroless/static-debian13:nonroot
   deb/                        control.in, conffiles, postinst, prerm, postrm, copyright.head
-                               и build.sh — раскладка дерева пакета и запечатывание dpkg-deb
+                               (заголовок DEP-5), lintian-overrides; build.sh — аргументы,
+                               версия и запечатывание dpkg-deb, stage.sh — раскладка дерева
   *_test.go                   пакет packaging: тесты состава поставки, без dpkg и без сети
+THIRD_PARTY_LICENSES         лицензии вкомпилированного в бинарь (make licenses)
 docs/                        architecture.md, requirements.md, compatibility.md,
                              configuration.md, deployment.md, dependencies.md,
                              development.md (этот файл), differences.md, adr/, plans/
@@ -172,15 +175,20 @@ scripts/
   auditskips/                сверка пропусков тестов с реестром аудита (make auditskips)
   trace/                     трассируемость требований: таблица реестра и go test -list (make trace)
   mutate/                    прогонщик мутантов и наборы sets/{core,transport,sabotage}.py
+  licenses/                  сборка THIRD_PARTY_LICENSES из отчёта go-licenses (make licenses)
+  oci/                       чтение архива OCI: метки и бинарь платформ, макет одной платформы
+  release.sh                 выпуск из тега (make release)
   fuzz.sh                    поиск по всем фазз-целям (make fuzz)
   ci-local.sh                повтор job'ов .github/workflows на этой машине
 test/                        харнессы и стенды — не тесты Go, а программы и сценарии:
   stress/lp, stress/ws        стресс доставки long-polling и WebSocket (тег harness)
   bench/publish               нагрузка POST /pub/ (тег harness)
   acceptance/                 жизненный цикл .deb под systemd (deb-lifecycle.sh,
-                               systemd.Dockerfile) и сценарии отказа хранилища (e2e.sh)
+                               systemd.Dockerfile), lintian (lintian.sh, lintian.Dockerfile),
+                               проверка образа (image.sh) и сценарии отказа хранилища (e2e.sh)
   nginx/                      граница доверия через nginx из deployment.md §5 (run.sh)
-.github/workflows/           ci.yml (audit, nginx, backends), nightly.yml (vuln)
+.github/workflows/           ci.yml (audit, nginx, deb, image, backends), nightly.yml (vuln,
+                             fuzz), release.yml (выпуск по тегу v*)
 Makefile                     цели §2
 go.mod                       module bsetup-push, go 1.26.0, toolchain go1.26.9
 .golangci.yml                конфиг golangci-lint v2 (§1)
@@ -539,60 +547,76 @@ Redis идёт без общей транзакции, и это основно�
 
 ## 10. Артефакты поставки
 
-Всё, что уезжает на целевую машину, лежит в `build/package/` (§3): юнит systemd, шаблоны
-`/etc/default` и `logrotate`, `Dockerfile` и каталог `deb/` с исходниками пакета. Предметных
-Go-пакетов шаг поставки не заводит — зато заводит тесты.
+Всё, что уезжает на целевую машину, лежит в `build/package/` (§3): юнит systemd, conffile'ы
+(`config/`, `default/`, `logrotate/`), `Dockerfile` и каталог `deb/` с исходниками пакета, а в корне
+— `THIRD_PARTY_LICENSES`. Предметных Go-пакетов поставка не заводит — зато заводит тесты.
 
-**Дерево пакета собирается без dpkg.** `build/package/deb/build.sh` разделён на две подкоманды:
-`stage` раскладывает дерево обычными файловыми операциями, `deb` запечатывает его `dpkg-deb`
-([ADR-0030](adr/0030-deb-from-staged-tree.md)). Тесты зовут только `stage`, поэтому состав пакета,
-права, `DEBIAN/control`, список `conffiles`, суммы `md5sums` и тексты maintainer-скриптов
-проверяются обычным `go test` на любой машине — без dpkg, Docker и сети. Тесты живут в том же
-каталоге пакетом `packaging`, в котором нет ни одного не-тестового файла: проверять здесь нечего,
-кроме файлов поставки.
+**Дерево пакета собирается без dpkg.** `build/package/deb/build.sh` разделён на подкоманды:
+`stage` раскладывает дерево обычными файловыми операциями (`stage.sh`), `deb` запечатывает его
+`dpkg-deb` закреплённого образа Debian, `debversion` печатает версию пакета
+([ADR-0030](adr/0030-deb-from-staged-tree.md), [ADR-0047](adr/0047-release-from-tag.md)). Тесты
+зовут только `stage`, поэтому состав пакета, права, `DEBIAN/control`, список `conffiles`, суммы
+`md5sums` и тексты maintainer-скриптов проверяются обычным `go test` на любой машине — без dpkg,
+Docker и сети. Тесты живут в том же каталоге пакетом `packaging`, в котором нет ни одного
+не-тестового файла: проверять здесь нечего, кроме файлов поставки.
 
 **Что именно пришпилено тестами** (`build/package/*_test.go`):
 
 | Тест | Что удерживает |
 |---|---|
-| `systemd_test.go` | пути и подкоманды в `ExecStart`/`ExecStartPre`, непривилегированный пользователь, `ProtectSystem=strict` с `ReadWritePaths`, `LimitNOFILE` выше планки NFR-23, `GOMEMLIMIT` |
-| `deb_test.go` | состав дерева целиком (лишний файл — красный тест), режимы, версия и архитектура в `control`, единственная зависимость `passwd`, `conffiles` = содержимое `/etc`, `md5sums` без conffiles и с верными суммами |
-| `deb_scripts_test.go` | ветки `case` maintainer-скриптов: `postinst` не выдумывает ключ и не правит conffile, не включает и не запускает сервис, `prerm` останавливает только при удалении, `postrm` чистит данные только на `purge` |
-| `docker_test.go` | `CGO_ENABLED=0` и ldflags как в `make build`, отсутствие `RUN` в финальном слое, те же пути, что в пакете, каталог данных с владельцем 65532 |
+| `systemd_test.go`, `systemd_sandbox_test.go` | пути и подкоманды в `ExecStart`/`ExecStartPre`, непривилегированный пользователь, `ProtectSystem=strict` с `ReadWritePaths`, `LimitNOFILE` выше планки NFR-23, `StartLimit*`, которые успевают сработать, `TimeoutStopSec` против бюджета остановки, `GOMEMLIMIT` только парой с `MemoryMax`, песочница ключ за ключом; ключ юнита без смыслового теста — красный |
+| `deb_test.go`, `deb_repro_test.go` | состав дерева целиком (лишний файл — красный тест), режимы, версия dpkg из версии продукта, архитектура в `control` и ELF бинаря, единственная зависимость `passwd`, `conffiles` = содержимое `/etc`, `md5sums`, copyright в DEP-5; mtime и дата changelog — `SOURCE_DATE_EPOCH`, независимость от umask, `Installed-Size` по размерам файлов |
+| `conffile_test.go` | conffile минимален (только ключ и путь к базе), разрешается в пресет standalone, три conffile'а заморожены суммами |
+| `deb_scripts_test.go` | ветки `case` maintainer-скриптов: группа отдельно от пользователя, права и владелец `/var/lib` и `/var/log`, `postinst` не выдумывает ключ и не правит conffile, не включает и не запускает сервис, автозапуск снимает `prerm`, `postrm` чистит данные только на `purge` |
+| `lintian_test.go` | подавления lintian — закрытый список тегов, у каждого причина и указатель на файл |
+| `licenses_test.go` | каждый модуль `go list -deps` сборки `linux/amd64` и `linux/arm64` — в `THIRD_PARTY_LICENSES` с той же версией и ничего лишнего, тексты у каждой записи, ссылка на исходники MPL-2.0, лицензия стандартной библиотеки Go |
+| `docker_test.go` | `$BUILDPLATFORM` и кросс-компиляция, базы по digest (тег golang = toolchain), флаги как у `build/linux`, метки OCI, `STOPSIGNAL`, нет `VOLUME` и `RUN` в финальном слое, лицензии, те же пути, что в пакете, слушатель pub образа |
+| `release_test.go` | `make release` отказывает без тега, с двумя тегами, на кривом теге и на грязном дереве — до сборки; версия выпуска — тег без «v» |
 | `docs_test.go` | `deployment.md` цитирует юнит, `logrotate` и `Dockerfile` дословно, а таблица §4 не обещает того, чего в пакете нет |
-| `cmd/bsetup-pushd/packaging_test.go` | командная строка `ExecStartPre` — настоящая подкоманда CLI, а конфиг пакета без ключа подписи отвергается (ADR-0006, ADR-0031) |
+| `cmd/bsetup-pushd/packaging_test.go` | командная строка `ExecStartPre` — настоящая подкоманда CLI, а conffile пакета без ключа подписи отвергается (ADR-0006, ADR-0031) |
 
-**Чего тесты не заменяют.** Установка пакета, `systemctl start/status/stop`, апгрейд поверх
-запущенного сервиса и `purge` проверяются прогоном на живых Debian 12 и 13; Docker-образ —
-запуском и пробой `/healthz`. Оба прогона — руками, перед закрытием шага, потому что требуют
-контейнеров с systemd и сборки образа:
+**Чего тесты не заменяют.** Установка пакета, `systemctl`, апгрейд и `purge` проверяются прогоном
+на живых Debian 12 и 13 — `make test/deb` (`test/acceptance/deb-lifecycle.sh`): контейнер с
+systemd и `--network none` — половина проверки, NFR-28 требует установки без сети. Образ —
+запуском (`make test/image`) и trivy (`make scan/image`, `make scan/oci`). `lintian` —
+`make lint/deb`. Все они — job'ы `deb` и `image` CI (§11) и повторяются `scripts/ci-local.sh`.
+
+**Выпуск** — `make release` (`scripts/release.sh`) на теге `vX.Y.Z[-пре]` и чистом дереве:
 
 ```bash
-make package/deb
-docker run -d --name deb12 --privileged --cgroupns=host --network none \
-  -v /sys/fs/cgroup:/sys/fs/cgroup:rw -v "$PWD/dist:/pkg:ro" <образ debian с systemd>
-docker exec deb12 dpkg -i /pkg/bsetup-pushd_<версия>~bookworm1_<арх>.deb
+git tag -a v1.0.0-rc.1 -m v1.0.0-rc.1
+make release        # dist/release/: бинари, 4 .deb, SBOM, THIRD_PARTY_LICENSES, архив OCI, SHA256SUMS
 ```
 
-`--network none` здесь не украшение, а половина проверки: NFR-28 требует, чтобы установка
-проходила без доступа в сеть.
+Скрипт собирает `build/linux`, `package/deb`, `sbom` и `package/oci` с `VERSION` тега,
+`SOURCE_DATE_EPOCH` коммита и образом без кеша сборки (слой из кеша несёт mtime той сборки, что
+его положила), складывает набор с именами без «`~`» и проверяет его: `version` бинаря этой
+архитектуры, версию dpkg и бинарь каждого пакета, метку версии и бинарь образа каждой платформы
+(`scripts/oci inspect`). Двойная сборка одного тега даёт одинаковый `SHA256SUMS`
+([ADR-0047](adr/0047-release-from-tag.md)). `THIRD_PARTY_LICENSES` в выпуск идёт из репозитория:
+его полноту держит `make audit`, а пересобирает `make licenses`.
 
 ## 11. CI и его повтор на этой машине
 
-`.github/workflows/ci.yml` — три job'ы на `ubuntu-24.04` с Go 1.26.9 (тот же патч, что в `go.mod`
+`.github/workflows/ci.yml` — пять job'ов на `ubuntu-24.04` с Go 1.26.9 (тот же патч, что в `go.mod`
 и Makefile): **audit** — `make audit`, `make build/harness`, `make lint/workflows`; **nginx** —
-`make test/nginx`; **backends** — `make test/backends` с service-контейнерами `redis:7`, второго
+`make test/nginx`; **deb** — `make lint/deb` и `make test/deb`; **image** — `make package/docker`,
+`make test/image`, `make scan/image`, `make package/oci`, `make scan/oci` (builder `docker-container`
+заводит `docker/setup-buildx-action`: экспорт OCI нескольких платформ драйверу `docker` без хранилища
+containerd недоступен); **backends** — `make test/backends` с service-контейнерами `redis:7`, второго
 `redis:7` с политикой `allkeys-lru` (её выставляет проверка готовности: команду запуска
 service-контейнеру не задать), `mysql:8.4`, `postgres:16` и адресами `TEST_*_DSN`. `.github/workflows/nightly.yml` — `make vuln` по расписанию: база уязвимостей
 пополняется без нашего участия, и находка в уже закреплённой версии всплывает ночью, а не при
-следующем коммите; там же job `fuzz` — `make fuzz FUZZTIME=60s`. Действия закреплены по SHA
-коммита с версией в комментарии.
+следующем коммите; там же job `fuzz` — `make fuzz FUZZTIME=60s`. `.github/workflows/release.yml` —
+по тегу `v*`: `make audit`, `make release`, `make scan/oci` по архиву выпуска, затем GitHub Release с
+набором `dist/release/` и образ в `ghcr.io/<репозиторий>` тем же архивом OCI (`skopeo copy --all`),
+пререлиз — без тега `latest`. Действия закреплены по SHA коммита с версией в комментарии.
 
 План 1.0.0 исполняется локально, CI ничего не запускает сам, поэтому workflow-файлы проверяются
 здесь же: `make lint/workflows` (`actionlint`) и `scripts/ci-local.sh`, повторяющий job'ы:
 
 ```bash
-scripts/ci-local.sh                    # audit, nginx и backends из ci.yml
+scripts/ci-local.sh                    # audit, nginx, backends, deb и image из ci.yml
 scripts/ci-local.sh backends           # одна job
 scripts/ci-local.sh nightly:vuln       # job из nightly.yml
 BSPUSH_CI_PREFIX=bspush-step16 scripts/ci-local.sh backends
@@ -616,3 +640,12 @@ Job **nginx** сервисов не объявляет: `test/nginx/run.sh` са
 pull.js (`%2F` в query) и PHP (`/` в `CHANNEL_ID`) проходят и доставляют сообщение
 ([ADR-0033](adr/0033-canonical-request-target.md)). `BSPUSH_NGINX_BINARY` подставляет готовый
 бинарь вместо сборки — так тот же сценарий показывает обход на старом коде.
+
+Job'ы **deb** и **image** сервисов тоже не объявляют: контейнеры поднимают сами цели —
+`${BSPUSH_CI_PREFIX:-bspush-ci}-lintian` и `-trivy` (оба с `--rm`), `-deb-seal-<pid>` у
+запечатывания пакета, `${BSPUSH_CI_PREFIX:-bspush-acceptance}-deb` у жизненного цикла и `-image`
+у проверки образа; харнессы удаляют их вместе с томами в `trap` при любом исходе. Шаг
+`setup-buildx-action` локально пропускается вместе с остальными `uses:`: Docker Desktop с
+хранилищем образов containerd экспортирует OCI нескольких платформ и штатным builder'ом. Образы
+стендов (`bspush-systemd:debian12`, `bspush-systemd:debian13`, `bspush-lintian:debian13`)
+собираются заново при каждом прогоне — из кеша, если `Dockerfile` не менялся.
