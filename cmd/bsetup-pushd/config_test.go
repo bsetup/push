@@ -169,3 +169,19 @@ func tlsFiles(t *testing.T) (certFile, keyFile string) {
 	require.NoError(t, os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600))
 	return certFile, keyFile
 }
+
+// Отказ конфигурации печатается вместе с предупреждением о переменной с
+// опечаткой: оператору, у которого ключ «не задан», нужна именно эта строка
+// (П8-07).
+func TestConfigRefusalShowsUnknownEnvironmentVariable(t *testing.T) {
+	path := writeConfig(t, "[store]\ndriver = \"memory\"\n")
+	t.Setenv("BSPUSH_SECURTY_KEY", "ключ-портала")
+	var out, errOut bytes.Buffer
+
+	code := run([]string{"config", "-config", path}, &out, &errOut)
+
+	require.Equalf(t, 1, code, "конфигурация без ключа отвергается, stdout: %q", out.String())
+	assert.Containsf(t, errOut.String(), "NFR-18", "отказ печатается: %q", errOut.String())
+	assert.Containsf(t, errOut.String(), "предупреждение: переменная окружения BSPUSH_SECURTY_KEY",
+		"и предупреждение об опечатке: %q", errOut.String())
+}

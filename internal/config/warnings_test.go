@@ -97,3 +97,36 @@ func TestLoadWarnsAboutUnknownEnvironmentVariables(t *testing.T) {
 		assert.Falsef(t, hasWarning(warnings, known), "%s — известная переменная: %q", known, warnings)
 	}
 }
+
+// Опечатка в имени переменной — частая причина отказа конфигурации: ключ
+// подписи, записанный как BSPUSH_SECURTY_KEY, не доходит до конфигурации, и
+// старт отказывает по NFR-18. Предупреждение о переменной обязано прийти и
+// вместе с отказом — иначе причина отказа не видна вовсе (П8-07).
+func TestLoadWarnsAboutUnknownEnvironmentVariablesAlongWithRefusal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(path, []byte("[store]\ndsn=\"/tmp/s.db\"\n"), 0o600))
+	t.Setenv("BSPUSH_SECURTY_KEY", "ключ-портала")
+
+	_, warnings, err := Load(path)
+
+	require.Errorf(t, err, "без ключа подписи конфигурация отвергается")
+	assert.Containsf(t, err.Error(), "NFR-18", "отказ называет причину: %v", err)
+	assert.Truef(t, hasWarning(warnings, "BSPUSH_SECURTY_KEY не соответствует"),
+		"вместе с отказом приходит предупреждение об опечатке: %q", warnings)
+}
+
+// Файл, не разобранный как TOML, не говорит, сколько в нём слушателей и
+// арендаторов, — и сверять с ним переменные нечем: законная
+// BSPUSH_LISTENER_0_ADDRESS не должна выглядеть опечаткой рядом с отказом
+// разбора.
+func TestLoadDoesNotGuessUnknownVariablesForBrokenFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(path, []byte("[security\nkey = \"k\"\n"), 0o600))
+	t.Setenv("BSPUSH_LISTENER_0_ADDRESS", "127.0.0.1:18080")
+
+	_, warnings, err := Load(path)
+
+	require.Errorf(t, err, "битый TOML отвергается")
+	assert.Containsf(t, err.Error(), "разбор TOML", "отказ называет причину: %v", err)
+	assert.Emptyf(t, warnings, "предупреждений о переменных при неразобранном файле нет: %q", warnings)
+}

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -19,9 +20,22 @@ import (
 // арендатора собираются последними — из итоговых общих [limits] после
 // окружения и собственных ключей арендатора из файла и окружения (FR-44).
 func Parse(src []byte, getenv func(string) (string, bool)) (Config, []string, error) {
+	cfg, warnings, err := assemble(src, getenv)
+	if err != nil {
+		return Config{}, warnings, err
+	}
+	return cfg, warnings, nil
+}
+
+// assemble — Parse без обнуления результата: при отказе валидатора или
+// значения переменной окружения возвращает и то, что успело собраться.
+// Собранное нужно Load, чтобы предупредить о неизвестных переменных и вместе с
+// отказом. Не собирается ничего только при отказе разбора файла — такой отказ
+// помечен типом unassembled.
+func assemble(src []byte, getenv func(string) (string, bool)) (cfg Config, warnings []string, err error) {
 	cfg, own, err := decode(src)
 	if err != nil {
-		return Config{}, nil, err
+		return Config{}, nil, &unassembled{err}
 	}
 
 	// Слушатели по умолчанию подставляются до окружения: иначе
@@ -32,26 +46,33 @@ func Parse(src []byte, getenv func(string) (string, bool)) (Config, []string, er
 	}
 
 	if envErr := applyEnv(&cfg, getenv); envErr != nil {
-		return Config{}, nil, envErr
+		return cfg, nil, envErr
 	}
 	applyModePreset(&cfg, own.md, getenv)
 
 	problems, envErr := inheritTenantLimits(&cfg, own.limits, getenv)
 	if envErr != nil {
-		return Config{}, nil, envErr
+		return cfg, nil, envErr
 	}
 
-	warnings, err := cfg.validate(problems)
-	if err != nil {
-		return Config{}, warnings, err
-	}
-	return cfg, warnings, nil
+	warnings, err = cfg.validate(problems)
+	return cfg, warnings, err
 }
+
+// unassembled — отказ, при котором конфигурация не собрана вовсе: файл не
+// разобран как TOML или в нём неизвестные ключи.
+type unassembled struct{ err error }
+
+func (u *unassembled) Error() string { return u.err.Error() }
+func (u *unassembled) Unwrap() error { return u.err }
 
 // Load читает файл по пути и разбирает его с окружением процесса. Кроме
 // предупреждений валидатора возвращает и предупреждения о переменных BSPUSH_,
 // которые не соответствуют ни одному ключу: опечатка в имени переменной иначе
-// молча не действовала бы (П8-07).
+// молча не действовала бы (П8-07). Они приходят и вместе с отказом: ключ
+// подписи под опечаткой даёт отказ NFR-18, и причина видна только из них.
+// Файл, не разобранный как TOML, своих индексов слушателей и арендаторов не
+// знает — сверять переменные тогда не с чем.
 func Load(path string) (Config, []string, error) {
 	// Путь приходит из флага -config, то есть от оператора, запускающего
 	// демон: прочитать названный им файл — это и есть назначение функции,
@@ -60,11 +81,15 @@ func Load(path string) (Config, []string, error) {
 	if err != nil {
 		return Config{}, nil, fmt.Errorf("чтение конфигурации: %w", err)
 	}
-	cfg, warnings, err := Parse(src, os.LookupEnv)
+	cfg, warnings, err := assemble(src, os.LookupEnv)
+	var broken *unassembled
+	if !errors.As(err, &broken) {
+		warnings = append(warnings, unknownEnv(cfg, os.Environ())...)
+	}
 	if err != nil {
 		return Config{}, warnings, err
 	}
-	return cfg, append(warnings, unknownEnv(cfg, os.Environ())...), nil
+	return cfg, warnings, nil
 }
 
 // applyModePreset подставляет драйверы по режиму — но только тем трём ключам,
