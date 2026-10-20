@@ -2,8 +2,6 @@ package stats
 
 import (
 	"net/http"
-	"strconv"
-	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
@@ -26,15 +24,6 @@ const (
 	TransportPolling   = "longpoll"
 )
 
-// Значения метки op у bsetup_push_store_op_duration_seconds — по операции
-// порта Store (docs/architecture.md §3).
-const (
-	StoreOpNextID = "next_id"
-	StoreOpAppend = "append"
-	StoreOpSince  = "since"
-	StoreOpLastID = "last_id"
-)
-
 // Значения метки driver: три порта и источник арендаторов. Последний портом не
 // является, но отказывает так же молча, как и они (NFR-13).
 const (
@@ -42,29 +31,6 @@ const (
 	DriverBus      = "bus"
 	DriverPresence = "presence"
 	DriverTenants  = "tenants"
-)
-
-// Значения метки result у bsetup_push_publish_total — исход сообщения в
-// конвейере арендатора (ADR-0039): ok — записано (или эфемерно) и разослано;
-// error — хранилище не выдало mid; overflow — очередь арендатора полна, отказ
-// до выдачи mid; unstored — mid выдан, запись отказала, разослано только живым;
-// unknown — mid выдан, а запись не уложилась в срок или драйвер упал с паникой
-// после выдачи, исход неизвестен.
-const (
-	PublishOK       = "ok"
-	PublishError    = "error"
-	PublishOverflow = "overflow"
-	PublishUnstored = "unstored"
-	PublishUnknown  = "unknown"
-)
-
-// Значения метки reason у bsetup_push_catchup_truncated_total — почему живое
-// за время чтения истории собрано не целиком (ADR-0039): предел списка,
-// переполнение буфера соединения, вытеснение лимитом канала.
-const (
-	CatchUpLimit    = "limit"
-	CatchUpOverflow = "overflow"
-	CatchUpEvicted  = "evicted"
 )
 
 // storeOpBuckets — границы гистограммы задержек хранилища. Половина
@@ -205,84 +171,3 @@ func (m *Metrics) declareKnownLabels() {
 func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{Registry: m.registry})
 }
-
-// ConnectionOpened и ConnectionClosed ведут живые соединения по транспортам.
-func (m *Metrics) ConnectionOpened(transport string) { m.connections.WithLabelValues(transport).Inc() }
-func (m *Metrics) ConnectionClosed(transport string) { m.connections.WithLabelValues(transport).Dec() }
-
-// Published считает сообщение арендатора по исходу — одно из значений
-// Publish*: остальное к моменту публикации уже проверено
-// (docs/architecture.md §7.1). Размерность tenant допустима именно в метрике:
-// множество арендаторов задано конфигурацией и невелико, а разбор /server-stat/
-// она не задевает вовсе (ADR-0026).
-func (m *Metrics) Published(tenant, result string) {
-	m.published.WithLabelValues(tenant, result).Inc()
-}
-
-// PublishQueue — сколько сообщений в очереди конвейера арендатора, считая
-// исполняемую группу: предел — 10 000 (ADR-0039), и приближение к нему —
-// хранилище не успевает за потоком публикаций.
-func (m *Metrics) PublishQueue(tenant string, messages int) {
-	m.publishQueue.WithLabelValues(tenant).Set(float64(messages))
-}
-
-// CatchUpTruncated считает докачку, у которой живое за время чтения истории
-// собрано не целиком: подписка ответила префиксом или отказала вытесненной.
-func (m *Metrics) CatchUpTruncated(reason string) {
-	m.catchUpTrim.WithLabelValues(reason).Inc()
-}
-
-// Delivered считает доставки локальным подписчикам — по числу соединений, а не
-// сообщений: одно сообщение уходит стольким, сколько висит на его каналах.
-func (m *Metrics) Delivered(tenant string, n int) {
-	if n <= 0 {
-		return
-	}
-	m.delivered.WithLabelValues(tenant).Add(float64(n))
-}
-
-// StoreOp записывает задержку операции хранилища.
-func (m *Metrics) StoreOp(op string, d time.Duration) {
-	m.storeOp.WithLabelValues(op).Observe(d.Seconds())
-}
-
-// WriterOverflow считает соединения, закрытые переполнением буфера писателя
-// (ADR-0005).
-func (m *Metrics) WriterOverflow() { m.overflow.Inc() }
-
-// BusDisconnected считает разрывы шины: у драйвера это шов OnDisconnect,
-// вызываемый на каждой потере подписки (docs/architecture.md §9).
-func (m *Metrics) BusDisconnected() { m.busBreaks.Inc() }
-
-// DriverUp отмечает доступность драйвера по последней проверке. Это состояние,
-// а не событие: восстановившийся драйвер обязан снова стать доступным.
-func (m *Metrics) DriverUp(driver string, up bool) {
-	value := 0.0
-	if up {
-		value = 1
-	}
-	m.driverUp.WithLabelValues(driver).Set(value)
-}
-
-// DriverFailed считает отказ драйвера в названной операции. Здесь сходится всё,
-// что до шага 13 оставалось только записью в логе (NFR-13).
-func (m *Metrics) DriverFailed(driver, op string) {
-	m.driverErrors.WithLabelValues(driver, op).Inc()
-}
-
-// TenantRejected считает отказы резолюции арендатора — 4025 и 4036 (FR-45).
-func (m *Metrics) TenantRejected(code int) {
-	m.tenantReject.WithLabelValues(strconv.Itoa(code)).Inc()
-}
-
-// ProtocolV5Rejected считает запросы, отклонённые по признакам пятой версии
-// протокола (ADR-0011).
-func (m *Metrics) ProtocolV5Rejected() { m.protocolV5.Inc() }
-
-// TargetRejected считает запросы, отвергнутые роутером за неканонический
-// request-target (ADR-0033).
-func (m *Metrics) TargetRejected() { m.targetReject.Inc() }
-
-// WebSocketFailed считает отказы WebSocket-соединения по операциям: апгрейд,
-// запись кадра, отправка кадра закрытия, сборка ответа.
-func (m *Metrics) WebSocketFailed(op string) { m.websocketErrs.WithLabelValues(op).Inc() }

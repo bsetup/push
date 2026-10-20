@@ -1,0 +1,47 @@
+package stats
+
+import "strconv"
+
+// События транспорта и драйверов: живые соединения, отказы запросов на входе,
+// отказы WebSocket, доступность и отказы драйверов портов, разрывы шины.
+
+// ConnectionOpened и ConnectionClosed ведут живые соединения по транспортам.
+func (m *Metrics) ConnectionOpened(transport string) { m.connections.WithLabelValues(transport).Inc() }
+func (m *Metrics) ConnectionClosed(transport string) { m.connections.WithLabelValues(transport).Dec() }
+
+// BusDisconnected считает разрывы шины: у драйвера это шов OnDisconnect,
+// вызываемый на каждой потере подписки (docs/architecture.md §9).
+func (m *Metrics) BusDisconnected() { m.busBreaks.Inc() }
+
+// DriverUp отмечает доступность драйвера по последней проверке. Это состояние,
+// а не событие: восстановившийся драйвер обязан снова стать доступным.
+func (m *Metrics) DriverUp(driver string, up bool) {
+	value := 0.0
+	if up {
+		value = 1
+	}
+	m.driverUp.WithLabelValues(driver).Set(value)
+}
+
+// DriverFailed считает отказ драйвера в названной операции. Здесь сходится всё,
+// что до шага 13 оставалось только записью в логе (NFR-13).
+func (m *Metrics) DriverFailed(driver, op string) {
+	m.driverErrors.WithLabelValues(driver, op).Inc()
+}
+
+// TenantRejected считает отказы резолюции арендатора — 4025 и 4036 (FR-45).
+func (m *Metrics) TenantRejected(code int) {
+	m.tenantReject.WithLabelValues(strconv.Itoa(code)).Inc()
+}
+
+// ProtocolV5Rejected считает запросы, отклонённые по признакам пятой версии
+// протокола (ADR-0011).
+func (m *Metrics) ProtocolV5Rejected() { m.protocolV5.Inc() }
+
+// TargetRejected считает запросы, отвергнутые роутером за неканонический
+// request-target (ADR-0033).
+func (m *Metrics) TargetRejected() { m.targetReject.Inc() }
+
+// WebSocketFailed считает отказы WebSocket-соединения по операциям: апгрейд,
+// запись кадра, отправка кадра закрытия, сборка ответа.
+func (m *Metrics) WebSocketFailed(op string) { m.websocketErrs.WithLabelValues(op).Inc() }
