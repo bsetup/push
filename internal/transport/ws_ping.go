@@ -64,7 +64,10 @@ func (w *wsSession) touch(ctx context.Context) {
 	}
 	if err := w.srv.core.Touch(ctx, w.conn); err != nil {
 		// Недоступный Presence делает channelStats неточным, но доставку не
-		// затрагивает (docs/architecture.md §9). Молчать нельзя (NFR-13).
-		w.rq.log.Error("метки присутствия не продлены по pong", slog.Any("error", err))
+		// затрагивает (docs/architecture.md §9). Молчать нельзя (NFR-13), но
+		// и писать на каждый pong каждого соединения незачем: журнал получает
+		// одну запись на окно, метрика отказов драйвера — каждый отказ.
+		w.srv.repeats.Log(ctx, w.rq.log, slog.LevelError, "presence-pong/"+w.conn.Tenant(),
+			"метки присутствия не продлены по pong", slog.Any("error", err))
 	}
 }

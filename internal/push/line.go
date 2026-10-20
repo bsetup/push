@@ -102,9 +102,13 @@ func (g *group) wait(ctx context.Context) error {
 	case <-g.done:
 		return g.err
 	case <-ctx.Done():
-		return fmt.Errorf("ожидание публикации прервано, она исполняется без ожидающего: %w", ctx.Err())
+		return fmt.Errorf("%w: %w", errWaitInterrupted, ctx.Err())
 	}
 }
+
+// errWaitInterrupted — прервано ожидание исполнения, а не исполнение: группа
+// исполнится без ожидающего, и отказа исполнения у неё нет.
+var errWaitInterrupted = errors.New("ожидание публикации прервано, она исполняется без ожидающего")
 
 // line — конвейер одного арендатора: очередь групп и признак живой горутины.
 type line struct {

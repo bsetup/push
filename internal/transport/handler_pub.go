@@ -64,7 +64,7 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 			slog.Int("body_bytes", len(body)))
 	}
 	if err := s.publish(rq, nodeString(body)); err != nil {
-		rq.log.Error("публикация не состоялась", slog.Any("error", err))
+		publishFailed(rq.log, err)
 	}
 	return nil
 }

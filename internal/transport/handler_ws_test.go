@@ -53,7 +53,8 @@ func newWSHarnessOn(t *testing.T, gate *writeGate, tune ...func(*tuning)) *wsHar
 
 	// Контекст запросов — общий предок контекстов всех запросов слушателя, как
 	// в internal/app: его отмена и есть начало остановки процесса.
-	requests, stop := context.WithCancel(context.Background())
+	requests, cancel := context.WithCancelCause(context.Background())
+	stop := func() { cancel(ErrShutdown) }
 	srv.Config.BaseContext = func(net.Listener) context.Context { return requests }
 	srv.Start()
 	// Порядок значим: cleanup исполняется в обратном порядке, поэтому клиентские

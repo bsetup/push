@@ -64,6 +64,7 @@ func (p pool) op(ctx context.Context) (context.Context, context.CancelFunc) {
 // write_timeout) остаются в силе, а без них действуют умолчания go-redis — три
 // секунды; срок всей операции, с повторами, ограничивает контекст.
 func newClient(dsn string, p pool) (*goredis.Client, error) {
+	useProcessLog()
 	// «@» вне учётных данных — пароль, начатый «/», «?» или «#» (или цифрами
 	// перед ними): url.Parse принимает такую строку, но хвост пароля вместе с
 	// «@» и адресом становится путём, и go-redis цитирует его в отказе

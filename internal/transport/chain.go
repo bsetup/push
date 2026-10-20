@@ -178,8 +178,10 @@ func (s *Server) rejectProtocolV5(w http.ResponseWriter, r *http.Request, log *s
 		return false
 	}
 
+	// Портал с включённым v5 шлёт такие запросы потоком: журнал получает одну
+	// запись на окно по маршруту, метрика — каждый отказ (П3-13).
 	s.metrics.ProtocolV5Rejected()
-	log.Warn("отклонён запрос протокола v5",
+	s.repeats.Log(r.Context(), log, slog.LevelWarn, "v5/"+sp.name, "отклонён запрос протокола v5",
 		slog.String("route", sp.name), slog.String("client", clientKey(client)), slog.String("marker", marker))
 	writeCode(w, protocol.CodeProtocolV5NotSupported)
 	return true

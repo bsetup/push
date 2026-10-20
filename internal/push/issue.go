@@ -102,10 +102,10 @@ func (c *Core) commit(tenantID string, items []item, limit time.Duration) (ids [
 		(errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || ctx.Err() != nil):
 		err = fmt.Errorf("%w: %w", ErrUncertain, err)
 	}
-	if err != nil {
-		return nil, fmt.Errorf("фиксация партии арендатора %q: %w", tenantID, err)
-	}
-	return ids, nil
+	// Ошибка драйвера уходит как есть: операцию и арендатора она называет
+	// сама, а арендатор ещё и атрибут записи — приставка здесь удваивала бы
+	// текст (П6-12).
+	return ids, err
 }
 
 // deliver рассылает зафиксированное сообщение: локальным соединениям, затем
@@ -140,9 +140,11 @@ func (c *Core) forward(env Envelope) {
 	ctx, cancel := opContext(c.busTimeout)
 	defer cancel()
 	if err := c.bus.Publish(ctx, env); err != nil {
+		// Недоступная шина отказывает на каждый конверт: журнал получает одну
+		// запись на окно, метрика — каждый (П6-12).
 		c.metrics.DriverFailed(DriverBus, busOpPublish)
-		c.log.Error("публикация на шину не удалась",
-			slog.String("tenant", env.Tenant), slog.Any("error", err))
+		c.repeats.Log(context.Background(), c.log, slog.LevelError, "bus-publish/"+env.Tenant,
+			"публикация на шину не удалась", slog.String("tenant", env.Tenant), slog.Any("error", err))
 	}
 }
 
@@ -150,7 +152,10 @@ func (c *Core) forward(env Envelope) {
 // разосланы никому.
 func (c *Core) lose(tenantID string, items []item, err error) {
 	if n := c.report(tenantID, items, err, PublishError); n > 0 {
-		c.log.Error("публикация потеряна: mid не выдан",
+		// Недоступное хранилище теряет каждую публикацию: журнал получает одну
+		// запись на окно, метрика publish_total — каждое сообщение (П6-12).
+		c.repeats.Log(context.Background(), c.log, slog.LevelError, "lose/"+tenantID,
+			"публикация потеряна: mid не выдан",
 			slog.String("tenant", tenantID), slog.Int("messages", n), slog.Any("error", err))
 	}
 }
@@ -159,13 +164,14 @@ func (c *Core) lose(tenantID string, items []item, err error) {
 // быть, а живым подписчикам не разосланы.
 func (c *Core) unknown(tenantID string, items []item, err error) {
 	if n := c.report(tenantID, items, err, PublishUnknown); n > 0 {
-		attrs := []any{slog.String("tenant", tenantID), slog.Int("messages", n)}
+		attrs := []slog.Attr{slog.String("tenant", tenantID), slog.Int("messages", n)}
 		if mid := midString(items[0].d.msg); mid != "" {
 			// mid есть только у зафиксированного сообщения, чья рассылка
 			// упала; у партии с неизвестным исходом фиксации его нет.
 			attrs = append(attrs, slog.String("mid", mid))
 		}
-		c.log.Error("публикация не разослана: исход фиксации неизвестен", append(attrs, slog.Any("error", err))...)
+		c.repeats.Log(context.Background(), c.log, slog.LevelError, "unknown/"+tenantID,
+			"публикация не разослана: исход фиксации неизвестен", append(attrs, slog.Any("error", err))...)
 	}
 }
 
@@ -194,7 +200,8 @@ func (c *Core) refuse(tenantID string, g *group, err error) {
 	for range g.drafts {
 		c.metrics.Published(tenantID, PublishOverflow)
 	}
-	c.log.Error("публикация отвергнута до выдачи mid",
+	c.repeats.Log(context.Background(), c.log, slog.LevelError, "refuse/"+tenantID,
+		"публикация отвергнута до выдачи mid",
 		slog.String("tenant", tenantID), slog.Int("messages", len(g.drafts)), slog.Any("error", err))
 }
 

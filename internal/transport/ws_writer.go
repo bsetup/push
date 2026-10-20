@@ -186,7 +186,7 @@ func (w *wsSession) closeReason(r hub.Reason) {
 // в остальных случаях сессию уже закрывает кто-то другой — читатель или отказ, —
 // и второй кадр закрытия писать незачем.
 func (w *wsSession) closeOnContext() {
-	if w.rq.http.Context().Err() == nil {
+	if !shuttingDown(w.rq.http.Context()) {
 		return
 	}
 	w.closeStatus(websocket.StatusGoingAway)

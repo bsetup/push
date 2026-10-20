@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -101,9 +102,23 @@ func acknowledge(w http.ResponseWriter, rq *request, plan *push.Plan) error {
 	if _, err := plan.Run(context.WithoutCancel(rq.http.Context())); err != nil {
 		// Ответ уже ушёл, второго статуса в него не вписать: отказ виден только
 		// в логе (NFR-13).
-		rq.log.Error("публикация не состоялась", slog.Any("error", err))
+		publishFailed(rq.log, err)
 	}
 	return nil
+}
+
+// publishFailed пишет отказ публикации, о котором издатель уже не узнает:
+// ответ ушёл раньше исполнения (ADR-0004) или не предусмотрен вовсе
+// (WebSocket). Отказ исполнения ядро записало в журнал само — одной записью
+// на окно по арендатору (П6-12), — и запрос добавляет к ней только свой
+// request_id на уровне debug; отказ, известный лишь здесь (неразобранный
+// CHANNEL_ID текстовой публикации), — запись уровня error (NFR-13).
+func publishFailed(log *slog.Logger, err error) {
+	if errors.Is(err, push.ErrNotExecuted) {
+		log.Debug("публикация не состоялась", slog.Any("error", err))
+		return
+	}
+	log.Error("публикация не состоялась", slog.Any("error", err))
 }
 
 // senderOf — публичный канал соединения, который сервер подставит в Sender.id

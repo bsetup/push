@@ -375,6 +375,19 @@ func (b *logBuffer) find(msg string) (map[string]any, bool) {
 	return nil, false
 }
 
+// count — число записей с данным msg.
+func (b *logBuffer) count(msg string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := 0
+	for _, rec := range b.records {
+		if rec["msg"] == msg {
+			n++
+		}
+	}
+	return n
+}
+
 func (b *logBuffer) all() []map[string]any {
 	b.mu.Lock()
 	defer b.mu.Unlock()

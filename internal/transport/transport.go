@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"bsetup-push/internal/config"
+	"bsetup-push/internal/logrepeat"
 	"bsetup-push/internal/push"
 	"bsetup-push/internal/tenant"
 )
@@ -122,6 +123,10 @@ type Server struct {
 	// запросов: http.Server.Shutdown перехваченного соединения не видит вовсе
 	// (ADR-0007).
 	sessions *sessions
+
+	// repeats прореживает записи об отказах, которые приходят потоком:
+	// протокол v5 и неканонический путь (logrepeat). Метрики считают каждый.
+	repeats *logrepeat.Repeats
 }
 
 func New(o Options) (*Server, error) {
@@ -143,6 +148,7 @@ func New(o Options) (*Server, error) {
 
 	s := &Server{
 		sessions:       newSessions(),
+		repeats:        logrepeat.New(logrepeat.DefaultWindow, nil),
 		core:           o.Core,
 		tenants:        o.Tenants,
 		paths:          o.Paths,

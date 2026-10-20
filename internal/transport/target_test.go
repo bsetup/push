@@ -2,6 +2,7 @@ package transport
 
 import (
 	"bufio"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -149,6 +150,23 @@ func TestUpgradeOnNonCanonicalTargetGetsRawBadRequest(t *testing.T) {
 	assert.Truef(t, resp.Close, "сервер закрывает соединение после отказа рукопожатия")
 	_, err = conn.Read(make([]byte, 1))
 	assert.ErrorIsf(t, err, io.EOF, "соединение закрыто сервером")
+}
+
+// Сканер перебирает обходы потоком: журнал получает одну запись на окно
+// прореживания, метрика — каждый отказ (шаг 23, тот же механизм, что у П3-13).
+func TestNonCanonicalTargetRefusalsAreThinnedInLogButEachIsCounted(t *testing.T) {
+	spy := &metricsSpy{}
+	h := newFullHarness(t, withMetrics(spy))
+
+	const requests = 20
+	for i := range requests {
+		resp := h.do(post(t, fmt.Sprintf("/bitrix/pub/%d/../rest/", i), ""))
+		require.Equalf(t, http.StatusBadRequest, status(t, resp), "каждый неканонический путь отвергается")
+	}
+
+	assert.Equalf(t, 1, h.logs.count("неканонический путь запроса отклонён"),
+		"%d отказов подряд обязаны дать одну запись в журнале, лог: %v", requests, h.logs.all())
+	assert.Equalf(t, requests, spy.targets(), "метрика обязана считать каждый отказ")
 }
 
 func (m *metricsSpy) targets() int {

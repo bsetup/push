@@ -1,6 +1,7 @@
 package push
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -54,8 +55,11 @@ func (c *Core) ship(env Envelope) {
 	if k.msgs > 0 && (k.msgs+1 > c.busQueueMessages || k.bytes+size > c.busQueueBytes) {
 		queued := k.msgs
 		k.mu.Unlock()
+		// При долгом отказе шины так отбрасывается конверт за конвертом:
+		// журнал получает одну запись на окно, метрика — каждый (П6-12).
 		c.metrics.DriverFailed(DriverBus, busOpPublish)
-		c.log.Error("конверт не отправлен на шину: очередь шины полна",
+		c.repeats.Log(context.Background(), c.log, slog.LevelError, "bus-queue/"+env.Tenant,
+			"конверт не отправлен на шину: очередь шины полна",
 			slog.String("tenant", env.Tenant), slog.String("mid", midString(env.Message)),
 			slog.Int("queued", queued))
 		return

@@ -84,7 +84,7 @@ func (s *Server) writeTimeout(w http.ResponseWriter, rq *request, refs []channel
 	case !cursor.IsZero():
 		// С курсором возвращается переданный mid, и хранилище не опрашивается
 		// повторно (docs/compatibility.md §1.5 п.2).
-	case rq.http.Context().Err() != nil:
+	case shuttingDown(rq.http.Context()):
 		// Контекст мёртв — но ответ всё равно уходит: так выглядит остановка
 		// процесса, где отмена приходит через BaseContext слушателя, а 304
 		// доезжает до клиента. Курсор ему нужен именно тогда: с пустым
@@ -101,6 +101,10 @@ func (s *Server) writeTimeout(w http.ResponseWriter, rq *request, refs []channel
 			break
 		}
 		last = id
+	case rq.http.Context().Err() != nil:
+		// Контекст отменён не остановкой — значит, клиент бросил запрос сам.
+		// Отвечать ему некому, и курсор читать незачем (V1, П4-15).
+		rq.log.Debug("клиент ушёл, не дождавшись ответа long-polling")
 	default:
 		id, err := s.core.LastID(rq.http.Context(), rq.tenant, refs)
 		if err != nil {

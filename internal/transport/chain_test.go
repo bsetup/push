@@ -193,6 +193,26 @@ func TestProtocolV5MarkersRejectedOnEveryRoute(t *testing.T) {
 	}
 }
 
+// Портал с включённым протоколом v5 шлёт такие запросы потоком, и запись на
+// каждый заливала бы журнал (П3-13): он получает одну запись на окно
+// прореживания, а метрика считает каждый отказ (NFR-13).
+func TestProtocolV5RejectionsAreThinnedInLogButEachIsCounted(t *testing.T) {
+	spy := &metricsSpy{}
+	h := newFullHarness(t, withMetrics(spy))
+
+	const requests = 20
+	for range requests {
+		resp := h.do(get(t, "/bitrix/sub/?token=test"))
+		require.Equalf(t, http.StatusBadRequest, resp.StatusCode, "каждый запрос v5 отвергается, а не только первый")
+		require.NoError(t, resp.Body.Close())
+	}
+
+	assert.Equalf(t, 1, h.logs.count("отклонён запрос протокола v5"),
+		"%d отказов подряд обязаны дать одну запись в журнале, лог: %v", requests, h.logs.all())
+	_, v5 := spy.rejections()
+	assert.Equalf(t, requests, v5, "метрика обязана считать каждый отказ, а не прореженные")
+}
+
 // Значение, отличное от «true», признаком v5 не является: разбор строгий, как и
 // у binaryMode (docs/compatibility.md §2.1).
 func TestProtocolV5MarkersAreCompiledStrictly(t *testing.T) {

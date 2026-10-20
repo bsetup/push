@@ -62,7 +62,7 @@ func (c *Core) execute(ctx context.Context, req PublishRequest, cmds []command) 
 		g = newGroup(drafts)
 		if err := c.enqueue(req.Tenant.ID, g, true); err != nil {
 			c.refuse(req.Tenant.ID, g, err)
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ErrNotExecuted, err)
 		}
 	}
 
@@ -86,7 +86,10 @@ func (c *Core) execute(ctx context.Context, req PublishRequest, cmds []command) 
 
 	if g != nil {
 		if err := g.wait(ctx); err != nil {
-			return nil, err
+			if errors.Is(err, errWaitInterrupted) {
+				return nil, err
+			}
+			return nil, fmt.Errorf("%w: %w", ErrNotExecuted, err)
 		}
 	}
 	return out, nil

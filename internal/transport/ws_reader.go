@@ -89,7 +89,7 @@ func (w *wsSession) command(ctx context.Context, data []byte) bool {
 			// Публикация. Отказ издателю не виден нигде, кроме журнала
 			// (ADR-0004): соединение из-за него не рвётся — клиент на нём ещё и
 			// подписан, и разрыв стоил бы ему доставки.
-			w.rq.log.Error("публикация не состоялась", slog.Any("error", err))
+			publishFailed(w.rq.log, err)
 			return true
 		}
 		w.fail(err)

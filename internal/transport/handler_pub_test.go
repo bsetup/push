@@ -743,8 +743,37 @@ func TestBinaryPublishHidesExecutionFailureAfterReceipt(t *testing.T) {
 
 	assert.Equalf(t, http.StatusOK, resp.StatusCode, "приём уже подтверждён, и отказ его не отменяет")
 	assert.Emptyf(t, body(t, resp), "поверх подтверждения приёма отказ не дописывается")
-	_, ok := h.logs.find("публикация не состоялась")
-	assert.Truef(t, ok, "отказ исполнения обязан быть виден в логе, лог: %v", h.logs.all())
+	require.Eventuallyf(t, func() bool {
+		_, ok := h.logs.find("публикация потеряна: mid не выдан")
+		return ok
+	}, wsWait, time.Millisecond, "отказ исполнения обязан быть виден в логе, лог: %v", h.logs.all())
+}
+
+// Отказ исполнения ядро записывает само — одной записью на окно по арендатору
+// (П6-12); обработчик к ней ничего уровнем error не добавляет: иначе каждая
+// публикация при недоступном хранилище давала бы две записи об одном и том же
+// и прореживание в ядре ничего бы не стоило.
+func TestPublishExecutionFailureIsNotLoggedTwice(t *testing.T) {
+	h := newFullHarness(t, func(o *tuning) {
+		o.Store = &brokenStore{Store: memory.NewStore(memory.StoreOptions{})}
+		o.Core = newCore(o)
+	})
+
+	const publications = 5
+	for range publications {
+		resp := h.do(post(t, publishTarget(chanPrivate), `{"n":1}`))
+		require.Equalf(t, http.StatusOK, resp.StatusCode, "приём подтверждается до исполнения")
+		require.NoError(t, resp.Body.Close())
+		resp = h.do(postProto(t, binaryPublishTarget(),
+			incomingBatch(outgoing(`{"n":1}`, 3600, privateReceiver(t, chanPrivate)))))
+		require.Equalf(t, http.StatusOK, resp.StatusCode, "приём подтверждается до исполнения")
+		require.NoError(t, resp.Body.Close())
+	}
+
+	assert.Equalf(t, 1, h.logs.count("публикация потеряна: mid не выдан"),
+		"%d потерь подряд — одна запись ядра на окно, лог: %v", 2*publications, h.logs.all())
+	assert.Zerof(t, h.logs.count("публикация не состоялась"),
+		"обработчик не дублирует запись ядра уровнем выше debug, лог: %v", h.logs.all())
 }
 
 // Разбор заголовка повторяет parseInt(value, 10) оригинала, а не строгий

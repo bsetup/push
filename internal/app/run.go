@@ -197,7 +197,10 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	// секунд — дольше server.shutdown_timeout. Через BaseContext отмена доходит
 	// до каждого запроса: припаркованный опрос отвечает немедленно, а
 	// WebSocket закрывается кодом 1001 (ADR-0007).
-	requests, stopRequests := context.WithCancel(context.Background())
+	// Отмена — с причиной transport.ErrShutdown: по ней транспорт отличает
+	// остановку от клиента, бросившего запрос (V1).
+	requests, cancelRequests := context.WithCancelCause(context.Background())
+	stopRequests := func() { cancelRequests(transport.ErrShutdown) }
 	defer stopRequests()
 
 	servers := make([]*http.Server, 0, len(listeners)+1)

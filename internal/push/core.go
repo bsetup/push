@@ -9,6 +9,7 @@ import (
 
 	"bsetup-push/internal/config"
 	"bsetup-push/internal/hub"
+	"bsetup-push/internal/logrepeat"
 	"bsetup-push/internal/tenant"
 )
 
@@ -106,6 +107,11 @@ type Core struct {
 	metrics     Metrics
 	log         *slog.Logger
 
+	// repeats прореживает записи об отказах, которые при долгой аварии
+	// приходят на каждую публикацию: хранилище, шина, присутствие
+	// (logrepeat, П6-12). Метрики считают каждое событие.
+	repeats *logrepeat.Repeats
+
 	// limiter — ограничитель частоты запросов (FR-36). Живёт в ядре, а не в
 	// транспорте: пороги поарендные, а арендатора знает ядро (NFR-12).
 	limiter *limiter
@@ -137,6 +143,7 @@ func New(o Options) *Core {
 		counters:    o.Counters,
 		metrics:     o.Metrics,
 		log:         o.Logger,
+		repeats:     logrepeat.New(logrepeat.DefaultWindow, nil),
 		limiter:     newLimiter(o.Now),
 
 		lines:         map[string]*line{},

@@ -27,7 +27,8 @@ const defaultRetryBudget = 5 * time.Second
 // курсором не дольше двух сроков операции. Неповторённый остаток не
 // зафиксирован — исход error.
 func (c *Core) retry(tenantID string, items []item, cause error) {
-	c.log.Warn("партия публикаций отказала: повтор по одному",
+	c.repeats.Log(context.Background(), c.log, slog.LevelWarn, "retry/"+tenantID,
+		"партия публикаций отказала: повтор по одному",
 		slog.String("tenant", tenantID), slog.Int("messages", len(items)), slog.Any("error", cause))
 	budget := c.storeTimeout
 	if budget <= 0 {
@@ -37,8 +38,7 @@ func (c *Core) retry(tenantID string, items []item, cause error) {
 	for i, it := range items {
 		left := time.Until(deadline)
 		if left <= 0 {
-			c.lose(tenantID, items[i:],
-				fmt.Errorf("повтор по одному остановлен: бюджет %s исчерпан, последний отказ: %w", budget, cause))
+			c.stopRetry(tenantID, items[i:], fmt.Sprintf("бюджет %s исчерпан", budget), cause)
 			return
 		}
 		limit := left
@@ -52,18 +52,31 @@ func (c *Core) retry(tenantID string, items []item, cause error) {
 		case errors.Is(err, ErrUncertain):
 			c.unknown(tenantID, items[i:i+1], err)
 			reason := "исход фиксации неизвестен, хранилище не отвечает"
-			if errors.Is(err, context.DeadlineExceeded) && !time.Now().Before(deadline) {
-				// Повтор оборвал срок, и бюджет к этому моменту кончился:
-				// остановил его бюджет, а не отказ хранилища посреди срока.
+			if !time.Now().Before(deadline) {
+				// Повтор кончился вместе с бюджетом: его оборвал бюджет, а не
+				// отказ хранилища посреди срока. Судят часы, а не тип ошибки:
+				// go-redis на сроке отдаёт сетевой таймаут сокета, а не
+				// context.DeadlineExceeded.
 				reason = fmt.Sprintf("бюджет %s исчерпан на неизвестном исходе", budget)
 			}
-			if rest := items[i+1:]; len(rest) > 0 {
-				c.lose(tenantID, rest, fmt.Errorf("повтор по одному остановлен: %s: %w", reason, err))
-			}
+			c.stopRetry(tenantID, items[i+1:], reason, err)
 			return
 		default:
 			c.lose(tenantID, items[i:i+1], err)
 			cause = err
 		}
 	}
+}
+
+// stopRetry сообщает об остановке повтора: отдельной записью с причиной —
+// записи о потерях прореживаются по арендатору, и причина остановки среди них
+// терялась бы, — и потерей неповторённого остатка: он не зафиксирован.
+func (c *Core) stopRetry(tenantID string, rest []item, reason string, last error) {
+	if len(rest) == 0 {
+		return
+	}
+	c.repeats.Log(context.Background(), c.log, slog.LevelWarn, "retry-stop/"+tenantID,
+		"повтор по одному остановлен", slog.String("tenant", tenantID), slog.String("reason", reason),
+		slog.Int("messages", len(rest)), slog.Any("error", last))
+	c.lose(tenantID, rest, fmt.Errorf("повтор по одному остановлен: %s", reason))
 }

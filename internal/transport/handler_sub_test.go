@@ -3,9 +3,11 @@ package transport
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,9 +15,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protowire"
 
+	"bsetup-push/internal/backend/memory"
+	"bsetup-push/internal/channel"
 	"bsetup-push/internal/config"
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
+	"bsetup-push/internal/push"
 )
 
 // body читает и закрывает тело ответа.
@@ -274,9 +279,9 @@ func TestSubscribeOnCancelledContextStillCarriesLastMessageID(t *testing.T) {
 	h := newFullHarness(t)
 	last := h.publish(t, chanPrivate, `{"n":1}`, 60)
 
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancelCause(t.Context())
 	r := get(t, subscribeTarget(t, chanPrivate)).WithContext(ctx)
-	cancel()
+	cancel(ErrShutdown)
 
 	resp := h.do(r)
 
@@ -284,6 +289,49 @@ func TestSubscribeOnCancelledContextStillCarriesLastMessageID(t *testing.T) {
 	assert.Equalf(t, last.String(), resp.Header.Get("Last-Message-Id"),
 		"курсор обязан быть настоящим и на ответе вдогонку остановке")
 	require.NoError(t, resp.Body.Close())
+}
+
+// lastIDCounter — хранилище, считающее чтения последнего идентификатора и
+// отказывающее им: по нему видно, сходил ли опрос в хранилище.
+type lastIDCounter struct {
+	push.Store
+	mu    sync.Mutex
+	calls int
+}
+
+func (s *lastIDCounter) LastID(context.Context, string, []channel.Ref) (protocol.MessageID, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls++
+	return protocol.MessageID{}, errors.New("хранилище не ответило")
+}
+
+func (s *lastIDCounter) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calls
+}
+
+// Клиент, бросивший припаркованный опрос, — не остановка процесса: отвечать
+// ему некому, курсор читать незачем, и запись «на остановке» в журнале лгала
+// бы о причине (V1, П4-15). На коде до шага 23 такой обрыв шёл в хранилище за
+// последним mid и при его отказе писал предупреждение об остановке.
+func TestClientLeavingLongPollIsNotTakenForShutdown(t *testing.T) {
+	store := &lastIDCounter{Store: memory.NewStore(memory.StoreOptions{})}
+	h := newFullHarness(t, func(o *tuning) {
+		o.Store = store
+		o.Core = newCore(o)
+	})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	r := get(t, subscribeTarget(t, chanPrivate)).WithContext(ctx)
+	cancel()
+	require.NoError(t, h.do(r).Body.Close())
+
+	assert.Zerof(t, store.count(), "ушедшему клиенту курсор не нужен: хранилище опрашиваться не должно")
+	for _, rec := range h.logs.all() {
+		assert.NotContainsf(t, rec["msg"], "остановк", "обрыв опроса клиентом — не остановка процесса: %v", rec)
+	}
 }
 
 // Завершившийся запрос снимает соединение с учёта: иначе реестр рос бы на

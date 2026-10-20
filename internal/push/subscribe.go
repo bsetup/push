@@ -200,7 +200,9 @@ func (c *Core) touchRefs(ctx context.Context, tenantID string, refs []channel.Re
 // (docs/architecture.md §9).
 func (c *Core) touch(ctx context.Context, tenantID string, refs []channel.Ref) {
 	if err := c.touchRefs(ctx, tenantID, refs); err != nil {
-		c.log.Error("метки присутствия не обновлены",
+		// Недоступный Presence отказывает на каждую подписку: журнал получает
+		// одну запись на окно, метрика отказов драйвера — каждую.
+		c.repeats.Log(ctx, c.log, slog.LevelError, "presence-touch/"+tenantID, "метки присутствия не обновлены",
 			slog.String("tenant", tenantID), slog.Int("channels", len(refs)), slog.Any("error", err))
 	}
 }
