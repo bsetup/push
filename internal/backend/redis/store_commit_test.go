@@ -195,24 +195,50 @@ func TestCommitIssuesLastCounterValueExactly(t *testing.T) {
 	assert.Containsf(t, err.Error(), "BSPUSH-REFUSED", "отказ за пределом — до первой записи: %v", err)
 }
 
+// Ноль — каноническое целое, а не ведущий нуль: счётчик, сброшенный в «0»,
+// выдаёт дальше с единицы.
+func TestCommitAcceptsZeroCounter(t *testing.T) {
+	st := openStress(t, StoreOptions{KeyPrefix: testPrefix(t)})
+	raw := rawClient(t)
+	require.NoError(t, raw.HSet(t.Context(), st.counterKey("portal"), "s", "1000000000", "n", "0").Err())
+
+	ids, err := st.Commit(t.Context(), "portal", []push.Draft{commitDraft("m", commitRef(t, "aa000000000000000000000000000001"))})
+
+	require.NoErrorf(t, err, "счётчик «0» обязан выдавать")
+	assert.Equalf(t, uint64(1), ids[0].Counter(), "за нулём — единица: выдано %s", ids[0])
+}
+
 // Счётчик не целого вида — испорченный счётчик: отказ до первой записи, без
-// единого изменения. tonumber Lua принял бы «1.5» и «1e3», а HINCRBY отказал
-// бы на них уже после записи секунды — посреди скрипта.
+// единого изменения. tonumber Lua принял бы «1.5», «1e3» и «007», а HINCRBY
+// отказал бы на них уже после записи секунды — посреди скрипта: целое Redis
+// разбирает только в каноническом виде, без ведущих нулей. Секунда тоже
+// обязана быть каноническим целым не длиннее десяти цифр: иначе она молча
+// перезаписалась бы часами или дала бы mid длиннее 26 цифр.
 func TestCommitRefusesMalformedCounterBeforeWriting(t *testing.T) {
-	for _, bad := range []string{"1.5", "1e3", "-5", " 7"} {
-		t.Run(bad, func(t *testing.T) {
+	for _, bad := range []map[string]string{
+		{"s": "1000000000", "n": "1.5"},
+		{"s": "1000000000", "n": "1e3"},
+		{"s": "1000000000", "n": "-5"},
+		{"s": "1000000000", "n": " 7"},
+		{"s": "1000000000", "n": "007"},
+		{"s": "1000000000", "n": "00"},
+		{"s": "1.5", "n": "7"},
+		{"s": "01000000000", "n": "7"},
+		{"s": "10000000000", "n": "7"},
+	} {
+		t.Run(bad["s"]+"/"+bad["n"], func(t *testing.T) {
 			st := openStress(t, StoreOptions{KeyPrefix: testPrefix(t)})
 			raw := rawClient(t)
 			key := st.counterKey("portal")
-			require.NoError(t, raw.HSet(t.Context(), key, "s", "1000000000", "n", bad).Err())
+			require.NoError(t, raw.HSet(t.Context(), key, bad).Err())
 
 			_, err := st.Commit(t.Context(), "portal", []push.Draft{commitDraft("m", commitRef(t, "aa000000000000000000000000000001"))})
 
-			require.Errorf(t, err, "испорченный счётчик %q обязан отказывать", bad)
+			require.Errorf(t, err, "испорченный счётчик %v обязан отказывать", bad)
 			assert.Containsf(t, err.Error(), "BSPUSH-REFUSED", "отказ — до первой записи: %v", err)
 			got, err := raw.HGetAll(t.Context(), key).Result()
 			require.NoError(t, err)
-			assert.Equalf(t, map[string]string{"s": "1000000000", "n": bad}, got, "испорченный счётчик остаётся как был")
+			assert.Equalf(t, bad, got, "испорченный счётчик остаётся как был")
 		})
 	}
 }

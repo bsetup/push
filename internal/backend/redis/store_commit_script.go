@@ -36,8 +36,9 @@ import goredis "github.com/redis/go-redis/v9"
 // держит двумя половинами по восемь цифр: сложение половин и перенос точны, и
 // предел шестнадцати цифр (ADR-0020) проверяется точно, а первое значение
 // уходит строкой. Сам счётчик приращает HINCRBY — целым на сервере. Счётчик не
-// целого вида («1.5», «1e3» — tonumber их принял бы, а HINCRBY отказал бы уже
-// после записи секунды) — испорченный счётчик, отказ до первой записи.
+// канонического целого вида («1.5», «1e3», «007» — tonumber их принял бы, а
+// HINCRBY отказал бы уже после записи секунды) — испорченный счётчик, отказ до
+// первой записи.
 const commitSource = `
 local done = redis.call('GET', KEYS[4])
 if done then
@@ -62,6 +63,12 @@ for i = 2, #KEYS do
 	end
 end
 
+-- canonical — целое в каноническом виде Redis: «0» или цифры без ведущего
+-- нуля. Другого вида HINCRBY не примет.
+local function canonical(v)
+	return v == '0' or (v ~= false and string.match(v, '^[1-9]%d*$') ~= nil)
+end
+
 local now = tonumber(ARGV[1])
 if now < 0 then
 	now = tonumber(redis.call('TIME')[1])
@@ -76,8 +83,7 @@ if not last and not count then
 	-- курсоров (П5-06, FR-32).
 	sec, hi, lo = now + 1, 0, 0
 else
-	if not last or not count or not string.match(last, '^%d+$') or not string.match(count, '^%d+$')
-		or #last > 10 or #count > 16 then
+	if not canonical(last) or not canonical(count) or #last > 10 or #count > 16 then
 		return refuse('счётчик испорчен: s=' .. tostring(last) .. ', n=' .. tostring(count))
 	end
 	local digits = string.rep('0', 16 - #count) .. count
