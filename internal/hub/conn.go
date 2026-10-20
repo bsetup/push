@@ -26,6 +26,10 @@ const (
 	// ReasonEvicted — вытеснено лимитом max_conn_per_channel (FR-35): самая
 	// старая связь канала уступает место новой.
 	ReasonEvicted
+	// ReasonResync — подписка на шину восстановилась после разрыва (П4-07,
+	// ADR-0044): конверты за разрыв соединению не пришли, и докачать их
+	// клиент может только переподключившись со своим курсором.
+	ReasonResync
 )
 
 func (r Reason) String() string {
@@ -38,6 +42,8 @@ func (r Reason) String() string {
 		return "буфер писателя переполнен"
 	case ReasonEvicted:
 		return "вытеснено лимитом соединений на канал"
+	case ReasonResync:
+		return "шина восстановлена после разрыва"
 	default:
 		return "неизвестно"
 	}

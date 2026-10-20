@@ -224,6 +224,10 @@ func (c *Core) Consume(ctx context.Context) error {
 			if !ok {
 				return nil
 			}
+			if env.Resync {
+				c.resync()
+				continue
+			}
 			if env.Origin == c.origin {
 				// Собственная публикация: локальным соединениям она уже
 				// доставлена при публикации, и второй раз ушла бы тем же
@@ -233,4 +237,15 @@ func (c *Core) Consume(ctx context.Context) error {
 			c.metrics.Delivered(env.Tenant, c.hub.Broadcast(env.Tenant, env.Rcpt, env.Message))
 		}
 	}
+}
+
+// resync снимает локальные соединения после восстановления подписки на шину:
+// конверты остальных инстансов, опубликованные за разрыв, им не пришли.
+// Клиент WebSocket получает кадр закрытия 1012, припаркованный опрос — ответ
+// 304 со своим курсором; переподключившись с курсором, оба докачивают
+// пропущенное из хранилища (П4-07, ADR-0044).
+func (c *Core) resync() {
+	n := c.hub.Resync()
+	c.log.Warn("подписка на шину восстановлена после разрыва: локальные соединения закрыты, клиенты докачают пропущенное",
+		slog.Int("connections", n))
 }

@@ -151,3 +151,25 @@ func TestOverflowRecordCarriesNoApplicationCode(t *testing.T) {
 	h.Add(tenantA, pair, 1)
 	assert.Containsf(t, out.String(), "code=4029", "у вытеснения прикладной код есть: %s", out.String())
 }
+
+// Восстановление шины после разрыва снимает все соединения процесса — каждое
+// один раз, на всех арендаторах и каналах, — причиной ReasonResync (П4-07,
+// ADR-0044). Записи на каждое соединение нет: о снятии одной записью сообщает
+// приём с шины.
+func TestResyncDropsEveryConnectionOnce(t *testing.T) {
+	var out strings.Builder
+	h := New(Options{Logger: slog.New(slog.NewTextHandler(&out, nil))})
+	conns := []*Conn{
+		h.Add(tenantA, []channel.Ref{privateRef(t, privA), pairRef(t, privB, pubB)}, noLimit),
+		h.Add(tenantA, []channel.Ref{privateRef(t, privA)}, noLimit),
+		h.Add(tenantB, []channel.Ref{privateRef(t, privA)}, noLimit),
+	}
+
+	assert.Equalf(t, len(conns), h.Resync(), "снимаются все соединения, каждое один раз")
+	for i, c := range conns {
+		assert.Equalf(t, ReasonResync, c.Reason(), "соединение %d снято причиной восстановления шины", i)
+	}
+	assert.Zerof(t, h.Channels(), "реестр после снятия пуст")
+	assert.NotContainsf(t, out.String(), "соединение закрыто реестром", "снятие после разрыва шины не пишется на каждое соединение")
+	assert.Zerof(t, h.Resync(), "снимать больше нечего")
+}

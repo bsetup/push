@@ -35,6 +35,16 @@ func (b *Bus) run(ctx context.Context, ps *goredis.PubSub, cause error, stream c
 			}
 			attempt = 0
 			b.log.Info("подписка на шину восстановлена")
+			// Конверты, опубликованные за разрыв, потеряны: у pub/sub нет
+			// хранения. Отметка уходит в поток раньше первого конверта
+			// восстановленной подписки — ядро снимет локальные соединения,
+			// и клиенты докачают пропущенное по курсору (П4-07, ADR-0044).
+			select {
+			case stream <- push.Envelope{Resync: true}:
+			case <-ctx.Done():
+				_ = ps.Close()
+				return
+			}
 		}
 
 		cause = b.receive(ctx, ps, stream)

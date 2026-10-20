@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 	"syscall"
@@ -224,4 +225,50 @@ func TestCloseFailureClassification(t *testing.T) {
 		assert.Falsef(t, peerGone(err), "%v — клиент не уходил", err)
 	}
 	assert.Falsef(t, peerGone(errors.New("что-то иное")), "неизвестный отказ не списывается на клиента")
+}
+
+// Восстановление шины после разрыва закрывает WebSocket кодом 1012 «служба
+// перезапущена» (П4-07, ADR-0044): конверты за разрыв клиенту не пришли, и
+// докачать их он может, только переподключившись со своим курсором. Накопленное
+// в окне при этом не отдаётся: курсор клиента перешагнул бы потерянное.
+func TestWebSocketClosesWithServiceRestartOnBusResync(t *testing.T) {
+	h := newWSHarness(t)
+	c := h.mustDial(t, wsTarget(t, chanPrivate))
+	h.awaitSubscribed(t, 1)
+
+	h.publishFast(t, chanPrivate, `"открывает окно"`)
+	_, _, err := read(t, c)
+	require.NoErrorf(t, err, "первое сообщение уходит сразу")
+	h.publishFast(t, chanPrivate, `"в окне"`)
+	require.Equalf(t, 1, h.core.Hub().Resync(), "соединение стенда обязано сняться")
+
+	_, data, err := read(t, c)
+	assert.Equalf(t, websocket.StatusServiceRestart, websocket.CloseStatus(err),
+		"после восстановления шины соединение закрывается кодом 1012, не отдавая накопленного (%q): %v", data, err)
+}
+
+// Припаркованный опрос на восстановлении шины отвечает как по таймауту — 304
+// со своим курсором: следующий опрос с ним докачает пропущенное за разрыв
+// (П4-07, ADR-0044).
+func TestLongPollAnswersWithCursorOnBusResync(t *testing.T) {
+	h := newFullHarness(t, func(o *tuning) { o.PollTimeout = time.Minute })
+	h.publish(t, chanPrivate, `{"n":1}`, 60)
+	second := h.publish(t, chanPrivate, `{"n":2}`, 60)
+
+	done := make(chan *http.Response, 1)
+	go func() { done <- h.do(get(t, subscribeTarget(t, chanPrivate)+"&mid="+second.String())) }()
+	require.Eventuallyf(t, func() bool { return h.core.Hub().Channels() == 1 }, wsWait, time.Millisecond,
+		"опрос обязан припарковаться")
+
+	h.core.Hub().Resync()
+
+	select {
+	case resp := <-done:
+		defer func() { _ = resp.Body.Close() }()
+		assert.Equalf(t, http.StatusNotModified, resp.StatusCode, "опрос отвечает как по таймауту")
+		assert.Equalf(t, second.String(), resp.Header.Get("Last-Message-Id"),
+			"курсор — переданный клиентом: следующий опрос докачает всё после него")
+	case <-time.After(wsWait):
+		t.Fatal("опрос обязан ответить сразу после восстановления шины")
+	}
 }

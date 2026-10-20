@@ -43,6 +43,12 @@ func (c *Connection) Next(ctx context.Context) (*protocol.Outgoing, hub.Reason) 
 		select {
 		case o := <-c.conn.Out():
 			c.conn.Release(o)
+			if c.conn.Reason() == hub.ReasonResync {
+				// Готовы и сообщение, и снятие, а select выбрал сообщение:
+				// после восстановления шины лежащее в очереди не отдаётся
+				// (см. ветку Done ниже).
+				return nil, hub.ReasonResync
+			}
 			if c.seen(o.Message) {
 				continue
 			}
@@ -55,6 +61,13 @@ func (c *Connection) Next(ctx context.Context) (*protocol.Outgoing, hub.Reason) 
 				// сообщения: связь всё равно занята более новым соединением,
 				// и следующий опрос упрётся в тот же лимит. Само сообщение
 				// сохранено в хранилище и придёт докачкой по mid.
+				return nil, reason
+			}
+			if reason == hub.ReasonResync {
+				// Шина восстановлена после разрыва: опрос отвечает как по
+				// таймауту, со своим курсором, и следующий опрос докачает
+				// пропущенное. Отдай он лежащее в очереди, курсор клиента
+				// перешагнул бы конверты, потерянные за разрыв (ADR-0044).
 				return nil, reason
 			}
 			// Переполнение буфера прикладного кода не имеет: сообщение могло

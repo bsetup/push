@@ -130,3 +130,20 @@ func TestConnectionSkipsSeenMessageInEveryBranch(t *testing.T) {
 		require.Nilf(t, msg, "прогон %d, переполнение: отданное докачкой не уходит второй раз", i)
 	}
 }
+
+// Опрос, снятый восстановлением шины, не отдаёт лежащее в очереди: ответ с
+// ним продвинул бы курсор клиента за конверты, потерянные за разрыв, и
+// следующий опрос их бы уже не докачал (П4-07, ADR-0044).
+func TestConnectionDoesNotHandOutQueuedMessageOnBusResync(t *testing.T) {
+	h := hub.New(hub.Options{Logger: discardLogger()})
+	refs := []channel.Ref{privateRef(t, chanPrivate)}
+	_, conn := subscription(t, h, refs, 0)
+	require.Equalf(t, 1, h.Broadcast("portal", refs, &pb.OutgoingMessage{Body: "после разрыва"}),
+		"сообщение обязано попасть в буфер соединения")
+
+	h.Resync()
+	msg, reason := conn.Next(t.Context())
+
+	assert.Nilf(t, msg, "лежащее в очереди после восстановления шины не отдаётся")
+	assert.Equalf(t, hub.ReasonResync, reason, "причина — восстановление шины")
+}

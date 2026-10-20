@@ -3,6 +3,7 @@ package push
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -279,4 +280,34 @@ func tenantWithLimits(t *testing.T, limits config.Limits) *tenant.Tenant {
 	tn, err := reg.Resolve(t.Context(), "", "")
 	require.NoErrorf(t, err, "единственный арендатор обязан резолвиться")
 	return tn
+}
+
+// Отметка восстановления в потоке шины снимает локальные соединения: конверты
+// остальных инстансов, опубликованные за разрыв, им не пришли и уже не придут —
+// докачать их клиент может, только переподключившись со своим курсором
+// (П4-07, ADR-0044). Конверт после отметки доходит до новых подписок как
+// обычно.
+func TestConsumeResyncDropsLocalConnections(t *testing.T) {
+	bus := newFakeBus()
+	sink := &logSink{}
+	core := newCore(t, Options{Bus: bus, Logger: sink.logger()})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = core.Consume(ctx) }()
+
+	sub, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: []channel.Ref{ref(t, chanPrivate)}})
+	require.NoErrorf(t, err, "подписка обязана пройти")
+
+	bus.stream <- Envelope{Resync: true}
+
+	select {
+	case <-sub.Conn.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("отметка восстановления шины обязана снять локальное соединение")
+	}
+	assert.Equalf(t, hub.ReasonResync, sub.Conn.Reason(), "причина — восстановление шины")
+	require.Eventuallyf(t, func() bool {
+		return strings.Contains(sink.String(), "подписка на шину восстановлена после разрыва")
+	},
+		time.Second, time.Millisecond, "снятие обязано оставить одну запись в журнале: %s", sink.String())
 }

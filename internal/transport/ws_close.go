@@ -32,6 +32,13 @@ func (w *wsSession) closeReason(r hub.Reason) {
 		w.close(code)
 		return
 	}
+	if r == hub.ReasonResync {
+		// Шина восстановлена после разрыва, и конверты за разрыв этому
+		// соединению не пришли: «служба перезапущена» — клиент переподключится
+		// со своим курсором и докачает пропущенное (П4-07, ADR-0044).
+		w.closeFrame(websocket.StatusServiceRestart, "")
+		return
+	}
 	if r == hub.ReasonOverflow {
 		// Буфер писателя переполнен (ADR-0005). Прикладного кода у этого отказа
 		// нет — механизма backpressure у оригинала не было вовсе, — поэтому

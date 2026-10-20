@@ -108,12 +108,22 @@ func TestClusterSurvivesRedisOutage(t *testing.T) {
 		a.publish(t, "после починки")
 		select {
 		case msg := <-connB.Out():
-			return msg.GetBody() == "после починки"
+			connB.Release(msg)
+			return msg.Message.GetBody() == "после починки"
 		case <-time.After(50 * time.Millisecond):
 			return false
 		}
 	}, 10*time.Second, 10*time.Millisecond,
 		"после восстановления связи межинстансная доставка обязана возобновиться сама")
+
+	// Конверты, опубликованные за разрыв, процессу A не пришли: его
+	// локальные соединения сняты, чтобы клиенты докачали пропущенное по
+	// курсору (П4-07, ADR-0044). Соединения B не тронуты: его подписка не
+	// прерывалась.
+	require.Eventuallyf(t, func() bool { return connA.Reason() == hub.ReasonResync }, 10*time.Second, 10*time.Millisecond,
+		"после восстановления подписки локальное соединение процесса A обязано быть снято причиной ReasonResync, сейчас %v",
+		connA.Reason())
+	assert.Equalf(t, hub.ReasonActive, connB.Reason(), "у процесса, чья подписка не прерывалась, соединения живы")
 }
 
 // node — процесс кластера в пределах теста: своё ядро, свой реестр соединений
@@ -224,7 +234,8 @@ func body(t *testing.T, conn *hub.Conn) string {
 	select {
 	case msg, ok := <-conn.Out():
 		require.Truef(t, ok, "соединение закрылось до прихода ожидаемого сообщения")
-		return msg.GetBody()
+		conn.Release(msg)
+		return msg.Message.GetBody()
 	case <-time.After(clusterArrival):
 		t.Fatalf("сообщение не пришло подписчику за %s", clusterArrival)
 		return ""
@@ -236,7 +247,7 @@ func requireNoDelivery(t *testing.T, conn *hub.Conn, why string) {
 	t.Helper()
 	select {
 	case msg := <-conn.Out():
-		t.Fatalf("подписчику доставлено сообщение %q, хотя %s", msg.GetBody(), why)
+		t.Fatalf("подписчику доставлено сообщение %q, хотя %s", msg.Message.GetBody(), why)
 	case <-time.After(clusterSilence):
 	}
 }
