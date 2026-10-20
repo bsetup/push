@@ -129,3 +129,31 @@ func (c *testClock) advance(d time.Duration) {
 	defer c.mu.Unlock()
 	c.at = c.at.Add(d)
 }
+
+// Присутствие на чтение (inspect, ADR-0041) мёртвых записей не вычищает:
+// мёртвыми их признают часы самого читателя, и inspect, запущенный с другой
+// машины с убежавшими часами, иначе стёр бы записи живых инстансов — и из
+// индекса, и сами ключи. Мёртвые по его часам просто не попадают в выдачу.
+func TestReadOnlyPresenceDoesNotForgetProcesses(t *testing.T) {
+	serverClock := &testClock{at: time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)}
+	server, prefix := newTestPresence(t, PresenceOptions{Now: serverClock.now})
+	const uid = "host-1-84213-9f2c7a1b"
+	require.NoErrorf(t, server.PublishStats(t.Context(), push.ProcessStats{UID: uid, PID: 84213}),
+		"публикация записи процесса обязана пройти")
+
+	readerClock := &testClock{at: serverClock.now().Add(time.Hour)}
+	reader, err := NewPresence(PresenceOptions{DSN: requireDSN(t), KeyPrefix: prefix, Now: readerClock.now, ReadOnly: true})
+	require.NoErrorf(t, err, "присутствие на чтение обязано открываться")
+	t.Cleanup(func() { _ = reader.Close() })
+
+	got, err := reader.Processes(t.Context())
+
+	require.NoErrorf(t, err, "чтение списка процессов обязано пройти")
+	assert.Emptyf(t, got, "запись, мёртвая по часам читателя, в выдачу не попадает")
+	members, err := rawClient(t).SMembers(t.Context(), processIndexKey(prefix)).Result()
+	require.NoError(t, err)
+	assert.Equalf(t, []string{uid}, members, "uid остаётся в индексе: чтение ничего не вычищает")
+	exists, err := rawClient(t).Exists(t.Context(), prefix+":proc:"+uid).Result()
+	require.NoError(t, err)
+	assert.Equalf(t, int64(1), exists, "запись процесса остаётся: чтение ничего не удаляет")
+}

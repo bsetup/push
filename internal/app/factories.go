@@ -62,8 +62,10 @@ type driverDeps struct {
 
 	// ReadOnly — драйверы только на чтение: так их открывает inspect
 	// (ADR-0041). Файл SQLite не создаётся, схема не мигрирует, а лишь
-	// сверяется. Драйверы memory и redis флаг не читают: заводить у них
-	// нечего.
+	// сверяется; присутствие sql и redis не вычищает записи процессов. Не
+	// читают флаг хранилище redis — при открытии оно только спрашивает
+	// политику вытеснения — и драйверы memory: в памяти inspect читать и
+	// заводить нечего.
 	ReadOnly bool
 }
 
@@ -144,6 +146,7 @@ var (
 				OnlineDelta:  deps.Limits.OnlineDelta.Duration(),
 				OpTimeout:    cfg.OpTimeout.Duration(),
 				MaxOpenConns: cfg.MaxOpenConns,
+				ReadOnly:     deps.ReadOnly,
 				Logger:       deps.Logger,
 			})
 		},

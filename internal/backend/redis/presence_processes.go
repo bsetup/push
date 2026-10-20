@@ -41,6 +41,9 @@ func (p *Presence) PublishStats(ctx context.Context, s push.ProcessStats) error 
 }
 
 // Processes отдаёт живые записи, вычищая мёртвые прямо на чтении (FR-40).
+// Присутствие на чтение (inspect, ADR-0041) мёртвых не вычищает: мёртвыми их
+// признают его собственные часы, и inspect с убежавшими часами иначе стёр бы
+// записи живых инстансов.
 // Список uid'ов ведётся отдельным множеством, а не ищется по образцу: SCAN по
 // общему с хранилищем инстансу обходил бы всё пространство ключей.
 func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
@@ -76,7 +79,9 @@ func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
 		}
 		out = append(out, s)
 	}
-	p.forget(ctx, index, dead)
+	if !p.readOnly {
+		p.forget(ctx, index, dead)
+	}
 
 	// Порядок — по uid: у выдачи /server-stat/ порядок контрактом не задан, а
 	// устойчивый ответ читать и сравнивать проще, чем случайный.

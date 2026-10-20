@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -214,4 +215,63 @@ address = "127.0.0.1:0"
 
 	require.Zerof(t, code, "inspect -processes обязан завершаться нулём, stderr: %q", errOut.String())
 	assert.Containsf(t, out.String(), "процессы: ", "раздел живых процессов обязан присутствовать: %q", out.String())
+}
+
+// inspect открывает присутствие Redis только на чтение (ADR-0041): записи
+// процессов, мёртвые по его часам, он не вычищает — ни из индекса, ни сами
+// ключи. Иначе inspect с убежавшими часами стирал бы записи живых инстансов.
+func TestInspectKeepsProcessRecordsOnLiveRedis(t *testing.T) {
+	dsn := os.Getenv("TEST_REDIS_DSN")
+	if dsn == "" {
+		t.Skip("TEST_REDIS_DSN не задан: тест требует живого Redis")
+	}
+	uid := "inspect-" + randomChannelID(t)
+	past := func() time.Time { return time.Now().Add(-time.Hour) }
+	server, err := redis.NewPresence(redis.PresenceOptions{DSN: dsn, Now: past})
+	require.NoErrorf(t, err, "реестр присутствия сервера")
+	t.Cleanup(func() { _ = server.Close() })
+	raw := goredis.NewClient(mustRedisOptions(t, dsn))
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_ = raw.SRem(ctx, "bspush:procs", uid).Err()
+		_ = raw.Del(ctx, "bspush:proc:"+uid).Err()
+		_ = raw.Close()
+	})
+	require.NoErrorf(t, server.PublishStats(t.Context(), push.ProcessStats{UID: uid, PID: 1}), "запись процесса час назад")
+	path := writeConfig(t, fmt.Sprintf(`
+[server]
+mode = "cluster"
+[security]
+key = %q
+[store]
+driver = "redis"
+dsn = %q
+[bus]
+driver = "redis"
+dsn = %q
+[presence]
+driver = "redis"
+dsn = %q
+[observability]
+address = "127.0.0.1:0"
+`, cliKey, dsn, dsn, dsn))
+	var out, errOut bytes.Buffer
+
+	code := run([]string{"inspect", "-config", path, "-processes"}, &out, &errOut)
+
+	require.Zerof(t, code, "inspect -processes обязан завершаться нулём, stderr: %q", errOut.String())
+	assert.NotContainsf(t, out.String(), uid, "мёртвая запись в выдачу не попадает: %q", out.String())
+	member, err := raw.SIsMember(t.Context(), "bspush:procs", uid).Result()
+	require.NoError(t, err)
+	assert.Truef(t, member, "uid остаётся в индексе процессов: inspect ничего не вычищает")
+	exists, err := raw.Exists(t.Context(), "bspush:proc:"+uid).Result()
+	require.NoError(t, err)
+	assert.Equalf(t, int64(1), exists, "запись процесса остаётся: inspect ничего не удаляет")
+}
+
+func mustRedisOptions(t *testing.T, dsn string) *goredis.Options {
+	t.Helper()
+	opt, err := goredis.ParseURL(dsn)
+	require.NoErrorf(t, err, "адрес TEST_REDIS_DSN")
+	return opt
 }

@@ -48,6 +48,9 @@ type PresenceOptions struct {
 	// протухание метки иначе проверялось бы двухминутным ожиданием.
 	Now func() time.Time
 
+	// ReadOnly — присутствие только на чтение (inspect, ADR-0041).
+	ReadOnly bool
+
 	Logger *slog.Logger
 }
 
@@ -66,7 +69,9 @@ type Presence struct {
 	// ttl — итоговый срок жизни метки, online_ttl + online_delta.
 	ttl time.Duration
 	now func() time.Time
-	log *slog.Logger
+	// readOnly — присутствие inspect: записи процессов не вычищаются.
+	readOnly bool
+	log      *slog.Logger
 }
 
 func NewPresence(o PresenceOptions) (*Presence, error) {
@@ -77,12 +82,13 @@ func NewPresence(o PresenceOptions) (*Presence, error) {
 	}
 
 	p := &Presence{
-		client: client,
-		pool:   pl,
-		prefix: prefixOr(o.KeyPrefix),
-		ttl:    o.OnlineTTL + o.OnlineDelta,
-		now:    o.Now,
-		log:    o.Logger,
+		client:   client,
+		pool:     pl,
+		prefix:   prefixOr(o.KeyPrefix),
+		ttl:      o.OnlineTTL + o.OnlineDelta,
+		now:      o.Now,
+		readOnly: o.ReadOnly,
+		log:      o.Logger,
 	}
 	if o.OnlineTTL <= 0 {
 		p.ttl = defaultOnlineTTL + o.OnlineDelta
