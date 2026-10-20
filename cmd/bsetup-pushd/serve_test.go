@@ -87,6 +87,7 @@ address = "127.0.0.1:0"
 // 8010–9011 может не быть, а проверяется то, что адрес из окружения доходит
 // до каждого слушателя.
 func TestBitrixEnvPresetWithAddressFromEnvironmentBinds(t *testing.T) {
+	isolateEnvironment(t)
 	addresses := freeAddresses(t, 8)
 	t.Setenv("BSPUSH_SECURITY_KEY", "тестовый-ключ")
 	t.Setenv("BSPUSH_STORE_DSN", filepath.Join(t.TempDir(), "store.db"))
@@ -143,4 +144,20 @@ func freeAddresses(t *testing.T, n int) []string {
 		require.NoError(t, ln.Close())
 	}
 	return out
+}
+
+// isolateEnvironment снимает на время теста все переменные BSPUSH_ и
+// BX_PUSH_SECURITY_KEY окружения разработчика (BSPUSH_LOAD_* нагрузочного
+// сценария и прочие): тест, утверждающий «предупреждений нет», иначе зависел
+// бы от shell, в котором его запустили. t.Setenv запоминает значение и вернёт
+// его на t.Cleanup, а снимает переменную os.Unsetenv.
+func isolateEnvironment(t *testing.T) {
+	t.Helper()
+	for _, kv := range os.Environ() {
+		name, value, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(name, "BSPUSH_") || name == "BX_PUSH_SECURITY_KEY" {
+			t.Setenv(name, value)
+			require.NoErrorf(t, os.Unsetenv(name), "снять переменную %s", name)
+		}
+	}
 }
