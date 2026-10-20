@@ -83,6 +83,10 @@ type wsSession struct {
 	// никому не адресуема.
 	conn *hub.Conn
 
+	// seen — живые сообщения, уже отданные докачкой или курсором клиента
+	// (push.Subscription.Seen): писатель их пропускает (ADR-0039).
+	seen func(*pb.OutgoingMessage) bool
+
 	// sender — публичный канал соединения: сервер подставит его в Sender.id
 	// сообщений, опубликованных этим клиентом (FR-12).
 	sender channel.ID
@@ -125,6 +129,7 @@ func (w *wsSession) serve() {
 	defer w.srv.metrics.ConnectionClosed(TransportWebSocket)
 
 	w.conn = sub.Conn
+	w.seen = sub.Seen
 	w.sender = publicOf(refs)
 	w.replies = make(chan *pb.Response)
 

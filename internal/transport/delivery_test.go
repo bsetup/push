@@ -39,7 +39,59 @@ type hookStore struct {
 	nextHeld   chan struct{}
 	holdAppend chan struct{}
 	appendHeld chan struct{}
+	holdStored chan struct{}
+	storedHeld chan struct{}
+	holdSince  chan struct{}
+	sinceHeld  chan struct{}
 	appended   atomic.Int64
+
+	// lastRefs — каналы последнего вызова LastID.
+	lastRefs []channel.Ref
+}
+
+// gateStored задерживает следующую запись после того, как она легла в
+// историю: докачка её видит, а рассылки ещё не было.
+func (s *hookStore) gateStored() (held <-chan struct{}, release func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	hold, entered := make(chan struct{}), make(chan struct{})
+	s.holdStored, s.storedHeld = hold, entered
+	return entered, sync.OnceFunc(func() { close(hold) })
+}
+
+// gateSince задерживает следующее чтение истории после выборки.
+func (s *hookStore) gateSince() (held <-chan struct{}, release func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	hold, entered := make(chan struct{}), make(chan struct{})
+	s.holdSince, s.sinceHeld = hold, entered
+	return entered, sync.OnceFunc(func() { close(hold) })
+}
+
+func (s *hookStore) Since(ctx context.Context, tenant string, rcpt []channel.Ref, cursor protocol.MessageID) ([]*pb.OutgoingMessage, error) {
+	msgs, err := s.Store.Since(ctx, tenant, rcpt, cursor)
+	s.mu.Lock()
+	hold, entered := s.holdSince, s.sinceHeld
+	s.holdSince, s.sinceHeld = nil, nil
+	s.mu.Unlock()
+	if hold != nil {
+		close(entered)
+		<-hold
+	}
+	return msgs, err
+}
+
+func (s *hookStore) LastID(ctx context.Context, tenant string, rcpt []channel.Ref) (protocol.MessageID, error) {
+	s.mu.Lock()
+	s.lastRefs = slices.Clone(rcpt)
+	s.mu.Unlock()
+	return s.Store.LastID(ctx, tenant, rcpt)
+}
+
+func (s *hookStore) lastIDRefs() []channel.Ref {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastRefs
 }
 
 func newHookStore(l config.Limits) *hookStore {
@@ -88,6 +140,14 @@ func (s *hookStore) Append(ctx context.Context, tenant string, msg *pb.OutgoingM
 	}
 	err := s.Store.Append(ctx, tenant, msg, rcpt)
 	s.appended.Add(1)
+	s.mu.Lock()
+	hold, entered = s.holdStored, s.storedHeld
+	s.holdStored, s.storedHeld = nil, nil
+	s.mu.Unlock()
+	if hold != nil {
+		close(entered)
+		<-hold
+	}
 	return err
 }
 
@@ -240,7 +300,6 @@ func TestWebSocketGetsMessageWhoseWriteIsPending(t *testing.T) {
 // последнего события ответа. Стохастическая: окна П4-01 и П4-02 ловятся не в
 // каждом раунде, поэтому раундов десять.
 func TestLongPollLosesNothingUnderConcurrentPublishers(t *testing.T) {
-	t.Skip("шаг 20: П4-01")
 	for _, storeName := range []string{"memory", "sqlite"} {
 		t.Run(storeName, func(t *testing.T) {
 			h := newFullHarness(t, func(o *tuning) {

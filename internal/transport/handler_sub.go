@@ -61,7 +61,7 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 	waitCtx, cancel := context.WithTimeout(rq.http.Context(), s.pollTimeout)
 	defer cancel()
 
-	msg, reason := newConnection(sub.Conn).Next(waitCtx)
+	msg, reason := newConnection(sub.Conn, sub.Seen).Next(waitCtx)
 	switch {
 	case msg != nil:
 		// Одно сообщение — один ответ: это HTTP-long-poll, а не потоковый
@@ -70,7 +70,9 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 	case reason.Code() != 0:
 		return closedError{reason: reason}
 	default:
-		return s.writeTimeout(w, rq, refs, cursor)
+		// Каналы — соединения, а не запроса: повторы убраны до всех шагов
+		// (ADR-0037), и чтение последнего mid не исключение.
+		return s.writeTimeout(w, rq, sub.Conn.Refs(), cursor)
 	}
 }
 

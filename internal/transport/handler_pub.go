@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/config"
@@ -62,7 +63,7 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 		rq.log.Warn("тело публикации не разбирается как JSON, публикуется как есть",
 			slog.Int("body_bytes", len(body)))
 	}
-	if err := s.publish(rq, string(body)); err != nil {
+	if err := s.publish(rq, nodeString(body)); err != nil {
 		rq.log.Error("публикация не состоялась", slog.Any("error", err))
 	}
 	return nil
@@ -144,4 +145,70 @@ func receiversOf(refs []channel.Ref) []*pb.Receiver {
 		}
 	}
 	return out
+}
+
+// nodeString — тело запроса строкой так же, как его получает оригинал:
+// requestBody.toString() (routing.js:123) декодирует UTF-8 и заменяет каждую
+// максимальную неполную последовательность на U+FFFD (алгоритм декодера
+// WHATWG). Байты не в UTF-8 как есть превращали сообщение в «ядовитое»:
+// protobuf не кодирует такую строку, и хранилища на sqlite и redis его не
+// записывали (П2-06, П5-13). strings.ToValidUTF8 сводит в один U+FFFD весь
+// подряд идущий мусор и с оригиналом расходится: «\xc0\xaf» у Node — два
+// U+FFFD.
+func nodeString(b []byte) string {
+	if utf8.Valid(b) {
+		return string(b)
+	}
+	var out strings.Builder
+	out.Grow(len(b))
+	for len(b) > 0 {
+		r, size := utf8.DecodeRune(b)
+		if r != utf8.RuneError {
+			out.Write(b[:size])
+			b = b[size:]
+			continue
+		}
+		// Честно записанный U+FFFD сюда тоже попадает и выходит собой же:
+		// его три байта — целая последовательность.
+		out.WriteRune(utf8.RuneError)
+		b = b[maximalSubpart(b):]
+	}
+	return out.String()
+}
+
+// maximalSubpart — длина максимальной части неполной последовательности в
+// начале b: ведущий байт и продолжения, допустимые на своих местах (у E0, ED,
+// F0, F4 — суженные границы второго байта). Байт, который не может начинать
+// последовательность, — часть длиной один.
+func maximalSubpart(b []byte) int {
+	lo, hi := byte(0x80), byte(0xBF)
+	need := 0
+	switch lead := b[0]; {
+	case lead >= 0xC2 && lead <= 0xDF:
+		need = 1
+	case lead >= 0xE0 && lead <= 0xEF:
+		need = 2
+		if lead == 0xE0 {
+			lo = 0xA0
+		}
+		if lead == 0xED {
+			hi = 0x9F
+		}
+	case lead >= 0xF0 && lead <= 0xF4:
+		need = 3
+		if lead == 0xF0 {
+			lo = 0x90
+		}
+		if lead == 0xF4 {
+			hi = 0x8F
+		}
+	default:
+		return 1
+	}
+	n := 1
+	for n <= need && n < len(b) && b[n] >= lo && b[n] <= hi {
+		lo, hi = 0x80, 0xBF
+		n++
+	}
+	return n
 }

@@ -71,6 +71,11 @@ func (w *wsSession) write(ctx context.Context, backlog []*pb.OutgoingMessage) {
 			return
 
 		case msg := <-w.conn.Out():
+			if w.seen(msg) {
+				// Живая копия того, что уже ушло докачкой: соединение встало в
+				// реестр раньше чтения истории (ADR-0039).
+				continue
+			}
 			if !send(outgoingResponse([]*pb.OutgoingMessage{msg})) {
 				return
 			}

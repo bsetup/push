@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"bsetup-push/internal/backend/memory"
+	"bsetup-push/internal/backend/sqlite"
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/config"
 	"bsetup-push/internal/protocol"
@@ -847,4 +849,55 @@ func TestMixedBatchAnswersFrameAfterExecution(t *testing.T) {
 
 	assert.Equalf(t, []string{`{"n":1}`}, h.catchUp(t, chanPrivate, cursor),
 		"публикующая часть смешанного батча обязана состояться")
+}
+
+// Тело текстовой публикации, не являющееся UTF-8, становится строкой так же,
+// как у оригинала: requestBody.toString() (routing.js:123) заменяет каждую
+// максимальную неполную последовательность на U+FFFD (алгоритм WHATWG).
+// Векторы сняты с Node: Buffer.from(hex, "hex").toString(). Иначе такое тело
+// было «ядовитым»: memory отдавал его как есть, а sqlite и redis не могли его
+// записать — protobuf не кодирует строку не в UTF-8 (П2-06, П5-13).
+func TestTextPublishReplacesInvalidUTF8LikeNode(t *testing.T) {
+	const r = "�"
+	vectors := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"одиночный байт вне UTF-8", "\xff", r},
+		{"оборванная трёхбайтовая", "\xe2\x82", r},
+		{"оборванная трёхбайтовая перед ASCII", "\xe2\x82A", r + "A"},
+		{"оборванная четырёхбайтовая в конце", "\xf0\x9f\x98", r},
+		{"суррогат", "\xed\xa0\x80", r + r + r},
+		{"избыточная запись", "\xc0\xaf", r + r},
+		{"за пределом U+10FFFF", "\xf4\x90\x80\x80", r + r + r + r},
+		{"хвост после ASCII", "abc\xff", "abc" + r},
+		{"сам U+FFFD остаётся собой", "\xef\xbf\xbd", r},
+		{"U+FFFD рядом с мусором", "\xef\xbf\xbd\xff\xef\xbf\xbd", r + r + r},
+		{"кириллица без изменений", "привет", "привет"},
+	}
+	for _, storeName := range []string{"memory", "sqlite"} {
+		t.Run(storeName, func(t *testing.T) {
+			h := newFullHarness(t, func(o *tuning) {
+				if storeName == "sqlite" {
+					st, err := sqlite.NewStore(t.Context(), filepath.Join(t.TempDir(), "push.db"), sqlite.Options{
+						MessageTTL: o.Limits.MessageTTL.Duration(), ChannelTTL: o.Limits.ChannelTTL.Duration(),
+					})
+					require.NoErrorf(t, err, "хранилище sqlite обязано открываться")
+					t.Cleanup(func() { _ = st.Close() })
+					o.Store = st
+				}
+				o.Core = newCore(o)
+			})
+			for _, v := range vectors {
+				cursor := h.publish(t, chanPrivate, `"опора"`, 3600)
+				r := post(t, publishTarget(chanPrivate), v.in)
+				r.Header.Set("Message-Expiry", "3600")
+				require.NoError(t, h.do(r).Body.Close())
+
+				assert.Equalf(t, []string{v.want}, h.catchUp(t, chanPrivate, cursor),
+					"%s: тело %q обязано храниться и доставляться как строка Node %q", v.name, v.in, v.want)
+			}
+		})
+	}
 }

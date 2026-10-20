@@ -28,11 +28,25 @@ type SubscribeRequest struct {
 // Subscription — результат подписки: накопленное по курсору и живое
 // соединение в реестре. Что с ними делать, решает транспорт: long-polling
 // отдаёт накопленное и закрывается, WebSocket отправляет его и продолжает
-// слушать (docs/compatibility.md §1.5). Соединение регистрируется всегда — как
-// и adapter.add оригинала, вызываемый после отдачи истории.
+// слушать (docs/compatibility.md §1.5). Соединение регистрируется до чтения
+// истории (I2, ADR-0039), поэтому живой поток может принести то, что уже есть
+// в докачке, — такие копии транспорт отбрасывает по Seen.
 type Subscription struct {
 	Backlog []*pb.OutgoingMessage
 	Conn    *hub.Conn
+
+	// seen — mid, которые клиент уже получил или получит докачкой: всё, что
+	// вернула выборка истории, и сам курсор. Ключ — байты mid как есть.
+	seen map[string]struct{}
+}
+
+// Seen сообщает, что живое сообщение клиенту уже отдано: оно было в докачке
+// или это сообщение его курсора. Сравнение — по точному множеству mid, а не
+// «не больше курсора»: в кластере меньший mid с другого инстанса законно
+// приходит позже, и такое правило его потеряло бы (ADR-0039).
+func (s *Subscription) Seen(m *pb.OutgoingMessage) bool {
+	_, ok := s.seen[string(m.GetId())]
+	return ok
 }
 
 // Subscribe подключает соединение к каналам подписки
@@ -57,20 +71,16 @@ func (c *Core) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscripti
 	// каждый канал по разу (П4-08, ADR-0037).
 	refs := uniqueRefs(req.Refs)
 
-	sub := &Subscription{}
+	// Соединение встаёт в реестр раньше, чем читается история (I2,
+	// ADR-0039): сообщение, записанное после выборки, иначе разошлось бы,
+	// пока соединения в реестре ещё нет, и не досталось бы клиенту никак.
+	sub := &Subscription{Conn: c.hub.Add(req.Tenant.ID, refs, limits.MaxConnPerChannel)}
 	if !req.Cursor.IsZero() {
-		start := time.Now()
-		msgs, err := c.store.Since(ctx, req.Tenant.ID, refs, req.Cursor)
-		c.observeStore(StoreOpSince, start, err)
-		if err != nil {
-			// Отказ чтения истории виден клиенту — в отличие от отказа записи
-			// при публикации, о котором издатель не узнаёт (ADR-0004).
-			return nil, fmt.Errorf("%w: арендатор %q, курсор %s: %v", ErrLastMessages, req.Tenant.ID, req.Cursor, err)
+		if err := c.catchUp(ctx, req.Tenant.ID, refs, req.Cursor, sub); err != nil {
+			c.hub.Remove(sub.Conn)
+			return nil, err
 		}
-		sub.Backlog = msgs
 	}
-
-	sub.Conn = c.hub.Add(req.Tenant.ID, refs, limits.MaxConnPerChannel)
 	c.touch(ctx, req.Tenant.ID, refs)
 	return sub, nil
 }

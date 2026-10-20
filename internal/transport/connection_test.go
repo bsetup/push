@@ -18,7 +18,7 @@ import (
 func subscription(t *testing.T, h *hub.Hub, refs []channel.Ref, maxPerChannel int) (*hub.Conn, *Connection) {
 	t.Helper()
 	conn := h.Add("portal", refs, maxPerChannel)
-	return conn, newConnection(conn)
+	return conn, newConnection(conn, nil)
 }
 
 func privateRef(t *testing.T, hexID string) channel.Ref {
@@ -100,4 +100,33 @@ func TestConnectionDeliversPendingMessageOnOverflow(t *testing.T) {
 	// важно, что прикладного кода у переполнения нет ни в одной из них, иначе
 	// клиент получил бы 4029 вместо своего сообщения (ADR-0005).
 	assert.Zerof(t, int(reason.Code()), "прикладного кода у переполнения буфера нет")
+}
+
+// Живая копия сообщения, уже отданного докачкой (ADR-0039), не уходит
+// клиенту ни одной веткой ожидания: ни очередным сообщением, ни остатком
+// буфера на истёкшем контексте или переполнении. Какую из готовых веток
+// выберет select, решает случай, поэтому каждая проверяется шестьдесят четыре
+// раза — пропуск одной ветки виден с вероятностью 1 − 2⁻⁶⁴.
+func TestConnectionSkipsSeenMessageInEveryBranch(t *testing.T) {
+	seen := &pb.OutgoingMessage{Id: []byte("seen"), Body: "уже отдано докачкой"}
+	isSeen := func(m *pb.OutgoingMessage) bool { return string(m.GetId()) == "seen" }
+	refs := []channel.Ref{privateRef(t, chanPrivate)}
+
+	for i := range 64 {
+		h := hub.New(hub.Options{Buffer: 1, Logger: discardLogger()})
+		c := h.Add("portal", refs, 0)
+		conn := newConnection(c, isSeen)
+		h.Broadcast("portal", refs, seen)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		msg, _ := conn.Next(ctx)
+		require.Nilf(t, msg, "прогон %d, истёкший контекст: отданное докачкой не уходит второй раз", i)
+
+		h.Broadcast("portal", refs, seen)
+		h.Broadcast("portal", refs, &pb.OutgoingMessage{Body: "переполнение"})
+		require.Equalf(t, hub.ReasonOverflow, c.Reason(), "второе сообщение при буфере в одно закрывает соединение")
+		msg, _ = conn.Next(t.Context())
+		require.Nilf(t, msg, "прогон %d, переполнение: отданное докачкой не уходит второй раз", i)
+	}
 }

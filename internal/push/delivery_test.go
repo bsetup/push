@@ -41,6 +41,30 @@ type historyStore struct {
 	nextHeld   chan struct{}
 	holdAppend chan struct{}
 	appendHeld chan struct{}
+	holdStored chan struct{}
+	storedHeld chan struct{}
+	holdSince  chan struct{}
+	sinceHeld  chan struct{}
+}
+
+// gateStored задерживает следующую запись уже после того, как она легла в
+// историю: сообщение видно докачке, а рассылки ещё не было.
+func (s *historyStore) gateStored() (held <-chan struct{}, release func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	hold, entered := make(chan struct{}), make(chan struct{})
+	s.holdStored, s.storedHeld = hold, entered
+	return entered, sync.OnceFunc(func() { close(hold) })
+}
+
+// gateSince задерживает следующее чтение истории после того, как выборка
+// сделана: всё, что запишется за время задержки, в неё уже не попадёт.
+func (s *historyStore) gateSince() (held <-chan struct{}, release func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	hold, entered := make(chan struct{}), make(chan struct{})
+	s.holdSince, s.sinceHeld = hold, entered
+	return entered, sync.OnceFunc(func() { close(hold) })
 }
 
 // gateNextID задерживает следующий NextID сразу после выдачи mid: held
@@ -91,12 +115,31 @@ func (s *historyStore) Append(_ context.Context, _ string, msg *pb.OutgoingMessa
 		return err
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.stored = append(s.stored, storedMessage{id: id, msg: msg, rcpt: slices.Clone(rcpt)})
+	hold, entered = s.holdStored, s.storedHeld
+	s.holdStored, s.storedHeld = nil, nil
+	s.mu.Unlock()
+	if hold != nil {
+		close(entered)
+		<-hold
+	}
 	return nil
 }
 
 func (s *historyStore) Since(_ context.Context, _ string, refs []channel.Ref, cursor protocol.MessageID) ([]*pb.OutgoingMessage, error) {
+	out := s.since(refs, cursor)
+	s.mu.Lock()
+	hold, entered := s.holdSince, s.sinceHeld
+	s.holdSince, s.sinceHeld = nil, nil
+	s.mu.Unlock()
+	if hold != nil {
+		close(entered)
+		<-hold
+	}
+	return out, nil
+}
+
+func (s *historyStore) since(refs []channel.Ref, cursor protocol.MessageID) []*pb.OutgoingMessage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var found []storedMessage
@@ -110,7 +153,7 @@ func (s *historyStore) Since(_ context.Context, _ string, refs []channel.Ref, cu
 	for _, m := range found {
 		out = append(out, m.msg)
 	}
-	return out, nil
+	return out
 }
 
 func (s *historyStore) LastID(_ context.Context, _ string, refs []channel.Ref) (protocol.MessageID, error) {
@@ -158,7 +201,13 @@ type deliveryRig struct {
 func newDeliveryRig(t *testing.T) *deliveryRig {
 	t.Helper()
 	st := &historyStore{}
-	return &deliveryRig{core: newCore(t, Options{Store: st}), store: st, refs: []channel.Ref{ref(t, chanPrivate)}}
+	return &deliveryRig{core: newCore(t, Options{Store: st}), store: st, refs: deliveryRefs(t)}
+}
+
+// deliveryRefs — подписка на приватный канал, в который публикует rig.
+func deliveryRefs(t *testing.T) []channel.Ref {
+	t.Helper()
+	return []channel.Ref{ref(t, chanPrivate)}
 }
 
 // publish — публикация так, как её делает PHP-модуль на доверенном маршруте:
