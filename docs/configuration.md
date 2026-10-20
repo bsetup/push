@@ -74,8 +74,10 @@ WebSocket-сообщений — 400 мс; пол для кодов закрыт
 mode = "standalone"
 instance_suffix = ""
 read_header_timeout = "5s"
+read_body_timeout = "30s"
 idle_timeout = "120s"
 max_header_bytes = 1048576
+max_buffer_bytes = 1048576
 shutdown_delay = "5s"
 shutdown_timeout = "30s"
 
@@ -171,8 +173,10 @@ pprof_enabled = false
 mode = "single"
 instance_suffix = ""
 read_header_timeout = "5s"
+read_body_timeout = "30s"
 idle_timeout = "120s"
 max_header_bytes = 1048576
+max_buffer_bytes = 1048576
 shutdown_delay = "5s"
 shutdown_timeout = "30s"
 
@@ -268,8 +272,10 @@ Presence уже развёрнут ради последующего перех�
 mode = "cluster"
 instance_suffix = "" # пусто не значит "без суффикса" — случайный суффикс генерируется всегда (ADR-0019); это поле лишь добавляет к нему читаемую метку
 read_header_timeout = "5s"
+read_body_timeout = "30s"
 idle_timeout = "120s"
 max_header_bytes = 1048576
+max_buffer_bytes = 1048576
 shutdown_delay = "5s"
 shutdown_timeout = "30s"
 
@@ -422,8 +428,10 @@ pprof_enabled = false
 mode = "standalone"
 instance_suffix = ""
 read_header_timeout = "5s"
+read_body_timeout = "30s"
 idle_timeout = "120s"
 max_header_bytes = 1048576
+max_buffer_bytes = 1048576
 shutdown_delay = "5s"
 shutdown_timeout = "30s"
 
@@ -542,6 +550,8 @@ nginx, а не клиента.
 | `server.read_header_timeout` | duration | `"5s"` | `BSPUSH_SERVER_READ_HEADER_TIMEOUT` | `http.Server.ReadHeaderTimeout` на каждом слушателе |
 | `server.idle_timeout` | duration | `"120s"` | `BSPUSH_SERVER_IDLE_TIMEOUT` | `http.Server.IdleTimeout` |
 | `server.max_header_bytes` | целое (байты) | `1048576` | `BSPUSH_SERVER_MAX_HEADER_BYTES` | `http.Server.MaxHeaderBytes` |
+| `server.read_body_timeout` | duration | `"30s"` | `BSPUSH_SERVER_READ_BODY_TIMEOUT` | срок чтения тела запроса — публикации `POST /pub/` и команд `POST /rest/` — от конца заголовков; тело, не дочитанное в срок, — ответ `408` и закрытие соединения. `http.Server.ReadTimeout` для этого не годится: он обрывал бы и долгие опросы, и WebSocket (П3-07) |
+| `server.max_buffer_bytes` | целое (байты) | `1048576` | `BSPUSH_SERVER_MAX_BUFFER_BYTES` | предел буфера писателя одного соединения: сообщения в очереди, накопленные окном коалесцирования WebSocket и кадр в записи. Переполнение закрывает соединение сразу — клиент переподключится и докачает по `mid` ([ADR-0005](adr/0005-slow-client.md), [ADR-0043](adr/0043-writer-buffer-in-bytes.md)); пустой буфер принимает и сообщение крупнее предела. Не меньше `limits.max_payload` и `max_payload` каждого `[[tenant]]`, не больше 1 ГиБ. Память процесса на медленных клиентах — не больше их числа, умноженного на этот предел (`deployment.md` §2.3) |
 | `server.shutdown_delay` | duration | `"5s"` | `BSPUSH_SERVER_SHUTDOWN_DELAY` | пауза между рассылкой `SERVER_RESTART` и закрытием WebSocket кодом `1001` (ADR-0007). Выдерживается, только если предупреждение кому-то ушло: слушатели подписки к этому моменту закрыты, и новым подписчикам взяться неоткуда; слушатели с маршрутом `pub` в паузе принимают публикации (ADR-0042) |
 | `server.shutdown_timeout` | duration | `"30s"` | `BSPUSH_SERVER_SHUTDOWN_TIMEOUT` | сколько остановка по `SIGTERM` ждёт сверх паузы: начатые запросы, WebSocket-сессии, конвейеры публикаций, фоновые циклы и закрытие драйверов — всё в общем сроке `shutdown_delay` + `shutdown_timeout`, затем выход (ADR-0042). Второй `SIGTERM` во время остановки завершает процесс сразу |
 
@@ -878,6 +888,7 @@ SQLite он не передаётся: `1` — проверять файл лю�
 | `listener[].tls` задан частично (только `cert_file` или только `key_file`) | TLS требует оба файла сразу |
 | пара `listener[].tls` не загружается: файла нет, он не читается или сертификат не от этого ключа | слушатель отвергал бы каждое соединение. Проверка идёт при каждом разборе конфигурации — в `config`, `serve` и `inspect` — и читает файлы тем пользователем, которым запущена подкоманда: оператор не от root и не от пользователя сервиса получит отказ из-за ключа с правами `0600` и в `config`, и в `inspect` |
 | `server.mode = "cluster"` и `presence.driver = "sql"` с путём к файлу вместо сетевого адреса | путь к файлу — это база SQLite, у каждого узла своя, и разделяемого состояния в ней нет |
+| `server.max_buffer_bytes` меньше `limits.max_payload` или `max_payload` какого-либо `[[tenant]]`, либо больше 1 ГиБ | сообщение предельного размера переполняло бы буфер писателя рядом с любым другим, и соединение закрывалось бы на ровном месте ([ADR-0043](adr/0043-writer-buffer-in-bytes.md)); потолок ловит опечатку лишним нулём |
 | `limits.max_payload` или `tenant[].limits.max_payload` больше 16 МиБ (16777216) | сообщение такого размера не примет хранилище: тело запроса становится строкой таблицы или значением ключа (П5-13) |
 | `limits.max_channels_per_request` или `tenant[].limits.max_channels_per_request` больше 1000 | подписку такой длины не отметит в присутствии SQL-драйвер: отметка — один запрос с плейсхолдером на каждое значение метки, а предел плейсхолдеров у SQLite — 32 766 (П3-12, ADR-0037) |
 | `[[tenant]]` с пустым `id` | идентификатор входит в ключи хранилища и первичные ключи таблиц (FR-43) — пустым он быть не может |
@@ -889,7 +900,7 @@ SQLite он не передаётся: `1` — проверять файл лю�
 | два ключа `[paths]` с одним значением | маршруты стали бы неразличимы для роутера |
 | ноль или отрицательное значение `limits.max_payload`, `max_messages_per_request`, `max_channels_per_request`, `max_conn_per_channel` — общих или арендатора | ноль не означает «без предела»: нулевой `max_payload` выключал предел тела, остальные отвергали бы каждый запрос (П8-02) |
 | `message_ttl`, `channel_ttl`, `online_ttl` меньше секунды; `online_delta` не больше нуля; отрицательный порог `rate_limit_*` | срок в протоколе считается целыми секундами, и потолок в ноль секунд не ограничивал бы ничего; нулевую добавку драйверы присутствия подменяли бы умолчанием. Ноль порога частоты — умолчание ограничителя |
-| не больше нуля: `server.read_header_timeout`, `server.idle_timeout`, `server.shutdown_timeout`, `server.max_header_bytes`, `*.op_timeout`, `*.max_open_conns`; отрицательный `server.shutdown_delay` | нулевой срок у `net/http` значит «без срока», у драйвера — подмену умолчанием: записанное число молча не действовало бы |
+| не больше нуля: `server.read_header_timeout`, `server.read_body_timeout`, `server.idle_timeout`, `server.shutdown_timeout`, `server.max_header_bytes`, `server.max_buffer_bytes`, `*.op_timeout`, `*.max_open_conns`; отрицательный `server.shutdown_delay` | нулевой срок у `net/http` значит «без срока», у драйвера — подмену умолчанием: записанное число молча не действовало бы |
 | `server.instance_suffix` не из латинских букв, цифр, `.`, `_`, `-` либо длиннее 32 символов | суффикс входит в uid процесса — в `/server-stat/`, ключи Redis и строку таблицы процессов (ADR-0019) |
 | значение вне списка допустимых у `server.mode`, `store.driver`, `bus.driver`, `presence.driver`, `security.algo`, `log.level`, `log.format`, `tenants.source` | опечатка в перечислимом ключе; допустимые значения перечислены в §5 |
 | запись в `security.trusted_proxies` или `observability.pprof_allow`, не разбираемая как CIDR | сопоставление идёт сетями, а не подстрокой (NFR-20, `ADR-0015`) — неразбираемая запись молча не работала бы |

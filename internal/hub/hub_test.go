@@ -182,8 +182,9 @@ func body(i int) string { return fmt.Sprintf("сообщение %d", i) }
 func next(t *testing.T, c *Conn) *pb.OutgoingMessage {
 	t.Helper()
 	select {
-	case msg := <-c.Out():
-		return msg
+	case o := <-c.Out():
+		c.Release(o)
+		return o.Message
 	case <-c.Done():
 		t.Fatalf("соединение закрыто (%v) вместо доставки сообщения", c.Reason())
 		return nil
@@ -199,8 +200,8 @@ func next(t *testing.T, c *Conn) *pb.OutgoingMessage {
 func assertNothing(t *testing.T, c *Conn) {
 	t.Helper()
 	select {
-	case msg := <-c.Out():
-		t.Fatalf("соединение получило чужое сообщение %q", msg.GetBody())
+	case o := <-c.Out():
+		t.Fatalf("соединение получило чужое сообщение %q", o.Message.GetBody())
 	case <-time.After(50 * time.Millisecond):
 	}
 }

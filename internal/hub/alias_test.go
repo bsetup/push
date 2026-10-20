@@ -139,7 +139,7 @@ func TestAliasIsDeclaredBeforeConnectionJoinsChannel(t *testing.T) {
 	// буфере, а next выбирает между Out и Done случайно. Рассылка синхронна —
 	// сообщение уже в буфере или его нет вовсе.
 	require.Lenf(t, third.Out(), 1, "сообщение обязано лежать в буфере соединения, зарегистрированного в окне")
-	assert.Equalf(t, "в окне регистрации", (<-third.Out()).GetBody(), "до соединения, зарегистрированного в окне, обязано дойти именно это сообщение")
+	assert.Equalf(t, "в окне регистрации", (<-third.Out()).Message.GetBody(), "до соединения, зарегистрированного в окне, обязано дойти именно это сообщение")
 	assert.Equalf(t, ReasonEvicted, third.Reason(), "лимит в одну связь обязан вытеснить более старое соединение, когда новое встанет в список")
 	assertAliasDelivers(t, h, fresh)
 }

@@ -107,8 +107,10 @@ func bindings(c *Config) []binding {
 		{envName("server", "mode"), str(&c.Server.Mode)},
 		{envName("server", "instance_suffix"), str(&c.Server.InstanceSuffix)},
 		{envName("server", "read_header_timeout"), duration(&c.Server.ReadHeaderTimeout)},
+		{envName("server", "read_body_timeout"), duration(&c.Server.ReadBodyTimeout)},
 		{envName("server", "idle_timeout"), duration(&c.Server.IdleTimeout)},
 		{envName("server", "max_header_bytes"), integer(&c.Server.MaxHeaderBytes)},
+		{envName("server", "max_buffer_bytes"), integer(&c.Server.MaxBufferBytes)},
 		{envName("server", "shutdown_delay"), duration(&c.Server.ShutdownDelay)},
 		{envName("server", "shutdown_timeout"), duration(&c.Server.ShutdownTimeout)},
 

@@ -74,15 +74,16 @@ func ackReceipt(w http.ResponseWriter, log *slog.Logger) {
 	}
 }
 
-// writeFrame отдаёт кадр protobuf. Заголовки те же, что у текстового ответа,
-// кроме типа тела: разрешающий заголовок CORS стоит на каждом ответе (§2.3).
-// Content-Length здесь не объявляется — тело уходит одной записью, и net/http
-// посчитает длину сам.
-func writeFrame(w http.ResponseWriter, status int, body []byte) {
+// writeFrame отдаёт кадр protobuf со статусом 200: отказы уходят текстом
+// (writeCode). Заголовки те же, что у текстового ответа, кроме типа тела:
+// разрешающий заголовок CORS стоит на каждом ответе (§2.3). Content-Length
+// здесь не объявляется — тело уходит одной записью, и net/http посчитает длину
+// сам.
+func writeFrame(w http.ResponseWriter, body []byte) {
 	h := w.Header()
 	h.Set(headerContentType, contentTypeBinary)
 	h.Set(headerAllowOrigin, allowOriginAny)
-	w.WriteHeader(status)
+	w.WriteHeader(http.StatusOK)
 	if len(body) > 0 {
 		_, _ = w.Write(body)
 	}
@@ -106,7 +107,7 @@ func writeResponse(w http.ResponseWriter, rq *request, resp *pb.Response) error 
 			// целым (NFR-12, NFR-13).
 			return err
 		}
-		writeFrame(w, http.StatusOK, data)
+		writeFrame(w, data)
 		return nil
 	}
 

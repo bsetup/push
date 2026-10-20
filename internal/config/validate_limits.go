@@ -28,6 +28,11 @@ const maxPayloadCeiling = 16 << 20
 // контрактного набора Presence: драйвер обязан принимать список такой длины.
 const MaxChannelsPerListCeiling = 1000
 
+// maxBufferCeiling — потолок server.max_buffer_bytes: гигабайт на одно
+// соединение. Предел ловит опечатку лишним нулём — тысяча медленных клиентов с
+// таким буфером уже съедает терабайт.
+const maxBufferCeiling = 1 << 30
+
 // instanceSuffixGrammar — допустимый server.instance_suffix: суффикс входит в
 // uid процесса, а uid — в /server-stat/, в ключи Redis и в строку таблицы
 // процессов (ADR-0019), и пробел, «/» или перевод строки там неуместны.
@@ -49,11 +54,40 @@ func (c Config) checkServer(add reporter) {
 	if s.MaxHeaderBytes <= 0 {
 		add("server.max_header_bytes = %d: предел заголовков обязан быть больше нуля", s.MaxHeaderBytes)
 	}
+	positive(add, "server.read_body_timeout", s.ReadBodyTimeout)
+	c.checkWriterBuffer(add)
 	// Интервал читает только цикл перечитывания таблицы арендаторов, а
 	// time.NewTicker с неположительным периодом паникует (П8-01).
 	if c.Tenants.Source != TenantSourceConfig && c.Tenants.ReloadInterval <= 0 {
 		add("tenants.reload_interval = %s при tenants.source = %q: период опроса таблицы арендаторов обязан быть больше нуля",
 			c.Tenants.ReloadInterval, c.Tenants.Source)
+	}
+}
+
+// checkWriterBuffer проверяет предел буфера писателя (П7-03, ADR-0043). Буфер
+// не меньше предела тела — общего и каждого арендатора: в меньший сообщение
+// предельного размера не помещалось бы рядом ни с одним другим, и соединение
+// закрывалось бы переполнением на ровном месте. Арендатор, унаследовавший
+// общий предел, не повторяет отказ общего.
+func (c Config) checkWriterBuffer(add reporter) {
+	size := c.Server.MaxBufferBytes
+	switch {
+	case size <= 0:
+		add("server.max_buffer_bytes = %d: предел буфера писателя обязан быть больше нуля — ноль не означает «без предела»", size)
+		return
+	case size > maxBufferCeiling:
+		add("server.max_buffer_bytes = %d больше потолка %d (1 ГиБ на соединение)", size, maxBufferCeiling)
+		return
+	}
+	if c.Limits.MaxPayload > size {
+		add("server.max_buffer_bytes = %d меньше limits.max_payload = %d: сообщение предельного размера "+
+			"переполняло бы буфер писателя рядом с любым другим", size, c.Limits.MaxPayload)
+	}
+	for i, t := range c.TenantList {
+		if t.Limits.MaxPayload > size && t.Limits.MaxPayload != c.Limits.MaxPayload {
+			add("server.max_buffer_bytes = %d меньше tenant[%d].limits.max_payload = %d: сообщение предельного "+
+				"размера переполняло бы буфер писателя рядом с любым другим", size, i, t.Limits.MaxPayload)
+		}
 	}
 }
 

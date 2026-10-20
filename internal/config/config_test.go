@@ -39,6 +39,8 @@ func TestParseEmptyFileYieldsDocumentedDefaults(t *testing.T) {
 	assert.Equalf(t, 1048576, cfg.Server.MaxHeaderBytes, "server.max_header_bytes")
 	assert.Equalf(t, 5*time.Second, cfg.Server.ShutdownDelay.Duration(), "server.shutdown_delay")
 	assert.Equalf(t, 30*time.Second, cfg.Server.ShutdownTimeout.Duration(), "server.shutdown_timeout")
+	assert.Equalf(t, 30*time.Second, cfg.Server.ReadBodyTimeout.Duration(), "server.read_body_timeout")
+	assert.Equalf(t, 1048576, cfg.Server.MaxBufferBytes, "server.max_buffer_bytes")
 
 	assert.Equalf(t, "/bitrix/sub/", cfg.Paths.Sub, "paths.sub")
 	assert.Equalf(t, "/bitrix/subws/", cfg.Paths.SubWS, "paths.subws")

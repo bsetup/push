@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -26,6 +27,15 @@ func (w *wsSession) read(ctx context.Context) {
 	for {
 		typ, data, err := w.sock.Read(context.WithoutCancel(ctx))
 		if err != nil {
+			if errors.Is(err, websocket.ErrMessageTooBig) {
+				// Кадр клиента сверх max_payload: библиотека уже закрыла
+				// соединение кодом 1009. Это отказ клиента, видимый
+				// эксплуатанту, — warn и счётчик, а не debug (П6-15).
+				w.srv.metrics.WebSocketFailed(wsOpTooBig)
+				w.rq.log.Warn("кадр клиента больше предела: соединение закрыто кодом 1009",
+					slog.Int("limit", w.srv.core.MaxPayload(w.rq.tenant)))
+				return
+			}
 			// Клиент ушёл, связь оборвалась или соединение закрыто нами же —
 			// это конец сессии, а не отказ (NFR-13: причина в журнале есть).
 			w.rq.log.Debug("чтение соединения прекращено", slog.Any("error", err))
@@ -58,6 +68,7 @@ func (w *wsSession) command(ctx context.Context, data []byte) bool {
 		return false
 	}
 	w.srv.countBatch(batch)
+	warnNotJSON(w.rq.log, batch)
 
 	plan, err := w.srv.core.Prepare(push.PublishRequest{
 		Tenant: w.rq.tenant,

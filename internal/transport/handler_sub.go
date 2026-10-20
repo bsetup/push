@@ -61,12 +61,12 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 	waitCtx, cancel := context.WithTimeout(rq.http.Context(), s.pollTimeout)
 	defer cancel()
 
-	msg, reason := newConnection(sub.Conn, sub.Seen).Next(waitCtx)
+	o, reason := newConnection(sub.Conn, sub.Seen).Next(waitCtx)
 	switch {
-	case msg != nil:
+	case o != nil:
 		// Одно сообщение — один ответ: это HTTP-long-poll, а не потоковый
 		// ответ (docs/compatibility.md §1.5 п.3).
-		return s.writeMessages(w, rq, []*pb.OutgoingMessage{msg})
+		return s.writeLive(w, rq, o)
 	case reason.Code() != 0:
 		return closedError{reason: reason}
 	default:
@@ -122,6 +122,25 @@ func (s *Server) writeTimeout(w http.ResponseWriter, rq *request, refs []channel
 	return nil
 }
 
+// writeLive отдаёт живое сообщение его кадром, закодированным один раз на
+// сообщение и общим для всех получателей (П7-02). Кадра нет — сообщение с
+// неразбираемым mid — ответ собирается обычным путём, который об этом пишет.
+func (s *Server) writeLive(w http.ResponseWriter, rq *request, o *protocol.Outgoing) error {
+	id, idErr := protocol.MessageIDFromBytes(o.Message.GetId())
+	if binaryMode(rq.http) {
+		if frame, err := o.Frame(); err == nil && idErr == nil {
+			setLastMessageID(w.Header(), id)
+			writeFrame(w, frame)
+			return nil
+		}
+	} else if frame, err := o.Legacy(); err == nil {
+		setLastMessageID(w.Header(), id)
+		writeText(w, http.StatusOK, string(frame))
+		return nil
+	}
+	return s.writeMessages(w, rq, []*pb.OutgoingMessage{o.Message})
+}
+
 // writeMessages отдаёт сообщения в том формате, который выбран при подписке:
 // кадр ResponseBatch в binaryMode и легаси-текстовый поток иначе (FR-21, FR-22).
 func (s *Server) writeMessages(w http.ResponseWriter, rq *request, msgs []*pb.OutgoingMessage) error {
@@ -146,7 +165,7 @@ func (s *Server) writeBatch(w http.ResponseWriter, rq *request, msgs []*pb.Outgo
 	}
 
 	setLastMessageID(w.Header(), lastMessageID(msgs, rq.log))
-	writeFrame(w, http.StatusOK, data)
+	writeFrame(w, data)
 	return nil
 }
 
@@ -178,7 +197,7 @@ func legacyStream(msgs []*pb.OutgoingMessage, log *slog.Logger) (string, protoco
 			last = id
 		}
 	}
-	return protocol.LegacyEncoder{Log: log}.Encode(stream...), last
+	return protocol.LegacyEncoder{}.Encode(stream...), last
 }
 
 // lastMessageID — курсор следующего запроса: наибольший разобранный

@@ -2,11 +2,7 @@ package transport
 
 import (
 	"context"
-	"log/slog"
-	"strings"
 	"time"
-
-	"github.com/coder/websocket"
 
 	"bsetup-push/internal/hub"
 	"bsetup-push/internal/protocol"
@@ -19,33 +15,86 @@ import (
 // этой величины, а не на настройку эксплуатанта.
 const defaultBatchWindow = 400 * time.Millisecond
 
+// pendingItem — то, что ждёт отдачи в окне коалесцирования: исходящее
+// сообщение рассылки или ответ команды клиента. Писатель у соединения один, а
+// источников два (ADR-0005).
+type pendingItem struct {
+	out   *protocol.Outgoing
+	reply *pb.Response
+}
+
+// size — цена элемента в окне: у сообщения — его цена в буфере писателя, у
+// ответа команды — размер кадра.
+func (it pendingItem) size() int64 {
+	if it.out != nil {
+		return it.out.Size()
+	}
+	return int64(protoSize(it.reply))
+}
+
 // write — единственная горутина-писатель соединения (ADR-0005, NFR-25).
 // Правило окна повторяет оригинал (websocket.js:34-92): первый ответ уходит
 // немедленно и открывает окно, всё пришедшее за окно копится и уходит одним
 // кадром по его истечении, после чего окно закрывается — следующий ответ снова
 // уходит немедленно.
+//
+// Накопленное в окне ограничено (П7-06): дойдя до половины буфера писателя,
+// оно уходит кадром раньше конца окна, а окно продолжается. Сообщение
+// занимает буфер писателя (hub.Conn.Release) до тех пор, пока его кадр не
+// записан: очередь, окно и запись делят один предел (ADR-0043).
 func (w *wsSession) write(ctx context.Context, backlog []*pb.OutgoingMessage) {
 	var (
-		pending []*pb.Response
+		pending []pendingItem
+		held    int64
 		timer   *time.Timer
 		window  <-chan time.Time
 	)
+	flushAt := w.srv.core.Hub().BufferBytes() / 2
 	defer func() {
 		if timer != nil {
 			timer.Stop()
 		}
+		w.release(pending)
 		// Конец писателя — конец соединения: читатель ждёт именно закрытия
 		// сокета, и без этого он остался бы висеть на чтении навсегда. Уже
 		// закрытое соединение вызов не трогает.
 		_ = w.sock.CloseNow()
 	}()
 
-	send := func(resp *pb.Response) bool {
+	flushOn := func(ctx context.Context) bool {
+		batch := pending
+		pending, held = nil, 0
+		defer w.release(batch)
+		return w.dispatch(ctx, batch)
+	}
+	flush := func() bool { return flushOn(ctx) }
+	// last отдаёт накопленное перед закрытием — окно и всё, что уже лежит
+	// в очереди: эфемерное сообщение (expiry = 0) иначе терялось бы
+	// насовсем (П4-13). Срок — срок закрытия, а не записи: контекст сессии
+	// к этому моменту может быть уже отменён остановкой.
+	last := func() {
+		pending = w.takeQueued(pending)
+		if len(pending) == 0 {
+			return
+		}
+		final, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.srv.closeGrace)
+		defer cancel()
+		flushOn(final)
+	}
+	send := func(it pendingItem) bool {
 		if window != nil {
-			pending = append(pending, resp)
+			pending = append(pending, it)
+			held += it.size()
+			if held >= flushAt {
+				// Окно ещё идёт, а накоплено уже полбуфера: кадр уходит
+				// сейчас, иначе окно копило бы без предела.
+				return flush()
+			}
 			return true
 		}
-		if !w.dispatch(ctx, []*pb.Response{resp}) {
+		ok := w.dispatch(ctx, []pendingItem{it})
+		w.release([]pendingItem{it})
+		if !ok {
 			return false
 		}
 		timer = time.NewTimer(defaultBatchWindow)
@@ -56,32 +105,48 @@ func (w *wsSession) write(ctx context.Context, backlog []*pb.OutgoingMessage) {
 	// Докачка по курсору уходит одним Response со всеми сообщениями — так её
 	// собирает addToAdapter оригинала (application.js:150-158) — и открывает
 	// окно наравне с любым другим ответом.
-	if len(backlog) > 0 && !send(outgoingResponse(backlog)) {
-		return
+	if len(backlog) > 0 {
+		if !w.dispatch(ctx, []pendingItem{{reply: outgoingResponse(backlog)}}) {
+			return
+		}
+		timer = time.NewTimer(defaultBatchWindow)
+		window = timer.C
 	}
 
 	for {
 		select {
 		case <-ctx.Done():
+			// Остановка: накопленное уходит до 1001.
+			if shuttingDown(w.rq.http.Context()) {
+				last()
+			}
 			w.closeOnContext()
 			return
 
 		case <-w.conn.Done():
+			// Вытеснение: накопленное уходит до 4029 — связь заменена более
+			// новой, а это клиент уже принял. Переполнение — выбрасывается:
+			// клиент не читает, и его же отставание закрывает соединение
+			// (ADR-0005); своё он докачает по mid.
+			if w.conn.Reason() == hub.ReasonEvicted {
+				last()
+			}
 			w.closeReason(w.conn.Reason())
 			return
 
-		case msg := <-w.conn.Out():
-			if w.seen(msg) {
+		case o := <-w.conn.Out():
+			if w.seen(o.Message) {
 				// Живая копия того, что уже ушло докачкой: соединение встало в
 				// реестр раньше чтения истории (ADR-0039).
+				w.conn.Release(o)
 				continue
 			}
-			if !send(outgoingResponse([]*pb.OutgoingMessage{msg})) {
+			if !send(pendingItem{out: o}) {
 				return
 			}
 
 		case resp := <-w.replies:
-			if !send(resp) {
+			if !send(pendingItem{reply: resp}) {
 				return
 			}
 
@@ -92,113 +157,37 @@ func (w *wsSession) write(ctx context.Context, backlog []*pb.OutgoingMessage) {
 				// вовсе (websocket.js:80-88).
 				continue
 			}
-			batch := pending
-			pending = nil
-			if !w.dispatch(ctx, batch) {
+			if !flush() {
 				return
 			}
 		}
 	}
 }
 
-// dispatch кодирует ответы и отправляет их одним кадром. Возвращает false,
-// когда писать больше некуда и цикл писателя обязан закончиться.
-func (w *wsSession) dispatch(ctx context.Context, batch []*pb.Response) bool {
-	typ, data, err := w.encode(batch)
-	if err != nil {
-		// Отказ кодирования — отказ сервера, а не запроса: клиент про него
-		// узнаёт кодом закрытия 1000, журнал — записью уровня error (NFR-13).
-		w.srv.metrics.WebSocketFailed(wsOpEncode)
-		w.fail(err)
-		return false
-	}
-	if len(data) == 0 {
-		// Кадр без содержимого не отправляется вовсе (websocket.js:112-119):
-		// в текстовом режиме его даёт ответ, у которого текстового
-		// представления нет.
-		return true
-	}
-	// Срок на запись: клиент, переставший читать, иначе держал бы писателя
-	// вечно (см. defaultWSWriteTimeout).
-	writeCtx, cancel := context.WithTimeout(ctx, w.srv.wsWriteTimeout)
-	defer cancel()
-	if err := w.sock.Write(writeCtx, typ, data); err != nil {
-		// Клиент ушёл или связь оборвалась — писать больше некому.
-		w.srv.metrics.WebSocketFailed(wsOpWrite)
-		w.rq.log.Debug("кадр не отправлен", slog.Any("error", err))
-		return false
-	}
-	return true
-}
-
-// encode переводит ответы в кадр того формата, который выбран при апгрейде:
-// ResponseBatch в binaryMode и легаси-текстовый поток иначе (FR-21, FR-22).
-func (w *wsSession) encode(batch []*pb.Response) (websocket.MessageType, []byte, error) {
-	if w.binary {
-		data, err := protocol.EncodeFrame(&pb.ResponseBatch{Responses: batch})
-		return websocket.MessageBinary, data, err
-	}
-	return websocket.MessageText, []byte(w.legacy(batch)), nil
-}
-
-// legacy собирает текстовое представление ответов: потоки сообщений подряд, без
-// разделителя между кадрами (FR-22, docs/compatibility.md §6.1).
-func (w *wsSession) legacy(batch []*pb.Response) string {
-	var out strings.Builder
-	for _, resp := range batch {
-		msgs := resp.GetOutgoingMessages().GetMessages()
-		if len(msgs) == 0 {
-			// Текстового представления у остальных ответов здесь нет и быть не
-			// может: команды клиента разбираются только в binaryMode
-			// (websocket.js:250-252), а ответ подписки — это всегда сообщения.
-			w.rq.log.Error("ответ без сообщений в текстовом режиме не сериализуется")
-			continue
+// takeQueued забирает в окно всё, что уже лежит в очереди соединения, не
+// дожидаясь нового.
+func (w *wsSession) takeQueued(pending []pendingItem) []pendingItem {
+	for {
+		select {
+		case o := <-w.conn.Out():
+			if w.seen(o.Message) {
+				w.conn.Release(o)
+				continue
+			}
+			pending = append(pending, pendingItem{out: o})
+		default:
+			return pending
 		}
-		stream, _ := legacyStream(msgs, w.rq.log)
-		out.WriteString(stream)
 	}
-	return out.String()
 }
 
-// closeReason закрывает соединение по причине, названной реестром.
-func (w *wsSession) closeReason(r hub.Reason) {
-	if code := r.Code(); code != 0 {
-		// Вытеснение лимитом max_conn_per_channel — единственная причина с
-		// прикладным кодом: 4029 (FR-35, docs/compatibility.md §9.1).
-		w.close(code)
-		return
-	}
-	if r == hub.ReasonOverflow {
-		// Буфер писателя переполнен (ADR-0005). Прикладного кода у этого отказа
-		// нет — механизма backpressure у оригинала не было вовсе, — поэтому
-		// уходит штатный код транспорта «попробуйте позже»: состояние временное,
-		// а пропущенное клиент докачает по mid. Причина пустая: придумывать
-		// текст сверх таблицы контракта нельзя (FR-25).
-		w.closeStatus(websocket.StatusTryAgainLater)
-		return
-	}
-	w.closeStatus(websocket.StatusNormalClosure)
-}
-
-// closeOnContext закрывает соединение по отмене контекста. Отмена приходит с
-// двух сторон, и они различаются: контекст запроса умирает только на остановке
-// процесса, и тогда клиенту уходит 1001 (docs/compatibility.md §10, ADR-0007);
-// в остальных случаях сессию уже закрывает кто-то другой — читатель или отказ, —
-// и второй кадр закрытия писать незачем.
-func (w *wsSession) closeOnContext() {
-	if !shuttingDown(w.rq.http.Context()) {
-		return
-	}
-	w.closeStatus(websocket.StatusGoingAway)
-}
-
-// closeStatus закрывает соединение штатным кодом транспорта — тем, у которого
-// прикладного кода протокола нет вовсе, а значит нет и текстовой причины.
-func (w *wsSession) closeStatus(status websocket.StatusCode) {
-	if err := w.closeWithin(status, ""); err != nil {
-		w.srv.metrics.WebSocketFailed(wsOpClose)
-		w.rq.log.Debug("кадр закрытия не отправлен",
-			slog.Int("code", int(status)), slog.Any("error", err))
+// release освобождает в буфере писателя цену отданных или выброшенных
+// сообщений.
+func (w *wsSession) release(items []pendingItem) {
+	for _, it := range items {
+		if it.out != nil {
+			w.conn.Release(it.out)
+		}
 	}
 }
 

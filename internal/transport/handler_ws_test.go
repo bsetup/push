@@ -357,24 +357,26 @@ func TestWebSocketClosesEvictedConnection(t *testing.T) {
 // Переполнение буфера писателя закрывает соединение: клиент переподключится и
 // докачает пропущенное по mid, тогда как накопление без предела — это OOM
 // (ADR-0005, docs/compatibility.md §8.2). Прикладного кода у этого отказа нет —
-// механизма backpressure у оригинала не было вовсе.
+// механизма backpressure у оригинала не было вовсе. Свободный писатель
+// закрывает соединение кодом 1013; стоящий на записи — обрывает её сразу
+// (ADR-0043, TestOverflowAbortsWriteInProgress).
+//
+// Буфер — 1000 байт, полбуфера — порог отдачи окна. Первое сообщение уходит
+// сразу и открывает окно; второе ждёт в окне (450 байт — меньше порога); третье
+// (600) переполняет буфер, пока писатель свободен и ждёт конца окна.
 func TestWebSocketClosesOnWriterBufferOverflow(t *testing.T) {
-	gate := newWriteGate()
-	h := newWSHarnessOn(t, gate, func(o *tuning) { o.Buffer = 1 })
+	h := newWSHarness(t, withBuffer(64, 1000))
 	c := h.mustDial(t, wsTarget(t, chanPrivate))
 	h.awaitSubscribed(t, 1)
+	overhead := int(protocol.NewOutgoing(&pb.OutgoingMessage{}).Size())
+	body := func(cost int) string { return `"` + strings.Repeat("x", cost-overhead-2) + `"` }
 
-	// Писатель замирает на первой же записи, поэтому из трёх публикаций он
-	// успевает забрать одну, вторая занимает буфер, третья переполняет его.
-	gate.block()
-	for range 3 {
-		h.publishFast(t, chanPrivate, `{"n":1}`)
-	}
-	require.Eventuallyf(t, func() bool { return h.core.Hub().Channels() == 0 },
-		wsWait, time.Millisecond, "переполнение буфера обязано снять соединение с учёта")
-	gate.release()
+	h.publishFast(t, chanPrivate, body(300))
+	_, _, err := read(t, c)
+	require.NoErrorf(t, err, "первое сообщение уходит сразу")
+	h.publishFast(t, chanPrivate, body(450))
+	h.publishFast(t, chanPrivate, body(600))
 
-	var err error
 	for range 4 {
 		if _, _, err = read(t, c); err != nil {
 			break
@@ -401,6 +403,15 @@ type writeGate struct {
 	mu      sync.Mutex
 	cond    *sync.Cond
 	blocked bool
+	// waiting — сколько записей сейчас стоит на замке.
+	waiting int
+}
+
+// stuck — сколько записей сейчас стоит на замке.
+func (g *writeGate) stuck() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.waiting
 }
 
 func newWriteGate() *writeGate {
@@ -426,7 +437,9 @@ func (g *writeGate) wait() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for g.blocked {
+		g.waiting++
 		g.cond.Wait()
+		g.waiting--
 	}
 }
 

@@ -35,14 +35,18 @@ func newConnection(c *hub.Conn, seen func(*pb.OutgoingMessage) bool) *Connection
 //   - сообщение и hub.ReasonActive — пришло сообщение;
 //   - nil и причина, отличная от hub.ReasonActive, — реестр снял соединение;
 //   - nil и hub.ReasonActive — истёк контекст ожидания.
-func (c *Connection) Next(ctx context.Context) (*pb.OutgoingMessage, hub.Reason) {
+//
+// Взятое сообщение сразу отпускает буфер писателя (hub.Conn.Release): опрос
+// отдаёт одно сообщение и закрывается, копить ему нечего.
+func (c *Connection) Next(ctx context.Context) (*protocol.Outgoing, hub.Reason) {
 	for {
 		select {
-		case msg := <-c.conn.Out():
-			if c.seen(msg) {
+		case o := <-c.conn.Out():
+			c.conn.Release(o)
+			if c.seen(o.Message) {
 				continue
 			}
-			return msg, hub.ReasonActive
+			return o, hub.ReasonActive
 
 		case <-c.conn.Done():
 			reason := c.conn.Reason()
@@ -84,14 +88,15 @@ func (e closedError) Error() string {
 func (e closedError) Code() protocol.Code { return e.reason.Code() }
 
 // pending забирает сообщение, уже лежащее в очереди, не дожидаясь нового.
-func (c *Connection) pending() *pb.OutgoingMessage {
+func (c *Connection) pending() *protocol.Outgoing {
 	for {
 		select {
-		case msg := <-c.conn.Out():
-			if c.seen(msg) {
+		case o := <-c.conn.Out():
+			c.conn.Release(o)
+			if c.seen(o.Message) {
 				continue
 			}
-			return msg
+			return o
 		default:
 			return nil
 		}

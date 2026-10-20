@@ -96,6 +96,10 @@ type tuning struct {
 	// утверждения (ADR-0005).
 	Buffer int
 
+	// BufferBytes — предел буфера писателя в байтах (server.max_buffer_bytes,
+	// ADR-0043); ноль — умолчание реестра.
+	BufferBytes int64
+
 	// Presence — драйвер присутствия. Подменяется случаю, которому нужно
 	// увидеть сами вызовы Touch, а не их последствия.
 	Presence push.Presence
@@ -167,7 +171,7 @@ func newCore(o *tuning) *push.Core {
 		Store:       store,
 		Bus:         memory.NewBus(),
 		Presence:    presence,
-		Hub:         hub.New(hub.Options{Buffer: o.Buffer, Logger: o.Logger}),
+		Hub:         hub.New(hub.Options{Buffer: o.Buffer, BufferBytes: o.BufferBytes, Logger: o.Logger}),
 		Origin:      "host-1-84213-9f2c7a1b",
 		Limits:      o.Limits,
 		ServerStats: o.ServerStats,

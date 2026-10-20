@@ -206,7 +206,10 @@ func TestNonPositiveLimitsAreRejected(t *testing.T) {
 // Сам потолок допустим: граница — «не больше 16 МиБ», а не «меньше», и
 // конфигурация с ровно 16 МиБ обязана стартовать (П5-13).
 func TestMaxPayloadAtCeilingIsAccepted(t *testing.T) {
-	src := "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_payload=16777216\n" +
+	// Буфер писателя не меньше предела тела (ADR-0043): поднятый предел тела
+	// поднимает и его.
+	src := "[server]\nmax_buffer_bytes=16777216\n" +
+		"[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_payload=16777216\n" +
 		"[[tenant]]\nid=\"a\"\nkey=\"k\"\n[tenant.limits]\nmax_payload=16777216\n"
 
 	cfg, _, err := Parse([]byte(src), noEnv)

@@ -43,7 +43,7 @@ func TestConnectionPrefersPendingMessageOverExpiredContext(t *testing.T) {
 	msg, reason := conn.Next(ctx)
 
 	require.NotNilf(t, msg, "уже доставленное сообщение обязано выиграть у истёкшего контекста")
-	assert.Equalf(t, "на границе таймаута", msg.GetBody(), "отдаётся именно доставленное сообщение")
+	assert.Equalf(t, "на границе таймаута", msg.Message.GetBody(), "отдаётся именно доставленное сообщение")
 	assert.Equalf(t, hub.ReasonActive, reason, "соединение при этом остаётся живым")
 }
 
@@ -95,7 +95,7 @@ func TestConnectionDeliversPendingMessageOnOverflow(t *testing.T) {
 	msg, reason := wrapped.Next(t.Context())
 
 	require.NotNilf(t, msg, "сообщение, попавшее в очередь до переполнения, обязано дойти до клиента")
-	assert.Equalf(t, "первое", msg.GetBody(), "отдаётся то, что успело попасть в буфер")
+	assert.Equalf(t, "первое", msg.Message.GetBody(), "отдаётся то, что успело попасть в буфер")
 	// Какая из двух готовых веток select выиграла — не важно и не проверяется:
 	// важно, что прикладного кода у переполнения нет ни в одной из них, иначе
 	// клиент получил бы 4029 вместо своего сообщения (ADR-0005).

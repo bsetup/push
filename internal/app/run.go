@@ -91,7 +91,11 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	// ядру как реестр, статистике как источник числа каналов
 	// (docs/compatibility.md §9.2), — и собранный заранее разрывает зависимость
 	// по кругу «ядру нужны счётчики, статистике нужен реестр».
-	connections := hub.New(hub.Options{Metrics: metrics, Logger: logger})
+	connections := hub.New(hub.Options{
+		BufferBytes: int64(cfg.Server.MaxBufferBytes),
+		Metrics:     metrics,
+		Logger:      logger,
+	})
 	counters := stats.NewCounters(stats.CountersOptions{})
 	process := newProcessStats(cfg, uid, connections, counters, pr, metrics)
 

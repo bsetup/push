@@ -90,7 +90,8 @@ func TestBroadcastShutdownMidIsGreaterThanEveryBroadcast(t *testing.T) {
 	go func() { warned <- core.BroadcastShutdown(context.Background()) }()
 
 	select {
-	case m := <-conn.Out():
+	case got := <-conn.Out():
+		m := got.Message
 		t.Fatalf("предупреждение %q обогнало публикацию, стоящую на выдаче mid", m.GetBody())
 	case <-time.After(300 * time.Millisecond):
 	}

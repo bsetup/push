@@ -1,19 +1,16 @@
 package transport
 
 import (
-	"bufio"
 	"context"
 	"log/slog"
 	"net"
 	"net/http"
 	"sync"
-	"time"
 
 	"github.com/coder/websocket"
 
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/hub"
-	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
 	"bsetup-push/internal/push"
 )
@@ -187,21 +184,6 @@ func (w *wsSession) fail(err error) {
 	w.close(failCode(w.rq.log, err))
 }
 
-// close закрывает соединение прикладным кодом. Значение ниже 1000 в кадре
-// закрытия недопустимо и поднимается до 1000; текстовая причина берётся уже от
-// поднятого кода — так же, как у оригинала, где getStatusText вызывается после
-// подъёма (websocket.js:52-58, FR-18).
-func (w *wsSession) close(code protocol.Code) {
-	status := protocol.Code(code.CloseCode())
-	if err := w.closeWithin(websocket.StatusCode(status), status.StatusText()); err != nil {
-		// Закрытие не доехало до клиента — связь уже разорвана или писать в неё
-		// некому. Молчать нельзя (NFR-13), но и делать из этого отказ нечего.
-		w.srv.metrics.WebSocketFailed(wsOpClose)
-		w.rq.log.Debug("кадр закрытия не отправлен",
-			slog.Int("code", int(status)), slog.Any("error", err))
-	}
-}
-
 // publicOf — публичный канал соединения: первая встреченная публичная часть
 // списка, как this.publicId оригинала (connection.js:40-50). Отсутствие такой
 // части даёт нулевой идентификатор — соединению, которое ничего не публикует,
@@ -214,30 +196,3 @@ func publicOf(refs []channel.Ref) channel.ID {
 	}
 	return channel.ID{}
 }
-
-// closeWithin закрывает соединение кадром закрытия, ожидая ответного не
-// дольше closeGrace. Библиотека ждёт ответный кадр до пяти секунд, и молчащий
-// клиент затягивал на них остановку сверх shutdown_delay (П6-04); срок ставится
-// прямо на сокет, поэтому обрывает и запись кадра, и ожидание ответа, после
-// чего библиотека закрывает соединение сама — как CloseNow.
-func (w *wsSession) closeWithin(status websocket.StatusCode, reason string) error {
-	if w.raw != nil {
-		_ = w.raw.SetDeadline(time.Now().Add(w.srv.closeGrace))
-	}
-	return w.sock.Close(status, reason)
-}
-
-// hijackRecorder — ResponseWriter, запоминающий перехваченное соединение.
-// Остальное — заголовки и статус 101 — идёт к обёрнутому как есть.
-type hijackRecorder struct {
-	http.ResponseWriter
-	conn net.Conn
-}
-
-func (h *hijackRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	conn, rw, err := http.NewResponseController(h.ResponseWriter).Hijack()
-	h.conn = conn
-	return conn, rw, err
-}
-
-func (h *hijackRecorder) Unwrap() http.ResponseWriter { return h.ResponseWriter }

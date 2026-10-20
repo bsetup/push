@@ -18,6 +18,9 @@ func TestServerDriverAndTenantSourceRangesAreChecked(t *testing.T) {
 		"idle_timeout = 0s":            {"[server]\nidle_timeout=\"0s\"\n", "server.idle_timeout = 0s"},
 		"shutdown_delay < 0":           {"[server]\nshutdown_delay=\"-1s\"\n", "server.shutdown_delay = -1s"},
 		"max_header_bytes = 0":         {"[server]\nmax_header_bytes=0\n", "server.max_header_bytes = 0"},
+		"read_body_timeout = 0s":       {"[server]\nread_body_timeout=\"0s\"\n", "server.read_body_timeout = 0s"},
+		"max_buffer_bytes = 0":         {"[server]\nmax_buffer_bytes=0\n", "server.max_buffer_bytes = 0"},
+		"max_buffer_bytes < 0":         {"[server]\nmax_buffer_bytes=-1\n", "server.max_buffer_bytes = -1"},
 		"store.op_timeout = 0s":        {"", "store.op_timeout = 0s"},
 		"bus.max_open_conns = 0":       {"[bus]\nmax_open_conns=0\n", "bus.max_open_conns = 0"},
 		"presence.op_timeout < 0":      {"[presence]\nop_timeout=\"-1s\"\n", "presence.op_timeout = -1s"},
@@ -84,4 +87,30 @@ func TestInstanceSuffixGrammar(t *testing.T) {
 		_, _, err := Parse([]byte(rangesBase+"[server]\ninstance_suffix=\""+good+"\"\n"), noEnv)
 		require.NoErrorf(t, err, "instance_suffix %q обязан приниматься", good)
 	}
+}
+
+// Буфер писателя не меньше предела тела — общего и каждого арендатора: в
+// меньший буфер сообщение предельного размера не помещалось бы рядом ни с
+// одним другим, и соединение закрывалось бы переполнением на ровном месте
+// (П7-03, ADR-0043). Потолок ловит опечатку лишним нулём.
+func TestWriterBufferIsCheckedAgainstPayload(t *testing.T) {
+	cases := map[string]struct{ src, want string }{
+		"меньше limits.max_payload": {"[server]\nmax_buffer_bytes=1000\n[limits]\nmax_payload=2000\n",
+			"server.max_buffer_bytes = 1000 меньше limits.max_payload = 2000"},
+		"меньше max_payload арендатора": {"[server]\nmax_buffer_bytes=1048576\n" +
+			"[[tenant]]\nid=\"a\"\nkey=\"k\"\nenabled=true\n[tenant.limits]\nmax_payload=2097152\n",
+			"server.max_buffer_bytes = 1048576 меньше tenant[0].limits.max_payload = 2097152"},
+		"выше потолка": {"[server]\nmax_buffer_bytes=10737418240\n", "server.max_buffer_bytes = 10737418240 больше потолка"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := Parse([]byte(rangesBase+c.src), noEnv)
+
+			require.Errorf(t, err, "%s обязан отвергаться", name)
+			assert.Containsf(t, err.Error(), c.want, "отказ обязан называть ключ и значения: %v", err)
+		})
+	}
+
+	_, _, err := Parse([]byte(rangesBase+"[server]\nmax_buffer_bytes=1048576\n[limits]\nmax_payload=1048576\n"), noEnv)
+	assert.NoErrorf(t, err, "буфер, равный пределу тела, принимается: %v", err)
 }

@@ -55,7 +55,8 @@ func received(sub *Subscription) []string {
 	}
 	for {
 		select {
-		case m := <-sub.Conn.Out():
+		case got := <-sub.Conn.Out():
+			m := got.Message
 			if !sub.Seen(m) {
 				out = append(out, m.GetBody())
 			}
@@ -324,7 +325,7 @@ func TestCatchUpBeyondLimitIsTrimmedToCollectedPrefix(t *testing.T) {
 	assert.Equalf(t, bodiesOf(live[:1000]), backlogBodies(sub),
 		"докачка — собранный префикс до X; история с mid больше X придёт следующим запросом")
 	require.Lenf(t, sub.Conn.Out(), 1, "тысяча первое живое остаётся в буфере соединения")
-	assert.Falsef(t, sub.Seen(<-sub.Conn.Out()), "оставшееся в буфере живое клиенту ещё не отдано")
+	assert.Falsef(t, sub.Seen((<-sub.Conn.Out()).Message), "оставшееся в буфере живое клиенту ещё не отдано")
 	assert.Falsef(t, sub.Seen(numbered(t, 5000, "")),
 		"история после X исключена из отданного: её живая копия не будет отброшена как повтор")
 	assert.Equalf(t, []string{CatchUpLimit}, spy.truncations(), "обрезка по пределу считается")

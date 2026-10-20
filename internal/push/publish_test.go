@@ -230,7 +230,8 @@ func TestServerStatsReturnsJSONFromSource(t *testing.T) {
 func receive(t *testing.T, conn *hub.Conn) *pb.OutgoingMessage {
 	t.Helper()
 	select {
-	case msg := <-conn.Out():
+	case got := <-conn.Out():
+		msg := got.Message
 		return msg
 	case <-time.After(2 * time.Second):
 		t.Fatalf("сообщение не дошло до подписчика за две секунды")

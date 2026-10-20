@@ -9,12 +9,13 @@
 package hub
 
 import (
+	"context"
 	"log/slog"
 	"slices"
 	"sync"
 
 	"bsetup-push/internal/channel"
-	"bsetup-push/internal/protocol/pb"
+	"bsetup-push/internal/protocol"
 )
 
 // shardCount — число шардов реестра. Идентификаторы каналов порождаются как
@@ -22,19 +23,24 @@ import (
 // без дополнительного хеширования.
 const shardCount = 256
 
-// defaultBuffer — размер буфера писателя на соединение. Ключа конфигурации у
-// него нет сознательно: значение задаёт не эксплуатант, а компромисс между
-// памятью процесса и терпимостью к всплеску рассылки, и менять его без
-// измерения не на чем (ADR-0005).
+// defaultBuffer — число мест в очереди писателя на соединение. Ключа
+// конфигурации у него нет: память соединения ограничивает предел в байтах
+// (server.max_buffer_bytes, ADR-0043), а число мест — лишь всплеск мелких
+// сообщений за одну запись в сокет (ADR-0005).
 const defaultBuffer = 64
 
-// Options — параметры реестра. Буфер вынесен в опции ради тестов: проверить
+// defaultBufferBytes — предел буфера писателя в байтах, когда он не задан:
+// умолчание server.max_buffer_bytes.
+const defaultBufferBytes = 1 << 20
+
+// Options — параметры реестра. Buffer вынесен в опции ради тестов: проверить
 // переполнение на боевом значении означало бы гонять шестьдесят четыре
-// сообщения ради одного утверждения.
+// сообщения ради одного утверждения. BufferBytes — server.max_buffer_bytes.
 type Options struct {
-	Buffer  int
-	Metrics Metrics
-	Logger  *slog.Logger
+	Buffer      int
+	BufferBytes int64
+	Metrics     Metrics
+	Logger      *slog.Logger
 }
 
 // Metrics — наблюдаемость реестра глазами реестра: единственное, о чём он
@@ -53,10 +59,11 @@ func (nopMetrics) WriterOverflow() {}
 
 // Hub — реестр соединений.
 type Hub struct {
-	shards  [shardCount]shard
-	buffer  int
-	metrics Metrics
-	log     *slog.Logger
+	shards      [shardCount]shard
+	buffer      int
+	bufferBytes int64
+	metrics     Metrics
+	log         *slog.Logger
 
 	// attachPause и detachPause — швы теста гонки псевдонимов (П4-03): зовутся
 	// вне блокировок между шагом карты псевдонимов и шагом списка соединений
@@ -87,9 +94,12 @@ type shard struct {
 }
 
 func New(o Options) *Hub {
-	h := &Hub{buffer: o.Buffer, metrics: o.Metrics, log: o.Logger}
+	h := &Hub{buffer: o.Buffer, bufferBytes: o.BufferBytes, metrics: o.Metrics, log: o.Logger}
 	if h.buffer <= 0 {
 		h.buffer = defaultBuffer
+	}
+	if h.bufferBytes <= 0 {
+		h.bufferBytes = defaultBufferBytes
 	}
 	if h.metrics == nil {
 		h.metrics = nopMetrics{}
@@ -105,6 +115,11 @@ func New(o Options) *Hub {
 	return h
 }
 
+// BufferBytes — предел буфера писателя одного соединения в байтах
+// (server.max_buffer_bytes, ADR-0043): писатель транспорта отдаёт окно
+// коалесцирования кадром, дойдя до его половины.
+func (h *Hub) BufferBytes() int64 { return h.bufferBytes }
+
 // Add регистрирует соединение по всем каналам подписки и возвращает его.
 // maxPerChannel — лимит связей канала: проверяется только у каналов с
 // публичной частью, и при превышении самая старая связь закрывается, а новое
@@ -118,9 +133,9 @@ func (h *Hub) Add(tenant string, refs []channel.Ref, maxPerChannel int) *Conn {
 	c := &Conn{
 		tenant: tenant,
 		refs:   slices.Clone(refs),
-		out:    make(chan *pb.OutgoingMessage, h.buffer),
-		done:   make(chan struct{}),
+		out:    make(chan *protocol.Outgoing, h.buffer),
 	}
+	c.ctx, c.cancel = context.WithCancel(context.Background())
 	c.binds = bindingsOf(c.refs)
 
 	var evicted []*Conn
@@ -155,6 +170,20 @@ func (h *Hub) attach(c *Conn, b binding, maxPerChannel int) *Conn {
 	var victim *Conn
 	sh := h.shardOf(b.private)
 	sh.mu.Lock()
+	if c.closed() {
+		// Соединение выбыло, пока Add подключал его каналы по одному
+		// (переполнилось от рассылки по уже подключённым): в оставшиеся
+		// списки оно не встаёт — иначе засчиталось бы в max_conn_per_channel
+		// и вытеснило бы живое (П4-16). drop закрывает соединение раньше,
+		// чем снимает членство, поэтому либо он увидит членство, добавленное
+		// здесь, либо здесь видно закрытие. Объявления этого шага членства не
+		// получили — они снимаются тут же.
+		sh.mu.Unlock()
+		for _, pub := range b.publics {
+			h.undeclare(c.tenant, pub, b.private)
+		}
+		return nil
+	}
 	k := key{tenant: c.tenant, id: b.private}
 	list := sh.conns[k]
 	list = append(list, c)
@@ -180,18 +209,26 @@ func (h *Hub) Remove(c *Conn) { h.drop(c, ReasonRemoved) }
 // drop снимает соединение со всех его каналов и закрывает его причиной r.
 // Повторный вызов безвреден: причину сохраняет первый, а снимается только то
 // членство, которое ещё есть.
+//
+// Соединение закрывается раньше, чем снимается его членство: Add, ещё
+// подключающий каналы, иначе добавил бы закрытое соединение в список уже
+// после снятия (П4-16).
 func (h *Hub) drop(c *Conn, r Reason) {
+	closed := c.close(r)
 	for _, b := range c.binds {
 		h.detach(c, b)
 	}
-	if !c.close(r) || r == ReasonRemoved {
+	if !closed || r == ReasonRemoved {
 		return
 	}
 	// Соединение закрыто не по воле клиента — молчать об этом нельзя (NFR-13).
-	h.log.Warn("соединение закрыто реестром",
-		slog.String("tenant", c.tenant),
-		slog.String("reason", r.String()),
-		slog.Int("code", int(r.Code())))
+	// Прикладной код называется, только когда он есть (4029): у
+	// переполнения его нет, и код закрытия транспорта выбирает транспорт.
+	attrs := []any{slog.String("tenant", c.tenant), slog.String("reason", r.String())}
+	if code := r.Code(); code != 0 {
+		attrs = append(attrs, slog.Int("code", int(code)))
+	}
+	h.log.Warn("соединение закрыто реестром", attrs...)
 }
 
 // detach снимает соединение с одного приватного канала, а вместе с членством —

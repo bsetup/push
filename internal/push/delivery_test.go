@@ -309,7 +309,8 @@ func (r *deliveryRig) giveRegistration() {
 // limit.
 func nextLive(sub *Subscription, limit time.Duration) *pb.OutgoingMessage {
 	select {
-	case m := <-sub.Conn.Out():
+	case got := <-sub.Conn.Out():
+		m := got.Message
 		return m
 	case <-time.After(limit):
 		return nil

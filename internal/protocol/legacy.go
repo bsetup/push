@@ -3,7 +3,6 @@ package protocol
 import (
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -43,14 +42,15 @@ type LegacyFrame struct {
 
 // LegacyEncoder собирает легаси-текстовый поток — то, что уходит клиенту, пока
 // binaryMode не равен "true" (FR-22).
+//
+// Тело на валидность JSON кодировщик не проверяет: проверка — единственное
+// следствие которой запись в журнал (FR-23, ADR-0017) — делается один раз при
+// публикации, а не на каждого подписчика каждого сообщения (П7-02).
 type LegacyEncoder struct {
 	// Now — источник момента отдачи. Оригинал читает часы внутри цикла, на
 	// каждое сообщение отдельно, поэтому здесь функция, а не одно значение.
 	// Пустое значение означает time.Now.
 	Now func() time.Time
-	// Log принимает предупреждение о теле, не разбираемом как JSON (FR-23).
-	// Пустое значение означает slog.Default().
-	Log *slog.Logger
 }
 
 // Encode собирает поток из сообщений. Сообщений нет — результат пустой, без
@@ -58,52 +58,43 @@ type LegacyEncoder struct {
 // операция над ним — копирование в шаблон
 // ([ADR-0017](../../docs/adr/0017-legacy-text-raw-body.md)).
 func (e LegacyEncoder) Encode(msgs ...LegacyMessage) string {
-	var out strings.Builder
+	var out []byte
 	for _, m := range msgs {
-		at := e.now()
-		e.warnIfNotJSON(m)
-
-		out.WriteString(LegacyBegin)
-		out.WriteString(`{"id":`)
-		out.WriteString(strconv.FormatUint(m.ID.Counter(), 10))
-		out.WriteString(`,"mid":"`)
-		out.WriteString(m.ID.String())
-		out.WriteString(`","channel":"-","tag":"`)
-		out.WriteString(legacyTag(at))
-		out.WriteString(`","time":"`)
-		out.WriteString(at.UTC().Format(http.TimeFormat))
-		out.WriteString(`","text":`)
-		out.WriteString(m.Body)
-		out.WriteString(`}`)
-		out.WriteString(LegacyEnd)
+		out = e.Append(out, m)
 	}
-	return out.String()
+	return string(out)
 }
 
-// warnIfNotJSON — единственное следствие проверки тела на валидность JSON: на
-// байты ответа она не влияет, сообщение доставляется в любом случае (ADR-0017,
-// FR-23). Само тело в лог не попадает: оно принадлежит порталу.
-func (e LegacyEncoder) warnIfNotJSON(m LegacyMessage) {
-	if json.Valid([]byte(m.Body)) {
-		return
-	}
-	e.log().Warn("тело сообщения не разбирается как JSON, доставляется как есть",
-		slog.String("mid", m.ID.String()),
-		slog.Int("body_bytes", len(m.Body)))
+// Append дописывает к dst кадр одного сообщения.
+func (e LegacyEncoder) Append(dst []byte, m LegacyMessage) []byte {
+	at := e.now()
+	dst = append(dst, LegacyBegin...)
+	dst = append(dst, `{"id":`...)
+	dst = strconv.AppendUint(dst, m.ID.Counter(), 10)
+	dst = append(dst, `,"mid":"`...)
+	dst = append(dst, m.ID.String()...)
+	dst = append(dst, `","channel":"-","tag":"`...)
+	dst = append(dst, legacyTag(at)...)
+	dst = append(dst, `","time":"`...)
+	dst = at.UTC().AppendFormat(dst, http.TimeFormat)
+	dst = append(dst, `","text":`...)
+	dst = append(dst, m.Body...)
+	dst = append(dst, `}`...)
+	return append(dst, LegacyEnd...)
 }
+
+// ValidLegacyBody сообщает, разбирается ли тело как JSON. Единственное
+// следствие проверки — предупреждение в журнале (FR-23, ADR-0017): на байты
+// кадра она не влияет, тело подставляется сырым в любом случае, — а браузерный
+// клиент тело, не ставшее JSON, молча пропускает (docs/compatibility.md §6.3).
+// Зовётся при публикации, один раз на сообщение (П7-02).
+func ValidLegacyBody(body string) bool { return json.Valid([]byte(body)) }
 
 func (e LegacyEncoder) now() time.Time {
 	if e.Now == nil {
 		return time.Now()
 	}
 	return e.Now()
-}
-
-func (e LegacyEncoder) log() *slog.Logger {
-	if e.Log == nil {
-		return slog.Default()
-	}
-	return e.Log
 }
 
 // legacyTag воспроизводит Date.now().toString().substring(length-3) оригинала.

@@ -1,12 +1,12 @@
 package hub
 
 import (
+	"context"
 	"sync"
 	"sync/atomic"
 
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol"
-	"bsetup-push/internal/protocol/pb"
 )
 
 // Reason — почему соединение выбыло из реестра. Тип нужен потому, что решение
@@ -58,13 +58,23 @@ func (r Reason) Code() protocol.Code {
 // сообщение в буферизованный канал соединения, а вычитывает его единственная
 // горутина-писатель на стороне транспорта. Так порядок доставки одному
 // подписчику сохраняется (NFR-25), рассылка не ждёт медленного клиента под
-// блокировкой (NFR-24), а память ограничена размером буфера, умноженным на
-// число соединений (NFR-26, ADR-0005).
+// блокировкой (NFR-24), а память ограничена пределом буфера писателя в байтах,
+// умноженным на число соединений (NFR-26, ADR-0005, ADR-0043).
 type Conn struct {
 	tenant string
 	refs   []channel.Ref
-	out    chan *pb.OutgoingMessage
-	done   chan struct{}
+	out    chan *protocol.Outgoing
+
+	// ctx отменяется, когда соединение выбыло из реестра: Done — его канал, а
+	// сам контекст нужен писателю, чтобы оборвать запись, начатую до
+	// переполнения (ADR-0043).
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	// buffered — цена сообщений, отданных соединению и ещё не отданных
+	// клиенту: в очереди, в окне коалесцирования писателя и в записи.
+	// Растёт в рассылке, убывает по Release потребителя.
+	buffered atomic.Int64
 
 	// binds — участие в приватных каналах, по одному на канал (alias.go).
 	// Собирается в Add до регистрации и дальше не меняется.
@@ -74,12 +84,21 @@ type Conn struct {
 	reason atomic.Int32
 }
 
-// Out — очередь исходящих сообщений соединения.
-func (c *Conn) Out() <-chan *pb.OutgoingMessage { return c.out }
+// Out — очередь исходящих сообщений соединения. Каждое взятое из неё
+// сообщение потребитель обязан отпустить вызовом Release, когда отдал его
+// клиенту или отказался от него: до этого его цена занимает буфер писателя.
+func (c *Conn) Out() <-chan *protocol.Outgoing { return c.out }
+
+// Release освобождает в буфере писателя цену отданного сообщения.
+func (c *Conn) Release(o *protocol.Outgoing) { c.buffered.Add(-o.Size()) }
 
 // Done закрывается, когда соединение выбыло из реестра: транспорту остаётся
 // закрыть сокет причиной из Reason.
-func (c *Conn) Done() <-chan struct{} { return c.done }
+func (c *Conn) Done() <-chan struct{} { return c.ctx.Done() }
+
+// Context отменяется вместе с Done; причина выбытия к этому моменту уже в
+// Reason.
+func (c *Conn) Context() context.Context { return c.ctx }
 
 // Reason — причина выбытия; до выбытия — ReasonActive.
 func (c *Conn) Reason() Reason { return Reason(c.reason.Load()) }
@@ -92,14 +111,32 @@ func (c *Conn) Tenant() string { return c.tenant }
 // клиента и без повторов — ядро убирает их раньше (ADR-0037).
 func (c *Conn) Refs() []channel.Ref { return c.refs }
 
+// reserve занимает в буфере цену сообщения, если она помещается в предел.
+// Пустой буфер принимает и сообщение крупнее предела: иначе такое сообщение не
+// дошло бы ни до кого, сколько бы клиент ни читал.
+func (c *Conn) reserve(size, limit int64) bool {
+	for {
+		held := c.buffered.Load()
+		if held > 0 && held+size > limit {
+			return false
+		}
+		if c.buffered.CompareAndSwap(held, held+size) {
+			return true
+		}
+	}
+}
+
+// closed сообщает, выбыло ли соединение.
+func (c *Conn) closed() bool { return c.ctx.Err() != nil }
+
 // close срабатывает единожды: повторное выбытие (снятие уже вытесненного
-// соединения) не должно ни паниковать на закрытии канала, ни переписывать
-// причину — первая и есть настоящая.
+// соединения) не должно ни переписывать причину, ни отменять контекст
+// второй раз — первая причина и есть настоящая.
 func (c *Conn) close(r Reason) bool {
 	closed := false
 	c.once.Do(func() {
 		c.reason.Store(int32(r))
-		close(c.done)
+		c.cancel()
 		closed = true
 	})
 	return closed

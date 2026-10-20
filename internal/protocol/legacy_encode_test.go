@@ -1,9 +1,7 @@
 package protocol
 
 import (
-	"bytes"
 	"encoding/json"
-	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
@@ -142,7 +140,7 @@ func TestEncodeLegacyInsertsBodyRaw(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			enc := LegacyEncoder{Now: fixedClock(labDelivery), Log: discardLogger()}
+			enc := LegacyEncoder{Now: fixedClock(labDelivery)}
 
 			got := enc.Encode(LegacyMessage{ID: id, Body: tt.body})
 
@@ -153,32 +151,16 @@ func TestEncodeLegacyInsertsBodyRaw(t *testing.T) {
 	}
 }
 
-// FR-23: тело, не разбираемое как JSON, доставляется всё равно, но оставляет
-// предупреждение в логе — единственное наблюдаемое следствие проверки
-// (ADR-0017). На байты ответа проверка не влияет.
-func TestEncodeLegacyWarnsOnBodyThatIsNotJSON(t *testing.T) {
+// FR-23: тело, не разбираемое как JSON, доставляется всё равно. Проверка тела
+// — с записью в журнал — делается при публикации, один раз на сообщение, а не
+// кодировщиком на каждого подписчика (П7-02): кодировщик тело не разбирает.
+func TestEncodeLegacyDeliversBodyThatIsNotJSON(t *testing.T) {
 	id, err := ParseMessageID(labMID)
 	require.NoError(t, err)
 
-	t.Run("невалидный JSON пишет предупреждение", func(t *testing.T) {
-		var buf bytes.Buffer
-		enc := LegacyEncoder{Now: fixedClock(labDelivery), Log: bufferLogger(&buf)}
+	got := LegacyEncoder{Now: fixedClock(labDelivery)}.Encode(LegacyMessage{ID: id, Body: `не json`})
 
-		got := enc.Encode(LegacyMessage{ID: id, Body: `не json`})
-
-		assert.Containsf(t, got, `"text":не json}`, "сообщение обязано быть доставлено несмотря на предупреждение")
-		assert.Containsf(t, buf.String(), "level=WARN", "невалидный JSON в теле обязан оставлять предупреждение")
-		assert.Containsf(t, buf.String(), labMID, "предупреждение обязано называть сообщение, о котором речь")
-	})
-
-	t.Run("валидный JSON не пишет ничего", func(t *testing.T) {
-		var buf bytes.Buffer
-		enc := LegacyEncoder{Now: fixedClock(labDelivery), Log: bufferLogger(&buf)}
-
-		enc.Encode(LegacyMessage{ID: id, Body: labBody})
-
-		assert.Emptyf(t, buf.String(), "валидное тело не повод для записи в лог: %s", buf.String())
-	})
+	assert.Containsf(t, got, `"text":не json}`, "сообщение обязано быть доставлено как есть")
 }
 
 // Поля tag и time берутся из момента отдачи, а не публикации, и часы читаются
@@ -232,14 +214,4 @@ func TestEncodeLegacyTagAndTimeComeFromDeliveryMoment(t *testing.T) {
 		require.NoErrorf(t, err, "поле time обязано разбираться как http.TimeFormat: %q", frames[0].Time)
 		assert.Falsef(t, at.Before(before), "нулевое значение Now означает системные часы, а не нулевое время")
 	})
-}
-
-// Кодек обязан уметь разобрать собственный вывод: этим держатся приёмочные
-// тесты, которые сверяют байты ответа с эталоном стенда по полям.
-func discardLogger() *slog.Logger {
-	return slog.New(slog.DiscardHandler)
-}
-
-func bufferLogger(buf *bytes.Buffer) *slog.Logger {
-	return slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 }

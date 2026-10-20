@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"bsetup-push/internal/channel"
+	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
 )
 
@@ -20,6 +21,9 @@ import (
 // псевдониму, придёт соединению дважды — так же, как дважды приходит в
 // докачке (docs/compatibility.md §1.5). Это воспроизведение, а не недосмотр.
 func (h *Hub) Broadcast(tenant string, rcpt []channel.Ref, msg *pb.OutgoingMessage) int {
+	// Одно исходящее на рассылку: кадр кодируется в нём один раз и делится
+	// между всеми получателями (П7-02).
+	o := protocol.NewOutgoing(msg)
 	sent := 0
 	for _, ref := range rcpt {
 		id, ok := h.target(tenant, ref)
@@ -33,7 +37,7 @@ func (h *Hub) Broadcast(tenant string, rcpt []channel.Ref, msg *pb.OutgoingMessa
 		sh.mu.RUnlock()
 
 		for _, c := range list {
-			if h.deliver(c, msg) {
+			if h.deliver(c, o) {
 				sent++
 			}
 		}
@@ -66,6 +70,7 @@ func (h *Hub) Tenants() []string {
 // там она воспроизводила бы поведение оригинала (docs/compatibility.md §1.5), а
 // здесь воспроизводить нечего: своей рассылки «всем» у оригинала не было вовсе.
 func (h *Hub) BroadcastTenant(tenant string, msg *pb.OutgoingMessage) int {
+	o := protocol.NewOutgoing(msg)
 	seen := map[*Conn]struct{}{}
 	sent := 0
 
@@ -87,7 +92,7 @@ func (h *Hub) BroadcastTenant(tenant string, msg *pb.OutgoingMessage) int {
 				continue
 			}
 			seen[c] = struct{}{}
-			if h.deliver(c, msg) {
+			if h.deliver(c, o) {
 				sent++
 			}
 		}
@@ -112,22 +117,29 @@ func (h *Hub) target(tenant string, ref channel.Ref) (channel.ID, bool) {
 	return id, ok
 }
 
-// deliver кладёт сообщение в буфер соединения. Переполнение закрывает
-// соединение вместо неограниченного роста памяти: клиент переподключится и
-// докачает пропущенное по mid (ADR-0005).
-func (h *Hub) deliver(c *Conn, msg *pb.OutgoingMessage) bool {
-	select {
-	case <-c.done:
+// deliver кладёт сообщение в буфер соединения. Переполнение — по числу мест
+// или по байтам — закрывает соединение вместо неограниченного роста памяти:
+// клиент переподключится и докачает пропущенное по mid (ADR-0005, ADR-0043).
+func (h *Hub) deliver(c *Conn, o *protocol.Outgoing) bool {
+	if c.closed() {
 		return false
-	default:
 	}
-
+	if !c.reserve(o.Size(), h.bufferBytes) {
+		h.overflow(c)
+		return false
+	}
 	select {
-	case c.out <- msg:
+	case c.out <- o:
 		return true
 	default:
-		h.metrics.WriterOverflow()
-		h.drop(c, ReasonOverflow)
+		c.Release(o)
+		h.overflow(c)
 		return false
 	}
+}
+
+// overflow закрывает соединение, чей буфер писателя переполнен.
+func (h *Hub) overflow(c *Conn) {
+	h.metrics.WriterOverflow()
+	h.drop(c, ReasonOverflow)
 }

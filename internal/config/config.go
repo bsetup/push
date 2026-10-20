@@ -49,10 +49,16 @@ type Server struct {
 	Mode              string   `toml:"mode"`
 	InstanceSuffix    string   `toml:"instance_suffix"`
 	ReadHeaderTimeout Duration `toml:"read_header_timeout"`
-	IdleTimeout       Duration `toml:"idle_timeout"`
-	MaxHeaderBytes    int      `toml:"max_header_bytes"`
-	ShutdownDelay     Duration `toml:"shutdown_delay"`
-	ShutdownTimeout   Duration `toml:"shutdown_timeout"`
+	// ReadBodyTimeout — срок чтения тела запроса (П3-07): тело, которое
+	// клиент присылает по байту, иначе держало бы обработчик без предела.
+	ReadBodyTimeout Duration `toml:"read_body_timeout"`
+	IdleTimeout     Duration `toml:"idle_timeout"`
+	MaxHeaderBytes  int      `toml:"max_header_bytes"`
+	// MaxBufferBytes — предел буфера писателя одного соединения в байтах
+	// (П7-03, ADR-0043): очередь, окно коалесцирования и кадр в записи.
+	MaxBufferBytes  int      `toml:"max_buffer_bytes"`
+	ShutdownDelay   Duration `toml:"shutdown_delay"`
+	ShutdownTimeout Duration `toml:"shutdown_timeout"`
 }
 
 type Listener struct {
@@ -150,8 +156,10 @@ func defaults() Config {
 		Server: Server{
 			Mode:              ModeStandalone,
 			ReadHeaderTimeout: Duration(5 * time.Second),
+			ReadBodyTimeout:   Duration(30 * time.Second),
 			IdleTimeout:       Duration(120 * time.Second),
 			MaxHeaderBytes:    1048576,
+			MaxBufferBytes:    1048576,
 			ShutdownDelay:     Duration(5 * time.Second),
 			ShutdownTimeout:   Duration(30 * time.Second),
 		},

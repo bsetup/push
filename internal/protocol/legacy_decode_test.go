@@ -70,7 +70,7 @@ func TestDecodeLegacyRoundTrip(t *testing.T) {
 		msgs = append(msgs, LegacyMessage{ID: id, Body: b})
 	}
 
-	enc := LegacyEncoder{Now: fixedClock(labDelivery), Log: discardLogger()}
+	enc := LegacyEncoder{Now: fixedClock(labDelivery)}
 	stream := enc.Encode(msgs...)
 
 	frames, err := DecodeLegacy(stream)

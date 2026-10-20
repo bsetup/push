@@ -2,7 +2,6 @@ package transport
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"log/slog"
 	"math"
@@ -12,6 +11,7 @@ import (
 
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/config"
+	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
 	"bsetup-push/internal/push"
 )
@@ -53,7 +53,7 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 		rq.log.Warn("публиковать нечего: тело запроса пусто", slog.String("route", config.RoutePub))
 		return nil
 	}
-	if !json.Valid(body) {
+	if !protocol.ValidLegacyBody(string(body)) {
 		// На байты публикации проверка не влияет: тело подставляется в кадр как
 		// есть (ADR-0017). Её единственное следствие — эта запись, и делается
 		// она здесь, на приёме, а не только при отдаче подписчику: невалидный
@@ -67,6 +67,21 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 		publishFailed(rq.log, err)
 	}
 	return nil
+}
+
+// warnNotJSON — то же предупреждение FR-23 у публикации protobuf: тело
+// каждого сообщения батча, не разбираемое как JSON, пишется в журнал при
+// публикации — один раз на сообщение, а не на каждого его подписчика при
+// отдаче (П7-02). Тело в журнал не идёт: оно принадлежит порталу (NFR-22).
+func warnNotJSON(log *slog.Logger, batch *pb.RequestBatch) {
+	for _, r := range batch.GetRequests() {
+		for _, m := range r.GetIncomingMessages().GetMessages() {
+			if !protocol.ValidLegacyBody(m.GetBody()) {
+				log.Warn("тело публикации не разбирается как JSON, публикуется как есть",
+					slog.Int("body_bytes", len(m.GetBody())))
+			}
+		}
+	}
 }
 
 // publish собирает батч из одного сообщения и отдаёт его ядру. Тело запроса

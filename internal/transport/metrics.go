@@ -18,6 +18,7 @@ const (
 	wsOpWrite   = "write"
 	wsOpClose   = "close"
 	wsOpEncode  = "encode"
+	wsOpTooBig  = "too_big"
 )
 
 // Metrics — наблюдаемость транспорта глазами транспорта. Отдельный интерфейс от

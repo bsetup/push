@@ -36,7 +36,8 @@ func TestRepeatedChannelInSubscriptionDoesNotEvictItself(t *testing.T) {
 
 	assert.Equalf(t, "одно", receive(t, sub.Conn).GetBody(), "подписчик обязан получить сообщение")
 	select {
-	case extra := <-sub.Conn.Out():
+	case got := <-sub.Conn.Out():
+		extra := got.Message
 		t.Fatalf("сообщение доставлено повторно: %q", extra.GetBody())
 	case <-time.After(50 * time.Millisecond):
 	}
@@ -160,7 +161,8 @@ func TestSubscriptionOfRepeatsOnlyDeliversOnce(t *testing.T) {
 
 	assert.Equalf(t, "одно", receive(t, sub.Conn).GetBody(), "подписчик обязан получить сообщение")
 	select {
-	case extra := <-sub.Conn.Out():
+	case got := <-sub.Conn.Out():
+		extra := got.Message
 		t.Fatalf("сообщение доставлено по копии на каждый повтор: %q", extra.GetBody())
 	case <-time.After(50 * time.Millisecond):
 	}

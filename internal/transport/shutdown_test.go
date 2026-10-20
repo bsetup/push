@@ -50,9 +50,14 @@ func TestWaitSessionsReturnsImmediatelyWithoutSessions(t *testing.T) {
 // Наблюдается это со стороны клиента: замок теста держит запись ниже
 // библиотеки, в самом net.Conn, поэтому вернуться из Write сервер не может — но
 // по истечении срока он рвёт соединение, и клиент видит обрыв, а не тишину.
+//
+// Клиент, переставший читать, — отказ, видимый эксплуатанту: запись warn и
+// счётчик websocket_errors_total{op="write"} (П6-15); до шага 23 это была
+// запись debug.
 func TestWriterGivesUpOnStuckSocket(t *testing.T) {
 	gate := newWriteGate()
-	h := newWSHarnessOn(t, gate, func(o *tuning) { o.WSWriteTimeout = 100 * time.Millisecond })
+	spy := &metricsSpy{}
+	h := newWSHarnessOn(t, gate, withMetrics(spy), func(o *tuning) { o.WSWriteTimeout = 100 * time.Millisecond })
 	c := h.mustDial(t, wsTarget(t, chanPrivate))
 
 	// Подписка обязана дойти до реестра: иначе публикация никого не найдёт, и
@@ -72,6 +77,14 @@ func TestWriterGivesUpOnStuckSocket(t *testing.T) {
 	require.Errorf(t, err, "сервер обязан оборвать соединение, в которое не смог записать за отведённый срок")
 	assert.NotErrorIsf(t, err, context.DeadlineExceeded,
 		"обрыв обязан прийти от сервера по его сроку записи, а не по сроку ожидания теста: %v", err)
+	// Замок держит Write ниже библиотеки, и вернуться из него писатель может
+	// только после снятия замка — тогда он и пишет, почему кадр не ушёл.
+	gate.release()
+	require.Eventuallyf(t, func() bool {
+		_, ok := h.logs.find("клиент не читает: кадр не записан в отведённый срок, соединение обрывается")
+		return ok
+	}, wsWait, time.Millisecond, "отказ записи по сроку обязан оставить запись warn, лог: %v", h.logs.all())
+	assert.Containsf(t, spy.websocketFailures(), wsOpWrite, "отказ записи по сроку обязан считаться метрикой")
 }
 
 // Сессия встаёт на учёт до ответа 101, а не после: остановка, у которой

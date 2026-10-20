@@ -72,8 +72,8 @@ test/nginx: ## граница доверия через nginx с конфиго�
 	bash test/nginx/run.sh
 
 .PHONY: test/load
-test/load: ## нагрузочный сценарий WebSocket (NFR-23); BSPUSH_LOAD_CONNS, BSPUSH_LOAD_TRANSPORT=tcp|pipe
-	go test -count=1 -tags load -timeout 30m -run TestWebSocketHoldsManyConnections -v ./internal/transport/
+test/load: ## нагрузка WebSocket (NFR-23) и медленные клиенты (NFR-26); BSPUSH_LOAD_CONNS, BSPUSH_LOAD_TRANSPORT=tcp|pipe, BSPUSH_LOAD_SLOW, BSPUSH_LOAD_BUFFER
+	go test -count=1 -tags load -timeout 30m -run 'TestWebSocketHoldsManyConnections|TestSlowClientsKeepMemoryBounded' -v ./internal/transport/
 
 .PHONY: vet
 vet: ## go vet

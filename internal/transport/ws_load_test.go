@@ -91,19 +91,26 @@ func TestWebSocketHoldsManyConnections(t *testing.T) {
 	var after runtime.MemStats
 	runtime.ReadMemStats(&after)
 
+	// Цена соединения — куча и стеки его горутин: HeapAlloc один не видит
+	// стеков (три горутины на соединение) и того, что куча держит у ОС про
+	// запас, — аудит намерил 47 КиБ RSS против 19 КиБ кучи (П7-01).
 	perConn := (after.HeapAlloc - before.HeapAlloc) / uint64(total)
+	heapInuse := (after.HeapInuse - before.HeapInuse) / uint64(total)
+	stacks := (after.StackInuse - before.StackInuse) / uint64(total)
 	t.Logf("соединений %d, транспорт %s, поднято за %s (%.0f/с)", total, transport, elapsed.Round(time.Millisecond),
 		float64(total)/elapsed.Seconds())
-	t.Logf("куча: %s → %s, на соединение %s",
-		mib(before.HeapAlloc), mib(after.HeapAlloc), mib(perConn))
-	t.Logf("память процесса у ОС: %s; горутин: %d → %d (%.1f на соединение)",
-		mib(after.Sys), goroutinesBefore, runtime.NumGoroutine(),
+	t.Logf("куча: %s → %s, на соединение %s (HeapInuse %s); стеки на соединение %s",
+		mib(before.HeapAlloc), mib(after.HeapAlloc), mib(perConn), mib(heapInuse), mib(stacks))
+	t.Logf("память процесса у ОС: %s, пиковый RSS %s (%s на соединение); горутин: %d → %d (%.1f на соединение)",
+		mib(after.Sys), mib(peakRSS(t)), mib(peakRSS(t)/uint64(total)), goroutinesBefore, runtime.NumGoroutine(),
 		float64(runtime.NumGoroutine()-goroutinesBefore)/float64(total))
 
 	// Утверждение о линейности в проверяемой форме: цена соединения ограничена
 	// константой, а не растёт с их числом (NFR-23).
 	assert.Lessf(t, perConn, uint64(128*1024),
 		"на соединение обязано уходить не больше 128 КиБ кучи, вышло %s", mib(perConn))
+	assert.Lessf(t, heapInuse+stacks, uint64(128*1024),
+		"на соединение обязано уходить не больше 128 КиБ кучи и стеков вместе, вышло %s", mib(heapInuse+stacks))
 }
 
 func mib(bytes uint64) string {
