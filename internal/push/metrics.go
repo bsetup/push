@@ -30,6 +30,15 @@ const (
 	PublishUnknown = "unknown"
 )
 
+// Значения метки reason у счётчика обрезок докачки (ADR-0039): живое за время
+// чтения истории собрано не целиком — по пределу списка, по переполнению
+// буфера соединения или потому, что соединение вытеснено лимитом канала.
+const (
+	CatchUpLimit    = "limit"
+	CatchUpOverflow = "overflow"
+	CatchUpEvicted  = "evicted"
+)
+
 // Значения метки driver у счётчика отказов драйверов — по портам.
 const (
 	DriverStore    = "store"
@@ -65,6 +74,12 @@ type Metrics interface {
 	// до которых сообщение дошло.
 	Delivered(tenant string, n int)
 
+	// CatchUpTruncated считает докачки, у которых живое за время чтения
+	// истории собрано не целиком, по причине — одному из значений CatchUp*:
+	// подписка ответила префиксом (limit, overflow) или отказала вытесненной
+	// (evicted) (ADR-0039).
+	CatchUpTruncated(reason string)
+
 	// PublishQueue — сколько сообщений в очереди конвейера арендатора, считая
 	// исполняемую группу (ADR-0039): по ней видно, как близко переполнение.
 	PublishQueue(tenant string, messages int)
@@ -84,6 +99,7 @@ type nopMetrics struct{}
 func (nopMetrics) Published(string, string)      {}
 func (nopMetrics) Delivered(string, int)         {}
 func (nopMetrics) PublishQueue(string, int)      {}
+func (nopMetrics) CatchUpTruncated(string)       {}
 func (nopMetrics) StoreOp(string, time.Duration) {}
 func (nopMetrics) DriverFailed(string, string)   {}
 

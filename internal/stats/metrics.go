@@ -57,6 +57,15 @@ const (
 	PublishUnknown  = "unknown"
 )
 
+// Значения метки reason у bsetup_push_catchup_truncated_total — почему живое
+// за время чтения истории собрано не целиком (ADR-0039): предел списка,
+// переполнение буфера соединения, вытеснение лимитом канала.
+const (
+	CatchUpLimit    = "limit"
+	CatchUpOverflow = "overflow"
+	CatchUpEvicted  = "evicted"
+)
+
 // storeOpBuckets — границы гистограммы задержек хранилища. Половина
 // миллисекунды снизу и удвоение вверх: операции memory и sqlite укладываются в
 // сотни микросекунд, а redis и SQL по сети — в единицы миллисекунд, и обе
@@ -73,6 +82,7 @@ type Metrics struct {
 	connections   *prometheus.GaugeVec
 	published     *prometheus.CounterVec
 	publishQueue  *prometheus.GaugeVec
+	catchUpTrim   *prometheus.CounterVec
 	delivered     *prometheus.CounterVec
 	storeOp       *prometheus.HistogramVec
 	overflow      prometheus.Counter
@@ -104,6 +114,10 @@ func NewMetrics() *Metrics {
 			Name: "bsetup_push_publish_queue_messages",
 			Help: "Сообщений в очереди конвейера публикаций арендатора, считая исполняемую группу (ADR-0039).",
 		}, []string{"tenant"}),
+		catchUpTrim: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "bsetup_push_catchup_truncated_total",
+			Help: "Докачки, у которых живое за время чтения истории собрано не целиком, по причине (ADR-0039).",
+		}, []string{"reason"}),
 		delivered: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "bsetup_push_delivered_total",
 			Help: "Сообщений доставлено локальным подписчикам, по арендатору.",
@@ -148,7 +162,7 @@ func NewMetrics() *Metrics {
 	}
 
 	m.registry.MustRegister(
-		m.connections, m.published, m.publishQueue, m.delivered, m.storeOp, m.overflow,
+		m.connections, m.published, m.publishQueue, m.catchUpTrim, m.delivered, m.storeOp, m.overflow,
 		m.busBreaks, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
 		m.targetReject, m.websocketErrs,
 		// Горутины, память и файловые дескрипторы процесса. Свой реестр их не
@@ -175,6 +189,9 @@ func (m *Metrics) declareKnownLabels() {
 	// портала.
 	for _, driver := range []string{DriverStore, DriverBus, DriverPresence} {
 		m.driverUp.WithLabelValues(driver)
+	}
+	for _, reason := range []string{CatchUpLimit, CatchUpOverflow, CatchUpEvicted} {
+		m.catchUpTrim.WithLabelValues(reason)
 	}
 	m.overflow.Add(0)
 	m.busBreaks.Add(0)
@@ -206,6 +223,12 @@ func (m *Metrics) Published(tenant, result string) {
 // хранилище не успевает за потоком публикаций.
 func (m *Metrics) PublishQueue(tenant string, messages int) {
 	m.publishQueue.WithLabelValues(tenant).Set(float64(messages))
+}
+
+// CatchUpTruncated считает докачку, у которой живое за время чтения истории
+// собрано не целиком: подписка ответила префиксом или отказала вытесненной.
+func (m *Metrics) CatchUpTruncated(reason string) {
+	m.catchUpTrim.WithLabelValues(reason).Inc()
 }
 
 // Delivered считает доставки локальным подписчикам — по числу соединений, а не

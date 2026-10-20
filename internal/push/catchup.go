@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -18,8 +19,8 @@ import (
 // этого списка долгое чтение истории переполнило бы буфер писателя, и
 // соединение закрылось бы раньше первого кадра (ADR-0005). Хранятся указатели
 // на сообщения рассылки — те же, что у остальных соединений, — а не копии тел.
-// Упёршись в предел, подписка не ручается за докачку без пропусков и
-// отказывает кодом 4011: клиент повторит запрос с тем же курсором.
+// Ровно столько собирается целиком; пришло больше — докачка обрезается по
+// собранному префиксу (trim), остальное клиент получит следом.
 const catchUpLimit = 1000
 
 // catchUp читает историю после курсора, пока соединение уже стоит в реестре,
@@ -30,27 +31,64 @@ func (c *Core) catchUp(ctx context.Context, tenantID string, refs []channel.Ref,
 	start := time.Now()
 	msgs, err := c.store.Since(ctx, tenantID, refs, cursor)
 	c.observeStore(StoreOpSince, start, err)
-	early, full := live.stop()
+	early, more := live.stop()
 	if err != nil {
 		// Отказ чтения истории виден клиенту — в отличие от отказа записи
 		// при публикации, о котором издатель не узнаёт (ADR-0004).
 		return fmt.Errorf("%w: арендатор %q, курсор %s: %v", ErrLastMessages, tenantID, cursor, err)
 	}
-	if err := intact(sub.Conn, full); err != nil {
-		return fmt.Errorf("%w: арендатор %q, курсор %s", err, tenantID, cursor)
+
+	reason := incomplete(sub.Conn, more)
+	if reason == CatchUpEvicted {
+		// Вытеснение лимитом канала — тем же кодом 4029, что и вытеснение
+		// после подписки (FR-35): соединение уже снято, отвечать некуда.
+		c.metrics.CatchUpTruncated(reason)
+		c.log.Warn("подписка вытеснена лимитом канала, пока читала историю",
+			slog.String("tenant", tenantID), slog.String("cursor", cursor.String()))
+		return fmt.Errorf("%w: арендатор %q, курсор %s", ErrEvicted, tenantID, cursor)
 	}
 
-	sub.seen = make(map[string]struct{}, len(msgs)+1)
-	sub.seen[string(cursor.Bytes())] = struct{}{}
+	sub.Backlog, sub.seen = merge(msgs, early, cursor)
+	if reason != "" {
+		last := trim(sub, early, cursor)
+		c.metrics.CatchUpTruncated(reason)
+		c.log.Warn("докачка обрезана: живое за время чтения истории собрано не целиком",
+			slog.String("tenant", tenantID), slog.String("cursor", cursor.String()),
+			slog.String("reason", reason), slog.Int("collected", len(early)),
+			slog.String("last", midString(last)), slog.Int("backlog", len(sub.Backlog)))
+	}
+	return nil
+}
+
+// incomplete называет причину, по которой живое собрано не целиком, или "".
+// Предел списка сам по себе не причина: ровно catchUpLimit сообщений
+// собраны целиком, причина — только оставшееся за ним в буфере.
+func incomplete(conn *hub.Conn, more bool) string {
+	switch conn.Reason() {
+	case hub.ReasonEvicted:
+		return CatchUpEvicted
+	case hub.ReasonOverflow:
+		return CatchUpOverflow
+	}
+	if more {
+		return CatchUpLimit
+	}
+	return ""
+}
+
+// merge собирает докачку: выборку истории и живое, в неё не попавшее, по
+// возрастанию mid, — и множество уже отданного: mid выборки и курсор.
+func merge(msgs, early []*pb.OutgoingMessage, cursor protocol.MessageID) ([]*pb.OutgoingMessage, map[string]struct{}) {
+	seen := make(map[string]struct{}, len(msgs)+1)
+	seen[string(cursor.Bytes())] = struct{}{}
 	for _, m := range msgs {
-		sub.seen[string(m.GetId())] = struct{}{}
+		seen[string(m.GetId())] = struct{}{}
 	}
-
-	sub.Backlog = msgs
+	backlog := msgs
 	added := false
 	for _, m := range early {
-		if !sub.Seen(m) {
-			sub.Backlog = append(sub.Backlog, m)
+		if _, dup := seen[string(m.GetId())]; !dup {
+			backlog = append(backlog, m)
 			added = true
 		}
 	}
@@ -59,30 +97,39 @@ func (c *Core) catchUp(ctx context.Context, tenantID string, refs []channel.Ref,
 		// выборка обрезается пределами докачки, и живое сообщение может
 		// оказаться меньше последнего в ней. Клиент берёт курсором mid
 		// последнего события ответа, поэтому порядок обязан быть общим.
-		slices.SortStableFunc(sub.Backlog, func(a, b *pb.OutgoingMessage) int {
+		slices.SortStableFunc(backlog, func(a, b *pb.OutgoingMessage) int {
 			return bytes.Compare(a.GetId(), b.GetId())
 		})
 	}
-	return nil
+	return backlog, seen
 }
 
-// intact проверяет, что живое за время чтения истории собрано целиком. Докачка
-// отвечает за всё до своего последнего mid, а у разосланного, но не собранного
-// туда нет пути: long-polling с непустой докачкой отвечает только ею. Поэтому
-// сбор, упёршийся в предел, и соединение, которое реестр снял за это время,
-// — отказ, а не дырявая докачка.
-func intact(conn *hub.Conn, full bool) error {
-	switch r := conn.Reason(); {
-	case r == hub.ReasonEvicted:
-		// Вытеснение лимитом канала — тем же кодом 4029, что и вытеснение
-		// после подписки (FR-35).
-		return ErrEvicted
-	case r != hub.ReasonActive:
-		return fmt.Errorf("%w: соединение снято за время чтения истории (%s)", ErrLastMessages, r)
-	case full:
-		return fmt.Errorf("%w: живых сообщений за время чтения истории не меньше %d", ErrLastMessages, catchUpLimit)
+// trim обрезает докачку по префиксу собранного живого и возвращает его
+// последнее сообщение. Живое приходит в порядке mid (I1), поэтому собранное —
+// полный префикс до X, наибольшего собранного mid: всё меньшее либо в выборке,
+// либо собрано, а не собранное и потерянное переполнением — больше X. История
+// с mid больше X уходит из ответа и из множества отданного: long-polling
+// получит её следующим запросом по курсору X, WebSocket — следом из буфера.
+// Префикс вместо отказа: отказ с тем же курсором при медленном Since и
+// плотном потоке повторялся бы без конца, а ответ префиксом — шаг вперёд.
+func trim(sub *Subscription, early []*pb.OutgoingMessage, cursor protocol.MessageID) *pb.OutgoingMessage {
+	limit := cursor.Bytes()
+	var last *pb.OutgoingMessage
+	for _, m := range early {
+		if bytes.Compare(m.GetId(), limit) > 0 {
+			limit, last = m.GetId(), m
+		}
 	}
-	return nil
+	kept := sub.Backlog[:0:0]
+	for _, m := range sub.Backlog {
+		if bytes.Compare(m.GetId(), limit) <= 0 {
+			kept = append(kept, m)
+			continue
+		}
+		delete(sub.seen, string(m.GetId()))
+	}
+	sub.Backlog = kept
+	return last
 }
 
 // collector копит живые сообщения соединения, пока подписка читает историю.
@@ -128,11 +175,12 @@ func (k *collector) drain(early []*pb.OutgoingMessage) []*pb.OutgoingMessage {
 	return early
 }
 
-// stop прекращает сбор и отдаёт собранное и признак, что список упёрся в
-// предел. Пришедшее после остаётся в буфере соединения — его вычитает писатель
-// транспорта, и mid у него больше всего, что вернула выборка (I1).
+// stop прекращает сбор и отдаёт собранное и признак, что за пределом списка в
+// буфере осталось ещё. Пришедшее после остаётся в буфере соединения — его
+// вычитает писатель транспорта, и mid у него больше всего, что вернула выборка
+// (I1).
 func (k *collector) stop() ([]*pb.OutgoingMessage, bool) {
 	close(k.done)
 	early := <-k.got
-	return early, len(early) >= catchUpLimit
+	return early, len(early) >= catchUpLimit && len(k.conn.Out()) > 0
 }

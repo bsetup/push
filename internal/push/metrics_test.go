@@ -25,6 +25,20 @@ type metricsSpy struct {
 	storeOps  []string
 	failures  []string
 	queued    map[string]int
+	truncated []string
+}
+
+func (m *metricsSpy) CatchUpTruncated(reason string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.truncated = append(m.truncated, reason)
+}
+
+// truncations — причины обрезок и отказов докачки по порядку.
+func (m *metricsSpy) truncations() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.truncated...)
 }
 
 func (m *metricsSpy) PublishQueue(tenant string, messages int) {

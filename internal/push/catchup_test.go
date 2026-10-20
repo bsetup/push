@@ -2,6 +2,7 @@ package push
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -243,41 +244,91 @@ func TestMessageBroadcastDuringHistoryReadJoinsBacklog(t *testing.T) {
 	}
 }
 
-// Список живых за время чтения ограничен (ADR-0039); упёршись в предел,
-// подписка не может ручаться, что докачка без пропусков, — и отказывает
-// кодом 4011, а клиент повторит запрос с тем же курсором.
-func TestCatchUpBeyondLiveLimitFailsWithLastMessages(t *testing.T) {
-	h := hub.New(hub.Options{Buffer: 2000})
-	live := make([]*pb.OutgoingMessage, 0, 1001)
-	for i := range 1001 {
-		live = append(live, numbered(t, uint64(10+i), "живое"))
+// liveRun — n живых сообщений с mid подряд, начиная с 10: так их и рассылает
+// конвейер одного процесса (I1).
+func liveRun(t *testing.T, n int) []*pb.OutgoingMessage {
+	t.Helper()
+	out := make([]*pb.OutgoingMessage, 0, n)
+	for i := range n {
+		out = append(out, numbered(t, uint64(10+i), fmt.Sprintf("m%d", 10+i)))
 	}
-	store := &broadcastingStore{fakeStore: newFakeStore(), hub: h, tenant: testTenant(t).ID, refs: deliveryRefs(t), live: live}
-	core := newCore(t, Options{Store: store, Hub: h})
-
-	_, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: deliveryRefs(t), Cursor: cursor(t)})
-
-	assert.Equalf(t, protocol.CodeCouldNotGetLastMessages, codeOf(t, err),
-		"тысяча одно живое сообщение за время чтения истории — отказ 4011, а не докачка с возможной дырой")
-	assert.Zerof(t, h.Channels(), "отказавшая подписка обязана сняться с реестра")
+	return out
 }
 
-// Соединение, закрытое переполнением буфера во время чтения истории, могло
-// потерять разосланное — докачка без него дырявая, и подписка отказывает
-// кодом 4011 (ADR-0005, ADR-0039).
-func TestCatchUpWithOverflowedConnectionFailsWithLastMessages(t *testing.T) {
-	h := hub.New(hub.Options{Buffer: 1})
-	live := make([]*pb.OutgoingMessage, 0, 1002)
-	for i := range 1002 {
-		live = append(live, numbered(t, uint64(10+i), "живое"))
+func bodiesOf(msgs []*pb.OutgoingMessage) []string {
+	out := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		out = append(out, m.GetBody())
 	}
+	return out
+}
+
+// Предел списка живых — 1000 сообщений (ADR-0039): ровно тысяча за время
+// чтения истории собирается целиком, без обрезки и без следа в метриках.
+func TestCatchUpOfExactlyLimitLiveMessagesIsWhole(t *testing.T) {
+	h := hub.New(hub.Options{Buffer: 2000})
+	live := liveRun(t, 1000)
 	store := &broadcastingStore{fakeStore: newFakeStore(), hub: h, tenant: testTenant(t).ID, refs: deliveryRefs(t), live: live}
-	core := newCore(t, Options{Store: store, Hub: h})
+	spy := &metricsSpy{}
+	core := newCore(t, Options{Store: store, Hub: h, Metrics: spy})
 
-	_, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: deliveryRefs(t), Cursor: cursor(t)})
+	sub, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: deliveryRefs(t), Cursor: cursor(t)})
+	require.NoErrorf(t, err, "тысяча живых за время чтения истории — обычная подписка")
 
-	assert.Equalf(t, protocol.CodeCouldNotGetLastMessages, codeOf(t, err),
-		"переполнение буфера во время чтения истории — отказ 4011")
+	assert.Equalf(t, bodiesOf(live), backlogBodies(sub), "ровно на пределе докачка собрана целиком")
+	assert.Emptyf(t, spy.truncations(), "ровно на пределе обрезки нет")
+}
+
+// Сверх предела подписка не отказывает и не отдаёт дырявую докачку, а обрезает
+// её по префиксу: живое приходит в порядке mid (I1), и собранное — полный
+// префикс до X, наибольшего собранного mid. История с mid больше X из ответа
+// уходит — клиент получит её следующим запросом по курсору X, — а несобранное
+// живое остаётся в буфере соединения (у WebSocket уйдёт следом, у
+// long-polling — тем же следующим запросом). Обрезка видна: warn и счётчик.
+func TestCatchUpBeyondLimitIsTrimmedToCollectedPrefix(t *testing.T) {
+	h := hub.New(hub.Options{Buffer: 2000})
+	live := liveRun(t, 1001)
+	store := &broadcastingStore{fakeStore: newFakeStore(), hub: h, tenant: testTenant(t).ID, refs: deliveryRefs(t),
+		live: live, out: []*pb.OutgoingMessage{numbered(t, 5000, "история после X")}}
+	spy := &metricsSpy{}
+	sink := &logSink{}
+	core := newCore(t, Options{Store: store, Hub: h, Metrics: spy, Logger: sink.logger()})
+
+	sub, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: deliveryRefs(t), Cursor: cursor(t)})
+	require.NoErrorf(t, err, "тысяча одно живое — не повод отказывать: ответить префиксом есть чем")
+	t.Cleanup(func() { core.Unsubscribe(sub.Conn) })
+
+	assert.Equalf(t, bodiesOf(live[:1000]), backlogBodies(sub),
+		"докачка — собранный префикс до X; история с mid больше X придёт следующим запросом")
+	require.Lenf(t, sub.Conn.Out(), 1, "тысяча первое живое остаётся в буфере соединения")
+	assert.Falsef(t, sub.Seen(<-sub.Conn.Out()), "оставшееся в буфере живое клиенту ещё не отдано")
+	assert.Falsef(t, sub.Seen(numbered(t, 5000, "")),
+		"история после X не считается отданной: её живая копия у WebSocket обязана дойти")
+	assert.Equalf(t, []string{CatchUpLimit}, spy.truncations(), "обрезка по пределу считается")
+	assert.Containsf(t, sink.String(), "докачка обрезана", "обрезка оставляет запись в журнале")
+}
+
+// Соединение, снятое переполнением буфера во время чтения истории, — тот же
+// префикс: всё, что попало в буфер до переполнения, собрано, а потерянное
+// переполнением имеет mid больше собранного. Подписка отвечает префиксом;
+// WebSocket после него закроется кодом 1013 и докачает остальное, как при
+// любом переполнении (ADR-0005).
+func TestCatchUpWithOverflowedConnectionIsTrimmedToCollectedPrefix(t *testing.T) {
+	h := hub.New(hub.Options{Buffer: 1})
+	live := liveRun(t, 1002)
+	store := &broadcastingStore{fakeStore: newFakeStore(), hub: h, tenant: testTenant(t).ID, refs: deliveryRefs(t),
+		live: live, out: []*pb.OutgoingMessage{numbered(t, 5000, "история после X")}}
+	spy := &metricsSpy{}
+	core := newCore(t, Options{Store: store, Hub: h, Metrics: spy})
+
+	sub, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: deliveryRefs(t), Cursor: cursor(t)})
+	require.NoErrorf(t, err, "переполнение во время чтения истории — не повод отказывать")
+
+	got := backlogBodies(sub)
+	require.NotEmptyf(t, got, "в буфер до переполнения попало хоть одно сообщение")
+	assert.Equalf(t, bodiesOf(live[:len(got)]), got, "докачка — непрерывный префикс живого, без истории после X")
+	assert.Equalf(t, hub.ReasonOverflow, sub.Conn.Reason(), "соединение снято переполнением")
+	assert.Equalf(t, []string{CatchUpOverflow}, spy.truncations(), "обрезка по переполнению считается")
 }
 
 // Соединение, вытесненное лимитом канала, пока подписка читала историю,
@@ -292,10 +343,12 @@ func TestCatchUpOfEvictedConnectionFailsWithTooManyConnections(t *testing.T) {
 	h := hub.New(hub.Options{})
 	store := &broadcastingStore{fakeStore: newFakeStore(), hub: h, tenant: tn.ID, refs: pair}
 	store.during = func() { h.Add(tn.ID, pair, 1) }
-	core := newCore(t, Options{Store: store, Hub: h})
+	spy := &metricsSpy{}
+	core := newCore(t, Options{Store: store, Hub: h, Metrics: spy})
 
 	_, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: tn, Refs: pair, Cursor: cursor(t)})
 
 	assert.Equalf(t, protocol.CodeTooManyConnections, codeOf(t, err),
 		"вытесненная во время чтения истории подписка получает 4029")
+	assert.Equalf(t, []string{CatchUpEvicted}, spy.truncations(), "отказ вытесненной подписке считается")
 }
