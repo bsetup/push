@@ -85,17 +85,18 @@ func (s *resyncStand) breakBus(t *testing.T) {
 	s.bus.stream <- Envelope{Origin: testOrigin}
 }
 
-// resync ставит в поток шины отметку восстановления и ждёт записи о ней.
+// resync ставит в поток шины отметку восстановления, ждёт записи о ней и
+// отдаёт журнал с этой записи.
 func (s *resyncStand) resync(t *testing.T) string {
 	t.Helper()
+	const record = "подписка на шину восстановлена"
+	before := len(s.sink.String())
 	s.bus.stream <- Envelope{Resync: true}
-	if !assert.Eventually(t, func() bool {
-		return strings.Contains(s.sink.String(), "подписка на шину восстановлена")
-	},
+	if !assert.Eventually(t, func() bool { return strings.Contains(s.sink.String()[before:], record) },
 		2*time.Second, time.Millisecond) {
 		t.Fatalf("восстановление подписки на шину обязано оставить запись, журнал: %s", s.sink.String())
 	}
-	return s.sink.String()
+	return s.sink.String()[before:]
 }
 
 // requireDropped ждёт снятия соединения причиной восстановления шины.
@@ -243,4 +244,29 @@ func TestRefreshPeersFailureIsLoggedAndCounted(t *testing.T) {
 	s.breakBus(t)
 	s.registry(testOrigin)
 	s.requireDropped(t, s.resync(t))
+}
+
+// Восстановление размораживает знание: после первого разрыва процесс снова
+// учится у реестра. Два цикла: одиночка — разрыв — соединения оставлены;
+// появился сосед — перечитывание — разрыв — в реестре только свой (запись
+// соседа истекла за сбой) — соединения сняты. Без размораживания второе
+// перечитывание пропадало бы, и второй разрыв молча решил бы «я один».
+func TestResyncThawsKnowledgeForNextBreak(t *testing.T) {
+	s := newResyncStand(t)
+	s.registry(testOrigin)
+	s.observe(t)
+	s.breakBus(t)
+
+	first := s.resync(t)
+	require.Equalf(t, hub.ReasonActive, s.sub.Conn.Reason(), "первый разрыв одиночки соединений не снимает: %s", first)
+	require.Containsf(t, first, "соединения не закрываются", "первый разрыв — запись info: %s", first)
+
+	s.registry(testOrigin, peerOther)
+	s.observe(t)
+	s.breakBus(t)
+	s.registry(testOrigin)
+
+	second := s.resync(t)
+	s.requireDropped(t, second)
+	assert.Containsf(t, second, "до разрыва", "второй разрыв снимает соединения — сосед был до него: %s", second)
 }
