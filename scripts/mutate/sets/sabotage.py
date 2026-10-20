@@ -8,7 +8,7 @@ def add(id, pkg, edits, run=None):
         d['run'] = run
     MUTANTS.append(d)
 P='internal/push/'
-add('S01-prepare-touches-store','push',[[P+'validate.go','	if len(req.Batch.GetRequests()) == 0 {\n		return nil, fmt.Errorf("%w: в батче нет ни одного запроса", ErrWrongRequestData)\n	}\n','	if len(req.Batch.GetRequests()) == 0 {\n		return nil, fmt.Errorf("%w: в батче нет ни одного запроса", ErrWrongRequestData)\n	}\n	_, _ = c.store.Commit(context.Background(), req.Tenant.ID, nil)\n	_, _ = c.presence.Online(context.Background(), req.Tenant.ID, nil)\n']])
+add('S01-prepare-touches-store','push',[[P+'validate.go','	if len(req.Batch.GetRequests()) == 0 {\n		return nil, fmt.Errorf("%w: в батче нет ни одного запроса", ErrWrongRequestData)\n	}\n','	if len(req.Batch.GetRequests()) == 0 {\n		return nil, fmt.Errorf("%w: в батче нет ни одного запроса", ErrWrongRequestData)\n	}\n	_, _ = c.store.Commit(context.Background(), req.Tenant.ID, []Draft{{Message: &pb.OutgoingMessage{Body: "S01"}}})\n	_, _ = c.presence.Online(context.Background(), req.Tenant.ID, nil)\n']])
 add('S02-untrusted-sig-first-only-push','push',[[P+'validate.go','		if req.Trust == Untrusted {\n			if item.GetIsPrivate() {','		if req.Trust == Untrusted && len(refs) == 0 {\n			if item.GetIsPrivate() {']])
 add('S02-untrusted-sig-first-only-transport','transport',[[P+'validate.go','		if req.Trust == Untrusted {\n			if item.GetIsPrivate() {','		if req.Trust == Untrusted && len(refs) == 0 {\n			if item.GetIsPrivate() {']])
 add('S03-guard-bypass-nonconstant-compare','channel',[['internal/channel/verify.go','	if hmac.Equal(v.digest(data), want) {\n		return true\n	}','	got := hex.EncodeToString(v.digest(data))\n	if got == hex.EncodeToString(want) {\n		return true\n	}']])

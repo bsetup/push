@@ -98,6 +98,35 @@ func TestServerStatShowsThisProcess(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
+// Запись в выдаче — одна на процесс, сколько бы слушателей ни отдавали
+// /server-stat/: у оригинала процесс публиковал запись на каждый сервер
+// конфига (роль-порт), у нас слушатели одного процесса делят одну запись
+// (FR-40, docs/compatibility.md §9.2). Каждый слушатель отвечает тем же
+// массивом из одной записи.
+func TestServerStatHasOneRecordPerProcessAcrossListeners(t *testing.T) {
+	cfg := statConfig(t, "")
+	cfg.Listeners = append(cfg.Listeners, config.Listener{Address: "127.0.0.1:0", Routes: []string{config.RouteStat}})
+	out := &syncBuffer{}
+	done, cancel := startRun(cfg, nil, out)
+	defer cancel()
+	waitStarted(t, out)
+
+	listeners := logRecords(t, out.String(), "слушатель поднят")
+	require.Lenf(t, listeners, 2, "процесс случая поднимает два слушателя с маршрутом stat")
+	var uids []string
+	for _, rec := range listeners {
+		address, _ := rec["address"].(string)
+		records := serverStat(t, address)
+		require.Lenf(t, records, 1, "слушатель %s обязан отдавать одну запись на процесс, а не на слушатель", address)
+		uid, _ := records[0]["processUniqueId"].(string)
+		uids = append(uids, uid)
+	}
+	assert.Equalf(t, uids[0], uids[1], "оба слушателя отдают запись одного и того же процесса")
+
+	cancel()
+	require.NoError(t, waitDone(t, done))
+}
+
 // Два процесса с общим реестром присутствия видят друг друга: в выдаче любого
 // из них две записи с разными uid (FR-40).
 func TestServerStatShowsEveryProcessOfSharedPresence(t *testing.T) {

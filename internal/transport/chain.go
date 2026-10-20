@@ -40,7 +40,6 @@ type spec struct {
 	class      push.RateClass
 	limited    bool
 	needTenant bool
-	preflight  bool
 }
 
 // request — разобранный запрос: то, что обвязка вычислила один раз и передала
@@ -62,7 +61,9 @@ type handlerFunc func(w http.ResponseWriter, rq *request) error
 //
 //  1. request_id — чтобы в логе была видна даже самая ранняя отбраковка (NFR-15);
 //  2. CORS-preflight — безусловен: провалившийся preflight закрывает браузеру и
-//     сам запрос, поэтому он отвечает раньше любых проверок (FR-19);
+//     сам запрос, поэтому он отвечает раньше любых проверок (FR-19). OPTIONS
+//     сюда доходит только на маршруте sub: у остальных его нет в ключе
+//     роутера, и он получает 404 (docs/compatibility.md §1.1);
 //  3. арендатор — резолвится рано, потому что от него зависит порог
 //     max_payload (FR-44); сам отказ резолюции откладывается, так как 413 и
 //     4001 транспортные и обязаны отвечать раньше прикладных кодов арендатора;
@@ -77,7 +78,7 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 		r = r.WithContext(ctx)
 		log := Logger(ctx)
 
-		if sp.preflight && r.Method == http.MethodOptions {
+		if r.Method == http.MethodOptions {
 			writePreflight(w)
 			return
 		}
@@ -116,7 +117,7 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 		}
 
 		if err := h(w, &request{http: r, tenant: tn, client: client, log: log, trust: sp.trust}); err != nil {
-			s.fail(w, log, err)
+			s.failRequest(w, r, tn, log, err)
 		}
 	})
 }
@@ -188,6 +189,20 @@ func (s *Server) rejectProtocolV5(w http.ResponseWriter, r *http.Request, log *s
 		slog.String("route", sp.name), slog.String("client", clientKey(client)), slog.String("marker", marker))
 	writeCode(w, protocol.CodeProtocolV5NotSupported)
 	return true
+}
+
+// failRequest — fail для отказа обработчика. Тело без объявленной длины
+// отсекается при чтении, и у диагностического запроса этот 413 уходит без
+// записи в журнал (FR-53) так же, как отказ по объявленной длине в
+// checkPayload: у оригинала обе ветки — один processBody с одной проверкой
+// testKey (routing.js:302-318).
+func (s *Server) failRequest(w http.ResponseWriter, r *http.Request, tn *tenant.Tenant, log *slog.Logger, err error) {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) && diagnostic(r, tn) {
+		writeText(w, http.StatusRequestEntityTooLarge, "")
+		return
+	}
+	s.fail(w, log, err)
 }
 
 // fail — точка отображения ошибки в ответ HTTP (NFR-12): обработчики

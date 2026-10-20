@@ -1,9 +1,10 @@
 package channel
 
 import (
-	"os"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -12,52 +13,114 @@ import (
 )
 
 // Критерий готовности шага 2 требует зафиксировать постоянное время сравнения
-// (FR-07, NFR-19) статически: сравнение подписи выполняется только через
-// hmac.Equal, а ==/bytes.Equal в месте сравнения запрещены. Тест читает
-// исходники пакета, чтобы «оптимизация» сравнения упала здесь, а не дожидалась
-// ревью.
+// (FR-07, NFR-19) статически: подписи сравниваются только через hmac.Equal.
+// Тест разбирает исходники пакета в синтаксическое дерево, чтобы
+// «оптимизация» сравнения упала здесь, а не дожидалась ревью:
+//
+//   - == и != допустимы, только если одна сторона — литерал, nil, составной
+//     литерал (ID{}) или len/cap: проверка на пустоту и длину — не сравнение
+//     подписей, а сравнение двух вычисленных строк или срезов — сравнение;
+//   - switch с выражением допустим только с литералами в case — иначе это то
+//     же ==;
+//   - функции сравнения не за постоянное время запрещены по имени.
+//
+// Регулярка по слову «sig», которой это проверялось до шага 24, обходилась
+// переименованием переменной (аудит П11-12, саботаж S03).
 func TestSignatureComparisonIsConstantTime(t *testing.T) {
-	sources := packageSources(t)
-	require.NotEmptyf(t, sources, "исходники пакета должны находиться рядом с тестом")
+	files := packageFiles(t)
+	require.NotEmptyf(t, files, "исходники пакета должны находиться рядом с тестом")
 
+	forbidden := map[string]bool{
+		"bytes.Equal": true, "bytes.Compare": true, "strings.Compare": true, "strings.EqualFold": true,
+		"reflect.DeepEqual": true, "slices.Equal": true, "slices.Compare": true,
+	}
 	hmacEqualSeen := false
-	// Единственная допустимая форма == рядом со словом sig — проверка на
-	// пустую строку: наличие подписи и её сходимость — разные вопросы.
-	emptinessOnly := regexp.MustCompile(`==\s*""`)
-	sigWithEquals := regexp.MustCompile(`(?i)sig\w*.*==|==.*sig\w*`)
-
-	for name, src := range sources {
-		assert.NotContainsf(t, src, "bytes.Equal", "%s: bytes.Equal не является сравнением за постоянное время", name)
-		assert.NotContainsf(t, src, "reflect.DeepEqual", "%s: reflect.DeepEqual не сравнивает подписи", name)
-		hmacEqualSeen = hmacEqualSeen || strings.Contains(src, "hmac.Equal(")
-
-		for i, line := range strings.Split(src, "\n") {
-			if idx := strings.Index(line, "//"); idx >= 0 {
-				line = line[:idx]
+	for _, f := range files {
+		ast.Inspect(f.syntax, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.CallExpr:
+				name := calleeName(n)
+				hmacEqualSeen = hmacEqualSeen || name == "hmac.Equal"
+				if forbidden[name] {
+					t.Errorf("%s: %s сравнивает не за постоянное время (NFR-19)", f.position(n), name)
+				}
+			case *ast.BinaryExpr:
+				if (n.Op == token.EQL || n.Op == token.NEQ) && !trivialOperand(n.X) && !trivialOperand(n.Y) {
+					t.Errorf("%s: сравнение %s двух вычисленных значений запрещено (NFR-19): подписи — только hmac.Equal",
+						f.position(n), n.Op)
+				}
+			case *ast.SwitchStmt:
+				if n.Tag == nil {
+					return true
+				}
+				for _, stmt := range n.Body.List {
+					for _, v := range stmt.(*ast.CaseClause).List {
+						if !trivialOperand(v) {
+							t.Errorf("%s: case с вычисленным значением — то же сравнение == (NFR-19)", f.position(v))
+						}
+					}
+				}
 			}
-			if sigWithEquals.MatchString(line) && !emptinessOnly.MatchString(line) {
-				t.Errorf("%s:%d: сравнение подписи оператором == запрещено (NFR-19): %s", name, i+1, strings.TrimSpace(line))
-			}
-		}
+			return true
+		})
 	}
 	assert.Truef(t, hmacEqualSeen, "в пакете обязано существовать сравнение через hmac.Equal")
 }
 
-func packageSources(t *testing.T) map[string]string {
+// trivialOperand — сторона сравнения, с которой == не сравнивает подписи:
+// литерал, nil, составной литерал или длина.
+func trivialOperand(e ast.Expr) bool {
+	switch e := e.(type) {
+	case *ast.BasicLit, *ast.CompositeLit:
+		return true
+	case *ast.Ident:
+		return e.Name == "nil" || e.Name == "true" || e.Name == "false"
+	case *ast.ParenExpr:
+		return trivialOperand(e.X)
+	case *ast.CallExpr:
+		name := calleeName(e)
+		return name == "len" || name == "cap"
+	}
+	return false
+}
+
+// calleeName — имя вызываемой функции: «len» или «пакет.Функция».
+func calleeName(call *ast.CallExpr) string {
+	switch fn := call.Fun.(type) {
+	case *ast.Ident:
+		return fn.Name
+	case *ast.SelectorExpr:
+		if pkg, ok := fn.X.(*ast.Ident); ok {
+			return pkg.Name + "." + fn.Sel.Name
+		}
+	}
+	return ""
+}
+
+type sourceFile struct {
+	fset   *token.FileSet
+	syntax *ast.File
+}
+
+func (f sourceFile) position(n ast.Node) string { return f.fset.Position(n.Pos()).String() }
+
+// packageFiles — разобранные исходники пакета без тестов.
+func packageFiles(t *testing.T) []sourceFile {
 	t.Helper()
 	paths, err := filepath.Glob("*.go")
 	require.NoError(t, err)
 
-	sources := map[string]string{}
+	fset := token.NewFileSet()
+	var files []sourceFile
 	for _, p := range paths {
 		if strings.HasSuffix(p, "_test.go") {
 			continue
 		}
-		src, err := os.ReadFile(p)
-		require.NoError(t, err)
-		sources[p] = string(src)
+		f, err := parser.ParseFile(fset, p, nil, 0)
+		require.NoErrorf(t, err, "исходник %s обязан разбираться", p)
+		files = append(files, sourceFile{fset: fset, syntax: f})
 	}
-	return sources
+	return files
 }
 
 // Секреты не попадают в тексты ошибок (NFR-22), а приватный идентификатор

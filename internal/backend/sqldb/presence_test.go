@@ -48,6 +48,27 @@ func TestTouchSweepsExpiredMarks(t *testing.T) {
 		"метка, протухшая больше чем на online_ttl + online_delta, обязана уйти из таблицы: TTL строки в SQL нет")
 }
 
+// Срок метки на умолчаниях драйвера — ровно 130 секунд, online_ttl +
+// online_delta (FR-33): жива на 129-й секунде, мертва на 131-й. TTL у строки в
+// SQL нет, и срок целиком на часах драйвера, поэтому умолчание проверяется
+// здесь отдельно от контрактного набора, который передаёт сроки сам.
+func TestPresenceDefaultLifetimeIsHundredThirtySeconds(t *testing.T) {
+	clock := &fixedClock{at: time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)}
+	p := newTestPresence(t, filepath.Join(t.TempDir(), "presence.db"), presencetest.Options{Now: clock.Now})
+	ref := []channel.Ref{{Private: mustChannelID(t, "aa000000000000000000000000000001")}}
+	require.NoErrorf(t, p.Touch(t.Context(), "portal-a", ref), "отметка присутствия обязана пройти")
+
+	clock.advance(129 * time.Second)
+	got, err := p.Online(t.Context(), "portal-a", ref)
+	require.NoErrorf(t, err, "чтение присутствия обязано пройти")
+	assert.Equalf(t, []bool{true}, got, "на 129-й секунде метка на умолчаниях ещё жива")
+
+	clock.advance(2 * time.Second)
+	got, err = p.Online(t.Context(), "portal-a", ref)
+	require.NoErrorf(t, err, "чтение присутствия обязано пройти")
+	assert.Equalf(t, []bool{false}, got, "на 131-й секунде метка на умолчаниях протухла: срок — 120 + 10 секунд")
+}
+
 func countMarks(t *testing.T, p *Presence) int {
 	t.Helper()
 

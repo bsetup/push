@@ -34,6 +34,39 @@ func TestPrepareChecksBatchWithoutTouchingDrivers(t *testing.T) {
 	assert.Equalf(t, "тело", receive(t, conn).GetBody(), "исполнение плана обязано доставить сообщение")
 }
 
+// Ни одна проверка батча не обращается к портам — ни на принятом батче, ни на
+// отвергнутом, ни у доверенного, ни у недоверенного источника: отказ обязан
+// случиться до первой записи, а ACK приёма — до публикации (ADR-0004). Шпион
+// считает обращения, а не их последствия: пустая партия Commit и чтение
+// присутствия следов в хранилище не оставляют (аудит П11-12, саботаж S01).
+func TestPrepareTouchesNoPort(t *testing.T) {
+	tests := map[string]struct {
+		trust Trust
+		batch *pb.RequestBatch
+	}{
+		"публикация доверенного":   {trust: Trusted, batch: batch(trustedPublish(t))},
+		"публикация недоверенного": {trust: Untrusted, batch: batch(untrustedPublish(t))},
+		"статистика каналов":       {trust: Trusted, batch: batch(trustedStats(t))},
+		"статистика процессов":     {trust: Trusted, batch: batch(serverStats())},
+		"смешанный батч":           {trust: Trusted, batch: batch(trustedPublish(t), trustedStats(t), serverStats())},
+		"отказ модели доверия":     {trust: Untrusted, batch: batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))},
+		"отказ лимита":             {trust: Trusted, batch: batch(incoming(message("тело", 60)))},
+		"пустой батч":              {trust: Trusted, batch: batch()},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			spy := &portSpy{}
+			core := newCore(t, spiedOptions(spy))
+			before := spy.calls()
+
+			_, _ = core.Prepare(request(t, tt.trust, tt.batch))
+
+			assert.Equalf(t, before, spy.calls(), "проверка батча не обращается ни к Store, ни к Presence, ни к Bus")
+		})
+	}
+}
+
 // Есть ли по батчу чем ответить — свойство состава команд, а не результата
 // исполнения: ответ имеют channelStats и serverStats, публикация — нет
 // (docs/compatibility.md §1.4).

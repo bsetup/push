@@ -5,11 +5,10 @@ import (
 	"strings"
 )
 
-// entry — одна запись роутера: метод, путь и то, чем путь сопоставляется.
+// entry — одна запись роутера: методы и префикс пути.
 type entry struct {
 	methods []string
 	path    string
-	exact   bool
 	handler http.Handler
 }
 
@@ -26,11 +25,14 @@ type router struct {
 	refuse     func(w http.ResponseWriter, r *http.Request, reason string)
 	unparsable func(w http.ResponseWriter, r *http.Request, reason string)
 
-	// upgrade — путь WebSocket слушателя. Пусто, если маршрута sub на
-	// слушателе нет: тогда апгрейдов он не принимает вовсе, и запрос с
-	// заголовками апгрейда обслуживается как обычный — у оригинала на таком
-	// сервере нет обработчика события upgrade (server.js:56-99).
-	upgrade string
+	// upgrade — путь WebSocket слушателя и его обработчик. Апгрейд — не
+	// маршрут, а отдельное событие сервера, как server.on("upgrade") у
+	// оригинала (server.js:72-98). Пусто, если маршрута sub на слушателе нет:
+	// тогда апгрейдов он не принимает вовсе, и запрос с заголовками апгрейда
+	// обслуживается как обычный — у оригинала на таком сервере нет
+	// обработчика события upgrade.
+	upgradePath    string
+	upgradeHandler http.Handler
 	// handshake отвечает на апгрейд, которому отказала бы библиотека ws.
 	handshake func(w http.ResponseWriter, r *http.Request, status int, text string)
 }
@@ -43,14 +45,13 @@ func (rt *router) add(path string, handler http.Handler, methods ...string) {
 	rt.entries = append(rt.entries, entry{methods: methods, path: path, handler: handler})
 }
 
-// addUpgrade регистрирует апгрейд WebSocket — запись с точным сравнением пути.
-// Такая запись есть ровно одна: у оригинала апгрейд — отдельное событие
-// сервера, а не маршрут, поэтому GET /bitrix/subws/ даёт 101, а
-// GET /bitrix/subws/x — отказ рукопожатия (docs/compatibility.md §1.2, FR-15).
-// Асимметрия с префиксными маршрутами воспроизводится намеренно.
+// addUpgrade регистрирует апгрейд WebSocket. Путь у него сравнивается точно:
+// GET /bitrix/subws/ с заголовками апгрейда даёт 101, GET /bitrix/subws/x —
+// отказ рукопожатия, хотя обычный GET на тот же путь префиксный маршрут
+// обслужит (docs/compatibility.md §1.2, FR-15). Асимметрия воспроизводится
+// намеренно.
 func (rt *router) addUpgrade(path string, handler http.Handler) {
-	rt.upgrade = path
-	rt.entries = append(rt.entries, entry{methods: []string{http.MethodGet}, path: path, exact: true, handler: handler})
+	rt.upgradePath, rt.upgradeHandler = path, handler
 }
 
 func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -67,11 +68,13 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rt.refuse(w, r, reason)
 		return
 	}
-	if rt.upgrade != "" && nodeUpgrade(r) {
-		if status, text := handshakeVerdict(r, rt.upgrade); status != 0 {
+	if rt.upgradeHandler != nil && nodeUpgrade(r) {
+		if status, text := handshakeVerdict(r, rt.upgradePath); status != 0 {
 			rt.handshake(w, r, status, text)
 			return
 		}
+		rt.upgradeHandler.ServeHTTP(w, r)
+		return
 	}
 	for _, e := range rt.entries {
 		if e.matches(r) {
@@ -85,15 +88,7 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (e entry) matches(r *http.Request) bool {
-	if !e.allows(r.Method) {
-		return false
-	}
-	if e.exact {
-		// Точная запись обслуживает только апгрейд: обычный GET на тот же путь
-		// уходит дальше, в префиксную запись маршрута sub.
-		return isWebSocketUpgrade(r) && rawPath(r) == e.path
-	}
-	return strings.HasPrefix(target(r), e.path)
+	return e.allows(r.Method) && strings.HasPrefix(target(r), e.path)
 }
 
 // allows сравнивает метод точно. Router.match оригинала приводит метод к

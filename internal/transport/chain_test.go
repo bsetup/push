@@ -124,6 +124,32 @@ func TestTransportRejectionsOutrankTenantFailure(t *testing.T) {
 	}
 }
 
+// Транспортные отказы упорядочены между собой так, как объявлено в обвязке:
+// размер тела (413) раньше признака протокола v5 (4001), а v5 раньше
+// ограничителя частоты (4029). Каждая пара проверяется запросом, виноватым в
+// обоих сразу: по отдельности ветка проходит и при обратном порядке.
+func TestTransportRejectionsAreOrdered(t *testing.T) {
+	t.Run("413 раньше 4001", func(t *testing.T) {
+		h := newFullHarness(t, func(o *tuning) { o.Limits.MaxPayload = 64 })
+
+		resp := h.do(post(t, publishTarget(chanPrivate, "token=v5"), strings.Repeat("x", 65)))
+
+		assert.Equalf(t, http.StatusRequestEntityTooLarge, resp.StatusCode, "тело сверх предела отвечает раньше признака v5")
+		assert.Emptyf(t, body(t, resp), "у 413 тела нет — не 4001")
+	})
+
+	t.Run("4001 раньше 4029", func(t *testing.T) {
+		h := newFullHarness(t, rateLimited())
+		spent := h.do(get(t, subscribeTarget(t, chanPrivate)))
+		require.NoError(t, spent.Body.Close())
+
+		resp := h.do(get(t, subscribeTarget(t, chanPrivate, "jsonRpc=true")))
+
+		assert.Equalf(t, "4001: Protocol v5 is not supported.", body(t, resp),
+			"признак v5 отвечает раньше исчерпанной корзины ограничителя")
+	})
+}
+
 // Предел размера тела — поарендный (FR-44): арендатор со своим max_payload
 // действует, даже когда общий предел на порядок больше.
 func TestPayloadLimitIsPerTenant(t *testing.T) {

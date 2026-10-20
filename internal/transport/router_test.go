@@ -136,10 +136,24 @@ func TestHTTPRoutesMatchByPrefix(t *testing.T) {
 	}
 }
 
-// Обычный GET на путь апгрейда точная запись роутера пропускает дальше, в
-// префиксную запись маршрута sub: она обслуживает только апгрейд
-// (docs/compatibility.md §1.2). Само точное сравнение пути проверяется живым
-// клиентом — TestWebSocketUpgradeIsRejectedOnSuffixedPath.
+// Префикс маршрута сравнивается с request-target вместе с query, как
+// path.indexOf(route) === 0 оригинала на request.url (router.js:64-71): путь
+// маршрута, включающий начало query, совпадает только с запросами, где query
+// начинается так же (§1.2).
+func TestRoutePrefixIncludesQuery(t *testing.T) {
+	h := newFullHarness(t, func(o *tuning) { o.Paths.Pub = "/bitrix/pub/?CHANNEL_ID=" })
+
+	served := h.do(get(t, "/bitrix/pub/?CHANNEL_ID="+chanPrivate))
+	assert.Equalf(t, http.StatusOK, status(t, served), "query начинается с префикса маршрута — маршрут совпал")
+
+	other := h.do(get(t, "/bitrix/pub/?x=1&CHANNEL_ID="+chanPrivate))
+	assert.Equalf(t, http.StatusNotFound, status(t, other), "query начинается иначе — маршрут не совпал")
+}
+
+// Обычный GET на путь апгрейда достаётся префиксной записи маршрута sub:
+// апгрейд — отдельное событие слушателя, и запрос без его заголовков к нему не
+// относится (docs/compatibility.md §1.2). Само точное сравнение пути
+// проверяется живым клиентом — TestWebSocketUpgradeIsRejectedOnSuffixedPath.
 func TestPlainGetOnUpgradePathIsServedByPolling(t *testing.T) {
 	h := newFullHarness(t)
 

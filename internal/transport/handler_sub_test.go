@@ -384,15 +384,19 @@ func TestLastMessageIDIsMaximumNotLastInOrder(t *testing.T) {
 	newer, err := protocol.NewMessageID(time.Unix(1786000000, 0), 2)
 	require.NoErrorf(t, err, "идентификатор обязан собираться")
 
-	rec := httptest.NewRecorder()
-	h.server.writeMessages(rec, &request{http: get(t, "/bitrix/sub/"), log: discardLogger()},
-		[]*pb.OutgoingMessage{
-			{Id: newer.Bytes(), Body: `{"n":2}`},
-			{Id: older.Bytes(), Body: `{"n":1}`},
-		})
+	for _, target := range []string{"/bitrix/sub/", "/bitrix/sub/?binaryMode=true"} {
+		t.Run(target, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			h.server.writeMessages(rec, &request{http: get(t, target), log: discardLogger()},
+				[]*pb.OutgoingMessage{
+					{Id: newer.Bytes(), Body: `{"n":2}`},
+					{Id: older.Bytes(), Body: `{"n":1}`},
+				})
 
-	assert.Equalf(t, newer.String(), rec.Header().Get("Last-Message-Id"),
-		"курсор обязан быть верхней границей отданного, а не идентификатором последнего элемента")
+			assert.Equalf(t, newer.String(), rec.Header().Get("Last-Message-Id"),
+				"курсор обязан быть верхней границей отданного, а не идентификатором последнего элемента")
+		})
+	}
 }
 
 // Значение mid, не прошедшее регулярку оригинала, — это отсутствие курсора, а

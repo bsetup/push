@@ -776,6 +776,28 @@ func TestPublishExecutionFailureIsNotLoggedTwice(t *testing.T) {
 		"обработчик не дублирует запись ядра уровнем выше debug, лог: %v", h.logs.all())
 }
 
+// Издатель уходит сразу за ответом — PHP не ждёт ничего, кроме 200 (ADR-0004),
+// и net/http на этом отменяет контекст запроса. Публикация от этого не
+// отказывает: её ожидание идёт на контексте, отвязанном от отмены, и в журнале
+// нет ни отказа, ни повода о нём писать. Запрос здесь приходит уже с
+// отменённым контекстом — так уход издателя случается раньше ожидания
+// наверняка.
+func TestPublisherLeavingRightAfterAckDoesNotFailPublication(t *testing.T) {
+	h := newFullHarness(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	r := post(t, publishTarget(chanPrivate), `{"n":1}`).WithContext(ctx)
+	r.Header.Set("Message-Expiry", "3600")
+	resp := h.do(r)
+
+	require.Equalf(t, http.StatusOK, status(t, resp), "приём подтверждается до исполнения")
+	assert.Equalf(t, []string{`{"n":1}`}, h.catchUp(t, chanPrivate, protocol.MessageID{}),
+		"публикация ушедшего издателя исполнена")
+	assert.Zerof(t, h.logs.count("публикация не состоялась"),
+		"уход издателя — не отказ публикации, лог: %v", h.logs.all())
+}
+
 // Разбор заголовка повторяет parseInt(value, 10) оригинала, а не строгий
 // strconv: значение обрывается на первом нецифровом символе, а не отвергается
 // целиком. Отличие наблюдаемо только на мусорном заголовке — PHP шлёт
