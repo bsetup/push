@@ -41,19 +41,21 @@ func runStatsLoop(t *testing.T, process *stats.Process, refresh func(context.Con
 func TestOwnRecordPublicationRefreshesPeers(t *testing.T) {
 	presence := memory.NewPresence(memory.PresenceOptions{})
 	process := stats.NewProcess(stats.ProcessOptions{UID: peersUID, Presence: presence})
-	var refreshes, withOwn atomic.Int32
+	// missing считается раньше refreshes: читая оба, пока цикл крутится, тест
+	// видит перечитывание учтённым только вместе с его исходом.
+	var refreshes, missing atomic.Int32
 	runStatsLoop(t, process, func(ctx context.Context) {
-		refreshes.Add(1)
 		procs, err := presence.Processes(ctx)
-		if err == nil && len(procs) == 1 && procs[0].UID == peersUID {
-			withOwn.Add(1)
+		if err != nil || len(procs) != 1 || procs[0].UID != peersUID {
+			missing.Add(1)
 		}
+		refreshes.Add(1)
 	})
 
 	require.Eventuallyf(t, func() bool { return refreshes.Load() >= 3 }, 2*time.Second, time.Millisecond,
 		"после каждой публикации своей записи реестр обязан перечитываться, перечитан %d раз", refreshes.Load())
-	assert.Equalf(t, refreshes.Load(), withOwn.Load(),
-		"к каждому перечитыванию своя запись в реестре обязана уже лежать: %d из %d", withOwn.Load(), refreshes.Load())
+	assert.Zerof(t, missing.Load(), "к каждому перечитыванию своя запись в реестре обязана уже лежать, а не лежала %d раз",
+		missing.Load())
 }
 
 // failingPresence — реестр, в который запись процесса не публикуется.
