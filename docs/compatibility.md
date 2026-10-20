@@ -83,15 +83,18 @@ WebSocket-апгрейд — исключение: путь сравнивает
 `ws.Server.handleUpgrade` (`server.js:72-98`), и тот отказывает сырым ответом `abortHandshake` всему,
 кроме `GET` с `Upgrade: websocket`, верными ключом и версией ровно на свой путь
 (`websocket-server.js:241-268`), в таком порядке: не `GET` — `405` с телом `Invalid HTTP method`;
-протокол не `websocket` — `400` `Invalid Upgrade header`; `Sec-WebSocket-Key` не по грамматике
-`^[+/0-9A-Za-z]{22}==$` — `400` `Missing or invalid Sec-WebSocket-Key header`;
-`+Sec-WebSocket-Version` (`Number()` JS: « 13 », `13.0`, `0xd` — тоже 13) не 8 и не 13 — `400`
-`Missing or invalid Sec-WebSocket-Version header`; путь не совпал — `400` `Bad Request`. Запрос,
+протокол не `websocket` — `400` `Invalid Upgrade header` (регистр `ws` снимает только у латиницы, а
+повторы заголовка `Upgrade` Node склеивает через «, », и `websocket, websocket` — уже не
+`websocket`); `Sec-WebSocket-Key` не по грамматике `^[+/0-9A-Za-z]{22}==$` — `400` `Missing or
+invalid Sec-WebSocket-Key header`; `+Sec-WebSocket-Version` (`Number()` JS: « 13 », `13.0`, `0xd` —
+тоже 13) не 8 и не 13 — `400` `Missing or invalid Sec-WebSocket-Version header` и заголовок
+`Sec-WebSocket-Version: 13, 8` со списком принимаемых версий (`websocket-server.js:259-264`,
+RFC 6455 §4.4); путь не совпал — `400` `Bad Request`. Запрос,
 виноватый дважды, получает отказ первой по порядку проверки. Ответ — `text/html`, `Connection:
 close`, без CORS; так же отвечает `bsetup-pushd` раньше маршрутов, а отказ считается метрикой отказов
 WebSocket на стадии `upgrade` и пишется в журнал. Остаток расхождения — у прошедших этих проверок на
 верном пути: версию 8 и запись версии иначе чем «13» `ws` принимает, а библиотека WebSocket
-`bsetup-pushd` отвечает `400` с `Sec-WebSocket-Version: 13`; неразборный `Sec-WebSocket-Protocol`
+`bsetup-pushd` отвечает на них `400` с `Sec-WebSocket-Version: 13`; неразборный `Sec-WebSocket-Protocol`
 `ws` отвергает `400`, а библиотека — нет (П2-09, шаг 26). Слушатель без маршрута `sub` апгрейдов не
 принимает: у оригинала на таком сервере нет обработчика события `upgrade`, и Node обслуживает запрос
 как обычный.

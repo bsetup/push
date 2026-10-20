@@ -33,7 +33,31 @@ func nodeUpgrade(r *http.Request) bool {
 
 // isWebSocketUpgrade распознаёт апгрейд именно до WebSocket.
 func isWebSocketUpgrade(r *http.Request) bool {
-	return nodeUpgrade(r) && strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+	return nodeUpgrade(r) && upgradesToWebSocket(r)
+}
+
+// upgradesToWebSocket — проверка протокола у ws: req.headers.upgrade,
+// приведённый toLowerCase, равен «websocket». Повторы заголовка Upgrade Node
+// склеивает через «, » (matchKnownFields), и два «websocket» подряд — уже не
+// websocket. Строка заголовка у Node — latin1, поэтому регистр снимается
+// только у ASCII: strings.EqualFold сочла бы «webſocket» и «websocKet» со
+// знаком кельвина тем же словом, а ws — нет.
+func upgradesToWebSocket(r *http.Request) bool {
+	const want = "websocket"
+	got := joinedHeader(r, "Upgrade")
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range len(want) {
+		c := got[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != want[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // handshakeVerdict — отказ, которым ws.Server.handleUpgrade оригинала ответил
@@ -46,17 +70,26 @@ func handshakeVerdict(r *http.Request, path string) (int, string) {
 	switch {
 	case r.Method != http.MethodGet:
 		return http.StatusMethodNotAllowed, "Invalid HTTP method"
-	case !strings.EqualFold(r.Header.Get("Upgrade"), "websocket"):
+	case !upgradesToWebSocket(r):
 		return http.StatusBadRequest, "Invalid Upgrade header"
 	case !wsKeyRe.MatchString(joinedHeader(r, "Sec-WebSocket-Key")):
 		return http.StatusBadRequest, "Missing or invalid Sec-WebSocket-Key header"
 	case !wsVersionAccepted(joinedHeader(r, "Sec-WebSocket-Version")):
-		return http.StatusBadRequest, "Missing or invalid Sec-WebSocket-Version header"
+		return http.StatusBadRequest, wsVersionRefusal
 	case rawPath(r) != path:
 		return http.StatusBadRequest, http.StatusText(http.StatusBadRequest)
 	}
 	return 0, ""
 }
+
+// wsVersionRefusal — текст отказа по версии. Только этот отказ ws дополняет
+// заголовком Sec-WebSocket-Version со списком версий, которые принимает
+// (websocket-server.js:259-264), как велит RFC 6455 §4.4: writeHandshakeRefusal
+// узнаёт его по тексту.
+const wsVersionRefusal = "Missing or invalid Sec-WebSocket-Version header"
+
+// wsVersions — значение Sec-WebSocket-Version в отказе по версии, как у ws.
+const wsVersions = "13, 8"
 
 // wsKeyRe — грамматика ключа рукопожатия у ws (keyRegex).
 var wsKeyRe = regexp.MustCompile(`^[+/0-9A-Za-z]{22}==$`)

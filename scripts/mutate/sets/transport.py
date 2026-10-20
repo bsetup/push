@@ -63,7 +63,7 @@ add('X34-parser-gate-off', [[X+'router.go', '	if reason, text := unparsable(r); 
 add('X35-target-high-bytes-allowed', [[X+'parser.go', 'if c := t[i]; c < 0x21 || c > 0x7e {', 'if c := t[i]; c < 0x21 {']])
 add('X36-upgrade-gate-off', [[X+'router.go', '	if rt.upgradeHandler != nil && nodeUpgrade(r) {', '	if rt.upgradeHandler != nil && nodeUpgrade(r) && false {']])
 add('X37-handshake-any-method', [[X+'handshake.go', '	case r.Method != http.MethodGet:', '	case false:']])
-add('X38-handshake-any-protocol', [[X+'handshake.go', '	case !strings.EqualFold(r.Header.Get("Upgrade"), "websocket"):', '	case false:']])
+add('X38-handshake-any-protocol', [[X+'handshake.go', '	case !upgradesToWebSocket(r):', '	case false:']])
 add('X39-query-go-semantics', [[X+'nodetext.go', '	parts := strings.SplitN(target(r), "?", 3)\n', '	if true {\n		return r.URL.Query()\n	}\n	parts := strings.SplitN(target(r), "?", 3)\n']])
 add('X40-expiry-nbsp-not-space', [[X+'handler_pub.go', "	for raw != \"\" && (raw[0] == 0xa0 || raw[0] == ' ' || raw[0] == '\\t') {", "	for raw != \"\" && raw[0] == 0xa0 && false {"]])
 add('X41-zero-cursor-is-absent', [[X+'handler_sub.go', '	return &id\n}', '	if id.IsZero() {\n		return nil\n	}\n	return &id\n}']])
@@ -76,3 +76,10 @@ add('X44-handshake-any-version', [[X+'handshake.go', '	case !wsVersionAccepted(j
 add('X45-percent-one-hex-digit', [[X+'nodetext.go', ' && isHex(s[i+1]) && isHex(s[i+2]):', ' && isHex(s[i+1]):']])
 add('X46-unparsable-not-counted', [[X+'parser.go', '	s.metrics.RequestUnparsable(reason)\n', '']])
 add('X47-connect-answered', [[X+'parser.go', '	if reason == UnparsableConnect {', '	if false {']])
+# Круг исправлений 2 шага 24: заголовок Sec-WebSocket-Version у отказа по
+# версии, ключ раньше версии, повторы Upgrade склеиваются, регистр в Upgrade —
+# только ASCII.
+add('X48-version-refusal-without-header', [[X+'target.go', '		h.Set("Sec-WebSocket-Version", wsVersions)\n', '']])
+add('X49-handshake-version-before-key', [[X+'handshake.go', '	case !wsKeyRe.MatchString(joinedHeader(r, "Sec-WebSocket-Key")):\n		return http.StatusBadRequest, "Missing or invalid Sec-WebSocket-Key header"\n	case !wsVersionAccepted(joinedHeader(r, "Sec-WebSocket-Version")):\n		return http.StatusBadRequest, wsVersionRefusal\n', '	case !wsVersionAccepted(joinedHeader(r, "Sec-WebSocket-Version")):\n		return http.StatusBadRequest, wsVersionRefusal\n	case !wsKeyRe.MatchString(joinedHeader(r, "Sec-WebSocket-Key")):\n		return http.StatusBadRequest, "Missing or invalid Sec-WebSocket-Key header"\n']])
+add('X50-upgrade-first-value', [[X+'handshake.go', '	got := joinedHeader(r, "Upgrade")', '	got := r.Header.Get("Upgrade")']])
+add('X51-upgrade-unicode-fold', [[X+'handshake.go', '	got := joinedHeader(r, "Upgrade")\n', '	got := joinedHeader(r, "Upgrade")\n	if strings.EqualFold(got, want) {\n		return true\n	}\n']])

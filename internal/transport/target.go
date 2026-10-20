@@ -81,13 +81,17 @@ func (s *Server) refuseHandshake(w http.ResponseWriter, r *http.Request, status 
 
 // writeHandshakeRefusal — отказ рукопожатия WebSocket тем же ответом, что
 // abortHandshake библиотеки ws 8: статус, Connection: close, text/html и текст
-// отказа телом — его название статуса или сообщение ws; net/http добавляет от
-// себя только Date. Закрытие соединения обязательно: клиент апгрейда не ждёт
-// на нём следующего запроса.
+// отказа телом — его название статуса или сообщение ws, а у отказа по версии
+// ещё Sec-WebSocket-Version с версиями, которые ws принимает; net/http
+// добавляет от себя только Date. Закрытие соединения обязательно: клиент
+// апгрейда не ждёт на нём следующего запроса.
 func writeHandshakeRefusal(w http.ResponseWriter, status int, text string) {
 	h := w.Header()
 	h.Set(headerConnection, "close")
 	h.Set(headerContentType, "text/html")
+	if text == wsVersionRefusal {
+		h.Set("Sec-WebSocket-Version", wsVersions)
+	}
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte(text))
 }

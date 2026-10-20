@@ -72,7 +72,9 @@ func rawHandshake(method, target, upgrade, key, version string) string {
 // (websocket-server.js:241-268): метод, протокол в Upgrade, ключ
 // (^[+/0-9A-Za-z]{22}==$), версия (+значение равно 8 или 13 — Number() JS:
 // « 13 », «13.0», «0xd» — тоже 13), и только потом путь. Запрос, виноватый
-// дважды, получает отказ первой по порядку проверки.
+// дважды, получает отказ первой по порядку проверки. Отказ по версии несёт
+// Sec-WebSocket-Version: 13, 8 — версии, которые ws принимает
+// (websocket-server.js:259-264, RFC 6455 §4.4); прочие отказы его не несут.
 func TestHandshakeChecksFollowWSOrder(t *testing.T) {
 	h := newFullHarness(t)
 	const key = "dGhlIHNhbXBsZSBub25jZQ=="
@@ -87,9 +89,15 @@ func TestHandshakeChecksFollowWSOrder(t *testing.T) {
 		{"ключ не по грамматике", http.MethodGet, "/bitrix/subws/" + query, "websocket", "abc", "13", 400, "Missing or invalid Sec-WebSocket-Key header"},
 		{"версии нет, путь мимо", http.MethodGet, "/bitrix/sub/" + query, "websocket", key, "", 400, "Missing or invalid Sec-WebSocket-Version header"},
 		{"версия 7", http.MethodGet, "/bitrix/subws/" + query, "websocket", key, "7", 400, "Missing or invalid Sec-WebSocket-Version header"},
+		{"ключ раньше версии", http.MethodGet, "/bitrix/subws/" + query, "websocket", "abc", "7", 400, "Missing or invalid Sec-WebSocket-Key header"},
 		{"версия не число", http.MethodGet, "/bitrix/subws/" + query, "websocket", key, "abc", 400, "Missing or invalid Sec-WebSocket-Version header"},
 		{"метод раньше ключа", http.MethodPost, "/bitrix/subws/x" + query, "websocket", "", "", 405, "Invalid HTTP method"},
 		{"протокол раньше ключа", http.MethodGet, "/bitrix/subws/x" + query, "h2c", "", "", 400, "Invalid Upgrade header"},
+		// Регистр ws снимает toLowerCase со строки latin1: ни «ſ» (U+017F), ни
+		// знак кельвина (U+212A) в «s» и «k» не превращаются.
+		{"протокол «webſocket» на верном пути", http.MethodGet, "/bitrix/subws/" + query, "web\u017focket", key, "13", 400, "Invalid Upgrade header"},
+		{"протокол с кельвином на верном пути", http.MethodGet, "/bitrix/subws/" + query, "websoc\u212aet", key, "13", 400, "Invalid Upgrade header"},
+		{"протокол WebSocket в верхнем регистре, путь мимо", http.MethodGet, "/bitrix/subws/x" + query, "WEBSOCKET", key, "13", 400, "Bad Request"},
 		{"версия 13.0 — число 13, путь мимо", http.MethodGet, "/bitrix/subws/x" + query, "websocket", key, "13.0", 400, "Bad Request"},
 		{"версия 0xd — число 13, путь мимо", http.MethodGet, "/bitrix/subws/x" + query, "websocket", key, "0xd", 400, "Bad Request"},
 	} {
@@ -99,8 +107,29 @@ func TestHandshakeChecksFollowWSOrder(t *testing.T) {
 			assert.Equalf(t, tt.status, got.resp.StatusCode, "статус отказа рукопожатия")
 			assert.Equalf(t, tt.text, got.body, "текст — первой по порядку ws проверки")
 			assert.Equalf(t, "text/html", got.resp.Header.Get("Content-Type"), "сырой ответ abortHandshake")
+			assert.Truef(t, got.resp.Close, "отказ рукопожатия закрывает соединение (Connection: close)")
+			wantVersion := ""
+			if tt.text == "Missing or invalid Sec-WebSocket-Version header" {
+				wantVersion = "13, 8"
+			}
+			assert.Equalf(t, wantVersion, got.resp.Header.Get("Sec-WebSocket-Version"),
+				"Sec-WebSocket-Version — только у отказа по версии, со списком версий ws")
 		})
 	}
+}
+
+// Повторы заголовка Upgrade Node склеивает через «, », как и прочие
+// неизвестные ему заголовки, поэтому два «Upgrade: websocket» для ws — не
+// websocket: 400 Invalid Upgrade header раньше проверки пути.
+func TestRepeatedUpgradeHeaderIsNotWebSocket(t *testing.T) {
+	h := newFullHarness(t)
+	req := "GET /bitrix/subws/x HTTP/1.1\r\nHost: portal.example\r\nUpgrade: websocket\r\nUpgrade: websocket\r\n" +
+		"Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+
+	got := exchange(t, h.handler, req)
+
+	assert.Equalf(t, http.StatusBadRequest, got.resp.StatusCode, "повтор Upgrade — отказ рукопожатия")
+	assert.Equalf(t, "Invalid Upgrade header", got.body, "склеенное «websocket, websocket» — не websocket")
 }
 
 // Токен «upgrade» в Connection может стоять не первым и с пробелом после
