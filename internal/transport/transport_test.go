@@ -106,7 +106,7 @@ type tuning struct {
 	ServerStats push.ServerStatsFunc
 
 	// Store — хранилище. Подменяется случаю про порядок операций: ему нужен
-	// инструментированный Append, а остальным — обычный memory.
+	// инструментированный Commit, а остальным — обычный memory.
 	Store push.Store
 }
 

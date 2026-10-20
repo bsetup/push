@@ -22,6 +22,7 @@ import (
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
+	"bsetup-push/internal/push"
 )
 
 // Критерий шага 14 на живых драйверах: один и тот же вопрос об одном и том же
@@ -108,8 +109,7 @@ address = "127.0.0.1:0"
 // storeWriter — хранилище глазами наполнения: тест кладёт запись тем же
 // драйвером, каким её потом прочитает inspect.
 type storeWriter interface {
-	NextID(ctx context.Context, tenant string) (protocol.MessageID, error)
-	Append(ctx context.Context, tenant string, msg *pb.OutgoingMessage, rcpt []channel.Ref) error
+	Commit(ctx context.Context, tenant string, drafts []push.Draft) ([]protocol.MessageID, error)
 	Close() error
 }
 
@@ -136,15 +136,11 @@ func seedLiveStore(t *testing.T, driver, dsn string, rcpt []channel.Ref, body st
 	require.NoErrorf(t, err, "открыть хранилище %s", driver)
 	defer func() { require.NoErrorf(t, st.Close(), "закрыть хранилище %s", driver) }()
 
-	id, err := st.NextID(t.Context(), "default")
-	require.NoErrorf(t, err, "выдача mid на %s", driver)
-	require.NoErrorf(t, st.Append(t.Context(), "default", &pb.OutgoingMessage{
-		Id:      id.Bytes(),
-		Body:    body,
-		Expiry:  3600,
-		Created: uint32(id.Created().Unix()), //nolint:gosec // секунды помещаются в uint32 до 2106 года
-		Sender:  &pb.Sender{Type: pb.SenderType_BACKEND},
-	}, rcpt), "запись сообщения на %s", driver)
+	_, err = st.Commit(t.Context(), "default", []push.Draft{{
+		Message: &pb.OutgoingMessage{Body: body, Expiry: 3600, Sender: &pb.Sender{Type: pb.SenderType_BACKEND}},
+		Rcpt:    rcpt,
+	}})
+	require.NoErrorf(t, err, "запись сообщения на %s", driver)
 }
 
 // presenceWriter — реестр присутствия глазами наполнения.
@@ -169,7 +165,9 @@ func seedLivePresence(t *testing.T, driver, dsn string, rcpt []channel.Ref) {
 		})
 	}
 	require.NoErrorf(t, err, "открыть реестр присутствия %s", driver)
-	defer func() { require.NoErrorf(t, pr.Close(), "закрыть реестр присутствия %s", driver) }()
+	defer func() {
+		require.NoErrorf(t, pr.Close(), "закрыть реестр присутствия %s", driver)
+	}()
 
 	require.NoErrorf(t, pr.Touch(t.Context(), "default", rcpt), "поставить метку присутствия на %s", driver)
 }

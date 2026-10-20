@@ -144,3 +144,22 @@ func callToken() (string, error) {
 	}
 	return hex.EncodeToString(b), nil
 }
+
+// scriptPair разбирает ответ скрипта — пару целых. Форма ответа Lua приходит
+// нетипизированной, и молча принять от неё что угодно значило бы выдать mid из
+// нулей.
+func scriptPair(raw any) (first, second int64, err error) {
+	pair, ok := raw.([]any)
+	if !ok || len(pair) != 2 {
+		return 0, 0, fmt.Errorf("скрипт вернул %T вместо пары чисел", raw)
+	}
+	first, ok = pair[0].(int64)
+	if !ok {
+		return 0, 0, fmt.Errorf("скрипт вернул секунду как %T", pair[0])
+	}
+	second, ok = pair[1].(int64)
+	if !ok {
+		return 0, 0, fmt.Errorf("скрипт вернул счётчик как %T", pair[1])
+	}
+	return first, second, nil
+}

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"bsetup-push/internal/backend/storestress"
 	"bsetup-push/internal/channel"
 )
 
@@ -37,14 +38,14 @@ func TestUnreachableDatabaseIsPreparedOnFirstContact(t *testing.T) {
 			t.Cleanup(func() { _ = pr.Close() })
 
 			require.Errorf(t, st.Ping(t.Context()), "%s: недоступное хранилище не готово", driver)
-			_, err = st.NextID(t.Context(), "portal")
+			_, err = storestress.Publish(t.Context(), st, "portal", "m", 0)
 			require.Errorf(t, err, "%s: выдача mid без СУБД обязана отказывать", driver)
 
 			fw.repair()
 
 			require.Eventuallyf(t, func() bool { return st.Ping(t.Context()) == nil }, 10*time.Second, 50*time.Millisecond,
 				"%s: хранилище обязано стать готовым, как только СУБД ответила", driver)
-			_, err = st.NextID(t.Context(), "portal")
+			_, err = storestress.Publish(t.Context(), st, "portal", "m", 0)
 			require.NoErrorf(t, err, "%s: схема хранилища обязана заводиться при первой удачной связи", driver)
 			ref := []channel.Ref{{Private: mustChannelID(t, "aa000000000000000000000000000001")}}
 			require.Eventuallyf(t, func() bool { return pr.Touch(t.Context(), "portal", ref) == nil },

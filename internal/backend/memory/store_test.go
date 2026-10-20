@@ -11,6 +11,7 @@ import (
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
+	"bsetup-push/internal/push"
 )
 
 // Контрактный набор порта Store, единый для всех драйверов (NFR-10): драйвер
@@ -30,14 +31,13 @@ func TestNewStoreDefaultsToProcessClockAndDayHorizon(t *testing.T) {
 	st := NewStore(StoreOptions{})
 	ref := channel.Ref{Private: mustChannelID(t, "aa000000000000000000000000000001")}
 
-	id, err := st.NextID(t.Context(), "portal-a")
-	require.NoError(t, err)
-	assert.WithinDurationf(t, time.Now(), id.Created(), 2*time.Second,
-		"без заданных часов хранилище обязано брать часы процесса: получено %s", id.Created())
-
 	const twoDays = uint32(2 * 24 * 3600)
-	msg := &pb.OutgoingMessage{Id: id.Bytes(), Body: "двое суток", Expiry: twoDays}
-	require.NoError(t, st.Append(t.Context(), "portal-a", msg, []channel.Ref{ref}))
+	ids, err := st.Commit(t.Context(), "portal-a", []push.Draft{
+		{Message: &pb.OutgoingMessage{Body: "двое суток", Expiry: twoDays}, Rcpt: []channel.Ref{ref}},
+	})
+	require.NoError(t, err)
+	assert.WithinDurationf(t, time.Now(), ids[0].Created(), 2*time.Second,
+		"без заданных часов хранилище обязано брать часы процесса: получено %s", ids[0].Created())
 
 	got, err := st.Since(t.Context(), "portal-a", []channel.Ref{ref}, protocol.MessageID{})
 	require.NoError(t, err)
@@ -46,20 +46,26 @@ func TestNewStoreDefaultsToProcessClockAndDayHorizon(t *testing.T) {
 		"горизонт по умолчанию — сутки (FR-33), и expiry обязан быть срезан до него")
 }
 
-// Тот же отказ, что у sqlite: счётчик арендатора упёрся в 16 цифр, и NextID
-// отвечает ошибкой, а не испорченным mid. Дойти до предела вызовами нельзя —
-// до него 10¹⁶ публикаций, а внешнего пути выставить счётчик у драйвера в
-// памяти нет вовсе, поэтому тест выставляет состояние арендатора напрямую.
-// Это единственное место, где проверка обходится без публичного API.
-func TestNextIDRefusesExhaustedTenantCounter(t *testing.T) {
+// Тот же отказ, что у sqlite: счётчик арендатора упёрся в 16 цифр, и Commit
+// отвечает ошибкой, а не испорченным mid (ADR-0020); партия, не помещающаяся
+// в остаток, не фиксируется вовсе, а меньшая проходит (ADR-0040). Дойти до
+// предела вызовами нельзя — до него 10¹⁶ публикаций, а внешнего пути
+// выставить счётчик у драйвера в памяти нет вовсе, поэтому тест выставляет
+// состояние арендатора напрямую. Это единственное место, где проверка
+// обходится без публичного API.
+func TestCommitRefusesExhaustedTenantCounter(t *testing.T) {
 	st := NewStore(StoreOptions{})
-	st.tenantLocked("portal-a").counter = 9999999999999998
+	td := st.tenantLocked("portal-a")
+	td.counter, td.lastSec = 9999999999999998, time.Now().Unix()
+	one := []push.Draft{{Message: &pb.OutgoingMessage{Body: "m"}}}
 
-	last, err := st.NextID(t.Context(), "portal-a")
+	_, err := st.Commit(t.Context(), "portal-a", append(one, one...))
+	require.Errorf(t, err, "партия, не помещающаяся в остаток счётчика, обязана отказать")
+	last, err := st.Commit(t.Context(), "portal-a", one)
 	require.NoErrorf(t, err, "последнее представимое значение счётчика обязано выдаваться")
-	assert.Equalf(t, uint64(9999999999999999), last.Counter(), "предельное значение счётчика — шестнадцать девяток")
+	assert.Equalf(t, uint64(9999999999999999), last[0].Counter(), "предельное значение счётчика — шестнадцать девяток")
 
-	_, err = st.NextID(t.Context(), "portal-a")
+	_, err = st.Commit(t.Context(), "portal-a", one)
 	require.Errorf(t, err, "за пределом шестнадцати цифр обязан быть явный отказ, а не испорченный mid")
 	assert.ErrorContainsf(t, err, "10000000000000000",
 		"отказ обязан называть вышедшее за разряд значение: %v", err)

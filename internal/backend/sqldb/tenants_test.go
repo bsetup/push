@@ -15,6 +15,7 @@ import (
 	"bsetup-push/internal/config"
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
+	"bsetup-push/internal/push"
 	"bsetup-push/internal/tenant"
 )
 
@@ -107,12 +108,11 @@ func TestTenantsDifferingByCaseAreDistinctInTenantTable(t *testing.T) {
 				require.Equalf(t, owner, got.ID, "clientId арендатора %q обязан вести к нему же", owner)
 				assert.Equalf(t, []byte("ключ-"+owner), got.Key.Bytes(), "у арендатора %q свой ключ", owner)
 
-				id, err := st.NextID(t.Context(), got.ID)
-				require.NoErrorf(t, err, "выдача mid арендатору %q обязана проходить", owner)
-				require.NoErrorf(t, st.Append(t.Context(), got.ID, &pb.OutgoingMessage{
-					Id: id.Bytes(), Body: "секрет " + owner, Expiry: 3600,
-					Created: uint32(id.Created().Unix()), //nolint:gosec // G115: секунды mid вмещаются в uint32 до 2106 года
-				}, []channel.Ref{ref}), "запись арендатора %q обязана проходить", owner)
+				_, err = st.Commit(t.Context(), got.ID, []push.Draft{{
+					Message: &pb.OutgoingMessage{Body: "секрет " + owner, Expiry: 3600},
+					Rcpt:    []channel.Ref{ref},
+				}})
+				require.NoErrorf(t, err, "запись арендатора %q обязана проходить", owner)
 
 				history, err := st.Since(t.Context(), other, []channel.Ref{ref}, protocol.MessageID{})
 				require.NoErrorf(t, err, "история арендатора %q обязана читаться", other)

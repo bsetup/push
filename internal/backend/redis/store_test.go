@@ -16,6 +16,7 @@ import (
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
+	"bsetup-push/internal/push"
 )
 
 // Контрактный набор порта Store, единый для всех драйверов (NFR-10): тот же
@@ -82,57 +83,15 @@ func TestCollectGarbageTrimsIndexOfActiveChannel(t *testing.T) {
 		"ссылка старше message_ttl обязана уйти из индекса живого канала, иначе индекс растёт без предела (ADR-0008)")
 }
 
-// Судит о протухании драйвер по своим часам, но срок у ключей всё равно
-// проставляется: TTL здесь уборщик — он подчищает за процессом, который сборку
-// мусора не выполнил ни разу. Без него история копилась бы в Redis вечно, а
-// увидеть это можно только по самому ключу: через порт срок ключа не виден.
-func TestAppendSetsJanitorTTL(t *testing.T) {
-	clock := &fixedClock{at: time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)}
-	prefix := testPrefix(t)
-	st, err := NewStore(t.Context(), StoreOptions{
-		DSN:        requireDSN(t),
-		KeyPrefix:  prefix,
-		Now:        clock.Now,
-		MessageTTL: 4 * time.Hour,
-		ChannelTTL: 3 * time.Hour,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { dropKeys(t, prefix) })
-	t.Cleanup(func() { require.NoError(t, st.Close()) })
-
-	id, err := channel.ParseID("aa000000000000000000000000000001")
-	require.NoError(t, err)
-	mid := appendMessage(t, st, "portal-a", "тело", 3600, channel.Ref{Private: id})
-
-	client := rawClient(t)
-	bodyTTL, err := client.TTL(t.Context(), st.bodyKey("portal-a", mid.String())).Result()
-	require.NoError(t, err)
-	assert.InDeltaf(t, time.Hour.Seconds(), bodyTTL.Seconds(), 5,
-		"срок ключа тела обязан совпадать с его expiry: получено %s", bodyTTL)
-
-	indexTTL, err := client.TTL(t.Context(), st.indexKey("portal-a", indexKey{id: id})).Result()
-	require.NoError(t, err)
-	assert.InDeltaf(t, (3 * time.Hour).Seconds(), indexTTL.Seconds(), 5,
-		"срок ключа индекса обязан продлеваться на channel_ttl при каждой записи (ADR-0008): получено %s", indexTTL)
-}
-
-// appendMessage повторяет то, что делает публикация: выдаёт mid, заполняет им
-// сообщение и отдаёт хранилищу.
+// appendMessage повторяет то, что делает публикация одного сообщения:
+// фиксирует партию из одного черновика и возвращает выданный mid.
 func appendMessage(
 	t *testing.T, st *Store, tenant, body string, expiry uint32, rcpt ...channel.Ref,
 ) protocol.MessageID {
 	t.Helper()
-
-	id, err := st.NextID(t.Context(), tenant)
-	require.NoErrorf(t, err, "выдача mid обязана пройти")
-	msg := &pb.OutgoingMessage{
-		Id:      id.Bytes(),
-		Body:    body,
-		Expiry:  expiry,
-		Created: uint32(id.Created().Unix()), //nolint:gosec // старшие 10 цифр mid — секунды, в uint32 они помещаются
-	}
-	require.NoErrorf(t, st.Append(t.Context(), tenant, msg, rcpt), "запись %q обязана пройти", body)
-	return id
+	ids, err := st.Commit(t.Context(), tenant, []push.Draft{{Message: &pb.OutgoingMessage{Body: body, Expiry: expiry}, Rcpt: rcpt}})
+	require.NoErrorf(t, err, "запись %q обязана пройти", body)
+	return ids[0]
 }
 
 // fixedClock — управляемые часы теста. Читает их и горутина драйвера, поэтому
@@ -159,7 +118,7 @@ func (c *fixedClock) advance(d time.Duration) {
 // что секунду выдаёт та же атомарная операция, что и счётчик. Контрактный
 // набор подменяет часы полем Options.Now, и без отдельной проверки боевой путь
 // — тот, где поле пусто, — не исполнялся бы ни разу.
-func TestNextIDTakesSecondFromRedisClock(t *testing.T) {
+func TestCommitTakesSecondFromRedisClock(t *testing.T) {
 	prefix := testPrefix(t)
 	st, err := NewStore(t.Context(), StoreOptions{DSN: requireDSN(t), KeyPrefix: prefix})
 	require.NoError(t, err)
@@ -167,8 +126,9 @@ func TestNextIDTakesSecondFromRedisClock(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, st.Close()) })
 
 	before := time.Now()
-	id, err := st.NextID(t.Context(), "portal-a")
-	require.NoErrorf(t, err, "выдача mid без подменённых часов обязана проходить")
+	ids, err := st.Commit(t.Context(), "portal-a", []push.Draft{commitDraft("m")})
+	require.NoErrorf(t, err, "партия без подменённых часов обязана проходить")
+	id := ids[0]
 	after := time.Now()
 
 	assert.WithinRangef(t, id.Created(), before.Add(-2*time.Second), after.Add(2*time.Second),

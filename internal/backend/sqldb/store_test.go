@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"bsetup-push/internal/backend/storestress"
 	"bsetup-push/internal/backend/storetest"
 )
 
@@ -31,14 +32,14 @@ func TestStoreSatisfiesPortContract(t *testing.T) {
 // что секунду выдаёт та же атомарная операция, что и счётчик. Контрактный
 // набор подменяет часы полем Options.Now, и без отдельной проверки боевой путь
 // — тот, где поле пусто, — не исполнялся бы ни разу.
-func TestNextIDTakesSecondFromDatabaseClock(t *testing.T) {
+func TestCommitTakesSecondFromDatabaseClock(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
 			st := newTestStore(t, driver, fresh(t), storetest.Options{})
 
 			before := time.Now()
-			id, err := st.NextID(t.Context(), "portal-a")
-			require.NoErrorf(t, err, "выдача mid без подменённых часов обязана проходить")
+			id, err := storestress.Publish(t.Context(), st, "portal-a", "m", 0)
+			require.NoErrorf(t, err, "партия без подменённых часов обязана проходить")
 			after := time.Now()
 
 			assert.WithinRangef(t, id.Created(), before.Add(-2*time.Second), after.Add(2*time.Second),

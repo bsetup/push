@@ -77,16 +77,16 @@ func TestWipeInSameSecondNeverIssuesSmallerID(t *testing.T) {
 }
 
 // Сброс кеша скриптов на сервере (SCRIPT FLUSH, перезапуск Redis) не ломает
-// выдачу mid: драйвер обязан загрузить скрипт заново, а не отказывать.
-func TestNextIDSurvivesScriptFlush(t *testing.T) {
+// партии: драйвер обязан загрузить скрипт заново, а не отказывать.
+func TestCommitSurvivesScriptFlush(t *testing.T) {
 	st := openStress(t, StoreOptions{})
-	_, err := st.NextID(t.Context(), "portal")
-	require.NoErrorf(t, err, "первая выдача обязана загрузить скрипт")
+	_, err := storestress.Publish(t.Context(), st, "portal", "m", 0)
+	require.NoErrorf(t, err, "первая партия обязана загрузить скрипт")
 
 	require.NoErrorf(t, rawClient(t).ScriptFlush(t.Context()).Err(), "кеш скриптов обязан сбрасываться")
 
-	_, err = st.NextID(t.Context(), "portal")
-	assert.NoErrorf(t, err, "выдача mid после SCRIPT FLUSH обязана проходить")
+	_, err = storestress.Publish(t.Context(), st, "portal", "m", 0)
+	assert.NoErrorf(t, err, "партия после SCRIPT FLUSH обязана проходить")
 }
 
 // Redis с политикой вытеснения allkeys-* выбрасывает ключ счётчика под

@@ -67,22 +67,16 @@ func TestStoreFactoriesBuildWorkingDrivers(t *testing.T) {
 			require.NoErrorf(t, err, "фабрика драйвера %q обязана собрать хранилище", name)
 			t.Cleanup(func() { require.NoErrorf(t, st.Close(), "закрытие драйвера %q", name) })
 
-			id, err := st.NextID(t.Context(), "portal-a")
-			require.NoErrorf(t, err, "собранный драйвер %q обязан выдавать mid", name)
-			assert.Falsef(t, id.IsZero(), "драйвер %q выдал нулевой mid", name)
-
 			// Горизонты из [limits] обязаны доезжать до драйвера: потолок
 			// expiry — их видимое следствие (FR-29), и проверить проводку
 			// можно только через поведение собранного хранилища.
 			ref := channel.Ref{Private: mustChannelID(t, "aa000000000000000000000000000001")}
-			msg := &pb.OutgoingMessage{
-				Id:      id.Bytes(),
-				Body:    "двое суток",
-				Expiry:  uint32(2 * 24 * 3600),
-				Created: uint32(id.Created().Unix()), //nolint:gosec // старшие 10 цифр mid — секунды, в uint32 они помещаются
-			}
-			require.NoErrorf(t, st.Append(t.Context(), "portal-a", msg, []channel.Ref{ref}),
-				"собранный драйвер %q обязан принимать запись", name)
+			ids, err := st.Commit(t.Context(), "portal-a", []push.Draft{{
+				Message: &pb.OutgoingMessage{Body: "двое суток", Expiry: uint32(2 * 24 * 3600)},
+				Rcpt:    []channel.Ref{ref},
+			}})
+			require.NoErrorf(t, err, "собранный драйвер %q обязан выдавать mid и принимать запись", name)
+			assert.Falsef(t, ids[0].IsZero(), "драйвер %q выдал нулевой mid", name)
 
 			got, err := st.Since(t.Context(), "portal-a", []channel.Ref{ref}, protocol.MessageID{})
 			require.NoErrorf(t, err, "собранный драйвер %q обязан отдавать историю", name)
@@ -237,10 +231,10 @@ func TestStoreFactoryPassesOpTimeoutToDriver(t *testing.T) {
 	require.NoErrorf(t, err, "чужая запись обязана брать блокировку файла")
 
 	start := time.Now()
-	_, err = st.NextID(t.Context(), "portal-a")
+	_, err = st.Commit(t.Context(), "portal-a", []push.Draft{{Message: &pb.OutgoingMessage{Body: "m"}}})
 	elapsed := time.Since(start)
 
-	require.Errorf(t, err, "выдача при чужой блокировке обязана отказывать")
+	require.Errorf(t, err, "партия при чужой блокировке обязана отказывать")
 	assert.Lessf(t, elapsed, opTimeout+time.Second, "store.op_timeout = %s обязан доехать до драйвера: отказ пришёл за %s",
 		opTimeout, elapsed)
 }

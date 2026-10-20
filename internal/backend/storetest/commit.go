@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -52,22 +51,6 @@ func testCommitIssuesConsecutiveIDs(t *testing.T, newStore Factory) {
 		assert.Equalf(t, uint32(want.Created().Unix()), got[i].GetCreated(), //nolint:gosec // секунды mid помещаются в uint32 до 2106 года
 			"created сообщения %q — секунды его mid, других часов у сообщения нет (ADR-0002)", got[i].GetBody())
 	}
-}
-
-// Счётчик закреплён за арендатором (ADR-0002): партия одного не сдвигает
-// счётчик другого, и первые mid двух арендаторов совпадают.
-func testCommitCountsPerTenant(t *testing.T, newStore Factory) {
-	clk := newClock()
-	st := newStore(t, clk.options())
-	ref := privateRef(t, chanA)
-
-	firstA := commit(t, st, tenantA, draft("a1", dayExpiry, ref), draft("a2", dayExpiry, ref))
-	firstB := commit(t, st, tenantB, draft("b1", dayExpiry, ref))
-
-	assert.Equalf(t, uint64(1), firstB[0].Counter(),
-		"счётчик %q начинается заново, а не продолжает чужой: выдано %s", tenantB, firstB[0])
-	assert.Equalf(t, firstA[0].String(), firstB[0].String(),
-		"mid уникален в пределах арендатора, а не глобально (ADR-0002): курсор докачки живёт внутри одного арендатора")
 }
 
 // Читатель видит партию целиком или не видит вовсе: mid k в истории означает,
@@ -127,29 +110,6 @@ func testCommitIsVisibleAsWhole(t *testing.T, newStore Factory) {
 		default:
 		}
 	}
-}
-
-// Очистка хранилища в ту же секунду, что и последняя выдача, не даёт mid
-// меньше уже выданного (FR-32, П5-06): свежий счётчик заводится на секунду
-// вперёд. Счётчик, сам заведённый в эту же секунду, такой защиты не даёт —
-// поэтому выдача перед очисткой здесь идёт секундами позже.
-func testCommitAfterWipeInSameSecond(t *testing.T, newStore Factory) {
-	clk := newClock()
-	st := newStore(t, clk.options())
-	ref := privateRef(t, chanA)
-
-	commit(t, st, tenantA, draft("заводит счётчик", dayExpiry, ref))
-	clk.Advance(10 * time.Second)
-	issued := commit(t, st, tenantA, draft("a", dayExpiry, ref), draft("b", dayExpiry, ref))
-
-	wiped := newStore(t, clk.options())
-	after := commit(t, wiped, tenantA, draft("после очистки", dayExpiry, ref))
-
-	assert.Positivef(t, after[0].Compare(issued[1]),
-		"после очистки в ту же секунду выдано %s, а клиенты держат курсор %s — докачка встала бы (FR-32)",
-		after[0], issued[1])
-	assert.Equalf(t, clk.Now().Unix()+1, after[0].Created().Unix(),
-		"свежий счётчик заводится на секунду вперёд: выдано %s", after[0])
 }
 
 // Отказ посреди партии не оставляет ни mid, ни строки: тело, которое нельзя

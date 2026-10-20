@@ -30,20 +30,18 @@ import (
 // молча; тесты ниже утверждают правильное поведение и падают на коде до шага
 // 20. Ядро-уровня близнецы этих случаев — internal/push/delivery_test.go.
 
-// hookStore — memory.Store с задвижками: следующую выдачу mid можно задержать
-// после выдачи, следующую запись — до записи.
+// hookStore — memory.Store с задвижками: следующую фиксацию можно задержать
+// до того, как партия легла в историю, и после.
 type hookStore struct {
 	push.Store
 	mu         sync.Mutex
-	holdNext   chan struct{}
-	nextHeld   chan struct{}
-	holdAppend chan struct{}
-	appendHeld chan struct{}
+	holdCommit chan struct{}
+	commitHeld chan struct{}
 	holdStored chan struct{}
 	storedHeld chan struct{}
 	holdSince  chan struct{}
 	sinceHeld  chan struct{}
-	appended   atomic.Int64
+	committed  atomic.Int64
 
 	// lastRefs — каналы последнего вызова LastID.
 	lastRefs []channel.Ref
@@ -100,46 +98,27 @@ func newHookStore(l config.Limits) *hookStore {
 	})}
 }
 
-func (s *hookStore) gateNextID() (held <-chan struct{}, release func()) {
+// gateCommit задерживает следующую фиксацию до того, как партия легла в
+// историю.
+func (s *hookStore) gateCommit() (held <-chan struct{}, release func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	hold, entered := make(chan struct{}), make(chan struct{})
-	s.holdNext, s.nextHeld = hold, entered
+	s.holdCommit, s.commitHeld = hold, entered
 	return entered, sync.OnceFunc(func() { close(hold) })
 }
 
-func (s *hookStore) gateAppend() (held <-chan struct{}, release func()) {
+func (s *hookStore) Commit(ctx context.Context, tenant string, drafts []push.Draft) ([]protocol.MessageID, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	hold, entered := make(chan struct{}), make(chan struct{})
-	s.holdAppend, s.appendHeld = hold, entered
-	return entered, sync.OnceFunc(func() { close(hold) })
-}
-
-func (s *hookStore) NextID(ctx context.Context, tenant string) (protocol.MessageID, error) {
-	id, err := s.Store.NextID(ctx, tenant)
-	s.mu.Lock()
-	hold, entered := s.holdNext, s.nextHeld
-	s.holdNext, s.nextHeld = nil, nil
+	hold, entered := s.holdCommit, s.commitHeld
+	s.holdCommit, s.commitHeld = nil, nil
 	s.mu.Unlock()
 	if hold != nil {
 		close(entered)
 		<-hold
 	}
-	return id, err
-}
-
-func (s *hookStore) Append(ctx context.Context, tenant string, msg *pb.OutgoingMessage, rcpt []channel.Ref) error {
-	s.mu.Lock()
-	hold, entered := s.holdAppend, s.appendHeld
-	s.holdAppend, s.appendHeld = nil, nil
-	s.mu.Unlock()
-	if hold != nil {
-		close(entered)
-		<-hold
-	}
-	err := s.Store.Append(ctx, tenant, msg, rcpt)
-	s.appended.Add(1)
+	ids, err := s.Store.Commit(ctx, tenant, drafts)
+	s.committed.Add(1)
 	s.mu.Lock()
 	hold, entered = s.holdStored, s.storedHeld
 	s.holdStored, s.storedHeld = nil, nil
@@ -148,14 +127,14 @@ func (s *hookStore) Append(ctx context.Context, tenant string, msg *pb.OutgoingM
 		close(entered)
 		<-hold
 	}
-	return err
+	return ids, err
 }
 
-// waitAppended дожидается записи, начатой после отметки before.
-func (s *hookStore) waitAppended(t *testing.T, before int64) {
+// waitCommitted дожидается фиксации, начатой после отметки before.
+func (s *hookStore) waitCommitted(t *testing.T, before int64) {
 	t.Helper()
-	require.Eventuallyf(t, func() bool { return s.appended.Load() > before }, 2*time.Second, time.Millisecond,
-		"отложенная запись в хранилище обязана состояться")
+	require.Eventuallyf(t, func() bool { return s.committed.Load() > before }, 2*time.Second, time.Millisecond,
+		"фиксация партии обязана состояться")
 }
 
 // publishAsync публикует в своей горутине: издатель может стоять на задвижке
@@ -199,16 +178,16 @@ func TestLongPollGetsMessageWhoseWriteIsPending(t *testing.T) {
 	received := bodies(got)
 	cursor := got[len(got)-1].MID
 
-	held, release := st.gateAppend()
+	held, release := st.gateCommit()
 	t.Cleanup(release)
-	before := st.appended.Load()
+	before := st.committed.Load()
 	doneB := h.publishAsync(t, chanPrivate, `"B"`)
 	<-held
 
 	done = h.subscriberRaw(t, channelID(t, chanPrivate), "mid="+cursor.String())
 	release()
 	require.NoErrorf(t, <-doneB, "публикация B обязана приниматься")
-	st.waitAppended(t, before)
+	st.waitCommitted(t, before)
 
 	h.publishFast(t, chanPrivate, `"C"`)
 	got = frames(t, <-done)
@@ -234,11 +213,11 @@ func TestLongPollGetsMessageWithSmallerMidBroadcastLater(t *testing.T) {
 
 	done := h.subscriberRaw(t, channelID(t, chanPrivate), "mid="+seed.String())
 
-	held, release := st.gateNextID()
+	held, release := st.gateCommit()
 	t.Cleanup(release)
 	doneA := h.publishAsync(t, chanPrivate, `"A"`)
 	<-held
-	before := st.appended.Load()
+	before := st.committed.Load()
 	time.AfterFunc(100*time.Millisecond, release)
 	h.publishFast(t, chanPrivate, `"B"`)
 
@@ -248,7 +227,7 @@ func TestLongPollGetsMessageWithSmallerMidBroadcastLater(t *testing.T) {
 	cursor := got[len(got)-1].MID
 
 	require.NoErrorf(t, <-doneA, "публикация A обязана приниматься")
-	st.waitAppended(t, before+1)
+	st.waitCommitted(t, before+1)
 
 	resp := h.do(get(t, subscribeTarget(t, chanPrivate, "mid="+cursor.String())))
 	received = append(received, bodies(frames(t, resp))...)
@@ -269,9 +248,9 @@ func TestWebSocketGetsMessageWhoseWriteIsPending(t *testing.T) {
 	})
 	seed := h.publish(t, chanPrivate, `"seed"`, 3600)
 
-	held, release := st.gateAppend()
+	held, release := st.gateCommit()
 	t.Cleanup(release)
-	before := st.appended.Load()
+	before := st.committed.Load()
 	doneB := h.publishAsync(t, chanPrivate, `"B"`)
 	<-held
 
@@ -279,7 +258,7 @@ func TestWebSocketGetsMessageWhoseWriteIsPending(t *testing.T) {
 	h.awaitSubscribed(t, 1)
 	release()
 	require.NoErrorf(t, <-doneB, "публикация B обязана приниматься")
-	st.waitAppended(t, before)
+	st.waitCommitted(t, before)
 
 	h.publishFast(t, chanPrivate, `"C"`)
 	var received []string

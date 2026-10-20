@@ -6,17 +6,12 @@ package memory
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol"
-	"bsetup-push/internal/protocol/pb"
 )
 
 const (
@@ -84,7 +79,7 @@ type indexKey struct {
 // stored — сообщение в том виде, в каком оно уходит на провод: закодированный
 // protobuf, как и в оригинале. Хранение готового блоба, а не указателя на
 // структуру, заодно отвязывает историю от того, что вызывающий код сделает с
-// сообщением после Append.
+// сообщением после Commit.
 type stored struct {
 	body      []byte
 	expiresAt time.Time
@@ -121,85 +116,6 @@ func (s *Store) Close() error { return nil }
 // Ping отвечает на вопрос /readyz о доступности порта. У хранилища в памяти
 // недоступного состояния не бывает вовсе: за ним нет ни сети, ни файла.
 func (s *Store) Ping(context.Context) error { return nil }
-
-// NextID выдаёт идентификатор одной операцией под общим мьютексом: время и
-// счётчик берутся вместе, иначе два вызова могли бы разъехаться по секундам и
-// нарушить монотонность (ADR-0002).
-func (s *Store) NextID(ctx context.Context, tenant string) (protocol.MessageID, error) {
-	if err := ctx.Err(); err != nil {
-		return protocol.MessageID{}, err
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	td := s.tenantLocked(tenant)
-	sec := s.now().Unix()
-	if sec < td.lastSec {
-		// Часы перевели назад: секундная часть замирает на предыдущем
-		// максимуме, монотонность держит счётчик (FR-32).
-		sec = td.lastSec
-	}
-	td.lastSec = sec
-	td.counter++
-
-	id, err := protocol.NewMessageID(time.Unix(sec, 0), td.counter)
-	if err != nil {
-		// Счётчик арендатора исчерпан. Испорченный mid хуже отказа: он
-		// сломал бы докачку у всех клиентов арендатора разом, поэтому
-		// отказываем явно и откатывать счётчик не пытаемся — следующая
-		// попытка обязана упереться в тот же предел.
-		return protocol.MessageID{}, fmt.Errorf("выдача mid арендатору %q: %w", tenant, err)
-	}
-	return id, nil
-}
-
-// Append сохраняет сообщение и ссылки на него в индексах получателей.
-// Идентификатор и время создания берутся из самого сообщения: их выдал
-// NextID, и других часов у записи быть не должно.
-func (s *Store) Append(ctx context.Context, tenant string, msg *pb.OutgoingMessage, rcpt []channel.Ref) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if msg == nil {
-		return errors.New("сообщение не задано")
-	}
-	// Два тихих выхода, воспроизводящих оригинал: эфемерное сообщение
-	// (expiry = 0, FR-28) и публикация без получателей не пишут ничего и не
-	// считаются ошибкой.
-	if msg.GetExpiry() == 0 || len(rcpt) == 0 {
-		return nil
-	}
-
-	id, err := protocol.MessageIDFromBytes(msg.GetId())
-	if err != nil {
-		return fmt.Errorf("сообщение пришло без выданного mid: %w", err)
-	}
-	keys, err := indexKeys(rcpt)
-	if err != nil {
-		return err
-	}
-
-	msg = clampExpiry(msg, s.messageTTLSeconds)
-	body, err := proto.Marshal(msg)
-	if err != nil {
-		return fmt.Errorf("кодирование сообщения %s: %w", id, err)
-	}
-	// Срок жизни отсчитывается от времени, зашитого в mid: это часы
-	// хранилища, единственные, по которым согласованы и порядок, и горизонты
-	// сборщика мусора (ADR-0002).
-	expiresAt := id.Created().Add(time.Duration(msg.GetExpiry()) * time.Second)
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	td := s.tenantLocked(tenant)
-	td.msgs[id] = stored{body: body, expiresAt: expiresAt}
-	for _, k := range keys {
-		td.index[k] = insert(td.index[k], id)
-	}
-	return nil
-}
 
 // tenantLocked отдаёт состояние арендатора, заводя его при первом обращении.
 // Вызывается только под mu.

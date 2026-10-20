@@ -47,18 +47,14 @@ func TestOperationsOnFrozenRedisFailWithinOpTimeout(t *testing.T) {
 	// процесс уже работал, а не тот, до которого он не дозвонился.
 	refs := []channel.Ref{{Private: parseID(t, "aa000000000000000000000000000001")}}
 	require.NoErrorf(t, bus.Publish(t.Context(), envelope("до заморозки")), "публикация до заморозки обязана пройти")
-	_, err = st.NextID(t.Context(), "portal-a")
-	require.NoErrorf(t, err, "выдача mid до заморозки обязана пройти")
+	_, err = st.Commit(t.Context(), "portal-a", []push.Draft{commitDraft("до заморозки", refs...)})
+	require.NoErrorf(t, err, "партия до заморозки обязана пройти")
 	require.NoErrorf(t, pr.Touch(t.Context(), "portal-a", refs), "отметка до заморозки обязана пройти")
 
 	px.Freeze()
 
 	ops := map[string]func(ctx context.Context) error{
 		"Bus.Publish": func(ctx context.Context) error { return bus.Publish(ctx, envelope("в заморозку")) },
-		"Store.NextID": func(ctx context.Context) error {
-			_, err := st.NextID(ctx, "portal-a")
-			return err
-		},
 		"Store.Commit": func(ctx context.Context) error {
 			_, err := st.Commit(ctx, "portal-a", []push.Draft{commitDraft("в заморозку", refs...)})
 			if err != nil && !errors.Is(err, push.ErrUncertain) {

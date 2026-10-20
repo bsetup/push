@@ -14,9 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"bsetup-push/internal/channel"
 	"bsetup-push/internal/config"
-	"bsetup-push/internal/protocol/pb"
+	"bsetup-push/internal/protocol"
+	"bsetup-push/internal/push"
 )
 
 // Критерий шага 13: по сигналу остановки живой подписчик получает
@@ -273,21 +273,21 @@ func TestStopperFollowsShutdownOrder(t *testing.T) {
 			"конвейеров публикаций, чьи ожидающие ушли раньше исполнения (ADR-0039)")
 }
 
-// hangingStore — хранилище, у которого запись висит до release: так выглядят
-// MySQL и PostgreSQL за полуоткрытым TCP, когда у операции нет срока.
+// hangingStore — хранилище, у которого фиксация висит до release: так
+// выглядят MySQL и PostgreSQL за полуоткрытым TCP, когда у операции нет срока.
 type hangingStore struct {
 	store
 	release chan struct{}
 	entered chan struct{}
 }
 
-func (s *hangingStore) Append(ctx context.Context, tenant string, msg *pb.OutgoingMessage, rcpt []channel.Ref) error {
+func (s *hangingStore) Commit(ctx context.Context, tenant string, drafts []push.Draft) ([]protocol.MessageID, error) {
 	select {
 	case s.entered <- struct{}{}:
 	default:
 	}
 	<-s.release
-	return s.store.Append(ctx, tenant, msg, rcpt)
+	return s.store.Commit(ctx, tenant, drafts)
 }
 
 // Остановка ограничена своими сроками, даже когда хранилище зависло: Run

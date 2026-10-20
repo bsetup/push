@@ -3,6 +3,7 @@ package push
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -122,13 +123,13 @@ func TestSuccessfulPublishIsCountedWithItsDeliveries(t *testing.T) {
 		"публикация и доставки считаются под арендатором: разбивку по порталам даёт метрика, а не /server-stat/ (ADR-0026)")
 }
 
-// Отказ выдачи mid — отказ, который публикация возвращает вызывающему коду:
+// Отказ фиксации — отказ, который публикация возвращает вызывающему коду:
 // считается и как потерянная публикация, и как отказ драйвера
 // (docs/architecture.md §7.1, NFR-13).
 func TestPublishWithoutMessageIDIsCountedAsFailure(t *testing.T) {
 	spy := &metricsSpy{}
 	store := newFakeStore()
-	store.nextErr = errors.New("хранилище недоступно")
+	store.commitErr = errors.New("хранилище недоступно")
 	core := newCore(t, Options{Store: store, Metrics: spy})
 
 	_, err := core.Publish(t.Context(), request(t, Trusted,
@@ -137,31 +138,29 @@ func TestPublishWithoutMessageIDIsCountedAsFailure(t *testing.T) {
 
 	published, _, _, failures := spy.snapshot()
 	assert.Equalf(t, []string{PublishError}, published, "неудачная публикация обязана попасть в счётчик отказом")
-	assert.Containsf(t, failures, "store/next_id", "отказ выдачи mid обязан считаться отказом драйвера, получено %v", failures)
+	assert.Containsf(t, failures, "store/commit", "отказ фиксации обязан считаться отказом драйвера, получено %v", failures)
 }
 
-// Потерянная запись — отказ драйвера и публикация с исходом «unstored», но не
-// отказ публикации: mid выдан, живые подписчики сообщение получили, издатель
-// об этой потере не узнаёт никогда (ADR-0004). Свести их в один счётчик
-// значило бы поднять тревогу «публикации не проходят» там, где живые
-// подписчики получили всё (ADR-0039).
-func TestLostAppendIsCountedAsUnstoredPublication(t *testing.T) {
+// Неизвестный исход фиксации — и отказ драйвера, и публикация с исходом
+// unknown, а не error: партия могла и записаться, и журнал не утверждает
+// того, чего ядро не знает (ADR-0040).
+func TestUncertainCommitIsCountedAsUnknownPublication(t *testing.T) {
 	spy := &metricsSpy{}
 	store := newFakeStore()
-	store.appendErr = errors.New("хранилище недоступно")
+	store.commitErr = fmt.Errorf("%w: обрыв связи на COMMIT", ErrUncertain)
 	core := newCore(t, Options{Store: store, Metrics: spy})
 
 	_, err := core.Publish(t.Context(), request(t, Trusted,
 		batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))))
-	require.NoErrorf(t, err, "неудачная запись не меняет ответ издателю")
+	require.ErrorIsf(t, err, ErrUncertain, "ожидающий узнаёт, что исход неизвестен")
 
 	published, _, _, failures := spy.snapshot()
-	assert.Equalf(t, []string{PublishUnstored}, published, "публикация считается разосланной без записи")
-	assert.Containsf(t, failures, "store/append", "потерянная запись обязана считаться отказом драйвера, получено %v", failures)
+	assert.Equalf(t, []string{PublishUnknown}, published, "сообщение с неизвестным исходом фиксации — unknown")
+	assert.Containsf(t, failures, "store/commit", "неизвестный исход — отказ драйвера, получено %v", failures)
 }
 
-// Задержки хранилища замеряются на каждой операции порта: без next_id и append
-// не увидеть деградацию публикации, без since и last_id — деградацию докачки.
+// Задержки хранилища замеряются на каждой операции порта: без commit не
+// увидеть деградацию публикации, без since и last_id — деградацию докачки.
 func TestStoreOperationsAreTimed(t *testing.T) {
 	spy := &metricsSpy{}
 	store := newFakeStore()
@@ -180,7 +179,7 @@ func TestStoreOperationsAreTimed(t *testing.T) {
 	require.NoErrorf(t, err, "чтение последнего идентификатора обязано пройти")
 
 	_, _, ops, _ := spy.snapshot()
-	for _, want := range []string{"next_id", "append", "since", "last_id"} {
+	for _, want := range []string{"commit", "since", "last_id"} {
 		assert.Containsf(t, ops, want, "операция %q обязана попадать в гистограмму задержек, получено %v", want, ops)
 	}
 }

@@ -31,13 +31,13 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 	m.ConnectionOpened(TransportWebSocket)
 	m.ConnectionOpened(TransportPolling)
 	m.ConnectionClosed(TransportPolling)
-	for _, result := range []string{PublishOK, PublishError, PublishOverflow, PublishUnstored, PublishUnknown} {
+	for _, result := range []string{PublishOK, PublishError, PublishOverflow, PublishUnknown} {
 		m.Published("portal-a", result)
 	}
 	m.Delivered("portal-a", 3)
 	m.PublishQueue("portal-a", 7)
 	m.CatchUpTruncated(CatchUpLimit)
-	m.StoreOp(StoreOpAppend, 5*time.Millisecond)
+	m.StoreOp(StoreOpCommit, 5*time.Millisecond)
 	m.WriterOverflow()
 	m.BusDisconnected()
 	m.DriverUp(DriverStore, true)
@@ -56,13 +56,12 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 		`bsetup_push_publish_total{result="ok",tenant="portal-a"} 1`,
 		`bsetup_push_publish_total{result="error",tenant="portal-a"} 1`,
 		`bsetup_push_publish_total{result="overflow",tenant="portal-a"} 1`,
-		`bsetup_push_publish_total{result="unstored",tenant="portal-a"} 1`,
 		`bsetup_push_publish_total{result="unknown",tenant="portal-a"} 1`,
 		`bsetup_push_delivered_total{tenant="portal-a"} 3`,
 		`bsetup_push_publish_queue_messages{tenant="portal-a"} 7`,
 		`bsetup_push_catchup_truncated_total{reason="limit"} 1`,
 		`bsetup_push_catchup_truncated_total{reason="overflow"} 0`,
-		`bsetup_push_store_op_duration_seconds_count{op="append"} 1`,
+		`bsetup_push_store_op_duration_seconds_count{op="commit"} 1`,
 		`bsetup_push_writer_buffer_overflow_total 1`,
 		`bsetup_push_bus_disconnect_total 1`,
 		`bsetup_push_driver_up{driver="store"} 1`,

@@ -16,6 +16,7 @@ import (
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
+	"bsetup-push/internal/push"
 	"bsetup-push/internal/stats"
 )
 
@@ -96,12 +97,8 @@ func (s *countingStore) calls() int {
 	return s.count
 }
 
-func (s *countingStore) NextID(context.Context, string) (protocol.MessageID, error) {
-	return protocol.MessageID{}, nil
-}
-
-func (s *countingStore) Append(context.Context, string, *pb.OutgoingMessage, []channel.Ref) error {
-	return nil
+func (s *countingStore) Commit(context.Context, string, []push.Draft) ([]protocol.MessageID, error) {
+	return nil, nil
 }
 
 func (s *countingStore) Since(context.Context, string, []channel.Ref, protocol.MessageID) ([]*pb.OutgoingMessage, error) {

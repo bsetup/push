@@ -334,8 +334,8 @@ func TestMetricsReflectRealTraffic(t *testing.T) {
 	}, 3*time.Second, 20*time.Millisecond, "публикация обязана быть видна в /metrics процесса")
 
 	body := scrapeMetrics(t, metricsAddress)
-	assert.Containsf(t, body, `bsetup_push_store_op_duration_seconds_count{op="next_id"} 1`,
-		"выдача mid обязана попадать в гистограмму задержек хранилища")
+	assert.Containsf(t, body, `bsetup_push_store_op_duration_seconds_count{op="commit"} 1`,
+		"фиксация партии обязана попадать в гистограмму задержек хранилища")
 
 	cancel()
 	require.NoError(t, waitDone(t, done))

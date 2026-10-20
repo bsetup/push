@@ -22,8 +22,7 @@ func TestMetricLabelValuesAgreeAcrossPackages(t *testing.T) {
 		"метка транспорта longpoll обязана совпадать в stats и transport")
 
 	for _, pair := range []struct{ inStats, inPush string }{
-		{stats.StoreOpNextID, push.StoreOpNextID},
-		{stats.StoreOpAppend, push.StoreOpAppend},
+		{stats.StoreOpCommit, push.StoreOpCommit},
 		{stats.StoreOpSince, push.StoreOpSince},
 		{stats.StoreOpLastID, push.StoreOpLastID},
 		{stats.DriverStore, push.DriverStore},
@@ -32,7 +31,6 @@ func TestMetricLabelValuesAgreeAcrossPackages(t *testing.T) {
 		{stats.PublishOK, push.PublishOK},
 		{stats.PublishError, push.PublishError},
 		{stats.PublishOverflow, push.PublishOverflow},
-		{stats.PublishUnstored, push.PublishUnstored},
 		{stats.PublishUnknown, push.PublishUnknown},
 		{stats.CatchUpLimit, push.CatchUpLimit},
 		{stats.CatchUpOverflow, push.CatchUpOverflow},

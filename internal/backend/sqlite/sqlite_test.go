@@ -12,6 +12,7 @@ import (
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
+	"bsetup-push/internal/push"
 )
 
 const (
@@ -35,19 +36,18 @@ func TestStoreKeepsHistoryAndCounterAcrossReopen(t *testing.T) {
 
 	before, err := NewStore(t.Context(), path, fixedOptions())
 	require.NoErrorf(t, err, "первое открытие базы обязано пройти")
-	id, err := before.NextID(t.Context(), testTenant)
+	_, err = before.Commit(t.Context(), testTenant, []push.Draft{draft("до перезапуска", ref)})
 	require.NoError(t, err)
-	require.NoError(t, before.Append(t.Context(), testTenant, message(id, "до перезапуска"), []channel.Ref{ref}))
 	require.NoErrorf(t, before.Close(), "закрытие базы обязано пройти")
 
 	after, err := NewStore(t.Context(), path, fixedOptions())
 	require.NoErrorf(t, err, "повторное открытие существующей базы обязано пройти — схема идемпотентна")
 	t.Cleanup(func() { require.NoError(t, after.Close()) })
 
-	next, err := after.NextID(t.Context(), testTenant)
+	next, err := after.Commit(t.Context(), testTenant, []push.Draft{draft("после")})
 	require.NoError(t, err)
-	assert.Equalf(t, uint64(2), next.Counter(),
-		"счётчик обязан продолжиться после перезапуска, а не начаться заново: выдано %s", next)
+	assert.Equalf(t, uint64(2), next[0].Counter(),
+		"счётчик обязан продолжиться после перезапуска, а не начаться заново: выдано %s", next[0])
 
 	got, err := after.Since(t.Context(), testTenant, []channel.Ref{ref}, protocol.MessageID{})
 	require.NoError(t, err)
@@ -57,10 +57,11 @@ func TestStoreKeepsHistoryAndCounterAcrossReopen(t *testing.T) {
 
 // Открытый вопрос, оставленный шагом 3 и закрываемый здесь: счётчик арендатора
 // упёрся в 16 цифр. Испорченный mid сломал бы докачку у всех клиентов
-// арендатора разом, поэтому NextID отказывает явно и называет вышедшее за
-// разряд значение (NFR-13). Дойти до предела вызовами нельзя — до него 10¹⁶
-// публикаций, поэтому счётчик выставляется прямо в таблице.
-func TestNextIDRefusesExhaustedTenantCounter(t *testing.T) {
+// арендатора разом, поэтому Commit отказывает явно и называет вышедшее за
+// разряд значение (NFR-13), а партия, не помещающаяся в остаток, не
+// фиксируется вовсе (ADR-0040). Дойти до предела вызовами нельзя — до него
+// 10¹⁶ публикаций, поэтому счётчик выставляется прямо в таблице.
+func TestCommitRefusesExhaustedTenantCounter(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
 	st, err := NewStore(t.Context(), path, fixedOptions())
 	require.NoError(t, err)
@@ -74,11 +75,14 @@ func TestNextIDRefusesExhaustedTenantCounter(t *testing.T) {
 		testTenant, testClock.Unix(), 9999999999999998)
 	require.NoErrorf(t, err, "подготовка счётчика у предела обязана пройти")
 
-	last, err := st.NextID(t.Context(), testTenant)
+	one := []push.Draft{draft("m")}
+	_, err = st.Commit(t.Context(), testTenant, append(one, one...))
+	require.Errorf(t, err, "партия, не помещающаяся в остаток счётчика, обязана отказать")
+	last, err := st.Commit(t.Context(), testTenant, one)
 	require.NoErrorf(t, err, "последнее представимое значение счётчика обязано выдаваться")
-	assert.Equalf(t, uint64(9999999999999999), last.Counter(), "предельное значение счётчика — шестнадцать девяток")
+	assert.Equalf(t, uint64(9999999999999999), last[0].Counter(), "предельное значение счётчика — шестнадцать девяток")
 
-	_, err = st.NextID(t.Context(), testTenant)
+	_, err = st.Commit(t.Context(), testTenant, one)
 	require.Errorf(t, err, "за пределом шестнадцати цифр обязан быть явный отказ, а не испорченный mid")
 	assert.ErrorContainsf(t, err, "10000000000000000",
 		"отказ обязан называть вышедшее за разряд значение, иначе причину не найти: %v", err)
@@ -129,13 +133,9 @@ func mustChannelID(t *testing.T, hexID string) channel.ID {
 	return id
 }
 
-func message(id protocol.MessageID, body string) *pb.OutgoingMessage {
-	return &pb.OutgoingMessage{
-		Id:      id.Bytes(),
-		Body:    body,
-		Expiry:  3600,
-		Created: uint32(id.Created().Unix()), //nolint:gosec // старшие 10 цифр mid — секунды, в uint32 они помещаются до 2106 года
-	}
+// draft — черновик партии со сроком в час.
+func draft(body string, rcpt ...channel.Ref) push.Draft {
+	return push.Draft{Message: &pb.OutgoingMessage{Body: body, Expiry: 3600}, Rcpt: rcpt}
 }
 
 // Чужая запись, держащая файл, не задерживает операцию дольше
@@ -159,10 +159,10 @@ func TestForeignWriteLockFailsWithinOpTimeout(t *testing.T) {
 	require.NoErrorf(t, err, "чужая запись обязана брать блокировку файла")
 
 	start := time.Now()
-	_, err = st.NextID(context.Background(), testTenant)
+	_, err = st.Commit(context.Background(), testTenant, []push.Draft{draft("m")})
 	elapsed := time.Since(start)
 
-	require.Errorf(t, err, "выдача при чужой блокировке файла обязана отказывать по сроку")
+	require.Errorf(t, err, "партия при чужой блокировке файла обязана отказывать по сроку")
 	assert.Lessf(t, elapsed, opTimeout+time.Second,
 		"отказ обязан прийти за op_timeout = %s, а не за пять секунд busy_timeout: пришёл за %s", opTimeout, elapsed)
 }

@@ -15,6 +15,8 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"bsetup-push/internal/backend/storestress"
 )
 
 // Недоступный при старте Redis старт хранилища не останавливает: оно
@@ -39,7 +41,7 @@ func TestUnreachableRedisAtStartupIsCheckedOnFirstContact(t *testing.T) {
 
 	require.Eventuallyf(t, func() bool { return st.Ping(t.Context()) == nil }, 5*time.Second, 20*time.Millisecond,
 		"хранилище обязано стать готовым, как только Redis ответил")
-	_, err = st.NextID(t.Context(), "portal")
+	_, err = storestress.Publish(t.Context(), st, "portal", "m", 0)
 	assert.NoErrorf(t, err, "выдача mid после восстановления связи обязана проходить")
 }
 
@@ -69,7 +71,7 @@ func TestEvictingPolicyIsRefusedAtStartupAndOnFirstContact(t *testing.T) {
 		first = st.Ping(t.Context())
 		return first != nil && strings.Contains(first.Error(), "allkeys-")
 	}, 5*time.Second, 20*time.Millisecond, "политика вытеснения обязана проверяться при первой удачной связи")
-	_, err = st.NextID(t.Context(), "portal")
+	_, err = storestress.Publish(t.Context(), st, "portal", "m", 0)
 	assert.ErrorIsf(t, err, errEvictingPolicy, "операции на таком Redis обязаны отказывать: %v", err)
 	px.Break()
 	assert.Equalf(t, first, st.Ping(t.Context()),
@@ -104,7 +106,7 @@ func TestUnreadablePolicyIsWarnedAbout(t *testing.T) {
 
 	assert.Truef(t, logs.hasPrefix("политика вытеснения Redis не проверена"),
 		"непроверенная политика обязана оставлять предупреждение в логе")
-	_, err = st.NextID(t.Context(), "portal")
+	_, err = storestress.Publish(t.Context(), st, "portal", "m", 0)
 	assert.NoErrorf(t, err, "хранилище с непроверенной политикой работает")
 }
 

@@ -445,7 +445,7 @@ func TestCollectGarbageDoesNotBlockPublishers(t *testing.T) {
 }
 
 // bulkFill кладёт n сообщений по channels каналам многострочными INSERT
-// мимо Append — ради скорости заполнения: половина создана в t0, половина в
+// мимо Commit — ради скорости заполнения: половина создана в t0, половина в
 // t0+20h, срок у всех сутки.
 func bulkFill(t *testing.T, st *Store, tenant string, n, channels int, t0 time.Time) {
 	t.Helper()
@@ -489,7 +489,7 @@ func TestPoolStaysBoundedUnderLockedCounter(t *testing.T) {
 		t.Run(driver, func(t *testing.T) {
 			dsn := fresh(t)
 			st := openStress(t, driver, dsn, nil)
-			_, err := st.NextID(t.Context(), "hot")
+			_, err := storestress.Publish(t.Context(), st, "hot", "m", 0)
 			require.NoErrorf(t, err, "строка счётчика обязана заводиться")
 
 			normalized, err := st.d.normalize(dsn)
@@ -509,7 +509,7 @@ func TestPoolStaysBoundedUnderLockedCounter(t *testing.T) {
 				go func() {
 					defer wg.Done()
 					started.Add(1)
-					_, _ = st.NextID(ctx, "hot")
+					_, _ = storestress.Publish(ctx, st, "hot", "m", 0)
 				}()
 			}
 			peak := 0
@@ -548,7 +548,7 @@ func TestLockedCounterNeitherPilesServerConnectionsNorOutlivesOpTimeout(t *testi
 			})
 			require.NoErrorf(t, err, "хранилище %s обязано открываться", driver)
 			t.Cleanup(func() { _ = st.Close() })
-			_, err = st.NextID(t.Context(), "hot")
+			_, err = storestress.Publish(t.Context(), st, "hot", "m", 0)
 			require.NoErrorf(t, err, "строка счётчика обязана заводиться")
 
 			unlock := lockCounterRow(t, driver, probe, "hot")
@@ -584,7 +584,7 @@ func TestLockedCounterNeitherPilesServerConnectionsNorOutlivesOpTimeout(t *testi
 						ctx, cancel := context.WithTimeout(context.Background(), 3*opTimeout)
 						defer cancel()
 						start := time.Now()
-						if _, err := st.NextID(ctx, "hot"); err != nil {
+						if _, err := storestress.Publish(ctx, st, "hot", "m", 0); err != nil {
 							failed.Add(1)
 						}
 						elapsed := int64(time.Since(start))
@@ -643,13 +643,13 @@ func TestLockWaitEndsWithServerErrorBeforeOpTimeout(t *testing.T) {
 			st, err := NewStore(t.Context(), StoreOptions{Driver: driver, DSN: probe.dsn, OpTimeout: opTimeout})
 			require.NoErrorf(t, err, "хранилище %s обязано открываться", driver)
 			t.Cleanup(func() { _ = st.Close() })
-			_, err = st.NextID(t.Context(), "hot")
+			_, err = storestress.Publish(t.Context(), st, "hot", "m", 0)
 			require.NoErrorf(t, err, "строка счётчика обязана заводиться")
 			unlock := lockCounterRow(t, driver, probe, "hot")
 			defer unlock()
 
 			start := time.Now()
-			_, err = st.NextID(t.Context(), "hot")
+			_, err = storestress.Publish(t.Context(), st, "hot", "m", 0)
 			elapsed := time.Since(start)
 
 			require.Errorf(t, err, "%s: выдача на заблокированной строке обязана отказывать", driver)

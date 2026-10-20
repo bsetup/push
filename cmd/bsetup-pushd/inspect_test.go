@@ -14,6 +14,7 @@ import (
 	"bsetup-push/internal/backend/sqlite"
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol/pb"
+	"bsetup-push/internal/push"
 )
 
 const (
@@ -37,15 +38,11 @@ func seedSQLite(t *testing.T, dbPath string, bodies ...string) {
 	rcpt := []channel.Ref{{Private: priv}}
 
 	for _, body := range bodies {
-		id, err := st.NextID(t.Context(), "default")
-		require.NoErrorf(t, err, "выдача mid")
-		require.NoErrorf(t, st.Append(t.Context(), "default", &pb.OutgoingMessage{
-			Id:      id.Bytes(),
-			Body:    body,
-			Expiry:  3600,
-			Created: uint32(id.Created().Unix()), //nolint:gosec // секунды помещаются в uint32 до 2106 года
-			Sender:  &pb.Sender{Type: pb.SenderType_BACKEND},
-		}, rcpt), "запись сообщения")
+		_, err := st.Commit(t.Context(), "default", []push.Draft{{
+			Message: &pb.OutgoingMessage{Body: body, Expiry: 3600, Sender: &pb.Sender{Type: pb.SenderType_BACKEND}},
+			Rcpt:    rcpt,
+		}})
+		require.NoErrorf(t, err, "запись сообщения")
 	}
 }
 

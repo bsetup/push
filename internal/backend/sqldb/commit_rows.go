@@ -129,7 +129,7 @@ func (s *Store) insert(ctx context.Context, tx *sql.Tx, tenant string, rows batc
 		return err
 	}
 	if err := s.insertRefs(ctx, tx, tenant, `INSERT INTO channel_activity (tenant, public, channel, last_mid) VALUES `,
-		rows.activity, s.d.touchChannels); err != nil {
+		rows.activity, s.d.touchChannel); err != nil {
 		return fmt.Errorf("отметка активности каналов партии арендатора %q: %w", tenant, err)
 	}
 	if err := s.fault("реестр"); err != nil {

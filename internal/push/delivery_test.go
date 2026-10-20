@@ -29,18 +29,17 @@ type storedMessage struct {
 }
 
 // historyStore — хранилище с настоящей семантикой истории (Since отдаёт
-// записанное строго после курсора) и двумя задвижками: выдачу mid можно
-// задержать после выдачи, запись — до записи. Живой драйвер здесь не годится:
-// internal/backend импортирует этот пакет, и тест замкнул бы импорт в цикл.
+// записанное строго после курсора) и задвижками: фиксацию можно задержать
+// до того, как партия легла в историю, и после. Живой драйвер здесь не
+// годится: internal/backend импортирует этот пакет, и тест замкнул бы импорт в
+// цикл.
 type historyStore struct {
 	mu      sync.Mutex
 	counter uint64
 	stored  []storedMessage
 
-	holdNext   chan struct{}
-	nextHeld   chan struct{}
-	holdAppend chan struct{}
-	appendHeld chan struct{}
+	holdCommit chan struct{}
+	commitHeld chan struct{}
 	holdStored chan struct{}
 	storedHeld chan struct{}
 	holdSince  chan struct{}
@@ -59,8 +58,8 @@ func (s *historyStore) gateRead() (held <-chan struct{}, release func()) {
 	return entered, sync.OnceFunc(func() { close(hold) })
 }
 
-// gateStored задерживает следующую запись уже после того, как она легла в
-// историю: сообщение видно докачке, а рассылки ещё не было.
+// gateStored задерживает следующую фиксацию уже после того, как партия
+// легла в историю: сообщения видны докачке, а рассылки ещё не было.
 func (s *historyStore) gateStored() (held <-chan struct{}, release func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -79,55 +78,45 @@ func (s *historyStore) gateSince() (held <-chan struct{}, release func()) {
 	return entered, sync.OnceFunc(func() { close(hold) })
 }
 
-// gateNextID задерживает следующий NextID сразу после выдачи mid: held
-// закрывается, когда издатель получил mid и стоит, release его отпускает.
-func (s *historyStore) gateNextID() (held <-chan struct{}, release func()) {
+// gateCommit задерживает следующую фиксацию до того, как партия легла в
+// историю: held закрывается, когда издатель стоит на задвижке, release его
+// отпускает.
+func (s *historyStore) gateCommit() (held <-chan struct{}, release func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	hold, entered := make(chan struct{}), make(chan struct{})
-	s.holdNext, s.nextHeld = hold, entered
+	s.holdCommit, s.commitHeld = hold, entered
 	return entered, sync.OnceFunc(func() { close(hold) })
 }
 
-// gateAppend задерживает следующую запись до того, как она легла в историю.
-func (s *historyStore) gateAppend() (held <-chan struct{}, release func()) {
+func (s *historyStore) Commit(_ context.Context, _ string, drafts []Draft) ([]protocol.MessageID, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	hold, entered := make(chan struct{}), make(chan struct{})
-	s.holdAppend, s.appendHeld = hold, entered
-	return entered, sync.OnceFunc(func() { close(hold) })
-}
-
-func (s *historyStore) NextID(_ context.Context, _ string) (protocol.MessageID, error) {
-	s.mu.Lock()
-	s.counter++
-	id, err := protocol.NewMessageID(base, s.counter)
-	hold, entered := s.holdNext, s.nextHeld
-	s.holdNext, s.nextHeld = nil, nil
-	s.mu.Unlock()
-	if hold != nil {
-		close(entered)
-		<-hold
-	}
-	return id, err
-}
-
-func (s *historyStore) Append(_ context.Context, _ string, msg *pb.OutgoingMessage, rcpt []channel.Ref) error {
-	s.mu.Lock()
-	hold, entered := s.holdAppend, s.appendHeld
-	s.holdAppend, s.appendHeld = nil, nil
+	hold, entered := s.holdCommit, s.commitHeld
+	s.holdCommit, s.commitHeld = nil, nil
 	s.mu.Unlock()
 	if hold != nil {
 		close(entered)
 		<-hold
 	}
 
-	id, err := protocol.MessageIDFromBytes(msg.GetId())
-	if err != nil {
-		return err
-	}
 	s.mu.Lock()
-	s.stored = append(s.stored, storedMessage{id: id, msg: msg, rcpt: slices.Clone(rcpt)})
+	ids := make([]protocol.MessageID, len(drafts))
+	for i, d := range drafts {
+		s.counter++
+		id, err := protocol.NewMessageID(base, s.counter)
+		if err != nil {
+			s.mu.Unlock()
+			return nil, err
+		}
+		ids[i] = id
+		if d.Message.GetExpiry() > 0 {
+			// История хранит своё представление сообщения: mid и created
+			// выданы, остальное — копия черновика.
+			msg := &pb.OutgoingMessage{Id: id.Bytes(), Body: d.Message.GetBody(), Expiry: d.Message.GetExpiry(),
+				Created: createdSeconds(id), Sender: d.Message.GetSender()}
+			s.stored = append(s.stored, storedMessage{id: id, msg: msg, rcpt: slices.Clone(d.Rcpt)})
+		}
+	}
 	hold, entered = s.holdStored, s.storedHeld
 	s.holdStored, s.storedHeld = nil, nil
 	s.mu.Unlock()
@@ -135,7 +124,7 @@ func (s *historyStore) Append(_ context.Context, _ string, msg *pb.OutgoingMessa
 		close(entered)
 		<-hold
 	}
-	return nil
+	return ids, nil
 }
 
 func (s *historyStore) Since(_ context.Context, _ string, refs []channel.Ref, cursor protocol.MessageID) ([]*pb.OutgoingMessage, error) {
@@ -318,7 +307,7 @@ func TestCursorSubscriberGetsMessageWhoseWriteIsPending(t *testing.T) {
 	cursorA, err := r.core.LastID(context.Background(), testTenant(t), r.refs)
 	require.NoErrorf(t, err, "курсор после A обязан читаться")
 
-	held, release := r.store.gateAppend()
+	held, release := r.store.gateCommit()
 	t.Cleanup(release)
 	doneB := r.publishAsync(t, `"B"`)
 	<-held
@@ -356,7 +345,7 @@ func TestMessageWithSmallerMidIsNotDeliveredAfterLargerOne(t *testing.T) {
 	require.NoErrorf(t, err, "курсор после seed обязан читаться")
 	sub := r.subscribe(t, seed, got)
 
-	held, release := r.store.gateNextID()
+	held, release := r.store.gateCommit()
 	t.Cleanup(release)
 	doneA := r.publishAsync(t, `"A"`)
 	<-held

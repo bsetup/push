@@ -60,16 +60,12 @@ func seedStore(t *testing.T, dbPath, tenantID string, rcpt []channel.Ref, bodies
 
 	ids := make([]protocol.MessageID, 0, len(bodies))
 	for _, body := range bodies {
-		id, err := st.NextID(t.Context(), tenantID)
-		require.NoErrorf(t, err, "выдача mid")
-		require.NoErrorf(t, st.Append(t.Context(), tenantID, &pb.OutgoingMessage{
-			Id:      id.Bytes(),
-			Body:    body,
-			Expiry:  3600,
-			Created: uint32(id.Created().Unix()), //nolint:gosec // секунды помещаются в uint32 до 2106 года
-			Sender:  &pb.Sender{Type: pb.SenderType_BACKEND},
-		}, rcpt), "запись сообщения")
-		ids = append(ids, id)
+		id, err := st.Commit(t.Context(), tenantID, []push.Draft{{
+			Message: &pb.OutgoingMessage{Body: body, Expiry: 3600, Sender: &pb.Sender{Type: pb.SenderType_BACKEND}},
+			Rcpt:    rcpt,
+		}})
+		require.NoErrorf(t, err, "запись сообщения")
+		ids = append(ids, id[0])
 	}
 	return ids
 }

@@ -61,7 +61,7 @@ func TestPublishSendsEnvelopeToBus(t *testing.T) {
 // записью, иначе не получил бы его ни живьём, ни докачкой (П4-01). Ответ
 // издателю это не задерживает — его транспорт отдаёт до исполнения
 // (ADR-0004), а возврат Publish означает «исполнено».
-func TestPublishBroadcastsOnlyAfterStoreAppendCompletes(t *testing.T) {
+func TestPublishBroadcastsOnlyAfterCommitCompletes(t *testing.T) {
 	store := newFakeStore()
 	store.gate = make(chan struct{})
 	release := sync.OnceFunc(func() { close(store.gate) })
@@ -89,20 +89,6 @@ func TestPublishBroadcastsOnlyAfterStoreAppendCompletes(t *testing.T) {
 	require.NoErrorf(t, <-done, "отпущенная публикация обязана завершиться успехом")
 	assert.Lenf(t, store.appends(), 1, "сообщение обязано лечь в историю")
 	assert.Equalf(t, "тело", receive(t, conn).GetBody(), "после записи сообщение уходит подписчику")
-}
-
-// Отказ записи не долетает до вызывающего кода никаким кодом ответа — это лог
-// и метрика на стороне сервера (ADR-0004, docs/architecture.md §9).
-func TestPublishHidesStoreFailureFromCaller(t *testing.T) {
-	store := newFakeStore()
-	store.appendErr = errors.New("хранилище недоступно")
-	core := newCore(t, Options{Store: store})
-
-	_, err := core.Publish(t.Context(), request(t, Trusted,
-		batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))))
-
-	require.NoErrorf(t, err, "неудачная запись не меняет ответ издателю")
-	assert.Lenf(t, store.appends(), 1, "запись обязана быть предпринята до возврата")
 }
 
 // expiry ограничивается сверху message_ttl (FR-29) — и в том, что уходит
@@ -152,13 +138,15 @@ func TestPublishSkipsStorageForEphemeralMessage(t *testing.T) {
 // контракт как курсор докачки, и сообщение без него клиенту бесполезно.
 func TestPublishFailsWhenIDCannotBeIssued(t *testing.T) {
 	store := newFakeStore()
-	store.nextErr = errors.New("счётчик арендатора исчерпан")
+	store.commitErr = errors.New("счётчик арендатора исчерпан")
 	core := newCore(t, Options{Store: store})
 
 	_, err := core.Publish(t.Context(), request(t, Trusted,
 		batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))))
 
 	require.Errorf(t, err, "без выданного mid публикация обязана отказать")
+	assert.Containsf(t, err.Error(), "счётчик арендатора исчерпан", "отказ ожидающему называет причину: %v", err)
+	assert.Emptyf(t, store.appends(), "отказавшая партия в историю не ложится")
 }
 
 // channelStats отвечает по каждому каналу в порядке запроса и повторяет его

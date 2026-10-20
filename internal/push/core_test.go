@@ -168,26 +168,29 @@ func ref(t *testing.T, hexID string) channel.Ref {
 
 // --- фейковые порты ---
 
-// storeCall — одна запись в хранилище, как её увидел драйвер.
+// storeCall — сообщение, легшее в историю, как его увидел драйвер.
 type storeCall struct {
 	tenant string
 	msg    *pb.OutgoingMessage
 	rcpt   []channel.Ref
 }
 
-// fakeStore выдаёт mid от фиксированных часов и записывает всё, что ему
-// отдали. gate позволяет задержать Append, не задерживая NextID: entered
-// сообщает, что запись началась и стоит на задвижке, — на этом стоит проверка
-// порядка «запись, затем рассылка» (ADR-0039).
+// fakeStore выдаёт mid партиями от фиксированных часов и записывает сообщения
+// со сроком. gate задерживает фиксацию: entered сообщает, что Commit начался
+// и стоит на задвижке, — на этом стоит проверка порядка «запись, затем
+// рассылка» (ADR-0039). reject делает сообщение ядовитым: партия, где оно
+// есть, отказывает целиком и ничего не фиксирует, как настоящий драйвер
+// (ADR-0040).
 type fakeStore struct {
 	mu      sync.Mutex
 	counter uint64
 	calls   []storeCall
+	parts   []int
 
 	gate      chan struct{}
 	entered   chan struct{}
-	nextErr   error
-	appendErr error
+	commitErr error
+	reject    func(Draft) error
 	since     []*pb.OutgoingMessage
 	sinceErr  error
 	last      protocol.MessageID
@@ -199,21 +202,12 @@ func newFakeStore() *fakeStore {
 	return &fakeStore{entered: make(chan struct{}, 1)}
 }
 
-func (s *fakeStore) NextID(_ context.Context, _ string) (protocol.MessageID, error) {
+func (s *fakeStore) Commit(_ context.Context, tn string, drafts []Draft) ([]protocol.MessageID, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.nextErr != nil {
-		return protocol.MessageID{}, s.nextErr
-	}
-	s.counter++
-	return protocol.NewMessageID(base, s.counter)
-}
-
-func (s *fakeStore) Append(_ context.Context, tn string, msg *pb.OutgoingMessage, rcpt []channel.Ref) error {
-	s.mu.Lock()
-	gate, err := s.gate, s.appendErr
+	gate, err, reject := s.gate, s.commitErr, s.reject
+	s.parts = append(s.parts, len(drafts))
 	s.mu.Unlock()
-	// Отметка без ожидания: запись синхронна в конвейере (ADR-0039), и
+	// Отметка без ожидания: фиксация синхронна в конвейере (ADR-0039), и
 	// заполненный канал отметок остановил бы публикации теста.
 	select {
 	case s.entered <- struct{}{}:
@@ -222,11 +216,40 @@ func (s *fakeStore) Append(_ context.Context, tn string, msg *pb.OutgoingMessage
 	if gate != nil {
 		<-gate
 	}
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range drafts {
+		if reject == nil {
+			break
+		}
+		if err := reject(d); err != nil {
+			return nil, err
+		}
+	}
 
 	s.mu.Lock()
-	s.calls = append(s.calls, storeCall{tenant: tn, msg: msg, rcpt: rcpt})
-	s.mu.Unlock()
-	return err
+	defer s.mu.Unlock()
+	ids := make([]protocol.MessageID, len(drafts))
+	for i, d := range drafts {
+		s.counter++
+		id, err := protocol.NewMessageID(base, s.counter)
+		if err != nil {
+			return nil, err
+		}
+		ids[i] = id
+		if d.Message.GetExpiry() > 0 {
+			s.calls = append(s.calls, storeCall{tenant: tn, msg: d.Message, rcpt: d.Rcpt})
+		}
+	}
+	return ids, nil
+}
+
+// partitions — размеры партий, с которыми звали Commit, по порядку вызовов.
+func (s *fakeStore) partitions() []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]int(nil), s.parts...)
 }
 
 func (s *fakeStore) Since(_ context.Context, _ string, rcpt []channel.Ref, _ protocol.MessageID) ([]*pb.OutgoingMessage, error) {
@@ -249,7 +272,8 @@ func (s *fakeStore) sinceRefs() []channel.Ref {
 	return s.sinceArgs
 }
 
-// appends — копия записанного: читается из теста, пишется из горутины записи.
+// appends — копия записанного: читается из теста, пишется из горутины
+// конвейера.
 func (s *fakeStore) appends() []storeCall {
 	s.mu.Lock()
 	defer s.mu.Unlock()

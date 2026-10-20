@@ -3,7 +3,6 @@ package push
 import (
 	"bytes"
 	"context"
-	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -21,8 +20,8 @@ import (
 
 // Конвейер арендатора (ADR-0039): порядок, предел очереди, сроки операций и
 // исполнение без ожидающего. Порядок «запись, затем рассылка» проверяют
-// TestPublishBroadcastsOnlyAfterStoreAppendCompletes и доказательства П4-01,
-// П4-02 в delivery_test.go.
+// TestPublishBroadcastsOnlyAfterCommitCompletes и доказательства П4-01,
+// П4-02 в delivery_test.go; партии и их исходы (ADR-0040) — partition_test.go.
 
 // logSink — журнал теста: записи ядра читаются из горутины теста.
 type logSink struct {
@@ -44,32 +43,18 @@ func (s *logSink) String() string {
 
 func (s *logSink) logger() *slog.Logger { return slog.New(slog.NewTextHandler(s, nil)) }
 
-// hangingStore — хранилище, операции которого висят, пока не истечёт контекст:
-// так выглядит СУБД за полуоткрытым TCP с драйвером, уважающим срок.
-type hangingStore struct {
-	*fakeStore
-	hangNext   bool
-	hangAppend bool
+// hangingStore — хранилище, фиксация которого висит, пока не истечёт
+// контекст: так выглядит СУБД за полуоткрытым TCP с драйвером, уважающим срок.
+type hangingStore struct{ *fakeStore }
+
+func (s *hangingStore) Commit(ctx context.Context, _ string, _ []Draft) ([]protocol.MessageID, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
 }
 
-func (s *hangingStore) NextID(ctx context.Context, tn string) (protocol.MessageID, error) {
-	if s.hangNext {
-		<-ctx.Done()
-		return protocol.MessageID{}, ctx.Err()
-	}
-	return s.fakeStore.NextID(ctx, tn)
-}
-
-func (s *hangingStore) Append(ctx context.Context, tn string, msg *pb.OutgoingMessage, rcpt []channel.Ref) error {
-	if s.hangAppend {
-		<-ctx.Done()
-		return ctx.Err()
-	}
-	return s.fakeStore.Append(ctx, tn, msg, rcpt)
-}
-
-// gatedNext — хранилище, у которого очередная выдача mid ждёт задвижку: так
-// конвейер арендатора стоит на первой группе, а следующие копятся в очереди.
+// gatedNext — хранилище, у которого первая фиксация ждёт задвижку: так
+// конвейер арендатора стоит на первой партии, а следующие группы копятся в
+// очереди.
 type gatedNext struct {
 	*fakeStore
 	once    sync.Once
@@ -88,7 +73,7 @@ func newGatedNext(t *testing.T) *gatedNext {
 
 func (s *gatedNext) open() { s.once.Do(func() { close(s.release) }) }
 
-func (s *gatedNext) NextID(ctx context.Context, tn string) (protocol.MessageID, error) {
+func (s *gatedNext) Commit(ctx context.Context, tn string, drafts []Draft) ([]protocol.MessageID, error) {
 	s.mu.Lock()
 	s.calls++
 	first := s.calls == 1
@@ -97,7 +82,7 @@ func (s *gatedNext) NextID(ctx context.Context, tn string) (protocol.MessageID, 
 		close(s.held)
 		<-s.release
 	}
-	return s.fakeStore.NextID(ctx, tn)
+	return s.fakeStore.Commit(ctx, tn, drafts)
 }
 
 func (s *gatedNext) nextCalls() int {
@@ -210,12 +195,13 @@ func TestQueueAdmitsOversizedBatchWhenEmpty(t *testing.T) {
 
 // Зависшее хранилище отказывает за срок операции, и конвейер не встаёт
 // навсегда: следующая публикация того же арендатора тоже получает ответ за
-// срок, а не ждёт вечно за первой (ADR-0039, П5-02).
+// срок, а не ждёт вечно за первой (ADR-0039, П5-02). Срок вышел — исход
+// неизвестен: фиксация могла и пройти (ADR-0040).
 func TestHangingStoreFailsWithinOpTimeout(t *testing.T) {
 	const opTimeout = 50 * time.Millisecond
 	spy := &metricsSpy{}
 	core := newCore(t, Options{
-		Store:        &hangingStore{fakeStore: newFakeStore(), hangNext: true},
+		Store:        &hangingStore{fakeStore: newFakeStore()},
 		StoreTimeout: opTimeout,
 		Metrics:      spy,
 	})
@@ -223,61 +209,17 @@ func TestHangingStoreFailsWithinOpTimeout(t *testing.T) {
 	start := time.Now()
 	first := runAsync(context.Background(), core, publishBatch(t, 1, 1))
 	second := runAsync(context.Background(), core, publishBatch(t, 1, 1))
-	require.Errorf(t, outcome(t, first, 2*time.Second, "зависшая выдача mid не отказала"),
-		"зависшая выдача mid обязана отказать")
-	require.Errorf(t, outcome(t, second, 2*time.Second, "конвейер встал за зависшей выдачей"),
+	require.Errorf(t, outcome(t, first, 2*time.Second, "зависшая фиксация не отказала"),
+		"зависшая фиксация обязана отказать")
+	require.Errorf(t, outcome(t, second, 2*time.Second, "конвейер встал за зависшей фиксацией"),
 		"следующая публикация обязана отказать, а не ждать вечно")
 	elapsed := time.Since(start)
 
 	assert.GreaterOrEqualf(t, elapsed, opTimeout, "отказ приходит не раньше срока операции")
 	assert.Lessf(t, elapsed, 40*opTimeout, "два отказа подряд укладываются в два срока с запасом, прошло %s", elapsed)
 	published, _, _, _ := spy.snapshot()
-	assert.Equalf(t, []string{PublishError, PublishError}, published, "оба сообщения потеряны до выдачи mid")
-}
-
-// Запись, не уложившаяся в срок, — исход неизвестен: фиксация могла и
-// пройти. Сообщение с выданным mid всё равно уходит живым подписчикам, а
-// журнал и метрика говорят, что история под вопросом (ADR-0039).
-func TestAppendTimeoutIsUnknownOutcomeAndStillDelivered(t *testing.T) {
-	spy := &metricsSpy{}
-	sink := &logSink{}
-	h := hub.New(hub.Options{})
-	core := newCore(t, Options{
-		Store:        &hangingStore{fakeStore: newFakeStore(), hangAppend: true},
-		StoreTimeout: 20 * time.Millisecond,
-		Hub:          h,
-		Metrics:      spy,
-		Logger:       sink.logger(),
-	})
-	conn := h.Add(testTenant(t).ID, []channel.Ref{ref(t, chanPrivate)}, 0)
-
-	err := outcome(t, runAsync(t.Context(), core, publishBatch(t, 1, 1)), 2*time.Second,
-		"зависшая запись держит конвейер без срока")
-
-	require.NoErrorf(t, err, "mid выдан — публикация состоялась, хоть история и под вопросом")
-	assert.NotNilf(t, receive(t, conn).GetId(), "живой подписчик обязан получить сообщение с mid")
-	published, _, _, failures := spy.snapshot()
-	assert.Equalf(t, []string{PublishUnknown}, published, "исход записи по сроку — unknown")
-	assert.Containsf(t, failures, "store/append", "отказ записи считается отказом драйвера, получено %v", failures)
-	assert.Containsf(t, sink.String(), "исход неизвестен", "журнал обязан назвать исход неизвестным")
-}
-
-// Отказ записи (не по сроку) — исход «unstored»: mid выдан, живые подписчики
-// сообщение получают, докачать его нечем (ADR-0039).
-func TestFailedAppendIsUnstoredAndStillDelivered(t *testing.T) {
-	store := newFakeStore()
-	store.appendErr = errors.New("диск полон")
-	spy := &metricsSpy{}
-	h := hub.New(hub.Options{})
-	core := newCore(t, Options{Store: store, Hub: h, Metrics: spy})
-	conn := h.Add(testTenant(t).ID, []channel.Ref{ref(t, chanPrivate)}, 0)
-
-	_, err := core.Publish(t.Context(), publishBatch(t, 1, 1))
-
-	require.NoErrorf(t, err, "отказ записи не меняет исхода для издателя")
-	assert.NotNilf(t, receive(t, conn).GetId(), "живой подписчик обязан получить сообщение")
-	published, _, _, _ := spy.snapshot()
-	assert.Equalf(t, []string{PublishUnstored}, published, "отказ записи — исход unstored")
+	assert.Equalf(t, []string{PublishUnknown, PublishUnknown}, published,
+		"фиксация, не уложившаяся в срок, — исход неизвестен у каждого сообщения")
 }
 
 // ctxBus — шина, отказывающая на отменённом контексте, как memory.Bus.
@@ -379,22 +321,23 @@ func TestDrainWaitsForOrphanedGroupWithinDeadline(t *testing.T) {
 	assert.Lenf(t, store.appends(), 1, "осиротевшая группа обязана исполниться и лечь в историю")
 }
 
-// panickyStore — хранилище, первая выдача mid которого паникует: так выглядит
+// panickyStore — хранилище, первая фиксация которого паникует: так выглядит
 // ошибка в драйвере.
 type panickyStore struct {
 	*fakeStore
 	once sync.Once
 }
 
-func (s *panickyStore) NextID(ctx context.Context, tn string) (protocol.MessageID, error) {
+func (s *panickyStore) Commit(ctx context.Context, tn string, drafts []Draft) ([]protocol.MessageID, error) {
 	s.once.Do(func() { panic("драйвер сломался") })
-	return s.fakeStore.NextID(ctx, tn)
+	return s.fakeStore.Commit(ctx, tn, drafts)
 }
 
 // Паника драйвера в конвейере не роняет процесс и не клинит арендатора:
 // группа получает отказ, о панике — запись error со стеком, а следующая
 // публикация того же арендатора проходит. Раньше такую панику ловил net/http
-// в горутине обработчика; горутина конвейера ловит её сама.
+// в горутине обработчика; горутина конвейера ловит её сама. Паника внутри
+// фиксации — исход неизвестен: партия могла и записаться (ADR-0040).
 func TestPanickingStoreDoesNotStopLine(t *testing.T) {
 	spy := &metricsSpy{}
 	sink := &logSink{}
@@ -408,41 +351,8 @@ func TestPanickingStoreDoesNotStopLine(t *testing.T) {
 	require.NoErrorf(t, err, "следующая публикация арендатора обязана пройти")
 
 	published, _, _, _ := spy.snapshot()
-	assert.Equalf(t, []string{PublishError, PublishError, PublishOK}, published,
-		"оба сообщения упавшей группы — исход error, следующее — ok")
+	assert.Equalf(t, []string{PublishUnknown, PublishUnknown, PublishOK}, published,
+		"оба сообщения партии, на фиксации которой упал драйвер, — исход unknown, следующее — ok")
 	assert.Containsf(t, sink.String(), "драйвер сломался", "запись о панике несёт её значение")
 	assert.Containsf(t, sink.String(), "goroutine", "запись о панике несёт стек")
-}
-
-// panickyAppendStore — хранилище, первая запись которого паникует: mid уже
-// выдан.
-type panickyAppendStore struct {
-	*fakeStore
-	once sync.Once
-}
-
-func (s *panickyAppendStore) Append(ctx context.Context, tn string, msg *pb.OutgoingMessage, rcpt []channel.Ref) error {
-	s.once.Do(func() { panic("запись сломалась") })
-	return s.fakeStore.Append(ctx, tn, msg, rcpt)
-}
-
-// Паника после выдачи mid — не «mid не выдан»: запись могла и состояться, и
-// исход сообщения неизвестен, как у записи, не уложившейся в срок. Остаток
-// группы mid не получил — он потерян (ADR-0039).
-func TestPanicAfterMidIsUnknownOutcome(t *testing.T) {
-	spy := &metricsSpy{}
-	sink := &logSink{}
-	core := newCore(t, Options{Store: &panickyAppendStore{fakeStore: newFakeStore()}, Metrics: spy, Logger: sink.logger()})
-
-	err := outcome(t, runAsync(context.Background(), core, publishBatch(t, 2, 1)), 2*time.Second,
-		"паника заклинила конвейер")
-	require.Errorf(t, err, "группа, на которой упал драйвер, обязана получить отказ")
-	err = outcome(t, runAsync(context.Background(), core, publishBatch(t, 1, 1)), 2*time.Second,
-		"после паники конвейер встал")
-	require.NoErrorf(t, err, "следующая публикация арендатора обязана пройти")
-
-	published, _, _, _ := spy.snapshot()
-	assert.Equalf(t, []string{PublishUnknown, PublishError, PublishOK}, published,
-		"упавшее после выдачи mid — unknown, не получившее mid — error, следующее — ok")
-	assert.Containsf(t, sink.String(), "исход неизвестен", "журнал называет исход упавшего после выдачи mid")
 }

@@ -362,18 +362,18 @@ func TestPublishRejectsOversizedChunkedBody(t *testing.T) {
 	assert.Emptyf(t, bodies(frames(t, <-done)), "отклонённое по размеру тело публиковаться не должно")
 }
 
-// gatedStore — хранилище, у которого выдача mid ждёт разрешения теста, а
-// каждая запись отмечается в канале. Так порядок «ответ раньше хранилища»
-// проверяется синхронизацией, а не таймингом: пока NextID держат, Append не
-// может быть вызван по построению — он идёт после выдачи идентификатора.
+// gatedStore — хранилище, у которого фиксация ждёт разрешения теста, а
+// каждая состоявшаяся фиксация отмечается в канале. Так порядок «ответ раньше
+// хранилища» проверяется синхронизацией, а не таймингом: пока фиксацию держат,
+// ни mid, ни записи нет по построению.
 type gatedStore struct {
 	push.Store
-	allowed  chan struct{}
-	release  sync.Once
-	appended chan struct{}
+	allowed   chan struct{}
+	release   sync.Once
+	committed chan struct{}
 }
 
-// allow отпускает выдачу mid. Идемпотентна: случай отпускает хранилище сам, а
+// allow отпускает фиксацию. Идемпотентна: случай отпускает хранилище сам, а
 // t.Cleanup — ещё раз, чтобы упавшее утверждение не оставило обработчик
 // заблокированным навсегда и не превратило падение в зависание.
 func (s *gatedStore) allow() { s.release.Do(func() { close(s.allowed) }) }
@@ -383,30 +383,26 @@ func newGatedStore(limits config.Limits) *gatedStore {
 		Store: memory.NewStore(memory.StoreOptions{
 			MessageTTL: limits.MessageTTL.Duration(), ChannelTTL: limits.ChannelTTL.Duration(),
 		}),
-		allowed:  make(chan struct{}),
-		appended: make(chan struct{}, 1),
+		allowed:   make(chan struct{}),
+		committed: make(chan struct{}, 1),
 	}
 }
 
-func (s *gatedStore) NextID(ctx context.Context, tenant string) (protocol.MessageID, error) {
+func (s *gatedStore) Commit(ctx context.Context, tenant string, drafts []push.Draft) ([]protocol.MessageID, error) {
 	<-s.allowed
-	return s.Store.NextID(ctx, tenant)
-}
-
-func (s *gatedStore) Append(ctx context.Context, tenant string, msg *pb.OutgoingMessage, rcpt []channel.Ref) error {
-	err := s.Store.Append(ctx, tenant, msg, rcpt)
+	ids, err := s.Store.Commit(ctx, tenant, drafts)
 	select {
-	case s.appended <- struct{}{}:
+	case s.committed <- struct{}{}:
 	default:
 	}
-	return err
+	return ids, err
 }
 
 // Ответ публикации не ждёт хранилища (ADR-0004): 200 уходит раньше, чем
-// Store.Append вообще вызван. Хранилище здесь держит выдачу mid, поэтому
-// «раньше» — это утверждение о порядке, а не о скорости: пока NextID не
-// отпущен, публикация не началась вовсе.
-func TestPublishAnswersBeforeStoreAppend(t *testing.T) {
+// фиксация состоялась. Хранилище здесь держит фиксацию, поэтому «раньше» —
+// это утверждение о порядке, а не о скорости: пока фиксация не отпущена, ни
+// mid, ни записи нет.
+func TestPublishAnswersBeforeStoreCommit(t *testing.T) {
 	var store *gatedStore
 	h := newFullHarness(t, func(o *tuning) {
 		store = newGatedStore(o.Limits)
@@ -430,10 +426,10 @@ func TestPublishAnswersBeforeStoreAppend(t *testing.T) {
 
 	assert.Equalf(t, http.StatusOK, resp.StatusCode, "публикация подтверждается кодом 200")
 	assert.Emptyf(t, body(t, resp), "тело ответа публикации пустое")
-	assert.Emptyf(t, store.appended, "к моменту ответа запись в хранилище не начиналась")
+	assert.Emptyf(t, store.committed, "к моменту ответа фиксация в хранилище не состоялась")
 
 	store.allow()
-	require.Eventuallyf(t, func() bool { return len(store.appended) == 1 },
+	require.Eventuallyf(t, func() bool { return len(store.committed) == 1 },
 		2*time.Second, time.Millisecond, "отпущенная публикация обязана дойти до записи")
 }
 
@@ -723,14 +719,14 @@ func TestBinaryPublishSurvivesCancelledRequestContext(t *testing.T) {
 		"отменённый контекст запроса не должен отменять уже принятую публикацию")
 }
 
-// brokenStore — хранилище, у которого выдача mid отказывает: так наблюдается
+// brokenStore — хранилище, у которого фиксация отказывает: так наблюдается
 // отказ исполнения уже после отправленного подтверждения приёма.
 type brokenStore struct {
 	push.Store
 }
 
-func (s *brokenStore) NextID(context.Context, string) (protocol.MessageID, error) {
-	return protocol.MessageID{}, errors.New("хранилище недоступно")
+func (s *brokenStore) Commit(context.Context, string, []push.Draft) ([]protocol.MessageID, error) {
+	return nil, errors.New("хранилище недоступно")
 }
 
 // После подтверждения приёма второй статус в ответ уже не вписать: отказ
@@ -779,7 +775,7 @@ func TestParseExpiryFollowsParseIntSemantics(t *testing.T) {
 // (ADR-0004). Нужен настоящий слушатель: рекордер не буферизует ответ и не
 // выбирает кодирование тела, поэтому ни отсутствие явной отправки, ни переход
 // на chunked на нём не видны.
-func TestBinaryPublishAnswersBeforeStoreAppend(t *testing.T) {
+func TestBinaryPublishAnswersBeforeStoreCommit(t *testing.T) {
 	var store *gatedStore
 	h := newFullHarness(t, func(o *tuning) {
 		store = newGatedStore(o.Limits)
@@ -805,10 +801,10 @@ func TestBinaryPublishAnswersBeforeStoreAppend(t *testing.T) {
 	assert.Emptyf(t, resp.TransferEncoding,
 		"ответ не chunked: иначе издатель ждал бы закрывающий кусок до конца публикации")
 	assert.Emptyf(t, body(t, resp), "тело подтверждения пустое")
-	assert.Emptyf(t, store.appended, "к моменту ответа запись в хранилище не начиналась")
+	assert.Emptyf(t, store.committed, "к моменту ответа фиксация в хранилище не состоялась")
 
 	store.allow()
-	require.Eventuallyf(t, func() bool { return len(store.appended) == 1 },
+	require.Eventuallyf(t, func() bool { return len(store.committed) == 1 },
 		2*time.Second, time.Millisecond, "отпущенная публикация обязана дойти до записи")
 }
 

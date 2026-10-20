@@ -27,7 +27,6 @@ import (
 // push.Store его нет — но обязателен он для любого драйвера (ADR-0008).
 type Store interface {
 	push.Store
-	Commit(ctx context.Context, tenant string, drafts []push.Draft) ([]protocol.MessageID, error)
 	CollectGarbage(ctx context.Context) (int, error)
 }
 
@@ -67,27 +66,23 @@ const (
 func Run(t *testing.T, newStore Factory) {
 	t.Helper()
 
-	t.Run("NextID выдаёт монотонные идентификаторы", func(t *testing.T) { testNextIDMonotonic(t, newStore) })
-	t.Run("NextID считает счётчик отдельно по арендаторам", func(t *testing.T) { testNextIDPerTenant(t, newStore) })
-	t.Run("NextID переживает очистку хранилища и перевод часов", func(t *testing.T) { testNextIDResilient(t, newStore) })
-	t.Run("NextID атомарен под конкурентной нагрузкой", func(t *testing.T) { testNextIDConcurrent(t, newStore) })
-
 	t.Run("Commit выдаёт партии mid подряд", func(t *testing.T) { testCommitIssuesConsecutiveIDs(t, newStore) })
 	t.Run("Commit считает счётчик отдельно по арендаторам", func(t *testing.T) { testCommitCountsPerTenant(t, newStore) })
-	t.Run("Commit виден читателю только целиком", func(t *testing.T) { testCommitIsVisibleAsWhole(t, newStore) })
+	t.Run("Commit переживает перевод часов назад и очистку", func(t *testing.T) { testCommitResilient(t, newStore) })
 	t.Run("Commit после очистки в ту же секунду не даёт меньшего mid", func(t *testing.T) { testCommitAfterWipeInSameSecond(t, newStore) })
+	t.Run("Commit атомарен под конкурентной нагрузкой", func(t *testing.T) { testCommitConcurrent(t, newStore) })
+	t.Run("Commit виден читателю только целиком", func(t *testing.T) { testCommitIsVisibleAsWhole(t, newStore) })
 	t.Run("Commit с отказом посреди партии не оставляет ни mid, ни строки", func(t *testing.T) { testCommitFailureLeavesNothing(t, newStore) })
 	t.Run("Commit партии 100 сообщений по 100 получателям", func(t *testing.T) { testCommitLargePartition(t, newStore) })
+	t.Run("Commit не хранит эфемерное сообщение", func(t *testing.T) { testCommitEphemeral(t, newStore) })
+	t.Run("Commit ограничивает expiry потолком message_ttl", func(t *testing.T) { testCommitClampsExpiry(t, newStore) })
+	t.Run("Commit без получателей ничего не пишет", func(t *testing.T) { testCommitWithoutReceivers(t, newStore) })
 
 	t.Run("Since отдаёт накопленное строго после курсора", func(t *testing.T) { testSinceAfterCursor(t, newStore) })
 	t.Run("Since отсекает историю по 100 на ключ и 200 суммарно", func(t *testing.T) { testSinceLimits(t, newStore) })
 	t.Run("Since различает приватное и публичное пространства", func(t *testing.T) { testSinceNamespaces(t, newStore) })
 	t.Run("Since не дедуплицирует сообщение по нескольким ключам", func(t *testing.T) { testSinceKeepsDuplicatesAcrossKeys(t, newStore) })
 	t.Run("Since не видит записи чужого арендатора", func(t *testing.T) { testTenantIsolation(t, newStore) })
-	t.Run("Append не хранит эфемерное сообщение", func(t *testing.T) { testAppendEphemeral(t, newStore) })
-	t.Run("Append ограничивает expiry потолком message_ttl", func(t *testing.T) { testAppendClampsExpiry(t, newStore) })
-	t.Run("Append дважды одно сообщение не удваивает выдачу", func(t *testing.T) { testAppendIdempotent(t, newStore) })
-	t.Run("Append без получателей ничего не пишет", func(t *testing.T) { testAppendWithoutReceivers(t, newStore) })
 	t.Run("LastID отдаёт максимум по всем ключам", func(t *testing.T) { testLastID(t, newStore) })
 
 	t.Run("GC чистит протухшее, не трогая активный канал", func(t *testing.T) { testCollectGarbage(t, newStore) })
@@ -122,22 +117,11 @@ func (c *clock) options() Options {
 	return Options{Now: c.Now, MessageTTL: fullDay, ChannelTTL: fullDay}
 }
 
-// put повторяет то, что делает публикация: выдаёт mid, заполняет им сообщение
-// и отдаёт хранилищу. Возвращает выданный идентификатор.
+// put фиксирует одно сообщение партией из одного черновика — как публикация
+// одного сообщения — и возвращает его mid.
 func put(t *testing.T, st Store, tenant, body string, expiry uint32, rcpt ...channel.Ref) protocol.MessageID {
 	t.Helper()
-
-	id, err := st.NextID(t.Context(), tenant)
-	require.NoErrorf(t, err, "NextID(%q) обязан выдать идентификатор", tenant)
-
-	msg := &pb.OutgoingMessage{
-		Id:      id.Bytes(),
-		Body:    body,
-		Expiry:  expiry,
-		Created: uint32(id.Created().Unix()), //nolint:gosec // старшие 10 цифр mid — секунды, в uint32 они помещаются до 2106 года
-	}
-	require.NoErrorf(t, st.Append(t.Context(), tenant, msg, rcpt), "Append(%q, %q) обязан пройти", tenant, body)
-	return id
+	return commit(t, st, tenant, draft(body, expiry, rcpt...))[0]
 }
 
 // bodies вынимает тела сообщений: контракт сверяет именно их порядок и состав.

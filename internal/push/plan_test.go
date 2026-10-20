@@ -106,7 +106,7 @@ func TestMissingPublicChannelOutranksEmptyBatch(t *testing.T) {
 // уже после того, как ACK приёма ушёл издателю (ADR-0004).
 func TestRunFailsAfterSuccessfulPrepare(t *testing.T) {
 	store := newFakeStore()
-	store.nextErr = errors.New("хранилище недоступно")
+	store.commitErr = errors.New("хранилище недоступно")
 	core := newCore(t, Options{Store: store})
 
 	plan, err := core.Prepare(request(t, Trusted, batch(trustedPublish(t))))

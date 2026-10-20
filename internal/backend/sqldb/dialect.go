@@ -52,14 +52,10 @@ type dialect struct {
 	repeatsExpiry  bool
 	replaceProcess string
 	repeatsProcess bool
-	// touchChannel — хвост INSERT в реестр активности каналов: «вставить или
-	// поднять last_mid до наибольшего». repeatsMid — то же, что repeatsExpiry:
-	// MySQL наполняет плейсхолдер вторым разом.
-	touchChannel string
-	repeatsMid   bool
-	// touchChannels — то же для многострочной вставки партии: значение новой
+	// touchChannel — хвост многострочного INSERT партии в реестр активности
+	// каналов: «вставить или поднять last_mid до наибольшего». Значение новой
 	// строки называется по имени, а не плейсхолдером.
-	touchChannels string
+	touchChannel string
 
 	// Миграции по группам таблиц (ADR-0034): шаг i переводит схему из
 	// версии i в i+1. Пустая группа означает «этот диалект такой таблицы не
@@ -103,11 +99,9 @@ var mysqlDialect = dialect{
 	repeatsExpiry:  true,
 	replaceProcess: " ON DUPLICATE KEY UPDATE at = ?, stats = ?",
 	repeatsProcess: true,
-	touchChannel:   " ON DUPLICATE KEY UPDATE last_mid = GREATEST(last_mid, ?)",
-	repeatsMid:     true,
 	// Псевдоним новой строки (AS new) — с MySQL 8.0.19; функция VALUES() в
 	// этом месте устарела с 8.0.20.
-	touchChannels: " AS new ON DUPLICATE KEY UPDATE " +
+	touchChannel: " AS new ON DUPLICATE KEY UPDATE " +
 		"last_mid = GREATEST(channel_activity.last_mid, new.last_mid)",
 	storeSteps:    [][]string{mysqlStoreSchema},
 	presenceSteps: [][]string{mysqlPresenceSchema},
@@ -132,8 +126,6 @@ var postgresDialect = dialect{
 		"expires_at = EXCLUDED.expires_at",
 	replaceProcess: " ON CONFLICT (uid) DO UPDATE SET at = EXCLUDED.at, stats = EXCLUDED.stats",
 	touchChannel: " ON CONFLICT (tenant, public, channel) DO UPDATE SET " +
-		"last_mid = GREATEST(channel_activity.last_mid, EXCLUDED.last_mid)",
-	touchChannels: " ON CONFLICT (tenant, public, channel) DO UPDATE SET " +
 		"last_mid = GREATEST(channel_activity.last_mid, EXCLUDED.last_mid)",
 	storeSteps:    [][]string{postgresStoreSchema},
 	presenceSteps: [][]string{postgresPresenceSchema},

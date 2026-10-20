@@ -9,35 +9,11 @@ import (
 
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol"
-	"bsetup-push/internal/protocol/pb"
 )
-
-// Повторная запись того же сообщения не удваивает докачку: ссылка на канал —
-// множество, как ZADD оригинала. Свойство нужно на повторе после частичного
-// отказа записи, где безопасный повтор дешевле разбирательства, что успело
-// записаться.
-func testAppendIdempotent(t *testing.T, newStore Factory) {
-	clk := newClock()
-	st := newStore(t, clk.options())
-	ref := privateRef(t, chanA)
-
-	id := put(t, st, tenantA, "m1", dayExpiry, ref)
-	repeat := &pb.OutgoingMessage{
-		Id:      id.Bytes(),
-		Body:    "m1",
-		Expiry:  dayExpiry,
-		Created: uint32(id.Created().Unix()), //nolint:gosec // старшие 10 цифр mid — секунды, в uint32 они помещаются до 2106 года
-	}
-	require.NoErrorf(t, st.Append(t.Context(), tenantA, repeat, []channel.Ref{ref}), "повторная запись — не ошибка")
-
-	got, err := st.Since(t.Context(), tenantA, []channel.Ref{ref}, protocol.MessageID{})
-	require.NoError(t, err)
-	assert.Equalf(t, []string{"m1"}, bodies(got), "повторная запись того же mid не создаёт второй ссылки в индексе")
-}
 
 // FR-28: сообщение с expiry = 0 получает mid и уходит живым подписчикам, но в
 // хранилище не попадает — ни телом, ни ссылкой в индексе.
-func testAppendEphemeral(t *testing.T, newStore Factory) {
+func testCommitEphemeral(t *testing.T, newStore Factory) {
 	clk := newClock()
 	st := newStore(t, clk.options())
 	ref := privateRef(t, chanA)
@@ -57,7 +33,7 @@ func testAppendEphemeral(t *testing.T, newStore Factory) {
 // FR-29: expiry ограничивается сверху storage.message_ttl. Ограниченное
 // значение и хранится, и возвращается — выдача обязана совпадать с тем, что
 // хранилище на самом деле удержит.
-func testAppendClampsExpiry(t *testing.T, newStore Factory) {
+func testCommitClampsExpiry(t *testing.T, newStore Factory) {
 	clk := newClock()
 	opts := clk.options()
 	opts.MessageTTL = shortTTL
@@ -88,7 +64,7 @@ func testAppendClampsExpiry(t *testing.T, newStore Factory) {
 
 // Публикация без получателей — тихий выход оригинала: ни тела, ни ссылок, но
 // и не ошибка (docs/compatibility.md §1.4).
-func testAppendWithoutReceivers(t *testing.T, newStore Factory) {
+func testCommitWithoutReceivers(t *testing.T, newStore Factory) {
 	clk := newClock()
 	st := newStore(t, clk.options())
 	ref := privateRef(t, chanA)

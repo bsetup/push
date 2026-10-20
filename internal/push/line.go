@@ -12,12 +12,13 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Конвейер публикаций арендатора (ADR-0039). Публикации одного арендатора
-// исполняет одна горутина, строго по очереди: выдача mid, запись в хранилище,
-// рассылка локальным соединениям, конверт на шину. Порядок mid совпадает с
-// порядком, в котором сообщения становятся видны в истории, расходятся
-// подписчикам и уходят на шину (инвариант I1): клиент с курсором не теряет
-// сообщение, разосланное раньше, чем оно легло в историю (П4-01), и не
+// Конвейер публикаций арендатора (ADR-0039, ADR-0040). Публикации одного
+// арендатора исполняет одна горутина, партиями по очереди: выдача mid и запись
+// партии одной операцией хранилища (Store.Commit), затем рассылка её сообщений
+// локальным соединениям и конверты на шину — в порядке mid. Порядок mid
+// совпадает с порядком, в котором сообщения становятся видны в истории,
+// расходятся подписчикам и уходят на шину (инвариант I1): клиент с курсором не
+// теряет сообщение, разосланное раньше, чем оно легло в историю (П4-01), и не
 // получает меньший mid после большего (П4-02).
 //
 // Горутина живёт, пока у арендатора есть работа: первая группа в пустую
@@ -33,6 +34,15 @@ const (
 	// компромисс памяти и терпимости к всплеску, а не настройка эксплуатанта.
 	defaultQueueMessages = 10_000
 	defaultQueueBytes    = 64 << 20
+
+	// partMessages, partRefs и partBytes — предел партии: сколько подряд
+	// идущих групп конвейер отдаёт хранилищу одной операцией (ADR-0040).
+	// Группа не делится никогда, и группа крупнее предела идёт партией одна.
+	// Предел держит размер транзакции и задержку её сообщений; ключей
+	// конфигурации у него нет по той же причине, что у очереди.
+	partMessages = 1000
+	partRefs     = 10_000
+	partBytes    = 8 << 20
 )
 
 // ErrQueueFull — очередь публикаций арендатора полна: публикация отвергнута до
@@ -60,23 +70,28 @@ type draft struct {
 type group struct {
 	drafts []draft
 	bytes  int
+	refs   int
 	done   chan struct{}
 
-	// err и sent пишет конвейер до закрытия done, читают — после. issued —
-	// номер сообщения, которое конвейер исполняет, minted — получило ли оно
-	// уже mid: по ним паника отличает исполненное, неизвестное и потерянное.
-	err    error
-	sent   int
-	issued int
-	minted bool
+	// err и sent пишет конвейер до закрытия done, читают — после.
+	err  error
+	sent int
 }
 
 func newGroup(drafts []draft) *group {
 	g := &group{drafts: drafts, done: make(chan struct{})}
 	for _, d := range drafts {
 		g.bytes += len(d.msg.GetBody())
+		g.refs += len(d.rcpt)
 	}
 	return g
+}
+
+// fail запоминает первый отказ группы: его и получит ожидающий.
+func (g *group) fail(err error) {
+	if g.err == nil {
+		g.err = err
+	}
 }
 
 // wait ждёт исполнения группы. Отмена ожидающего исполнения не отменяет:
@@ -139,7 +154,7 @@ func (c *Core) enqueue(tenantID string, g *group, limited bool) error {
 	return nil
 }
 
-// drive — горутина конвейера: исполняет группы по одной, пока очередь не
+// drive — горутина конвейера: исполняет партии по одной, пока очередь не
 // опустеет.
 func (c *Core) drive(l *line) {
 	for {
@@ -150,20 +165,43 @@ func (c *Core) drive(l *line) {
 			l.mu.Unlock()
 			return
 		}
-		g := l.queue[0]
-		l.queue[0] = nil
-		l.queue = l.queue[1:]
+		part := l.take()
 		l.mu.Unlock()
 
-		c.runGuarded(l.tenant, g)
+		c.runGuarded(l.tenant, part)
 
 		l.mu.Lock()
-		l.msgs -= len(g.drafts)
-		l.bytes -= g.bytes
+		for _, g := range part {
+			l.msgs -= len(g.drafts)
+			l.bytes -= g.bytes
+		}
 		c.metrics.PublishQueue(l.tenant, l.msgs)
 		l.mu.Unlock()
-		close(g.done)
+		for _, g := range part {
+			close(g.done)
+		}
 	}
+}
+
+// take снимает с головы очереди партию — подряд идущие группы в пределах
+// partMessages, partRefs и partBytes, не меньше одной. Пока исполняется
+// партия, издатели ставят новые группы, и следующая партия забирает их все
+// разом: круг до хранилища — на партию, а не на сообщение (ADR-0040).
+// Вызывается только под l.mu.
+func (l *line) take() []*group {
+	n, msgs, refs, bytes := 0, 0, 0, 0
+	for ; n < len(l.queue); n++ {
+		g := l.queue[n]
+		if n > 0 && (msgs+len(g.drafts) > partMessages || refs+g.refs > partRefs || bytes+g.bytes > partBytes) {
+			break
+		}
+		msgs, refs, bytes = msgs+len(g.drafts), refs+g.refs, bytes+g.bytes
+	}
+	part := make([]*group, n)
+	copy(part, l.queue[:n])
+	clear(l.queue[:n])
+	l.queue = l.queue[n:]
+	return part
 }
 
 // Drain дожидается, пока опустеют конвейеры и очереди шины всех арендаторов.

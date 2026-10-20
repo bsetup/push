@@ -9,23 +9,21 @@ import "time"
 // Значения метки op у bsetup_push_store_op_duration_seconds — по операции
 // порта Store (docs/architecture.md §3).
 const (
-	StoreOpNextID = "next_id"
-	StoreOpAppend = "append"
+	StoreOpCommit = "commit"
 	StoreOpSince  = "since"
 	StoreOpLastID = "last_id"
 )
 
 // Значения метки result у bsetup_push_publish_total — исход сообщения в
-// конвейере арендатора (ADR-0039): ok — записано (или эфемерно) и разослано;
-// error — хранилище не выдало mid; overflow — очередь арендатора полна, отказ
-// до выдачи mid; unstored — mid выдан, запись отказала, разослано только живым;
-// unknown — mid выдан, а запись не уложилась в срок или драйвер упал с паникой
-// после выдачи, исход неизвестен.
+// конвейере арендатора (ADR-0039, ADR-0040): ok — зафиксировано (или
+// эфемерно) и разослано; error — сообщение не получило mid, потеряно;
+// overflow — очередь арендатора полна, отказ до выдачи mid; unknown — исход
+// фиксации неизвестен или рассылка зафиксированного упала с паникой: в
+// истории сообщение может быть, живым подписчикам оно не разослано.
 const (
 	PublishOK       = "ok"
 	PublishError    = "error"
 	PublishOverflow = "overflow"
-	PublishUnstored = "unstored"
 	PublishUnknown  = "unknown"
 )
 

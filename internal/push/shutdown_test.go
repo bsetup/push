@@ -61,7 +61,7 @@ func TestBroadcastShutdownTakesMessageIDFromStore(t *testing.T) {
 func TestBroadcastShutdownSkipsTenantWithoutMessageID(t *testing.T) {
 	h := hub.New(hub.Options{})
 	store := newFakeStore()
-	store.nextErr = errors.New("хранилище недоступно")
+	store.commitErr = errors.New("хранилище недоступно")
 	spy := &metricsSpy{}
 	core := newCore(t, Options{Hub: h, Store: store, Metrics: spy})
 	conn := h.Add(testTenant(t).ID, []channel.Ref{ref(t, chanPrivate)}, 0)
@@ -71,7 +71,7 @@ func TestBroadcastShutdownSkipsTenantWithoutMessageID(t *testing.T) {
 	assert.Zerof(t, sent, "без mid команду отправлять нечем")
 	assert.Emptyf(t, conn.Out(), "соединение не должно получить команду без идентификатора")
 	_, _, _, failures := spy.snapshot()
-	assert.Containsf(t, failures, "store/next_id", "отказ выдачи mid обязан считаться, получено %v", failures)
+	assert.Containsf(t, failures, "store/commit", "отказ фиксации обязан считаться, получено %v", failures)
 }
 
 // SERVER_RESTART идёт конвейером арендатора (ADR-0039): его mid больше всех
