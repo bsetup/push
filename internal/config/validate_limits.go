@@ -104,7 +104,10 @@ func (c Config) checkWriterBuffer(add reporter) {
 // checkLimits проверяет общие [limits] и лимиты каждого арендатора — уже
 // унаследованные, то есть те, с которыми арендатор будет работать. Нарушение,
 // унаследованное от общей секции, у арендатора не повторяется: чинить его
-// надо в [limits], и тот же текст N раз ничего не добавил бы.
+// надо в [limits], и тот же текст N раз ничего не добавил бы. Собственное
+// нарушение арендатора — ключ, заданный им самим, — называется всегда, даже
+// совпав с общим слово в слово: иначе эксплуатант узнал бы о нём, только
+// исправив [limits] и запустив процесс ещё раз.
 func (c Config) checkLimits(add reporter) {
 	global := limitProblems("limits", c.Limits)
 	inherited := map[string]bool{}
@@ -115,11 +118,19 @@ func (c Config) checkLimits(add reporter) {
 	for i, t := range c.TenantList {
 		section := fmt.Sprintf("tenant[%d].limits", i)
 		for _, p := range limitProblems(section, t.Limits) {
-			if !inherited[strings.TrimPrefix(p, section)] {
-				add("%s", p)
+			rest := strings.TrimPrefix(p, section)
+			if inherited[rest] && !t.ownLimits[problemKey(rest)] {
+				continue
 			}
+			add("%s", p)
 		}
 	}
+}
+
+// problemKey — ключ лимита из текста нарушения «.ключ = значение: …».
+func problemKey(rest string) string {
+	key, _, _ := strings.Cut(strings.TrimPrefix(rest, "."), " ")
+	return key
 }
 
 // limitProblems проверяет один набор лимитов. Сроки, считаемые в протоколе

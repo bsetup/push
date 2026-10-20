@@ -55,6 +55,7 @@ func Run(t *testing.T, newPresence Factory) {
 
 	t.Run("Touch помечает все каналы соединения", func(t *testing.T) { testTouchEveryChannel(t, newPresence) })
 	t.Run("Touch помечает обе части канала", func(t *testing.T) { testTouchBothParts(t, newPresence) })
+	t.Run("Touch элементов с общей частью", func(t *testing.T) { testTouchOverlappingElements(t, newPresence) })
 	t.Run("метка живёт online_ttl + online_delta", func(t *testing.T) { testMarkLifetime(t, newPresence) })
 	t.Run("повторный Touch продлевает метку", func(t *testing.T) { testTouchRenews(t, newPresence) })
 	t.Run("Online сохраняет порядок запроса", func(t *testing.T) { testOnlineKeepsOrder(t, newPresence) })

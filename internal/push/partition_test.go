@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -336,29 +337,34 @@ func TestRetryStopsAtUnknownOutcome(t *testing.T) {
 // Повтор по одному ограничен бюджетом времени — сроком операции хранилища на
 // всю фазу повтора: хранилище, отказывающее медленно через раз, иначе держало
 // бы конвейер, издателя и подписки с курсором до размера партии сроков
-// операции (ADR-0040).
+// операции (ADR-0040). Время — часы пузыря synctest: на реальных тест под
+// нагрузкой машины изредка не укладывался в порог (1 из 100 пакетных
+// прогонов, шаг 22), а без бюджета повтор по-прежнему длится вдвое дольше
+// порога.
 func TestRetryFitsTimeBudget(t *testing.T) {
-	const opTimeout = 120 * time.Millisecond
-	store := &pickyStore{fakeStore: newFakeStore(), slow: 50 * time.Millisecond}
-	spy := &metricsSpy{}
-	sink := &logSink{}
-	core := newCore(t, Options{Store: store, StoreTimeout: opTimeout, Metrics: spy, Logger: sink.logger()})
-	var bodies []string
-	for i := range 10 {
-		bodies = append(bodies, "!долго", fmt.Sprintf("ok%d", i))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		const opTimeout = 120 * time.Millisecond
+		store := &pickyStore{fakeStore: newFakeStore(), slow: 50 * time.Millisecond}
+		spy := &metricsSpy{}
+		sink := &logSink{}
+		core := newCore(t, Options{Store: store, StoreTimeout: opTimeout, Metrics: spy, Logger: sink.logger()})
+		var bodies []string
+		for i := range 10 {
+			bodies = append(bodies, "!долго", fmt.Sprintf("ok%d", i))
+		}
 
-	start := time.Now()
-	_, err := core.Publish(t.Context(), publishBodies(t, bodies...))
-	elapsed := time.Since(start)
+		start := time.Now()
+		_, err := core.Publish(t.Context(), publishBodies(t, bodies...))
+		elapsed := time.Since(start)
 
-	require.Errorf(t, err, "ожидающий узнаёт об отказе")
-	assert.Lessf(t, elapsed, 3*opTimeout, "партия с повтором укладывается в срок операции и бюджет повтора, прошло %s", elapsed)
-	assert.Lessf(t, len(store.attempts()), 1+len(bodies), "бюджет исчерпан раньше, чем повторена вся партия: %v", store.attempts())
-	published, _, _, _ := spy.snapshot()
-	assert.Lenf(t, published, len(bodies), "исход есть у каждого сообщения партии")
-	assert.Equalf(t, PublishError, published[len(published)-1], "неповторённый остаток — error")
-	assert.Containsf(t, sink.String(), "бюджет", "журнал называет исчерпанный бюджет повтора")
+		require.Errorf(t, err, "ожидающий узнаёт об отказе")
+		assert.Lessf(t, elapsed, 3*opTimeout, "партия с повтором укладывается в срок операции и бюджет повтора, прошло %s", elapsed)
+		assert.Lessf(t, len(store.attempts()), 1+len(bodies), "бюджет исчерпан раньше, чем повторена вся партия: %v", store.attempts())
+		published, _, _, _ := spy.snapshot()
+		assert.Lenf(t, published, len(bodies), "исход есть у каждого сообщения партии")
+		assert.Equalf(t, PublishError, published[len(published)-1], "неповторённый остаток — error")
+		assert.Containsf(t, sink.String(), "бюджет", "журнал называет исчерпанный бюджет повтора")
+	})
 }
 
 // Каждый повтор ограничен остатком бюджета, а не полным сроком операции:
@@ -366,29 +372,31 @@ func TestRetryFitsTimeBudget(t *testing.T) {
 // срок операции — для висящего хранилища это лишний срок у конвейера,
 // издателя и подписок с курсором.
 func TestRetryAttemptIsCappedByRemainingBudget(t *testing.T) {
-	// Бюджет кончается через opTimeout после начала повтора, а без потолка
-	// висящий повтор кончился бы через slow+opTimeout: порог — посередине,
-	// с запасом slow/2 в обе стороны.
-	const (
-		opTimeout = 400 * time.Millisecond
-		slow      = 300 * time.Millisecond
-		threshold = opTimeout + slow/2
-	)
-	store := &pickyStore{fakeStore: newFakeStore(), slow: slow}
-	spy := &metricsSpy{}
-	sink := &logSink{}
-	core := newCore(t, Options{Store: store, StoreTimeout: opTimeout, Metrics: spy, Logger: sink.logger()})
+	synctest.Test(t, func(t *testing.T) {
+		// Бюджет кончается через opTimeout после начала повтора, а без потолка
+		// висящий повтор кончился бы через slow+opTimeout: порог — посередине,
+		// с запасом slow/2 в обе стороны.
+		const (
+			opTimeout = 400 * time.Millisecond
+			slow      = 300 * time.Millisecond
+			threshold = opTimeout + slow/2
+		)
+		store := &pickyStore{fakeStore: newFakeStore(), slow: slow}
+		spy := &metricsSpy{}
+		sink := &logSink{}
+		core := newCore(t, Options{Store: store, StoreTimeout: opTimeout, Metrics: spy, Logger: sink.logger()})
 
-	start := time.Now()
-	_, err := core.Publish(t.Context(), publishBodies(t, "!долго", "!висит", "после"))
-	elapsed := time.Since(start)
+		start := time.Now()
+		_, err := core.Publish(t.Context(), publishBodies(t, "!долго", "!висит", "после"))
+		elapsed := time.Since(start)
 
-	require.Errorf(t, err, "ожидающий узнаёт об отказе")
-	assert.Lessf(t, elapsed, threshold,
-		"висящий повтор в конце бюджета обязан кончиться вместе с бюджетом %s, а не через полный срок операции: прошло %s",
-		opTimeout, elapsed)
-	published, _, _, _ := spy.snapshot()
-	assert.Equalf(t, []string{PublishError, PublishUnknown, PublishError}, published,
-		"медленный отказ — error, обрезанный бюджетом — unknown, остаток — error")
-	assert.Containsf(t, sink.String(), "бюджет", "повтор, обрезанный остатком бюджета, журнал называет исчерпанием бюджета")
+		require.Errorf(t, err, "ожидающий узнаёт об отказе")
+		assert.Lessf(t, elapsed, threshold,
+			"висящий повтор в конце бюджета обязан кончиться вместе с бюджетом %s, а не через полный срок операции: прошло %s",
+			opTimeout, elapsed)
+		published, _, _, _ := spy.snapshot()
+		assert.Equalf(t, []string{PublishError, PublishUnknown, PublishError}, published,
+			"медленный отказ — error, обрезанный бюджетом — unknown, остаток — error")
+		assert.Containsf(t, sink.String(), "бюджет", "повтор, обрезанный остатком бюджета, журнал называет исчерпанием бюджета")
+	})
 }

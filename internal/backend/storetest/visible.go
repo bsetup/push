@@ -130,7 +130,8 @@ func visibleRound(t *testing.T, writers []Store, reader Store, tenant string, re
 			cursor = id
 		}
 		if active == 0 {
-			require.NotEmptyf(t, got, "запись закончена, а в истории до счётчика %d не хватает сообщений", total)
+			require.NotEmptyf(t, got, "запись закончена, а чтение остановилось на счётчике %d из %d: сообщений в истории не хватает",
+				seen, total)
 		}
 	}
 	return observed

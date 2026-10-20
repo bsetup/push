@@ -61,7 +61,7 @@ func TestUnreachableServicesDoNotStopStartup(t *testing.T) {
 				"недоступность при старте обязана оставлять запись в логе, лог: %q", out.String())
 
 			cancel()
-			require.NoError(t, waitDone(t, done))
+			require.NoErrorf(t, waitDone(t, done), "остановка процесса с недоступным хранилищем обязана завершаться без ошибки")
 		})
 	}
 }

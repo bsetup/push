@@ -52,7 +52,7 @@ func TestDriverPoolAndTimeoutComeFromFileAndEnv(t *testing.T) {
 		"BSPUSH_BUS_OP_TIMEOUT", "3s",
 		"BSPUSH_BUS_MAX_OPEN_CONNS", "6",
 	))
-	require.NoError(t, err)
+	require.NoErrorf(t, err, "конфигурация со сроками и пулами из файла и окружения обязана разбираться")
 
 	assert.Equalf(t, 2*time.Second, cfg.Store.OpTimeout.Duration(), "store.op_timeout из файла")
 	assert.Equalf(t, 8, cfg.Store.MaxOpenConns, "store.max_open_conns из файла")

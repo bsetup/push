@@ -177,7 +177,7 @@ func TestReadOnlyDatabaseFailsAtStartup(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ro.db")
 	st, err := NewStore(t.Context(), path, Options{})
 	require.NoErrorf(t, err, "база обязана заводиться на записываемом файле")
-	require.NoError(t, st.Close())
+	require.NoErrorf(t, st.Close(), "хранилище обязано закрываться")
 	_ = os.Remove(path + "-wal")
 	_ = os.Remove(path + "-shm")
 	require.NoError(t, os.Chmod(path, 0o444))

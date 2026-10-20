@@ -340,16 +340,21 @@ func TestValidateWarns(t *testing.T) {
 // Пресеты из поставки обязаны проходить валидацию, когда ключ подписи задан:
 // они попадают в DEB-пакет и в документацию как готовые к употреблению. Файлы
 // TLS пресета cluster — файлы эксплуатанта: их подставляет окружение, как
-// подставил бы и он сам.
+// подставил бы и он сам, — и только ему: остальным пресетам те же переменные
+// дописали бы TLS, которого в них нет, и проверялся бы уже не поставляемый
+// файл.
 func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
 	cert, key := tlsPair(t)
 	for _, name := range []string{"standalone", "single", "cluster", "bitrix-env", "dev"} {
 		t.Run(name, func(t *testing.T) {
 			src, err := os.ReadFile("../../configs/" + name + ".toml")
-			require.NoError(t, err)
+			require.NoErrorf(t, err, "пресет configs/%s.toml читается", name)
+			vars := []string{"BSPUSH_SECURITY_KEY", "supplied-by-operator"}
+			if name == "cluster" {
+				vars = append(vars, "BSPUSH_LISTENER_0_TLS_CERT_FILE", cert, "BSPUSH_LISTENER_0_TLS_KEY_FILE", key)
+			}
 
-			cfg, _, err := Parse(src, env("BSPUSH_SECURITY_KEY", "supplied-by-operator",
-				"BSPUSH_LISTENER_0_TLS_CERT_FILE", cert, "BSPUSH_LISTENER_0_TLS_KEY_FILE", key))
+			cfg, _, err := Parse(src, env(vars...))
 
 			require.NoErrorf(t, err, "пресет configs/%s.toml обязан быть валидным при заданном ключе", name)
 			assert.NotEmptyf(t, cfg.Listeners, "пресет обязан объявлять хотя бы один слушатель")

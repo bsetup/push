@@ -219,7 +219,7 @@ func TestStoreFactoryPassesOpTimeoutToDriver(t *testing.T) {
 	}
 	st, err := build(t.Context(), "store", storeFactories, cfg, driverDeps{Logger: discardLogger()})
 	require.NoErrorf(t, err, "фабрика обязана собрать хранилище")
-	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	t.Cleanup(func() { require.NoErrorf(t, st.Close(), "хранилище обязано закрываться") })
 
 	other, err := sqlite.Open(t.Context(), path, sqlite.Pool{})
 	require.NoErrorf(t, err, "второе подключение к файлу обязано открываться")

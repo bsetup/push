@@ -317,11 +317,16 @@ func TestWebSocketGetsMessageWhoseWriteIsPending(t *testing.T) {
 // PHP-воркеры) и клиент long-polling по правилу pull.js — курсор равен mid
 // последнего события ответа. Стохастическая: окна П4-01 и П4-02 ловятся не в
 // каждом раунде, поэтому раундов десять.
+//
+// Таймаут опроса — 50 мс: он нужен только хвосту раунда, двум пустым опросам
+// после издателей, а пока издатели работают, опрос завершают живые сообщения.
+// На 200 мс тест стоил make test восьми секунд, из них шесть — ожидание пустых
+// опросов (шаг 24).
 func TestLongPollLosesNothingUnderConcurrentPublishers(t *testing.T) {
 	for _, storeName := range []string{"memory", "sqlite"} {
 		t.Run(storeName, func(t *testing.T) {
 			h := newFullHarness(t, func(o *tuning) {
-				o.PollTimeout = 200 * time.Millisecond
+				o.PollTimeout = 50 * time.Millisecond
 				if storeName == "sqlite" {
 					st, err := sqlite.NewStore(t.Context(), filepath.Join(t.TempDir(), "push.db"), sqlite.Options{
 						MessageTTL: o.Limits.MessageTTL.Duration(), ChannelTTL: o.Limits.ChannelTTL.Duration(),

@@ -105,8 +105,25 @@ func TestInheritedLimitProblemIsReportedOnce(t *testing.T) {
 
 	_, _, err := Parse([]byte(src), noEnv)
 
-	require.Error(t, err)
+	require.Errorf(t, err, "отрицательные лимиты обязаны отвергаться")
 	assert.Containsf(t, err.Error(), "  - limits.max_payload = -5", "общее нарушение: %v", err)
 	assert.NotContainsf(t, err.Error(), "tenant[0].limits.max_payload", "унаследованное не повторяется: %v", err)
 	assert.Containsf(t, err.Error(), "tenant[1].limits.max_conn_per_channel = -1", "собственное нарушение арендатора: %v", err)
+}
+
+// Собственное нарушение арендатора называется, даже если оно совпадает с
+// нарушением [limits] слово в слово: исправив общую секцию, эксплуатант иначе
+// узнал бы о втором нарушении только следующим запуском. Унаследованным
+// считается только ключ, которого арендатор не задавал ни в файле, ни
+// окружением.
+func TestTenantOwnLimitProblemIsReportedEvenWhenGlobalMatches(t *testing.T) {
+	src := "[store]\ndsn = \"x.db\"\n[limits]\nmax_payload = -5\n" +
+		"[[tenant]]\nid = \"a\"\nkey = \"k\"\n[tenant.limits]\nmax_payload = -5\n[[tenant]]\nid = \"b\"\nkey = \"k2\"\n"
+
+	_, _, err := Parse([]byte(src), env("BSPUSH_TENANT_1_LIMITS_MAX_PAYLOAD", "-5"))
+
+	require.Errorf(t, err, "отрицательный предел тела обязан отвергаться")
+	assert.Containsf(t, err.Error(), "  - limits.max_payload = -5", "общее нарушение: %v", err)
+	assert.Containsf(t, err.Error(), "tenant[0].limits.max_payload = -5", "собственное нарушение арендатора из файла: %v", err)
+	assert.Containsf(t, err.Error(), "tenant[1].limits.max_payload = -5", "собственное нарушение арендатора из окружения: %v", err)
 }

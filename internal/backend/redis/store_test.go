@@ -37,7 +37,7 @@ func TestStoreSatisfiesPortContract(t *testing.T) {
 		})
 		require.NoErrorf(t, err, "хранилище redis обязано собираться на адресе %s", dsnEnv)
 		t.Cleanup(func() { dropKeys(t, prefix) })
-		t.Cleanup(func() { require.NoError(t, st.Close()) })
+		t.Cleanup(func() { require.NoErrorf(t, st.Close(), "хранилище обязано закрываться") })
 		return st
 	})
 }
@@ -58,7 +58,7 @@ func TestCollectGarbageTrimsIndexOfActiveChannel(t *testing.T) {
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { dropKeys(t, prefix) })
-	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	t.Cleanup(func() { require.NoErrorf(t, st.Close(), "хранилище обязано закрываться") })
 
 	id, err := channel.ParseID("aa000000000000000000000000000001")
 	require.NoError(t, err)
@@ -123,7 +123,7 @@ func TestCommitTakesSecondFromRedisClock(t *testing.T) {
 	st, err := NewStore(t.Context(), StoreOptions{DSN: requireDSN(t), KeyPrefix: prefix})
 	require.NoError(t, err)
 	t.Cleanup(func() { dropKeys(t, prefix) })
-	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	t.Cleanup(func() { require.NoErrorf(t, st.Close(), "хранилище обязано закрываться") })
 
 	before := time.Now()
 	ids, err := st.Commit(t.Context(), "portal-a", []push.Draft{commitDraft("m")})

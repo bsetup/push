@@ -314,7 +314,7 @@ func TestCatchUpOfExactlyLimitLiveMessagesIsWhole(t *testing.T) {
 	sub, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: deliveryRefs(t), Cursor: cursor(t)})
 	require.NoErrorf(t, err, "тысяча живых за время чтения истории — обычная подписка")
 
-	assert.Equalf(t, bodiesOf(live), backlogBodies(sub), "ровно на пределе докачка собрана целиком")
+	assertSameSequence(t, bodiesOf(live), backlogBodies(sub), "ровно на пределе докачка собрана целиком")
 	assert.Emptyf(t, spy.truncations(), "ровно на пределе обрезки нет")
 }
 
@@ -337,7 +337,7 @@ func TestCatchUpBeyondLimitIsTrimmedToCollectedPrefix(t *testing.T) {
 	require.NoErrorf(t, err, "тысяча одно живое — не повод отказывать: ответить префиксом есть чем")
 	t.Cleanup(func() { core.Unsubscribe(sub.Conn) })
 
-	assert.Equalf(t, bodiesOf(live[:1000]), backlogBodies(sub),
+	assertSameSequence(t, bodiesOf(live[:1000]), backlogBodies(sub),
 		"докачка — собранный префикс до X; история с mid больше X придёт следующим запросом")
 	require.Lenf(t, sub.Conn.Out(), 1, "тысяча первое живое остаётся в буфере соединения")
 	assert.Falsef(t, sub.Seen((<-sub.Conn.Out()).Message), "оставшееся в буфере живое клиенту ещё не отдано")
@@ -365,7 +365,7 @@ func TestCatchUpWithOverflowedConnectionIsTrimmedToCollectedPrefix(t *testing.T)
 
 	got := backlogBodies(sub)
 	require.NotEmptyf(t, got, "в буфер до переполнения попало хоть одно сообщение")
-	assert.Equalf(t, bodiesOf(live[:len(got)]), got, "докачка — непрерывный префикс живого, без истории после X")
+	assertSameSequence(t, bodiesOf(live[:len(got)]), got, "докачка — непрерывный префикс живого, без истории после X")
 	assert.Equalf(t, hub.ReasonOverflow, sub.Conn.Reason(), "соединение снято переполнением")
 	assert.Equalf(t, []string{CatchUpOverflow}, spy.truncations(), "обрезка по переполнению считается")
 }
@@ -422,7 +422,7 @@ func TestTrimmedCatchUpOnRealLineDeliversEverythingOnce(t *testing.T) {
 	t.Cleanup(func() { r.core.Unsubscribe(got.sub.Conn) })
 
 	require.Lenf(t, got.sub.Backlog, 1000, "докачка — ровно предел: тысяча собранных, выборка после X обрезана")
-	assert.Equalf(t, want, received(got.sub),
+	assertSameSequence(t, want, received(got.sub),
 		"докачка и оставшееся в буфере — все тысяча пять сообщений, по разу и по порядку")
 	assert.Equalf(t, []string{CatchUpLimit}, spy.truncations(), "обрезка по пределу считается")
 }
@@ -451,4 +451,28 @@ func TestSubscriptionLeavingWhileWaitingForPartitionIsCode4011(t *testing.T) {
 	assert.Zerof(t, r.core.Hub().Channels(), "подписка, не дождавшаяся партии, в реестр не встаёт")
 	release()
 	require.NoErrorf(t, <-doneB, "публикация B обязана приниматься")
+}
+
+// assertSameSequence сравнивает длинные последовательности тел: длину и первое
+// расхождение с соседями. Целиком тысяча строк в сообщении assert.Equal
+// утопила бы единственное отличие (шаг 24).
+func assertSameSequence(t *testing.T, want, got []string, what string) {
+	t.Helper()
+	for i := range min(len(want), len(got)) {
+		if want[i] != got[i] {
+			lo, hi := max(0, i-2), min(len(want), len(got), i+3)
+			t.Errorf("%s: первое расхождение на позиции %d из %d: ожидалось %q, получено %q (окрестность: ожидалось %v, получено %v)",
+				what, i, len(want), want[i], got[i], want[lo:hi], got[lo:hi])
+			return
+		}
+	}
+	if len(want) != len(got) {
+		t.Errorf("%s: длина %d вместо %d; первые лишние или недостающие: %v",
+			what, len(got), len(want), func() []string {
+				if len(got) > len(want) {
+					return got[len(want):min(len(got), len(want)+3)]
+				}
+				return want[len(got):min(len(want), len(got)+3)]
+			}())
+	}
 }

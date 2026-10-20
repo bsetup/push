@@ -26,7 +26,7 @@ func TestStoreSatisfiesPortContract(t *testing.T) {
 			OpTimeout: 30 * time.Second,
 		})
 		require.NoErrorf(t, err, "хранилище sqlite обязано открываться на временном файле")
-		t.Cleanup(func() { require.NoError(t, st.Close()) })
+		t.Cleanup(func() { require.NoErrorf(t, st.Close(), "хранилище обязано закрываться") })
 		return st
 	})
 }
@@ -39,6 +39,6 @@ func TestStorePingFollowsDatabaseAvailability(t *testing.T) {
 
 	require.NoErrorf(t, st.Ping(t.Context()), "открытая база обязана считаться доступной")
 
-	require.NoError(t, st.Close())
+	require.NoErrorf(t, st.Close(), "хранилище обязано закрываться")
 	require.Errorf(t, st.Ping(t.Context()), "закрытая база доступной считаться не может")
 }

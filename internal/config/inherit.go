@@ -45,6 +45,8 @@ func inheritTenantLimits(cfg *Config, own []map[string]bool, getenv func(string)
 			named[b.key] = true
 		}
 
+		t.ownLimits = named
+
 		for _, key := range processWideLimits {
 			if named[key] {
 				problems = append(problems, fmt.Sprintf(

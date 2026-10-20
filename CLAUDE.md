@@ -54,7 +54,9 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` |
 | `make tidy` | `go mod tidy -v` |
-| `make audit` | `vet` + `lint` + `test` + `filesize` + `auditskips` + `tidy -diff` — обязательно перед коммитом |
+| `make audit` | `vet` + `lint` + `test` + `filesize` + `auditskips` + `trace` + `tidy -diff` — обязательно перед коммитом |
+| `make trace` | Трассируемость: строка `02-audit.md` на каждый FR/NFR, названные тесты есть в `go test -list` |
+| `make fuzz` | Поиск по каждой фазз-цели `FUZZTIME` (умолчание `30s`); находка — в `testdata/fuzz` пакета |
 | `make vuln` | `govulncheck` (нужна сеть, в `audit` не входит; ночной прогон CI) |
 | `make mutate` | Мутационная проверка: `MUTANTS=core\|transport\|sabotage`, `IDS="C06 R01"` |
 | `make build/harness` | Собрать харнессы `test/` (тег `harness`) |

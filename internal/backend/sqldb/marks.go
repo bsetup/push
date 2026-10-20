@@ -152,11 +152,22 @@ func refMarks(ref channel.Ref) []mark {
 	return marks
 }
 
-// markKeys — метки всех каналов подписки.
+// markKeys — метки всех каналов подписки, каждая по разу. Элементы,
+// совпадающие одной частью — P:U1/P:U2, P:U/P, Pa:U/Pb:U, — дают одну метку
+// дважды, а ядро убирает только одинаковые элементы целиком (ADR-0037):
+// PostgreSQL отвергает INSERT … ON CONFLICT DO UPDATE, затрагивающий одну
+// строку дважды, и отметка такой подписки отказывала бы (аудит П5-21).
 func markKeys(rcpt []channel.Ref) []mark {
 	marks := make([]mark, 0, 2*len(rcpt))
+	seen := make(map[mark]struct{}, 2*len(rcpt))
 	for _, ref := range rcpt {
-		marks = append(marks, refMarks(ref)...)
+		for _, m := range refMarks(ref) {
+			if _, dup := seen[m]; dup {
+				continue
+			}
+			seen[m] = struct{}{}
+			marks = append(marks, m)
+		}
 	}
 	return marks
 }

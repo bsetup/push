@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -65,7 +66,7 @@ func TestCommitRefusesExhaustedTenantCounter(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
 	st, err := NewStore(t.Context(), path, fixedOptions())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	t.Cleanup(func() { require.NoErrorf(t, st.Close(), "хранилище обязано закрываться") })
 
 	db, err := Open(t.Context(), path, Pool{})
 	require.NoError(t, err)
@@ -97,17 +98,28 @@ func TestOpenCreatesDirectoryForDatabaseFile(t *testing.T) {
 
 	st, err := NewStore(t.Context(), path, fixedOptions())
 	require.NoErrorf(t, err, "открытие базы в несуществующем каталоге обязано создать каталог")
-	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	t.Cleanup(func() { require.NoErrorf(t, st.Close(), "хранилище обязано закрываться") })
 
 	assert.FileExistsf(t, path, "файл базы обязан появиться по указанному пути")
 }
 
 // Пустая строка подключения — отказ при открытии, а не база во временном
 // файле неизвестно где: «явный отказ вместо неработающей конфигурации».
+//
+// Отказ — до открытия: пробельный путь не становится файлом с таким именем в
+// рабочем каталоге. Такой файл из трёх пробелов шаг 4 оставил в дереве
+// пакета, и до шага 24 он лежал в репозитории.
 func TestOpenRejectsEmptyDSN(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+
 	_, err := Open(t.Context(), "   ", Pool{})
 	require.Errorf(t, err, "без пути к файлу драйверу нечего открывать")
 	assert.ErrorContainsf(t, err, "путь к файлу", "отказ обязан объяснять, чего не хватает: %v", err)
+
+	entries, err := os.ReadDir(dir)
+	require.NoErrorf(t, err, "рабочий каталог теста читается")
+	assert.Emptyf(t, entries, "отказ не оставляет в рабочем каталоге ни файла базы, ни журнала: %v", entries)
 }
 
 // Параметры соединения, без которых драйвер работает неверно под нагрузкой,
@@ -147,7 +159,7 @@ func TestForeignWriteLockFailsWithinOpTimeout(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
 	st, err := NewStore(t.Context(), path, Options{OpTimeout: opTimeout})
 	require.NoErrorf(t, err, "хранилище обязано открываться")
-	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	t.Cleanup(func() { require.NoErrorf(t, st.Close(), "хранилище обязано закрываться") })
 
 	other, err := Open(t.Context(), path, Pool{})
 	require.NoErrorf(t, err, "второе подключение к файлу обязано открываться")
@@ -174,7 +186,7 @@ func TestStorePoolIsBounded(t *testing.T) {
 		st, err := NewStore(t.Context(), filepath.Join(t.TempDir(), "store.db"), Options{MaxOpenConns: set})
 		require.NoErrorf(t, err, "хранилище обязано открываться")
 		got := st.db.Stats().MaxOpenConnections
-		require.NoError(t, st.Close())
+		require.NoErrorf(t, st.Close(), "хранилище обязано закрываться")
 		assert.Equalf(t, want, got, "max_open_conns = %d обязан давать предел пула %d", set, want)
 	}
 }

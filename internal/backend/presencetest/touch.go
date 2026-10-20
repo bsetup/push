@@ -44,6 +44,33 @@ func testTouchBothParts(t *testing.T, newPresence Factory) {
 		"отметка канала с псевдонимом обязана помечать обе его части")
 }
 
+// Элементы подписки, совпадающие одной частью, — одна метка, отмечаемая
+// дважды одним вызовом: P:U1/P:U2 (общий приватный), P:U/P (пара и её же
+// приватная часть), Pa:U/Pb:U (общий публичный). Ядро убирает только
+// одинаковые элементы целиком, и драйвер обязан отметить такой список, а не
+// отказать: PostgreSQL отвергает INSERT … ON CONFLICT DO UPDATE, затрагивающий
+// одну строку дважды (аудит П5-21).
+func testTouchOverlappingElements(t *testing.T, newPresence Factory) {
+	const chanPub2 = "dd000000000000000000000000000004"
+	for _, tt := range []struct {
+		name string
+		subs []channel.Ref
+	}{
+		{"общая приватная часть", []channel.Ref{pairRef(t, chanA, chanPub), pairRef(t, chanA, chanPub2)}},
+		{"пара и её приватная часть", []channel.Ref{pairRef(t, chanA, chanPub), privateRef(t, chanA)}},
+		{"общая публичная часть", []channel.Ref{pairRef(t, chanA, chanPub), pairRef(t, chanB, chanPub)}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := newPresence(t, newClock().options())
+
+			touch(t, p, tenantA, tt.subs...)
+
+			assert.Equalf(t, slices.Repeat([]bool{true}, len(tt.subs)), online(t, p, tenantA, tt.subs...),
+				"каждый элемент подписки с общей частью обязан быть онлайн")
+		})
+	}
+}
+
 // Срок жизни метки — online_ttl + online_delta, а не online_ttl: надбавка
 // нужна потому, что метка обновляется по pong с периодом ровно online_ttl и
 // без запаса истекала бы точно между обновлениями (FR-33).

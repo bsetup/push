@@ -60,6 +60,6 @@ func newTestStore(t *testing.T, driver, dsn string, o storetest.Options) *Store 
 		ChannelTTL: o.ChannelTTL,
 	})
 	require.NoErrorf(t, err, "хранилище %s обязано открываться на тестовом пространстве", driver)
-	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	t.Cleanup(func() { require.NoErrorf(t, st.Close(), "хранилище обязано закрываться") })
 	return st
 }
