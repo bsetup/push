@@ -96,8 +96,12 @@ filesize: ## проверить NFR-03: файл рабочего кода не 
 auditskips: ## сверить t.Skip("шаг N: ID") тестов с реестром docs/plans/02-audit.md
 	go run ./scripts/auditskips
 
+.PHONY: trace
+trace: ## сверить трассируемость требований: строка docs/plans/02-audit.md на каждый FR/NFR, тесты существуют
+	go run ./scripts/trace
+
 .PHONY: audit
-audit: vet lint test filesize auditskips ## vet + lint + test + filesize + auditskips (перед коммитом)
+audit: vet lint test filesize auditskips trace ## vet + lint + test + filesize + auditskips + trace (перед коммитом)
 	go mod tidy -diff
 
 .PHONY: vuln

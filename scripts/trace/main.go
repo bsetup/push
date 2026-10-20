@@ -1,0 +1,198 @@
+// Command trace сверяет трассируемость требований: у каждого FR и NFR из
+// docs/requirements.md есть строка в таблице «Трассируемость требований»
+// реестра docs/plans/02-audit.md, у каждой строки — тест или названная
+// проверка, а каждый названный тест существует. Существование спрашивается у
+// самого go test -list по всем пакетам и со всеми тегами тестов (backends,
+// load): тест, переименованный или удалённый, иначе оставался бы в таблице
+// свидетельством того, чего больше не проверяет никто. Расхождение — отказ
+// make audit, а не наблюдение на ревью.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+const (
+	requirementsPath = "docs/requirements.md"
+	registryPath     = "docs/plans/02-audit.md"
+	sectionTitle     = "## Трассируемость требований"
+
+	// testTags — теги, за которыми живут тесты: backends — драйверы на живых
+	// сервисах, load — нагрузочные сценарии. Харнессы под тегом harness —
+	// программы, а не тесты.
+	testTags = "backends,load"
+)
+
+func main() {
+	listed, err := listTests()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "trace: %v\n", err)
+		os.Exit(2)
+	}
+	problems, err := check(os.DirFS("."), listed)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "trace: %v\n", err)
+		os.Exit(2)
+	}
+	if len(problems) > 0 {
+		fmt.Fprintf(os.Stderr, "trace: трассируемость требований расходится с %s:\n", registryPath)
+		for _, p := range problems {
+			fmt.Fprintf(os.Stderr, "  - %s\n", p)
+		}
+		os.Exit(1)
+	}
+}
+
+var (
+	requirementRe = regexp.MustCompile(`\*\*((?:FR|NFR)-\d+)\*\*`)
+	rowRe         = regexp.MustCompile(`^\|\s*((?:FR|NFR)-\d+)\s*\|([^|]*)\|([^|]*)\|\s*$`)
+	codeRe        = regexp.MustCompile("`([^`]+)`")
+	testNameRe    = regexp.MustCompile(`^(?:Test|Fuzz|Example|Benchmark)[A-Za-z0-9_]*$`)
+)
+
+// row — строка таблицы: требование, названные тесты и проверка иначе чем
+// тестом (make-цель, харнесс, ревью).
+type row struct {
+	id        string
+	tests     []string
+	otherwise string
+}
+
+// check возвращает расхождения требований, таблицы и тестов в порядке строк.
+func check(fsys fs.FS, listed map[string]bool) ([]string, error) {
+	reqs, err := readRequirements(fsys)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := readTable(fsys)
+	if err != nil {
+		return nil, err
+	}
+
+	var problems []string
+	seen := map[string]bool{}
+	for _, r := range rows {
+		switch {
+		case seen[r.id]:
+			problems = append(problems, fmt.Sprintf("%s: строка повторяется", r.id))
+		case !slices.Contains(reqs, r.id):
+			problems = append(problems, fmt.Sprintf("%s: такого требования нет в %s", r.id, requirementsPath))
+		}
+		seen[r.id] = true
+		if len(r.tests) == 0 && r.otherwise == "" {
+			problems = append(problems, fmt.Sprintf("%s: не названо ни теста, ни иной проверки", r.id))
+		}
+		for _, name := range r.tests {
+			if !listed[name] {
+				problems = append(problems, fmt.Sprintf("%s: теста %s нет в go test -list", r.id, name))
+			}
+		}
+	}
+	for _, id := range reqs {
+		if !seen[id] {
+			problems = append(problems, fmt.Sprintf("%s: требования нет в таблице", id))
+		}
+	}
+	return problems, nil
+}
+
+// readRequirements — идентификаторы требований в порядке документа.
+func readRequirements(fsys fs.FS) ([]string, error) {
+	data, err := fs.ReadFile(fsys, requirementsPath)
+	if err != nil {
+		return nil, fmt.Errorf("требования: %w", err)
+	}
+	var ids []string
+	for _, m := range requirementRe.FindAllStringSubmatch(string(data), -1) {
+		if !slices.Contains(ids, m[1]) {
+			ids = append(ids, m[1])
+		}
+	}
+	if len(ids) == 0 {
+		return nil, errors.New("в " + requirementsPath + " нет ни одного требования **FR-NN** или **NFR-NN**")
+	}
+	return ids, nil
+}
+
+// readTable читает таблицу трассируемости реестра.
+func readTable(fsys fs.FS) ([]row, error) {
+	data, err := fs.ReadFile(fsys, registryPath)
+	if err != nil {
+		return nil, fmt.Errorf("реестр: %w", err)
+	}
+	var (
+		rows            []row
+		inside, present bool
+	)
+	sc := bufio.NewScanner(bytes.NewReader(data))
+	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
+	for sc.Scan() {
+		line := sc.Text()
+		switch {
+		case strings.TrimSpace(line) == sectionTitle:
+			inside, present = true, true
+			continue
+		case inside && strings.HasPrefix(line, "## "):
+			inside = false
+		}
+		if !inside {
+			continue
+		}
+		m := rowRe.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		r := row{id: m[1]}
+		for _, c := range codeRe.FindAllStringSubmatch(m[2], -1) {
+			if testNameRe.MatchString(c[1]) {
+				r.tests = append(r.tests, c[1])
+			}
+		}
+		if other := strings.TrimSpace(m[3]); other != "—" && other != "-" {
+			r.otherwise = other
+		}
+		rows = append(rows, r)
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("реестр: %w", err)
+	}
+	if !present {
+		return nil, errors.New("в реестре нет раздела «" + strings.TrimPrefix(sectionTitle, "## ") + "»")
+	}
+	return rows, nil
+}
+
+// listTests — тесты верхнего уровня всех пакетов модуля со всеми тегами
+// тестов, как их перечисляет go test -list.
+func listTests() (map[string]bool, error) {
+	cmd := exec.Command("go", "test", "-tags", testTags, "-list", "^(Test|Fuzz|Example|Benchmark)", "./...")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("go test -list: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return parseList(out), nil
+}
+
+// parseList выбирает из вывода go test -list имена тестов: строки «ok …» и
+// «? … [no test files]» именами не являются.
+func parseList(out []byte) map[string]bool {
+	listed := map[string]bool{}
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	for sc.Scan() {
+		if name := strings.TrimSpace(sc.Text()); testNameRe.MatchString(name) {
+			listed[name] = true
+		}
+	}
+	return listed
+}
