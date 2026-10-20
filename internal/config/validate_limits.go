@@ -1,7 +1,16 @@
 package config
 
-// Проверки [limits] и поарендных лимитов. Диапазоны и знаки лимитов — шаг 22
-// (П8-02); здесь пока только потолки: размера тела и длины списка каналов.
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// Знаки и диапазоны чисел и длительностей конфигурации (П8-02, П11-09). Ноль
+// и отрицательное значение — не «без предела», а ошибка: max_payload = 0
+// молча выключал предел размера тела, нулевой message_ttl делал каждое
+// сообщение эфемерным, а нулевой срок в драйвере подменялся умолчанием.
 
 // maxPayloadCeiling — потолок limits.max_payload (П5-13). Тело запроса
 // становится телом сообщения, а сообщение — строкой хранилища, и у каждого
@@ -19,32 +28,118 @@ const maxPayloadCeiling = 16 << 20
 // контрактного набора Presence: драйвер обязан принимать список такой длины.
 const MaxChannelsPerListCeiling = 1000
 
-// checkPayloadCeiling проверяет потолок размера тела — и общий, и поарендный:
-// арендатор с собственным max_payload пишет в то же хранилище.
-func (c Config) checkPayloadCeiling(add reporter) {
-	if c.Limits.MaxPayload > maxPayloadCeiling {
-		add("limits.max_payload = %d больше потолка %d (16 МиБ): сообщение такого размера не примет хранилище (П5-13)",
-			c.Limits.MaxPayload, maxPayloadCeiling)
+// instanceSuffixGrammar — допустимый server.instance_suffix: суффикс входит в
+// uid процесса, а uid — в /server-stat/, в ключи Redis и в строку таблицы
+// процессов (ADR-0019), и пробел, «/» или перевод строки там неуместны.
+var instanceSuffixGrammar = regexp.MustCompile(`^[A-Za-z0-9._-]{0,32}$`)
+
+// checkServer проверяет секцию [server].
+func (c Config) checkServer(add reporter) {
+	s := c.Server
+	if !instanceSuffixGrammar.MatchString(s.InstanceSuffix) {
+		add("server.instance_suffix = %q: допустимы латинские буквы, цифры, «.», «_» и «-», не длиннее 32 символов — "+
+			"суффикс входит в uid процесса (ADR-0019)", s.InstanceSuffix)
+	}
+	positive(add, "server.read_header_timeout", s.ReadHeaderTimeout)
+	positive(add, "server.idle_timeout", s.IdleTimeout)
+	positive(add, "server.shutdown_timeout", s.ShutdownTimeout)
+	if s.ShutdownDelay < 0 {
+		add("server.shutdown_delay = %s: пауза не бывает отрицательной", s.ShutdownDelay)
+	}
+	if s.MaxHeaderBytes <= 0 {
+		add("server.max_header_bytes = %d: предел заголовков обязан быть больше нуля", s.MaxHeaderBytes)
+	}
+	// Интервал читает только цикл перечитывания таблицы арендаторов, а
+	// time.NewTicker с неположительным периодом паникует (П8-01).
+	if c.Tenants.Source != TenantSourceConfig && c.Tenants.ReloadInterval <= 0 {
+		add("tenants.reload_interval = %s при tenants.source = %q: период опроса таблицы арендаторов обязан быть больше нуля",
+			c.Tenants.ReloadInterval, c.Tenants.Source)
+	}
+}
+
+// checkLimits проверяет общие [limits] и лимиты каждого арендатора — уже
+// унаследованные, то есть те, с которыми арендатор будет работать. Нарушение,
+// унаследованное от общей секции, у арендатора не повторяется: чинить его
+// надо в [limits], и тот же текст N раз ничего не добавил бы.
+func (c Config) checkLimits(add reporter) {
+	global := limitProblems("limits", c.Limits)
+	inherited := map[string]bool{}
+	for _, p := range global {
+		add("%s", p)
+		inherited[strings.TrimPrefix(p, "limits")] = true
 	}
 	for i, t := range c.TenantList {
-		if t.Limits.MaxPayload > maxPayloadCeiling {
-			add("tenant[%d].limits.max_payload = %d больше потолка %d (16 МиБ): сообщение такого размера не примет хранилище (П5-13)",
-				i, t.Limits.MaxPayload, maxPayloadCeiling)
+		section := fmt.Sprintf("tenant[%d].limits", i)
+		for _, p := range limitProblems(section, t.Limits) {
+			if !inherited[strings.TrimPrefix(p, section)] {
+				add("%s", p)
+			}
 		}
 	}
 }
 
-// checkChannelsCeiling проверяет потолок длины списка каналов — и общий, и
-// поарендный: подписка арендатора отмечает присутствие тем же драйвером.
-func (c Config) checkChannelsCeiling(add reporter) {
-	if c.Limits.MaxChannelsPerRequest > MaxChannelsPerListCeiling {
-		add("limits.max_channels_per_request = %d больше потолка %d: подписку такой длины не отметит в присутствии SQL-драйвер (П3-12)",
-			c.Limits.MaxChannelsPerRequest, MaxChannelsPerListCeiling)
+// limitProblems проверяет один набор лимитов. Сроки, считаемые в протоколе
+// целыми секундами, — не меньше секунды: срок в полсекунды превращался в ноль
+// секунд, а потолок expiry в ноль секунд не ограничивал бы ничего.
+func limitProblems(section string, l Limits) []string {
+	var problems []string
+	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	key := func(name string) string { return section + "." + name }
+
+	switch {
+	case l.MaxPayload <= 0:
+		add("%s = %d: предел тела обязан быть больше нуля — ноль не означает «без предела»", key("max_payload"), l.MaxPayload)
+	case l.MaxPayload > maxPayloadCeiling:
+		add("%s = %d больше потолка %d (16 МиБ): сообщение такого размера не примет хранилище (П5-13)",
+			key("max_payload"), l.MaxPayload, maxPayloadCeiling)
 	}
-	for i, t := range c.TenantList {
-		if t.Limits.MaxChannelsPerRequest > MaxChannelsPerListCeiling {
-			add("tenant[%d].limits.max_channels_per_request = %d больше потолка %d: подписку такой длины не отметит в присутствии SQL-драйвер (П3-12)",
-				i, t.Limits.MaxChannelsPerRequest, MaxChannelsPerListCeiling)
+	if l.MaxMessagesPerRequest <= 0 {
+		add("%s = %d: предел обязан быть больше нуля — иначе отвергалась бы любая публикация",
+			key("max_messages_per_request"), l.MaxMessagesPerRequest)
+	}
+	switch {
+	case l.MaxChannelsPerRequest <= 0:
+		add("%s = %d: предел обязан быть больше нуля — иначе отвергались бы любая публикация и подписка",
+			key("max_channels_per_request"), l.MaxChannelsPerRequest)
+	case l.MaxChannelsPerRequest > MaxChannelsPerListCeiling:
+		add("%s = %d больше потолка %d: подписку такой длины не отметит в присутствии SQL-драйвер (П3-12)",
+			key("max_channels_per_request"), l.MaxChannelsPerRequest, MaxChannelsPerListCeiling)
+	}
+	if l.MaxConnPerChannel <= 0 {
+		add("%s = %d: предел обязан быть больше нуля — иначе каждое новое соединение вытесняло бы предыдущее",
+			key("max_conn_per_channel"), l.MaxConnPerChannel)
+	}
+	atLeastSecond(add, key("message_ttl"), l.MessageTTL)
+	atLeastSecond(add, key("channel_ttl"), l.ChannelTTL)
+	atLeastSecond(add, key("online_ttl"), l.OnlineTTL)
+	// Ноль онлайн-добавки драйверы присутствия подменяли бы умолчанием в 10 с.
+	positive(add, key("online_delta"), l.OnlineDelta)
+	for _, r := range []struct {
+		name  string
+		value int
+	}{
+		{"rate_limit_pub_rps", l.RateLimitPubRPS},
+		{"rate_limit_pub_burst", l.RateLimitPubBurst},
+		{"rate_limit_sub_rps", l.RateLimitSubRPS},
+		{"rate_limit_sub_burst", l.RateLimitSubBurst},
+	} {
+		// Ноль порога — умолчание ограничителя (FR-36), отрицательное
+		// значение — опечатка.
+		if r.value < 0 {
+			add("%s = %d: порог частоты не бывает отрицательным", key(r.name), r.value)
 		}
+	}
+	return problems
+}
+
+func positive(add reporter, key string, d Duration) {
+	if d <= 0 {
+		add("%s = %s: длительность обязана быть больше нуля", key, d)
+	}
+}
+
+func atLeastSecond(add reporter, key string, d Duration) {
+	if d < Duration(time.Second) {
+		add("%s = %s: срок не меньше секунды — в протоколе он считается целыми секундами", key, d)
 	}
 }

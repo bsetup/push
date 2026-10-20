@@ -79,9 +79,9 @@ func DefaultFromConfig(cfg config.Config) Default {
 
 // Reload перечитывает все источники и атомарно подменяет снимок; при любой
 // ошибке прежний снимок остаётся действующим. Правила отбраковки повторяют
-// валидатор конфига (docs/configuration.md §7), но применяются к союзу всех
-// источников: конфиг и БД по отдельности могут быть корректны и всё равно
-// конфликтовать между собой.
+// валидатор конфига (docs/configuration.md §7) — правила id и ключа берутся из
+// него же, — но применяются к союзу всех источников: конфиг и БД по
+// отдельности могут быть корректны и всё равно конфликтовать между собой.
 func (r *Registry) Reload(ctx context.Context) error {
 	var loaded []Tenant
 	for _, src := range r.sources {
@@ -117,15 +117,16 @@ func (r *Registry) build(loaded []Tenant) (*snapshot, error) {
 
 	for i := range loaded {
 		t := &loaded[i]
-		if t.ID == "" {
-			return nil, fmt.Errorf("арендатор №%d: пустой id (FR-43)", i+1)
+		if err := config.CheckTenantID(t.ID); err != nil {
+			return nil, fmt.Errorf("арендатор №%d (id = %q): %w (FR-43)", i+1, t.ID, err)
 		}
 		if seen[t.ID] {
 			return nil, fmt.Errorf("арендатор %q объявлен дважды: нарушает изоляцию по tenant_id (FR-43)", t.ID)
 		}
 		seen[t.ID] = true
-		if t.Key.Empty() {
-			return nil, fmt.Errorf("арендатор %q: пустой ключ подписи (ADR-0006)", t.ID)
+		// Текст отказа ключа не цитирует: секретом является только он (NFR-22).
+		if err := config.CheckSigningKey(string(t.Key)); err != nil {
+			return nil, fmt.Errorf("арендатор %q: %w (ADR-0006)", t.ID, err)
 		}
 
 		if t.Algo == "" {
@@ -146,7 +147,7 @@ func (r *Registry) build(loaded []Tenant) (*snapshot, error) {
 			snap.byClientID[t.ClientID] = t
 		}
 		for _, h := range t.Hosts {
-			if h == "" {
+			if strings.TrimSpace(h) == "" {
 				return nil, fmt.Errorf("арендатор %q: пустая запись в hosts", t.ID)
 			}
 			lower := strings.ToLower(h)

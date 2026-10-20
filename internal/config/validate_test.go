@@ -184,7 +184,6 @@ func TestValidateRejects(t *testing.T) {
 // молча выключает предел размера тела, а нулевой message_ttl делает каждое
 // сообщение эфемерным (П8-02, П11-09).
 func TestNonPositiveLimitsAreRejected(t *testing.T) {
-	t.Skip("шаг 22: П8-02")
 	cases := map[string]string{
 		"max_payload = 0":               "max_payload = 0",
 		"max_messages_per_request = -5": "max_messages_per_request = -5",
@@ -336,14 +335,18 @@ func TestValidateWarns(t *testing.T) {
 }
 
 // Пресеты из поставки обязаны проходить валидацию, когда ключ подписи задан:
-// они попадают в DEB-пакет и в документацию как готовые к употреблению.
+// они попадают в DEB-пакет и в документацию как готовые к употреблению. Файлы
+// TLS пресета cluster — файлы эксплуатанта: их подставляет окружение, как
+// подставил бы и он сам.
 func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
+	cert, key := tlsPair(t)
 	for _, name := range []string{"standalone", "single", "cluster", "bitrix-env", "dev"} {
 		t.Run(name, func(t *testing.T) {
 			src, err := os.ReadFile("../../configs/" + name + ".toml")
 			require.NoError(t, err)
 
-			cfg, _, err := Parse(src, env("BSPUSH_SECURITY_KEY", "supplied-by-operator"))
+			cfg, _, err := Parse(src, env("BSPUSH_SECURITY_KEY", "supplied-by-operator",
+				"BSPUSH_LISTENER_0_TLS_CERT_FILE", cert, "BSPUSH_LISTENER_0_TLS_KEY_FILE", key))
 
 			require.NoErrorf(t, err, "пресет configs/%s.toml обязан быть валидным при заданном ключе", name)
 			assert.NotEmptyf(t, cfg.Listeners, "пресет обязан объявлять хотя бы один слушатель")

@@ -176,3 +176,20 @@ func TestEnvRejectsMalformedDuration(t *testing.T) {
 	require.Errorf(t, err, "неразбираемая длительность обязана отклоняться")
 	assert.Containsf(t, err.Error(), "BSPUSH_LIMITS_ONLINE_TTL", "ошибка обязана называть переменную: %v", err)
 }
+
+// Слушатели по умолчанию подставляются до окружения: BSPUSH_LISTENER_<n>_*
+// действует и на конфигурацию без [[listener]] в файле (П8-08). До шага 22
+// умолчание подставлялось после окружения, и переменная молча пропадала.
+func TestEnvOverridesDefaultListeners(t *testing.T) {
+	cfg, _, err := Parse([]byte(minimalSrc), env(
+		"BSPUSH_LISTENER_0_ADDRESS", "127.0.0.1:18080",
+		"BSPUSH_LISTENER_1_ROUTES", "pub,stat",
+	))
+	require.NoError(t, err)
+
+	require.Lenf(t, cfg.Listeners, 2, "умолчание — пара слушателей: %+v", cfg.Listeners)
+	assert.Equalf(t, "127.0.0.1:18080", cfg.Listeners[0].Address, "адрес подписки из окружения")
+	assert.Equalf(t, []string{"sub"}, cfg.Listeners[0].Routes, "маршруты подписки — умолчание")
+	assert.Equalf(t, "127.0.0.1:9010", cfg.Listeners[1].Address, "адрес доверенных маршрутов — умолчание")
+	assert.Equalf(t, []string{"pub", "stat"}, cfg.Listeners[1].Routes, "маршруты второго слушателя из окружения")
+}

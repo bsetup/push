@@ -8,34 +8,50 @@ import (
 )
 
 // Parse — тестируемое ядро разбора: принимает содержимое TOML-файла и функцию
-// доступа к окружению, ничего не читая из процесса. Возвращает конфигурацию,
-// список предупреждений валидатора и ошибку, если конфигурация неработоспособна.
+// доступа к окружению. Возвращает конфигурацию, список предупреждений
+// валидатора и ошибку, если конфигурация неработоспособна. Из файловой
+// системы читаются только файлы TLS, названные конфигурацией: нечитаемый
+// сертификат — неработоспособная конфигурация, и узнать об этом обязан уже
+// config (FR-49), а не первый старт serve.
 //
 // Порядок наложения слоёв (docs/configuration.md §6): умолчания схемы →
-// умолчания пресета режима → значения файла → переменные окружения.
+// умолчания пресета режима → значения файла → переменные окружения. Лимиты
+// арендатора собираются последними — из итоговых общих [limits] после
+// окружения и собственных ключей арендатора из файла и окружения (FR-44).
 func Parse(src []byte, getenv func(string) (string, bool)) (Config, []string, error) {
-	cfg, md, err := decode(src)
+	cfg, own, err := decode(src)
 	if err != nil {
 		return Config{}, nil, err
+	}
+
+	// Слушатели по умолчанию подставляются до окружения: иначе
+	// BSPUSH_LISTENER_0_ADDRESS не действовал бы на конфигурацию без
+	// [[listener]] в файле — переопределять было бы ещё нечего (П8-08).
+	if len(cfg.Listeners) == 0 {
+		cfg.Listeners = defaultListeners()
 	}
 
 	if envErr := applyEnv(&cfg, getenv); envErr != nil {
 		return Config{}, nil, envErr
 	}
-	applyModePreset(&cfg, md, getenv)
+	applyModePreset(&cfg, own.md, getenv)
 
-	if len(cfg.Listeners) == 0 {
-		cfg.Listeners = defaultListeners()
+	problems, envErr := inheritTenantLimits(&cfg, own.limits, getenv)
+	if envErr != nil {
+		return Config{}, nil, envErr
 	}
 
-	warnings, err := cfg.validate()
+	warnings, err := cfg.validate(problems)
 	if err != nil {
 		return Config{}, warnings, err
 	}
 	return cfg, warnings, nil
 }
 
-// Load читает файл по пути и разбирает его с окружением процесса.
+// Load читает файл по пути и разбирает его с окружением процесса. Кроме
+// предупреждений валидатора возвращает и предупреждения о переменных BSPUSH_,
+// которые не соответствуют ни одному ключу: опечатка в имени переменной иначе
+// молча не действовала бы (П8-07).
 func Load(path string) (Config, []string, error) {
 	// Путь приходит из флага -config, то есть от оператора, запускающего
 	// демон: прочитать названный им файл — это и есть назначение функции,
@@ -44,7 +60,11 @@ func Load(path string) (Config, []string, error) {
 	if err != nil {
 		return Config{}, nil, fmt.Errorf("чтение конфигурации: %w", err)
 	}
-	return Parse(src, os.LookupEnv)
+	cfg, warnings, err := Parse(src, os.LookupEnv)
+	if err != nil {
+		return Config{}, warnings, err
+	}
+	return cfg, append(warnings, unknownEnv(cfg, os.Environ())...), nil
 }
 
 // applyModePreset подставляет драйверы по режиму — но только тем трём ключам,
@@ -72,38 +92,59 @@ func applyModePreset(cfg *Config, md toml.MetaData, getenv func(string) (string,
 	set(&cfg.Presence.Name, "presence", preset.Presence)
 }
 
-// decode разбирает TOML в два прохода. Первый узнаёт общие [limits] и число
-// арендаторов, второй — раскладывает файл поверх конфигурации, где лимиты
-// каждого арендатора уже заполнены общими, а enabled выставлен в true.
-//
-// Два прохода нужны потому, что для массива таблиц метаданные не различают
-// элементы по индексу (ключ приходит как "tenant.limits.max_payload" без
-// номера), и по ним нельзя понять, задал ли конкретный арендатор конкретный
-// лимит. Зато декодер переиспользует уже существующие элементы среза, поэтому
-// предзаполнение работает как наследование: не встреченное в файле поле
-// сохраняет предзаполненное значение.
-func decode(src []byte) (Config, toml.MetaData, error) {
-	first := defaults()
-	if _, err := toml.Decode(string(src), &first); err != nil {
-		return Config{}, toml.MetaData{}, fmt.Errorf("разбор TOML: %w", err)
-	}
+// fileFacts — то, что разбор файла знает помимо значений: метаданные TOML и
+// ключи лимитов, названные каждым арендатором.
+type fileFacts struct {
+	md toml.MetaData
+	// limits[i] — ключи tenant[i].limits, записанные в файле.
+	limits []map[string]bool
+}
 
+// decode разбирает TOML поверх умолчаний схемы. Ключи лимитов, названные
+// арендатором, узнаются вторым разбором в карты: метаданные TOML для массива
+// таблиц элементы по индексу не различают (ключ приходит как
+// "tenant.limits.max_payload" без номера), а наследование обязано знать, что
+// именно задал каждый арендатор, — иначе явное значение не отличить от
+// унаследованного (FR-44).
+func decode(src []byte) (Config, fileFacts, error) {
 	cfg := defaults()
-	cfg.Limits = first.Limits
-	cfg.TenantList = make([]Tenant, len(first.TenantList))
-	for i := range cfg.TenantList {
-		cfg.TenantList[i] = Tenant{Enabled: true, Limits: first.Limits}
+	var first struct {
+		Tenant []struct{} `toml:"tenant"`
 	}
-	cfg.Limits = defaults().Limits
+	if _, err := toml.Decode(string(src), &first); err != nil {
+		return Config{}, fileFacts{}, fmt.Errorf("разбор TOML: %w", err)
+	}
+	cfg.TenantList = make([]Tenant, len(first.Tenant))
+	for i := range cfg.TenantList {
+		cfg.TenantList[i] = Tenant{Enabled: true}
+	}
 
 	md, err := toml.Decode(string(src), &cfg)
 	if err != nil {
-		return Config{}, toml.MetaData{}, fmt.Errorf("разбор TOML: %w", err)
+		return Config{}, fileFacts{}, fmt.Errorf("разбор TOML: %w", err)
 	}
 	if undecoded := md.Undecoded(); len(undecoded) > 0 {
-		return Config{}, toml.MetaData{}, fmt.Errorf("неизвестные ключи в конфигурации: %s", joinKeys(undecoded))
+		return Config{}, fileFacts{}, fmt.Errorf("неизвестные ключи в конфигурации: %s", joinKeys(undecoded))
 	}
-	return cfg, md, nil
+
+	var named struct {
+		Tenant []struct {
+			Limits map[string]any `toml:"limits"`
+		} `toml:"tenant"`
+	}
+	if _, err := toml.Decode(string(src), &named); err != nil {
+		return Config{}, fileFacts{}, fmt.Errorf("разбор TOML: %w", err)
+	}
+	facts := fileFacts{md: md, limits: make([]map[string]bool, len(cfg.TenantList))}
+	for i := range facts.limits {
+		facts.limits[i] = map[string]bool{}
+		if i < len(named.Tenant) {
+			for key := range named.Tenant[i].Limits {
+				facts.limits[i][key] = true
+			}
+		}
+	}
+	return cfg, facts, nil
 }
 
 func joinKeys(keys []toml.Key) string {

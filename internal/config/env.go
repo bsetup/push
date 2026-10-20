@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -10,7 +11,7 @@ import (
 // пути в верхнем регистре через подчёркивание. Элемент массива таблиц
 // адресуется индексом на месте имени массива (docs/configuration.md §6).
 func envName(path ...string) string {
-	return "BSPUSH_" + strings.ToUpper(strings.Join(path, "_"))
+	return envPrefix + strings.ToUpper(strings.Join(path, "_"))
 }
 
 // bxSecurityKeyEnv — алиас ключа подписи, который выставляет bitrix-env. Он
@@ -21,6 +22,13 @@ const bxSecurityKeyEnv = "BX_PUSH_SECURITY_KEY"
 type binding struct {
 	name string
 	set  func(string) error
+}
+
+// limitBinding — привязка ключа лимитов вместе с его именем в секции: по нему
+// наследование узнаёт, какой ключ арендатор задал сам.
+type limitBinding struct {
+	binding
+	key string
 }
 
 func str(dst *string) func(string) error {
@@ -73,7 +81,8 @@ func list(dst *[]string) func(string) error {
 
 // applyEnv накладывает переопределения из окружения — слой 4 приоритета.
 // Ошибка разбора значения возвращается наверх: молча подставленный ноль
-// означал бы, например, нулевой лимит размера тела.
+// означал бы, например, нулевой лимит размера тела. Лимиты арендаторов здесь
+// не трогаются: их собирает наследование уже после общих (inherit.go).
 func applyEnv(cfg *Config, getenv func(string) (string, bool)) error {
 	// Алиас bitrix-env лежит между файлом и BSPUSH_-слоем, поэтому
 	// применяется до общего списка привязок.
@@ -130,11 +139,14 @@ func bindings(c *Config) []binding {
 	bs = append(bs, driverBindings(&c.Store, "store")...)
 	bs = append(bs, driverBindings(&c.Bus, "bus")...)
 	bs = append(bs, driverBindings(&c.Presence, "presence")...)
-	bs = append(bs, limitBindings(&c.Limits, "limits")...)
+	for _, lb := range limitBindings(&c.Limits, "limits") {
+		bs = append(bs, lb.binding)
+	}
 
 	// Массивы адресуются индексом; добавить элемент через окружение нельзя —
-	// количество слушателей и арендаторов всегда определяет файл, поэтому
-	// перебираются только уже объявленные элементы.
+	// количество слушателей и арендаторов определяет файл (слушатели по
+	// умолчанию к этому моменту уже подставлены), поэтому перебираются только
+	// уже объявленные элементы.
 	for i := range c.Listeners {
 		idx := strconv.Itoa(i)
 		l := &c.Listeners[i]
@@ -158,7 +170,6 @@ func bindings(c *Config) []binding {
 			binding{envName("tenant", idx, "client_id"), str(&tn.ClientID)},
 			binding{envName("tenant", idx, "enabled"), boolean(&tn.Enabled)},
 		)
-		bs = append(bs, limitBindings(&tn.Limits, "tenant", idx, "limits")...)
 	}
 
 	return bs
@@ -177,21 +188,57 @@ func driverBindings(d *Driver, section string) []binding {
 
 // limitBindings переиспользуется для общих [limits] и для поарендных
 // tenant[].limits — набор ключей у них один и тот же (FR-44).
-func limitBindings(l *Limits, prefix ...string) []binding {
-	at := func(key string) string { return envName(append(append([]string{}, prefix...), key)...) }
-	return []binding{
-		{at("max_payload"), integer(&l.MaxPayload)},
-		{at("max_messages_per_request"), integer(&l.MaxMessagesPerRequest)},
-		{at("max_channels_per_request"), integer(&l.MaxChannelsPerRequest)},
-		{at("max_conn_per_channel"), integer(&l.MaxConnPerChannel)},
-		{at("message_ttl"), duration(&l.MessageTTL)},
-		{at("channel_ttl"), duration(&l.ChannelTTL)},
-		{at("online_ttl"), duration(&l.OnlineTTL)},
-		{at("online_delta"), duration(&l.OnlineDelta)},
-		{at("rate_limit_enabled"), boolean(&l.RateLimitEnabled)},
-		{at("rate_limit_pub_rps"), integer(&l.RateLimitPubRPS)},
-		{at("rate_limit_pub_burst"), integer(&l.RateLimitPubBurst)},
-		{at("rate_limit_sub_rps"), integer(&l.RateLimitSubRPS)},
-		{at("rate_limit_sub_burst"), integer(&l.RateLimitSubBurst)},
+func limitBindings(l *Limits, prefix ...string) []limitBinding {
+	at := func(key string, set func(string) error) limitBinding {
+		return limitBinding{binding{envName(append(append([]string{}, prefix...), key)...), set}, key}
 	}
+	return []limitBinding{
+		at("max_payload", integer(&l.MaxPayload)),
+		at("max_messages_per_request", integer(&l.MaxMessagesPerRequest)),
+		at("max_channels_per_request", integer(&l.MaxChannelsPerRequest)),
+		at("max_conn_per_channel", integer(&l.MaxConnPerChannel)),
+		at("message_ttl", duration(&l.MessageTTL)),
+		at("channel_ttl", duration(&l.ChannelTTL)),
+		at("online_ttl", duration(&l.OnlineTTL)),
+		at("online_delta", duration(&l.OnlineDelta)),
+		at("rate_limit_enabled", boolean(&l.RateLimitEnabled)),
+		at("rate_limit_pub_rps", integer(&l.RateLimitPubRPS)),
+		at("rate_limit_pub_burst", integer(&l.RateLimitPubBurst)),
+		at("rate_limit_sub_rps", integer(&l.RateLimitSubRPS)),
+		at("rate_limit_sub_burst", integer(&l.RateLimitSubBurst)),
+	}
+}
+
+// envPrefix — префикс переменных окружения конфигурации.
+const envPrefix = "BSPUSH_"
+
+// unknownEnv возвращает предупреждения о переменных BSPUSH_, которые не
+// соответствуют ни одному ключу итоговой конфигурации: опечатка в имени или
+// индекс слушателя и арендатора, которого в файле нет. Такая переменная не
+// действует, и без предупреждения оператор был бы уверен в обратном (П8-07).
+// Отказом это не сделано: переменные окружения юнита и контейнера общие, и
+// чужая переменная с тем же префиксом не делает конфигурацию
+// неработоспособной.
+func unknownEnv(cfg Config, environ []string) []string {
+	known := map[string]bool{}
+	for _, b := range bindings(&cfg) {
+		known[b.name] = true
+	}
+	for i := range cfg.TenantList {
+		for _, lb := range limitBindings(&cfg.TenantList[i].Limits, "tenant", strconv.Itoa(i), "limits") {
+			known[lb.name] = true
+		}
+	}
+
+	var warnings []string
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(name, envPrefix) && !known[name] {
+			warnings = append(warnings, fmt.Sprintf(
+				"переменная окружения %s не соответствует ни одному ключу конфигурации и не действует: "+
+					"опечатка в имени или индекс [[listener]]/[[tenant]], которого в файле нет (docs/configuration.md §6)", name))
+		}
+	}
+	sort.Strings(warnings)
+	return warnings
 }

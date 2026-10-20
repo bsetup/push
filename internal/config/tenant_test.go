@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -47,9 +48,11 @@ key = "k2"
 	assert.Equalf(t, 2048, b.Limits.MaxPayload, "и остальные общие лимиты тоже")
 }
 
-// Ноль, заданный арендатором явно, обязан пережить наследование: иначе
-// «выключить лимит для этого портала» стало бы невозможно.
-func TestTenantCanOverrideLimitWithZero(t *testing.T) {
+// Ноль, заданный арендатором явно, — ошибка конфигурации, а не «выключить
+// лимит для этого портала»: ядро понимает нулевой лимит арендатора как «не
+// задан» и подставляет общий (FR-44), так что явный ноль молча не действовал
+// бы. До шага 22 разбор такой ноль принимал (П8-02).
+func TestTenantZeroLimitIsRejected(t *testing.T) {
 	src := `
 [store]
 dsn = "/tmp/s.db"
@@ -61,11 +64,11 @@ key = "k"
 [tenant.limits]
 max_conn_per_channel = 0
 `
-	cfg, _, err := Parse([]byte(src), noEnv)
-	require.NoError(t, err)
+	_, _, err := Parse([]byte(src), noEnv)
 
-	assert.Equalf(t, 0, cfg.TenantList[0].Limits.MaxConnPerChannel,
-		"явный ноль арендатора не должен подменяться общим значением")
+	require.Errorf(t, err, "явный ноль лимита арендатора обязан отвергаться")
+	assert.Containsf(t, err.Error(), "tenant[0].limits.max_conn_per_channel = 0",
+		"отказ обязан называть ключ арендатора: %v", err)
 }
 
 // Арендатор включён по умолчанию; выключить его можно только явно.
@@ -115,7 +118,6 @@ max_payload = 1
 // замечает только реестр при старте serve, а config называет конфигурацию
 // корректной (П11-10).
 func TestTenantHostsDifferingOnlyByCaseAreRejected(t *testing.T) {
-	t.Skip("шаг 22: П11-10")
 	src := `
 [store]
 dsn = "x.db"
@@ -136,7 +138,6 @@ hosts = ["a.example"]
 // Пустая строка в hosts арендатора — не хост: на коде до шага 22 config её
 // пропускает, а реестр отвергает при старте (П11-10).
 func TestEmptyTenantHostIsRejected(t *testing.T) {
-	t.Skip("шаг 22: П11-10")
 	src := `
 [store]
 dsn = "x.db"
@@ -148,4 +149,72 @@ hosts = [""]
 	_, _, err := Parse([]byte(src), noEnv)
 
 	require.Errorf(t, err, "пустая запись в hosts обязана отвергаться разбором")
+}
+
+// Идентификатор арендатора становится частью ключей Redis, первичных ключей
+// таблиц и метки метрик: буквы, цифры, «.», «_» и «-», первым — буква или
+// цифра, не длиннее 64 символов. Длиннее 190 каждая запись арендатора на
+// MySQL отказывала бы (П5-14).
+func TestTenantIDGrammarAndLength(t *testing.T) {
+	src := func(id string) []byte {
+		return []byte("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"" + id + "\"\nkey = \"k\"\n")
+	}
+	for _, bad := range []string{" a", "a b", "a/b", "a:b", "-a", ".a", strings.Repeat("x", 65), strings.Repeat("я", 191)} {
+		_, _, err := Parse(src(bad), noEnv)
+		require.Errorf(t, err, "id %q обязан отвергаться", bad)
+		assert.Containsf(t, err.Error(), "tenant[0]: id = ", "отказ обязан называть арендатора: %v", err)
+	}
+	for _, good := range []string{"a", "portal-a", "portal_b.2", "Портал", strings.Repeat("я", 64)} {
+		_, _, err := Parse(src(good), noEnv)
+		require.NoErrorf(t, err, "id %q обязан приниматься: %v", good, err)
+	}
+}
+
+// Ключ подписи из одних пробелов — почти наверняка обрезанная подстановка, а
+// CHANGE-ME… — плейсхолдер шаблона: сервер с таким ключом работал бы с
+// общеизвестным секретом (ADR-0006, П8-10). Пробелы по краям настоящего ключа
+// не трогаются — подпись на стороне PHP их учитывает.
+func TestSigningKeyPlaceholdersAreRejected(t *testing.T) {
+	cases := map[string]struct{ src, want string }{
+		"security.key из пробелов":      {"[security]\nkey = \" \\t \"\n", "security.key: ключ подписи состоит из одних пробелов"},
+		"security.key — плейсхолдер":    {"[security]\nkey = \"CHANGE-ME\"\n", "security.key: ключ подписи — плейсхолдер"},
+		"плейсхолдер в нижнем регистре": {"[security]\nkey = \"change-me-please\"\n", "security.key: ключ подписи — плейсхолдер"},
+		"ключ арендатора — плейсхолдер": {"[[tenant]]\nid = \"a\"\nkey = \"CHANGE-ME-portal-a\"\n",
+			`tenant[0] (id = "a"): key: ключ подписи — плейсхолдер`},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := Parse([]byte("[store]\ndsn = \"x.db\"\n"+c.src), noEnv)
+
+			require.Errorf(t, err, "%s обязан отвергаться", name)
+			assert.Containsf(t, err.Error(), c.want, "отказ обязан называть ключ и причину: %v", err)
+		})
+	}
+
+	cfg, _, err := Parse([]byte("[store]\ndsn = \"x.db\"\n[security]\nkey = \" k \"\n"), noEnv)
+	require.NoErrorf(t, err, "ключ с пробелами по краям — всё ещё ключ")
+	assert.Equalf(t, " k ", cfg.Security.Key, "байты ключа переносятся как есть")
+}
+
+// Хотя бы один арендатор обязан быть включён, когда других источников нет:
+// иначе каждый запрос получал бы 4036 (П8-10). Таблица БД может добавить
+// включённых, поэтому при source = "both" отказа нет.
+func TestAllDisabledTenantsAreRejectedOnlyWithoutDatabase(t *testing.T) {
+	tenants := "[[tenant]]\nid = \"a\"\nkey = \"k\"\nenabled = false\n[[tenant]]\nid = \"b\"\nkey = \"k2\"\nenabled = false\n"
+
+	_, _, err := Parse([]byte("[store]\ndsn = \"x.db\"\n"+tenants), noEnv)
+	require.Errorf(t, err, "одни выключенные арендаторы при source = config обязаны отвергаться")
+	assert.Containsf(t, err.Error(), "ни одного включённого арендатора", "отказ обязан называть причину: %v", err)
+
+	_, _, err = Parse([]byte("[store]\ndsn = \"x.db\"\n[tenants]\nsource = \"both\"\ndsn = \"t.db\"\n"+tenants), noEnv)
+	require.NoErrorf(t, err, "при source = both включённые арендаторы могут прийти из таблицы")
+}
+
+// Запись hosts из одних пробелов — тот же пустой хост: ни один заголовок Host
+// под неё не подпадёт (П11-10).
+func TestBlankTenantHostIsRejected(t *testing.T) {
+	_, _, err := Parse([]byte("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"a\"\nkey = \"k\"\nhosts = [\"  \"]\n"), noEnv)
+
+	require.Errorf(t, err, "пробельная запись hosts обязана отвергаться")
+	assert.Containsf(t, err.Error(), "пустая запись в hosts", "отказ обязан называть причину: %v", err)
 }

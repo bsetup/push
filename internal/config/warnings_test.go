@@ -1,0 +1,99 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func hasWarning(warnings []string, want string) bool {
+	return slices.ContainsFunc(warnings, func(w string) bool { return strings.Contains(w, want) })
+}
+
+// Доверенные pub и stat на адресе, открытом всем сетям, — предупреждение, а
+// не отказ: в контейнере и в топологии bitrix-env слушать шире loopback
+// законно, если сеть закрыта снаружи (NFR-21). sub и rest — недоверенные,
+// предупреждать о них нечего.
+func TestTrustedRoutesOnWildcardAreWarned(t *testing.T) {
+	cases := map[string]struct {
+		address, routes string
+		want            string
+	}{
+		"pub на 0.0.0.0":  {"0.0.0.0:9010", `"pub"`, "listener[0]: маршрут pub на 0.0.0.0:9010 открыт всем сетям"},
+		"stat на [::]":    {"[::]:9010", `"rest","stat"`, "listener[0]: маршрут stat на [::]:9010 открыт всем сетям"},
+		"pub без хоста":   {":9010", `"pub"`, "маршрут pub на :9010 открыт всем сетям"},
+		"sub и rest":      {"0.0.0.0:8080", `"sub","rest"`, ""},
+		"pub на loopback": {"127.0.0.1:9010", `"pub","stat"`, ""},
+		"pub на адресе":   {"10.0.0.5:9010", `"pub","stat"`, ""},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			src := "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"" + c.address +
+				"\"\nroutes=[" + c.routes + "]\n"
+
+			_, warnings, err := Parse([]byte(src), noEnv)
+
+			require.NoErrorf(t, err, "предупреждение старт не блокирует")
+			if c.want == "" {
+				assert.Falsef(t, hasWarning(warnings, "открыт всем сетям"), "%s: предупреждать не о чем: %q", name, warnings)
+				return
+			}
+			assert.Truef(t, hasWarning(warnings, c.want), "ожидалось предупреждение %q, получено: %q", c.want, warnings)
+		})
+	}
+}
+
+// security.key при явных [[tenant]] не действует: неявный default не
+// создаётся (FR-45). При source = "sql" ключ становится default, если таблица
+// пуста, — и предупреждать там не о чем.
+func TestUnusedSecurityKeyIsWarned(t *testing.T) {
+	src := "[store]\ndsn=\"x.db\"\n[security]\nkey=\"k\"\n[[tenant]]\nid=\"a\"\nkey=\"k2\"\n"
+	_, warnings, err := Parse([]byte(src), noEnv)
+	require.NoError(t, err)
+	assert.Truef(t, hasWarning(warnings, "security.key не действует"), "предупреждения: %q", warnings)
+
+	_, warnings, err = Parse([]byte(src+"[tenants]\nsource=\"sql\"\ndsn=\"t.db\"\n"), noEnv)
+	require.NoError(t, err)
+	assert.Falsef(t, hasWarning(warnings, "security.key не действует"),
+		"при source = sql [[tenant]] не читаются, а ключ — default пустой таблицы: %q", warnings)
+}
+
+// source = "sql" значит «вместо [[tenant]]»: арендаторы файла не читаются, и
+// молча это происходить не должно.
+func TestTenantsIgnoredBySQLSourceAreWarned(t *testing.T) {
+	src := "[store]\ndsn=\"x.db\"\n[tenants]\nsource=\"sql\"\ndsn=\"t.db\"\n[[tenant]]\nid=\"a\"\nkey=\"k\"\n"
+
+	_, warnings, err := Parse([]byte(src), noEnv)
+
+	require.NoError(t, err)
+	assert.Truef(t, hasWarning(warnings, `tenants.source = "sql": [[tenant]] из файла не читаются`), "предупреждения: %q", warnings)
+}
+
+// Переменная BSPUSH_, не соответствующая ни одному ключу, не действует — и
+// оператор узнаёт об этом предупреждением, а не по поведению (П8-07). Индекс
+// слушателя за пределами файла — то же самое: переменная не действует.
+func TestLoadWarnsAboutUnknownEnvironmentVariables(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(path, []byte("[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n"+
+		"[[tenant]]\nid=\"a\"\nkey=\"k2\"\n"), 0o600))
+	t.Setenv("BSPUSH_LIMITS_MAX_PAYLAOD", "1")
+	t.Setenv("BSPUSH_LISTENER_5_ADDRESS", "127.0.0.1:1")
+	t.Setenv("BSPUSH_LOG_LEVEL", "debug")
+	t.Setenv("BSPUSH_LISTENER_1_ADDRESS", "127.0.0.1:0")
+	t.Setenv("BSPUSH_TENANT_0_LIMITS_MAX_PAYLOAD", "100")
+
+	cfg, warnings, err := Load(path)
+
+	require.NoError(t, err)
+	assert.Equalf(t, "debug", cfg.Log.Level, "известная переменная действует")
+	assert.Truef(t, hasWarning(warnings, "BSPUSH_LIMITS_MAX_PAYLAOD не соответствует"), "опечатка: %q", warnings)
+	assert.Truef(t, hasWarning(warnings, "BSPUSH_LISTENER_5_ADDRESS не соответствует"), "индекс вне файла: %q", warnings)
+	for _, known := range []string{"BSPUSH_LOG_LEVEL ", "BSPUSH_LISTENER_1_ADDRESS ", "BSPUSH_TENANT_0_LIMITS_MAX_PAYLOAD "} {
+		assert.Falsef(t, hasWarning(warnings, known), "%s — известная переменная: %q", known, warnings)
+	}
+}

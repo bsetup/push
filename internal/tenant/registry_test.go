@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha1" //nolint:gosec // G505: HMAC-SHA1 — алгоритм подписи протокола Bitrix (FR-04), не выбор проекта
 	"encoding/hex"
+	"strings"
 	"sync"
 	"testing"
 
@@ -185,6 +186,23 @@ func TestReloadRejectsBrokenUnion(t *testing.T) {
 		},
 		"пустой host в списке": {
 			NewConfigSource([]config.Tenant{{ID: "x", Key: "k1", Hosts: []string{""}, Enabled: true}}),
+		},
+		// Правила id и ключа — те же, что у валидатора (config.CheckTenantID,
+		// config.CheckSigningKey): строку таблицы БД валидатор не видит.
+		"id с пробелом": {
+			NewConfigSource([]config.Tenant{{ID: "a b", Key: "k1", Enabled: true}}),
+		},
+		"id длиннее предела": {
+			NewConfigSource([]config.Tenant{{ID: strings.Repeat("x", config.MaxTenantIDLength+1), Key: "k1", Enabled: true}}),
+		},
+		"ключ из пробелов": {
+			NewConfigSource([]config.Tenant{{ID: "x", Key: "   ", Enabled: true}}),
+		},
+		"ключ-плейсхолдер": {
+			NewConfigSource([]config.Tenant{{ID: "x", Key: "CHANGE-ME", Enabled: true}}),
+		},
+		"пробельный host в списке": {
+			NewConfigSource([]config.Tenant{{ID: "x", Key: "k1", Hosts: []string{" "}, Enabled: true}}),
 		},
 		"ошибка источника пробрасывается": {
 			NewSQLSource(nil, config.Limits{}),
