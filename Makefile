@@ -225,7 +225,7 @@ package/docker: ## собрать Docker-образ $(IMAGE) под платфо
 	$(DOCKER_BUILD) --load -t $(IMAGE) .
 
 .PHONY: package/oci
-package/oci: ## образ linux/amd64 и linux/arm64 одним архивом OCI в dist/ (без эмуляции, воспроизводимо)
+package/oci: ## образ linux/amd64 и linux/arm64 одним архивом OCI в dist/ (без эмуляции; воспроизводим на холодном кеше)
 	@mkdir -p $(DIST)
 	$(DOCKER_BUILD) --platform $(OCI_PLATFORMS) \
 	  --output type=oci,dest=$(OCI_ARCHIVE),name=$(IMAGE_NAME):$(VERSION),rewrite-timestamp=true .
