@@ -44,7 +44,7 @@ LABEL org.opencontainers.image.title="bsetup-pushd" \
       org.opencontainers.image.base.name="gcr.io/distroless/static-debian13:nonroot"
 
 COPY --from=build /out/bsetup-pushd /usr/bin/bsetup-pushd
-COPY build/package/config/config.toml /etc/bsetup-pushd/config.toml
+COPY build/package/config/docker.toml /etc/bsetup-pushd/config.toml
 COPY LICENSE THIRD_PARTY_LICENSES /usr/share/doc/bsetup-pushd/
 
 # Каталог истории для режимов с store.driver = "sqlite". Владелец задаётся
@@ -54,15 +54,15 @@ COPY LICENSE THIRD_PARTY_LICENSES /usr/share/doc/bsetup-pushd/
 # на каждый docker run без -v остаётся висеть после docker rm.
 COPY --from=build --chown=65532:65532 /out/state /var/lib/bsetup-pushd
 
-# Служебный слушатель и слушатель публикации в контейнере обязаны слушать не
-# loopback: /healthz спрашивает оркестратор снаружи, публикует PHP-бэкенд с
-# другой машины, а loopback контейнера снаружи недоступен. Публикацию
-# закрывает публикация порта: 9010 — только на 127.0.0.1 хоста или во
-# внутреннюю сеть (NFR-21). Переменная сильнее файла (docs/configuration.md
-# §6) и адресует слушатель по индексу — listener[1] конфигурации образа;
-# разрешившиеся адреса всегда печатает bsetup-pushd config.
+# Служебный слушатель в контейнере обязан слушать не loopback: /healthz и
+# /readyz спрашивает оркестратор снаружи, а умолчание конфигурации —
+# 127.0.0.1:9090. Переменная сильнее файла (docs/configuration.md §6) и
+# называет ключ, а не индекс, поэтому действует и на смонтированный конфиг
+# без сюрпризов; разрешившийся адрес всегда печатает bsetup-pushd config.
+# Слушатель публикации открыт во все адреса контейнера конфигурацией образа
+# (build/package/config/docker.toml), а не переменной: адрес слушателя по
+# индексу переписал бы чужой слушатель смонтированного конфига.
 ENV BSPUSH_OBSERVABILITY_ADDRESS=0.0.0.0:9090
-ENV BSPUSH_LISTENER_1_ADDRESS=0.0.0.0:9010
 
 EXPOSE 8080 9010 9090
 

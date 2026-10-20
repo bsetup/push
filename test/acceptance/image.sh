@@ -46,6 +46,28 @@ for f in LICENSE THIRD_PARTY_LICENSES; do
 done
 docker rm -fv "$prefix-files" >/dev/null
 
+echo "== смонтированный конфиг образ не трогает"
+# cluster.toml — pub на 10.0.1.10:9000 вторым слушателем. Переменная
+# адреса слушателя по индексу передвинула бы его на 9010; config печатает
+# разрешившиеся адреса без сети и без биндинга. Файлы приезжают docker cp,
+# а не монтированием: временный каталог macOS в Docker не проброшен.
+here=$(cd "$(dirname "$0")/../.." && pwd)
+mkdir -p "$work/tls"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+  -keyout "$work/tls/privkey.pem" -out "$work/tls/fullchain.pem" >/dev/null 2>&1
+chmod 0644 "$work/tls/privkey.pem"
+docker create --name "$prefix-files" --network none "$image" config -config /etc/bsetup-pushd/config.toml >/dev/null
+docker cp "$here/configs/cluster.toml" "$prefix-files:/etc/bsetup-pushd/config.toml" >/dev/null
+docker cp "$work/tls" "$prefix-files:/etc/bsetup-pushd/tls" >/dev/null
+resolved=$(docker start -a "$prefix-files" 2>&1 || true)
+docker rm -fv "$prefix-files" >/dev/null
+if grep -q '^listener\[1\]: 10.0.1.10:9000 — pub, rest, stat$' <<<"$resolved"; then
+  ok "pub смонтированного cluster.toml остался на 10.0.1.10:9000"
+else
+  fail "pub смонтированного cluster.toml переехал:"; printf '%s\n' "$resolved"
+fi
+if grep -q '^observability: 0.0.0.0:9090$' <<<"$resolved"; then ok "служебный адрес образа — 0.0.0.0:9090"; else fail "служебный адрес образа"; fi
+
 echo "== работающий контейнер"
 docker run -d --name "$prefix" -e BSPUSH_SECURITY_KEY="$key" \
   -p 127.0.0.1::8080 -p 127.0.0.1::9010 -p 127.0.0.1::9090 "$image" >/dev/null

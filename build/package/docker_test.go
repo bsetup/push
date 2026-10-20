@@ -13,7 +13,11 @@ import (
 	"bsetup-push/internal/config"
 )
 
-const dockerfilePath = "Dockerfile"
+const (
+	dockerfilePath = "Dockerfile"
+	// imageConfigSource — конфигурация образа по умолчанию.
+	imageConfigSource = "config/docker.toml"
+)
 
 // dockerfile — инструкции файла без комментариев и пустых строк, в порядке
 // объявления. Продолжения строк (обратный слэш на конце) склеиваются: иначе
@@ -155,25 +159,40 @@ func TestDockerfileShipsLicenses(t *testing.T) {
 		"образ обязан нести лицензию проекта и лицензии вкомпилированных модулей")
 }
 
-// Шаг 17 держит pub конфигурации образа на loopback — внутри контейнера это
-// его собственный loopback, и публикация снаружи была невозможна. Образ
-// открывает слушатель pub во все адреса контейнера, а закрывает его
-// публикация порта на 127.0.0.1 хоста (deployment.md §3.2, NFR-21).
-// Переменная адресует слушатель по индексу, поэтому индекс сверяется с
-// конфигурацией образа.
-func TestDockerfileOpensPublicationInsideTheContainer(t *testing.T) {
-	stage := strings.Join(finalStage(t), "\n")
-	assert.Containsf(t, stage, "ENV BSPUSH_LISTENER_1_ADDRESS=0.0.0.0:9010", "слушатель pub образа — на все адреса контейнера")
-	assert.Containsf(t, stage, "EXPOSE 8080 9010 9090", "образ объявляет порты подписки, публикации и служебный")
+// Шаг 17 держит pub конфигурации пакета на loopback — внутри контейнера это
+// его собственный loopback, и публикация снаружи была невозможна. У образа
+// своя конфигурация по умолчанию: та же, что пресет standalone, но слушатель
+// pub — на все адреса контейнера; закрывает его публикация порта на
+// 127.0.0.1 хоста (deployment.md §3.2, NFR-21). Адрес слушателя по индексу
+// через ENV образ не задаёт: переменная действовала бы и на смонтированный
+// конфиг пользователя — у bitrix-env.toml пересекалась бы с 9010, а pub
+// cluster.toml молча переезжал бы с 9000.
+func TestImageHasItsOwnConfigWithPublicationOpenInsideTheContainer(t *testing.T) {
+	for _, instruction := range dockerfile(t) {
+		assert.Falsef(t, strings.HasPrefix(instruction, "ENV BSPUSH_LISTENER_"),
+			"адрес слушателя по индексу задаёт конфиг образа, а не ENV: %s", instruction)
+	}
+	assert.Containsf(t, strings.Join(finalStage(t), "\n"), "EXPOSE 8080 9010 9090",
+		"образ объявляет порты подписки, публикации и служебный")
 
-	src, err := os.ReadFile(conffileSource)
+	image, err := os.ReadFile(imageConfigSource)
+	require.NoErrorf(t, err, "конфигурация образа обязана лежать в build/package/%s", imageConfigSource)
+	preset, err := os.ReadFile(filepath.Join("..", "..", "configs", "standalone.toml"))
 	require.NoError(t, err)
-	cfg, _, err := config.Parse(src, keyEnv)
+
+	got, _, err := config.Parse(image, keyEnv)
+	require.NoError(t, err, "конфигурация образа с ключом обязана проходить валидацию")
+	want, _, err := config.Parse(preset, keyEnv)
 	require.NoError(t, err)
-	require.Greater(t, len(cfg.Listeners), 1)
-	assert.Equalf(t, []string{"pub", "rest", "stat"}, cfg.Listeners[1].Routes,
-		"listener[1] конфигурации образа — тот, что несёт pub: переменная обязана попадать в него")
-	assert.Equalf(t, "127.0.0.1:9010", cfg.Listeners[1].Address, "порт pub конфигурации образа — 9010")
+	require.Lenf(t, want.Listeners, 2, "пресет standalone — два слушателя")
+	want.Listeners[1].Address = "0.0.0.0:9010"
+	for _, c := range []*config.Config{&got, &want} {
+		if len(c.Security.TrustedProxies) == 0 {
+			c.Security.TrustedProxies = nil
+		}
+	}
+
+	assert.Equalf(t, want, got, "конфигурация образа — пресет standalone с pub на 0.0.0.0:9010 внутри контейнера")
 }
 
 // Финальный слой — distroless/static: в нём нет ни шелла, ни пакетного
@@ -217,8 +236,8 @@ func TestDockerfileKeepsThePackagedPaths(t *testing.T) {
 	}
 
 	assert.Containsf(t, copies, installedBinary, "бинарь в образе обязан лежать по тому же пути, что в пакете: %v", copies)
-	assert.Equalf(t, "build/package/config/"+filepath.Base(installedConfig), copies[installedConfig],
-		"в образ запекается тот же минимальный conffile, что ставит пакет")
+	assert.Equalf(t, "build/package/"+imageConfigSource, copies[installedConfig],
+		"в образ запекается своя конфигурация по умолчанию — по тому же пути, что conffile пакета")
 	assert.Containsf(t, stage, "ENTRYPOINT [\""+installedBinary+"\"]",
 		"ENTRYPOINT обязан быть самим бинарём: так docker run <образ> version работает без обвязки")
 	assert.Containsf(t, stage, "\"serve\", \"-config\", \""+installedConfig+"\"",
