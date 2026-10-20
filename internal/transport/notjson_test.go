@@ -96,3 +96,21 @@ func TestNotJSONWarningIsThinnedPerTenant(t *testing.T) {
 	assert.Lenf(t, notJSONRecords(h), 1,
 		"повторы арендатора в окне прореживаются — и с /rest/, и с текстовой /pub/: записей %d", len(notJSONRecords(h)))
 }
+
+// Текстовая публикация, которую ядро не приняло, — с неразобранным CHANNEL_ID
+// или сверх лимитов, — тоже не оставляет предупреждения FR-23: публиковать
+// нечего, и запись только сбивала бы с толку рядом с записью об отказе. На
+// коде круга исправлений 1 текстовый /pub/ проверял тело раньше разбора
+// получателей.
+func TestRefusedTextPublicationLeavesNoNotJSONWarning(t *testing.T) {
+	h := newFullHarness(t)
+
+	r := post(t, publishTarget("не-канал"), "не json")
+	r.Header.Set("Message-Expiry", "60")
+	require.NoError(t, h.do(r).Body.Close())
+
+	_, refused := h.logs.find("публикация не состоялась")
+	require.Truef(t, refused, "публикация с неразобранным CHANNEL_ID обязана отказывать с записью, лог: %v", h.logs.all())
+	assert.Zerof(t, len(notJSONRecords(h)),
+		"непринятая текстовая публикация не оставляет записи FR-23, а оставила %d", len(notJSONRecords(h)))
+}

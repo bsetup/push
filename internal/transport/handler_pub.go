@@ -52,12 +52,10 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 		rq.log.Warn("публиковать нечего: тело запроса пусто", slog.String("route", config.RoutePub))
 		return nil
 	}
-	if !protocol.ValidLegacyBody(body) {
-		// На байты публикации проверка не влияет: тело подставляется в кадр как
-		// есть (ADR-0017). Её единственное следствие — эта запись (FR-23).
-		s.warnNotJSON(rq, 1)
-	}
-	if err := s.publish(rq, nodeString(body)); err != nil {
+	// На байты публикации проверка JSON не влияет: тело подставляется в кадр
+	// как есть (ADR-0017). Её единственное следствие — запись FR-23, и делает
+	// её publish, когда ядро сообщение приняло.
+	if err := s.publish(rq, nodeString(body), !protocol.ValidLegacyBody(body)); err != nil {
 		publishFailed(rq.log, err)
 	}
 	return nil
@@ -98,7 +96,9 @@ func notJSON(batch *pb.RequestBatch) int {
 // publish собирает батч из одного сообщения и отдаёт его ядру. Тело запроса
 // целиком становится телом сообщения, получатели берутся из query CHANNEL_ID —
 // разбора тела в текстовом режиме нет вовсе (docs/compatibility.md §1.4).
-func (s *Server) publish(rq *request, body string) error {
+// notJSON — тело не разбирается как JSON: предупреждение FR-23 пишется после
+// того, как ядро сообщение приняло, как и у публикации protobuf.
+func (s *Server) publish(rq *request, body string, notJSON bool) error {
 	refs, err := rq.tenant.Verifier().ParseChannelID(rq.http.URL.Query().Get(paramChannelID), false)
 	if err != nil {
 		return err
@@ -112,7 +112,7 @@ func (s *Server) publish(rq *request, body string) error {
 	// публикации.
 	ctx := context.WithoutCancel(rq.http.Context())
 
-	_, err = s.core.Publish(ctx, push.PublishRequest{
+	plan, err := s.core.Prepare(push.PublishRequest{
 		Tenant: rq.tenant,
 		Trust:  rq.trust,
 		Batch: &pb.RequestBatch{Requests: []*pb.Request{{
@@ -125,6 +125,13 @@ func (s *Server) publish(rq *request, body string) error {
 			}},
 		}}},
 	})
+	if err != nil {
+		return err
+	}
+	if notJSON {
+		s.warnNotJSON(rq, 1)
+	}
+	_, err = plan.Run(ctx)
 	return err
 }
 
