@@ -29,7 +29,7 @@ import (
 // обязана держать так же, как мьютекс одного процесса.
 func VisibleAcrossPools(t *testing.T, writers []Store, reader Store, tenant string) {
 	t.Helper()
-	storetest.VisibleAsWhole(t, writers, reader, tenant, RandomRef(t))
+	storetest.VisibleAsWhole(t, writers, reader, tenant)
 }
 
 // PastFreshSecond публикует в канал, пока секунда mid не уйдёт дальше той, с

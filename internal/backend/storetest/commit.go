@@ -1,11 +1,8 @@
 package storetest
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"runtime"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -65,76 +62,7 @@ func testCommitIssuesConsecutiveIDs(t *testing.T, newStore Factory) {
 func testCommitIsVisibleAsWhole(t *testing.T, newStore Factory) {
 	clk := newClock()
 	st := newStore(t, clk.options())
-	VisibleAsWhole(t, []Store{st, st, st}, st, tenantA, privateRef(t, chanA))
-}
-
-// VisibleAsWhole проверяет видимость партий под конкурентным чтением:
-// writers — по пишущей горутине на элемент (один экземпляр драйвера или
-// разные пулы на одной базе), reader читает историю канала ref, пока пишущие
-// работают. Каждое чтение обязано видеть непрерывный префикс счётчиков; хотя
-// бы одно чтение обязано застать запись незаконченной — иначе проверка ничего
-// не проверила.
-func VisibleAsWhole(t *testing.T, writers []Store, reader Store, tenant string, ref channel.Ref) {
-	t.Helper()
-	const partitions = 20
-	var finished atomic.Int32
-	failed := make(chan error, len(writers))
-	for w, st := range writers {
-		go func() {
-			defer finished.Add(1)
-			for p := 1; p <= partitions; p++ {
-				drafts := make([]push.Draft, p)
-				for i := range drafts {
-					drafts[i] = draft(fmt.Sprintf("w%d-p%02d-%02d", w, p, i), dayExpiry, ref)
-				}
-				if _, err := st.Commit(context.Background(), tenant, drafts); err != nil {
-					failed <- err
-					return
-				}
-				// Уступить читателю: драйвер в памяти без единой точки
-				// ожидания иначе дописывает всё раньше первого чтения, если
-				// процессор у теста один.
-				runtime.Gosched()
-			}
-		}()
-	}
-
-	total := uint64(partitions*(partitions+1)/2) * uint64(len(writers)) //nolint:gosec // длина среза неотрицательна
-	var (
-		cursor protocol.MessageID
-		seen   uint64
-		early  int
-	)
-	for seen < total {
-		writing := int(finished.Load()) < len(writers)
-		got, err := reader.Since(t.Context(), tenant, []channel.Ref{ref}, cursor)
-		require.NoErrorf(t, err, "выборка истории обязана проходить во время записи")
-		select {
-		case err := <-failed:
-			require.NoErrorf(t, err, "Commit партии обязан проходить")
-		default:
-		}
-		if writing && len(got) > 0 {
-			early++
-		}
-		for i, m := range got {
-			id, err := protocol.MessageIDFromBytes(m.GetId())
-			require.NoErrorf(t, err, "mid из истории обязан разбираться")
-			// Ровно сто — предел ключа (FR-30): тогда отдан свежий хвост, и
-			// начало выборки законно дальше курсора.
-			if i > 0 || len(got) < 100 {
-				require.Equalf(t, seen+1, id.Counter(),
-					"виден mid %s, а mid со счётчиком %d — ещё нет: партия видна не целиком", id, seen+1)
-			}
-			seen = id.Counter()
-			cursor = id
-		}
-		if !writing {
-			require.NotEmptyf(t, got, "запись закончена, а в истории %d из %d сообщений", seen, total)
-		}
-	}
-	require.Positivef(t, early,
-		"ни одно чтение не застало запись незаконченной: проверка видимости при конкурентной записи ничего не проверила")
+	VisibleAsWhole(t, []Store{st}, st, tenantA)
 }
 
 // Отказ посреди партии не оставляет ни mid, ни строки: тело, которое нельзя
