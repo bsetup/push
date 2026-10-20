@@ -31,14 +31,18 @@ import goredis "github.com/redis/go-redis/v9"
 // вызова в мс; дальше по каждому записываемому сообщению: номер в партии (с
 // нуля), срок в секундах, тело, число индексов и их номера в KEYS.
 //
-// Отвечает парой {секунда, первое значение счётчика}. Числа Lua — double:
-// счётчик точен до 2⁵³ ≈ 9·10¹⁵, и предел шестнадцати цифр (ADR-0020) за этой
-// границей проверяется приближённо.
+// Отвечает парой {секунда, первое значение счётчика шестнадцатью цифрами}.
+// Числа Lua — double, точные лишь до 2⁵³ ≈ 9·10¹⁵, поэтому счётчик скрипт
+// держит двумя половинами по восемь цифр: сложение половин и перенос точны, и
+// предел шестнадцати цифр (ADR-0020) проверяется точно, а первое значение
+// уходит строкой. Сам счётчик приращает HINCRBY — целым на сервере. Счётчик не
+// целого вида («1.5», «1e3» — tonumber их принял бы, а HINCRBY отказал бы уже
+// после записи секунды) — испорченный счётчик, отказ до первой записи.
 const commitSource = `
 local done = redis.call('GET', KEYS[4])
 if done then
 	local at = string.find(done, ':', 1, true)
-	return {tonumber(string.sub(done, 1, at - 1)), tonumber(string.sub(done, at + 1))}
+	return {tonumber(string.sub(done, 1, at - 1)), string.sub(done, at + 1)}
 end
 
 local function refuse(why)
@@ -65,25 +69,37 @@ end
 local n = tonumber(ARGV[6])
 local last = redis.call('HGET', KEYS[1], 's')
 local count = redis.call('HGET', KEYS[1], 'n')
-local sec, base
+local sec, hi, lo
 if not last and not count then
 	-- Свежий счётчик — на секунду вперёд: Redis, очищенный в ту же секунду,
 	-- что и последняя выдача, иначе выдал бы mid меньше уже разосланных
 	-- курсоров (П5-06, FR-32).
-	sec, base = now + 1, 0
+	sec, hi, lo = now + 1, 0, 0
 else
-	sec, base = tonumber(last), tonumber(count)
-	if sec == nil or base == nil then
+	if not last or not count or not string.match(last, '^%d+$') or not string.match(count, '^%d+$')
+		or #last > 10 or #count > 16 then
 		return refuse('счётчик испорчен: s=' .. tostring(last) .. ', n=' .. tostring(count))
 	end
+	local digits = string.rep('0', 16 - #count) .. count
+	sec, hi, lo = tonumber(last), tonumber(string.sub(digits, 1, 8)), tonumber(string.sub(digits, 9, 16))
 	-- Перевод часов назад: секундная часть замирает на предыдущем
 	-- максимуме, монотонность держит счётчик (ADR-0002).
 	if now > sec then
 		sec = now
 	end
 end
-if base + n > 9999999999999999 then
-	return refuse('счётчик исчерпан: ' .. string.format('%d + %d', base, n))
+
+-- counterAt — счётчик + k шестнадцатью цифрами или nil за их пределом.
+local function counterAt(k)
+	local l = lo + k
+	local h = hi + math.floor(l / 100000000)
+	if h >= 100000000 then
+		return nil
+	end
+	return string.format('%08d%08d', h, l % 100000000)
+end
+if n < 1 or n >= 100000000 or not counterAt(n) then
+	return refuse('счётчик исчерпан: ' .. string.format('%08d%08d', hi, lo) .. ' + ' .. tostring(n))
 end
 
 local driverNow = tonumber(ARGV[2])
@@ -95,7 +111,7 @@ local function apply()
 	local touched = {}
 	local at = 8
 	while at <= #ARGV do
-		local mid = string.format('%010d%016d', sec, base + tonumber(ARGV[at]) + 1)
+		local mid = string.format('%010d', sec) .. counterAt(tonumber(ARGV[at]) + 1)
 		local expiresAt = sec + tonumber(ARGV[at + 1])
 		local body = ARGV[4] .. mid .. ARGV[5]
 		redis.call('SET', body, ARGV[at + 2], 'EX', math.max(1, expiresAt - driverNow))
@@ -116,7 +132,7 @@ local function apply()
 		at = at + 4 + k
 		-- [шов теста: обрыв посреди записей]
 	end
-	redis.call('SET', KEYS[4], string.format('%d:%d', sec, base + 1), 'PX', ARGV[7])
+	redis.call('SET', KEYS[4], string.format('%d:', sec) .. counterAt(1), 'PX', ARGV[7])
 end
 
 local ok, err = pcall(apply)
@@ -127,7 +143,7 @@ if not ok then
 	end
 	return redis.error_reply('BSPUSH-REFUSED ' .. why)
 end
-return {sec, base + 1}
+return {sec, counterAt(1)}
 `
 
 // newCommitScript — скрипт партии.

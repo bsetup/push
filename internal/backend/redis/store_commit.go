@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
@@ -40,7 +41,7 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 	if err != nil {
 		return nil, fmt.Errorf("запись партии арендатора %q: %w", tenant, classify(err))
 	}
-	sec, first, err := scriptPair(raw)
+	sec, first, err := scriptAnswer(raw)
 	if err != nil {
 		// Скрипт дошёл до конца, а ответ не разобран: партия записана, но
 		// mid её неизвестны.
@@ -142,21 +143,26 @@ func callToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// scriptPair разбирает ответ скрипта — пару целых. Форма ответа Lua приходит
-// нетипизированной, и молча принять от неё что угодно значило бы выдать mid из
-// нулей.
-func scriptPair(raw any) (first, second int64, err error) {
+// scriptAnswer разбирает ответ скрипта партии: секунду целым и первое значение
+// счётчика строкой цифр — числа Lua не держат шестнадцать цифр точно. Форма
+// ответа Lua приходит нетипизированной, и молча принять от неё что угодно
+// значило бы выдать mid из нулей.
+func scriptAnswer(raw any) (sec, first int64, err error) {
 	pair, ok := raw.([]any)
 	if !ok || len(pair) != 2 {
-		return 0, 0, fmt.Errorf("скрипт вернул %T вместо пары чисел", raw)
+		return 0, 0, fmt.Errorf("скрипт вернул %T вместо пары", raw)
 	}
-	first, ok = pair[0].(int64)
+	sec, ok = pair[0].(int64)
 	if !ok {
 		return 0, 0, fmt.Errorf("скрипт вернул секунду как %T", pair[0])
 	}
-	second, ok = pair[1].(int64)
+	digits, ok := pair[1].(string)
 	if !ok {
 		return 0, 0, fmt.Errorf("скрипт вернул счётчик как %T", pair[1])
 	}
-	return first, second, nil
+	first, err = strconv.ParseInt(digits, 10, 64)
+	if err != nil {
+		return 0, 0, fmt.Errorf("скрипт вернул счётчик %q: %w", digits, err)
+	}
+	return sec, first, nil
 }

@@ -164,3 +164,55 @@ func commitRef(t *testing.T, hexID string) channel.Ref {
 	require.NoErrorf(t, err, "идентификатор канала %q обязан разбираться", hexID)
 	return channel.Ref{Private: id}
 }
+
+// Предел шестнадцати цифр (ADR-0020) у Redis точный: последнее значение
+// счётчика выдаётся, партия за пределом отказывает до первой записи и ничего
+// не пишет. Числа Lua — double, и сравнение в них у этой границы ошибалось:
+// 9999999999999999 — это 1e16, и скрипт писал тела с семнадцатизначным mid.
+func TestCommitIssuesLastCounterValueExactly(t *testing.T) {
+	st := openStress(t, StoreOptions{})
+	raw := rawClient(t)
+	ref := commitRef(t, "aa000000000000000000000000000001")
+	_, err := st.Commit(t.Context(), "portal", []push.Draft{commitDraft("заводит счётчик", ref)})
+	require.NoErrorf(t, err, "первая партия обязана заводить счётчик")
+	require.NoErrorf(t, raw.HSet(t.Context(), st.counterKey("portal"), "n", "9999999999999998").Err(),
+		"счётчик обязан подводиться к пределу")
+
+	_, err = st.Commit(t.Context(), "portal", []push.Draft{commitDraft("a", ref), commitDraft("b", ref)})
+	require.Errorf(t, err, "партия, не помещающаяся в остаток счётчика, обязана отказать")
+	assert.Containsf(t, err.Error(), "BSPUSH-REFUSED", "отказ — до первой записи: %v", err)
+	assert.Falsef(t, errors.Is(err, push.ErrUncertain), "отказ проверки — определённый: %v", err)
+	n, err := raw.HGet(t.Context(), st.counterKey("portal"), "n").Result()
+	require.NoError(t, err)
+	assert.Equalf(t, "9999999999999998", n, "отказавшая партия счётчик не сдвигает")
+
+	last, err := st.Commit(t.Context(), "portal", []push.Draft{commitDraft("последнее", ref)})
+	require.NoErrorf(t, err, "последнее представимое значение счётчика обязано выдаваться")
+	assert.Equalf(t, uint64(9999999999999999), last[0].Counter(), "предельное значение — шестнадцать девяток")
+
+	_, err = st.Commit(t.Context(), "portal", []push.Draft{commitDraft("за пределом", ref)})
+	require.Errorf(t, err, "выдача за пределом обязана отказывать")
+	assert.Containsf(t, err.Error(), "BSPUSH-REFUSED", "отказ за пределом — до первой записи: %v", err)
+}
+
+// Счётчик не целого вида — испорченный счётчик: отказ до первой записи, без
+// единого изменения. tonumber Lua принял бы «1.5» и «1e3», а HINCRBY отказал
+// бы на них уже после записи секунды — посреди скрипта.
+func TestCommitRefusesMalformedCounterBeforeWriting(t *testing.T) {
+	for _, bad := range []string{"1.5", "1e3", "-5", " 7"} {
+		t.Run(bad, func(t *testing.T) {
+			st := openStress(t, StoreOptions{KeyPrefix: testPrefix(t)})
+			raw := rawClient(t)
+			key := st.counterKey("portal")
+			require.NoError(t, raw.HSet(t.Context(), key, "s", "1000000000", "n", bad).Err())
+
+			_, err := st.Commit(t.Context(), "portal", []push.Draft{commitDraft("m", commitRef(t, "aa000000000000000000000000000001"))})
+
+			require.Errorf(t, err, "испорченный счётчик %q обязан отказывать", bad)
+			assert.Containsf(t, err.Error(), "BSPUSH-REFUSED", "отказ — до первой записи: %v", err)
+			got, err := raw.HGetAll(t.Context(), key).Result()
+			require.NoError(t, err)
+			assert.Equalf(t, map[string]string{"s": "1000000000", "n": bad}, got, "испорченный счётчик остаётся как был")
+		})
+	}
+}
