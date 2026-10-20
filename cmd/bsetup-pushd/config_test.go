@@ -2,9 +2,18 @@ package main
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
+	"math/big"
 	"net"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -101,4 +110,62 @@ func hold(t *testing.T) string {
 	require.NoErrorf(t, err, "занять адрес для проверки")
 	t.Cleanup(func() { _ = ln.Close() })
 	return ln.Addr().String()
+}
+
+// config печатает адреса, которые процесс займёт: каждый слушатель с его
+// маршрутами и служебный слушатель — после всех слоёв, в том числе
+// окружения (П6-09). Адрес, переопределённый переменной, по файлу не узнать.
+func TestConfigPrintsListenerAddresses(t *testing.T) {
+	cert, key := tlsFiles(t)
+	path := writeConfig(t, fmt.Sprintf(`
+[security]
+key = "k"
+[store]
+driver = "memory"
+[[listener]]
+address = "127.0.0.1:18080"
+routes = ["sub"]
+[listener.tls]
+cert_file = %q
+key_file = %q
+[[listener]]
+address = "127.0.0.1:19010"
+routes = ["pub", "rest", "stat"]
+[observability]
+address = "127.0.0.1:19090"
+`, cert, key))
+	t.Setenv("BSPUSH_LISTENER_1_ADDRESS", "127.0.0.1:19011")
+	var out, errOut bytes.Buffer
+
+	code := run([]string{"config", "-config", path}, &out, &errOut)
+
+	require.Zerof(t, code, "config обязан проходить, stderr: %q", errOut.String())
+	assert.Containsf(t, out.String(), "listener[0]: 127.0.0.1:18080 — sub, TLS\n", "слушатель с TLS: %q", out.String())
+	assert.Containsf(t, out.String(), "listener[1]: 127.0.0.1:19011 — pub, rest, stat\n",
+		"адрес слушателя — из окружения, а не из файла: %q", out.String())
+	assert.Containsf(t, out.String(), "observability: 127.0.0.1:19090\n", "служебный слушатель: %q", out.String())
+
+	path = writeConfig(t, "[security]\nkey = \"k\"\n[store]\ndriver = \"memory\"\n[observability]\naddress = \"\"\n")
+	out.Reset()
+	require.Zero(t, run([]string{"config", "-config", path}, &out, &errOut))
+	assert.Containsf(t, out.String(), "observability: выключен\n", "пустой адрес — служебного слушателя нет: %q", out.String())
+	assert.Containsf(t, out.String(), "listener[0]: 0.0.0.0:8080 — sub\n", "слушатели по умолчанию тоже печатаются: %q", out.String())
+}
+
+// tlsFiles выписывает самоподписанную пару: config проверяет, что она
+// загружается.
+func tlsFiles(t *testing.T) (certFile, keyFile string) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tmpl := x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+	require.NoError(t, err)
+	keyDER, err := x509.MarshalECPrivateKey(priv)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	certFile, keyFile = filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+	require.NoError(t, os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600))
+	require.NoError(t, os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600))
+	return certFile, keyFile
 }

@@ -3,12 +3,11 @@
 // Подкоманды: serve — запуск сервера, inspect — чтение состояния через порты
 // рантайма, config — разбор и валидация конфигурации без открытия сети,
 // version — версия сборки. Их ровно четыре; управления арендаторами из CLI
-// нет (architecture.md §6).
+// нет (architecture.md §6). help и -h — подсказка, а не подкоманда.
 package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +15,14 @@ import (
 	"bsetup-push/internal/app"
 	"bsetup-push/internal/config"
 	"bsetup-push/internal/version"
+)
+
+// Коды выхода. Ошибка в командной строке отличается от отказа: первую чинят
+// в вызове, второй — в конфигурации или окружении.
+const (
+	exitOK    = 0
+	exitFail  = 1
+	exitUsage = 2
 )
 
 func main() {
@@ -27,12 +34,13 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		usage(stderr)
-		return 2
+		return exitUsage
 	}
 	switch args[0] {
+	case "help", "-h", "-help", "--help":
+		return cmdHelp(args[1:], stdout, stderr)
 	case "version":
-		fmt.Fprintln(stdout, version.String())
-		return 0
+		return cmdVersion(args[1:], stdout, stderr)
 	case "config":
 		return cmdConfig(args[1:], stdout, stderr)
 	case "inspect":
@@ -42,7 +50,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	default:
 		fmt.Fprintf(stderr, "неизвестная подкоманда %q\n", args[0])
 		usage(stderr)
-		return 2
+		return exitUsage
 	}
 }
 
@@ -54,36 +62,63 @@ func usage(w io.Writer) {
                             живые процессы, арендаторов (только чтение)
   config   -config <файл>   разобрать и провалидировать конфигурацию без запуска
   version                   показать версию сборки
+
+  bsetup-pushd help <подкоманда>   флаги подкоманды
+
+Коды выхода: 0 — успех или подсказка, 1 — отказ (конфигурация, запуск,
+чтение состояния), 2 — ошибка в командной строке.
 `)
 }
 
-// newFlagSet заводит набор флагов подкоманды с общим для всех -config.
-// Остальные флаги подкоманда добавляет сама — до разбора.
-func newFlagSet(name string, stderr io.Writer) (*flag.FlagSet, *string) {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	return fs, fs.String("config", "", "путь к TOML-файлу конфигурации")
+// cmdHelp печатает подсказку в stdout: о программе целиком или о флагах
+// одной подкоманды. Просьба о подсказке — не ошибка, код выхода нулевой.
+func cmdHelp(args []string, stdout, stderr io.Writer) int {
+	switch len(args) {
+	case 0:
+		usage(stdout)
+		return exitOK
+	case 1:
+		fs := subcommandFlags(args[0], stderr)
+		if fs == nil {
+			fmt.Fprintf(stderr, "help: неизвестная подкоманда %q\n", args[0])
+			usage(stderr)
+			return exitUsage
+		}
+		printFlags(fs, stdout)
+		return exitOK
+	default:
+		fmt.Fprintf(stderr, "help: лишние аргументы: %q\n", args[1:])
+		return exitUsage
+	}
+}
+
+// cmdVersion — NFR-30: версия сборки. Флагов у подкоманды нет, кроме -h.
+func cmdVersion(args []string, stdout, stderr io.Writer) int {
+	if code, ok := parseFlags(versionFlags(stderr), args, stdout, stderr); !ok {
+		return code
+	}
+	fmt.Fprintln(stdout, version.String())
+	return exitOK
 }
 
 // loadConfig разбирает флаги подкоманды и конфигурацию. Предупреждения
 // валидатора печатаются здесь — они обязаны быть видны и в config, и при
 // отказе; при успешном разборе их же получает лог serve.
-func loadConfig(fs *flag.FlagSet, path *string, args []string, stderr io.Writer) (config.Config, []string, bool) {
-	name := fs.Name()
-	if err := fs.Parse(args); err != nil {
-		return config.Config{}, nil, false
+func loadConfig(fs *flagSet, args []string, stdout, stderr io.Writer) (config.Config, []string, int, bool) {
+	if code, ok := parseFlags(fs, args, stdout, stderr); !ok {
+		return config.Config{}, nil, code, false
 	}
-	if *path == "" {
-		fmt.Fprintf(stderr, "%s: не задан -config <файл>\n", name)
-		return config.Config{}, nil, false
+	if *fs.config == "" {
+		fmt.Fprintf(stderr, "%s: не задан -config <файл>\n", fs.Name())
+		return config.Config{}, nil, exitUsage, false
 	}
-	cfg, warnings, err := config.Load(*path)
+	cfg, warnings, err := config.Load(*fs.config)
 	if err != nil {
 		printWarnings(stderr, warnings)
-		fmt.Fprintf(stderr, "%s: %v\n", name, err)
-		return config.Config{}, nil, false
+		fmt.Fprintf(stderr, "%s: %v\n", fs.Name(), err)
+		return config.Config{}, nil, exitFail, false
 	}
-	return cfg, warnings, true
+	return cfg, warnings, exitOK, true
 }
 
 func printWarnings(w io.Writer, warnings []string) {
@@ -95,14 +130,13 @@ func printWarnings(w io.Writer, warnings []string) {
 // cmdServe — то же, что config, плюс запуск: предупреждения уходят в лог
 // внутри app.Run, сигналы и graceful shutdown — там же.
 func cmdServe(args []string, stdout, stderr io.Writer) int {
-	fs, path := newFlagSet("serve", stderr)
-	cfg, warnings, ok := loadConfig(fs, path, args, stderr)
+	cfg, warnings, code, ok := loadConfig(serveFlags(stderr), args, stdout, stderr)
 	if !ok {
-		return 1
+		return code
 	}
 	if err := app.Run(context.Background(), cfg, warnings, stdout); err != nil {
 		fmt.Fprintf(stderr, "serve: %v\n", err)
-		return 1
+		return exitFail
 	}
-	return 0
+	return exitOK
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -153,4 +154,72 @@ func writeConfig(t *testing.T, src string) string {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	require.NoErrorf(t, os.WriteFile(path, []byte(src), 0o600), "запись тестового конфига")
 	return path
+}
+
+// Просьба о подсказке — не ошибка: -h, --help и help завершаются нулём и
+// печатают подсказку в stdout, откуда её читают через less (П8-11). До шага 22
+// -h давал код 1, а help считался неизвестной подкомандой.
+func TestHelpExitsZero(t *testing.T) {
+	path := writeConfig(t, "[security]\nkey = \"k\"\n[store]\ndriver = \"memory\"\n")
+	cases := map[string]struct {
+		args []string
+		want string
+	}{
+		"-h":                {[]string{"-h"}, "использование"},
+		"--help":            {[]string{"--help"}, "использование"},
+		"help":              {[]string{"help"}, "использование"},
+		"help config":       {[]string{"help", "config"}, "bsetup-pushd config [флаги]"},
+		"config -h":         {[]string{"config", "-h"}, "bsetup-pushd config [флаги]"},
+		"inspect -help":     {[]string{"inspect", "-help"}, "-processes"},
+		"serve --help":      {[]string{"serve", "--help"}, "bsetup-pushd serve [флаги]"},
+		"config -config -h": {[]string{"config", "-config", path, "-h"}, "bsetup-pushd config [флаги]"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			var out, errOut bytes.Buffer
+
+			code := run(c.args, &out, &errOut)
+
+			require.Zerof(t, code, "%s обязан завершаться нулём, stderr: %q", name, errOut.String())
+			assert.Containsf(t, out.String(), c.want, "%s печатает подсказку в stdout: %q", name, out.String())
+		})
+	}
+}
+
+// Лишний позиционный аргумент — опечатка, а не то, что можно молча
+// пропустить: «config -config a.toml b.toml» иначе проверял бы только первый
+// файл (П8-11). Отказ — кодом 2, как у неизвестной подкоманды и флага.
+func TestExtraArgumentsAreRefused(t *testing.T) {
+	path := writeConfig(t, "[security]\nkey = \"k\"\n[store]\ndriver = \"memory\"\n")
+	// serve с лишним аргументом, проглоченным молча, запустился бы; хранилище
+	// на месте каталога валит такой запуск сразу, и тест не повисает.
+	broken := writeConfig(t, fmt.Sprintf("[security]\nkey = \"k\"\n[store]\ndsn = %q\n[observability]\naddress = \"\"\n", t.TempDir()))
+	cases := map[string][]string{
+		"version":      {"version", "лишний"},
+		"config":       {"config", "-config", path, "лишний"},
+		"inspect":      {"inspect", "-config", path, "-processes", "лишний"},
+		"serve":        {"serve", "-config", broken, "лишний"},
+		"help":         {"help", "config", "лишний"},
+		"help чего-то": {"help", "лишний"},
+	}
+	for name, args := range cases {
+		t.Run(name, func(t *testing.T) {
+			var out, errOut bytes.Buffer
+
+			code := run(args, &out, &errOut)
+
+			require.Equalf(t, 2, code, "%v обязан отказывать кодом 2, stdout: %q", args, out.String())
+			assert.Containsf(t, errOut.String(), `"лишний"`, "отказ обязан называть лишний аргумент: %q", errOut.String())
+		})
+	}
+}
+
+// Неизвестный флаг — тоже ошибка использования, код 2.
+func TestUnknownFlagIsUsageError(t *testing.T) {
+	var out, errOut bytes.Buffer
+
+	code := run([]string{"config", "-конфиг", "x"}, &out, &errOut)
+
+	require.Equalf(t, 2, code, "неизвестный флаг — код 2, stderr: %q", errOut.String())
+	assert.Containsf(t, errOut.String(), "-конфиг", "отказ обязан называть флаг: %q", errOut.String())
 }

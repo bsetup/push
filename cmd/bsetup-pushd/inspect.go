@@ -14,19 +14,10 @@ import (
 // ничего не изменяет — подкоманд, правящих арендатора или историю, у
 // bsetup-pushd нет вовсе (docs/architecture.md §6).
 func cmdInspect(args []string, stdout, stderr io.Writer) int {
-	fs, path := newFlagSet("inspect", stderr)
 	o := app.InspectOptions{Out: stdout}
-	fs.StringVar(&o.Tenant, "tenant", "", "идентификатор арендатора (обязателен вместе с -channel)")
-	fs.StringVar(&o.Channel, "channel", "", "CHANNEL_ID: privateId[:publicId][.signature], несколько — через /")
-	fs.BoolVar(&o.History, "history", false, "показать хранящиеся сообщения канала")
-	fs.StringVar(&o.Since, "since", "", "курсор докачки: mid, строго после которого показывать историю")
-	fs.BoolVar(&o.Presence, "presence", false, "показать метки присутствия по обеим частям канала")
-	fs.BoolVar(&o.Processes, "processes", false, "показать живые процессы установки")
-	fs.BoolVar(&o.Tenants, "tenants", false, "показать список арендаторов из всех источников")
-
-	cfg, warnings, ok := loadConfig(fs, path, args, stderr)
+	cfg, warnings, code, ok := loadConfig(inspectFlags(stderr, &o), args, stdout, stderr)
 	if !ok {
-		return 1
+		return code
 	}
 	printWarnings(stderr, warnings)
 
@@ -36,7 +27,7 @@ func cmdInspect(args []string, stdout, stderr io.Writer) int {
 
 	if err := app.Inspect(context.Background(), cfg, o); err != nil {
 		fmt.Fprintf(stderr, "inspect: %v\n", err)
-		return 1
+		return exitFail
 	}
-	return 0
+	return exitOK
 }
