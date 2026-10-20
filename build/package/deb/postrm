@@ -20,8 +20,7 @@ case "$1" in
 
   remove)
     # Пакет снимают и ставят обратно — данные остаются на месте. Автозапуск
-    # при этом снимается: юнита в системе больше нет.
-    [ -d /run/systemd/system ] && systemctl disable bsetup-pushd.service || true
+    # снял prerm, пока файл юнита был на месте; systemd узнаёт, что юнита нет.
     [ -d /run/systemd/system ] && systemctl daemon-reload || true
     ;;
 

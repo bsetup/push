@@ -2,12 +2,20 @@
 # /usr/lib/systemd/system/, а не в /lib/systemd/system/: в Debian 13 /lib —
 # симлинк на /usr/lib (слияние /usr, DEP17), и пакеты обязаны класть юниты в
 # канонический путь под /usr. См. docs/deployment.md §2.3.
+#
+# Память процесса здесь не ограничена: размер зависит от машины. Предел
+# задаётся дроп-ином парой MemoryMax и GOMEMLIMIT (docs/deployment.md §2.3);
+# GOMEMLIMIT без MemoryMax только гоняет сборщик мусора впустую.
 
 [Unit]
 Description=bsetup-pushd — push-сервер, совместимый по внешнему интерфейсу с bx-push-server
 Documentation=file:///usr/share/doc/bsetup-pushd/copyright
 After=network-online.target
 Wants=network-online.target
+# Конфигурация, которая не стартует (нет ключа подписи), не перезапускается
+# без конца: пять попыток за минуту — и юнит остаётся в failed.
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -16,13 +24,16 @@ Group=bsetup-pushd
 SyslogIdentifier=bsetup-pushd
 
 EnvironmentFile=-/etc/default/bsetup-pushd
-Environment=GOMEMLIMIT=450MiB
 
 ExecStartPre=/usr/bin/bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 ExecStart=/usr/bin/bsetup-pushd serve -config /etc/bsetup-pushd/config.toml
 
 Restart=always
 RestartSec=2
+# Мягкая остановка укладывается в shutdown_delay + shutdown_timeout (5 с +
+# 30 с по умолчанию, ADR-0042); срок с запасом, чтобы SIGKILL не пришёл
+# посреди рассылки SERVER_RESTART. Подняли shutdown_* — поднимите и его.
+TimeoutStopSec=45
 
 LimitNOFILE=1048576
 
@@ -30,12 +41,35 @@ StateDirectory=bsetup-pushd
 StateDirectoryMode=0750
 LogsDirectory=bsetup-pushd
 LogsDirectoryMode=0750
+UMask=0027
 
+# Песочница: файловая система — только чтение, кроме своих каталогов;
+# привилегий, устройств, ядра и чужих процессов нет. ProcSubset=pid не задан:
+# коллектор процесса Prometheus читает /proc/stat.
 NoNewPrivileges=yes
-PrivateTmp=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
 ProtectSystem=strict
 ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
 ReadWritePaths=/var/lib/bsetup-pushd /var/log/bsetup-pushd
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

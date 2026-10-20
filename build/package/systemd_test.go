@@ -11,9 +11,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"bsetup-push/internal/config"
 )
 
 const (
@@ -154,21 +157,72 @@ func TestUnitRaisesFileDescriptorLimitAboveTenThousandConnections(t *testing.T) 
 		"LimitNOFILE=%d не оставляет запаса над планкой NFR-23 в 10 000 соединений", limit)
 }
 
-// GOMEMLIMIT — мягкий предел кучи: без него сборщик мусора доводит процесс до
-// OOM-killer раньше штатной деградации (ADR-0005), а OOM-kill это SIGKILL без
-// рассылки SERVER_RESTART и без ожидания активных запросов (ADR-0007).
-func TestUnitCapsHeapForTheGarbageCollector(t *testing.T) {
+// П7-05: GOMEMLIMIT — только в паре с MemoryMax. Мягкий предел без жёсткого
+// не защищает от OOM, а под нагрузкой выше него сборщик мусора работает
+// непрерывно: 450MiB юнита шага 15 — около 10 тысяч WebSocket при планке
+// NFR-23 в десять. Пара задаётся дроп-ином по памяти машины
+// (docs/deployment.md §2.3); в пакетном юните нет ни того, ни другого.
+func TestUnitPairsGOMEMLIMITWithMemoryMax(t *testing.T) {
 	u := readUnit(t)
 
-	env := u.values(t, "Service", "Environment")
-
-	var found bool
-	for _, e := range env {
-		if strings.HasPrefix(strings.Trim(e, `"`), "GOMEMLIMIT=") {
-			found = true
+	var limit string
+	for _, e := range u["Service"]["Environment"] {
+		if v, ok := strings.CutPrefix(strings.Trim(e, `"`), "GOMEMLIMIT="); ok {
+			limit = v
 		}
 	}
-	assert.Truef(t, found, "в юните нет Environment=GOMEMLIMIT=…, задано: %v", env)
+	memoryMax := u["Service"]["MemoryMax"]
+
+	assert.Equalf(t, limit == "", len(memoryMax) == 0,
+		"GOMEMLIMIT (%q) задаётся только вместе с MemoryMax (%v): без жёсткого предела мягкий лишь гоняет сборщик", limit, memoryMax)
+	assert.Emptyf(t, limit, "размер памяти зависит от машины — пару задаёт дроп-ин администратора, а не пакет")
+}
+
+// П10-05: без ключа ExecStartPre отказывает, и Restart=always повторял старт
+// без конца — 17 раз за 40 с: умолчание systemd (5 запусков за 10 с) при
+// RestartSec=2 не срабатывает никогда. Предел обязан успевать сработать:
+// StartLimitBurst перезапусков с паузой RestartSec укладываются в
+// StartLimitIntervalSec.
+func TestUnitStopsRestartingAConfigurationThatCannotStart(t *testing.T) {
+	u := readUnit(t)
+
+	interval := seconds(t, u.one(t, "Unit", "StartLimitIntervalSec"))
+	burst, err := strconv.Atoi(u.one(t, "Unit", "StartLimitBurst"))
+	require.NoError(t, err, "StartLimitBurst обязан быть числом")
+	pause := seconds(t, u.one(t, "Service", "RestartSec"))
+
+	assert.Lessf(t, time.Duration(burst)*pause, interval,
+		"%d перезапусков по %v не укладываются в StartLimitIntervalSec=%v — предел не сработает", burst, pause, interval)
+	assert.Equalf(t, 60*time.Second, interval, "StartLimitIntervalSec=60 (бриф шага 25)")
+	assert.Equalf(t, 5, burst, "StartLimitBurst=5 (бриф шага 25)")
+}
+
+// П10-10: срок остановки задан явно и покрывает весь бюджет мягкой остановки
+// конфигурации пакета — shutdown_delay + shutdown_timeout и три последних
+// шага по 250 мс (ADR-0042), — иначе systemd добивает процесс SIGKILL посреди
+// рассылки SERVER_RESTART и ожидания запросов.
+func TestUnitStopTimeoutCoversTheShutdownBudget(t *testing.T) {
+	u := readUnit(t)
+	src, err := os.ReadFile(conffileSource)
+	require.NoError(t, err)
+	cfg, _, err := config.Parse(src, keyEnv)
+	require.NoError(t, err)
+
+	budget := cfg.Server.ShutdownDelay.Duration() + cfg.Server.ShutdownTimeout.Duration() + 3*250*time.Millisecond
+	stop := seconds(t, u.one(t, "Service", "TimeoutStopSec"))
+
+	assert.Greaterf(t, stop, budget, "TimeoutStopSec=%v не покрывает остановку конфигурации пакета (%v)", stop, budget)
+}
+
+// seconds разбирает время юнита: число секунд или длительность Go.
+func seconds(t *testing.T, v string) time.Duration {
+	t.Helper()
+	if n, err := strconv.Atoi(v); err == nil {
+		return time.Duration(n) * time.Second
+	}
+	d, err := time.ParseDuration(v)
+	require.NoErrorf(t, err, "значение %q — не секунды и не длительность", v)
+	return d
 }
 
 func TestUnitRestartsAndComesUpAfterReboot(t *testing.T) {

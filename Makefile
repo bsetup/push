@@ -178,6 +178,24 @@ DEB_FILES = $(foreach d,$(DEB_DISTS),$(foreach a,$(ARCHS),$(DIST)/bsetup-pushd_$
 lint/deb: package/deb ## lintian по пакетам VERSION (нужен Docker): замечание сверх подавленных — отказ
 	bash test/acceptance/lintian.sh $(DEB_FILES)
 
+# Жизненный цикл пакета (П10): два пакета архитектуры этой машины — кандидат и
+# выпуск одной версии, чтобы апгрейд заодно доказывал «~» в версии dpkg, — и
+# харнесс под systemd на каждом дистрибутиве.
+DEB_TEST_ARCH ?= $(shell go env GOARCH)
+DEB_TEST_OLD  := 0.0.1-rc.1
+DEB_TEST_NEW  := 0.0.1
+
+.PHONY: test/deb
+test/deb: ## жизненный цикл .deb под systemd без сети на Debian 12 и 13 (нужен Docker)
+	@$(MAKE) --no-print-directory package/deb VERSION=$(DEB_TEST_OLD) DIST=$(DIST)/deb-test/old ARCHS=$(DEB_TEST_ARCH)
+	@$(MAKE) --no-print-directory package/deb VERSION=$(DEB_TEST_NEW) DIST=$(DIST)/deb-test/new ARCHS=$(DEB_TEST_ARCH)
+	@set -e; for d in $(DEB_DISTS); do \
+	  bash test/acceptance/deb-lifecycle.sh $$d \
+	    $(DIST)/deb-test/old/bsetup-pushd_$$(bash $(DEB_SCRIPT) debversion --version $(DEB_TEST_OLD) --dist $$d)_$(DEB_TEST_ARCH).deb \
+	    $(DIST)/deb-test/new/bsetup-pushd_$$(bash $(DEB_SCRIPT) debversion --version $(DEB_TEST_NEW) --dist $$d)_$(DEB_TEST_ARCH).deb \
+	    $(DEB_TEST_OLD) $(DEB_TEST_NEW); \
+	done
+
 .PHONY: package/docker
 package/docker: ## собрать Docker-образ $(IMAGE)
 	docker build -f build/package/Dockerfile --build-arg VERSION=$(VERSION) -t $(IMAGE) .

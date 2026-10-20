@@ -210,12 +210,20 @@ loopback-only, наружу через nginx не пробрасывается.
 # /usr/lib/systemd/system/, а не в /lib/systemd/system/: в Debian 13 /lib —
 # симлинк на /usr/lib (слияние /usr, DEP17), и пакеты обязаны класть юниты в
 # канонический путь под /usr. См. docs/deployment.md §2.3.
+#
+# Память процесса здесь не ограничена: размер зависит от машины. Предел
+# задаётся дроп-ином парой MemoryMax и GOMEMLIMIT (docs/deployment.md §2.3);
+# GOMEMLIMIT без MemoryMax только гоняет сборщик мусора впустую.
 
 [Unit]
 Description=bsetup-pushd — push-сервер, совместимый по внешнему интерфейсу с bx-push-server
 Documentation=file:///usr/share/doc/bsetup-pushd/copyright
 After=network-online.target
 Wants=network-online.target
+# Конфигурация, которая не стартует (нет ключа подписи), не перезапускается
+# без конца: пять попыток за минуту — и юнит остаётся в failed.
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -224,13 +232,16 @@ Group=bsetup-pushd
 SyslogIdentifier=bsetup-pushd
 
 EnvironmentFile=-/etc/default/bsetup-pushd
-Environment=GOMEMLIMIT=450MiB
 
 ExecStartPre=/usr/bin/bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 ExecStart=/usr/bin/bsetup-pushd serve -config /etc/bsetup-pushd/config.toml
 
 Restart=always
 RestartSec=2
+# Мягкая остановка укладывается в shutdown_delay + shutdown_timeout (5 с +
+# 30 с по умолчанию, ADR-0042); срок с запасом, чтобы SIGKILL не пришёл
+# посреди рассылки SERVER_RESTART. Подняли shutdown_* — поднимите и его.
+TimeoutStopSec=45
 
 LimitNOFILE=1048576
 
@@ -238,12 +249,35 @@ StateDirectory=bsetup-pushd
 StateDirectoryMode=0750
 LogsDirectory=bsetup-pushd
 LogsDirectoryMode=0750
+UMask=0027
 
+# Песочница: файловая система — только чтение, кроме своих каталогов;
+# привилегий, устройств, ядра и чужих процессов нет. ProcSubset=pid не задан:
+# коллектор процесса Prometheus читает /proc/stat.
 NoNewPrivileges=yes
-PrivateTmp=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
 ProtectSystem=strict
 ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
 ReadWritePaths=/var/lib/bsetup-pushd /var/log/bsetup-pushd
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target
@@ -262,12 +296,49 @@ WantedBy=multi-user.target
 `LimitNOFILE=1048576` — с запасом выше планки в 10 000 одновременных WS-соединений (NFR-23): каждое
 соединение — один файловый дескриптор, плюс слушающие сокеты, плюс пул соединений к Redis/СУБД.
 
-`GOMEMLIMIT` — мягкий предел кучи для сборщика мусора Go; ориентир — 85–90% от `MemoryMax` cgroup,
-если он задан отдельной строкой в дроп-ине юнита, либо от физической памяти хоста. Без него ГК может
-довести резидентную память процесса до OOM-killer раньше, чем сработает штатная деградация —
-закрытие медленных писателей при переполнении буфера ([ADR-0005](adr/0005-slow-client.md)). OOM-kill —
-это `SIGKILL` без штатного `SIGTERM`-сценария: без рассылки `SERVER_RESTART` подписчикам и без
-ожидания завершения активных запросов ([ADR-0007](adr/0007-graceful-shutdown.md)).
+**Перезапуски.** `Restart=always` поднимает упавший процесс через две секунды, а
+`StartLimitIntervalSec=60` и `StartLimitBurst=5` останавливают это для конфигурации, которая не
+стартует вовсе: без ключа подписи `ExecStartPre` отказывает, и прежний юнит перезапускался без
+конца — 17 раз за 40 секунд, по три строки журнала в секунду (аудит П10-05). Пять попыток за
+минуту — и юнит остаётся в `failed`; после исправления конфигурации — `systemctl reset-failed
+bsetup-pushd` и `systemctl start bsetup-pushd`.
+
+**Остановка.** `TimeoutStopSec=45` покрывает мягкую остановку с умолчаниями (`shutdown_delay` 5 с
+плюс `shutdown_timeout` 30 с и три последних шага по 250 мс, [ADR-0042](adr/0042-bounded-shutdown-and-signals.md))
+с запасом: иначе `SIGKILL` пришёл бы посреди рассылки `SERVER_RESTART` и ожидания запросов. Подняли
+`shutdown_*` — поднимите и его дроп-ином.
+
+**Песочница.** Файловая система — только чтение, кроме `/var/lib/bsetup-pushd` и
+`/var/log/bsetup-pushd` (`ProtectSystem=strict`, `ReadWritePaths`); привилегий нет и взять их
+неоткуда (`CapabilityBoundingSet=` пуст, `NoNewPrivileges`, `RestrictSUIDSGID`); устройств, ядра,
+часов, имени хоста и чужих процессов не видно (`PrivateDevices`, `ProtectKernel*`, `ProtectClock`,
+`ProtectHostname`, `ProtectProc=invisible`); сеть — только IP и сокеты Unix
+(`RestrictAddressFamilies`); системные вызовы — набор `@system-service`, запрещённый вызов получает
+`EPERM`, а не `SIGSYS`; страницы W+X запрещены (`MemoryDenyWriteExecute` — Go не генерирует код во
+время работы). `UMask=0027` делает базу и журналы `0640`. `ProcSubset=pid` не задан сознательно:
+коллектор процесса Prometheus читает `/proc/stat`, и `/metrics` отвечал бы `500`. Оценку
+`systemd-analyze security bsetup-pushd` проверяет `test/acceptance/deb-lifecycle.sh` (§4.2).
+
+**Память.** Юнит не ограничивает память процесса: сколько её дать, зависит от машины. Предел
+задаётся дроп-ином — `MemoryMax` cgroup и `GOMEMLIMIT` сборщика мусора Go **только парой**,
+`GOMEMLIMIT` — 85–90 % от `MemoryMax`:
+
+```ini
+# /etc/systemd/system/bsetup-pushd.service.d/memory.conf
+[Service]
+MemoryMax=2G
+Environment=GOMEMLIMIT=1800MiB
+```
+
+`GOMEMLIMIT` без `MemoryMax` не защищает ни от чего: это мягкий предел, и под нагрузкой выше него
+сборщик мусора работает непрерывно, отнимая процессор у доставки, — прежние `450MiB` юнита
+соответствовали примерно десяти тысячам WebSocket, ровно планке NFR-23 (аудит П7-05). `MemoryMax`
+без `GOMEMLIMIT` оставляет сборщику мусора право дорасти до предела cgroup и получить OOM-kill — это
+`SIGKILL` без штатного `SIGTERM`-сценария: без рассылки `SERVER_RESTART` подписчикам и без ожидания
+завершения активных запросов ([ADR-0007](adr/0007-graceful-shutdown.md)). Пара даёт сборщику мусора
+предел, на котором он работает чаще, раньше, чем cgroup убьёт процесс, а штатная деградация —
+закрытие медленных писателей при переполнении буфера ([ADR-0005](adr/0005-slow-client.md)) —
+срабатывает ещё раньше.
 
 **Память на соединение** (замер `make test/load` шага 23, 10 000 WebSocket-соединений в одном
 процессе, macOS arm64, транспорты `tcp` и `pipe`): куча — 19–20 КиБ на соединение, стеки трёх его
@@ -279,8 +350,9 @@ WantedBy=multi-user.target
 медленных клиентов при буфере 128 КиБ под всплеском 200 сообщений по 16 КиБ — пик кучи процесса
 90–126 МиБ, пиковый RSS 154–180 МиБ, при пределе `N × max_buffer_bytes × 1,2 + 64 МиБ` = 214 МиБ
 (`TestSlowClientsKeepMemoryBounded`); тот же сценарий без предела в байтах и без обрыва записи
-держал около 6 ГиБ кучи и 4 ГиБ RSS. `GOMEMLIMIT` и `MemoryMax`
-считаются от суммы: соединения × 48 КиБ плюс ожидаемое число медленных × `max_buffer_bytes`.
+держал около 6 ГиБ кучи и 4 ГиБ RSS. `MemoryMax` (и
+`GOMEMLIMIT` от него) считаются от суммы: соединения × 48 КиБ плюс ожидаемое число медленных ×
+`server.max_buffer_bytes`, плюс запас под очередь публикаций арендатора (до 64 МиБ тел).
 
 Все порты по умолчанию непривилегированные (`>1024`), `CAP_NET_BIND_SERVICE` не нужен, `AmbientCapabilities`
 в юните не задаются.
@@ -548,8 +620,9 @@ volumes:
 | Скрипт | Аргумент dpkg | Действие |
 |---|---|---|
 | `postinst` | `configure` | заводит системную группу и пользователя `bsetup-pushd` (группу — отдельно и только если её нет), ставит группу и права `0640` конфигурациям, создаёт `/var/lib/bsetup-pushd` и `/var/log/bsetup-pushd`, делает `daemon-reload` и `try-restart`, печатает инструкцию про ключ |
-| `prerm` | `remove`, `deconfigure` | останавливает сервис; на `upgrade` не трогает его вовсе |
-| `postrm` | `remove` | снимает автозапуск и делает `daemon-reload`; данные остаются на месте |
+| `prerm` | `remove` | останавливает сервис и снимает автозапуск, пока файл юнита на месте; на `upgrade` не трогает сервис вовсе |
+| `prerm` | `deconfigure` | останавливает сервис |
+| `postrm` | `remove` | делает `daemon-reload`; данные остаются на месте |
 | `postrm` | `purge` | удаляет `/var/lib/bsetup-pushd` и `/var/log/bsetup-pushd`; conffiles вычищает сам dpkg |
 
 Сервис при установке **не включается и не запускается** — [ADR-0031](adr/0031-package-does-not-start-the-service.md).

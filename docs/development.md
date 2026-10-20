@@ -101,6 +101,7 @@ Makefile через `awk`).
 | `make ci-local` | `bash scripts/ci-local.sh` — job'ы CI на этой машине, сервисы — временными контейнерами (§11) |
 | `make proto` | `buf generate` через `go run` — кодогенерация из `api/proto`, `protoc` в системе не нужен (§7) |
 | `make package/deb` | пакеты `.deb` для Debian 12 и 13, обе архитектуры, в `dist/` из бинарей `build/linux`; версия пакета выводится из `VERSION` (§10) |
+| `make test/deb` | жизненный цикл пакета под systemd без сети на Debian 12 и 13 (`test/acceptance/deb-lifecycle.sh`): два пакета архитектуры этой машины — кандидат `0.0.1-rc.1` и выпуск `0.0.1`, — установка, отказ без ключа с `StartLimitBurst`, песочница и пробы `/healthz`, `/readyz`, `/metrics`, апгрейд с неизменным и изменённым conffile, удаление, purge, установка поверх оставшейся группы (§10) |
 | `make lint/deb` | `package/deb`, затем `lintian --fail-on error,warning --pedantic` по пакетам текущей `VERSION` во временном контейнере без сети (`test/acceptance/lintian.sh`): замечание сверх подавленных файлом пакета — отказ (`deployment.md` §4.2) |
 | `make package/docker` | образ `$(IMAGE)` (по умолчанию `bsetup-pushd:local`) из `build/package/Dockerfile` |
 | `make release` | `bash scripts/release.sh` — выпуск из тега `vX.Y.Z[-пре]` на HEAD на чистом дереве; без тега, с двумя тегами версии и на грязном дереве (включая неотслеживаемые файлы) отказывает до сборки; полный набор — в `dist/release/` (§10, [ADR-0047](adr/0047-release-from-tag.md)) |

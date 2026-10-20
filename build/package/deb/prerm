@@ -8,8 +8,16 @@
 set -e
 
 case "$1" in
-  remove|deconfigure)
+  remove)
     # systemctl зовётся только при живом systemd: в контейнере и chroot его нет.
+    [ -d /run/systemd/system ] && systemctl stop bsetup-pushd.service || true
+    # Автозапуск снимается здесь, пока файл юнита на месте: в postrm его уже
+    # нет, и disable лишь печатал «Unit file … does not exist» (П10-08).
+    # Пакет снимают — юнита в системе больше не будет.
+    [ -d /run/systemd/system ] && systemctl disable --quiet bsetup-pushd.service || true
+    ;;
+
+  deconfigure)
     [ -d /run/systemd/system ] && systemctl stop bsetup-pushd.service || true
     ;;
 

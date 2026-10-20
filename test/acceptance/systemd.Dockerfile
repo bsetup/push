@@ -1,11 +1,13 @@
 # Debian с systemd — стенд жизненного цикла пакета (test/acceptance/deb-lifecycle.sh).
 # Пакеты, которые ставит образ, нужны стенду, а не bsetup-pushd: сам пакет
-# ставится в контейнер, запущенный с --network none (NFR-28).
-ARG DEBIAN=12
-FROM debian:${DEBIAN}
+# ставится в контейнер, запущенный с --network none (NFR-28). curl — пробы
+# /healthz, /readyz и /metrics изнутри контейнера. База — по digest, как и
+# у сборки (ADR-0047); BASE задаёт make test/deb через deb-lifecycle.sh.
+ARG BASE=debian:12@sha256:2c037a04925515fdd6ea85ea14a682d0e79931f5e9f5d07b6dbfc6ba12f9e858
+FROM ${BASE}
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
- && apt-get install -y --no-install-recommends systemd systemd-sysv dbus procps passwd \
+ && apt-get install -y --no-install-recommends systemd systemd-sysv dbus procps passwd curl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 STOPSIGNAL SIGRTMIN+3
 CMD ["/lib/systemd/systemd"]

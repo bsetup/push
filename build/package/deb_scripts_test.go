@@ -217,6 +217,22 @@ func TestPrermStopsTheServiceOnRemovalButNotOnUpgrade(t *testing.T) {
 		"на апгрейде остановка лишняя: новый бинарь подхватывает try-restart из postinst")
 }
 
+// П10-08: автозапуск снимается в prerm, пока файл юнита ещё на месте. В
+// postrm его уже нет, и systemctl disable печатал «Failed to disable unit:
+// Unit file bsetup-pushd.service does not exist» на каждом удалении и purge.
+func TestAutostartIsDroppedWhileTheUnitFileStillExists(t *testing.T) {
+	dest := stage(t, "bookworm", "amd64")
+	prerm := commands(string(readTree(t, dest, "/DEBIAN/prerm")))
+	postrm := commands(string(readTree(t, dest, "/DEBIAN/postrm")))
+
+	assert.Containsf(t, caseBranch(t, prerm, "remove"), "systemctl disable",
+		"автозапуск снимается при удалении пакета — в prerm, пока юнит существует")
+	assert.NotContainsf(t, caseBranch(t, prerm, "deconfigure"), "systemctl disable",
+		"deconfigure — не удаление: после него пакет настраивают снова")
+	assert.NotContainsf(t, postrm, "systemctl disable",
+		"в postrm файла юнита уже нет — disable только шумит в выводе dpkg")
+}
+
 func TestPostrmKeepsDataOnRemoveAndDropsItOnPurge(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 	body := string(readTree(t, dest, "/DEBIAN/postrm"))
