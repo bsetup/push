@@ -270,3 +270,88 @@ func TestResyncThawsKnowledgeForNextBreak(t *testing.T) {
 	s.requireDropped(t, second)
 	assert.Containsf(t, second, "до разрыва", "второй разрыв снимает соединения — сосед был до него: %s", second)
 }
+
+// holdNextRead останавливает следующее чтение реестра процессов до чтения и
+// отдаёт канал, сообщающий о входе в него, и функцию, отпускающую его.
+func (s *resyncStand) holdNextRead() (entered <-chan struct{}, release func()) {
+	in, out := make(chan struct{}), make(chan struct{})
+	var once bool
+	s.presence.mu.Lock()
+	s.presence.hold = func() {
+		if once {
+			return
+		}
+		once = true
+		close(in)
+		<-out
+	}
+	s.presence.mu.Unlock()
+	return in, func() { close(out) }
+}
+
+// Перечитывание реестра, застигнутое разрывом, знания не меняет: что оно
+// прочитало — реестр до разрыва или уже стёртый тем же сбоем, — неизвестно.
+// Знание меняет только чтение, не пересёкшее ни разрыва, ни восстановления
+// (поколение знания при нём не менялось). Два случая: чтение началось до
+// разрыва и закончилось после восстановления, и чтение началось в разрыве. В
+// обоих реестр читается уже стёртым — только своя запись, — и, будь такое
+// чтение принято, следующий разрыв решил бы «я один», хотя сосед был. На коде
+// круга исправлений 2 заморозка проверялась в момент записи, и оба чтения
+// принимались.
+func TestRefreshSpanningBreakDoesNotChangeKnowledge(t *testing.T) {
+	for name, startDuringBreak := range map[string]bool{
+		"чтение началось до разрыва": false,
+		"чтение началось в разрыве":  true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newResyncStand(t)
+			s.registry(testOrigin, peerOther)
+			s.observe(t)
+
+			entered, release := s.holdNextRead()
+			refreshed := make(chan struct{})
+			refresh := func() {
+				go func() {
+					defer close(refreshed)
+					s.core.RefreshPeers(context.Background())
+				}()
+				<-entered
+			}
+			if !startDuringBreak {
+				refresh()
+			}
+			s.breakBus(t)
+			s.registry(testOrigin)
+			if startDuringBreak {
+				refresh()
+			}
+			s.requireDropped(t, s.resync(t))
+			release()
+			<-refreshed
+
+			sub, err := s.core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: []channel.Ref{ref(t, chanOther)}})
+			require.NoErrorf(t, err, "новая подписка обязана пройти")
+			s.sub = sub
+			s.breakBus(t)
+			second := s.resync(t)
+			s.requireDropped(t, second)
+			assert.Containsf(t, second, "до разрыва",
+				"знание о соседе пережило чтение, застигнутое разрывом: второй разрыв снимает соединения: %s", second)
+		})
+	}
+}
+
+// Перечитывание сразу после удачной публикации своей записи, не нашедшее её,
+// знания не меняет — и не молчит: реестр, вероятно, стёрт, и это запись warn
+// (прореживается).
+func TestRefreshWithoutOwnRecordIsLogged(t *testing.T) {
+	s := newResyncStand(t)
+	s.registry(peerOther)
+
+	s.observe(t)
+
+	log := s.sink.String()
+	assert.Containsf(t, log, "реестр процессов прочитан без записи этого процесса",
+		"перечитывание без своей записи обязано оставить запись: %s", log)
+	assert.Containsf(t, log, "level=WARN", "запись — warn: %s", log)
+}

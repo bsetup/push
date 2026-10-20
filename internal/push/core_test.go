@@ -319,6 +319,10 @@ type fakePresence struct {
 	touched [][]channel.Ref
 	err     error
 	procs   []ProcessStats
+
+	// hold — точка остановки чтения реестра процессов: зовётся до чтения, вне
+	// блокировки. nil — читать сразу.
+	hold func()
 }
 
 func newFakePresence() *fakePresence { return &fakePresence{on: map[channel.ID]bool{}} }
@@ -356,6 +360,12 @@ func (p *fakePresence) PublishStats(_ context.Context, s ProcessStats) error {
 func (p *fakePresence) RemoveStats(context.Context, string) error { return nil }
 
 func (p *fakePresence) Processes(_ context.Context) ([]ProcessStats, error) {
+	p.mu.Lock()
+	hold := p.hold
+	p.mu.Unlock()
+	if hold != nil {
+		hold()
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.procs, p.err

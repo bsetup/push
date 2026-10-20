@@ -23,7 +23,8 @@ import (
 //
 //   - до разрыва ядро помнит последнее надёжное чтение — со своей записью
 //     процесса; читает реестр после каждой публикации своей записи (раз в
-//     online_ttl), а с отметки Broken чтения знания не меняют;
+//     online_ttl), а с отметки Broken чтения знания не меняют — как и
+//     чтения, застигнутые разрывом или восстановлением (поколения знания);
 //   - после разрыва процесс один, только если сейчас реестр прочитан, своя
 //     запись в нём есть, других нет — и других не было до разрыва.
 
@@ -38,23 +39,46 @@ type peerKnowledge struct {
 
 	// frozen — подписка на шину в разрыве: знание — то, что было до него.
 	frozen bool
+
+	// generation растёт на каждом разрыве. Чтение реестра меняет знание,
+	// только если началось вне разрыва и поколение за время чтения не
+	// менялось: чтение, застигнутое разрывом, могло прочитать реестр, уже
+	// стёртый тем же сбоем, а начатое в разрыве — тем более.
+	generation uint64
 }
 
-// observe запоминает надёжное чтение реестра, если подписка не в разрыве.
-func (p *peerKnowledge) observe(others int) {
+// reading — поколение знания к началу чтения реестра и признак, что чтение
+// началось вне разрыва.
+type reading struct {
+	generation uint64
+	clean      bool
+}
+
+// begin отмечает начало чтения реестра.
+func (p *peerKnowledge) begin() reading {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.frozen {
+	return reading{generation: p.generation, clean: !p.frozen}
+}
+
+// observe запоминает надёжное чтение реестра r, если оно началось вне
+// разрыва и разрыва с тех пор не было.
+func (p *peerKnowledge) observe(r reading, others int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !r.clean || p.generation != r.generation {
 		return
 	}
 	p.known, p.others = true, others
 }
 
-// freeze отмечает разрыв подписки: дальнейшие чтения знания не меняют.
+// freeze отмечает разрыв подписки: чтения, начатые до него и после, знания
+// не меняют.
 func (p *peerKnowledge) freeze() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.frozen = true
+	p.generation++
 }
 
 // thaw снимает отметку разрыва и отдаёт знание, каким оно было до него.
@@ -95,14 +119,21 @@ func (c *Core) takeCensus(ctx context.Context) (census, error) {
 // неё — признак стёртого реестра, а не знание. В разрыве подписки на шину
 // чтение знания не меняет.
 func (c *Core) RefreshPeers(ctx context.Context) {
+	began := c.peers.begin()
 	r, err := c.takeCensus(ctx)
-	if err != nil {
+	switch {
+	case err != nil:
 		c.repeats.Log(ctx, c.log, slog.LevelWarn, "peers",
 			"реестр процессов не прочитан: знание о других инстансах не обновлено", slog.Any("error", err))
-		return
-	}
-	if r.own {
-		c.peers.observe(r.others)
+	case !r.own:
+		// Своя запись только что опубликована, а в реестре её нет: реестр,
+		// вероятно, стёрт между публикацией и чтением. Такое чтение ничего
+		// не доказывает, но и молчать о нём нельзя (NFR-13).
+		c.repeats.Log(ctx, c.log, slog.LevelWarn, "peers-own",
+			"реестр процессов прочитан без записи этого процесса сразу после её публикации: "+
+				"знание о других инстансах не обновлено", slog.Int("instances", r.others))
+	default:
+		c.peers.observe(began, r.others)
 	}
 }
 
