@@ -59,7 +59,7 @@ func TestEnsureTenantSchemaIsIdempotent(t *testing.T) {
 	require.NoErrorf(t, EnsureTenantSchema(t.Context(), db), "повторное применение схемы обязано пройти")
 
 	var count int
-	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM tenants`).Scan(&count))
+	require.NoErrorf(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM tenants`).Scan(&count), "строки таблицы арендаторов считаются")
 	assert.Equalf(t, 1, count, "повторное применение схемы не должно трогать строки")
 }
 
@@ -68,8 +68,8 @@ func TestEnsureTenantSchemaIsIdempotent(t *testing.T) {
 // вместо арендаторов портала (NFR-13).
 func TestTenantSourceFailsLoudlyWithoutTable(t *testing.T) {
 	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "empty.db"), Pool{})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	require.NoErrorf(t, err, "пустая база открывается")
+	t.Cleanup(func() { require.NoErrorf(t, db.Close(), "база закрывается") })
 
 	loaded, err := tenant.NewSQLSource(db, config.Limits{}).Load(t.Context())
 	require.Errorf(t, err, "без таблицы арендаторов источник обязан отказать")
@@ -80,8 +80,8 @@ func TestTenantSourceFailsLoudlyWithoutTable(t *testing.T) {
 func openTenantDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "tenants.db"), Pool{})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	require.NoErrorf(t, err, "база арендаторов открывается")
+	t.Cleanup(func() { require.NoErrorf(t, db.Close(), "база закрывается") })
 	require.NoErrorf(t, EnsureTenantSchema(t.Context(), db), "схема таблицы арендаторов обязана применяться")
 	return db
 }

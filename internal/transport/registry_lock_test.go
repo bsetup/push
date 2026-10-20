@@ -34,7 +34,8 @@ func (l *firstConnGate) Accept() (net.Conn, error) {
 // второе соединение B на том же канале регистрируется (Add берёт блокировку
 // шарда канала на запись), и сообщения, опубликованные после, B получает.
 // Рассылка, ждущая медленного писателя под RLock шарда, заперла бы и
-// регистрацию B, и конвейер публикаций — B не подписался бы вовсе.
+// регистрацию B, и конвейер публикаций: публикация третьего сообщения не
+// исполнилась бы в срок.
 func TestStuckSocketWriteBlocksNeitherRegistryNorOthers(t *testing.T) {
 	h := newFullHarness(t, withBuffer(1, 1<<20), func(o *tuning) { o.WSWriteTimeout = 10 * time.Second })
 	gate := newWriteGate()
@@ -53,17 +54,26 @@ func TestStuckSocketWriteBlocksNeitherRegistryNorOthers(t *testing.T) {
 	ws.mustDial(t, wsTarget(t, chanPrivate, "binaryMode=true"))
 	ws.awaitSubscribed(t, 1)
 
+	// Публикация исполняется со сроком: рассылка, ждущая стоящего писателя,
+	// не вернула бы её вовсе, и тест повис бы до таймаута пакета.
+	publish := func(body string) {
+		ctx, cancel := context.WithTimeout(t.Context(), wsWait)
+		defer cancel()
+		_, err := h.core.Publish(ctx, h.publishRequest(t, chanPrivate, body))
+		require.NoErrorf(t, err, "публикация %s обязана исполняться, пока A стоит на записи в сокет", body)
+	}
+
 	gate.block()
-	h.publishFast(t, chanPrivate, `{"n":1}`)
+	publish(`{"n":1}`)
 	require.Eventuallyf(t, func() bool { return gate.stuck() == 1 }, wsWait, time.Millisecond,
 		"писатель A обязан встать на записи в сокет")
 	// Очередь A — одно сообщение: второе её заполняет, третье переполняет.
-	h.publishFast(t, chanPrivate, `{"n":2}`)
-	h.publishFast(t, chanPrivate, `{"n":3}`)
+	publish(`{"n":2}`)
+	publish(`{"n":3}`)
 
 	b := ws.mustDial(t, subscribeTargetWS(channelID(t, chanOther)+"/"+channelID(t, chanPrivate), "binaryMode=true"))
 	ws.awaitSubscribed(t, 2)
-	h.publishFast(t, chanPrivate, `{"n":4}`)
+	publish(`{"n":4}`)
 
 	// Кадры читаются в горутине теста: require из условия Eventually, которое
 	// testify зовёт в своей горутине, тест не остановил бы.

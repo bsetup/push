@@ -208,10 +208,10 @@ func validateChannels[T channelSource](req PublishRequest, list []T, limit int) 
 	for _, item := range list {
 		if req.Trust == Untrusted {
 			if item.GetIsPrivate() {
-				return nil, fmt.Errorf("%w: канал %x", ErrPrivateChannelNotAllowed, item.GetId())
+				return nil, fmt.Errorf("%w: канал %s", ErrPrivateChannelNotAllowed, channelText(item.GetId()))
 			}
 			if !req.Tenant.Verifier().VerifyPublicReceiver(item.GetId(), item.GetSignature()) {
-				return nil, fmt.Errorf("%w: канал %x", ErrInvalidChannelSignature, item.GetId())
+				return nil, fmt.Errorf("%w: канал %s", ErrInvalidChannelSignature, channelText(item.GetId()))
 			}
 		}
 		id, err := channel.IDFromBytes(item.GetId())
@@ -221,6 +221,16 @@ func validateChannels[T channelSource](req PublishRequest, list []T, limit int) 
 		refs = append(refs, refOf(id, item.GetIsPrivate()))
 	}
 	return refs, nil
+}
+
+// channelText — идентификатор канала для текста отказа. Его присылает клиент, и
+// длина ничем не ограничена, кроме тела запроса: в ошибку и журнал идёт не
+// больше 16 байт в hex, дальше — «…».
+func channelText(id []byte) string {
+	if len(id) > len(channel.ID{}) {
+		return fmt.Sprintf("%x…", id[:len(channel.ID{})])
+	}
+	return fmt.Sprintf("%x", id)
 }
 
 // refOf — адрес канала так, как его понимают Store, Presence и hub: приватный

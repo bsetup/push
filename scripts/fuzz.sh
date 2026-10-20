@@ -10,7 +10,10 @@ set -euo pipefail
 fuzztime="${FUZZTIME:-30s}"
 targets=0
 for pkg in $(go list ./internal/...); do
-  for target in $(go test -list '^Fuzz' "$pkg" | grep '^Fuzz' || true); do
+  # Список — отдельной командой: под set -e несобирающийся пакет обрывает
+  # прогон, а в конвейере с «|| true» он молча выглядел бы пакетом без целей.
+  list="$(go test -list '^Fuzz' "$pkg")"
+  for target in $(printf '%s\n' "$list" | grep '^Fuzz' || true); do
     targets=$((targets + 1))
     echo "== ${pkg#bsetup-push/} ${target} (${fuzztime})"
     go test -run '^$' -fuzz "^${target}\$" -fuzztime "$fuzztime" "$pkg"

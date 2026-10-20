@@ -20,6 +20,14 @@ func TestMetricLabelValuesAgreeAcrossPackages(t *testing.T) {
 		"метка транспорта websocket обязана совпадать в stats и transport")
 	assert.Equalf(t, stats.TransportPolling, transport.TransportPolling,
 		"метка транспорта longpoll обязана совпадать в stats и transport")
+	for _, pair := range []struct{ inStats, inTransport string }{
+		{stats.UnparsableMethod, transport.UnparsableMethod},
+		{stats.UnparsableTarget, transport.UnparsableTarget},
+		{stats.UnparsableConnect, transport.UnparsableConnect},
+	} {
+		assert.Equalf(t, pair.inStats, pair.inTransport,
+			"причина отказа разборщика %q обязана совпадать в stats и transport", pair.inStats)
+	}
 
 	for _, pair := range []struct{ inStats, inPush string }{
 		{stats.StoreOpCommit, push.StoreOpCommit},

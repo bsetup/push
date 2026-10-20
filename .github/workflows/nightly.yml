@@ -26,8 +26,10 @@ jobs:
 
   # Фаззинг (шаг 24): каждая фазз-цель — минуту поиска. make audit гоняет цели
   # только на затравках и корпусе testdata/fuzz; поиск нового — здесь. Находка
-  # валит job, а входные данные печатает go test: их коммитят затравкой вместе
-  # с исправлением (docs/development.md §5).
+  # валит job, а её входные данные go test пишет новым файлом в
+  # testdata/fuzz/<цель>/ пакета — на раннере, который исчезнет вместе с ним,
+  # поэтому при отказе каталоги корпусов уходят артефактом: файл находки
+  # коммитят затравкой вместе с исправлением (docs/development.md §5).
   fuzz:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -38,3 +40,9 @@ jobs:
           go-version: "1.26.9"
       - name: make fuzz
         run: make fuzz FUZZTIME=60s
+      - name: fuzz findings
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-findings
+          path: internal/**/testdata/fuzz/**

@@ -23,7 +23,7 @@ type router struct {
 	// запрос, которого не разобрал бы Node. Отказы живут у сервера, а не у
 	// роутера: им нужны логгер, метрики и доверенные сети для адреса клиента.
 	refuse     func(w http.ResponseWriter, r *http.Request, reason string)
-	unparsable func(w http.ResponseWriter, r *http.Request, reason string)
+	unparsable func(w http.ResponseWriter, r *http.Request, reason, text string)
 
 	// upgrade — путь WebSocket слушателя и его обработчик. Апгрейд — не
 	// маршрут, а отдельное событие сервера, как server.on("upgrade") у
@@ -57,8 +57,8 @@ func (rt *router) addUpgrade(path string, handler http.Handler) {
 func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Первым — то, что у оригинала отвергал разборщик HTTP ещё до роутера: до
 	// маршрутов такой запрос у Node не доходил вовсе (parser.go).
-	if reason := unparsable(r); reason != "" {
-		rt.unparsable(w, r, reason)
+	if reason, text := unparsable(r); reason != "" {
+		rt.unparsable(w, r, reason, text)
 		return
 	}
 	// Канонический вид проверяется раньше сопоставления: сопоставление идёт по
@@ -121,44 +121,4 @@ func target(r *http.Request) string {
 func rawPath(r *http.Request) string {
 	path, _, _ := strings.Cut(target(r), "?")
 	return path
-}
-
-// nodeUpgrade — считает ли запрос апгрейдом разборщик Node (llhttp): заголовок
-// Upgrade есть, а среди токенов Connection есть «upgrade». Connection — список
-// через запятую, и токен в нём может стоять не первым и после пробела
-// («keep-alive, Upgrade»). Протокол в Upgrade тут не важен: его проверяет уже
-// библиотека ws.
-func nodeUpgrade(r *http.Request) bool {
-	if len(r.Header.Values("Upgrade")) == 0 {
-		return false
-	}
-	for _, line := range r.Header.Values(headerConnection) {
-		for _, token := range strings.Split(line, ",") {
-			if strings.EqualFold(strings.TrimSpace(token), "upgrade") {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// isWebSocketUpgrade распознаёт апгрейд именно до WebSocket.
-func isWebSocketUpgrade(r *http.Request) bool {
-	return nodeUpgrade(r) && strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
-}
-
-// handshakeVerdict — отказ, которым ws.Server.handleUpgrade оригинала ответил
-// бы на апгрейд (websocket-server.js:241-268), в его порядке: метод, протокол
-// в Upgrade, путь. Нулевой статус — апгрейд проходит дальше, к библиотеке
-// WebSocket. Ключ и версию рукопожатия проверяет уже она.
-func handshakeVerdict(r *http.Request, path string) (int, string) {
-	switch {
-	case r.Method != http.MethodGet:
-		return http.StatusMethodNotAllowed, "Invalid HTTP method"
-	case !strings.EqualFold(r.Header.Get("Upgrade"), "websocket"):
-		return http.StatusBadRequest, "Invalid Upgrade header"
-	case rawPath(r) != path:
-		return http.StatusBadRequest, http.StatusText(http.StatusBadRequest)
-	}
-	return 0, ""
 }

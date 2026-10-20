@@ -24,6 +24,14 @@ const (
 	TransportPolling   = "longpoll"
 )
 
+// Значения метки reason у bsetup_push_request_unparsable_total: метод, которого
+// не принял бы разборщик Node, байт вне ASCII в request-target, CONNECT.
+const (
+	UnparsableMethod  = "method"
+	UnparsableTarget  = "target"
+	UnparsableConnect = "connect"
+)
+
 // Значения метки driver: три порта и источник арендаторов. Последний портом не
 // является, но отказывает так же молча, как и они (NFR-13).
 const (
@@ -59,6 +67,7 @@ type Metrics struct {
 	tenantReject  *prometheus.CounterVec
 	protocolV5    prometheus.Counter
 	targetReject  prometheus.Counter
+	unparsable    *prometheus.CounterVec
 	websocketErrs *prometheus.CounterVec
 }
 
@@ -122,6 +131,10 @@ func NewMetrics() *Metrics {
 			Name: "bsetup_push_request_target_rejected_total",
 			Help: "Запросы, отвергнутые за неканонический request-target (ADR-0033).",
 		}),
+		unparsable: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "bsetup_push_request_unparsable_total",
+			Help: "Запросы, которых не разобрал бы разборщик HTTP Node: метод, request-target, CONNECT.",
+		}, []string{"reason"}),
 		websocketErrs: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "bsetup_push_websocket_errors_total",
 			Help: "Отказы WebSocket-соединений по операциям.",
@@ -131,7 +144,7 @@ func NewMetrics() *Metrics {
 	m.registry.MustRegister(
 		m.connections, m.published, m.publishQueue, m.catchUpTrim, m.delivered, m.storeOp, m.overflow,
 		m.busBreaks, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
-		m.targetReject, m.websocketErrs,
+		m.targetReject, m.unparsable, m.websocketErrs,
 		// Горутины, память и файловые дескрипторы процесса. Свой реестр их не
 		// отдаёт, пока коллекторы не заведены явно, а держателю десяти тысяч
 		// соединений (NFR-23) они нужнее прикладных счётчиков.
@@ -164,6 +177,9 @@ func (m *Metrics) declareKnownLabels() {
 	m.busBreaks.Add(0)
 	m.protocolV5.Add(0)
 	m.targetReject.Add(0)
+	for _, reason := range []string{UnparsableMethod, UnparsableTarget, UnparsableConnect} {
+		m.unparsable.WithLabelValues(reason)
+	}
 }
 
 // Handler — обработчик /metrics. Реестр наружу не отдаётся: единственное, что с

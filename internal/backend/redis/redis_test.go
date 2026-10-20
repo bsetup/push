@@ -114,10 +114,12 @@ func TestDriversReportAvailabilityOfLiveServer(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	bus, err := NewBus(BusOptions{DSN: dsn, KeyPrefix: testPrefix(t)})
 	require.NoErrorf(t, err, "шина обязана открываться на живом Redis")
-	t.Cleanup(func() { require.NoError(t, bus.Close()) })
+	t.Cleanup(func() { require.NoErrorf(t, bus.Close(), "шина закрывается") })
 	presence, err := NewPresence(PresenceOptions{DSN: dsn, KeyPrefix: testPrefix(t)})
 	require.NoErrorf(t, err, "присутствие обязано открываться на живом Redis")
-	t.Cleanup(func() { require.NoError(t, presence.Close()) })
+	t.Cleanup(func() {
+		require.NoErrorf(t, presence.Close(), "реестр присутствия закрывается")
+	})
 
 	require.NoErrorf(t, store.Ping(t.Context()), "живой сервер обязан считаться доступным хранилищем")
 	require.NoErrorf(t, bus.Ping(t.Context()), "живой сервер обязан считаться доступной шиной")
@@ -127,6 +129,6 @@ func TestDriversReportAvailabilityOfLiveServer(t *testing.T) {
 	// уберёт t.Cleanup, значит закрыть его дважды.
 	closed, err := NewStore(t.Context(), StoreOptions{DSN: dsn, KeyPrefix: testPrefix(t)})
 	require.NoErrorf(t, err, "второе хранилище обязано открываться")
-	require.NoError(t, closed.Close())
+	require.NoErrorf(t, closed.Close(), "драйвер закрывается")
 	require.Errorf(t, closed.Ping(t.Context()), "закрытый клиент доступным считаться не может")
 }

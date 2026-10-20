@@ -42,6 +42,10 @@ func (m *Metrics) ProtocolV5Rejected() { m.protocolV5.Inc() }
 // request-target (ADR-0033).
 func (m *Metrics) TargetRejected() { m.targetReject.Inc() }
 
+// RequestUnparsable считает запросы, отвергнутые сторожем разборщика: их Node
+// не принял бы вовсе (docs/compatibility.md §1.2).
+func (m *Metrics) RequestUnparsable(reason string) { m.unparsable.WithLabelValues(reason).Inc() }
+
 // WebSocketFailed считает отказы WebSocket-соединения по операциям: апгрейд,
 // запись кадра, отправка кадра закрытия, сборка ответа.
 func (m *Metrics) WebSocketFailed(op string) { m.websocketErrs.WithLabelValues(op).Inc() }

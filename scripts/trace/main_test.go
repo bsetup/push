@@ -33,14 +33,17 @@ func tree(reg *fstest.MapFile) fstest.MapFS {
 	}
 }
 
-var listed = map[string]bool{"TestFirst": true, "FuzzSecond": true}
+var listed = map[string]map[string]bool{
+	"internal/a": {"TestFirst": true, "FuzzSecond": true},
+	"internal/b": {"TestOther": true},
+}
 
 // Полная таблица с существующими тестами и проверкой иначе чем тестом —
 // без замечаний.
 func TestCompleteTableHasNoProblems(t *testing.T) {
 	fsys := tree(registry(
-		"| FR-01 | `TestFirst`, `FuzzSecond` | — |",
-		"| FR-02 | `TestFirst` (случай «второй») | `make audit` |",
+		"| FR-01 | `internal/a.TestFirst`, `internal/a.FuzzSecond` | — |",
+		"| FR-02 | `internal/a.TestFirst` (случай «второй») | `make audit` |",
 		"| NFR-01 | — | ревью: каждый коммит |",
 	))
 
@@ -51,14 +54,15 @@ func TestCompleteTableHasNoProblems(t *testing.T) {
 }
 
 // Каждое расхождение названо: требование без строки, строка без требования,
-// повтор, строка без проверки, тест, которого нет в go test -list.
+// повтор, строка без проверки, тест, которого нет в go test -list своего
+// пакета, тест без пакета.
 func TestEveryDivergenceIsNamed(t *testing.T) {
 	fsys := tree(registry(
-		"| FR-01 | `TestFirst` | — |",
-		"| FR-01 | `TestFirst` | — |",
-		"| FR-03 | `TestFirst` | — |",
+		"| FR-01 | `internal/a.TestFirst` | — |",
+		"| FR-01 | `internal/a.TestFirst` | — |",
+		"| FR-03 | `internal/a.TestFirst` | — |",
 		"| NFR-01 | — | — |",
-		"| FR-02 | `TestGone` | — |",
+		"| FR-02 | `internal/a.TestGone`, `TestFirst` | — |",
 	))
 
 	problems, err := check(fsys, listed)
@@ -68,13 +72,30 @@ func TestEveryDivergenceIsNamed(t *testing.T) {
 		"FR-01: строка повторяется",
 		"FR-03: такого требования нет в docs/requirements.md",
 		"NFR-01: не названо ни теста, ни иной проверки",
-		"FR-02: теста TestGone нет в go test -list",
+		"FR-02: тест TestFirst назван без пакета — «путь.TestFirst»",
+		"FR-02: теста TestGone нет в go test -list пакета internal/a",
 	}, problems, "замечания — в порядке строк таблицы")
+}
+
+// Одноимённый тест другого пакета не выдаёт себя за удалённый: тест ищется в
+// пакете, который назван в таблице.
+func TestSameNameInAnotherPackageDoesNotMask(t *testing.T) {
+	fsys := tree(registry(
+		"| FR-01 | `internal/a.TestOther` | — |",
+		"| FR-02 | `internal/a.TestFirst` | — |",
+		"| NFR-01 | `internal/b.TestOther` | — |",
+	))
+
+	problems, err := check(fsys, listed)
+
+	require.NoErrorf(t, err, "реестр и требования читаются")
+	assert.Equalf(t, []string{"FR-01: теста TestOther нет в go test -list пакета internal/a"}, problems,
+		"TestOther есть только в internal/b, и строка FR-01 обязана об этом сказать")
 }
 
 // Требование без строки — замечание, даже если таблица сама по себе цела.
 func TestMissingRequirementIsReported(t *testing.T) {
-	problems, err := check(tree(registry("| FR-01 | `TestFirst` | — |")), listed)
+	problems, err := check(tree(registry("| FR-01 | `internal/a.TestFirst` | — |")), listed)
 
 	require.NoErrorf(t, err, "реестр и требования читаются")
 	assert.Equalf(t, []string{"FR-02: требования нет в таблице", "NFR-01: требования нет в таблице"}, problems,
@@ -94,10 +115,15 @@ func TestMissingSectionIsAnError(t *testing.T) {
 	assert.Containsf(t, err.Error(), "Трассируемость требований", "отказ называет раздел: %v", err)
 }
 
-// Из вывода go test -list берутся только имена тестов, а не строки итогов.
-func TestParseListKeepsOnlyTestNames(t *testing.T) {
-	out := "TestFirst\nFuzzSecond\nExampleThird\nok  \tbsetup-push/a\t0.1s\n?   \tbsetup-push/b\t[no test files]\n"
+// Вывод go test -list раскладывается по пакетам: имена — пакету, чья строка
+// итога идёт следом; строки итогов именами не являются.
+func TestParseListGroupsNamesByPackage(t *testing.T) {
+	out := "TestFirst\nFuzzSecond\nok  \tbsetup-push/internal/a\t0.1s\n?   \tbsetup-push/internal/c\t[no test files]\n" +
+		"ExampleThird\nTestFirst\nok  \tbsetup-push/cmd/b\t0.2s\n"
 
-	assert.Equalf(t, map[string]bool{"TestFirst": true, "FuzzSecond": true, "ExampleThird": true},
-		parseList([]byte(out)), "строки итогов пакетов — не имена тестов")
+	assert.Equalf(t, map[string]map[string]bool{
+		"internal/a": {"TestFirst": true, "FuzzSecond": true},
+		"internal/c": {},
+		"cmd/b":      {"ExampleThird": true, "TestFirst": true},
+	}, parseList([]byte(out)), "имена разложены по пакетам своих строк итога")
 }

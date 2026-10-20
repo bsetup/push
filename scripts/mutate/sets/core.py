@@ -20,7 +20,7 @@ add('C08-public-receiver-unprefixed', 'channel', [[C+'schemes.go', '[]byte("publ
 add('C09-diagnostic-nil-match-panics', 'channel', [[C+'parse.go', 'if m == nil || m[3] == "" {', 'if m == nil && m[3] == "" {']])
 add('C10-sig-from-testkey-only-when-main-fails-removed', 'channel', [[C+'verify.go', '	if hmac.Equal(v.digest(data), want) {\n		return true\n	}', '']])
 P = 'internal/push/'
-add('P01-untrusted-private-allowed', 'push', [[P+'validate.go', '			if item.GetIsPrivate() {\n				return nil, fmt.Errorf("%w: канал %x", ErrPrivateChannelNotAllowed, item.GetId())\n			}\n', '']])
+add('P01-untrusted-private-allowed', 'push', [[P+'validate.go', '			if item.GetIsPrivate() {\n				return nil, fmt.Errorf("%w: канал %s", ErrPrivateChannelNotAllowed, channelText(item.GetId()))\n			}\n', '']])
 add('P02-stats-channels-not-counted', 'push', [[P+'validate.go', '			channels += len(refs)\n', '']])
 add('P03-tenant-channels-limit-ignored', 'push', [[P+'core.go', 'if l.MaxChannelsPerRequest <= 0 {', 'if true {']])
 add('P04-tenant-ttl-ignored', 'push', [[P+'core.go', 'if l.MessageTTL <= 0 {', 'if true {']])

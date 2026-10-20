@@ -101,6 +101,11 @@ func whatwgGet(target, key string) (string, bool) {
 
 // whatwgDecode — percent-decoding по WHATWG: «+» — пробел, битая
 // последовательность остаётся как есть, невалидный UTF-8 заменяется U+FFFD.
+// Замена здесь грубее WHATWG: strings.ToValidUTF8 сводит подряд идущий мусор
+// в один U+FFFD, а декодер WHATWG ставит его на каждую максимальную неполную
+// последовательность («%80%80» — два). Поэтому сверка сводит повторы замен и в
+// производственном значении (sameText), а число замен держат векторы Node в
+// TestSearchParamsFollowURLSearchParams.
 func whatwgDecode(s string) string {
 	s = strings.ReplaceAll(s, "+", " ")
 	var b []byte
@@ -131,6 +136,17 @@ func hexValue(c byte) byte {
 
 var fuzzMidRe = regexp.MustCompile(`^[0-9]{26}$`)
 
+// sameText сравнивает значения, сведя подряд идущие U+FFFD в один (whatwgDecode).
+func sameText(a, b string) bool {
+	collapse := func(s string) string {
+		for strings.Contains(s, "\uFFFD\uFFFD") {
+			s = strings.ReplaceAll(s, "\uFFFD\uFFFD", "\uFFFD")
+		}
+		return s
+	}
+	return collapse(a) == collapse(b)
+}
+
 // Решения подписки по query — режим binaryMode, наличие и значение курсора
 // mid, приём CHANNEL_ID — совпадают с оригиналом (docs/compatibility.md §5):
 // производственный разбор (searchParams) сверяется с эталоном URLSearchParams,
@@ -153,8 +169,10 @@ func FuzzQueryDecisions(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, q string) {
 		for _, c := range []byte(q) {
-			if c <= 0x20 || c >= 0x7f || c == '#' {
-				return // такой request-target отвергает разборщик (parser.go)
+			if c <= 0x20 || c >= 0x7f {
+				// Такой request-target отвергает разборщик (parser.go), как и
+				// Node. «#» оба пропускают: он остаётся частью значения.
+				return
 			}
 		}
 		target := "/bitrix/sub/?" + q
@@ -182,7 +200,7 @@ func FuzzQueryDecisions(f *testing.F) {
 		}
 
 		jsCh, _ := whatwgGet(target, "CHANNEL_ID")
-		if got := params.Get(paramChannelID); got != jsCh {
+		if got := params.Get(paramChannelID); !sameText(got, jsCh) {
 			t.Fatalf("CHANNEL_ID расходится: у нас %q, у оригинала %q (query %q)", got, jsCh, q)
 		}
 		_, errGo := v.ParseChannelID(params.Get(paramChannelID), false)
@@ -216,7 +234,11 @@ func FuzzRestEndToEnd(f *testing.F) {
 	f.Fuzz(func(t *testing.T, body []byte, extra string) {
 		for _, c := range []byte(extra) {
 			if c <= 0x20 || c >= 0x7f || c == '#' {
-				return // в request-target такого не бывает
+				// Байты вне 0x21–0x7E отвергает разборщик (parser.go). «#» сервер
+				// и Node пропускают, но запрос здесь собирает клиент Go, а он
+				// отрезает «#…» как фрагмент: такая добавка до сервера не дошла
+				// бы той, что сгенерирована.
+				return
 			}
 		}
 		h := newFullHarness(t)

@@ -78,11 +78,19 @@ func wsTarget(t *testing.T, hexChannel string, query ...string) string {
 	return target
 }
 
-// dial поднимает WebSocket-соединение к слушателю стенда.
+// dialWait — срок рукопожатия в тестах. Без него апгрейд, ушедший не туда
+// (например, в long-polling, стоящий на задвижке истории теста), вешал бы
+// тест до таймаута пакета вместо внятного отказа.
+const dialWait = 10 * time.Second
+
+// dial поднимает WebSocket-соединение к слушателю стенда. Контекст держит
+// только рукопожатие: после него библиотека его не читает.
 func (h *wsHarness) dial(t *testing.T, target string, header http.Header) (*websocket.Conn, *http.Response, error) {
 	t.Helper()
 	url := "ws" + strings.TrimPrefix(h.srv.URL, "http") + target
-	c, resp, err := websocket.Dial(t.Context(), url, &websocket.DialOptions{HTTPHeader: header})
+	ctx, cancel := context.WithTimeout(t.Context(), dialWait)
+	defer cancel()
+	c, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: header})
 	if c != nil {
 		t.Cleanup(func() { _ = c.CloseNow() })
 	}

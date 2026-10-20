@@ -14,13 +14,14 @@ import (
 // internal/stats: транспорту важно, о чём он сообщает, а как метрика устроена
 // внутри — проверяется там, где она живёт.
 type metricsSpy struct {
-	mu        sync.Mutex
-	opened    []string
-	closed    []string
-	tenants   []int
-	v5        int
-	target    int
-	websocket []string
+	mu         sync.Mutex
+	opened     []string
+	closed     []string
+	tenants    []int
+	v5         int
+	target     int
+	websocket  []string
+	unparsable []string
 }
 
 func (m *metricsSpy) ConnectionOpened(transport string) {
@@ -57,6 +58,18 @@ func (m *metricsSpy) WebSocketFailed(op string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.websocket = append(m.websocket, op)
+}
+
+func (m *metricsSpy) RequestUnparsable(reason string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.unparsable = append(m.unparsable, reason)
+}
+
+func (m *metricsSpy) unparsableReasons() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.unparsable...)
 }
 
 func (m *metricsSpy) connections() (opened, closed []string) {

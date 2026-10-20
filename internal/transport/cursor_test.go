@@ -41,7 +41,7 @@ func TestZeroCursorIsEchoedOnTimeout(t *testing.T) {
 	h := newFullHarness(t)
 
 	resp := h.do(get(t, subscribeTarget(t, chanPrivate, "mid="+zeroCursor)))
-	defer func() { require.NoError(t, resp.Body.Close()) }()
+	defer func() { require.NoErrorf(t, resp.Body.Close(), "тело ответа закрывается") }()
 
 	assert.Equalf(t, http.StatusNotModified, resp.StatusCode, "истории нет — ждём до таймаута")
 	assert.Equalf(t, zeroCursor, resp.Header.Get("Last-Message-Id"), "на таймауте возвращается переданный курсор")

@@ -30,13 +30,13 @@ add('X11-v5-before-413', [[X+'chain.go', '		if !s.checkPayload(w, r, log, sp, tn
 # корзина ключуется арендатором. Перенацелен на соседний порядок: ограничитель
 # раньше признака протокола v5.
 add('X12-ratelimit-before-v5', [[X+'chain.go', '		if s.rejectProtocolV5(w, r, log, sp, client) {', '		if sp.limited && tn != nil {\n			if err := s.core.Allow(tn, sp.class, clientKey(client)); err != nil {\n				s.fail(w, log, err)\n				return\n			}\n		}\n		if s.rejectProtocolV5(w, r, log, sp, client) {'], [X+'chain.go', '		if sp.limited {\n			if err := s.core.Allow(tn, sp.class, clientKey(client)); err != nil {\n				s.fail(w, log, err)\n				return\n			}\n		}\n\n		if err := h(', '\n		if err := h(']])
-add('X13-ws-prefix-match', [[X+'router.go', '	case rawPath(r) != path:', '	case !strings.HasPrefix(rawPath(r), path):']])
+add('X13-ws-prefix-match', [[X+'handshake.go', '	case rawPath(r) != path:', '	case !strings.HasPrefix(rawPath(r), path):']])
 add('X14-route-by-decoded-path', [[X+'router.go', 'strings.HasPrefix(target(r), e.path)', 'strings.HasPrefix(r.URL.Path, e.path)']])
 # X15 до шага 24 делал метод чувствительным к регистру — теперь это и есть
 # поведение: строчный метод отвергает сторож разборщика Node (parser.go), и
 # мутант перенацелен на него — сторож без учёта регистра.
 add('X15-parser-method-casefold', [[X+'parser.go', '	if !nodeMethods[r.Method] {', '	if !nodeMethods[strings.ToUpper(r.Method)] {'], [X+'parser.go', 'import (\n	"log/slog"', 'import (\n	"strings"\n	"log/slog"']])
-add('X16-connection-token-no-trim', [[X+'router.go', 'if strings.EqualFold(strings.TrimSpace(token), "upgrade") {', 'if strings.EqualFold(token, "upgrade") {']])
+add('X16-connection-token-no-trim', [[X+'handshake.go', 'if strings.EqualFold(strings.TrimSpace(token), "upgrade") {', 'if strings.EqualFold(token, "upgrade") {']])
 add('X17-binarymode-casefold', [[X+'chain.go', 'return searchParams(r).Get(paramBinaryMode) == "true"', 'return strings.EqualFold(searchParams(r).Get(paramBinaryMode), "true")'], [X+'chain.go', 'import (\n	"errors"', 'import (\n	"strings"\n	"errors"']])
 add('X18-timeout-always-reads-store', [[X+'handler_sub.go', '	if cursor != nil {\n		// С курсором', '	if false {\n		// С курсором']])
 add('X19-lastid-by-order', [[X+'handler_sub.go', '		if id.Compare(last) > 0 {\n			last = id\n		}\n	}\n	return last\n}', '		last = id\n	}\n	return last\n}']])
@@ -59,12 +59,20 @@ add('X31-query-checked-too', [[X+'target.go', '	if err := config.CheckPath(rawPa
 add('X32-options-star-refused', [[X+'target.go', '	if r.Method == http.MethodOptions && target(r) == "*" {', '	if false {']])
 add('X33-upgrade-refused-as-text', [[X+'target.go', '	if isWebSocketUpgrade(r) {\n		writeHandshakeRefusal(w,', '	if false {\n		writeHandshakeRefusal(w,']])
 # Шаг 24: паритет провода — разборщик, апгрейд, query, 413, курсор, порядок.
-add('X34-parser-gate-off', [[X+'router.go', '	if reason := unparsable(r); reason != "" {', '	if reason := unparsable(r); reason != "" && false {']])
+add('X34-parser-gate-off', [[X+'router.go', '	if reason, text := unparsable(r); reason != "" {', '	if reason, text := unparsable(r); reason != "" && false {']])
 add('X35-target-high-bytes-allowed', [[X+'parser.go', 'if c := t[i]; c < 0x21 || c > 0x7e {', 'if c := t[i]; c < 0x21 {']])
 add('X36-upgrade-gate-off', [[X+'router.go', '	if rt.upgradeHandler != nil && nodeUpgrade(r) {', '	if rt.upgradeHandler != nil && nodeUpgrade(r) && false {']])
-add('X37-handshake-any-method', [[X+'router.go', '	case r.Method != http.MethodGet:', '	case false:']])
-add('X38-handshake-any-protocol', [[X+'router.go', '	case !strings.EqualFold(r.Header.Get("Upgrade"), "websocket"):', '	case false:']])
+add('X37-handshake-any-method', [[X+'handshake.go', '	case r.Method != http.MethodGet:', '	case false:']])
+add('X38-handshake-any-protocol', [[X+'handshake.go', '	case !strings.EqualFold(r.Header.Get("Upgrade"), "websocket"):', '	case false:']])
 add('X39-query-go-semantics', [[X+'nodetext.go', '	parts := strings.SplitN(target(r), "?", 3)\n', '	if true {\n		return r.URL.Query()\n	}\n	parts := strings.SplitN(target(r), "?", 3)\n']])
 add('X40-expiry-nbsp-not-space', [[X+'handler_pub.go', "	for raw != \"\" && (raw[0] == 0xa0 || raw[0] == ' ' || raw[0] == '\\t') {", "	for raw != \"\" && raw[0] == 0xa0 && false {"]])
 add('X41-zero-cursor-is-absent', [[X+'handler_sub.go', '	return &id\n}', '	if id.IsZero() {\n		return nil\n	}\n	return &id\n}']])
 add('X42-ws-4012-after-decode', [[X+'ws_reader.go', '	if w.rq.trust == push.Untrusted && w.sender.IsZero() {', '	if false {']])
+# Круг исправлений 1 шага 24: метрика и CONNECT сторожа разборщика, ключ и
+# версия рукопожатия в порядке ws, «%» с одной hex-цифрой (мутант M04
+# рецензии).
+add('X43-handshake-any-key', [[X+'handshake.go', '	case !wsKeyRe.MatchString(joinedHeader(r, "Sec-WebSocket-Key")):', '	case false:']])
+add('X44-handshake-any-version', [[X+'handshake.go', '	case !wsVersionAccepted(joinedHeader(r, "Sec-WebSocket-Version")):', '	case false:']])
+add('X45-percent-one-hex-digit', [[X+'nodetext.go', ' && isHex(s[i+1]) && isHex(s[i+2]):', ' && isHex(s[i+1]):']])
+add('X46-unparsable-not-counted', [[X+'parser.go', '	s.metrics.RequestUnparsable(reason)\n', '']])
+add('X47-connect-answered', [[X+'parser.go', '	if reason == UnparsableConnect {', '	if false {']])

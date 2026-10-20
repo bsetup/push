@@ -41,7 +41,7 @@ func TestRunResolvesTenantsFromDatabase(t *testing.T) {
 		"неизвестный clientId обязан давать 4036: реестр собран из таблицы, а не из неявного default")
 
 	cancel()
-	require.NoError(t, waitDone(t, done))
+	require.NoErrorf(t, waitDone(t, done), "остановка процесса обязана завершаться без ошибки")
 }
 
 // Запись арендатора правят на работающем процессе — цикл tenants.reload_interval
@@ -68,7 +68,7 @@ func TestRunReloadsTenantsFromDatabase(t *testing.T) {
 		"арендатор, добавленный в таблицу на работающем процессе, обязан появиться не позже tenants.reload_interval")
 
 	cancel()
-	require.NoError(t, waitDone(t, done))
+	require.NoErrorf(t, waitDone(t, done), "остановка процесса обязана завершаться без ошибки")
 }
 
 // tenants.source = "sql" означает «вместо [[tenant]]», а не «вдобавок»
@@ -94,7 +94,7 @@ func TestRunIgnoresConfigTenantsWhenSourceIsSQL(t *testing.T) {
 		"при source = \"sql\" арендаторы из [[tenant]] не берутся вовсе")
 
 	cancel()
-	require.NoError(t, waitDone(t, done))
+	require.NoErrorf(t, waitDone(t, done), "остановка процесса обязана завершаться без ошибки")
 }
 
 // tenants.source = "both" складывает оба источника: конфликт между ними —
@@ -119,7 +119,7 @@ func TestRunFailsOnUnreachableTenantDatabase(t *testing.T) {
 	// Обычный файл на месте каталога делает путь непроходимым: драйвер sqlite
 	// каталог базы создаёт сам, и отсутствующего каталога для отказа мало.
 	blocked := filepath.Join(t.TempDir(), "file")
-	require.NoError(t, os.WriteFile(blocked, []byte("не каталог"), 0o600))
+	require.NoErrorf(t, os.WriteFile(blocked, []byte("не каталог"), 0o600), "файл на месте каталога записывается")
 
 	err := runWithin(t, tenantsRunConfig(t, config.TenantSourceSQL, filepath.Join(blocked, "tenants.db"), "30s"))
 
@@ -183,7 +183,7 @@ func openTenantsFile(t *testing.T, dsn string) *sql.DB {
 
 	db, err := sqlite.Open(t.Context(), dsn, sqlite.Pool{})
 	require.NoErrorf(t, err, "тестовая база арендаторов обязана открываться")
-	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	t.Cleanup(func() { require.NoErrorf(t, db.Close(), "база закрывается") })
 	require.NoErrorf(t, sqlite.EnsureTenantSchema(t.Context(), db), "схема таблицы арендаторов обязана применяться")
 	return db
 }

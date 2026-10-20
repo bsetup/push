@@ -82,7 +82,7 @@ func postOversized(t *testing.T, h http.Handler, target string, limit, extra int
 	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
 	require.NoErrorf(t, err, "подключение к слушателю")
 	t.Cleanup(func() { _ = conn.Close() })
-	require.NoError(t, conn.SetDeadline(time.Now().Add(10*time.Second)))
+	require.NoErrorf(t, conn.SetDeadline(time.Now().Add(10*time.Second)), "срок соединения ставится")
 
 	head := fmt.Sprintf("POST %s HTTP/1.1\r\nHost: portal.example\r\nContent-Length: %d\r\n\r\n", target, limit+extra)
 	go func() {

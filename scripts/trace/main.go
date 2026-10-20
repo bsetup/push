@@ -1,7 +1,9 @@
 // Command trace сверяет трассируемость требований: у каждого FR и NFR из
 // docs/requirements.md есть строка в таблице «Трассируемость требований»
 // реестра docs/plans/02-audit.md, у каждой строки — тест или названная
-// проверка, а каждый названный тест существует. Существование спрашивается у
+// проверка, а каждый названный тест существует в названном пакете. Тест в
+// таблице пишется с пакетом — `internal/app.TestX`: одноимённый тест другого
+// пакета не должен выдавать себя за удалённый. Существование спрашивается у
 // самого go test -list по всем пакетам и со всеми тегами тестов (backends,
 // load): тест, переименованный или удалённый, иначе оставался бы в таблице
 // свидетельством того, чего больше не проверяет никто. Расхождение — отказ
@@ -22,6 +24,7 @@ import (
 )
 
 const (
+	modulePath       = "bsetup-push"
 	requirementsPath = "docs/requirements.md"
 	registryPath     = "docs/plans/02-audit.md"
 	sectionTitle     = "## Трассируемость требований"
@@ -57,18 +60,26 @@ var (
 	rowRe         = regexp.MustCompile(`^\|\s*((?:FR|NFR)-\d+)\s*\|([^|]*)\|([^|]*)\|\s*$`)
 	codeRe        = regexp.MustCompile("`([^`]+)`")
 	testNameRe    = regexp.MustCompile(`^(?:Test|Fuzz|Example|Benchmark)[A-Za-z0-9_]*$`)
+	qualifiedRe   = regexp.MustCompile(`^([a-z0-9_][a-z0-9_./-]*)\.((?:Test|Fuzz|Example|Benchmark)[A-Za-z0-9_]*)$`)
 )
 
 // row — строка таблицы: требование, названные тесты и проверка иначе чем
 // тестом (make-цель, харнесс, ревью).
 type row struct {
 	id        string
-	tests     []string
+	tests     []test
+	bare      []string
 	otherwise string
 }
 
+// test — тест таблицы: пакет относительно модуля и имя.
+type test struct{ pkg, name string }
+
+func (t test) String() string { return t.pkg + "." + t.name }
+
 // check возвращает расхождения требований, таблицы и тестов в порядке строк.
-func check(fsys fs.FS, listed map[string]bool) ([]string, error) {
+// listed — тесты по пакетам, пакет — путь относительно модуля.
+func check(fsys fs.FS, listed map[string]map[string]bool) ([]string, error) {
 	reqs, err := readRequirements(fsys)
 	if err != nil {
 		return nil, err
@@ -88,12 +99,15 @@ func check(fsys fs.FS, listed map[string]bool) ([]string, error) {
 			problems = append(problems, fmt.Sprintf("%s: такого требования нет в %s", r.id, requirementsPath))
 		}
 		seen[r.id] = true
-		if len(r.tests) == 0 && r.otherwise == "" {
+		if len(r.tests) == 0 && len(r.bare) == 0 && r.otherwise == "" {
 			problems = append(problems, fmt.Sprintf("%s: не названо ни теста, ни иной проверки", r.id))
 		}
-		for _, name := range r.tests {
-			if !listed[name] {
-				problems = append(problems, fmt.Sprintf("%s: теста %s нет в go test -list", r.id, name))
+		for _, name := range r.bare {
+			problems = append(problems, fmt.Sprintf("%s: тест %s назван без пакета — «путь.%s»", r.id, name, name))
+		}
+		for _, tt := range r.tests {
+			if !listed[tt.pkg][tt.name] {
+				problems = append(problems, fmt.Sprintf("%s: теста %s нет в go test -list пакета %s", r.id, tt.name, tt.pkg))
 			}
 		}
 	}
@@ -153,8 +167,11 @@ func readTable(fsys fs.FS) ([]row, error) {
 		}
 		r := row{id: m[1]}
 		for _, c := range codeRe.FindAllStringSubmatch(m[2], -1) {
-			if testNameRe.MatchString(c[1]) {
-				r.tests = append(r.tests, c[1])
+			switch q := qualifiedRe.FindStringSubmatch(c[1]); {
+			case q != nil:
+				r.tests = append(r.tests, test{pkg: q[1], name: q[2]})
+			case testNameRe.MatchString(c[1]):
+				r.bare = append(r.bare, c[1])
 			}
 		}
 		if other := strings.TrimSpace(m[3]); other != "—" && other != "-" {
@@ -172,8 +189,8 @@ func readTable(fsys fs.FS) ([]row, error) {
 }
 
 // listTests — тесты верхнего уровня всех пакетов модуля со всеми тегами
-// тестов, как их перечисляет go test -list.
-func listTests() (map[string]bool, error) {
+// тестов, как их перечисляет go test -list, по пакетам.
+func listTests() (map[string]map[string]bool, error) {
 	cmd := exec.Command("go", "test", "-tags", testTags, "-list", "^(Test|Fuzz|Example|Benchmark)", "./...")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -184,15 +201,31 @@ func listTests() (map[string]bool, error) {
 	return parseList(out), nil
 }
 
-// parseList выбирает из вывода go test -list имена тестов: строки «ok …» и
-// «? … [no test files]» именами не являются.
-func parseList(out []byte) map[string]bool {
-	listed := map[string]bool{}
+// parseList раскладывает вывод go test -list по пакетам: имена тестов пакета
+// идут перед его строкой итога «ok …», «? … [no test files]» или «FAIL …»,
+// пакеты выводятся по одному целиком.
+func parseList(out []byte) map[string]map[string]bool {
+	listed := map[string]map[string]bool{}
+	var names []string
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
-		if name := strings.TrimSpace(sc.Text()); testNameRe.MatchString(name) {
-			listed[name] = true
+		line := strings.TrimSpace(sc.Text())
+		if testNameRe.MatchString(line) {
+			names = append(names, line)
+			continue
 		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 || (fields[0] != "ok" && fields[0] != "?" && fields[0] != "FAIL") {
+			continue
+		}
+		pkg := strings.TrimPrefix(strings.TrimPrefix(fields[1], modulePath), "/")
+		if listed[pkg] == nil {
+			listed[pkg] = map[string]bool{}
+		}
+		for _, n := range names {
+			listed[pkg][n] = true
+		}
+		names = nil
 	}
 	return listed
 }

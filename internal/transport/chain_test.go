@@ -67,7 +67,7 @@ func TestPayloadOverLimitAnswers413BeforeHandler(t *testing.T) {
 		"без CORS-заголовка браузер не покажет клиентскому JS даже статус отказа")
 	assert.Equalf(t, "close", resp.Header.Get("Connection"),
 		"недочитанное тело обязано рвать соединение, иначе его хвост собьёт следующий запрос keep-alive")
-	require.NoError(t, resp.Body.Close())
+	require.NoErrorf(t, resp.Body.Close(), "тело ответа закрывается")
 
 	last, err := h.core.LastID(t.Context(), h.tenantOf(t, "", ""), []channel.Ref{{Private: mustID(t, chanPrivate)}})
 	require.NoErrorf(t, err, "последний идентификатор канала обязан читаться")
@@ -141,7 +141,7 @@ func TestTransportRejectionsAreOrdered(t *testing.T) {
 	t.Run("4001 раньше 4029", func(t *testing.T) {
 		h := newFullHarness(t, rateLimited())
 		spent := h.do(get(t, subscribeTarget(t, chanPrivate)))
-		require.NoError(t, spent.Body.Close())
+		require.NoErrorf(t, spent.Body.Close(), "тело ответа закрывается")
 
 		resp := h.do(get(t, subscribeTarget(t, chanPrivate, "jsonRpc=true")))
 
@@ -161,7 +161,7 @@ func TestPayloadLimitIsPerTenant(t *testing.T) {
 	})
 
 	resp := h.do(post(t, "/bitrix/pub/", strings.Repeat("x", 33)))
-	defer func() { require.NoError(t, resp.Body.Close()) }()
+	defer func() { require.NoErrorf(t, resp.Body.Close(), "тело ответа закрывается") }()
 
 	assert.Equalf(t, http.StatusRequestEntityTooLarge, resp.StatusCode,
 		"собственный max_payload арендатора обязан действовать, а не игнорироваться молча")
@@ -230,7 +230,7 @@ func TestProtocolV5RejectionsAreThinnedInLogButEachIsCounted(t *testing.T) {
 	for range requests {
 		resp := h.do(get(t, "/bitrix/sub/?token=test"))
 		require.Equalf(t, http.StatusBadRequest, resp.StatusCode, "каждый запрос v5 отвергается, а не только первый")
-		require.NoError(t, resp.Body.Close())
+		require.NoErrorf(t, resp.Body.Close(), "тело ответа закрывается")
 	}
 
 	assert.Equalf(t, 1, h.logs.count("отклонён запрос протокола v5"),
@@ -250,7 +250,7 @@ func TestProtocolV5MarkersAreCompiledStrictly(t *testing.T) {
 			// каналов ответила бы 4017, и отказ признака v5 стал бы неотличим
 			// от отказа пустого списка (§1.4).
 			resp := h.do(get(t, "/bitrix/pub/?CHANNEL_ID="+chanPrivate+"&"+query))
-			defer func() { require.NoError(t, resp.Body.Close()) }()
+			defer func() { require.NoErrorf(t, resp.Body.Close(), "тело ответа закрывается") }()
 
 			assert.NotEqualf(t, http.StatusBadRequest, resp.StatusCode,
 				"%q — не признак протокола v5 и отвергаться не должен", query)
@@ -267,7 +267,7 @@ func TestClientAddressComesFromTrustedProxyChain(t *testing.T) {
 	r.Header.Set("X-Forwarded-For", "198.51.100.77")
 
 	resp := h.do(r)
-	require.NoError(t, resp.Body.Close())
+	require.NoErrorf(t, resp.Body.Close(), "тело ответа закрывается")
 
 	rec, ok := h.logs.find("отклонён запрос протокола v5")
 	require.Truef(t, ok, "отклонение обязано оставлять запись в логе, лог: %v", h.logs.all())
@@ -283,7 +283,7 @@ func TestClientAddressIgnoresChainFromUntrustedPeer(t *testing.T) {
 	r.Header.Set("X-Forwarded-For", "198.51.100.77")
 
 	resp := h.do(r)
-	require.NoError(t, resp.Body.Close())
+	require.NoErrorf(t, resp.Body.Close(), "тело ответа закрывается")
 
 	rec, ok := h.logs.find("отклонён запрос протокола v5")
 	require.Truef(t, ok, "отклонение обязано оставлять запись в логе, лог: %v", h.logs.all())
@@ -299,9 +299,9 @@ func TestRequestIDStampsRecordsOfRequest(t *testing.T) {
 	h := newFullHarness(t)
 
 	first := h.do(get(t, "/bitrix/pub/"))
-	require.NoError(t, first.Body.Close())
+	require.NoErrorf(t, first.Body.Close(), "тело ответа закрывается")
 	second := h.do(get(t, "/bitrix/pub/"))
-	require.NoError(t, second.Body.Close())
+	require.NoErrorf(t, second.Body.Close(), "тело ответа закрывается")
 
 	records := h.logs.all()
 	ids := map[string]bool{}
@@ -371,7 +371,7 @@ func TestRateLimitRejectsExcessRequests(t *testing.T) {
 	h := newFullHarness(t, rateLimited())
 
 	first := h.do(get(t, subscribeTarget(t, chanPrivate, "mid=not-a-cursor")))
-	require.NoError(t, first.Body.Close())
+	require.NoErrorf(t, first.Body.Close(), "тело ответа закрывается")
 	second := h.do(get(t, "/bitrix/sub/?CHANNEL_ID="+channelID(t, chanPrivate)))
 
 	assert.Equalf(t, http.StatusTooManyRequests, second.StatusCode, "4029 отображается в HTTP 429")
@@ -388,7 +388,7 @@ func TestRateLimitIsOffByDefault(t *testing.T) {
 		resp := h.do(get(t, "/bitrix/sub/"))
 		assert.NotEqualf(t, http.StatusTooManyRequests, resp.StatusCode,
 			"без limits.rate_limit_enabled ограничитель не действует")
-		require.NoError(t, resp.Body.Close())
+		require.NoErrorf(t, resp.Body.Close(), "тело ответа закрывается")
 	}
 }
 
@@ -402,7 +402,7 @@ func TestPreflightAnswersBeforeTenantAndRateLimit(t *testing.T) {
 
 	// Первый запрос выбирает всю корзину ограничителя.
 	spent := h.do(get(t, "/bitrix/sub/?clientId=a&CHANNEL_ID="+channelID(t, chanPrivate)))
-	require.NoError(t, spent.Body.Close())
+	require.NoErrorf(t, spent.Body.Close(), "тело ответа закрывается")
 
 	resp := h.do(optionsRequest(t, "/bitrix/sub/"))
 
@@ -428,7 +428,7 @@ func TestPayloadRejectionOfDiagnosticRequestIsNotLogged(t *testing.T) {
 
 	assert.Equalf(t, http.StatusRequestEntityTooLarge, resp.StatusCode,
 		"диагностическая пометка отменяет запись в лог, а не сам отказ (FR-20)")
-	require.NoError(t, resp.Body.Close())
+	require.NoErrorf(t, resp.Body.Close(), "тело ответа закрывается")
 
 	_, logged := h.logs.find("тело запроса больше предела")
 	assert.Falsef(t, logged, "для диагностического запроса запись в лог обязана подавляться, лог: %v", h.logs.all())
@@ -446,7 +446,7 @@ func TestPayloadRejectionOfOrdinaryRequestIsLoggedWithTestKeyConfigured(t *testi
 	r := post(t, publishTarget(chanPrivate), strings.Repeat("x", 65))
 	r.Header.Set("Message-Expiry", "3600")
 	resp := h.do(r)
-	require.NoError(t, resp.Body.Close())
+	require.NoErrorf(t, resp.Body.Close(), "тело ответа закрывается")
 
 	_, logged := h.logs.find("тело запроса больше предела")
 	assert.Truef(t, logged, "боевой отказ по размеру обязан оставаться в логе, лог: %v", h.logs.all())

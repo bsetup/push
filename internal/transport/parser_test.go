@@ -30,8 +30,8 @@ func (r rawReply) closed() bool {
 	return err == io.EOF
 }
 
-// exchange отправляет запрос байтами и читает ответ.
-func exchange(t *testing.T, h http.Handler, request string) rawReply {
+// rawConn — соединение с живым слушателем со сроком в пять секунд.
+func rawConn(t *testing.T, h http.Handler) net.Conn {
 	t.Helper()
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
@@ -39,8 +39,15 @@ func exchange(t *testing.T, h http.Handler, request string) rawReply {
 	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
 	require.NoErrorf(t, err, "подключение к слушателю")
 	t.Cleanup(func() { _ = conn.Close() })
-	require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
-	_, err = io.WriteString(conn, request)
+	require.NoErrorf(t, conn.SetDeadline(time.Now().Add(5*time.Second)), "срок соединения ставится")
+	return conn
+}
+
+// exchange отправляет запрос байтами и читает ответ.
+func exchange(t *testing.T, h http.Handler, request string) rawReply {
+	t.Helper()
+	conn := rawConn(t, h)
+	_, err := io.WriteString(conn, request)
 	require.NoErrorf(t, err, "запрос уходит")
 
 	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
@@ -94,18 +101,48 @@ func TestKnownMethodWithoutRouteGetsNotFound(t *testing.T) {
 	}
 }
 
-// Отказ разборщика не молчит (NFR-13): запись в журнале с причиной, повторы
-// прореживаются — сканер шлёт такие запросы потоком.
-func TestUnparsableRequestIsLogged(t *testing.T) {
-	h := newFullHarness(t)
+// Отказ разборщика не молчит (NFR-13): запись в журнале с причиной — одна на
+// окно, сканер шлёт такие запросы потоком, — и счётчик на каждый отказ с
+// причиной: метод, request-target или CONNECT.
+func TestUnparsableRequestIsLoggedAndCounted(t *testing.T) {
+	spy := &metricsSpy{}
+	h := newFullHarness(t, withMetrics(spy))
 
-	for range 3 {
-		exchange(t, h.handler, "get /bitrix/sub/ HTTP/1.1\r\nHost: portal.example\r\n\r\n")
+	for _, line := range []string{"get /bitrix/sub/", "FOO /bitrix/sub/", "GET /bitrix/sub/\xa0"} {
+		got := exchange(t, h.handler, line+" HTTP/1.1\r\nHost: portal.example\r\n\r\n")
+		require.Truef(t, got.closed(), "после отказа разборщика %q соединение закрыто", line)
 	}
+	conn := rawConn(t, h.handler)
+	_, err := io.WriteString(conn, "CONNECT /bitrix/sub/ HTTP/1.1\r\nHost: portal.example\r\n\r\n")
+	require.NoErrorf(t, err, "CONNECT уходит")
+	_, err = io.ReadAll(conn)
+	require.NoErrorf(t, err, "на CONNECT соединение закрывается сервером")
 
 	rec, found := h.logs.find("запрос отклонён: разборщик Node его не принял бы")
 	require.Truef(t, found, "отказ обязан оставлять запись в журнале, лог: %v", h.logs.all())
 	assert.Equalf(t, "get", rec["method"], "запись называет метод: %v", rec)
 	assert.Equalf(t, 1, h.logs.count("запрос отклонён: разборщик Node его не принял бы"),
 		"повторы прореживаются, лог: %v", h.logs.all())
+	assert.Equalf(t, []string{UnparsableMethod, UnparsableMethod, UnparsableTarget, UnparsableConnect},
+		spy.unparsableReasons(), "каждый отказ разборщика считается метрикой со своей причиной")
+}
+
+// CONNECT Node передаёт событию connect, а без его обработчика просто рвёт
+// соединение — без ответа, в любой форме request-target (_http_server.js,
+// onParserExecuteCommon; сверено с Node 22). net/http отдал бы его роутеру:
+// путь — 404, authority-form — 400 неканонического пути.
+func TestConnectIsClosedWithoutAnswer(t *testing.T) {
+	h := newFullHarness(t)
+
+	for _, target := range []string{"/bitrix/sub/", "portal.example:443"} {
+		t.Run(target, func(t *testing.T) {
+			conn := rawConn(t, h.handler)
+			_, err := io.WriteString(conn, "CONNECT "+target+" HTTP/1.1\r\nHost: portal.example:443\r\n\r\n")
+			require.NoErrorf(t, err, "запрос уходит")
+
+			raw, err := io.ReadAll(conn)
+			require.NoErrorf(t, err, "соединение закрывается сервером, а не по сроку чтения")
+			assert.Emptyf(t, raw, "на CONNECT сервер не отвечает ничем: %q", raw)
+		})
+	}
 }

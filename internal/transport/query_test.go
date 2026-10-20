@@ -27,11 +27,17 @@ func TestSearchParamsFollowURLSearchParams(t *testing.T) {
 		{"«;» — часть значения (Go: пара выброшена)", "/s/?mid=1;&mid=2", "mid", "1;", true},
 		{"битый «%» остаётся как есть (Go: пара выброшена)", "/s/?mid=1%zz&mid=2", "mid", "1%zz", true},
 		{"«%» в конце строки", "/s/?a=1%", "a", "1%", true},
+		{"вторая цифра «%» не hex", "/s/?a=%4z", "a", "%4z", true},
+		{"первая цифра «%» не hex", "/s/?a=%z4", "a", "%z4", true},
+		{"«%» с одной цифрой перед «&»", "/s/?a=%A&b=1", "a", "%A", true},
+		{"«%» перед кодом", "/s/?a=%%41", "a", "%A", true},
 		{"«+» — пробел", "/s/?a=1+2", "a", "1 2", true},
 		{"%2B — плюс", "/s/?a=%2B", "a", "+", true},
 		{"раскодированный UTF-8", "/s/?a=%C3%A9", "a", "é", true},
 		{"оборванный UTF-8 — U+FFFD", "/s/?a=%C3", "a", "�", true},
 		{"каждая неполная последовательность — свой U+FFFD", "/s/?a=%C0%AF", "a", "��", true},
+		{"два одиноких продолжения — два U+FFFD", "/s/?a=%80%80", "a", "\uFFFD\uFFFD", true},
+		{"оборванная тройка и буква", "/s/?a=%E2%82A", "a", "\uFFFDA", true},
 		{"имя без «=» — пустое значение", "/s/?flag&a=1", "flag", "", true},
 		{"раскодируется и имя", "/s/?%61=1", "a", "1", true},
 		{"пустые пары пропускаются", "/s/?&&a=1&", "a", "1", true},
@@ -70,7 +76,7 @@ func TestFirstCursorWithBrokenPercentMeansNoCursor(t *testing.T) {
 	last := h.publish(t, chanPrivate, `{"n":2}`, 60)
 
 	resp := h.do(get(t, subscribeTarget(t, chanPrivate, "mid="+first.String()+"%zz", "mid="+first.String())))
-	defer func() { require.NoError(t, resp.Body.Close()) }()
+	defer func() { require.NoErrorf(t, resp.Body.Close(), "тело ответа закрывается") }()
 
 	assert.Equalf(t, http.StatusNotModified, resp.StatusCode,
 		"первый mid с битым «%%» — отсутствие курсора: докачки нет, подписка ждёт до таймаута")

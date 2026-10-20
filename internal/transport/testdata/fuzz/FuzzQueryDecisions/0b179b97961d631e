@@ -1,0 +1,2 @@
+go test fuzz v1
+string("CHANNEL_ID=%80%80")

@@ -53,17 +53,20 @@ format = "json"
 address = "127.0.0.1:0"
 `
 
-// buildBinary собирает bsetup-pushd так же, как make build, — во временный
-// каталог теста.
+// buildBinary собирает bsetup-pushd во временный каталог теста. Флаги — те же,
+// что у сборки самих тестов: -race, если тесты собраны с ним, и без -trimpath —
+// он меняет ключи кэша сборки, и тогда все зависимости бинаря компилировались
+// бы второй раз (на холодном кэше тест стоил 19 с против 6). Код тот же, что
+// у make build; ldflags версии бинарю векторов не нужны.
 func buildBinary(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "bsetup-pushd")
-	args := []string{"build", "-trimpath", "-o", bin}
+	args := []string{"build", "-o", bin}
 	if raceBuild {
 		args = append(args, "-race")
 	}
+	// Окружение — то же, что у go test: CGO_ENABLED тоже входит в ключи кэша.
 	cmd := exec.Command("go", append(args, ".")...) //nolint:gosec // G204: сборка своего же пакета
-	cmd.Env = append(cmd.Environ(), "CGO_ENABLED="+map[bool]string{true: "1", false: "0"}[raceBuild])
 	out, err := cmd.CombinedOutput()
 	require.NoErrorf(t, err, "бинарь обязан собираться: %s", out)
 	return bin
@@ -125,7 +128,7 @@ func TestSmokeVectorsAgainstBinary(t *testing.T) {
 		conn, err := net.Dial("tcp", addrs["pub"])
 		require.NoErrorf(t, err, "подключение к слушателю pub")
 		defer func() { _ = conn.Close() }()
-		require.NoError(t, conn.SetDeadline(time.Now().Add(20*time.Second)))
+		require.NoErrorf(t, conn.SetDeadline(time.Now().Add(20*time.Second)), "срок соединения ставится")
 
 		body := strings.Repeat("x", 1024*1024+10)
 		_, err = io.WriteString(conn, fmt.Sprintf("POST /bitrix/rest/?CHANNEL_ID=%s HTTP/1.1\r\n"+
@@ -150,7 +153,7 @@ func TestSmokeVectorsAgainstBinary(t *testing.T) {
 		} {
 			conn, err := net.Dial("tcp", addrs["sub"])
 			require.NoErrorf(t, err, "подключение к слушателю sub")
-			require.NoError(t, conn.SetDeadline(time.Now().Add(10*time.Second)))
+			require.NoErrorf(t, conn.SetDeadline(time.Now().Add(10*time.Second)), "срок соединения ставится")
 			_, err = io.WriteString(conn, "GET "+tt.path+" HTTP/1.1\r\nHost: push-sub\r\nUpgrade: websocket\r\n"+
 				"Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
 			require.NoErrorf(t, err, "запрос апгрейда уходит")

@@ -44,6 +44,10 @@ type Metrics interface {
 	// request-target (ADR-0033).
 	TargetRejected()
 
+	// RequestUnparsable считает запрос, которого не разобрал бы Node, с
+	// причиной: UnparsableMethod, UnparsableTarget или UnparsableConnect.
+	RequestUnparsable(reason string)
+
 	// WebSocketFailed считает отказ соединения на названной стадии.
 	WebSocketFailed(op string)
 }
@@ -52,9 +56,10 @@ type Metrics interface {
 // разыменование nil на каждом соединении стоило бы дороже пустого вызова.
 type nopMetrics struct{}
 
-func (nopMetrics) ConnectionOpened(string) {}
-func (nopMetrics) ConnectionClosed(string) {}
-func (nopMetrics) TenantRejected(int)      {}
-func (nopMetrics) ProtocolV5Rejected()     {}
-func (nopMetrics) TargetRejected()         {}
-func (nopMetrics) WebSocketFailed(string)  {}
+func (nopMetrics) ConnectionOpened(string)  {}
+func (nopMetrics) ConnectionClosed(string)  {}
+func (nopMetrics) TenantRejected(int)       {}
+func (nopMetrics) ProtocolV5Rejected()      {}
+func (nopMetrics) TargetRejected()          {}
+func (nopMetrics) RequestUnparsable(string) {}
+func (nopMetrics) WebSocketFailed(string)   {}

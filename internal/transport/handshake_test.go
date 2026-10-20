@@ -55,6 +55,54 @@ func TestUpgradeOnSubListenerIsRefusedLikeWS(t *testing.T) {
 	}
 }
 
+// rawHandshake — запрос апгрейда с заданными ключом и версией; пустое значение
+// — заголовка нет вовсе.
+func rawHandshake(method, target, upgrade, key, version string) string {
+	req := method + " " + target + " HTTP/1.1\r\nHost: portal.example\r\nUpgrade: " + upgrade + "\r\nConnection: Upgrade\r\n"
+	if key != "" {
+		req += "Sec-WebSocket-Key: " + key + "\r\n"
+	}
+	if version != "" {
+		req += "Sec-WebSocket-Version: " + version + "\r\n"
+	}
+	return req + "\r\n"
+}
+
+// Порядок проверок рукопожатия — как у ws.Server.handleUpgrade
+// (websocket-server.js:241-268): метод, протокол в Upgrade, ключ
+// (^[+/0-9A-Za-z]{22}==$), версия (+значение равно 8 или 13 — Number() JS:
+// « 13 », «13.0», «0xd» — тоже 13), и только потом путь. Запрос, виноватый
+// дважды, получает отказ первой по порядку проверки.
+func TestHandshakeChecksFollowWSOrder(t *testing.T) {
+	h := newFullHarness(t)
+	const key = "dGhlIHNhbXBsZSBub25jZQ=="
+	query := "?CHANNEL_ID=" + channelID(t, chanPrivate)
+
+	for _, tt := range []struct {
+		name, method, target, upgrade, key, version string
+		status                                      int
+		text                                        string
+	}{
+		{"ключа нет, путь мимо", http.MethodGet, "/bitrix/subws/x" + query, "websocket", "", "13", 400, "Missing or invalid Sec-WebSocket-Key header"},
+		{"ключ не по грамматике", http.MethodGet, "/bitrix/subws/" + query, "websocket", "abc", "13", 400, "Missing or invalid Sec-WebSocket-Key header"},
+		{"версии нет, путь мимо", http.MethodGet, "/bitrix/sub/" + query, "websocket", key, "", 400, "Missing or invalid Sec-WebSocket-Version header"},
+		{"версия 7", http.MethodGet, "/bitrix/subws/" + query, "websocket", key, "7", 400, "Missing or invalid Sec-WebSocket-Version header"},
+		{"версия не число", http.MethodGet, "/bitrix/subws/" + query, "websocket", key, "abc", 400, "Missing or invalid Sec-WebSocket-Version header"},
+		{"метод раньше ключа", http.MethodPost, "/bitrix/subws/x" + query, "websocket", "", "", 405, "Invalid HTTP method"},
+		{"протокол раньше ключа", http.MethodGet, "/bitrix/subws/x" + query, "h2c", "", "", 400, "Invalid Upgrade header"},
+		{"версия 13.0 — число 13, путь мимо", http.MethodGet, "/bitrix/subws/x" + query, "websocket", key, "13.0", 400, "Bad Request"},
+		{"версия 0xd — число 13, путь мимо", http.MethodGet, "/bitrix/subws/x" + query, "websocket", key, "0xd", 400, "Bad Request"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := exchange(t, h.handler, rawHandshake(tt.method, tt.target, tt.upgrade, tt.key, tt.version))
+
+			assert.Equalf(t, tt.status, got.resp.StatusCode, "статус отказа рукопожатия")
+			assert.Equalf(t, tt.text, got.body, "текст — первой по порядку ws проверки")
+			assert.Equalf(t, "text/html", got.resp.Header.Get("Content-Type"), "сырой ответ abortHandshake")
+		})
+	}
+}
+
 // Токен «upgrade» в Connection может стоять не первым и с пробелом после
 // запятой — так его пишут прокси и браузеры («keep-alive, Upgrade»), и Node
 // считает такой запрос апгрейдом.

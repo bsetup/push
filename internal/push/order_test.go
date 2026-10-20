@@ -2,9 +2,11 @@ package push
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
@@ -127,6 +129,23 @@ func TestUntrustedChecksPrivacyAndSignatureBeforeIDLength(t *testing.T) {
 	}
 }
 
+// Идентификатор в тексте отказа 4020 и 4021 присылает клиент, и длина его
+// ничем не ограничена, кроме тела запроса: в журнал и в ошибку идёт не больше
+// 16 байт в hex, дальше — «…».
+func TestRefusalTextCutsLongChannelID(t *testing.T) {
+	long := make([]byte, 64<<10)
+	for _, rcpt := range []*pb.Receiver{{Id: long, IsPrivate: true}, {Id: long}} {
+		core := newCore(t, Options{})
+
+		_, err := core.Prepare(request(t, Untrusted, batch(incoming(message("тело", 60, rcpt)))))
+
+		require.Errorf(t, err, "недоверенный с таким получателем отвергается")
+		text := err.Error()
+		assert.Lessf(t, len(text), 200, "текст отказа без мегабайта hex: %d байт", len(text))
+		assert.Truef(t, strings.Contains(text, strings.Repeat("00", 16)+"…"), "идентификатор обрезан до 16 байт: %.120s", text)
+	}
+}
+
 // Подпись публичного канала сошлась, а идентификатор не в 16 байт: оригинал
 // принял бы такой канал, у нас его нечем представить — канал это ровно 16
 // байт, — и отказ 4019 остаётся последней проверкой. Подписать такой
@@ -137,6 +156,10 @@ func TestUntrustedSignedShortIDIsInvalidChannelID(t *testing.T) {
 	rcpt := &pb.Receiver{Id: short, Signature: sign(t, fmt.Sprintf("%x", short))}
 
 	_, err := core.Prepare(request(t, Untrusted, batch(incoming(message("тело", 60, rcpt)))))
+	assert.Equalf(t, protocol.CodeInvalidChannelID, codeOf(t, err), "подписанный короткий получатель — 4019")
 
-	assert.Equalf(t, protocol.CodeInvalidChannelID, codeOf(t, err), "подписанный короткий идентификатор — 4019")
+	// channelStats проверяется тем же validateChannels, что и получатели: оригинал
+	// назвал бы такой канал офлайн, у нас тот же 4019 (ADR-0046).
+	_, err = core.Prepare(request(t, Untrusted, batch(channelStats(&pb.ChannelId{Id: short, Signature: rcpt.GetSignature()}))))
+	assert.Equalf(t, protocol.CodeInvalidChannelID, codeOf(t, err), "подписанный короткий канал channelStats — 4019")
 }
