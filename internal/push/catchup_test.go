@@ -303,7 +303,7 @@ func TestCatchUpBeyondLimitIsTrimmedToCollectedPrefix(t *testing.T) {
 	require.Lenf(t, sub.Conn.Out(), 1, "тысяча первое живое остаётся в буфере соединения")
 	assert.Falsef(t, sub.Seen(<-sub.Conn.Out()), "оставшееся в буфере живое клиенту ещё не отдано")
 	assert.Falsef(t, sub.Seen(numbered(t, 5000, "")),
-		"история после X не считается отданной: её живая копия у WebSocket обязана дойти")
+		"история после X исключена из отданного: её живая копия не будет отброшена как повтор")
 	assert.Equalf(t, []string{CatchUpLimit}, spy.truncations(), "обрезка по пределу считается")
 	assert.Containsf(t, sink.String(), "докачка обрезана", "обрезка оставляет запись в журнале")
 }
@@ -351,4 +351,39 @@ func TestCatchUpOfEvictedConnectionFailsWithTooManyConnections(t *testing.T) {
 	assert.Equalf(t, protocol.CodeTooManyConnections, codeOf(t, err),
 		"вытесненная во время чтения истории подписка получает 4029")
 	assert.Equalf(t, []string{CatchUpEvicted}, spy.truncations(), "отказ вытесненной подписке считается")
+}
+
+// Обрезка на настоящем конвейере: за время чтения истории проходит тысяча
+// пять публикаций, выборка их все видит (читает после задвижки), сбор
+// упирается в предел. Докачка — ровно предел, а докачка плюс несобранное из
+// буфера соединения (без отданного) — каждое сообщение ровно по разу и по
+// порядку: так их увидит WebSocket. Без потерь это держится на I1 — всё
+// несобранное лежит в буфере и больше X.
+func TestTrimmedCatchUpOnRealLineDeliversEverythingOnce(t *testing.T) {
+	st := &historyStore{}
+	spy := &metricsSpy{}
+	h := hub.New(hub.Options{Buffer: 2000})
+	r := &deliveryRig{core: newCore(t, Options{Store: st, Hub: h, Metrics: spy}), store: st, refs: deliveryRefs(t)}
+	r.publish(t, `"seed"`)
+	cursor := r.lastStored(t)
+
+	held, release := st.gateRead()
+	t.Cleanup(release)
+	done := r.subscribeAsync(t, cursor)
+	<-held
+	want := make([]string, 0, 1005)
+	for i := range 1005 {
+		body := fmt.Sprintf(`"m%04d"`, i)
+		r.publish(t, body)
+		want = append(want, body)
+	}
+	release()
+	got := <-done
+	require.NoErrorf(t, got.err, "подписка с курсором обязана проходить")
+	t.Cleanup(func() { r.core.Unsubscribe(got.sub.Conn) })
+
+	require.Lenf(t, got.sub.Backlog, 1000, "докачка — ровно предел: тысяча собранных, выборка после X обрезана")
+	assert.Equalf(t, want, received(got.sub),
+		"докачка и оставшееся в буфере — все тысяча пять сообщений, по разу и по порядку")
+	assert.Equalf(t, []string{CatchUpLimit}, spy.truncations(), "обрезка по пределу считается")
 }

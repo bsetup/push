@@ -45,6 +45,18 @@ type historyStore struct {
 	storedHeld chan struct{}
 	holdSince  chan struct{}
 	sinceHeld  chan struct{}
+	holdRead   chan struct{}
+	readHeld   chan struct{}
+}
+
+// gateRead задерживает следующее чтение истории до выборки: всё, что
+// запишется за время задержки, в неё попадёт.
+func (s *historyStore) gateRead() (held <-chan struct{}, release func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	hold, entered := make(chan struct{}), make(chan struct{})
+	s.holdRead, s.readHeld = hold, entered
+	return entered, sync.OnceFunc(func() { close(hold) })
 }
 
 // gateStored задерживает следующую запись уже после того, как она легла в
@@ -127,9 +139,17 @@ func (s *historyStore) Append(_ context.Context, _ string, msg *pb.OutgoingMessa
 }
 
 func (s *historyStore) Since(_ context.Context, _ string, refs []channel.Ref, cursor protocol.MessageID) ([]*pb.OutgoingMessage, error) {
+	s.mu.Lock()
+	hold, entered := s.holdRead, s.readHeld
+	s.holdRead, s.readHeld = nil, nil
+	s.mu.Unlock()
+	if hold != nil {
+		close(entered)
+		<-hold
+	}
 	out := s.since(refs, cursor)
 	s.mu.Lock()
-	hold, entered := s.holdSince, s.sinceHeld
+	hold, entered = s.holdSince, s.sinceHeld
 	s.holdSince, s.sinceHeld = nil, nil
 	s.mu.Unlock()
 	if hold != nil {

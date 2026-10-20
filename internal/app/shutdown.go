@@ -47,7 +47,8 @@ type stopper struct {
 	// соединение перехвачено апгрейдом.
 	sessions func(ctx context.Context) error
 
-	// publications ждёт, пока опустеют конвейеры публикаций арендаторов.
+	// publications ждёт, пока опустеют конвейеры публикаций и очереди шины
+	// арендаторов; не дождавшись, называет чью (Core.Drain).
 	publications func(ctx context.Context) error
 
 	log *slog.Logger

@@ -26,7 +26,8 @@ const (
 	PublishOverflow = "overflow"
 	// PublishUnstored — mid выдан, запись отказала: разослано только живым.
 	PublishUnstored = "unstored"
-	// PublishUnknown — запись не уложилась в срок: исход неизвестен.
+	// PublishUnknown — mid выдан, а запись не уложилась в срок или драйвер
+	// упал с паникой после выдачи: исход неизвестен.
 	PublishUnknown = "unknown"
 )
 
