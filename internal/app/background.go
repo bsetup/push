@@ -53,7 +53,7 @@ func startBackground(ctx context.Context, d backgroundDeps) *sync.WaitGroup {
 	run(func() { collectGarbage(ctx, d.store, gcInterval, d.metrics, d.logger) })
 	run(func() { probeDrivers(ctx, d.observer) })
 	run(func() {
-		publishStats(ctx, d.process, d.cfg.Limits.OnlineTTL.Duration(), d.logger)
+		publishStats(ctx, d.process, d.cfg.Limits.OnlineTTL.Duration(), d.logger, d.core.RefreshPeers)
 	})
 	if d.cfg.Tenants.Source != config.TenantSourceConfig {
 		run(func() {

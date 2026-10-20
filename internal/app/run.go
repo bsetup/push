@@ -181,7 +181,7 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	// Отказ публикации
 	// старт не валит — присутствие может быть недоступно временно, а
 	// обслуживать клиентов процесс обязан и в это время (NFR-13).
-	if err := process.Publish(ctx); err != nil {
+	if err := announce(ctx, process, core.RefreshPeers); err != nil {
 		logger.Error("первая запись процесса не опубликована", slog.Any("error", err))
 	}
 

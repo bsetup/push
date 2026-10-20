@@ -25,6 +25,12 @@ func (b *Bus) run(ctx context.Context, ps *goredis.PubSub, cause error, stream c
 	for ctx.Err() == nil {
 		if ps == nil {
 			attempt++
+			if attempt == 1 && !mark(ctx, stream, push.Envelope{Broken: true}) {
+				// Разрыв отмечается в потоке один раз, раньше попыток:
+				// ядро перестаёт обновлять знание о других инстансах —
+				// реестр процессов мог быть стёрт тем же сбоем (ADR-0044).
+				return
+			}
 			delay := b.backoff(attempt)
 			b.reportBreak(attempt, delay, cause)
 			if !sleep(ctx, delay) {
@@ -39,9 +45,7 @@ func (b *Bus) run(ctx context.Context, ps *goredis.PubSub, cause error, stream c
 			// хранения. Отметка уходит в поток раньше первого конверта
 			// восстановленной подписки — ядро снимет локальные соединения,
 			// и клиенты докачают пропущенное по курсору (П4-07, ADR-0044).
-			select {
-			case stream <- push.Envelope{Resync: true}:
-			case <-ctx.Done():
+			if !mark(ctx, stream, push.Envelope{Resync: true}) {
 				_ = ps.Close()
 				return
 			}
@@ -137,6 +141,17 @@ func (b *Bus) backoff(attempt int) time.Duration {
 		return b.maxDelay
 	}
 	return delay
+}
+
+// mark ставит отметку в поток, отвечая false, если принимать её больше
+// некому.
+func mark(ctx context.Context, stream chan<- push.Envelope, env push.Envelope) bool {
+	select {
+	case stream <- env:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // sleep ждёт паузу, отвечая false, если ждать больше некому.

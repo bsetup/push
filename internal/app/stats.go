@@ -67,7 +67,12 @@ func statsLimits(l config.Limits) push.StatsLimits {
 // Отказ реестра цикл не прекращает: присутствие может быть недоступно
 // временно, а перестать публиковаться означало бы исчезнуть из /server-stat/
 // всего кластера до перезапуска.
-func publishStats(ctx context.Context, p *stats.Process, interval time.Duration, logger *slog.Logger) {
+//
+// После каждой удачной публикации цикл перечитывает реестр процессов (refresh —
+// push.Core.RefreshPeers): ядро помнит, есть ли в кластере другие инстансы
+// (ADR-0044).
+func publishStats(ctx context.Context, p *stats.Process, interval time.Duration, logger *slog.Logger,
+	refresh func(context.Context)) {
 	if interval <= 0 {
 		interval = defaultStatsInterval
 	}
@@ -79,9 +84,22 @@ func publishStats(ctx context.Context, p *stats.Process, interval time.Duration,
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := p.Publish(ctx); err != nil && ctx.Err() == nil {
+			if err := announce(ctx, p, refresh); err != nil && ctx.Err() == nil {
 				logger.Error("запись процесса не опубликована", slog.Any("error", err))
 			}
 		}
 	}
+}
+
+// announce публикует запись процесса и, если публикация удалась, перечитывает
+// реестр процессов: своя запись в нём в этот момент заведомо есть, и ядро
+// вправе считать реестр без неё стёртым (ADR-0044).
+func announce(ctx context.Context, p *stats.Process, refresh func(context.Context)) error {
+	if err := p.Publish(ctx); err != nil {
+		return err
+	}
+	if refresh != nil {
+		refresh(ctx)
+	}
+	return nil
 }

@@ -104,6 +104,52 @@ func TestBusSurvivesUndecodableMessage(t *testing.T) {
 		"неразбираемое сообщение обязано оставлять запись в логе, а не исчезать молча (NFR-13)")
 }
 
+// Разрыв подписки и её восстановление видны в потоке отметками: Broken — один
+// раз на разрыв, раньше попыток переподключения, сколько бы их ни было, Resync
+// — раньше первого конверта восстановленной подписки. По Broken ядро
+// перестаёт обновлять знание о других инстансах: реестр процессов, прочитанный
+// в разрыве, мог быть стёрт тем же сбоем (ADR-0044).
+func TestBusMarksBreakAndRecoveryInStream(t *testing.T) {
+	dsn := requireDSN(t)
+	prefix := testPrefix(t)
+	px := newProxy(t, dsn)
+	breaks := &busBreaks{}
+
+	b, err := NewBus(BusOptions{
+		DSN:               px.dsn(),
+		Origin:            "host-b-1-b",
+		KeyPrefix:         prefix,
+		ReconnectDelay:    10 * time.Millisecond,
+		ReconnectMaxDelay: 20 * time.Millisecond,
+		OnDisconnect:      breaks.record,
+	})
+	require.NoErrorf(t, err, "шина обязана открываться")
+	t.Cleanup(func() { _ = b.Close() })
+	stream, err := b.Subscribe(t.Context())
+	require.NoErrorf(t, err, "подписка на шину обязана открываться")
+	next := func(what string) push.Envelope {
+		t.Helper()
+		select {
+		case env, ok := <-stream:
+			require.Truef(t, ok, "поток обязан жить: ждали %s", what)
+			return env
+		case <-time.After(5 * time.Second):
+			t.Fatalf("за пять секунд в потоке не появилась %s", what)
+			return push.Envelope{}
+		}
+	}
+
+	px.Break()
+	assert.Truef(t, next("отметка разрыва").Broken, "первым после разрыва в потоке обязана идти отметка Broken")
+	require.Eventuallyf(t, func() bool { return breaks.count() >= 3 }, 5*time.Second, 5*time.Millisecond,
+		"драйвер обязан пробовать переподключиться")
+	px.Repair()
+
+	env := next("отметка восстановления")
+	assert.Truef(t, env.Resync, "за несколькими попытками одного разрыва — одна отметка Broken, а следом Resync: %+v", env)
+	assert.Falsef(t, env.Broken, "отметка восстановления — не отметка разрыва: %+v", env)
+}
+
 // Тишина в канале — норма, а не разрыв: подписка переживает сколько угодно
 // сроков ожидания подряд, не переподключаясь. Срок нужен ради другого — чтобы
 // исчезнувшую сеть (без FIN) обнаружил пинг, а не таймауты TCP через минуты.

@@ -1,0 +1,141 @@
+package push
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+)
+
+// Решение после разрыва подписки на шину (ADR-0044). Конверты, опубликованные
+// другими инстансами за разрыв, этому процессу не пришли и не придут — у
+// pub/sub нет хранения, — и докачать их клиенты могут, только
+// переподключившись: соединения снимаются (WebSocket — 1012, long-polling —
+// 304 со своим курсором). Оставить их можно лишь там, где пропускать было
+// нечего, — у процесса, доказанно единственного в кластере (режим single:
+// шина redis при одном инстансе). Без доказательства — снимать: лишняя
+// докачка дешевле молча потерянных конвертов.
+//
+// Доказательство — реестр процессов (Presence.Processes, тот же, что отдаёт
+// /server-stat/), прочитанный дважды: до разрыва и после. Реестр живёт в том
+// же Redis, что и шина, и сбой, порвавший подписку, мог его стереть
+// (перезапуск без персистентности) или дать записям истечь (сбой дольше
+// online_ttl + online_delta). Поэтому:
+//
+//   - до разрыва ядро помнит последнее надёжное чтение — со своей записью
+//     процесса; читает реестр после каждой публикации своей записи (раз в
+//     online_ttl), а с отметки Broken чтения знания не меняют;
+//   - после разрыва процесс один, только если сейчас реестр прочитан, своя
+//     запись в нём есть, других нет — и других не было до разрыва.
+
+// peerKnowledge — что ядро знает о других инстансах по реестру процессов.
+type peerKnowledge struct {
+	mu sync.Mutex
+
+	// known — было надёжное чтение реестра (со своей записью); others —
+	// сколько других живых процессов было при последнем таком чтении.
+	known  bool
+	others int
+
+	// frozen — подписка на шину в разрыве: знание — то, что было до него.
+	frozen bool
+}
+
+// observe запоминает надёжное чтение реестра, если подписка не в разрыве.
+func (p *peerKnowledge) observe(others int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.frozen {
+		return
+	}
+	p.known, p.others = true, others
+}
+
+// freeze отмечает разрыв подписки: дальнейшие чтения знания не меняют.
+func (p *peerKnowledge) freeze() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.frozen = true
+}
+
+// thaw снимает отметку разрыва и отдаёт знание, каким оно было до него.
+func (p *peerKnowledge) thaw() (known bool, others int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.frozen = false
+	return p.known, p.others
+}
+
+// census — одно чтение реестра процессов глазами этого процесса.
+type census struct {
+	own    bool // запись этого процесса в реестре есть
+	others int  // живых записей других процессов
+}
+
+// takeCensus читает реестр процессов; отказ чтения считает метрика.
+func (c *Core) takeCensus(ctx context.Context) (census, error) {
+	procs, err := c.presence.Processes(ctx)
+	if err != nil {
+		c.metrics.DriverFailed(DriverPresence, presenceOpProcesses)
+		return census{}, err
+	}
+	var r census
+	for _, p := range procs {
+		if p.UID == c.origin {
+			r.own = true
+		} else {
+			r.others++
+		}
+	}
+	return r, nil
+}
+
+// RefreshPeers читает реестр процессов и запоминает, есть ли в нём другие
+// инстансы. Зовётся после каждой публикации собственной записи процесса
+// (internal/app): своя запись тогда в реестре заведомо есть, и чтение без
+// неё — признак стёртого реестра, а не знание. В разрыве подписки на шину
+// чтение знания не меняет.
+func (c *Core) RefreshPeers(ctx context.Context) {
+	r, err := c.takeCensus(ctx)
+	if err != nil {
+		c.repeats.Log(ctx, c.log, slog.LevelWarn, "peers",
+			"реестр процессов не прочитан: знание о других инстансах не обновлено", slog.Any("error", err))
+		return
+	}
+	if r.own {
+		c.peers.observe(r.others)
+	}
+}
+
+// resync решает, снимать ли локальные соединения после восстановления
+// подписки на шину, и снимает их.
+func (c *Core) resync(ctx context.Context) {
+	known, before := c.peers.thaw()
+	reason, attrs := c.resyncReason(ctx, known, before)
+	if reason == "" {
+		c.log.Info("подписка на шину восстановлена после разрыва; других инстансов в реестре процессов нет — " +
+			"пропущенных конвертов нет, соединения не закрываются")
+		return
+	}
+	attrs = append([]slog.Attr{slog.Int("connections", c.hub.Resync()), slog.String("reason", reason)}, attrs...)
+	c.log.LogAttrs(ctx, slog.LevelWarn,
+		"подписка на шину восстановлена после разрыва: локальные соединения закрыты, клиенты докачают пропущенное", attrs...)
+}
+
+// resyncReason — почему соединения снимаются; пустая строка — процесс
+// доказанно один, и снимать нечего.
+func (c *Core) resyncReason(ctx context.Context, known bool, before int) (string, []slog.Attr) {
+	now, err := c.takeCensus(ctx)
+	switch {
+	case err != nil:
+		return "реестр процессов не прочитан", []slog.Attr{slog.Any("error", err)}
+	case now.others > 0:
+		return "в реестре процессов другие инстансы", []slog.Attr{slog.Int("instances", now.others)}
+	case !now.own:
+		return "в реестре процессов нет записи этого процесса: реестр мог быть стёрт тем же сбоем", nil
+	case !known:
+		return "реестр процессов до разрыва не прочитан: одиночество не доказано", nil
+	case before > 0:
+		return "другие инстансы были в реестре до разрыва", []slog.Attr{slog.Int("instances_before", before)}
+	}
+	return "", nil
+}
