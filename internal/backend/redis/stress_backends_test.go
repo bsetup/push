@@ -50,6 +50,17 @@ func TestTwoClientsIssueOrderedIDs(t *testing.T) {
 	storestress.ConcurrentCommit(t, []storestress.Store{a, b}, "portal", 8, 150)
 }
 
+// Партии двух клиентов одного префикса видны читателю третьего целиком и по
+// порядку mid: скрипт партии Redis исполняет целиком, не перемежая его
+// командами соседа (ADR-0040).
+func TestPartitionsOfTwoClientsAreVisibleAsWhole(t *testing.T) {
+	prefix := testPrefix(t)
+	a := openStress(t, StoreOptions{KeyPrefix: prefix})
+	b := openStress(t, StoreOptions{KeyPrefix: prefix})
+	reader := openStress(t, StoreOptions{KeyPrefix: prefix})
+	storestress.VisibleAcrossPools(t, []storestress.Store{a, b}, reader, "portal")
+}
+
 // Очистка ключа счётчика в ту же секунду, что и последняя выдача, не даёт mid
 // меньше уже выданного (FR-32). На коде до шага 21 счётчик заводится заново с
 // единицы в текущей секунде (П5-06); теперь — на секунду вперёд. Счётчик, сам

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -53,40 +55,68 @@ func testCommitIssuesConsecutiveIDs(t *testing.T, newStore Factory) {
 	}
 }
 
-// Читатель видит партию целиком или не видит вовсе: mid k в истории означает,
-// что все меньшие mid того же канала уже там. Клиент long-polling берёт
-// курсором последний mid ответа, и меньший, ставший видимым позже, он не
-// докачает никогда (ADR-0039, I1).
+// Читатель видит партию целиком или не видит вовсе, и партия соседнего
+// пишущего получает mid только после того, как эта стала видна: mid k в
+// истории означает, что все меньшие mid того же канала уже там. Клиент
+// long-polling берёт курсором последний mid ответа, и меньший, ставший видимым
+// позже, он не докачает никогда (ADR-0039, I1, ADR-0040). Пишущих несколько:
+// выдача mid и запись двумя отдельными шагами при одном пишущем видимости не
+// ломают, а при нескольких — ломают.
 func testCommitIsVisibleAsWhole(t *testing.T, newStore Factory) {
-	const partitions = 30
 	clk := newClock()
 	st := newStore(t, clk.options())
-	ref := privateRef(t, chanA)
+	VisibleAsWhole(t, []Store{st, st, st}, st, tenantA, privateRef(t, chanA))
+}
 
-	written := make(chan error, 1)
-	go func() {
-		for p := 1; p <= partitions; p++ {
-			drafts := make([]push.Draft, p)
-			for i := range drafts {
-				drafts[i] = draft(fmt.Sprintf("p%02d-%02d", p, i), dayExpiry, ref)
+// VisibleAsWhole проверяет видимость партий под конкурентным чтением:
+// writers — по пишущей горутине на элемент (один экземпляр драйвера или
+// разные пулы на одной базе), reader читает историю канала ref, пока пишущие
+// работают. Каждое чтение обязано видеть непрерывный префикс счётчиков; хотя
+// бы одно чтение обязано застать запись незаконченной — иначе проверка ничего
+// не проверила.
+func VisibleAsWhole(t *testing.T, writers []Store, reader Store, tenant string, ref channel.Ref) {
+	t.Helper()
+	const partitions = 20
+	var finished atomic.Int32
+	failed := make(chan error, len(writers))
+	for w, st := range writers {
+		go func() {
+			defer finished.Add(1)
+			for p := 1; p <= partitions; p++ {
+				drafts := make([]push.Draft, p)
+				for i := range drafts {
+					drafts[i] = draft(fmt.Sprintf("w%d-p%02d-%02d", w, p, i), dayExpiry, ref)
+				}
+				if _, err := st.Commit(context.Background(), tenant, drafts); err != nil {
+					failed <- err
+					return
+				}
+				// Уступить читателю: драйвер в памяти без единой точки
+				// ожидания иначе дописывает всё раньше первого чтения, если
+				// процессор у теста один.
+				runtime.Gosched()
 			}
-			if _, err := st.Commit(context.Background(), tenantA, drafts); err != nil {
-				written <- err
-				return
-			}
-		}
-		written <- nil
-	}()
+		}()
+	}
 
-	const total = partitions * (partitions + 1) / 2
+	total := uint64(partitions*(partitions+1)/2) * uint64(len(writers)) //nolint:gosec // длина среза неотрицательна
 	var (
 		cursor protocol.MessageID
 		seen   uint64
-		done   bool
+		early  int
 	)
 	for seen < total {
-		got, err := st.Since(t.Context(), tenantA, []channel.Ref{ref}, cursor)
+		writing := int(finished.Load()) < len(writers)
+		got, err := reader.Since(t.Context(), tenant, []channel.Ref{ref}, cursor)
 		require.NoErrorf(t, err, "выборка истории обязана проходить во время записи")
+		select {
+		case err := <-failed:
+			require.NoErrorf(t, err, "Commit партии обязан проходить")
+		default:
+		}
+		if writing && len(got) > 0 {
+			early++
+		}
 		for i, m := range got {
 			id, err := protocol.MessageIDFromBytes(m.GetId())
 			require.NoErrorf(t, err, "mid из истории обязан разбираться")
@@ -99,17 +129,12 @@ func testCommitIsVisibleAsWhole(t *testing.T, newStore Factory) {
 			seen = id.Counter()
 			cursor = id
 		}
-		if done {
+		if !writing {
 			require.NotEmptyf(t, got, "запись закончена, а в истории %d из %d сообщений", seen, total)
-			continue
-		}
-		select {
-		case err := <-written:
-			require.NoErrorf(t, err, "Commit партии обязан проходить")
-			done = true
-		default:
 		}
 	}
+	require.Positivef(t, early,
+		"ни одно чтение не застало запись незаконченной: проверка видимости при конкурентной записи ничего не проверила")
 }
 
 // Отказ посреди партии не оставляет ни mid, ни строки: тело, которое нельзя

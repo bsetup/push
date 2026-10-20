@@ -54,6 +54,19 @@ func TestTwoPoolsIssueOrderedIDsOnLiveDatabase(t *testing.T) {
 	}
 }
 
+// Партии двух процессов на одной базе видны читателю третьего целиком и по
+// порядку mid: строка счётчика держит блокировку до фиксации, и mid соседнего
+// процесса выдаются только после того, как эта партия стала видна (ADR-0040).
+func TestPartitionsOfTwoPoolsAreVisibleAsWhole(t *testing.T) {
+	for driver, fresh := range liveDialects() {
+		t.Run(driver, func(t *testing.T) {
+			dsn := fresh(t)
+			a, b, reader := openStress(t, driver, dsn, nil), openStress(t, driver, dsn, nil), openStress(t, driver, dsn, nil)
+			storestress.VisibleAcrossPools(t, []storestress.Store{a, b}, reader, "portal")
+		})
+	}
+}
+
 // Очистка хранилища в ту же секунду, что и последняя выдача, не даёт mid
 // меньше уже выданного: клиент с курсором иначе не увидит новых сообщений до
 // следующей секунды или навсегда (FR-32). На коде до шага 21 новая строка

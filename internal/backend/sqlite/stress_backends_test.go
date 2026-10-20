@@ -41,6 +41,15 @@ func TestTwoPoolsOnOneFileIssueOrderedIDs(t *testing.T) {
 	storestress.ConcurrentCommit(t, []storestress.Store{a, b}, "portal", 16, 100)
 }
 
+// Партии двух пулов одного файла видны читателю третьего целиком и по
+// порядку mid: у каждого пула своя очередь записи, и порядок между ними держит
+// блокировка записи SQLite на всю транзакцию партии (ADR-0040).
+func TestPartitionsOfTwoPoolsOnOneFileAreVisibleAsWhole(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "store.db")
+	a, b, reader := openStress(t, path, nil), openStress(t, path, nil), openStress(t, path, nil)
+	storestress.VisibleAcrossPools(t, []storestress.Store{a, b}, reader, "portal")
+}
+
 // Шестьдесят четыре издателя на двух пулах одного файла и параллельное
 // чтение и переоткрытие базы — без единого отказа: ожидание блокировки
 // укладывается в busy_timeout. Аудит П5 мерил задержки до 4,85 с при
