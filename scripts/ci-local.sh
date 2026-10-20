@@ -26,9 +26,13 @@ cd "$root"
 prefix=${BSPUSH_CI_PREFIX:-bspush-ci}
 started=()
 
+# Контейнер удаляется вместе со своими анонимными томами (-v): образы redis,
+# mysql и postgres объявляют VOLUME под данные, и без -v каждый прогон
+# оставлял в Docker четыре тома по сотне мегабайт — гигабайту; диск виртуальной
+# машины Docker в конце концов заполнялся, и СУБД падали посреди прогона.
 cleanup() {
   for c in "${started[@]+"${started[@]}"}"; do
-    docker rm -f "$c" >/dev/null 2>&1 || true
+    docker rm -fv "$c" >/dev/null 2>&1 || true
   done
 }
 trap cleanup EXIT
@@ -74,7 +78,7 @@ start_services() {
     done
     health=$(printf '%s\n' "$svc" | sed -n -E 's/^.*--health-cmd "([^"]*)".*$/\1/p')
     c="$prefix-$name"
-    docker rm -f "$c" >/dev/null 2>&1 || true
+    docker rm -fv "$c" >/dev/null 2>&1 || true
     echo "ci-local: сервис $name ($image) → $c"
     docker run -d --name "$c" "${env_args[@]+"${env_args[@]}"}" "${port_args[@]+"${port_args[@]}"}" "$image" >/dev/null
     started+=("$c")
