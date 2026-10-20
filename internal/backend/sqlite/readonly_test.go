@@ -146,3 +146,30 @@ func TestReadOnlyStoreRefusesOlderSchema(t *testing.T) {
 	require.Errorf(t, err, "схема старше программы обязана отвергаться")
 	assert.Containsf(t, err.Error(), "версии 0, а программа ждёт", "отказ обязан называть версии: %v", err)
 }
+
+// Неизменяемым открывается только база WAL без файла общей памяти: у базы с
+// журналом отката (оператор вправе задать journal_mode(DELETE)) файла общей
+// памяти нет и при живом сервере, и неизменяемый читатель не увидел бы
+// записанного сервером после открытия.
+func TestReadOnlyStoreOnRollbackJournalSeesWritesOfLiveServer(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "store.db")
+	ref := channel.Ref{Private: mustChannelID(t, testChannel)}
+	writer, err := NewStore(t.Context(), path+"?_pragma=journal_mode(DELETE)", fixedOptions())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, writer.Close()) })
+	_, err = writer.Commit(t.Context(), testTenant, []push.Draft{draft("до читателя", ref)})
+	require.NoError(t, err)
+
+	reader, err := NewStore(t.Context(), path, readOnlyOptions())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reader.Close()) })
+	first, err := reader.Since(t.Context(), testTenant, []channel.Ref{ref}, protocol.MessageID{})
+	require.NoError(t, err)
+	_, err = writer.Commit(t.Context(), testTenant, []push.Draft{draft("после читателя", ref)})
+	require.NoError(t, err)
+	second, err := reader.Since(t.Context(), testTenant, []channel.Ref{ref}, protocol.MessageID{})
+	require.NoError(t, err)
+
+	assert.Lenf(t, first, 1, "запись живого сервера видна читателю")
+	assert.Lenf(t, second, 2, "и запись, сделанная после открытия читателя")
+}
