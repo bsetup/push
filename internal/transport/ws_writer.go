@@ -50,6 +50,20 @@ func (w *wsSession) write(ctx context.Context, backlog []*pb.OutgoingMessage) {
 		window  <-chan time.Time
 	)
 	flushAt := w.srv.core.Hub().BufferBytes() / 2
+
+	// Контекст записей — один на сессию: отмену сессии он не слушает, а
+	// переполнение буфера писателя его отменяет и обрывает начатую запись
+	// (dispatch, П7-03).
+	writes, abort := context.WithCancel(context.WithoutCancel(ctx))
+	defer abort()
+	stopAbort := context.AfterFunc(w.conn.Context(), func() {
+		if w.conn.Reason() == hub.ReasonOverflow {
+			abort()
+		}
+	})
+	defer stopAbort()
+	w.writes = writes
+
 	defer func() {
 		if timer != nil {
 			timer.Stop()
@@ -61,25 +75,21 @@ func (w *wsSession) write(ctx context.Context, backlog []*pb.OutgoingMessage) {
 		_ = w.sock.CloseNow()
 	}()
 
-	flushOn := func(ctx context.Context) bool {
+	flushWithin := func(limit time.Duration) bool {
 		batch := pending
 		pending, held = nil, 0
 		defer w.release(batch)
-		return w.dispatch(ctx, batch)
+		return w.dispatch(batch, limit)
 	}
-	flush := func() bool { return flushOn(ctx) }
+	flush := func() bool { return flushWithin(w.srv.wsWriteTimeout) }
 	// last отдаёт накопленное перед закрытием — окно и всё, что уже лежит
 	// в очереди: эфемерное сообщение (expiry = 0) иначе терялось бы
-	// насовсем (П4-13). Срок — срок закрытия, а не записи: контекст сессии
-	// к этому моменту может быть уже отменён остановкой.
+	// насовсем (П4-13). Срок — срок закрытия, а не записи.
 	last := func() {
 		pending = w.takeQueued(pending)
-		if len(pending) == 0 {
-			return
+		if len(pending) > 0 {
+			flushWithin(w.srv.closeGrace)
 		}
-		final, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.srv.closeGrace)
-		defer cancel()
-		flushOn(final)
 	}
 	send := func(it pendingItem) bool {
 		if window != nil {
@@ -92,7 +102,7 @@ func (w *wsSession) write(ctx context.Context, backlog []*pb.OutgoingMessage) {
 			}
 			return true
 		}
-		ok := w.dispatch(ctx, []pendingItem{it})
+		ok := w.dispatch([]pendingItem{it}, w.srv.wsWriteTimeout)
 		w.release([]pendingItem{it})
 		if !ok {
 			return false
@@ -106,7 +116,7 @@ func (w *wsSession) write(ctx context.Context, backlog []*pb.OutgoingMessage) {
 	// собирает addToAdapter оригинала (application.js:150-158) — и открывает
 	// окно наравне с любым другим ответом.
 	if len(backlog) > 0 {
-		if !w.dispatch(ctx, []pendingItem{{reply: outgoingResponse(backlog)}}) {
+		if !w.dispatch([]pendingItem{{reply: outgoingResponse(backlog)}}, w.srv.wsWriteTimeout) {
 			return
 		}
 		timer = time.NewTimer(defaultBatchWindow)

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"syscall"
+	"time"
 
 	"github.com/coder/websocket"
 	"google.golang.org/protobuf/proto"
@@ -19,9 +20,10 @@ import (
 
 // Кадр писателя WebSocket: сборка из элементов окна и запись в сокет.
 
-// dispatch кодирует элементы и отправляет их одним кадром. Возвращает false,
-// когда писать больше некуда и цикл писателя обязан закончиться.
-func (w *wsSession) dispatch(ctx context.Context, items []pendingItem) bool {
+// dispatch кодирует элементы и отправляет их одним кадром в срок limit.
+// Возвращает false, когда писать больше некуда и цикл писателя обязан
+// закончиться.
+func (w *wsSession) dispatch(items []pendingItem, limit time.Duration) bool {
 	typ, data, err := w.encode(items)
 	if err != nil {
 		// Отказ кодирования — отказ сервера, а не запроса: клиент про него
@@ -38,19 +40,13 @@ func (w *wsSession) dispatch(ctx context.Context, items []pendingItem) bool {
 	}
 
 	// Срок на запись: клиент, переставший читать, иначе держал бы писателя
-	// вечно (см. defaultWSWriteTimeout). Отмену сессии запись не слушает:
-	// отмена кадра посреди записи рвёт соединение, а остановке нужно, чтобы
-	// начатый кадр и накопленное дошли до 1001 (П4-13). Переполнение буфера,
-	// наоборот, обрывает запись сразу, не дожидаясь срока (П7-03): соединение
-	// уже снято, а кадр в записи держит память.
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.srv.wsWriteTimeout)
+	// вечно (см. defaultWSWriteTimeout). Контекст записей писателя
+	// (wsSession.writes) отмену сессии не слушает — отмена кадра посреди
+	// записи рвёт соединение, а остановке нужно, чтобы начатый кадр и
+	// накопленное дошли до 1001 (П4-13), — зато его отменяет переполнение
+	// буфера: оно обрывает запись сразу, не дожидаясь срока (П7-03).
+	writeCtx, cancel := context.WithTimeout(w.writes, limit)
 	defer cancel()
-	stop := context.AfterFunc(w.conn.Context(), func() {
-		if w.conn.Reason() == hub.ReasonOverflow {
-			cancel()
-		}
-	})
-	defer stop()
 
 	if err := w.sock.Write(writeCtx, typ, data); err != nil {
 		w.writeFailed(writeCtx, err)
@@ -85,66 +81,53 @@ func (w *wsSession) encode(items []pendingItem) (websocket.MessageType, []byte, 
 	if w.binary {
 		typ = websocket.MessageBinary
 	}
-	if len(items) == 1 && items[0].out != nil {
-		data, ok := w.piece(items[0])
-		if ok {
-			return typ, data, nil
-		}
-		return typ, nil, nil
-	}
-
 	var data []byte
 	for _, it := range items {
-		if it.reply != nil && w.binary {
-			frame, err := protocol.EncodeFrame(&pb.ResponseBatch{Responses: []*pb.Response{it.reply}})
-			if err != nil {
-				return typ, nil, err
-			}
-			data = append(data, frame...)
-			continue
+		piece, err := w.piece(it)
+		if err != nil {
+			return typ, nil, err
 		}
-		if piece, ok := w.piece(it); ok {
-			data = append(data, piece...)
+		if len(items) == 1 {
+			return typ, piece, nil
 		}
+		data = append(data, piece...)
 	}
 	return typ, data, nil
 }
 
-// piece — кадр одного элемента. Ответ команды в текстовом режиме
-// представления не имеет, кроме ответа подписки — потока сообщений.
-func (w *wsSession) piece(it pendingItem) ([]byte, bool) {
-	if it.out == nil {
-		return w.legacyReply(it.reply)
+// piece — кадр одного элемента. Пустой кадр — у элемента нет представления в
+// этом формате: ответ команды в текстовом режиме, сообщение без разбираемого
+// mid в легаси-формате (поле mid входит в шаблон); о таком пишет журнал.
+func (w *wsSession) piece(it pendingItem) ([]byte, error) {
+	switch {
+	case it.reply != nil && w.binary:
+		return protocol.EncodeFrame(&pb.ResponseBatch{Responses: []*pb.Response{it.reply}})
+	case it.reply != nil:
+		return w.legacyReply(it.reply), nil
+	case w.binary:
+		return it.out.Frame()
 	}
-	var (
-		data []byte
-		err  error
-	)
-	if w.binary {
-		data, err = it.out.Frame()
-	} else {
-		data, err = it.out.Legacy()
-	}
+	data, err := it.out.Legacy()
 	if err != nil {
-		// Кадр без mid не собрать — поле входит в шаблон, — поэтому
-		// сообщение теряется. Молчать нельзя (NFR-13).
+		// Кадр без mid не собрать, поэтому сообщение теряется. Молчать нельзя
+		// (NFR-13).
 		w.rq.log.Error("сообщение с неразбираемым идентификатором пропущено", slog.Any("error", err))
-		return nil, false
+		return nil, nil
 	}
-	return data, true
+	return data, nil
 }
 
 // legacyReply — текстовое представление ответа: поток его сообщений. Других
 // ответов в текстовом режиме нет и быть не может: команды клиента
 // разбираются только в binaryMode (websocket.js:250-252).
-func (w *wsSession) legacyReply(resp *pb.Response) ([]byte, bool) {
+func (w *wsSession) legacyReply(resp *pb.Response) []byte {
 	msgs := resp.GetOutgoingMessages().GetMessages()
 	if len(msgs) == 0 {
 		w.rq.log.Error("ответ без сообщений в текстовом режиме не сериализуется")
-		return nil, false
+		return nil
 	}
 	stream, _ := legacyStream(msgs, w.rq.log)
-	return []byte(stream), true
+	return []byte(stream)
 }
 
 // protoSize — размер ответа в кадре.

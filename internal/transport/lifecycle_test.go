@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"bsetup-push/internal/protocol"
@@ -91,6 +92,11 @@ func TestConnectionLifecyclesLeaveNoGoroutines(t *testing.T) {
 		cycle()
 	}
 
-	require.Eventuallyf(t, func() bool { return runtime.NumGoroutine() <= base+2 }, 10*time.Second, 10*time.Millisecond,
-		"после %d циклов по шесть соединений число горутин обязано вернуться к базе %d, а не расти", cycles, base)
+	settled := assert.Eventually(t, func() bool { return runtime.NumGoroutine() <= base+2 }, 10*time.Second, 10*time.Millisecond)
+	if !settled {
+		// Сообщение собирается после ожидания: аргументы Eventually
+		// вычисляются до него, и фактического числа горутин в них не было бы.
+		t.Fatalf("после %d циклов по шесть соединений число горутин обязано вернуться к базе %d, а не расти: сейчас %d",
+			cycles, base, runtime.NumGoroutine())
+	}
 }

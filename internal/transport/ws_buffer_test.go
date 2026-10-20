@@ -17,7 +17,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol"
+	"bsetup-push/internal/protocol/pb"
 )
 
 // Память и кадры писателя WebSocket (шаг 23, ADR-0043): окно коалесцирования
@@ -271,4 +273,69 @@ func TestLongPollAnswersWithCursorOnBusResync(t *testing.T) {
 	case <-time.After(wsWait):
 		t.Fatal("опрос обязан ответить сразу после восстановления шины")
 	}
+}
+
+// Кадр, который не кодируется, — отказ сервера (NFR-13): соединение
+// закрывается кодом 1000, отказ считается websocket_errors_total{op="encode"}
+// и пишется записью error. Повод — тело с неправильным UTF-8: строку protobuf
+// с ним не закодировать, а дойти до писателя такое тело может только из
+// хранилища или с чужой шины.
+func TestFrameEncodingFailureIsLoggedAndCounted(t *testing.T) {
+	spy := &metricsSpy{}
+	h := newWSHarness(t, withMetrics(spy))
+	c := h.mustDial(t, wsTarget(t, chanPrivate, "binaryMode=true"))
+	h.awaitSubscribed(t, 1)
+
+	id := protocol.MessageID{}
+	h.core.Hub().Broadcast("default", []channel.Ref{{Private: mustID(t, chanPrivate)}},
+		&pb.OutgoingMessage{Id: id.Bytes(), Body: "\xff\xfe"})
+
+	_, _, err := read(t, c)
+	assert.Equalf(t, websocket.StatusNormalClosure, websocket.CloseStatus(err), "отказ кодирования закрывает кодом 1000: %v", err)
+	require.Eventuallyf(t, func() bool {
+		for _, op := range spy.websocketFailures() {
+			if op == wsOpEncode {
+				return true
+			}
+		}
+		return false
+	}, wsWait, time.Millisecond, "отказ кодирования обязан считаться")
+	_, found := h.logs.find("запрос не обслужен")
+	assert.Truef(t, found, "отказ кодирования обязан оставить запись error, лог: %v", h.logs.all())
+}
+
+// Курсор, не прошедший грамматику, — не отказ запроса, а подписка без
+// курсора, как у оригинала; но и не молчание: запись warn (NFR-13).
+func TestUnparsableCursorIsLogged(t *testing.T) {
+	h := newFullHarness(t)
+	resp := h.do(get(t, subscribeTarget(t, chanPrivate)+"&mid=не-курсор"))
+	require.NoError(t, resp.Body.Close())
+
+	_, found := h.logs.find("курсор докачки не разобран, запрос обслуживается как подписка без курсора")
+	assert.Truef(t, found, "неразобранный курсор обязан оставить запись, лог: %v", h.logs.all())
+}
+
+// Накопленное отдаётся на остановке в срок закрытия, а не в срок записи:
+// клиент, переставший читать, иначе держал бы остановку десять секунд сверх
+// паузы (П4-13 вместе с П6-04).
+func TestShutdownFlushIsBoundedByCloseGrace(t *testing.T) {
+	gate := newWriteGate()
+	h := newWSHarnessOn(t, gate, func(o *tuning) { o.WSWriteTimeout = 10 * time.Second })
+	c := h.mustDial(t, wsTarget(t, chanPrivate))
+	h.awaitSubscribed(t, 1)
+
+	h.publishFast(t, chanPrivate, `"открывает окно"`)
+	_, _, err := read(t, c)
+	require.NoErrorf(t, err, "первое сообщение уходит сразу")
+	h.publishFast(t, chanPrivate, `"в окне"`)
+	gate.block()
+
+	start := time.Now()
+	h.stop()
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	_, _, err = c.Read(ctx)
+	require.Errorf(t, err, "соединение обязано закрыться")
+	assert.Lessf(t, time.Since(start), 3*time.Second,
+		"отдача накопленного на остановке ограничена сроком закрытия, а не записи в десять секунд: %v", err)
 }

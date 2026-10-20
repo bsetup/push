@@ -525,6 +525,8 @@ func TestWebSocketDropsConnectionWithoutPong(t *testing.T) {
 	require.Errorf(t, err, "разорванное соединение обязано давать отказ чтения")
 	assert.Equalf(t, websocket.StatusCode(-1), websocket.CloseStatus(err),
 		"обрыв жёсткий, кадра закрытия у него нет: %v", err)
+	_, logged := h.logs.find("pong не пришёл к следующему ping: соединение обрывается")
+	assert.Truef(t, logged, "обрыв по отсутствию pong обязан оставить запись (NFR-13), лог: %v", h.logs.all())
 }
 
 // Каждый pong продлевает метки присутствия по всем каналам соединения, а не

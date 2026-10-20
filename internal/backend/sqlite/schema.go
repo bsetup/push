@@ -54,9 +54,4 @@ var storeSchema = []string{
 		mid     TEXT    NOT NULL,
 		PRIMARY KEY (tenant, public, channel, mid)
 	) STRICT`,
-
-	// Индекс по mid нужен сборщику мусора: ссылки старше message_ttl он
-	// удаляет порциями диапазоном по mid, и без индекса каждая порция
-	// просматривала бы таблицу целиком.
-	`CREATE INDEX IF NOT EXISTS channel_index_mid ON channel_index (mid)`,
 }
