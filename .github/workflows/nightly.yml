@@ -1,5 +1,5 @@
 # Ночные проверки: то, что требует сети или времени и потому не входит в
-# make audit перед каждым коммитом. govulncheck сверяется с базой
+# make audit перед каждым коммитом — уязвимости и фаззинг. govulncheck сверяется с базой
 # vuln.go.dev, которая пополняется без нашего участия: уязвимость, найденная
 # в уже закреплённой версии, всплывает здесь, а не при следующем коммите.
 name: nightly
@@ -23,3 +23,18 @@ jobs:
           go-version: "1.26.9"
       - name: make vuln
         run: make vuln
+
+  # Фаззинг (шаг 24): каждая фазз-цель — минуту поиска. make audit гоняет цели
+  # только на затравках и корпусе testdata/fuzz; поиск нового — здесь. Находка
+  # валит job, а входные данные печатает go test: их коммитят затравкой вместе
+  # с исправлением (docs/development.md §6).
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26.9"
+      - name: make fuzz
+        run: make fuzz FUZZTIME=60s

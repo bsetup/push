@@ -823,6 +823,8 @@ func TestParseExpiryFollowsParseIntSemantics(t *testing.T) {
 		"\xa0\xa0+60":  60,
 		"\xa0-60":      0,
 		"\xa0":         0,
+		"\xa0 1":       1, // находка фаззера: parseInt пропускает любую смесь пробелов
+		"\xa0\t2":      2,
 		"3600\xa0":     3600,
 		"\xc2\xa03600": 0, // NBSP в UTF-8 — два байта, и первый для parseInt не пробел
 		"\xff3600":     0, // прочие байты latin1 для parseInt не пробелы

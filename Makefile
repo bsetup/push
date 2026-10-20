@@ -22,6 +22,9 @@ DEB_DISTS   ?= bookworm trixie
 DEB_ARCHS   ?= amd64 arm64
 IMAGE       ?= bsetup-pushd:local
 
+# Фаззинг (шаг 24): срок поиска на одну цель; ночной прогон CI берёт 60s.
+FUZZTIME ?= 30s
+
 LDFLAGS = -s -w -X bsetup-push/internal/version.Version=
 
 GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.5.0
@@ -115,6 +118,10 @@ lint/workflows: ## actionlint по .github/workflows
 .PHONY: build/harness
 build/harness: ## собрать харнессы test/ (тег harness): компилируются, чтобы не сгнить
 	go build -tags harness ./test/...
+
+.PHONY: fuzz
+fuzz: ## фаззинг: каждая фазз-цель FUZZTIME (умолчание 30s); находка — в testdata/fuzz пакета
+	FUZZTIME=$(FUZZTIME) bash scripts/fuzz.sh
 
 .PHONY: mutate
 mutate: ## мутационная проверка: MUTANTS=core|transport|sabotage [IDS="C06 R01"]

@@ -65,6 +65,6 @@ add('X36-upgrade-gate-off', [[X+'router.go', '	if rt.upgradeHandler != nil && no
 add('X37-handshake-any-method', [[X+'router.go', '	case r.Method != http.MethodGet:', '	case false:']])
 add('X38-handshake-any-protocol', [[X+'router.go', '	case !strings.EqualFold(r.Header.Get("Upgrade"), "websocket"):', '	case false:']])
 add('X39-query-go-semantics', [[X+'nodetext.go', '	parts := strings.SplitN(target(r), "?", 3)\n', '	if true {\n		return r.URL.Query()\n	}\n	parts := strings.SplitN(target(r), "?", 3)\n']])
-add('X40-expiry-nbsp-not-space', [[X+'handler_pub.go', '	for raw != "" && raw[0] == 0xa0 {', '	for raw != "" && raw[0] == 0xa0 && false {']])
+add('X40-expiry-nbsp-not-space', [[X+'handler_pub.go', "	for raw != \"\" && (raw[0] == 0xa0 || raw[0] == ' ' || raw[0] == '\\t') {", "	for raw != \"\" && raw[0] == 0xa0 && false {"]])
 add('X41-zero-cursor-is-absent', [[X+'handler_sub.go', '	return &id\n}', '	if id.IsZero() {\n		return nil\n	}\n	return &id\n}']])
 add('X42-ws-4012-after-decode', [[X+'ws_reader.go', '	if w.rq.trust == push.Untrusted && w.sender.IsZero() {', '	if false {']])

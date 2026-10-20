@@ -1,0 +1,2 @@
+go test fuzz v1
+string("#!NGINXNMS!#{\"id\":3,\"mid\":\"17858749350000000000000003\",\"channel\":\"-\",\"tag\":\"039\",\"time\":\"Tue, 04 Aug 2026 20:23:10 GMT\",\"text\":{\"module_id\":\"im\",\"command\":\"ping\",\"params\":{\"n\":\"#!NGINXNME!#\"}}}#!NGINXNME!#")

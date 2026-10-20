@@ -1,0 +1,4 @@
+go test fuzz v1
+string("[security]\nkey = \"k\"\n[store]\ndsn = \"x.db\"\n[paths]\npub = \"/bitrix/pub/../rest/\"\n")
+string("")
+string("")

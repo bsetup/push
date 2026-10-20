@@ -90,10 +90,12 @@ Makefile через `awk`).
 | `make tidy` | `go mod tidy -v` |
 | `make filesize` | `go run ./scripts/filesize` — проверка NFR-03 (§4): файл рабочего кода не длиннее 300 строк |
 | `make auditskips` | `go run ./scripts/auditskips` — пропуски `t.Skip("шаг N: ID")` в тестах совпадают с таблицей «Тесты, ждущие своего шага» в `docs/plans/02-audit.md` (§5) |
-| `make audit` | `vet` → `lint` → `test` → `filesize` → `auditskips`, затем `go mod tidy -diff`; обязательное условие любого коммита (NFR-01) |
+| `make trace` | `go run ./scripts/trace` — у каждого FR и NFR из `requirements.md` есть строка таблицы «Трассируемость требований» в `docs/plans/02-audit.md`, у строки — тест или иная проверка, и каждый названный тест существует по `go test -tags backends,load -list` (§5) |
+| `make audit` | `vet` → `lint` → `test` → `filesize` → `auditskips` → `trace`, затем `go mod tidy -diff`; обязательное условие любого коммита (NFR-01) |
 | `make vuln` | `govulncheck ./...` через `go run` — известные уязвимости в достижимом коде, включая стандартную библиотеку закреплённого тулчейна; нужна сеть (база vuln.go.dev), поэтому в `audit` не входит и идёт ночным прогоном CI |
 | `make lint/workflows` | `actionlint` через `go run` по `.github/workflows/` (§11) |
 | `make build/harness` | `go build -tags harness ./test/...` — харнессы компилируются, чтобы не сгнить (§5) |
+| `make fuzz` | `bash scripts/fuzz.sh` — поиск по каждой фазз-цели `internal/` в течение `FUZZTIME` (умолчание `30s`); цели находит `go test -list`, находка останавливает прогон (§5). В `audit` не входит; ночной прогон CI — `FUZZTIME=60s` |
 | `make mutate` | `python3 -I scripts/mutate/mutate.py $(MUTANTS) $(IDS)` — мутационная проверка тестов на копии дерева (§5) |
 | `make ci-local` | `bash scripts/ci-local.sh` — job'ы CI на этой машине, сервисы — временными контейнерами (§11) |
 | `make proto` | `buf generate` через `go run` — кодогенерация из `api/proto`, `protoc` в системе не нужен (§7) |
@@ -160,7 +162,9 @@ docs/                        architecture.md, requirements.md, compatibility.md,
 scripts/
   filesize/                  проверка NFR-03 (make filesize, входит в audit)
   auditskips/                сверка пропусков тестов с реестром аудита (make auditskips)
+  trace/                     трассируемость требований: таблица реестра и go test -list (make trace)
   mutate/                    прогонщик мутантов и наборы sets/{core,transport,sabotage}.py
+  fuzz.sh                    поиск по всем фазз-целям (make fuzz)
   ci-local.sh                повтор job'ов .github/workflows на этой машине
 test/                        харнессы и стенды — не тесты Go, а программы и сценарии:
   stress/lp, stress/ws        стресс доставки long-polling и WebSocket (тег harness)
@@ -367,10 +371,22 @@ namespace от `BSPUSH_*`, это не переопределение конфи
 и код — отказ `make auditskips`. Сверка текстовая и видит файлы за любыми тегами.
 
 **Фазз-цели** (`fuzz_test.go` в `internal/channel`, `protocol`, `push`, `config`, `transport`) в
-обычном `go test` прогоняются на затравках, как табличные тесты. Поиск — `go test -run '^$' -fuzz
-'^FuzzName$' -fuzztime 30s ./internal/<пакет>`; цель `make fuzz` с корпусами и ночной прогон —
-шаг 24. Дифференциальные цели сверяют транспорт с эталоном оригинала, выписанным в тесте по
-спецификациям ECMAScript и WHATWG URL.
+обычном `go test` прогоняются на затравках `f.Add` и корпусе `testdata/fuzz/<цель>/` пакета, как
+табличные тесты; корпус — векторы стенда и края, найденные аудитом и шагами (кадры хита PHP, пустой
+`oneof`, плотная вложенность, NBSP, нулевой курсор). Поиск — `make fuzz` (каждая цель
+`FUZZTIME`, умолчание 30 с) или одна цель: `go test -run '^$' -fuzz '^FuzzName$' -fuzztime 30s
+./internal/<пакет>`; ночной job `fuzz` гоняет каждую цель минуту. Находка останавливает прогон, а
+её входные данные `go test` кладёт в `testdata/fuzz/<цель>/`: дефект исправляется, файл остаётся
+затравкой в том же коммите (или расхождение закрывается ADR). Дифференциальные цели сверяют
+транспорт с эталоном оригинала, выписанным в тесте по спецификациям ECMAScript и WHATWG URL
+независимо от производственного разбора.
+
+**Трассируемость** — `make trace` (входит в `make audit`): таблица «Трассируемость требований» в
+`docs/plans/02-audit.md` держит строку на каждое требование `requirements.md` с тестами, которые его
+доказывают, или с проверкой иначе чем тестом (make-цель, харнесс, ревью). Скрипт сверяет таблицу с
+требованиями и спрашивает существование каждого теста у `go test -list` со всеми тегами тестов —
+переименованный тест, оставшийся в таблице, валит `make audit`. Новое требование входит в
+`requirements.md` вместе со строкой таблицы.
 
 **Мутационная проверка** — `make mutate MUTANTS=core IDS="C06 C07"`: прогонщик копирует дерево
 во временный каталог, применяет каждую подмену из набора (`scripts/mutate/sets/`) и гоняет тесты
@@ -559,7 +575,8 @@ docker exec deb12 dpkg -i /pkg/bsetup-pushd_<версия>~bookworm1_<арх>.de
 `redis:7` с политикой `allkeys-lru` (её выставляет проверка готовности: команду запуска
 service-контейнеру не задать), `mysql:8.4`, `postgres:16` и адресами `TEST_*_DSN`. `.github/workflows/nightly.yml` — `make vuln` по расписанию: база уязвимостей
 пополняется без нашего участия, и находка в уже закреплённой версии всплывает ночью, а не при
-следующем коммите. Действия закреплены по SHA коммита с версией в комментарии.
+следующем коммите; там же job `fuzz` — `make fuzz FUZZTIME=60s`. Действия закреплены по SHA
+коммита с версией в комментарии.
 
 План 1.0.0 исполняется локально, CI ничего не запускает сам, поэтому workflow-файлы проверяются
 здесь же: `make lint/workflows` (`actionlint`) и `scripts/ci-local.sh`, повторяющий job'ы:
