@@ -3,14 +3,11 @@
 package main
 
 import (
-	"context"
 	"io"
 	"log"
 	"net/http"
 	"strings"
 	"time"
-
-	"github.com/coder/websocket"
 
 	"bsetup-push/internal/protocol"
 )
@@ -112,94 +109,30 @@ func (p *poller) run(published <-chan struct{}, quiet func() bool) {
 	}
 }
 
-// wsClient — подписчик WebSocket без курсора: всё опубликованное после его
-// подключения обязано прийти живьём.
-type wsClient struct {
-	conn *websocket.Conn
-	d    delivered
-	done chan struct{}
-	last chan struct{}
-}
-
-func dialWS(base, channelID string) *wsClient {
-	url := "ws" + strings.TrimPrefix(base, "http") + "/bitrix/subws/?CHANNEL_ID=" + channelID
-	conn, resp, err := websocket.Dial(context.Background(), url, nil)
-	if err != nil {
-		log.Fatalf("подключение WebSocket: %v", err)
-	}
-	if resp != nil && resp.Body != nil {
-		_ = resp.Body.Close()
-	}
-	conn.SetReadLimit(1 << 24)
-	c := &wsClient{conn: conn, done: make(chan struct{}), last: make(chan struct{}, 1)}
-	go c.read()
-	return c
-}
-
-func (c *wsClient) read() {
-	defer close(c.done)
-	for {
-		_, data, err := c.conn.Read(context.Background())
-		if err != nil {
-			return
-		}
-		frames, err := protocol.DecodeLegacy(string(data))
-		if err != nil {
-			log.Printf("кадр не разбирается: %v", err)
-			return
-		}
-		for _, f := range frames {
-			c.d.add(f.MID.String(), f.Text)
-		}
-		select {
-		case c.last <- struct{}{}:
-		default:
-		}
-	}
-}
-
-// waitFor ждёт, пока придёт всё опубликованное или наступит тишина quiet.
-func (c *wsClient) waitFor(want []string, quiet time.Duration) {
-	for {
-		missing := false
-		for _, b := range want {
-			if !c.d.has(b) {
-				missing = true
-				break
-			}
-		}
-		if !missing {
-			return
-		}
-		select {
-		case <-c.last:
-		case <-c.done:
-			return
-		case <-time.After(quiet):
-			return
-		}
-	}
-}
-
-func (c *wsClient) close() { _ = c.conn.Close(websocket.StatusNormalClosure, "") }
-
-// publisher — издатель на своём keep-alive соединении, как воркер PHP.
+// publisher — издатель на своём keep-alive соединении, как воркер PHP. С
+// несколькими каналами раунда публикует в них по очереди.
 type publisher struct {
-	url    string
+	urls   []string
+	next   int
 	expiry string
 	client *http.Client
 }
 
-func newPublisher(c config, ch string) *publisher {
-	return &publisher{
-		url:    c.base + "/bitrix/pub/?CHANNEL_ID=" + ch,
+func newPublisher(c config, channels ...string) *publisher {
+	p := &publisher{
 		expiry: c.expiry,
 		client: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 1}},
 	}
+	for _, ch := range channels {
+		p.urls = append(p.urls, c.base+"/bitrix/pub/?CHANNEL_ID="+ch)
+	}
+	return p
 }
 
 func (p *publisher) post(body string) {
-	req, err := http.NewRequest(http.MethodPost, p.url, strings.NewReader(body))
+	url := p.urls[p.next%len(p.urls)]
+	p.next++
+	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
 	if err != nil {
 		log.Fatalf("запрос публикации: %v", err)
 	}

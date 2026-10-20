@@ -11,11 +11,15 @@
 // Харнесс аудита (перепроверка V1, находки П4-01 и П4-02,
 // docs/plans/02-audit.md): на коде до шага 20 он терял 6–13 % сообщений.
 // Критерий шага 20 — N клиентов long-polling, M подписчиков WebSocket,
-// восемь издателей и не меньше тысячи сообщений. Собирается с тегом harness
+// восемь издателей и не меньше тысячи сообщений. С -channels 2 клиенты
+// подписаны на два канала сразу, а издатели публикуют в них по очереди: у
+// SQL-драйверов и Redis выборка по ключам идёт без общей транзакции, и
+// докачка обязана это пережить; с -wsreconnect подписчики WebSocket
+// переподключаются с курсором по правилу pull.js. Собирается с тегом harness
 // (make build/harness), запускается против процесса, поднятого make run:
 //
 //	go run -tags harness ./test/stress/lp -base http://127.0.0.1:8080 \
-//	    -clients 4 -ws 4 -pubs 8 -per 125 -rounds 1
+//	    -clients 4 -ws 4 -pubs 8 -per 125 -rounds 1 -channels 2 -wsreconnect 400ms -jitter 50
 package main
 
 import (
@@ -33,15 +37,17 @@ import (
 )
 
 type config struct {
-	base    string
-	key     string
-	pubs    int
-	per     int
-	rounds  int
-	jitter  int
-	expiry  string
-	clients int
-	ws      int
+	base     string
+	key      string
+	pubs     int
+	per      int
+	rounds   int
+	jitter   int
+	expiry   string
+	clients  int
+	ws       int
+	channels int
+	every    time.Duration
 }
 
 // tally — итог одного клиента: сколько опубликованного не дошло и сколько
@@ -62,7 +68,12 @@ func main() {
 	flag.StringVar(&c.expiry, "expiry", "3600", "значение заголовка Message-Expiry")
 	flag.IntVar(&c.clients, "clients", 1, "клиентов long-polling на канале раунда")
 	flag.IntVar(&c.ws, "ws", 0, "подписчиков WebSocket на канале раунда")
+	flag.IntVar(&c.channels, "channels", 1, "каналов раунда (1 или 2): клиенты подписаны на все, издатели публикуют по очереди")
+	flag.DurationVar(&c.every, "wsreconnect", 0, "WebSocket переподключается с курсором через этот срок; 0 — не переподключается")
 	flag.Parse()
+	if c.channels < 1 || c.channels > 2 {
+		log.Fatalf("-channels — 1 или 2")
+	}
 
 	var lp, ws tally
 	total := 0
@@ -86,21 +97,26 @@ func main() {
 // даёт курсор клиентам long-polling, издатели публикуют, клиенты опрашивают
 // до полуторасекундной тишины после конца публикаций.
 func round(c config, r int) (lp, ws tally) {
-	ch := fmt.Sprintf("%032x", rand.Uint64()) //nolint:gosec // G404: случайный канал прогона, не секрет
-	mac := hmac.New(sha1.New, []byte(c.key))
-	mac.Write([]byte(ch))
-	channelID := ch + "." + hex.EncodeToString(mac.Sum(nil))
+	var chans, signed []string
+	for range c.channels {
+		ch := fmt.Sprintf("%032x", rand.Uint64()) //nolint:gosec // G404: случайный канал прогона, не секрет
+		mac := hmac.New(sha1.New, []byte(c.key))
+		mac.Write([]byte(ch))
+		chans = append(chans, ch)
+		signed = append(signed, ch+"."+hex.EncodeToString(mac.Sum(nil)))
+	}
+	channelID := strings.Join(signed, "/")
 
 	subscribers := make([]*wsClient, c.ws)
 	for i := range subscribers {
-		subscribers[i] = dialWS(c.base, channelID)
+		subscribers[i] = startWS(c.base, channelID, c.every)
 	}
 
 	pollers := make([]*poller, c.clients)
 	for i := range pollers {
 		pollers[i] = newPoller(c.base, channelID)
 	}
-	seed(c, ch, pollers)
+	seed(c, chans[0], pollers)
 
 	var mu sync.Mutex
 	var lastPub time.Time
@@ -123,7 +139,8 @@ func round(c config, r int) (lp, ws tally) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			pub := newPublisher(c, ch)
+			pub := newPublisher(c, chans...)
+			pub.next = p // издатели начинают с разных каналов
 			for i := range c.per {
 				pub.post(fmt.Sprintf(`"p%d-%d"`, p, i))
 				mu.Lock()
@@ -137,6 +154,9 @@ func round(c config, r int) (lp, ws tally) {
 	}
 	wg.Wait()
 	close(published)
+	for _, s := range subscribers {
+		s.stop()
+	}
 	clients.Wait()
 
 	want := make([]string, 0, c.pubs*c.per)
