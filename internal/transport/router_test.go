@@ -110,7 +110,7 @@ func TestRoutesMatchMethodTogetherWithPath(t *testing.T) {
 func TestNotFoundCarriesPlainTextAndCORS(t *testing.T) {
 	h := newFullHarness(t)
 
-	resp := h.do(get(t, "/чужой/путь"))
+	resp := h.do(get(t, "/foreign/path"))
 
 	assert.Equalf(t, http.StatusNotFound, resp.StatusCode, "незарегистрированный путь даёт 404")
 	assert.Equalf(t, "text/plain", resp.Header.Get("Content-Type"), "404 отдаётся text/plain")
@@ -125,8 +125,8 @@ func TestHTTPRoutesMatchByPrefix(t *testing.T) {
 
 	for _, path := range []string{
 		"/bitrix/sub/?CHANNEL_ID=" + channelID(t, chanPrivate),
-		"/bitrix/sub/лишний-суффикс",
-		"/bitrix/subws/лишний-суффикс",
+		"/bitrix/sub/extra-suffix",
+		"/bitrix/subws/extra-suffix",
 		"/server-stat/?x=1",
 	} {
 		t.Run(path, func(t *testing.T) {

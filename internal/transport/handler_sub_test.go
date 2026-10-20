@@ -352,11 +352,11 @@ func TestSubscribeRejectsWrongChannelID(t *testing.T) {
 	cases := map[string]string{
 		"параметра нет":        "/bitrix/sub/",
 		"пустое значение":      "/bitrix/sub/?CHANNEL_ID=",
-		"не по грамматике":     "/bitrix/sub/?CHANNEL_ID=мусор",
+		"не по грамматике":     "/bitrix/sub/?CHANNEL_ID=garbage",
 		"верхний регистр":      "/bitrix/sub/?CHANNEL_ID=AA000000000000000000000000000001." + signPrivate(t, chanPrivate),
 		"подпись не сошлась":   "/bitrix/sub/?CHANNEL_ID=" + chanPrivate + "." + signPrivate(t, chanOther),
 		"подписи нет вовсе":    "/bitrix/sub/?CHANNEL_ID=" + chanPrivate,
-		"обрыв одного из двух": "/bitrix/sub/?CHANNEL_ID=" + channelID(t, chanPrivate) + "/мусор",
+		"обрыв одного из двух": "/bitrix/sub/?CHANNEL_ID=" + channelID(t, chanPrivate) + "/garbage",
 	}
 
 	for name, target := range cases {
@@ -402,7 +402,7 @@ func TestSubscribeTreatsInvalidCursorAsAbsent(t *testing.T) {
 	h := newFullHarness(t)
 	last := h.publish(t, chanPrivate, `{"n":1}`, 60)
 
-	for _, bad := range []string{"", "не-число", "123", last.String() + "0", "abcdefabcdefabcdefabcdefab"} {
+	for _, bad := range []string{"", "not-a-number", "123", last.String() + "0", "abcdefabcdefabcdefabcdefab"} {
 		t.Run(bad, func(t *testing.T) {
 			resp := h.do(get(t, subscribeTarget(t, chanPrivate, "mid="+bad)))
 			defer func() { require.NoError(t, resp.Body.Close()) }()

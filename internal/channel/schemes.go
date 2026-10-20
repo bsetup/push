@@ -1,6 +1,9 @@
 package channel
 
-import "crypto/hmac"
+import (
+	"crypto/hmac"
+	"encoding/hex"
+)
 
 // Схемы №3–№5 из пяти подписываемых значений (docs/compatibility.md §3.3).
 // Схемы №1 и №2 живут внутри ParseChannelID: их нельзя вынести наружу, не
@@ -9,8 +12,10 @@ import "crypto/hmac"
 // VerifyPublicReceiver — схема №3: публичный получатель в protobuf.
 // Подписывается ASCII-строка "public:"+hex(id); подпись приходит сырыми
 // байтами (Receiver.signature), сравнение — hmac.Equal (NFR-19).
-func (v *Verifier) VerifyPublicReceiver(pub ID, sig []byte) bool {
-	return hmac.Equal(v.digest([]byte("public:"+pub.Hex())), sig)
+// Идентификатор — байты поля как есть, любой длины: у недоверенного подпись
+// проверяется раньше длины, как у оригинала (application.js:441-470).
+func (v *Verifier) VerifyPublicReceiver(id, sig []byte) bool {
+	return hmac.Equal(v.digest([]byte("public:"+hex.EncodeToString(id))), sig)
 }
 
 // VerifyBody — схема №4: тело запроса как есть, подпись — hex-строка из

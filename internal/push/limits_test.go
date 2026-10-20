@@ -144,7 +144,8 @@ func TestLimitsComeFromTenant(t *testing.T) {
 		tight.MaxMessagesPerRequest, testLimits().MaxMessagesPerRequest)
 }
 
-// Батч без единого Request разбирать нечего: 4013 «Wrong Request Data.»
+// Батч без единого Request или Request без команды разбирать нечего: 4013
+// «Wrong Request Data.»
 func TestBatchWithoutRequestsIsRejected(t *testing.T) {
 	tests := map[string]*pb.RequestBatch{
 		"батча нет":      nil,
@@ -158,12 +159,9 @@ func TestBatchWithoutRequestsIsRejected(t *testing.T) {
 
 			_, err := core.Publish(t.Context(), request(t, Trusted, b))
 
-			want := protocol.CodeWrongRequestData
-			if name == "пустой элемент" {
-				// Request есть, а команды в нём нет — это уже другой отказ.
-				want = protocol.CodeWrongRequestCommand
-			}
-			assert.Equalf(t, want, codeOf(t, err), "обязан быть код %d", int(want))
+			// Request без команды у оригинала — тот же 4013, что и пустой
+			// батч: команда undefined (application.js:318-327, П2-04).
+			assert.Equalf(t, protocol.CodeWrongRequestData, codeOf(t, err), "обязан быть код 4013")
 		})
 	}
 }

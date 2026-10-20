@@ -33,16 +33,15 @@ var (
 	// канал соединения (4012): подставить его в Sender.id нечем (FR-12).
 	ErrPublicChannelRequired = newError(protocol.CodePublicChannelIDRequired, "у соединения нет публичного канала")
 
-	// ErrWrongRequestData — в батче нет ни одного Request (4013).
-	ErrWrongRequestData = newError(protocol.CodeWrongRequestData, "запрос не содержит ни одной команды")
+	// ErrWrongRequestData — тело не разобралось как RequestBatch, в батче нет
+	// ни одного Request или в Request не заполнен oneof command (4013): у
+	// оригинала все три — один отказ (application.js:318-327, 486-508).
+	ErrWrongRequestData = newError(protocol.CodeWrongRequestData, "запрос не содержит команды")
 
 	// ErrCommandNotAllowed — команда недоступна источнику (4014): FR-09 для
 	// недоверенного, плюс registration — она недоступна никому
 	// (docs/compatibility.md §7.3).
 	ErrCommandNotAllowed = newError(protocol.CodeCommandNotAllowed, "команда недоступна источнику")
-
-	// ErrWrongRequestCommand — oneof command не заполнен (4015).
-	ErrWrongRequestCommand = newError(protocol.CodeWrongRequestCommand, "команда запроса не опознана")
 
 	// ErrTooManyMessages — сообщений в батче больше лимита (4016, FR-34).
 	ErrTooManyMessages = newError(protocol.CodeTooManyMessages, "в запросе слишком много сообщений")

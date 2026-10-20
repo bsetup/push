@@ -115,11 +115,17 @@ func (c *Core) plan(req PublishRequest) ([]command, error) {
 
 		switch body := r.GetCommand().(type) {
 		case *pb.Request_IncomingMessages:
-			for _, m := range body.IncomingMessages.GetMessages() {
-				messages++
-				if messages > limits.MaxMessagesPerRequest {
-					return nil, fmt.Errorf("%w: больше %d за один запрос", ErrTooManyMessages, limits.MaxMessagesPerRequest)
-				}
+			// Число сообщений — раньше их получателей: validateMessages
+			// оригинала сравнивает messages.length с пределом до цикла
+			// validateChannels (application.js:399-414). Сумма по батчу
+			// (ADR-0032) растёт запросом целиком, поэтому первый Request
+			// решает так же, как у оригинала (П2-04).
+			msgs := body.IncomingMessages.GetMessages()
+			messages += len(msgs)
+			if messages > limits.MaxMessagesPerRequest {
+				return nil, fmt.Errorf("%w: больше %d за один запрос", ErrTooManyMessages, limits.MaxMessagesPerRequest)
+			}
+			for _, m := range msgs {
 				rcpt, err := validateChannels(req, m.GetReceivers(), perList)
 				if err != nil {
 					return nil, err
@@ -151,7 +157,11 @@ func (c *Core) plan(req PublishRequest) ([]command, error) {
 			return nil, fmt.Errorf("%w: команда registration не реализована", ErrCommandNotAllowed)
 
 		default:
-			return nil, fmt.Errorf("%w: oneof command не заполнен", ErrWrongRequestCommand)
+			// Пустой oneof: protobufjs отдаёт команду undefined, и оригинал
+			// отвечает на неё тем же 4013, что на неразобранное тело
+			// (application.js:318-327), — а не 4015: тот у него только у
+			// команды-строки без обработчика (П2-04).
+			return nil, fmt.Errorf("%w: oneof command не заполнен", ErrWrongRequestData)
 		}
 
 		if channels > total {
@@ -178,12 +188,14 @@ func batchChannelLimit(l config.Limits) int {
 // validateChannels проверяет список каналов по модели доверия и переводит его
 // в адреса. Проверки идут в том же порядке, что у оригинала: пустой список,
 // длина списка против max_channels_per_request, затем каждый канал по
-// отдельности (application.js:429-470).
+// отдельности — у доверенного длина идентификатора (4019), у недоверенного
+// приватность (4020) и подпись (4021) (application.js:429-470).
 //
-// Длина идентификатора проверяется у обоих источников, хотя оригинал делает
-// это только в доверенной ветке: короткий идентификатор недоверенного дальше
-// по стеку нечем представить — канал это ровно 16 байт, — поэтому отказ
-// неизбежен, и он честнее кодом 4019, чем 4021 «подпись не сошлась».
+// Длина идентификатора у недоверенного проверяется последней, хотя оригинал
+// не проверяет её вовсе: канал с сошедшейся подписью и идентификатором не в
+// 16 байт он принял бы, а у нас его нечем представить — канал это ровно 16
+// байт. Подписать такой идентификатор может только портал, настоящих он не
+// выдаёт; всё прочее отвечает тем же кодом, что у оригинала (П2-04).
 func validateChannels[T channelSource](req PublishRequest, list []T, limit int) ([]channel.Ref, error) {
 	if len(list) == 0 {
 		return nil, fmt.Errorf("%w: список каналов пуст", ErrNoChannels)
@@ -194,18 +206,17 @@ func validateChannels[T channelSource](req PublishRequest, list []T, limit int) 
 
 	refs := make([]channel.Ref, 0, len(list))
 	for _, item := range list {
+		if req.Trust == Untrusted {
+			if item.GetIsPrivate() {
+				return nil, fmt.Errorf("%w: канал %x", ErrPrivateChannelNotAllowed, item.GetId())
+			}
+			if !req.Tenant.Verifier().VerifyPublicReceiver(item.GetId(), item.GetSignature()) {
+				return nil, fmt.Errorf("%w: канал %x", ErrInvalidChannelSignature, item.GetId())
+			}
+		}
 		id, err := channel.IDFromBytes(item.GetId())
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrInvalidChannelID, err)
-		}
-
-		if req.Trust == Untrusted {
-			if item.GetIsPrivate() {
-				return nil, fmt.Errorf("%w: канал %s", ErrPrivateChannelNotAllowed, id)
-			}
-			if !req.Tenant.Verifier().VerifyPublicReceiver(id, item.GetSignature()) {
-				return nil, fmt.Errorf("%w: канал %s", ErrInvalidChannelSignature, id)
-			}
 		}
 		refs = append(refs, refOf(id, item.GetIsPrivate()))
 	}

@@ -105,7 +105,7 @@ func TestTransportRejectionsOutrankTenantFailure(t *testing.T) {
 		{
 			name: "признак v5 при неизвестном арендаторе",
 			request: func(t *testing.T) *http.Request {
-				return get(t, "/bitrix/pub/?clientId=неизвестный&jsonRpc=true")
+				return get(t, "/bitrix/pub/?clientId=unknown-portal&jsonRpc=true")
 			},
 			status: http.StatusBadRequest,
 			body:   "4001: Protocol v5 is not supported.",
@@ -298,7 +298,7 @@ func TestRequestIDStampsRecordsOfRequest(t *testing.T) {
 func TestUnknownTenantAnswers4036(t *testing.T) {
 	h := newFullHarness(t, twoTenants(t))
 
-	resp := h.do(get(t, "/bitrix/sub/?clientId=неизвестный"))
+	resp := h.do(get(t, "/bitrix/sub/?clientId=unknown-portal"))
 
 	assert.Equalf(t, http.StatusBadRequest, resp.StatusCode, "4036 отображается в HTTP 400")
 	assert.Equalf(t, "4036: Wrong Client Id.", body(t, resp), "неизвестный арендатор даёт 4036")
@@ -344,7 +344,7 @@ func rateLimited() func(*tuning) {
 func TestRateLimitRejectsExcessRequests(t *testing.T) {
 	h := newFullHarness(t, rateLimited())
 
-	first := h.do(get(t, subscribeTarget(t, chanPrivate, "mid=не-курсор")))
+	first := h.do(get(t, subscribeTarget(t, chanPrivate, "mid=not-a-cursor")))
 	require.NoError(t, first.Body.Close())
 	second := h.do(get(t, "/bitrix/sub/?CHANNEL_ID="+channelID(t, chanPrivate)))
 

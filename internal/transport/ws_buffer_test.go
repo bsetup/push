@@ -308,7 +308,7 @@ func TestFrameEncodingFailureIsLoggedAndCounted(t *testing.T) {
 // курсора, как у оригинала; но и не молчание: запись warn (NFR-13).
 func TestUnparsableCursorIsLogged(t *testing.T) {
 	h := newFullHarness(t)
-	resp := h.do(get(t, subscribeTarget(t, chanPrivate)+"&mid=не-курсор"))
+	resp := h.do(get(t, subscribeTarget(t, chanPrivate)+"&mid=not-a-cursor"))
 	require.NoError(t, resp.Body.Close())
 
 	_, found := h.logs.find("курсор докачки не разобран, запрос обслуживается как подписка без курсора")

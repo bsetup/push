@@ -24,7 +24,6 @@ func TestErrorsCarryProtocolCodes(t *testing.T) {
 		{name: "нет публичного канала соединения", err: ErrPublicChannelRequired, want: protocol.CodePublicChannelIDRequired},
 		{name: "запрос не разобран", err: ErrWrongRequestData, want: protocol.CodeWrongRequestData},
 		{name: "команда недоступна", err: ErrCommandNotAllowed, want: protocol.CodeCommandNotAllowed},
-		{name: "команда не опознана", err: ErrWrongRequestCommand, want: protocol.CodeWrongRequestCommand},
 		{name: "слишком много сообщений", err: ErrTooManyMessages, want: protocol.CodeTooManyMessages},
 		{name: "получателей нет", err: ErrNoChannels, want: protocol.CodeNoChannelsFound},
 		{name: "слишком много каналов", err: ErrTooManyChannels, want: protocol.CodeTooManyChannels},
@@ -56,7 +55,7 @@ func TestErrorsCarryProtocolCodes(t *testing.T) {
 func TestErrorCodesAreDistinct(t *testing.T) {
 	errs := []error{
 		ErrLastMessages, ErrPublicChannelRequired, ErrWrongRequestData, ErrCommandNotAllowed,
-		ErrWrongRequestCommand, ErrTooManyMessages, ErrNoChannels, ErrTooManyChannels,
+		ErrTooManyMessages, ErrNoChannels, ErrTooManyChannels,
 		ErrInvalidChannelID, ErrPrivateChannelNotAllowed, ErrInvalidChannelSignature,
 		ErrTooManyRequests,
 	}

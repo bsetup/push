@@ -28,7 +28,7 @@ const (
 // определяется только query и никогда Content-Type — PHP его не выставляет
 // вовсе (FR-21, docs/compatibility.md §2.1).
 func binaryMode(r *http.Request) bool {
-	return r.URL.Query().Get(paramBinaryMode) == "true"
+	return searchParams(r).Get(paramBinaryMode) == "true"
 }
 
 // spec — свойства маршрута, от которых зависит обвязка запроса. Доверенность
@@ -89,7 +89,7 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 			tenantErr error
 		)
 		if sp.needTenant {
-			tn, tenantErr = s.tenants.Resolve(ctx, r.URL.Query().Get(paramClientID), r.Host)
+			tn, tenantErr = s.tenants.Resolve(ctx, searchParams(r).Get(paramClientID), r.Host)
 		}
 
 		if !s.checkPayload(w, r, log, sp, tn) {
@@ -124,17 +124,20 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 // checkPayload отбраковывает слишком большое тело до любого разбора (FR-20).
 // Объявленная длина проверяется здесь, а тело сверх предела без объявленной
 // длины (Transfer-Encoding: chunked) отсекает http.MaxBytesReader уже при
-// чтении — его ошибка доезжает до fail и превращается в тот же 413.
+// чтении — его ошибка доезжает до fail и превращается в тот же 413. В обоих
+// случаях ответ уходит, когда прочитан limit+1 байт тела, как у оригинала:
+// тот копит тело до превышения предела и лишь тогда отвечает 413 и рвёт
+// соединение (routing.js:302-318). Ответ по одной объявленной длине клиент,
+// пишущий тело целиком до чтения ответа, получал обрывом записи вместо 413
+// (аудит П2-05).
 func (s *Server) checkPayload(w http.ResponseWriter, r *http.Request, log *slog.Logger, sp spec, tn *tenant.Tenant) bool {
 	limit := int64(s.core.MaxPayload(tn))
-	if limit <= 0 {
-		return true
-	}
 	if r.ContentLength > limit {
-		// Соединение рвётся принудительно: тело мы читать не собираемся, а
-		// оставленный в сокете хвост сбил бы разбор следующего запроса на том
-		// же keep-alive (docs/compatibility.md §5.1).
+		// Соединение рвётся принудительно: хвост тела сверх limit+1 байт мы
+		// не читаем, а оставленный в сокете, он сбил бы разбор следующего
+		// запроса на том же keep-alive (docs/compatibility.md §5.1).
 		w.Header().Set(headerConnection, "close")
+		s.drain(w, r, limit+1)
 		if !diagnostic(r, tn) {
 			log.Warn("тело запроса больше предела",
 				slog.String("route", sp.name), slog.Int64("bytes", r.ContentLength), slog.Int64("limit", limit))
@@ -159,7 +162,7 @@ func diagnostic(r *http.Request, tn *tenant.Tenant) bool {
 	if tn == nil {
 		return false
 	}
-	return tn.Verifier().Diagnostic(r.URL.Query().Get(paramChannelID))
+	return tn.Verifier().Diagnostic(searchParams(r).Get(paramChannelID))
 }
 
 // rejectProtocolV5 отвергает запрос с признаками пятой версии протокола
@@ -167,7 +170,7 @@ func diagnostic(r *http.Request, tn *tenant.Tenant) bool {
 // передачи в ядро; тихая обработка такого запроса как v4 маскировала бы
 // рассинхрон настройки портала.
 func (s *Server) rejectProtocolV5(w http.ResponseWriter, r *http.Request, log *slog.Logger, sp spec, client netip.Addr) bool {
-	q := r.URL.Query()
+	q := searchParams(r)
 	marker := ""
 	switch {
 	case q.Get(paramToken) != "":

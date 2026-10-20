@@ -20,6 +20,15 @@ import (
 // не присылает вовсе.
 var errBodyTimeout = errors.New("тело запроса не дочитано в отведённый срок")
 
+// drain вычитывает и выбрасывает до n байт тела в срок
+// server.read_body_timeout — тело, которое уже решено отвергнуть 413. Исход
+// чтения не важен: решение принято по объявленной длине, а клиент, не
+// дославший тела в срок, получит тот же 413.
+func (s *Server) drain(w http.ResponseWriter, r *http.Request, n int64) {
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.bodyTimeout))
+	_, _ = io.CopyN(io.Discard, r.Body, n)
+}
+
 // readBody читает тело запроса целиком в срок server.read_body_timeout.
 // Предел размера стоит раньше — его ставит обвязка (MaxBytesReader, FR-20).
 // Ответ без срока чтения (рекордер тестов) читает тело без срока.

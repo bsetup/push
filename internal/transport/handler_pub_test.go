@@ -200,7 +200,7 @@ func TestPublishStampsBackendSender(t *testing.T) {
 	sub, err := h.core.Subscribe(t.Context(), push.SubscribeRequest{
 		Tenant: h.tenantOf(t, "", ""),
 		Refs:   []channel.Ref{{Private: mustID(t, chanPrivate)}},
-		Cursor: anchor,
+		Cursor: &anchor,
 	})
 	require.NoErrorf(t, err, "докачка по курсору обязана проходить")
 	defer h.core.Unsubscribe(sub.Conn)
@@ -327,7 +327,7 @@ func TestPublishWithWrongChannelIDLogsFailure(t *testing.T) {
 	h := newFullHarness(t)
 	done := h.subscriber(t, chanPrivate)
 
-	resp := h.do(post(t, "/bitrix/pub/?CHANNEL_ID=мусор", `{"n":1}`))
+	resp := h.do(post(t, "/bitrix/pub/?CHANNEL_ID=garbage", `{"n":1}`))
 
 	assert.Equalf(t, http.StatusOK, resp.StatusCode,
 		"ответ ушёл до разбора CHANNEL_ID и отказом стать уже не может")
@@ -790,6 +790,21 @@ func TestParseExpiryFollowsParseIntSemantics(t *testing.T) {
 		"":                  0,
 		"0":                 0,
 		"99999999999999999": math.MaxUint32,
+		// Граница переполнения: последнее представимое значение и следующее
+		// за ним — потолок.
+		"4294967294": math.MaxUint32 - 1,
+		"4294967295": math.MaxUint32,
+		"4294967296": math.MaxUint32,
+		// Строка заголовка у Node — latin1, и байт 0xA0 в ней — NBSP, пробел
+		// для parseInt: оригинал его пропускает (аудит П11-13).
+		"\xa03600":     3600,
+		"\xa0\xa0+60":  60,
+		"\xa0-60":      0,
+		"\xa0":         0,
+		"3600\xa0":     3600,
+		"\xc2\xa03600": 0, // NBSP в UTF-8 — два байта, и первый для parseInt не пробел
+		"\xff3600":     0, // прочие байты latin1 для parseInt не пробелы
+		"\uFFFD3600":   0,
 	}
 
 	for raw, want := range cases {

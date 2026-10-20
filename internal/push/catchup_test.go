@@ -24,7 +24,7 @@ import (
 // горутине теста — require из чужой горутины тест не останавливает.
 func (r *deliveryRig) subscribeAsync(t *testing.T, cursor protocol.MessageID) <-chan subscribed {
 	t.Helper()
-	req := SubscribeRequest{Tenant: testTenant(t), Refs: r.refs, Cursor: cursor}
+	req := SubscribeRequest{Tenant: testTenant(t), Refs: r.refs, Cursor: &cursor}
 	done := make(chan subscribed, 1)
 	go func() {
 		sub, err := r.core.Subscribe(context.Background(), req)
@@ -172,11 +172,26 @@ func TestSubscriptionWithoutCursorSeesNothing(t *testing.T) {
 	r := newDeliveryRig(t)
 	r.publish(t, `"A"`)
 
-	sub := r.subscribe(t, protocol.MessageID{}, map[string]bool{})
+	sub := r.subscribe(t, nil, map[string]bool{})
 	t.Cleanup(func() { r.core.Unsubscribe(sub.Conn) })
 
 	assert.Falsef(t, sub.Seen(&pb.OutgoingMessage{Id: r.lastStored(t).Bytes()}),
 		"без курсора и докачки ни одно живое сообщение не считается отданным")
+}
+
+// Нулевой mid — курсор, а не его отсутствие: у оригинала любой mid по
+// регулярке ^[0-9]{26}$ запрашивает историю после себя (connection.js:53-54),
+// и двадцать шесть нулей — с самого начала (аудит П2-07).
+func TestZeroCursorReadsHistoryFromTheBeginning(t *testing.T) {
+	r := newDeliveryRig(t)
+	r.publish(t, `"A"`)
+	r.publish(t, `"B"`)
+
+	got := map[string]bool{}
+	sub := r.subscribe(t, &protocol.MessageID{}, got)
+	t.Cleanup(func() { r.core.Unsubscribe(sub.Conn) })
+
+	assert.Equalf(t, map[string]bool{`"A"`: true, `"B"`: true}, got, "нулевой курсор докачивает всю историю канала")
 }
 
 // Отказ чтения истории снимает уже зарегистрированное соединение: клиент
@@ -428,7 +443,7 @@ func TestSubscriptionLeavingWhileWaitingForPartitionIsCode4011(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := r.core.Subscribe(ctx, SubscribeRequest{Tenant: testTenant(t), Refs: r.refs, Cursor: cursor})
+	_, err := r.core.Subscribe(ctx, SubscribeRequest{Tenant: testTenant(t), Refs: r.refs, Cursor: &cursor})
 
 	require.ErrorIsf(t, err, ErrLastMessages, "ушедшая во время ожидания партии подписка — код 4011: %v", err)
 	code, ok := protocol.CodeOf(err)

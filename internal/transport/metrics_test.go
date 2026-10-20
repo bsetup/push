@@ -101,7 +101,7 @@ func TestTenantRejectionsAreCountedByCode(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, twoTenants(t), withMetrics(spy))
 
-	unknown := h.do(get(t, "/bitrix/sub/?clientId=неизвестный"))
+	unknown := h.do(get(t, "/bitrix/sub/?clientId=unknown-portal"))
 	require.NoError(t, unknown.Body.Close())
 	missing := h.do(get(t, "/bitrix/sub/"))
 	require.NoError(t, missing.Body.Close())

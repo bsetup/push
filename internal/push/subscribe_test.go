@@ -218,7 +218,7 @@ func TestConsumeSkipsOwnEnvelopes(t *testing.T) {
 // иметь не должен (NFR-12), поэтому спрашивает значение у ядра.
 func TestLastIDReturnsStoreValue(t *testing.T) {
 	store := newFakeStore()
-	store.last = cursor(t)
+	store.last = *cursor(t)
 	core := newCore(t, Options{Store: store})
 
 	id, err := core.LastID(t.Context(), testTenant(t), []channel.Ref{ref(t, chanPrivate)})
@@ -254,11 +254,11 @@ func TestLastIDFailsWithLastMessagesCode(t *testing.T) {
 // --- вспомогательное ---
 
 // cursor — непустой курсор докачки.
-func cursor(t *testing.T) protocol.MessageID {
+func cursor(t *testing.T) *protocol.MessageID {
 	t.Helper()
 	id, err := protocol.NewMessageID(base, 1)
 	require.NoErrorf(t, err, "курсор обязан собираться")
-	return id
+	return &id
 }
 
 func mustID(t *testing.T, hexID string) channel.ID {

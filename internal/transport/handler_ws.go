@@ -123,7 +123,7 @@ type wsSession struct {
 func (w *wsSession) serve() {
 	defer func() { _ = w.sock.CloseNow() }()
 
-	refs, err := w.rq.tenant.Verifier().ParseChannelID(w.rq.http.URL.Query().Get(paramChannelID), true)
+	refs, err := w.rq.tenant.Verifier().ParseChannelID(searchParams(w.rq.http).Get(paramChannelID), true)
 	if err != nil {
 		w.fail(err)
 		return
@@ -133,7 +133,7 @@ func (w *wsSession) serve() {
 	sub, err := w.srv.core.Subscribe(ctx, push.SubscribeRequest{
 		Tenant: w.rq.tenant,
 		Refs:   refs,
-		Cursor: parseCursor(w.rq.http.URL.Query().Get(paramMessageID), w.rq.log),
+		Cursor: parseCursor(searchParams(w.rq.http).Get(paramMessageID), w.rq.log),
 	})
 	if err != nil {
 		w.fail(err)

@@ -266,11 +266,12 @@ func (r *deliveryRig) waitStored(t *testing.T, bodies ...string) {
 	}, 2*time.Second, time.Millisecond, "история обязана получить %v", bodies)
 }
 
-// subscribe — подписка с курсором; накопленное докачкой сразу идёт в got.
-func (r *deliveryRig) subscribe(t *testing.T, cursor protocol.MessageID, got map[string]bool) *Subscription {
+// subscribe — подписка с курсором (nil — без курсора); накопленное докачкой
+// сразу идёт в got.
+func (r *deliveryRig) subscribe(t *testing.T, cursor *protocol.MessageID, got map[string]bool) *Subscription {
 	t.Helper()
 	sub, err := r.core.Subscribe(context.Background(), SubscribeRequest{Tenant: testTenant(t), Refs: r.refs, Cursor: cursor})
-	require.NoErrorf(t, err, "подписка с курсором %s обязана проходить", cursor)
+	require.NoErrorf(t, err, "подписка с курсором %v обязана проходить", cursor)
 	for _, m := range sub.Backlog {
 		got[m.GetBody()] = true
 	}
@@ -357,7 +358,7 @@ func TestCursorSubscriberGetsMessageWhoseWriteIsPending(t *testing.T) {
 	require.NoErrorf(t, <-doneB, "публикация B обязана приниматься")
 	r.waitStored(t, `"B"`, `"C"`)
 
-	again := r.subscribe(t, midOf(t, last), got)
+	again := r.subscribe(t, new(midOf(t, last)), got)
 	r.core.Unsubscribe(again.Conn)
 
 	require.Truef(t, got[`"B"`], "B (expiry > 0, лежит в истории) обязан дойти до клиента с курсором; получено: %v", got)
@@ -375,7 +376,7 @@ func TestMessageWithSmallerMidIsNotDeliveredAfterLargerOne(t *testing.T) {
 	r.waitStored(t, `"seed"`)
 	seed, err := r.core.LastID(context.Background(), testTenant(t), r.refs)
 	require.NoErrorf(t, err, "курсор после seed обязан читаться")
-	sub := r.subscribe(t, seed, got)
+	sub := r.subscribe(t, &seed, got)
 
 	held, release := r.store.gateCommit()
 	t.Cleanup(release)
@@ -400,7 +401,7 @@ func TestMessageWithSmallerMidIsNotDeliveredAfterLargerOne(t *testing.T) {
 	require.NoErrorf(t, <-doneB, "публикация B обязана приниматься")
 	r.waitStored(t, `"A"`, `"B"`)
 
-	again := r.subscribe(t, midOf(t, first), got)
+	again := r.subscribe(t, new(midOf(t, first)), got)
 	r.core.Unsubscribe(again.Conn)
 
 	require.Truef(t, got[`"A"`] && got[`"B"`],

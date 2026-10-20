@@ -233,13 +233,13 @@ var (
 // Порядок регистрации значим: выигрывает первое совпадение
 // (docs/compatibility.md §1.2).
 func (s *Server) Handler(routes []string) (http.Handler, error) {
-	rt := &router{refuse: s.refuseTarget}
+	rt := &router{refuse: s.refuseTarget, unparsable: s.refuseUnparsable, handshake: s.refuseHandshake}
 	for _, name := range routes {
 		switch name {
 		case config.RouteSub:
 			// Точная запись апгрейда идёт первой: обычный GET на тот же путь
 			// она пропускает дальше, в префиксные записи маршрута (FR-15).
-			rt.addExact(s.paths.SubWS, s.route(specWS, s.handleWebSocket), http.MethodGet)
+			rt.addUpgrade(s.paths.SubWS, s.route(specWS, s.handleWebSocket))
 			rt.add(s.paths.Sub, s.route(specSub, s.handleSubscribe), http.MethodGet, http.MethodOptions)
 			rt.add(s.paths.SubWS, s.route(specSub, s.handleSubscribe), http.MethodGet, http.MethodOptions)
 		case config.RoutePub:

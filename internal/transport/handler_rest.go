@@ -142,7 +142,7 @@ func senderOf(rq *request) (channel.ID, error) {
 		return channel.ID{}, nil
 	}
 
-	refs, err := rq.tenant.Verifier().ParseChannelID(rq.http.URL.Query().Get(paramChannelID), true)
+	refs, err := rq.tenant.Verifier().ParseChannelID(searchParams(rq.http).Get(paramChannelID), true)
 	if err == nil {
 		if id := publicOf(refs); !id.IsZero() {
 			return id, nil

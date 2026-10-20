@@ -54,22 +54,40 @@ func (s *Server) refuseTarget(w http.ResponseWriter, r *http.Request, reason str
 		slog.String("client", clientKey(clientAddr(r, s.trusted))))
 
 	if isWebSocketUpgrade(r) {
-		writeHandshakeRefusal(w)
+		writeHandshakeRefusal(w, http.StatusBadRequest, http.StatusText(http.StatusBadRequest))
 		return
 	}
 	writeText(w, http.StatusBadRequest, "")
 }
 
+// refuseHandshake отвечает на апгрейд, которому отказала бы библиотека ws
+// оригинала (handshakeVerdict). Отказ виден эксплуатанту счётчиком отказов
+// WebSocket на стадии upgrade и записью в журнале; клиент, стучащийся не туда,
+// стучится потоком, поэтому запись прореживается.
+func (s *Server) refuseHandshake(w http.ResponseWriter, r *http.Request, status int, text string) {
+	s.metrics.WebSocketFailed(wsOpUpgrade)
+
+	path := rawPath(r)
+	if len(path) > maxLoggedPath {
+		path = path[:maxLoggedPath]
+	}
+	ctx := WithRequestID(r.Context(), s.log, newRequestID())
+	s.repeats.Log(ctx, Logger(ctx), slog.LevelWarn, "handshake", "апгрейд WebSocket отклонён",
+		slog.String("method", r.Method), slog.String("path", path), slog.String("reason", text),
+		slog.String("client", clientKey(clientAddr(r, s.trusted))))
+
+	writeHandshakeRefusal(w, status, text)
+}
+
 // writeHandshakeRefusal — отказ рукопожатия WebSocket тем же ответом, что
-// abortHandshake библиотеки ws 8: «400 Bad Request», Connection: close,
-// text/html и тело «Bad Request»; net/http добавляет от себя только Date.
-// Закрытие соединения обязательно: клиент апгрейда не ждёт на нём следующего
-// запроса.
-func writeHandshakeRefusal(w http.ResponseWriter) {
-	const text = "Bad Request"
+// abortHandshake библиотеки ws 8: статус, Connection: close, text/html и текст
+// отказа телом — его название статуса или сообщение ws; net/http добавляет от
+// себя только Date. Закрытие соединения обязательно: клиент апгрейда не ждёт
+// на нём следующего запроса.
+func writeHandshakeRefusal(w http.ResponseWriter, status int, text string) {
 	h := w.Header()
 	h.Set(headerConnection, "close")
 	h.Set(headerContentType, "text/html")
-	w.WriteHeader(http.StatusBadRequest)
+	w.WriteHeader(status)
 	_, _ = w.Write([]byte(text))
 }

@@ -74,7 +74,7 @@ func TestPrepareRejectsBeforeExecution(t *testing.T) {
 		"приватный канал недоверенному":    {trust: Untrusted, batch: batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate)))), want: protocol.CodePrivateChannelNotAllowed},
 		"публичный канал без подписи":      {trust: Untrusted, batch: batch(incoming(message("тело", 60, &pb.Receiver{Id: idBytes(t, chanPublic)}))), want: protocol.CodeInvalidChannelSignature},
 		"пустой список получателей":        {trust: Trusted, batch: batch(incoming(message("тело", 60))), want: protocol.CodeNoChannelsFound},
-		"команда не заполнена":             {trust: Trusted, batch: batch(&pb.Request{}), want: protocol.CodeWrongRequestCommand},
+		"команда не заполнена":             {trust: Trusted, batch: batch(&pb.Request{}), want: protocol.CodeWrongRequestData},
 	}
 
 	for name, tt := range tests {

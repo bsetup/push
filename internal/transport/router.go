@@ -20,10 +20,19 @@ type entry struct {
 type router struct {
 	entries []entry
 
-	// refuse отвечает на неканонический request-target. Отказ живёт у сервера,
-	// а не у роутера: ему нужны логгер, метрики и доверенные сети для адреса
-	// клиента.
-	refuse func(w http.ResponseWriter, r *http.Request, reason string)
+	// refuse отвечает на неканонический request-target, unparsable — на
+	// запрос, которого не разобрал бы Node. Отказы живут у сервера, а не у
+	// роутера: им нужны логгер, метрики и доверенные сети для адреса клиента.
+	refuse     func(w http.ResponseWriter, r *http.Request, reason string)
+	unparsable func(w http.ResponseWriter, r *http.Request, reason string)
+
+	// upgrade — путь WebSocket слушателя. Пусто, если маршрута sub на
+	// слушателе нет: тогда апгрейдов он не принимает вовсе, и запрос с
+	// заголовками апгрейда обслуживается как обычный — у оригинала на таком
+	// сервере нет обработчика события upgrade (server.js:56-99).
+	upgrade string
+	// handshake отвечает на апгрейд, которому отказала бы библиотека ws.
+	handshake func(w http.ResponseWriter, r *http.Request, status int, text string)
 }
 
 // add регистрирует префиксную запись для перечисленных методов. Метод входит в
@@ -34,21 +43,35 @@ func (rt *router) add(path string, handler http.Handler, methods ...string) {
 	rt.entries = append(rt.entries, entry{methods: methods, path: path, handler: handler})
 }
 
-// addExact регистрирует запись с точным сравнением пути. Такая запись есть
-// ровно одна — WebSocket-апгрейд: у оригинала это отдельное событие сервера, а
-// не маршрут, поэтому GET /bitrix/subws/ даёт 101, а GET /bitrix/subws/x — нет
-// (docs/compatibility.md §1.2, FR-15). Асимметрия воспроизводится намеренно.
-func (rt *router) addExact(path string, handler http.Handler, methods ...string) {
-	rt.entries = append(rt.entries, entry{methods: methods, path: path, exact: true, handler: handler})
+// addUpgrade регистрирует апгрейд WebSocket — запись с точным сравнением пути.
+// Такая запись есть ровно одна: у оригинала апгрейд — отдельное событие
+// сервера, а не маршрут, поэтому GET /bitrix/subws/ даёт 101, а
+// GET /bitrix/subws/x — отказ рукопожатия (docs/compatibility.md §1.2, FR-15).
+// Асимметрия с префиксными маршрутами воспроизводится намеренно.
+func (rt *router) addUpgrade(path string, handler http.Handler) {
+	rt.upgrade = path
+	rt.entries = append(rt.entries, entry{methods: []string{http.MethodGet}, path: path, exact: true, handler: handler})
 }
 
 func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Первым — то, что у оригинала отвергал разборщик HTTP ещё до роутера: до
+	// маршрутов такой запрос у Node не доходил вовсе (parser.go).
+	if reason := unparsable(r); reason != "" {
+		rt.unparsable(w, r, reason)
+		return
+	}
 	// Канонический вид проверяется раньше сопоставления: сопоставление идёт по
 	// сырому request-target, и путь, который прокси перед сервером
 	// нормализует, иначе достался бы не тому маршруту (ADR-0033).
 	if reason := nonCanonical(r); reason != "" {
 		rt.refuse(w, r, reason)
 		return
+	}
+	if rt.upgrade != "" && nodeUpgrade(r) {
+		if status, text := handshakeVerdict(r, rt.upgrade); status != 0 {
+			rt.handshake(w, r, status, text)
+			return
+		}
 	}
 	for _, e := range rt.entries {
 		if e.matches(r) {
@@ -73,11 +96,12 @@ func (e entry) matches(r *http.Request) bool {
 	return strings.HasPrefix(target(r), e.path)
 }
 
-// allows сравнивает метод без учёта регистра — как method.toUpperCase() у
-// оригинала и при регистрации, и при сопоставлении.
+// allows сравнивает метод точно. Router.match оригинала приводит метод к
+// верхнему регистру, но строчный метод до него не доходит: его отвергает
+// разборщик HTTP Node, и у нас — сторож разборщика раньше роутера (parser.go).
 func (e entry) allows(method string) bool {
 	for _, m := range e.methods {
-		if strings.EqualFold(m, method) {
+		if m == method {
 			return true
 		}
 	}
@@ -104,16 +128,42 @@ func rawPath(r *http.Request) string {
 	return path
 }
 
-// isWebSocketUpgrade распознаёт запрос апгрейда. Заголовок Connection —
-// список через запятую, и «upgrade» в нём может стоять не первым.
-func isWebSocketUpgrade(r *http.Request) bool {
-	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+// nodeUpgrade — считает ли запрос апгрейдом разборщик Node (llhttp): заголовок
+// Upgrade есть, а среди токенов Connection есть «upgrade». Connection — список
+// через запятую, и токен в нём может стоять не первым и после пробела
+// («keep-alive, Upgrade»). Протокол в Upgrade тут не важен: его проверяет уже
+// библиотека ws.
+func nodeUpgrade(r *http.Request) bool {
+	if len(r.Header.Values("Upgrade")) == 0 {
 		return false
 	}
-	for _, token := range strings.Split(r.Header.Get(headerConnection), ",") {
-		if strings.EqualFold(strings.TrimSpace(token), "upgrade") {
-			return true
+	for _, line := range r.Header.Values(headerConnection) {
+		for _, token := range strings.Split(line, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), "upgrade") {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// isWebSocketUpgrade распознаёт апгрейд именно до WebSocket.
+func isWebSocketUpgrade(r *http.Request) bool {
+	return nodeUpgrade(r) && strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+}
+
+// handshakeVerdict — отказ, которым ws.Server.handleUpgrade оригинала ответил
+// бы на апгрейд (websocket-server.js:241-268), в его порядке: метод, протокол
+// в Upgrade, путь. Нулевой статус — апгрейд проходит дальше, к библиотеке
+// WebSocket. Ключ и версию рукопожатия проверяет уже она.
+func handshakeVerdict(r *http.Request, path string) (int, string) {
+	switch {
+	case r.Method != http.MethodGet:
+		return http.StatusMethodNotAllowed, "Invalid HTTP method"
+	case !strings.EqualFold(r.Header.Get("Upgrade"), "websocket"):
+		return http.StatusBadRequest, "Invalid Upgrade header"
+	case rawPath(r) != path:
+		return http.StatusBadRequest, http.StatusText(http.StatusBadRequest)
+	}
+	return 0, ""
 }

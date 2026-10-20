@@ -214,8 +214,8 @@ func TestRestRequiresPublicChannelOfConnection(t *testing.T) {
 		"только приватная часть":    channelID(t, chanPrivate),
 		"пара без подписи":          chanPrivate + ":" + chanPublic,
 		"пара с чужой подписью":     chanPrivate + ":" + chanPublic + "." + signPrivate(t, chanPrivate),
-		"значение не по грамматике": "мусор",
-		"сломан второй элемент":     channelPair(t, chanPrivate, chanPublic) + "/мусор",
+		"значение не по грамматике": "garbage",
+		"сломан второй элемент":     channelPair(t, chanPrivate, chanPublic) + "/garbage",
 	}
 
 	for name, id := range tests {

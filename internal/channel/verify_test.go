@@ -35,8 +35,9 @@ func rawSig(t *testing.T, sigHex string) []byte {
 // сырыми байтами из protobuf, а не hex-строкой (docs/compatibility.md §3.4).
 func TestVerifyPublicReceiver(t *testing.T) {
 	v := labVerifier(t)
-	pub, err := ParseID(labPub)
+	parsed, err := ParseID(labPub)
 	require.NoError(t, err)
+	pub := parsed.Bytes()
 
 	assert.Truef(t, v.VerifyPublicReceiver(pub, rawSig(t, labSigPublic)),
 		"верная подпись публичного получателя обязана сходиться")

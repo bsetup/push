@@ -20,9 +20,11 @@ type SubscribeRequest struct {
 	Tenant *tenant.Tenant
 	Refs   []channel.Ref
 
-	// Cursor — mid из query. Нулевой означает «курсора нет»: клиент
-	// подписывается с нуля и историю не запрашивает.
-	Cursor protocol.MessageID
+	// Cursor — mid из query; nil — курсора нет: клиент подписывается с нуля
+	// и историю не запрашивает. Нулевой mid — курсор, как у оригинала, где
+	// любой mid по регулярке ^[0-9]{26}$ запрашивает историю после себя
+	// (connection.js:53-54): с нулевого — с самого начала (аудит П2-07).
+	Cursor *protocol.MessageID
 }
 
 // Subscription — результат подписки: накопленное по курсору и живое
@@ -71,21 +73,21 @@ func (c *Core) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscripti
 	// каждый канал по разу (П4-08, ADR-0037).
 	refs := uniqueRefs(req.Refs)
 
-	if !req.Cursor.IsZero() {
+	if req.Cursor != nil {
 		if err := c.settle(ctx, req.Tenant.ID); err != nil {
 			// Клиент ушёл или процесс останавливается — тем же кодом 4011,
 			// что у чтения истории, которое стояло бы следом: это не отказ
 			// сервера, и транспорт пишет его на debug.
 			return nil, fmt.Errorf("%w: подписка с курсором %s не дождалась партии публикаций: %v",
-				ErrLastMessages, req.Cursor, err)
+				ErrLastMessages, *req.Cursor, err)
 		}
 	}
 	// Соединение встаёт в реестр раньше, чем читается история (I2,
 	// ADR-0039): сообщение, записанное после выборки, иначе разошлось бы,
 	// пока соединения в реестре ещё нет, и не досталось бы клиенту никак.
 	sub := &Subscription{Conn: c.hub.Add(req.Tenant.ID, refs, limits.MaxConnPerChannel)}
-	if !req.Cursor.IsZero() {
-		if err := c.catchUp(ctx, req.Tenant.ID, refs, req.Cursor, sub); err != nil {
+	if req.Cursor != nil {
+		if err := c.catchUp(ctx, req.Tenant.ID, refs, *req.Cursor, sub); err != nil {
 			c.hub.Remove(sub.Conn)
 			return nil, err
 		}

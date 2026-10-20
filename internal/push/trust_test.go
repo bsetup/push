@@ -155,22 +155,17 @@ func TestTrustedSourceNeedsNoReceiverSignature(t *testing.T) {
 	require.NoErrorf(t, err, "доверенному источнику подписи получателей не нужны")
 }
 
-// Идентификатор канала — ровно 16 байт, иначе 4019 (FR-11). Проверка длины
-// идёт первой и для недоверенного источника тоже: подписать можно что угодно,
-// но каналом от этого оно не станет — короткий идентификатор дальше по стеку
-// просто нечем представить.
+// Идентификатор канала у доверенного — ровно 16 байт, иначе 4019 (FR-11).
+// У недоверенного длина проверяется после приватности и подписи, как у
+// оригинала (TestUntrustedChecksPrivacyAndSignatureBeforeIDLength).
 func TestChannelIDMustBeSixteenBytes(t *testing.T) {
-	for _, trust := range []Trust{Trusted, Untrusted} {
-		t.Run(trust.String(), func(t *testing.T) {
-			core := newCore(t, Options{})
-			b := batch(incoming(message("тело", 60, &pb.Receiver{Id: []byte("коротко")})))
+	core := newCore(t, Options{})
+	b := batch(incoming(message("тело", 60, &pb.Receiver{Id: []byte("коротко")})))
 
-			_, err := core.Publish(t.Context(), request(t, trust, b))
+	_, err := core.Publish(t.Context(), request(t, Trusted, b))
 
-			assert.Equalf(t, protocol.CodeInvalidChannelID, codeOf(t, err),
-				"идентификатор канала не в 16 байт обязан давать 4019 у источника %s", trust)
-		})
-	}
+	assert.Equalf(t, protocol.CodeInvalidChannelID, codeOf(t, err),
+		"идентификатор канала не в 16 байт обязан давать 4019 у доверенного источника")
 }
 
 // Отправителя проставляет сервер, значение из запроса игнорируется всегда

@@ -134,11 +134,11 @@ func TestWebSocketUpgradeSucceedsOnExactPath(t *testing.T) {
 }
 
 // Путь апгрейда сравнивается точно, а HTTP-маршрут — по префиксу: тот же путь с
-// посторонним суффиксом апгрейда не даёт, но long-polling'ом обслуживается
-// (FR-15, docs/compatibility.md §1.2). Асимметрия воспроизводится намеренно —
-// клиентский код различает эти два случая. Суффикс латиницей: кириллицу клиент
-// кодирует процентами, а такой путь роутер отвергает раньше сопоставления
-// (ADR-0033).
+// посторонним суффиксом апгрейда не даёт — отказ рукопожатия, как у ws
+// оригинала, — хотя обычный GET на него long-polling обслужит (FR-15,
+// docs/compatibility.md §1.2, вектор smoke.py №11). Асимметрия
+// воспроизводится намеренно — клиентский код различает эти два случая. Форма
+// отказа целиком — TestUpgradeOnSubListenerIsRefusedLikeWS.
 func TestWebSocketUpgradeIsRejectedOnSuffixedPath(t *testing.T) {
 	h := newWSHarness(t)
 	target := "/bitrix/subws/extra-suffix?CHANNEL_ID=" + channelID(t, chanPrivate)
@@ -147,8 +147,8 @@ func TestWebSocketUpgradeIsRejectedOnSuffixedPath(t *testing.T) {
 
 	require.Errorf(t, err, "апгрейд на путь с суффиксом точного сравнения не проходит")
 	require.NotNilf(t, resp, "отказ апгрейда обязан прийти обычным ответом HTTP")
-	require.Equalf(t, http.StatusNotModified, status(t, resp),
-		"тот же путь обслуживается long-polling'ом: маршрут сопоставляется по префиксу")
+	require.Equalf(t, http.StatusBadRequest, status(t, resp),
+		"апгрейд мимо пути WebSocket — отказ рукопожатия, как у ws оригинала, а не long-polling (П2-03)")
 }
 
 // Апгрейд с чужим Origin принимается. Портал и push-сервер живут на разных
@@ -176,7 +176,7 @@ func TestWebSocketClosesWrongChannelIDAfterUpgrade(t *testing.T) {
 		channel string
 	}{
 		{name: "параметра нет вовсе", channel: ""},
-		{name: "не проходит грамматику", channel: "не-канал"},
+		{name: "не проходит грамматику", channel: "not-a-channel"},
 		{name: "подпись не сошлась", channel: chanPrivate + "." + signPrivate(t, chanOther)},
 		{name: "второй канал списка обрывает весь список", channel: channelID(t, chanPrivate) + "/" + chanOther},
 	}

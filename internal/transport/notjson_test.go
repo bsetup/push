@@ -40,7 +40,9 @@ func notJSONMessages(n int, rcpt *pb.Receiver) *pb.RequestBatch {
 // тысяч сообщений с неверной подписью оставлял пять тысяч записей warn —
 // недоверенный клиент заливал журнал, не опубликовав ни одного сообщения.
 func TestRefusedBatchLeavesNoNotJSONWarning(t *testing.T) {
-	const messages = 500
+	// Предел сообщений батча: больше — и отказ 4016 случился бы раньше
+	// проверки подписей (П2-04).
+	const messages = 100
 	unsigned := func(t *testing.T) *pb.Receiver { return &pb.Receiver{Id: idBytes(t, chanPublic)} }
 
 	t.Run("/rest/", func(t *testing.T) {
@@ -105,7 +107,7 @@ func TestNotJSONWarningIsThinnedPerTenant(t *testing.T) {
 func TestRefusedTextPublicationLeavesNoNotJSONWarning(t *testing.T) {
 	h := newFullHarness(t)
 
-	r := post(t, publishTarget("не-канал"), "не json")
+	r := post(t, publishTarget("not-a-channel"), "не json")
 	r.Header.Set("Message-Expiry", "60")
 	require.NoError(t, h.do(r).Body.Close())
 

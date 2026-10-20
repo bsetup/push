@@ -1,11 +1,10 @@
 package transport
 
 import (
-	"io"
 	"log/slog"
 	"math"
 	"net/http"
-	"net/url"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
@@ -21,10 +20,9 @@ import (
 // Фазз-цели аудита П11 (docs/plans/02-audit.md). Две из трёх — дифференциальные:
 // решение транспорта сверяется с эталоном оригинала, выписанным здесь по
 // спецификации ECMAScript и WHATWG URL, — node и bx-push-server в тесте не
-// поднимаются. Известные расхождения (аудит П11-13, П2-07) не прячутся, а
-// пропускаются с номером шага, который их закрывает: исправлением или ADR.
-// Обычный go test прогоняет цели на затравках; поиском занимается make fuzz
-// (шаг 24).
+// поднимаются. Расхождения, которые они нашли (аудит П11-13, П2-07), исправлены
+// шагом 24 и остались затравками. Обычный go test прогоняет цели на затравках
+// и корпусе testdata/fuzz; поиском занимается make fuzz.
 
 // jsParseIntExpiry — эталон разбора message-expiry оригинала:
 // parseInt(value, 10) со срезом по message_ttl. Строка заголовка в node —
@@ -74,12 +72,6 @@ func FuzzParseExpiryVsJS(f *testing.F) {
 				return
 			}
 		}
-		if strings.HasPrefix(raw, "\xa0") {
-			// NBSP в latin1-строке node — пробел для parseInt, у нас — нет:
-			// у оригинала 3600, у нас эфемерное сообщение.
-			t.Skip("шаг 24: П11-13")
-		}
-
 		const ttl = 86400
 		got := min(parseExpiry(raw), ttl)
 		if want := jsParseIntExpiry(raw, ttl); got != want {
@@ -137,81 +129,66 @@ func hexValue(c byte) byte {
 	return c - '0'
 }
 
-// hasBadPercent — есть ли в строке «%» без двух hex-цифр следом.
-func hasBadPercent(q string) bool {
-	for i := 0; i < len(q); i++ {
-		if q[i] == '%' && (i+2 >= len(q) || !isHexDigit(q[i+1]) || !isHexDigit(q[i+2])) {
-			return true
-		}
-	}
-	return false
-}
-
 var fuzzMidRe = regexp.MustCompile(`^[0-9]{26}$`)
 
 // Решения подписки по query — режим binaryMode, наличие и значение курсора
-// mid, приём CHANNEL_ID — совпадают с оригиналом (docs/compatibility.md §5).
+// mid, приём CHANNEL_ID — совпадают с оригиналом (docs/compatibility.md §5):
+// производственный разбор (searchParams) сверяется с эталоном URLSearchParams,
+// выписанным выше независимо от него. Затравки — расхождения, найденные этой
+// целью до шага 24: второй «?», «;» и битый «%» перед одноимённым параметром,
+// курсор из одних нулей (аудит П11-13, П2-07).
 func FuzzQueryDecisions(f *testing.F) {
 	f.Add("CHANNEL_ID=aa000000000000000000000000000001&binaryMode=true&mid=17858749350000000000000003")
 	f.Add("CHANNEL_ID=aa000000000000000000000000000001?x&mid=17858749350000000000000003")
 	f.Add("mid=1;&mid=17858749350000000000000003")
 	f.Add("mid=1785874935000000000000000%zz&mid=17858749350000000000000003")
 	f.Add("mid=00000000000000000000000000")
+	f.Add("binaryMode=tru%65&binaryMode=true")
+
+	v, err := channel.NewVerifier("sha1", []byte("k"))
+	if err != nil {
+		f.Fatalf("конструктор Verifier: %v", err)
+	}
+	discard := slog.New(slog.DiscardHandler)
 
 	f.Fuzz(func(t *testing.T, q string) {
 		for _, c := range []byte(q) {
 			if c <= 0x20 || c >= 0x7f || c == '#' {
-				return // в request-target такого не бывает
+				return // такой request-target отвергает разборщик (parser.go)
 			}
 		}
 		target := "/bitrix/sub/?" + q
-		switch {
-		case strings.Contains(q, "?"):
-			// Второй «?»: оригинал берёт split('?')[1], Go — всё после первого.
-			t.Skip("шаг 24: П11-13")
-		case strings.Contains(q, ";") || hasBadPercent(q):
-			// Go отбрасывает пару с «;» или битым «%», а URLSearchParams — нет:
-			// следующий одноимённый параметр решает по-разному.
-			t.Skip("шаг 24: П11-13")
-		}
-		u, err := url.ParseRequestURI(target)
-		if err != nil {
-			return
-		}
-		goq := u.Query()
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/bitrix/sub/", nil)
+		r.RequestURI = target
+		params := searchParams(r)
 
 		jsBin, _ := whatwgGet(target, "binaryMode")
-		if (goq.Get("binaryMode") == "true") != (jsBin == "true") {
-			t.Fatalf("binaryMode расходится: у нас %q, у оригинала %q (query %q)", goq.Get("binaryMode"), jsBin, q)
+		if binaryMode(r) != (jsBin == "true") {
+			t.Fatalf("binaryMode расходится: у нас %v, у оригинала %q (query %q)", binaryMode(r), jsBin, q)
 		}
 
 		jsMid, ok := whatwgGet(target, "mid")
-		if ok && jsMid == strings.Repeat("0", 26) {
-			// Курсор из одних нулей у оригинала — курсор, у нас — его отсутствие.
-			t.Skip("шаг 24: П2-07")
-		}
 		jsHas := ok && fuzzMidRe.MatchString(jsMid)
-		cursor := parseCursor(goq.Get("mid"), slog.New(slog.NewTextHandler(io.Discard, nil)))
-		if jsHas != !cursor.IsZero() {
+		cursor := parseCursor(params.Get(paramMessageID), discard)
+		if jsHas != (cursor != nil) {
 			t.Fatalf("наличие курсора расходится: у нас %v (%q), у оригинала %v (%q), query %q",
-				!cursor.IsZero(), goq.Get("mid"), jsHas, jsMid, q)
+				cursor != nil, params.Get(paramMessageID), jsHas, jsMid, q)
 		}
 		if jsHas {
 			want, parseErr := protocol.ParseMessageID(jsMid)
-			if parseErr != nil || cursor != want {
-				t.Fatalf("курсор расходится: у нас %s, у оригинала %s", cursor, jsMid)
+			if parseErr != nil || *cursor != want {
+				t.Fatalf("курсор расходится: у нас %s, у оригинала %s", *cursor, jsMid)
 			}
 		}
 
-		v, err := channel.NewVerifier("sha1", []byte("k"))
-		if err != nil {
-			t.Fatalf("конструктор Verifier: %v", err)
-		}
 		jsCh, _ := whatwgGet(target, "CHANNEL_ID")
-		_, errGo := v.ParseChannelID(goq.Get("CHANNEL_ID"), false)
+		if got := params.Get(paramChannelID); got != jsCh {
+			t.Fatalf("CHANNEL_ID расходится: у нас %q, у оригинала %q (query %q)", got, jsCh, q)
+		}
+		_, errGo := v.ParseChannelID(params.Get(paramChannelID), false)
 		_, errJS := v.ParseChannelID(jsCh, false)
 		if (errGo == nil) != (errJS == nil) {
-			t.Fatalf("приём CHANNEL_ID расходится: у нас %q, у оригинала %q (query %q)", goq.Get("CHANNEL_ID"), jsCh, q)
+			t.Fatalf("приём CHANNEL_ID расходится: у нас %q, у оригинала %q (query %q)", params.Get(paramChannelID), jsCh, q)
 		}
 	})
 }

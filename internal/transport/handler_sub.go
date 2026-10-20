@@ -24,7 +24,7 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 	// общую точку выхода и о маршруте уже не знает.
 	w.Header().Set(headerExposeHeaders, headerLastMessageID)
 
-	query := rq.http.URL.Query()
+	query := searchParams(rq.http)
 
 	refs, err := rq.tenant.Verifier().ParseChannelID(query.Get(paramChannelID), true)
 	if err != nil {
@@ -78,12 +78,19 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 
 // writeTimeout отвечает по истечении сорока секунд ожидания: 304 с пустым
 // телом, литеральным Expires и курсором для следующего запроса (FR-13).
-func (s *Server) writeTimeout(w http.ResponseWriter, rq *request, refs []channel.Ref, cursor protocol.MessageID) error {
-	last := cursor
+func (s *Server) writeTimeout(w http.ResponseWriter, rq *request, refs []channel.Ref, cursor *protocol.MessageID) error {
+	w.Header().Set(headerExpires, expiresLiteral)
+	if cursor != nil {
+		// С курсором возвращается переданный mid — и нулевой тоже, как есть,
+		// двадцатью шестью нулями (polling.js:96-102), — и хранилище не
+		// опрашивается повторно (docs/compatibility.md §1.5 п.2).
+		w.Header().Set(headerLastMessageID, cursor.String())
+		writeText(w, http.StatusNotModified, "")
+		return nil
+	}
+
+	var last protocol.MessageID
 	switch {
-	case !cursor.IsZero():
-		// С курсором возвращается переданный mid, и хранилище не опрашивается
-		// повторно (docs/compatibility.md §1.5 п.2).
 	case shuttingDown(rq.http.Context()):
 		// Контекст мёртв — но ответ всё равно уходит: так выглядит остановка
 		// процесса, где отмена приходит через BaseContext слушателя, а 304
@@ -113,7 +120,6 @@ func (s *Server) writeTimeout(w http.ResponseWriter, rq *request, refs []channel
 		last = id
 	}
 
-	w.Header().Set(headerExpires, expiresLiteral)
 	setLastMessageID(w.Header(), last)
 	// Content-Type у 304 net/http вычёркивает вместе с Content-Length: тела на
 	// этом статусе быть не может. Проверенный на стенде набор заголовков
@@ -232,21 +238,23 @@ func setLastMessageID(h http.Header, id protocol.MessageID) {
 	h.Set(headerLastMessageID, id.String())
 }
 
-// parseCursor разбирает курсор докачки. Значение, не прошедшее грамматику
-// ^[0-9]{26}$, — это отсутствие курсора, а не ошибка запроса: оригинал кладёт в
-// поле null и обслуживает запрос как обычный long-poll «нового клиента»,
-// отдельного кода 4xxx для этого случая нет (docs/compatibility.md §2.1).
-func parseCursor(raw string, log *slog.Logger) protocol.MessageID {
+// parseCursor разбирает курсор докачки; nil — курсора нет. Значение, не
+// прошедшее грамматику ^[0-9]{26}$, — это отсутствие курсора, а не ошибка
+// запроса: оригинал кладёт в поле null и обслуживает запрос как обычный
+// long-poll «нового клиента», отдельного кода 4xxx для этого случая нет
+// (docs/compatibility.md §2.1). Двадцать шесть нулей грамматику проходят и
+// курсором остаются (аудит П2-07).
+func parseCursor(raw string, log *slog.Logger) *protocol.MessageID {
 	if raw == "" {
-		return protocol.MessageID{}
+		return nil
 	}
 	id, err := protocol.ParseMessageID(raw)
 	if err != nil {
 		log.Warn("курсор докачки не разобран, запрос обслуживается как подписка без курсора",
 			slog.Any("error", err))
-		return protocol.MessageID{}
+		return nil
 	}
-	return id
+	return &id
 }
 
 // writePreflight — ответ CORS-preflight маршрута подписки (FR-19,

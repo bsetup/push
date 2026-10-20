@@ -60,6 +60,14 @@ func (w *wsSession) read(ctx context.Context) {
 // закончена: отказ на этом транспорте закрывает соединение, а не отвечает
 // статусом (application.js:301-357).
 func (w *wsSession) command(ctx context.Context, data []byte) bool {
+	if w.rq.trust == push.Untrusted && w.sender.IsZero() {
+		// Публичный канал соединения — раньше разбора кадра, как у
+		// оригинала: 4012 стоит до RequestBatch.decode
+		// (application.js:304-327, П2-04). То же проверит и Prepare, но уже
+		// после разбора — и неразбираемый кадр получил бы 4013.
+		w.fail(fmt.Errorf("%w: недоверенное соединение обязано иметь публичный канал", push.ErrPublicChannelRequired))
+		return false
+	}
 	batch := &pb.RequestBatch{}
 	if err := protocol.DecodeFrame(data, batch); err != nil {
 		// Само тело в текст ошибки не попадает — оно принадлежит порталу

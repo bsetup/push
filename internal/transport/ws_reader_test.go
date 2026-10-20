@@ -88,7 +88,7 @@ func TestWebSocketClosesOnRejectedCommand(t *testing.T) {
 		code  protocol.Code
 	}{
 		{name: "батч пуст", batch: &pb.RequestBatch{}, code: protocol.CodeWrongRequestData},
-		{name: "команда не заполнена", batch: &pb.RequestBatch{Requests: []*pb.Request{{}}}, code: protocol.CodeWrongRequestCommand},
+		{name: "команда не заполнена", batch: &pb.RequestBatch{Requests: []*pb.Request{{}}}, code: protocol.CodeWrongRequestData},
 		{name: "serverStats недоверенному запрещён", batch: serverStatsBatch(), code: protocol.CodeCommandNotAllowed},
 		{
 			name:  "приватный канал-получатель",
@@ -101,9 +101,11 @@ func TestWebSocketClosesOnRejectedCommand(t *testing.T) {
 			code:  protocol.CodeInvalidChannelSignature,
 		},
 		{
-			name:  "идентификатор канала не 16 байт",
+			// Подпись у недоверенного проверяется раньше длины
+			// идентификатора, как у оригинала (application.js:441-470).
+			name:  "идентификатор канала не 16 байт без подписи",
 			batch: incomingBatch(outgoing(`{"n":1}`, 3600, &pb.Receiver{Id: []byte{1, 2, 3}})),
-			code:  protocol.CodeInvalidChannelID,
+			code:  protocol.CodeInvalidChannelSignature,
 		},
 	}
 
@@ -141,6 +143,19 @@ func TestWebSocketRequiresPublicChannelToPublish(t *testing.T) {
 	h.awaitSubscribed(t, 1)
 
 	wsSend(t, c, incomingBatch(outgoing(`{"n":1}`, 3600, publicReceiver(t, chanPublic))))
+
+	expectClose(t, c, protocol.CodePublicChannelIDRequired)
+}
+
+// Публичный канал соединения проверяется раньше разбора кадра: у оригинала
+// 4012 стоит до RequestBatch.decode (application.js:304-327), и неразбираемый
+// кадр соединения без публичной части закрывается 4012, а не 4013 (П2-04).
+func TestWebSocketPublicChannelOutranksFrameDecoding(t *testing.T) {
+	h := newWSHarness(t)
+	c := h.mustDial(t, wsTarget(t, chanPrivate, "binaryMode=true"))
+	h.awaitSubscribed(t, 1)
+
+	wsWrite(t, c, websocket.MessageBinary, []byte{0xff, 0xff, 0xff})
 
 	expectClose(t, c, protocol.CodePublicChannelIDRequired)
 }
