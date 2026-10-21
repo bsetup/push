@@ -92,7 +92,7 @@ test/backends: ## тесты против живых redis/mysql/postgres (ну�
 	go test -race -count=1 -tags backends ./...
 
 .PHONY: test/nginx
-test/nginx: ## граница доверия через nginx с конфигом из docs/deployment.md §5 (нужен Docker)
+test/nginx: ## nginx из docs/deployment.md §5 и шаблонов bitrix-env перед сервером: nginx -t, граница доверия, клиенты (нужен Docker)
 	bash test/nginx/run.sh
 
 .PHONY: test/load

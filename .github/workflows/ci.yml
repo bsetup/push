@@ -33,8 +33,9 @@ jobs:
       - name: make lint/workflows
         run: make lint/workflows
 
-  # Граница доверия через nginx (шаг 17, ADR-0033): nginx с конфигом из
-  # docs/deployment.md §5 и сервер на пресете bitrix-env в одном контейнере.
+  # nginx перед сервером (шаги 17, 26; ADR-0033): конфиг из
+  # docs/deployment.md §5 и конфиг роли bitrix-env — nginx -t, граница
+  # доверия и клиенты; сервер на пресете bitrix-env в том же контейнере.
   nginx:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

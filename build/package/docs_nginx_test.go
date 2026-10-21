@@ -1,0 +1,80 @@
+package packaging
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// nginxBlocks — блоки ```nginx раздела 5 deployment.md по первой строке.
+func nginxBlocks(t *testing.T) map[string]string {
+	t.Helper()
+	doc := deploymentDoc(t)
+	from := strings.Index(doc, "## 5. Интеграция с nginx")
+	to := strings.Index(doc, "## 6. Интеграция с PHP-модулем pull")
+	require.Truef(t, from > 0 && to > from, "в deployment.md нет разделов 5 и 6")
+
+	blocks := map[string]string{}
+	var current []string
+	inside := false
+	for _, line := range strings.Split(doc[from:to], "\n") {
+		switch {
+		case line == "```nginx":
+			inside, current = true, nil
+		case inside && line == "```":
+			blocks[current[0]] = strings.Join(current, "\n")
+			inside = false
+		case inside:
+			current = append(current, line)
+		}
+	}
+	require.GreaterOrEqualf(t, len(blocks), 5, "блоков nginx в §5 найдено %d", len(blocks))
+	return blocks
+}
+
+var (
+	locationRe  = regexp.MustCompile(`(?s)location\s+([^{]*)\{(.*?)\n\s*\}`)
+	proxyPassRe = regexp.MustCompile(`proxy_pass\s+http://[a-z_]+(\S*);`)
+	bodySizeRe  = regexp.MustCompile(`client_max_body_size\s+(\d+)m;`)
+)
+
+// Правила конфига nginx §5 держит сценарий test/nginx/run.sh в Docker; здесь —
+// их быстрая сверка без контейнера, чтобы правка документа не ждала CI.
+// Каждый проксирующий location выставляет X-Forwarded-For (аудит П3-03),
+// prefix-location передаёт путь в proxy_pass — nginx отдаёт серверу
+// нормализованный путь (ADR-0033), /server-stat/ есть только во внутреннем
+// блоке (П3-04), а client_max_body_size на pub и rest больше max_payload в
+// 1 МиБ — лишнее отвергает сервер, а не nginx (П6-16).
+func TestDeploymentNginxBlocksKeepTheTrustBoundary(t *testing.T) {
+	const internal = "# внутренний server-блок: только сеть web-узлов портала, наружу не публикуется"
+	blocks := nginxBlocks(t)
+	require.Containsf(t, blocks, internal, "в §5 нет внутреннего блока")
+
+	var proxied int
+	for head, block := range blocks {
+		if head != internal {
+			assert.NotContainsf(t, block, "server-stat", "/server-stat/ — только во внутреннем блоке, а он есть в «%s»", head)
+		}
+		for _, loc := range locationRe.FindAllStringSubmatch(block, -1) {
+			pass := proxyPassRe.FindStringSubmatch(loc[2])
+			if pass == nil {
+				continue
+			}
+			proxied++
+			where := strings.TrimSpace(loc[1])
+			assert.Containsf(t, loc[2], "proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",
+				"location %s в «%s» не передаёт адрес клиента", where, head)
+			assert.NotEmptyf(t, pass[1], "location %s в «%s»: proxy_pass без пути — nginx передал бы сырой путь", where, head)
+			if strings.Contains(where, "/bitrix/pub/") || strings.Contains(where, "/bitrix/rest/") {
+				size := bodySizeRe.FindStringSubmatch(loc[2])
+				if assert.NotNilf(t, size, "location %s: нет client_max_body_size — умолчание nginx равно max_payload", where) {
+					assert.Greaterf(t, size[1], "1", "location %s: client_max_body_size не больше max_payload", where)
+				}
+			}
+		}
+	}
+	assert.GreaterOrEqualf(t, proxied, 5, "проксирующих location найдено %d — разбор блоков сломался", proxied)
+}

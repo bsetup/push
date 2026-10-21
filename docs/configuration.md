@@ -986,10 +986,19 @@ SQLite он не передаётся: `1` — проверять файл лю�
 | `path_to_websocket` / `path_to_websocket_secure` | `'ws://portal.example.com/bitrix/subws/'` / `'wss://...'` | `paths.subws` + адрес `[[listener]]` с `sub` в `routes` | тот же слушатель, что и `path_to_listener` — маршрут `sub` регистрирует оба пути разом (§5); `_secure` отличается только схемой, TLS даёт `[[listener]].tls` |
 | `path_to_publish` | `'http://portal.example.com/bitrix/pub/'` | `paths.pub` + адрес `[[listener]]` с `pub` в `routes` | доверенный маршрут публикации, вызывается PHP-бэкендом (FR-08) |
 | `path_to_publish_web` / `path_to_publish_web_secure` | `'http://portal.example.com/bitrix/rest/'` / `'https://...'` | `paths.rest` + адрес `[[listener]]` с `rest` в `routes` | REST-маршрут, обращённый к браузеру, недоверенный (FR-08) |
-| `path_to_mobile_listener` / `path_to_mobile_listener_secure` | `'http://portal.example.com/bitrix/mobile/'` / `'https://...'` | — нет соответствия | слушатель мобильных push-уведомлений (мост к GCM/APNS) оригинала; `bsetup-pushd` мобильные push не реализует, маршрута нет |
+| `path_to_mobile_listener` / `path_to_mobile_listener_secure` | `'http://portal.example.com:8893/bitrix/sub/'` / `'https://portal.example.com:8894/bitrix/sub/'` | `paths.sub` + порты 8893/8894 nginx (`deployment.md` §5) | отдельного маршрута нет и не нужно: за портами 8893/8894 nginx — те же пути подписки, что на домене портала (`im_subscrider.conf` bitrix-env). Модуль `pull` в конфиг клиента этот адрес не отдаёт — его читает только проверка сайта (`site_checker.php:1930`), спрашивающая доступность порта снаружи. Уведомления на телефон идут не через push-сервер, а через облачный сервис Bitrix (`cloud-messaging.bitrix24.com`, `pull/default_option.php`) |
 | `nginx_version` | `'4'` | — нет отдельного ключа, но подтверждает совместимость | несмотря на имя, это версия ПРОТОКОЛА модуля `pull`, а не версия nginx; `bsetup-pushd` реализует протокол v4, поэтому ожидаемое здесь значение — `'4'` |
 | `nginx` | `'Y'` / `'N'` | — нет соответствия | флаг «Bitrix управляет конфигом nginx автоматически»; для топологии bitrix-env (`proxy_pass` на порты 8010–9011) этот механизм не используется |
-| `nginx_command_per_hit` | например, `'100'` | `limits.max_messages_per_request` | сколько сообщений PHP укладывает в один запрос публикации |
+| `nginx_command_per_hit` | `'100'` | `limits.max_channels_per_request` | сколько каналов PHP кладёт в `CHANNEL_ID` одного текстового `POST /pub/` — список получателей события режется на группы по этому числу (`CPullChannel::Send`, `pull_channel.php:570-592`); больше предела — `4018` ([ADR-0021](adr/0021-limits-on-text-publish.md)) |
+| `limit_max_channels_per_request` (опция модуля) | `100` | `limits.max_channels_per_request` | получателей на одно сообщение protobuf: событие режется на сообщения по этому числу (`protobuftransport.php:243-262`) |
+| `limit_max_messages_per_request` (опция модуля) | `100` | `limits.max_messages_per_request` | сообщений в одном `Request` — все события хита разом (`protobuftransport.php:304-313`); больше предела — `4016` |
+| `limit_max_payload` (опция модуля) | `1048576` | `limits.max_payload` | PHP режет батч по `limit_max_payload − 200` байт; тело больше `max_payload` — `413` |
+
+Три опции `limit_max_*` — не ключи `.settings.php`, а настройки модуля `pull` (`COption`, умолчания
+— `pull/default_option.php`): по ним PHP режет публикации protobuf, а по `nginx_command_per_hit` —
+текстовые. Пределы сервера обязаны быть не меньше их: батч, собранный по большему пределу, сервер
+отвергнет, а ответ `200` до исполнения ([ADR-0004](adr/0004-unconfirmed-publish.md)) скроет отказ от
+PHP — его увидит только журнал сервера.
 
 `nginx` относится к эпохе, когда long-polling и WebSocket обслуживал сам nginx через
 `nginx_http_push_module`, а Bitrix перегенерировал и перезагружал его конфиг. И оригинальный

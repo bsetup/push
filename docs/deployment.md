@@ -810,10 +810,15 @@ trixie `Essential: yes`, зависимость сверх `passwd` не нуж�
 повторить это буквально: отдельный `server`-блок на внутреннем интерфейсе/адресе плюс `allow`/`deny`
 по CIDR ([NFR-20](requirements.md), [NFR-21](requirements.md)) — оба рубежа одновременно, не один
 вместо другого. Маршрут публикации защищён исключительно этой сетевой изоляцией; второго рубежа на
-уровне самого приложения нет и не нужно. `[security].trusted_proxies` к этой защите отношения не
-имеет: это список сетей обратных прокси, которым сервер доверяет заголовку
-`X-Forwarded-For`/`X-Real-IP` при определении адреса клиента для логов, метрик и рейт-лимита, — а не
-список источников, допущенных к публикации.
+уровне самого приложения нет и не нужно. Тот же внутренний блок — единственное место для
+`/server-stat/`: маршрут тоже доверенный и раскрывает состав кластера.
+
+Раскладка повторяет шаблоны роли `push-server` bitrix-env: upstream'ы `nodejs_sub` и `nodejs_pub` на
+порты пресета bitrix-env (`nginx-rtc-im_settings.conf.j2`), один набор `location` подписки и
+`/bitrix/rest/` (`im_subscrider.conf`), который подключается и в server-блок портала, и в server-блок
+мобильных портов 8893/8894, и внутренний блок на 8895 с публикацией и статистикой
+(`nginx-rtc-server.conf.j2`). Установка, где nginx уже настроен ролью bitrix-env, менять его не
+обязана (раздел 7); блоки ниже — для установки с нуля и для сверки.
 
 ```nginx
 # http { ... }
@@ -822,15 +827,18 @@ map $http_upgrade $connection_upgrade {
     ''      close;
 }
 
-upstream push_sub {
+upstream nodejs_sub {
     ip_hash;
     keepalive 1024;
     server 127.0.0.1:8010;
     server 127.0.0.1:8011;
     server 127.0.0.1:8012;
+    server 127.0.0.1:8013;
+    server 127.0.0.1:8014;
+    server 127.0.0.1:8015;
 }
 
-upstream push_pub {
+upstream nodejs_pub {
     keepalive 1024;
     server 127.0.0.1:9010;
     server 127.0.0.1:9011;
@@ -838,81 +846,69 @@ upstream push_pub {
 ```
 
 ```nginx
-# внешний server-блок портала (TLS-домен)
+# bx/conf/im_subscrider.conf: подписка и /bitrix/rest/ — в server-блок портала и в 8893/8894
 location ^~ /bitrix/subws/ {
-    proxy_pass http://push_sub;
+    proxy_pass http://nodejs_sub/bitrix/subws/;
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $connection_upgrade;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_max_temp_file_size 0;
-    proxy_read_timeout 43800s;   # долгоживущий WS; сервер сам пингует раз в 120с
+    proxy_read_timeout 43800s;   # долгоживущий WS; сервер сам пингует раз в 120 с
     proxy_send_timeout 43800s;
 }
 
 location ^~ /bitrix/sub/ {
-    rewrite ^/bitrix/sub/(.*)$ /bitrix/subws/$1 break;
-    proxy_pass http://push_sub;
+    proxy_pass http://nodejs_sub/bitrix/subws/;
     proxy_http_version 1.1;
     proxy_set_header Connection "";
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_max_temp_file_size 0;
-    proxy_read_timeout 60s;      # long-polling: сервер сам не держит дольше 40с (FR-13)
+    proxy_read_timeout 60s;      # long-polling: сервер сам не держит дольше 40 с (FR-13)
 }
 
 location ^~ /bitrix/rest/ {
-    proxy_pass http://push_pub;
+    proxy_pass http://nodejs_pub/bitrix/rest/;
     proxy_http_version 1.1;
     proxy_set_header Connection "";
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    client_max_body_size 2m;     # больше limits.max_payload: лишнее отвергает сам сервер
     proxy_read_timeout 10s;
-}
-
-location = /server-stat/ {
-    proxy_pass http://push_pub;
-    proxy_http_version 1.1;
-    proxy_set_header Connection "";
-    access_log off;
 }
 ```
 
-Мобильные клиенты (`pull.value.path_to_mobile_listener`/`path_to_mobile_listener_secure`, раздел 6)
-подключаются не по пути внутри домена портала, а на отдельные голые `host:port` — без них мобильные
-приложения молча остаются без push, обычный `/bitrix/subws/` их протокол не задействует:
+```nginx
+# server-блок портала (TLS-домен): подписка и /bitrix/rest/ — и ничего доверенного
+server {
+    listen 443 ssl;
+    server_name portal.example.com;
+
+    ssl_certificate     /etc/nginx/tls/portal.example.com.crt;
+    ssl_certificate_key /etc/nginx/tls/portal.example.com.key;
+
+    include bx/conf/im_subscrider.conf;
+
+    # ...остальные location портала
+}
+```
 
 ```nginx
+# мобильные порты 8893/8894: тот же набор location, остальное — запрещено
 server {
     listen 8893;
-    server_name _;
-
-    location / {
-        proxy_pass http://push_sub/bitrix/subws/;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
-        proxy_set_header Host $host;
-        proxy_max_temp_file_size 0;
-        proxy_read_timeout 43800s;
-        proxy_send_timeout 43800s;
-    }
-}
-
-server {
     listen 8894 ssl;
     server_name _;
 
     ssl_certificate     /etc/nginx/tls/portal.example.com.crt;
     ssl_certificate_key /etc/nginx/tls/portal.example.com.key;
 
+    include bx/conf/im_subscrider.conf;
+
     location / {
-        proxy_pass http://push_sub/bitrix/subws/;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
-        proxy_set_header Host $host;
-        proxy_max_temp_file_size 0;
-        proxy_read_timeout 43800s;
-        proxy_send_timeout 43800s;
+        deny all;
     }
 }
 ```
@@ -927,31 +923,80 @@ server {
         allow 127.0.0.1;
         allow 10.0.0.0/24;       # сеть web-узлов, не 0.0.0.0/0
         deny all;
-        proxy_pass http://push_pub;
+        proxy_pass http://nodejs_pub/bitrix/pub/;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_ignore_client_abort on;   # PHP не ждёт ответа — см. ниже
+        client_max_body_size 2m;        # больше limits.max_payload: лишнее отвергает сам сервер
         proxy_read_timeout 5s;
+    }
+
+    location = /server-stat/ {
+        allow 127.0.0.1;
+        allow 10.0.0.0/24;
+        deny all;
+        proxy_pass http://nodejs_pub/server-stat/;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        access_log off;
+    }
+
+    location / {
+        deny all;
     }
 }
 ```
 
-`/bitrix/sub/` переписывается в `/bitrix/subws/`, а не проксируется напрямую, — но не потому, что
-без rewrite запрос не совпал бы с маршрутом на сервере: слушатель с `sub` в `routes` регистрирует
-сразу оба пути, `paths.sub` (`/bitrix/sub/`) и `paths.subws` (`/bitrix/subws/`), и запрос по
-буквальному `/bitrix/sub/` сервер принял бы и без rewrite. HTTP-маршруты (long-polling) он сравнивает
-по префиксу, WebSocket-апгрейд — точно (FR-15), но оба литеральных пути у него уже есть. `rewrite`
-нужен исключительно ради удобства конфигурации самого nginx: он сводит два внешних URL к одному, к
-которому применяется единый набор директив, и позволяет держать таймауты long-polling и WebSocket в
-двух разных `location` — с разным `proxy_read_timeout`, разной обработкой `Connection`/`Upgrade` —
-вместо того, чтобы различать транспорт внутри одного блока.
+Пять правил, которые блоки держат и которые легко потерять при переносе:
+
+- **`/server-stat/` — только во внутреннем блоке.** Маршрут доверенный (FR-08): он перечисляет
+  процессы кластера, их адреса и нагрузку и на внешнем домене не нужен никому, кроме разведки.
+  Оригинал проксировал его только на 8895 (аудит П3-04).
+- **`X-Forwarded-For` выставляет каждый `location`.** Без заголовка сервер видит адресом клиента
+  nginx, и журнал, метрики и ограничитель частоты (FR-36) считают всех клиентов одним
+  (`$proxy_add_x_forwarded_for` дописывает адрес клиента к цепочке, а сервер читает её справа
+  налево до первого недоверенного, [ADR-0045](adr/0045-bounded-client-resources.md)). Адрес nginx
+  обязан быть в `security.trusted_proxies` — в пресете bitrix-env это `127.0.0.1/32`; nginx на
+  другом хосте — его адрес туда же. Заголовку от клиента, пришедшего не из доверенной сети, сервер
+  не верит вовсе (NFR-20, аудит П3-03). К доступу на `/bitrix/pub/` список отношения не имеет: это
+  сети прокси, которым верят в адресе клиента, а не источники, допущенные к публикации.
+- **`proxy_pass` с URI в prefix-`location`.** С путём в `proxy_pass` nginx передаёт серверу
+  нормализованный путь — `..`, `%2e%2e` и `//` уже разобраны, — и запрос `/bitrix/pub/../rest/`,
+  выбравший открытый наружу `location /bitrix/rest/`, приходит на сервер как `/bitrix/rest/`, а не
+  как доверенная публикация. Сервер такой путь отвергает и сам
+  ([ADR-0033](adr/0033-canonical-request-target.md)) — это второй рубеж для конфигураций, где путь в
+  `proxy_pass` невозможен (regex-`location` шаблонов bitrix-env).
+- **8893/8894 повторяют `im_subscrider` bitrix-env.** Порты — для `path_to_mobile_listener` и
+  `path_to_mobile_listener_secure` (`http://<домен>:8893/bitrix/sub/`, раздел 6), и за ними тот же
+  набор путей, что на домене портала: `/bitrix/sub/`, `/bitrix/subws/`, `/bitrix/rest/`, остальное —
+  `403`. Прежний блок с `location /` и `proxy_pass …/bitrix/subws/` удваивал путь и отвечал на
+  апгрейд `400` (аудит П6-07).
+- **`client_max_body_size` больше `limits.max_payload`.** Умолчание nginx — 1 МиБ, ровно
+  `max_payload`, и тело сверх предела nginx отвергал первым — своим `413` в HTML без CORS и без записи
+  в журнале сервера (аудит П6-16). Предел nginx с запасом над `max_payload` оставляет решение
+  серверу: `413` с CORS, запись «тело запроса больше предела» и метрика. Подняли `max_payload` —
+  поднимите и `client_max_body_size` на `/bitrix/pub/` и `/bitrix/rest/`.
+
+`/bitrix/sub/` уходит на сервер путём `/bitrix/subws/`, как в шаблоне bitrix-env (`rewrite` там, путь
+в `proxy_pass` здесь), — но не потому, что сервер иначе запрос не принял бы: слушатель с `sub` в
+`routes` регистрирует сразу оба пути, `paths.sub` и `paths.subws`, и long-polling по буквальному
+`/bitrix/sub/` он тоже обслуживает. HTTP-маршруты он сравнивает по префиксу, WebSocket-апгрейд — точно
+(FR-15). Два внешних пути нужны nginx: long-polling и WebSocket живут в разных `location` — с разным
+`proxy_read_timeout` и разной обработкой `Connection`/`Upgrade`.
 
 `proxy_ignore_client_abort on` на `/bitrix/pub/` — зеркало серверного поведения: ответ `200`
 отдаётся до фактической записи в хранилище, PHP ставит таймаут чтения ответа в одну секунду и сам
 ответ не разбирает ([ADR-0004](adr/0004-unconfirmed-publish.md)). Без этой директивы nginx считал бы
 обрыв соединения клиентом сигналом остановить проксирование, что для fire-and-forget-публикации
 избыточно и может оборвать её раньше, чем сервер успеет прочитать тело.
+
+Конфиг из этого раздела проверяет `make test/nginx` (`test/nginx/run.sh`, job `nginx` в CI): блоки
+извлекаются из документа по первой строке-комментарию, `nginx -t` их принимает, а запросы pull.js и
+PHP через каждый блок доходят до сервера на пресете bitrix-env; тот же сценарий прогоняется и на
+шаблонах bitrix-env (regex-`location` без пути в `proxy_pass`), где обходы `..` отвергает сам сервер.
 
 ## 6. Интеграция с PHP-модулем pull
 
@@ -968,8 +1013,8 @@ server {
         'path_to_modern_listener_secure'   => 'https://portal.example.com/bitrix/sub/',
         'path_to_websocket'                => 'ws://portal.example.com/bitrix/subws/',
         'path_to_websocket_secure'         => 'wss://portal.example.com/bitrix/subws/',
-        'path_to_mobile_listener'          => 'ws://portal.example.com:8893/',
-        'path_to_mobile_listener_secure'   => 'wss://portal.example.com:8894/',
+        'path_to_mobile_listener'          => 'http://portal.example.com:8893/bitrix/sub/',
+        'path_to_mobile_listener_secure'   => 'https://portal.example.com:8894/bitrix/sub/',
         'path_to_publish'                  => 'http://10.0.0.5:8895/bitrix/pub/',
         'path_to_publish_web'              => 'http://portal.example.com/bitrix/rest/',
         'path_to_publish_web_secure'       => 'https://portal.example.com/bitrix/rest/',
@@ -990,10 +1035,13 @@ server {
 |---|---|---|
 | `signature_key` | `[security].key` (или ключ конкретного арендатора из `[[tenant]]`, если порталов несколько) | все подписи невалидны, сервер отвечает `4010`/`4021` на всё |
 | `signature_algo` | `[security].algo` (по умолчанию `sha1`) | то же — алгоритм подписи расходится |
-| `nginx_command_per_hit` | `[limits].max_messages_per_request` (по умолчанию `100`) | PHP укладывает в запрос больше сообщений, чем сервер примет батчем; лишнее даёт `4016` |
+| `nginx_command_per_hit` | `[limits].max_channels_per_request` (по умолчанию `100`) | столько каналов PHP кладёт в `CHANNEL_ID` одного текстового `POST /pub/` (`CPullChannel::Send`, `pull_channel.php:570-592`); больше предела — `4018`, и публикация теряется: ответ `200` уже отдан ([ADR-0021](adr/0021-limits-on-text-publish.md)) |
+| `limit_max_channels_per_request` (опция модуля, `pull/default_option.php`) | `[limits].max_channels_per_request` | столько получателей PHP кладёт в одно сообщение protobuf (`protobuftransport.php:243-262`); больше — `4018` |
+| `limit_max_messages_per_request` | `[limits].max_messages_per_request` (по умолчанию `100`) | столько сообщений PHP кладёт в один `Request` (`protobuftransport.php:304-313`); больше — `4016` |
+| `limit_max_payload` | `[limits].max_payload` (по умолчанию `1048576`) | PHP режет батч по `limit_max_payload − 200` байт; тело больше `max_payload` — `413` |
 | `path_to_publish` | внутренний адрес из раздела 5, не публичный домен | при указании публичного домена маршрут публикации перестаёт быть закрытым — прямое нарушение требования раздела 5 |
 | `nginx_version` | протокол v4 (`'4'`) | значение фиксировано — сервер не реализует v5 (JSON-RPC/JWT) и отвергает запросы с `token=` или `jsonRpc=true` явно, с логом ([ADR-0011](adr/0011-reject-protocol-v5.md)) |
-| `path_to_mobile_listener`/`path_to_mobile_listener_secure` | порты `8893`/`8894` из раздела 5 | не заданы или указывают мимо — мобильные приложения молча остаются без push, симптом виден только по жалобам пользователей мобильного клиента, в логах сервера ничего не выделяется |
+| `path_to_mobile_listener`/`path_to_mobile_listener_secure` | `http://<домен>:8893/bitrix/sub/` и `https://<домен>:8894/bitrix/sub/` — порты 8893/8894 раздела 5 | модуль `pull` в конфиг клиента этот адрес не отдаёт: его читает только проверка сайта (`site_checker.php:1930`), которая спрашивает доступность порта снаружи. Указывают мимо — проверка сайта сообщает о недоступном порте; доставку браузеру и мобильному приложению это не задевает |
 
 `signature_key` — ровно тот же секрет, что в конфиге сервера: **это единственный общий секрет между
 PHP и `bsetup-pushd`**, разойдясь — портал замолкает целиком, без единого доставленного сообщения.

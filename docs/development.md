@@ -84,7 +84,7 @@ Makefile через `awk`).
 | `make test/cover` | `go test -race -coverprofile=cover.out ./...`, затем `go tool cover -html=cover.out` — без `-count=1`, то есть в отличие от `make test` покрытие может браться из кеша тестов |
 | `make test/backends` | `go test -race -count=1 -tags backends ./...` — драйверы и их проводка против живых redis/mysql/postgres, нужны DSN в окружении (§5); пакеты идут параллельно, как и в `make test` |
 | `make test/load` | два запуска `go test -count=1 -tags load -timeout 30m -v ./internal/transport/`: `TestWebSocketHoldsManyConnections` — нагрузочный сценарий WebSocket (NFR-23, куча, стеки и RSS на соединение), и отдельным процессом `TestSlowClientsKeepMemoryBounded` — тысяча медленных клиентов на `pipe` против предела `N × max_buffer_bytes × 1,2 + 64 МиБ` (NFR-26, ADR-0043), §5 |
-| `make test/nginx` | `bash test/nginx/run.sh` — граница доверия через nginx с конфигом из `deployment.md` §5 в контейнере (нужен Docker), §11 |
+| `make test/nginx` | `bash test/nginx/run.sh` — nginx из `deployment.md` §5 и конфиг роли bitrix-env перед сервером в контейнере: `nginx -t`, граница доверия, клиенты (нужен Docker), §11 |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` через `go run`, конфиг `.golangci.yml` |
 | `make tidy` | `go mod tidy -v` |
@@ -187,7 +187,7 @@ test/                        харнессы и стенды — не тест�
   acceptance/                 жизненный цикл .deb под systemd (deb-lifecycle.sh,
                                systemd.Dockerfile), lintian (lintian.sh, lintian.Dockerfile),
                                проверка образа (image.sh) и сценарии отказа хранилища (e2e.sh)
-  nginx/                      граница доверия через nginx из deployment.md §5 (run.sh)
+  nginx/                      nginx из deployment.md §5 и роли bitrix-env перед сервером (run.sh, scenarios.sh)
 .github/workflows/           ci.yml (audit, nginx, deb, image, backends), nightly.yml (vuln,
                              fuzz), release.yml (выпуск по тегу v*)
 Makefile                     цели §2
@@ -651,14 +651,19 @@ workflow (у двух Redis порт контейнера один и тот ж�
 
 Job **nginx** сервисов не объявляет: `test/nginx/run.sh` сам поднимает один контейнер
 `${BSPUSH_NGINX_PREFIX:-bspush-nginx}-edge` (`nginx:1.26-alpine`, `--network none`) с nginx и
-`bsetup-pushd` на пресете `bitrix-env` и удаляет его при любом исходе. Конфиг nginx он извлекает из
-блоков ```` ```nginx ```` раздела 5 `deployment.md` по их первой строке-комментарию, а не держит
-копию: правка документа меняет и проверяемый конфиг, а исчезнувший блок — явный отказ. Проверяется,
-что обходы (`/bitrix/pub/../rest/`, `%2e%2e`, `//`), которые nginx отправляет в открытый наружу
-`location`, отвергает сам сервер (`400` с его CORS-заголовком и пустым телом), а настоящие URL
-pull.js (`%2F` в query) и PHP (`/` в `CHANNEL_ID`) проходят и доставляют сообщение
-([ADR-0033](adr/0033-canonical-request-target.md)). `BSPUSH_NGINX_BINARY` подставляет готовый
-бинарь вместо сборки — так тот же сценарий показывает обход на старом коде.
+`bsetup-pushd` на пресете `bitrix-env` и удаляет его при любом исходе. Сценариев два. **docs** —
+конфиг раздела 5 `deployment.md`: блоки ```` ```nginx ```` извлекаются из документа по первой
+строке-комментарию, а не держатся копией, — правка документа меняет и проверяемый конфиг, а
+исчезнувший блок — явный отказ; `nginx -t` их принимает, pull.js и PHP через домен портала,
+мобильные 8893/8894 и внутренний 8895 доходят до сервера, `/server-stat/` снаружи нет, обходы
+`..` nginx нормализует сам (путь в `proxy_pass`), `X-Forwarded-For` несёт адрес клиента (запрос с
+`127.0.0.2`), тело сверх `max_payload` отвергает сервер, а не nginx. **bitrix-env** — конфиг роли
+`push-server` bitrix-env (`test/nginx/bitrix-env*.conf`): regex-`location` без пути в
+`proxy_pass` передают сырой путь, и обходы (`/bitrix/pub/../rest/`, `%2e%2e`, `//`) обязан
+отвергнуть сам сервер — `400` с его CORS-заголовком и пустым телом
+([ADR-0033](adr/0033-canonical-request-target.md)). `BSPUSH_NGINX_BINARY` подставляет готовый бинарь
+вместо сборки — так тот же сценарий показывает обход на старом коде. Без Docker правила §5 сверяет
+`build/package.TestDeploymentNginxBlocksKeepTheTrustBoundary` в `make audit`.
 
 Job'ы **deb** и **image** сервисов тоже не объявляют: контейнеры поднимают сами цели —
 `${BSPUSH_CI_PREFIX:-bspush-ci}-lintian` и `-trivy` (оба с `--rm`), `-deb-seal-<pid>` у
