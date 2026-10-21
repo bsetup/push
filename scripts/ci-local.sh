@@ -3,7 +3,7 @@
 # пушит и не запускает сам (план 1.0.0 исполняется локально), поэтому
 # workflow-файлы проверяются здесь тем же набором шагов.
 #
-#   scripts/ci-local.sh                  # job'ы audit, nginx и backends из ci.yml
+#   scripts/ci-local.sh                  # все job'ы ci.yml
 #   scripts/ci-local.sh backends         # одна job из ci.yml
 #   scripts/ci-local.sh nightly:vuln     # job из nightly.yml
 #
@@ -58,24 +58,43 @@ section() {
   '
 }
 
-# mapping — строки «ключ: значение» одного уровня, без комментариев.
-mapping() { sed -n -E 's/^ +([A-Za-z_][A-Za-z0-9_]*): (.*)$/\1=\2/p'; }
+# mapping — строки «ключ: значение» одного уровня, без комментариев. Строка
+# иной формы — многострочное значение (| или >), ключ в кавычках, пустое
+# значение — отказ, а не молча пропущенная переменная: job ушёл бы без неё.
+mapping() {
+  local where=$1 line
+  while IFS= read -r line; do
+    [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
+    if [[ ! $line =~ ^\ +[A-Za-z_][A-Za-z0-9_]*:\ (.*)$ ]] || [[ ${BASH_REMATCH[1]} =~ ^[\|\>] ]]; then
+      echo "ci-local: ${where}: строка «${line}» не в форме «ключ: значение» — разбирать её скрипт не умеет" >&2
+      exit 2
+    fi
+    sed -E 's/^ +([A-Za-z_][A-Za-z0-9_]*): (.*)$/\1=\2/' <<<"$line"
+  done
+}
 
 start_services() {
-  local block=$1 services name svc image env_args port_args health c host_port
+  local block=$1 services name svc image env_args port_args health c host_port line ports
   services=$(printf '%s\n' "$block" | section "    " services)
   [ -n "$services" ] || return 0
   for name in $(printf '%s\n' "$services" | sed -n -E 's/^      ([a-z0-9_-]+):$/\1/p'); do
     svc=$(printf '%s\n' "$services" | section "      " "$name")
     image=$(printf '%s\n' "$svc" | sed -n -E 's/^        image: (.*)$/\1/p')
     env_args=()
+    # Разбор — присваиванием, а не подстановкой процесса: её код выхода bash не
+    # проверяет, и отказ mapping потерялся бы вместе с переменной.
+    local svc_env
+    svc_env=$(printf '%s\n' "$svc" | section "        " env | mapping "сервис ${name}, env")
     while IFS='=' read -r k v; do
       [ -n "$k" ] && env_args+=(-e "$k=$v")
-    done < <(printf '%s\n' "$svc" | section "        " env | mapping)
+    done <<<"$svc_env"
     port_args=()
-    for p in $(printf '%s\n' "$svc" | sed -n -E 's/^ +- [0-9]+:([0-9]+)$/\1/p'); do
-      port_args+=(-p "127.0.0.1::$p")
-    done
+    ports=$(printf '%s\n' "$svc" | section "        " ports)
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      [[ $line =~ ^\ +-\ [0-9]+:([0-9]+)$ ]] || { echo "ci-local: сервис ${name}: порт «${line}» не в форме «- хост:контейнер»" >&2; exit 2; }
+      port_args+=(-p "127.0.0.1::${BASH_REMATCH[1]}")
+    done <<<"$ports"
     health=$(printf '%s\n' "$svc" | sed -n -E 's/^.*--health-cmd "([^"]*)".*$/\1/p')
     c="$prefix-$name"
     docker rm -fv "$c" >/dev/null 2>&1 || true
@@ -110,26 +129,44 @@ run_job() {
   start_services "$block"
 
   local -a envs=()
+  local job_env
+  job_env=$(printf '%s\n' "$block" | section "    " env | mapping "job ${job}, env")
   while IFS='=' read -r k v; do
     [ -n "$k" ] || continue
     for r in "${remap[@]+"${remap[@]}"}"; do
       v=${v//"${r%%=*}"/"${r#*=}"}
     done
     envs+=("$k=$v")
-  done < <(printf '%s\n' "$block" | section "    " env | mapping)
+  done <<<"$job_env"
+
+  # Шаги — однострочные run: с отступом 8. Иная форма (многострочный «run: |»,
+  # «- run:» без name) разбором ниже не нашлась бы, и job прошёл бы зелёным,
+  # не исполнив её; поэтому каждая строка с run: обязана быть в нашей форме, а
+  # job без единого шага — отказ (отложенное шага 25).
+  local -a steps=()
+  local line
+  while IFS= read -r line; do
+    [[ $line =~ ^\ *(-\ )?run: ]] || continue
+    if [[ ! $line =~ ^\ {8}run:\ ([^\|\>].*)$ ]]; then
+      echo "ci-local: ${file} / ${job}: шаг «${line}» не в форме «        run: команда» — разбирать его скрипт не умеет" >&2
+      exit 2
+    fi
+    steps+=("${BASH_REMATCH[1]}")
+  done <<<"$block"
+  [ ${#steps[@]} -gt 0 ] || { echo "ci-local: $file / $job: ни одного шага run: — нечего исполнять" >&2; exit 2; }
 
   local step
-  while IFS= read -r step; do
+  for step in "${steps[@]}"; do
     echo "ci-local: \$ $step"
     env "${envs[@]+"${envs[@]}"}" bash -c "$step"
-  done < <(printf '%s\n' "$block" | sed -n -E 's/^        run: (.*)$/\1/p')
+  done
 
   cleanup
   started=()
 }
 
 jobs=("$@")
-[ ${#jobs[@]} -gt 0 ] || jobs=(audit nginx backends deb image)
+[ ${#jobs[@]} -gt 0 ] || jobs=(audit nginx compose backends deb image)
 for j in "${jobs[@]}"; do
   case "$j" in
     nightly:*) run_job .github/workflows/nightly.yml "${j#nightly:}" ;;

@@ -84,6 +84,7 @@ Makefile через `awk`).
 | `make test/cover` | `go test -race -coverprofile=cover.out ./...`, затем `go tool cover -html=cover.out` — без `-count=1`, то есть в отличие от `make test` покрытие может браться из кеша тестов |
 | `make test/backends` | `go test -race -count=1 -tags backends ./...` — драйверы и их проводка против живых redis/mysql/postgres, нужны DSN в окружении (§5); пакеты идут параллельно, как и в `make test` |
 | `make test/load` | два запуска `go test -count=1 -tags load -timeout 30m -v ./internal/transport/`: `TestWebSocketHoldsManyConnections` — нагрузочный сценарий WebSocket (NFR-23, куча, стеки и RSS на соединение), и отдельным процессом `TestSlowClientsKeepMemoryBounded` — тысяча медленных клиентов на `pipe` против предела `N × max_buffer_bytes × 1,2 + 64 МиБ` (NFR-26, ADR-0043), §5 |
+| `make test/compose` | `bash test/compose/run.sh` — compose из `deployment.md` §3: `docker compose config`, сборка, `up`, `/healthz`, публикация и доставка подписчику (нужен Docker), §11 |
 | `make test/nginx` | `bash test/nginx/run.sh` — nginx из `deployment.md` §5 и конфиг роли bitrix-env перед сервером в контейнере: `nginx -t`, граница доверия, клиенты (нужен Docker), §11 |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` через `go run`, конфиг `.golangci.yml` |
@@ -188,7 +189,8 @@ test/                        харнессы и стенды — не тест�
                                systemd.Dockerfile), lintian (lintian.sh, lintian.Dockerfile),
                                проверка образа (image.sh) и сценарии отказа хранилища (e2e.sh)
   nginx/                      nginx из deployment.md §5 и роли bitrix-env перед сервером (run.sh, scenarios.sh)
-.github/workflows/           ci.yml (audit, nginx, deb, image, backends), nightly.yml (vuln,
+  compose/                    compose из deployment.md §3: config, up, /healthz, публикация (run.sh)
+.github/workflows/           ci.yml (audit, nginx, compose, deb, image, backends), nightly.yml (vuln,
                              fuzz), release.yml (выпуск по тегу v*)
 Makefile                     цели §2
 go.mod                       module bsetup-push, go 1.26.0, toolchain go1.26.9
@@ -608,9 +610,9 @@ RELEASE_TAG=v1.0.0 make release       # тегов версии на HEAD два
 
 ## 11. CI и его повтор на этой машине
 
-`.github/workflows/ci.yml` — пять job'ов на `ubuntu-24.04` с Go 1.26.9 (тот же патч, что в `go.mod`
+`.github/workflows/ci.yml` — шесть job'ов на `ubuntu-24.04` с Go 1.26.9 (тот же патч, что в `go.mod`
 и Makefile): **audit** — `make audit`, `make build/harness`, `make lint/workflows`; **nginx** —
-`make test/nginx`; **deb** — `make lint/deb` и `make test/deb`; **image** — `make package/docker`,
+`make test/nginx`; **compose** — `make test/compose`; **deb** — `make lint/deb` и `make test/deb`; **image** — `make package/docker`,
 `make test/image`, `make scan/image`, `make package/oci`, `make scan/oci` (builder `docker-container`
 заводит `docker/setup-buildx-action`: экспорт OCI нескольких платформ драйверу `docker` без хранилища
 containerd недоступен); **backends** — `make test/backends` с service-контейнерами `redis:7`, второго
@@ -625,7 +627,9 @@ service-контейнеру не задать), `mysql:8.4`, `postgres:16` и �
 черновиком с набором `dist/release/<версия>/`; публикация черновика — последним шагом; тег `latest`
 образа — после неё и только не для пререлиза. Упавший посреди job оставляет черновик, а не
 опубликованный неполный выпуск, и красный job; перезапуск идемпотентен: образ той же версии
-перезаписывается теми же байтами, файлы черновика или выпуска заменяются (`--clobber`), публикация
+перезаписывается теми же байтами — BuildKit builder'а закреплён по digest (`moby/buildkit:v0.33.1`),
+а порядок и сжатие слоёв пишет он ([ADR-0047](adr/0047-release-from-tag.md)), — файлы черновика
+или выпуска заменяются (`--clobber`), публикация
 опубликованного — без изменений. `actions/checkout` — с `persist-credentials: false` (токен с правом
 записи не лежит в `.git/config` на время сборки), `setup-go` — без кеша. Действия закреплены по SHA
 коммита с версией в комментарии. Путь выкладки проверен локально без реестра: `skopeo copy --all
@@ -635,7 +639,7 @@ oci-archive:<архив>:<версия> dir:<каталог>` в контейн�
 здесь же: `make lint/workflows` (`actionlint`) и `scripts/ci-local.sh`, повторяющий job'ы:
 
 ```bash
-scripts/ci-local.sh                    # audit, nginx, backends, deb и image из ci.yml
+scripts/ci-local.sh                    # все job'ы ci.yml: audit, nginx, compose, backends, deb, image
 scripts/ci-local.sh backends           # одна job
 scripts/ci-local.sh nightly:vuln       # job из nightly.yml
 BSPUSH_CI_PREFIX=bspush-step16 scripts/ci-local.sh backends
@@ -647,7 +651,10 @@ BSPUSH_CI_PREFIX=bspush-step16 scripts/ci-local.sh backends
 `127.0.0.1` со случайным портом — адрес в `TEST_*_DSN` подменяется на выданный по порту хоста из
 workflow (у двух Redis порт контейнера один и тот же) — и удаляются при любом исходе. Шаги `uses:` (checkout, setup-go) пропускаются: дерево уже здесь, а тулчейн
 закрепляет Makefile. Разбор YAML рассчитан ровно на формат наших файлов (отступы 2, 4, 6, 8); job
-с иным отступом не найдётся, и скрипт откажет явно.
+с иным отступом не найдётся, и скрипт откажет явно; строка с `run:` не в форме «отступ 8, `run:
+команда`» (многострочный `run: |`, `- run:` без `name`), переменная окружения не в форме «ключ:
+значение», порт сервиса не в форме «хост:контейнер» и job без единого шага `run:` — тоже отказ, а не
+молча пропущенный шаг (`build/package.TestCILocalRefusesWhatItCannotParse`).
 
 Job **nginx** сервисов не объявляет: `test/nginx/run.sh` сам поднимает один контейнер
 `${BSPUSH_NGINX_PREFIX:-bspush-nginx}-edge` (`nginx:1.26-alpine`, `--network none`) с nginx и
@@ -664,6 +671,15 @@ Job **nginx** сервисов не объявляет: `test/nginx/run.sh` са
 ([ADR-0033](adr/0033-canonical-request-target.md)). `BSPUSH_NGINX_BINARY` подставляет готовый бинарь
 вместо сборки — так тот же сценарий показывает обход на старом коде. Без Docker правила §5 сверяет
 `build/package.TestDeploymentNginxBlocksKeepTheTrustBoundary` в `make audit`.
+
+Job **compose** сервисов не объявляет: `test/compose/run.sh` извлекает файлы compose из раздела 3
+`deployment.md` по их первой строке и для каждого поднимает проект
+`${BSPUSH_COMPOSE_PROJECT:-bspush-compose}-<сценарий>`: `docker compose config` (и отказ без
+`BSPUSH_SECURITY_KEY`), сборка образа из секции `build`, `up --wait`, `/healthz` и `/readyz` на
+`127.0.0.1:9090`, публикация на `127.0.0.1:9010` и её доставка подписчику на `8080` — докачкой по
+курсору и живьём, ожидающему long-poll (его соединение ждётся по метрике `bsetup_push_connections`,
+а не по часам). Проект снимается `down -v` при любом исходе, образ `bsetup-pushd:local`, которого до
+прогона не было, удаляется после него.
 
 Job'ы **deb** и **image** сервисов тоже не объявляют: контейнеры поднимают сами цели —
 `${BSPUSH_CI_PREFIX:-bspush-ci}-lintian` и `-trivy` (оба с `--rm`), `-deb-seal-<pid>` у

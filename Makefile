@@ -95,6 +95,10 @@ test/backends: ## тесты против живых redis/mysql/postgres (ну�
 test/nginx: ## nginx из docs/deployment.md §5 и шаблонов bitrix-env перед сервером: nginx -t, граница доверия, клиенты (нужен Docker)
 	bash test/nginx/run.sh
 
+.PHONY: test/compose
+test/compose: ## compose из docs/deployment.md §3: config, up, /healthz, публикация и доставка (нужен Docker)
+	bash test/compose/run.sh
+
 .PHONY: test/load
 test/load: ## нагрузка WebSocket (NFR-23) и медленные клиенты (NFR-26); BSPUSH_LOAD_CONNS, BSPUSH_LOAD_TRANSPORT=tcp|pipe, BSPUSH_LOAD_SLOW, BSPUSH_LOAD_BUFFER
 	go test -count=1 -tags load -timeout 30m -run TestWebSocketHoldsManyConnections -v ./internal/transport/

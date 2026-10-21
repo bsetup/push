@@ -80,8 +80,14 @@ func runRelease(t *testing.T, dir string, env ...string) (string, error) {
 	realMake, err := exec.LookPath("make")
 	require.NoError(t, err, "make обязан быть в системе")
 
+	realGit, err := exec.LookPath("git")
+	require.NoError(t, err, "git обязан быть в системе")
+	// git — настоящий, кроме подкоманды FAKE_GIT_FAIL: она отказывает.
+	fakeGit := "#!/usr/bin/env bash\n[ \"${FAKE_GIT_FAIL:-}\" = \"$1\" ] && { echo \"fatal: подменный сбой git $1\" >&2; exit 128; }\nexec " +
+		realGit + " \"$@\"\n"
+
 	bin := t.TempDir()
-	for name, body := range map[string]string{"make": fakeMake, "go": fakeGo, "docker": fakeDocker} {
+	for name, body := range map[string]string{"make": fakeMake, "go": fakeGo, "docker": fakeDocker, "git": fakeGit} {
 		require.NoError(t, os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755))
 	}
 
@@ -147,6 +153,26 @@ func TestReleaseRefusesWhenTheImageSelfCheckFails(t *testing.T) {
 			assert.NotContainsf(t, out, "release: готово", "отказавший выпуск не объявляется готовым:\n%s", out)
 			assert.NoFileExistsf(t, filepath.Join(dir, "dist", "release", "1.0.0-rc.1", "SHA256SUMS"),
 				"у непроверенного набора нет SHA256SUMS — его нечем выложить")
+		})
+	}
+}
+
+// Версия выпуска считается в подстановке команды, а там bash set -e не
+// действует (ни 3.2, ни 5.x без inherit_errexit): отказавший git status давал
+// пустой список грязи, и выпуск собирался будто с чистого дерева (отложенное
+// шага 25). Каждая команда функции версии отказывает явно.
+func TestReleaseRefusesWhenGitFailsWhileComputingTheVersion(t *testing.T) {
+	for _, sub := range []string{"status", "tag"} {
+		t.Run(sub, func(t *testing.T) {
+			dir := releaseRepo(t)
+			git(t, dir, "tag", "v1.0.0-rc.1")
+
+			out, err := runRelease(t, dir, "FAKE_GIT_FAIL="+sub)
+
+			require.Errorf(t, err, "make release обязан отказать, когда git %s не выполнился:\n%s", sub, out)
+			assert.Containsf(t, out, "release: git "+sub+" не выполнился", "отказ обязан назвать команду git:\n%s", out)
+			assert.NotContainsf(t, out, "release: выпуск ", "сборка не начинается без версии:\n%s", out)
+			assert.NoDirExistsf(t, filepath.Join(dir, "dist"), "до версии выпуска dist/ не появляется")
 		})
 	}
 }

@@ -548,11 +548,11 @@ uid 65532). Доустанавливать внутрь контейнера н�
 ### 3.2. Запуск и тома
 
 ```bash
+export BSPUSH_SECURITY_KEY='…'    # pull.signature_key портала
 docker run -d --name bsetup-pushd \
   -p 8080:8080 -p 127.0.0.1:9010:9010 -p 127.0.0.1:9090:9090 \
-  -v /etc/bsetup-pushd/config.toml:/etc/bsetup-pushd/config.toml:ro \
   -v bsetup-push-data:/var/lib/bsetup-pushd \
-  -e BSPUSH_SECURITY_KEY=... \
+  -e BSPUSH_SECURITY_KEY \
   --memory 1g -e GOMEMLIMIT=900MiB \
   --stop-timeout 45 \
   bsetup-pushd:local
@@ -560,18 +560,28 @@ docker run -d --name bsetup-pushd \
 
 Наружу публикуется только подписка (`8080`); публикация (`9010`) и служебный порт (`9090`) — на
 `127.0.0.1` хоста: маршрут публикации доверенный и не спрашивает подписи, закрывает его только сеть
-(раздел 5, NFR-21). PHP-бэкенд на другой машине — повод опубликовать `9010` на внутреннем адресе
-хоста (`-p 10.0.0.5:9010:9010`), а не на всех. `config` и `serve` при этом предупреждают, что `pub`
-и `stat` слушают все адреса: внутри контейнера это ожидаемо, закрывает маршрут публикация порта.
+(раздел 5, NFR-21). Внутри контейнера все три слушают `0.0.0.0` — так задаёт конфигурация образа
+(§3.1), — иначе до них не достал бы ни хост, ни соседний контейнер. PHP-бэкенд на другой машине —
+повод опубликовать `9010` на внутреннем адресе хоста (`-p 10.0.0.5:9010:9010`), а не на всех.
+`config` и `serve` при этом предупреждают, что `pub` и `stat` слушают все адреса: внутри контейнера
+это ожидаемо, закрывает маршрут публикация порта.
 
-Тома: конфиг всегда bind-mount, read-only. Каталог данных `/var/lib/bsetup-pushd` нужен только когда
-`store.driver = "sqlite"` (сценарии standalone/single) — при `store.driver` ∈ `{redis, mysql, postgres}`
-он не используется, том можно не подключать. Каталог сертификатов TLS — только если `[[listener]]` сам терминирует HTTPS/WSS, что
-типично лишь при развёртывании без nginx перед процессом (раздел 1.1).
+Ключ подписи — переменной `BSPUSH_SECURITY_KEY` из окружения того, кто запускает (`-e` без значения
+берёт её оттуда): в конфигурации образа `security.key` пуст, и без ключа процесс откажет при старте
+([ADR-0006](adr/0006-require-signing-key.md)). Значение, вписанное прямо в команду, оседает в
+истории шелла и в `docker inspect`.
 
-Ключ подписи обязателен и здесь: в конфигурации образа `security.key` пуст, и без
-`BSPUSH_SECURITY_KEY` (либо смонтированного конфига с ключом) процесс откажет при старте —
-[ADR-0006](adr/0006-require-signing-key.md).
+Свой конфиг монтируется на место конфигурации образа, только для чтения:
+`-v /etc/bsetup-pushd/config.toml:/etc/bsetup-pushd/config.toml:ro`. Адреса слушателей в нём
+задаёт он сам, и для контейнера это `0.0.0.0` (или адрес контейнера): `127.0.0.1` внутри контейнера
+— его собственный loopback, и публикация с хоста до такого слушателя не дойдёт. Поэтому conffile
+пакета и пресеты `standalone`/`single` (публикация на `127.0.0.1:9010`) в контейнер как есть не
+годятся — годится их копия с исправленными адресами.
+
+Тома: каталог данных `/var/lib/bsetup-pushd` нужен только когда `store.driver = "sqlite"`
+(сценарии standalone/single) — при `store.driver` ∈ `{redis, mysql, postgres}` он не используется,
+том можно не подключать. Каталог сертификатов TLS — только если `[[listener]]` сам терминирует
+HTTPS/WSS, что типично лишь при развёртывании без nginx перед процессом (раздел 1.1).
 
 Память — парой, как и у юнита (§2.3): `--memory` и `GOMEMLIMIT` около 90 % от него; `GOMEMLIMIT` без
 предела контейнера только гоняет сборщик мусора. Остановка — `SIGTERM` (`STOPSIGNAL` образа) и до
@@ -585,19 +595,26 @@ docker run -d --name bsetup-pushd \
 
 ### 3.3. compose: standalone
 
+Файл кладётся в корень репозитория как `compose.yaml` — `build` собирает образ из него же; там, где
+образ уже собран (`make package/docker`) или взят из реестра, секцию `build` можно убрать.
+
 ```yaml
+# compose.yaml: standalone — один контейнер, история в томе
 services:
   push:
     image: bsetup-pushd:local
-    build: .
-    command: ["serve", "-config", "/etc/bsetup-pushd/config.toml"]
+    build:
+      context: .
+      dockerfile: build/package/Dockerfile
     ports:
-      - "8080:8080"
+      - "8080:8080"            # подписка — наружу
+      - "127.0.0.1:9010:9010"  # публикация — только хосту (NFR-21)
+      - "127.0.0.1:9090:9090"  # /healthz, /readyz, /metrics
     volumes:
-      - ./configs/standalone.toml:/etc/bsetup-pushd/config.toml:ro
       - push-data:/var/lib/bsetup-pushd
     environment:
-      - GOMEMLIMIT=900MiB
+      BSPUSH_SECURITY_KEY: ${BSPUSH_SECURITY_KEY:?задайте ключ подписи портала}
+      GOMEMLIMIT: 900MiB
     mem_limit: 1g
     stop_grace_period: 45s
     restart: unless-stopped
@@ -608,27 +625,38 @@ volumes:
 ### 3.4. compose: связка с Redis
 
 ```yaml
+# compose.yaml: связка с Redis — шина, присутствие и история в Redis
 services:
   push:
     image: bsetup-pushd:local
-    build: .
-    command: ["serve", "-config", "/etc/bsetup-pushd/config.toml"]
+    build:
+      context: .
+      dockerfile: build/package/Dockerfile
     ports:
       - "8080:8080"
-    volumes:
-      - ./configs/single.toml:/etc/bsetup-pushd/config.toml:ro
+      - "127.0.0.1:9010:9010"
+      - "127.0.0.1:9090:9090"
     environment:
-      - BSPUSH_STORE_DSN=redis://redis:6379/0
-      - BSPUSH_BUS_DSN=redis://redis:6379/0
-      - BSPUSH_PRESENCE_DSN=redis://redis:6379/0
-      - GOMEMLIMIT=900MiB
+      BSPUSH_SECURITY_KEY: ${BSPUSH_SECURITY_KEY:?задайте ключ подписи портала}
+      BSPUSH_SERVER_MODE: single
+      BSPUSH_STORE_DRIVER: redis
+      BSPUSH_STORE_DSN: redis://redis:6379/0
+      BSPUSH_BUS_DSN: redis://redis:6379/0
+      BSPUSH_PRESENCE_DSN: redis://redis:6379/1
+      GOMEMLIMIT: 900MiB
+    depends_on:
+      redis:
+        condition: service_healthy
     mem_limit: 1g
     stop_grace_period: 45s
-    depends_on:
-      - redis
     restart: unless-stopped
   redis:
     image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
     volumes:
       - redis-data:/data
     restart: unless-stopped
@@ -636,13 +664,23 @@ volumes:
   redis-data:
 ```
 
-`BSPUSH_STORE_DSN`, `BSPUSH_BUS_DSN` и `BSPUSH_PRESENCE_DSN` переопределяют `store.dsn`, `bus.dsn` и
-`presence.dsn` из конфига — любой скалярный ключ TOML переопределим переменной окружения с префиксом
-`BSPUSH_` (путь ключа в верхнем регистре через `_`: `[store].dsn` → `BSPUSH_STORE_DSN`,
-`[security].key` → `BSPUSH_SECURITY_KEY`). Элементы повторяющихся блоков `[[listener]]` и `[[tenant]]`
-переопределяются по индексу, считая от 0 в порядке объявления в файле: `BSPUSH_LISTENER_0_ADDRESS`,
-`BSPUSH_TENANT_1_KEY`. Добавить или убрать элемент массива через переменные окружения нельзя — их
-количество всегда определяет файл.
+Режим `single` переводит шину и присутствие на Redis, `BSPUSH_STORE_DRIVER` — и историю: тома под
+базу у `push` нет, состояние живёт в Redis, и `appendonly` сохраняет его через перезапуск. Политика
+вытеснения Redis по умолчанию — `noeviction`, хранилищу она годится (§2.4); `allkeys-*` — отказ при
+старте. Присутствие — в базе `1`, отдельно от ключей истории; номер базы шины ни на что не влияет
+([configuration.md](configuration.md) §5).
+
+`BSPUSH_*` переопределяют ключи конфигурации образа — любой скалярный ключ TOML переопределим
+переменной окружения с префиксом `BSPUSH_` (путь ключа в верхнем регистре через `_`: `[store].dsn` →
+`BSPUSH_STORE_DSN`, `[security].key` → `BSPUSH_SECURITY_KEY`). Элементы повторяющихся блоков
+`[[listener]]` и `[[tenant]]` переопределяются по индексу, считая от 0 в порядке объявления в файле:
+`BSPUSH_LISTENER_0_ADDRESS`, `BSPUSH_TENANT_1_KEY`. Добавить или убрать элемент массива через
+переменные окружения нельзя — их количество всегда определяет файл.
+
+Оба файла проверяет `make test/compose` (`test/compose/run.sh`, job `compose` в CI): блоки
+извлекаются из этого раздела по первой строке, `docker compose config` их принимает, `up` поднимает,
+`/healthz` отвечает, а публикация на `127.0.0.1:9010` доходит до подписчика на `8080` — и из истории,
+и живьём.
 
 ## 4. Пакеты DEB для Debian 12 и 13
 

@@ -155,3 +155,23 @@ func TestStagingRefusesBinaryOfAnotherArchitecture(t *testing.T) {
 		})
 	}
 }
+
+// Перечень файлов для Installed-Size читался подстановкой процесса, а её код
+// выхода bash не проверяет и под set -euo pipefail: отказавший find давал
+// Installed-Size из того, что успело прочитаться, — и пакет без единого
+// сообщения об ошибке (отложенное шага 25). find, который отказывает именно
+// на этом перечне, обязан остановить раскладку.
+func TestStagingRefusesWhenTheSizeListingFails(t *testing.T) {
+	realFind, err := exec.LookPath("find")
+	require.NoError(t, err, "find обязан быть в системе")
+	shim := t.TempDir()
+	fake := "#!/usr/bin/env bash\nfor a in \"$@\"; do [ \"$a\" = -print0 ] && { echo 'find: подменный сбой' >&2; exit 1; }; done\nexec " +
+		realFind + " \"$@\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(shim, "find"), []byte(fake), 0o755))
+
+	_, out, err := stageWith(t, "bookworm", "amd64", fakeELF("amd64"),
+		"PATH="+shim+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	require.Errorf(t, err, "раскладка обязана отказать, когда перечень дерева не прочитан:\n%s", out)
+	assert.Containsf(t, out, "Installed-Size", "отказ обязан назвать, что не посчитано:\n%s", out)
+}

@@ -74,7 +74,12 @@ stage_tree() {
   # пакетом место не входят (Debian Policy §5.6.20). Считается так же, как у
   # dpkg-gencontrol, — килобайты размера файла с округлением вверх и единица на
   # каталог, — а не `du`: занятые блоки зависят от файловой системы.
-  local size=0 entry bytes
+  # Перечень — во временный файл, а не подстановкой процесса: её код выхода
+  # bash не проверяет и под set -euo pipefail, и отказавший find дал бы
+  # Installed-Size из того, что успело прочитаться.
+  local size=0 entry bytes listing
+  listing=$(mktemp)
+  find "$tree" -mindepth 1 -print0 >"$listing" || { rm -f "$listing"; die "перечень дерева не прочитан — Installed-Size не посчитать"; }
   while IFS= read -r -d '' entry; do
     if [ -d "$entry" ]; then
       size=$((size + 1))
@@ -82,7 +87,8 @@ stage_tree() {
       bytes=$(wc -c < "$entry")
       size=$((size + (bytes + 1023) / 1024))
     fi
-  done < <(find "$tree" -mindepth 1 -print0)
+  done <"$listing"
+  rm -f "$listing"
 
   mkdir -p "$tree/DEBIAN"
   chmod 0755 "$tree/DEBIAN"

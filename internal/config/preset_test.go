@@ -139,7 +139,10 @@ func TestShippedConfigurationsKeepTrustedRoutesOnLoopback(t *testing.T) {
 		require.NoErrorf(t, err, "пресет %s обязан читаться", name)
 		sources[name] = src
 	}
-	// Conffile пакета и образа (шаг 25) — тоже поставляемая конфигурация.
+	// Conffile пакета (шаг 25) — тоже поставляемая конфигурация. У образа
+	// своя, build/package/config/docker.toml: публикация в ней слушает все
+	// адреса контейнера, а закрывает её публикация порта на 127.0.0.1 хоста —
+	// её держит build/package.TestImageHasItsOwnConfigWithPublicationOpenInsideTheContainer.
 	conffile, err := os.ReadFile(filepath.Join("..", "..", "build", "package", "config", "config.toml"))
 	require.NoError(t, err, "conffile пакета обязан читаться")
 	sources["conffile пакета"] = conffile

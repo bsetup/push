@@ -29,14 +29,17 @@ semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[A-Za-z][0-9A-Za-z-
 release_version() {
   git rev-parse --git-dir >/dev/null 2>&1 || die "каталог $root — не репозиторий git"
 
+  # Функция работает и в подстановке команды (version=$(release_version)),
+  # а там set -e не действует ни в bash 3.2, ни в 5.x: каждая команда
+  # отказывает явно, иначе упавший git status выглядел бы чистым деревом.
   local dirty
-  dirty=$(git status --porcelain --untracked-files=normal)
+  dirty=$(git status --porcelain --untracked-files=normal) || die "git status не выполнился — чистоту дерева проверить нечем"
   [ -z "$dirty" ] || die "дерево не чистое — выпуск собирается только из закоммиченного:
 $dirty"
 
   local head tags tag
-  head=$(git rev-parse --short HEAD)
-  tags=$(git tag --points-at HEAD --list 'v[0-9]*')
+  head=$(git rev-parse --short HEAD) || die "git rev-parse не выполнился — HEAD не определён"
+  tags=$(git tag --points-at HEAD --list 'v[0-9]*') || die "git tag не выполнился — теги HEAD не прочитать"
   if [ -n "${RELEASE_TAG:-}" ]; then
     tag=$RELEASE_TAG
     grep -qxF -- "$tag" <<<"$tags" || die "тег $tag не стоит на HEAD ($head) — выпуск собирается только из тега на HEAD"
