@@ -124,8 +124,12 @@ auditskips: ## сверить t.Skip("шаг N: ID") тестов с реест�
 trace: ## сверить трассируемость требований: строка docs/plans/02-audit.md на каждый FR/NFR, тесты существуют
 	go run ./scripts/trace
 
+.PHONY: links
+links: ## проверить ссылки документации без сети: файлы, якоря, домены внешних адресов
+	go run ./scripts/links
+
 .PHONY: audit
-audit: vet lint test filesize auditskips trace ## vet + lint + test + filesize + auditskips + trace (перед коммитом)
+audit: vet lint test filesize auditskips trace links ## vet + lint + test + filesize + auditskips + trace + links (перед коммитом)
 	go mod tidy -diff
 
 .PHONY: vuln
