@@ -238,6 +238,21 @@ golangci-lint v2.5.0 не работает вовсе.
 `make release`), `debian:12` и `debian:13` (стенд systemd), `debian:13` (стенд lintian),
 `aquasec/trivy:0.76.0`. Обновление базы — правка digest тем же коммитом, что проверяет сборку.
 
+### 5.2. Стенды документации (шаги 17, 26)
+
+- **`nginx:1.26-alpine`** — образ стенда `test/nginx/run.sh` (`make test/nginx`): nginx из
+  `deployment.md` §5 и конфиг роли bitrix-env перед сервером, `nginx -t`. Тег, а не digest: nginx
+  ветки 1.26 — та, что ставит bitrix-env, и патч ветки проверке не мешает; переопределяется
+  `BSPUSH_NGINX_IMAGE`.
+- **`redis:7-alpine`** — образ Redis в compose `deployment.md` §3.4; сценарий `test/compose/run.sh`
+  поднимает именно его, потому что проверяет файл документа как есть. Тег — пример для читателя, а
+  не закреплённый артефакт поставки.
+- **Docker Compose v2** с `up --wait` (`make test/compose`) и **`curl`, `openssl`** на машине,
+  гоняющей стенды: подпись канала и запросы клиентов в сценариях `test/nginx`, `test/compose` и
+  `test/quickstart`.
+- **`moby/buildkit:v0.33.1`** по digest — образ builder'а `docker-container`, который заводит
+  `setup-buildx-action` в CI (§5.1).
+
 ## 6. Сознательно не берём
 
 | Категория | Рассмотренные | Причина отказа |

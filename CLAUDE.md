@@ -50,11 +50,14 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 | `make test/cover` | Тесты + HTML-отчёт покрытия |
 | `make test/backends` | Тесты против живых redis/mysql/postgres, пакеты по одному (нужны DSN в окружении: `TEST_REDIS_DSN` и далее) |
 | `make test/load` | Нагрузочный сценарий WebSocket (NFR-23); `BSPUSH_LOAD_CONNS`, `BSPUSH_LOAD_TRANSPORT=tcp\|pipe` |
-| `make test/nginx` | Граница доверия через nginx с конфигом из `deployment.md` §5 в контейнере (ADR-0033) |
+| `make test/nginx` | nginx из `deployment.md` §5 и конфиг роли bitrix-env перед сервером: `nginx -t`, граница доверия, клиенты (Docker) |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` |
 | `make tidy` | `go mod tidy -v` |
-| `make audit` | `vet` + `lint` + `test` + `filesize` + `auditskips` + `trace` + `tidy -diff` — обязательно перед коммитом |
+| `make audit` | `vet` + `lint` + `test` + `filesize` + `auditskips` + `trace` + `links` + `tidy -diff` — обязательно перед коммитом |
+| `make links` | Ссылки документации без сети: файлы, якоря, домены внешних адресов |
+| `make test/quickstart` | Быстрый старт README как написан (порты 8080, 9010, 9090) |
+| `make test/compose` | compose из `deployment.md` §3: `config`, `up`, `/healthz`, публикация и доставка (Docker) |
 | `make trace` | Трассируемость: строка `02-audit.md` на каждый FR/NFR, названные тесты есть в `go test -list` |
 | `make fuzz` | Поиск по каждой фазз-цели `FUZZTIME` (умолчание `30s`); находка — в `testdata/fuzz` пакета |
 | `make vuln` | `govulncheck` (нужна сеть, в `audit` не входит; ночной прогон CI) |
@@ -161,7 +164,8 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 | Отличия от оригинала — для пользователя | [docs/differences.md](docs/differences.md) |
 | Справочник конфигурации | [docs/configuration.md](docs/configuration.md) |
 | Разработка: команды, структура, тесты, кодогенерация | [docs/development.md](docs/development.md) |
-| Развёртывание и интеграция с nginx и PHP | [docs/deployment.md](docs/deployment.md) |
+| Развёртывание и интеграция с nginx и PHP, замена, обновление, неисправности | [docs/deployment.md](docs/deployment.md) |
+| Изменения по версиям и известные ограничения | [CHANGELOG.md](CHANGELOG.md) |
 | Реестр зависимостей с обоснованием | [docs/dependencies.md](docs/dependencies.md) |
 | Порядок работ | [docs/plans/00-roadmap.md](docs/plans/00-roadmap.md) |
 | Принятые решения | [docs/adr/](docs/adr/README.md) |

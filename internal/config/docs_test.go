@@ -1,0 +1,62 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// keyPaths — пути всех ключей схемы в записи справочника: секция.ключ,
+// элемент массива таблиц — имя[]. Лимиты арендатора описаны одной строкой
+// tenant[].limits.* — по ключам их перечисляет [limits].
+func keyPaths(t reflect.Type, prefix string) []string {
+	var paths []string
+	for i := range t.NumField() {
+		f := t.Field(i)
+		name := f.Tag.Get("toml")
+		if name == "" || name == "-" {
+			continue
+		}
+		path := prefix + name
+		ft := f.Type
+		if ft.Kind() == reflect.Slice && ft.Elem().Kind() == reflect.Struct {
+			paths = append(paths, keyPaths(ft.Elem(), path+"[].")...)
+			continue
+		}
+		if ft.Kind() == reflect.Struct && ft != reflect.TypeOf(Duration(0)) {
+			if path == "tenant[].limits" {
+				paths = append(paths, path+".*")
+				continue
+			}
+			paths = append(paths, keyPaths(ft, path+".")...)
+			continue
+		}
+		paths = append(paths, path)
+	}
+	return paths
+}
+
+// Справочник конфигурации — обещание, что каждый ключ схемы описан: ключ,
+// добавленный в код без строки в docs/configuration.md §5, оператор
+// находит только чтением исходников (шаг 26: «новые ключи» — op_timeout,
+// max_open_conns, read_body_timeout, max_buffer_bytes появились в шагах
+// 18–23). Тест сверяет схему из тегов toml с таблицами §5.
+func TestEveryKeyIsDocumentedInConfigurationReference(t *testing.T) {
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "configuration.md"))
+	require.NoError(t, err, "docs/configuration.md")
+	from := strings.Index(string(doc), "## 5. Полный перечень ключей")
+	to := strings.Index(string(doc), "## 6. Переменные окружения")
+	require.Truef(t, from > 0 && to > from, "в configuration.md нет разделов 5 и 6")
+	section := string(doc[from:to])
+
+	paths := keyPaths(reflect.TypeOf(Config{}), "")
+	require.GreaterOrEqualf(t, len(paths), 50, "ключей схемы найдено %d — обход тегов сломался", len(paths))
+	for _, p := range paths {
+		assert.Containsf(t, section, "`"+p+"`", "ключа %s нет в таблицах §5 docs/configuration.md", p)
+	}
+}
