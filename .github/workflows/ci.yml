@@ -30,6 +30,8 @@ jobs:
         run: make audit
       - name: make build/harness
         run: make build/harness
+      - name: make test/quickstart
+        run: make test/quickstart
       - name: make lint/workflows
         run: make lint/workflows
 

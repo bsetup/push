@@ -11,8 +11,9 @@ HTTP-запросом во внутренней сети, доступ разг�
 коды ошибок, таймауты и лимиты воспроизведены точно — правки в браузерном клиенте, PHP-модуле или
 конфигурации портала не требуются.
 
-> **Статус: в разработке.** Прикладной код ещё не написан, идёт работа по
-> [плану](docs/plans/00-roadmap.md). Документация описывает целевое состояние.
+> **Статус: 1.0.0.** Первый выпуск: реализация полна, внешний контракт оригинала воспроизведён и
+> сверен тестами, поставка — статический бинарь, пакеты DEB для Debian 12 и 13, образ Docker. Что
+> изменилось относительно оригинала и какие ограничения известны — в [CHANGELOG.md](CHANGELOG.md).
 
 ## Три режима работы
 
@@ -27,25 +28,47 @@ HTTP-запросом во внутренней сети, доступ разг�
 
 ## Быстрый старт
 
+Собрать бинарь и поднять сервер на пресете `standalone` — SQLite внутри, без внешних сервисов
+(нужны Go 1.26 и `make`):
+
 ```bash
 make build
+export BSPUSH_SECURITY_KEY=$(openssl rand -hex 32)   # на портале — тот же pull.signature_key
+export BSPUSH_STORE_DSN=./data/quickstart.db         # пресет хранит базу в /var/lib/bsetup-pushd
 ./bin/bsetup-pushd config -config configs/standalone.toml   # проверить конфигурацию
 ./bin/bsetup-pushd serve  -config configs/standalone.toml
 ```
 
-Посмотреть, что лежит в хранилище и кто сейчас онлайн, можно не поднимая сервер — подкомандой
-`inspect`; она только читает и работает одинаково на любом наборе драйверов
+Единственное, что обязательно настроить, — ключ подписи: он должен совпадать с `pull.signature_key`
+в `.settings.php` портала. Без ключа сервер не стартует, а не работает с неверными подписями. Пресет
+слушает подписку на `0.0.0.0:8080`, публикацию — на `127.0.0.1:9010`, `/healthz` и метрики — на
+`127.0.0.1:9090`.
+
+Во втором терминале, с тем же `BSPUSH_SECURITY_KEY`, — опубликовать сообщение в приватный канал, как
+это делает PHP-модуль, и забрать его подписчиком, как браузер (канал подписчик предъявляет с подписью
+HMAC):
+
+```bash
+curl -s http://127.0.0.1:9090/healthz
+CHANNEL=0123456789abcdef0123456789abcdef
+SIGNATURE=$(printf '%s' "$CHANNEL" | openssl dgst -sha1 -hmac "$BSPUSH_SECURITY_KEY" | awk '{print $NF}')
+curl -s -X POST -H 'message-expiry: 3600' --data '{"module_id":"demo","command":"hello","params":{}}' \
+  "http://127.0.0.1:9010/bitrix/pub/?CHANNEL_ID=$CHANNEL"
+curl -s "http://127.0.0.1:8080/bitrix/sub/?CHANNEL_ID=$CHANNEL.$SIGNATURE&mid=00000000010000000000000000"
+```
+
+Подписчик получает сообщение в легаси-формате `#!NGINXNMS!#{…"text":{"module_id":"demo",…}}#!NGINXNME!#`.
+Что лежит в хранилище и кто сейчас онлайн, видно и без похода в сервер — подкомандой `inspect`; она
+только читает и работает одинаково на любом наборе драйверов
 ([docs/deployment.md](docs/deployment.md), §8.3):
 
 ```bash
 ./bin/bsetup-pushd inspect -config configs/standalone.toml -tenants
-./bin/bsetup-pushd inspect -config configs/standalone.toml -tenant default -channel <CHANNEL_ID> -history
+./bin/bsetup-pushd inspect -config configs/standalone.toml -tenant default -channel "$CHANNEL" -history
 ```
 
-Единственное, что обязательно настроить, — ключ подписи: он должен совпадать с `pull.signature_key`
-в `.settings.php` портала. Без ключа сервер не стартует, а не работает с неверными подписями.
-
-Развёртывание рядом с существующим bitrix-env, блоки nginx и systemd-юнит — в
+Быстрый старт исполняет `make test/quickstart` (job `audit` в CI): команды берутся из этого раздела
+как есть. Развёртывание рядом с существующим bitrix-env, блоки nginx и systemd-юнит — в
 [docs/deployment.md](docs/deployment.md).
 
 ## Артефакты поставки
@@ -82,7 +105,8 @@ make package/docker   # образ bsetup-pushd:local
 | Внешний контракт до последнего байта | [docs/compatibility.md](docs/compatibility.md) |
 | Отличия от оригинального push-сервера | [docs/differences.md](docs/differences.md) |
 | Справочник конфигурации | [docs/configuration.md](docs/configuration.md) |
-| Развёртывание и интеграция с nginx и PHP | [docs/deployment.md](docs/deployment.md) |
+| Развёртывание и интеграция с nginx и PHP, замена оригинала, обновление, неисправности | [docs/deployment.md](docs/deployment.md) |
+| Изменения по версиям и известные ограничения | [CHANGELOG.md](CHANGELOG.md) |
 | Разработка: команды, структура, тесты | [docs/development.md](docs/development.md) |
 | Зависимости и обоснование выбора | [docs/dependencies.md](docs/dependencies.md) |
 | Порядок работ | [docs/plans/00-roadmap.md](docs/plans/00-roadmap.md) |

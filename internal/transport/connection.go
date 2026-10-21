@@ -10,7 +10,7 @@ import (
 
 // Connection — соединение реестра глазами транспорта. Реестр в сокет не пишет:
 // он кладёт сообщение в буферизованный канал соединения, а вычитывает его
-// транспорт — long-polling здесь, горутина-писатель WebSocket в шаге 9
+// транспорт — long-polling здесь, горутина-писатель WebSocket в ws_writer.go
 // (docs/architecture.md §8, ADR-0005).
 type Connection struct {
 	conn *hub.Conn

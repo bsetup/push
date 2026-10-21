@@ -115,8 +115,8 @@ func (b *Bus) receive(ctx context.Context, ps *goredis.PubSub, stream chan<- pus
 	}
 }
 
-// reportBreak сообщает о разрыве: лог обязателен (NFR-13), метрика придёт в
-// шаг 13 через шов OnDisconnect (NFR-16).
+// reportBreak сообщает о разрыве: лог обязателен (NFR-13), метрика — через шов
+// OnDisconnect (NFR-16).
 func (b *Bus) reportBreak(attempt int, delay time.Duration, cause error) {
 	b.log.Error("связь с шиной потеряна",
 		slog.Int("attempt", attempt),

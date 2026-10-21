@@ -187,8 +187,9 @@ func sqlStore(driver string) factory[store] {
 
 // build выбирает драйвер по имени из конфигурации. Имя, прошедшее валидацию,
 // но не имеющее реализации, — это отказ при старте, а не молчаливая работа без
-// порта: конфигурация с redis-шиной до шага 10 неработоспособна, и узнать об
-// этом эксплуатант обязан сразу, а не по отсутствию доставки.
+// порта: такая конфигурация неработоспособна, и узнать об этом эксплуатант
+// обязан сразу, а не по отсутствию доставки. Совпадение таблиц фабрик с
+// именами валидатора держит TestFactoryTablesMatchConfigDriverNames (NFR-09).
 func build[T any](ctx context.Context, port string, table map[string]factory[T], cfg config.Driver, deps driverDeps) (T, error) {
 	var zero T
 	f, ok := table[cfg.Name]

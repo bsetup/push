@@ -793,10 +793,10 @@ SQLite он не передаётся: `1` — проверять файл лю�
 | `limits.rate_limit_sub_rps` | целое | `0` | `BSPUSH_LIMITS_RATE_LIMIT_SUB_RPS` | устойчивая скорость для маршрутов, обращённых к браузеру (`paths.sub`/`paths.subws` и `paths.rest`); без эффекта при `rate_limit_enabled = false` |
 | `limits.rate_limit_sub_burst` | целое | `0` | `BSPUSH_LIMITS_RATE_LIMIT_SUB_BURST` | размер всплеска token bucket для `paths.sub`/`paths.subws` и `paths.rest`; превышение — код `4029` → HTTP `429` (FR-25) |
 
-¹ В FR-29 предел упомянут как `storage.message_ttl` — там имеется в виду настройка, а не отдельная
-секция конфига: `[store]` в TOML-схеме `bsetup-pushd` содержит только `driver`, `dsn`, `op_timeout` и
-`max_open_conns` (см. выше), сам лимит логически относится к `[limits]`, откуда его при желании
-переопределяет и `tenant[].limits`.
+¹ Предел — ключ `[limits]`, а не `[store]`: `[store]` содержит только `driver`, `dsn`, `op_timeout` и
+`max_open_conns` (см. выше), а `limits.message_ttl` арендатор переопределяет в `tenant[].limits`. Он
+же — горизонт сборщика мусора истории ([ADR-0008](adr/0008-channel-ttl-and-gc.md), где ключ назван
+прежним именем `storage.message_ttl`).
 
 ² Не путать с фиксированным интервалом WebSocket-ping (тоже 120 секунд, но не настраивается — см.
 «Общие соглашения» выше): `online_ttl` — параметр записи в Presence, а не сам итоговый TTL; `ping` —

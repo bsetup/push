@@ -68,8 +68,8 @@ func MessageIDFromBytes(b []byte) (MessageID, error) {
 }
 
 // NewMessageID собирает mid из времени создания и счётчика арендатора
-// (ADR-0002). Обе части выдаёт хранилище одной атомарной операцией — здесь
-// только кодирование; выдача появится вместе со Store в шаге 4.
+// (ADR-0002). Обе части выдаёт хранилище одной атомарной операцией — партией в
+// Store.Commit (ADR-0040, IssueRange); здесь только кодирование.
 func NewMessageID(created time.Time, counter uint64) (MessageID, error) {
 	sec := created.Unix()
 	if sec < 0 || sec > maxCreated {

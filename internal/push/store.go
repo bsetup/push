@@ -1,8 +1,8 @@
 // Package push — ядро push-сервера: публикация, подписка, модель доверия и
 // лимиты. Здесь же объявлены консьюмерские интерфейсы портов: драйверы живут в
 // internal/backend/* и об этом пакете не знают, а удовлетворяют интерфейсам
-// структурно (docs/architecture.md §3, NFR-08). В шаге 4 объявлен только Store;
-// Bus и Presence приходят вместе с ядром в шаге 5.
+// структурно (docs/architecture.md §3, NFR-08): Store — здесь, Bus и
+// Presence — в bus.go и presence.go.
 package push
 
 import (

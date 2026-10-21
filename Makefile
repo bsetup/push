@@ -95,6 +95,10 @@ test/backends: ## тесты против живых redis/mysql/postgres (ну�
 test/nginx: ## nginx из docs/deployment.md §5 и шаблонов bitrix-env перед сервером: nginx -t, граница доверия, клиенты (нужен Docker)
 	bash test/nginx/run.sh
 
+.PHONY: test/quickstart
+test/quickstart: ## быстрый старт README.md как написан: build, config, serve, публикация, подписка, inspect (порты 8080, 9010, 9090)
+	bash test/quickstart/run.sh
+
 .PHONY: test/compose
 test/compose: ## compose из docs/deployment.md §3: config, up, /healthz, публикация и доставка (нужен Docker)
 	bash test/compose/run.sh

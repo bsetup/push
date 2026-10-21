@@ -69,8 +69,9 @@ type Tenant struct {
 // загрузке.
 func (t *Tenant) Verifier() *channel.Verifier { return t.verifier }
 
-// Source — источник списка арендаторов. Реализации: конфиг (здесь) и таблица
-// БД (заглушка здесь, рабочие реализации — шаги 4 и 11).
+// Source — источник списка арендаторов. Реализации: секции [[tenant]]
+// конфигурации (здесь) и таблица tenants в БД (SQLSource поверх драйверов
+// sqlite и sqldb).
 type Source interface {
 	Load(ctx context.Context) ([]Tenant, error)
 }

@@ -858,7 +858,7 @@ protobufjs оригинала пишет, если свойство задано
 | `limits.channel_ttl` | 86400 с | — (TTL индекса канала, не замораживается, [ADR-0008](adr/0008-channel-ttl-and-gc.md)) | хранилище |
 | `online_ttl` | 120 с | — (базовое значение, не итоговый TTL — см. ниже) | `Presence` |
 | `online_delta` | 10 с | — (добавка к `online_ttl`, см. ниже) | `Presence` |
-| `max_requests_per_second` | `0` (выключено) | `4029`-подобный отказ при включении*, механизм не унаследован | источник запроса |
+| `limits.rate_limit_*` (у оригинала — `maxRequestsPerSecond`) | выключено (`rate_limit_enabled = false`) | `4029` → HTTP `429` при включении*, механизм не унаследован | пара (арендатор, адрес источника), отдельно для публикации и для маршрутов браузера |
 
 Итоговый TTL метки присутствия — `online_ttl + online_delta` = 130 с, а не 120 с: метка живёт дольше
 номинального `online_ttl` на величину `online_delta`, чтобы штатный интервал обновления присутствия
@@ -1070,7 +1070,7 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 | Сравнение подписи за постоянное время | [ADR-0050](adr/0050-constant-time-signature-comparison.md), `requirements.md` NFR-19 |
 | Доверенные сети как CIDR | [ADR-0015](adr/0015-debug-allowlist-cidr.md), `requirements.md` NFR-20 |
 | Логирование ошибок WebSocket | [ADR-0049](adr/0049-failures-visible-where-original-was-silent.md), `requirements.md` NFR-13 |
-| `max_requests_per_second`, выключен по умолчанию | [ADR-0018](adr/0018-rate-limiting.md), `requirements.md` FR-36 |
+| Ограничение частоты запросов (`limits.rate_limit_*`), выключено по умолчанию | [ADR-0018](adr/0018-rate-limiting.md), `requirements.md` FR-36 |
 | Формат `processUniqueId` | [ADR-0019](adr/0019-process-uid.md), §9.2 |
 | Ответ на батч со смешанным составом команд | [ADR-0022](adr/0022-answer-of-mixed-batch.md), §1.4 |
 | Сообщение не теряется в окне ожидания pong | [ADR-0023](adr/0023-message-during-pong-wait.md), §8.1 |

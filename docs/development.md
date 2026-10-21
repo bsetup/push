@@ -84,6 +84,7 @@ Makefile через `awk`).
 | `make test/cover` | `go test -race -coverprofile=cover.out ./...`, затем `go tool cover -html=cover.out` — без `-count=1`, то есть в отличие от `make test` покрытие может браться из кеша тестов |
 | `make test/backends` | `go test -race -count=1 -tags backends ./...` — драйверы и их проводка против живых redis/mysql/postgres, нужны DSN в окружении (§5); пакеты идут параллельно, как и в `make test` |
 | `make test/load` | два запуска `go test -count=1 -tags load -timeout 30m -v ./internal/transport/`: `TestWebSocketHoldsManyConnections` — нагрузочный сценарий WebSocket (NFR-23, куча, стеки и RSS на соединение), и отдельным процессом `TestSlowClientsKeepMemoryBounded` — тысяча медленных клиентов на `pipe` против предела `N × max_buffer_bytes × 1,2 + 64 МиБ` (NFR-26, ADR-0043), §5 |
+| `make test/quickstart` | `bash test/quickstart/run.sh` — быстрый старт `README.md` исполняется так, как написан: блоки bash раздела склеиваются в один сценарий, `serve` уходит в фон до `/healthz`, проверяются `config`, доставка подписчику и `inspect`; нужны свободные порты 8080, 9010, 9090 (job `audit`, §11) |
 | `make test/compose` | `bash test/compose/run.sh` — compose из `deployment.md` §3: `docker compose config`, сборка, `up`, `/healthz`, публикация и доставка подписчику (нужен Docker), §11 |
 | `make test/nginx` | `bash test/nginx/run.sh` — nginx из `deployment.md` §5 и конфиг роли bitrix-env перед сервером в контейнере: `nginx -t`, граница доверия, клиенты (нужен Docker), §11 |
 | `make vet` | `go vet ./...` |
@@ -92,7 +93,8 @@ Makefile через `awk`).
 | `make filesize` | `go run ./scripts/filesize` — проверка NFR-03 (§4): файл рабочего кода не длиннее 300 строк |
 | `make auditskips` | `go run ./scripts/auditskips` — пропуски `t.Skip("шаг N: ID")` в тестах совпадают с таблицей «Тесты, ждущие своего шага» в `docs/plans/02-audit.md` (§5) |
 | `make trace` | `go run ./scripts/trace` — у каждого FR и NFR из `requirements.md` есть строка таблицы «Трассируемость требований» в `docs/plans/02-audit.md`, у строки — тест или иная проверка, и каждый названный тест существует по `go test -tags backends,load -list` (§5) |
-| `make audit` | `vet` → `lint` → `test` → `filesize` → `auditskips` → `trace`, затем `go mod tidy -diff`; обязательное условие любого коммита (NFR-01) |
+| `make links` | `go run ./scripts/links` — ссылки документации без сети: у относительной ссылки есть файл или каталог, у ссылки с якорем — заголовок с таким якорем (как его строит GitHub), внешний адрес — URL http(s) на домен из списка в скрипте; блоки кода не проверяются (§5) |
+| `make audit` | `vet` → `lint` → `test` → `filesize` → `auditskips` → `trace` → `links`, затем `go mod tidy -diff`; обязательное условие любого коммита (NFR-01) |
 | `make vuln` | `govulncheck ./...` через `go run` — известные уязвимости в достижимом коде, включая стандартную библиотеку закреплённого тулчейна; нужна сеть (база vuln.go.dev), поэтому в `audit` не входит и идёт ночным прогоном CI |
 | `make licenses` | `go install` закреплённого `go-licenses` в `bin/tools`, затем `go run ./scripts/licenses` — пересобрать `THIRD_PARTY_LICENSES` для `linux/amd64` и `linux/arm64`: лицензии, уведомления рядом с ними, ссылка на исходники MPL-2.0, лицензия стандартной библиотеки Go; лицензия вне разрешённых `dependencies.md` §7 — отказ. Нужна сеть; обязательна после любого изменения `go.mod` — иначе краснеет `TestThirdPartyLicensesCoverEveryModuleOfTheBuild` (§10) |
 | `make lint/workflows` | `actionlint` через `go run` по `.github/workflows/` (§11) |
@@ -611,7 +613,7 @@ RELEASE_TAG=v1.0.0 make release       # тегов версии на HEAD два
 ## 11. CI и его повтор на этой машине
 
 `.github/workflows/ci.yml` — шесть job'ов на `ubuntu-24.04` с Go 1.26.9 (тот же патч, что в `go.mod`
-и Makefile): **audit** — `make audit`, `make build/harness`, `make lint/workflows`; **nginx** —
+и Makefile): **audit** — `make audit`, `make build/harness`, `make test/quickstart`, `make lint/workflows`; **nginx** —
 `make test/nginx`; **compose** — `make test/compose`; **deb** — `make lint/deb` и `make test/deb`; **image** — `make package/docker`,
 `make test/image`, `make scan/image`, `make package/oci`, `make scan/oci` (builder `docker-container`
 заводит `docker/setup-buildx-action`: экспорт OCI нескольких платформ драйверу `docker` без хранилища
