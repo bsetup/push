@@ -2,6 +2,7 @@ package transport
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -153,25 +154,24 @@ func TestServedRequestCountsNoRejection(t *testing.T) {
 
 // Несостоявшийся апгрейд до шага 13 был виден только записью в логе. Счётчик
 // нужен потому, что на этой стадии клиенту ответила библиотека, а маршрут ошибку
-// наверх не отдаёт вовсе (NFR-13, NFR-16).
+// наверх не отдаёт вовсе (NFR-13, NFR-16). Всё, что отверг бы ws, отвергает
+// сторож рукопожатия раньше библиотеки, а версию 8 и HTTP/1.0 с шага 26
+// библиотека принимает (П2-09), — отказать ей остаётся в перехвате
+// соединения: ответ, который перехватить нельзя.
 func TestFailedWebSocketUpgradeIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
-	h := newWSHarness(t, withMetrics(spy))
+	h := newFullHarness(t, withMetrics(spy))
 
-	// Рукопожатие с версией протокола, которой сервер не знает: роутер такой
-	// запрос считает апгрейдом и передаёт обработчику, а websocket.Accept
-	// отказывает и отвечает клиенту сам — маршрут ошибку наверх не отдаёт.
-	rq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, h.srv.URL+wsTarget(t, chanPrivate), nil)
-	require.NoErrorf(t, err, "запрос случая обязан собираться")
+	rq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, wsTarget(t, chanPrivate), nil)
 	rq.Header.Set("Connection", "Upgrade")
 	rq.Header.Set("Upgrade", "websocket")
-	rq.Header.Set("Sec-WebSocket-Version", "8")
+	rq.Header.Set("Sec-WebSocket-Version", "13")
 	rq.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	rec := httptest.NewRecorder()
 
-	resp, err := http.DefaultClient.Do(rq)
-	require.NoErrorf(t, err, "ответ на неудачное рукопожатие обязан прийти")
-	require.NoError(t, resp.Body.Close())
-	require.NotEqualf(t, http.StatusSwitchingProtocols, resp.StatusCode, "тесту нужен несостоявшийся апгрейд")
+	// Статус 101 библиотека успевает записать до перехвата — несостоявшийся
+	// апгрейд виден только по отказу перехвата.
+	h.handler.ServeHTTP(rec, rq)
 
 	assert.Equalf(t, []string{wsOpUpgrade}, spy.websocketFailures(),
 		"отказ апгрейда обязан попадать в счётчик отказов WebSocket")

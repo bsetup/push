@@ -39,7 +39,11 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, rq *request) error {
 	// библиотека его прячет, а закрытие с коротким сроком ставит срок прямо
 	// на сокете (closeWithin, П6-04).
 	hijacked := &hijackRecorder{ResponseWriter: w}
-	sock, err := websocket.Accept(hijacked, rq.http, &websocket.AcceptOptions{
+	sock, err := websocket.Accept(hijacked, acceptable(rq.http), &websocket.AcceptOptions{
+		// Первый предложенный подпротокол уходит в ответ, как у ws без
+		// handleProtocols (completeUpgrade); разбор — сторожем рукопожатия.
+		Subprotocols: offered(rq.http),
+
 		// Сжатие выключено: оригинал поднимает ws.Server с
 		// perMessageDeflate: false (docs/compatibility.md §8.1).
 		CompressionMode: websocket.CompressionDisabled,
@@ -79,6 +83,31 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, rq *request) error {
 	// Отказ в ответ уже не написать — статус ушёл вместе со 101, а форма отказа
 	// у этого транспорта другая (кадр закрытия). Наверх ошибки не возвращаются
 	// вовсе: их отдаёт клиенту сама сессия.
+	return nil
+}
+
+// acceptable — запрос в том виде, в котором его примет библиотека. Версию,
+// которую ws принимает иначе чем «13» (8, «13.0», «0xd» — сторож рукопожатия
+// уже проверил, что Number() JS даёт 8 или 13), библиотека знает только как
+// «13» и отвечала бы 400 (аудит П2-09): кадры у версий 8 и 13 одни, и ws их не
+// различает. Апгрейд по HTTP/1.0 ws тоже принимает, а библиотека отвечала бы
+// 426: ответ 101 у обоих — в записи HTTP/1.1.
+func acceptable(r *http.Request) *http.Request {
+	if joinedHeader(r, "Sec-WebSocket-Version") == "13" && r.ProtoAtLeast(1, 1) {
+		return r
+	}
+	r = r.Clone(r.Context())
+	r.Header.Set("Sec-WebSocket-Version", "13")
+	r.Proto, r.ProtoMajor, r.ProtoMinor = "HTTP/1.1", 1, 1
+	return r
+}
+
+// offered — подпротокол, который ответ на апгрейд назовёт: первый
+// предложенный клиентом, если он есть.
+func offered(r *http.Request) []string {
+	if first, ok := firstSubprotocol(r); ok && first != "" {
+		return []string{first}
+	}
 	return nil
 }
 

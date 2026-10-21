@@ -61,11 +61,10 @@ func upgradesToWebSocket(r *http.Request) bool {
 }
 
 // handshakeVerdict — отказ, которым ws.Server.handleUpgrade оригинала ответил
-// бы на апгрейд, в его порядке (websocket-server.js:241-268): метод, протокол в
-// Upgrade, ключ, версия, путь. Нулевой статус — апгрейд проходит дальше, к
-// библиотеке WebSocket. Версию 8 ws принимает, coder/websocket — нет: такой
-// апгрейд на верном пути получит отказ уже библиотеки (docs/compatibility.md
-// §8.1).
+// бы на апгрейд, в его порядке (websocket-server.js:241-283): метод, протокол в
+// Upgrade, ключ, версия, путь, подпротоколы. Нулевой статус — апгрейд проходит
+// дальше, к библиотеке WebSocket; версию, которую ws принял бы иначе чем «13»
+// (8, «13.0»), обработчик ей подаёт как «13» (docs/compatibility.md §1.2).
 func handshakeVerdict(r *http.Request, path string) (int, string) {
 	switch {
 	case r.Method != http.MethodGet:
@@ -79,8 +78,74 @@ func handshakeVerdict(r *http.Request, path string) (int, string) {
 	case rawPath(r) != path:
 		return http.StatusBadRequest, http.StatusText(http.StatusBadRequest)
 	}
+	if _, ok := firstSubprotocol(r); !ok {
+		return http.StatusBadRequest, "Invalid Sec-WebSocket-Protocol header"
+	}
 	return 0, ""
 }
+
+// firstSubprotocol разбирает Sec-WebSocket-Protocol грамматикой ws
+// (subprotocol.js, после проверки пути — websocket-server.js:272-283):
+// токены RFC 7230 через запятую, пробел и табуляция — только вокруг них, без
+// пустых элементов и повторов; повторы заголовка Node склеивает через «, ».
+// Возвращает первый предложенный подпротокол — его ws без handleProtocols и
+// отдаёт в ответе (completeUpgrade, websocket-server.js:390-401). Заголовка
+// нет — ("", true); пустое значение ws не разбирает — отказ, как и у него.
+func firstSubprotocol(r *http.Request) (string, bool) {
+	if len(r.Header.Values(headerWSProtocol)) == 0 {
+		return "", true
+	}
+	header := joinedHeader(r, headerWSProtocol)
+	seen := map[string]bool{}
+	var first string
+	take := func(p string) bool {
+		if seen[p] {
+			return false
+		}
+		seen[p] = true
+		if first == "" {
+			first = p
+		}
+		return true
+	}
+	start, end := -1, -1
+	for i := range len(header) {
+		c := header[i]
+		switch {
+		case end == -1 && isTokenChar(c):
+			if start == -1 {
+				start = i
+			}
+		case i != 0 && (c == ' ' || c == '\t'):
+			if end == -1 && start != -1 {
+				end = i
+			}
+		case c == ',' && start != -1:
+			if end == -1 {
+				end = i
+			}
+			if !take(header[start:end]) {
+				return "", false
+			}
+			start, end = -1, -1
+		default:
+			return "", false
+		}
+	}
+	if start == -1 || end != -1 || !take(header[start:]) {
+		return "", false
+	}
+	return first, true
+}
+
+// isTokenChar — tchar RFC 7230, таблица tokenChars у ws: видимый ASCII без
+// разделителей.
+func isTokenChar(c byte) bool {
+	return c > ' ' && c < 0x7f && !strings.ContainsRune(`"(),/:;<=>?@[\]{}`, rune(c))
+}
+
+// headerWSProtocol — заголовок подпротоколов рукопожатия.
+const headerWSProtocol = "Sec-WebSocket-Protocol"
 
 // wsVersionRefusal — текст отказа по версии. Только этот отказ ws дополняет
 // заголовком Sec-WebSocket-Version со списком версий, которые принимает
