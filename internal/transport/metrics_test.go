@@ -23,6 +23,25 @@ type metricsSpy struct {
 	target     int
 	websocket  []string
 	unparsable []string
+	refused    []refusal
+}
+
+// refusal — отказ доверенной публикации глазами метрики.
+type refusal struct {
+	tenant string
+	code   int
+}
+
+func (m *metricsSpy) PublicationRefused(tenant string, code int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.refused = append(m.refused, refusal{tenant, code})
+}
+
+func (m *metricsSpy) publicationRefusals() []refusal {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]refusal(nil), m.refused...)
 }
 
 func (m *metricsSpy) ConnectionOpened(transport string) {

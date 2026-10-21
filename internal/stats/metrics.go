@@ -69,6 +69,7 @@ type Metrics struct {
 	targetReject  prometheus.Counter
 	unparsable    *prometheus.CounterVec
 	websocketErrs *prometheus.CounterVec
+	pubRefused    *prometheus.CounterVec
 }
 
 // NewMetrics собирает реестр процесса. Реестр собственный, а не
@@ -139,12 +140,16 @@ func NewMetrics() *Metrics {
 			Name: "bsetup_push_websocket_errors_total",
 			Help: "Отказы WebSocket-соединений по операциям.",
 		}, []string{"op"}),
+		pubRefused: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "bsetup_push_publish_rejected_total",
+			Help: "Публикации доверенного маршрута pub, отвергнутые прикладным кодом, по арендатору и коду.",
+		}, []string{"tenant", "code"}),
 	}
 
 	m.registry.MustRegister(
 		m.connections, m.published, m.publishQueue, m.catchUpTrim, m.delivered, m.storeOp, m.overflow,
 		m.busBreaks, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
-		m.targetReject, m.unparsable, m.websocketErrs,
+		m.targetReject, m.unparsable, m.websocketErrs, m.pubRefused,
 		// Горутины, память и файловые дескрипторы процесса. Свой реестр их не
 		// отдаёт, пока коллекторы не заведены явно, а держателю десяти тысяч
 		// соединений (NFR-23) они нужнее прикладных счётчиков.

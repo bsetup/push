@@ -130,3 +130,23 @@ func TestLoadDoesNotGuessUnknownVariablesForBrokenFile(t *testing.T) {
 	assert.Containsf(t, err.Error(), "разбор TOML", "отказ называет причину: %v", err)
 	assert.Emptyf(t, warnings, "предупреждений о переменных при неразобранном файле нет: %q", warnings)
 }
+
+// Шина на Redis — умолчание самого режима single: пресет заводит её заранее,
+// чтобы переход к cluster не трогал конфигурацию шины (configs/single.toml,
+// docs/architecture.md §3.1). Предупреждение «внешняя шина не даёт выигрыша»
+// на пресете и примере compose §3.4 противоречило бы им (рецензия шага 26). У
+// standalone, где шина — local, Redis назван явно, и предупреждение остаётся.
+func TestRedisBusWarnsOnlyWhereItIsNotTheModeDefault(t *testing.T) {
+	single := "[server]\nmode=\"single\"\n[security]\nkey=\"k\"\n[store]\ndriver=\"redis\"\ndsn=\"redis://h/0\"\n" +
+		"[bus]\ndsn=\"redis://h/0\"\n[presence]\ndsn=\"redis://h/1\"\n"
+	_, warnings, err := Parse([]byte(single), noEnv)
+	require.NoErrorf(t, err, "режим single с Redis конфигурация рабочая")
+	assert.Falsef(t, containsSubstring(warnings, "внешняя шина"),
+		"режим single со своей шиной на Redis не предупреждает: %v", warnings)
+
+	standalone := "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[bus]\ndriver=\"redis\"\ndsn=\"redis://h/0\"\n"
+	_, warnings, err = Parse([]byte(standalone), noEnv)
+	require.NoErrorf(t, err, "standalone с Redis-шиной — рабочая конфигурация")
+	assert.Truef(t, containsSubstring(warnings, "внешняя шина"),
+		"standalone с явно названной Redis-шиной предупреждает: %v", warnings)
+}

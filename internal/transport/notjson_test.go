@@ -111,7 +111,7 @@ func TestRefusedTextPublicationLeavesNoNotJSONWarning(t *testing.T) {
 	r.Header.Set("Message-Expiry", "60")
 	require.NoError(t, h.do(r).Body.Close())
 
-	_, refused := h.logs.find("публикация не состоялась")
+	_, refused := h.logs.find(refusedRecord)
 	require.Truef(t, refused, "публикация с неразобранным CHANNEL_ID обязана отказывать с записью, лог: %v", h.logs.all())
 	assert.Zerof(t, len(notJSONRecords(h)),
 		"непринятая текстовая публикация не оставляет записи FR-23, а оставила %d", len(notJSONRecords(h)))

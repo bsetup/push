@@ -50,16 +50,22 @@ type Metrics interface {
 
 	// WebSocketFailed считает отказ соединения на названной стадии.
 	WebSocketFailed(op string)
+
+	// PublicationRefused считает публикацию доверенного маршрута pub,
+	// отвергнутую прикладным кодом (4010, 4013–4021): у портала это потеря
+	// сообщения, о которой PHP не узнает (NFR-13).
+	PublicationRefused(tenant string, code int)
 }
 
 // nopMetrics — метрики, которых нет: транспорт собирается и без них, а
 // разыменование nil на каждом соединении стоило бы дороже пустого вызова.
 type nopMetrics struct{}
 
-func (nopMetrics) ConnectionOpened(string)  {}
-func (nopMetrics) ConnectionClosed(string)  {}
-func (nopMetrics) TenantRejected(int)       {}
-func (nopMetrics) ProtocolV5Rejected()      {}
-func (nopMetrics) TargetRejected()          {}
-func (nopMetrics) RequestUnparsable(string) {}
-func (nopMetrics) WebSocketFailed(string)   {}
+func (nopMetrics) ConnectionOpened(string)        {}
+func (nopMetrics) ConnectionClosed(string)        {}
+func (nopMetrics) TenantRejected(int)             {}
+func (nopMetrics) ProtocolV5Rejected()            {}
+func (nopMetrics) TargetRejected()                {}
+func (nopMetrics) RequestUnparsable(string)       {}
+func (nopMetrics) WebSocketFailed(string)         {}
+func (nopMetrics) PublicationRefused(string, int) {}

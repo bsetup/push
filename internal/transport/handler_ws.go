@@ -91,7 +91,9 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, rq *request) error {
 // уже проверил, что Number() JS даёт 8 или 13), библиотека знает только как
 // «13» и отвечала бы 400 (аудит П2-09): кадры у версий 8 и 13 одни, и ws их не
 // различает. Апгрейд по HTTP/1.0 ws тоже принимает, а библиотека отвечала бы
-// 426: ответ 101 у обоих — в записи HTTP/1.1.
+// 426. Строку статуса 101 net/http при этом пишет версией исходного запроса —
+// «HTTP/1.0 101», а ws пишет «HTTP/1.1 101»; клиент WebSocket смотрит на код и
+// заголовки (ADR-0052).
 func acceptable(r *http.Request) *http.Request {
 	if joinedHeader(r, "Sec-WebSocket-Version") == "13" && r.ProtoAtLeast(1, 1) {
 		return r

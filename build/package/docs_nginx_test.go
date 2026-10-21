@@ -2,6 +2,7 @@ package packaging
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -38,7 +39,7 @@ func nginxBlocks(t *testing.T) map[string]string {
 var (
 	locationRe  = regexp.MustCompile(`(?s)location\s+([^{]*)\{(.*?)\n\s*\}`)
 	proxyPassRe = regexp.MustCompile(`proxy_pass\s+http://[a-z_]+(\S*);`)
-	bodySizeRe  = regexp.MustCompile(`client_max_body_size\s+(\d+)m;`)
+	bodySizeRe  = regexp.MustCompile(`client_max_body_size\s+(\d+)([kKmMgG]?);`)
 )
 
 // Правила конфига nginx §5 держит сценарий test/nginx/run.sh в Docker; здесь —
@@ -71,10 +72,30 @@ func TestDeploymentNginxBlocksKeepTheTrustBoundary(t *testing.T) {
 			if strings.Contains(where, "/bitrix/pub/") || strings.Contains(where, "/bitrix/rest/") {
 				size := bodySizeRe.FindStringSubmatch(loc[2])
 				if assert.NotNilf(t, size, "location %s: нет client_max_body_size — умолчание nginx равно max_payload", where) {
-					assert.Greaterf(t, size[1], "1", "location %s: client_max_body_size не больше max_payload", where)
+					assert.Greaterf(t, nginxSize(t, size[1], size[2]), defaultMaxPayload,
+						"location %s: client_max_body_size не больше max_payload", where)
 				}
 			}
 		}
 	}
 	assert.GreaterOrEqualf(t, proxied, 5, "проксирующих location найдено %d — разбор блоков сломался", proxied)
+}
+
+// defaultMaxPayload — limits.max_payload по умолчанию (docs/configuration.md §5).
+const defaultMaxPayload = 1 << 20
+
+// nginxSize — размер в записи nginx (число с необязательным k, m или g) в байтах.
+func nginxSize(t *testing.T, number, unit string) int {
+	t.Helper()
+	n, err := strconv.Atoi(number)
+	require.NoErrorf(t, err, "размер nginx %s%s", number, unit)
+	switch strings.ToLower(unit) {
+	case "k":
+		n <<= 10
+	case "m":
+		n <<= 20
+	case "g":
+		n <<= 30
+	}
+	return n
 }

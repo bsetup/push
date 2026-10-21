@@ -28,7 +28,13 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 		// сами сообщения приходят его полями, а не из query и заголовков
 		// (docs/compatibility.md §1.4). Разбор общий с маршрутом /rest/ —
 		// различается только доверенность.
-		return s.handleCommands(w, rq)
+		err := s.handleCommands(w, rq)
+		if err != nil {
+			// Отказ отвечает своим кодом, как и прежде, но PHP его не читает:
+			// без записи warn и счётчика потеря была бы видна только на debug.
+			s.publicationRefused(rq.http, rq.log, rq.tenant, rq.client, err)
+		}
+		return err
 	}
 
 	body, err := s.readBody(w, rq.http)
@@ -54,7 +60,8 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 	// На байты публикации проверка JSON не влияет: тело подставляется в кадр
 	// как есть (ADR-0017). Её единственное следствие — запись FR-23, и делает
 	// её publish, когда ядро сообщение приняло.
-	if err := s.publish(rq, nodeString(body), !protocol.ValidLegacyBody(body)); err != nil {
+	if err := s.publish(rq, nodeString(body), !protocol.ValidLegacyBody(body)); err != nil &&
+		!s.publicationRefused(rq.http, rq.log, rq.tenant, rq.client, err) {
 		publishFailed(rq.log, err)
 	}
 	return nil

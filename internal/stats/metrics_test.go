@@ -48,6 +48,7 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 	m.TargetRejected()
 	m.RequestUnparsable(UnparsableConnect)
 	m.WebSocketFailed("upgrade")
+	m.PublicationRefused("portal-a", 4016)
 
 	body := scrape(t, m)
 
@@ -74,6 +75,7 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 		`bsetup_push_request_unparsable_total{reason="connect"} 1`,
 		`bsetup_push_request_unparsable_total{reason="method"} 0`,
 		`bsetup_push_websocket_errors_total{op="upgrade"} 1`,
+		`bsetup_push_publish_rejected_total{code="4016",tenant="portal-a"} 1`,
 	} {
 		assert.Containsf(t, body, want, "выдача /metrics обязана содержать серию %q, получено:\n%s", want, body)
 	}

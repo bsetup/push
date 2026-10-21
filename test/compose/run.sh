@@ -14,26 +14,25 @@
 # публикацией на loopback контейнера.
 #
 # Проект compose — ${BSPUSH_COMPOSE_PROJECT:-bspush-compose}-<сценарий>; он
-# снимается с томами (down -v) при любом исходе. Образ bsetup-pushd:local,
-# которого до прогона не было, удаляется после него — собранное сценарием
-# убирает сценарий. Порты хоста — те, что в документе: 8080, 9010, 9090.
+# снимается с томами (down -v) при любом исходе. Образ сценарий собирает под
+# своим тегом bsetup-pushd:<проект> — тег bsetup-pushd:local из документа в
+# извлечённом файле подменяется, чтобы не перезаписать образ разработчика, — и
+# удаляет его после себя. Порты хоста — те, что в документе: 8080, 9010, 9090;
+# занятый порт — отказ до первого контейнера.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 project=${BSPUSH_COMPOSE_PROJECT:-bspush-compose}
-image=bsetup-pushd:local
+image="bsetup-pushd:$project"
 work=$(mktemp -d)
 export BSPUSH_SECURITY_KEY="compose-probe-key"
 active=""
-built=""
 
 cleanup() {
   if [ -n "$active" ]; then
     docker compose -p "$active" -f "$work/compose.yaml" --project-directory "$root" down -v --remove-orphans >/dev/null 2>&1 || true
   fi
-  if [ -n "$built" ]; then
-    docker image rm "$image" >/dev/null 2>&1 || true
-  fi
+  docker image rm "$image" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -54,7 +53,11 @@ block() {
   ' "$root/docs/deployment.md" || fail "в docs/deployment.md §3 нет блока «$1»"
 }
 
-docker image inspect "$image" >/dev/null 2>&1 || built=1
+for port in 8080 9010 9090; do
+  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+    fail "порт $port уже занят — файлы compose публикуют его"
+  fi
+done
 
 sign() { printf '%s' "$1" | openssl dgst -sha1 -hmac "$BSPUSH_SECURITY_KEY" | awk '{print $NF}'; }
 
@@ -62,7 +65,8 @@ sign() { printf '%s' "$1" | openssl dgst -sha1 -hmac "$BSPUSH_SECURITY_KEY" | aw
 scenario() {
   local name=$1 head=$2 priv=$3 compose
   compose=(docker compose -p "$project-$name" -f "$work/compose.yaml" --project-directory "$root")
-  block "$head" >"$work/compose.yaml"
+  block "$head" | sed "s|^    image: bsetup-pushd:local$|    image: $image|" >"$work/compose.yaml"
+  grep -q "^    image: $image$" "$work/compose.yaml" || fail "[$name] в файле нет image: bsetup-pushd:local — подменять нечего"
 
   "${compose[@]}" config --quiet || fail "[$name] docker compose config отверг файл"
   echo "compose: [$name] docker compose config — файл принят"

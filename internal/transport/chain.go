@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/netip"
 
+	"bsetup-push/internal/config"
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/push"
 	"bsetup-push/internal/tenant"
@@ -111,6 +112,9 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 		}
 		if sp.limited {
 			if err := s.core.Allow(tn, sp.class, clientKey(client)); err != nil {
+				if sp.name == config.RoutePub && r.Method == http.MethodPost {
+					s.publicationRefused(r, log, tn, client, err)
+				}
 				s.fail(w, log, err)
 				return
 			}

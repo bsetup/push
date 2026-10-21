@@ -22,8 +22,12 @@ func (c Config) collectWarnings() []string {
 	if c.Server.Mode == ModeSingle && c.Presence.Name == DriverMemory {
 		add("режим single с presence.driver = \"memory\": не соответствует смыслу режима, хотя корректно для одного процесса")
 	}
-	if (c.Server.Mode == ModeStandalone || c.Server.Mode == ModeSingle) && c.Bus.Name == DriverRedis {
-		add("режим %s с bus.driver = \"redis\": внешняя шина не даёт выигрыша при одном процессе", c.Server.Mode)
+	// У single шина на Redis — умолчание самого режима: задел на переход к
+	// cluster без правки конфигурации шины, и предупреждать о ней значило бы
+	// спорить с пресетом. У standalone её называют явно.
+	if c.Server.Mode == ModeStandalone && c.Bus.Name == DriverRedis {
+		add("режим standalone с bus.driver = \"redis\": внешняя шина не даёт выигрыша при одном процессе — " +
+			"задел на несколько инстансов даёт режим single")
 	}
 	if !c.Limits.RateLimitEnabled && (c.Limits.RateLimitPubRPS > 0 || c.Limits.RateLimitSubRPS > 0) {
 		add("пороги частоты заданы, но limits.rate_limit_enabled = false — значения игнорируются")

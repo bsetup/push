@@ -1,11 +1,14 @@
 package transport
 
 import (
+	"bufio"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // handshakeWith — запрос апгрейда на верный путь с верным ключом и заданными
@@ -84,6 +87,48 @@ func TestHandshakeAcceptsVersionsAndSubprotocolsLikeWS(t *testing.T) {
 			}
 			assert.Equalf(t, tt.text, strings.TrimSpace(got.body), "текст отказа ws")
 			assert.Equalf(t, "text/html", got.resp.Header.Get("Content-Type"), "сырой ответ abortHandshake")
+		})
+	}
+}
+
+// Рукопожатие, которое ws принял бы, обязано давать рабочую сессию, а не только
+// строку 101: на версии 8 и после апгрейда по HTTP/1.0 клиентский ping получает
+// pong с той же полезной нагрузкой (RFC 6455 §5.5.2) — кадры у версий 8 и 13
+// одни, и библиотека ведёт сессию так же, как на «13» и HTTP/1.1.
+func TestUpgradedSessionWorksOnVersion8AndHTTP10(t *testing.T) {
+	h := newFullHarness(t)
+	path := "/bitrix/subws/?CHANNEL_ID=" + channelID(t, chanPrivate)
+
+	for _, tt := range []struct {
+		name  string
+		lines []string
+	}{
+		{"версия 8", []string{"Sec-WebSocket-Version: 8"}},
+		{"HTTP/1.0", []string{"HTTP/1.0", "Sec-WebSocket-Version: 13"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			conn := rawConn(t, h.handler)
+			_, err := io.WriteString(conn, handshakeWith(path, tt.lines...))
+			require.NoErrorf(t, err, "рукопожатие уходит")
+			br := bufio.NewReader(conn)
+			resp, err := http.ReadResponse(br, nil)
+			require.NoErrorf(t, err, "ответ на рукопожатие читается")
+			require.Equalf(t, http.StatusSwitchingProtocols, resp.StatusCode, "апгрейд принят")
+
+			// Кадр клиента маскируется (RFC 6455 §5.3): ping с нагрузкой «ws».
+			mask := [4]byte{1, 2, 3, 4}
+			frame := []byte{0x89, 0x80 | 2, mask[0], mask[1], mask[2], mask[3], 'w' ^ mask[0], 's' ^ mask[1]}
+			_, err = conn.Write(frame)
+			require.NoErrorf(t, err, "ping уходит")
+
+			head := make([]byte, 2)
+			_, err = io.ReadFull(br, head)
+			require.NoErrorf(t, err, "ответный кадр читается")
+			assert.Equalf(t, byte(0x8A), head[0], "ответ на ping — pong (FIN, opcode 0xA)")
+			payload := make([]byte, head[1]&0x7f)
+			_, err = io.ReadFull(br, payload)
+			require.NoErrorf(t, err, "нагрузка pong читается")
+			assert.Equalf(t, "ws", string(payload), "pong несёт нагрузку ping")
 		})
 	}
 }

@@ -332,7 +332,7 @@ func TestPublishWithWrongChannelIDLogsFailure(t *testing.T) {
 	assert.Equalf(t, http.StatusOK, resp.StatusCode,
 		"ответ ушёл до разбора CHANNEL_ID и отказом стать уже не может")
 	require.NoError(t, resp.Body.Close())
-	rec, ok := h.logs.find("публикация не состоялась")
+	rec, ok := h.logs.find(refusedRecord)
 	require.Truef(t, ok, "отказ публикации обязан оставлять запись в логе, лог: %v", h.logs.all())
 	assert.NotEmptyf(t, rec["request_id"], "запись запроса обязана нести request_id (NFR-15)")
 
@@ -774,6 +774,8 @@ func TestPublishExecutionFailureIsNotLoggedTwice(t *testing.T) {
 		"%d потерь подряд — одна запись ядра на окно, лог: %v", 2*publications, h.logs.all())
 	assert.Zerof(t, h.logs.count("публикация не состоялась"),
 		"обработчик не дублирует запись ядра уровнем выше debug, лог: %v", h.logs.all())
+	assert.Zerof(t, h.logs.count(refusedRecord),
+		"отказ исполнения — не отказ публикации по коду: его пишет ядро, лог: %v", h.logs.all())
 }
 
 // Издатель уходит сразу за ответом — PHP не ждёт ничего, кроме 200 (ADR-0004),

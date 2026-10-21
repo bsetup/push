@@ -46,6 +46,13 @@ func (m *Metrics) TargetRejected() { m.targetReject.Inc() }
 // не принял бы вовсе (docs/compatibility.md §1.2).
 func (m *Metrics) RequestUnparsable(reason string) { m.unparsable.WithLabelValues(reason).Inc() }
 
+// PublicationRefused считает публикации доверенного маршрута pub, отвергнутые
+// прикладным кодом: PHP код ответа не читает, и потеря сообщения портала видна
+// только здесь и в журнале (NFR-13).
+func (m *Metrics) PublicationRefused(tenant string, code int) {
+	m.pubRefused.WithLabelValues(tenant, strconv.Itoa(code)).Inc()
+}
+
 // WebSocketFailed считает отказы WebSocket-соединения по операциям: апгрейд,
 // запись кадра, отправка кадра закрытия, сборка ответа.
 func (m *Metrics) WebSocketFailed(op string) { m.websocketErrs.WithLabelValues(op).Inc() }
