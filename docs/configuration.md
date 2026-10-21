@@ -105,7 +105,14 @@ stat  = "/server-stat/"
 # Обязателен, если ниже не задано ни одного [[tenant]] — иначе отказ при
 # старте (architecture.md, §9, ADR-0006). В одно-портальной установке это
 # единственный ключ подписи, из него строится неявный арендатор `default`.
-key = "CHANGE-ME-32-BYTES-MINIMUM-SECRET"
+#
+# Значение обязано совпадать с pull.signature_key в .settings.php портала.
+# Оставлено пустым намеренно: пресет — шаблон, и сервер с ним не стартует,
+# пока ключ не задан здесь либо переменной BSPUSH_SECURITY_KEY. Плейсхолдер
+# вида "CHANGE-ME" здесь недопустим — он проходит валидацию и поднимает
+# сервер с общеизвестным ключом, то есть ровно тот молчаливый отказ, против
+# которого написан ADR-0006.
+key = ""
 algo = "sha1"
 trusted_proxies = []
 test_key = ""
@@ -132,6 +139,9 @@ max_conn_per_channel = 100
 message_ttl = "24h"
 channel_ttl = "24h"
 online_ttl = "120s"
+# Итоговый срок жизни метки присутствия = online_ttl + online_delta = 130s:
+# запас нужен потому, что метка обновляется по pong с периодом ровно online_ttl.
+online_delta = "10s"
 rate_limit_enabled = false
 rate_limit_pub_rps = 0
 rate_limit_pub_burst = 0
@@ -201,8 +211,12 @@ stat  = "/server-stat/"
 
 [security]
 # Обязателен, если ниже не задано ни одного [[tenant]] — иначе отказ при
-# старте (architecture.md, §9, ADR-0006).
-key = "CHANGE-ME-32-BYTES-MINIMUM-SECRET"
+# старте (architecture.md, §9, ADR-0006). Значение обязано совпадать с
+# pull.signature_key в .settings.php портала.
+#
+# Оставлено пустым намеренно: пресет — шаблон, и сервер с ним не стартует,
+# пока ключ не задан здесь либо переменной BSPUSH_SECURITY_KEY.
+key = ""
 algo = "sha1"
 trusted_proxies = []
 test_key = ""
@@ -213,10 +227,14 @@ test_key = ""
 driver = "sqlite"
 dsn = "/var/lib/bsetup-pushd/store.db"
 
+# Номер базы в адресе шины ни на что не влияет: PUBLISH и SUBSCRIBE в Redis к
+# базе не привязаны вовсе. Две установки на одном инстансе Redis разъезжаются
+# не базой, а именем канала — оно начинается с "bspush:".
 [bus]
 driver = "redis"
 dsn = "redis://redis.internal:6379/0"
 
+# А вот присутствие — это ключи, и база их разделяет по-настоящему.
 [presence]
 driver = "redis"
 dsn = "redis://redis.internal:6379/1"
@@ -310,7 +328,7 @@ rest  = "/bitrix/rest/"
 stat  = "/server-stat/"
 
 [security]
-# Общий ключ не нужен — у каждого арендатора свой, задан ниже явно.
+# Общий ключ не нужен — у каждого арендатора свой (ниже).
 key = ""
 algo = "sha1"
 trusted_proxies = ["10.0.0.0/8"]
@@ -326,7 +344,11 @@ reload_interval = "30s"
 [[tenant]]
 id = "portal-a"
 name = "Портал А"
-key = "portal-a-signing-key-please-rotate"
+# Ключ подписи — pull.signature_key портала А. В файле не хранится: его задаёт
+# переменная BSPUSH_TENANT_0_KEY (индекс — порядок [[tenant]] в файле, с
+# нуля). Пустой — отказ при старте (ADR-0006): значение из примера стало бы
+# общеизвестным ключом.
+key = ""
 algo = "sha256"
 hosts = ["portal-a.example.com"]
 client_id = ""
@@ -338,7 +360,7 @@ max_conn_per_channel = 200
 [[tenant]]
 id = "portal-b"
 name = "Портал Б"
-key = "portal-b-signing-key-please-rotate"
+key = "" # переменная BSPUSH_TENANT_1_KEY
 algo = "sha1"
 hosts = ["portal-b.example.com"]
 client_id = "portal-b"
@@ -348,6 +370,9 @@ enabled = true
 driver = "postgres"
 dsn = "postgres://bsetup:secret@pg.internal:5432/bsetup_push?sslmode=require"
 
+# Номер базы шину не изолирует: PUBLISH и SUBSCRIBE в Redis к базе не привязаны.
+# Инстансы одной установки обязаны смотреть на один Redis — общий канал
+# "bspush:bus" и есть кластер.
 [bus]
 driver = "redis"
 dsn = "redis://redis.internal:6379/0"
@@ -366,6 +391,9 @@ max_conn_per_channel = 100
 message_ttl = "24h"
 channel_ttl = "24h"
 online_ttl = "120s"
+# Итоговый срок жизни метки присутствия = online_ttl + online_delta = 130s:
+# запас нужен потому, что метка обновляется по pong с периодом ровно online_ttl.
+online_delta = "10s"
 rate_limit_enabled = false
 rate_limit_pub_rps = 0
 rate_limit_pub_burst = 0
@@ -380,6 +408,11 @@ format = "json"
 address = "127.0.0.1:9090"
 pprof_enabled = false
 ```
+
+Ключей арендаторов в файле нет: их задают переменные `BSPUSH_TENANT_0_KEY` и `BSPUSH_TENANT_1_KEY`
+(индекс — порядок `[[tenant]]` в файле, §6) или таблица арендаторов. Пустой ключ — отказ при старте
+([ADR-0006](adr/0006-require-signing-key.md)): значение, переписанное из примера, было бы
+общеизвестным ключом.
 
 Добавление первого `[[tenant]]` меняет разрешение арендатора для *всех* запросов: неявный `default`
 пропадает, запрос без совпавшего `clientId`/`Host` получает `4036` вместо тихого попадания в `default`

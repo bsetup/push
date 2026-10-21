@@ -339,10 +339,10 @@ func TestValidateWarns(t *testing.T) {
 
 // Пресеты из поставки обязаны проходить валидацию, когда ключ подписи задан:
 // они попадают в DEB-пакет и в документацию как готовые к употреблению. Файлы
-// TLS пресета cluster — файлы эксплуатанта: их подставляет окружение, как
-// подставил бы и он сам, — и только ему: остальным пресетам те же переменные
-// дописали бы TLS, которого в них нет, и проверялся бы уже не поставляемый
-// файл.
+// TLS и ключи арендаторов пресета cluster — данные эксплуатанта: их подставляет
+// окружение, как подставил бы и он сам, — и только ему: остальным пресетам те
+// же переменные дописали бы TLS, которого в них нет, и проверялся бы уже не
+// поставляемый файл.
 func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
 	cert, key := tlsPair(t)
 	for _, name := range []string{"standalone", "single", "cluster", "bitrix-env", "dev"} {
@@ -351,7 +351,8 @@ func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
 			require.NoErrorf(t, err, "пресет configs/%s.toml читается", name)
 			vars := []string{"BSPUSH_SECURITY_KEY", "supplied-by-operator"}
 			if name == "cluster" {
-				vars = append(vars, "BSPUSH_LISTENER_0_TLS_CERT_FILE", cert, "BSPUSH_LISTENER_0_TLS_KEY_FILE", key)
+				vars = append(vars, "BSPUSH_LISTENER_0_TLS_CERT_FILE", cert, "BSPUSH_LISTENER_0_TLS_KEY_FILE", key,
+					"BSPUSH_TENANT_0_KEY", "portal-a-key", "BSPUSH_TENANT_1_KEY", "portal-b-key")
 			}
 
 			cfg, _, err := Parse(src, env(vars...))
@@ -364,17 +365,29 @@ func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
 
 // Пресет — шаблон, а не готовая к запуску конфигурация: без ключа подписи он
 // обязан отклоняться. Плейсхолдер вместо пустого значения означал бы сервер,
-// поднятый с общеизвестным ключом (ADR-0006).
+// поднятый с общеизвестным ключом (ADR-0006). У cluster ключи — у арендаторов,
+// и отказ называет их (аудит П8-12: прежние «…-please-rotate» поднимали
+// кластер с ключами из документации).
 func TestShippedTemplatePresetsRefuseToStartWithoutKey(t *testing.T) {
-	for _, name := range []string{"standalone", "single", "bitrix-env"} {
+	for name, missing := range map[string]string{
+		"standalone": "security.key", "single": "security.key", "bitrix-env": "security.key",
+		"cluster": "tenant[0] (id = \"portal-a\"): key: ключ подписи пуст",
+	} {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := Load("../../configs/" + name + ".toml")
+			_, _, err := Parse(mustRead(t, "../../configs/"+name+".toml"), noEnv)
 
 			require.Errorf(t, err, "пресет configs/%s.toml без ключа обязан отклоняться", name)
-			assert.Containsf(t, err.Error(), "security.key",
+			assert.Containsf(t, err.Error(), missing,
 				"отказ обязан прямо называть недостающий ключ: %v", err)
 		})
 	}
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	src, err := os.ReadFile(path)
+	require.NoErrorf(t, err, "файл %s читается", path)
+	return src
 }
 
 // Пресет bitrix-env встаёт под существующие upstream'ы nginx, поэтому его

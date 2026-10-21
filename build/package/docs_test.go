@@ -38,7 +38,7 @@ func fencedBlocks(doc string) []string {
 	return blocks
 }
 
-// Документация цитирует юнит, logrotate и Dockerfile целиком. Цитата — копия,
+// Документация цитирует юнит, logrotate, Dockerfile и conffile целиком. Цитата — копия,
 // а копия расходится с оригиналом при первой же правке, поэтому совпадение
 // проверяется тестом, а не вниманием читающего.
 func TestDeploymentDocumentQuotesShippedFilesVerbatim(t *testing.T) {
@@ -48,6 +48,7 @@ func TestDeploymentDocumentQuotesShippedFilesVerbatim(t *testing.T) {
 		unitFilePath,
 		"logrotate/bsetup-pushd",
 		dockerfilePath,
+		"config/config.toml",
 	} {
 		body, err := os.ReadFile(path)
 		require.NoErrorf(t, err, "поставляемый файл %s", path)

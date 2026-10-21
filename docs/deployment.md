@@ -134,74 +134,65 @@ I2); окно — задержка шины, при здоровом Redis — �
 По умолчанию логи идут в stdout и уходят в journald (`journalctl -u bsetup-pushd`) — отдельный
 файловый каталог не используется, пока администратор сам не включит файловый sink в конфиге.
 
-### 2.2. Пример конфигурации
+### 2.2. Конфигурация
+
+Пакет ставит короткий `/etc/bsetup-pushd/config.toml` — ключ подписи и путь к базе, всё остальное
+берётся из умолчаний режима `standalone` ([configuration.md](configuration.md) §5):
 
 ```toml
-[server]
-mode = "standalone"
-instance_suffix = ""
-read_header_timeout = "5s"
-read_body_timeout = "30s"
-idle_timeout = "120s"
-max_header_bytes = 1048576
-max_buffer_bytes = 1048576
-shutdown_delay = "5s"
-shutdown_timeout = "30s"
-
-[[listener]]
-address = ":8000"
-routes  = ["sub", "pub", "rest", "stat"]
-
-[paths]
-sub   = "/bitrix/sub/"
-subws = "/bitrix/subws/"
-pub   = "/bitrix/pub/"
-rest  = "/bitrix/rest/"
-stat  = "/server-stat/"
+# /etc/bsetup-pushd/config.toml — конфигурация bsetup-pushd.
+#
+# Файл намеренно короткий: всё, что здесь не названо, берётся из умолчаний
+# режима standalone (docs/configuration.md) — подписка на 0.0.0.0:8080,
+# публикация, rest и статистика на 127.0.0.1:9010, история в SQLite. Пресеты
+# целиком — в /usr/share/bsetup-pushd/examples/; для топологии bitrix-env
+# скопируйте сюда bitrix-env.toml. Файл — conffile: апгрейд пакета его не
+# перезаписывает.
+#
+# Проверка без запуска: bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 
 [security]
-key             = "замени-на-длинный-случайный-секрет"
-algo            = "sha1"
-trusted_proxies = []
-test_key        = ""
+# Ключ подписи портала — pull.signature_key из .settings.php. Пустой — сервер
+# не стартует (ADR-0006). Вместо файла его можно задать переменной
+# BSPUSH_SECURITY_KEY или BX_PUSH_SECURITY_KEY в /etc/default/bsetup-pushd.
+key = ""
 
 [store]
-driver = "sqlite"
-dsn    = "/var/lib/bsetup-pushd/store.db"
-
-[bus]
-driver = "local"
-dsn    = ""
-
-[presence]
-driver = "memory"
-dsn    = ""
-
-[limits]
-max_payload              = 1048576
-max_messages_per_request = 100
-max_channels_per_request = 100
-max_conn_per_channel     = 100
-message_ttl              = "24h"
-channel_ttl              = "24h"
-online_ttl               = "120s"
-rate_limit_enabled       = false
-rate_limit_rps           = 0
-rate_limit_burst         = 0
-
-[log]
-level  = "info"
-format = "json"
-
-[observability]
-address       = "127.0.0.1:9090"   # /metrics, /healthz, /readyz — вне списка [[listener]], наружу не проксируется
-pprof_enabled = false
+dsn = "/var/lib/bsetup-pushd/store.db"
 ```
+
+Умолчания дают ту же пару слушателей, что пресет `standalone`: подписка (`sub`) на `0.0.0.0:8080`,
+публикация, `rest` и статистика (`pub`, `rest`, `stat`) на `127.0.0.1:9010` — доверенные маршруты
+наружу не открыты (раздел 5, NFR-21). Ключ подписи удобнее держать не в файле, а переменной
+`BSPUSH_SECURITY_KEY` (или `BX_PUSH_SECURITY_KEY`, раздел 6) в `/etc/default/bsetup-pushd`: файл
+остаётся нетронутым conffile, и апгрейд пакета вопросов не задаёт (§4.2). Пресеты целиком — в
+`/usr/share/bsetup-pushd/examples/` и в [configuration.md](configuration.md) §1–§4; пресет копируется
+на место conffile, а не правится рядом.
+
+Чаще всего к conffile дописывают слушателей — например, когда PHP-бэкенд портала стоит на другой
+машине и публикует по внутренней сети:
+
+```toml
+# фрагмент: слушатели, дописанные к conffile, — PHP-бэкенд на другой машине
+[[listener]]
+address = "0.0.0.0:8080"
+routes = ["sub"]
+
+# Внутренний адрес хоста, а не 0.0.0.0: маршрут публикации доверенный и снаружи
+# закрыт файрволом (раздел 5, NFR-21).
+[[listener]]
+address = "10.0.0.11:9010"
+routes = ["pub", "rest", "stat"]
+```
+
+Объявленные слушатели заменяют умолчание целиком, поэтому подписка названа здесь снова. Проверка
+без запуска — `bsetup-pushd config -config /etc/bsetup-pushd/config.toml` (§8.4): она печатает
+итоговые адреса после всех слоёв приоритета.
 
 `/healthz`, `/readyz` и `/metrics` обслуживаются отдельным адресом `[observability]`, а не одним из
 `[[listener]]`: маршруты `sub`/`pub`/`rest`/`stat` — это внешний контракт, а здоровье и метрики —
 эксплуатационная надстройка ([architecture.md §10](architecture.md)). По умолчанию адрес
-loopback-only, наружу через nginx не пробрасывается.
+`127.0.0.1:9090` — loopback, наружу через nginx не пробрасывается.
 
 ### 2.3. systemd-юнит
 
@@ -1010,10 +1001,11 @@ PHP и `bsetup-pushd`**, разойдясь — портал замолкает 
 `.settings.php` именно этого портала должен стоять ключ именно его арендатора:
 
 ```toml
+# фрагмент: арендатор портала А в конфигурации процесса
 [[tenant]]
 id      = "portal-a"
 hosts   = ["portal-a.example.com"]
-key     = "секрет-портала-a"
+key     = ""      # pull.signature_key портала А — переменной BSPUSH_TENANT_0_KEY, не в файле
 algo    = "sha1"
 enabled = true
 # client_id = "..."   # опционально — тогда арендатор определяется по query, а не по Host
