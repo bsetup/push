@@ -371,7 +371,7 @@ func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
 func TestShippedTemplatePresetsRefuseToStartWithoutKey(t *testing.T) {
 	for name, missing := range map[string]string{
 		"standalone": "security.key", "single": "security.key", "bitrix-env": "security.key",
-		"cluster": "tenant[0] (id = \"portal-a\"): key: ключ подписи пуст",
+		"cluster": "tenant[0] (id = \"portal-a\"): key: ключ подписи пуст — задайте key в файле или переменную BSPUSH_TENANT_0_KEY",
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := Parse(mustRead(t, "../../configs/"+name+".toml"), noEnv)

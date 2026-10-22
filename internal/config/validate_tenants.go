@@ -82,7 +82,12 @@ func (c Config) checkTenants(add reporter) {
 		if err := CheckTenantID(t.ID); err != nil {
 			add("%s: id = %q: %v (FR-43)", where, t.ID, err)
 		}
-		if err := CheckSigningKey(t.Key); err != nil {
+		if t.Key == "" {
+			// Пресет cluster ключей арендаторов не хранит вовсе — их задаёт
+			// окружение (ADR-0006, П8-12), и отказ называет переменную.
+			add("%s (id = %q): key: ключ подписи пуст — задайте key в файле или переменную %s: "+
+				"без ключа арендатор не сможет проверить ни одной подписи", where, t.ID, envName(fmt.Sprintf("tenant_%d", i), "key"))
+		} else if err := CheckSigningKey(t.Key); err != nil {
 			add("%s (id = %q): key: %v — арендатор не сможет проверить ни одной подписи", where, t.ID, err)
 		}
 		if t.Algo != "" && !oneOf(t.Algo, SignAlgos) {
