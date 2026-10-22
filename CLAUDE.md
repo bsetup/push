@@ -49,19 +49,21 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 | `make test` | Тесты с `-race -count=1 -shuffle=on` |
 | `make test/cover` | Тесты + HTML-отчёт покрытия |
 | `make test/backends` | Тесты против живых redis/mysql/postgres, пакеты по одному (нужны DSN в окружении: `TEST_REDIS_DSN` и далее) |
+| `make test/acceptance` | Стенд bitrix-env: nginx роли, `.deb` под systemd, PHP-форма, клиенты pull.js, остановка и апгрейд под трафиком (нужен Docker) |
+| `make bench/linux` | Linux-замеры в контейнерах: соединения, рассылка, медленные, волна докачки, доставка sqlite/redis |
 | `make test/load` | Нагрузочный сценарий WebSocket (NFR-23); `BSPUSH_LOAD_CONNS`, `BSPUSH_LOAD_TRANSPORT=tcp\|pipe` |
 | `make test/nginx` | nginx из `deployment.md` §5 и конфиг роли bitrix-env перед сервером: `nginx -t`, граница доверия, клиенты (Docker) |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` |
 | `make tidy` | `go mod tidy -v` |
-| `make audit` | `vet` + `lint` + `test` + `filesize` + `auditskips` + `trace` + `links` + `tidy -diff` — обязательно перед коммитом |
+| `make audit` | `vet` + `lint` + `test` + `filesize` + `auditskips` + `trace` + `links` + `mutate/check` + `tidy -diff` — обязательно перед коммитом |
 | `make links` | Ссылки документации без сети: файлы, якоря, домены внешних адресов |
 | `make test/quickstart` | Быстрый старт README как написан (порты 8080, 9010, 9090) |
 | `make test/compose` | compose из `deployment.md` §3: `config`, `up`, `/healthz`, публикация и доставка (Docker) |
 | `make trace` | Трассируемость: строка `02-audit.md` на каждый FR/NFR, названные тесты есть в `go test -list` |
 | `make fuzz` | Поиск по каждой фазз-цели `FUZZTIME` (умолчание `30s`); находка — в `testdata/fuzz` пакета |
 | `make vuln` | `govulncheck` (нужна сеть, в `audit` не входит; ночной прогон CI) |
-| `make mutate` | Мутационная проверка: `MUTANTS=core\|transport\|sabotage`, `IDS="C06 R01"` |
+| `make mutate` | Мутационная проверка: `MUTANTS=core\|transport\|sabotage`, `IDS="C06 R01"`; `make mutate/check` (в `audit`) — подмены всех наборов применимы к коду |
 | `make build/harness` | Собрать харнессы `test/` (тег `harness`) |
 | `make lint/workflows` | `actionlint` по `.github/workflows` |
 | `make ci-local` | Повторить job'ы CI на временных контейнерах (`scripts/ci-local.sh`) |

@@ -95,13 +95,14 @@ Makefile через `awk`).
 | `make auditskips` | `go run ./scripts/auditskips` — пропуски `t.Skip("шаг N: ID")` в тестах совпадают с таблицей «Тесты, ждущие своего шага» в `docs/plans/02-audit.md` (§5) |
 | `make trace` | `go run ./scripts/trace` — у каждого FR и NFR из `requirements.md` есть строка таблицы «Трассируемость требований» в `docs/plans/02-audit.md`, у строки — тест или иная проверка, и каждый названный тест существует по `go test -tags backends,load -list` (§5) |
 | `make links` | `go run ./scripts/links` — ссылки документации без сети: у относительной ссылки есть файл или каталог, у ссылки с якорем — заголовок с таким якорем (как его строит GitHub), внешний адрес — URL http(s) на домен из списка в скрипте; блоки кода не проверяются (§5) |
-| `make audit` | `vet` → `lint` → `test` → `filesize` → `auditskips` → `trace` → `links`, затем `go mod tidy -diff`; обязательное условие любого коммита (NFR-01) |
+| `make audit` | `vet` → `lint` → `test` → `filesize` → `auditskips` → `trace` → `links` → `mutate/check`, затем `go mod tidy -diff`; обязательное условие любого коммита (NFR-01) |
 | `make vuln` | `govulncheck ./...` через `go run` — известные уязвимости в достижимом коде, включая стандартную библиотеку закреплённого тулчейна; нужна сеть (база vuln.go.dev), поэтому в `audit` не входит и идёт ночным прогоном CI |
 | `make licenses` | `go install` закреплённого `go-licenses` в `bin/tools`, затем `go run ./scripts/licenses` — пересобрать `THIRD_PARTY_LICENSES` для `linux/amd64` и `linux/arm64`: лицензии, уведомления рядом с ними, ссылка на исходники MPL-2.0, лицензия стандартной библиотеки Go; лицензия вне разрешённых `dependencies.md` §7 — отказ. Нужна сеть; обязательна после любого изменения `go.mod` — иначе краснеет `TestThirdPartyLicensesCoverEveryModuleOfTheBuild` (§10) |
 | `make lint/workflows` | `actionlint` через `go run` по `.github/workflows/` (§11) |
 | `make build/harness` | `go build -tags harness ./test/...` — харнессы компилируются, чтобы не сгнить (§5) |
 | `make fuzz` | `bash scripts/fuzz.sh` — поиск по каждой фазз-цели `internal/` в течение `FUZZTIME` (умолчание `30s`); цели находит `go test -list`, находка останавливает прогон (§5). В `audit` не входит; ночной прогон CI — `FUZZTIME=60s` |
 | `make mutate` | `python3 -I scripts/mutate/mutate.py $(MUTANTS) $(IDS)` — мутационная проверка тестов на копии дерева (§5) |
+| `make mutate/check` | `python3 -I scripts/mutate/mutate.py --check` — без прогона тестов: каждая подмена всех наборов находится в коде ровно один раз; правка кода, на который нацелен мутант, без его переноса — отказ `make audit` (шаг 27: круг исправлений шага 26 так молча выключил X12 и X26) |
 | `make ci-local` | `bash scripts/ci-local.sh` — job'ы CI на этой машине, сервисы — временными контейнерами (§11) |
 | `make proto` | `buf generate` через `go run` — кодогенерация из `api/proto`, `protoc` в системе не нужен (§7) |
 | `make package/deb` | пакеты `.deb` для Debian 12 и 13, обе архитектуры, в `dist/` из бинарей `build/linux`; версия пакета выводится из `VERSION` (§10) |
@@ -615,6 +616,12 @@ RELEASE_TAG=v1.0.0 make release       # тегов версии на HEAD два
 `SHA256SUMS` ([ADR-0047](adr/0047-release-from-tag.md)). `THIRD_PARTY_LICENSES` в выпуск идёт из
 репозитория: его полноту держит `make audit`, а пересобирает `make licenses`. Самопроверку держат
 тесты `build/package/release_flow_test.go` на подменных `make`, `go` и `docker`.
+
+Выпуск собирается в обычном клоне, а не в связанном рабочем дереве `git worktree`: SBOM пишет
+`cyclonedx-gomod`, который читает репозиторий сам (go-git) и в рабочем дереве с `.git`-файлом вместо
+каталога отказывает «failed to determine version of main module: git: object not found» (приёмка
+шага 27). Архив OCI выпуска `make scan/oci` сканирует из каталога, расшаренного с Docker: trivy
+монтирует кеш и макет, а временный каталог macOS в виртуальную машину Docker не проброшен.
 
 ## 11. CI и его повтор на этой машине
 
