@@ -68,18 +68,10 @@ func (s *Store) Since(
 		// Ссылка в индексе переживает тело: сообщение могло протухнуть по
 		// собственному expiry раньше, чем до индекса дошёл сборщик мусора.
 		// Оригинал в этом месте получает от MGET null и молча пропускает
-		// запись — воспроизводим, но без молчания в случае порчи данных.
-		body, alive := bodies[mid]
-		if !alive {
-			continue
+		// запись — воспроизводим.
+		if msg, alive := bodies[mid]; alive {
+			out = append(out, msg)
 		}
-		var msg pb.OutgoingMessage
-		if err := proto.Unmarshal(body, &msg); err != nil {
-			s.log.Error("сообщение не декодируется и пропущено в докачке",
-				slog.String("tenant", tenant), slog.String("mid", mid), slog.Any("error", err))
-			continue
-		}
-		out = append(out, &msg)
 	}
 	return out, nil
 }
@@ -116,7 +108,10 @@ func (s *Store) refs(ctx context.Context, tenant string, k indexKey, cursor stri
 //
 // Живость судят часы драйвера, а не СУБД: правило одно на все драйверы порта,
 // а сравнивать со временем сервера означало бы двое часов на одно решение.
-func (s *Store) bodies(ctx context.Context, tenant string, ids []string) (map[string][]byte, error) {
+// Тело декодируется прямо из буфера драйвера (sql.RawBytes), без копии на
+// сообщение: докачку волны переподключений Since читает на каждого клиента
+// разом (Linux-замеры шага 27). Порча данных не молчит — запись в журнал.
+func (s *Store) bodies(ctx context.Context, tenant string, ids []string) (map[string]*pb.OutgoingMessage, error) {
 	args := make([]any, 0, len(ids)+2)
 	args = append(args, tenant, s.now().Unix())
 	seen := make(map[string]bool, len(ids))
@@ -137,16 +132,22 @@ func (s *Store) bodies(ctx context.Context, tenant string, ids []string) (map[st
 	}
 	defer func() { _ = rows.Close() }()
 
-	out := make(map[string][]byte, len(seen))
+	out := make(map[string]*pb.OutgoingMessage, len(seen))
 	for rows.Next() {
 		var (
 			mid  string
-			body []byte
+			body sql.RawBytes
 		)
 		if err := rows.Scan(&mid, &body); err != nil {
 			return nil, fmt.Errorf("чтение сообщений арендатора %q: %w", tenant, err)
 		}
-		out[mid] = body
+		var msg pb.OutgoingMessage
+		if err := proto.Unmarshal(body, &msg); err != nil {
+			s.log.Error("сообщение не декодируется и пропущено в докачке",
+				slog.String("tenant", tenant), slog.String("mid", mid), slog.Any("error", err))
+			continue
+		}
+		out[mid] = &msg
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("чтение сообщений арендатора %q: %w", tenant, err)

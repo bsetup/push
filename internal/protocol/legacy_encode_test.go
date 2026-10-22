@@ -215,3 +215,28 @@ func TestEncodeLegacyTagAndTimeComeFromDeliveryMoment(t *testing.T) {
 		assert.Falsef(t, at.Before(before), "нулевое значение Now означает системные часы, а не нулевое время")
 	})
 }
+
+// Докачка — кадр из сотни сообщений на каждого переподключившегося клиента,
+// и волна в десять тысяч переподключений после перезапуска кодирует их
+// одновременно (стенд Linux-замеров шага 27). Кадр обязан собираться одним
+// выделением памяти точного размера: рост среза удвоением и копии string ↔
+// []byte утраивали память волны.
+func TestEncodeBytesAllocatesTheStreamOnce(t *testing.T) {
+	msgs := make([]LegacyMessage, 100)
+	for i := range msgs {
+		id, err := NewMessageID(time.Unix(1785874935, 0), uint64(i+1))
+		require.NoError(t, err)
+		msgs[i] = LegacyMessage{ID: id, Body: `{"module_id":"im","command":"message","params":{"text":"` + strings.Repeat("x", 1000) + `"}}`}
+	}
+	enc := LegacyEncoder{Now: fixedClock(labDelivery)}
+	want := enc.Encode(msgs...)
+
+	var got []byte
+	allocs := testing.AllocsPerRun(20, func() { got = enc.EncodeBytes(msgs...) })
+
+	assert.Equalf(t, want, string(got), "EncodeBytes обязан давать те же байты, что Encode")
+	assert.Equalf(t, 1.0, allocs, "поток из %d сообщений (%d байт) обязан собираться одним выделением, выделений %.0f",
+		len(msgs), len(got), allocs)
+	assert.Equalf(t, len(got), cap(got), "срез потока обязан быть точного размера, без запаса роста: длина %d, ёмкость %d",
+		len(got), cap(got))
+}

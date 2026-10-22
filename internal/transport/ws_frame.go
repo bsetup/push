@@ -127,7 +127,7 @@ func (w *wsSession) legacyReply(resp *pb.Response) []byte {
 		return nil
 	}
 	stream, _ := legacyStream(msgs, w.rq.log)
-	return []byte(stream)
+	return stream
 }
 
 // protoSize — размер ответа в кадре.

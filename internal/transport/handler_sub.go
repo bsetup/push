@@ -180,13 +180,13 @@ func (s *Server) writeBatch(w http.ResponseWriter, rq *request, msgs []*pb.Outgo
 func (s *Server) writeLegacy(w http.ResponseWriter, rq *request, msgs []*pb.OutgoingMessage) {
 	stream, last := legacyStream(msgs, rq.log)
 	setLastMessageID(w.Header(), last)
-	writeText(w, http.StatusOK, stream)
+	writeTextBytes(w, http.StatusOK, stream)
 }
 
 // legacyStream собирает легаси-текстовый поток и наибольший разобранный
 // идентификатор — курсор следующего запроса. Общий для обоих транспортов:
 // WebSocket отдаёт тем же потоком, только кадром, а не телом ответа.
-func legacyStream(msgs []*pb.OutgoingMessage, log *slog.Logger) (string, protocol.MessageID) {
+func legacyStream(msgs []*pb.OutgoingMessage, log *slog.Logger) ([]byte, protocol.MessageID) {
 	stream := make([]protocol.LegacyMessage, 0, len(msgs))
 
 	var last protocol.MessageID
@@ -203,7 +203,7 @@ func legacyStream(msgs []*pb.OutgoingMessage, log *slog.Logger) (string, protoco
 			last = id
 		}
 	}
-	return protocol.LegacyEncoder{}.Encode(stream...), last
+	return protocol.LegacyEncoder{}.EncodeBytes(stream...), last
 }
 
 // lastMessageID — курсор следующего запроса: наибольший разобранный

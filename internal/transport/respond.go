@@ -48,12 +48,18 @@ const (
 // writeText отдаёт текстовый ответ. Заголовки ставятся до WriteHeader: после
 // него запись в http.Header уже ни на что не влияет.
 func writeText(w http.ResponseWriter, status int, body string) {
+	writeTextBytes(w, status, []byte(body))
+}
+
+// writeTextBytes — writeText для тела, которое уже собрано срезом байт:
+// поток легаси-ответа отдаётся без копии в string и обратно.
+func writeTextBytes(w http.ResponseWriter, status int, body []byte) {
 	h := w.Header()
 	h.Set(headerContentType, contentTypeText)
 	h.Set(headerAllowOrigin, allowOriginAny)
 	w.WriteHeader(status)
-	if body != "" {
-		_, _ = w.Write([]byte(body))
+	if len(body) > 0 {
+		_, _ = w.Write(body)
 	}
 }
 

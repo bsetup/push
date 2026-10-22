@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -57,29 +58,65 @@ type LegacyEncoder struct {
 // обрамления. Тело подставляется побайтово, без экранирования: единственная
 // операция над ним — копирование в шаблон
 // ([ADR-0017](../../docs/adr/0017-legacy-text-raw-body.md)).
-func (e LegacyEncoder) Encode(msgs ...LegacyMessage) string {
-	var out []byte
+func (e LegacyEncoder) Encode(msgs ...LegacyMessage) string { return string(e.EncodeBytes(msgs...)) }
+
+// EncodeBytes — тот же поток срезом байт, собранный одним выделением памяти
+// точного размера. Докачка по курсору — до сотни сообщений на каждого
+// переподключившегося клиента, и волна переподключений после перезапуска
+// кодирует их одновременно: рост среза удвоением и копии string ↔ []byte
+// утраивали её память (Linux-замеры шага 27).
+func (e LegacyEncoder) EncodeBytes(msgs ...LegacyMessage) []byte {
+	size := 0
+	for _, m := range msgs {
+		size += legacySize(m)
+	}
+	out := make([]byte, 0, size)
 	for _, m := range msgs {
 		out = e.Append(out, m)
 	}
-	return string(out)
+	return out
 }
 
-// Append дописывает к dst кадр одного сообщения.
+// Части шаблона кадра (docs/compatibility.md §6.1) в порядке записи; по ним же
+// legacySize считает размер кадра.
+const (
+	legacyID      = `{"id":`
+	legacyMID     = `,"mid":"`
+	legacyChannel = `","channel":"-","tag":"`
+	legacyTime    = `","time":"`
+	legacyText    = `","text":`
+	legacyClose   = `}`
+	// legacyTimeLen — длина поля time: http.TimeFormat пишется фиксированной
+	// ширины, день — всегда двумя цифрами.
+	legacyTimeLen = len(http.TimeFormat)
+)
+
+// legacySize — размер кадра сообщения: шаблон, десятичная запись счётчика,
+// 26 цифр mid, три цифры tag, время и тело. Для момента отдачи раньше
+// 1970-01-01 00:00:00.100 tag короче трёх цифр, и размер — верхняя граница.
+func legacySize(m LegacyMessage) int {
+	var digits [20]byte
+	return len(LegacyBegin) + len(legacyID) + len(strconv.AppendUint(digits[:0], m.ID.Counter(), 10)) +
+		len(legacyMID) + 2*midBytes + len(legacyChannel) + legacyTagDigits + len(legacyTime) + legacyTimeLen +
+		len(legacyText) + len(m.Body) + len(legacyClose) + len(LegacyEnd)
+}
+
+// Append дописывает к dst кадр одного сообщения, не выделяя памяти сверх роста
+// самого dst.
 func (e LegacyEncoder) Append(dst []byte, m LegacyMessage) []byte {
 	at := e.now()
 	dst = append(dst, LegacyBegin...)
-	dst = append(dst, `{"id":`...)
+	dst = append(dst, legacyID...)
 	dst = strconv.AppendUint(dst, m.ID.Counter(), 10)
-	dst = append(dst, `,"mid":"`...)
-	dst = append(dst, m.ID.String()...)
-	dst = append(dst, `","channel":"-","tag":"`...)
-	dst = append(dst, legacyTag(at)...)
-	dst = append(dst, `","time":"`...)
+	dst = append(dst, legacyMID...)
+	dst = hex.AppendEncode(dst, m.ID[:])
+	dst = append(dst, legacyChannel...)
+	dst = appendLegacyTag(dst, at)
+	dst = append(dst, legacyTime...)
 	dst = at.UTC().AppendFormat(dst, http.TimeFormat)
-	dst = append(dst, `","text":`...)
+	dst = append(dst, legacyText...)
 	dst = append(dst, m.Body...)
-	dst = append(dst, `}`...)
+	dst = append(dst, legacyClose...)
 	return append(dst, LegacyEnd...)
 }
 
@@ -97,13 +134,15 @@ func (e LegacyEncoder) now() time.Time {
 	return e.Now()
 }
 
-// legacyTag воспроизводит Date.now().toString().substring(length-3) оригинала.
-func legacyTag(at time.Time) string {
-	ms := strconv.FormatInt(at.UnixMilli(), 10)
-	if len(ms) <= legacyTagDigits {
-		return ms
+// appendLegacyTag воспроизводит Date.now().toString().substring(length-3)
+// оригинала.
+func appendLegacyTag(dst []byte, at time.Time) []byte {
+	var buf [20]byte
+	ms := strconv.AppendInt(buf[:0], at.UnixMilli(), 10)
+	if len(ms) > legacyTagDigits {
+		ms = ms[len(ms)-legacyTagDigits:]
 	}
-	return ms[len(ms)-legacyTagDigits:]
+	return append(dst, ms...)
 }
 
 // DecodeLegacy разбирает легаси-поток на кадры. Разбор идёт по шаблону, а не

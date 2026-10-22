@@ -66,18 +66,10 @@ func (s *Store) Since(
 		// Ссылка в индексе переживает тело: сообщение могло протухнуть по
 		// собственному expiry раньше, чем до индекса дошёл сборщик мусора.
 		// Оригинал в этом месте получает от MGET null и молча пропускает
-		// запись — воспроизводим, но без молчания в случае порчи данных.
-		body, alive := bodies[mid]
-		if !alive {
-			continue
+		// запись — воспроизводим.
+		if msg, alive := bodies[mid]; alive {
+			out = append(out, msg)
 		}
-		var msg pb.OutgoingMessage
-		if err := proto.Unmarshal(body, &msg); err != nil {
-			s.log.Error("сообщение не декодируется и пропущено в докачке",
-				slog.String("tenant", tenant), slog.String("mid", mid), slog.Any("error", err))
-			continue
-		}
-		out = append(out, &msg)
 	}
 	return out, nil
 }
@@ -110,8 +102,11 @@ func (s *Store) refs(ctx context.Context, tenant string, k indexKey, cursor stri
 
 // bodies достаёт живые тела одним запросом по уникальным идентификаторам:
 // повторы в списке — это одно и то же сообщение, адресованное нескольким
-// каналам подписки, и второй раз читать его из базы незачем.
-func (s *Store) bodies(ctx context.Context, tenant string, ids []string) (map[string][]byte, error) {
+// каналам подписки, и второй раз читать его из базы незачем. Тело
+// декодируется прямо из буфера драйвера (sql.RawBytes), без копии на
+// сообщение: докачка волны переподключений читает его на каждого клиента
+// разом (Linux-замеры шага 27). Порча данных не молчит — запись в журнал.
+func (s *Store) bodies(ctx context.Context, tenant string, ids []string) (map[string]*pb.OutgoingMessage, error) {
 	args := make([]any, 0, len(ids)+2)
 	args = append(args, tenant, s.now().Unix())
 	seen := make(map[string]bool, len(ids))
@@ -132,16 +127,22 @@ func (s *Store) bodies(ctx context.Context, tenant string, ids []string) (map[st
 	}
 	defer func() { _ = rows.Close() }()
 
-	out := make(map[string][]byte, len(seen))
+	out := make(map[string]*pb.OutgoingMessage, len(seen))
 	for rows.Next() {
 		var (
 			mid  string
-			body []byte
+			body sql.RawBytes
 		)
 		if err := rows.Scan(&mid, &body); err != nil {
 			return nil, fmt.Errorf("чтение сообщений арендатора %q: %w", tenant, err)
 		}
-		out[mid] = body
+		var msg pb.OutgoingMessage
+		if err := proto.Unmarshal(body, &msg); err != nil {
+			s.log.Error("сообщение не декодируется и пропущено в докачке",
+				slog.String("tenant", tenant), slog.String("mid", mid), slog.Any("error", err))
+			continue
+		}
+		out[mid] = &msg
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("чтение сообщений арендатора %q: %w", tenant, err)
