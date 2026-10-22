@@ -108,6 +108,24 @@ jobs:
       - name: make scan/oci
         run: make scan/oci
 
+  # Стенд приёмки (шаг 27): машина bitrix-env без живого портала — пакет
+  # .deb под systemd на пресете bitrix-env (docs/deployment.md §7), nginx роли
+  # push-server с upstream'ами на hostname push-сервера, векторы smoke.py и
+  # binary_mode.py стенда оригинала, издатель PHP-формой и клиенты pull.js;
+  # под их трафиком — мягкая остановка и апгрейд пакета. Единственная сквозная
+  # проверка связки, на которой стоит замена; проект compose снимается с
+  # томами при любом исходе (test/acceptance/stand/run.sh).
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26.10"
+      - name: make test/acceptance
+        run: make test/acceptance
+
   backends:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

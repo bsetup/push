@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# run.sh — стенд приёмки релиз-кандидата (шаг 27, test/acceptance/CHECKLIST.md
+# раздел Б): машина bitrix-env без живого портала. Его зовёт make
+# test/acceptance (job acceptance в CI).
+#
+#   test/acceptance/stand/run.sh old.deb new.deb версия-old версия-new
+#
+# Пакеты — одной архитектуры (Docker этой машины) для Debian 12; new старше
+# old, версии — то, что печатает bsetup-pushd version. Сценарий:
+#
+#   1. пакет old ставится в debian:12 под systemd без сети, сервис заводится
+#      по docs/deployment.md §7: пресет bitrix-env на место conffile, ключ и
+#      WS_HOST — адрес контейнера в сети стенда — в /etc/default;
+#   2. nginx роли push-server bitrix-env (фикстура test/nginx/bitrix-env*.conf)
+#      с upstream'ами на hostname push-сервера, а не на 127.0.0.1;
+#   3. векторы smoke.py и binary_mode.py стенда оригинала через nginx —
+#      дословные копии (vectors/, sha256 ниже), имена стенда те же;
+#   4. обходы «..» к доверенной публикации, мобильные порты, /server-stat/;
+#   5. формы хита PHP (харнесс test/acceptance/bitrix php);
+#   6. клиенты pull.js под непрерывными публикациями PHP-формой (bitrix
+#      traffic), и под этим трафиком — мягкая остановка и старт, затем апгрейд
+#      пакета до new: ни одно принятое сообщение не потеряно, mid не идёт назад.
+#
+# Векторы: vectors/smoke.py sha256 0250b8eb…8d9b, vectors/binary_mode.py
+# f6eaf934…4d8b98 — копии скриптов стенда оригинала.
+#
+# Проект compose — ${BSPUSH_CI_PREFIX:-bspush-acceptance}-stand; снимается с
+# томами при любом исходе. Каждая проверка печатает OK или FAIL, любой FAIL —
+# код выхода 1.
+set -euo pipefail
+
+old=${1:?путь к .deb предыдущей версии}
+new=${2:?путь к .deb новой версии}
+old_version=${3:?версия old}
+new_version=${4:?версия new}
+for f in "$old" "$new"; do
+  [ -f "$f" ] || { echo "нет файла пакета: $f" >&2; exit 2; }
+done
+
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../../.." && pwd)
+project="${BSPUSH_CI_PREFIX:-bspush-acceptance}-stand"
+base12=debian:12@sha256:2c037a04925515fdd6ea85ea14a682d0e79931f5e9f5d07b6dbfc6ba12f9e858
+key=acceptance-stand-signature-key-0123456789
+work=$(mktemp -d)
+failures=0
+
+compose() { docker compose -p "$project" -f "$here/compose.yaml" "$@"; }
+down() { compose down -v --remove-orphans >/dev/null 2>&1 || true; }
+cleanup() { down; rm -rf "$work"; }
+trap cleanup EXIT
+
+ok()   { echo "OK   $1"; }
+fail() { echo "FAIL $1"; failures=$((failures + 1)); }
+on()   { local s=$1; shift; docker exec "$(compose ps -q "$s")" sh -c "$*"; }
+check() { # check <описание> <сервис> <команда…>: OK, если команда в контейнере успешна
+  local what=$1 svc=$2; shift 2
+  if on "$svc" "$*" >/dev/null 2>&1; then ok "$what"; else fail "$what"; fi
+}
+eventually() { # eventually <секунды> <сервис> <команда…>
+  local deadline=$((SECONDS + $1)) svc=$2; shift 2
+  until on "$svc" "$*" >/dev/null 2>&1; do
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 0.5
+  done
+}
+
+echo "== сборка: харнесс, образы стенда"
+arch=$(docker version --format '{{.Server.Arch}}')
+(cd "$root" && GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -tags harness -trimpath -o "$work/bitrix" ./test/acceptance/bitrix)
+docker build -q -t bspush-systemd:debian12 --build-arg BASE="$base12" -f "$here/../systemd.Dockerfile" "$here/.." >/dev/null
+docker build -q -t bspush-stand-client:debian12 --build-arg BASE="$base12" -f "$here/client.Dockerfile" "$here" >/dev/null
+down
+compose up -d --quiet-pull >/dev/null
+push=$(compose ps -q push) nginx=$(compose ps -q nginx) client=$(compose ps -q client)
+docker cp "$old" "$push:/old.deb"
+docker cp "$new" "$push:/new.deb"
+eventually 60 push 'systemctl is-system-running 2>/dev/null | grep -Eq "running|degraded"' || true
+
+echo "== замена по deployment.md §7: пакет, пресет bitrix-env, ключ и WS_HOST"
+check "dpkg -i без сети" push "DEBIAN_FRONTEND=noninteractive dpkg -i /old.deb </dev/null"
+check "сервис не включён и не запущен (ADR-0031)" push '! systemctl is-enabled bsetup-pushd && ! systemctl is-active bsetup-pushd'
+on push 'cp /usr/share/bsetup-pushd/examples/bitrix-env.toml /etc/bsetup-pushd/config.toml'
+ws_host=$(on push 'hostname -I' | awk '{print $1}')
+case "$ws_host" in 127.*|"") fail "WS_HOST стенда — не loopback: «$ws_host»" ;; *) ok "WS_HOST стенда — адрес сети стенда $ws_host" ;; esac
+on push "printf 'BX_PUSH_SECURITY_KEY=%s\n' '$key' >> /etc/default/bsetup-pushd"
+for i in 0 1 2 3 4 5 6 7; do
+  port=$((i < 6 ? 8010 + i : 9010 + i - 6))
+  on push "echo BSPUSH_LISTENER_${i}_ADDRESS=$ws_host:$port >> /etc/default/bsetup-pushd"
+done
+# Проверка без запуска (§7, шаг 1) — с окружением юнита: ключ живёт в
+# /etc/default, и без него config законно отказывает.
+check "config с окружением юнита: восемь слушателей на WS_HOST" push \
+  "set -a; . /etc/default/bsetup-pushd; set +a; bsetup-pushd config -config /etc/bsetup-pushd/config.toml | grep -c '^listener\[[0-7]\]: $ws_host:' | grep -qx 8"
+check "systemctl enable --now" push 'systemctl enable --now bsetup-pushd'
+if eventually 30 push 'curl -sf -m 2 http://127.0.0.1:9090/readyz'; then ok "/readyz — хранилище SQLite доступно"; else fail "/readyz"; fi
+for port in 8010 8011 8012 8013 8014 8015 9010 9011; do
+  check "слушатель $ws_host:$port отвечает из сети стенда" client "curl -s -o /dev/null -m 2 http://push.bitrix.test:$port/"
+done
+check "на 127.0.0.1:8010 слушателя нет — он на WS_HOST" push '! curl -s -o /dev/null -m 2 http://127.0.0.1:8010/'
+check "bsetup-pushd version — $old_version" push "test \"\$(bsetup-pushd version)\" = '$old_version'"
+
+echo "== nginx роли push-server bitrix-env, upstream — hostname push-сервера"
+sed -E 's/^( +server )127\.0\.0\.1:([0-9]+);$/\1push.bitrix.test:\2;/' "$root/test/nginx/bitrix-env.conf" > "$work/bitrix-env.conf"
+[ "$(grep -c 'server push.bitrix.test:' "$work/bitrix-env.conf")" = 8 ] && ! grep -q 'server 127\.0\.0\.1:' "$work/bitrix-env.conf" &&
+  ok "восемь upstream-серверов — push.bitrix.test, loopback не осталось" || fail "подстановка upstream'ов фикстуры"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=portal.bitrix.test \
+  -keyout "$work/tls.key" -out "$work/tls.crt" >/dev/null 2>&1
+on nginx 'mkdir -p /etc/nginx/bx/conf /etc/nginx/tls'
+docker cp "$here/nginx.conf" "$nginx:/etc/nginx/nginx.conf"
+docker cp "$work/bitrix-env.conf" "$nginx:/etc/nginx/bitrix-env.conf"
+docker cp "$root/test/nginx/bitrix-env-im_subscrider.conf" "$nginx:/etc/nginx/bx/conf/im_subscrider.conf"
+docker cp "$work/tls.crt" "$nginx:/etc/nginx/tls/portal.example.com.crt"
+docker cp "$work/tls.key" "$nginx:/etc/nginx/tls/portal.example.com.key"
+check "push.bitrix.test разрешается в nginx не в loopback" nginx "getent hosts push.bitrix.test | grep -q '^$ws_host '"
+check "nginx -t" nginx 'nginx -t'
+on nginx 'nginx'
+
+echo "== клиент стенда: векторы оригинала, обходы, мобильные порты"
+docker cp "$work/bitrix" "$client:/opt/bitrix"
+docker cp "$here/vectors" "$client:/x"
+on client "mkdir -p /cfg && printf '{\"security\":{\"key\":\"%s\"}}' '$key' > /cfg/sub-8010.json"
+source "$here/checks.sh"
+vectors
+bypass
+mobile
+
+echo "== формы хита PHP: [100+50], [60+60], текстовый путь, channelStats"
+if on client "/opt/bitrix php -key $key"; then ok "формы хита PHP доставлены каждому получателю"; else fail "формы хита PHP"; fi
+
+echo "== трафик pull.js и PHP: мягкая остановка и апгрейд пакета под ним"
+traffic
+check "/server-stat/ через 8895 — одна запись процесса, версия $new_version" client \
+  "curl -sf http://nginx:8895/server-stat/ | python3 -c 'import json,sys; s=json.load(sys.stdin); assert len(s)==1 and s[0][\"version\"]==\"$new_version\"'"
+check "в журнале сервиса нет записей уровня ERROR" push \
+  "! journalctl -u bsetup-pushd -o cat --no-pager | grep -q '\"level\":\"ERROR\"'"
+
+echo "== итог стенда: $failures проверок не прошло"
+[ "$failures" -eq 0 ]

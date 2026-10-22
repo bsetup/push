@@ -166,7 +166,7 @@ run_job() {
 }
 
 jobs=("$@")
-[ ${#jobs[@]} -gt 0 ] || jobs=(audit nginx compose backends deb image)
+[ ${#jobs[@]} -gt 0 ] || jobs=(audit nginx compose backends deb image acceptance)
 for j in "${jobs[@]}"; do
   case "$j" in
     nightly:*) run_job .github/workflows/nightly.yml "${j#nightly:}" ;;

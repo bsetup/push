@@ -1,0 +1,44 @@
+# Стенд приёмки релиз-кандидата (шаг 27): машина bitrix-env без живого портала.
+# Поднимает и наполняет его test/acceptance/stand/run.sh (make test/acceptance);
+# образы push и client собирает он же, compose их только запускает.
+#
+#   push   — debian:12 под systemd: пакет .deb ставится и обновляется dpkg, сервис
+#            заводится по docs/deployment.md §7 на пресете bitrix-env;
+#   nginx  — конфиг роли push-server bitrix-env (test/nginx/bitrix-env*.conf) с
+#            upstream'ами на hostname push-сервера, который разрешается в адрес
+#            сети стенда, а не в loopback, — как rtc_upstream роли
+#            (hostname|default(inventory_hostname));
+#   client — портал: издатель PHP-формы, клиенты pull.js и векторы smoke.py,
+#            binary_mode.py под именами стенда оригинала (nginx, push-sub).
+#
+# Сеть внутренняя: пакет ставится без сети (NFR-28), наружу стенд не ходит.
+networks:
+  stand:
+    internal: true
+
+services:
+  push:
+    image: bspush-systemd:debian12
+    hostname: push
+    privileged: true
+    cgroup: host
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    networks:
+      stand:
+        aliases: [push.bitrix.test, push-sub]
+
+  nginx:
+    image: ${BSPUSH_NGINX_IMAGE:-nginx:1.26-alpine}
+    # nginx запускает run.sh, когда конфиг на месте и push-сервер поднят.
+    command: ["sleep", "1000000"]
+    init: true
+    networks:
+      stand:
+        aliases: [nginx, portal.bitrix.test]
+
+  client:
+    image: bspush-stand-client:debian12
+    command: ["sleep", "1000000"]
+    init: true
+    networks: [stand]

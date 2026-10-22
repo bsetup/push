@@ -1,0 +1,209 @@
+//go:build harness
+
+package main
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/sha1" //nolint:gosec // G505: HMAC-SHA1 — алгоритм подписи протокола Bitrix (FR-04)
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"bsetup-push/internal/protocol/pb"
+)
+
+// Значения по умолчанию модуля pull (default_option.php:27, 38-40).
+const (
+	maxChannelsPerRequest = 100     // limit_max_channels_per_request
+	maxMessagesPerRequest = 100     // limit_max_messages_per_request
+	maxPayload            = 1048576 // limit_max_payload
+	commandPerHit         = 100     // nginx_command_per_hit
+)
+
+// event — событие модуля: каналы получателей и тело, как его собирает
+// convertMessage (module_id, command, params, extra).
+type event struct {
+	channels []string // приватные идентификаторы, 32 hex-символа
+	id       string   // метка события в params.id — по ней считается доставка
+	expiry   uint32
+}
+
+func (e event) body() string {
+	b, _ := json.Marshal(map[string]any{
+		"module_id": "accept",
+		"command":   "hit",
+		"params":    map[string]string{"id": e.id},
+		"extra":     map[string]any{"server_time_unix": time.Now().Unix(), "revision_web": 19},
+	})
+	return string(b)
+}
+
+// php — издатель портала: свой keep-alive, как воркер PHP с HttpClient.
+type php struct {
+	o      options
+	client *http.Client
+}
+
+func newPHP(o options) *php {
+	return &php{o: o, client: &http.Client{Timeout: 10 * time.Second}}
+}
+
+// requests — ProtobufTransport::convertMessages и createRequests: событие
+// режется на сообщения по maxChannelsPerRequest получателей, сообщения хита
+// складываются в Request, пока не кончится место (maxPayload − 200) или число
+// (maxMessagesPerRequest). Счётчик размера модуль не сбрасывает при новом
+// Request — так и здесь (protobuftransport.php:297-330).
+func requests(events []event) []*pb.Request {
+	var msgs []*pb.IncomingMessage
+	for _, e := range events {
+		body := e.body()
+		var receivers []*pb.Receiver
+		flush := func() {
+			msgs = append(msgs, &pb.IncomingMessage{Receivers: receivers, Expiry: e.expiry, Body: body, Type: "accept_hit"})
+			receivers = nil
+		}
+		for _, ch := range e.channels {
+			id, _ := hex.DecodeString(ch)
+			receivers = append(receivers, &pb.Receiver{IsPrivate: true, Id: id})
+			if len(receivers) == maxChannelsPerRequest {
+				flush()
+			}
+		}
+		if len(receivers) > 0 {
+			flush()
+		}
+	}
+
+	var out []*pb.Request
+	var batch []*pb.IncomingMessage
+	size := 0
+	finalize := func() {
+		out = append(out, &pb.Request{Command: &pb.Request_IncomingMessages{
+			IncomingMessages: &pb.IncomingMessagesRequest{Messages: batch}}})
+		batch = nil
+	}
+	for _, m := range msgs {
+		n := proto.Size(m)
+		if size+n >= maxPayload-200 || len(batch) >= maxMessagesPerRequest {
+			finalize()
+			n = 0
+		}
+		batch = append(batch, m)
+		size += n
+	}
+	if len(batch) > 0 {
+		finalize()
+	}
+	return out
+}
+
+// sendProtobuf — sendMessages: Request на RequestBatch, батч — своим POST.
+// Возвращает по каждому Request, принят ли он (200), и его сообщения.
+func (p *php) sendProtobuf(events []event) ([]bool, []*pb.Request, error) {
+	reqs := requests(events)
+	accepted := make([]bool, len(reqs))
+	target := p.o.publish + "?binaryMode=true&hostname=" + url.QueryEscape(p.o.hostname)
+	for i, r := range reqs {
+		raw, err := proto.Marshal(&pb.RequestBatch{Requests: []*pb.Request{r}})
+		if err != nil {
+			return nil, nil, err
+		}
+		status, _, err := p.post(target, raw, nil)
+		accepted[i] = err == nil && status == http.StatusOK
+	}
+	return accepted, reqs, nil
+}
+
+// sendText — CPullChannel::Send массивом каналов: группы по commandPerHit,
+// каждая — SendCommand: POST с CHANNEL_ID через «/» (http_build_query
+// RFC3986 кодирует его в %2F) и заголовком Message-Expiry. Возвращает группы и
+// принята ли каждая.
+func (p *php) sendText(e event) ([][]string, []bool) {
+	var groups [][]string
+	for i := 0; i < len(e.channels); i += commandPerHit {
+		groups = append(groups, e.channels[i:min(i+commandPerHit, len(e.channels))])
+	}
+	accepted := make([]bool, len(groups))
+	header := http.Header{"Message-Expiry": {strconv.FormatUint(uint64(e.expiry), 10)}}
+	for i, g := range groups {
+		target := p.o.publish + "?CHANNEL_ID=" + url.QueryEscape(strings.Join(g, "/"))
+		status, _, err := p.post(target, []byte(e.body()), header)
+		accepted[i] = err == nil && status == http.StatusOK
+	}
+	return groups, accepted
+}
+
+// online — ProtobufTransport::getOnlineChannels: channelStats пачками,
+// ответ — ResponseBatch, онлайн — по isOnline.
+func (p *php) online(channels []string) (map[string]bool, error) {
+	var list []*pb.ChannelId
+	for _, ch := range channels {
+		id, _ := hex.DecodeString(ch)
+		list = append(list, &pb.ChannelId{Id: id, IsPrivate: true})
+	}
+	out := map[string]bool{}
+	target := p.o.publish + "?binaryMode=true&hostname=" + url.QueryEscape(p.o.hostname)
+	for i := 0; i < len(list); i += maxChannelsPerRequest - 1 {
+		part := list[i:min(i+maxChannelsPerRequest-1, len(list))]
+		raw, _ := proto.Marshal(&pb.RequestBatch{Requests: []*pb.Request{{
+			Command: &pb.Request_ChannelStats{ChannelStats: &pb.ChannelStatsRequest{Channels: part}}}}})
+		status, body, err := p.post(target, raw, nil)
+		if err != nil || status != http.StatusOK {
+			return nil, fmt.Errorf("channelStats: статус %d, %v: %q", status, err, body)
+		}
+		var batch pb.ResponseBatch
+		if err := proto.Unmarshal(body, &batch); err != nil || len(batch.GetResponses()) == 0 {
+			return nil, fmt.Errorf("channelStats: ответ не ResponseBatch: %v", err)
+		}
+		for _, st := range batch.GetResponses()[0].GetChannelStats().GetChannels() {
+			if st.GetIsOnline() {
+				out[hex.EncodeToString(st.GetId())] = true
+			}
+		}
+	}
+	return out, nil
+}
+
+func (p *php) post(target string, body []byte, header http.Header) (int, []byte, error) {
+	req, err := http.NewRequest(http.MethodPost, target, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	for k, v := range header {
+		req.Header[k] = v
+	}
+	res, err := p.client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	raw, err := io.ReadAll(res.Body)
+	return res.StatusCode, raw, err
+}
+
+// signed — CHANNEL_ID подписки: «приватный.подпись» (HMAC-SHA1 ключа портала).
+func signed(key, ch string) string {
+	mac := hmac.New(sha1.New, []byte(key))
+	mac.Write([]byte(ch))
+	return ch + "." + hex.EncodeToString(mac.Sum(nil))
+}
+
+// receiversOf — приватные идентификаторы получателей сообщений Request.
+func receiversOf(r *pb.Request) map[string][]string {
+	out := map[string][]string{}
+	for _, m := range r.GetIncomingMessages().GetMessages() {
+		for _, rc := range m.GetReceivers() {
+			out[m.GetBody()] = append(out[m.GetBody()], hex.EncodeToString(rc.GetId()))
+		}
+	}
+	return out
+}

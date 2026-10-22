@@ -105,6 +105,7 @@ Makefile через `awk`).
 | `make proto` | `buf generate` через `go run` — кодогенерация из `api/proto`, `protoc` в системе не нужен (§7) |
 | `make package/deb` | пакеты `.deb` для Debian 12 и 13, обе архитектуры, в `dist/` из бинарей `build/linux`; версия пакета выводится из `VERSION` (§10) |
 | `make test/deb` | жизненный цикл пакета под systemd без сети на Debian 12 и 13 (`test/acceptance/deb-lifecycle.sh`): два пакета архитектуры этой машины — кандидат `0.0.1-rc.1` и выпуск `0.0.1`, — установка, отказ без ключа с `StartLimitBurst`, песочница и пробы `/healthz`, `/readyz`, `/metrics`, апгрейд с неизменным и изменённым conffile, удаление, purge, установка поверх оставшейся группы (§10) |
+| `make test/acceptance` | стенд приёмки выпуска (`test/acceptance/stand/run.sh`, шаг 27): машина bitrix-env без живого портала — пакеты `ACCEPT_OLD` (`0.0.1-rc.1`) и `ACCEPT_NEW` (`0.0.1`) Debian 12 архитектуры этой машины, сервис под systemd по `deployment.md` §7 на `WS_HOST` сети стенда, nginx роли push-server с upstream'ами на hostname, векторы `smoke.py` и `binary_mode.py`, обходы, мобильные порты, формы хита PHP, клиенты pull.js под трафиком, мягкая остановка и апгрейд пакета под ним (§11) |
 | `make lint/deb` | `package/deb`, затем `lintian --fail-on error,warning --pedantic` по пакетам текущей `VERSION` во временном контейнере без сети (`test/acceptance/lintian.sh`): замечание сверх подавленных файлом пакета — отказ (`deployment.md` §4.2) |
 | `make package/docker` | образ `$(IMAGE)` (по умолчанию `bsetup-pushd:local`) платформы этой машины из `build/package/Dockerfile` (`docker buildx build --load`): `VERSION`, `REVISION`, `CREATED` и `SOURCE_DATE_EPOCH` — аргументами сборки, без аттестаций buildx |
 | `make package/oci` | тот же образ под `linux/amd64` и `linux/arm64` одним архивом OCI `dist/bsetup-pushd-<версия>-oci.tar` (`--output type=oci,rewrite-timestamp=true`, имя `$(IMAGE_NAME):<версия>`): кросс-компиляция без эмуляции; архив одного коммита воспроизводим на холодном кеше сборки — `make release` собирает с `DOCKER_BUILD_FLAGS=--no-cache` ([ADR-0047](adr/0047-release-from-tag.md)) |
@@ -189,10 +190,12 @@ test/                        харнессы и стенды — не тест�
   bench/publish               нагрузка POST /pub/ (тег harness)
   acceptance/                 жизненный цикл .deb под systemd (deb-lifecycle.sh,
                                systemd.Dockerfile), lintian (lintian.sh, lintian.Dockerfile),
-                               проверка образа (image.sh) и сценарии отказа хранилища (e2e.sh)
+                               проверка образа (image.sh), сценарии отказа хранилища (e2e.sh),
+                               чек-лист приёмки выпуска (CHECKLIST.md), стенд bitrix-env (stand/)
+                               и его клиенты — PHP-форма и pull.js (bitrix/, тег harness)
   nginx/                      nginx из deployment.md §5 и роли bitrix-env перед сервером (run.sh, scenarios.sh)
   compose/                    compose из deployment.md §3: config, up, /healthz, публикация (run.sh)
-.github/workflows/           ci.yml (audit, nginx, compose, deb, image, backends), nightly.yml (vuln,
+.github/workflows/           ci.yml (audit, nginx, compose, deb, image, acceptance, backends), nightly.yml (vuln,
                              fuzz), release.yml (выпуск по тегу v*)
 Makefile                     цели §2
 go.mod                       module bsetup-push, go 1.26.0, toolchain go1.26.10
@@ -612,12 +615,12 @@ RELEASE_TAG=v1.0.0 make release       # тегов версии на HEAD два
 
 ## 11. CI и его повтор на этой машине
 
-`.github/workflows/ci.yml` — шесть job'ов на `ubuntu-24.04` с Go 1.26.10 (тот же патч, что в `go.mod`
+`.github/workflows/ci.yml` — семь job'ов на `ubuntu-24.04` с Go 1.26.10 (тот же патч, что в `go.mod`
 и Makefile): **audit** — `make audit`, `make build/harness`, `make test/quickstart`, `make lint/workflows`; **nginx** —
 `make test/nginx`; **compose** — `make test/compose`; **deb** — `make lint/deb` и `make test/deb`; **image** — `make package/docker`,
 `make test/image`, `make scan/image`, `make package/oci`, `make scan/oci` (builder `docker-container`
 заводит `docker/setup-buildx-action`: экспорт OCI нескольких платформ драйверу `docker` без хранилища
-containerd недоступен); **backends** — `make test/backends` с service-контейнерами `redis:7`, второго
+containerd недоступен); **acceptance** — `make test/acceptance`, стенд bitrix-env; **backends** — `make test/backends` с service-контейнерами `redis:7`, второго
 `redis:7` с политикой `allkeys-lru` (её выставляет проверка готовности: команду запуска
 service-контейнеру не задать), `mysql:8.4`, `postgres:16` и адресами `TEST_*_DSN`. `.github/workflows/nightly.yml` — `make vuln` по расписанию: база уязвимостей
 пополняется без нашего участия, и находка в уже закреплённой версии всплывает ночью, а не при
@@ -641,7 +644,7 @@ oci-archive:<архив>:<версия> dir:<каталог>` в контейн�
 здесь же: `make lint/workflows` (`actionlint`) и `scripts/ci-local.sh`, повторяющий job'ы:
 
 ```bash
-scripts/ci-local.sh                    # все job'ы ci.yml: audit, nginx, compose, backends, deb, image
+scripts/ci-local.sh                    # все job'ы ci.yml: audit, nginx, compose, backends, deb, image, acceptance
 scripts/ci-local.sh backends           # одна job
 scripts/ci-local.sh nightly:vuln       # job из nightly.yml
 BSPUSH_CI_PREFIX=bspush-step16 scripts/ci-local.sh backends
@@ -684,6 +687,27 @@ Job **compose** сервисов не объявляет: `test/compose/run.sh` 
 `bsetup-pushd:<проект>` — `image: bsetup-pushd:local` документа в извлечённом файле подменяется, чтобы
 не перезаписать образ разработчика, — и удаляет его после себя. Занятый порт 8080, 9010 или 9090 —
 отказ до первого контейнера.
+
+Job **acceptance** сервисов не объявляет: `test/acceptance/stand/run.sh` поднимает проект compose
+`${BSPUSH_CI_PREFIX:-bspush-acceptance}-stand` из трёх контейнеров на внутренней сети без выхода
+наружу — `push` (debian:12 под systemd, образ `bspush-systemd:debian12` жизненного цикла пакета),
+`nginx` (`nginx:1.26-alpine`) и `client` (`bspush-stand-client:debian12`: `python3` и `curl`) — и
+снимает его `down -v` при любом исходе. Порядок — раздел «Б» `test/acceptance/CHECKLIST.md`: пакет
+`ACCEPT_OLD` ставится без сети и заводится по `deployment.md` §7 (пресет `bitrix-env`, ключ и
+`WS_HOST` — адрес контейнера в сети стенда — в `/etc/default`); конфиг nginx — фикстура
+`test/nginx/bitrix-env*.conf`, upstream'ы которой переводятся с `127.0.0.1` на hostname
+`push.bitrix.test` (как `rtc_upstream` роли), внутри `nginx.conf` по образцу `nginx.conf.bx`;
+векторы `smoke.py` и `binary_mode.py` стенда оригинала (`stand/vectors/`, дословные копии) идут с
+теми же именами `nginx` и `push-sub`; обходы `..` на домене портала, 8893 и 8894; формы хита PHP и
+клиенты pull.js — харнесс `test/acceptance/bitrix` (тег `harness`, статический бинарь в клиенте):
+`bitrix php` — [100+50] и [60+60] одним `Request`, текстовый путь по `nginx_command_per_hit`,
+`getOnlineChannels`; `bitrix traffic` — 24 клиента (long-polling и WebSocket, текст и `binaryMode`,
+домен портала, 8893, 8894 с TLS) с курсором `session.mid`, переподключением через 15 с по
+`SERVER_RESTART` и задержками `getConnectionAttemptDelay`, издатели — формы хита PHP; под этим
+трафиком — `systemctl stop`/`start` и `dpkg -i` пакета `ACCEPT_NEW`. Итог — принятое (`200`) дошло до
+каждого адресата, `mid` не шёл назад, повторов нет, каждый подписчик WebSocket увидел `SERVER_RESTART`
+каждого перезапуска. Тот же харнесс на `d3ed41c` показывает потери long-polling и отказы хита
+[100+50] (П4-01, П2-01) — свидетельство в `02-audit.md`, «Шаг 27: приёмка».
 
 Job'ы **deb** и **image** сервисов тоже не объявляют: контейнеры поднимают сами цели —
 `${BSPUSH_CI_PREFIX:-bspush-ci}-lintian` и `-trivy` (оба с `--rm`), `-deb-seal-<pid>` у

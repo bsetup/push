@@ -219,6 +219,24 @@ test/deb: ## жизненный цикл .deb под systemd без сети н�
 	    $(DEB_TEST_OLD) $(DEB_TEST_NEW); \
 	done
 
+# Стенд приёмки (шаг 27): машина bitrix-env без живого портала — nginx роли
+# push-server, пакет под systemd на пресете bitrix-env, издатель PHP-формой и
+# клиенты pull.js; под трафиком — мягкая остановка и апгрейд ACCEPT_OLD →
+# ACCEPT_NEW. Пакеты — Debian 12, архитектура этой машины, из рабочего дерева;
+# кандидат выпуска гоняется теми же скриптами на пакетах его тега
+# (test/acceptance/CHECKLIST.md).
+ACCEPT_OLD ?= 0.0.1-rc.1
+ACCEPT_NEW ?= 0.0.1
+
+.PHONY: test/acceptance
+test/acceptance: ## стенд bitrix-env: nginx роли, .deb под systemd, PHP-форма, клиенты pull.js, остановка и апгрейд под трафиком (нужен Docker)
+	@$(MAKE) --no-print-directory package/deb VERSION=$(ACCEPT_OLD) DIST=$(DIST)/acceptance/old ARCHS=$(DEB_TEST_ARCH) DEB_DISTS=bookworm
+	@$(MAKE) --no-print-directory package/deb VERSION=$(ACCEPT_NEW) DIST=$(DIST)/acceptance/new ARCHS=$(DEB_TEST_ARCH) DEB_DISTS=bookworm
+	bash test/acceptance/stand/run.sh \
+	  $(DIST)/acceptance/old/bsetup-pushd_$$(bash $(DEB_SCRIPT) debversion --version $(ACCEPT_OLD) --dist bookworm)_$(DEB_TEST_ARCH).deb \
+	  $(DIST)/acceptance/new/bsetup-pushd_$$(bash $(DEB_SCRIPT) debversion --version $(ACCEPT_NEW) --dist bookworm)_$(DEB_TEST_ARCH).deb \
+	  $(ACCEPT_OLD) $(ACCEPT_NEW)
+
 # Образ (шаг 25): метки OCI, момент сборки из SOURCE_DATE_EPOCH, без
 # аттестаций buildx — в provenance время сборки, и образ одного коммита
 # перестал бы совпадать байт в байт (ADR-0047). CREATED — тот же момент в

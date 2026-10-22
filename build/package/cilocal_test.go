@@ -65,3 +65,34 @@ func TestCILocalRunsEveryStepWithJobEnvironment(t *testing.T) {
 	assert.Truef(t, first >= 0 && second > first, "шаги исполняются по порядку и с окружением job'а:\n%s", out)
 	assert.Containsf(t, out, "все job'ы зелёные: j", "итог прогона:\n%s", out)
 }
+
+// scripts/ci-local.sh без аргументов повторяет каждый job ci.yml: job,
+// заведённый в workflow и забытый в списке скрипта, локально не гонялся бы
+// вовсе, а рецензия шага видела бы «все job'ы зелёные».
+func TestCILocalRunsEveryJobOfCIByDefault(t *testing.T) {
+	workflow, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "ci.yml"))
+	require.NoError(t, err, ".github/workflows/ci.yml")
+	script, err := os.ReadFile(filepath.Join("..", "..", "scripts", "ci-local.sh"))
+	require.NoError(t, err, "scripts/ci-local.sh")
+
+	var inCI []string
+	inJobs := false
+	for _, line := range strings.Split(string(workflow), "\n") {
+		switch {
+		case line == "jobs:":
+			inJobs = true
+		case inJobs && strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") && strings.HasSuffix(line, ":") && !strings.HasPrefix(line, "  #"):
+			inCI = append(inCI, strings.TrimSuffix(strings.TrimSpace(line), ":"))
+		}
+	}
+	require.NotEmptyf(t, inCI, "в ci.yml не найдено ни одного job'а")
+
+	var byDefault []string
+	for _, line := range strings.Split(string(script), "\n") {
+		if rest, ok := strings.CutPrefix(line, "[ ${#jobs[@]} -gt 0 ] || jobs=("); ok {
+			byDefault = strings.Fields(strings.TrimSuffix(rest, ")"))
+		}
+	}
+	require.NotEmptyf(t, byDefault, "в ci-local.sh не найден список job'ов по умолчанию")
+	assert.ElementsMatchf(t, inCI, byDefault, "ci-local.sh без аргументов обязан повторять ровно job'ы ci.yml")
+}
