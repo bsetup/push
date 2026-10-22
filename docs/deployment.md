@@ -169,9 +169,10 @@ I2); окно — задержка шины, при здоровом Redis — �
 # скопируйте сюда bitrix-env.toml. Файл — conffile: апгрейд пакета его не
 # перезаписывает.
 #
-# Проверка без запуска — с окружением юнита, где может жить ключ:
-# systemd-run --pipe --wait --quiet -p EnvironmentFile=/etc/default/bsetup-pushd \
-#   bsetup-pushd config -config /etc/bsetup-pushd/config.toml
+# Проверка без запуска — с окружением и пользователем юнита (ключ может жить
+# в /etc/default/bsetup-pushd):
+# systemd-run --pipe --wait --quiet -p User=bsetup-pushd \
+#   -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 
 [security]
 # Ключ подписи портала — pull.signature_key из .settings.php. Пустой — сервер
@@ -208,9 +209,9 @@ routes = ["pub", "rest", "stat"]
 ```
 
 Объявленные слушатели заменяют умолчание целиком, поэтому подписка названа здесь снова. Проверка
-без запуска — `config` с окружением юнита (§8.4): `systemd-run --pipe --wait --quiet -p EnvironmentFile=/etc/default/bsetup-pushd
-bsetup-pushd config -config /etc/bsetup-pushd/config.toml`; она печатает итоговые адреса после всех
-слоёв приоритета.
+без запуска — `config` с окружением и пользователем юнита (§8.4): `systemd-run --pipe --wait --quiet -p User=bsetup-pushd
+-p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml`;
+она печатает итоговые адреса после всех слоёв приоритета.
 
 `/healthz`, `/readyz` и `/metrics` обслуживаются отдельным адресом `[observability]`, а не одним из
 `[[listener]]`: маршруты `sub`/`pub`/`rest`/`stat` — это внешний контракт, а здоровье и метрики —
@@ -366,7 +367,7 @@ x86-сервере не проверено). `make test/load` в одном пр
 ограничен в байтах вместе с окном коалесцирования и кадром в записи, а переполнение закрывает
 соединение и обрывает начатую запись ([ADR-0043](adr/0043-writer-buffer-in-bytes.md)). Тысяча
 медленных клиентов живого процесса (приёмный буфер сокета 4 КиБ, не читают) под всплеском 200
-сообщений по 16 КиБ при буфере по умолчанию 1 МиБ — все сняты переполнением за 2,2 с, пик RSS +440…550
+сообщений по 16 КиБ при буфере по умолчанию 1 МиБ — все сняты переполнением за 2,2 с, пик RSS +437…552
 МиБ при пределе `N × max_buffer_bytes × 1,2` = 1,2 ГиБ; в одном процессе при буфере 128 КиБ — пик кучи
 90–200 МиБ при пределе 214 МиБ (`TestSlowClientsKeepMemoryBounded`); тот же сценарий без предела в
 байтах и без обрыва записи держал около 6 ГиБ кучи и 4 ГиБ RSS.
@@ -1193,9 +1194,9 @@ bitrix-env с upstream'ами на её hostname, затем клиенты pull
    (`redis.conf.j2` роли), и `store.driver = "redis"` на нём отказывает при старте (§2.4); Redis под
    историю — отдельный экземпляр с `noeviction`. Для `single` и `cluster` на СУБД — права
    пользователя по §2.4: первый старт — с правами на DDL, дальше достаточно DML. Проверить
-   конфигурацию без запуска — с окружением юнита, где теперь живут ключ и `WS_HOST` (§8.4):
-   `systemd-run --pipe --wait --quiet -p EnvironmentFile=/etc/default/bsetup-pushd
-   bsetup-pushd config -config /etc/bsetup-pushd/config.toml` — команда печатает итоговые адреса
+   конфигурацию без запуска — с окружением и пользователем юнита, где теперь живут ключ и `WS_HOST`
+   (§8.4): `systemd-run --pipe --wait --quiet -p User=bsetup-pushd
+   -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml` — команда печатает итоговые адреса
    слушателей после переменных окружения: восемь строк `listener[n]` с `WS_HOST` и портом своего
    слушателя.
 2. **Остановка оригинала.** `systemctl stop push-server` (или `push-server-multi stop`) и следом
@@ -1421,8 +1422,8 @@ Redis и СУБД недоступны. Пароль в строке подкл�
 (`sslmode=requir`), — причину pgx («sslmode is invalid») без самой строки.
 
 ```
-$ systemd-run --pipe --wait --quiet -p EnvironmentFile=/etc/default/bsetup-pushd \
-    bsetup-pushd config -config /etc/bsetup-pushd/config.toml
+$ systemd-run --pipe --wait --quiet -p User=bsetup-pushd \
+    -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 конфигурация корректна
 режим: cluster
 store: redis (dsn: redis://bspush:[скрыто]@10.0.0.10:6379/0)
@@ -1434,12 +1435,14 @@ listener[1]: 10.0.0.11:9010 — pub, rest, stat
 observability: 127.0.0.1:9090
 ```
 
-На машине с пакетом `config` запускается с окружением юнита, как в примере: ключ подписи и адреса
-слушателей документы советуют держать в `/etc/default/bsetup-pushd` (§2.2, §7), а голый вызов в
-оболочке администратора их не видит — отказывает «не задан ни security.key…» и печатает слушателей на
-`127.0.0.1`. `systemd-run -p EnvironmentFile=` читает файл тем же разбором, что `EnvironmentFile`
-юнита, — значение с пробелами или кавычками не ломается, в отличие от `. /etc/default/bsetup-pushd`
-в оболочке. Сам юнит проверяет конфигурацию так же — `ExecStartPre` (§2.3).
+На машине с пакетом `config` запускается с окружением и пользователем юнита, как в примере: ключ
+подписи и адреса слушателей документы советуют держать в `/etc/default/bsetup-pushd` (§2.2, §7), а
+голый вызов в оболочке администратора их не видит — отказывает «не задан ни security.key…» и
+печатает слушателей на `127.0.0.1`. `systemd-run -p EnvironmentFile=` читает файл тем же разбором,
+что `EnvironmentFile` юнита, — значение с пробелами или кавычками не ломается, в отличие от
+`. /etc/default/bsetup-pushd` в оболочке; `-p User=bsetup-pushd` читает conffile (`0640
+root:bsetup-pushd`) и пару TLS с теми же правами, что `ExecStartPre` юнита (§2.3): от root
+проверка прошла бы и там, где сервис файла не прочтёт.
 
 Следом за источниками печатаются адреса, которые процесс займёт, — каждый слушатель со своими
 маршрутами (`TLS`, если слушатель терминирует его сам) и служебный слушатель, — тоже после всех
@@ -1494,7 +1497,7 @@ conffile, неинтерактивный апгрейд — с `--force-confdef 
 | Все подписки получают `4010`, команды браузера на `/bitrix/rest/` — `4012` | ключ или алгоритм подписи расходятся с `pull.signature_key`/`signature_algo` портала | сверить ключ (раздел 6); при нескольких порталах — ключ именно этого арендатора |
 | `4036` или `4025` на всё | арендатор не определился по `clientId` или `Host` | `hosts` арендатора включает домен портала; публикация на внутренний адрес — с `?clientId=` (раздел 6) |
 | Портал публикует, подписчики ничего не получают; в журнале сервера `warn` «публикация доверенного маршрута отвергнута» с кодом `4018` или `4016`, растёт `bsetup_push_publish_rejected_total` | пределы модуля `pull` выше серверных: `nginx_command_per_hit` (текстовый хит получает `200` до проверки), `limit_max_channels_per_request`, `limit_max_messages_per_request` (батч protobuf получает `400`, но PHP код ответа не читает) | вернуть их к значению не выше `[limits]` сервера или поднять предел сервера (раздел 6, [configuration.md](configuration.md) §8) |
-| nginx отвечает `502` на `/bitrix/pub/`, `/bitrix/rest/` или подписку | слушатели на `127.0.0.1`, а upstream'ы nginx bitrix-env смотрят на `WS_HOST` | адреса слушателей — `BSPUSH_LISTENER_<n>_ADDRESS` (раздел 7, шаг 1); `bsetup-pushd config` печатает итоговые адреса |
+| nginx отвечает `502` на `/bitrix/pub/`, `/bitrix/rest/` или подписку | слушатели на `127.0.0.1`, а upstream'ы nginx bitrix-env смотрят на `WS_HOST` | адреса слушателей — `BSPUSH_LISTENER_<n>_ADDRESS` (раздел 7, шаг 1); итоговые адреса печатает `config` с окружением и пользователем юнита (§8.4): `systemd-run --pipe --wait --quiet -p User=bsetup-pushd -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml` — голый вызов переменных из `/etc/default` не видит |
 | nginx отвечает `413` в HTML, в журнале сервера ничего | `client_max_body_size` nginx не больше `limits.max_payload` | поднять его на `/bitrix/pub/` и `/bitrix/rest/` с запасом над `max_payload` (раздел 5) |
 | В журнале и метриках все клиенты — с адреса nginx | `X-Forwarded-For` не выставлен или адрес nginx не в `security.trusted_proxies` | `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for` в каждом `location`, адрес nginx — в `trusted_proxies` (раздел 5) |
 | Апгрейд WebSocket через nginx — `400` или соединение не держится | нет `proxy_http_version 1.1` и заголовков `Upgrade`/`Connection`, либо путь апгрейда не равен `paths.subws` (сравнение точное) | блок `/bitrix/subws/` раздела 5; путь в `.settings.php` — `…/bitrix/subws/` |

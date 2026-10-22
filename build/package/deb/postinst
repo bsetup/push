@@ -65,9 +65,9 @@ bsetup-pushd установлен, но не запущен.
   1) security.key в /etc/bsetup-pushd/config.toml
   2) BSPUSH_SECURITY_KEY (или BX_PUSH_SECURITY_KEY) в /etc/default/bsetup-pushd
 
-  проверка без запуска — с окружением юнита из /etc/default/bsetup-pushd:
-    systemd-run --pipe --wait --quiet -p EnvironmentFile=/etc/default/bsetup-pushd \
-      bsetup-pushd config -config /etc/bsetup-pushd/config.toml
+  проверка без запуска — с окружением и пользователем юнита:
+    systemd-run --pipe --wait --quiet -p User=bsetup-pushd \
+      -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
   включение и старт:     systemctl enable --now bsetup-pushd
 
 Значение обязано совпадать с pull.signature_key в .settings.php портала.

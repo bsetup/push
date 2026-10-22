@@ -92,8 +92,8 @@ done
 # ключ живёт в /etc/default, и голый config законно отказывает.
 check "config без окружения юнита отказывает: ключа в оболочке нет" push \
   "! bsetup-pushd config -config /etc/bsetup-pushd/config.toml"
-check "config с окружением юнита (systemd-run): восемь слушателей на WS_HOST" push \
-  "systemd-run --pipe --wait --quiet -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml | grep -c '^listener\[[0-7]\]: $ws_host:' | grep -qx 8"
+check "config с окружением и пользователем юнита (systemd-run -p User= -p EnvironmentFile=): восемь слушателей на WS_HOST" push \
+  "systemd-run --pipe --wait --quiet -p User=bsetup-pushd -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml | grep -c '^listener\[[0-7]\]: $ws_host:' | grep -qx 8"
 check "systemctl enable --now" push 'systemctl enable --now bsetup-pushd'
 if eventually 30 push 'curl -sf -m 2 http://127.0.0.1:9090/readyz'; then ok "/readyz — хранилище SQLite доступно"; else fail "/readyz"; fi
 for port in 8010 8011 8012 8013 8014 8015 9010 9011; do
