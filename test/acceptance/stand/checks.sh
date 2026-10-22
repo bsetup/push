@@ -73,6 +73,9 @@ mobile() {
 
 # traffic — клиенты pull.js под публикациями PHP-формой; под ними — мягкая
 # остановка с паузой и стартом, затем апгрейд пакета (try-restart postinst).
+# Окно перезапуска отмечается файлом /tmp/traffic.window в клиенте: только в
+# нём (и три секунды после) недоступность сервера законна; отказ 4xx на хит
+# портала — отказ прогона в любой момент.
 traffic() {
   local pid t0
   on client 'rm -f /tmp/traffic.*'
@@ -86,6 +89,7 @@ traffic() {
   sleep 20
 
   t0=$SECONDS
+  on client 'touch /tmp/traffic.window'
   check "systemctl stop под трафиком — штатно" push \
     'systemctl stop bsetup-pushd && test "$(systemctl show -p Result --value bsetup-pushd)" = success'
   echo "     остановка заняла $((SECONDS - t0)) с (shutdown_delay пресета — 5 с)"
@@ -94,19 +98,22 @@ traffic() {
   sleep 3
   check "systemctl start" push 'systemctl start bsetup-pushd'
   eventually 30 push 'curl -sf -m 2 http://127.0.0.1:9090/readyz' || fail "/readyz после старта"
+  on client 'rm -f /tmp/traffic.window'
   sleep 30
 
   pid=$(on push 'systemctl show -p MainPID --value bsetup-pushd')
+  on client 'touch /tmp/traffic.window'
   check "dpkg -i $new_version под трафиком" push "DEBIAN_FRONTEND=noninteractive dpkg -i /new.deb </dev/null"
   check "пакет ii, сервис перезапущен на новом бинаре (try-restart)" push \
     "dpkg -l bsetup-pushd | grep -q '^ii' && systemctl is-active bsetup-pushd && test \"\$(systemctl show -p MainPID --value bsetup-pushd)\" != '$pid'"
   check "bsetup-pushd version — $new_version" push "test \"\$(bsetup-pushd version)\" = '$new_version'"
   eventually 30 push 'curl -sf -m 2 http://127.0.0.1:9090/readyz' || fail "/readyz после апгрейда"
+  on client 'rm -f /tmp/traffic.window'
   sleep 40
 
   on client 'touch /tmp/traffic.stop'
   eventually 300 client 'test -f /tmp/traffic.code' || fail "трафик не завершился за 5 минут"
   on client 'cat /tmp/traffic.log' || true
-  check "трафик: принятое дошло до всех, 0 инверсий, 0 повторов, SERVER_RESTART каждого перезапуска" client \
+  check "трафик: принятое дошло до всех, 0 инверсий, 0 повторов, отказов 4xx и недоступности вне окон нет, SERVER_RESTART каждого перезапуска у каждого WebSocket" client \
     'test "$(cat /tmp/traffic.code)" = 0'
 }

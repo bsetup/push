@@ -8,6 +8,7 @@ import (
 	"crypto/sha1" //nolint:gosec // G505: HMAC-SHA1 — алгоритм подписи протокола Bitrix (FR-04)
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -35,16 +36,47 @@ type event struct {
 	channels []string // приватные идентификаторы, 32 hex-символа
 	id       string   // метка события в params.id — по ней считается доставка
 	expiry   uint32
+	// text — тело, собранное один раз: в нём момент server_time_unix, и
+	// пересборка на другой секунде дала бы другое тело — сопоставление
+	// принятого Request с событием по телу молча промахнулось бы.
+	text string
 }
 
-func (e event) body() string {
+func newEvent(channels []string, id string, expiry uint32) event {
 	b, _ := json.Marshal(map[string]any{
 		"module_id": "accept",
 		"command":   "hit",
-		"params":    map[string]string{"id": e.id},
+		"params":    map[string]string{"id": id},
 		"extra":     map[string]any{"server_time_unix": time.Now().Unix(), "revision_web": 19},
 	})
-	return string(b)
+	return event{channels: channels, id: id, expiry: expiry, text: string(b)}
+}
+
+func (e event) body() string { return e.text }
+
+// outcome — исход POST издателя: статус ответа или ошибка соединения.
+type outcome struct {
+	status int
+	err    error
+}
+
+func (o outcome) ok() bool { return o.err == nil && o.status == http.StatusOK }
+
+// refused — сервер ответил отказом 4xx: на верный хит портала его не бывает
+// никогда, ни в покое, ни при перезапуске.
+func (o outcome) refused() bool {
+	return o.err == nil && o.status >= http.StatusBadRequest && o.status < http.StatusInternalServerError
+}
+
+func (o outcome) String() string {
+	var ue *url.Error
+	if errors.As(o.err, &ue) {
+		return ue.Op + ": " + ue.Err.Error() // без адреса: CHANNEL_ID в нём — сотня каналов
+	}
+	if o.err != nil {
+		return o.err.Error()
+	}
+	return strconv.Itoa(o.status)
 }
 
 // php — издатель портала: свой keep-alive, как воркер PHP с HttpClient.
@@ -107,10 +139,10 @@ func requests(events []event) []*pb.Request {
 }
 
 // sendProtobuf — sendMessages: Request на RequestBatch, батч — своим POST.
-// Возвращает по каждому Request, принят ли он (200), и его сообщения.
-func (p *php) sendProtobuf(events []event) ([]bool, []*pb.Request, error) {
+// Возвращает исход POST каждого Request и сами Request'ы.
+func (p *php) sendProtobuf(events []event) ([]outcome, []*pb.Request, error) {
 	reqs := requests(events)
-	accepted := make([]bool, len(reqs))
+	accepted := make([]outcome, len(reqs))
 	target := p.o.publish + "?binaryMode=true&hostname=" + url.QueryEscape(p.o.hostname)
 	for i, r := range reqs {
 		raw, err := proto.Marshal(&pb.RequestBatch{Requests: []*pb.Request{r}})
@@ -118,7 +150,7 @@ func (p *php) sendProtobuf(events []event) ([]bool, []*pb.Request, error) {
 			return nil, nil, err
 		}
 		status, _, err := p.post(target, raw, nil)
-		accepted[i] = err == nil && status == http.StatusOK
+		accepted[i] = outcome{status: status, err: err}
 	}
 	return accepted, reqs, nil
 }
@@ -126,18 +158,18 @@ func (p *php) sendProtobuf(events []event) ([]bool, []*pb.Request, error) {
 // sendText — CPullChannel::Send массивом каналов: группы по commandPerHit,
 // каждая — SendCommand: POST с CHANNEL_ID через «/» (http_build_query
 // RFC3986 кодирует его в %2F) и заголовком Message-Expiry. Возвращает группы и
-// принята ли каждая.
-func (p *php) sendText(e event) ([][]string, []bool) {
+// исход POST каждой.
+func (p *php) sendText(e event) ([][]string, []outcome) {
 	var groups [][]string
 	for i := 0; i < len(e.channels); i += commandPerHit {
 		groups = append(groups, e.channels[i:min(i+commandPerHit, len(e.channels))])
 	}
-	accepted := make([]bool, len(groups))
+	accepted := make([]outcome, len(groups))
 	header := http.Header{"Message-Expiry": {strconv.FormatUint(uint64(e.expiry), 10)}}
 	for i, g := range groups {
 		target := p.o.publish + "?CHANNEL_ID=" + url.QueryEscape(strings.Join(g, "/"))
 		status, _, err := p.post(target, []byte(e.body()), header)
-		accepted[i] = err == nil && status == http.StatusOK
+		accepted[i] = outcome{status: status, err: err}
 	}
 	return groups, accepted
 }

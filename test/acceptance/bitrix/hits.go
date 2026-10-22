@@ -66,6 +66,15 @@ func runPHP(o options) int {
 		}
 		return got
 	}
+	strayTo := func(id string, idx []int) int {
+		got := 0
+		for _, i := range idx {
+			if subs[i].log.has(id) {
+				got++
+			}
+		}
+		return got
+	}
 	rangeOf := func(a, b int) []int {
 		var out []int
 		for i := a; i < b; i++ {
@@ -74,34 +83,38 @@ func runPHP(o options) int {
 		return out
 	}
 
-	a := event{channels: chans, id: "hit-100+50", expiry: expiry}
+	a := newEvent(chans, "hit-100+50", expiry)
 	reqs := requests([]event{a})
 	shape := []int{}
 	for _, m := range reqs[0].GetIncomingMessages().GetMessages() {
 		shape = append(shape, len(m.GetReceivers()))
 	}
 	accepted, _, err := p.sendProtobuf([]event{a})
-	check(len(reqs) == 1 && fmt.Sprint(shape) == "[100 50]" && err == nil && accepted[0],
+	check(len(reqs) == 1 && fmt.Sprint(shape) == "[100 50]" && err == nil && accepted[0].ok(),
 		"хит [100+50]: Request %d, сообщений %v, POST принят %v", len(reqs), shape, accepted)
 	check(deliveredTo(a.id, rangeOf(0, n)) == n, "хит [100+50]: доставлено %d из %d", deliveredTo(a.id, rangeOf(0, n)), n)
 
-	b1 := event{channels: chans[:60], id: "hit-60+60-a", expiry: expiry}
-	b2 := event{channels: chans[60:120], id: "hit-60+60-b", expiry: expiry}
+	b1 := newEvent(chans[:60], "hit-60+60-a", expiry)
+	b2 := newEvent(chans[60:120], "hit-60+60-b", expiry)
 	reqs = requests([]event{b1, b2})
 	shape = shape[:0]
 	for _, m := range reqs[0].GetIncomingMessages().GetMessages() {
 		shape = append(shape, len(m.GetReceivers()))
 	}
 	accepted, _, err = p.sendProtobuf([]event{b1, b2})
-	check(len(reqs) == 1 && fmt.Sprint(shape) == "[60 60]" && err == nil && accepted[0],
+	check(len(reqs) == 1 && fmt.Sprint(shape) == "[60 60]" && err == nil && accepted[0].ok(),
 		"хит [60+60]: Request %d, сообщений %v, POST принят %v", len(reqs), shape, accepted)
 	check(deliveredTo(b1.id, rangeOf(0, 60)) == 60 && deliveredTo(b2.id, rangeOf(60, 120)) == 60,
 		"хит [60+60]: доставлено %d и %d из 60", deliveredTo(b1.id, rangeOf(0, 60)), deliveredTo(b2.id, rangeOf(60, 120)))
-	check(deliveredTo(b1.id, rangeOf(60, 150)) == 0, "хит [60+60]: чужим получателям не доставлено")
+	// Чужим — ни одному из двух событий ни в одном диапазоне: своим они уже
+	// дошли той же рассылкой, лишнее пришло бы следом за ними.
+	time.Sleep(time.Second)
+	stray := strayTo(b1.id, rangeOf(60, 150)) + strayTo(b2.id, append(rangeOf(0, 60), rangeOf(120, 150)...))
+	check(stray == 0, "хит [60+60]: чужим получателям доставлено %d", stray)
 
-	c := event{channels: chans, id: "text-150", expiry: expiry}
+	c := newEvent(chans, "text-150", expiry)
 	groups, ok := p.sendText(c)
-	check(len(groups) == 2 && len(groups[0]) == commandPerHit && len(groups[1]) == n-commandPerHit && ok[0] && ok[1],
+	check(len(groups) == 2 && len(groups[0]) == commandPerHit && len(groups[1]) == n-commandPerHit && ok[0].ok() && ok[1].ok(),
 		"текстовый путь: POST %d (каналов %d и %d), приняты %v", len(groups), len(groups[0]), len(groups[len(groups)-1]), ok)
 	check(deliveredTo(c.id, rangeOf(0, n)) == n, "текстовый путь: доставлено %d из %d", deliveredTo(c.id, rangeOf(0, n)), n)
 

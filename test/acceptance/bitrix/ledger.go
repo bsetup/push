@@ -4,19 +4,31 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"sync"
 	"time"
 )
 
 // ledger — что принято сервером: метка события → индексы клиентов, которым
-// оно адресовано. Принятое (200) обязано дойти до каждого из них.
+// оно адресовано. Принятое (200) обязано дойти до каждого из них. Отказ 4xx
+// на хит портала — дефект в любой момент; недоступность (ошибка соединения,
+// 5xx от nginx) законна только в окне перезапуска или апгрейда, которое стенд
+// отмечает файлом (window).
 type ledger struct {
-	mu     sync.Mutex
-	expect map[string][]int
-	marks  map[string]bool
-	events int
-	posts  map[string]int
+	mu        sync.Mutex
+	expect    map[string][]int
+	marks     map[string]bool
+	published map[string]bool // события, принятые хотя бы одним POST
+	posts     int
+	kinds     map[string]int
+	fatal     []string
+	window    *window
+}
+
+func newLedger(w *window) *ledger {
+	return &ledger{expect: map[string][]int{}, marks: map[string]bool{}, published: map[string]bool{},
+		kinds: map[string]int{}, window: w}
 }
 
 // mark записывает, принят ли POST с событием id; taken — что записано.
@@ -37,17 +49,79 @@ func (l *ledger) accept(id string, clients []int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.expect[id] = append(l.expect[id], clients...)
-	l.events++
+	l.published[id] = true
 }
 
-func (l *ledger) post(kind string, ok bool) {
+// post учитывает исход одного POST издателя.
+func (l *ledger) post(kind string, r outcome) {
+	inWindow := l.window.active()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if ok {
-		l.posts[kind+" 200"]++
-	} else {
-		l.posts[kind+" отказ"]++
+	l.posts++
+	switch {
+	case r.ok():
+		l.kinds[kind+" 200"]++
+	case r.refused():
+		l.kinds[kind+" отказ "+r.String()]++
+		l.fatal = append(l.fatal, fmt.Sprintf("%s: отказ сервера %s", kind, r))
+	case inWindow:
+		l.kinds[kind+" недоступен в окне перезапуска"]++
+	default:
+		l.kinds[kind+" недоступен вне окна"]++
+		l.fatal = append(l.fatal, fmt.Sprintf("%s: недоступен вне окна перезапуска: %s", kind, r))
 	}
+}
+
+// window — окно перезапуска или апгрейда: файл, который стенд заводит перед
+// systemctl stop и dpkg -i и убирает, когда новый процесс ответил /readyz.
+// Окно держится ещё три секунды после файла: ответ, ушедший в последний миг,
+// и upstream nginx, ещё не заметивший нового процесса.
+type window struct {
+	path string
+	mu   sync.Mutex
+	seen time.Time
+}
+
+func watchWindow(path string, stop <-chan struct{}) *window {
+	w := &window{path: path}
+	if path == "" {
+		return w
+	}
+	go func() {
+		t := time.NewTicker(100 * time.Millisecond)
+		defer t.Stop()
+		for {
+			w.look()
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+			}
+		}
+	}()
+	return w
+}
+
+func (w *window) look() bool {
+	if w.path == "" {
+		return false
+	}
+	if _, err := os.Stat(w.path); err != nil {
+		return false
+	}
+	w.mu.Lock()
+	w.seen = time.Now()
+	w.mu.Unlock()
+	return true
+}
+
+func (w *window) active() bool {
+	if w.look() {
+		return true
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return !w.seen.IsZero() && time.Since(w.seen) < 3*time.Second
 }
 
 // settle ждёт, пока каждое принятое дойдёт до всех своих получателей, но не
