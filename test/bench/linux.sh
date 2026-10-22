@@ -12,7 +12,8 @@
 # Контейнеры ${BSPUSH_CI_PREFIX:-bspush-bench}-{server,load,redis} и сеть
 # ${…}-net удаляются при любом исходе. Сервер — с --ulimit nofile, нагрузка —
 # ещё и с диапазоном эфемерных портов 1024–65535. Каждый сценарий — на
-# свежем процессе сервера: память предыдущего не путает замер.
+# свежем процессе сервера: память предыдущего не путает замер. Отказ сценария
+# (`make test/load`, доставка без числа) — FAIL и ненулевой код в конце.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -22,6 +23,11 @@ base=${BSPUSH_BENCH_IMAGE:-alpine:3}
 key=bench-signature-key-0123456789abcdef
 n=${BSPUSH_BENCH_CONNS:-10000}
 work=$(mktemp -d)
+failures=0
+
+# fail — отказ замера: печатается сразу, а итог — ненулевой код в конце, чтобы
+# остальные сценарии всё же отработали.
+fail() { echo "FAIL $*"; failures=$((failures + 1)); }
 
 down() {
   docker rm -fv "$srv" "$load" "$redis" >/dev/null 2>&1 || true
@@ -114,14 +120,25 @@ for store in sqlite redis; do
     else
       server sqlite
     fi
-    out=$(docker exec "$load" /opt/publish -base "http://$srv:8081" -key "$key" -c 50 -d 10s 2>&1 || true)
+    code=0
+    out=$(docker exec "$load" /opt/publish -base "http://$srv:8081" -key "$key" -c 50 -d 10s 2>&1) || code=$?
     rate=$(sed -n 's/.*доставлено подписчикам .* = \([0-9]*\)\/с$/\1/p' <<<"$out" | tail -1)
-    rates+=("${rate:-0}")
     printf '%s\n' "$out" | tail -1 | sed 's/^/  /'
+    # Не измерено — не ноль: пустое значение в медиане выдало бы отказ за замер.
+    if [ "$code" -ne 0 ] || [ -z "$rate" ]; then
+      fail "доставка на $store не измерена (код $code): $(tail -1 <<<"$out")"
+      continue
+    fi
+    rates+=("$rate")
   done
-  echo "  $store: ${rates[*]} — медиана $(printf '%s\n' "${rates[@]}" | sort -n | sed -n 3p)"
+  echo "  $store: ${rates[*]:-нет замеров} — медиана $(printf '%s\n' "${rates[@]:-}" | sort -n | sed -n "$(( (${#rates[@]} + 1) / 2 ))p")"
 done
 
 echo "== make test/load на Linux: NFR-23 и медленные клиенты в одном процессе"
-docker exec -e BSPUSH_LOAD_CONNS="$n" "$load" /opt/transport.test -test.run 'TestWebSocketHoldsManyConnections|TestSlowClientsKeepMemoryBounded' -test.v -test.timeout 30m |
-  grep -E '^(=== RUN|--- |PASS|FAIL|ok)|соединений|куча|память|медлен|пик' || true
+code=0
+out=$(docker exec -e BSPUSH_LOAD_CONNS="$n" "$load" /opt/transport.test -test.run 'TestWebSocketHoldsManyConnections|TestSlowClientsKeepMemoryBounded' -test.v -test.timeout 30m 2>&1) || code=$?
+grep -E '^(=== RUN|--- |PASS|FAIL|ok)|соединений|куча|память|медлен|пик' <<<"$out" || true
+if [ "$code" -ne 0 ] || grep -q -- '--- FAIL' <<<"$out"; then fail "make test/load на Linux: код $code"; fi
+
+echo "== итог: отказов $failures"
+[ "$failures" -eq 0 ]

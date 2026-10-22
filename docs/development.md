@@ -25,8 +25,8 @@ GOVULNCHECK   := go run golang.org/x/vuln/cmd/govulncheck@v1.8.0
 ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 ```
 
-Сверх того `make mutate` нужен `python3` (только стандартная библиотека), `make ci-local` и стенды
-`test/acceptance/` — Docker.
+Сверх того `python3` (только стандартная библиотека) нужен `make mutate` и `make audit` — с шага 27
+в него входит `make mutate/check`; `make ci-local` и стендам `test/acceptance/` — Docker.
 
 Первый запуск `make lint` или `make proto` один раз тянет модуль инструмента в `GOMODCACHE` — для
 этого нужна сеть. Требованию NFR-28 («установка пакета не требует доступа в сеть») это не
@@ -620,7 +620,9 @@ RELEASE_TAG=v1.0.0 make release       # тегов версии на HEAD два
 Выпуск собирается в обычном клоне, а не в связанном рабочем дереве `git worktree`: SBOM пишет
 `cyclonedx-gomod`, который читает репозиторий сам (go-git) и в рабочем дереве с `.git`-файлом вместо
 каталога отказывает «failed to determine version of main module: git: object not found» (приёмка
-шага 27). Архив OCI выпуска `make scan/oci` сканирует из каталога, расшаренного с Docker: trivy
+шага 27) — уже после бинарей и пакетов. Поэтому `scripts/release.sh` сравнивает `git rev-parse
+--git-dir` с `--git-common-dir` и в связанном рабочем дереве отказывает до сборки
+(`build/package.TestReleaseRefusesLinkedWorktree`). Архив OCI выпуска `make scan/oci` сканирует из каталога, расшаренного с Docker: trivy
 монтирует кеш и макет, а временный каталог macOS в виртуальную машину Docker не проброшен.
 
 ## 11. CI и его повтор на этой машине

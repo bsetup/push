@@ -97,17 +97,24 @@ def run_one(work, mutant):
 
 
 def check():
-    """Каждая подмена каждого набора находится в рабочем дереве ровно один раз."""
+    """Каждая подмена каждого набора находится в рабочем дереве ровно один раз —
+    при последовательном применении правок мутанта в памяти, как это делает
+    run_one: вторая правка того же файла ищется уже в тексте после первой."""
     bad = 0
     for name in sorted(f[:-3] for f in os.listdir(os.path.join(HERE, 'sets')) if f.endswith('.py')):
         for m in load_set(name):
-            for rel, old, _ in m['edits']:
+            texts = {}
+            for rel, old, new in m['edits']:
                 path = os.path.join(ROOT, rel)
-                count = open(path, encoding='utf-8').read().count(old) if os.path.isfile(path) else 0
+                if rel not in texts:
+                    texts[rel] = open(path, encoding='utf-8').read() if os.path.isfile(path) else ''
+                count = texts[rel].count(old)
                 if count != 1:
                     print(f'mutate: {name}/{m["id"]}: {rel}: подмена найдена {count} раз — мутант не применится',
                           file=sys.stderr)
                     bad += 1
+                    break
+                texts[rel] = texts[rel].replace(old, new)
     if bad:
         print(f'mutate: неприменимых подмен — {bad}: перенесите мутант на текущий текст кода тем же коммитом',
               file=sys.stderr)

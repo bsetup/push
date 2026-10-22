@@ -68,6 +68,15 @@ case "${1:-build}" in
 esac
 
 version=$(release_version)
+
+# Связанное рабочее дерево (git worktree): .git в нём — файл, и
+# cyclonedx-gomod, читающий репозиторий сам (go-git), отказывает «git: object
+# not found» уже после сборки бинарей и пакетов. Отказ — до сборки.
+git_dir=$(cd "$(git rev-parse --git-dir)" && pwd -P) || die "git rev-parse --git-dir не выполнился"
+common_dir=$(cd "$(git rev-parse --git-common-dir)" && pwd -P) || die "git rev-parse --git-common-dir не выполнился"
+[ "$git_dir" = "$common_dir" ] ||
+  die "каталог $root — связанное рабочее дерево (git worktree): SBOM в нём не собрать; выпуск — в обычном клоне тега (docs/development.md §10)"
+
 sde=$(git log -1 --format=%ct HEAD)
 revision=$(git rev-parse HEAD)
 out="dist/release/$version"

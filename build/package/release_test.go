@@ -213,3 +213,21 @@ func TestReleaseRefusesChosenTagNotOnHead(t *testing.T) {
 		assert.Containsf(t, got, "не стоит на HEAD", "отказ обязан назвать причину: %s", got)
 	}
 }
+
+// В связанном рабочем дереве (git worktree) .git — файл, и cyclonedx-gomod,
+// читающий репозиторий сам (go-git), отказывает «git: object not found» уже
+// после сборки бинарей и пакетов (приёмка шага 27). Отказ — до сборки и с
+// ссылкой на то, где собирать выпуск.
+func TestReleaseRefusesLinkedWorktree(t *testing.T) {
+	dir := releaseRepo(t)
+	git(t, dir, "tag", "v1.0.0-rc.1")
+	wt := filepath.Join(t.TempDir(), "wt")
+	git(t, dir, "worktree", "add", "-q", "--detach", wt, "v1.0.0-rc.1")
+
+	out, err := makeRelease(t, wt)
+
+	require.Errorf(t, err, "make release в связанном рабочем дереве обязан отказать, вывод:\n%s", out)
+	assert.Containsf(t, out, "git worktree", "отказ обязан назвать причину — связанное рабочее дерево, вывод:\n%s", out)
+	assert.Containsf(t, out, "development.md §10", "отказ обязан сказать, где собирать выпуск, вывод:\n%s", out)
+	assert.NoDirExistsf(t, filepath.Join(wt, "dist"), "до проверки рабочего дерева сборка не начинается")
+}
