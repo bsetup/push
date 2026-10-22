@@ -108,6 +108,13 @@ test/load: ## нагрузка WebSocket (NFR-23) и медленные клие
 	go test -count=1 -tags load -timeout 30m -run TestWebSocketHoldsManyConnections -v ./internal/transport/
 	go test -count=1 -tags load -timeout 30m -run TestSlowClientsKeepMemoryBounded -v ./internal/transport/
 
+# Linux-замеры приёмки (шаг 27): живой процесс и нагрузка в контейнерах одной
+# сети — цена соединения по метрикам сервера, рассылка, медленные клиенты,
+# волна переподключений с докачкой, доставка на sqlite и redis, make test/load.
+.PHONY: bench/linux
+bench/linux: ## Linux-замеры в контейнерах: 10 000 WS и LP, рассылка, медленные клиенты, волна докачки, доставка sqlite/redis (нужен Docker)
+	bash test/bench/linux.sh
+
 .PHONY: vet
 vet: ## go vet
 	go vet ./...

@@ -87,6 +87,7 @@ Makefile через `awk`).
 | `make test/quickstart` | `bash test/quickstart/run.sh` — быстрый старт `README.md` исполняется так, как написан: блоки bash раздела склеиваются в один сценарий, `serve` уходит в фон до `/healthz`, проверяются `config`, доставка подписчику и `inspect`; нужны свободные порты 8080, 9010, 9090 (job `audit`, §11) |
 | `make test/compose` | `bash test/compose/run.sh` — compose из `deployment.md` §3: `docker compose config`, сборка, `up`, `/healthz`, публикация и доставка подписчику (нужен Docker), §11 |
 | `make test/nginx` | `bash test/nginx/run.sh` — nginx из `deployment.md` §5 и конфиг роли bitrix-env перед сервером в контейнере: `nginx -t`, граница доверия, клиенты (нужен Docker), §11 |
+| `make bench/linux` | `bash test/bench/linux.sh` — Linux-замеры приёмки (шаг 27) в контейнерах одной сети: сервер (бинарь рабочего дерева или `BSPUSH_BENCH_BINARY`) и нагрузка `test/bench/conns` — 10 000 простаивающих WebSocket и long-polling (RSS, куча, стеки по метрикам самого сервера), рассылка 10 000 подписчикам одного канала, 1000 медленных клиентов, волна 10 000 переподключений с докачкой (читающих и молчащих), доставка `test/bench/publish -c 50` на sqlite и redis (медиана пяти) и `make test/load`; `BSPUSH_BENCH_SCALE` — ряд линейности WebSocket (нужен Docker) |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` через `go run`, конфиг `.golangci.yml` |
 | `make tidy` | `go mod tidy -v` |
@@ -188,6 +189,8 @@ scripts/
 test/                        харнессы и стенды — не тесты Go, а программы и сценарии:
   stress/lp, stress/ws        стресс доставки long-polling и WebSocket (тег harness)
   bench/publish               нагрузка POST /pub/ (тег harness)
+  bench/conns, bench/linux.sh память соединений, рассылка, медленные клиенты, волна докачки на живом
+                               процессе по его метрикам; Linux-замеры в контейнерах (make bench/linux)
   acceptance/                 жизненный цикл .deb под systemd (deb-lifecycle.sh,
                                systemd.Dockerfile), lintian (lintian.sh, lintian.Dockerfile),
                                проверка образа (image.sh), сценарии отказа хранилища (e2e.sh),
