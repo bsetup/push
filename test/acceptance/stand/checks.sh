@@ -81,6 +81,12 @@ mobile() {
 # каждого воркера своё (zone в upstream'ах роли нет) — один воркер уже
 # пропускает, другой ещё отвечает 502. Окно — до /readyz, пока nginx не
 # пропустит пробу, и ещё fail_timeout; у оригинала за тем же nginx так же.
+# Источник 10 — не конфиг роли, а умолчание nginx: шаблон роли push-server
+# bitrix-env etc/ansible/roles/push-server/templates/nginx-rtc-im_settings.conf.j2
+# (у нас — test/nginx/bitrix-env.conf) пишет в upstream nodejs_pub директивы
+# «server {{ rtc_upstream }}:9010;» и «…:9011;» без max_fails и fail_timeout,
+# и действует умолчание директивы server модуля ngx_http_upstream_module:
+# max_fails=1, fail_timeout=10s. Задаст роль их явно — менять здесь.
 nginx_fail_timeout=10
 reopened() {
   local t0=$SECONDS
