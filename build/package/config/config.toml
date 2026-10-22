@@ -7,7 +7,9 @@
 # скопируйте сюда bitrix-env.toml. Файл — conffile: апгрейд пакета его не
 # перезаписывает.
 #
-# Проверка без запуска: bsetup-pushd config -config /etc/bsetup-pushd/config.toml
+# Проверка без запуска — с окружением юнита, где может жить ключ:
+# systemd-run --pipe --wait --quiet -p EnvironmentFile=/etc/default/bsetup-pushd \
+#   bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 
 [security]
 # Ключ подписи портала — pull.signature_key из .settings.php. Пустой — сервер

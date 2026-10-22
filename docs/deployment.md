@@ -168,7 +168,9 @@ macOS arm64, СУБД и Redis — в Docker на ней же; медиана п
 # скопируйте сюда bitrix-env.toml. Файл — conffile: апгрейд пакета его не
 # перезаписывает.
 #
-# Проверка без запуска: bsetup-pushd config -config /etc/bsetup-pushd/config.toml
+# Проверка без запуска — с окружением юнита, где может жить ключ:
+# systemd-run --pipe --wait --quiet -p EnvironmentFile=/etc/default/bsetup-pushd \
+#   bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 
 [security]
 # Ключ подписи портала — pull.signature_key из .settings.php. Пустой — сервер
@@ -205,8 +207,9 @@ routes = ["pub", "rest", "stat"]
 ```
 
 Объявленные слушатели заменяют умолчание целиком, поэтому подписка названа здесь снова. Проверка
-без запуска — `bsetup-pushd config -config /etc/bsetup-pushd/config.toml` (§8.4): она печатает
-итоговые адреса после всех слоёв приоритета.
+без запуска — `config` с окружением юнита (§8.4): `systemd-run --pipe --wait --quiet -p EnvironmentFile=/etc/default/bsetup-pushd
+bsetup-pushd config -config /etc/bsetup-pushd/config.toml`; она печатает итоговые адреса после всех
+слоёв приоритета.
 
 `/healthz`, `/readyz` и `/metrics` обслуживаются отдельным адресом `[observability]`, а не одним из
 `[[listener]]`: маршруты `sub`/`pub`/`rest`/`stat` — это внешний контракт, а здоровье и метрики —
@@ -1170,8 +1173,11 @@ bitrix-env: оригинал — восемь процессов `push-server-mu
    (`redis.conf.j2` роли), и `store.driver = "redis"` на нём отказывает при старте (§2.4); Redis под
    историю — отдельный экземпляр с `noeviction`. Для `single` и `cluster` на СУБД — права
    пользователя по §2.4: первый старт — с правами на DDL, дальше достаточно DML. Проверить
-   конфигурацию без запуска: `bsetup-pushd config -config /etc/bsetup-pushd/config.toml` — команда
-   печатает итоговые адреса слушателей после переменных окружения (§8.4).
+   конфигурацию без запуска — с окружением юнита, где теперь живут ключ и `WS_HOST` (§8.4):
+   `systemd-run --pipe --wait --quiet -p EnvironmentFile=/etc/default/bsetup-pushd
+   bsetup-pushd config -config /etc/bsetup-pushd/config.toml` — команда печатает итоговые адреса
+   слушателей после переменных окружения: восемь строк `listener[n]` с `WS_HOST` и портом своего
+   слушателя.
 2. **Остановка оригинала.** `systemctl stop push-server` (или `push-server-multi stop`) и следом
    `systemctl disable push-server` — иначе автозапуск при следующей перезагрузке снова поднимет
    оригинал на тех же портах. Порты заняты оригиналом — параллельный запуск на них невозможен
@@ -1190,8 +1196,10 @@ bitrix-env: оригинал — восемь процессов `push-server-mu
    докачка по нему вернёт всё, что успело накопиться в новом (изначально пустом) хранилище, а не
    упадёт с ошибкой. Дальше клиент получает настоящий новый `mid` и продолжает штатно; теряется
    только то, что опубликовано в окне переключения, пока не работал ни один сервер.
-5. **Проверка.** `bsetup-pushd version` — версия сборки. `curl http://127.0.0.1:9010/server-stat/`
-   (маршрут доверенный — изнутри машины) — одна запись на процесс, а не на слушатель: пресет
+5. **Проверка.** `bsetup-pushd version` — версия сборки. `curl http://WS_HOST:9010/server-stat/`
+   (маршрут доверенный — изнутри машины; `WS_HOST` — адрес слушателей из шага 1, `127.0.0.1` — только
+   если его не переписывали, иначе на петле не слушает никто; тот же ответ отдаёт и внутренний блок
+   nginx — `curl http://127.0.0.1:8895/server-stat/`) — одна запись на процесс, а не на слушатель: пресет
    поднимает один процесс с восемью слушателями, значит запись ровно одна, а не восемь
    ([ADR-0048](adr/0048-one-process-many-listeners.md)); `processUniqueId` — нового вида
    (`hostname-pid-суффикс`). `curl -f http://127.0.0.1:9090/readyz` — хранилище доступно. В браузере
@@ -1393,7 +1401,8 @@ Redis и СУБД недоступны. Пароль в строке подкл�
 (`sslmode=requir`), — причину pgx («sslmode is invalid») без самой строки.
 
 ```
-$ bsetup-pushd config -config /etc/bsetup-pushd/config.toml
+$ systemd-run --pipe --wait --quiet -p EnvironmentFile=/etc/default/bsetup-pushd \
+    bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 конфигурация корректна
 режим: cluster
 store: redis (dsn: redis://bspush:[скрыто]@10.0.0.10:6379/0)
@@ -1404,6 +1413,13 @@ listener[0]: 0.0.0.0:8080 — sub
 listener[1]: 10.0.0.11:9010 — pub, rest, stat
 observability: 127.0.0.1:9090
 ```
+
+На машине с пакетом `config` запускается с окружением юнита, как в примере: ключ подписи и адреса
+слушателей документы советуют держать в `/etc/default/bsetup-pushd` (§2.2, §7), а голый вызов в
+оболочке администратора их не видит — отказывает «не задан ни security.key…» и печатает слушателей на
+`127.0.0.1`. `systemd-run -p EnvironmentFile=` читает файл тем же разбором, что `EnvironmentFile`
+юнита, — значение с пробелами или кавычками не ломается, в отличие от `. /etc/default/bsetup-pushd`
+в оболочке. Сам юнит проверяет конфигурацию так же — `ExecStartPre` (§2.3).
 
 Следом за источниками печатаются адреса, которые процесс займёт, — каждый слушатель со своими
 маршрутами (`TLS`, если слушатель терминирует его сам) и служебный слушатель, — тоже после всех

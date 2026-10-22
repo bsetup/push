@@ -88,10 +88,12 @@ for i in 0 1 2 3 4 5 6 7; do
   port=$((i < 6 ? 8010 + i : 9010 + i - 6))
   on push "echo BSPUSH_LISTENER_${i}_ADDRESS=$ws_host:$port >> /etc/default/bsetup-pushd"
 done
-# Проверка без запуска (§7, шаг 1) — с окружением юнита: ключ живёт в
-# /etc/default, и без него config законно отказывает.
-check "config с окружением юнита: восемь слушателей на WS_HOST" push \
-  "set -a; . /etc/default/bsetup-pushd; set +a; bsetup-pushd config -config /etc/bsetup-pushd/config.toml | grep -c '^listener\[[0-7]\]: $ws_host:' | grep -qx 8"
+# Проверка без запуска (§7, шаг 1) — командой документа, с окружением юнита:
+# ключ живёт в /etc/default, и голый config законно отказывает.
+check "config без окружения юнита отказывает: ключа в оболочке нет" push \
+  "! bsetup-pushd config -config /etc/bsetup-pushd/config.toml"
+check "config с окружением юнита (systemd-run): восемь слушателей на WS_HOST" push \
+  "systemd-run --pipe --wait --quiet -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml | grep -c '^listener\[[0-7]\]: $ws_host:' | grep -qx 8"
 check "systemctl enable --now" push 'systemctl enable --now bsetup-pushd'
 if eventually 30 push 'curl -sf -m 2 http://127.0.0.1:9090/readyz'; then ok "/readyz — хранилище SQLite доступно"; else fail "/readyz"; fi
 for port in 8010 8011 8012 8013 8014 8015 9010 9011; do
@@ -99,6 +101,8 @@ for port in 8010 8011 8012 8013 8014 8015 9010 9011; do
 done
 check "на 127.0.0.1:8010 слушателя нет — он на WS_HOST" push '! curl -s -o /dev/null -m 2 http://127.0.0.1:8010/'
 check "bsetup-pushd version — $old_version" push "test \"\$(bsetup-pushd version)\" = '$old_version'"
+check "/server-stat/ на WS_HOST:9010 (§7, шаг 5) — одна запись процесса" push \
+  "curl -sf -m 2 http://$ws_host:9010/server-stat/ | grep -q '^\[{\"pid\":' && test \"\$(curl -sf -m 2 http://$ws_host:9010/server-stat/ | grep -o '\"pid\":' | wc -l)\" = 1"
 
 echo "== nginx роли push-server bitrix-env, upstream — hostname push-сервера"
 sed -E 's/^( +server )127\.0\.0\.1:([0-9]+);$/\1push.bitrix.test:\2;/' "$root/test/nginx/bitrix-env.conf" > "$work/bitrix-env.conf"

@@ -81,7 +81,7 @@ func TestConffileResolvesToTheStandalonePreset(t *testing.T) {
 // быть описано в заметках к выпуску (docs/deployment.md §4.2).
 func TestConffilesStayTheSameBetweenVersions(t *testing.T) {
 	frozen := map[string]string{
-		conffileSource:           "fa8ea97a43072882e33625a1e9207e53453154e193f5b77cf23b5ac995fa6b65",
+		conffileSource:           "fe4f21aea892e35b4adb331adcc1061acbf89660d05e11075c3fe8a2ca723574",
 		"default/bsetup-pushd":   "99b023c98785ad0b74b5cae89e6bd2e7500c80ce8c6981ab442d63bef60916a9",
 		"logrotate/bsetup-pushd": "c693163f4ee280da98944c79b32d78ba243f2428e923227b9a431a3da89a2b88",
 	}
