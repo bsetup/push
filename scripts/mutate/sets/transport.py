@@ -29,7 +29,10 @@ add('X11-v5-before-413', [[X+'chain.go', '		if !s.checkPayload(w, r, log, sp, tn
 # эквивалентный мутант: Resolve не возвращает арендатора вместе с отказом, а
 # корзина ключуется арендатором. Перенацелен на соседний порядок: ограничитель
 # раньше признака протокола v5.
-add('X12-ratelimit-before-v5', [[X+'chain.go', '		if s.rejectProtocolV5(w, r, log, sp, client) {', '		if sp.limited && tn != nil {\n			if err := s.core.Allow(tn, sp.class, clientKey(client)); err != nil {\n				s.fail(w, log, err)\n				return\n			}\n		}\n		if s.rejectProtocolV5(w, r, log, sp, client) {'], [X+'chain.go', '		if sp.limited {\n			if err := s.core.Allow(tn, sp.class, clientKey(client)); err != nil {\n				s.fail(w, log, err)\n				return\n			}\n		}\n\n		if err := h(', '\n		if err := h(']])
+# Шаг 27: X12 и X26 перенесены на текст после круга исправлений шага 26 (запись
+# «публикация доверенного маршрута отвергнута» в ограничителе и в publish) — до
+# переноса оба были «не применены», и transport давал 53 из 55.
+add('X12-ratelimit-before-v5', [[X+'chain.go', '\t\tif s.rejectProtocolV5(w, r, log, sp, client) {', '\t\tif sp.limited && tn != nil {\n\t\t\tif err := s.core.Allow(tn, sp.class, clientKey(client)); err != nil {\n\t\t\t\tif sp.name == config.RoutePub && r.Method == http.MethodPost {\n\t\t\t\t\ts.publicationRefused(r, log, tn, client, err)\n\t\t\t\t}\n\t\t\t\ts.fail(w, log, err)\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t\tif s.rejectProtocolV5(w, r, log, sp, client) {'], [X+'chain.go', '\t\tif sp.limited {\n\t\t\tif err := s.core.Allow(tn, sp.class, clientKey(client)); err != nil {\n\t\t\t\tif sp.name == config.RoutePub && r.Method == http.MethodPost {\n\t\t\t\t\ts.publicationRefused(r, log, tn, client, err)\n\t\t\t\t}\n\t\t\t\ts.fail(w, log, err)\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\n\t\tif err := h(', '\n\t\tif err := h(']])
 add('X13-ws-prefix-match', [[X+'handshake.go', '	case rawPath(r) != path:', '	case !strings.HasPrefix(rawPath(r), path):']])
 add('X14-route-by-decoded-path', [[X+'router.go', 'strings.HasPrefix(target(r), e.path)', 'strings.HasPrefix(r.URL.Path, e.path)']])
 # X15 до шага 24 делал метод чувствительным к регистру — теперь это и есть
@@ -46,7 +49,7 @@ add('X22-pub-drop-public', [[X+'handler_pub.go', '		if ref.HasPublic {\n			out =
 add('X23-expiry-overflow-boundary', [[X+'handler_pub.go', 'if value > (math.MaxUint32-digit)/10 {', 'if value >= (math.MaxUint32-digit)/10 {']])
 add('X24-sub-no-unsubscribe', [[X+'handler_sub.go', '	defer s.core.Unsubscribe(sub.Conn)\n', '	_ = sub.Conn\n']])
 add('X25-cursor-garbage-is-zero-cursor', [[X+'handler_sub.go', '		log.Warn("курсор докачки не разобран, запрос обслуживается как подписка без курсора",\n			slog.Any("error", err))\n		return nil', '		log.Warn("курсор докачки не разобран, запрос обслуживается как подписка без курсора",\n			slog.Any("error", err))\n		return &protocol.MessageID{}']])
-add('X26-pub-ack-after-publish', [[X+'handler_pub.go', '	ackReceipt(w, rq.log)\n\n', ''], [X+'handler_pub.go', '	if err := s.publish(rq, nodeString(body), !protocol.ValidLegacyBody(body)); err != nil {\n		publishFailed(rq.log, err)\n	}\n	return nil', '	if err := s.publish(rq, nodeString(body), !protocol.ValidLegacyBody(body)); err != nil {\n		publishFailed(rq.log, err)\n	}\n	ackReceipt(w, rq.log)\n	return nil']])
+add('X26-pub-ack-after-publish', [[X+'handler_pub.go', '\tackReceipt(w, rq.log)\n\n', ''], [X+'handler_pub.go', '\tif err := s.publish(rq, nodeString(body), !protocol.ValidLegacyBody(body)); err != nil &&\n\t\t!s.publicationRefused(rq.http, rq.log, rq.tenant, rq.client, err) {\n\t\tpublishFailed(rq.log, err)\n\t}\n\treturn nil', '\tif err := s.publish(rq, nodeString(body), !protocol.ValidLegacyBody(body)); err != nil &&\n\t\t!s.publicationRefused(rq.http, rq.log, rq.tenant, rq.client, err) {\n\t\tpublishFailed(rq.log, err)\n\t}\n\tackReceipt(w, rq.log)\n\treturn nil']])
 add('X27-pub-context-cancellable', [[X+'handler_pub.go', 'ctx := context.WithoutCancel(rq.http.Context())', 'ctx := context.Context(rq.http.Context())']])
 # X28 до шага 24 был неприменимым по смыслу: подмена давала тот же код
 # (закрывающая скобка исходного if закрывала вставленный if false). Отказ

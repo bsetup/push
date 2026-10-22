@@ -18,6 +18,13 @@ id; без них прогоняется весь набор.
 Исходы: KILLED — тест упал; KILLED(timeout) — прогон завис; LIVED — тесты
 прошли, это дыра; NOT APPLIED — подмена не нашлась; NOT VIABLE — мутант не
 собирается. Код выхода 0 — только если все отобранные мутанты убиты.
+
+    python3 -I scripts/mutate/mutate.py --check     # make mutate/check, в make audit
+
+--check тестов не гоняет: только сверяет, что каждая подмена всех наборов
+находится в рабочем дереве ровно один раз. Правка кода, на который нацелен
+мутант, иначе молча выключала бы его до следующего полного прогона (шаг 27:
+круг исправлений шага 26 так выключил X12 и X26).
 """
 
 import importlib.util
@@ -89,10 +96,30 @@ def run_one(work, mutant):
             open(path, 'w', encoding='utf-8').write(text)
 
 
+def check():
+    """Каждая подмена каждого набора находится в рабочем дереве ровно один раз."""
+    bad = 0
+    for name in sorted(f[:-3] for f in os.listdir(os.path.join(HERE, 'sets')) if f.endswith('.py')):
+        for m in load_set(name):
+            for rel, old, _ in m['edits']:
+                path = os.path.join(ROOT, rel)
+                count = open(path, encoding='utf-8').read().count(old) if os.path.isfile(path) else 0
+                if count != 1:
+                    print(f'mutate: {name}/{m["id"]}: {rel}: подмена найдена {count} раз — мутант не применится',
+                          file=sys.stderr)
+                    bad += 1
+    if bad:
+        print(f'mutate: неприменимых подмен — {bad}: перенесите мутант на текущий текст кода тем же коммитом',
+              file=sys.stderr)
+    return 1 if bad else 0
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__, file=sys.stderr)
         return 2
+    if argv[1] == '--check':
+        return check()
     mutants = load_set(argv[1])
     prefixes = argv[2:]
     if prefixes:

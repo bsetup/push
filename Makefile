@@ -144,7 +144,7 @@ links: ## проверить ссылки документации без сет
 	go run ./scripts/links
 
 .PHONY: audit
-audit: vet lint test filesize auditskips trace links ## vet + lint + test + filesize + auditskips + trace + links (перед коммитом)
+audit: vet lint test filesize auditskips trace links mutate/check ## vet + lint + test + filesize + auditskips + trace + links + mutate/check (перед коммитом)
 	go mod tidy -diff
 
 .PHONY: vuln
@@ -182,6 +182,10 @@ fuzz: ## фаззинг: каждая фазз-цель FUZZTIME (умолчан
 .PHONY: mutate
 mutate: ## мутационная проверка: MUTANTS=core|transport|sabotage [IDS="C06 R01"]
 	python3 -I scripts/mutate/mutate.py $(MUTANTS) $(IDS)
+
+.PHONY: mutate/check
+mutate/check: ## наборы мутантов применимы к коду: каждая подмена находится ровно один раз (без прогона тестов)
+	python3 -I scripts/mutate/mutate.py --check
 
 .PHONY: ci-local
 ci-local: ## повторить job'ы CI локально: audit и backends на временных контейнерах
