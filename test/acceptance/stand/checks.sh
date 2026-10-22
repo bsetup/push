@@ -75,7 +75,21 @@ mobile() {
 # остановка с паузой и стартом, затем апгрейд пакета (try-restart postinst).
 # Окно перезапуска отмечается файлом /tmp/traffic.window в клиенте: только в
 # нём (и три секунды после) недоступность сервера законна; отказ 4xx на хит
-# портала — отказ прогона в любой момент.
+# портала — отказ прогона в любой момент. Окно закрывается не по /readyz:
+# upstream, отказавший при остановке, nginx выводит из ротации на
+# fail_timeout (у роли bitrix-env — умолчание, 10 с), и состояние это у
+# каждого воркера своё (zone в upstream'ах роли нет) — один воркер уже
+# пропускает, другой ещё отвечает 502. Окно — до /readyz, пока nginx не
+# пропустит пробу, и ещё fail_timeout; у оригинала за тем же nginx так же.
+nginx_fail_timeout=10
+reopened() {
+  local t0=$SECONDS
+  eventually 60 client 'curl -sf -m 2 -o /dev/null http://nginx:8895/server-stat/' ||
+    fail "$1: nginx не пропускает к серверу через минуту после /readyz"
+  echo "     $1: nginx пропустил пробу через $((SECONDS - t0)) с после /readyz; окно — ещё fail_timeout ${nginx_fail_timeout} с"
+  sleep "$nginx_fail_timeout"
+  on client 'rm -f /tmp/traffic.window'
+}
 traffic() {
   local pid t0
   on client 'rm -f /tmp/traffic.*'
@@ -98,7 +112,7 @@ traffic() {
   sleep 3
   check "systemctl start" push 'systemctl start bsetup-pushd'
   eventually 30 push 'curl -sf -m 2 http://127.0.0.1:9090/readyz' || fail "/readyz после старта"
-  on client 'rm -f /tmp/traffic.window'
+  reopened "старт"
   sleep 30
 
   pid=$(on push 'systemctl show -p MainPID --value bsetup-pushd')
@@ -108,7 +122,7 @@ traffic() {
     "dpkg -l bsetup-pushd | grep -q '^ii' && systemctl is-active bsetup-pushd && test \"\$(systemctl show -p MainPID --value bsetup-pushd)\" != '$pid'"
   check "bsetup-pushd version — $new_version" push "test \"\$(bsetup-pushd version)\" = '$new_version'"
   eventually 30 push 'curl -sf -m 2 http://127.0.0.1:9090/readyz' || fail "/readyz после апгрейда"
-  on client 'rm -f /tmp/traffic.window'
+  reopened "апгрейд"
   sleep 40
 
   on client 'touch /tmp/traffic.stop'

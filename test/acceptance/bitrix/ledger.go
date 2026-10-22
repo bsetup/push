@@ -63,19 +63,20 @@ func (l *ledger) post(kind string, r outcome) {
 		l.kinds[kind+" 200"]++
 	case r.refused():
 		l.kinds[kind+" отказ "+r.String()]++
-		l.fatal = append(l.fatal, fmt.Sprintf("%s: отказ сервера %s", kind, r))
+		l.fatal = append(l.fatal, fmt.Sprintf("%s %s: отказ сервера %s", time.Now().Format("15:04:05.000"), kind, r))
 	case inWindow:
 		l.kinds[kind+" недоступен в окне перезапуска"]++
 	default:
 		l.kinds[kind+" недоступен вне окна"]++
-		l.fatal = append(l.fatal, fmt.Sprintf("%s: недоступен вне окна перезапуска: %s", kind, r))
+		l.fatal = append(l.fatal, fmt.Sprintf("%s %s: недоступен вне окна перезапуска: %s", time.Now().Format("15:04:05.000"), kind, r))
 	}
 }
 
 // window — окно перезапуска или апгрейда: файл, который стенд заводит перед
-// systemctl stop и dpkg -i и убирает, когда новый процесс ответил /readyz.
-// Окно держится ещё три секунды после файла: ответ, ушедший в последний миг,
-// и upstream nginx, ещё не заметивший нового процесса.
+// systemctl stop и dpkg -i и убирает через fail_timeout nginx после /readyz
+// нового процесса: upstream, отказавший при остановке, воркер nginx не трогает
+// fail_timeout (у роли bitrix-env — 10 с) и отвечает 502. Окно держится ещё три
+// секунды после файла: ответ, ушедший в последний миг.
 type window struct {
 	path string
 	mu   sync.Mutex

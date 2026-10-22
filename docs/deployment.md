@@ -1247,6 +1247,13 @@ bitrix-env с upstream'ами на её hostname, затем клиенты pull
 - **Остановка не мгновенна.** Мягкая остановка укладывается в `shutdown_delay` + `shutdown_timeout`
   (35 с по умолчанию); у юнита `TimeoutStopSec=45`, в Docker — `--stop-timeout 45` или
   `stop_grace_period: 45s` (§2.3, §3.2).
+- **После перезапуска nginx ещё до 10 с отвечает `502`.** Upstream, отказавший в соединении, пока
+  процесс стоял, воркер nginx не трогает `fail_timeout` — у upstream'ов роли bitrix-env это умолчание
+  nginx, 10 с при `max_fails=1`, — а `zone` у них нет, и состояние у каждого воркера своё: один уже
+  пропускает к новому процессу, другой ещё отвечает `502`. Публикации PHP в этом окне теряются —
+  модуль `pull` их не повторяет, — подписчики переподключаются по своей задержке; с оригиналом за тем
+  же nginx так же. Стенд приёмки так и считает окно перезапуска: остановка, `/readyz` нового процесса
+  и ещё `fail_timeout`.
 - **Апгрейд пакета без tty** — с `--force-confdef --force-confold` (§4.2).
 - **В кластере публикации — на один инстанс.** Порядок публикаций портала держит конвейер одного
   процесса, и маршруты `pub`/`rest` направляются на один активный инстанс, остальные — `backup`
@@ -1498,6 +1505,7 @@ conffile, неинтерактивный апгрейд — с `--force-confdef 
 | `4036` или `4025` на всё | арендатор не определился по `clientId` или `Host` | `hosts` арендатора включает домен портала; публикация на внутренний адрес — с `?clientId=` (раздел 6) |
 | Портал публикует, подписчики ничего не получают; в журнале сервера `warn` «публикация доверенного маршрута отвергнута» с кодом `4018` или `4016`, растёт `bsetup_push_publish_rejected_total` | пределы модуля `pull` выше серверных: `nginx_command_per_hit` (текстовый хит получает `200` до проверки), `limit_max_channels_per_request`, `limit_max_messages_per_request` (батч protobuf получает `400`, но PHP код ответа не читает) | вернуть их к значению не выше `[limits]` сервера или поднять предел сервера (раздел 6, [configuration.md](configuration.md) §8) |
 | nginx отвечает `502` на `/bitrix/pub/`, `/bitrix/rest/` или подписку | слушатели на `127.0.0.1`, а upstream'ы nginx bitrix-env смотрят на `WS_HOST` | адреса слушателей — `BSPUSH_LISTENER_<n>_ADDRESS` (раздел 7, шаг 1); итоговые адреса печатает `config` с окружением и пользователем юнита (§8.4): `systemd-run --pipe --wait --quiet -p User=bsetup-pushd -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml` — голый вызов переменных из `/etc/default` не видит |
+| nginx отвечает `502` на публикации ещё несколько секунд после перезапуска сервиса, хотя `/readyz` уже `200` | upstream, отказавший при остановке, выведен воркером nginx на `fail_timeout` (умолчание — 10 с) | ждать: через `fail_timeout` после последнего отказа nginx снова пропускает; публикации этого окна PHP не повторяет (раздел 7, «После перезапуска nginx ещё до 10 с отвечает `502`») |
 | nginx отвечает `413` в HTML, в журнале сервера ничего | `client_max_body_size` nginx не больше `limits.max_payload` | поднять его на `/bitrix/pub/` и `/bitrix/rest/` с запасом над `max_payload` (раздел 5) |
 | В журнале и метриках все клиенты — с адреса nginx | `X-Forwarded-For` не выставлен или адрес nginx не в `security.trusted_proxies` | `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for` в каждом `location`, адрес nginx — в `trusted_proxies` (раздел 5) |
 | Апгрейд WebSocket через nginx — `400` или соединение не держится | нет `proxy_http_version 1.1` и заголовков `Upgrade`/`Connection`, либо путь апгрейда не равен `paths.subws` (сравнение точное) | блок `/bitrix/subws/` раздела 5; путь в `.settings.php` — `…/bitrix/subws/` |
