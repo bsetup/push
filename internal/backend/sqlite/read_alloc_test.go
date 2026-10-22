@@ -44,17 +44,21 @@ func TestSinceCopiesEachBodyAtMostTwice(t *testing.T) {
 	}
 	require.Equalf(t, 100, read(), "докачка с начала истории — все сто сообщений")
 
-	const rounds = 5
-	var before, after runtime.MemStats
-	runtime.GC()
-	runtime.ReadMemStats(&before)
-	for range rounds {
+	// Наименьшее из пяти чтений: выделения чужих горутин процесса (пулы,
+	// циклы уборки соседних тестов) только добавляют, а не отнимают.
+	perRead := 0.0
+	for range 5 {
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
 		read()
+		runtime.ReadMemStats(&after)
+		if d := float64(after.TotalAlloc - before.TotalAlloc); perRead == 0 || d < perRead {
+			perRead = d
+		}
 	}
-	runtime.ReadMemStats(&after)
 
 	payload := float64(100 * len(body))
-	perRead := float64(after.TotalAlloc-before.TotalAlloc) / rounds
 	t.Logf("Since ста тел: выделено %.0f КиБ на чтение — %.2f объёма тел", perRead/1024, perRead/payload)
 	assert.Lessf(t, perRead, 2.5*payload,
 		"Since ста тел по %d байт выделяет %.0f КиБ — %.1f объёма тел; больше двух копий тела быть не должно",

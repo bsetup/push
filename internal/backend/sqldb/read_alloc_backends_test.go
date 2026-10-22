@@ -44,19 +44,30 @@ func TestSinceCopiesEachBodyAtMostTwice(t *testing.T) {
 			}
 			require.Equalf(t, 100, read(), "докачка с начала истории — все сто сообщений")
 
-			const rounds = 5
-			var before, after runtime.MemStats
-			runtime.GC()
-			runtime.ReadMemStats(&before)
-			for range rounds {
+			// Наименьшее из пяти чтений: выделения чужих горутин процесса (пулы,
+			// циклы уборки соседних тестов) только добавляют, а не отнимают.
+			perRead := 0.0
+			for range 5 {
+				var before, after runtime.MemStats
+				runtime.GC()
+				runtime.ReadMemStats(&before)
 				read()
+				runtime.ReadMemStats(&after)
+				if d := float64(after.TotalAlloc - before.TotalAlloc); perRead == 0 || d < perRead {
+					perRead = d
+				}
 			}
-			runtime.ReadMemStats(&after)
 
 			payload := float64(100 * len(body))
-			perRead := float64(after.TotalAlloc-before.TotalAlloc) / rounds
 			t.Logf("%s: Since ста тел — выделено %.0f КиБ на чтение, %.2f объёма тел", driver, perRead/1024, perRead/payload)
-			assert.Lessf(t, perRead, 2.5*payload,
+			// Под -race sync.Pool отбрасывает часть возвращённого, и пулы буферов
+			// pgx выделяют заново ещё около 0,7 объёма тел: 2,9–3,1 против 4,1–4,2
+			// без исправления (без -race — 2,3 против 3,4).
+			limit := 2.5
+			if raceDetector {
+				limit = 3.5
+			}
+			assert.Lessf(t, perRead, limit*payload,
 				"%s: Since ста тел по %d байт выделяет %.0f КиБ — %.1f объёма тел; больше двух копий тела быть не должно",
 				driver, len(body), perRead/1024, perRead/payload)
 		})
