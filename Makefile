@@ -21,7 +21,7 @@ export SOURCE_DATE_EPOCH
 # сборка, линтер и govulncheck идут на той же версии, что записана в go.mod
 # директивой toolchain. Без этого локальный Go новее (go1.27) молча
 # перехватывал бы сборку: golangci-lint v2.5.0 на нём не работает вовсе.
-GOTOOLCHAIN ?= go1.26.9
+GOTOOLCHAIN ?= go1.26.10
 export GOTOOLCHAIN
 
 # Поставка (шаги 15, 25). Версию пакета из VERSION выводит

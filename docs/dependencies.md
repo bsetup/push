@@ -178,11 +178,20 @@ golang.org/x/net`: «main module does not need module golang.org/x/net»): он 
 модулей зависимостей, и записи в `go.mod` под него нет — обновлять у себя нечего, а `govulncheck`
 недостижимый код не считает.
 
-Тулчейн закреплён директивой `toolchain go1.26.9` в `go.mod` и переменной `GOTOOLCHAIN` в
+Тулчейн закреплён директивой `toolchain go1.26.10` в `go.mod` и переменной `GOTOOLCHAIN` в
 `Makefile`: на go1.27 `golangci-lint` v2.5.0 не работает, и сборка, линтер и `govulncheck` обязаны
 идти на одном патче. Совместная сборка с `CGO_ENABLED=0` и кросс-компиляция под `linux/amd64` и
 `linux/arm64` перепроверены на этом наборе версий: `file` показывает `statically linked` для обеих
 архитектур. `make vuln` (`govulncheck` v1.8.0) на этом наборе — «No vulnerabilities found».
+
+### 4.2. Обновление тулчейна 2026-10-22 (шаг 26)
+
+Повод — trivy в job'е `image` нашёл в образе HIGH CVE-2026-111943 стандартной библиотеки Go
+(`crypto/x509`: посредник с недоверенными промежуточными сертификатами), исправленную в go1.26.10.
+Тулчейн поднят с go1.26.9 до go1.26.10 одной правкой во всех местах закрепления: `toolchain` в
+`go.mod`, `GOTOOLCHAIN` в `Makefile`, `go-version` в workflow-файлах, базовый образ сборки
+`golang:1.26.10` по digest в `Dockerfile` (и его цитата в `deployment.md` §3.1). Зависимости
+`go.mod` не менялись; строка стандартной библиотеки в `THIRD_PARTY_LICENSES` — `std go1.26.10`.
 
 ## 5. Инструменты вне `go.mod`
 
@@ -192,7 +201,7 @@ golang.org/x/net`: «main module does not need module golang.org/x/net»): он 
 явной версией не требует записи в `require`, тянет модуль напрямую из кеша сборки. Это даёт
 зафиксированную версию инструмента без разрастания графа зависимостей продукта и без обязанности
 обновлять их при `go mod tidy`. protoc в систему не ставится — buf несёт собственную реализацию
-компилятора. Собираются инструменты тем же закреплённым тулчейном go1.26.9: на go1.27
+компилятора. Собираются инструменты тем же закреплённым тулчейном go1.26.10: на go1.27
 golangci-lint v2.5.0 не работает вовсе.
 
 ### 5.1. Инструменты выпуска (шаг 25)
@@ -233,7 +242,7 @@ golangci-lint v2.5.0 не работает вовсе.
   (`test/acceptance/lintian.Dockerfile`, база по digest) и плавает вместе с архивом: новый тег
   завтрашнего lintian покраснит `make lint/deb` — это и нужно, но прогон не детерминирован.
 
-Базовые образы закреплены по digest: `golang:1.26.9` и `gcr.io/distroless/static-debian13:nonroot`
+Базовые образы закреплены по digest: `golang:1.26.10` и `gcr.io/distroless/static-debian13:nonroot`
 (`Dockerfile`), `debian:12-slim` и `debian:13-slim` (запечатывание `.deb` и запуск бинаря в
 `make release`), `debian:12` и `debian:13` (стенд systemd), `debian:13` (стенд lintian),
 `aquasec/trivy:0.76.0`. Обновление базы — правка digest тем же коммитом, что проверяет сборку.

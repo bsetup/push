@@ -9,9 +9,9 @@
 ## 1. Требования к окружению
 
 Единственное, что нужно поставить, — **Go 1.26** или новее. Патч закреплён: `go.mod` несёт
-`go 1.26.0` и директиву `toolchain go1.26.9`, а `Makefile` экспортирует `GOTOOLCHAIN ?= go1.26.9`.
+`go 1.26.0` и директиву `toolchain go1.26.10`, а `Makefile` экспортирует `GOTOOLCHAIN ?= go1.26.10`.
 Так всё, что запускает `make`, идёт на одном патче, даже если в системе стоит Go новее: первый
-запуск скачает go1.26.9 в кеш модулей. Директивы `toolchain` самой по себе для этого мало — более
+запуск скачает go1.26.10 в кеш модулей. Директивы `toolchain` самой по себе для этого мало — более
 новый локальный Go она не останавливает, а на go1.27 `golangci-lint` v2.5.0 не работает вовсе.
 Прямой `go test` мимо `make` идёт на локальном Go; тесты обязаны быть зелёными и на нём.
 
@@ -195,7 +195,7 @@ test/                        харнессы и стенды — не тест�
 .github/workflows/           ci.yml (audit, nginx, compose, deb, image, backends), nightly.yml (vuln,
                              fuzz), release.yml (выпуск по тегу v*)
 Makefile                     цели §2
-go.mod                       module bsetup-push, go 1.26.0, toolchain go1.26.9
+go.mod                       module bsetup-push, go 1.26.0, toolchain go1.26.10
 .golangci.yml                конфиг golangci-lint v2 (§1)
 ```
 
@@ -612,7 +612,7 @@ RELEASE_TAG=v1.0.0 make release       # тегов версии на HEAD два
 
 ## 11. CI и его повтор на этой машине
 
-`.github/workflows/ci.yml` — шесть job'ов на `ubuntu-24.04` с Go 1.26.9 (тот же патч, что в `go.mod`
+`.github/workflows/ci.yml` — шесть job'ов на `ubuntu-24.04` с Go 1.26.10 (тот же патч, что в `go.mod`
 и Makefile): **audit** — `make audit`, `make build/harness`, `make test/quickstart`, `make lint/workflows`; **nginx** —
 `make test/nginx`; **compose** — `make test/compose`; **deb** — `make lint/deb` и `make test/deb`; **image** — `make package/docker`,
 `make test/image`, `make scan/image`, `make package/oci`, `make scan/oci` (builder `docker-container`

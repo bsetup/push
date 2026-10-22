@@ -10,7 +10,7 @@
 # digest, тулчейн — тот же патч, что toolchain в go.mod, флаги — те же, что у
 # make build/linux, поэтому бинарь образа совпадает с бинарём выпуска байт в
 # байт (ADR-0047).
-FROM --platform=$BUILDPLATFORM golang:1.26.9@sha256:37cfcca63222ec499bec5e8ad7aad52dbf7529db36d5812b8eae2f0621aa92d6 AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.10@sha256:672c944cfd07599b5f1bb179869270cdc94c6254e41db4d431259693cb286b82 AS build
 ENV GOTOOLCHAIN=local
 WORKDIR /src
 COPY go.mod go.sum ./
