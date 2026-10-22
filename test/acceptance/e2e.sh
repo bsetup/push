@@ -31,12 +31,19 @@ e2e_start() {
   echo "запущен $1"
 }
 
+# e2e_alive — процесс сервера жив. Зомби — не жив: в раннере без init (PID 1 —
+# sleep) вышедший процесс никто не подбирает, и kill -0 считал бы его живым
+# (приёмка шага 27: «жив через 60 с» при записи «остановка завершена»).
+e2e_alive() {
+  e2e_exec sh -c 'p=$(cat /t/pid); kill -0 "$p" 2>/dev/null && ! grep -q "^State:[[:space:]]*Z" "/proc/$p/status" 2>/dev/null'
+}
+
 # e2e_stop — SIGTERM и ожидание выхода до минуты (мягкая остановка, FR-47).
 e2e_stop() {
   e2e_exec sh -c 'kill -TERM $(cat /t/pid)'
   local t0; t0=$(date +%s)
   for _ in $(seq 1 60); do
-    if ! e2e_exec sh -c 'kill -0 $(cat /t/pid) 2>/dev/null'; then
+    if ! e2e_alive; then
       echo "процесс вышел через $(($(date +%s) - t0)) с"
       return
     fi
