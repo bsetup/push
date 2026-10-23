@@ -46,7 +46,8 @@ add('P20-catchup-stops-before-partition', 'push', [[P+'catchup.go', '	if err == 
 add('P21-bus-batch-of-one', 'push', [[P+'courier.go', 'n < len(k.queue) && n < busBatchMessages', 'n < len(k.queue) && n < 1']])
 add('P22-bus-batch-failure-counted-once', 'push', [[P+'courier.go', '		for range batch {\n			c.metrics.DriverFailed(DriverBus, busOpPublish)\n		}\n		c.repeats.Log', '		c.metrics.DriverFailed(DriverBus, busOpPublish)\n		c.repeats.Log']])
 # Остаток финального круга: последний mid каналов ждёт партию, видимую в чтении (Ф-В7).
-add('P23-lastid-does-not-settle', 'push', [[P+'subscribe.go', '	if err == nil {\n		if werr := c.settle(ctx, tn.ID); werr != nil {', '	if err == nil && false {\n		if werr := c.settle(ctx, tn.ID); werr != nil {']])
+add('P23-lastid-does-not-settle', 'push', [[P+'subscribe.go', '	if werr := c.settle(ctx, tn.ID); werr != nil {\n		return id,', '	if werr := error(nil); werr != nil {\n		return id,']])
+add('P24-lastid-drops-read-on-wait-failure', 'push', [[P+'subscribe.go', '		return id, fmt.Errorf("%w: арендатор %q, каналов %d: чтение не дождалось партии', '		return protocol.MessageID{}, fmt.Errorf("%w: арендатор %q, каналов %d: чтение не дождалось партии']])
 R = 'internal/protocol/'
 add('R01-mid-high-nibble-9', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 >= 9 || c&0x0f > 9 {']])
 add('R02-mid-nibble-and', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 > 9 && c&0x0f > 9 {']])

@@ -308,7 +308,8 @@ func TestLastIDWaitsForPartitionSeenInRead(t *testing.T) {
 }
 
 // Чтение, не дождавшееся партии (клиент ушёл, процесс останавливается), — тем
-// же кодом 4011, что у отказа чтения.
+// же кодом 4011, что у отказа чтения, но прочитанный mid возвращается вместе с
+// отказом: на остановке транспорт отдаёт его, а не пустой курсор.
 func TestLastIDLeavingWhileWaitingForPartitionIsCode4011(t *testing.T) {
 	r := newDeliveryRig(t)
 	stored, release := r.store.gateStored()
@@ -318,10 +319,13 @@ func TestLastIDLeavingWhileWaitingForPartitionIsCode4011(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := r.core.LastID(ctx, testTenant(t), r.refs)
+	id, err := r.core.LastID(ctx, testTenant(t), r.refs)
 
 	code, ok := protocol.CodeOf(err)
 	assert.Truef(t, ok && code == protocol.CodeCouldNotGetLastMessages, "код отказа — 4011, получено %d (%t): %v", code, ok, err)
+	read, rerr := r.store.LastID(context.Background(), testTenant(t).ID, r.refs)
+	require.NoError(t, rerr)
+	assert.Equalf(t, read, id, "вместе с отказом ожидания возвращается прочитанный mid")
 	release()
 	require.NoErrorf(t, <-pub, "публикация m обязана приниматься")
 }

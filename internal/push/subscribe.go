@@ -165,6 +165,10 @@ func uniqueRefs(refs []channel.Ref) []channel.Ref {
 // К возврату всё, что чтение могло увидеть, разослано, и соединение, стоящее в
 // реестре, нашло его в своей очереди — отдать его раньше курсора дело
 // транспорта.
+//
+// Не дождавшись партии (срок или уход клиента), LastID отказывает, но
+// прочитанный mid возвращает вместе с отказом: на остановке процесса
+// транспорт отдаёт его, а не пустой курсор, который начал бы клиента с нуля.
 func (c *Core) LastID(ctx context.Context, tn *tenant.Tenant, refs []channel.Ref) (protocol.MessageID, error) {
 	if tn == nil {
 		return protocol.MessageID{}, fmt.Errorf("арендатор запроса не определён")
@@ -172,13 +176,12 @@ func (c *Core) LastID(ctx context.Context, tn *tenant.Tenant, refs []channel.Ref
 	start := time.Now()
 	id, err := c.store.LastID(ctx, tn.ID, refs)
 	c.observeStore(StoreOpLastID, start, err)
-	if err == nil {
-		if werr := c.settle(ctx, tn.ID); werr != nil {
-			err = fmt.Errorf("чтение не дождалось партии публикаций, видимой в нём: %w", werr)
-		}
-	}
 	if err != nil {
 		return protocol.MessageID{}, fmt.Errorf("%w: арендатор %q, каналов %d: %v", ErrLastMessages, tn.ID, len(refs), err)
+	}
+	if werr := c.settle(ctx, tn.ID); werr != nil {
+		return id, fmt.Errorf("%w: арендатор %q, каналов %d: чтение не дождалось партии публикаций, видимой в нём: %v",
+			ErrLastMessages, tn.ID, len(refs), werr)
 	}
 	return id, nil
 }

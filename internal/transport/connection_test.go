@@ -159,13 +159,31 @@ func TestConnectionHandsOutArrivedMessageOnlyWhileRegistered(t *testing.T) {
 	h := hub.New(hub.Options{Logger: discardLogger()})
 	_, live := subscription(t, h, refs, 0)
 	h.Broadcast("portal", refs, &pb.OutgoingMessage{Body: "за чтение курсора"})
-	got := live.arrived()
+	got, reason := live.arrived()
 	require.NotNilf(t, got, "соединение в реестре отдаёт пришедшее за чтение курсора")
+	assert.Equalf(t, hub.ReasonActive, reason, "соединение в реестре")
 	assert.Equalf(t, "за чтение курсора", got.Message.GetBody(), "отдаётся пришедшее сообщение")
 
 	h = hub.New(hub.Options{Logger: discardLogger()})
 	_, resynced := subscription(t, h, refs, 0)
 	h.Broadcast("portal", refs, &pb.OutgoingMessage{Body: "до разрыва шины"})
 	require.Equalf(t, 1, h.Resync(), "соединение снимается восстановлением шины")
-	assert.Nilf(t, resynced.arrived(), "снятое восстановлением шины лежащего в очереди не отдаёт")
+	got, reason = resynced.arrived()
+	assert.Nilf(t, got, "снятое восстановлением шины лежащего в очереди не отдаёт")
+	assert.Equalf(t, hub.ReasonResync, reason, "причина — восстановление шины")
+}
+
+// Вытесненное лимитом канала соединение отвечает опросу кодом 4029, даже если
+// сообщение успело лечь в его очередь до вытеснения, — как Next: связь занята
+// новым соединением той же пары, а само сообщение сохранено и придёт ему.
+func TestConnectionArrivedAfterEvictionIsTooManyConnections(t *testing.T) {
+	h := hub.New(hub.Options{Logger: discardLogger()})
+	pair := []channel.Ref{{Private: mustID(t, chanPrivate), Public: mustID(t, chanPublic), HasPublic: true}}
+	_, old := subscription(t, h, pair, 1)
+	h.Broadcast("portal", pair, &pb.OutgoingMessage{Body: "до вытеснения"})
+	h.Add("portal", pair, 1)
+
+	got, reason := old.arrived()
+	assert.Nilf(t, got, "вытесненное соединение сообщения не отдаёт: клиенту важнее 4029")
+	assert.Equalf(t, protocol.CodeTooManyConnections, reason.Code(), "причина несёт код 4029")
 }

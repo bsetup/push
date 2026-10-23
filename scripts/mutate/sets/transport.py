@@ -98,5 +98,10 @@ add('X56-not-executed-logged-twice', [[X+'chain.go', '	if errors.Is(err, push.Er
 add('X57-cursor-quoted-whole', [[X+'handler_sub.go', '		if len(cursor) > maxLoggedPath {', '		if false {']])
 add('X58-text-frame-not-counted', [[X+'ws_reader.go', '			w.srv.metrics.ClientInputRejected(InputTextFrame)\n', '']])
 # Остаток финального круга: ответ по таймауту отдаёт пришедшее за чтение курсора (Ф-В7).
-add('X59-timeout-drops-arrived', [[X+'handler_sub_timeout.go', '		if o := conn.arrived(); o != nil {\n			return s.writeArrived(w, rq, o)\n		}\n		last = id\n	}', '		last = id\n	}']])
-add('X60-arrived-after-resync', [[X+'connection.go', '	if c.conn.Reason() != hub.ReasonActive {\n		return nil\n	}\n	return c.pending()', '	return c.pending()']])
+add('X59-timeout-drops-arrived', [[X+'handler_sub_timeout.go', '		if done, err := s.answerArrived(w, rq, conn); done {\n			return err\n		}\n		last = id\n	}', '		last = id\n	}']])
+add('X60-arrived-after-resync', [[X+'connection.go', '	if reason.Code() != 0 || reason == hub.ReasonResync {', '	if reason.Code() != 0 {']])
+
+# Последний круг класса Ф-В7: исходы ожидания партии в ответе по таймауту — как у Next.
+add('X61-arrived-overflow-dropped', [[X+'connection.go', '	if reason.Code() != 0 || reason == hub.ReasonResync {', '	if reason != hub.ReasonActive {']])
+add('X62-arrived-eviction-gives-message', [[X+'connection.go', '	if reason.Code() != 0 || reason == hub.ReasonResync {', '	if reason == hub.ReasonResync {']])
+add('X63-shutdown-drops-arrived', [[X+'handler_sub_timeout.go', '		if done, err := s.answerArrived(w, rq, conn); done {\n			return err\n		}\n		last = id\n	case rq', '		last = id\n	case rq']])

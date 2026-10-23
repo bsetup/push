@@ -49,12 +49,19 @@ func (s *Server) writeTimeout(w http.ResponseWriter, rq *request, conn *Connecti
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(rq.http.Context()), lastIDGrace)
 		defer cancel()
 		id, err := s.core.LastID(ctx, rq.tenant, refs)
-		if err != nil {
+		switch {
+		case err != nil && id.IsZero():
 			rq.log.Warn("последний идентификатор канала не прочитан на остановке", slog.Any("error", err))
-			break
+		case err != nil:
+			// Чтение прошло, а партия, видимая в нём, не уложилась в срок:
+			// курсор — прочитанный mid. Пустой начал бы клиента с нуля, и он
+			// потерял бы всё до своего возвращения, а прочитанный теряет
+			// только неразосланное этой партии (вторая поправка ADR-0039).
+			rq.log.Warn("курсор ответа на остановке — без ожидания партии публикаций",
+				slog.String("cursor", id.String()), slog.Any("error", err))
 		}
-		if o := conn.arrived(); o != nil {
-			return s.writeArrived(w, rq, o)
+		if done, err := s.answerArrived(w, rq, conn); done {
+			return err
 		}
 		last = id
 	case rq.http.Context().Err() != nil:
@@ -66,8 +73,8 @@ func (s *Server) writeTimeout(w http.ResponseWriter, rq *request, conn *Connecti
 		if err != nil {
 			return err
 		}
-		if o := conn.arrived(); o != nil {
-			return s.writeArrived(w, rq, o)
+		if done, err := s.answerArrived(w, rq, conn); done {
+			return err
 		}
 		last = id
 	}
@@ -80,10 +87,18 @@ func (s *Server) writeTimeout(w http.ResponseWriter, rq *request, conn *Connecti
 	return nil
 }
 
-// writeArrived отвечает сообщением, пришедшим, пока опрос читал курсор ответа
-// по таймауту: обычным ответом живого сообщения, без заголовка Expires ответа
-// 304.
-func (s *Server) writeArrived(w http.ResponseWriter, rq *request, o *protocol.Outgoing) error {
-	w.Header().Del(headerExpires)
-	return s.writeLive(w, rq, o)
+// answerArrived отвечает по исходу ожидания партии (Connection.arrived):
+// сообщением — обычным ответом живого сообщения, без заголовка Expires ответа
+// 304, — или кодом 4029 вытеснения. false — отвечать курсором.
+func (s *Server) answerArrived(w http.ResponseWriter, rq *request, conn *Connection) (bool, error) {
+	o, reason := conn.arrived()
+	switch {
+	case o != nil:
+		w.Header().Del(headerExpires)
+		return true, s.writeLive(w, rq, o)
+	case reason.Code() != 0:
+		w.Header().Del(headerExpires)
+		return true, closedError{reason: reason}
+	}
+	return false, nil
 }
