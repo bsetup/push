@@ -9,7 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPostinstCreatesSystemUserAndOpensConfigToIt(t *testing.T) {
+// Права конфигураций проверяет исполнение postinst на подменном корне
+// (deb_postinst_run_test.go): и с обеими конфигурациями, и без одной из них.
+func TestPostinstCreatesSystemUser(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 	configure := caseBranch(t, commands(string(readTree(t, dest, "/DEBIAN/postinst"))), "configure")
 
@@ -20,15 +22,6 @@ func TestPostinstCreatesSystemUserAndOpensConfigToIt(t *testing.T) {
 	assert.Containsf(t, configure, "--no-create-home", "домашний каталог сервису не нужен")
 	assert.Containsf(t, configure, "nologin", "у системного пользователя не должно быть шелла")
 	assert.Containsf(t, configure, serviceUser, "имя пользователя обязано совпадать с User= юнита")
-
-	// Дерево пакета распаковывается от root:root — группу конфигу проставляет
-	// postinst, иначе процесс юнита не прочитает собственную конфигурацию.
-	chown := installLine(t, configure, "chown ")
-	assert.Equalf(t, "root:"+serviceUser, chown[1], "конфиги обязаны принадлежать root и группе сервиса: %v", chown)
-	assert.ElementsMatchf(t, []string{installedConfig, installedEnv}, chown[2:], "chown обязан задевать обе конфигурации")
-	chmod := installLine(t, configure, "chmod ")
-	assert.Equalf(t, "0640", chmod[1], "права конфигураций обязаны быть восстановлены явно: %v", chmod)
-	assert.ElementsMatchf(t, []string{installedConfig, installedEnv}, chmod[2:], "chmod обязан задевать обе конфигурации")
 }
 
 // П10-07: группа заводится отдельно от пользователя. С --user-group useradd

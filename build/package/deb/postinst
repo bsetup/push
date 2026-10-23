@@ -37,9 +37,15 @@ case "$1" in
     # Дерево пакета распаковывается от root:root — группу конфигу и файлу
     # окружения проставляем здесь, иначе процесс юнита не прочитает
     # собственную конфигурацию. Права выставляются каждый раз: dpkg
-    # восстанавливает их из архива при замене conffile.
-    chown root:bsetup-pushd /etc/bsetup-pushd/config.toml /etc/default/bsetup-pushd
-    chmod 0640 /etc/bsetup-pushd/config.toml /etc/default/bsetup-pushd
+    # восстанавливает их из архива при замене conffile. Файла может не быть:
+    # /etc/default юнит считает необязательным (EnvironmentFile=-), а
+    # удалённый администратором conffile dpkg при апгрейде не восстанавливает
+    # — отказ здесь оставлял бы пакет недонастроенным.
+    for f in /etc/bsetup-pushd/config.toml /etc/default/bsetup-pushd; do
+      [ -e "$f" ] || continue
+      chown root:bsetup-pushd "$f"
+      chmod 0640 "$f"
+    done
 
     # Те же каталоги заводит юнит через StateDirectory/LogsDirectory, но до
     # первого запуска их нет вовсе, а inspect и logrotate ходят туда и без

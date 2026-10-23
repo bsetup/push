@@ -2,10 +2,11 @@
 # deb-lifecycle.sh — жизненный цикл пакета .deb под настоящим systemd без сети:
 # установка, включение без ключа, песочница юнита и пробы работающего сервиса,
 # правка conffile администратором, апгрейд без tty — с неизменным conffile и с
-# изменённым, удаление, повторная установка, purge и установка поверх
-# оставшейся группы. Харнесс аудита П10 (docs/plans/02-audit.md: П10-03,
-# П10-04, П10-05, П10-07, П10-08): каждая проверка печатает OK или FAIL, любой
-# FAIL — код выхода 1. Его зовёт make test/deb (job deb в CI).
+# изменённым, удаление, повторная установка, purge, установка поверх
+# оставшейся группы и без /etc/default. Харнесс аудита П10
+# (docs/plans/02-audit.md: П10-03, П10-04, П10-05, П10-07, П10-08; финальная
+# проверка, Ф-М7): каждая проверка печатает OK или FAIL, любой FAIL — код
+# выхода 1. Его зовёт make test/deb (job deb в CI).
 #
 #   test/acceptance/deb-lifecycle.sh bookworm old.deb new.deb [версия-old версия-new]
 #
@@ -172,6 +173,19 @@ run 'userdel bsetup-pushd 2>/dev/null; getent group bsetup-pushd >/dev/null || g
 check "dpkg -i проходит" "$noninteractive; dpkg -i /old.deb </dev/null"
 check "пакет в состоянии ii" 'dpkg -l bsetup-pushd | grep -q "^ii"'
 check "пользователь заведён в оставшуюся группу" 'test "$(id -gn bsetup-pushd)" = bsetup-pushd'
+
+echo "== конфигурации окружения нет (финальная проверка, Ф-М7)"
+# /etc/default юнит считает необязательным (EnvironmentFile=-), а удалённый
+# администратором conffile dpkg при переустановке и апгрейде не
+# восстанавливает: postinst обязан пройти и без него.
+run 'rm -f /etc/default/bsetup-pushd'
+check "переустановка после удалённого /etc/default проходит" "$noninteractive; dpkg -i /old.deb </dev/null"
+check "пакет в состоянии ii" 'dpkg -l bsetup-pushd | grep -q "^ii"'
+check "conffile остаётся удалённым — dpkg его не восстанавливает" '! test -e /etc/default/bsetup-pushd'
+check "config.toml по-прежнему 0640 root:bsetup-pushd" 'test "$(stat -c %a:%U:%G /etc/bsetup-pushd/config.toml)" = 640:root:bsetup-pushd'
+run 'dpkg -P bsetup-pushd </dev/null' >/dev/null 2>&1
+check "чистая установка без /etc/default (--path-exclude) проходит" \
+  "$noninteractive; dpkg -i --path-exclude=/etc/default/bsetup-pushd /new.deb </dev/null && dpkg -l bsetup-pushd | grep -q '^ii'"
 
 echo "== итог $codename: $failures проверок не прошло"
 [ "$failures" -eq 0 ]
