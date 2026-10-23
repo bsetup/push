@@ -110,7 +110,7 @@ server sqlite; conns -scenario wave -n "$n" -parallel 256 -messages 100 -body 10
 server sqlite; conns -scenario wave -n "$n" -parallel 256 -messages 100 -body 1024 -read=false
 
 echo "== доставка: test/bench/publish -c 50 -d 10s, медиана пяти"
-docker run -d --name "$redis" --network "$net" redis:7 redis-server --save '' --appendonly no >/dev/null
+docker run -d --name "$redis" --network "$net" redis:7@sha256:44960b3100c48159a66d28c18b0588c193492e25f7551d60e51dd464fc3eca5b redis-server --save '' --appendonly no >/dev/null
 for store in sqlite redis; do
   rates=()
   for _ in 1 2 3 4 5; do

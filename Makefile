@@ -287,25 +287,51 @@ test/image: ## образ $(IMAGE): version, метки, лицензии, /heal
 TRIVY_IMAGE := aquasec/trivy:0.76.0@sha256:2416d1f74045b57274df1a340eee6b510cacd73c66a6ccb8da092b117eb7d222
 TRIVY_CACHE ?= .cache/trivy
 TRIVY_SCAN  = --no-progress --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+# Пакеты базы образа — без порога по степени (финальная проверка, Ф-В5): у
+# исправления Debian Security Advisory степень бывает UNKNOWN — DSA-6572-1
+# (отозванные корни ca-certificates) порог HIGH,CRITICAL не видел. Любая
+# исправленная уязвимость пакета базы — повод поднять digest distroless.
+# Уязвимости Go в бинаре здесь не смотрятся: их с достижимостью судит
+# govulncheck (make vuln), а без порога trivy красил бы прогон и
+# недостижимыми.
+TRIVY_BASE  = --no-progress --scanners vuln --pkg-types os --ignore-unfixed --exit-code 1
 
-.PHONY: scan/image
-scan/image: ## trivy по образу $(IMAGE) в Docker: HIGH/CRITICAL с исправлением — отказ (нужна сеть)
+# trivy_image <флаги> — образ $(IMAGE) из Docker.
+define trivy_image
 	@mkdir -p $(TRIVY_CACHE)
 	docker run --rm --name $${BSPUSH_CI_PREFIX:-bspush-ci}-trivy -v /var/run/docker.sock:/var/run/docker.sock \
-	  -v $(abspath $(TRIVY_CACHE)):/root/.cache/trivy $(TRIVY_IMAGE) image $(TRIVY_SCAN) $(IMAGE)
+	  -v $(abspath $(TRIVY_CACHE)):/root/.cache/trivy $(TRIVY_IMAGE) image $(1) $(IMAGE)
+endef
 
-# Архив выпуска сканируется по платформе: из макета OCI с несколькими
-# платформами trivy берёт первую и --platform не слушает (scripts/oci).
-.PHONY: scan/oci
-scan/oci: ## trivy по каждой платформе архива $(OCI_ARCHIVE): HIGH/CRITICAL с исправлением — отказ (нужна сеть)
+# trivy_oci <флаги> — архив выпуска по платформе: из макета OCI с
+# несколькими платформами trivy берёт первую и --platform не слушает
+# (scripts/oci).
+define trivy_oci
 	@mkdir -p $(TRIVY_CACHE)
 	@set -e; for arch in $(ARCHS); do \
 	  rm -rf .cache/scan/$$arch; \
 	  go run ./scripts/oci layout $(OCI_ARCHIVE) linux/$$arch .cache/scan/$$arch; \
 	  echo "trivy: $(OCI_ARCHIVE) linux/$$arch"; \
 	  docker run --rm --name $${BSPUSH_CI_PREFIX:-bspush-ci}-trivy -v $(abspath .cache/scan)/$$arch:/layout:ro \
-	    -v $(abspath $(TRIVY_CACHE)):/root/.cache/trivy $(TRIVY_IMAGE) image $(TRIVY_SCAN) --input /layout; \
+	    -v $(abspath $(TRIVY_CACHE)):/root/.cache/trivy $(TRIVY_IMAGE) image $(1) --input /layout; \
 	done; rm -rf .cache/scan
+endef
+
+.PHONY: scan/image
+scan/image: ## trivy по образу $(IMAGE) в Docker: HIGH/CRITICAL с исправлением — отказ (нужна сеть)
+	$(call trivy_image,$(TRIVY_SCAN))
+
+.PHONY: scan/base
+scan/base: ## trivy по пакетам базы образа $(IMAGE): исправленная уязвимость любой степени — отказ (нужна сеть; ночной прогон)
+	$(call trivy_image,$(TRIVY_BASE))
+
+.PHONY: scan/oci
+scan/oci: ## trivy по каждой платформе архива $(OCI_ARCHIVE): HIGH/CRITICAL с исправлением — отказ (нужна сеть)
+	$(call trivy_oci,$(TRIVY_SCAN))
+
+.PHONY: scan/oci/base
+scan/oci/base: ## trivy по пакетам базы каждой платформы архива $(OCI_ARCHIVE): исправленная уязвимость любой степени — отказ (нужна сеть; выпуск)
+	$(call trivy_oci,$(TRIVY_BASE))
 
 .PHONY: release
 release: ## выпуск из тега vX.Y.Z[-пре] на чистом дереве (RELEASE_TAG — если тегов несколько): dist/release/<версия>/ (ADR-0047)

@@ -226,7 +226,9 @@ golangci-lint v2.5.0 не работает вовсе.
   Docker, `make scan/oci` — каждая платформа архива выпуска своим макетом OCI), сканирует образ на
   уязвимости с исправлением; кеш базы — `.cache/trivy` под `.gitignore`. Сама база уязвимостей
   скачивается при каждом прогоне и плавает — так и задумано: вопрос «есть ли исправленная HIGH на
-  дату выпуска».
+  дату выпуска». Пакеты базы образа те же цели сканируют и без порога по степени — `make scan/base`
+  (ночной прогон) и `make scan/oci/base` (выпуск): у исправления DSA бывает степень UNKNOWN, как у
+  DSA-6572-1 (отозванные корни `ca-certificates`), и порог HIGH/CRITICAL такую запись не видит.
 - **`docker/setup-buildx-action` v4.4.1** (SHA `f87e5991…`) — в job'ах `image` и `release` заводит
   builder `docker-container`: экспорт OCI нескольких платформ драйверу `docker` без хранилища
   containerd недоступен. Образ BuildKit builder'а закреплён по digest — `moby/buildkit:v0.33.1`
@@ -245,7 +247,17 @@ golangci-lint v2.5.0 не работает вовсе.
 Базовые образы закреплены по digest: `golang:1.26.10` и `gcr.io/distroless/static-debian13:nonroot`
 (`Dockerfile`), `debian:12-slim` и `debian:13-slim` (запечатывание `.deb` и запуск бинаря в
 `make release`), `debian:12` и `debian:13` (стенд systemd), `debian:13` (стенд lintian),
-`aquasec/trivy:0.76.0`. Обновление базы — правка digest тем же коммитом, что проверяет сборку.
+`aquasec/trivy:0.76.0`. Обновление базы — правка digest тем же коммитом, что проверяет сборку;
+повод — красный ночной `make scan/base` (исправленная уязвимость пакета базы) или новый патч Go.
+
+Образы сервисов job'а `backends` (`ci.yml`, а за ним `scripts/ci-local.sh`, который читает их из
+workflow) и замера `make bench/linux` — тоже по digest, индексом всех платформ: тег плавает, и
+прогон одного коммита шёл бы на разных сборках СУБД. Ссылки — дословно те, что в `ci.yml`
+(`build/package.TestServiceImagesArePinnedByDigest`):
+
+- `redis:7@sha256:44960b3100c48159a66d28c18b0588c193492e25f7551d60e51dd464fc3eca5b`
+- `mysql:8.4@sha256:76f0358884cb92d9a086d24e5671c38048d3fef40f2588703d73eb55392d6b69`
+- `postgres:16@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97`
 
 ### 5.2. Стенды документации (шаги 17, 26)
 

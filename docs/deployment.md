@@ -519,7 +519,7 @@ RUN mkdir -p /out/state
 # подключении к managed Redis и СУБД по TLS нужен набор корневых
 # сертификатов — distroless/static его несёт, оставаясь без шелла и без
 # пакетного менеджера. Тег nonroot запускает процесс от uid 65532.
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:516757106de35205efb70b91ba03f6f1298424a0678c603255cf2852a7000087
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:d62067879de890a1def9da0e7766b7d20810a5e5555cef8506b752437d7a3e88
 ARG VERSION=dev
 ARG REVISION=unknown
 ARG CREATED=1970-01-01T00:00:00Z
@@ -581,7 +581,11 @@ uid 65532). Доустанавливать внутрь контейнера н�
 ни одной. Метки OCI называют версию (`org.opencontainers.image.version`), коммит (`…revision`),
 момент сборки (`…created`, время коммита) и репозиторий (`…source`); в
 `/usr/share/doc/bsetup-pushd/` лежат `LICENSE` и `THIRD_PARTY_LICENSES` — по тому же пути, что в
-пакете. Уязвимости проверяет `make scan/image` (trivy, HIGH и CRITICAL с исправлением — отказ).
+пакете. Уязвимости проверяет `make scan/image` (trivy, HIGH и CRITICAL с исправлением — отказ), а
+пакеты базы — `make scan/base` без порога по степени: исправление Debian для `ca-certificates` или
+`tzdata` бывает степени UNKNOWN, и порог его не видит. Ночной прогон CI делает второе каждые сутки,
+выпуск — по архиву каждой платформы; исправленная уязвимость базы — повод поднять digest
+`distroless` в `Dockerfile`.
 
 Три вещи в образе отличаются от установки пакетом, и все — следствие того, что контейнер видят
 снаружи:

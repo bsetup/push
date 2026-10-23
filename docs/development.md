@@ -599,6 +599,7 @@ Docker и сети. Тесты живут в том же каталоге пак
 | `docker_test.go` | `$BUILDPLATFORM` и кросс-компиляция, базы по digest (тег golang = toolchain), флаги как у `build/linux`, метки OCI, `STOPSIGNAL`, нет `VOLUME` и `RUN` в финальном слое, лицензии, те же пути, что в пакете, слушатель pub образа |
 | `release_test.go` | `make release` отказывает без тега, с двумя тегами, на кривом теге и на грязном дереве — до сборки; версия выпуска — тег без «v» |
 | `docs_test.go` | `deployment.md` цитирует юнит, `logrotate` и `Dockerfile` дословно, а таблица §4 не обещает того, чего в пакете нет |
+| `workflows_test.go` | workflow CI: `persist-credentials: false` у каждого checkout, образы сервисов по digest и в `dependencies.md`, ночной скан пакетов базы образа без порога по степени, в выпуске — то же по архиву, порядок выкладки «черновик → образ версии → публикация → latest» |
 | `cmd/bsetup-pushd/packaging_test.go` | командная строка `ExecStartPre` — настоящая подкоманда CLI, а conffile пакета без ключа подписи отвергается (ADR-0006, ADR-0031) |
 
 **Чего тесты не заменяют.** Установка пакета, `systemctl`, апгрейд и `purge` проверяются прогоном
@@ -639,6 +640,39 @@ RELEASE_TAG=v1.0.0 make release       # тегов версии на HEAD два
 (`build/package.TestReleaseRefusesLinkedWorktree`). Архив OCI выпуска `make scan/oci` сканирует из каталога, расшаренного с Docker: trivy
 монтирует кеш и макет, а временный каталог macOS в виртуальную машину Docker не проброшен.
 
+**Выкладка** — `git push` и запуск `release.yml` на GitHub — решение заказчика вне плана 1.0.0.
+Когда оно принято, пушится ветка, а затем один тег — явным именем:
+
+```bash
+git push origin main
+git push origin v1.0.0
+```
+
+Не `git push --tags` и не `--follow-tags`: GitHub не создаёт событий push, если одним push пришло
+больше трёх тегов, и `release.yml` не запустился бы вовсе, а при трёх и меньше каждый пришедший тег
+запустил бы свой выпуск. Теги кандидатов `v1.0.0-rc.*` остаются локальными и не пушатся: каждый
+запустил бы `release.yml` — pre-release на GitHub и образ в ghcr.io — со своей редакцией workflow, а
+кандидат — внутренняя приёмка, его набор собирается локально (`test/acceptance/CHECKLIST.md`, раздел
+Д).
+
+Предварительные условия в организации GitHub `bsetup` — их не проверить локально, и первый выпуск
+упадёт на них, а не на коде:
+
+- **права `GITHUB_TOKEN`.** Job `release` просит `contents: write` и `packages: write`; если
+  организация ограничила права workflow (Settings → Actions → General → Workflow permissions) ниже
+  запрошенных, `gh release create` и `skopeo copy` отказывают `403`;
+- **создание пакетов из Actions.** Первую выкладку `ghcr.io/bsetup/push` делает `GITHUB_TOKEN`
+  workflow, и пакет создаётся, только если политика организации (Settings → Packages, «Package
+  creation») разрешает участникам создавать пакеты нужной видимости;
+- **видимость пакета.** Новый пакет организации создаётся с видимостью по умолчанию — обычно
+  приватным, — и `docker pull ghcr.io/bsetup/push:<версия>` без входа отвечает `unauthorized`, пока
+  видимость не переключена на `public` в настройках пакета. Связь пакета с репозиторием даёт метка
+  `org.opencontainers.image.source` образа; права репозитория на пакет — в «Manage Actions access»
+  пакета, если организация их не наследует.
+
+Порядок шагов `release.yml` построен так, чтобы упавший job не оставлял опубликованного неполного
+выпуска (§11); перезапуск job'а идемпотентен.
+
 ## 11. CI и его повтор на этой машине
 
 `.github/workflows/ci.yml` — семь job'ов на `ubuntu-24.04` с Go 1.26.10 (тот же патч, что в `go.mod`
@@ -648,21 +682,31 @@ RELEASE_TAG=v1.0.0 make release       # тегов версии на HEAD два
 заводит `docker/setup-buildx-action`: экспорт OCI нескольких платформ драйверу `docker` без хранилища
 containerd недоступен); **acceptance** — `make test/acceptance`, стенд bitrix-env; **backends** — `make test/backends` с service-контейнерами `redis:7`, второго
 `redis:7` с политикой `allkeys-lru` (её выставляет проверка готовности: команду запуска
-service-контейнеру не задать), `mysql:8.4`, `postgres:16` и адресами `TEST_*_DSN`. `.github/workflows/nightly.yml` — `make vuln` по расписанию: база уязвимостей
-пополняется без нашего участия, и находка в уже закреплённой версии всплывает ночью, а не при
-следующем коммите; там же job `fuzz` — `make fuzz FUZZTIME=60s`. `.github/workflows/release.yml` —
-по тегу `v*` с `RELEASE_TAG` — именем этого тега: `make audit`, `make release`, `make lint/release`
-(lintian по самим `.deb` выпуска), `make scan/oci` по архиву выпуска, затем выкладка. Порядок
-выкладки: образ в `ghcr.io/<репозиторий>` под тегом версии — тем же архивом OCI (`skopeo copy --all`,
-вход — `skopeo login --password-stdin`, токен не попадает в командную строку); GitHub Release —
-черновиком с набором `dist/release/<версия>/`; публикация черновика — последним шагом; тег `latest`
-образа — после неё и только не для пререлиза. Упавший посреди job оставляет черновик, а не
-опубликованный неполный выпуск, и красный job; перезапуск идемпотентен: образ той же версии
-перезаписывается теми же байтами — BuildKit builder'а закреплён по digest (`moby/buildkit:v0.33.1`),
-а порядок и сжатие слоёв пишет он ([ADR-0047](adr/0047-release-from-tag.md)), — файлы черновика
-или выпуска заменяются (`--clobber`), публикация
-опубликованного — без изменений. `actions/checkout` — с `persist-credentials: false` (токен с правом
-записи не лежит в `.git/config` на время сборки), `setup-go` — без кеша. Действия закреплены по SHA
+service-контейнеру не задать), `mysql:8.4`, `postgres:16` и адресами `TEST_*_DSN`. Образы сервисов закреплены по digest — те же ссылки названы в `dependencies.md` §5.1
+(`build/package.TestServiceImagesArePinnedByDigest`). `.github/workflows/nightly.yml` — по
+расписанию то, что зависит от баз, пополняемых без нашего участия: `make vuln`; job `image` —
+`make package/docker` и `make scan/base`, trivy по пакетам базы образа **без порога по степени**
+(исправленное любой степени — красный прогон: у DSA-6572-1, отозванных корней `ca-certificates`,
+степень UNKNOWN, и гейт `scan/image` с порогом HIGH/CRITICAL её не видел); и job `fuzz` — `make fuzz
+FUZZTIME=60s`. В гейт каждого коммита (`image` в `ci.yml`) скан базы без порога не входит
+сознательно: база обновляется сама по себе, и вчерашний DSA красил бы любую правку, к образу не
+относящуюся, — ночной прогон говорит о нём в течение суток, а выпуск без него не выходит.
+`.github/workflows/release.yml` — по тегу `v*` с `RELEASE_TAG` — именем этого тега: `make audit`,
+`make release`, `make lint/release` (lintian по самим `.deb` выпуска), `make scan/oci` и `make
+scan/oci/base` по архиву выпуска, затем выкладка. Порядок выкладки: GitHub Release — черновиком с
+набором `dist/release/<версия>/`; образ в `ghcr.io/<репозиторий>` под тегом версии — тем же архивом
+OCI (`skopeo copy --all`, вход — `skopeo login --password-stdin`, токен не попадает в командную
+строку); публикация черновика; тег `latest` образа — последним и только не для пререлиза
+(`build/package.TestReleasePublishesTheImageAfterTheDraft`). Упавший до публикации job оставляет
+черновик, невидимый пользователям, и красный job — не выпуск и не образ версии без выпуска; упавший
+после образа — образ версии при черновике, который допубликует перезапуск. Перезапуск идемпотентен:
+черновик или выпуск этого тега уже есть — файлы заменяются (`--clobber`; `gh release view` находит и
+черновик), образ той же версии перезаписывается теми же байтами — BuildKit builder'а закреплён по
+digest (`moby/buildkit:v0.33.1`), а порядок и сжатие слоёв пишет он
+([ADR-0047](adr/0047-release-from-tag.md)), — публикация опубликованного — без изменений.
+`actions/checkout` во всех трёх workflow — с `persist-credentials: false`: токен не лежит в
+`.git/config` на время сборки, git с правами после checkout не нужен ни одному job'у
+(`build/package.TestCheckoutKeepsNoCredentials`); `setup-go` выпуска — без кеша. Действия закреплены по SHA
 коммита с версией в комментарии. Путь выкладки проверен локально без реестра: `skopeo copy --all
 oci-archive:<архив>:<версия> dir:<каталог>` в контейнере без сети (отчёт шага 25, круг исправлений 1).
 
@@ -672,7 +716,7 @@ oci-archive:<архив>:<версия> dir:<каталог>` в контейн�
 ```bash
 scripts/ci-local.sh                    # все job'ы ci.yml: audit, nginx, compose, backends, deb, image, acceptance
 scripts/ci-local.sh backends           # одна job
-scripts/ci-local.sh nightly:vuln       # job из nightly.yml
+scripts/ci-local.sh nightly:vuln       # job из nightly.yml (и nightly:image, nightly:fuzz)
 BSPUSH_CI_PREFIX=bspush-step16 scripts/ci-local.sh backends
 ```
 

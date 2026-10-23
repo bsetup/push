@@ -1,7 +1,8 @@
 # Ночные проверки: то, что требует сети или времени и потому не входит в
-# make audit перед каждым коммитом — уязвимости и фаззинг. govulncheck сверяется с базой
-# vuln.go.dev, которая пополняется без нашего участия: уязвимость, найденная
-# в уже закреплённой версии, всплывает здесь, а не при следующем коммите.
+# make audit перед каждым коммитом — уязвимости, пакеты базы образа и фаззинг.
+# govulncheck сверяется с базой vuln.go.dev, а trivy — с базой Debian Security
+# Advisory; обе пополняются без нашего участия: уязвимость, найденная в уже
+# закреплённой версии или базе, всплывает здесь, а не при следующем коммите.
 name: nightly
 
 on:
@@ -18,11 +19,36 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: "1.26.10"
       - name: make vuln
         run: make vuln
+
+  # Пакеты базы образа (финальная проверка, Ф-В5): trivy без порога по
+  # степени, только исправленное. У DSA-6572-1 (отозванные корни
+  # ca-certificates) степень UNKNOWN, и гейт job'а image в ci.yml (HIGH и
+  # CRITICAL) её не видит; исправленная уязвимость базы красит ночной прогон —
+  # повод поднять digest distroless в build/package/Dockerfile. В гейт
+  # каждого коммита этот скан не входит: база обновляется без нашего участия,
+  # и вчерашний DSA красил бы любую правку, к образу не относящуюся; выпуск
+  # проверяет то же по архиву (make scan/oci/base в release.yml).
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26.10"
+      - name: make package/docker
+        run: make package/docker
+      - name: make scan/base
+        run: make scan/base
 
   # Фаззинг (шаг 24): каждая фазз-цель — минуту поиска. make audit гоняет цели
   # только на затравках и корпусе testdata/fuzz; поиск нового — здесь. Находка
@@ -35,6 +61,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: "1.26.10"

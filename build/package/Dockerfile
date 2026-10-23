@@ -29,7 +29,7 @@ RUN mkdir -p /out/state
 # подключении к managed Redis и СУБД по TLS нужен набор корневых
 # сертификатов — distroless/static его несёт, оставаясь без шелла и без
 # пакетного менеджера. Тег nonroot запускает процесс от uid 65532.
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:516757106de35205efb70b91ba03f6f1298424a0678c603255cf2852a7000087
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:d62067879de890a1def9da0e7766b7d20810a5e5555cef8506b752437d7a3e88
 ARG VERSION=dev
 ARG REVISION=unknown
 ARG CREATED=1970-01-01T00:00:00Z
