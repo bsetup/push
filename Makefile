@@ -316,16 +316,19 @@ endef
 
 # trivy_oci <флаги> — архив выпуска по платформе: из макета OCI с
 # несколькими платформами trivy берёт первую и --platform не слушает
-# (scripts/oci).
+# (scripts/oci). Макет — в своём каталоге на каждый прогон: Docker Desktop
+# отдавал контейнеру пустой вид каталога, удалённого и созданного заново по
+# тому же пути сразу после предыдущего скана (scan/oci, затем scan/oci/base).
 define trivy_oci
-	@mkdir -p $(TRIVY_CACHE)
+	@mkdir -p $(TRIVY_CACHE) .cache/scan
 	@set -e; for arch in $(ARCHS); do \
-	  rm -rf .cache/scan/$$arch; \
-	  go run ./scripts/oci layout $(OCI_ARCHIVE) linux/$$arch .cache/scan/$$arch; \
+	  dir=$$(mktemp -d $(abspath .cache/scan)/$$arch.XXXXXX); \
+	  go run ./scripts/oci layout $(OCI_ARCHIVE) linux/$$arch $$dir; \
 	  echo "trivy: $(OCI_ARCHIVE) linux/$$arch"; \
-	  docker run --rm --name $${BSPUSH_CI_PREFIX:-bspush-ci}-trivy -v $(abspath .cache/scan)/$$arch:/layout:ro \
+	  docker run --rm --name $${BSPUSH_CI_PREFIX:-bspush-ci}-trivy -v $$dir:/layout:ro \
 	    -v $(abspath $(TRIVY_CACHE)):/root/.cache/trivy $(TRIVY_IMAGE) image $(1) --input /layout; \
-	done; rm -rf .cache/scan
+	  rm -rf $$dir; \
+	done
 endef
 
 .PHONY: scan/image
