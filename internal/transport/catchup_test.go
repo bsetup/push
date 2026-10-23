@@ -30,7 +30,8 @@ func readBodies(t *testing.T, h *wsHarness, read func() []string, last string, w
 
 // Сообщение, отданное WebSocket-клиенту докачкой, не приходит ему второй раз
 // живьём: подписка встала в реестр раньше партии B, историю прочитала, когда
-// B уже лёг в неё, а разослан B — уже после этого.
+// B уже лёг в неё, а разослан B — уже после этого. Докачка уходит, когда
+// партия B разослана (Ф-К1): её живая копия к тому времени уже у подписки.
 func TestWebSocketGetsMessageFromBacklogAndLiveOnce(t *testing.T) {
 	var st *hookStore
 	h := newWSHarness(t, func(o *tuning) {
@@ -49,6 +50,7 @@ func TestWebSocketGetsMessageFromBacklogAndLiveOnce(t *testing.T) {
 	doneB := h.publishAsync(t, chanPrivate, `"B"`)
 	<-held
 	releaseRead()
+	release()
 	next := func() []string {
 		_, data, err := read(t, c)
 		require.NoErrorf(t, err, "кадр обязан прийти")
@@ -57,8 +59,6 @@ func TestWebSocketGetsMessageFromBacklogAndLiveOnce(t *testing.T) {
 		return bodies(fs)
 	}
 	require.Equalf(t, []string{`"B"`}, next(), "первый кадр — докачка: B уже в истории")
-
-	release()
 	require.NoErrorf(t, <-doneB, "публикация B обязана приниматься")
 	h.publishFast(t, chanPrivate, `"C"`)
 
@@ -111,10 +111,11 @@ func TestWebSocketSurvivesSlowHistoryRead(t *testing.T) {
 }
 
 // Long-polling не отдаёт повторно сообщение своего курсора: B ушёл клиенту
-// докачкой раньше, чем был разослан, и следующий опрос с курсором B ждёт
-// нового, а не получает B ещё раз. Первый опрос встаёт в реестр раньше
-// партии B и читает историю, когда B уже в ней; второй ждёт, пока партия B
-// разослана (ADR-0040), — курсор в множестве Seen остаётся второй мерой.
+// докачкой, и следующий опрос с курсором B ждёт нового, а не получает B ещё
+// раз. Первый опрос встаёт в реестр раньше партии B и читает историю, когда B
+// уже в ней, а разослан ещё нет; ответ уходит, когда партия B разослана
+// (Ф-К1), — живая копия B к тому времени собрана первым опросом, а не лежит
+// для второго. Второй опрос с курсором B ждёт следующего сообщения.
 func TestLongPollDoesNotRepeatCursorMessage(t *testing.T) {
 	h, st := hookHarness(t)
 	seed := h.publish(t, chanPrivate, `"seed"`, 3600)
@@ -130,16 +131,16 @@ func TestLongPollDoesNotRepeatCursorMessage(t *testing.T) {
 	doneB := h.publishAsync(t, chanPrivate, `"B"`)
 	<-held
 	releaseRead()
+	release()
 
 	got := frames(t, <-first)
-	require.Equalf(t, []string{`"B"`}, bodies(got), "докачка отдаёт B, уже лежащий в истории")
+	require.Equalf(t, []string{`"B"`}, bodies(got), "докачка отдаёт B, лежащий в истории, один раз")
+	require.NoErrorf(t, <-doneB, "публикация B обязана приниматься")
 
 	done := make(chan *http.Response, 1)
 	next := subscribeTargetRaw(channelID(t, chanPrivate), "mid="+got[len(got)-1].MID.String())
 	go func() { done <- h.do(get(t, next)) }()
 	giveRegistration(func() bool { return h.core.Hub().Channels() > 0 })
-	release()
-	require.NoErrorf(t, <-doneB, "публикация B обязана приниматься")
 	h.publishFast(t, chanPrivate, `"C"`)
 
 	assert.Equalf(t, []string{`"C"`}, bodies(frames(t, <-done)),

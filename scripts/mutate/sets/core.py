@@ -40,6 +40,8 @@ add('P16-message-count-after-receivers', 'push', [[P+'validate.go', '			if messa
 add('P17-empty-command-is-4015-like', 'push', [[P+'validate.go', 'return nil, fmt.Errorf("%w: oneof command не заполнен", ErrWrongRequestData)', 'return nil, fmt.Errorf("%w: oneof command не заполнен", ErrCommandNotAllowed)']])
 add('P18-untrusted-length-first', 'push', [[P+'validate.go', '	for _, item := range list {\n		if req.Trust == Untrusted {', '	for _, item := range list {\n		if _, err := channel.IDFromBytes(item.GetId()); err != nil {\n			return nil, fmt.Errorf("%w: %v", ErrInvalidChannelID, err)\n		}\n		if req.Trust == Untrusted {']])
 add('P19-zero-cursor-reads-nothing', 'push', [[P+'subscribe.go', '	if req.Cursor != nil {\n		if err := c.catchUp(', '	if req.Cursor != nil && !req.Cursor.IsZero() {\n		if err := c.catchUp(']])
+# Финальная проверка: подписка дожидается партии, видимой в выборке (Ф-К1).
+add('P20-catchup-stops-before-partition', 'push', [[P+'catchup.go', '	if err == nil {\n		if werr := c.settle(ctx, tenantID); werr != nil {', '	if err == nil && false {\n		if werr := c.settle(ctx, tenantID); werr != nil {']])
 R = 'internal/protocol/'
 add('R01-mid-high-nibble-9', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 >= 9 || c&0x0f > 9 {']])
 add('R02-mid-nibble-and', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 > 9 && c&0x0f > 9 {']])

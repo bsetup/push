@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"bsetup-push/internal/channel"
@@ -409,28 +410,21 @@ func TestMessageWithSmallerMidIsNotDeliveredAfterLargerOne(t *testing.T) {
 }
 
 // Партия становится видна в истории целиком, а расходится по сообщению: между
-// фиксацией и рассылкой её сообщения видны докачке (ADR-0040). Клиент
-// long-polling, прочитавший партию из истории, переподключается с курсором её
-// последнего mid, и его новая подписка не должна получить живьём начало той же
-// партии: mid меньше курсора — инверсия порядка, а для клиента — повтор. На
-// шаге 20 в этом окне стояло одно сообщение, и его покрывал курсор в
-// множестве Seen; у партии их несколько. Первая подписка читает историю, пока
-// партия видна, но не разослана (задвижки чтения и фиксации); вторая
-// подписка, вставшая в реестр раньше, чем рассылку отпустили, — это и есть
+// фиксацией и рассылкой её сообщения видны чтению истории (ADR-0040). Клиент,
+// получивший курсор последнего mid партии в этом окне, переподключается с ним,
+// и его новая подписка не должна получить живьём начало той же партии: mid
+// меньше курсора — инверсия порядка, а для клиента — повтор. Докачка такой
+// курсор уже не отдаст — она ждёт партию, видимую в выборке (Ф-К1), — но
+// отдаёт его ответ long-polling по таймауту: заголовок Last-Message-Id читается
+// из истории без ожидания (LastID). На шаге 20 в этом окне стояло одно
+// сообщение, и его покрывал курсор в множестве Seen; у партии их несколько.
+// Подписка, вставшая в реестр раньше, чем рассылку отпустили, — это и есть
 // окно.
 func TestReconnectAfterReadingPartitionFromHistoryGetsNoEarlierLive(t *testing.T) {
 	r := newDeliveryRig(t)
-	got := map[string]bool{}
 
 	r.publish(t, `"seed"`)
 	r.waitStored(t, `"seed"`)
-	seed, err := r.core.LastID(context.Background(), testTenant(t), r.refs)
-	require.NoErrorf(t, err, "курсор после seed обязан читаться")
-
-	readHeld, releaseRead := r.store.gateRead()
-	t.Cleanup(releaseRead)
-	reading := r.subscribeAsync(t, seed)
-	<-readHeld
 
 	storedHeld, releaseStored := r.store.gateStored()
 	t.Cleanup(releaseStored)
@@ -442,29 +436,18 @@ func TestReconnectAfterReadingPartitionFromHistoryGetsNoEarlierLive(t *testing.T
 	go func() { done <- r.send(req) }()
 	<-storedHeld
 
-	releaseRead()
-	first := r.await(t, reading, got)
-	require.Lenf(t, first.Backlog, 2, "партия видна докачке целиком ещё до рассылки")
-	r.core.Unsubscribe(first.Conn)
-	cursor := midOf(t, first.Backlog[1])
+	cursor, err := r.core.LastID(context.Background(), testTenant(t), r.refs)
+	require.NoErrorf(t, err, "курсор обязан читаться")
+	require.Equalf(t, `"A2"`, r.store.storedBodies()[2], "партия видна истории целиком ещё до рассылки")
 
 	pending := r.subscribeAsync(t, cursor)
 	r.giveRegistration()
 	releaseStored()
 	require.NoErrorf(t, <-done, "публикация партии обязана приниматься")
-	second := r.await(t, pending, got)
+	second := r.await(t, pending, map[string]bool{})
 	t.Cleanup(func() { r.core.Unsubscribe(second.Conn) })
 
 	r.publish(t, `"B"`)
-	for {
-		m := nextLive(second, 2*time.Second)
-		require.NotNilf(t, m, "живое B обязано дойти до переподключившегося клиента")
-		if second.Seen(m) {
-			continue
-		}
-		require.Equalf(t, `"B"`, m.GetBody(),
-			"после курсора %s клиент обязан получить живьём B, а получил %s с mid %s — начало уже прочитанной партии",
-			cursor, m.GetBody(), midOf(t, m))
-		break
-	}
+	assert.Equalf(t, []string{`"B"`}, received(second),
+		"после курсора %s клиент обязан получить ровно B — ни докачкой, ни живьём начала уже прочитанной партии", cursor)
 }

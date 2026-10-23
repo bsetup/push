@@ -139,7 +139,9 @@ func TestSlowHistoryReadDoesNotOverflowWriterBuffer(t *testing.T) {
 // получает один раз: живая копия того, что ушло докачкой, отбрасывается — по
 // точному множеству mid докачки. Так же отбрасывается живая копия сообщения
 // курсора — оно у клиента уже есть. Подписка встаёт в реестр раньше, чем
-// начата партия B, а историю читает, когда B уже в ней, но ещё не разослан.
+// начата партия B, а историю читает, когда B уже в ней, но ещё не разослан;
+// ответа подписки нет, пока партию B не разошлют (Ф-К1), и живая копия B
+// приходит ей во время сбора.
 func TestMessageInBacklogAndLiveStreamIsSeenOnce(t *testing.T) {
 	r := newDeliveryRig(t)
 	r.publish(t, `"A"`)
@@ -155,10 +157,10 @@ func TestMessageInBacklogAndLiveStreamIsSeenOnce(t *testing.T) {
 	<-held
 
 	releaseRead()
+	release()
 	sub := r.await(t, pending, map[string]bool{})
 	t.Cleanup(func() { r.core.Unsubscribe(sub.Conn) })
-	require.Lenf(t, sub.Backlog, 1, "B уже в истории — докачка обязана его отдать")
-	release()
+	require.Lenf(t, sub.Backlog, 1, "B уже в истории — докачка обязана отдать его один раз")
 	require.NoErrorf(t, <-doneB, "публикация B обязана приниматься")
 	r.publish(t, `"C"`)
 
