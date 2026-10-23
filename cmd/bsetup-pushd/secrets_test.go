@@ -151,3 +151,45 @@ address = "127.0.0.1:0"
 		})
 	}
 }
+
+// config отказывает там же, где откажет разбор строки подключения у драйвера:
+// config зовётся из ExecStartPre, и строка, которую serve отвергнет при
+// старте, иначе давала зелёную проверку и юнит в перезапусках (Ф-М14). Отказ —
+// постоянным текстом, без строки и её фрагментов (NFR-22). Строки, которые
+// драйвер разбирает (mysql:// и redis:// режут учётные данные по последнему
+// «@»), config пропускает.
+func TestConfigRefusesDSNThatDriverRefusesToParse(t *testing.T) {
+	isolateEnvironment(t)
+	for _, f := range []struct {
+		port, driver, dsn, secret string
+		refused                   bool
+	}{
+		{"store", "postgres", "postgres://user:PGHEAD@PGATSECRET@127.0.0.1:1/db", "PGATSECRET", true},
+		{"store", "postgres", "postgresql://user:PG%40X@PGENCATSECRET@127.0.0.1:1/db", "PGENCATSECRET", true},
+		{"store", "postgres", "postgres://user:/PGLEADSLASHSECRET@127.0.0.1:1/db", "PGLEADSLASHSECRET", true},
+		{"store", "mysql", "mysql://user:12?MYQUERYSECRET@127.0.0.1:1/db", "MYQUERYSECRET", true},
+		{"store", "mysql", "mysql://user:pa%zzMYSQLSECRET@127.0.0.1:1/db", "MYSQLSECRET", true},
+		{"store", "redis", "redis://:/REDISLEADSLASHSECRET@127.0.0.1:1/0", "REDISLEADSLASHSECRET", true},
+		{"store", "mysql", "mysql://user:MYHEAD@MYATSECRET@127.0.0.1:1/db", "MYATSECRET", false},
+		{"store", "redis", "redis://:RDHEAD@RDATSECRET@127.0.0.1:1/0", "RDATSECRET", false},
+		{"store", "postgres", "postgres://user:PG%40ONLYSECRET@127.0.0.1:1/db", "PG%40ONLYSECRET", false},
+	} {
+		t.Run(f.dsn, func(t *testing.T) {
+			t.Setenv("BSPUSH_STORE_DSN", f.dsn)
+			path := writeConfig(t, "[security]\nkey = \"k\"\n[store]\ndriver = \""+f.driver+"\"\n[observability]\naddress = \"127.0.0.1:0\"\n")
+			var out, errOut bytes.Buffer
+
+			code := run([]string{"config", "-config", path}, &out, &errOut)
+
+			assert.NotContainsf(t, out.String()+errOut.String(), f.secret, "config не печатает пароль: stdout %q, stderr %q",
+				out.String(), errOut.String())
+			if !f.refused {
+				assert.Zerof(t, code, "строку, которую драйвер разбирает, config пропускает: stderr %q", errOut.String())
+				return
+			}
+			assert.NotZerof(t, code, "строку, которую драйвер отвергнет, config обязан отвергнуть: stdout %q", out.String())
+			assert.Containsf(t, errOut.String(), "store.dsn", "отказ называет ключ: %q", errOut.String())
+			assert.Containsf(t, errOut.String(), "не разобрана", "отказ называет причину: %q", errOut.String())
+		})
+	}
+}

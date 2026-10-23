@@ -118,6 +118,9 @@ func TestHostileConfigurations(t *testing.T) {
 		"testkeyws.toml": {refuse: []string{"security.test_key", "пробел"}},
 		"testkeyph.toml": {refuse: []string{"security.test_key", "плейсхолдер"}},
 		"tenantttl.toml": {refuse: []string{"tenant[0].limits.message_ttl", "только понизить"}},
+
+		// Остаток финального круга.
+		"pgat.toml": {refuse: []string{"store.dsn", "не разобрана"}},
 	}
 
 	files, err := filepath.Glob(filepath.Join("testdata", "hostile", "*.toml"))

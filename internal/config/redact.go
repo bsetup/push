@@ -142,44 +142,6 @@ func redactURL(dsn string) string {
 	return head + ":" + Redacted + full[len(head):]
 }
 
-// AtOutsideUserinfo отвечает, оказался ли «@» разобранного URL вне учётных
-// данных — в пути, query или фрагменте. Так url.Parse читает пароль, начатый
-// «/», «?» или «#» (или цифрами перед ними): начало пароля — порт, остальное
-// вместе с «@» и адресом — путь (redis://:/секрет@host/0). Граница пароля в
-// такой строке не там, где её видит разбор, и любой текст о ней — в том числе
-// отказ разборщика драйвера — цитировал бы пароль.
-//
-// Правило одно на четыре места: RedactDSN скрывает такую строку целиком, а
-// драйверы redis и sqldb (mysql://, postgres://) отвергают её постоянным
-// текстом до своих разборщиков. Живёт здесь, потому что config драйверов не
-// импортирует (docs/development.md §4), а драйверы config — могут.
-func AtOutsideUserinfo(u *url.URL) bool {
-	return strings.Contains(u.Path+u.RawQuery+u.Fragment, "@")
-}
-
-// PostgresUserinfoAmbiguous отвечает, видят ли pgx и url.Parse учётные данные
-// URL PostgreSQL по-разному. pgx, как libpq, режет их по первому «@» до
-// первого «/» (pgconn/parse_url.go), url.Parse — по последнему: в пароле с
-// сырым «@» (и с «%40» перед вторым «@») хвост пароля у pgx становится именем
-// хоста, и отказ подключения печатает его в journald (финальная проверка,
-// Ф-В4). Два «@» в этом отрезке значат одно — граница пароля неизвестна:
-// RedactDSN скрывает такую строку целиком, драйвер sqldb отвергает её
-// постоянным текстом. У mysql:// и redis:// разборщики режут по последнему
-// «@», как url.Parse, и правило им не нужно.
-func PostgresUserinfoAmbiguous(dsn string) bool {
-	rest, ok := strings.CutPrefix(dsn, "postgresql://")
-	if !ok {
-		rest, ok = strings.CutPrefix(dsn, "postgres://")
-	}
-	if !ok {
-		return false
-	}
-	if i := strings.IndexByte(rest, '/'); i >= 0 {
-		rest = rest[:i]
-	}
-	return strings.Count(rest, "@") > 1
-}
-
 // redactMySQL разбирает нотацию go-sql-driver тем же правилом, что сам
 // драйвер: имя базы — после последнего «/», учётные данные — до последнего «@»
 // перед ним, пароль — после первого «:». Пароль может содержать и «@», и «/»,

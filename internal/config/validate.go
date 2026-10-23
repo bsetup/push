@@ -28,6 +28,7 @@ func (c Config) validate(problems []string) ([]string, error) {
 	c.checkSecurity(add)
 	c.checkTenants(add)
 	c.checkDrivers(add)
+	c.checkDSNs(add)
 	c.checkLimits(add)
 	c.checkListeners(add)
 	c.checkNetworks(add)
