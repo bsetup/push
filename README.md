@@ -71,19 +71,44 @@ curl -s "http://127.0.0.1:8080/bitrix/sub/?CHANNEL_ID=$CHANNEL.$SIGNATURE&mid=00
 как есть. Развёртывание рядом с существующим bitrix-env, блоки nginx и systemd-юнит — в
 [docs/deployment.md](docs/deployment.md).
 
+## Где взять выпуск
+
+Выпуск — на странице [GitHub Releases](https://github.com/bsetup/push/releases) под тегом
+`v<версия>`: статические бинари `bsetup-pushd-<версия>-linux-amd64` и `…-linux-arm64`, пакеты
+`bsetup-pushd_<версия>_bookworm_<арх>.deb` (Debian 12) и `…_trixie_<арх>.deb` (Debian 13), архив
+образа OCI, SBOM, `THIRD_PARTY_LICENSES` и `SHA256SUMS`. Скачанное сверяется с `SHA256SUMS`:
+
+```bash
+version=1.0.0 arch=amd64                   # arm64 — для ARM
+base=https://github.com/bsetup/push/releases/download/v$version
+curl -fLO "$base/SHA256SUMS"
+curl -fLO "$base/bsetup-pushd_${version}_trixie_${arch}.deb"
+sha256sum -c --ignore-missing SHA256SUMS
+dpkg -i "bsetup-pushd_${version}_trixie_${arch}.deb"
+```
+
+Образ — `docker pull ghcr.io/bsetup/push:1.0.0` (`linux/amd64` и `linux/arm64`; у выпуска — ещё и
+тег `latest`). Состав набора и установка бинаря руками, без пакета, — в
+[docs/deployment.md](docs/deployment.md#где-взять-выпуск).
+
+Пакет ставится без доступа в сеть (`dpkg -i`), заводит системного пользователя и каталоги, но
+сервис не включает: сперва задайте ключ подписи в `/etc/bsetup-pushd/config.toml` либо
+`BSPUSH_SECURITY_KEY` в `/etc/default/bsetup-pushd`, затем `systemctl enable --now bsetup-pushd`.
+
 ## Артефакты поставки
+
+Те же артефакты собираются из репозитория:
 
 ```bash
 make build/linux      # статические бинари linux/amd64 и linux/arm64 в dist/
 make package/deb      # пакеты для Debian 12 и 13, обе архитектуры, в dist/
 make package/docker   # образ bsetup-pushd:local
+make release          # полный набор выпуска из тега vX.Y.Z[-пре] в dist/release/<версия>/
 ```
 
-Пакет ставится без доступа в сеть (`dpkg -i`), заводит системного пользователя и каталоги, но
-сервис не включает: сперва задайте ключ подписи в `/etc/bsetup-pushd/config.toml` либо
-`BSPUSH_SECURITY_KEY` в `/etc/default/bsetup-pushd`, затем `systemctl enable --now bsetup-pushd`.
 Исходники артефактов — в [build/package/](build/package), подробности — в
-[docs/deployment.md](docs/deployment.md), разделы 2–4.
+[docs/deployment.md](docs/deployment.md), разделы 2–4, и [docs/development.md](docs/development.md),
+§10.
 
 ## Чем отличается от оригинала
 

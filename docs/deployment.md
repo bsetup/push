@@ -6,6 +6,44 @@ DEB), интеграцию с nginx и PHP-модулем pull, порядок �
 в [`requirements.md`](requirements.md), внешний контракт до байта — в `compatibility.md`. Факты об
 устройстве целевой среды (bitrix-env) взяты из исследования оригинала и его окружения.
 
+## Где взять выпуск
+
+Выпуск лежит на странице [GitHub Releases](https://github.com/bsetup/push/releases) репозитория
+`bsetup/push` под тегом `v<версия>`, образ — в реестре `ghcr.io/bsetup/push:<версия>` (у выпуска —
+ещё и `latest`). Набор выпуска один на версию и собирается из тега воспроизводимо
+([ADR-0047](adr/0047-release-from-tag.md)):
+
+| Файл | Что это |
+|---|---|
+| `bsetup-pushd-<версия>-linux-amd64`, `bsetup-pushd-<версия>-linux-arm64` | статический бинарь — установка руками, §2.3 |
+| `bsetup-pushd_<версия>_bookworm_<арх>.deb`, `bsetup-pushd_<версия>_trixie_<арх>.deb` | пакет для Debian 12 и 13 (раздел 4); имя файла — без «`~`», версия dpkg внутри — `<версия>-1~bookworm1` |
+| `bsetup-pushd-<версия>-oci.tar` | образ `linux/amd64` и `linux/arm64` архивом OCI — тот же, что в ghcr.io |
+| `bsetup-pushd-<версия>-linux-<арх>.cdx.json` | SBOM CycloneDX сборки платформы |
+| `THIRD_PARTY_LICENSES` | лицензии вкомпилированных модулей и стандартной библиотеки Go |
+| `SHA256SUMS` | sha256 каждого файла набора |
+
+Скачанное сверяется с `SHA256SUMS` — `--ignore-missing` пропускает строки файлов, которые не
+скачивались, и «OK» нужен у каждого скачанного:
+
+```bash
+version=1.0.0 arch=amd64                   # arm64 — для ARM
+base=https://github.com/bsetup/push/releases/download/v$version
+curl -fLO "$base/SHA256SUMS"
+curl -fLO "$base/bsetup-pushd_${version}_trixie_${arch}.deb"     # Debian 12 — bookworm
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+Образ — из реестра; там, где раздел 3 называет `bsetup-pushd:local` (образ, собранный из
+репозитория), подставляется он. Версию и коммит образа называют его метки
+`org.opencontainers.image.version` и `…revision` (`docker inspect`):
+
+```bash
+docker pull ghcr.io/bsetup/push:1.0.0
+```
+
+Кандидаты выпуска (`v1.0.0-rc.N`) на GitHub не выкладываются: это внутренняя приёмка
+([development.md §10](development.md#10-артефакты-поставки)).
+
 ## 1. Три сценария развёртывания
 
 Три режима конфига (`standalone` | `single` | `cluster`, [architecture.md §3.1](architecture.md))
@@ -410,21 +448,50 @@ x86-сервере не проверено). `make test/load` в одном пр
 вовсе: такому порту нужен дроп-ин с `AmbientCapabilities=CAP_NET_BIND_SERVICE` и тем же значением в
 `CapabilityBoundingSet`, либо порт выше 1024 за nginx.
 
-Пользователь `bsetup-pushd` — системный, без домашнего каталога и шелла. DEB-пакет заводит его сам
-(раздел 4), поэтому команда ниже нужна только при установке бинаря руками, без пакета:
+**Установка руками, без пакета** — там, где `.deb` не годится (не Debian или своя раскладка).
+Пользователь `bsetup-pushd` — системный, без домашнего каталога и шелла; бинарь — из выпуска (раздел
+«Где взять выпуск»), юнит, conffile, шаблон окружения и пресеты — из исходников того же тега; права —
+те же, что ставит пакет (§2.1). Команды — от root (`sudo` в минимальной системе нет):
 
 ```bash
-getent group bsetup-pushd >/dev/null || sudo groupadd --system bsetup-pushd
-sudo useradd --system --gid bsetup-pushd --no-create-home --home-dir /nonexistent \
-             --shell /usr/sbin/nologin bsetup-pushd
-sudo systemctl daemon-reload
-sudo systemctl enable --now bsetup-pushd
+version=1.0.0 arch=amd64                   # arm64 — для ARM
+base=https://github.com/bsetup/push/releases/download/v$version
+curl -fLO "$base/bsetup-pushd-$version-linux-$arch"
+curl -fLO "$base/SHA256SUMS"
+sha256sum -c --ignore-missing SHA256SUMS
+mkdir src && curl -fL "https://github.com/bsetup/push/archive/refs/tags/v$version.tar.gz" | tar -xz --strip-components=1 -C src
+
+getent group bsetup-pushd >/dev/null || groupadd --system bsetup-pushd
+getent passwd bsetup-pushd >/dev/null || useradd --system --gid bsetup-pushd --no-create-home \
+  --home-dir /nonexistent --shell /usr/sbin/nologin bsetup-pushd
+install -m 0755 "bsetup-pushd-$version-linux-$arch" /usr/bin/bsetup-pushd
+install -m 0644 src/build/package/systemd/bsetup-pushd.service /etc/systemd/system/bsetup-pushd.service
+install -d -m 0755 /etc/bsetup-pushd /usr/share/bsetup-pushd/examples
+install -m 0640 -o root -g bsetup-pushd src/build/package/config/config.toml /etc/bsetup-pushd/config.toml
+install -m 0640 -o root -g bsetup-pushd src/build/package/default/bsetup-pushd /etc/default/bsetup-pushd
+install -m 0644 src/configs/standalone.toml src/configs/single.toml src/configs/cluster.toml \
+  src/configs/bitrix-env.toml /usr/share/bsetup-pushd/examples/
+install -d -m 0750 -o bsetup-pushd -g bsetup-pushd /var/lib/bsetup-pushd /var/log/bsetup-pushd
+systemctl daemon-reload
+```
+
+Дальше — как после пакета: ключ подписи — `BSPUSH_SECURITY_KEY=…` в `/etc/default/bsetup-pushd` или
+`security.key` в conffile (§2.2), затем проверка конфигурации с окружением и пользователем юнита
+(§8.4) и запуск:
+
+```bash
+systemd-run --pipe --wait --quiet -p User=bsetup-pushd \
+  -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
+systemctl enable --now bsetup-pushd
 systemctl status bsetup-pushd
 journalctl -u bsetup-pushd -f
 ```
 
-`useradd` из пакета `passwd`, а не `adduser`: в базовой установке Debian 13 пакета `adduser` нет
-вовсе, а `passwd` имеет `Priority: required` и есть в обоих дистрибутивах.
+Юнит руками ложится в `/etc/systemd/system/`, а не в `/usr/lib/systemd/system/` пакета: первый —
+каталог администратора, второй принадлежит пакетному менеджеру. `useradd` из пакета `passwd`, а не
+`adduser`: в базовой установке Debian 13 пакета `adduser` нет вовсе, а `passwd` имеет `Priority:
+required` и есть в обоих дистрибутивах. Обновление — тот же `install` нового бинаря и `systemctl
+restart bsetup-pushd`; conffile и `/etc/default` при этом не трогаются.
 
 ### 2.4. СУБД и Redis: права, версии, соединения
 
