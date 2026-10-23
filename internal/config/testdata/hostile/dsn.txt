@@ -31,3 +31,19 @@ redis	redis://:123/REDISDIGITSECRET@127.0.0.1:1/0	REDISDIGITSECRET
 postgres	postgres://user:/PGLEADSLASHSECRET@127.0.0.1:1/db	PGLEADSLASHSECRET
 postgres	postgres://user:12#PGFRAGSECRET@127.0.0.1:1/db	PGFRAGSECRET
 mysql	mysql://user:12?MYQUERYSECRET@127.0.0.1:1/db	MYQUERYSECRET
+#
+# Финальная проверка (Ф-В4, Ф-М2): «@» в учётных данных URL PostgreSQL. pgx
+# режет учётные данные по первому «@» до первого «/» (как libpq), url.Parse —
+# по последнему: хвост пароля становился у pgx именем хоста и уходил в
+# journald отказом подключения («lookup PGATSECRET@127.0.0.1»), а config
+# печатал строку скрытой. Закодированный «%40» в пароле этого не меняет: pgx
+# ищет сырой «@». У mysql:// и redis:// разборщики режут по последнему «@» —
+# там утечки нет, и строки держат это утверждение. Имя параметра-пароля в
+# query, закодированное процентами, pgx декодирует.
+postgres	postgres://user:PGHEAD@PGATSECRET@127.0.0.1:1/db	PGATSECRET
+postgres	postgresql://user:PGHEAD@PGQLATSECRET@127.0.0.1:1/db	PGQLATSECRET
+postgres	postgres://user:PG%40X@PGENCATSECRET@127.0.0.1:1/db	PGENCATSECRET
+postgres	postgres://user@127.0.0.1:1/db?pass%77ord=PGENCKEYSECRET	PGENCKEYSECRET
+postgres	postgres://user@127.0.0.1:1/db?%70assword=PGENCKEY2SECRET	PGENCKEY2SECRET
+mysql	mysql://user:MYHEAD@MYATSECRET@127.0.0.1:1/db	MYATSECRET
+redis	redis://:RDHEAD@RDATSECRET@127.0.0.1:1/0	RDATSECRET

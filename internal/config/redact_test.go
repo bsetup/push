@@ -72,7 +72,7 @@ func TestRedactDSNKeepsAddressReadable(t *testing.T) {
 type auditDSN struct{ driver, dsn, secret string }
 
 // readAuditDSN читает формы DSN с паролем, собранные аудитом П3, П8 и V3
-// (testdata/hostile/dsn.txt): двадцать одна строка, каждая — драйвер, строка и
+// (testdata/hostile/dsn.txt): двадцать восемь строк, каждая — драйвер, строка и
 // секрет через табуляцию.
 func readAuditDSN(t *testing.T) []auditDSN {
 	t.Helper()
@@ -87,7 +87,7 @@ func readAuditDSN(t *testing.T) []auditDSN {
 		require.Lenf(t, f, 3, "строка набора — драйвер, DSN и секрет через табуляцию: %q", line)
 		out = append(out, auditDSN{driver: f[0], dsn: f[1], secret: f[2]})
 	}
-	require.Lenf(t, out, 21, "в наборе аудита двадцать одна форма DSN")
+	require.Lenf(t, out, 28, "в наборе аудита двадцать восемь форм DSN")
 	return out
 }
 
@@ -122,5 +122,36 @@ func TestAtOutsideUserinfo(t *testing.T) {
 		u, err := url.Parse(dsn)
 		require.NoErrorf(t, err, "url.Parse принимает %q", dsn)
 		assert.Equalf(t, want, AtOutsideUserinfo(u), "«@» вне учётных данных в %q", dsn)
+	}
+}
+
+// URL PostgreSQL с двумя «@» до первого «/» скрывается целиком: pgx режет
+// учётные данные по первому «@», url.Parse — по последнему, и граница пароля
+// неизвестна (Ф-В4). У mysql:// и redis:// разборщики согласны с url.Parse,
+// и там скрывается только пароль.
+func TestRedactDSNHidesPostgresURLWithAmbiguousUserinfo(t *testing.T) {
+	for _, dsn := range []string{
+		"postgres://user:a@b@127.0.0.1:5432/db",
+		"postgresql://user:a@b@127.0.0.1/db?sslmode=disable",
+		"postgres://user:a%40b@c@127.0.0.1/db",
+	} {
+		assert.Equalf(t, Redacted, RedactDSN(dsn), "строка %q скрывается целиком", dsn)
+	}
+	assert.Equalf(t, "mysql://user:"+Redacted+"@127.0.0.1:3306/db", RedactDSN("mysql://user:a@b@127.0.0.1:3306/db"),
+		"у mysql:// граница пароля — последний «@», и адрес остаётся читаемым")
+	assert.Equalf(t, "postgres://user:"+Redacted+"@127.0.0.1/db", RedactDSN("postgres://user:a%40b@127.0.0.1/db"),
+		"закодированный «@» в пароле — обычный пароль: «@» в отрезке один")
+}
+
+// Имя параметра-пароля в query сравнивается декодированным: pgx декодирует
+// ключ, и «pass%77ord=» для него — password (Ф-М2).
+func TestRedactDSNHidesPercentEncodedPasswordKey(t *testing.T) {
+	for dsn, want := range map[string]string{
+		"postgres://u@h/db?pass%77ord=s3cret":        "postgres://u@h/db?pass%77ord=" + Redacted,
+		"postgres://u@h/db?%70assword=s3cret&x=1":    "postgres://u@h/db?%70assword=" + Redacted + "&x=1",
+		"postgres://u@h/db?bad%zzkey=s3cret":         "postgres://u@h/db?bad%zzkey=" + Redacted,
+		"postgres://u@h/db?sslmode=disable&passwd=s": "postgres://u@h/db?sslmode=disable&passwd=" + Redacted,
+	} {
+		assert.Equalf(t, want, RedactDSN(dsn), "строка %q", dsn)
 	}
 }

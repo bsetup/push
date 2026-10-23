@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -61,6 +63,91 @@ func auditDSN(t *testing.T) []auditForm {
 		require.Lenf(t, f, 3, "строка набора — драйвер, DSN и секрет через табуляцию: %q", line)
 		out = append(out, auditForm{driver: f[0], dsn: f[1], secret: f[2]})
 	}
-	require.Lenf(t, out, 21, "в наборе аудита двадцать одна форма DSN")
+	require.Lenf(t, out, 28, "в наборе аудита двадцать восемь форм DSN")
 	return out
+}
+
+// inspect печатает отказ драйвера в stderr — оператор зовёт его на живой
+// установке, и вывод уходит в терминал и в историю оболочки. Ни одна форма
+// строки подключения из набора аудита не выходит оттуда с паролем (NFR-22).
+func TestInspectPrintsNoPasswordOfAuditForms(t *testing.T) {
+	isolateEnvironment(t)
+	for _, f := range auditDSN(t) {
+		t.Run(f.driver+" "+f.secret, func(t *testing.T) {
+			t.Setenv("BSPUSH_STORE_DSN", f.dsn)
+			// Срок операции короткий: go-redis повторяет подключение к
+			// недоступному адресу до срока, а ждать его незачем.
+			path := writeConfig(t, "[security]\nkey = \"k\"\n[store]\ndriver = \""+f.driver+"\"\nop_timeout = \"300ms\"\n")
+			var out, errOut bytes.Buffer
+
+			run([]string{"inspect", "-config", path, "-channel", cliPriv, "-tenant", "default"}, &out, &errOut)
+
+			assert.NotContainsf(t, out.String()+errOut.String(), f.secret,
+				"inspect обязан отказывать без пароля формы %s, stdout: %q, stderr: %q",
+				f.driver, out.String(), errOut.String())
+		})
+	}
+}
+
+// serve пишет отказ драйвера в журнал — в journald на каждом старте юнита.
+// Строка PostgreSQL с «@» в учётных данных доходила туда хвостом пароля:
+// pgx режет учётные данные по первому «@», и хвост становился именем хоста
+// в отказе подключения (финальная проверка, Ф-В4). Тот же вид строки у
+// mysql:// и redis:// утечки не давал — их разборщики режут по последнему
+// «@», — и проверяется рядом.
+func TestServePrintsNoPasswordTailOfDSNWithAtInPassword(t *testing.T) {
+	isolateEnvironment(t)
+	for _, f := range auditDSN(t) {
+		if !strings.Contains(f.dsn, "HEAD@") && !strings.Contains(f.dsn, "%40X@") {
+			continue
+		}
+		t.Run(f.driver+" "+f.secret, func(t *testing.T) {
+			t.Setenv("BSPUSH_STORE_DSN", f.dsn)
+			path := writeConfig(t, `
+[server]
+shutdown_timeout = "2s"
+[security]
+key = "k"
+[store]
+driver = "`+f.driver+`"
+op_timeout = "1s"
+[[listener]]
+address = "127.0.0.1:0"
+routes = ["sub"]
+[log]
+level = "debug"
+format = "json"
+[observability]
+address = "127.0.0.1:0"
+`)
+			out, errOut := &syncBuffer{}, &syncBuffer{}
+			done := make(chan int, 1)
+			go func() { done <- run([]string{"serve", "-config", path}, out, errOut) }()
+
+			// Строку, граница пароля в которой неизвестна, serve отвергает до
+			// старта; иначе он стартует, и отказ драйвера — в журнале.
+			exited := false
+			require.Eventuallyf(t, func() bool {
+				select {
+				case <-done:
+					exited = true
+					return true
+				default:
+					return strings.Contains(out.String(), "недоступн")
+				}
+			}, 10*time.Second, 10*time.Millisecond, "serve обязан отказать или записать отказ драйвера, журнал: %q", out.String())
+			if !exited {
+				require.NoErrorf(t, syscall.Kill(os.Getpid(), syscall.SIGTERM), "отправка SIGTERM самому себе")
+				select {
+				case <-done:
+				case <-time.After(10 * time.Second):
+					t.Fatalf("serve не завершился после SIGTERM, журнал: %q", out.String())
+				}
+			}
+
+			assert.NotContainsf(t, out.String()+errOut.String(), f.secret,
+				"serve обязан обходиться без хвоста пароля формы %s, журнал: %q, stderr: %q",
+				f.driver, out.String(), errOut.String())
+		})
+	}
 }

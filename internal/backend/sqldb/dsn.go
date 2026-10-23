@@ -88,16 +88,21 @@ func postgresRefusal(err error) error {
 	return fmt.Errorf("sqldb: строка подключения postgres разобрана, но параметр отвергнут: %s", reason)
 }
 
-// postgresDSN пропускает строку к pgx как есть, кроме одного случая: URL, в
-// котором «@» стоит вне учётных данных. pgx разбирает такую строку успешно —
-// пароль, начатый «/», становится путём, — и в отказе подключения печатает
-// хвост пароля как имя базы (`database=<хвост>@…`). Строки, которых url.Parse
-// не принимает, остаются pgx: его отказ разбора подменяется в Open, а
-// многоадресные URL, которые pgx понимает, а url.Parse — нет, отвергать
-// нельзя.
+// postgresDSN пропускает строку к pgx как есть, кроме двух случаев, где pgx
+// разбирает её успешно, но граница пароля у него не та, что видит url.Parse:
+// URL, в котором «@» стоит вне учётных данных (пароль, начатый «/», pgx
+// делает путём и печатает хвост пароля как имя базы, `database=<хвост>@…`), и
+// URL с двумя «@» до первого «/» (pgx режет учётные данные по первому, и хвост
+// пароля становится именем хоста, `lookup <хвост>@127.0.0.1`, Ф-В4). Строки,
+// которых url.Parse не принимает, остаются pgx: его отказ разбора подменяется
+// в Open, а многоадресные URL, которые pgx понимает, а url.Parse — нет,
+// отвергать нельзя.
 func postgresDSN(dsn string) (string, error) {
 	if !strings.Contains(dsn, "://") {
 		return dsn, nil
+	}
+	if config.PostgresUserinfoAmbiguous(dsn) {
+		return "", errUnparsedDSN(DriverPostgres)
 	}
 	if u, err := url.Parse(dsn); err == nil && config.AtOutsideUserinfo(u) {
 		return "", errUnparsedDSN(DriverPostgres)

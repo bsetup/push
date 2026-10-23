@@ -124,7 +124,7 @@ func isSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\
 // разбор, — и строка скрывается целиком.
 func redactURL(dsn string) string {
 	u, err := url.Parse(dsn)
-	if err != nil || AtOutsideUserinfo(u) {
+	if err != nil || AtOutsideUserinfo(u) || PostgresUserinfoAmbiguous(dsn) {
 		return Redacted
 	}
 	u.RawQuery = redactQuery(u.RawQuery)
@@ -155,6 +155,29 @@ func redactURL(dsn string) string {
 // импортирует (docs/development.md §4), а драйверы config — могут.
 func AtOutsideUserinfo(u *url.URL) bool {
 	return strings.Contains(u.Path+u.RawQuery+u.Fragment, "@")
+}
+
+// PostgresUserinfoAmbiguous отвечает, видят ли pgx и url.Parse учётные данные
+// URL PostgreSQL по-разному. pgx, как libpq, режет их по первому «@» до
+// первого «/» (pgconn/parse_url.go), url.Parse — по последнему: в пароле с
+// сырым «@» (и с «%40» перед вторым «@») хвост пароля у pgx становится именем
+// хоста, и отказ подключения печатает его в journald (финальная проверка,
+// Ф-В4). Два «@» в этом отрезке значат одно — граница пароля неизвестна:
+// RedactDSN скрывает такую строку целиком, драйвер sqldb отвергает её
+// постоянным текстом. У mysql:// и redis:// разборщики режут по последнему
+// «@», как url.Parse, и правило им не нужно.
+func PostgresUserinfoAmbiguous(dsn string) bool {
+	rest, ok := strings.CutPrefix(dsn, "postgresql://")
+	if !ok {
+		rest, ok = strings.CutPrefix(dsn, "postgres://")
+	}
+	if !ok {
+		return false
+	}
+	if i := strings.IndexByte(rest, '/'); i >= 0 {
+		rest = rest[:i]
+	}
+	return strings.Count(rest, "@") > 1
 }
 
 // redactMySQL разбирает нотацию go-sql-driver тем же правилом, что сам
@@ -198,7 +221,10 @@ func withQueryRedacted(dsn string) string {
 
 // redactQuery подменяет значение параметра, названного паролем: у PostgreSQL
 // пароль передают и так, а не только в учётных данных. Порядок параметров
-// сохраняется — строка обязана остаться узнаваемой.
+// сохраняется — строка обязана остаться узнаваемой. Имя сравнивается
+// декодированным: pgx декодирует ключ («pass%77ord=» — это password), и
+// параметр с ключом, который не декодируется, скрывается тоже — что он
+// значит для драйвера, сказать нельзя (Ф-М2).
 func redactQuery(query string) string {
 	if query == "" {
 		return ""
@@ -206,7 +232,11 @@ func redactQuery(query string) string {
 	params := strings.Split(query, "&")
 	for i, p := range params {
 		key, _, found := strings.Cut(p, "=")
-		if found && isPasswordKey(key) {
+		if !found {
+			continue
+		}
+		decoded, err := url.PathUnescape(key)
+		if err != nil || isPasswordKey(decoded) {
 			params[i] = key + "=" + Redacted
 		}
 	}
