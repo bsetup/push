@@ -280,24 +280,34 @@ func (s *fakeStore) appends() []storeCall {
 	return append([]storeCall(nil), s.calls...)
 }
 
-// fakeBus запоминает конверты и умеет отдавать поток входящих.
+// fakeBus запоминает конверты и размеры пачек и умеет отдавать поток
+// входящих.
 type fakeBus struct {
-	mu     sync.Mutex
-	sent   []Envelope
-	err    error
-	stream chan Envelope
+	mu      sync.Mutex
+	sent    []Envelope
+	batches []int
+	err     error
+	stream  chan Envelope
 }
 
 func newFakeBus() *fakeBus { return &fakeBus{stream: make(chan Envelope, 16)} }
 
-func (b *fakeBus) Publish(_ context.Context, env Envelope) error {
+func (b *fakeBus) Publish(_ context.Context, envs ...Envelope) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.err != nil {
 		return b.err
 	}
-	b.sent = append(b.sent, env)
+	b.sent = append(b.sent, envs...)
+	b.batches = append(b.batches, len(envs))
 	return nil
+}
+
+// batchSizes — сколько конвертов уходило в каждом вызове Publish.
+func (b *fakeBus) batchSizes() []int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]int(nil), b.batches...)
 }
 
 func (b *fakeBus) Subscribe(_ context.Context) (<-chan Envelope, error) {

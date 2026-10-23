@@ -26,6 +26,7 @@ type metricsSpy struct {
 	storeOps  []string
 	failures  []string
 	queued    map[string]int
+	busQueued map[string][]int
 	truncated []string
 }
 
@@ -40,6 +41,22 @@ func (m *metricsSpy) truncations() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]string(nil), m.truncated...)
+}
+
+func (m *metricsSpy) BusQueue(tenant string, envelopes int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.busQueued == nil {
+		m.busQueued = map[string][]int{}
+	}
+	m.busQueued[tenant] = append(m.busQueued[tenant], envelopes)
+}
+
+// busQueue — значения глубины очереди шины арендатора по порядку.
+func (m *metricsSpy) busQueue(tenant string) []int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]int(nil), m.busQueued[tenant]...)
 }
 
 func (m *metricsSpy) PublishQueue(tenant string, messages int) {

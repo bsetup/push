@@ -57,6 +57,7 @@ type Metrics struct {
 	connections   *prometheus.GaugeVec
 	published     *prometheus.CounterVec
 	publishQueue  *prometheus.GaugeVec
+	busQueue      *prometheus.GaugeVec
 	catchUpTrim   *prometheus.CounterVec
 	delivered     *prometheus.CounterVec
 	storeOp       *prometheus.HistogramVec
@@ -90,6 +91,10 @@ func NewMetrics() *Metrics {
 		publishQueue: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "bsetup_push_publish_queue_messages",
 			Help: "Сообщений в очереди конвейера публикаций арендатора, считая исполняемую группу (ADR-0039).",
+		}, []string{"tenant"}),
+		busQueue: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "bsetup_push_bus_queue_messages",
+			Help: "Конвертов в очереди отправителя в шину арендатора, считая отправляемую пачку (ADR-0053).",
 		}, []string{"tenant"}),
 		catchUpTrim: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "bsetup_push_catchup_truncated_total",
@@ -147,7 +152,7 @@ func NewMetrics() *Metrics {
 	}
 
 	m.registry.MustRegister(
-		m.connections, m.published, m.publishQueue, m.catchUpTrim, m.delivered, m.storeOp, m.overflow,
+		m.connections, m.published, m.publishQueue, m.busQueue, m.catchUpTrim, m.delivered, m.storeOp, m.overflow,
 		m.busBreaks, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
 		m.targetReject, m.unparsable, m.websocketErrs, m.pubRefused,
 		// Горутины, память и файловые дескрипторы процесса. Свой реестр их не

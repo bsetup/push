@@ -7,25 +7,41 @@ import (
 	"sync"
 )
 
-// Отправитель в шину (ADR-0039): конверты остальным инстансам уходят своей
-// горутиной на активного арендатора, из своей ограниченной очереди, в порядке
-// mid — его задаёт конвейер, ставящий конверт в очередь после записи и
+// Отправитель в шину (ADR-0039, ADR-0053): конверты остальным инстансам уходят
+// своей горутиной на активного арендатора, из своей ограниченной очереди, в
+// порядке mid — его задаёт конвейер, ставящий конверт в очередь после записи и
 // рассылки. Конвейер шину не ждёт: зависший Redis за полуоткрытым TCP иначе
 // держал бы op_timeout на каждом сообщении и запись, и локальную доставку
 // всего арендатора, а отказ шины не должен выводить узел из строя (ADR-0027).
 // У оригинала публикация в Redis так же асинхронна.
+//
+// Отправитель забирает из очереди все готовые конверты и отправляет их одной
+// операцией (Bus.Publish пачкой): по конверту с ожиданием ответа доставка
+// между инстансами упиралась в потолок около 1/RTT на арендатора, а выше него
+// очередь росла до переполнения и теряла конверты при исправном Redis
+// (Ф-В2). Оригиналу потолок не грозил: node_redis сам ставит команды
+// конвейером.
 
 const (
 	// defaultBusQueueMessages и defaultBusQueueBytes — предел очереди
-	// отправителя, считая висящий в шине конверт. Значения — те же, что у
+	// отправителя, считая отправляемую пачку. Значения — те же, что у
 	// очереди конвейера, и по той же причине без ключей конфигурации
 	// (ADR-0005): это компромисс памяти и терпимости к всплеску.
 	defaultBusQueueMessages = 10_000
 	defaultBusQueueBytes    = 64 << 20
+
+	// busBatchMessages и busBatchBytes — предел пачки: сколько готовых
+	// конвертов отправитель отдаёт шине одной операцией. Те же, что у партии
+	// конвейера (partMessages, partBytes): пачка — одна операция в сроке
+	// bus.op_timeout, и её размер держит задержку её конвертов.
+	busBatchMessages = partMessages
+	busBatchBytes    = partBytes
 )
 
 // courier — очередь конвертов одного арендатора и признак живой горутины.
 type courier struct {
+	tenant string
+
 	mu    sync.Mutex
 	queue []Envelope
 	msgs  int
@@ -39,7 +55,7 @@ func (c *Core) courierOf(tenantID string) *courier {
 	defer c.linesMu.Unlock()
 	k := c.couriers[tenantID]
 	if k == nil {
-		k = &courier{}
+		k = &courier{tenant: tenantID}
 		c.couriers[tenantID] = k
 	}
 	return k
@@ -67,6 +83,7 @@ func (c *Core) ship(env Envelope) {
 	k.queue = append(k.queue, env)
 	k.msgs++
 	k.bytes += size
+	c.metrics.BusQueue(env.Tenant, k.msgs)
 	if !k.busy {
 		k.busy = true
 		k.idle = make(chan struct{})
@@ -75,8 +92,8 @@ func (c *Core) ship(env Envelope) {
 	k.mu.Unlock()
 }
 
-// carry — горутина отправителя: публикует конверты по одному, пока очередь не
-// опустеет.
+// carry — горутина отправителя: отправляет готовые конверты пачками, пока
+// очередь не опустеет.
 func (c *Core) carry(k *courier) {
 	for {
 		k.mu.Lock()
@@ -86,32 +103,72 @@ func (c *Core) carry(k *courier) {
 			k.mu.Unlock()
 			return
 		}
-		env := k.queue[0]
-		k.queue[0] = Envelope{}
-		k.queue = k.queue[1:]
+		batch, size := k.take()
 		k.mu.Unlock()
 
-		c.forwardGuarded(env)
+		c.forwardGuarded(k.tenant, batch)
 
 		k.mu.Lock()
-		k.msgs--
-		k.bytes -= len(env.Message.GetBody())
+		k.msgs -= len(batch)
+		k.bytes -= size
+		c.metrics.BusQueue(k.tenant, k.msgs)
 		k.mu.Unlock()
 	}
 }
 
-// forwardGuarded отправляет конверт, переживая панику драйвера: горутина
+// take снимает с головы очереди пачку — подряд идущие конверты в пределах
+// busBatchMessages и busBatchBytes, не меньше одного — и байты их тел.
+// Вызывается только под k.mu.
+func (k *courier) take() ([]Envelope, int) {
+	n, size := 0, 0
+	for ; n < len(k.queue) && n < busBatchMessages; n++ {
+		body := len(k.queue[n].Message.GetBody())
+		if n > 0 && size+body > busBatchBytes {
+			break
+		}
+		size += body
+	}
+	batch := make([]Envelope, n)
+	copy(batch, k.queue[:n])
+	clear(k.queue[:n])
+	k.queue = k.queue[n:]
+	return batch, size
+}
+
+// forwardGuarded отправляет пачку, переживая панику драйвера: горутина
 // отправителя одна на арендатора, и упавшая без перехвата роняла бы процесс.
-func (c *Core) forwardGuarded(env Envelope) {
+// Паника — отказ каждого конверта пачки, как и отказ Publish.
+func (c *Core) forwardGuarded(tenantID string, batch []Envelope) {
 	defer func() {
 		if p := recover(); p != nil {
-			c.metrics.DriverFailed(DriverBus, busOpPublish)
+			for range batch {
+				c.metrics.DriverFailed(DriverBus, busOpPublish)
+			}
 			c.log.Error("публикация на шину упала с паникой",
-				slog.String("tenant", env.Tenant), slog.String("panic", fmt.Sprint(p)),
-				slog.String("stack", stack()))
+				slog.String("tenant", tenantID), slog.Int("envelopes", len(batch)),
+				slog.String("panic", fmt.Sprint(p)), slog.String("stack", stack()))
 		}
 	}()
-	c.forward(env)
+	c.forward(tenantID, batch)
+}
+
+// forward отправляет пачку конвертов остальным инстансам одной операцией в
+// сроке bus.op_timeout. Отказ теряет межинстансную доставку, локальная уже
+// состоялась (docs/architecture.md §9); какие конверты пачки дошли,
+// неизвестно, и отказом считается каждый.
+func (c *Core) forward(tenantID string, batch []Envelope) {
+	ctx, cancel := opContext(c.busTimeout)
+	defer cancel()
+	if err := c.bus.Publish(ctx, batch...); err != nil {
+		// Недоступная шина отказывает на каждую пачку: журнал получает одну
+		// запись на окно, метрика — каждый конверт (П6-12).
+		for range batch {
+			c.metrics.DriverFailed(DriverBus, busOpPublish)
+		}
+		c.repeats.Log(context.Background(), c.log, slog.LevelError, "bus-publish/"+tenantID,
+			"публикация на шину не удалась", slog.String("tenant", tenantID),
+			slog.Int("envelopes", len(batch)), slog.Any("error", err))
+	}
 }
 
 // busyCourier — какой-нибудь занятый отправитель: его имя для отказа и сигнал

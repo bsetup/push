@@ -84,6 +84,11 @@ type Metrics interface {
 	// исполняемую группу (ADR-0039): по ней видно, как близко переполнение.
 	PublishQueue(tenant string, messages int)
 
+	// BusQueue — сколько конвертов в очереди отправителя в шину арендатора,
+	// считая отправляемую пачку (ADR-0053): отставание шины видно раньше, чем
+	// очередь переполнится и конверты начнут теряться.
+	BusQueue(tenant string, envelopes int)
+
 	// StoreOp записывает задержку операции хранилища.
 	StoreOp(op string, d time.Duration)
 
@@ -99,6 +104,7 @@ type nopMetrics struct{}
 func (nopMetrics) Published(string, string)      {}
 func (nopMetrics) Delivered(string, int)         {}
 func (nopMetrics) PublishQueue(string, int)      {}
+func (nopMetrics) BusQueue(string, int)          {}
 func (nopMetrics) CatchUpTruncated(string)       {}
 func (nopMetrics) StoreOp(string, time.Duration) {}
 func (nopMetrics) DriverFailed(string, string)   {}

@@ -134,16 +134,41 @@ func (b *Bus) Ping(ctx context.Context) error {
 	return b.client.Ping(ctx).Err()
 }
 
-// Publish отправляет конверт остальным инстансам — не дольше bus.op_timeout.
-func (b *Bus) Publish(ctx context.Context, env push.Envelope) error {
-	raw, err := encodeEnvelope(env)
-	if err != nil {
-		return err
+// Publish отправляет конверты остальным инстансам одной операцией — не дольше
+// bus.op_timeout (ADR-0053). Пачка уходит конвейером go-redis: команды PUBLISH
+// пишутся одним соединением подряд, и Redis исполняет их в порядке прихода,
+// поэтому подписчики получают конверты в порядке аргументов, а круг до сервера
+// — один на пачку, а не на конверт. Конверт, который не кодируется, отказывает
+// всей пачке до отправки: на проводе её не будет вовсе, и счёт отказов ядра
+// совпадёт с фактом.
+func (b *Bus) Publish(ctx context.Context, envs ...push.Envelope) error {
+	raws := make([][]byte, 0, len(envs))
+	for _, env := range envs {
+		raw, err := encodeEnvelope(env)
+		if err != nil {
+			return err
+		}
+		raws = append(raws, raw)
 	}
 	ctx, cancel := b.pool.op(ctx)
 	defer cancel()
-	if err := b.client.Publish(ctx, b.channel, raw).Err(); err != nil {
-		return fmt.Errorf("публикация конверта на шину: %w", err)
+	switch len(raws) {
+	case 0:
+		return nil
+	case 1:
+		if err := b.client.Publish(ctx, b.channel, raws[0]).Err(); err != nil {
+			return fmt.Errorf("публикация конверта на шину: %w", err)
+		}
+		return nil
+	}
+	_, err := b.client.Pipelined(ctx, func(p goredis.Pipeliner) error {
+		for _, raw := range raws {
+			p.Publish(ctx, b.channel, raw)
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("публикация %d конвертов на шину: %w", len(raws), err)
 	}
 	return nil
 }

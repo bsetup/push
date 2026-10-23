@@ -25,8 +25,8 @@ func (b *Bus) Close() error { return nil }
 // недоступной не бывает.
 func (b *Bus) Ping(context.Context) error { return nil }
 
-// Publish принимает конверт и не делает с ним ничего.
-func (b *Bus) Publish(ctx context.Context, _ push.Envelope) error { return ctx.Err() }
+// Publish принимает конверты и не делает с ними ничего.
+func (b *Bus) Publish(ctx context.Context, _ ...push.Envelope) error { return ctx.Err() }
 
 // Subscribe отдаёт поток, в который никто никогда не пишет. Закрывается он
 // вместе с контекстом: цикл приёма в ядре завершается по закрытию канала, и

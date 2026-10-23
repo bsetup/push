@@ -52,6 +52,13 @@ func (m *Metrics) PublishQueue(tenant string, messages int) {
 	m.publishQueue.WithLabelValues(tenant).Set(float64(messages))
 }
 
+// BusQueue — сколько конвертов в очереди отправителя в шину арендатора, считая
+// отправляемую пачку: предел — 10 000 (ADR-0039), и рост — шина не успевает за
+// потоком публикаций; дальше конверты теряются (ADR-0053).
+func (m *Metrics) BusQueue(tenant string, envelopes int) {
+	m.busQueue.WithLabelValues(tenant).Set(float64(envelopes))
+}
+
 // CatchUpTruncated считает докачку, у которой живое за время чтения истории
 // собрано не целиком: подписка ответила префиксом или отказала вытесненной.
 func (m *Metrics) CatchUpTruncated(reason string) {

@@ -37,7 +37,7 @@ func newStuckBus(t *testing.T) *stuckBus {
 
 func (b *stuckBus) open() { b.once.Do(func() { close(b.release) }) }
 
-func (b *stuckBus) Publish(ctx context.Context, env Envelope) error {
+func (b *stuckBus) Publish(ctx context.Context, envs ...Envelope) error {
 	select {
 	case b.entered <- struct{}{}:
 	default:
@@ -47,7 +47,7 @@ func (b *stuckBus) Publish(ctx context.Context, env Envelope) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	return b.fakeBus.Publish(ctx, env)
+	return b.fakeBus.Publish(ctx, envs...)
 }
 
 // Зависшая шина не держит ни запись, ни локальную доставку: публикации
@@ -205,9 +205,9 @@ type panickyBus struct {
 	once sync.Once
 }
 
-func (b *panickyBus) Publish(ctx context.Context, env Envelope) error {
+func (b *panickyBus) Publish(ctx context.Context, envs ...Envelope) error {
 	b.once.Do(func() { panic("шина сломалась") })
-	return b.fakeBus.Publish(ctx, env)
+	return b.fakeBus.Publish(ctx, envs...)
 }
 
 // Паника драйвера шины не роняет процесс и не клинит отправителя: конверт
@@ -221,8 +221,10 @@ func TestPanickingBusDoesNotStopCourier(t *testing.T) {
 	for i := range 2 {
 		_, err := core.Publish(t.Context(), publishBatch(t, 1, 1))
 		require.NoErrorf(t, err, "публикация %d обязана исполниться", i)
+		// Каждый конверт — своей пачкой: иначе второй мог бы встать в пачку
+		// к первому и упасть вместе с ним.
+		require.NoErrorf(t, core.Drain(t.Context()), "очередь шины обязана опустеть")
 	}
-	require.NoErrorf(t, core.Drain(t.Context()), "очередь шины обязана опустеть")
 
 	assert.Lenf(t, bus.envelopes(), 1, "после паники следующий конверт уходит на шину")
 	_, _, _, failures := spy.snapshot()

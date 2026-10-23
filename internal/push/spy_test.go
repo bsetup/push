@@ -76,9 +76,9 @@ type spyBus struct {
 	spy *portSpy
 }
 
-func (b spyBus) Publish(ctx context.Context, env Envelope) error {
+func (b spyBus) Publish(ctx context.Context, envs ...Envelope) error {
 	b.spy.bus.Add(1)
-	return b.Bus.Publish(ctx, env)
+	return b.Bus.Publish(ctx, envs...)
 }
 
 func (b spyBus) Subscribe(ctx context.Context) (<-chan Envelope, error) {

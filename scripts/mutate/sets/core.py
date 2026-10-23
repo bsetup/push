@@ -42,6 +42,9 @@ add('P18-untrusted-length-first', 'push', [[P+'validate.go', '	for _, item := ra
 add('P19-zero-cursor-reads-nothing', 'push', [[P+'subscribe.go', '	if req.Cursor != nil {\n		if err := c.catchUp(', '	if req.Cursor != nil && !req.Cursor.IsZero() {\n		if err := c.catchUp(']])
 # Финальная проверка: подписка дожидается партии, видимой в выборке (Ф-К1).
 add('P20-catchup-stops-before-partition', 'push', [[P+'catchup.go', '	if err == nil {\n		if werr := c.settle(ctx, tenantID); werr != nil {', '	if err == nil && false {\n		if werr := c.settle(ctx, tenantID); werr != nil {']])
+# Финальная проверка: отправитель в шину шлёт готовые конверты пачкой (Ф-В2).
+add('P21-bus-batch-of-one', 'push', [[P+'courier.go', 'n < len(k.queue) && n < busBatchMessages', 'n < len(k.queue) && n < 1']])
+add('P22-bus-batch-failure-counted-once', 'push', [[P+'courier.go', '		for range batch {\n			c.metrics.DriverFailed(DriverBus, busOpPublish)\n		}\n		c.repeats.Log', '		c.metrics.DriverFailed(DriverBus, busOpPublish)\n		c.repeats.Log']])
 R = 'internal/protocol/'
 add('R01-mid-high-nibble-9', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 >= 9 || c&0x0f > 9 {']])
 add('R02-mid-nibble-and', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 > 9 && c&0x0f > 9 {']])

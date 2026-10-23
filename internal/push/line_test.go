@@ -225,11 +225,11 @@ func TestHangingStoreFailsWithinOpTimeout(t *testing.T) {
 // ctxBus — шина, отказывающая на отменённом контексте, как memory.Bus.
 type ctxBus struct{ *fakeBus }
 
-func (b ctxBus) Publish(ctx context.Context, env Envelope) error {
+func (b ctxBus) Publish(ctx context.Context, envs ...Envelope) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return b.fakeBus.Publish(ctx, env)
+	return b.fakeBus.Publish(ctx, envs...)
 }
 
 // Ожидающий, ушедший раньше исполнения, исполнение не отменяет: сообщение уже

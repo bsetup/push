@@ -133,21 +133,6 @@ func (c *Core) deliver(tenantID string, it item, id protocol.MessageID) {
 	c.metrics.Published(tenantID, PublishOK)
 }
 
-// forward отправляет конверт остальным инстансам в сроке bus.op_timeout. Отказ
-// теряет межинстансную доставку, локальная уже состоялась
-// (docs/architecture.md §9).
-func (c *Core) forward(env Envelope) {
-	ctx, cancel := opContext(c.busTimeout)
-	defer cancel()
-	if err := c.bus.Publish(ctx, env); err != nil {
-		// Недоступная шина отказывает на каждый конверт: журнал получает одну
-		// запись на окно, метрика — каждый (П6-12).
-		c.metrics.DriverFailed(DriverBus, busOpPublish)
-		c.repeats.Log(context.Background(), c.log, slog.LevelError, "bus-publish/"+env.Tenant,
-			"публикация на шину не удалась", slog.String("tenant", env.Tenant), slog.Any("error", err))
-	}
-}
-
 // lose сообщает о сообщениях, оставшихся без mid: они не записаны и не
 // разосланы никому.
 func (c *Core) lose(tenantID string, items []item, err error) {

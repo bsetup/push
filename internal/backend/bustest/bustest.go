@@ -67,6 +67,7 @@ func Run(t *testing.T, newBus Factory) {
 	t.Run("сообщение переживает круг поле в поле", func(t *testing.T) { testMessageSurvives(t, newBus) })
 	t.Run("собственный конверт издателю не возвращается", func(t *testing.T) { testOwnEnvelopeDropped(t, newBus) })
 	t.Run("конверты приходят в порядке публикации", func(t *testing.T) { testOrderPreserved(t, newBus) })
+	t.Run("пачка приходит целиком и в порядке аргументов", func(t *testing.T) { testBatchArrivesInOrder(t, newBus) })
 	t.Run("поток закрывается по отмене контекста", func(t *testing.T) { testStreamClosesWithContext(t, newBus) })
 }
 

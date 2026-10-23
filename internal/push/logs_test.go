@@ -56,7 +56,7 @@ func TestStoreOutageIsLoggedOnceButEachLossIsCounted(t *testing.T) {
 // failingBus отказывает каждой публикации конверта.
 type failingBus struct{ *fakeBus }
 
-func (b *failingBus) Publish(context.Context, Envelope) error {
+func (b *failingBus) Publish(context.Context, ...Envelope) error {
 	return errors.New("шина недоступна")
 }
 

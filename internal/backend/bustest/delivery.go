@@ -1,7 +1,9 @@
 package bustest
 
 import (
+	"context"
 	"encoding/hex"
+	"fmt"
 	"testing"
 	"time"
 
@@ -10,6 +12,7 @@ import (
 
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol/pb"
+	"bsetup-push/internal/push"
 )
 
 // Сообщение, опубликованное на одном инстансе, доходит до подписчика на
@@ -106,6 +109,30 @@ func testOrderPreserved(t *testing.T, newBus Factory) {
 	for i, body := range want {
 		got := receive(t, stream)
 		assert.Equalf(t, body, got.Message.GetBody(), "конверт %d обязан прийти в порядке публикации", i)
+	}
+}
+
+// Пачка, отправленная одним вызовом Publish, приходит целиком и в порядке
+// аргументов (ADR-0053): отправитель ядра шлёт накопившиеся конверты одной
+// операцией, и порядок mid на приёмнике держится только этим.
+func testBatchArrivesInOrder(t *testing.T, newBus Factory) {
+	a := newBus(t, Options{Origin: originA})
+	b := newBus(t, Options{Origin: originB})
+	stream := subscribe(t, b)
+
+	const size = 50
+	batch := make([]push.Envelope, 0, size)
+	for i := range size {
+		batch = append(batch, envelope(t, fmt.Sprintf("конверт %02d", i)))
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), arrival)
+	defer cancel()
+	require.NoErrorf(t, a.Publish(ctx, batch...), "пачка из %d конвертов обязана публиковаться", size)
+
+	for i := range size {
+		got := receive(t, stream)
+		require.Equalf(t, fmt.Sprintf("конверт %02d", i), got.Message.GetBody(),
+			"конверт %d пачки обязан прийти на своём месте", i)
 	}
 }
 
