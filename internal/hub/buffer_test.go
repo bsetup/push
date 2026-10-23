@@ -197,10 +197,11 @@ func TestPartitionSizedBurstFitsWhileBytesFit(t *testing.T) {
 	}
 }
 
-// Очередь, выросшая под всплеск, отпускает свой массив, опустев: иначе
+// Очередь, выросшая под всплеск, не держит свой массив, опустев: иначе
 // соединение, однажды получившее партию в тысячу сообщений, держало бы восемь
-// килобайт указателей до конца жизни, а тысячи таких — мегабайты. Малый массив
-// остаётся: поток по сообщению не выделяет его на каждой доставке.
+// килобайт указателей до конца жизни, а тысячи таких — мегабайты. Массив
+// сжимается ещё по ходу вычитывания (compact), а остаётся малый: поток по
+// сообщению не выделяет его на каждой доставке.
 func TestDrainedQueueReleasesBurstArray(t *testing.T) {
 	h := New(Options{})
 	rcpt := []channel.Ref{privateRef(t, privA)}
@@ -216,7 +217,7 @@ func TestDrainedQueueReleasesBurstArray(t *testing.T) {
 	for range 1000 {
 		next(t, c)
 	}
-	assert.Zerof(t, cap(c.queue), "массив, выросший под всплеск, отпускается, когда очередь опустела")
+	assert.LessOrEqualf(t, cap(c.queue), retainedQueue, "массив, выросший под всплеск, отпускается, когда очередь опустела")
 }
 
 // Сигнал Ready с одним местом не теряет сообщений: потребитель, который, как
@@ -243,4 +244,56 @@ func TestReadySignalsEveryQueuedMessage(t *testing.T) {
 		c.Release(o)
 		assert.Equalf(t, body(i), o.Message.GetBody(), "сообщения приходят по порядку рассылки")
 	}
+}
+
+// Потребитель, всё время отстающий на несколько сообщений, — писатель
+// WebSocket, который не успевает обнулить очередь, — не растит массив очереди:
+// прочитанный префикс сдвигается, и массив ограничен длиной очереди, а не
+// числом сообщений потока. До исправления (Ф-М13) отставание на одно
+// сообщение после миллиона сообщений держало 8,9 МиБ указателей, и
+// max_buffer_bytes этого не видел.
+func TestLaggingConsumerKeepsQueueArrayBounded(t *testing.T) {
+	for _, lag := range []int{1, 100} {
+		h := New(Options{})
+		rcpt := []channel.Ref{privateRef(t, privA)}
+		c := h.Add(tenantA, rcpt, noLimit)
+		for i := range lag {
+			h.Broadcast(tenantA, rcpt, message(body(i)))
+		}
+		const stream = 100_000
+		for i := range stream {
+			h.Broadcast(tenantA, rcpt, message(body(i)))
+			o := c.Take()
+			require.NotNilf(t, o, "отставание %d, сообщение %d: в очереди обязано быть сообщение", lag, i)
+			c.Release(o)
+		}
+		require.Equalf(t, lag, c.Queued(), "отставание держится на %d сообщениях", lag)
+		c.mu.Lock()
+		capacity := cap(c.queue)
+		c.mu.Unlock()
+		assert.LessOrEqualf(t, capacity, max(retainedQueue, 4*lag),
+			"отставание %d, %d сообщений потока: массив очереди обязан быть по длине очереди, а не по потоку", lag, stream)
+	}
+}
+
+// Массив, выросший под всплеск, не остаётся соединению навсегда, если очередь
+// так и не опустела: отставание сократилось — массив сжимается.
+func TestQueueArrayShrinksAfterBurstWithoutEmptying(t *testing.T) {
+	h := New(Options{})
+	rcpt := []channel.Ref{privateRef(t, privA)}
+	c := h.Add(tenantA, rcpt, noLimit)
+	for i := range 1000 {
+		h.Broadcast(tenantA, rcpt, message(body(i)))
+	}
+	for i := range 10_000 {
+		h.Broadcast(tenantA, rcpt, message(body(i)))
+		for c.Queued() > 1 {
+			c.Release(c.Take())
+		}
+	}
+	c.mu.Lock()
+	capacity := cap(c.queue)
+	c.mu.Unlock()
+	assert.LessOrEqualf(t, capacity, retainedQueue,
+		"всплеск в тысячу вычитан до одного сообщения: массив обязан сжаться, а не держать тысячу мест")
 }

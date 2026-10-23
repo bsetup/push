@@ -63,8 +63,15 @@ add('H07-alias-counter-ignored', 'hub', [[H+'alias.go', '	if n := sh.declared[r]
 add('H08-undeclare-without-membership', 'hub', [[H+'membership.go', '	if i < 0 || len(b.publics) == 0 {', '	if len(b.publics) == 0 {']])
 add('H09-membership-per-element', 'hub', [[H+'alias.go', '		i, seen := at[ref.Private]\n', '		i, seen := at[ref.Private]\n		seen = false\n']])
 # Финальная проверка: очередь соединения — срез с сигналом, только в байтах (Ф-В1).
-add('H10-take-does-not-resignal', 'hub', [[H+'conn.go', '		return o\n	}\n	c.signal()\n	return o', '		return o\n	}\n	return o']])
-add('H11-burst-array-kept', 'hub', [[H+'conn.go', '		if cap(c.queue) > retainedQueue {', '		if cap(c.queue) > retainedQueue && false {']])
+add('H10-take-does-not-resignal', 'hub', [[H+'conn.go', '\t\tc.compact()\n\t}\n\tc.signal()\n\treturn o', '\t\tc.compact()\n\t}\n\treturn o']])
+# H11 до остатка финального круга снимал отпускание массива у опустевшей
+# очереди; с compact эта ветка мертва — массив сжимается по ходу вычитывания и к
+# последнему сообщению не больше retainedQueue, — и ветка удалена. Мутант
+# перенацелен на соседнее решение: опустевшая очередь сбрасывает позицию чтения.
+add('H11-empty-queue-keeps-head', 'hub', [[H+'conn.go', '		c.queue = c.queue[:0]\n		c.head = 0\n		return o', '		c.queue = c.queue[:0]\n		return o']])
+# Остаток финального круга: массив очереди ограничен длиной очереди (Ф-М13).
+add('H12-queue-not-compacted', 'hub', [[H+'conn.go', '	case c.head >= len(c.queue)-c.head:', '	case false:']])
+add('H13-burst-array-not-shrunk', 'hub', [[H+'conn.go', 'if cap(c.queue) > retainedQueue && 4*len(rest) < cap(c.queue) {', 'if false {']])
 T = 'internal/tenant/'
 add('T01-host-case-sensitive', 'tenant', [[T+'registry.go', 'if t := snap.byHost[strings.ToLower(host)]; t != nil {', 'if t := snap.byHost[host]; t != nil {']])
 add('T02-testkey-not-propagated', 'tenant', [[T+'registry.go', 't.verifier = v.WithTestKey(r.def.TestKey.Bytes())', 't.verifier = v']])
