@@ -54,6 +54,15 @@ func inheritTenantLimits(cfg *Config, own []map[string]bool, getenv func(string)
 						"читают его один на процесс, и поарендное значение не действовало бы (П8-09)", i, key))
 			}
 		}
+		if named["message_ttl"] && t.Limits.MessageTTL > cfg.Limits.MessageTTL {
+			// Ядро обрезает expiry по сроку арендатора, а хранилище держит
+			// историю не дольше общего: больший срок действовал бы у живого
+			// подписчика и не действовал бы у докачки (FR-29, Ф-М4).
+			problems = append(problems, fmt.Sprintf(
+				"tenant[%d].limits.message_ttl = %s больше limits.message_ttl = %s: арендатор может только понизить "+
+					"срок истории — хранилище держит её не дольше общего срока, и больший не действовал бы", i,
+				t.Limits.MessageTTL, cfg.Limits.MessageTTL))
+		}
 		if named["rate_limit_enabled"] && !t.Limits.RateLimitEnabled && cfg.Limits.RateLimitEnabled {
 			problems = append(problems, fmt.Sprintf(
 				"tenant[%d].limits.rate_limit_enabled = false при limits.rate_limit_enabled = true не действует: "+

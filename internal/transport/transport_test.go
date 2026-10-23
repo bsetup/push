@@ -197,8 +197,10 @@ func (h *harness) tenantOf(t *testing.T, clientID, host string) *tenant.Tenant {
 }
 
 // publish отправляет сообщение в приватный канал доверенным источником — тем же
-// путём, каким это сделает маршрут /pub/ в шаге 7, — и возвращает mid, дождавшись
-// записи в хранилище: запись отложена и ответ издателю её не ждёт (ADR-0004).
+// путём, каким это делает маршрут /pub/, — и возвращает mid, дождавшись записи в
+// хранилище. Publish ждёт исполнения своей группы (ADR-0039), и к его возврату
+// запись уже состоялась; mid берётся из истории — LastID, ставший больше
+// прежнего, — поэтому сообщение обязано быть с expiry > 0.
 func (h *harness) publish(t *testing.T, hexChannel, body string, expiry uint32) protocol.MessageID {
 	t.Helper()
 	tn := h.tenantOf(t, "", "")
@@ -229,7 +231,7 @@ func (h *harness) publish(t *testing.T, hexChannel, body string, expiry uint32) 
 		id, err := h.core.LastID(t.Context(), tn, refs)
 		last = id
 		return err == nil && id.Compare(before) > 0
-	}, 2*time.Second, time.Millisecond, "запись публикации в хранилище обязана состояться (ADR-0004)")
+	}, 2*time.Second, time.Millisecond, "запись публикации в хранилище обязана состояться (ADR-0039)")
 	return last
 }
 

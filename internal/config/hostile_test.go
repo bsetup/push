@@ -113,6 +113,11 @@ func TestHostileConfigurations(t *testing.T) {
 		"ws.toml":   {refuse: []string{"security.key", "пробел"}},
 		"zero.toml": {refuse: []string{"limits.max_payload = 0", "limits.max_messages_per_request = 0",
 			"limits.max_conn_per_channel = 0"}},
+
+		// Находки финальной проверки.
+		"testkeyws.toml": {refuse: []string{"security.test_key", "пробел"}},
+		"testkeyph.toml": {refuse: []string{"security.test_key", "плейсхолдер"}},
+		"tenantttl.toml": {refuse: []string{"tenant[0].limits.message_ttl", "только понизить"}},
 	}
 
 	files, err := filepath.Glob(filepath.Join("testdata", "hostile", "*.toml"))

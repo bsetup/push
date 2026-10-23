@@ -69,6 +69,14 @@ func (c Config) checkSecurity(add reporter) {
 			add("security.key: %v (ADR-0006)", err)
 		}
 	}
+	// Диагностический ключ необязателен, но заданный подписывает каналы любого
+	// арендатора (ADR-0028), и правило у него то же, что у ключа подписи:
+	// пробелы — обрезанная подстановка, CHANGE-ME… — плейсхолдер (Ф-М3).
+	if c.Security.TestKey != "" {
+		if err := CheckSigningKey(c.Security.TestKey); err != nil {
+			add("security.test_key: %v (ADR-0028)", err)
+		}
+	}
 }
 
 func (c Config) checkTenants(add reporter) {

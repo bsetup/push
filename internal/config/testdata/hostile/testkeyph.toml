@@ -1,0 +1,11 @@
+# Враждебная конфигурация финальной проверки (Ф-М3): диагностический ключ —
+# плейсхолдер CHANGE-ME из шаблона.
+# Ожидание: отказ «security.test_key», «плейсхолдер».
+# На v1.0.0-rc.3: принят.
+[security]
+key = "k"
+test_key = "CHANGE-ME-test-key"
+[store]
+dsn = "data/testkeyph.db"
+[observability]
+address = "127.0.0.1:0"
