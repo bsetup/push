@@ -265,3 +265,63 @@ func TestSubscriptionLeavingWhileWaitingForPartitionSeenInHistoryIsCode4011(t *t
 	releaseStored()
 	require.NoErrorf(t, <-pub, "публикация B обязана приниматься")
 }
+
+// Последний mid каналов — курсор, который long-polling без курсора отдаёт по
+// таймауту, — читается так же, как докачка: дожидаясь партии, видимой в
+// чтении. К возврату LastID её сообщения уже в очереди соединения, стоящего в
+// реестре, и опрос отдаёт их, а не курсор за ними (Ф-В7).
+func TestLastIDWaitsForPartitionSeenInRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newDeliveryRig(t)
+		r.publish(t, `"seed"`)
+		sub, err := r.core.Subscribe(context.Background(), SubscribeRequest{Tenant: testTenant(t), Refs: r.refs})
+		require.NoErrorf(t, err, "подписка без курсора обязана проходить")
+		t.Cleanup(func() { r.core.Unsubscribe(sub.Conn) })
+
+		stored, release := r.store.gateStored()
+		t.Cleanup(release)
+		pub := r.publishAsync(t, `"m"`)
+		<-stored
+		type read struct {
+			id  protocol.MessageID
+			err error
+		}
+		done := make(chan read, 1)
+		go func() {
+			id, err := r.core.LastID(context.Background(), testTenant(t), r.refs)
+			done <- read{id, err}
+		}()
+
+		synctest.Wait()
+		select {
+		case got := <-done:
+			t.Fatalf("LastID вернул %s, не дождавшись партии с m: в очереди соединения %d", got.id, sub.Conn.Queued())
+		default:
+		}
+		release()
+		got := <-done
+		require.NoErrorf(t, got.err, "чтение последнего mid обязано проходить")
+		require.NoErrorf(t, <-pub, "публикация m обязана приниматься")
+		assert.Equalf(t, []string{`"m"`}, received(sub),
+			"к возврату LastID сообщение, видимое в нём (%s), уже в очереди соединения", got.id)
+	})
+}
+
+// Чтение, не дождавшееся партии (клиент ушёл, процесс останавливается), — тем
+// же кодом 4011, что у отказа чтения.
+func TestLastIDLeavingWhileWaitingForPartitionIsCode4011(t *testing.T) {
+	r := newDeliveryRig(t)
+	stored, release := r.store.gateStored()
+	t.Cleanup(release)
+	pub := r.publishAsync(t, `"m"`)
+	<-stored
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := r.core.LastID(ctx, testTenant(t), r.refs)
+
+	code, ok := protocol.CodeOf(err)
+	assert.Truef(t, ok && code == protocol.CodeCouldNotGetLastMessages, "код отказа — 4011, получено %d (%t): %v", code, ok, err)
+	release()
+	require.NoErrorf(t, <-pub, "публикация m обязана приниматься")
+}

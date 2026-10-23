@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"net/http"
 
-	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
 	"bsetup-push/internal/push"
@@ -61,7 +60,8 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 	waitCtx, cancel := context.WithTimeout(rq.http.Context(), s.pollTimeout)
 	defer cancel()
 
-	o, reason := newConnection(sub.Conn, sub.Seen).Next(waitCtx)
+	conn := newConnection(sub.Conn, sub.Seen)
+	o, reason := conn.Next(waitCtx)
 	switch {
 	case o != nil:
 		// Одно сообщение — один ответ: это HTTP-long-poll, а не потоковый
@@ -70,62 +70,8 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 	case reason.Code() != 0:
 		return closedError{reason: reason}
 	default:
-		// Каналы — соединения, а не запроса: повторы убраны до всех шагов
-		// (ADR-0037), и чтение последнего mid не исключение.
-		return s.writeTimeout(w, rq, sub.Conn.Refs(), cursor)
+		return s.writeTimeout(w, rq, conn, cursor)
 	}
-}
-
-// writeTimeout отвечает по истечении сорока секунд ожидания: 304 с пустым
-// телом, литеральным Expires и курсором для следующего запроса (FR-13).
-func (s *Server) writeTimeout(w http.ResponseWriter, rq *request, refs []channel.Ref, cursor *protocol.MessageID) error {
-	w.Header().Set(headerExpires, expiresLiteral)
-	if cursor != nil {
-		// С курсором возвращается переданный mid — и нулевой тоже, как есть,
-		// двадцатью шестью нулями (polling.js:96-102), — и хранилище не
-		// опрашивается повторно (docs/compatibility.md §1.5 п.2).
-		w.Header().Set(headerLastMessageID, cursor.String())
-		writeText(w, http.StatusNotModified, "")
-		return nil
-	}
-
-	var last protocol.MessageID
-	switch {
-	case shuttingDown(rq.http.Context()):
-		// Контекст мёртв — но ответ всё равно уходит: так выглядит остановка
-		// процесса, где отмена приходит через BaseContext слушателя, а 304
-		// доезжает до клиента. Курсор ему нужен именно тогда: с пустым
-		// заголовком клиент переподключится «с нуля» и пропустит всё, что
-		// опубликовано до его возвращения. Чтение идёт на отвязанном контексте
-		// с коротким сроком — отменённый дал бы отказ на ровном месте, — а
-		// неудача этого чтения не превращается в 4011: клиента, возможно, уже
-		// нет, и осмысленнее отдать пустой курсор, чем отказ.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(rq.http.Context()), lastIDGrace)
-		defer cancel()
-		id, err := s.core.LastID(ctx, rq.tenant, refs)
-		if err != nil {
-			rq.log.Warn("последний идентификатор канала не прочитан на остановке", slog.Any("error", err))
-			break
-		}
-		last = id
-	case rq.http.Context().Err() != nil:
-		// Контекст отменён не остановкой — значит, клиент бросил запрос сам.
-		// Отвечать ему некому, и курсор читать незачем (V1, П4-15).
-		rq.log.Debug("клиент ушёл, не дождавшись ответа long-polling")
-	default:
-		id, err := s.core.LastID(rq.http.Context(), rq.tenant, refs)
-		if err != nil {
-			return err
-		}
-		last = id
-	}
-
-	setLastMessageID(w.Header(), last)
-	// Content-Type у 304 net/http вычёркивает вместе с Content-Length: тела на
-	// этом статусе быть не может. Проверенный на стенде набор заголовков
-	// таймаута (docs/compatibility.md §11.1) его и не содержит.
-	writeText(w, http.StatusNotModified, "")
-	return nil
 }
 
 // writeLive отдаёт живое сообщение его кадром, закодированным один раз на

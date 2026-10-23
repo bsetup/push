@@ -41,7 +41,7 @@ add('X14-route-by-decoded-path', [[X+'router.go', 'strings.HasPrefix(target(r), 
 add('X15-parser-method-casefold', [[X+'parser.go', '	if !nodeMethods[r.Method] {', '	if !nodeMethods[strings.ToUpper(r.Method)] {'], [X+'parser.go', 'import (\n	"log/slog"', 'import (\n	"strings"\n	"log/slog"']])
 add('X16-connection-token-no-trim', [[X+'handshake.go', 'if strings.EqualFold(strings.TrimSpace(token), "upgrade") {', 'if strings.EqualFold(token, "upgrade") {']])
 add('X17-binarymode-casefold', [[X+'chain.go', 'return searchParams(r).Get(paramBinaryMode) == "true"', 'return strings.EqualFold(searchParams(r).Get(paramBinaryMode), "true")'], [X+'chain.go', 'import (\n	"errors"', 'import (\n	"strings"\n	"errors"']])
-add('X18-timeout-always-reads-store', [[X+'handler_sub.go', '	if cursor != nil {\n		// С курсором', '	if false {\n		// С курсором']])
+add('X18-timeout-always-reads-store', [[X+'handler_sub_timeout.go', '	if cursor != nil {\n		// С курсором', '	if false {\n		// С курсором']])
 add('X19-lastid-by-order', [[X+'handler_sub.go', '		if id.Compare(last) > 0 {\n			last = id\n		}\n	}\n	return last\n}', '		last = id\n	}\n	return last\n}']])
 add('X20-legacy-last-by-order', [[X+'handler_sub.go', '		if id.Compare(last) > 0 {\n			last = id\n		}\n	}\n	return protocol.LegacyEncoder', '		last = id\n	}\n	return protocol.LegacyEncoder']])
 add('X21-pub-private-as-public', [[X+'handler_pub.go', 'out = append(out, &pb.Receiver{Id: ref.Private.Bytes(), IsPrivate: true})', 'out = append(out, &pb.Receiver{Id: ref.Private.Bytes()})']])
@@ -97,3 +97,6 @@ add('X55-subprotocol-duplicates-allowed', [[X+'handshake.go', '		if seen[p] {\n	
 add('X56-not-executed-logged-twice', [[X+'chain.go', '	if errors.Is(err, push.ErrNotExecuted) {\n		// Отказ исполнения', '	if false {\n		// Отказ исполнения']])
 add('X57-cursor-quoted-whole', [[X+'handler_sub.go', '		if len(cursor) > maxLoggedPath {', '		if false {']])
 add('X58-text-frame-not-counted', [[X+'ws_reader.go', '			w.srv.metrics.ClientInputRejected(InputTextFrame)\n', '']])
+# Остаток финального круга: ответ по таймауту отдаёт пришедшее за чтение курсора (Ф-В7).
+add('X59-timeout-drops-arrived', [[X+'handler_sub_timeout.go', '		if o := conn.arrived(); o != nil {\n			return s.writeArrived(w, rq, o)\n		}\n		last = id\n	}', '		last = id\n	}']])
+add('X60-arrived-after-resync', [[X+'connection.go', '	if c.conn.Reason() != hub.ReasonActive {\n		return nil\n	}\n	return c.pending()', '	return c.pending()']])

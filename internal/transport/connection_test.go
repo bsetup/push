@@ -148,3 +148,24 @@ func TestConnectionDoesNotHandOutQueuedMessageOnBusResync(t *testing.T) {
 	assert.Nilf(t, msg, "лежащее в очереди после восстановления шины не отдаётся")
 	assert.Equalf(t, hub.ReasonResync, reason, "причина — восстановление шины")
 }
+
+// Сообщение, пришедшее, пока опрос читал курсор ответа по таймауту, опрос
+// отдаёт им самим (Ф-В7) — но только соединение, которое ещё в реестре.
+// Снятое восстановлением шины лежащего в очереди не отдаёт: курсор клиента
+// перешагнул бы конверты, потерянные за разрыв (ADR-0044).
+func TestConnectionHandsOutArrivedMessageOnlyWhileRegistered(t *testing.T) {
+	refs := []channel.Ref{privateRef(t, chanPrivate)}
+
+	h := hub.New(hub.Options{Logger: discardLogger()})
+	_, live := subscription(t, h, refs, 0)
+	h.Broadcast("portal", refs, &pb.OutgoingMessage{Body: "за чтение курсора"})
+	got := live.arrived()
+	require.NotNilf(t, got, "соединение в реестре отдаёт пришедшее за чтение курсора")
+	assert.Equalf(t, "за чтение курсора", got.Message.GetBody(), "отдаётся пришедшее сообщение")
+
+	h = hub.New(hub.Options{Logger: discardLogger()})
+	_, resynced := subscription(t, h, refs, 0)
+	h.Broadcast("portal", refs, &pb.OutgoingMessage{Body: "до разрыва шины"})
+	require.Equalf(t, 1, h.Resync(), "соединение снимается восстановлением шины")
+	assert.Nilf(t, resynced.arrived(), "снятое восстановлением шины лежащего в очереди не отдаёт")
+}

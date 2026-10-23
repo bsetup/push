@@ -161,3 +161,40 @@ func TestLongPollTimeoutReadsLastIDOfUniqueChannels(t *testing.T) {
 
 	assert.Lenf(t, st.lastIDRefs(), 1, "последний mid читается по каждому каналу подписки один раз")
 }
+
+// Опрос без курсора, дождавшийся таймаута, отвечает 304 с Last-Message-Id из
+// истории — и курсор этот клиент возьмёт следующим запросом. Партия,
+// зафиксированная, но ещё не разосланная, в истории уже видна: её рассылка
+// приходит в соединение, которое опрос снимает, а курсор клиента уходит за
+// неё (Ф-В7, тот же класс, что Ф-К1). Чтение последнего mid дожидается
+// партии, а опрос отвечает пришедшим за это время сообщением, а не курсором
+// за ним.
+func TestLongPollTimeoutWithoutCursorDoesNotSkipPartitionSeenByLastID(t *testing.T) {
+	h, st := hookHarness(t)
+	h.publish(t, chanPrivate, `"seed"`, 3600)
+
+	done := h.subscriber(t, chanPrivate)
+	stored, release := st.gateStored()
+	t.Cleanup(release)
+	read := st.watchLastID()
+	pub := h.publishAsync(t, chanPrivate, `"m"`)
+	<-stored
+	<-read // опрос дождался таймаута и прочитал последний mid: m в нём уже есть
+	release()
+	resp := <-done
+	require.NoErrorf(t, <-pub, "публикация m обязана приниматься")
+
+	switch resp.StatusCode {
+	case http.StatusOK:
+		assert.Emptyf(t, resp.Header.Get("Expires"), "ответ сообщением — не ответ 304: заголовка Expires у него нет")
+		assert.Equalf(t, []string{`"m"`}, bodies(frames(t, resp)), "опрос отвечает сообщением, пришедшим за время чтения")
+	case http.StatusNotModified:
+		cursor, err := protocol.ParseMessageID(resp.Header.Get("Last-Message-Id"))
+		require.NoErrorf(t, err, "курсор ответа 304 обязан разбираться")
+		require.NoError(t, resp.Body.Close())
+		assert.Containsf(t, h.catchUp(t, chanPrivate, cursor), `"m"`,
+			"ответ 304 с курсором %s: m в Last-Message-Id уже учтён, а клиенту не доставлен — следующий опрос его не получит", cursor)
+	default:
+		t.Fatalf("опрос обязан ответить 200 или 304, получено %d", resp.StatusCode)
+	}
+}

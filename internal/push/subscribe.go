@@ -157,6 +157,14 @@ func uniqueRefs(refs []channel.Ref) []channel.Ref {
 // Метод существует ради транспорта: ссылки на Store у него нет и быть не должно
 // (NFR-12), а отказ чтения обязан прийти клиенту тем же кодом 4011, что и отказ
 // докачки (docs/compatibility.md §5.2).
+//
+// Прочитанный mid станет курсором клиента, поэтому LastID, как и докачка
+// (catchUp), дожидается партии, которую конвейер исполняет к концу чтения:
+// партия видна в истории раньше, чем разослана, и без ожидания курсор ушёл бы
+// за её сообщения, ещё не дошедшие до соединения (Ф-В7, поправка ADR-0039).
+// К возврату всё, что чтение могло увидеть, разослано, и соединение, стоящее в
+// реестре, нашло его в своей очереди — отдать его раньше курсора дело
+// транспорта.
 func (c *Core) LastID(ctx context.Context, tn *tenant.Tenant, refs []channel.Ref) (protocol.MessageID, error) {
 	if tn == nil {
 		return protocol.MessageID{}, fmt.Errorf("арендатор запроса не определён")
@@ -164,6 +172,11 @@ func (c *Core) LastID(ctx context.Context, tn *tenant.Tenant, refs []channel.Ref
 	start := time.Now()
 	id, err := c.store.LastID(ctx, tn.ID, refs)
 	c.observeStore(StoreOpLastID, start, err)
+	if err == nil {
+		if werr := c.settle(ctx, tn.ID); werr != nil {
+			err = fmt.Errorf("чтение не дождалось партии публикаций, видимой в нём: %w", werr)
+		}
+	}
 	if err != nil {
 		return protocol.MessageID{}, fmt.Errorf("%w: арендатор %q, каналов %d: %v", ErrLastMessages, tn.ID, len(refs), err)
 	}

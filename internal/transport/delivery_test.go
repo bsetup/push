@@ -48,6 +48,16 @@ type hookStore struct {
 
 	// lastRefs — каналы последнего вызова LastID.
 	lastRefs []channel.Ref
+	// lastRead закрывается, когда следующий вызов LastID прочитал историю.
+	lastRead chan struct{}
+}
+
+// watchLastID — сигнал, что следующий вызов LastID прочитал историю.
+func (s *hookStore) watchLastID() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastRead = make(chan struct{})
+	return s.lastRead
 }
 
 // gateStored задерживает следующую запись после того, как она легла в
@@ -104,7 +114,15 @@ func (s *hookStore) LastID(ctx context.Context, tenant string, rcpt []channel.Re
 	s.mu.Lock()
 	s.lastRefs = slices.Clone(rcpt)
 	s.mu.Unlock()
-	return s.Store.LastID(ctx, tenant, rcpt)
+	id, err := s.Store.LastID(ctx, tenant, rcpt)
+	s.mu.Lock()
+	read := s.lastRead
+	s.lastRead = nil
+	s.mu.Unlock()
+	if read != nil {
+		close(read)
+	}
+	return id, err
 }
 
 func (s *hookStore) lastIDRefs() []channel.Ref {
