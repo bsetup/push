@@ -156,16 +156,27 @@ licenses: ## пересобрать THIRD_PARTY_LICENSES go-licenses (нужна
 	GOBIN=$(TOOLS) go install github.com/google/go-licenses/v2@$(GO_LICENSES_VERSION)
 	go run ./scripts/licenses -tool $(TOOLS)/go-licenses -out THIRD_PARTY_LICENSES
 
-# SBOM выпуска — по платформе, без серийного номера и метки времени: SBOM
-# одного тега воспроизводим, как и остальной набор.
+# SBOM выпуска — по платформе, без серийного номера и метки времени, и без
+# хешей самого генератора (scripts/sbom normalize): тот собран go install под
+# ОС сборщика с путями его кеша модулей, и SBOM одного тега на двух машинах
+# расходился ровно в них (финальная проверка, Ф-В6; ADR-0047, поправка).
+# Без -licenses: определение лицензий генератором эвристическое и у трёх
+# модулей неверное (Ф-М9); лицензии выпуска — THIRD_PARTY_LICENSES.
 .PHONY: sbom
 sbom: ## SBOM CycloneDX бинарей linux/amd64 и linux/arm64 в dist/ (cyclonedx-gomod; нужна сеть при установке)
 	GOBIN=$(TOOLS) go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@$(CYCLONEDX_VERSION)
 	@mkdir -p $(DIST)
 	@set -e; for arch in $(ARCHS); do \
-	  GOOS=linux GOARCH=$$arch CGO_ENABLED=0 $(TOOLS)/cyclonedx-gomod app -json -licenses -std \
+	  GOOS=linux GOARCH=$$arch CGO_ENABLED=0 $(TOOLS)/cyclonedx-gomod app -json -std \
 	    -noserial -notimestamp -main cmd/bsetup-pushd -output $(DIST)/bsetup-pushd-$(VERSION)-linux-$$arch.cdx.json; \
+	  go run ./scripts/sbom normalize $(DIST)/bsetup-pushd-$(VERSION)-linux-$$arch.cdx.json; \
 	done
+
+# Воспроизводимость SBOM (финальная проверка, Ф-В6): два make sbom — с кешами
+# машины и с пустыми GOMODCACHE и GOCACHE — дают одинаковые байты.
+.PHONY: test/sbom
+test/sbom: ## SBOM при двух разных сборках генератора (кеш модулей машины и пустой) совпадают байт в байт (нужна сеть)
+	bash test/sbom/run.sh
 
 .PHONY: lint/workflows
 lint/workflows: ## actionlint по .github/workflows

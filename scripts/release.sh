@@ -152,6 +152,15 @@ while read -r plat labels; do
   check "образ $plat: бинарь образа — бинарь выпуска" "$(sed -n 's/.*binary=\([0-9a-f]*\).*/\1/p' <<<"$labels")" \
     "$(digest "$out/bsetup-pushd-$version-linux-$arch")"
 done <<<"$inspected"
+# SBOM: версия основного компонента — тег выпуска, платформа — своя. Генератор
+# берёт версию из git сам (cyclonedx-gomod, go-git), и SBOM чужого коммита
+# или чужой платформы иначе ушёл бы в выпуск незамеченным.
+for arch in "${archs[@]}"; do
+  sbom=$(go run ./scripts/sbom inspect "$out/bsetup-pushd-$version-linux-$arch.cdx.json") ||
+    die "scripts/sbom inspect не прочитал SBOM linux/$arch — SBOM не проверен"
+  check "SBOM linux/$arch: версия" "${sbom%% *}" "v$version"
+  check "SBOM linux/$arch: платформа" "${sbom#* }" "linux/$arch"
+done
 [ "$fail" -eq 0 ] || die "набор выпуска не прошёл проверку — SHA256SUMS не записан"
 
 (cd "$out" && sha256 -- * > SHA256SUMS)

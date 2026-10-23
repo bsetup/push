@@ -74,6 +74,8 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 | `make lint/deb` | `lintian` по пакетам, замечание сверх подавленных — отказ |
 | `make test/image` | Проверка образа запуском: версия, метки, лицензии, пробы, остановка |
 | `make scan/image`, `make scan/oci` | trivy по образу и по каждой платформе архива OCI |
+| `make scan/base`, `make scan/oci/base` | trivy по пакетам базы образа без порога по степени (ночной прогон, выпуск) |
+| `make sbom`, `make test/sbom` | SBOM CycloneDX без хешей генератора; два прогона с разными `GOMODCACHE` совпадают |
 | `make build/linux` | Кросс-собрать статические бинари `linux/amd64` и `linux/arm64` в `dist/` |
 | `make package/deb` | Пакеты `.deb` для Debian 12 и 13, обе архитектуры (версия — `VERSION`) |
 | `make package/docker` | Docker-образ `bsetup-pushd:local` платформы этой машины |

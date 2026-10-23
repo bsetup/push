@@ -1,0 +1,149 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "tools": [
+      {
+        "vendor": "CycloneDX",
+        "name": "cyclonedx-gomod",
+        "version": "v1.12.0",
+        "hashes": [
+          {
+            "alg": "MD5",
+            "content": "20e4829648fa0c833d11fcc782654650"
+          },
+          {
+            "alg": "SHA-1",
+            "content": "957791e1e787d41ac16d08c36a82a2f1dfa427bf"
+          },
+          {
+            "alg": "SHA-256",
+            "content": "a2452e53228bff51432c7080ca2166acf99f870f149a864eafd9edac5ecb0a4f"
+          },
+          {
+            "alg": "SHA-384",
+            "content": "0a52e773f3b2a63e92d65f2bd65f70f7e74a1604f103552377fdefcbabcc83f13ce122a6f23cb003c8d654395f39a47b"
+          },
+          {
+            "alg": "SHA-512",
+            "content": "3342ff3c0e6ebca70718bf81873d2e278bcc6b69060b60d0bcad317ebfbd3bfebd1d89b0cc5009cd0301a2882395b14f4a1289fe99193bedc686248e762f3056"
+          }
+        ],
+        "externalReferences": [
+          {
+            "url": "https://github.com/CycloneDX/cyclonedx-gomod",
+            "type": "vcs"
+          },
+          {
+            "url": "https://cyclonedx.org",
+            "type": "website"
+          }
+        ]
+      }
+    ],
+    "component": {
+      "bom-ref": "pkg:golang/bsetup-push@v1.0.0-rc.3.0.20261022215232-1dfa8044c237?type=module#cmd/bsetup-pushd",
+      "type": "application",
+      "name": "bsetup-push",
+      "version": "v1.0.0-rc.3.0.20261022215232-1dfa8044c237",
+      "purl": "pkg:golang/bsetup-push@v1.0.0-rc.3.0.20261022215232-1dfa8044c237?goarch=amd64\u0026goos=linux\u0026type=module#cmd/bsetup-pushd",
+      "properties": [
+        {
+          "name": "cdx:gomod:build:env:CGO_ENABLED",
+          "value": "0"
+        },
+        {
+          "name": "cdx:gomod:build:env:GOARCH",
+          "value": "amd64"
+        },
+        {
+          "name": "cdx:gomod:build:env:GOOS",
+          "value": "linux"
+        },
+        {
+          "name": "cdx:gomod:build:env:GOVERSION",
+          "value": "go1.26.10"
+        }
+      ],
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "Apache-2.0"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "pkg:golang/filippo.io/edwards25519@v1.2.0?type=module",
+      "type": "library",
+      "name": "filippo.io/edwards25519",
+      "version": "v1.2.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "72b9d5a8e892e23a9895e1ddf6f68a67e1cab477e59678092223a9369a09b23a"
+        }
+      ],
+      "purl": "pkg:golang/filippo.io/edwards25519@v1.2.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "BSD-3-Clause"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/BurntSushi/toml@v1.6.0?type=module",
+      "type": "library",
+      "name": "github.com/BurntSushi/toml",
+      "version": "v1.6.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7516847e96b6548e791309485bbda13111dd5a8b8979117b4cf62123e0144239"
+        }
+      ],
+      "purl": "pkg:golang/github.com/BurntSushi/toml@v1.6.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/BurntSushi/toml",
+          "type": "vcs"
+        }
+      ],
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "MIT"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:golang/bsetup-push@v1.0.0-rc.3.0.20261022215232-1dfa8044c237?type=module#cmd/bsetup-pushd",
+      "dependsOn": [
+        "pkg:golang/github.com/BurntSushi/toml@v1.6.0?type=module"
+      ]
+    },
+    {
+      "ref": "pkg:golang/filippo.io/edwards25519@v1.2.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/BurntSushi/toml@v1.6.0?type=module"
+    }
+  ]
+}

@@ -114,6 +114,9 @@ Makefile через `awk`).
 | `make test/image` | `bash test/acceptance/image.sh $(IMAGE) $(VERSION)` — версия, метки, пользователь, `STOPSIGNAL`, отсутствие `VOLUME`, лицензии в образе, `/healthz` и `/readyz` снаружи, публикация на `9010` снаружи контейнера, мягкая остановка с кодом 0 (нужен Docker) |
 | `make scan/image` | trivy (образ по digest, в контейнере) по образу `$(IMAGE)` в Docker: HIGH и CRITICAL с исправлением — отказ; кеш базы — `.cache/trivy` (нужна сеть) |
 | `make scan/oci` | то же по каждой платформе архива `$(OCI_ARCHIVE)`: макет OCI платформы готовит `go run ./scripts/oci layout` — trivy из многоплатформенного макета берёт первую платформу и `--platform` не слушает |
+| `make scan/base`, `make scan/oci/base` | trivy по пакетам базы образа (`--pkg-types os`) **без порога по степени**: исправленная уязвимость любой степени — отказ. У DSA бывает степень UNKNOWN (DSA-6572-1, корни `ca-certificates`), и порог HIGH/CRITICAL её не видит; ночной прогон — образ, выпуск — архив (§11) |
+| `make sbom` | `go install` закреплённого `cyclonedx-gomod` в `bin/tools`, SBOM CycloneDX по платформе (`-std -noserial -notimestamp`, без `-licenses`) и `go run ./scripts/sbom normalize` — без хешей генератора: SBOM одного тега одинаков на любой машине (§10) |
+| `make test/sbom` | `bash test/sbom/run.sh` — `make sbom` дважды, с кешами машины и с пустыми `GOMODCACHE`/`GOCACHE`: хеши генератора разные, SBOM — одинаковые байт в байт (нужна сеть; job `audit`, §11) |
 | `make release` | `bash scripts/release.sh` — выпуск из тега `vX.Y.Z[-пре]` на HEAD на чистом дереве (`RELEASE_TAG` — если тегов версии на HEAD несколько); без тега, с двумя тегами без `RELEASE_TAG`, с пререлизом с цифры и на грязном дереве (включая неотслеживаемые файлы) отказывает до сборки; полный набор с самопроверкой — в `dist/release/<версия>/` (§10, [ADR-0047](adr/0047-release-from-tag.md)) |
 | `make lint/release` | lintian по пакетам выпуска `dist/release/$(VERSION)/*.deb` — тем самым файлам, что уходят в GitHub Release (job `release`) |
 | `make clean` | `rm -rf bin cover.out dist` |
@@ -597,7 +600,7 @@ Docker и сети. Тесты живут в том же каталоге пак
 | `lintian_test.go` | подавления lintian — закрытый список тегов, у каждого причина и указатель на файл |
 | `licenses_test.go` | каждый модуль `go list -deps` сборки `linux/amd64` и `linux/arm64` — в `THIRD_PARTY_LICENSES` с той же версией и ничего лишнего, тексты у каждой записи, ссылка на исходники MPL-2.0, лицензия стандартной библиотеки Go |
 | `docker_test.go` | `$BUILDPLATFORM` и кросс-компиляция, базы по digest (тег golang = toolchain), флаги как у `build/linux`, метки OCI, `STOPSIGNAL`, нет `VOLUME` и `RUN` в финальном слое, лицензии, те же пути, что в пакете, слушатель pub образа |
-| `release_test.go` | `make release` отказывает без тега, с двумя тегами, на кривом теге и на грязном дереве — до сборки; версия выпуска — тег без «v» |
+| `release_test.go`, `release_flow_test.go` | `make release` отказывает без тега, с двумя тегами, на кривом теге, на грязном дереве и в `git worktree` — до сборки; версия выпуска — тег без «v»; самопроверка набора (пакеты, образ, SBOM) на подменных `make`, `go` и `docker` останавливает выпуск без `SHA256SUMS` |
 | `docs_test.go` | `deployment.md` цитирует юнит, `logrotate` и `Dockerfile` дословно, а таблица §4 не обещает того, чего в пакете нет |
 | `workflows_test.go` | workflow CI: `persist-credentials: false` у каждого checkout, образы сервисов по digest и в `dependencies.md`, ночной скан пакетов базы образа без порога по степени, в выпуске — то же по архиву, порядок выкладки «черновик → образ версии → публикация → latest» |
 | `cmd/bsetup-pushd/packaging_test.go` | командная строка `ExecStartPre` — настоящая подкоманда CLI, а conffile пакета без ключа подписи отвергается (ADR-0006, ADR-0031) |
@@ -631,6 +634,18 @@ RELEASE_TAG=v1.0.0 make release       # тегов версии на HEAD два
 `SHA256SUMS` ([ADR-0047](adr/0047-release-from-tag.md)). `THIRD_PARTY_LICENSES` в выпуск идёт из
 репозитория: его полноту держит `make audit`, а пересобирает `make licenses`. Самопроверку держат
 тесты `build/package/release_flow_test.go` на подменных `make`, `go` и `docker`.
+
+**SBOM и лицензии.** SBOM выпуска (`make sbom`) воспроизводим вне машины сборки: `cyclonedx-gomod`
+пишет в `metadata.tools` хеши собственного бинаря, а тот собирается `go install` под ОС сборщика с
+путями его кеша модулей, поэтому цель после генерации убирает их (`scripts/sbom normalize`), не
+трогая больше ни байта; самопроверка выпуска сверяет версию основного компонента SBOM с тегом и его
+платформу (`scripts/sbom inspect`). Держит это `make test/sbom` — два прогона с разными
+`GOMODCACHE` ([ADR-0047](adr/0047-release-from-tag.md), поправка). Лицензий в SBOM нет: генератор
+определяет их эвристически и у трёх модулей ошибался, а основному компоненту приписывал Apache-2.0
+вместо MIT. **Авторитетный перечень лицензий выпуска — `THIRD_PARTY_LICENSES`**: его собирает `make
+licenses`, полноту против `go list -deps` обеих платформ держит
+`build/package.TestThirdPartyLicensesCoverEveryModuleOfTheBuild`, и он лежит в выпуске, пакете и
+образе.
 
 Выпуск собирается в обычном клоне, а не в связанном рабочем дереве `git worktree`: SBOM пишет
 `cyclonedx-gomod`, который читает репозиторий сам (go-git) и в рабочем дереве с `.git`-файлом вместо
@@ -676,7 +691,7 @@ git push origin v1.0.0
 ## 11. CI и его повтор на этой машине
 
 `.github/workflows/ci.yml` — семь job'ов на `ubuntu-24.04` с Go 1.26.10 (тот же патч, что в `go.mod`
-и Makefile): **audit** — `make audit`, `make build/harness`, `make test/quickstart`, `make lint/workflows`; **nginx** —
+и Makefile): **audit** — `make audit`, `make build/harness`, `make test/quickstart`, `make test/sbom`, `make lint/workflows`; **nginx** —
 `make test/nginx`; **compose** — `make test/compose`; **deb** — `make lint/deb` и `make test/deb`; **image** — `make package/docker`,
 `make test/image`, `make scan/image`, `make package/oci`, `make scan/oci` (builder `docker-container`
 заводит `docker/setup-buildx-action`: экспорт OCI нескольких платформ драйверу `docker` без хранилища

@@ -218,8 +218,9 @@ golangci-lint v2.5.0 не работает вовсе.
   текста лицензии (у go-licenses — `licenseclassifier/v2`) свелась бы к сравнению с образцами
   руками. Уведомления `NOTICE` go-licenses в отчёт не кладёт — их добавляет `scripts/licenses`.
 - **`github.com/CycloneDX/cyclonedx-gomod` v1.12.0** (2026-08-21) — SBOM выпуска в формате
-  CycloneDX (`cyclonedx-gomod app` по платформе, без серийного номера и метки времени — SBOM
-  одного тега воспроизводим). Рассмотрены: `syft` (Anchore, v1.55.0) — строит SBOM образа по
+  CycloneDX (`cyclonedx-gomod app` по платформе, без серийного номера и метки времени, без
+  эвристических лицензий; хеши самого генератора, зависящие от машины сборки, убирает
+  `scripts/sbom normalize` — SBOM одного тега воспроизводим на любой машине, `make test/sbom`). Рассмотрены: `syft` (Anchore, v1.55.0) — строит SBOM образа по
   его слоям и файлам, а не по модулям сборки конкретной платформы; `spdx-sbom-generator` —
   последний выпуск v0.0.15 от 2022-07-12.
 - **`aquasec/trivy` 0.76.0** — образ по digest, только в контейнере (`make scan/image` — образ в

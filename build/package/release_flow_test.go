@@ -14,7 +14,8 @@ import (
 
 // Подменные инструменты выпуска: make раскладывает в dist/ поддельный набор
 // (бинари, пакеты с настоящими control и data, SBOM, архив), go отвечает
-// GOARCH и отчётом scripts/oci по сценарию FAKE_OCI, docker печатает версию
+// GOARCH и отчётами scripts/oci и scripts/sbom по сценариям FAKE_OCI и
+// FAKE_SBOM, docker печатает версию
 // из присланного бинаря. Настоящие — git, ar, tar и sha256: самопроверка
 // выпуска читает пакеты так же, как на настоящем наборе.
 const fakeMake = `#!/usr/bin/env bash
@@ -63,6 +64,15 @@ case "$1 $2" in
       [ "${FAKE_OCI:-ok}" = binary ] && [ "$arch" = amd64 ] && bin="dist/bsetup-pushd-linux-arm64"
       echo "linux/$arch version=$V revision=$rev binary=$(sum "$bin")"
     done ;;
+  "run ./scripts/sbom")
+    file=$(basename "$4"); arch=${file##*-linux-}; arch=${arch%.cdx.json}
+    V=${file#bsetup-pushd-}; V=${V%-linux-*}
+    case "${FAKE_SBOM:-ok}" in
+      fail) echo "sbom: не SBOM CycloneDX" >&2; exit 1 ;;
+      version) V=0.0.0-чужая ;;
+      platform) arch=s390x ;;
+    esac
+    echo "v$V linux/$arch" ;;
   *) echo "подменный go: $*" >&2; exit 2 ;;
 esac
 `
@@ -128,6 +138,30 @@ func TestReleaseLaysOutTheSetUnderItsVersion(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equalf(t, len(want)-1, strings.Count(string(sums), "\n"), "SHA256SUMS перечисляет каждый файл набора, кроме себя:\n%s", sums)
 	assert.Containsf(t, out, "release: OK   образ linux/arm64: ревизия", "самопроверка образа обязана пройти:\n%s", out)
+	assert.Containsf(t, out, "release: OK   SBOM linux/amd64: платформа", "самопроверка SBOM обязана пройти:\n%s", out)
+}
+
+// Самопроверка SBOM (финальная проверка, Ф-В6): генератор берёт версию из git
+// сам, и SBOM с чужой версией или платформой иначе ушёл бы в выпуск
+// незамеченным; непрочитанный SBOM — тоже отказ, а не пропуск проверки.
+func TestReleaseRefusesWhenTheSBOMSelfCheckFails(t *testing.T) {
+	for _, tc := range []struct{ scenario, says string }{
+		{"fail", "scripts/sbom"},
+		{"version", "SBOM linux/amd64: версия"},
+		{"platform", "SBOM linux/arm64: платформа"},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			dir := releaseRepo(t)
+			git(t, dir, "tag", "v1.0.0-rc.1")
+
+			out, err := runRelease(t, dir, "FAKE_SBOM="+tc.scenario)
+
+			require.Errorf(t, err, "make release обязан отказать при FAKE_SBOM=%s:\n%s", tc.scenario, out)
+			assert.Containsf(t, out, tc.says, "отказ обязан назвать причину %q:\n%s", tc.says, out)
+			assert.NoFileExistsf(t, filepath.Join(dir, "dist", "release", "1.0.0-rc.1", "SHA256SUMS"),
+				"у непроверенного набора нет SHA256SUMS")
+		})
+	}
 }
 
 // Самопроверка образа обязана останавливать выпуск: отчёт scripts/oci читался
