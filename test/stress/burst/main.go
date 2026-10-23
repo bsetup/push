@@ -71,7 +71,7 @@ func main() {
 				last = f.MID.String()
 			})
 		}()
-		time.Sleep(100 * time.Millisecond) // подписке — время встать в реестр
+		time.Sleep(100 * time.Millisecond)                  // подписке — время встать в реестр
 		publish(*base, batchOf(ch, r, *n, uint32(*expiry))) //nolint:gosec // G115: expiry из флага
 		outcome := <-end
 		outcomes[outcome]++

@@ -238,13 +238,21 @@ func sign(key, ch string) string {
 }
 
 // report печатает итог по каждому клиенту и говорит, чист ли прогон.
+//
+// Плохой прогон — потеря класса «гонка», инверсия или повтор у кого угодно и
+// любая потеря у подписчика WebSocket. Потери long-polling на пределе
+// докачки (FR-30: 100 событий канала и 200 всего на ответ) — свойство
+// протокола, а не дефект: они печатаются отдельно и код выхода не портят.
 func report(c config, want []string, pollers []*poller, wss []*wsClient) bool {
-	bad := 0
+	mids := knownMids(pollers, wss)
+	bad, races, limits := 0, 0, 0
 	var rep []string
 	for i, p := range pollers {
 		s := p.d.score(want)
-		bad += s.lost + s.inverted + s.dups
-		race, fr30 := classify(p, want)
+		race, fr30 := classify(p, want, mids)
+		bad += race + s.inverted + s.dups
+		races += race
+		limits += fr30
 		rep = append(rep, fmt.Sprintf("lp%d lost=%d (гонка %d, предел FR-30 %d) inv=%d dup=%d maxresp=%d %v",
 			i, s.lost, race, fr30, s.inverted, s.dups, p.d.maxResp, s.missing))
 		if len(s.missing) > 0 {
@@ -254,10 +262,11 @@ func report(c config, want []string, pollers []*poller, wss []*wsClient) bool {
 	for i, w := range wss {
 		s := w.d.score(want)
 		bad += s.lost + s.inverted + s.dups
+		races += s.lost
 		rep = append(rep, fmt.Sprintf("ws%d lost=%d inv=%d dup=%d %v", i, s.lost, s.inverted, s.dups, s.missing))
 		w.close()
 	}
-	fmt.Printf("опубликовано %d (A %d, B %d)\n%s\n", len(want), c.pubs*c.batches*c.k, c.pubs*c.batches,
-		strings.Join(rep, "\n"))
+	fmt.Printf("опубликовано %d (A %d, B %d)\n%s\nпотерь класса «гонка» %d, на пределе докачки FR-30 %d\n",
+		len(want), c.pubs*c.batches*c.k, c.pubs*c.batches, strings.Join(rep, "\n"), races, limits)
 	return bad == 0
 }

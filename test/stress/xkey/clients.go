@@ -20,6 +20,7 @@ import (
 type delivered struct {
 	mu       sync.Mutex
 	bodies   map[string]int
+	mids     map[string]string
 	max      string
 	inverted int
 	dups     int
@@ -30,9 +31,10 @@ func (d *delivered) add(mid, body string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.bodies == nil {
-		d.bodies = map[string]int{}
+		d.bodies, d.mids = map[string]int{}, map[string]string{}
 	}
 	d.bodies[body]++
+	d.mids[body] = mid
 	if d.bodies[body] > 1 {
 		d.dups++
 	}
