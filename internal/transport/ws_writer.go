@@ -146,7 +146,11 @@ func (w *wsSession) write(ctx context.Context, backlog []*pb.OutgoingMessage) {
 			w.closeReason(w.conn.Reason())
 			return
 
-		case o := <-w.conn.Out():
+		case <-w.conn.Ready():
+			o := w.conn.Take()
+			if o == nil {
+				continue
+			}
 			if w.conn.Reason() == hub.ReasonResync {
 				// Снятие после восстановления шины уже случилось, а select
 				// выбрал сообщение: оно не отдаётся — следующий круг закроет
@@ -187,16 +191,15 @@ func (w *wsSession) write(ctx context.Context, backlog []*pb.OutgoingMessage) {
 // дожидаясь нового.
 func (w *wsSession) takeQueued(pending []pendingItem) []pendingItem {
 	for {
-		select {
-		case o := <-w.conn.Out():
-			if w.seen(o.Message) {
-				w.conn.Release(o)
-				continue
-			}
-			pending = append(pending, pendingItem{out: o})
-		default:
+		o := w.conn.Take()
+		if o == nil {
 			return pending
 		}
+		if w.seen(o.Message) {
+			w.conn.Release(o)
+			continue
+		}
+		pending = append(pending, pendingItem{out: o})
 	}
 }
 

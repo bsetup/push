@@ -84,7 +84,8 @@ func TestConnectionReportsEvictionCode(t *testing.T) {
 // лежавшее в очереди, теряться не должно: клиент получит его этим же ответом, а
 // остальное докачает по mid.
 func TestConnectionDeliversPendingMessageOnOverflow(t *testing.T) {
-	h := hub.New(hub.Options{Buffer: 1, Logger: discardLogger()})
+	// Триста байт — одно сообщение (тело плюс 256): второе переполняет.
+	h := hub.New(hub.Options{BufferBytes: 300, Logger: discardLogger()})
 	refs := []channel.Ref{privateRef(t, chanPrivate)}
 	conn, wrapped := subscription(t, h, refs, 0)
 
@@ -113,7 +114,7 @@ func TestConnectionSkipsSeenMessageInEveryBranch(t *testing.T) {
 	refs := []channel.Ref{privateRef(t, chanPrivate)}
 
 	for i := range 64 {
-		h := hub.New(hub.Options{Buffer: 1, Logger: discardLogger()})
+		h := hub.New(hub.Options{BufferBytes: 300, Logger: discardLogger()})
 		c := h.Add("portal", refs, 0)
 		conn := newConnection(c, isSeen)
 		h.Broadcast("portal", refs, seen)

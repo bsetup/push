@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"bsetup-push/internal/channel"
-	"bsetup-push/internal/protocol"
 )
 
 // Учёт соединений: подключение к каналам подписки, снятие и выбытие.
@@ -26,7 +25,7 @@ func (h *Hub) Add(tenant string, refs []channel.Ref, maxPerChannel int) *Conn {
 	c := &Conn{
 		tenant: tenant,
 		refs:   slices.Clone(refs),
-		out:    make(chan *protocol.Outgoing, h.buffer),
+		ready:  make(chan struct{}, 1),
 	}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	c.binds = bindingsOf(c.refs)

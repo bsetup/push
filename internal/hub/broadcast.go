@@ -117,9 +117,9 @@ func (h *Hub) target(tenant string, ref channel.Ref) (channel.ID, bool) {
 	return id, ok
 }
 
-// deliver кладёт сообщение в буфер соединения. Переполнение — по числу мест
-// или по байтам — закрывает соединение вместо неограниченного роста памяти:
-// клиент переподключится и докачает пропущенное по mid (ADR-0005, ADR-0043).
+// deliver кладёт сообщение в буфер соединения. Переполнение по байтам
+// закрывает соединение вместо неограниченного роста памяти: клиент
+// переподключится и докачает пропущенное по mid (ADR-0005, ADR-0043).
 func (h *Hub) deliver(c *Conn, o *protocol.Outgoing) bool {
 	if c.closed() {
 		return false
@@ -128,14 +128,8 @@ func (h *Hub) deliver(c *Conn, o *protocol.Outgoing) bool {
 		h.overflow(c)
 		return false
 	}
-	select {
-	case c.out <- o:
-		return true
-	default:
-		c.Release(o)
-		h.overflow(c)
-		return false
-	}
+	c.push(o)
+	return true
 }
 
 // overflow закрывает соединение, чей буфер писателя переполнен.

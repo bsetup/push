@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"bsetup-push/internal/protocol"
+	"bsetup-push/internal/protocol/pb"
 )
 
 // Подписка встаёт в реестр раньше чтения истории (I2, ADR-0039) глазами
@@ -80,7 +81,7 @@ func TestWebSocketSurvivesSlowHistoryRead(t *testing.T) {
 	h := newWSHarness(t, func(o *tuning) {
 		st = newHookStore(o.Limits)
 		o.Store = st
-		o.Buffer = buffer
+		o.BufferBytes = buffer * protocol.NewOutgoing(&pb.OutgoingMessage{Body: `"m0"`}).Size()
 		o.Core = newCore(o)
 	})
 	seed := h.publish(t, chanPrivate, `"seed"`, 3600)

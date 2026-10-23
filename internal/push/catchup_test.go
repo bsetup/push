@@ -53,17 +53,12 @@ func received(sub *Subscription) []string {
 	for _, m := range sub.Backlog {
 		out = append(out, m.GetBody())
 	}
-	for {
-		select {
-		case got := <-sub.Conn.Out():
-			m := got.Message
-			if !sub.Seen(m) {
-				out = append(out, m.GetBody())
-			}
-		default:
-			return out
+	for got := sub.Conn.Take(); got != nil; got = sub.Conn.Take() {
+		if m := got.Message; !sub.Seen(m) {
+			out = append(out, m.GetBody())
 		}
 	}
+	return out
 }
 
 // Сообщение, записанное и разосланное, пока подписка читала историю, доходит
@@ -105,7 +100,7 @@ func TestSlowHistoryReadDoesNotOverflowWriterBuffer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const buffer = 4
 		st := &historyStore{}
-		h := hub.New(hub.Options{Buffer: buffer})
+		h := hub.New(hub.Options{BufferBytes: buffer * protocol.NewOutgoing(&pb.OutgoingMessage{Body: `"m0"`}).Size()})
 		r := &deliveryRig{core: newCore(t, Options{Store: st, Hub: h}), store: st, refs: deliveryRefs(t)}
 		r.publish(t, `"seed"`)
 		cursor := r.lastStored(t)
@@ -307,7 +302,7 @@ func bodiesOf(msgs []*pb.OutgoingMessage) []string {
 // Предел списка живых — 1000 сообщений (ADR-0039): ровно тысяча за время
 // чтения истории собирается целиком, без обрезки и без следа в метриках.
 func TestCatchUpOfExactlyLimitLiveMessagesIsWhole(t *testing.T) {
-	h := hub.New(hub.Options{Buffer: 2000})
+	h := hub.New(hub.Options{})
 	live := liveRun(t, 1000)
 	store := &broadcastingStore{fakeStore: newFakeStore(), hub: h, tenant: testTenant(t).ID, refs: deliveryRefs(t), live: live}
 	spy := &metricsSpy{}
@@ -327,7 +322,7 @@ func TestCatchUpOfExactlyLimitLiveMessagesIsWhole(t *testing.T) {
 // живое остаётся в буфере соединения (у WebSocket уйдёт следом, у
 // long-polling — тем же следующим запросом). Обрезка видна: warn и счётчик.
 func TestCatchUpBeyondLimitIsTrimmedToCollectedPrefix(t *testing.T) {
-	h := hub.New(hub.Options{Buffer: 2000})
+	h := hub.New(hub.Options{})
 	live := liveRun(t, 1001)
 	store := &broadcastingStore{fakeStore: newFakeStore(), hub: h, tenant: testTenant(t).ID, refs: deliveryRefs(t),
 		live: live, out: []*pb.OutgoingMessage{numbered(t, 5000, "история после X")}}
@@ -341,8 +336,8 @@ func TestCatchUpBeyondLimitIsTrimmedToCollectedPrefix(t *testing.T) {
 
 	assertSameSequence(t, bodiesOf(live[:1000]), backlogBodies(sub),
 		"докачка — собранный префикс до X; история с mid больше X придёт следующим запросом")
-	require.Lenf(t, sub.Conn.Out(), 1, "тысяча первое живое остаётся в буфере соединения")
-	assert.Falsef(t, sub.Seen((<-sub.Conn.Out()).Message), "оставшееся в буфере живое клиенту ещё не отдано")
+	require.Equalf(t, 1, sub.Conn.Queued(), "тысяча первое живое остаётся в буфере соединения")
+	assert.Falsef(t, sub.Seen(sub.Conn.Take().Message), "оставшееся в буфере живое клиенту ещё не отдано")
 	assert.Falsef(t, sub.Seen(numbered(t, 5000, "")),
 		"история после X исключена из отданного: её живая копия не будет отброшена как повтор")
 	assert.Equalf(t, []string{CatchUpLimit}, spy.truncations(), "обрезка по пределу считается")
@@ -355,7 +350,7 @@ func TestCatchUpBeyondLimitIsTrimmedToCollectedPrefix(t *testing.T) {
 // WebSocket после него закроется кодом 1013 и докачает остальное, как при
 // любом переполнении (ADR-0005).
 func TestCatchUpWithOverflowedConnectionIsTrimmedToCollectedPrefix(t *testing.T) {
-	h := hub.New(hub.Options{Buffer: 1})
+	h := hub.New(hub.Options{BufferBytes: 300})
 	live := liveRun(t, 1002)
 	store := &broadcastingStore{fakeStore: newFakeStore(), hub: h, tenant: testTenant(t).ID, refs: deliveryRefs(t),
 		live: live, out: []*pb.OutgoingMessage{numbered(t, 5000, "история после X")}}
@@ -403,7 +398,7 @@ func TestCatchUpOfEvictedConnectionFailsWithTooManyConnections(t *testing.T) {
 func TestTrimmedCatchUpOnRealLineDeliversEverythingOnce(t *testing.T) {
 	st := &historyStore{}
 	spy := &metricsSpy{}
-	h := hub.New(hub.Options{Buffer: 2000})
+	h := hub.New(hub.Options{})
 	r := &deliveryRig{core: newCore(t, Options{Store: st, Hub: h, Metrics: spy}), store: st, refs: deliveryRefs(t)}
 	r.publish(t, `"seed"`)
 	cursor := r.lastStored(t)

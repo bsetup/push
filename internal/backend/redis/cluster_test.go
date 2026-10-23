@@ -16,6 +16,7 @@ import (
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/config"
 	"bsetup-push/internal/hub"
+	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
 	"bsetup-push/internal/push"
 	"bsetup-push/internal/tenant"
@@ -110,13 +111,12 @@ func TestClusterSurvivesRedisOutage(t *testing.T) {
 
 	require.Eventuallyf(t, func() bool {
 		a.publish(t, "после починки")
-		select {
-		case msg := <-connB.Out():
-			connB.Release(msg)
-			return msg.Message.GetBody() == "после починки"
-		case <-time.After(50 * time.Millisecond):
+		msg := awaitOut(connB, 50*time.Millisecond)
+		if msg == nil {
 			return false
 		}
+		connB.Release(msg)
+		return msg.Message.GetBody() == "после починки"
 	}, 10*time.Second, 10*time.Millisecond,
 		"после восстановления связи межинстансная доставка обязана возобновиться сама")
 
@@ -242,24 +242,35 @@ func waitSubscribed(t *testing.T, prefix string, want int64) {
 // body дожидается сообщения соединения и отдаёт его тело.
 func body(t *testing.T, conn *hub.Conn) string {
 	t.Helper()
-	select {
-	case msg, ok := <-conn.Out():
-		require.Truef(t, ok, "соединение закрылось до прихода ожидаемого сообщения")
-		conn.Release(msg)
-		return msg.Message.GetBody()
-	case <-time.After(clusterArrival):
+	msg := awaitOut(conn, clusterArrival)
+	if msg == nil {
 		t.Fatalf("сообщение не пришло подписчику за %s", clusterArrival)
-		return ""
+	}
+	conn.Release(msg)
+	return msg.Message.GetBody()
+}
+
+// awaitOut ждёт очередное сообщение в очереди соединения не дольше limit;
+// nil — не пришло.
+func awaitOut(conn *hub.Conn, limit time.Duration) *protocol.Outgoing {
+	deadline := time.After(limit)
+	for {
+		if o := conn.Take(); o != nil {
+			return o
+		}
+		select {
+		case <-conn.Ready():
+		case <-deadline:
+			return nil
+		}
 	}
 }
 
 // requireNoDelivery убеждается, что соединению ничего не доставили.
 func requireNoDelivery(t *testing.T, conn *hub.Conn, why string) {
 	t.Helper()
-	select {
-	case msg := <-conn.Out():
+	if msg := awaitOut(conn, clusterSilence); msg != nil {
 		t.Fatalf("подписчику доставлено сообщение %q, хотя %s", msg.Message.GetBody(), why)
-	case <-time.After(clusterSilence):
 	}
 }
 

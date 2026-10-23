@@ -35,11 +35,8 @@ func TestRepeatedChannelInSubscriptionDoesNotEvictItself(t *testing.T) {
 	require.NoErrorf(t, err, "публикация обязана приниматься")
 
 	assert.Equalf(t, "одно", receive(t, sub.Conn).GetBody(), "подписчик обязан получить сообщение")
-	select {
-	case got := <-sub.Conn.Out():
-		extra := got.Message
-		t.Fatalf("сообщение доставлено повторно: %q", extra.GetBody())
-	case <-time.After(50 * time.Millisecond):
+	if got := awaitOut(sub.Conn, 50*time.Millisecond); got != nil {
+		t.Fatalf("сообщение доставлено повторно: %q", got.Message.GetBody())
 	}
 }
 
@@ -160,11 +157,8 @@ func TestSubscriptionOfRepeatsOnlyDeliversOnce(t *testing.T) {
 	require.NoErrorf(t, err, "публикация обязана приниматься")
 
 	assert.Equalf(t, "одно", receive(t, sub.Conn).GetBody(), "подписчик обязан получить сообщение")
-	select {
-	case got := <-sub.Conn.Out():
-		extra := got.Message
-		t.Fatalf("сообщение доставлено по копии на каждый повтор: %q", extra.GetBody())
-	case <-time.After(50 * time.Millisecond):
+	if got := awaitOut(sub.Conn, 50*time.Millisecond); got != nil {
+		t.Fatalf("сообщение доставлено по копии на каждый повтор: %q", got.Message.GetBody())
 	}
 }
 

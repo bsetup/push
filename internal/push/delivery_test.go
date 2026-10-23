@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"bsetup-push/internal/channel"
+	"bsetup-push/internal/hub"
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
 )
@@ -310,12 +311,25 @@ func (r *deliveryRig) giveRegistration() {
 // nextLive забирает очередное живое сообщение соединения или nil по истечении
 // limit.
 func nextLive(sub *Subscription, limit time.Duration) *pb.OutgoingMessage {
-	select {
-	case got := <-sub.Conn.Out():
-		m := got.Message
-		return m
-	case <-time.After(limit):
-		return nil
+	if got := awaitOut(sub.Conn, limit); got != nil {
+		return got.Message
+	}
+	return nil
+}
+
+// awaitOut ждёт очередное сообщение в очереди соединения не дольше limit;
+// nil — не пришло.
+func awaitOut(conn *hub.Conn, limit time.Duration) *protocol.Outgoing {
+	deadline := time.After(limit)
+	for {
+		if o := conn.Take(); o != nil {
+			return o
+		}
+		select {
+		case <-conn.Ready():
+		case <-deadline:
+			return nil
+		}
 	}
 }
 

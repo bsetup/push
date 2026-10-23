@@ -18,7 +18,7 @@ import (
 // однопоточному Node накапливать очередь было некому.
 func TestSlowSubscriberIsClosedAloneOnBufferOverflow(t *testing.T) {
 	const buffer = 2
-	h := New(Options{Buffer: buffer})
+	h := New(Options{BufferBytes: buffer * protocol.NewOutgoing(message(body(0))).Size()})
 	rcpt := []channel.Ref{privateRef(t, privA)}
 
 	slow := h.Add(tenantA, rcpt, noLimit)
@@ -51,7 +51,7 @@ func TestSlowSubscriberIsClosedAloneOnBufferOverflow(t *testing.T) {
 func TestBufferOverflowIsCounted(t *testing.T) {
 	const buffer = 1
 	m := &countingMetrics{}
-	h := New(Options{Buffer: buffer, Metrics: m})
+	h := New(Options{BufferBytes: buffer * protocol.NewOutgoing(message("никто не читает")).Size(), Metrics: m})
 	rcpt := []channel.Ref{privateRef(t, privA)}
 
 	slow := h.Add(tenantA, rcpt, noLimit)
@@ -133,7 +133,7 @@ func TestRegistryUnderConcurrentPublishAndSubscribe(t *testing.T) {
 		publishers  = 8
 		rounds      = 50
 	)
-	h := New(Options{Buffer: 16})
+	h := New(Options{BufferBytes: 16 * protocol.NewOutgoing(message("под нагрузкой")).Size()})
 	channels := []string{privA, privB}
 
 	var wg sync.WaitGroup
@@ -145,9 +145,8 @@ func TestRegistryUnderConcurrentPublishAndSubscribe(t *testing.T) {
 			for range rounds {
 				c := h.Add(tenantA, []channel.Ref{ref}, noLimit)
 				for range 4 {
-					select {
-					case <-c.Out():
-					default:
+					if o := c.Take(); o != nil {
+						c.Release(o)
 					}
 				}
 				h.Remove(c)

@@ -69,7 +69,7 @@ func TestBroadcastShutdownSkipsTenantWithoutMessageID(t *testing.T) {
 	sent := core.BroadcastShutdown(t.Context())
 
 	assert.Zerof(t, sent, "без mid команду отправлять нечем")
-	assert.Emptyf(t, conn.Out(), "соединение не должно получить команду без идентификатора")
+	assert.Zerof(t, conn.Queued(), "соединение не должно получить команду без идентификатора")
 	_, _, _, failures := spy.snapshot()
 	assert.Containsf(t, failures, "store/commit", "отказ фиксации обязан считаться, получено %v", failures)
 }
@@ -89,11 +89,8 @@ func TestBroadcastShutdownMidIsGreaterThanEveryBroadcast(t *testing.T) {
 	warned := make(chan int, 1)
 	go func() { warned <- core.BroadcastShutdown(context.Background()) }()
 
-	select {
-	case got := <-conn.Out():
-		m := got.Message
-		t.Fatalf("предупреждение %q обогнало публикацию, стоящую на выдаче mid", m.GetBody())
-	case <-time.After(300 * time.Millisecond):
+	if got := awaitOut(conn, 300*time.Millisecond); got != nil {
+		t.Fatalf("предупреждение %q обогнало публикацию, стоящую на выдаче mid", got.Message.GetBody())
 	}
 	store.open()
 	require.NoErrorf(t, <-published, "публикация обязана исполниться")

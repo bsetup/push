@@ -26,12 +26,9 @@ import (
 // ограничено, переполнение обрывает запись сразу, накопленное в окне не
 // теряется на остановке и при вытеснении, отказы пишутся по уровням.
 
-// withBuffer задаёт буфер писателя: мест и байт.
-func withBuffer(slots int, bytes int64) func(*tuning) {
-	return func(o *tuning) {
-		o.Buffer = slots
-		o.BufferBytes = bytes
-	}
+// withBuffer задаёт предел буфера писателя в байтах.
+func withBuffer(bytes int64) func(*tuning) {
+	return func(o *tuning) { o.BufferBytes = bytes }
 }
 
 // readFrames читает кадры до срока и отдаёт их тексты.
@@ -54,7 +51,7 @@ func readFrames(t *testing.T, c *websocket.Conn, within time.Duration) []string 
 // копило без предела — читающий клиент под плотным потоком крупных сообщений
 // получал за окно кадр в сотни мегабайт, и такой кадр собирался на каждого.
 func TestWindowFlushesEarlyAtHalfBuffer(t *testing.T) {
-	h := newWSHarness(t, withBuffer(64, 64<<10))
+	h := newWSHarness(t, withBuffer(64<<10))
 	c := h.mustDial(t, wsTarget(t, chanPrivate))
 	c.SetReadLimit(1 << 20)
 	h.awaitSubscribed(t, 1)
@@ -103,7 +100,10 @@ func TestWindowFlushesEarlyAtHalfBuffer(t *testing.T) {
 // только по нему.
 func TestOverflowAbortsWriteInProgress(t *testing.T) {
 	gate := newWriteGate()
-	h := newWSHarnessOn(t, gate, withBuffer(2, 1<<20), func(o *tuning) { o.WSWriteTimeout = 10 * time.Second })
+	// Предел — тысяча байт: первое сообщение держит буфер, пока стоит его
+	// запись, следующие по 259 байт копятся в очереди, и третье из них
+	// переполняет буфер.
+	h := newWSHarnessOn(t, gate, withBuffer(1000), func(o *tuning) { o.WSWriteTimeout = 10 * time.Second })
 	c := h.mustDial(t, wsTarget(t, chanPrivate))
 	h.awaitSubscribed(t, 1)
 

@@ -59,6 +59,9 @@ add('H06-tenant-filter-break', 'hub', [[H+'broadcast.go', '			if k.tenant != ten
 add('H07-alias-counter-ignored', 'hub', [[H+'alias.go', '	if n := sh.declared[r]; n > 1 {', '	if n := sh.declared[r]; n > 1 && false {']])
 add('H08-undeclare-without-membership', 'hub', [[H+'membership.go', '	if i < 0 || len(b.publics) == 0 {', '	if len(b.publics) == 0 {']])
 add('H09-membership-per-element', 'hub', [[H+'alias.go', '		i, seen := at[ref.Private]\n', '		i, seen := at[ref.Private]\n		seen = false\n']])
+# Финальная проверка: очередь соединения — срез с сигналом, только в байтах (Ф-В1).
+add('H10-take-does-not-resignal', 'hub', [[H+'conn.go', '		return o\n	}\n	c.signal()\n	return o', '		return o\n	}\n	return o']])
+add('H11-burst-array-kept', 'hub', [[H+'conn.go', '		if cap(c.queue) > retainedQueue {', '		if cap(c.queue) > retainedQueue && false {']])
 T = 'internal/tenant/'
 add('T01-host-case-sensitive', 'tenant', [[T+'registry.go', 'if t := snap.byHost[strings.ToLower(host)]; t != nil {', 'if t := snap.byHost[host]; t != nil {']])
 add('T02-testkey-not-propagated', 'tenant', [[T+'registry.go', 't.verifier = v.WithTestKey(r.def.TestKey.Bytes())', 't.verifier = v']])

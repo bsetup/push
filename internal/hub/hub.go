@@ -20,21 +20,13 @@ import (
 // без дополнительного хеширования.
 const shardCount = 256
 
-// defaultBuffer — число мест в очереди писателя на соединение. Ключа
-// конфигурации у него нет: память соединения ограничивает предел в байтах
-// (server.max_buffer_bytes, ADR-0043), а число мест — лишь всплеск мелких
-// сообщений за одну запись в сокет (ADR-0005).
-const defaultBuffer = 64
-
 // defaultBufferBytes — предел буфера писателя в байтах, когда он не задан:
 // умолчание server.max_buffer_bytes.
 const defaultBufferBytes = 1 << 20
 
-// Options — параметры реестра. Buffer вынесен в опции ради тестов: проверить
-// переполнение на боевом значении означало бы гонять шестьдесят четыре
-// сообщения ради одного утверждения. BufferBytes — server.max_buffer_bytes.
+// Options — параметры реестра. BufferBytes — server.max_buffer_bytes: предел
+// очереди соединения, единственный (ADR-0043).
 type Options struct {
-	Buffer      int
 	BufferBytes int64
 	Metrics     Metrics
 	Logger      *slog.Logger
@@ -57,7 +49,6 @@ func (nopMetrics) WriterOverflow() {}
 // Hub — реестр соединений.
 type Hub struct {
 	shards      [shardCount]shard
-	buffer      int
 	bufferBytes int64
 	metrics     Metrics
 	log         *slog.Logger
@@ -91,10 +82,7 @@ type shard struct {
 }
 
 func New(o Options) *Hub {
-	h := &Hub{buffer: o.Buffer, bufferBytes: o.BufferBytes, metrics: o.Metrics, log: o.Logger}
-	if h.buffer <= 0 {
-		h.buffer = defaultBuffer
-	}
+	h := &Hub{bufferBytes: o.BufferBytes, metrics: o.Metrics, log: o.Logger}
 	if h.bufferBytes <= 0 {
 		h.bufferBytes = defaultBufferBytes
 	}

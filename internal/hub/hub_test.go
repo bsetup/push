@@ -181,16 +181,21 @@ func body(i int) string { return fmt.Sprintf("сообщение %d", i) }
 // time.Sleep: доставка асинхронна по природе, но обязана быть быстрой.
 func next(t *testing.T, c *Conn) *pb.OutgoingMessage {
 	t.Helper()
-	select {
-	case o := <-c.Out():
-		c.Release(o)
-		return o.Message
-	case <-c.Done():
-		t.Fatalf("соединение закрыто (%v) вместо доставки сообщения", c.Reason())
-		return nil
-	case <-time.After(2 * time.Second):
-		t.Fatalf("сообщение не пришло за две секунды")
-		return nil
+	deadline := time.After(2 * time.Second)
+	for {
+		if o := c.Take(); o != nil {
+			c.Release(o)
+			return o.Message
+		}
+		select {
+		case <-c.Ready():
+		case <-c.Done():
+			t.Fatalf("соединение закрыто (%v) вместо доставки сообщения", c.Reason())
+			return nil
+		case <-deadline:
+			t.Fatalf("сообщение не пришло за две секунды")
+			return nil
+		}
 	}
 }
 
@@ -199,11 +204,8 @@ func next(t *testing.T, c *Conn) *pb.OutgoingMessage {
 // мгновенная проверка пропустила бы доставку, случившуюся на такт позже.
 func assertNothing(t *testing.T, c *Conn) {
 	t.Helper()
-	select {
-	case o := <-c.Out():
-		t.Fatalf("соединение получило чужое сообщение %q", o.Message.GetBody())
-	case <-time.After(50 * time.Millisecond):
-	}
+	assert.Neverf(t, func() bool { return c.Queued() > 0 }, 50*time.Millisecond, time.Millisecond,
+		"соединение получило чужое сообщение")
 }
 
 // Рассылка всем соединениям арендатора нужна остановке (ADR-0007) и считает
@@ -220,7 +222,7 @@ func TestBroadcastTenantReachesEveryConnectionOnce(t *testing.T) {
 	assert.Equalf(t, 2, sent, "рассылка обязана насчитать по одной доставке на соединение")
 	assert.Equalf(t, "остановка", next(t, many).GetBody(),
 		"подписчик нескольких каналов обязан получить команду")
-	assert.Emptyf(t, many.Out(), "второй копии команды у соединения быть не должно")
+	assert.Zerof(t, many.Queued(), "второй копии команды у соединения быть не должно")
 	assert.Equalf(t, "остановка", next(t, single).GetBody(),
 		"соединение, делящее канал с другим, обязано получить свою копию")
 }
@@ -244,10 +246,10 @@ func TestBroadcastTenantSkipsOtherTenants(t *testing.T) {
 
 	assert.Equalf(t, len(own), sent, "доставка обязана насчитаться по каждому своему соединению")
 	for i, c := range own {
-		assert.Lenf(t, c.Out(), 1, "своё соединение %d обязано получить команду", i)
+		assert.Equalf(t, 1, c.Queued(), "своё соединение %d обязано получить команду", i)
 	}
 	for i, c := range foreign {
-		assert.Emptyf(t, c.Out(), "соединение %d чужого арендатора команды не получает", i)
+		assert.Zerof(t, c.Queued(), "соединение %d чужого арендатора команды не получает", i)
 	}
 }
 

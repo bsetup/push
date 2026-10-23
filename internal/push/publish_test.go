@@ -78,7 +78,7 @@ func TestPublishBroadcastsOnlyAfterCommitCompletes(t *testing.T) {
 	}()
 
 	<-store.entered
-	assert.Emptyf(t, conn.Out(), "пока запись не завершилась, рассылать нечего")
+	assert.Zerof(t, conn.Queued(), "пока запись не завершилась, рассылать нечего")
 	select {
 	case err := <-done:
 		t.Fatalf("публикация вернулась раньше записи: %v", err)
@@ -229,12 +229,9 @@ func TestServerStatsReturnsJSONFromSource(t *testing.T) {
 // receive достаёт очередное сообщение соединения.
 func receive(t *testing.T, conn *hub.Conn) *pb.OutgoingMessage {
 	t.Helper()
-	select {
-	case got := <-conn.Out():
-		msg := got.Message
-		return msg
-	case <-time.After(2 * time.Second):
+	got := awaitOut(conn, 2*time.Second)
+	if got == nil {
 		t.Fatalf("сообщение не дошло до подписчика за две секунды")
-		return nil
 	}
+	return got.Message
 }

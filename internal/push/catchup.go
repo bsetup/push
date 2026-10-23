@@ -163,16 +163,15 @@ func collect(conn *hub.Conn) *collector {
 		var early []*pb.OutgoingMessage
 		for len(early) < catchUpLimit {
 			select {
-			case o := <-conn.Out():
+			case <-conn.Ready():
 				// Собранное уходит в докачку подписки, а не в окно писателя:
 				// буфер писателя оно не занимает.
-				conn.Release(o)
-				early = append(early, o.Message)
+				early = k.drain(early)
 			case <-k.done:
 				// Сигнал остановки и сообщение в буфере бывают готовы
 				// одновременно, и select выбирает между ними случайно; всё,
-				// что разослано до возврата Since, уже лежит в буфере — его
-				// и дочитываем, не дожидаясь нового.
+				// что разослано до остановки, уже лежит в буфере — его и
+				// дочитываем, не дожидаясь нового.
 				k.got <- k.drain(early)
 				return
 			}
@@ -186,13 +185,12 @@ func collect(conn *hub.Conn) *collector {
 // drain дочитывает буфер соединения без ожидания, до предела списка.
 func (k *collector) drain(early []*pb.OutgoingMessage) []*pb.OutgoingMessage {
 	for len(early) < catchUpLimit {
-		select {
-		case o := <-k.conn.Out():
-			k.conn.Release(o)
-			early = append(early, o.Message)
-		default:
+		o := k.conn.Take()
+		if o == nil {
 			return early
 		}
+		k.conn.Release(o)
+		early = append(early, o.Message)
 	}
 	return early
 }
@@ -204,5 +202,5 @@ func (k *collector) drain(early []*pb.OutgoingMessage) []*pb.OutgoingMessage {
 func (k *collector) stop() ([]*pb.OutgoingMessage, bool) {
 	close(k.done)
 	early := <-k.got
-	return early, len(early) >= catchUpLimit && len(k.conn.Out()) > 0
+	return early, len(early) >= catchUpLimit && k.conn.Queued() > 0
 }

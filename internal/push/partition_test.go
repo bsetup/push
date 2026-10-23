@@ -142,7 +142,7 @@ func TestUncertainPartitionIsNeitherRetriedNorDelivered(t *testing.T) {
 	published, _, _, _ := spy.snapshot()
 	assert.Equalf(t, []string{PublishUnknown, PublishUnknown, PublishUnknown}, published,
 		"каждое сообщение партии — исход unknown")
-	assert.Emptyf(t, conn.Out(), "без известного mid рассылать нечего")
+	assert.Zerof(t, conn.Queued(), "без известного mid рассылать нечего")
 	assert.Containsf(t, sink.String(), "исход фиксации неизвестен", "журнал называет исход неизвестным")
 	assert.NotContainsf(t, sink.String(), `mid=""`, "mid партии с неизвестным исходом неизвестен — пустого атрибута в записи нет")
 }
@@ -228,7 +228,7 @@ func assertDelivered(t *testing.T, conn *hub.Conn, bodies ...string) {
 		last = id
 	}
 	assert.Equalf(t, strings.Join(bodies, ","), strings.Join(got, ","), "доставлены ровно эти сообщения и в этом порядке")
-	assert.Emptyf(t, conn.Out(), "лишних доставок нет")
+	assert.Zerof(t, conn.Queued(), "лишних доставок нет")
 }
 
 // pickyStore — хранилище, у которого судьбу партии решает её содержимое:

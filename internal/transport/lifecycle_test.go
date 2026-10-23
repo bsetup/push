@@ -23,7 +23,7 @@ func TestConnectionLifecyclesLeaveNoGoroutines(t *testing.T) {
 	gate := newWriteGate()
 	h := newWSHarnessOn(t, gate, func(o *tuning) {
 		o.Limits.MaxConnPerChannel = 1
-		o.Buffer = 1
+		o.BufferBytes = 600 // два сообщения по 259 байт: третье переполняет
 		o.PollTimeout = 50 * time.Millisecond
 	})
 	pair := channelPair(t, chanPrivate, chanPublic)

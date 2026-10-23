@@ -37,7 +37,9 @@ func (l *firstConnGate) Accept() (net.Conn, error) {
 // регистрацию B, и конвейер публикаций: публикация третьего сообщения не
 // исполнилась бы в срок.
 func TestStuckSocketWriteBlocksNeitherRegistryNorOthers(t *testing.T) {
-	h := newFullHarness(t, withBuffer(1, 1<<20), func(o *tuning) { o.WSWriteTimeout = 10 * time.Second })
+	// Предел — шестьсот байт: сообщение стоит 263 байта и держит буфер, пока
+	// стоит его запись; второе ложится в очередь, третье переполняет.
+	h := newFullHarness(t, withBuffer(600), func(o *tuning) { o.WSWriteTimeout = 10 * time.Second })
 	gate := newWriteGate()
 	srv := httptest.NewUnstartedServer(h.handler)
 	srv.Listener = &firstConnGate{Listener: srv.Listener, gate: gate}
@@ -67,7 +69,8 @@ func TestStuckSocketWriteBlocksNeitherRegistryNorOthers(t *testing.T) {
 	publish(`{"n":1}`)
 	require.Eventuallyf(t, func() bool { return gate.stuck() == 1 }, wsWait, time.Millisecond,
 		"писатель A обязан встать на записи в сокет")
-	// Очередь A — одно сообщение: второе её заполняет, третье переполняет.
+	// Буфер A — два сообщения: первое в записи, второе в очереди, третье
+	// переполняет.
 	publish(`{"n":2}`)
 	publish(`{"n":3}`)
 

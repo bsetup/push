@@ -173,3 +173,74 @@ func TestResyncDropsEveryConnectionOnce(t *testing.T) {
 	assert.NotContainsf(t, out.String(), "соединение закрыто реестром", "снятие после разрыва шины не пишется на каждое соединение")
 	assert.Zerof(t, h.Resync(), "снимать больше нечего")
 }
+
+// Партия конвейера рассылается подряд — до тысячи сообщений (partMessages,
+// ADR-0040), — и всплеск одному соединению равен составу партии, а не числу
+// сообщений за одну запись в сокет. Очередь соединения ограничена только
+// байтами (поправка ADR-0043): тысяча мелких сообщений, ещё никем не
+// вычитанных, соединение не закрывает и доходит целиком, по порядку (Ф-В1).
+// На коде до финальной проверки шестьдесят пятое сообщение закрывало его
+// переполнением.
+func TestPartitionSizedBurstFitsWhileBytesFit(t *testing.T) {
+	h := New(Options{})
+	rcpt := []channel.Ref{privateRef(t, privA)}
+	c := h.Add(tenantA, rcpt, noLimit)
+
+	const partition = 1000
+	for i := range partition {
+		require.Equalf(t, 1, h.Broadcast(tenantA, rcpt, message(body(i))),
+			"сообщение %d партии из %d мелких помещается в буфер в мегабайт", i+1, partition)
+	}
+	require.Equalf(t, ReasonActive, c.Reason(), "всплеск в пределах байт — не переполнение")
+	for i := range partition {
+		require.Equalf(t, body(i), next(t, c).GetBody(), "всплеск доходит целиком и по порядку")
+	}
+}
+
+// Очередь, выросшая под всплеск, отпускает свой массив, опустев: иначе
+// соединение, однажды получившее партию в тысячу сообщений, держало бы восемь
+// килобайт указателей до конца жизни, а тысячи таких — мегабайты. Малый массив
+// остаётся: поток по сообщению не выделяет его на каждой доставке.
+func TestDrainedQueueReleasesBurstArray(t *testing.T) {
+	h := New(Options{})
+	rcpt := []channel.Ref{privateRef(t, privA)}
+	c := h.Add(tenantA, rcpt, noLimit)
+
+	h.Broadcast(tenantA, rcpt, message("одно"))
+	next(t, c)
+	assert.Positivef(t, cap(c.queue), "малый массив очереди остаётся соединению")
+
+	for i := range 1000 {
+		h.Broadcast(tenantA, rcpt, message(body(i)))
+	}
+	for range 1000 {
+		next(t, c)
+	}
+	assert.Zerof(t, cap(c.queue), "массив, выросший под всплеск, отпускается, когда очередь опустела")
+}
+
+// Сигнал Ready с одним местом не теряет сообщений: потребитель, который, как
+// писатель WebSocket, ждёт его перед каждым Take, получает всё, сколько бы
+// сообщений ни пришло под одним взводом, — Take, оставив в очереди ещё,
+// взводит сигнал снова.
+func TestReadySignalsEveryQueuedMessage(t *testing.T) {
+	h := New(Options{})
+	rcpt := []channel.Ref{privateRef(t, privA)}
+	c := h.Add(tenantA, rcpt, noLimit)
+
+	const queued = 3
+	for i := range queued {
+		h.Broadcast(tenantA, rcpt, message(body(i)))
+	}
+	for i := range queued {
+		select {
+		case <-c.Ready():
+		case <-time.After(time.Second):
+			t.Fatalf("сигнал о сообщении %d не взведён, хотя в очереди их %d", i+1, c.Queued())
+		}
+		o := c.Take()
+		require.NotNilf(t, o, "по сигналу в очереди обязано лежать сообщение %d", i+1)
+		c.Release(o)
+		assert.Equalf(t, body(i), o.Message.GetBody(), "сообщения приходят по порядку рассылки")
+	}
+}

@@ -90,14 +90,9 @@ type tuning struct {
 	Options
 	Limits config.Limits
 
-	// Buffer — размер буфера писателя на соединение. Вынесен сюда по той же
-	// причине, что и в hub.Options: проверять переполнение на боевых
-	// шестидесяти четырёх сообщениях означало бы гонять их все ради одного
-	// утверждения (ADR-0005).
-	Buffer int
-
 	// BufferBytes — предел буфера писателя в байтах (server.max_buffer_bytes,
-	// ADR-0043); ноль — умолчание реестра.
+	// ADR-0043); ноль — умолчание реестра, мегабайт. Переполнение проверяется
+	// малым пределом: гонять мегабайт ради одного утверждения незачем.
 	BufferBytes int64
 
 	// Presence — драйвер присутствия. Подменяется случаю, которому нужно
@@ -171,7 +166,7 @@ func newCore(o *tuning) *push.Core {
 		Store:       store,
 		Bus:         memory.NewBus(),
 		Presence:    presence,
-		Hub:         hub.New(hub.Options{Buffer: o.Buffer, BufferBytes: o.BufferBytes, Logger: o.Logger}),
+		Hub:         hub.New(hub.Options{BufferBytes: o.BufferBytes, Logger: o.Logger}),
 		Origin:      "host-1-84213-9f2c7a1b",
 		Limits:      o.Limits,
 		ServerStats: o.ServerStats,

@@ -153,11 +153,8 @@ func TestUnsubscribeStopsDelivery(t *testing.T) {
 		batch(incoming(message("после отписки", 60, privateReceiver(t, chanPrivate))))))
 	require.NoErrorf(t, err, "публикация обязана пройти")
 
-	select {
-	case got := <-sub.Conn.Out():
-		msg := got.Message
-		t.Fatalf("снятая подписка получила сообщение %q", msg.GetBody())
-	case <-time.After(50 * time.Millisecond):
+	if got := awaitOut(sub.Conn, 50*time.Millisecond); got != nil {
+		t.Fatalf("снятая подписка получила сообщение %q", got.Message.GetBody())
 	}
 }
 

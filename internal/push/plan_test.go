@@ -27,7 +27,7 @@ func TestPrepareChecksBatchWithoutTouchingDrivers(t *testing.T) {
 	require.NoErrorf(t, err, "корректный батч обязан проходить проверку")
 
 	assert.Emptyf(t, store.appends(), "проверка батча не обращается к хранилищу")
-	assert.Emptyf(t, conn.Out(), "проверка батча не рассылает сообщений подписчикам")
+	assert.Zerof(t, conn.Queued(), "проверка батча не рассылает сообщений подписчикам")
 
 	_, err = plan.Run(t.Context())
 	require.NoErrorf(t, err, "проверенный план обязан исполняться")

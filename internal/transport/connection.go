@@ -9,7 +9,7 @@ import (
 )
 
 // Connection — соединение реестра глазами транспорта. Реестр в сокет не пишет:
-// он кладёт сообщение в буферизованный канал соединения, а вычитывает его
+// он кладёт сообщение в очередь соединения, а вычитывает её
 // транспорт — long-polling здесь, горутина-писатель WebSocket в ws_writer.go
 // (docs/architecture.md §8, ADR-0005).
 type Connection struct {
@@ -41,7 +41,11 @@ func newConnection(c *hub.Conn, seen func(*pb.OutgoingMessage) bool) *Connection
 func (c *Connection) Next(ctx context.Context) (*protocol.Outgoing, hub.Reason) {
 	for {
 		select {
-		case o := <-c.conn.Out():
+		case <-c.conn.Ready():
+			o := c.conn.Take()
+			if o == nil {
+				continue
+			}
 			c.conn.Release(o)
 			if c.conn.Reason() == hub.ReasonResync {
 				// Готовы и сообщение, и снятие, а select выбрал сообщение:
@@ -103,15 +107,13 @@ func (e closedError) Code() protocol.Code { return e.reason.Code() }
 // pending забирает сообщение, уже лежащее в очереди, не дожидаясь нового.
 func (c *Connection) pending() *protocol.Outgoing {
 	for {
-		select {
-		case o := <-c.conn.Out():
-			c.conn.Release(o)
-			if c.seen(o.Message) {
-				continue
-			}
-			return o
-		default:
+		o := c.conn.Take()
+		if o == nil {
 			return nil
+		}
+		c.conn.Release(o)
+		if !c.seen(o.Message) {
+			return o
 		}
 	}
 }

@@ -373,7 +373,7 @@ func TestWebSocketClosesEvictedConnection(t *testing.T) {
 // сразу и открывает окно; второе ждёт в окне (450 байт — меньше порога); третье
 // (600) переполняет буфер, пока писатель свободен и ждёт конца окна.
 func TestWebSocketClosesOnWriterBufferOverflow(t *testing.T) {
-	h := newWSHarness(t, withBuffer(64, 1000))
+	h := newWSHarness(t, withBuffer(1000))
 	c := h.mustDial(t, wsTarget(t, chanPrivate))
 	h.awaitSubscribed(t, 1)
 	overhead := int(protocol.NewOutgoing(&pb.OutgoingMessage{}).Size())
