@@ -175,7 +175,7 @@ func TestConnectionHandsOutArrivedMessageOnlyWhileRegistered(t *testing.T) {
 
 // Вытесненное лимитом канала соединение отвечает опросу кодом 4029, даже если
 // сообщение успело лечь в его очередь до вытеснения, — как Next: связь занята
-// новым соединением той же пары, а само сообщение сохранено и придёт ему.
+// новым соединением той же пары; легшее в очередь до вытеснения не получит никто.
 func TestConnectionArrivedAfterEvictionIsTooManyConnections(t *testing.T) {
 	h := hub.New(hub.Options{Logger: discardLogger()})
 	pair := []channel.Ref{{Private: mustID(t, chanPrivate), Public: mustID(t, chanPublic), HasPublic: true}}
