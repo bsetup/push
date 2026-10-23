@@ -112,4 +112,34 @@ scenario_bitrix_env() {
     "$(call GET "http://127.0.0.1:8893/bitrix/sub/?CHANNEL_ID=$ids&mid=00000000010000000000000000&revision=19" --max-time 50)" env26
   upgraded "[bitrix-env] апгрейд /bitrix/subws/ портала" "http://127.0.0.1/bitrix/subws/?CHANNEL_ID=$ids&revision=19"
   upgraded "[bitrix-env] апгрейд :8894/bitrix/subws/ (TLS)" "https://127.0.0.1:8894/bitrix/subws/?CHANNEL_ID=$ids&revision=19"
+
+  # X-Forwarded-For за nginx роли (финальная проверка, подозрение П3;
+  # deployment.md §7): s1.conf выставляет заголовок на уровне server, и
+  # /bitrix/rest/ на 80 его наследует — сервер видит настоящий адрес клиента.
+  # location /bitrix/subws/ задаёт свои proxy_set_header и серверные не
+  # наследует, а у 8893/8894 серверных нет вовсе: nginx передаёт заголовок
+  # клиента как есть, и адрес в журнале и ключ ограничителя частоты выбирает
+  # клиент. Клиент — 127.0.0.2 с подложным 203.0.113.7; каждая проверка — на
+  # своём ключе прореживания журнала (v5/rest, v5/sub/websocket, handshake).
+  local spoof=203.0.113.7
+  call POST "http://127.0.0.1/bitrix/rest/?CHANNEL_ID=$priv&token=x26" --interface 127.0.0.2 \
+    -H "X-Forwarded-For: $spoof" --data-binary x >/dev/null
+  seen '"route":"rest"' 127.0.0.2 "[bitrix-env] X-Forwarded-For: /bitrix/rest/ на 80 — адрес клиента из заголовка s1.conf"
+  call GET "http://127.0.0.1/bitrix/subws/?CHANNEL_ID=$ids&token=x26" --interface 127.0.0.2 --max-time 2 \
+    -H "X-Forwarded-For: $spoof" "${ws[@]}" >/dev/null || true
+  seen '"route":"sub/websocket"' "$spoof" "[bitrix-env] X-Forwarded-For: /bitrix/subws/ на 80 — заголовок клиента как есть"
+  call GET "http://127.0.0.1:8893/bitrix/subws/?CHANNEL_ID=$ids" --interface 127.0.0.2 --max-time 2 \
+    -H "X-Forwarded-For: $spoof" -H 'Upgrade: websocket' -H 'Connection: Upgrade' \
+    -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Sec-WebSocket-Version: 99' >/dev/null || true
+  seen '"msg":"апгрейд WebSocket отклонён"' "$spoof" "[bitrix-env] X-Forwarded-For: :8893 — заголовок клиента как есть"
+}
+
+# seen <признак записи> <адрес> <что> — в журнале сервера есть запись с
+# признаком, где клиент — этот адрес.
+seen() {
+  local mark=$1 addr=$2 what=$3 line
+  line=$(docker exec "$c" grep -F "$mark" /tmp/push.log | tail -1)
+  [ -n "$line" ] || fail "$what: записи $mark в журнале сервера нет"
+  grep -qF "\"client\":\"$addr\"" <<<"$line" || fail "$what: клиент не $addr:\n$line"
+  echo "nginx: $what → $addr"
 }

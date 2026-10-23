@@ -756,10 +756,12 @@ Job **nginx** сервисов не объявляет: `test/nginx/run.sh` са
 мобильные 8893/8894 и внутренний 8895 доходят до сервера, `/server-stat/` снаружи нет, обходы
 `..` nginx нормализует сам (путь в `proxy_pass`), `X-Forwarded-For` несёт адрес клиента (запрос с
 `127.0.0.2`), тело сверх `max_payload` отвергает сервер, а не nginx. **bitrix-env** — конфиг роли
-`push-server` bitrix-env (`test/nginx/bitrix-env*.conf`): regex-`location` без пути в
-`proxy_pass` передают сырой путь, и обходы (`/bitrix/pub/../rest/`, `%2e%2e`, `//`) обязан
-отвергнуть сам сервер — `400` с его CORS-заголовком и пустым телом
-([ADR-0033](adr/0033-canonical-request-target.md)). `BSPUSH_NGINX_BINARY` подставляет готовый бинарь
+`push-server` bitrix-env (`test/nginx/bitrix-env*.conf`, сервер портала на 80 — с серверными
+`proxy_set_header` `s1.conf`): regex-`location` без пути в `proxy_pass` передают сырой путь, и обходы
+(`/bitrix/pub/../rest/`, `%2e%2e`, `//`) обязан отвергнуть сам сервер — `400` с его
+CORS-заголовком и пустым телом ([ADR-0033](adr/0033-canonical-request-target.md)); `X-Forwarded-For`
+клиента с подложным адресом: `/bitrix/rest/` на 80 наследует заголовок `s1.conf` — сервер видит
+настоящий адрес, а `/bitrix/subws/` и 8893 передают заголовок клиента как есть (`deployment.md` §7). `BSPUSH_NGINX_BINARY` подставляет готовый бинарь
 вместо сборки — так тот же сценарий показывает обход на старом коде. Без Docker правила §5 сверяет
 `build/package.TestDeploymentNginxBlocksKeepTheTrustBoundary` в `make audit`.
 

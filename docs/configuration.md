@@ -67,8 +67,12 @@ WebSocket-сообщений — 400 мс; пол для кодов закрыт
 # в памяти процесса. Подходит для одиночного портала без развёрнутой
 # инфраструктуры Redis/СУБД. См. docs/architecture.md, §3.1.
 #
-# Запуск:            bsetup-pushd serve -config standalone.toml
-# Проверка без запуска: bsetup-pushd config -config standalone.toml
+# Запуск: bsetup-pushd serve -config standalone.toml
+# Проверка без запуска на машине с пакетом, когда пресет скопирован на место
+# conffile, — с окружением и пользователем юнита (ключ подписи может жить в
+# /etc/default/bsetup-pushd; docs/deployment.md §8.4):
+# systemd-run --pipe --wait --quiet -p User=bsetup-pushd \
+#   -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 
 [server]
 mode = "standalone"
@@ -176,8 +180,12 @@ pprof_enabled = false
 # Bus и Presence — меняется только Store и добавляются узлы. См.
 # docs/architecture.md, §3.1.
 #
-# Запуск:            bsetup-pushd serve -config single.toml
-# Проверка без запуска: bsetup-pushd config -config single.toml
+# Запуск: bsetup-pushd serve -config single.toml
+# Проверка без запуска на машине с пакетом, когда пресет скопирован на место
+# conffile, — с окружением и пользователем юнита (ключ подписи может жить в
+# /etc/default/bsetup-pushd; docs/deployment.md §8.4):
+# systemd-run --pipe --wait --quiet -p User=bsetup-pushd \
+#   -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 
 [server]
 mode = "single"
