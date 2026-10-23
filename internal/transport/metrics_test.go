@@ -24,6 +24,26 @@ type metricsSpy struct {
 	websocket  []string
 	unparsable []string
 	refused    []refusal
+	input      []string
+}
+
+func (m *metricsSpy) ClientInputRejected(reason string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.input = append(m.input, reason)
+}
+
+// inputRejections — сколько раз вход клиента отвергнут по причине reason.
+func (m *metricsSpy) inputRejections(reason string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, r := range m.input {
+		if r == reason {
+			n++
+		}
+	}
+	return n
 }
 
 // refusal — отказ доверенной публикации глазами метрики.

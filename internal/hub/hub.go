@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"bsetup-push/internal/channel"
+	"bsetup-push/internal/logrepeat"
 )
 
 // shardCount — число шардов реестра. Идентификаторы каналов порождаются как
@@ -32,19 +33,21 @@ type Options struct {
 	Logger      *slog.Logger
 }
 
-// Metrics — наблюдаемость реестра глазами реестра: единственное, о чём он
-// сообщает наружу, — закрытие соединения переполнением буфера писателя
-// (ADR-0005). Интерфейс объявлен здесь, у потребителя (NFR-08); ведёт метрики
-// internal/stats.
+// Metrics — наблюдаемость реестра глазами реестра: о чём он сообщает наружу —
+// закрытие соединения переполнением буфера писателя (ADR-0005) и вытеснение
+// лимитом канала (FR-35). Интерфейс объявлен здесь, у потребителя (NFR-08);
+// ведёт метрики internal/stats.
 type Metrics interface {
 	WriterOverflow()
+	ConnectionEvicted()
 }
 
 // nopMetrics — метрики, которых нет: реестр собирается и без них, а
 // разыменование nil на каждой доставке стоило бы дороже пустого вызова.
 type nopMetrics struct{}
 
-func (nopMetrics) WriterOverflow() {}
+func (nopMetrics) WriterOverflow()    {}
+func (nopMetrics) ConnectionEvicted() {}
 
 // Hub — реестр соединений.
 type Hub struct {
@@ -52,6 +55,11 @@ type Hub struct {
 	bufferBytes int64
 	metrics     Metrics
 	log         *slog.Logger
+
+	// repeats прореживает записи о закрытии соединений реестром: и
+	// переполнение, и вытеснение устраивает клиент, и запись на каждое
+	// соединение заливала бы журнал (Ф-В3).
+	repeats *logrepeat.Repeats
 
 	// attachPause и detachPause — швы теста гонки псевдонимов (П4-03): зовутся
 	// вне блокировок между шагом карты псевдонимов и шагом списка соединений
@@ -82,7 +90,8 @@ type shard struct {
 }
 
 func New(o Options) *Hub {
-	h := &Hub{bufferBytes: o.BufferBytes, metrics: o.Metrics, log: o.Logger}
+	h := &Hub{bufferBytes: o.BufferBytes, metrics: o.Metrics, log: o.Logger,
+		repeats: logrepeat.New(logrepeat.DefaultWindow, nil)}
 	if h.bufferBytes <= 0 {
 		h.bufferBytes = defaultBufferBytes
 	}

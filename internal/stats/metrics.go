@@ -32,6 +32,15 @@ const (
 	UnparsableConnect = "connect"
 )
 
+// Значения метки reason у bsetup_push_client_input_rejected_total: вход
+// клиента, отвергнутый с прореженной записью в журнале, — кадр вне
+// binaryMode, /rest/ без публичного канала (4012), неразобранный курсор mid.
+const (
+	InputTextFrame       = "text_frame"
+	InputNoPublicChannel = "no_public_channel"
+	InputCursor          = "cursor"
+)
+
 // Значения метки driver: три порта и источник арендаторов. Последний портом не
 // является, но отказывает так же молча, как и они (NFR-13).
 const (
@@ -71,6 +80,8 @@ type Metrics struct {
 	unparsable    *prometheus.CounterVec
 	websocketErrs *prometheus.CounterVec
 	pubRefused    *prometheus.CounterVec
+	inputReject   *prometheus.CounterVec
+	evicted       prometheus.Counter
 }
 
 // NewMetrics собирает реестр процесса. Реестр собственный, а не
@@ -149,12 +160,20 @@ func NewMetrics() *Metrics {
 			Name: "bsetup_push_publish_rejected_total",
 			Help: "Публикации доверенного маршрута pub, отвергнутые прикладным кодом, по арендатору и коду.",
 		}, []string{"tenant", "code"}),
+		inputReject: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "bsetup_push_client_input_rejected_total",
+			Help: "Вход клиента, отвергнутый с прореженной записью в журнале, по причине.",
+		}, []string{"reason"}),
+		evicted: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "bsetup_push_connections_evicted_total",
+			Help: "Соединений вытеснено лимитом max_conn_per_channel (4029).",
+		}),
 	}
 
 	m.registry.MustRegister(
 		m.connections, m.published, m.publishQueue, m.busQueue, m.catchUpTrim, m.delivered, m.storeOp, m.overflow,
 		m.busBreaks, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
-		m.targetReject, m.unparsable, m.websocketErrs, m.pubRefused,
+		m.targetReject, m.unparsable, m.websocketErrs, m.pubRefused, m.inputReject, m.evicted,
 		// Горутины, память и файловые дескрипторы процесса. Свой реестр их не
 		// отдаёт, пока коллекторы не заведены явно, а держателю десяти тысяч
 		// соединений (NFR-23) они нужнее прикладных счётчиков.
@@ -190,6 +209,10 @@ func (m *Metrics) declareKnownLabels() {
 	for _, reason := range []string{UnparsableMethod, UnparsableTarget, UnparsableConnect} {
 		m.unparsable.WithLabelValues(reason)
 	}
+	for _, reason := range []string{InputTextFrame, InputNoPublicChannel, InputCursor} {
+		m.inputReject.WithLabelValues(reason)
+	}
+	m.evicted.Add(0)
 }
 
 // Handler — обработчик /metrics. Реестр наружу не отдаётся: единственное, что с

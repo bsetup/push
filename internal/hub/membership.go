@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"slices"
 
@@ -119,11 +120,21 @@ func (h *Hub) drop(c *Conn, r Reason) {
 	// Соединение закрыто не по воле клиента — молчать об этом нельзя (NFR-13).
 	// Прикладной код называется, только когда он есть (4029): у
 	// переполнения его нет, и код закрытия транспорта выбирает транспорт.
-	attrs := []any{slog.String("tenant", c.tenant), slog.String("reason", r.String())}
+	//
+	// И переполнение, и вытеснение устраивает клиент: перестав читать или
+	// открыв больше соединений своего канала, чем max_conn_per_channel.
+	// Журнал получает одну запись на окно по причине и арендатору, метрика —
+	// каждое событие (Ф-В3); debug вместо прореживания спрятал бы от
+	// эксплуатанта сам факт, что лимит канала достигнут.
+	if r == ReasonEvicted {
+		h.metrics.ConnectionEvicted()
+	}
+	attrs := []slog.Attr{slog.String("tenant", c.tenant), slog.String("reason", r.String())}
 	if code := r.Code(); code != 0 {
 		attrs = append(attrs, slog.Int("code", int(code)))
 	}
-	h.log.Warn("соединение закрыто реестром", attrs...)
+	h.repeats.Log(context.Background(), h.log, slog.LevelWarn, fmt.Sprintf("drop/%d/%s", r, c.tenant),
+		"соединение закрыто реестром", attrs...)
 }
 
 // detach снимает соединение с одного приватного канала, а вместе с членством —

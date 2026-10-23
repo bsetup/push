@@ -1,6 +1,9 @@
 package hub
 
 import (
+	"fmt"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -9,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"bsetup-push/internal/channel"
+	"bsetup-push/internal/logrepeat"
 	"bsetup-push/internal/protocol"
 )
 
@@ -67,14 +71,27 @@ func TestBufferOverflowIsCounted(t *testing.T) {
 // countingMetrics — счётчик случая: реестр обязан сообщать о переполнении
 // наружу, а не хранить его в себе.
 type countingMetrics struct {
-	mu    sync.Mutex
-	count int
+	mu      sync.Mutex
+	count   int
+	evicted int
 }
 
 func (m *countingMetrics) WriterOverflow() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.count++
+}
+
+func (m *countingMetrics) ConnectionEvicted() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.evicted++
+}
+
+func (m *countingMetrics) evictions() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.evicted
 }
 
 func (m *countingMetrics) overflows() int {
@@ -167,4 +184,31 @@ func TestRegistryUnderConcurrentPublishAndSubscribe(t *testing.T) {
 
 	assert.Zerof(t, h.Channels(),
 		"после снятия всех соединений реестр обязан остаться пустым, без осиротевших записей")
+}
+
+// Вытеснение лимитом канала устраивает клиент — любой пользователь портала
+// может открыть сколько угодно соединений своего канала, — и запись на каждое
+// заливала бы журнал так же, как недоверенный вход транспорта (Ф-В3): одна
+// запись на окно по причине и арендатору, следующая называет пропущенные,
+// метрика считает каждое вытеснение.
+func TestEvictionsAreThinnedButEachIsCounted(t *testing.T) {
+	var out strings.Builder
+	m := &countingMetrics{}
+	h := New(Options{Metrics: m, Logger: slog.New(slog.NewTextHandler(&out, nil))})
+	now := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
+	h.repeats = logrepeat.New(logrepeat.DefaultWindow, func() time.Time { return now })
+	pair := []channel.Ref{pairRef(t, privA, pubA)}
+
+	const connections = 20
+	for range connections {
+		h.Add(tenantA, pair, 1)
+	}
+	assert.Equalf(t, connections-1, m.evictions(), "метрика считает каждое вытеснение")
+	assert.Equalf(t, 1, strings.Count(out.String(), "соединение закрыто реестром"),
+		"%d вытеснений подряд — одна запись на окно: %s", connections-1, out.String())
+
+	now = now.Add(logrepeat.DefaultWindow)
+	h.Add(tenantA, pair, 1)
+	assert.Containsf(t, out.String(), fmt.Sprintf("suppressed=%d", connections-2),
+		"запись следующего окна называет пропущенные: %s", out.String())
 }

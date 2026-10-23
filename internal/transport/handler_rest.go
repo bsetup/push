@@ -26,7 +26,7 @@ import (
 // обвязка, — а тело без объявленной длины у соединения без публичного канала
 // теперь получает 4012, не будучи прочитанным.
 func (s *Server) handleCommands(w http.ResponseWriter, rq *request) error {
-	sender, err := senderOf(rq)
+	sender, err := s.senderOf(rq)
 	if err != nil {
 		return err
 	}
@@ -137,7 +137,7 @@ func publishFailed(log *slog.Logger, err error) {
 // (docs/compatibility.md §5.2). Сюда же сходится всякая беда с CHANNEL_ID:
 // список, не прошедший грамматику или подпись, отбрасывается целиком (FR-03), и
 // публичного канала после этого всё равно нет (§3.5).
-func senderOf(rq *request) (channel.ID, error) {
+func (s *Server) senderOf(rq *request) (channel.ID, error) {
 	if rq.trust == push.Trusted {
 		return channel.ID{}, nil
 	}
@@ -154,6 +154,10 @@ func senderOf(rq *request) (channel.ID, error) {
 	// debug: без этой записи 4012 не оставил бы в журнале ни следа (NFR-13).
 	// Идентификаторы каналов в неё не идут — знание приватного id равно праву
 	// читать канал (NFR-22), и ParseChannelID их в текст ошибки не кладёт.
-	rq.log.Warn("публичный канал соединения не определён", slog.Any("error", err))
+	// Маршрут открыт наружу и подписи не требует: журнал получает одну запись
+	// на окно по арендатору, метрика — каждый отказ (Ф-В3).
+	s.metrics.ClientInputRejected(InputNoPublicChannel)
+	s.repeats.Log(rq.http.Context(), rq.log, slog.LevelWarn, "rest-4012/"+rq.tenant.ID,
+		"публичный канал соединения не определён", slog.Any("error", err))
 	return channel.ID{}, fmt.Errorf("%w: %v", push.ErrPublicChannelRequired, err)
 }

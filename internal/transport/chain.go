@@ -246,6 +246,14 @@ func failCode(log *slog.Logger, err error) protocol.Code {
 	// уходит с пустым телом по тому же правилу, по которому его отдаёт
 	// getStatusText оригинала при неизвестной причине (FR-25). В кадре закрытия
 	// тот же код становится 1000: значения ниже 1000 там недопустимы (FR-18).
+	if errors.Is(err, push.ErrNotExecuted) {
+		// Отказ исполнения публикации ядро уже записало — одной записью на
+		// окно по арендатору (П6-12); смешанный батч /rest/ и кадра WebSocket
+		// повторяет его здесь только на debug, как и путь подтверждения
+		// приёма (publishFailed, Ф-П1).
+		log.Debug("запрос не обслужен", slog.Any("error", err))
+		return protocol.Code(http.StatusInternalServerError)
+	}
 	log.Error("запрос не обслужен", slog.Any("error", err))
 	return protocol.Code(http.StatusInternalServerError)
 }

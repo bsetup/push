@@ -167,7 +167,7 @@ func (w *wsSession) serve() {
 	sub, err := w.srv.core.Subscribe(ctx, push.SubscribeRequest{
 		Tenant: w.rq.tenant,
 		Refs:   refs,
-		Cursor: parseCursor(searchParams(w.rq.http).Get(paramMessageID), w.rq.log),
+		Cursor: w.srv.parseCursor(w.rq, searchParams(w.rq.http).Get(paramMessageID), TransportWebSocket),
 	})
 	if err != nil {
 		w.fail(err)

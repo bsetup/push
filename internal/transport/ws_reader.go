@@ -45,8 +45,12 @@ func (w *wsSession) read(ctx context.Context) {
 			// Вне binaryMode обработчик входящих кадров оригинал не подключает
 			// вовсе (websocket.js:23-26): соединение работает только на приём.
 			// Молча выбрасывать кадр всё же нельзя — портал, приславший его,
-			// иначе не узнает о рассинхроне настройки (NFR-13).
-			w.rq.log.Warn("кадр клиента вне binaryMode не обрабатывается",
+			// иначе не узнает о рассинхроне настройки (NFR-13). Кадры шлёт
+			// клиент, и потоком: журнал получает одну запись на окно по
+			// арендатору, метрика — каждый кадр (Ф-В3).
+			w.srv.metrics.ClientInputRejected(InputTextFrame)
+			w.srv.repeats.Log(ctx, w.rq.log, slog.LevelWarn, "text-frame/"+w.rq.tenant.ID,
+				"кадр клиента вне binaryMode не обрабатывается",
 				slog.Int("type", int(typ)), slog.Int("bytes", len(data)))
 			continue
 		}

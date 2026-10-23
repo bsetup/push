@@ -53,6 +53,14 @@ func (m *Metrics) PublicationRefused(tenant string, code int) {
 	m.pubRefused.WithLabelValues(tenant, strconv.Itoa(code)).Inc()
 }
 
+// ClientInputRejected считает вход клиента, отвергнутый с прореженной записью
+// в журнале: запись — одна на окно, а событие — каждое (NFR-13, NFR-14).
+func (m *Metrics) ClientInputRejected(reason string) { m.inputReject.WithLabelValues(reason).Inc() }
+
+// ConnectionEvicted считает соединения, вытесненные лимитом
+// max_conn_per_channel (FR-35): запись об этом прореживается по арендатору.
+func (m *Metrics) ConnectionEvicted() { m.evicted.Inc() }
+
 // WebSocketFailed считает отказы WebSocket-соединения по операциям: апгрейд,
 // запись кадра, отправка кадра закрытия, сборка ответа.
 func (m *Metrics) WebSocketFailed(op string) { m.websocketErrs.WithLabelValues(op).Inc() }

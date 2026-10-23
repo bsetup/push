@@ -24,9 +24,12 @@ func TestMetricLabelValuesAgreeAcrossPackages(t *testing.T) {
 		{stats.UnparsableMethod, transport.UnparsableMethod},
 		{stats.UnparsableTarget, transport.UnparsableTarget},
 		{stats.UnparsableConnect, transport.UnparsableConnect},
+		{stats.InputTextFrame, transport.InputTextFrame},
+		{stats.InputNoPublicChannel, transport.InputNoPublicChannel},
+		{stats.InputCursor, transport.InputCursor},
 	} {
 		assert.Equalf(t, pair.inStats, pair.inTransport,
-			"причина отказа разборщика %q обязана совпадать в stats и transport", pair.inStats)
+			"метка %q обязана совпадать в stats и transport", pair.inStats)
 	}
 
 	for _, pair := range []struct{ inStats, inPush string }{

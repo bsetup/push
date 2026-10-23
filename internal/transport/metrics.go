@@ -21,6 +21,20 @@ const (
 	wsOpTooBig  = "too_big"
 )
 
+// Значения метки reason у счётчика входа клиента, отвергнутого без кода в
+// ответе или без ответа вовсе, — ряда bsetup_push_client_input_rejected_total
+// (docs/deployment.md §8.1). Запись о таком отказе прореживается, и каждое
+// событие видно только здесь. Строки повторяют константы internal/stats,
+// совпадение держит тест проводки в internal/app.
+const (
+	// InputTextFrame — кадр клиента вне binaryMode: не обрабатывается.
+	InputTextFrame = "text_frame"
+	// InputNoPublicChannel — /rest/ без публичного канала соединения (4012).
+	InputNoPublicChannel = "no_public_channel"
+	// InputCursor — курсор mid не разобран: подписка обслуживается без него.
+	InputCursor = "cursor"
+)
+
 // Metrics — наблюдаемость транспорта глазами транспорта. Отдельный интерфейс от
 // Counters, хотя часть событий у них общая: Counters ведут суточную выдачу
 // /server-stat/ — внешний контракт, — а Metrics эксплуатационные ряды, и
@@ -55,6 +69,10 @@ type Metrics interface {
 	// отвергнутую прикладным кодом (4010, 4013–4021): у портала это потеря
 	// сообщения, о которой PHP не узнает (NFR-13).
 	PublicationRefused(tenant string, code int)
+
+	// ClientInputRejected считает вход клиента, отвергнутый с прореженной
+	// записью в журнале, по причине — одному из значений Input*.
+	ClientInputRejected(reason string)
 }
 
 // nopMetrics — метрики, которых нет: транспорт собирается и без них, а
@@ -69,3 +87,4 @@ func (nopMetrics) TargetRejected()                {}
 func (nopMetrics) RequestUnparsable(string)       {}
 func (nopMetrics) WebSocketFailed(string)         {}
 func (nopMetrics) PublicationRefused(string, int) {}
+func (nopMetrics) ClientInputRejected(string)     {}

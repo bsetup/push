@@ -1,7 +1,6 @@
 package transport
 
 import (
-	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -165,8 +164,6 @@ func FuzzQueryDecisions(f *testing.F) {
 	if err != nil {
 		f.Fatalf("конструктор Verifier: %v", err)
 	}
-	discard := slog.New(slog.DiscardHandler)
-
 	f.Fuzz(func(t *testing.T, q string) {
 		for _, c := range []byte(q) {
 			if c <= 0x20 || c >= 0x7f {
@@ -187,7 +184,7 @@ func FuzzQueryDecisions(f *testing.F) {
 
 		jsMid, ok := whatwgGet(target, "mid")
 		jsHas := ok && fuzzMidRe.MatchString(jsMid)
-		cursor := parseCursor(params.Get(paramMessageID), discard)
+		cursor, _ := cursorOf(params.Get(paramMessageID))
 		if jsHas != (cursor != nil) {
 			t.Fatalf("наличие курсора расходится: у нас %v (%q), у оригинала %v (%q), query %q",
 				cursor != nil, params.Get(paramMessageID), jsHas, jsMid, q)

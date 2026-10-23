@@ -48,7 +48,7 @@ add('X21-pub-private-as-public', [[X+'handler_pub.go', 'out = append(out, &pb.Re
 add('X22-pub-drop-public', [[X+'handler_pub.go', '		if ref.HasPublic {\n			out = append(out, &pb.Receiver{Id: ref.Public.Bytes()})\n		}\n', '']])
 add('X23-expiry-overflow-boundary', [[X+'handler_pub.go', 'if value > (math.MaxUint32-digit)/10 {', 'if value >= (math.MaxUint32-digit)/10 {']])
 add('X24-sub-no-unsubscribe', [[X+'handler_sub.go', '	defer s.core.Unsubscribe(sub.Conn)\n', '	_ = sub.Conn\n']])
-add('X25-cursor-garbage-is-zero-cursor', [[X+'handler_sub.go', '		log.Warn("курсор докачки не разобран, запрос обслуживается как подписка без курсора",\n			slog.Any("error", err))\n		return nil', '		log.Warn("курсор докачки не разобран, запрос обслуживается как подписка без курсора",\n			slog.Any("error", err))\n		return &protocol.MessageID{}']])
+add('X25-cursor-garbage-is-zero-cursor', [[X+'handler_sub.go', '			slog.String("transport", transport), slog.String("cursor", cursor), slog.Int("length", len(raw)))\n		return nil', '			slog.String("transport", transport), slog.String("cursor", cursor), slog.Int("length", len(raw)))\n		return &protocol.MessageID{}']])
 add('X26-pub-ack-after-publish', [[X+'handler_pub.go', '\tackReceipt(w, rq.log)\n\n', ''], [X+'handler_pub.go', '\tif err := s.publish(rq, nodeString(body), !protocol.ValidLegacyBody(body)); err != nil &&\n\t\t!s.publicationRefused(rq.http, rq.log, rq.tenant, rq.client, err) {\n\t\tpublishFailed(rq.log, err)\n\t}\n\treturn nil', '\tif err := s.publish(rq, nodeString(body), !protocol.ValidLegacyBody(body)); err != nil &&\n\t\t!s.publicationRefused(rq.http, rq.log, rq.tenant, rq.client, err) {\n\t\tpublishFailed(rq.log, err)\n\t}\n\tackReceipt(w, rq.log)\n\treturn nil']])
 add('X27-pub-context-cancellable', [[X+'handler_pub.go', 'ctx := context.WithoutCancel(rq.http.Context())', 'ctx := context.Context(rq.http.Context())']])
 # X28 до шага 24 был неприменимым по смыслу: подмена давала тот же код
@@ -69,7 +69,7 @@ add('X37-handshake-any-method', [[X+'handshake.go', '	case r.Method != http.Meth
 add('X38-handshake-any-protocol', [[X+'handshake.go', '	case !upgradesToWebSocket(r):', '	case false:']])
 add('X39-query-go-semantics', [[X+'nodetext.go', '	parts := strings.SplitN(target(r), "?", 3)\n', '	if true {\n		return r.URL.Query()\n	}\n	parts := strings.SplitN(target(r), "?", 3)\n']])
 add('X40-expiry-nbsp-not-space', [[X+'handler_pub.go', "	for raw != \"\" && (raw[0] == 0xa0 || raw[0] == ' ' || raw[0] == '\\t') {", "	for raw != \"\" && raw[0] == 0xa0 && false {"]])
-add('X41-zero-cursor-is-absent', [[X+'handler_sub.go', '	return &id\n}', '	if id.IsZero() {\n		return nil\n	}\n	return &id\n}']])
+add('X41-zero-cursor-is-absent', [[X+'handler_sub.go', '	return &id, nil\n}', '	if id.IsZero() {\n		return nil, nil\n	}\n	return &id, nil\n}']])
 add('X42-ws-4012-after-decode', [[X+'ws_reader.go', '	if w.rq.trust == push.Untrusted && w.sender.IsZero() {', '	if false {']])
 # Круг исправлений 1 шага 24: метрика и CONNECT сторожа разборщика, ключ и
 # версия рукопожатия в порядке ws, «%» с одной hex-цифрой (мутант M04
@@ -92,3 +92,8 @@ add('X52-handshake-any-subprotocol', [[X+'handshake.go', '	if _, ok := firstSubp
 add('X53-subprotocol-not-echoed', [[X+'handler_ws.go', '		Subprotocols: offered(rq.http),', '		Subprotocols: nil,']])
 add('X54-version-not-normalized', [[X+'handler_ws.go', '	if joinedHeader(r, "Sec-WebSocket-Version") == "13" && r.ProtoAtLeast(1, 1) {', '	if true {']])
 add('X55-subprotocol-duplicates-allowed', [[X+'handshake.go', '		if seen[p] {\n			return false\n		}\n', '']])
+# Финальная проверка: прореживание недоверенных путей (Ф-В3) и отказ исполнения
+# смешанного батча — без второй записи error (Ф-П1).
+add('X56-not-executed-logged-twice', [[X+'chain.go', '	if errors.Is(err, push.ErrNotExecuted) {\n		// Отказ исполнения', '	if false {\n		// Отказ исполнения']])
+add('X57-cursor-quoted-whole', [[X+'handler_sub.go', '		if len(cursor) > maxLoggedPath {', '		if false {']])
+add('X58-text-frame-not-counted', [[X+'ws_reader.go', '			w.srv.metrics.ClientInputRejected(InputTextFrame)\n', '']])

@@ -31,7 +31,7 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 		return err
 	}
 
-	cursor := parseCursor(query.Get(paramMessageID), rq.log)
+	cursor := s.parseCursor(rq, query.Get(paramMessageID), TransportPolling)
 
 	sub, err := s.core.Subscribe(rq.http.Context(), push.SubscribeRequest{
 		Tenant: rq.tenant, Refs: refs, Cursor: cursor,
@@ -244,17 +244,39 @@ func setLastMessageID(h http.Header, id protocol.MessageID) {
 // long-poll «нового клиента», отдельного кода 4xxx для этого случая нет
 // (docs/compatibility.md §2.1). Двадцать шесть нулей грамматику проходят и
 // курсором остаются (аудит П2-07).
-func parseCursor(raw string, log *slog.Logger) *protocol.MessageID {
-	if raw == "" {
+//
+// Запись о неразобранном курсоре — одна на окно по арендатору и транспорту,
+// метрика — каждый (Ф-В3); значение в неё идёт обрезанным по тому же правилу,
+// что путь в отказах роутера: курсор — часть query любой длины до предела
+// заголовков, и ошибка разбора, цитирующая его целиком через %q, давала
+// запись в мегабайты.
+func (s *Server) parseCursor(rq *request, raw, transport string) *protocol.MessageID {
+	id, err := cursorOf(raw)
+	if err != nil {
+		cursor := raw
+		if len(cursor) > maxLoggedPath {
+			cursor = cursor[:maxLoggedPath]
+		}
+		s.metrics.ClientInputRejected(InputCursor)
+		s.repeats.Log(rq.http.Context(), rq.log, slog.LevelWarn, "cursor/"+rq.tenant.ID+"/"+transport,
+			"курсор докачки не разобран, запрос обслуживается как подписка без курсора",
+			slog.String("transport", transport), slog.String("cursor", cursor), slog.Int("length", len(raw)))
 		return nil
+	}
+	return id
+}
+
+// cursorOf — курсор докачки из значения query: nil без ошибки — курсора нет,
+// ошибка — значение не прошло грамматику ^[0-9]{26}$.
+func cursorOf(raw string) (*protocol.MessageID, error) {
+	if raw == "" {
+		return nil, nil
 	}
 	id, err := protocol.ParseMessageID(raw)
 	if err != nil {
-		log.Warn("курсор докачки не разобран, запрос обслуживается как подписка без курсора",
-			slog.Any("error", err))
-		return nil
+		return nil, err
 	}
-	return &id
+	return &id, nil
 }
 
 // writePreflight — ответ CORS-preflight маршрута подписки (FR-19,
