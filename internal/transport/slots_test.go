@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -41,9 +42,10 @@ func withSlots(process, addr int) func(*tuning) {
 // место он отдаёт только уходом клиента.
 func longPoll(o *tuning) { o.PollTimeout = time.Minute }
 
-// fromAddr — тот же запрос с адреса клиента addr.
+// fromAddr — тот же запрос с адреса клиента addr: IPv4 или IPv6 — пиру
+// IPv6 net/http пишет адрес в квадратных скобках.
 func fromAddr(r *http.Request, addr string) *http.Request {
-	r.RemoteAddr = addr + ":5555"
+	r.RemoteAddr = net.JoinHostPort(addr, "5555")
 	return r
 }
 

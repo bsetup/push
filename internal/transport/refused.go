@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 
+	"bsetup-push/internal/config"
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/push"
 )
@@ -43,6 +45,30 @@ func (s *Server) publicationRefused(rq *request, err error) bool {
 	s.repeats.Log(rq.http.Context(), rq.log, slog.LevelWarn, fmt.Sprintf("pub-refused/%s/%d", id, code),
 		"публикация доверенного маршрута отвергнута",
 		slog.Int("code", int(code)), slog.String("tenant", id), slog.String("mode", mode),
-		slog.String("client", clientKey(rq.client)), slog.Any("error", err))
+		slog.String("client", clientText(rq.client)), slog.Any("error", err))
 	return true
+}
+
+// rateLimited сообщает об отказе ограничителя частоты (ADR-0018, ADR-0058):
+// эксплуатант, включивший rate_limit_*, иначе не узнал бы, срабатывает ли
+// порог, — код 4029 общая точка отображения пишет только на debug (СК-182).
+// Метрика — каждый отказ по классу маршрута, журнал — warn одной записью на
+// окно по арендатору и классу: клиент сверх порога шлёт запросы потоком, и
+// строка на запрос выбирала бы предел journald (NFR-14). Отказ публикации
+// портала (POST /pub/) пишет publicationRefused — со своим счётчиком по коду,
+// — и второй записи об одном отказе нет. Зовут обвязка запроса и читатель
+// кадров команд WebSocket — кадр списывает токен из той же корзины.
+func (s *Server) rateLimited(rq *request, sp spec, err error) {
+	if !errors.Is(err, push.ErrTooManyRequests) {
+		return
+	}
+	class := sp.class.String()
+	s.metrics.RateLimited(class)
+	if sp.name == config.RoutePub && rq.http.Method == http.MethodPost && s.publicationRefused(rq, err) {
+		return
+	}
+	s.repeats.Log(rq.http.Context(), rq.log, slog.LevelWarn, "rate/"+rq.tenant.ID+"/"+class,
+		"запрос отклонён ограничителем частоты",
+		slog.String("route", sp.name), slog.String("class", class),
+		slog.String("tenant", rq.tenant.ID), slog.String("client", clientText(rq.client)))
 }

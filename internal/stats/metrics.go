@@ -6,6 +6,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	"bsetup-push/internal/push"
 )
 
 // Метрики процесса живут здесь же, где суточные счётчики, но общего с ними не
@@ -92,6 +94,7 @@ type Metrics struct {
 	evicted       prometheus.Counter
 	pongSkipped   prometheus.Counter
 	connRefused   *prometheus.CounterVec
+	rateLimited   *prometheus.CounterVec
 }
 
 // NewMetrics собирает реестр процесса. Реестр собственный, а не
@@ -186,13 +189,17 @@ func NewMetrics() *Metrics {
 			Name: "bsetup_push_connections_refused_total",
 			Help: "Подписки, отвергнутые пределом одновременных соединений (4029), по пределу: процесс или адрес (ADR-0056).",
 		}, []string{"limit"}),
+		rateLimited: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "bsetup_push_rate_limited_total",
+			Help: "Запросы и кадры команд WebSocket, отвергнутые ограничителем частоты (4029), по классу маршрута: pub или sub (ADR-0018).",
+		}, []string{"class"}),
 	}
 
 	m.registry.MustRegister(
 		m.connections, m.published, m.publishQueue, m.busQueue, m.catchUpTrim, m.delivered, m.storeOp, m.overflow,
 		m.busBreaks, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
 		m.targetReject, m.unparsable, m.websocketErrs, m.pubRefused, m.inputReject, m.evicted, m.pongSkipped,
-		m.connRefused,
+		m.connRefused, m.rateLimited,
 		// Горутины, память и файловые дескрипторы процесса. Свой реестр их не
 		// отдаёт, пока коллекторы не заведены явно, а держателю десяти тысяч
 		// соединений (NFR-23) они нужнее прикладных счётчиков.
@@ -235,6 +242,9 @@ func (m *Metrics) declareKnownLabels() {
 	m.pongSkipped.Add(0)
 	for _, limit := range []string{LimitProcess, LimitAddr} {
 		m.connRefused.WithLabelValues(limit)
+	}
+	for _, class := range []push.RateClass{push.RatePub, push.RateSub} {
+		m.rateLimited.WithLabelValues(class.String())
 	}
 }
 

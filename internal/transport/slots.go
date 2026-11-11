@@ -216,5 +216,5 @@ func (s *Server) slotRefused(rq *request, transport string, refused *slotError) 
 	s.repeats.Log(rq.http.Context(), rq.log, slog.LevelWarn, "slots/"+refused.limit,
 		"соединение подписки отклонено: заняты все места предела соединений",
 		slog.String("limit", refused.limit), slog.Int("max", refused.size),
-		slog.String("transport", transport), slog.String("client", clientKey(rq.client)))
+		slog.String("transport", transport), slog.String("client", clientText(rq.client)))
 }

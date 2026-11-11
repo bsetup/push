@@ -27,6 +27,21 @@ type metricsSpy struct {
 	input      []string
 	pongs      int
 	slots      []string
+	rate       []string
+}
+
+func (m *metricsSpy) RateLimited(class string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.rate = append(m.rate, class)
+}
+
+// rateLimits — отказы ограничителя частоты по классам маршрута, в порядке
+// событий (СК-182).
+func (m *metricsSpy) rateLimits() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.rate...)
 }
 
 func (m *metricsSpy) ConnectionRefused(limit string) {

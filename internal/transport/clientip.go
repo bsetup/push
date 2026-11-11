@@ -132,3 +132,34 @@ func parseAddr(s string) (netip.Addr, bool) {
 // normalize снимает две формы записи, при которых Contains не сработал бы:
 // IPv4-in-IPv6 (::ffff:10.0.0.1 против сети 10.0.0.0/8) и зону интерфейса.
 func normalize(addr netip.Addr) netip.Addr { return addr.Unmap().WithZone("") }
+
+// clientPrefixIPv6 — длина префикса, которым IPv6-клиент входит в ключ
+// источника: /64 — наименьшая сеть, которую провайдер выдаёт абоненту.
+const clientPrefixIPv6 = 64
+
+// clientKey — источник запроса ключом ограничителя частоты и предела
+// соединений адреса (ADR-0058, «Ключ клиента»; ADR-0056). IPv4 — адрес
+// целиком; IPv6 — его сеть /64: адресов в ней 2^64, и клиент, перебирающий
+// их, иначе получал бы свою корзину и свои места на каждый (СК-28). Адрес
+// приходит из clientAddr уже без отображения IPv4-in-IPv6 (normalize):
+// ::ffff:203.0.113.7 — это IPv4-клиент двухстекового сокета, и ключ у него
+// тот же, что у 203.0.113.7, а не общая на весь IPv4 сеть ::ffff:0:0/64.
+// Неразобранный адрес даёт пустой ключ: одна общая корзина честнее, чем
+// строка «invalid IP», притворяющаяся адресом.
+func clientKey(addr netip.Addr) string {
+	if !addr.Is6() {
+		return clientText(addr)
+	}
+	// Ошибка у Prefix — только у длины вне 0…128.
+	p, _ := addr.Prefix(clientPrefixIPv6)
+	return p.String()
+}
+
+// clientText — адрес источника для журнала: целиком, и у IPv6 тоже — запись
+// называет клиента, а не его корзину. Неразобранный адрес — пустая строка.
+func clientText(addr netip.Addr) string {
+	if !addr.IsValid() {
+		return ""
+	}
+	return addr.String()
+}

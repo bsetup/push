@@ -82,6 +82,11 @@ type Metrics interface {
 	// ConnectionRefused считает подписку, отвергнутую пределом соединений
 	// (4029), по пределу — LimitProcess или LimitAddr (ADR-0056).
 	ConnectionRefused(limit string)
+
+	// RateLimited считает запрос или кадр команды WebSocket, отвергнутый
+	// ограничителем частоты (4029), по классу маршрута — "pub" или "sub",
+	// строке push.RateClass (ADR-0018, ADR-0058).
+	RateLimited(class string)
 }
 
 // nopMetrics — метрики, которых нет: транспорт собирается и без них, а
@@ -99,3 +104,4 @@ func (nopMetrics) PublicationRefused(string, int) {}
 func (nopMetrics) ClientInputRejected(string)     {}
 func (nopMetrics) PongSkipped()                   {}
 func (nopMetrics) ConnectionRefused(string)       {}
+func (nopMetrics) RateLimited(string)             {}

@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"net/url"
 
-	"bsetup-push/internal/config"
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/push"
 	"bsetup-push/internal/tenant"
@@ -125,9 +124,7 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 		}
 		if sp.limited {
 			if err := s.core.Allow(rq.tenant, sp.class, clientKey(rq.client)); err != nil {
-				if sp.name == config.RoutePub && r.Method == http.MethodPost {
-					s.publicationRefused(rq, err)
-				}
+				s.rateLimited(rq, sp, err)
 				s.fail(w, rq.log, err)
 				return
 			}
@@ -204,17 +201,7 @@ func (s *Server) rejectProtocolV5(w http.ResponseWriter, rq *request, sp spec) b
 	// запись на окно по маршруту, метрика — каждый отказ (П3-13).
 	s.metrics.ProtocolV5Rejected()
 	s.repeats.Log(rq.http.Context(), rq.log, slog.LevelWarn, "v5/"+sp.name, "отклонён запрос протокола v5",
-		slog.String("route", sp.name), slog.String("client", clientKey(rq.client)), slog.String("marker", marker))
+		slog.String("route", sp.name), slog.String("client", clientText(rq.client)), slog.String("marker", marker))
 	writeCode(w, protocol.CodeProtocolV5NotSupported)
 	return true
-}
-
-// clientKey — адрес источника в виде ключа ограничителя частоты. Неразобранный
-// адрес даёт пустой ключ: одна общая корзина честнее, чем строка «invalid IP»,
-// притворяющаяся адресом.
-func clientKey(addr netip.Addr) string {
-	if !addr.IsValid() {
-		return ""
-	}
-	return addr.String()
 }

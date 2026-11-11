@@ -71,6 +71,7 @@ func (w *wsSession) command(ctx context.Context, data []byte) bool {
 	// Порядок — как у обвязки запроса: частота раньше публичного канала и
 	// разбора, отказ — общей точкой отображения (4029, NFR-12).
 	if err := w.srv.core.Allow(w.rq.tenant, specRest.class, clientKey(w.rq.client)); err != nil {
+		w.srv.rateLimited(w.rq, specWS, err)
 		w.fail(err)
 		return false
 	}

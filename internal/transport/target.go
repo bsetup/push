@@ -51,7 +51,7 @@ func (s *Server) refuseTarget(w http.ResponseWriter, r *http.Request, reason str
 	ctx := WithRequestID(r.Context(), s.log, newRequestID())
 	s.repeats.Log(ctx, Logger(ctx), slog.LevelWarn, "target", "неканонический путь запроса отклонён",
 		slog.String("method", r.Method), slog.String("path", path), slog.String("reason", reason),
-		slog.String("client", clientKey(clientAddr(r, s.trusted))))
+		slog.String("client", clientText(clientAddr(r, s.trusted))))
 
 	if isWebSocketUpgrade(r) {
 		writeHandshakeRefusal(w, http.StatusBadRequest, http.StatusText(http.StatusBadRequest))
@@ -74,7 +74,7 @@ func (s *Server) refuseHandshake(w http.ResponseWriter, r *http.Request, status 
 	ctx := WithRequestID(r.Context(), s.log, newRequestID())
 	s.repeats.Log(ctx, Logger(ctx), slog.LevelWarn, "handshake", "апгрейд WebSocket отклонён",
 		slog.String("method", r.Method), slog.String("path", path), slog.String("reason", text),
-		slog.String("client", clientKey(clientAddr(r, s.trusted))))
+		slog.String("client", clientText(clientAddr(r, s.trusted))))
 
 	writeHandshakeRefusal(w, status, text)
 }
