@@ -45,7 +45,11 @@ type MessageID [midBytes]byte
 // отказ, который вызывающий отбрасывает (СК-201).
 func ParseMessageID(s string) (MessageID, error) {
 	if len(s) != midDigits {
-		return MessageID{}, fmt.Errorf("идентификатор сообщения — это %d десятичных цифр, получено %d байт", midDigits, len(s))
+		return MessageID{}, fmt.Errorf(
+			"идентификатор сообщения — это %d десятичных цифр, получено %d байт",
+			midDigits,
+			len(s),
+		)
 	}
 	if !isDecimal(s) {
 		return MessageID{}, fmt.Errorf("идентификатор сообщения — это %d десятичных цифр, получено %q", midDigits, s)

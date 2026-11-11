@@ -252,7 +252,12 @@ func (s *fakeStore) partitions() []int {
 	return append([]int(nil), s.parts...)
 }
 
-func (s *fakeStore) Since(_ context.Context, _ string, rcpt []channel.Ref, _ protocol.MessageID) ([]*pb.OutgoingMessage, error) {
+func (s *fakeStore) Since(
+	_ context.Context,
+	_ string,
+	rcpt []channel.Ref,
+	_ protocol.MessageID,
+) ([]*pb.OutgoingMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sinceArgs = rcpt

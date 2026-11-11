@@ -71,7 +71,12 @@ func (c *countingConn) Write(p []byte) (int, error) {
 // самим телом, как это делает urllib стенда, и читает ответ. Тело пишется
 // своей горутиной: сервер, не читающий тела, иначе остановил бы запись
 // теста, а не свою.
-func postOversized(t *testing.T, h http.Handler, target string, limit, extra int) (*http.Response, *countingListener, int) {
+func postOversized(
+	t *testing.T,
+	h http.Handler,
+	target string,
+	limit, extra int,
+) (*http.Response, *countingListener, int) {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(h)
 	cl := &countingListener{Listener: srv.Listener}
@@ -132,7 +137,12 @@ func TestDeclaredOversizeOutranksMissingPublicChannel(t *testing.T) {
 
 	resp, cl, head := postOversized(t, h.handler, restTarget(channelID(t, chanPrivate)), limit, 10)
 
-	assert.Equalf(t, http.StatusRequestEntityTooLarge, resp.StatusCode, "объявленная длина сверх предела — 413 раньше 4012")
+	assert.Equalf(
+		t,
+		http.StatusRequestEntityTooLarge,
+		resp.StatusCode,
+		"объявленная длина сверх предела — 413 раньше 4012",
+	)
 	assert.GreaterOrEqualf(t, cl.readBeforeAnswer(t), int64(head+limit+1), "413 — после limit+1 байт тела")
 }
 

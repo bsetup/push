@@ -15,7 +15,8 @@ const infoSubscribers = "1"
 
 // infoSize — запись одного канала в ответе: идентификатор в hex в шаблоне
 // `{"channel":"…","subscribers":1}` и запятая перед следующей.
-const infoSize = len(`{"channel":"`) + 2*len(channel.ID{}) + len(`","subscribers":`) + len(infoSubscribers) + len(`}`) + len(`,`)
+const infoSize = len(`{"channel":"`) + 2*len(channel.ID{}) + len(`","subscribers":`) +
+	len(infoSubscribers) + len(`}`) + len(`,`)
 
 // EncodeChannelInfos — текстовая форма ответа channelStats: то, чем отвечает
 // GET /pub/ (docs/compatibility.md §1.4). В выборку попадают только каналы,

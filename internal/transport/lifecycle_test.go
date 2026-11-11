@@ -92,7 +92,12 @@ func TestConnectionLifecyclesLeaveNoGoroutines(t *testing.T) {
 		cycle()
 	}
 
-	settled := assert.Eventually(t, func() bool { return runtime.NumGoroutine() <= base+2 }, 10*time.Second, 10*time.Millisecond)
+	settled := assert.Eventually(
+		t,
+		func() bool { return runtime.NumGoroutine() <= base+2 },
+		10*time.Second,
+		10*time.Millisecond,
+	)
 	if !settled {
 		// Сообщение собирается после ожидания: аргументы Eventually
 		// вычисляются до него, и фактического числа горутин в них не было бы.

@@ -38,7 +38,11 @@ func TestStalledBodyIsCutByReadDeadline(t *testing.T) {
 	c, err := net.Dial("tcp", srv.Listener.Addr().String())
 	require.NoErrorf(t, err, "соединение со слушателем")
 	t.Cleanup(func() { _ = c.Close() })
-	_, err = fmt.Fprintf(c, "POST /bitrix/pub/?CHANNEL_ID=%s HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n0123456789", chanPrivate)
+	_, err = fmt.Fprintf(
+		c,
+		"POST /bitrix/pub/?CHANNEL_ID=%s HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n0123456789",
+		chanPrivate,
+	)
 	require.NoErrorf(t, err, "заголовки и начало тела уходят")
 
 	require.NoError(t, c.SetReadDeadline(time.Now().Add(5*time.Second)))
@@ -117,7 +121,12 @@ func TestRestRefusesWithoutPublicChannelBeforeReadingBody(t *testing.T) {
 	resp := h.do(r)
 
 	assert.Equalf(t, http.StatusBadRequest, resp.StatusCode, "без публичного канала — 4012")
-	assert.Equalf(t, protocol.CodePublicChannelIDRequired.StatusText(), bodyText(t, resp), "тело отказа — по таблице кодов")
+	assert.Equalf(
+		t,
+		protocol.CodePublicChannelIDRequired.StatusText(),
+		bodyText(t, resp),
+		"тело отказа — по таблице кодов",
+	)
 	assert.Zerof(t, body.reads.Load(), "тело недоверенного клиента не читается, когда отказ ясен до него")
 }
 
@@ -150,7 +159,12 @@ func TestUnreadBodyDoesNotHoldResponse(t *testing.T) {
 		headers string
 		status  int
 	}{
-		{"4012 без публичного канала", "POST /bitrix/rest/?CHANNEL_ID=" + channelID(t, chanPrivate), "", http.StatusBadRequest},
+		{
+			"4012 без публичного канала",
+			"POST /bitrix/rest/?CHANNEL_ID=" + channelID(t, chanPrivate),
+			"",
+			http.StatusBadRequest,
+		},
 		{"мимо маршрутов", "POST /nowhere/", "", http.StatusNotFound},
 		{"неканонический путь", "POST /bitrix/pub/../rest/", "", http.StatusBadRequest},
 		{"признак протокола v5", "GET /bitrix/sub/?jsonRpc=true", "", http.StatusBadRequest},

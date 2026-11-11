@@ -200,7 +200,10 @@ func TestFailedHistoryReadRemovesRegisteredConnection(t *testing.T) {
 	h := hub.New(hub.Options{})
 	core := newCore(t, Options{Store: store, Hub: h})
 
-	_, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: deliveryRefs(t), Cursor: cursor(t)})
+	_, err := core.Subscribe(
+		t.Context(),
+		SubscribeRequest{Tenant: testTenant(t), Refs: deliveryRefs(t), Cursor: cursor(t)},
+	)
 
 	assert.Equalf(t, protocol.CodeCouldNotGetLastMessages, codeOf(t, err), "нечитаемая история — 4011")
 	assert.Zerof(t, h.Channels(), "отказавшая подписка обязана сняться с реестра")
@@ -232,7 +235,12 @@ type broadcastingStore struct {
 	during func()
 }
 
-func (s *broadcastingStore) Since(context.Context, string, []channel.Ref, protocol.MessageID) ([]*pb.OutgoingMessage, error) {
+func (s *broadcastingStore) Since(
+	context.Context,
+	string,
+	[]channel.Ref,
+	protocol.MessageID,
+) ([]*pb.OutgoingMessage, error) {
 	for _, m := range s.live {
 		s.hub.Broadcast(s.tenant, s.refs, m)
 	}
@@ -271,7 +279,10 @@ func TestMessageBroadcastDuringHistoryReadJoinsBacklog(t *testing.T) {
 			live: []*pb.OutgoingMessage{numbered(t, 3, "m3")}, out: []*pb.OutgoingMessage{numbered(t, 5, "m5")}}
 		core := newCore(t, Options{Store: store, Hub: h})
 
-		sub, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: deliveryRefs(t), Cursor: cursor(t)})
+		sub, err := core.Subscribe(
+			t.Context(),
+			SubscribeRequest{Tenant: testTenant(t), Refs: deliveryRefs(t), Cursor: cursor(t)},
+		)
 		require.NoErrorf(t, err, "прогон %d: подписка с курсором обязана проходить", i)
 
 		require.Equalf(t, []string{"m3", "m5"}, backlogBodies(sub),
@@ -304,11 +315,20 @@ func bodiesOf(msgs []*pb.OutgoingMessage) []string {
 func TestCatchUpOfExactlyLimitLiveMessagesIsWhole(t *testing.T) {
 	h := hub.New(hub.Options{})
 	live := liveRun(t, 1000)
-	store := &broadcastingStore{fakeStore: newFakeStore(), hub: h, tenant: testTenant(t).ID, refs: deliveryRefs(t), live: live}
+	store := &broadcastingStore{
+		fakeStore: newFakeStore(),
+		hub:       h,
+		tenant:    testTenant(t).ID,
+		refs:      deliveryRefs(t),
+		live:      live,
+	}
 	spy := &metricsSpy{}
 	core := newCore(t, Options{Store: store, Hub: h, Metrics: spy})
 
-	sub, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: deliveryRefs(t), Cursor: cursor(t)})
+	sub, err := core.Subscribe(
+		t.Context(),
+		SubscribeRequest{Tenant: testTenant(t), Refs: deliveryRefs(t), Cursor: cursor(t)},
+	)
 	require.NoErrorf(t, err, "тысяча живых за время чтения истории — обычная подписка")
 
 	assertSameSequence(t, bodiesOf(live), backlogBodies(sub), "ровно на пределе докачка собрана целиком")
@@ -330,7 +350,10 @@ func TestCatchUpBeyondLimitIsTrimmedToCollectedPrefix(t *testing.T) {
 	sink := &logSink{}
 	core := newCore(t, Options{Store: store, Hub: h, Metrics: spy, Logger: sink.logger()})
 
-	sub, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: deliveryRefs(t), Cursor: cursor(t)})
+	sub, err := core.Subscribe(
+		t.Context(),
+		SubscribeRequest{Tenant: testTenant(t), Refs: deliveryRefs(t), Cursor: cursor(t)},
+	)
 	require.NoErrorf(t, err, "тысяча одно живое — не повод отказывать: ответить префиксом есть чем")
 	t.Cleanup(func() { core.Unsubscribe(sub.Conn) })
 
@@ -357,7 +380,10 @@ func TestCatchUpWithOverflowedConnectionIsTrimmedToCollectedPrefix(t *testing.T)
 	spy := &metricsSpy{}
 	core := newCore(t, Options{Store: store, Hub: h, Metrics: spy})
 
-	sub, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: deliveryRefs(t), Cursor: cursor(t)})
+	sub, err := core.Subscribe(
+		t.Context(),
+		SubscribeRequest{Tenant: testTenant(t), Refs: deliveryRefs(t), Cursor: cursor(t)},
+	)
 	require.NoErrorf(t, err, "переполнение во время чтения истории — не повод отказывать")
 
 	got := backlogBodies(sub)
@@ -458,8 +484,16 @@ func assertSameSequence(t *testing.T, want, got []string, what string) {
 	for i := range min(len(want), len(got)) {
 		if want[i] != got[i] {
 			lo, hi := max(0, i-2), min(len(want), len(got), i+3)
-			t.Errorf("%s: первое расхождение на позиции %d из %d: ожидалось %q, получено %q (окрестность: ожидалось %v, получено %v)",
-				what, i, len(want), want[i], got[i], want[lo:hi], got[lo:hi])
+			t.Errorf(
+				"%s: первое расхождение на позиции %d из %d: ожидалось %q, получено %q (окрестность: ожидалось %v, получено %v)",
+				what,
+				i,
+				len(want),
+				want[i],
+				got[i],
+				want[lo:hi],
+				got[lo:hi],
+			)
 			return
 		}
 	}

@@ -120,8 +120,9 @@ type wsSession struct {
 	sender channel.ID
 
 	// writes — контекст записей писателя (write): отмену сессии не слушает,
-	// отменяется переполнением буфера.
-	writes context.Context //nolint:containedctx // ADR-0043: контекст жизни записей писателя, отмену сессии не слушает; параметром поведение не сохранить (СК-142)
+	// отменяется переполнением буфера. Параметром поведение не сохранить, поэтому
+	// поле (ADR-0043, СК-142).
+	writes context.Context //nolint:containedctx // ADR-0043, СК-142
 
 	// backlog — докачка до её отправки писателем (takeBacklog).
 	backlog []*pb.OutgoingMessage

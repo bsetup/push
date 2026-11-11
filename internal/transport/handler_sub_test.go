@@ -182,7 +182,12 @@ func TestSubscribeTimeoutCarriesRealLastMessageID(t *testing.T) {
 	resp := h.do(get(t, subscribeTarget(t, chanPrivate)))
 	defer func() { require.NoError(t, resp.Body.Close()) }()
 
-	assert.Equalf(t, http.StatusNotModified, resp.StatusCode, "накопленное без курсора не отдаётся: клиент подписался «с нуля»")
+	assert.Equalf(
+		t,
+		http.StatusNotModified,
+		resp.StatusCode,
+		"накопленное без курсора не отдаётся: клиент подписался «с нуля»",
+	)
 	assert.Equalf(t, last.String(), resp.Header.Get("Last-Message-Id"),
 		"по таймауту без курсора отдаётся последний идентификатор канала")
 }

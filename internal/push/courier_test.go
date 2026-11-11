@@ -110,7 +110,14 @@ func TestBusReceivesEnvelopesInMidOrder(t *testing.T) {
 	for i, env := range sent {
 		id, err := protocol.MessageIDFromBytes(env.Message.GetId())
 		require.NoErrorf(t, err, "mid конверта обязан разбираться")
-		require.Positivef(t, id.Compare(last), "конверт %d: mid %s после %s — порядок шины обязан быть порядком mid", i, id, last)
+		require.Positivef(
+			t,
+			id.Compare(last),
+			"конверт %d: mid %s после %s — порядок шины обязан быть порядком mid",
+			i,
+			id,
+			last,
+		)
 		last = id
 	}
 }
@@ -164,7 +171,13 @@ func TestBusQueueIsBoundedByBytes(t *testing.T) {
 	publish(1, "публикация исполняется и при полной очереди шины")
 
 	_, _, _, failures := spy.snapshot()
-	assert.Equalf(t, 1, countOf(failures, "bus/publish"), "байт сверх предела очереди шины — отказ шины, получено %v", failures)
+	assert.Equalf(
+		t,
+		1,
+		countOf(failures, "bus/publish"),
+		"байт сверх предела очереди шины — отказ шины, получено %v",
+		failures,
+	)
 }
 
 // Остановка ждёт и очередь шины — в пределах своего срока: конверт, ещё не

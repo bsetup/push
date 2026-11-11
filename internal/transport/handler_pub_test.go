@@ -610,8 +610,11 @@ func TestBinaryPublishAppliesBatchLimits(t *testing.T) {
 		batch *pb.RequestBatch
 		want  protocol.Code
 	}{
-		"сообщений больше предела":   {batch: repeatedMessages(t, 101), want: protocol.CodeTooManyMessages},
-		"каналов больше предела":     {batch: incomingBatch(outgoing(`{"n":1}`, 60, repeatedReceivers(t, 101)...)), want: protocol.CodeTooManyChannels},
+		"сообщений больше предела": {batch: repeatedMessages(t, 101), want: protocol.CodeTooManyMessages},
+		"каналов больше предела": {
+			batch: incomingBatch(outgoing(`{"n":1}`, 60, repeatedReceivers(t, 101)...)),
+			want:  protocol.CodeTooManyChannels,
+		},
 		"channelStats из 101 канала": {batch: statsBatch(repeatedChannelIDs(t, 101)...), want: protocol.CodeTooManyChannels},
 	}
 

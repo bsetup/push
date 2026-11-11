@@ -50,7 +50,13 @@ func (m *metricsSpy) queueDepth(tenant string) int {
 // очередь не откажет, и отдаёт ожидания принятых и сам отказ. Принятая
 // публикация ждёт исполнения и не возвращается, отвергнутая возвращается
 // сразу — так их и различает: по исходу либо по росту очереди.
-func fillUntilRefused(t *testing.T, core *Core, spy *metricsSpy, attempts int, next func() PublishRequest) ([]<-chan error, error) {
+func fillUntilRefused(
+	t *testing.T,
+	core *Core,
+	spy *metricsSpy,
+	attempts int,
+	next func() PublishRequest,
+) ([]<-chan error, error) {
 	t.Helper()
 	tenantID := testTenant(t).ID
 	var accepted []<-chan error
@@ -238,9 +244,21 @@ func TestConcurrentPublishersOfBothClassesKeepUntrustedWithinQuota(t *testing.T)
 		}
 	}
 	accepted := untrusted - refused[Untrusted]
-	assert.LessOrEqualf(t, accepted, quota,
-		"недоверенным принято не больше половины предела за вычетом первой группы, отвергнуто %d из %d", refused[Untrusted], untrusted)
-	assert.Zerof(t, refused[Trusted], "публикациям портала место остаётся всегда: отвергнуто %d из %d", refused[Trusted], trusted)
+	assert.LessOrEqualf(
+		t,
+		accepted,
+		quota,
+		"недоверенным принято не больше половины предела за вычетом первой группы, отвергнуто %d из %d",
+		refused[Untrusted],
+		untrusted,
+	)
+	assert.Zerof(
+		t,
+		refused[Trusted],
+		"публикациям портала место остаётся всегда: отвергнуто %d из %d",
+		refused[Trusted],
+		trusted,
+	)
 
 	store.open()
 	require.NoErrorf(t, outcome(t, first, 2*time.Second, "первая публикация не исполнилась"),

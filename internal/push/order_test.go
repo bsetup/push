@@ -174,6 +174,8 @@ func TestUntrustedSignedShortIDIsInvalidChannelID(t *testing.T) {
 
 	// channelStats проверяется тем же validateChannels, что и получатели: оригинал
 	// назвал бы такой канал офлайн, у нас тот же 4019 (ADR-0046).
-	_, err = core.Prepare(request(t, Untrusted, batch(channelStats(&pb.ChannelId{Id: short, Signature: rcpt.GetSignature()}))))
+	_, err = core.Prepare(
+		request(t, Untrusted, batch(channelStats(&pb.ChannelId{Id: short, Signature: rcpt.GetSignature()}))),
+	)
 	assert.Equalf(t, protocol.CodeInvalidChannelID, codeOf(t, err), "подписанный короткий канал channelStats — 4019")
 }

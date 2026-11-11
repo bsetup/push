@@ -86,7 +86,11 @@ func TestCodeOfAsksErrorThatKnowsItsOwnCode(t *testing.T) {
 		want Code
 	}{
 		{name: "ошибка как есть", err: codedStubError{code: CodeTooManyChannels}, want: CodeTooManyChannels},
-		{name: "обёрнутая", err: fmt.Errorf("публикация: %w", codedStubError{code: CodeTooManyMessages}), want: CodeTooManyMessages},
+		{
+			name: "обёрнутая",
+			err:  fmt.Errorf("публикация: %w", codedStubError{code: CodeTooManyMessages}),
+			want: CodeTooManyMessages,
+		},
 	}
 
 	for _, tt := range tests {

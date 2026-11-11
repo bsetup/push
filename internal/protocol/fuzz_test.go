@@ -80,7 +80,12 @@ func FuzzMessageIDFromBytes(f *testing.F) {
 			}
 		}
 		if (err == nil) != valid {
-			t.Fatalf("MessageIDFromBytes(%x): ошибка %v, а байты %s", b, err, map[bool]string{true: "годны", false: "негодны"}[valid])
+			t.Fatalf(
+				"MessageIDFromBytes(%x): ошибка %v, а байты %s",
+				b,
+				err,
+				map[bool]string{true: "годны", false: "негодны"}[valid],
+			)
 		}
 		if err != nil {
 			return
@@ -103,7 +108,13 @@ func FuzzNewMessageID(f *testing.F) {
 		id, err := NewMessageID(time.Unix(sec, 0), counter)
 		ok := sec >= 0 && sec <= 9999999999 && counter <= 9999999999999999
 		if (err == nil) != ok {
-			t.Fatalf("NewMessageID(%d, %d): ошибка %v, а части %s", sec, counter, err, map[bool]string{true: "в диапазоне", false: "вне диапазона"}[ok])
+			t.Fatalf(
+				"NewMessageID(%d, %d): ошибка %v, а части %s",
+				sec,
+				counter,
+				err,
+				map[bool]string{true: "в диапазоне", false: "вне диапазона"}[ok],
+			)
 		}
 		if err != nil {
 			return
@@ -162,7 +173,9 @@ func FuzzLegacyRoundTrip(f *testing.F) {
 
 // Разбор легаси-формата не паникует ни на каком вводе.
 func FuzzDecodeLegacy(f *testing.F) {
-	f.Add(`#!NGINXNMS!#{"id":3,"mid":"17858749350000000000000003","channel":"-","tag":"039","time":"Tue, 04 Aug 2026 20:23:10 GMT","text":{"n":1}}#!NGINXNME!#`)
+	f.Add(
+		`#!NGINXNMS!#{"id":3,"mid":"17858749350000000000000003","channel":"-","tag":"039","time":"Tue, 04 Aug 2026 20:23:10 GMT","text":{"n":1}}#!NGINXNME!#`,
+	)
 	f.Add("")
 
 	f.Fuzz(func(_ *testing.T, s string) {

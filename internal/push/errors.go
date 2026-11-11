@@ -62,7 +62,10 @@ var (
 
 	// ErrPrivateChannelNotAllowed — недоверенный адресует приватный канал
 	// (4020, FR-10).
-	ErrPrivateChannelNotAllowed = newError(protocol.CodePrivateChannelNotAllowed, "приватный канал недоступен недоверенному источнику")
+	ErrPrivateChannelNotAllowed = newError(
+		protocol.CodePrivateChannelNotAllowed,
+		"приватный канал недоступен недоверенному источнику",
+	)
 
 	// ErrInvalidChannelSignature — подпись публичного получателя не сошлась
 	// (4021, FR-10).

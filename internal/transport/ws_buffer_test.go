@@ -85,7 +85,13 @@ func TestWindowFlushesEarlyAtHalfBuffer(t *testing.T) {
 	}
 	early := 0
 	for _, f := range frames[1:] {
-		assert.LessOrEqualf(t, len(f.text), 32<<10+1500, "кадр окна не больше половины буфера и одного сообщения: %d байт", len(f.text))
+		assert.LessOrEqualf(
+			t,
+			len(f.text),
+			32<<10+1500,
+			"кадр окна не больше половины буфера и одного сообщения: %d байт",
+			len(f.text),
+		)
 		if f.at < defaultBatchWindow/2 {
 			early++
 		}
@@ -171,7 +177,9 @@ func TestNonJSONBodyIsWarnedOnceAtPublication(t *testing.T) {
 		wsWait, time.Millisecond, "подписки обязаны встать в реестр")
 	h.awaitSubscribed(t, 1)
 
-	resp := h.do(postProto(t, binaryPublishTarget(), incomingBatch(outgoing(`не json`, 0, privateReceiver(t, chanPrivate)))))
+	resp := h.do(
+		postProto(t, binaryPublishTarget(), incomingBatch(outgoing(`не json`, 0, privateReceiver(t, chanPrivate)))),
+	)
 	require.NoError(t, resp.Body.Close())
 	for i, c := range conns {
 		_, data, err := read(t, c)
@@ -222,7 +230,12 @@ func TestCloseFailureClassification(t *testing.T) {
 		assert.Truef(t, peerGone(err), "%v — клиент ушёл сам, это не отказ", err)
 		assert.Falsef(t, timedOut(err), "%v — не истечение срока", err)
 	}
-	for _, err := range []error{os.ErrDeadlineExceeded, context.DeadlineExceeded, fmt.Errorf("i/o: %w", os.ErrDeadlineExceeded)} {
+	expired := []error{
+		os.ErrDeadlineExceeded,
+		context.DeadlineExceeded,
+		fmt.Errorf("i/o: %w", os.ErrDeadlineExceeded),
+	}
+	for _, err := range expired {
 		assert.Truef(t, timedOut(err), "%v — клиент не ответил в срок", err)
 		assert.Falsef(t, peerGone(err), "%v — клиент не уходил", err)
 	}
@@ -291,7 +304,13 @@ func TestFrameEncodingFailureIsLoggedAndCounted(t *testing.T) {
 		&pb.OutgoingMessage{Id: id.Bytes(), Body: "\xff\xfe"})
 
 	_, _, err := read(t, c)
-	assert.Equalf(t, websocket.StatusNormalClosure, websocket.CloseStatus(err), "отказ кодирования закрывает кодом 1000: %v", err)
+	assert.Equalf(
+		t,
+		websocket.StatusNormalClosure,
+		websocket.CloseStatus(err),
+		"отказ кодирования закрывает кодом 1000: %v",
+		err,
+	)
 	require.Eventuallyf(t, func() bool {
 		for _, op := range spy.websocketFailures() {
 			if op == wsOpEncode {

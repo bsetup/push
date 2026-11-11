@@ -45,10 +45,14 @@ func FuzzPrepare(f *testing.F) {
 	priv := fuzzID(f, chanPrivate)
 	seeds := []*pb.RequestBatch{
 		{Requests: []*pb.Request{{Command: &pb.Request_IncomingMessages{IncomingMessages: &pb.IncomingMessagesRequest{
-			Messages: []*pb.IncomingMessage{{Receivers: []*pb.Receiver{{Id: pub, Signature: fuzzSign(pub)}}, Body: "{}", Expiry: 60}},
+			Messages: []*pb.IncomingMessage{
+				{Receivers: []*pb.Receiver{{Id: pub, Signature: fuzzSign(pub)}}, Body: "{}", Expiry: 60},
+			},
 		}}}}},
 		{Requests: []*pb.Request{{Command: &pb.Request_IncomingMessages{IncomingMessages: &pb.IncomingMessagesRequest{
-			Messages: []*pb.IncomingMessage{{Receivers: []*pb.Receiver{{Id: priv, IsPrivate: true, Signature: fuzzSign(priv)}}, Body: "{}"}},
+			Messages: []*pb.IncomingMessage{
+				{Receivers: []*pb.Receiver{{Id: priv, IsPrivate: true, Signature: fuzzSign(priv)}}, Body: "{}"},
+			},
 		}}}}},
 		{Requests: []*pb.Request{{Command: &pb.Request_ChannelStats{ChannelStats: &pb.ChannelStatsRequest{
 			Channels: []*pb.ChannelId{{Id: pub, Signature: fuzzSign(pub)}, {Id: priv, IsPrivate: true}},
@@ -109,7 +113,11 @@ func FuzzPrepare(f *testing.F) {
 						t.Fatalf("пропущено сообщение без получателей")
 					}
 					if len(m.GetReceivers()) > limits.MaxChannelsPerRequest {
-						t.Fatalf("пропущено сообщение с %d получателями при пределе %d", len(m.GetReceivers()), limits.MaxChannelsPerRequest)
+						t.Fatalf(
+							"пропущено сообщение с %d получателями при пределе %d",
+							len(m.GetReceivers()),
+							limits.MaxChannelsPerRequest,
+						)
 					}
 					for _, rc := range m.GetReceivers() {
 						if len(rc.GetId()) != 16 {

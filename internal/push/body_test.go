@@ -65,7 +65,10 @@ func TestPrepareRefusesUntrustedBodyThatIsNotOneJSONValue(t *testing.T) {
 func TestTrustedBodyThatIsNotOneJSONValueIsCountedNotRefused(t *testing.T) {
 	core := newCore(t, Options{})
 	b := batch(
-		incoming(message(forgingBody, 60, privateReceiver(t, chanPrivate)), message(`{"n":1}`, 60, privateReceiver(t, chanPrivate))),
+		incoming(
+			message(forgingBody, 60, privateReceiver(t, chanPrivate)),
+			message(`{"n":1}`, 60, privateReceiver(t, chanPrivate)),
+		),
 		incoming(message("не json", 60, privateReceiver(t, chanPrivate))),
 	)
 
@@ -128,7 +131,11 @@ func TestBodyCheckComesAfterChecksOfOriginal(t *testing.T) {
 func TestBodyCheckDoesNotCopyBody(t *testing.T) {
 	const size = 1 << 20
 	core := newCore(t, Options{})
-	req := request(t, Untrusted, batch(incoming(message(`"`+strings.Repeat("x", size)+`"`, 60, publicReceiver(t, chanPublic)))))
+	req := request(
+		t,
+		Untrusted,
+		batch(incoming(message(`"`+strings.Repeat("x", size)+`"`, 60, publicReceiver(t, chanPublic)))),
+	)
 	_, err := core.Prepare(req)
 	require.NoErrorf(t, err, "тело — одно JSON-значение и обязано приниматься")
 

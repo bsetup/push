@@ -47,7 +47,10 @@ func newResyncStand(t *testing.T) *resyncStand {
 	})
 
 	var err error
-	s.sub, err = s.core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: []channel.Ref{ref(t, chanPrivate)}})
+	s.sub, err = s.core.Subscribe(
+		t.Context(),
+		SubscribeRequest{Tenant: testTenant(t), Refs: []channel.Ref{ref(t, chanPrivate)}},
+	)
 	require.NoErrorf(t, err, "подписка обязана пройти")
 	return s
 }
@@ -329,7 +332,10 @@ func TestRefreshSpanningBreakDoesNotChangeKnowledge(t *testing.T) {
 			release()
 			<-refreshed
 
-			sub, err := s.core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: []channel.Ref{ref(t, chanOther)}})
+			sub, err := s.core.Subscribe(
+				t.Context(),
+				SubscribeRequest{Tenant: testTenant(t), Refs: []channel.Ref{ref(t, chanOther)}},
+			)
 			require.NoErrorf(t, err, "новая подписка обязана пройти")
 			s.sub = sub
 			s.breakBus(t)

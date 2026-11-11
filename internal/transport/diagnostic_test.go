@@ -34,7 +34,9 @@ func TestChunkedPayloadRejectionOfDiagnosticRequestIsNotLogged(t *testing.T) {
 	const diagKey = "диагностический ключ стенда"
 	h := diagHarness(t, diagKey)
 
-	resp := h.do(chunked(post(t, "/bitrix/pub/?CHANNEL_ID="+diagnosticChannel(t, diagKey, chanPrivate), strings.Repeat("x", 65))))
+	resp := h.do(
+		chunked(post(t, "/bitrix/pub/?CHANNEL_ID="+diagnosticChannel(t, diagKey, chanPrivate), strings.Repeat("x", 65))),
+	)
 
 	assert.Equalf(t, http.StatusRequestEntityTooLarge, status(t, resp),
 		"диагностическая пометка отменяет запись в лог, а не сам отказ (FR-20)")

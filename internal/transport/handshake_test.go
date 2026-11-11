@@ -138,7 +138,11 @@ func TestRepeatedUpgradeHeaderIsNotWebSocket(t *testing.T) {
 func TestUpgradeTokenIsFoundAnywhereInConnection(t *testing.T) {
 	h := newFullHarness(t)
 
-	got := exchange(t, h.handler, upgradeRequest(http.MethodGet, wsTarget(t, chanPrivate), "websocket", "keep-alive, Upgrade"))
+	got := exchange(
+		t,
+		h.handler,
+		upgradeRequest(http.MethodGet, wsTarget(t, chanPrivate), "websocket", "keep-alive, Upgrade"),
+	)
 
 	assert.Equalf(t, http.StatusSwitchingProtocols, got.resp.StatusCode,
 		"апгрейд с «keep-alive, Upgrade» на путь WebSocket обязан проходить")
@@ -150,10 +154,19 @@ func TestUpgradeTokenIsFoundAnywhereInConnection(t *testing.T) {
 func TestUpgradeOnListenerWithoutSubIsServedAsPlainRequest(t *testing.T) {
 	h := newHarness(t, []string{config.RoutePub, config.RouteRest, config.RouteStat})
 
-	got := exchange(t, h.handler, upgradeRequest(http.MethodGet, "/bitrix/pub/?CHANNEL_ID="+chanPrivate, "websocket", "Upgrade"))
+	got := exchange(
+		t,
+		h.handler,
+		upgradeRequest(http.MethodGet, "/bitrix/pub/?CHANNEL_ID="+chanPrivate, "websocket", "Upgrade"),
+	)
 
 	assert.Equalf(t, http.StatusOK, got.resp.StatusCode, "запрос с Upgrade обслуживает статистика каналов pub")
-	assert.Equalf(t, "*", got.resp.Header.Get("Access-Control-Allow-Origin"), "это обычный ответ маршрута, а не отказ рукопожатия")
+	assert.Equalf(
+		t,
+		"*",
+		got.resp.Header.Get("Access-Control-Allow-Origin"),
+		"это обычный ответ маршрута, а не отказ рукопожатия",
+	)
 }
 
 // Отказ рукопожатия виден эксплуатанту: счётчик отказов WebSocket на стадии

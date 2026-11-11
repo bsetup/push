@@ -101,7 +101,7 @@ type handlerFunc func(w http.ResponseWriter, rq *request) error
 //  8. обработчик.
 func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := WithRequestID(r.Context(), s.log, newRequestID())
+		ctx := withRequestID(r.Context(), s.log, newRequestID())
 		r = r.WithContext(ctx)
 
 		if r.Method == http.MethodOptions {

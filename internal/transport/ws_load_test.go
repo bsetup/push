@@ -113,11 +113,11 @@ func TestWebSocketHoldsManyConnections(t *testing.T) {
 		"на соединение обязано уходить не больше 128 КиБ кучи и стеков вместе, вышло %s", mib(heapInuse+stacks))
 }
 
-func mib(bytes uint64) string {
-	if bytes < 1<<20 {
-		return fmt.Sprintf("%.1f КиБ", float64(bytes)/1024)
+func mib(size uint64) string {
+	if size < 1<<20 {
+		return fmt.Sprintf("%.1f КиБ", float64(size)/1024)
 	}
-	return fmt.Sprintf("%.1f МиБ", float64(bytes)/(1<<20))
+	return fmt.Sprintf("%.1f МиБ", float64(size)/(1<<20))
 }
 
 func envInt(t *testing.T, name string, fallback int) int {

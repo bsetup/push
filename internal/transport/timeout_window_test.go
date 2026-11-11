@@ -104,7 +104,12 @@ func TestLongPollTimeoutEvictedDuringPartitionAnswers4029(t *testing.T) {
 	resp := <-done
 	require.NoErrorf(t, <-pub, "публикация обязана приниматься")
 
-	assert.Equalf(t, http.StatusTooManyRequests, resp.StatusCode, "вытесненный за ожидание партии опрос отвечает 4029 → 429")
+	assert.Equalf(
+		t,
+		http.StatusTooManyRequests,
+		resp.StatusCode,
+		"вытесненный за ожидание партии опрос отвечает 4029 → 429",
+	)
 	assert.Equalf(t, protocol.CodeTooManyConnections.StatusText(), body(t, resp),
 		"вытесненный за ожидание партии опрос отвечает кодом 4029, а не курсором")
 	assert.Equalf(t, []string{`{"n":0}`}, bodies(frames(t, <-second)), "сообщение дошло до нового соединения пары")

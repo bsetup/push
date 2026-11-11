@@ -90,7 +90,12 @@ func (s *hookStore) gateRead() (held <-chan struct{}, release func()) {
 	return entered, sync.OnceFunc(func() { close(hold) })
 }
 
-func (s *hookStore) Since(ctx context.Context, tenant string, rcpt []channel.Ref, cursor protocol.MessageID) ([]*pb.OutgoingMessage, error) {
+func (s *hookStore) Since(
+	ctx context.Context,
+	tenant string,
+	rcpt []channel.Ref,
+	cursor protocol.MessageID,
+) ([]*pb.OutgoingMessage, error) {
 	s.mu.Lock()
 	hold, entered := s.holdRead, s.readHeld
 	s.holdRead, s.readHeld = nil, nil

@@ -102,7 +102,7 @@ func (c *Core) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscripti
 			return nil, err
 		}
 	}
-	c.touch(ctx, req.Tenant.ID, refs)
+	c.touchOrLog(ctx, req.Tenant.ID, refs)
 	subscribed = true
 	return sub, nil
 }
@@ -224,10 +224,10 @@ func (c *Core) touchRefs(ctx context.Context, tenantID string, refs []channel.Re
 	return err
 }
 
-// touch отмечает присутствие, не проваливая подписку: недоступный Presence
+// touchOrLog отмечает присутствие, не проваливая подписку: недоступный Presence
 // делает channelStats неточным, но доставку не затрагивает
 // (docs/architecture.md §9).
-func (c *Core) touch(ctx context.Context, tenantID string, refs []channel.Ref) {
+func (c *Core) touchOrLog(ctx context.Context, tenantID string, refs []channel.Ref) {
 	if err := c.touchRefs(ctx, tenantID, refs); err != nil {
 		// Недоступный Presence отказывает на каждую подписку: журнал получает
 		// одну запись на окно, метрика отказов драйвера — каждую.

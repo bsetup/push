@@ -47,7 +47,9 @@ func TestRefusedBatchLeavesNoNotJSONWarning(t *testing.T) {
 
 	t.Run("/rest/", func(t *testing.T) {
 		h := newFullHarness(t)
-		resp := h.do(postProto(t, restTarget(channelPair(t, chanPrivate, chanPublic)), notJSONMessages(messages, unsigned(t))))
+		resp := h.do(
+			postProto(t, restTarget(channelPair(t, chanPrivate, chanPublic)), notJSONMessages(messages, unsigned(t))),
+		)
 		assert.Equalf(t, protocol.CodeInvalidChannelSignature.StatusText(), body(t, resp),
 			"батч с неподписанным получателем обязан отвергаться 4021")
 		assert.Emptyf(t, notJSONRecords(h),
@@ -83,8 +85,13 @@ func TestNotJSONWarningIsThinnedPerTenant(t *testing.T) {
 	require.NoError(t, resp.Body.Close())
 
 	records := notJSONRecords(h)
-	require.Lenf(t, records, 1, "батч из двадцати сообщений не JSON — одна запись, а не по записи на сообщение: записей %d",
-		len(records))
+	require.Lenf(
+		t,
+		records,
+		1,
+		"батч из двадцати сообщений не JSON — одна запись, а не по записи на сообщение: записей %d",
+		len(records),
+	)
 	assert.EqualValuesf(t, 20, records[0]["messages"], "запись называет число сообщений батча: %v", records[0])
 	assert.NotEmptyf(t, records[0]["request_id"], "запись пишется при публикации, с request_id: %v", records[0])
 

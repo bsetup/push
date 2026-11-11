@@ -58,7 +58,8 @@ func TestSubscribeChainRefusalsCarryExposeHeaders(t *testing.T) {
 			name: "413: тело сверх предела",
 			tune: []func(*tuning){func(o *tuning) { o.Limits.MaxPayload = 64 }},
 			request: func(t *testing.T) *http.Request {
-				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/bitrix/sub/", strings.NewReader(strings.Repeat("x", 65)))
+				payload := strings.NewReader(strings.Repeat("x", 65))
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/bitrix/sub/", payload)
 				r.RemoteAddr = testPeerAddr
 				return r
 			},

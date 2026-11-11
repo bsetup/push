@@ -30,8 +30,14 @@ func TestOversizedClientFramesAreThinnedButEachIsCounted(t *testing.T) {
 	for range connections {
 		oversize()
 	}
-	require.Eventuallyf(t, func() bool { return countOf(spy.websocketFailures(), wsOpTooBig) == connections },
-		wsWait, time.Millisecond, "метрика обязана считать каждый отказ, получено %d", countOf(spy.websocketFailures(), wsOpTooBig))
+	require.Eventuallyf(
+		t,
+		func() bool { return countOf(spy.websocketFailures(), wsOpTooBig) == connections },
+		wsWait,
+		time.Millisecond,
+		"метрика обязана считать каждый отказ, получено %d",
+		countOf(spy.websocketFailures(), wsOpTooBig),
+	)
 
 	assertThinned(t, h.harness, "кадр клиента больше предела: соединение закрыто кодом 1009", connections, func() {
 		clk.advance(logrepeat.DefaultWindow)

@@ -224,7 +224,9 @@ func FuzzRestEndToEnd(f *testing.F) {
 			Body:      "{}", Expiry: 60,
 		}}}}}}}), "")
 	f.Add(frame(&pb.RequestBatch{Requests: []*pb.Request{{Command: &pb.Request_ChannelStats{
-		ChannelStats: &pb.ChannelStatsRequest{Channels: []*pb.ChannelId{{Id: make([]byte, 16), IsPrivate: true}}}}}}}), "binaryMode=true")
+		ChannelStats: &pb.ChannelStatsRequest{
+			Channels: []*pb.ChannelId{{Id: make([]byte, 16), IsPrivate: true}},
+		}}}}}), "binaryMode=true")
 	f.Add([]byte("garbage"), "token=x")
 	f.Add([]byte{}, "jsonRpc=true")
 

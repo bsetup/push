@@ -71,7 +71,7 @@ func (s *Server) refuseUnparsable(w http.ResponseWriter, r *http.Request, reason
 	if len(path) > maxLoggedPath {
 		path = path[:maxLoggedPath]
 	}
-	ctx := WithRequestID(r.Context(), s.log, newRequestID())
+	ctx := withRequestID(r.Context(), s.log, newRequestID())
 	s.repeats.Log(ctx, Logger(ctx), slog.LevelWarn, "parser", "запрос отклонён: разборщик Node его не принял бы",
 		slog.String("method", method), slog.String("path", path), slog.String("reason", text),
 		slog.String("client", clientText(clientAddr(r, s.trusted))))

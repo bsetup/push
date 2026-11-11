@@ -287,7 +287,12 @@ func TestConnectionSlotIsReleasedOnShutdown(t *testing.T) {
 
 	_, _, err := read(t, c)
 	require.Errorf(t, err, "остановка закрывает WebSocket")
-	require.Equalf(t, http.StatusNotModified, status(t, <-done), "опрос, застигнутый остановкой, отвечает со своим курсором")
+	require.Equalf(
+		t,
+		http.StatusNotModified,
+		status(t, <-done),
+		"опрос, застигнутый остановкой, отвечает со своим курсором",
+	)
 	require.Eventuallyf(t, func() bool { return h.server.slots.process.Load() == 0 }, wsWait, time.Millisecond,
 		"места остановленных соединений обязаны освободиться, занято: %d", h.server.slots.process.Load())
 	assert.Truef(t, admitted(t, h.harness, "203.0.113.7"), "после остановки соединений место свободно")

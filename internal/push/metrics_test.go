@@ -52,8 +52,8 @@ func (m *metricsSpy) BusQueue(tenant string, envelopes int) {
 	m.busQueued[tenant] = append(m.busQueued[tenant], envelopes)
 }
 
-// busQueue — значения глубины очереди шины арендатора по порядку.
-func (m *metricsSpy) busQueue(tenant string) []int {
+// busQueueDepths — значения глубины очереди шины арендатора по порядку.
+func (m *metricsSpy) busQueueDepths(tenant string) []int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]int(nil), m.busQueued[tenant]...)
@@ -155,7 +155,13 @@ func TestPublishWithoutMessageIDIsCountedAsFailure(t *testing.T) {
 
 	published, _, _, failures := spy.snapshot()
 	assert.Equalf(t, []string{PublishError}, published, "неудачная публикация обязана попасть в счётчик отказом")
-	assert.Containsf(t, failures, "store/commit", "отказ фиксации обязан считаться отказом драйвера, получено %v", failures)
+	assert.Containsf(
+		t,
+		failures,
+		"store/commit",
+		"отказ фиксации обязан считаться отказом драйвера, получено %v",
+		failures,
+	)
 }
 
 // Неизвестный исход фиксации — и отказ драйвера, и публикация с исходом

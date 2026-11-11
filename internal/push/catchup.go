@@ -38,7 +38,13 @@ const catchUpLimit = 1000
 // Всё, что выборка могла увидеть, зафиксировано партией, которая к возврату
 // выборки исполняется или уже закончена; дождавшись её, подписка находит её
 // рассылку в буфере соединения.
-func (c *Core) catchUp(ctx context.Context, tenantID string, refs []channel.Ref, cursor protocol.MessageID, sub *Subscription) error {
+func (c *Core) catchUp(
+	ctx context.Context,
+	tenantID string,
+	refs []channel.Ref,
+	cursor protocol.MessageID,
+	sub *Subscription,
+) error {
 	live := collect(sub.Conn)
 	// Паника драйвера в чтении истории уходит наверх, к net/http, мимо stop:
 	// без этого сборщик ждал бы остановки вечно.
@@ -84,9 +90,11 @@ func (c *Core) catchUp(ctx context.Context, tenantID string, refs []channel.Ref,
 
 // incomplete называет причину, по которой живое собрано не целиком, или "".
 // Предел списка сам по себе не причина: ровно catchUpLimit сообщений
-// собраны целиком, причина — только оставшееся за ним в буфере.
+// собраны целиком, причина — только оставшееся за ним в буфере. Остальные
+// причины (активно, снято, пересинхронизация) живое не обрывают — это и значит
+// «не по этой причине», дальше работает предел списка (СК-206).
 func incomplete(conn *hub.Conn, more bool) string {
-	switch conn.Reason() { //nolint:exhaustive // СК-206: остальные причины (активно, снято, пересинхронизация) живое не обрывают — это и значит «не по этой причине», дальше работает предел списка
+	switch conn.Reason() { //nolint:exhaustive // СК-206
 	case hub.ReasonEvicted:
 		return CatchUpEvicted
 	case hub.ReasonOverflow:

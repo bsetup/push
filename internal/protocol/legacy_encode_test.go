@@ -226,7 +226,10 @@ func TestEncodeBytesAllocatesTheStreamOnce(t *testing.T) {
 	for i := range msgs {
 		id, err := NewMessageID(time.Unix(1785874935, 0), uint64(i+1))
 		require.NoError(t, err)
-		msgs[i] = LegacyMessage{ID: id, Body: `{"module_id":"im","command":"message","params":{"text":"` + strings.Repeat("x", 1000) + `"}}`}
+		msgs[i] = LegacyMessage{
+			ID:   id,
+			Body: `{"module_id":"im","command":"message","params":{"text":"` + strings.Repeat("x", 1000) + `"}}`,
+		}
 	}
 	enc := LegacyEncoder{Now: fixedClock(labDelivery)}
 	want := enc.Encode(msgs...)
@@ -235,8 +238,16 @@ func TestEncodeBytesAllocatesTheStreamOnce(t *testing.T) {
 	allocs := testing.AllocsPerRun(20, func() { got = enc.EncodeBytes(msgs...) })
 
 	assert.Equalf(t, want, string(got), "EncodeBytes обязан давать те же байты, что Encode")
-	assert.InDeltaf(t, 1.0, allocs, 0, "поток из %d сообщений (%d байт) обязан собираться одним выделением, выделений %.0f",
-		len(msgs), len(got), allocs)
+	assert.InDeltaf(
+		t,
+		1.0,
+		allocs,
+		0,
+		"поток из %d сообщений (%d байт) обязан собираться одним выделением, выделений %.0f",
+		len(msgs),
+		len(got),
+		allocs,
+	)
 	assert.Equalf(t, len(got), cap(got), "срез потока обязан быть точного размера, без запаса роста: длина %d, ёмкость %d",
 		len(got), cap(got))
 }

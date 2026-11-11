@@ -95,7 +95,9 @@ func TestRestIsBinaryRegardlessOfQuery(t *testing.T) {
 			if query != "" {
 				target += "&" + query
 			}
-			resp := h.do(postProto(t, target, statsBatch(&pb.ChannelId{Id: idBytes(t, chanPublic), Signature: signPublic(t, chanPublic)})))
+			resp := h.do(
+				postProto(t, target, statsBatch(&pb.ChannelId{Id: idBytes(t, chanPublic), Signature: signPublic(t, chanPublic)})),
+			)
 
 			require.Equalf(t, http.StatusOK, resp.StatusCode, "запрос статистики каналов обязан обслуживаться")
 			assert.Equalf(t, "application/octet-stream", resp.Header.Get("Content-Type"),
@@ -180,8 +182,10 @@ func TestRestAppliesTrustModel(t *testing.T) {
 		// доверия проверяет каждого (аудит П11-01, мутант S02 — и на этом
 		// маршруте, а не только в тестах ядра).
 		"неподписанный получатель после подписанного": {
-			batch: incomingBatch(outgoing(`{"n":1}`, 60, publicReceiver(t, chanPublic), &pb.Receiver{Id: idBytes(t, chanOther)})),
-			want:  protocol.CodeInvalidChannelSignature,
+			batch: incomingBatch(
+				outgoing(`{"n":1}`, 60, publicReceiver(t, chanPublic), &pb.Receiver{Id: idBytes(t, chanOther)}),
+			),
+			want: protocol.CodeInvalidChannelSignature,
 		},
 		"приватный получатель после подписанного": {
 			batch: incomingBatch(outgoing(`{"n":1}`, 60, publicReceiver(t, chanPublic), privateReceiver(t, chanPrivate))),
@@ -279,7 +283,11 @@ func TestRestRejectsOversizedBody(t *testing.T) {
 	require.Equalf(t, http.StatusRequestEntityTooLarge, resp.StatusCode, "тело сверх предела даёт 413")
 	require.NoError(t, resp.Body.Close())
 
-	last, err := h.core.LastID(t.Context(), h.tenantOf(t, "", ""), []channel.Ref{{Public: mustID(t, chanPublic), HasPublic: true}})
+	last, err := h.core.LastID(
+		t.Context(),
+		h.tenantOf(t, "", ""),
+		[]channel.Ref{{Public: mustID(t, chanPublic), HasPublic: true}},
+	)
 	require.NoErrorf(t, err, "последний идентификатор канала обязан читаться")
 	assert.Truef(t, last.IsZero(), "отклонённый по размеру запрос не должен доходить до публикации")
 }

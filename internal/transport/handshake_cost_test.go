@@ -61,7 +61,13 @@ func TestWebSocketParsesSubprotocolsOnce(t *testing.T) {
 			"закрытое клиентом соединение обязано сняться с реестра")
 	})
 
-	assert.Lessf(t, spent, one*3/2,
+	assert.Lessf(
+		t,
+		spent,
+		one*3/2,
 		"апгрейд с Sec-WebSocket-Protocol в %d КиБ выделил %d КиБ при %d КиБ на один разбор: заголовок разбирается больше одного раза",
-		queryCostSize>>10, spent>>10, one>>10)
+		queryCostSize>>10,
+		spent>>10,
+		one>>10,
+	)
 }

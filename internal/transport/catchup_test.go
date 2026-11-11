@@ -192,8 +192,13 @@ func TestLongPollTimeoutWithoutCursorDoesNotSkipPartitionSeenByLastID(t *testing
 		cursor, err := protocol.ParseMessageID(resp.Header.Get("Last-Message-Id"))
 		require.NoErrorf(t, err, "курсор ответа 304 обязан разбираться")
 		require.NoError(t, resp.Body.Close())
-		assert.Containsf(t, h.catchUp(t, chanPrivate, cursor), `"m"`,
-			"ответ 304 с курсором %s: m в Last-Message-Id уже учтён, а клиенту не доставлен — следующий опрос его не получит", cursor)
+		assert.Containsf(
+			t,
+			h.catchUp(t, chanPrivate, cursor),
+			`"m"`,
+			"ответ 304 с курсором %s: m в Last-Message-Id уже учтён, а клиенту не доставлен — следующий опрос его не получит",
+			cursor,
+		)
 	default:
 		t.Fatalf("опрос обязан ответить 200 или 304, получено %d", resp.StatusCode)
 	}

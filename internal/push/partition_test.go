@@ -144,7 +144,12 @@ func TestUncertainPartitionIsNeitherRetriedNorDelivered(t *testing.T) {
 		"каждое сообщение партии — исход unknown")
 	assert.Zerof(t, conn.Queued(), "без известного mid рассылать нечего")
 	assert.Containsf(t, sink.String(), "исход фиксации неизвестен", "журнал называет исход неизвестным")
-	assert.NotContainsf(t, sink.String(), `mid=""`, "mid партии с неизвестным исходом неизвестен — пустого атрибута в записи нет")
+	assert.NotContainsf(
+		t,
+		sink.String(),
+		`mid=""`,
+		"mid партии с неизвестным исходом неизвестен — пустого атрибута в записи нет",
+	)
 }
 
 // panicOnDelivered — метрики, первая доставка которых паникует: так выглядит
@@ -358,8 +363,20 @@ func TestRetryFitsTimeBudget(t *testing.T) {
 		elapsed := time.Since(start)
 
 		require.Errorf(t, err, "ожидающий узнаёт об отказе")
-		assert.Lessf(t, elapsed, 3*opTimeout, "партия с повтором укладывается в срок операции и бюджет повтора, прошло %s", elapsed)
-		assert.Lessf(t, len(store.attempts()), 1+len(bodies), "бюджет исчерпан раньше, чем повторена вся партия: %v", store.attempts())
+		assert.Lessf(
+			t,
+			elapsed,
+			3*opTimeout,
+			"партия с повтором укладывается в срок операции и бюджет повтора, прошло %s",
+			elapsed,
+		)
+		assert.Lessf(
+			t,
+			len(store.attempts()),
+			1+len(bodies),
+			"бюджет исчерпан раньше, чем повторена вся партия: %v",
+			store.attempts(),
+		)
 		published, _, _, _ := spy.snapshot()
 		assert.Lenf(t, published, len(bodies), "исход есть у каждого сообщения партии")
 		assert.Equalf(t, PublishError, published[len(published)-1], "неповторённый остаток — error")
@@ -397,6 +414,11 @@ func TestRetryAttemptIsCappedByRemainingBudget(t *testing.T) {
 		published, _, _, _ := spy.snapshot()
 		assert.Equalf(t, []string{PublishError, PublishUnknown, PublishError}, published,
 			"медленный отказ — error, обрезанный бюджетом — unknown, остаток — error")
-		assert.Containsf(t, sink.String(), "бюджет", "повтор, обрезанный остатком бюджета, журнал называет исчерпанием бюджета")
+		assert.Containsf(
+			t,
+			sink.String(),
+			"бюджет",
+			"повтор, обрезанный остатком бюджета, журнал называет исчерпанием бюджета",
+		)
 	})
 }

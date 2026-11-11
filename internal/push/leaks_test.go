@@ -114,8 +114,17 @@ func TestDriverPanicInSubscribeLeavesNoConnectionOrCollector(t *testing.T) {
 		cursor bool
 		panic  string
 	}{
-		{name: "чтение истории", opts: Options{Store: panickyHistory{newFakeStore()}}, cursor: true, panic: "чтение истории сломано"},
-		{name: "отметка присутствия", opts: Options{Presence: panickyTouch{newFakePresence()}}, panic: "отметка присутствия сломана"},
+		{
+			name:   "чтение истории",
+			opts:   Options{Store: panickyHistory{newFakeStore()}},
+			cursor: true,
+			panic:  "чтение истории сломано",
+		},
+		{
+			name:  "отметка присутствия",
+			opts:  Options{Presence: panickyTouch{newFakePresence()}},
+			panic: "отметка присутствия сломана",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

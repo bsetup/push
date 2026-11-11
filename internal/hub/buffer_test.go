@@ -170,7 +170,12 @@ func TestResyncDropsEveryConnectionOnce(t *testing.T) {
 		assert.Equalf(t, ReasonResync, c.Reason(), "соединение %d снято причиной восстановления шины", i)
 	}
 	assert.Zerof(t, h.Channels(), "реестр после снятия пуст")
-	assert.NotContainsf(t, out.String(), "соединение закрыто реестром", "снятие после разрыва шины не пишется на каждое соединение")
+	assert.NotContainsf(
+		t,
+		out.String(),
+		"соединение закрыто реестром",
+		"снятие после разрыва шины не пишется на каждое соединение",
+	)
 	assert.Zerof(t, h.Resync(), "снимать больше нечего")
 }
 
@@ -217,7 +222,12 @@ func TestDrainedQueueReleasesBurstArray(t *testing.T) {
 	for range 1000 {
 		next(t, c)
 	}
-	assert.LessOrEqualf(t, cap(c.queue), retainedQueue, "массив, выросший под всплеск, отпускается, когда очередь опустела")
+	assert.LessOrEqualf(
+		t,
+		cap(c.queue),
+		retainedQueue,
+		"массив, выросший под всплеск, отпускается, когда очередь опустела",
+	)
 }
 
 // Сигнал Ready с одним местом не теряет сообщений: потребитель, который, как

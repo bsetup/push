@@ -212,8 +212,21 @@ func New(o Options) (*Server, error) {
 // Ограничителя частоты у него по той же причине нет — классов ровно два, и оба
 // заданы поарендно (docs/configuration.md §5).
 var (
-	specSub  = spec{name: config.RouteSub, trust: push.Untrusted, class: push.RateSub, limited: true, needTenant: true, exposeCursor: true}
-	specWS   = spec{name: config.RouteSub + "/websocket", trust: push.Untrusted, class: push.RateSub, limited: true, needTenant: true}
+	specSub = spec{
+		name:         config.RouteSub,
+		trust:        push.Untrusted,
+		class:        push.RateSub,
+		limited:      true,
+		needTenant:   true,
+		exposeCursor: true,
+	}
+	specWS = spec{
+		name:       config.RouteSub + "/websocket",
+		trust:      push.Untrusted,
+		class:      push.RateSub,
+		limited:    true,
+		needTenant: true,
+	}
 	specPub  = spec{name: config.RoutePub, trust: push.Trusted, class: push.RatePub, limited: true, needTenant: true}
 	specRest = spec{name: config.RouteRest, trust: push.Untrusted, class: push.RateSub, limited: true, needTenant: true}
 	specStat = spec{name: config.RouteStat, trust: push.Trusted}

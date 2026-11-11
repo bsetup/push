@@ -62,7 +62,11 @@ func TestBroadcastDoesNotLeakBeyondAddressee(t *testing.T) {
 	}{
 		{name: "другой канал", tenant: tenantA, rcpt: func(t *testing.T) channel.Ref { return privateRef(t, privB) }},
 		{name: "другой арендатор", tenant: tenantB, rcpt: func(t *testing.T) channel.Ref { return privateRef(t, privA) }},
-		{name: "необъявленный публичный идентификатор", tenant: tenantA, rcpt: func(t *testing.T) channel.Ref { return publicRef(t, pubB) }},
+		{
+			name:   "необъявленный публичный идентификатор",
+			tenant: tenantA,
+			rcpt:   func(t *testing.T) channel.Ref { return publicRef(t, pubB) },
+		},
 	}
 
 	for _, tt := range tests {

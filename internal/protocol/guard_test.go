@@ -27,7 +27,13 @@ func TestPackageSourcesKeepWireInvariants(t *testing.T) {
 		// копирование. json.Valid допустим: он только решает, писать ли
 		// предупреждение. Всё, что способно изменить байты, — нет.
 		assert.NotContainsf(t, src, "json.Marshal", "%s: тело легаси-формата не сериализуется, а копируется (ADR-0017)", name)
-		assert.NotContainsf(t, src, "json.NewEncoder", "%s: тело легаси-формата не сериализуется, а копируется (ADR-0017)", name)
+		assert.NotContainsf(
+			t,
+			src,
+			"json.NewEncoder",
+			"%s: тело легаси-формата не сериализуется, а копируется (ADR-0017)",
+			name,
+		)
 		assert.NotContainsf(t, src, "strconv.Quote", "%s: тело легаси-формата не экранируется (ADR-0017)", name)
 	}
 
