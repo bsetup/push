@@ -44,7 +44,7 @@ func (p *Presence) Touch(ctx context.Context, tenant string, rcpt []channel.Ref)
 
 	// В конкатенацию идут только плейсхолдеры по числу меток; значения уходят
 	// аргументами запроса и в текст не попадают.
-	stmt := `INSERT INTO presence_marks (tenant, kind, channel, expires_at) VALUES ` + //nolint:gosec // G202: склеиваются только placeholders
+	stmt := `INSERT INTO presence_marks (tenant, kind, channel, expires_at) VALUES ` + // склеиваются только placeholders
 		strings.Join(rows, ", ") + p.d.renewExpiry
 	if _, err := p.db.ExecContext(ctx, p.d.bind(stmt), args...); err != nil {
 		return fmt.Errorf("отметка присутствия арендатора %q: %w", tenant, err)
@@ -78,7 +78,7 @@ func (p *Presence) Online(ctx context.Context, tenant string, rcpt []channel.Ref
 	}
 
 	query := `SELECT kind, channel FROM presence_marks
-		WHERE tenant = ? AND expires_at > ? AND (kind, channel) IN (` + //nolint:gosec // G202: склеиваются только placeholders
+		WHERE tenant = ? AND expires_at > ? AND (kind, channel) IN (` + // склеиваются только placeholders
 		strings.Join(pairs, ", ") + `)`
 	rows, err := p.db.QueryContext(ctx, p.d.bind(query), args...)
 	if err != nil {

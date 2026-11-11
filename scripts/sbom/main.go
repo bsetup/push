@@ -37,7 +37,7 @@ func main() {
 			}
 		}
 	case "inspect":
-		body, err := os.ReadFile(os.Args[2]) //nolint:gosec // G304: путь к SBOM задаёт release.sh
+		body, err := os.ReadFile(os.Args[2])
 		if err == nil {
 			var line string
 			if line, err = inspect(body); err == nil {

@@ -95,7 +95,7 @@ func visibleRound(t *testing.T, writers []Store, reader Store, tenant string, re
 		}()
 	}
 
-	total := seen + uint64(visiblePartitions*(visiblePartitions+1)/2)*uint64(len(writers)) //nolint:gosec // длина среза неотрицательна
+	total := seen + uint64(visiblePartitions*(visiblePartitions+1)/2)*uint64(len(writers))
 	var (
 		cursor   protocol.MessageID
 		previous string

@@ -188,7 +188,7 @@ func peakRSS(t *testing.T) uint64 {
 	t.Helper()
 	var ru syscall.Rusage
 	require.NoErrorf(t, syscall.Getrusage(syscall.RUSAGE_SELF, &ru), "getrusage")
-	rss := uint64(ru.Maxrss) //nolint:gosec // G115: размер памяти неотрицателен
+	rss := uint64(ru.Maxrss)
 	if runtime.GOOS != "darwin" {
 		rss *= 1024
 	}

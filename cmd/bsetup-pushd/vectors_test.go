@@ -66,7 +66,7 @@ func buildBinary(t *testing.T) string {
 		args = append(args, "-race")
 	}
 	// Окружение — то же, что у go test: CGO_ENABLED тоже входит в ключи кэша.
-	cmd := exec.Command("go", append(args, ".")...) //nolint:gosec // G204: сборка своего же пакета
+	cmd := exec.Command("go", append(args, ".")...)
 	out, err := cmd.CombinedOutput()
 	require.NoErrorf(t, err, "бинарь обязан собираться: %s", out)
 	return bin
@@ -76,7 +76,7 @@ func buildBinary(t *testing.T) string {
 // слушателей по их первому маршруту.
 func startBinary(t *testing.T, bin string) map[string]string {
 	t.Helper()
-	cmd := exec.Command(bin, "serve", "-config", writeConfig(t, vectorConfig)) //nolint:gosec // G204: свой же бинарь
+	cmd := exec.Command(bin, "serve", "-config", writeConfig(t, vectorConfig))
 	out := &syncBuffer{}
 	cmd.Stdout, cmd.Stderr = out, out
 	require.NoErrorf(t, cmd.Start(), "serve обязан запускаться")

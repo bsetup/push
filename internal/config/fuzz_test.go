@@ -28,7 +28,7 @@ func FuzzConfigParse(f *testing.F) {
 		f.Fatalf("список пресетов: %v", err)
 	}
 	for _, p := range presets {
-		b, err := os.ReadFile(p) //nolint:gosec // G304: путь собран из каталога пресетов репозитория
+		b, err := os.ReadFile(p)
 		if err != nil {
 			f.Fatalf("пресет %s: %v", p, err)
 		}
