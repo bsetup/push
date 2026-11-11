@@ -90,3 +90,31 @@ func awaitEnvelope(t *testing.T, stream <-chan push.Envelope, what string) push.
 		return push.Envelope{}
 	}
 }
+
+// Подписка на Redis, который принимает TCP, но не отвечает, укладывается в
+// срок операции шины целиком — с подключением и рукопожатием, а не только с
+// ожиданием подтверждения. Контекст подписки срока не несёт, и без своего
+// срока go-redis ждал бы рукопожатия по сроку чтения соединения, а
+// подключения — до пяти попыток по пять секунд: первая попытка — внутри
+// Subscribe, каждое переподключение — в цикле приёма, всё это время без
+// отметки разрыва в потоке.
+func TestBusSubscribeToFrozenRedisReturnsWithinOpTimeout(t *testing.T) {
+	px := newProxy(t, requireDSN(t))
+	b := newSilenceBus(t, px, &busBreaks{})
+	px.Freeze()
+
+	opened := make(chan (<-chan push.Envelope), 1)
+	go func() {
+		stream, _ := b.Subscribe(t.Context())
+		opened <- stream
+	}()
+
+	var stream <-chan push.Envelope
+	select {
+	case stream = <-opened:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Subscribe на замороженный Redis не вернулся за две секунды — двадцать сроков операции шины")
+	}
+	env := awaitEnvelope(t, stream, "отметка разрыва неустановленной подписки")
+	assert.Truef(t, env.Broken, "неустановленная подписка обязана дать отметку разрыва: %+v", env)
+}
