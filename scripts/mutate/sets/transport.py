@@ -83,14 +83,14 @@ add('X47-connect-answered', [[X+'parser.go', '	if reason == UnparsableConnect {'
 # версии, ключ раньше версии, повторы Upgrade склеиваются, регистр в Upgrade —
 # только ASCII.
 add('X48-version-refusal-without-header', [[X+'target.go', '		h.Set("Sec-WebSocket-Version", wsVersions)\n', '']])
-add('X49-handshake-version-before-key', [[X+'handshake.go', '	case !wsKeyRe.MatchString(joinedHeader(r, "Sec-WebSocket-Key")):\n		return http.StatusBadRequest, "Missing or invalid Sec-WebSocket-Key header"\n	case !wsVersionAccepted(joinedHeader(r, "Sec-WebSocket-Version")):\n		return http.StatusBadRequest, wsVersionRefusal\n', '	case !wsVersionAccepted(joinedHeader(r, "Sec-WebSocket-Version")):\n		return http.StatusBadRequest, wsVersionRefusal\n	case !wsKeyRe.MatchString(joinedHeader(r, "Sec-WebSocket-Key")):\n		return http.StatusBadRequest, "Missing or invalid Sec-WebSocket-Key header"\n']])
+add('X49-handshake-version-before-key', [[X+'handshake.go', '	case !wsKeyRe.MatchString(joinedHeader(r, "Sec-WebSocket-Key")):\n		return http.StatusBadRequest, "Missing or invalid Sec-WebSocket-Key header", ""\n	case !wsVersionAccepted(joinedHeader(r, "Sec-WebSocket-Version")):\n		return http.StatusBadRequest, wsVersionRefusal, ""\n', '	case !wsVersionAccepted(joinedHeader(r, "Sec-WebSocket-Version")):\n		return http.StatusBadRequest, wsVersionRefusal, ""\n	case !wsKeyRe.MatchString(joinedHeader(r, "Sec-WebSocket-Key")):\n		return http.StatusBadRequest, "Missing or invalid Sec-WebSocket-Key header", ""\n']])
 add('X50-upgrade-first-value', [[X+'handshake.go', '	got := joinedHeader(r, "Upgrade")', '	got := r.Header.Get("Upgrade")']])
 add('X51-upgrade-unicode-fold', [[X+'handshake.go', '	got := joinedHeader(r, "Upgrade")\n', '	got := joinedHeader(r, "Upgrade")\n	if strings.EqualFold(got, want) {\n		return true\n	}\n']])
 # Шаг 26 (П2-09): остаток паритета рукопожатия — подпротоколы по грамматике ws,
 # первый предложенный — в ответе, версия и HTTP/1.0, которые ws принимает.
-add('X52-handshake-any-subprotocol', [[X+'handshake.go', '	if _, ok := firstSubprotocol(r); !ok {', '	if _, ok := firstSubprotocol(r); false && !ok {']])
+add('X52-handshake-any-subprotocol', [[X+'handshake.go', '	first, ok := firstSubprotocol(r)\n	if !ok {', '	first, ok := firstSubprotocol(r)\n	if false && !ok {']])
 add('X53-subprotocol-not-echoed', [[X+'handler_ws.go', '		Subprotocols: offered(rq.http),', '		Subprotocols: nil,']])
-add('X54-version-not-normalized', [[X+'handler_ws.go', '	if joinedHeader(r, "Sec-WebSocket-Version") == "13" && r.ProtoAtLeast(1, 1) {', '	if true {']])
+add('X54-version-not-normalized', [[X+'ws_accept.go', '	if joinedHeader(r, "Sec-WebSocket-Version") == "13" && r.ProtoAtLeast(1, 1) && onlyOffered(r, subprotocol) {', '	if onlyOffered(r, subprotocol) {']])
 add('X55-subprotocol-duplicates-allowed', [[X+'handshake.go', '		if seen[p] {\n			return false\n		}\n', '']])
 # Финальная проверка: прореживание недоверенных путей (Ф-В3) и отказ исполнения
 # смешанного батча — без второй записи error (Ф-П1).

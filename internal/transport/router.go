@@ -78,11 +78,12 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rt.upgradeHandler != nil && nodeUpgrade(r) {
-		if status, text := handshakeVerdict(r, rt.upgradePath); status != 0 {
+		status, text, subprotocol := handshakeVerdict(r, rt.upgradePath)
+		if status != 0 {
 			rt.handshake(w, r, status, text)
 			return
 		}
-		rt.upgradeHandler.ServeHTTP(w, r)
+		rt.upgradeHandler.ServeHTTP(w, withSubprotocol(r, subprotocol))
 		return
 	}
 	for _, e := range rt.entries {

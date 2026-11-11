@@ -90,33 +90,6 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, rq *request) error {
 	return nil
 }
 
-// acceptable — запрос в том виде, в котором его примет библиотека. Версию,
-// которую ws принимает иначе чем «13» (8, «13.0», «0xd» — сторож рукопожатия
-// уже проверил, что Number() JS даёт 8 или 13), библиотека знает только как
-// «13» и отвечала бы 400 (аудит П2-09): кадры у версий 8 и 13 одни, и ws их не
-// различает. Апгрейд по HTTP/1.0 ws тоже принимает, а библиотека отвечала бы
-// 426. Строку статуса 101 net/http при этом пишет версией исходного запроса —
-// «HTTP/1.0 101», а ws пишет «HTTP/1.1 101»; клиент WebSocket смотрит на код и
-// заголовки (ADR-0052).
-func acceptable(r *http.Request) *http.Request {
-	if joinedHeader(r, "Sec-WebSocket-Version") == "13" && r.ProtoAtLeast(1, 1) {
-		return r
-	}
-	r = r.Clone(r.Context())
-	r.Header.Set("Sec-WebSocket-Version", "13")
-	r.Proto, r.ProtoMajor, r.ProtoMinor = "HTTP/1.1", 1, 1
-	return r
-}
-
-// offered — подпротокол, который ответ на апгрейд назовёт: первый
-// предложенный клиентом, если он есть.
-func offered(r *http.Request) []string {
-	if first, ok := firstSubprotocol(r); ok && first != "" {
-		return []string{first}
-	}
-	return nil
-}
-
 // wsSession — одно WebSocket-соединение: сокет, его подписка в реестре и режим
 // кодирования. Библиотека спрятана здесь (ADR-0016): обработчик, писатель и
 // читатель обращаются к сокету только через методы этого типа.
