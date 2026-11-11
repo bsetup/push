@@ -271,6 +271,9 @@ func TestResolveDuringReloadIsRaceFree(t *testing.T) {
 
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
+	// Отказ перезагрузки уходит в канал и разбирается горутиной теста:
+	// require.FailNow из чужой горутины завершил бы только её (testifylint go-require).
+	reloadErrs := make(chan error, 1)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -279,7 +282,10 @@ func TestResolveDuringReloadIsRaceFree(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				require.NoError(t, r.Reload(context.Background()))
+				if err := r.Reload(context.Background()); err != nil {
+					reloadErrs <- err
+					return
+				}
 			}
 		}
 	}()
@@ -289,6 +295,11 @@ func TestResolveDuringReloadIsRaceFree(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+	select {
+	case err := <-reloadErrs:
+		require.NoErrorf(t, err, "перезагрузка во время резолюции обязана проходить")
+	default:
+	}
 }
 
 // Диагностический ключ общий для всех арендаторов и приходит из [security], а

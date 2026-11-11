@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/config"
@@ -82,6 +83,10 @@ func DefaultFromConfig(cfg config.Config) Default {
 // валидатор конфига (docs/configuration.md §7) — правила id и ключа берутся из
 // него же, — но применяются к союзу всех источников: конфиг и БД по
 // отдельности могут быть корректны и всё равно конфликтовать между собой.
+//
+// Параллельные вызовы безопасны (снимок подменяется атомарно), но порядок
+// между ними не определён: действующим остаётся снимок того, кто закончил
+// последним. Вызывает один цикл процесса, и сериализация не нужна.
 func (r *Registry) Reload(ctx context.Context) error {
 	var loaded []Tenant
 	for _, src := range r.sources {
@@ -177,7 +182,14 @@ func (r *Registry) All() []Tenant {
 	if snap == nil {
 		return nil
 	}
-	return slices.Clone(snap.list)
+	// Копия поэлементная: срез Hosts у элемента — тот же массив, на который
+	// смотрит действующий арендатор резолюции, и правка его у читателя
+	// переписала бы хосты живого арендатора.
+	all := slices.Clone(snap.list)
+	for i := range all {
+		all[i].Hosts = slices.Clone(all[i].Hosts)
+	}
+	return all
 }
 
 // Resolve определяет арендатора запроса: clientId из query, иначе заголовок
@@ -186,6 +198,11 @@ func (r *Registry) All() []Tenant {
 // отключённый идентификатор — ErrUnknownTenant (4036); отсутствие признаков
 // при нескольких арендаторах — ErrTenantRequired (4025). Неизвестный clientId
 // не откатывается на Host: предъявленный признак либо сработал, либо отказ.
+//
+// Арендатор принадлежит действующему снимку и общий для всех запросов: читать
+// его можно, менять — нет. Текст отказа цитирует clientId не длиннее
+// maxQuotedClientID байт: идентификатор присылает клиент, и запись об отказе
+// иначе росла бы с запросом до max_header_bytes (СК-46).
 func (r *Registry) Resolve(_ context.Context, clientID, host string) (*Tenant, error) {
 	snap := r.snap.Load()
 	if snap == nil {
@@ -202,7 +219,7 @@ func (r *Registry) Resolve(_ context.Context, clientID, host string) (*Tenant, e
 		if t := snap.byClientID[clientID]; t != nil && t.Enabled {
 			return t, nil
 		}
-		return nil, fmt.Errorf("%w: clientId %q не принадлежит ни одному включённому арендатору", ErrUnknownTenant, clientID)
+		return nil, fmt.Errorf("%w: clientId %q не принадлежит ни одному включённому арендатору", ErrUnknownTenant, clipClientID(clientID))
 	}
 	if host != "" {
 		if t := snap.byHost[strings.ToLower(host)]; t != nil {
@@ -213,4 +230,23 @@ func (r *Registry) Resolve(_ context.Context, clientID, host string) (*Tenant, e
 		}
 	}
 	return nil, ErrTenantRequired
+}
+
+// maxQuotedClientID — сколько байт clientId попадает в текст отказа 4036.
+// Тот же предел, что у пути запроса в записях транспорта (maxLoggedPath).
+const maxQuotedClientID = 256
+
+// clipClientID обрезает идентификатор до maxQuotedClientID байт по границе
+// руны: оборванный посреди символа хвост печатался бы мусорным `\xd0`. Усечённое
+// значение помечено многоточием, чтобы читавший запись не принял его за
+// настоящий идентификатор.
+func clipClientID(id string) string {
+	if len(id) <= maxQuotedClientID {
+		return id
+	}
+	cut := maxQuotedClientID
+	for cut > 0 && !utf8.RuneStart(id[cut]) {
+		cut--
+	}
+	return id[:cut] + "…"
 }
