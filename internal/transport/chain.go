@@ -41,6 +41,11 @@ type spec struct {
 	class      push.RateClass
 	limited    bool
 	needTenant bool
+
+	// exposeCursor — ответы маршрута несут Access-Control-Expose-Headers:
+	// Last-Message-Id (docs/compatibility.md §2.3). Только у long-polling:
+	// ответ на апгрейд WebSocket его не несёт ни отказом, ни 101.
+	exposeCursor bool
 }
 
 // request — разобранный запрос: то, что обвязка вычислила один раз и передала
@@ -88,6 +93,13 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 			writePreflight(w)
 			return
 		}
+		if sp.exposeCursor {
+			// Заголовок принадлежит всем ответам маршрута, кроме preflight, —
+			// и отказам обвязки тоже (§2.3): отказ уезжает в общую точку
+			// выхода, а она о маршруте не знает (СК-181).
+			w.Header().Set(headerExposeHeaders, headerLastMessageID)
+		}
+
 		rq := &request{http: r, query: searchParams(r), client: clientAddr(r, s.trusted), log: Logger(ctx), trust: sp.trust}
 
 		var tenantErr error

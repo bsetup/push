@@ -18,11 +18,9 @@ import (
 // сопоставляет вовсе (docs/compatibility.md §1.1). OPTIONS перехватывает
 // обвязка, поэтому здесь остаётся только long-polling.
 func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
-	// Заголовок ставится до любой ветки: он принадлежит всем ответам маршрута
-	// подписки, включая отказы (docs/compatibility.md §2.3), а отказ уезжает в
-	// общую точку выхода и о маршруте уже не знает.
-	w.Header().Set(headerExposeHeaders, headerLastMessageID)
-
+	// Access-Control-Expose-Headers ставит обвязка маршрута (specSub): он
+	// принадлежит всем ответам подписки, включая отказы обвязки
+	// (docs/compatibility.md §2.3).
 	refs, err := rq.tenant.Verifier().ParseChannelID(rq.query.Get(paramChannelID), true)
 	if err != nil {
 		return err

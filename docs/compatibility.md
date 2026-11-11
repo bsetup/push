@@ -329,7 +329,7 @@ TTL всегда ограничивается сверху значением `l
 |---|---|---|
 | `Last-Message-Id` | ответ long-poll (и по таймауту, и с данными) | с данными — hex-id **наибольшего** сообщения в ответе, в обоих режимах; по таймауту без курсора — последний id канала либо пустая строка; по таймауту с переданным `mid` — тот же `mid` без обращения к хранилищу (§1.5) |
 | `Access-Control-Allow-Origin` | все ответы | `*` |
-| `Access-Control-Expose-Headers` | ответы `sub` | `Last-Message-Id` |
+| `Access-Control-Expose-Headers` | ответы `sub` (long-polling) — и отказы, включая отказы до обработчика: `413`, `4001`, `4025`/`4036`, `4029`; не preflight и не ответ на апгрейд WebSocket | `Last-Message-Id` |
 | `Content-Type` | `sub`/`pub` text | `text/plain` |
 | `Content-Type` | `binaryMode=true` | `application/octet-stream` |
 | `Content-Type` | `/server-stat/` и `GET /pub/` | `text/plain` (несмотря на JSON-тело, проверено экспериментально) |
