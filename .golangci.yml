@@ -1,8 +1,21 @@
 version: "2"
 
+issues:
+  # Умолчания v2 (50 на линтер, 3 одинаковых) молча режут вывод: bodyclose с
+  # 76 попаданиями печатал три и писал «3 issues». Нам нужен весь список (NFR-13).
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
 run:
   timeout: 5m
   tests: true
+  # Файлы за тегами иначе не линтуются вовсе: backends (живые redis/mysql/
+  # postgres), harness (харнессы test/), load (нагрузочный сценарий). Тег race
+  # не нужен: он парный с !race и покрывает три файла.
+  build-tags:
+    - backends
+    - harness
+    - load
 
 linters:
   default: none
@@ -26,14 +39,6 @@ linters:
         - fmt.Fprint
         - fmt.Fprintf
         - fmt.Fprintln
-    gosec:
-      # G705 (XSS via taint analysis) появилась в gosec 2.23 и срабатывает на
-      # любом fmt.Fprintf в io.Writer, куда приходит значение извне, — включая
-      # stdout и stderr подкоманд CLI. HTML там не рендерится и рендериться не
-      # может, а настоящий вывод клиенту идёт через http.ResponseWriter и
-      # кодеки, где формат задан контрактом (docs/compatibility.md §5).
-      excludes:
-        - G705
     govet:
       enable:
         - shadow

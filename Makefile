@@ -120,7 +120,8 @@ vet: ## go vet
 	go vet ./...
 
 .PHONY: lint
-lint: ## golangci-lint (через go run, конфиг — .golangci.yml)
+lint: ## golangci-lint (через go run, конфиг — .golangci.yml; сперва схема конфига)
+	$(GOLANGCI_LINT) config verify
 	$(GOLANGCI_LINT) run ./...
 
 .PHONY: tidy
