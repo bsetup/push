@@ -88,10 +88,12 @@ func (w *wsSession) command(ctx context.Context, data []byte) bool {
 		Sender: w.sender,
 	})
 	if err != nil {
+		// Сюда же приходит и тело публикации, которое не одно JSON-значение:
+		// кадр WebSocket недоверен, и ядро такое тело отвергает кодом 4013, а
+		// не публикует с предупреждением FR-23 (ADR-0057).
 		w.fail(err)
 		return false
 	}
-	w.srv.warnNotJSON(w.rq, notJSON(batch))
 
 	// Подтверждения приёма у этого транспорта нет вовсе: close(200) оригинала
 	// стоит под условием type === "httprequest" (application.js:376-379).

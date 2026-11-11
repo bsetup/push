@@ -20,11 +20,16 @@ type Plan struct {
 	core *Core
 	req  PublishRequest
 	cmds []command
+
+	// notJSON — сколько сообщений батча несут тело не одним JSON-значением;
+	// бывают только у доверенного источника (ADR-0057).
+	notJSON int
 }
 
 // Prepare проверяет батч целиком и ни одного драйвера не касается: модель
-// доверия (FR-08–FR-12) и лимиты (FR-34, ADR-0032). Отказ здесь случается до
-// первой записи — и до того, как транспорт ответил приёмом.
+// доверия (FR-08–FR-12), лимиты (FR-34, ADR-0032) и тела недоверенной
+// публикации (ADR-0057). Отказ здесь случается до первой записи — и до того,
+// как транспорт ответил приёмом.
 func (c *Core) Prepare(req PublishRequest) (*Plan, error) {
 	if req.Tenant == nil {
 		return nil, errors.New("арендатор запроса не определён")
@@ -43,7 +48,11 @@ func (c *Core) Prepare(req PublishRequest) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Plan{core: c, req: req, cmds: cmds}, nil
+	notJSON, err := checkBodies(req.Trust, cmds)
+	if err != nil {
+		return nil, err
+	}
+	return &Plan{core: c, req: req, cmds: cmds, notJSON: notJSON}, nil
 }
 
 // HasAnswer сообщает, есть ли по батчу чем ответить. Свойство состава команд, а

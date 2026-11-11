@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha1" //nolint:gosec // G505: HMAC-SHA1 — алгоритм подписи протокола Bitrix (FR-04), не выбор проекта
 	"encoding/hex"
+	"encoding/json"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -31,8 +32,9 @@ func fuzzID(f *testing.F, hexID string) []byte {
 }
 
 // Фазз-цель аудита П11 (docs/plans/02-audit.md): батч, который Prepare
-// пропустил, обязан соблюдать модель доверия и лимиты целиком (FR-08–FR-12,
-// FR-34), а отказ — нести протокольный код. Обычный go test прогоняет её на
+// пропустил, обязан соблюдать модель доверия, лимиты (FR-08–FR-12, FR-34) и
+// правило тела недоверенной публикации (ADR-0057) целиком, а отказ — нести
+// протокольный код. Обычный go test прогоняет её на
 // затравках; поиском фаззер занимается make fuzz (шаг 24).
 //
 // Лимит каналов здесь — на каждый список получателей, а не на сумму по
@@ -91,12 +93,18 @@ func FuzzPrepare(f *testing.F) {
 		_ = plan.HasAnswer()
 
 		limits := testLimits()
-		messages := 0
+		messages, notJSON := 0, 0
 		for _, r := range rb.GetRequests() {
 			switch c := r.GetCommand().(type) {
 			case *pb.Request_IncomingMessages:
 				for _, m := range c.IncomingMessages.GetMessages() {
 					messages++
+					if !json.Valid([]byte(m.GetBody())) {
+						if trust == Untrusted {
+							t.Fatalf("недоверенному пропущено тело не одним JSON-значением (ADR-0057): %q", m.GetBody())
+						}
+						notJSON++
+					}
 					if len(m.GetReceivers()) == 0 {
 						t.Fatalf("пропущено сообщение без получателей")
 					}
@@ -135,6 +143,9 @@ func FuzzPrepare(f *testing.F) {
 		}
 		if messages > limits.MaxMessagesPerRequest {
 			t.Fatalf("пропущено %d сообщений при пределе %d на батч", messages, limits.MaxMessagesPerRequest)
+		}
+		if plan.NotJSON() != notJSON {
+			t.Fatalf("план насчитал %d тел не JSON, а их %d", plan.NotJSON(), notJSON)
 		}
 	})
 }

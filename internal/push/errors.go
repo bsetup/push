@@ -38,6 +38,11 @@ var (
 	// оригинала все три — один отказ (application.js:318-327, 486-508).
 	ErrWrongRequestData = newError(protocol.CodeWrongRequestData, "запрос не содержит команды")
 
+	// ErrBodyNotJSON — тело сообщения недоверенной публикации не одно
+	// JSON-значение (4013, ADR-0057). Код тот же, что у неразобранного тела:
+	// собственного у отказа нет, таблица кодов принадлежит контракту.
+	ErrBodyNotJSON = newError(protocol.CodeWrongRequestData, "тело сообщения не одно JSON-значение")
+
 	// ErrCommandNotAllowed — команда недоступна источнику (4014): FR-09 для
 	// недоверенного, плюс registration — она недоступна никому
 	// (docs/compatibility.md §7.3).
