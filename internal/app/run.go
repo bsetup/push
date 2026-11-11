@@ -163,14 +163,14 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		return err
 	}
 
-	listeners, err := listen(cfg.Listeners)
+	listeners, err := listen(ctx, cfg.Listeners)
 	if err != nil {
 		return err
 	}
 
 	// Служебный адрес открывается после [[listener]]: он вспомогательный, и
 	// занимать его под конфигурацию, которая всё равно не поднимется, незачем.
-	serviceListener, err := listenObservability(cfg.Observability.Address)
+	serviceListener, err := listenObservability(ctx, cfg.Observability.Address)
 	if err != nil {
 		for _, ln := range listeners {
 			_ = ln.Close()

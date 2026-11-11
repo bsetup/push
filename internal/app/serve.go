@@ -159,11 +159,11 @@ func newObservabilityServer(cfg config.Config, logger *slog.Logger, handler http
 // обязан занимать под неё порт. Занятый адрес — отказ при старте по тому же
 // правилу, что и у [[listener]]: тихо остаться без метрик хуже, чем не
 // запуститься.
-func listenObservability(address string) (net.Listener, error) {
+func listenObservability(ctx context.Context, address string) (net.Listener, error) {
 	if address == "" {
 		return nil, nil
 	}
-	ln, err := net.Listen("tcp", address)
+	ln, err := new(net.ListenConfig).Listen(ctx, "tcp", address)
 	if err != nil {
 		return nil, fmt.Errorf("служебный слушатель %s: %w", address, err)
 	}
@@ -172,8 +172,9 @@ func listenObservability(address string) (net.Listener, error) {
 
 // listen поднимает все адреса из [[listener]] до начала обслуживания: если
 // хоть один занят, процесс отказывает сразу и целиком, а не работает с частью
-// слушателей («явный отказ вместо неработающей конфигурации»).
-func listen(cfgs []config.Listener) ([]net.Listener, error) {
+// слушателей («явный отказ вместо неработающей конфигурации»). ctx ограничивает
+// разрешение адреса, а не жизнь слушателя (net.ListenConfig.Listen).
+func listen(ctx context.Context, cfgs []config.Listener) ([]net.Listener, error) {
 	// Сертификаты читаются до открытия адресов: слушатель, у которого TLS не
 	// поднялся, отвергал бы каждое соединение, и такая конфигурация
 	// неработоспособна целиком, а не наполовину.
@@ -186,9 +187,10 @@ func listen(cfgs []config.Listener) ([]net.Listener, error) {
 		tlsConfigs[i] = cfg
 	}
 
+	var netCfg net.ListenConfig
 	listeners := make([]net.Listener, 0, len(cfgs))
 	for i, lc := range cfgs {
-		ln, err := net.Listen("tcp", lc.Address)
+		ln, err := netCfg.Listen(ctx, "tcp", lc.Address)
 		if err != nil {
 			for _, opened := range listeners {
 				_ = opened.Close()
