@@ -19,9 +19,10 @@ import (
 // mysqlDSN приводит адрес вида mysql://user:pass@host:3306/db к нотации
 // go-sql-driver (user:pass@tcp(host:3306)/db). URL допустим потому, что так
 // строка подключения записана в документации (docs/configuration.md §5), а
-// сам драйвер понимает только свою нотацию.
+// сам драйвер понимает только свою нотацию. Схема — в любом регистре (RFC 3986
+// §3.1): MySQL:// go-sql-driver иначе читал бы как имя пользователя «MySQL».
 func mysqlDSN(dsn string) (string, error) {
-	if !strings.HasPrefix(dsn, "mysql://") {
+	if config.DSNScheme(dsn) != "mysql" {
 		return dsn, nil
 	}
 
@@ -97,6 +98,11 @@ func postgresRefusal(err error) error {
 // которых url.Parse не принимает, остаются pgx: его отказ разбора подменяется
 // в Open, а многоадресные URL, которые pgx понимает, а url.Parse — нет,
 // отвергать нельзя.
+//
+// Схему pgx узнаёт только строчной: Postgres:// он разбирал бы как
+// ключ=значение — и подключался бы к сокету по умолчанию, а не к адресу из
+// строки. Схема регистра не различает (RFC 3986 §3.1), и к pgx она уходит
+// приведённой (СК-304).
 func postgresDSN(dsn string) (string, error) {
 	if !strings.Contains(dsn, "://") {
 		return dsn, nil
@@ -106,6 +112,9 @@ func postgresDSN(dsn string) (string, error) {
 	}
 	if u, err := url.Parse(dsn); err == nil && config.AtOutsideUserinfo(u) {
 		return "", errUnparsedDSN(DriverPostgres)
+	}
+	if s := config.DSNScheme(dsn); s == "postgres" || s == "postgresql" {
+		return s + dsn[len(s):], nil
 	}
 	return dsn, nil
 }

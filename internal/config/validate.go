@@ -29,6 +29,7 @@ func (c Config) validate(problems []string) ([]string, error) {
 	c.checkTenants(add)
 	c.checkDrivers(add)
 	c.checkDSNs(add)
+	c.checkFileDSNs(add)
 	c.checkLimits(add)
 	c.checkListeners(add)
 	c.checkNetworks(add)
@@ -121,24 +122,11 @@ func (c Config) checkClusterCombination(add reporter) {
 }
 
 // fileDSN отвечает, указывает ли строка подключения на локальный файл, а не на
-// сетевую СУБД. Проверка узкая намеренно: разбор диалекта целиком живёт в
-// драйвере (sqldb.Dialect), импортировать его сюда нельзя — sqldb зависит от
-// этого пакета через push, и получился бы цикл. Валидатору нужен ответ на один
-// вопрос: «разделяемое ли это состояние», а на него хватает отсутствия схемы
-// подключения.
+// сетевую СУБД: валидатору нужен ответ на вопрос «разделяемое ли это
+// состояние». Правило то же, по которому драйвер выбирает диалект
+// (SQLDialect, sqldb.Dialect): своя копия в валидаторе разошлась с ним (СК-421).
 func fileDSN(dsn string) bool {
-	trimmed := strings.TrimSpace(dsn)
-	if trimmed == "" {
-		return false
-	}
-	for _, prefix := range []string{"postgres://", "postgresql://", "mysql://"} {
-		if strings.HasPrefix(trimmed, prefix) {
-			return false
-		}
-	}
-	// Форма go-sql-driver/mysql: user:pass@tcp(host:port)/db — схемы у неё нет
-	// вовсе, но и файлом она не является.
-	return !strings.Contains(trimmed, "@tcp(")
+	return strings.TrimSpace(dsn) != "" && SQLDialect(dsn) == DriverSQLite
 }
 
 // checkDrivers проверяет секции портов: строку подключения у драйвера,
