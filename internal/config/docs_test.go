@@ -60,3 +60,30 @@ func TestEveryKeyIsDocumentedInConfigurationReference(t *testing.T) {
 		assert.Containsf(t, section, "`"+p+"`", "ключа %s нет в таблицах §5 docs/configuration.md", p)
 	}
 }
+
+// Ключ схемы — тег toml поля: по нему справочник сверяется с кодом (тест
+// выше), а наследование узнаёт ключи лимитов арендатора (overlayLimits). Поле
+// без тега разборщик TOML всё равно находит — по имени без учёта регистра, —
+// но обе сверки его молча пропускают: listener[].routes справочник не
+// проверял (СК-422).
+func TestEverySchemaFieldHasTOMLTag(t *testing.T) {
+	var walk func(rt reflect.Type, path string)
+	walk = func(rt reflect.Type, path string) {
+		for i := range rt.NumField() {
+			f := rt.Field(i)
+			if !f.IsExported() {
+				continue
+			}
+			name := f.Tag.Get("toml")
+			assert.NotEmptyf(t, name, "поле %s%s схемы без тега toml", path, f.Name)
+			ft := f.Type
+			if ft.Kind() == reflect.Slice {
+				ft = ft.Elem()
+			}
+			if ft.Kind() == reflect.Struct {
+				walk(ft, path+name+".")
+			}
+		}
+	}
+	walk(reflect.TypeOf(Config{}), "")
+}

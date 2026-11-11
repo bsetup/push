@@ -65,9 +65,9 @@ type Server struct {
 }
 
 type Listener struct {
-	Address string `toml:"address"`
-	Routes  []string
-	TLS     TLS `toml:"tls"`
+	Address string   `toml:"address"`
+	Routes  []string `toml:"routes"`
+	TLS     TLS      `toml:"tls"`
 }
 
 type TLS struct {
