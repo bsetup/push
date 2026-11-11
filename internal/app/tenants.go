@@ -117,10 +117,22 @@ func reloadTenants(ctx context.Context, registry *tenant.Registry, interval time
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := registry.Reload(ctx); err != nil && ctx.Err() == nil {
+			if err := reloadWithin(ctx, registry, interval); err != nil && ctx.Err() == nil {
 				metrics.DriverFailed(stats.DriverTenants, tenantsOpReload)
 				logger.Error("перезагрузка арендаторов не удалась", slog.Any("error", err))
 			}
 		}
 	}
+}
+
+// reloadWithin перечитывает источники не дольше одного периода. Без срока
+// чтение таблицы, вставшее в очередь за блокировкой (ALTER TABLE, у MySQL и
+// PostgreSQL ожидание по умолчанию бессрочно), держало бы цикл молча: ни
+// записи, ни счётчика, а правки таблицы не доходили бы до процесса.
+// Перезагрузка, не уложившаяся до следующей по расписанию, ту всё равно
+// пропустила бы — она и есть отказ.
+func reloadWithin(ctx context.Context, registry *tenant.Registry, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return registry.Reload(ctx)
 }

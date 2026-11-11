@@ -683,7 +683,7 @@ nginx, а не клиента.
 |---|---|---|---|---|
 | `tenants.source` | строка: `config`\|`sql`\|`both` | `"config"` | `BSPUSH_TENANTS_SOURCE` | откуда брать арендаторов помимо/вместо `[[tenant]]` в файле |
 | `tenants.dsn` | строка | `""` | `BSPUSH_TENANTS_DSN` | строка подключения к таблице арендаторов; обязательна при `source` ∈ `{sql, both}` |
-| `tenants.reload_interval` | duration | `"30s"` | `BSPUSH_TENANTS_RELOAD_INTERVAL` | период опроса таблицы арендаторов при `source` ∈ `{sql, both}`; при них — больше нуля |
+| `tenants.reload_interval` | duration | `"30s"` | `BSPUSH_TENANTS_RELOAD_INTERVAL` | период опроса таблицы арендаторов при `source` ∈ `{sql, both}`; при них — больше нуля. Он же — срок одной перезагрузки: чтение, не уложившееся в период (таблица под блокировкой `ALTER TABLE`), — отказ с записью «перезагрузка арендаторов не удалась» и счётчиком `driver_errors_total{driver="tenants",op="reload"}`; действующий снимок остаётся |
 
 Таблица арендаторов называется `tenants` и содержит семь колонок; при `source` ∈ `{sql, both}`
 процесс приводит её к этой схеме сам (`CREATE TABLE IF NOT EXISTS`, строки не трогаются). DDL
