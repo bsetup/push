@@ -239,3 +239,25 @@ func TestTrustedProxiesCoveringEveryAddressAreWarned(t *testing.T) {
 		})
 	}
 }
+
+// IsShortSigningKey — правило «слабый ключ» для ключей файла и таблицы
+// арендаторов: короче MinKeyBytes в байтах и принятый правилами ADR-0006.
+// Отвергнутый ключ о длине не предупреждает — о нём скажет сам отказ.
+func TestIsShortSigningKey(t *testing.T) {
+	for name, tc := range map[string]struct {
+		key  string
+		want bool
+	}{
+		"31 байт":               {key: strings.Repeat("k", MinKeyBytes-1), want: true},
+		"32 байта":              {key: strings.Repeat("k", MinKeyBytes), want: false},
+		"15 кириллических букв": {key: strings.Repeat("ё", 15), want: true},
+		"16 кириллических букв": {key: strings.Repeat("ё", 16), want: false},
+		"пустой":                {key: "", want: false},
+		"пробелы":               {key: "   ", want: false},
+		"плейсхолдер":           {key: "CHANGE-ME", want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equalf(t, tc.want, IsShortSigningKey(tc.key), "ключ %q (%d байт)", tc.key, len(tc.key))
+		})
+	}
+}

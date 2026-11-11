@@ -205,7 +205,7 @@ func TestReloadRejectsBrokenUnion(t *testing.T) {
 			NewConfigSource([]config.Tenant{{ID: "x", Key: "k1", Hosts: []string{" "}, Enabled: true}}),
 		},
 		"ошибка источника пробрасывается": {
-			NewSQLSource(nil, config.Limits{}),
+			NewSQLSource(nil, config.Limits{}, nil),
 		},
 	}
 	for name, sources := range cases {

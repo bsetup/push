@@ -76,17 +76,16 @@ func (c Config) collectWarnings() []string {
 // (security.key при явных [[tenant]], [[tenant]] при source = "sql"), о длине
 // не предупреждают: о нём уже сказано.
 func (c Config) shortSigningKeys(add reporter, keyUnused bool) {
-	weak := func(key string) bool { return CheckSigningKey(key) == nil && len(key) < MinKeyBytes }
 	advice := fmt.Sprintf("подпись коротким ключом подбирается быстрее — задайте на портале случайный ключ не короче %d байт "+
 		"(ADR-0060)", MinKeyBytes)
-	if !keyUnused && weak(c.Security.Key) {
+	if !keyUnused && IsShortSigningKey(c.Security.Key) {
 		add("security.key короче %d байт: %s", MinKeyBytes, advice)
 	}
 	if c.Tenants.Source == TenantSourceSQL {
 		return
 	}
 	for _, t := range c.TenantList {
-		if weak(t.Key) {
+		if IsShortSigningKey(t.Key) {
 			add("ключ арендатора %q короче %d байт: %s", t.ID, MinKeyBytes, advice)
 		}
 	}

@@ -55,7 +55,7 @@ func TestConfigSourceCarriesTenantsVerbatim(t *testing.T) {
 // проверяется на живой базе в internal/backend/sqlite — там же, где заводится
 // схема таблицы.
 func TestSQLSourceWithoutDatabaseFailsLoudly(t *testing.T) {
-	tenants, err := NewSQLSource(nil, config.Limits{}).Load(t.Context())
+	tenants, err := NewSQLSource(nil, config.Limits{}, nil).Load(t.Context())
 	require.Errorf(t, err, "источник без подключения обязан вернуть ошибку, а не молчаливую пустоту")
 	assert.Nilf(t, tenants, "list при ошибке должен быть пустым")
 	assert.ErrorContainsf(t, err, "tenants.dsn", "отказ обязан указывать на ключ конфигурации: %v", err)

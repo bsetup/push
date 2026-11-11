@@ -26,8 +26,10 @@ const tenantsOpReload = "reload"
 //
 // Второе возвращаемое значение закрывает подключение к базе арендаторов, если
 // оно открывалось: у источника-конфига закрывать нечего, и вызывающему коду
-// незачем про это знать.
-func loadTenants(ctx context.Context, cfg config.Config, access dbAccess) (*tenant.Registry, func(*slog.Logger), error) {
+// незачем про это знать. logger — логгер вызывающего: в него пишет источник
+// из таблицы (предупреждения о ключах) и закрытие базы при отказе загрузки;
+// `inspect` и `serve` передают каждый свой.
+func loadTenants(ctx context.Context, cfg config.Config, access dbAccess, logger *slog.Logger) (*tenant.Registry, func(*slog.Logger), error) {
 	var (
 		sources []tenant.Source
 		closeDB = func(*slog.Logger) {}
@@ -47,12 +49,12 @@ func loadTenants(ctx context.Context, cfg config.Config, access dbAccess) (*tena
 				logger.Error("закрытие базы арендаторов", slog.Any("error", err))
 			}
 		}
-		sources = append(sources, tenant.NewSQLSource(db, cfg.Limits))
+		sources = append(sources, tenant.NewSQLSource(db, cfg.Limits, logger))
 	}
 
 	registry := tenant.NewRegistry(tenant.DefaultFromConfig(cfg), sources...)
 	if err := registry.Reload(ctx); err != nil {
-		closeDB(slog.Default())
+		closeDB(logger)
 		return nil, nil, fmt.Errorf("арендаторы: %w", err)
 	}
 	return registry, closeDB, nil

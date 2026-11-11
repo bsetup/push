@@ -90,6 +90,15 @@ func (c Config) checkSecurity(add reporter) {
 // SHA-256 и ключа openssl rand -hex 16; ключ bitrix-env — 128 символов.
 const MinKeyBytes = 32
 
+// IsShortSigningKey — ключ принят правилами ADR-0006, но короче MinKeyBytes:
+// о нём предупреждают, а не отказывают (ADR-0060). Отвергнутый ключ (пустой,
+// пробелы, плейсхолдер) о длине не предупреждает — о нём уже сказано другое.
+// Правило одно на ключи файла (предупреждения конфигурации) и на ключи таблицы
+// арендаторов (предупреждение источника tenant.SQLSource).
+func IsShortSigningKey(key string) bool {
+	return CheckSigningKey(key) == nil && len(key) < MinKeyBytes
+}
+
 func (c Config) checkTenants(add reporter) {
 	seenID := map[string]bool{}
 	seenHost := map[string]string{}
