@@ -56,8 +56,8 @@
    ничего.
 3. **IPv4-in-IPv6** (`::ffff:203.0.113.7`) — IPv4-клиент двухстекового сокета: его ключ — адрес IPv4,
    тот же, что у `203.0.113.7`. Форму записи снимает определение адреса клиента — то же снятие, что
-   у сопоставления с `security.trusted_proxies` (ADR-0015). Сеть `/64` от такой записи — `::/64` —
-   была бы одной корзиной на весь IPv4.
+   у сопоставления с `security.trusted_proxies` (ADR-0015), — и сам ключ, не полагаясь на то, откуда
+   пришёл адрес. Сеть `/64` от такой записи — `::/64` — была бы одной корзиной на весь IPv4.
 4. **Запись в журнале называет адрес целиком** (атрибут `client`), а не ключ: эксплуатанту нужен
    клиент, а не его корзина.
 
@@ -120,6 +120,6 @@
 Тесты — `internal/transport/ws_ratelimit_test.go`: `TestWebSocketCommandFramesCountAgainstRateLimit`,
 `TestWebSocketCommandFramesShareBucketWithRest`, `TestWebSocketCommandFramesAreNotLimitedByDefault`;
 ключ клиента — `clientkey_test.go`: `TestRateLimitKeysIPv6ByPrefix64`,
-`TestAddrLimitKeysIPv6ByPrefix64`; наблюдаемость — `ratelimit_log_test.go`:
+`TestAddrLimitKeysIPv6ByPrefix64`, `TestClientKeyOfRawAddress`; наблюдаемость — `ratelimit_log_test.go`:
 `TestRateLimitRefusalsAreThinnedButEachIsCounted`, `TestRateLimitedPortalPublicationIsLoggedOnce`,
 `TestRateLimitedWebSocketFrameIsCountedAndLogged`.

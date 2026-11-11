@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"net/netip"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -53,4 +54,22 @@ func TestAddrLimitKeysIPv6ByPrefix64(t *testing.T) {
 	park(t, h, chanOther, "203.0.113.7")
 	assert.Truef(t, admitted(t, h, "203.0.113.8"), "у IPv4 место — на адрес целиком, как прежде")
 	assert.Falsef(t, admitted(t, h, "203.0.113.7"), "занятый IPv4-адрес места не получает")
+}
+
+// Ключ — функция адреса, а не того, откуда адрес пришёл: адрес в форме
+// IPv4-in-IPv6, не прошедший нормализацию clientAddr, — тоже IPv4, а не сеть
+// ::/64 на весь IPv4.
+func TestClientKeyOfRawAddress(t *testing.T) {
+	for _, tt := range []struct {
+		addr netip.Addr
+		want string
+	}{
+		{netip.MustParseAddr("203.0.113.7"), "203.0.113.7"},
+		{netip.MustParseAddr("::ffff:203.0.113.7"), "203.0.113.7"},
+		{netip.MustParseAddr("2001:db8:1:2:ffff::9"), "2001:db8:1:2::/64"},
+		{netip.MustParseAddr("fe80::1%eth0"), "fe80::/64"},
+		{netip.Addr{}, ""},
+	} {
+		assert.Equalf(t, tt.want, clientKey(tt.addr), "ключ адреса %s", tt.addr)
+	}
 }
