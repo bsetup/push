@@ -12,7 +12,7 @@ C = 'internal/channel/'
 add('C01-sub-no-private-sig', 'channel', [[C+'parse.go', 'case verifySignature:', 'case verifySignature && false:']])
 add('C02-pair-sig-not-verified', 'channel', [[C+'parse.go', 'if sigHex == "" || !v.validHex([]byte(privHex+":"+pubHex), sigHex) {', 'if sigHex == "" {']])
 add('C03-pair-signs-private-only', 'channel', [[C+'parse.go', 'v.validHex([]byte(privHex+":"+pubHex), sigHex)', 'v.validHex([]byte(privHex), sigHex)']])
-add('C04-only-first-element', 'channel', [[C+'parse.go', 'parts := strings.Split(raw, "/")', 'parts := strings.Split(raw, "/")[:1]']])
+add('C04-only-first-element', 'channel', [[C+'parse.go', '\t\trefs = append(refs, ref)\n\t\ti++\n', '\t\trefs = append(refs, ref)\n\t\tbreak\n']])
 add('C05-skip-bad-element', 'channel', [[C+'parse.go', 'return nil, fmt.Errorf("%w: элемент %d не соответствует грамматике", ErrWrongChannelID, i+1)', 'continue']])
 add('C06-testkey-accepts-anything', 'channel', [[C+'verify.go', '	return v.testValid(data, want)\n}', '	return len(v.test) > 0\n}']])
 add('C07-empty-testkey-is-a-key', 'channel', [[C+'verify.go', '	if len(v.test) == 0 {\n		return false\n	}\n	mac := hmac.New(v.algo, v.test)', '	mac := hmac.New(v.algo, v.test)']])

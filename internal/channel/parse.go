@@ -24,9 +24,13 @@ func (v *Verifier) ParseChannelID(raw string, verifySignature bool) ([]Ref, erro
 		return nil, fmt.Errorf("%w: пустой список каналов", ErrWrongChannelID)
 	}
 
-	parts := strings.Split(raw, "/")
-	refs := make([]Ref, 0, len(parts))
-	for i, part := range parts {
+	// Элементы перебираются по одному, без среза частей и без ёмкости по числу
+	// разделителей: их число задаёт клиент, и строка из одних «/» на потолке
+	// заголовков стоила бы десятков мегабайт ещё до отказа на первом элементе
+	// (СК-121). Срез каналов растёт только принятыми элементами.
+	var refs []Ref
+	i := 0
+	for part := range strings.SplitSeq(raw, "/") {
 		m := channelRe.FindStringSubmatch(part)
 		if m == nil {
 			return nil, fmt.Errorf("%w: элемент %d не соответствует грамматике", ErrWrongChannelID, i+1)
@@ -49,6 +53,7 @@ func (v *Verifier) ParseChannelID(raw string, verifySignature bool) ([]Ref, erro
 			return nil, fmt.Errorf("%w: %v", ErrWrongChannelID, err)
 		}
 		refs = append(refs, ref)
+		i++
 	}
 	return refs, nil
 }
@@ -64,7 +69,7 @@ func (v *Verifier) Diagnostic(raw string) bool {
 	if len(v.test) == 0 || raw == "" {
 		return false
 	}
-	for _, part := range strings.Split(raw, "/") {
+	for part := range strings.SplitSeq(raw, "/") {
 		m := channelRe.FindStringSubmatch(part)
 		if m == nil || m[3] == "" {
 			continue
