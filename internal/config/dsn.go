@@ -115,30 +115,60 @@ func dsnBoundaryUnknown(dsn string) bool {
 	return false
 }
 
-// checkFileDSNs отказывает на адресе со схемой там, где строку открыл бы
+// checkFileDSNs отказывает на строке подключения к СУБД там, где её открыл бы
 // драйвер SQLite как путь к файлу: store.driver = "sqlite", а у
 // presence.driver = "sql" и tenants.dsn — строка, в которой диалект не
-// узнан. Опечатка в схеме или неподдерживаемая СУБД иначе молча открывали бы
-// файл, и адрес вместе с паролем становился бы каталогами на диске (СК-304).
-// Схема в отказе печатается: до «://» пароля нет. URI самого SQLite (file:)
-// законен.
+// узнан. Опечатка в схеме, неподдерживаемая СУБД, забытый store.driver или
+// форма, которой правило диалекта не знает, иначе молча открывали бы файл, и
+// строка вместе с паролем становилась бы каталогами и файлом на диске
+// (СК-304, СК-428). Отказ называет ключ и форму строки, но не саму строку.
+//
+// Форма ключ=значение libpq у presence.driver = "sql" и tenants.dsn — тоже
+// отказ, а не PostgreSQL: узнавать её значило бы завести новую поддерживаемую
+// форму с непроверенными путями драйвера, тогда как URL postgres:// у этих
+// ключей есть и описан (docs/configuration.md §5).
 func (c Config) checkFileDSNs(add reporter) {
 	refuse := func(key, dsn, hint string) {
-		if s := DSNScheme(strings.TrimSpace(dsn)); s != "" && s != "file" {
-			add("%s: адрес со схемой «%s://» открылся бы как путь к файлу SQLite — каталоги на диске получили бы "+
-				"имена из адреса вместе с паролем; %s (NFR-22)", key, s, hint)
+		if form := notAFilePath(dsn); form != "" {
+			add("%s: %s открылась бы как путь к файлу SQLite — каталоги и файл на диске получили бы имена из "+
+				"строки вместе с паролем; %s (NFR-22)", key, form, hint)
 		}
 	}
 	if c.Store.Name == DriverSQLite {
-		refuse("store.dsn", c.Store.DSN, "у PostgreSQL и MySQL — store.driver = \"postgres\" и \"mysql\"")
+		refuse("store.dsn", c.Store.DSN, "у PostgreSQL — store.driver = \"postgres\", у MySQL — store.driver = \"mysql\"")
 	}
-	const known = "диалект узнаётся по схемам postgres://, postgresql:// и mysql:// в любом регистре и по нотации go-sql-driver"
+	const known = "диалект узнаётся по схемам postgres://, postgresql:// и mysql:// в любом регистре и по нотации " +
+		"go-sql-driver (…@tcp(…), …@unix(…)); форму ключ=значение запишите адресом postgres://"
 	if c.Presence.Name == DriverSQL && SQLDialect(c.Presence.DSN) == DriverSQLite {
 		refuse("presence.dsn", c.Presence.DSN, known)
 	}
 	if c.Tenants.Source != TenantSourceConfig && SQLDialect(c.Tenants.DSN) == DriverSQLite {
 		refuse("tenants.dsn", c.Tenants.DSN, known)
 	}
+}
+
+// notAFilePath называет форму строки подключения к СУБД, если строка —
+// не путь к файлу SQLite, и пусто, если путь. Формы: адрес со схемой (кроме
+// file: — URI самого SQLite; схема печатается — до «://» пароля нет),
+// ключ=значение libpq (то же правило, что у RedactDSN), нотация go-sql-driver
+// и учётные данные «пользователь:пароль@» в начале строки (go-sql-driver без
+// адреса: user:pass@/db). Путь с «@» в имени каталога законен: до первого «@»
+// в нём стоит «/».
+func notAFilePath(dsn string) string {
+	trimmed := strings.TrimSpace(dsn)
+	if s := DSNScheme(trimmed); s != "" && s != "file" {
+		return "строка со схемой «" + s + "://»"
+	}
+	switch {
+	case keyValueForm.MatchString(trimmed):
+		return "строка в форме ключ=значение (libpq)"
+	case strings.Contains(trimmed, "@tcp("), strings.Contains(trimmed, "@unix("):
+		return "строка в нотации go-sql-driver (…@tcp(…), …@unix(…))"
+	}
+	if user, _, found := strings.Cut(trimmed, "@"); found && strings.Contains(user, ":") && !strings.Contains(user, "/") {
+		return "строка с учётными данными «пользователь:пароль@» в начале"
+	}
+	return ""
 }
 
 // checkDSNs отказывает на строке подключения, которую драйвер отвергнет при

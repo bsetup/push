@@ -80,35 +80,67 @@ func TestPasswordBoundaryRulesIgnoreSchemeCase(t *testing.T) {
 		"строка PostgreSQL с двумя «@» скрывается целиком и при заглавной схеме")
 }
 
-// Адрес со схемой там, где строку открыл бы драйвер SQLite, — отказ при
-// старте: опечатка в схеме или неподдерживаемая СУБД иначе молча открывали бы
-// файл, а адрес с паролем становился бы каталогами на диске (СК-304). Форма
-// URI самого SQLite (file:) законна.
+// Строка подключения к СУБД там, где её открыл бы драйвер SQLite, — отказ при
+// старте: иначе SQLite молча открывал бы её как путь к файлу, и строка вместе
+// с паролем становилась бы каталогами и файлом на диске (СК-304, рецензия
+// волны 4). Формы: адрес со схемой, ключ=значение libpq, нотация go-sql-driver
+// и учётные данные «пользователь:пароль@» в начале. URI самого SQLite (file:)
+// и путь с «@» в имени каталога законны.
 func TestURLIsNotOpenedAsSQLiteFile(t *testing.T) {
-	cases := map[string]struct{ src, key, scheme string }{
+	const single = "[server]\nmode=\"single\"\n[store]\ndsn=\"/tmp/s.db\"\n[bus]\ndsn=\"redis://h/0\"\n"
+	cases := map[string]struct{ src, key, form string }{
 		"store.driver = sqlite с адресом PostgreSQL": {
-			src: "[store]\ndriver=\"sqlite\"\ndsn=\"postgres://u:s3cret@h/db\"\n", key: "store.dsn", scheme: "«postgres://»",
+			src: "[store]\ndriver=\"sqlite\"\ndsn=\"postgres://u:s3cret@h/db\"\n", key: "store.dsn", form: "«postgres://»",
 		},
 		"presence.driver = sql с опечаткой в схеме": {
 			src: "[store]\ndsn=\"/tmp/s.db\"\n[presence]\ndriver=\"sql\"\ndsn=\"Postgress://u:s3cret@h/db\"\n",
-			key: "presence.dsn", scheme: "«postgress://»",
+			key: "presence.dsn", form: "«postgress://»",
 		},
 		"tenants.dsn с неподдерживаемой СУБД": {
 			src: "[store]\ndsn=\"/tmp/s.db\"\n[tenants]\nsource=\"both\"\ndsn=\"sqlserver://u:s3cret@h/db\"\n",
-			key: "tenants.dsn", scheme: "«sqlserver://»",
+			key: "tenants.dsn", form: "«sqlserver://»",
+		},
+		"store без driver в нотации go-sql-driver": {
+			src: "[store]\ndsn=\"push:s3cret@tcp(db:3306)/push\"\n", key: "store.dsn", form: "go-sql-driver",
+		},
+		"store.driver = sqlite с сокетом go-sql-driver": {
+			src: "[store]\ndriver=\"sqlite\"\ndsn=\"push:s3cret@unix(/run/mysqld.sock)/push\"\n", key: "store.dsn", form: "store.driver = \"mysql\"",
+		},
+		"store с учётными данными без адреса": {
+			src: "[store]\ndsn=\"push:s3cret@/push\"\n", key: "store.dsn", form: "«пользователь:пароль@»",
+		},
+		"store ключ=значение": {
+			src: "[store]\ndsn=\"host=db user=push password=s3cret dbname=push\"\n", key: "store.dsn", form: "ключ=значение",
+		},
+		"presence.driver = sql ключ=значение": {
+			src: single + "[presence]\ndriver=\"sql\"\ndsn=\"host=db user=push password=s3cret dbname=push\"\n",
+			key: "presence.dsn", form: "ключ=значение",
+		},
+		"presence.driver = sql с учётными данными без адреса": {
+			src: single + "[presence]\ndriver=\"sql\"\ndsn=\"push:s3cret@/push\"\n", key: "presence.dsn", form: "«пользователь:пароль@»",
+		},
+		"tenants.dsn ключ=значение": {
+			src: "[store]\ndsn=\"/tmp/s.db\"\n[tenants]\nsource=\"sql\"\ndsn=\" host = db password=s3cret\"\n",
+			key: "tenants.dsn", form: "ключ=значение",
 		},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := Parse([]byte("[security]\nkey=\"k\"\n"+c.src), noEnv)
 
-			require.Errorf(t, err, "%s: адрес не открывается как путь к файлу", name)
+			require.Errorf(t, err, "%s: строка не открывается как путь к файлу", name)
 			assert.Containsf(t, err.Error(), c.key, "отказ называет ключ: %v", err)
-			assert.Containsf(t, err.Error(), c.scheme, "отказ называет схему: %v", err)
+			assert.Containsf(t, err.Error(), c.form, "отказ называет форму строки: %v", err)
 			assert.NotContainsf(t, err.Error(), "s3cret", "отказ не цитирует пароль: %v", err)
 		})
 	}
 
-	_, _, err := Parse([]byte("[security]\nkey=\"k\"\n[store]\ndriver=\"sqlite\"\ndsn=\"file:///tmp/s.db\"\n"), noEnv)
-	assert.NoErrorf(t, err, "URI file:// — форма пути SQLite, а не адрес СУБД")
+	for _, path := range []string{
+		"file:///tmp/s.db",
+		"/var/lib/bsetup-pushd/user@host:1/s.db",
+		"data/s.db?_pragma=busy_timeout(5000)",
+	} {
+		_, _, err := Parse([]byte("[security]\nkey=\"k\"\n[store]\ndriver=\"sqlite\"\ndsn=\""+path+"\"\n"), noEnv)
+		assert.NoErrorf(t, err, "%q — путь SQLite, а не строка подключения к СУБД", path)
+	}
 }
