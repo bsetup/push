@@ -179,15 +179,20 @@ func (c *Core) report(tenantID string, items []item, err error, result string) i
 	return n
 }
 
-// refuse сообщает о группе, отвергнутой очередью: до выдачи mid, как и отказ
-// хранилища, — и так же молчать о ней нельзя (NFR-13).
-func (c *Core) refuse(tenantID string, g *group, err error) {
+// refuse сообщает о группе источника trust, отвергнутой очередью: до выдачи
+// mid, как и отказ хранилища, — и так же молчать о ней нельзя (NFR-13). Окно
+// прореживания у источников своё: поток отказов браузерам по квоте
+// недоверенных (ADR-0054) иначе прятал бы в том же окне отказ публикации
+// портала, а её единственный след — эта запись: ответ портал не разбирает
+// (ADR-0004).
+func (c *Core) refuse(tenantID string, trust Trust, g *group, err error) {
 	for range g.drafts {
 		c.metrics.Published(tenantID, PublishOverflow)
 	}
-	c.repeats.Log(context.Background(), c.log, slog.LevelError, "refuse/"+tenantID,
+	c.repeats.Log(context.Background(), c.log, slog.LevelError, "refuse/"+trust.String()+"/"+tenantID,
 		"публикация отвергнута до выдачи mid",
-		slog.String("tenant", tenantID), slog.Int("messages", len(g.drafts)), slog.Any("error", err))
+		slog.String("tenant", tenantID), slog.String("trust", trust.String()),
+		slog.Int("messages", len(g.drafts)), slog.Any("error", err))
 }
 
 // midString — mid сообщения для журнала; пустая строка, если mid ещё нет.

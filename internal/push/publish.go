@@ -60,8 +60,8 @@ func (c *Core) execute(ctx context.Context, req PublishRequest, cmds []command) 
 	var g *group
 	if drafts := c.draftsOf(req, cmds); len(drafts) > 0 {
 		g = newGroup(drafts)
-		if err := c.enqueue(req.Tenant.ID, g, true); err != nil {
-			c.refuse(req.Tenant.ID, g, err)
+		if err := c.enqueue(req.Tenant.ID, g, req.Trust, true); err != nil {
+			c.refuse(req.Tenant.ID, req.Trust, g, err)
 			return nil, fmt.Errorf("%w: %w", ErrNotExecuted, err)
 		}
 	}

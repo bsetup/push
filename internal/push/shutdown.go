@@ -51,7 +51,7 @@ func (c *Core) BroadcastShutdown(ctx context.Context) int {
 		// Предел очереди к предупреждению не применяется: одно короткое
 		// сообщение, и отказать в нём — значит оборвать клиента без
 		// предупреждения именно тогда, когда портал публикует больше всего.
-		_ = c.enqueue(tn, g, false)
+		_ = c.enqueue(tn, g, Trusted, false)
 		groups = append(groups, g)
 	}
 
