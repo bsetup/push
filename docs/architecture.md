@@ -393,7 +393,11 @@ ADR-0039). Выборка по нескольким ключам идёт без
 у подписчиков общий, кадр окна — склейка кадров сообщений.
 
 **Таймауты.** На `http.Server` задаются `ReadHeaderTimeout`, `IdleTimeout` и `MaxHeaderBytes`;
-`WriteTimeout` и `ReadTimeout` не задаются сознательно — они убили бы long-polling и WebSocket. Тело
+`WriteTimeout` и `ReadTimeout` не задаются сознательно — они убили бы long-polling и WebSocket.
+Служебный слушатель берёт те же три предела из `[server]` и вдобавок `WriteTimeout` в минуту:
+long-polling на нём не живёт. Записи журнала ошибок самой `net/http` (`ErrorLog`: оборванное
+TLS-рукопожатие, паника обработчика, отказ `accept`) прореживаются по слушателю и виду записи и
+считаются `bsetup_push_http_server_errors_total`. Тело
 публикации и команд читается в срок `server.read_body_timeout`, поставленный на соединение на время
 чтения тела ([ADR-0045](adr/0045-bounded-client-resources.md)); тот же срок роутер ставит всякому
 запросу с телом: тело, которого обработчик не читает, `net/http` дочитывает перед ответом сам, а в

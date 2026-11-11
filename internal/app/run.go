@@ -223,7 +223,8 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	stopRequests := func() { cancelRequests(transport.ErrShutdown) }
 	defer stopRequests()
 
-	up := startServers(requests, cfg, logger, observer, serviceListener, listeners, handlers)
+	up := startServers(requests, cfg, logger, newServerErrors(logger, metrics), observer,
+		serviceListener, listeners, handlers)
 
 	logger.Info("процесс запущен",
 		slog.String("version", version.String()),

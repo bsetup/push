@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -104,11 +105,11 @@ type liveServers struct {
 // отменой запросов: слушатель с маршрутом pub принимает публикации портала до
 // конца паузы — подписчики ещё подключены, и сообщение, опубликованное в
 // паузе, доходит до них (П4-05).
-func startServers(requests context.Context, cfg config.Config, logger *slog.Logger, observer http.Handler,
-	serviceListener net.Listener, listeners []net.Listener, handlers []http.Handler) liveServers {
+func startServers(requests context.Context, cfg config.Config, logger *slog.Logger, errs serverErrors,
+	observer http.Handler, serviceListener net.Listener, listeners []net.Listener, handlers []http.Handler) liveServers {
 	up := liveServers{errs: make(chan error, len(listeners)+1)}
 	if serviceListener != nil {
-		srv := newObservabilityServer(cfg, logger, observer)
+		srv := newObservabilityServer(cfg.Server, errs.errorLog(serviceListener.Addr().String()), observer)
 		up.early = append(up.early, srv)
 		logger.Info("служебный слушатель поднят",
 			slog.String("address", serviceListener.Addr().String()),
@@ -117,7 +118,7 @@ func startServers(requests context.Context, cfg config.Config, logger *slog.Logg
 	}
 
 	for i, ln := range listeners {
-		srv := newServer(requests, cfg.Server, logger, handlers[i])
+		srv := newServer(requests, cfg.Server, errs.errorLog(ln.Addr().String()), handlers[i])
 		if slices.Contains(cfg.Listeners[i].Routes, config.RoutePub) {
 			up.late = append(up.late, srv)
 		} else {
@@ -142,15 +143,21 @@ func serve(srv *http.Server, ln net.Listener, errs chan<- error) {
 }
 
 // newObservabilityServer собирает http.Server служебного слушателя. Свой, а не
-// общий с [[listener]]: таймауты внешнего контракта служебной поверхности не
-// подходят — WriteTimeout здесь уместен ровно потому, что long-polling на ней
-// не живёт (docs/architecture.md §8).
-func newObservabilityServer(cfg config.Config, logger *slog.Logger, handler http.Handler) *http.Server {
+// общий с [[listener]]: WriteTimeout здесь уместен ровно потому, что
+// long-polling на служебной поверхности не живёт (docs/architecture.md §8).
+// Остальные пределы — те же, что у [[listener]], из [server]: соединение,
+// оставленное открытым после ответа, без IdleTimeout держалось бы без срока,
+// а заголовки без MaxHeaderBytes принимались бы до мегабайта. Своих ключей у
+// служебного слушателя нет — эти три не зависят от того, что за ними
+// обслуживается.
+func newObservabilityServer(cfg config.Server, errorLog *log.Logger, handler http.Handler) *http.Server {
 	return &http.Server{
 		Handler:           handler,
-		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout.Duration(),
+		ReadHeaderTimeout: cfg.ReadHeaderTimeout.Duration(),
+		IdleTimeout:       cfg.IdleTimeout.Duration(),
+		MaxHeaderBytes:    cfg.MaxHeaderBytes,
 		WriteTimeout:      observabilityWriteTimeout,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
+		ErrorLog:          errorLog,
 	}
 }
 
@@ -237,7 +244,7 @@ func listenerTLS(cfg config.TLS) (*tls.Config, error) {
 // Общий обработчик «OPTIONS *» выключен: иначе net/http отвечает на такой
 // запрос 200 сам, не показывая его роутеру, а оригинал отдаёт его своему
 // роутеру и получает 404 (routing.js:258-269; ADR-0033).
-func newServer(requests context.Context, cfg config.Server, logger *slog.Logger, handler http.Handler) *http.Server {
+func newServer(requests context.Context, cfg config.Server, errorLog *log.Logger, handler http.Handler) *http.Server {
 	return &http.Server{
 		Handler:                      handler,
 		DisableGeneralOptionsHandler: true,
@@ -245,6 +252,6 @@ func newServer(requests context.Context, cfg config.Server, logger *slog.Logger,
 		ReadHeaderTimeout:            cfg.ReadHeaderTimeout.Duration(),
 		IdleTimeout:                  cfg.IdleTimeout.Duration(),
 		MaxHeaderBytes:               cfg.MaxHeaderBytes,
-		ErrorLog:                     slog.NewLogLogger(logger.Handler(), slog.LevelError),
+		ErrorLog:                     errorLog,
 	}
 }

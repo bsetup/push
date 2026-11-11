@@ -78,3 +78,18 @@ func (m *Metrics) RateLimited(class string) { m.rateLimited.WithLabelValues(clas
 // WebSocketFailed считает отказы WebSocket-соединения по операциям: апгрейд,
 // запись кадра, отправка кадра закрытия, сборка ответа.
 func (m *Metrics) WebSocketFailed(op string) { m.websocketErrs.WithLabelValues(op).Inc() }
+
+// Значения метки kind у bsetup_push_http_server_errors_total: запись журнала
+// ошибок самой net/http, а не обработчика, — оборванное или чужое
+// TLS-рукопожатие (сканер, клиент открытым текстом), паника обработчика, отказ
+// приёма соединения (кончились дескрипторы) и прочие.
+const (
+	ServerErrorTLSHandshake = "tls_handshake"
+	ServerErrorPanic        = "panic"
+	ServerErrorAccept       = "accept"
+	ServerErrorOther        = "other"
+)
+
+// HTTPServerFailed считает записи журнала ошибок HTTP-сервера (ErrorLog
+// net/http) по виду: запись прореживается, а счётчик видит каждую.
+func (m *Metrics) HTTPServerFailed(kind string) { m.serverErrors.WithLabelValues(kind).Inc() }

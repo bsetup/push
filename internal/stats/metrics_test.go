@@ -55,6 +55,7 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 	m.PongSkipped()
 	m.ConnectionRefused(LimitAddr)
 	m.RateLimited("sub")
+	m.HTTPServerFailed(ServerErrorTLSHandshake)
 
 	body := scrape(t, m)
 
@@ -91,6 +92,8 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 		`bsetup_push_connections_refused_total{limit="process"} 0`,
 		`bsetup_push_rate_limited_total{class="sub"} 1`,
 		`bsetup_push_rate_limited_total{class="pub"} 0`,
+		`bsetup_push_http_server_errors_total{kind="tls_handshake"} 1`,
+		`bsetup_push_http_server_errors_total{kind="panic"} 0`,
 	} {
 		assert.Containsf(t, body, want, "выдача /metrics обязана содержать серию %q, получено:\n%s", want, body)
 	}
@@ -120,12 +123,17 @@ func TestMetricsDeclareKnownLabelsBeforeFirstEvent(t *testing.T) {
 		`bsetup_push_client_input_rejected_total{reason="cursor"} 0`,
 		`bsetup_push_client_input_rejected_total{reason="body_too_large"} 0`,
 		`bsetup_push_client_input_rejected_total{reason="body_timeout"} 0`,
+		`bsetup_push_client_input_rejected_total{reason="pprof_forbidden"} 0`,
 		`bsetup_push_connections_evicted_total 0`,
 		`bsetup_push_websocket_pongs_skipped_total 0`,
 		`bsetup_push_connections_refused_total{limit="process"} 0`,
 		`bsetup_push_connections_refused_total{limit="addr"} 0`,
 		`bsetup_push_rate_limited_total{class="pub"} 0`,
 		`bsetup_push_rate_limited_total{class="sub"} 0`,
+		`bsetup_push_http_server_errors_total{kind="tls_handshake"} 0`,
+		`bsetup_push_http_server_errors_total{kind="panic"} 0`,
+		`bsetup_push_http_server_errors_total{kind="accept"} 0`,
+		`bsetup_push_http_server_errors_total{kind="other"} 0`,
 	} {
 		assert.Containsf(t, body, want, "серия %q обязана существовать до первого события, получено:\n%s", want, body)
 	}

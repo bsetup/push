@@ -4,7 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"log/slog"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -259,7 +260,7 @@ func TestListenerServerCarriesTimeoutsButNeverWriteTimeout(t *testing.T) {
 		ReadHeaderTimeout: config.Duration(7 * time.Second),
 		IdleTimeout:       config.Duration(9 * time.Second),
 		MaxHeaderBytes:    4096,
-	}, slog.Default(), http.NotFoundHandler())
+	}, log.New(io.Discard, "", 0), http.NotFoundHandler())
 
 	assert.Equalf(t, 7*time.Second, srv.ReadHeaderTimeout, "read_header_timeout обязан приходить из конфига")
 	assert.Equalf(t, 9*time.Second, srv.IdleTimeout, "idle_timeout обязан приходить из конфига")
