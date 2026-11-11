@@ -108,6 +108,10 @@ type tuning struct {
 	// Store — хранилище. Подменяется случаю про порядок операций: ему нужен
 	// инструментированный Commit, а остальным — обычный memory.
 	Store push.Store
+
+	// Now — часы ограничителя частоты. Замёрзшие часы нужны случаю, которому
+	// корзина не должна восполняться посреди проверки; nil — системные.
+	Now func() time.Time
 }
 
 // newHarness поднимает слушатель с набором маршрутов routes. Ядро собирается
@@ -172,6 +176,7 @@ func newCore(o *tuning) *push.Core {
 		Limits:      o.Limits,
 		ServerStats: o.ServerStats,
 		Logger:      o.Logger,
+		Now:         o.Now,
 	})
 }
 

@@ -817,11 +817,11 @@ SQLite он не передаётся: `1` — проверять файл лю�
 | `limits.channel_ttl` | duration | `"24h"` | `BSPUSH_LIMITS_CHANNEL_TTL` | TTL индекса канала в Store; продлевается активностью, переписка не обрывает историю целиком (`ADR-0008`) — горизонт, который вычищает фоновый сборщик мусора, отдельно задаёт `message_ttl` |
 | `limits.online_ttl` | duration | `"120s"` | `BSPUSH_LIMITS_ONLINE_TTL` | TTL метки присутствия в Presence²; итоговый TTL записи — сумма с `online_delta` |
 | `limits.online_delta` | duration | `"10s"` | `BSPUSH_LIMITS_ONLINE_DELTA` | добавка к `online_ttl`: итоговый TTL метки присутствия = `online_ttl + online_delta` = 130 секунд при умолчаниях, как в оригинале² |
-| `limits.rate_limit_enabled` | булево | `false` | `BSPUSH_LIMITS_RATE_LIMIT_ENABLED` | включает ограничение частоты запросов на маршрутах публикации и подписки (FR-36, `ADR-0018`) |
+| `limits.rate_limit_enabled` | булево | `false` | `BSPUSH_LIMITS_RATE_LIMIT_ENABLED` | включает ограничение частоты запросов на маршрутах публикации и подписки (FR-36, `ADR-0018`); запросом считается и кадр команды открытого WebSocket ([ADR-0058](adr/0058-websocket-frames-under-rate-limit.md)) |
 | `limits.rate_limit_pub_rps` | целое | `0` | `BSPUSH_LIMITS_RATE_LIMIT_PUB_RPS` | устойчивая скорость, запросов/с на пару (арендатор, адрес клиента) для маршрута публикации (`paths.pub`, доверенный, внутренний); без эффекта при `rate_limit_enabled = false` |
 | `limits.rate_limit_pub_burst` | целое | `0` | `BSPUSH_LIMITS_RATE_LIMIT_PUB_BURST` | размер всплеска token bucket для `paths.pub`; превышение — код `4029` → HTTP `429` (FR-25) |
-| `limits.rate_limit_sub_rps` | целое | `0` | `BSPUSH_LIMITS_RATE_LIMIT_SUB_RPS` | устойчивая скорость для маршрутов, обращённых к браузеру (`paths.sub`/`paths.subws` и `paths.rest`); без эффекта при `rate_limit_enabled = false` |
-| `limits.rate_limit_sub_burst` | целое | `0` | `BSPUSH_LIMITS_RATE_LIMIT_SUB_BURST` | размер всплеска token bucket для `paths.sub`/`paths.subws` и `paths.rest`; превышение — код `4029` → HTTP `429` (FR-25) |
+| `limits.rate_limit_sub_rps` | целое | `0` | `BSPUSH_LIMITS_RATE_LIMIT_SUB_RPS` | устойчивая скорость для маршрутов, обращённых к браузеру (`paths.sub`/`paths.subws` и `paths.rest`), и кадров команд открытого WebSocket: корзина пары (арендатор, адрес клиента) у них одна на все пути — опросы, апгрейды, `/rest/` и кадры; без эффекта при `rate_limit_enabled = false` |
+| `limits.rate_limit_sub_burst` | целое | `0` | `BSPUSH_LIMITS_RATE_LIMIT_SUB_BURST` | размер всплеска token bucket для `paths.sub`/`paths.subws`, `paths.rest` и кадров команд WebSocket; превышение — код `4029` → HTTP `429` (FR-25), у кадра — закрытие соединения кодом `4029` |
 
 ¹ Предел — ключ `[limits]`, а не `[store]`: `[store]` содержит только `driver`, `dsn`, `op_timeout` и
 `max_open_conns` (см. выше), а `limits.message_ttl` арендатор может только понизить в `tenant[].limits`. Он

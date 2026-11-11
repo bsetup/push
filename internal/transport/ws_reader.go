@@ -64,6 +64,16 @@ func (w *wsSession) read(ctx context.Context) {
 // закончена: отказ на этом транспорте закрывает соединение, а не отвечает
 // статусом (application.js:301-357).
 func (w *wsSession) command(ctx context.Context, data []byte) bool {
+	// Кадр команды — тот же запрос, что POST /rest/: тот же недоверенный
+	// источник, тот же батч и тот же разбор. Ограничитель частоты считает его
+	// наравне с ним — тем же классом маршрута, в той же корзине источника, —
+	// иначе включённый лимит обходился бы одним соединением (ADR-0058).
+	// Порядок — как у обвязки запроса: частота раньше публичного канала и
+	// разбора, отказ — общей точкой отображения (4029, NFR-12).
+	if err := w.srv.core.Allow(w.rq.tenant, specRest.class, clientKey(w.rq.client)); err != nil {
+		w.fail(err)
+		return false
+	}
 	if w.rq.trust == push.Untrusted && w.sender.IsZero() {
 		// Публичный канал соединения — раньше разбора кадра, как у
 		// оригинала: 4012 стоит до RequestBatch.decode
