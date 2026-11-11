@@ -126,7 +126,7 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	if err != nil {
 		return err
 	}
-	shelf.put("tenants", func() error { closeTenants(logger); return nil })
+	shelf.put("tenants", func() error { closeTenants(); return nil })
 
 	tr, err := transport.New(transport.Options{
 		Core:            core,

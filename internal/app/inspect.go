@@ -80,7 +80,7 @@ func Inspect(ctx context.Context, cfg config.Config, o InspectOptions) error {
 	if err != nil {
 		return err
 	}
-	defer closeTenants(logger)
+	defer closeTenants()
 
 	target, err := o.target(tenants)
 	if err != nil {

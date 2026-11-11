@@ -17,10 +17,10 @@ import (
 )
 
 // hangingSource — источник арендаторов, чьё чтение ждёт до отмены контекста.
-// Так ведёт себя таблица под блокировкой: SELECT, вставший в очередь за
-// ALTER TABLE (метаданные MySQL, ACCESS EXCLUSIVE у PostgreSQL), ждёт без
-// срока — lock_wait_timeout MySQL по умолчанию год, lock_timeout PostgreSQL —
-// ноль, то есть без предела.
+// Так ведёт себя таблица, не отвечающая на запрос: SELECT за ALTER TABLE
+// (метаданные MySQL) или после обрыва сети. Сроки драйверов этого не
+// ограничивают единым пределом: ReadTimeout пула MySQL — 30 с, а у PostgreSQL
+// срока чтения у pgx нет (lock_timeout обрывает только ожидание блокировки).
 type hangingSource struct{ loads atomic.Int32 }
 
 func (s *hangingSource) Load(ctx context.Context) ([]tenant.Tenant, error) {
