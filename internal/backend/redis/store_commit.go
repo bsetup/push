@@ -37,7 +37,7 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 	}
 	defer cancel()
 
-	raw, err := s.commit.Run(ctx, s.client, keys, args...).Result()
+	raw, err := s.commit.Run(ctx, onceScripter{s.client}, keys, args...).Result()
 	if err != nil {
 		return nil, fmt.Errorf("запись партии арендатора %q: %w", tenant, classify(err))
 	}
@@ -118,7 +118,8 @@ func (s *Store) commitArgs(tenant string, drafts []push.Draft) ([]string, []any,
 // сообщений по одному их не получит; прочие ответы (BUSY, LOADING, READONLY)
 // означают, что скрипт не исполнялся. Соединение не установлено — команда не
 // уходила. Остальное — обрыв или срок после отправки: ответ мог потеряться
-// после того, как скрипт отработал (ADR-0040).
+// после того, как скрипт отработал (ADR-0040). Судить так по одной ошибке
+// можно потому, что попытка одна (onceScripter, ADR-0059).
 func classify(err error) error {
 	var reply goredis.Error
 	var op *net.OpError
