@@ -61,7 +61,7 @@ func TestRefusalsDoNotNameChannel(t *testing.T) {
 		_, err = st.Commit(t.Context(), testTenant, []push.Draft{draft("m", rcpt...)})
 
 		require.Errorf(t, err, "отказ вставки ссылки обязан отказать партию")
-		assert.ErrorContainsf(t, err, "вставка ссылки отказана", "причина отказа сохраняется: %v", err)
+		require.ErrorContainsf(t, err, "вставка ссылки отказана", "причина отказа сохраняется: %v", err)
 		assert.Containsf(t, err.Error(), `"`+testTenant+`"`, "отказ называет арендатора: %v", err)
 		assertNoChannel(t, err)
 	})
