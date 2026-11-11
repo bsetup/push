@@ -59,7 +59,7 @@ func OpenReadOnly(ctx context.Context, dsn string, p Pool) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: открытие базы %q на чтение: %w", path, err)
 	}
-	db.SetMaxOpenConns(p.MaxOpenConns)
+	p.configure(db)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("sqlite: база %q недоступна на чтение: %w", path, err)

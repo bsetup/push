@@ -34,7 +34,21 @@ const (
 	// как «без предела».
 	defaultOpTimeout    = 5 * time.Second
 	defaultMaxOpenConns = 32
+
+	// maxIdleConns — сколько простаивающих соединений пул держит открытыми, как
+	// у sqldb. Умолчание database/sql — два: волна докачки из десятков
+	// читателей закрывала бы остальные и открывала заново, с прагмами и пустым
+	// кэшем страниц (СК-344). Срок простоя и жизни соединению не задан
+	// сознательно: у локального файла нет сервера, который закрыл бы
+	// соединение за спиной пула или подменил адрес.
+	maxIdleConns = 10
 )
+
+// configure задаёт пределы пула соединений.
+func (p Pool) configure(db *sql.DB) {
+	db.SetMaxOpenConns(p.MaxOpenConns)
+	db.SetMaxIdleConns(min(maxIdleConns, p.MaxOpenConns))
+}
 
 func (p Pool) withDefaults() Pool {
 	if p.OpTimeout <= 0 {
@@ -73,7 +87,7 @@ func Open(ctx context.Context, dsn string, p Pool) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: открытие базы %q: %w", path, err)
 	}
-	db.SetMaxOpenConns(p.MaxOpenConns)
+	p.configure(db)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("sqlite: база %q недоступна: %w", path, err)
