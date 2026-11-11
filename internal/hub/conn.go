@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -210,8 +211,10 @@ func (c *Conn) Reason() Reason { return Reason(c.reason.Load()) }
 func (c *Conn) Tenant() string { return c.tenant }
 
 // Refs — каналы подписки в том виде, в каком их получил Add: в порядке
-// клиента и без повторов — ядро убирает их раньше (ADR-0037).
-func (c *Conn) Refs() []channel.Ref { return c.refs }
+// клиента и без повторов — ядро убирает их раньше (ADR-0037). Копией: срез
+// уходит в порты (Presence.Touch на pong, Store.LastID на таймауте
+// long-polling), и что драйвер с ним сделает, реестру неподвластно (СК-122).
+func (c *Conn) Refs() []channel.Ref { return slices.Clone(c.refs) }
 
 // reserve занимает в буфере цену сообщения, если она помещается в предел.
 // Пустой буфер принимает и сообщение крупнее предела: иначе такое сообщение не

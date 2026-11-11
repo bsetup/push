@@ -2,6 +2,7 @@ package hub
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -266,4 +267,20 @@ func TestTenantsListsTenantsWithConnections(t *testing.T) {
 
 	h.Remove(gone)
 	assert.Equalf(t, []string{tenantB}, h.Tenants(), "арендатор без соединений из списка выбывает")
+}
+
+// Каналы соединения отдаются копией (SAF-05): срез уходит в порты —
+// Presence.Touch на каждом pong и Store.LastID на таймауте long-polling, — и
+// драйвер, переставивший или переписавший полученный срез, не должен менять
+// каналы, по которым соединение продлевает присутствие дальше.
+func TestRefsHandsOutCopyOfSubscription(t *testing.T) {
+	h := New(Options{})
+	c := h.Add(tenantA, []channel.Ref{pairRef(t, privA, pubA), privateRef(t, privB)}, noLimit)
+	want := []channel.Ref{pairRef(t, privA, pubA), privateRef(t, privB)}
+
+	got := c.Refs()
+	got[0] = privateRef(t, privB)
+	slices.Reverse(got)
+
+	assert.Equalf(t, want, c.Refs(), "правка среза, отданного наружу, не должна менять каналы соединения")
 }
