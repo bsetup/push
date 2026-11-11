@@ -52,6 +52,7 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 	m.PublicationRefused("portal-a", 4016)
 	m.ClientInputRejected(InputCursor)
 	m.ConnectionEvicted()
+	m.PongSkipped()
 
 	body := scrape(t, m)
 
@@ -83,6 +84,7 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 		`bsetup_push_client_input_rejected_total{reason="cursor"} 1`,
 		`bsetup_push_client_input_rejected_total{reason="text_frame"} 0`,
 		`bsetup_push_connections_evicted_total 1`,
+		`bsetup_push_websocket_pongs_skipped_total 1`,
 	} {
 		assert.Containsf(t, body, want, "выдача /metrics обязана содержать серию %q, получено:\n%s", want, body)
 	}
@@ -111,6 +113,7 @@ func TestMetricsDeclareKnownLabelsBeforeFirstEvent(t *testing.T) {
 		`bsetup_push_client_input_rejected_total{reason="no_public_channel"} 0`,
 		`bsetup_push_client_input_rejected_total{reason="cursor"} 0`,
 		`bsetup_push_connections_evicted_total 0`,
+		`bsetup_push_websocket_pongs_skipped_total 0`,
 	} {
 		assert.Containsf(t, body, want, "серия %q обязана существовать до первого события, получено:\n%s", want, body)
 	}

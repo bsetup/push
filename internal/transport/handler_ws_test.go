@@ -537,8 +537,9 @@ func TestWebSocketDropsConnectionWithoutPong(t *testing.T) {
 	assert.Truef(t, logged, "обрыв по отсутствию pong обязан оставить запись (NFR-13), лог: %v", h.logs.all())
 }
 
-// Каждый pong продлевает метки присутствия по всем каналам соединения, а не
-// только по первому (FR-16, FR-39, ADR-0009).
+// Pong на ping сервера продлевает метки присутствия по всем каналам соединения,
+// а не только по первому (FR-16, FR-39, ADR-0009), — каждый: срок продления
+// незапрошенных pong (ADR-0055) на него не распространяется.
 func TestWebSocketTouchesPresenceOnPong(t *testing.T) {
 	presence := &countingPresence{Presence: memory.NewPresence(memory.PresenceOptions{
 		OnlineTTL: testLimits().OnlineTTL.Duration(), OnlineDelta: testLimits().OnlineDelta.Duration(),

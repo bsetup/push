@@ -139,6 +139,10 @@ type Server struct {
 	closeGrace     time.Duration
 	bodyTimeout    time.Duration
 
+	// pongRenewal — срок продления меток незапрошенным pong (ADR-0055); поле,
+	// а не константа, — шов теста, как и acceptPause.
+	pongRenewal time.Duration
+
 	// sessions — живые WebSocket-сессии процесса. Считаются отдельно от
 	// запросов: http.Server.Shutdown перехваченного соединения не видит вовсе
 	// (ADR-0007).
@@ -185,6 +189,7 @@ func New(o Options) (*Server, error) {
 		wsWriteTimeout: o.WSWriteTimeout,
 		closeGrace:     o.CloseGrace,
 		bodyTimeout:    o.ReadBodyTimeout,
+		pongRenewal:    defaultPongRenewal,
 	}
 	if s.counters == nil {
 		s.counters = nopCounters{}

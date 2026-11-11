@@ -73,6 +73,11 @@ type Metrics interface {
 	// ClientInputRejected считает вход клиента, отвергнутый с прореженной
 	// записью в журнале, по причине — одному из значений Input*.
 	ClientInputRejected(reason string)
+
+	// PongSkipped считает pong WebSocket, не продливший метки присутствия:
+	// незапрошенный и раньше срока продления (ADR-0055). Это не отказ —
+	// RFC 6455 такие pong допускает, — поэтому записи в журнале нет.
+	PongSkipped()
 }
 
 // nopMetrics — метрики, которых нет: транспорт собирается и без них, а
@@ -88,3 +93,4 @@ func (nopMetrics) RequestUnparsable(string)       {}
 func (nopMetrics) WebSocketFailed(string)         {}
 func (nopMetrics) PublicationRefused(string, int) {}
 func (nopMetrics) ClientInputRejected(string)     {}
+func (nopMetrics) PongSkipped()                   {}

@@ -82,6 +82,7 @@ type Metrics struct {
 	pubRefused    *prometheus.CounterVec
 	inputReject   *prometheus.CounterVec
 	evicted       prometheus.Counter
+	pongSkipped   prometheus.Counter
 }
 
 // NewMetrics собирает реестр процесса. Реестр собственный, а не
@@ -168,12 +169,16 @@ func NewMetrics() *Metrics {
 			Name: "bsetup_push_connections_evicted_total",
 			Help: "Соединений вытеснено лимитом max_conn_per_channel (4029).",
 		}),
+		pongSkipped: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "bsetup_push_websocket_pongs_skipped_total",
+			Help: "Незапрошенные pong WebSocket, пришедшие раньше срока продления меток присутствия (ADR-0055).",
+		}),
 	}
 
 	m.registry.MustRegister(
 		m.connections, m.published, m.publishQueue, m.busQueue, m.catchUpTrim, m.delivered, m.storeOp, m.overflow,
 		m.busBreaks, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
-		m.targetReject, m.unparsable, m.websocketErrs, m.pubRefused, m.inputReject, m.evicted,
+		m.targetReject, m.unparsable, m.websocketErrs, m.pubRefused, m.inputReject, m.evicted, m.pongSkipped,
 		// Горутины, память и файловые дескрипторы процесса. Свой реестр их не
 		// отдаёт, пока коллекторы не заведены явно, а держателю десяти тысяч
 		// соединений (NFR-23) они нужнее прикладных счётчиков.
@@ -213,6 +218,7 @@ func (m *Metrics) declareKnownLabels() {
 		m.inputReject.WithLabelValues(reason)
 	}
 	m.evicted.Add(0)
+	m.pongSkipped.Add(0)
 }
 
 // Handler — обработчик /metrics. Реестр наружу не отдаётся: единственное, что с

@@ -61,6 +61,10 @@ func (m *Metrics) ClientInputRejected(reason string) { m.inputReject.WithLabelVa
 // max_conn_per_channel (FR-35): запись об этом прореживается по арендатору.
 func (m *Metrics) ConnectionEvicted() { m.evicted.Inc() }
 
+// PongSkipped считает незапрошенные pong WebSocket, не продлившие метки
+// присутствия: пришли раньше срока продления (ADR-0055).
+func (m *Metrics) PongSkipped() { m.pongSkipped.Inc() }
+
 // WebSocketFailed считает отказы WebSocket-соединения по операциям: апгрейд,
 // запись кадра, отправка кадра закрытия, сборка ответа.
 func (m *Metrics) WebSocketFailed(op string) { m.websocketErrs.WithLabelValues(op).Inc() }

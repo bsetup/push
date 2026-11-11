@@ -25,6 +25,20 @@ type metricsSpy struct {
 	unparsable []string
 	refused    []refusal
 	input      []string
+	pongs      int
+}
+
+func (m *metricsSpy) PongSkipped() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pongs++
+}
+
+// pongsSkipped — сколько pong не продлили метки присутствия (ADR-0055).
+func (m *metricsSpy) pongsSkipped() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.pongs
 }
 
 func (m *metricsSpy) ClientInputRejected(reason string) {
