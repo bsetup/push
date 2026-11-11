@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync"
 	"time"
 
 	"bsetup-push/internal/channel"
@@ -39,6 +40,9 @@ const catchUpLimit = 1000
 // рассылку в буфере соединения.
 func (c *Core) catchUp(ctx context.Context, tenantID string, refs []channel.Ref, cursor protocol.MessageID, sub *Subscription) error {
 	live := collect(sub.Conn)
+	// Паника драйвера в чтении истории уходит наверх, к net/http, мимо stop:
+	// без этого сборщик ждал бы остановки вечно.
+	defer live.halt()
 	start := time.Now()
 	msgs, err := c.store.Since(ctx, tenantID, refs, cursor)
 	c.observeStore(StoreOpSince, start, err)
@@ -96,6 +100,7 @@ func incomplete(conn *hub.Conn, more bool) string {
 
 // merge собирает докачку: выборку истории и живое, в неё не попавшее, по
 // возрастанию mid, — и множество уже отданного: mid выборки и курсор.
+// Дописывает и сортирует выборку на месте: её срез отдан ядру (Store.Since).
 func merge(msgs, early []*pb.OutgoingMessage, cursor protocol.MessageID) ([]*pb.OutgoingMessage, map[string]struct{}) {
 	seen := make(map[string]struct{}, len(msgs)+1)
 	seen[string(cursor.Bytes())] = struct{}{}
@@ -155,6 +160,7 @@ type collector struct {
 	conn *hub.Conn
 	done chan struct{}
 	got  chan []*pb.OutgoingMessage
+	once sync.Once
 }
 
 func collect(conn *hub.Conn) *collector {
@@ -200,7 +206,12 @@ func (k *collector) drain(early []*pb.OutgoingMessage) []*pb.OutgoingMessage {
 // вычитает писатель транспорта, и mid у него больше всего, что вернула выборка
 // (I1).
 func (k *collector) stop() ([]*pb.OutgoingMessage, bool) {
-	close(k.done)
+	k.halt()
 	early := <-k.got
 	return early, len(early) >= catchUpLimit && k.conn.Queued() > 0
 }
+
+// halt прекращает сбор, не забирая собранного: сборщик кладёт его в
+// буферизованный got и выходит. Повторный вызов, в том числе после stop, ничего
+// не делает.
+func (k *collector) halt() { k.once.Do(func() { close(k.done) }) }

@@ -32,7 +32,7 @@ add('P09-untrusted-sender-id-dropped', 'push', [[P+'publish.go', 'return &pb.Sen
 add('P10-channel-total-checked-only-at-end', 'push', [[P+'validate.go', '		if channels > total {\n			return nil, fmt.Errorf("%w: больше %d по всему батчу", ErrTooManyChannels, total)\n		}\n		cmds = append(cmds, cmd)\n	}\n	return cmds, nil', '		cmds = append(cmds, cmd)\n	}\n	if channels > total+1 {\n		return nil, fmt.Errorf("%w: больше %d по всему батчу", ErrTooManyChannels, total)\n	}\n	return cmds, nil']])
 add('P13-channel-limit-per-list-ignored', 'push', [[P+'validate.go', '	if len(list) > limit {', '	if len(list) > limit*2 {']])
 add('P11-ttlSeconds-negative-wraps', 'push', [[P+'core.go', '	case seconds <= 0:\n		return 0\n', '']])
-add('P12-subscribe-touch-skipped', 'push', [[P+'subscribe.go', '	c.touch(ctx, req.Tenant.ID, refs)\n	return sub, nil', '	return sub, nil']])
+add('P12-subscribe-touch-skipped', 'push', [[P+'subscribe.go', '	c.touch(ctx, req.Tenant.ID, refs)\n	subscribed = true\n	return sub, nil', '	subscribed = true\n	return sub, nil']])
 add('P14-subscription-limit-ignored', 'push', [[P+'subscribe.go', 'if len(req.Refs) > limits.MaxChannelsPerRequest {', 'if len(req.Refs) > limits.MaxChannelsPerRequest*2 {']])
 add('P15-subscription-repeats-kept', 'push', [[P+'subscribe.go', '	refs := uniqueRefs(req.Refs)', '	refs := req.Refs']])
 # Шаг 24: порядок проверок батча как у оригинала (П2-04) и нулевой курсор (П2-07).

@@ -86,13 +86,23 @@ func (c *Core) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscripti
 	// ADR-0039): сообщение, записанное после выборки, иначе разошлось бы,
 	// пока соединения в реестре ещё нет, и не досталось бы клиенту никак.
 	sub := &Subscription{Conn: c.hub.Add(req.Tenant.ID, refs, limits.MaxConnPerChannel)}
+	// Не вернув подписку, соединение снимаем сами — и на отказе, и на панике
+	// драйвера, которую поймает net/http: транспорт соединения не получит и
+	// снять его не сможет, а в реестре оно занимало бы место канала
+	// (max_conn_per_channel) и копило рассылку.
+	subscribed := false
+	defer func() {
+		if !subscribed {
+			c.hub.Remove(sub.Conn)
+		}
+	}()
 	if req.Cursor != nil {
 		if err := c.catchUp(ctx, req.Tenant.ID, refs, *req.Cursor, sub); err != nil {
-			c.hub.Remove(sub.Conn)
 			return nil, err
 		}
 	}
 	c.touch(ctx, req.Tenant.ID, refs)
+	subscribed = true
 	return sub, nil
 }
 

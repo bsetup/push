@@ -186,6 +186,9 @@ func (c *Core) drive(l *line) {
 	for {
 		l.mu.Lock()
 		if len(l.queue) == 0 {
+			// Массив, выросший под всплеск, отпускается вместе с горутиной:
+			// пустой подсрез держал бы его у затихшего арендатора навсегда.
+			l.queue = nil
 			l.busy = false
 			close(l.idle)
 			l.mu.Unlock()

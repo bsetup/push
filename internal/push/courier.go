@@ -98,6 +98,9 @@ func (c *Core) carry(k *courier) {
 	for {
 		k.mu.Lock()
 		if len(k.queue) == 0 {
+			// Как у конвейера (drive): массив всплеска отпускается вместе с
+			// горутиной.
+			k.queue = nil
 			k.busy = false
 			close(k.idle)
 			k.mu.Unlock()
