@@ -1,6 +1,9 @@
 package config
 
-import "fmt"
+import (
+	"fmt"
+	"net"
+)
 
 // Предупреждения валидатора: сочетания, которые работают, но почти наверняка
 // означают ошибку эксплуатанта. Вынесено из validate.go по сущности: отказ и
@@ -37,6 +40,11 @@ func (c Config) collectWarnings() []string {
 			"один адрес и так не займёт больше мест, чем есть у процесса (ADR-0056)", l.MaxConnectionsPerAddr, l.MaxConnections)
 	}
 	c.trustedRoutesOnWildcard(add)
+	c.trustEveryForwardedFor(add)
+	if c.Observability.PprofEnabled && c.Observability.Address == "" {
+		add("observability.pprof_enabled = true при пустом observability.address: профилировщик не поднимется: " +
+			"служебный слушатель не задан")
+	}
 	keyUnused := c.Security.Key != "" && len(c.TenantList) > 0 && c.Tenants.Source != TenantSourceSQL
 	if keyUnused {
 		add("security.key не действует: при явных [[tenant]] неявный арендатор default не создаётся, и запрос без " +
@@ -99,6 +107,22 @@ func (c Config) trustedRoutesOnWildcard(add func(format string, args ...any)) {
 			if r == RoutePub || r == RouteStat {
 				add("listener[%d]: маршрут %s на %s открыт всем сетям — доверенные pub и stat защищены только сетевой "+
 					"изоляцией, закройте порт снаружи или слушайте внутренний адрес (NFR-21)", i, r, l.Address)
+			}
+		}
+	}
+}
+
+// trustEveryForwardedFor предупреждает о сети /0 в trusted_proxies: заголовку
+// X-Forwarded-For тогда верят от любого пира, и адрес в журнале, ключ
+// ограничителя частоты и предел соединений адреса выбирает сам клиент
+// (СК-427). Отказом это не сделано — как и широкая сеть пресета cluster
+// (СК-30), это решение эксплуатанта.
+func (c Config) trustEveryForwardedFor(add reporter) {
+	for _, s := range c.Security.TrustedProxies {
+		if _, n, err := net.ParseCIDR(s); err == nil {
+			if ones, _ := n.Mask.Size(); ones == 0 {
+				add("security.trusted_proxies содержит %s: доверие X-Forwarded-For любого клиента — адрес в журнале, "+
+					"ключ ограничителя частоты и предел соединений на адрес выбирает клиент; укажите адреса своих прокси", s)
 			}
 		}
 	}

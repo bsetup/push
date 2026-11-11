@@ -202,3 +202,40 @@ func TestConfiguredTestKeyIsAlwaysWarned(t *testing.T) {
 	require.NoError(t, err)
 	assert.Falsef(t, hasWarning(warnings, "security.test_key"), "без test_key предупреждать не о чем: %q", warnings)
 }
+
+// Включённый профилировщик без служебного слушателя не поднимается — и
+// молчать об этом нельзя (СК-426). С заданным адресом предупреждать не о чем.
+func TestPprofWithoutServiceListenerIsWarned(t *testing.T) {
+	base := "[store]\ndsn=\"/tmp/s.db\"\n[security]\nkey=\"" + key32 + "\"\n[observability]\npprof_enabled=true\n"
+
+	_, warnings, err := Parse([]byte(base+"address=\"\"\n"), noEnv)
+	require.NoErrorf(t, err, "предупреждение старт не блокирует")
+	assert.Truef(t, hasWarning(warnings, "профилировщик не поднимется: служебный слушатель не задан"),
+		"pprof без observability.address обязан предупреждать: %q", warnings)
+
+	_, warnings, err = Parse([]byte(base+"address=\"127.0.0.1:9090\"\n"), noEnv)
+	require.NoError(t, err)
+	assert.Falsef(t, hasWarning(warnings, "профилировщик не поднимется"), "слушатель задан: %q", warnings)
+}
+
+// Сеть /0 в trusted_proxies — доверие X-Forwarded-For любого клиента: адрес
+// журнала, ключ ограничителя и предел соединений адреса выбирает клиент
+// (СК-427, в стиле СК-30). Узкая сеть прокси предупреждения не вызывает.
+func TestTrustedProxiesCoveringEveryAddressAreWarned(t *testing.T) {
+	for list, want := range map[string]bool{
+		`["0.0.0.0/0"]`:             true,
+		`["10.0.1.2/32", "::/0"]`:   true,
+		`["10.0.0.0/8", "::1/128"]`: false,
+		`["127.0.0.1/32"]`:          false,
+	} {
+		t.Run(list, func(t *testing.T) {
+			src := "[store]\ndsn=\"/tmp/s.db\"\n[security]\nkey=\"" + key32 + "\"\ntrusted_proxies=" + list + "\n"
+
+			_, warnings, err := Parse([]byte(src), noEnv)
+
+			require.NoErrorf(t, err, "предупреждение старт не блокирует")
+			assert.Equalf(t, want, hasWarning(warnings, "доверие X-Forwarded-For любого клиента"),
+				"trusted_proxies = %s: предупреждения %q", list, warnings)
+		})
+	}
+}
