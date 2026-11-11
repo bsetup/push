@@ -116,7 +116,7 @@ func presets(t *testing.T) []string {
 	t.Helper()
 	found, err := filepath.Glob(filepath.Join("..", "..", "configs", "*.toml"))
 	require.NoError(t, err)
-	require.NotEmpty(t, found, "в configs/ нет ни одного пресета")
+	require.NotEmptyf(t, found, "в configs/ нет ни одного пресета")
 
 	var shipped []string
 	for _, f := range found {
@@ -158,7 +158,7 @@ func dep5(t *testing.T, doc string) []map[string]string {
 		}
 		paragraphs = append(paragraphs, p)
 	}
-	require.NotEmpty(t, paragraphs, "copyright пуст")
+	require.NotEmptyf(t, paragraphs, "copyright пуст")
 	return paragraphs
 }
 

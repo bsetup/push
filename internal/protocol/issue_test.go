@@ -45,7 +45,7 @@ func TestIssueRangeRefusesCounterBeyondSixteenDigits(t *testing.T) {
 func TestIssueRangeRefusesCorruptedCounter(t *testing.T) {
 	for _, first := range []int64{0, -5} {
 		_, err := IssueRange(issueSecond, first, 1)
-		assert.ErrorIsf(t, err, ErrCounterCorrupted, "первое значение %d — испорченный счётчик: %v", first, err)
+		require.ErrorIsf(t, err, ErrCounterCorrupted, "первое значение %d — испорченный счётчик: %v", first, err)
 	}
 	_, err := IssueRange(issueSecond, 1, 0)
 	assert.Errorf(t, err, "пустая партия mid не получает")

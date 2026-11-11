@@ -68,7 +68,7 @@ func TestOpenGCTransactionBlocksNoPublisher(t *testing.T) {
 				}
 				for name, ref := range probes {
 					_, err := storestress.Publish(t.Context(), pub, "portal", "свежее", 3600, ref)
-					assert.NoErrorf(t, err, "%s, стадия «%s»: публикация в %s при открытой транзакции сборщика обязана проходить",
+					require.NoErrorf(t, err, "%s, стадия «%s»: публикация в %s при открытой транзакции сборщика обязана проходить",
 						driver, h.stage, name)
 				}
 				assert.Zerof(t, locks.waits(t), "%s, стадия «%s»: при открытой транзакции сборщика никто не ждёт блокировок",

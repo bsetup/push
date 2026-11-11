@@ -36,7 +36,7 @@ func TestConffileNamesOnlyWhatDefaultsCannotKnow(t *testing.T) {
 
 	var doc map[string]any
 	md, err := toml.Decode(string(body), &doc)
-	require.NoError(t, err, "conffile обязан разбираться как TOML")
+	require.NoErrorf(t, err, "conffile обязан разбираться как TOML")
 
 	var keys []string
 	for _, k := range md.Keys() {

@@ -56,8 +56,8 @@ func TestEvictingPolicyIsRefusedAtStartupAndOnFirstContact(t *testing.T) {
 
 	_, err := NewStore(t.Context(), StoreOptions{DSN: dsn, KeyPrefix: testPrefix(t)})
 	require.Errorf(t, err, "доступный Redis с allkeys-* обязан отвергаться при сборке хранилища")
-	assert.ErrorIsf(t, err, errEvictingPolicy, "отказ обязан называть политику вытеснения: %v", err)
-	assert.ErrorContainsf(t, err, "allkeys-", "отказ обязан называть политику: %v", err)
+	require.ErrorIsf(t, err, errEvictingPolicy, "отказ обязан называть политику вытеснения: %v", err)
+	require.ErrorContainsf(t, err, "allkeys-", "отказ обязан называть политику: %v", err)
 
 	px := newProxy(t, dsn)
 	px.Break()
@@ -72,7 +72,7 @@ func TestEvictingPolicyIsRefusedAtStartupAndOnFirstContact(t *testing.T) {
 		return first != nil && strings.Contains(first.Error(), "allkeys-")
 	}, 5*time.Second, 20*time.Millisecond, "политика вытеснения обязана проверяться при первой удачной связи")
 	_, err = storestress.Publish(t.Context(), st, "portal", "m", 0)
-	assert.ErrorIsf(t, err, errEvictingPolicy, "операции на таком Redis обязаны отказывать: %v", err)
+	require.ErrorIsf(t, err, errEvictingPolicy, "операции на таком Redis обязаны отказывать: %v", err)
 	px.Break()
 	assert.Equalf(t, first, st.Ping(t.Context()),
 		"отказ политики запоминается до перезапуска, а не выясняется у Redis заново")

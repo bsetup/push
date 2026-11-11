@@ -112,7 +112,7 @@ func TestThirdPartyLicensesCarryTheGoStandardLibrary(t *testing.T) {
 	gomod, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
 	require.NoError(t, err)
 	toolchain := regexp.MustCompile(`(?m)^toolchain (go\S+)$`).FindSubmatch(gomod)
-	require.NotNil(t, toolchain, "go.mod обязан закреплять тулчейн директивой toolchain")
+	require.NotNilf(t, toolchain, "go.mod обязан закреплять тулчейн директивой toolchain")
 
 	var std *licenseEntry
 	entries := licenseEntries(t)

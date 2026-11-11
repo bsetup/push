@@ -96,6 +96,6 @@ func TestChannelInfosAllocateTheBodyOnce(t *testing.T) {
 	allocs := testing.AllocsPerRun(20, func() { got = EncodeChannelInfos(channels) })
 
 	require.Equalf(t, want, got, "ответ не зависит от числа прогонов")
-	require.Equalf(t, 1.0, allocs, "ответ о %d каналах (%d байт) обязан собираться одним выделением, выделений %.0f",
+	require.InDeltaf(t, 1.0, allocs, 0, "ответ о %d каналах (%d байт) обязан собираться одним выделением, выделений %.0f",
 		len(channels), len(got), allocs)
 }

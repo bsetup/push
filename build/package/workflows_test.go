@@ -57,7 +57,7 @@ func jobRuns(t *testing.T, workflow, job string) []string {
 func makeVariable(t *testing.T, name string) string {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join("..", "..", "Makefile"))
-	require.NoError(t, err, "Makefile")
+	require.NoErrorf(t, err, "Makefile обязан читаться")
 	m := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(name) + `\s*[:?]?=\s*(.*)$`).FindStringSubmatch(string(body))
 	require.NotNilf(t, m, "в Makefile нет переменной %s", name)
 	return m[1]
@@ -117,7 +117,7 @@ func TestCheckoutKeepsNoCredentials(t *testing.T) {
 // scripts/ci-local.sh читает образ из самого workflow.
 func TestServiceImagesArePinnedByDigest(t *testing.T) {
 	deps, err := os.ReadFile(filepath.Join("..", "..", "docs", "dependencies.md"))
-	require.NoError(t, err, "docs/dependencies.md")
+	require.NoErrorf(t, err, "docs/dependencies.md обязан читаться")
 	pinned := regexp.MustCompile(`^\S+:\S+@sha256:[0-9a-f]{64}$`)
 
 	var images int

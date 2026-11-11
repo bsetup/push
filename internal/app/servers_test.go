@@ -79,7 +79,7 @@ func TestRunServiceListenerEnforcesServerLimits(t *testing.T) {
 
 	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
 	_, err = reader.ReadByte()
-	assert.ErrorIsf(t, err, io.EOF,
+	require.ErrorIsf(t, err, io.EOF,
 		"соединение, простоявшее server.idle_timeout после ответа, служебный слушатель обязан закрыть сам, получено: %v", err)
 
 	cancel()

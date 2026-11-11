@@ -130,6 +130,6 @@ func TestLayoutRefusesAbsentPlatform(t *testing.T) {
 
 	err := layout(archive, "linux/riscv64", filepath.Join(t.TempDir(), "layout"))
 
-	require.Error(t, err, "платформы нет в архиве")
+	require.Errorf(t, err, "платформы нет в архиве")
 	assert.Containsf(t, err.Error(), "linux/riscv64", "отказ называет платформу: %v", err)
 }

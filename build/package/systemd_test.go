@@ -79,7 +79,7 @@ func readUnit(t *testing.T) unit {
 			parsed[section][strings.TrimSpace(key)] = append(parsed[section][strings.TrimSpace(key)], strings.TrimSpace(value))
 		}
 	}
-	require.NoError(t, scanner.Err(), "чтение юнита")
+	require.NoErrorf(t, scanner.Err(), "юнит systemd обязан читаться до конца")
 	return parsed
 }
 
@@ -151,7 +151,7 @@ func TestUnitRaisesFileDescriptorLimitAboveTenThousandConnections(t *testing.T) 
 	u := readUnit(t)
 
 	limit, err := strconv.Atoi(u.one(t, "Service", "LimitNOFILE"))
-	require.NoError(t, err, "LimitNOFILE обязан быть числом")
+	require.NoErrorf(t, err, "LimitNOFILE обязан быть числом")
 
 	assert.Greaterf(t, limit, 10_000,
 		"LimitNOFILE=%d не оставляет запаса над планкой NFR-23 в 10 000 соединений", limit)
@@ -188,7 +188,7 @@ func TestUnitStopsRestartingAConfigurationThatCannotStart(t *testing.T) {
 
 	interval := seconds(t, u.one(t, "Unit", "StartLimitIntervalSec"))
 	burst, err := strconv.Atoi(u.one(t, "Unit", "StartLimitBurst"))
-	require.NoError(t, err, "StartLimitBurst обязан быть числом")
+	require.NoErrorf(t, err, "StartLimitBurst обязан быть числом")
 	pause := seconds(t, u.one(t, "Service", "RestartSec"))
 
 	assert.Lessf(t, time.Duration(burst)*pause, interval,

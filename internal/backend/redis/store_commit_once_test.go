@@ -40,7 +40,7 @@ func TestCommitWithLostReplyIsUncertain(t *testing.T) {
 	n, hgetErr := raw.HGet(t.Context(), st.counterKey("portal"), "n").Result()
 	require.NoErrorf(t, hgetErr, "партия обязана дойти до Redis: счётчик арендатора не заведён")
 	require.Equalf(t, "2", n, "скрипт партии обязан исполниться до обрыва")
-	assert.ErrorIsf(t, err, push.ErrUncertain,
+	require.ErrorIsf(t, err, push.ErrUncertain,
 		"записанная партия с потерянным ответом — неизвестный исход, а не отказ последней попытки: %v", err)
 
 	_, err = st.Commit(t.Context(), "portal", []push.Draft{commitDraft("три", ref)})

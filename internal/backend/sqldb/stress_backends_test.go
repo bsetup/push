@@ -145,14 +145,14 @@ func TestCounterOverflowFailsWithoutTouchingOtherTenant(t *testing.T) {
 				{Message: &pb.OutgoingMessage{Body: "a", Expiry: 3600}, Rcpt: []channel.Ref{ref}},
 				{Message: &pb.OutgoingMessage{Body: "b", Expiry: 3600}, Rcpt: []channel.Ref{ref}},
 			})
-			assert.Errorf(t, err, "партия, не помещающаяся в остаток счётчика, обязана отказывать")
+			require.Errorf(t, err, "партия, не помещающаяся в остаток счётчика, обязана отказывать")
 			last, err := storestress.Publish(t.Context(), st, "portal", "последнее", 3600, ref)
 			require.NoErrorf(t, err, "последнее допустимое значение счётчика обязано выдаваться")
 			assert.Equalf(t, uint64(9999999999999999), last.Counter(), "предельное значение — шестнадцать девяток")
 			_, err = storestress.Publish(t.Context(), st, "portal", "за пределом", 3600, ref)
-			assert.Errorf(t, err, "выдача за пределом обязана отказывать")
+			require.Errorf(t, err, "выдача за пределом обязана отказывать")
 			_, err = storestress.Publish(t.Context(), st, "portal", "снова", 3600, ref)
-			assert.Errorf(t, err, "отказ за пределом обязан повторяться, а не откатывать счётчик")
+			require.Errorf(t, err, "отказ за пределом обязан повторяться, а не откатывать счётчик")
 			_, err = storestress.Publish(t.Context(), st, "other", "сосед", 3600, ref)
 			assert.NoErrorf(t, err, "исчерпанный счётчик одного арендатора не задевает другого")
 		})
@@ -178,7 +178,8 @@ func TestLargeAndMultibyteBodiesRoundTrip(t *testing.T) {
 				got, err := st.Since(t.Context(), "portal", []channel.Ref{ref}, protocol.MessageID{})
 				require.NoErrorf(t, err, "%s: история обязана читаться", name)
 				require.Lenf(t, got, 1, "%s: в истории канала ровно одно сообщение", name)
-				assert.Equalf(t, got[0].GetBody(), body, "%s: тело обязано вернуться без изменений", name)
+				// Тела до 8 МиБ: Equalf при расхождении напечатал бы обе стороны целиком.
+				assert.Truef(t, got[0].GetBody() == body, "%s: тело обязано вернуться без изменений", name) //nolint:testifylint // compares: тела в мегабайты, см. строку выше
 			}
 		})
 	}
@@ -656,7 +657,7 @@ func TestLockWaitEndsWithServerErrorBeforeOpTimeout(t *testing.T) {
 			elapsed := time.Since(start)
 
 			require.Errorf(t, err, "%s: выдача на заблокированной строке обязана отказывать", driver)
-			assert.NotErrorIsf(t, err, context.DeadlineExceeded,
+			require.NotErrorIsf(t, err, context.DeadlineExceeded,
 				"%s: ожидание обязана оборвать СУБД, а не срок операции у клиента: %v", driver, err)
 			var (
 				my *gomysql.MySQLError
@@ -760,7 +761,7 @@ func lockCounterRow(t *testing.T, driver string, p connProbe, tenant string) fun
 	_, err = tx.ExecContext(t.Context(), stmt, tenant)
 	require.NoErrorf(t, err, "строка счётчика обязана блокироваться")
 	return func() {
-		require.NoError(t, tx.Rollback(), "транзакция удержания обязана откатываться")
-		require.NoError(t, conn.Close(), "служебное соединение обязано закрываться")
+		require.NoErrorf(t, tx.Rollback(), "транзакция удержания обязана откатываться")
+		require.NoErrorf(t, conn.Close(), "служебное соединение обязано закрываться")
 	}
 }

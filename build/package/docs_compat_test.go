@@ -62,7 +62,7 @@ func TestEveryDeviationOfCompatibilityHasADR(t *testing.T) {
 
 	records, err := filepath.Glob(filepath.Join("..", "..", "docs", "adr", "[0-9][0-9][0-9][0-9]-*.md"))
 	require.NoError(t, err)
-	require.NotEmpty(t, records, "каталог docs/adr/ обязан существовать")
+	require.NotEmptyf(t, records, "каталог docs/adr/ обязан существовать")
 	for _, path := range records {
 		number := filepath.Base(path)[:4]
 		switch {

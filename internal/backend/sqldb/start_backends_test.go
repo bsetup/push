@@ -79,7 +79,7 @@ func TestRefusalFoundAfterStartupIsKept(t *testing.T) {
 		first = st.Ping(t.Context())
 		return first != nil && isRefusal(first)
 	}, 10*time.Second, 50*time.Millisecond, "пустая схема без прав на DDL обязана дать отказ конфигурации")
-	assert.ErrorContainsf(t, first, "прав на DDL", "отказ обязан называть причину: %v", first)
+	require.ErrorContainsf(t, first, "прав на DDL", "отказ обязан называть причину: %v", first)
 
 	// Связь рвётся: драйвер, спросивший бы СУБД снова, ответил бы теперь
 	// недоступностью, а не тем же отказом.
@@ -194,7 +194,7 @@ func TestMigrationRecordsEachStepAndResumesAfterFailure(t *testing.T) {
 				require.NoErrorf(t, err, "%s: версия выполненного шага обязана быть записана", driver)
 				assert.Equalf(t, 1, v, "%s: записана версия последнего выполненного шага", driver)
 			} else {
-				assert.Errorf(t, err, "%s: оборванная миграция откатывается целиком, версии нет (получено %d)", driver, v)
+				require.Errorf(t, err, "%s: оборванная миграция откатывается целиком, версии нет (получено %d)", driver, v)
 			}
 
 			// Первый шаг повтора не выдерживает: таблица уже есть. Повторить

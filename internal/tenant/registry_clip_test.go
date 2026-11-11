@@ -48,7 +48,7 @@ func TestShortUnknownClientIDIsQuotedWhole(t *testing.T) {
 	_, err := multiTenantRegistry(t).Resolve(t.Context(), "нет-такого", "")
 
 	require.ErrorIsf(t, err, ErrUnknownTenant, "неизвестный clientId — 4036")
-	assert.ErrorContainsf(t, err, `"нет-такого"`, "идентификатор в пределе цитируется целиком: %v", err)
+	require.ErrorContainsf(t, err, `"нет-такого"`, "идентификатор в пределе цитируется целиком: %v", err)
 	assert.NotContainsf(t, err.Error(), "…", "пометка усечения только у усечённого: %v", err)
 }
 

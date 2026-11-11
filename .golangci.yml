@@ -51,8 +51,19 @@ linters:
     - loggercheck
     - usetesting
     - tparallel
+    - testifylint
 
   settings:
+    testifylint:
+      # Правило проекта (development.md §5): ассершны — с информативными
+      # *f-сообщениями, голый require.NoError(t, err) не принимается.
+      formatter:
+        require-f-funcs: true
+      # encoded-compare (Equal → JSONEq) выключен: тела ответов и кадры — побайтный
+      # контракт (compatibility.md; порядок ключей и пробелы видит клиент), а JSONEq
+      # их игнорирует. Замена 21 места ослабила бы проверки, а не уточнила их.
+      disable:
+        - encoded-compare
     sloglint:
       # Только типизированные атрибуты (slog.String, slog.Any): пара «ключ,
       # значение» подряд при нечётном числе аргументов даёт !BADKEY, а

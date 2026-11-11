@@ -98,7 +98,7 @@ func TestDockerfilePinsBaseImagesByDigest(t *testing.T) {
 	gomod, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
 	require.NoError(t, err)
 	toolchain := regexp.MustCompile(`(?m)^toolchain go(\S+)$`).FindSubmatch(gomod)
-	require.NotNil(t, toolchain, "go.mod обязан закреплять тулчейн")
+	require.NotNilf(t, toolchain, "go.mod обязан закреплять тулчейн")
 
 	pinned := regexp.MustCompile(`^FROM (--platform=\S+ )?(\S+):(\S+)@sha256:[0-9a-f]{64}( AS \S+)?$`)
 	var froms int

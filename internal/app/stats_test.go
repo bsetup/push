@@ -90,7 +90,7 @@ func TestServerStatShowsThisProcess(t *testing.T) {
 	uid, _ := records[0]["processUniqueId"].(string)
 	assert.Truef(t, strings.HasPrefix(uid, host+"-"+strconv.Itoa(os.Getpid())+"-"),
 		"uid обязан быть вида <hostname>-<pid>-<суффикс>, получен %q", uid)
-	assert.Equalf(t, float64(os.Getpid()), records[0]["pid"], "запись обязана нести pid процесса")
+	assert.InDeltaf(t, float64(os.Getpid()), records[0]["pid"], 0, "запись обязана нести pid процесса")
 	assert.Equalf(t, false, records[0]["clusterMode"],
 		"шина local — это не кластер (§9.2)")
 

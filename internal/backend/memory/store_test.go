@@ -68,7 +68,7 @@ func TestCommitRefusesExhaustedTenantCounter(t *testing.T) {
 
 	_, err = st.Commit(t.Context(), "portal-a", one)
 	require.Errorf(t, err, "за пределом шестнадцати цифр обязан быть явный отказ, а не испорченный mid")
-	assert.ErrorContainsf(t, err, "10000000000000000",
+	require.ErrorContainsf(t, err, "10000000000000000",
 		"отказ обязан называть вышедшее за разряд значение: %v", err)
 	assert.ErrorContainsf(t, err, "portal-a", "отказ обязан называть арендатора: %v", err)
 }

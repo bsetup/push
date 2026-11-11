@@ -75,7 +75,7 @@ func TestWriterGivesUpOnStuckSocket(t *testing.T) {
 	_, _, err := c.Read(ctx)
 
 	require.Errorf(t, err, "сервер обязан оборвать соединение, в которое не смог записать за отведённый срок")
-	assert.NotErrorIsf(t, err, context.DeadlineExceeded,
+	require.NotErrorIsf(t, err, context.DeadlineExceeded,
 		"обрыв обязан прийти от сервера по его сроку записи, а не по сроку ожидания теста: %v", err)
 	// Замок держит Write ниже библиотеки, и вернуться из него писатель может
 	// только после снятия замка — тогда он и пишет, почему кадр не ушёл.

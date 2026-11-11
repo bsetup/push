@@ -48,7 +48,7 @@ func keyPaths(t reflect.Type, prefix string) []string {
 // 18–23). Тест сверяет схему из тегов toml с таблицами §5.
 func TestEveryKeyIsDocumentedInConfigurationReference(t *testing.T) {
 	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "configuration.md"))
-	require.NoError(t, err, "docs/configuration.md")
+	require.NoErrorf(t, err, "docs/configuration.md обязан читаться")
 	from := strings.Index(string(doc), "## 5. Полный перечень ключей")
 	to := strings.Index(string(doc), "## 6. Переменные окружения")
 	require.Truef(t, from > 0 && to > from, "в configuration.md нет разделов 5 и 6")

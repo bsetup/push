@@ -240,7 +240,8 @@ func TestMultibyteBodyRoundTrips(t *testing.T) {
 
 	require.NoErrorf(t, err, "история обязана читаться")
 	require.Lenf(t, got, 1, "в истории канала ровно одно сообщение")
-	assert.Equalf(t, got[0].GetBody(), body, "тело обязано вернуться без изменений")
+	// Тело в мегабайт: Equalf при расхождении напечатал бы обе стороны целиком.
+	assert.Truef(t, got[0].GetBody() == body, "тело обязано вернуться без изменений") //nolint:testifylint // compares: тело в мегабайт, см. строку выше
 }
 
 // Сборщик мусора на крупной истории удаляет ровно протухшую половину, а

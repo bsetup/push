@@ -163,7 +163,7 @@ func TestStagingRefusesBinaryOfAnotherArchitecture(t *testing.T) {
 // на этом перечне, обязан остановить раскладку.
 func TestStagingRefusesWhenTheSizeListingFails(t *testing.T) {
 	realFind, err := exec.LookPath("find")
-	require.NoError(t, err, "find обязан быть в системе")
+	require.NoErrorf(t, err, "find обязан быть в системе")
 	shim := t.TempDir()
 	fake := "#!/usr/bin/env bash\nfor a in \"$@\"; do [ \"$a\" = -print0 ] && { echo 'find: подменный сбой' >&2; exit 1; }; done\nexec " +
 		realFind + " \"$@\"\n"

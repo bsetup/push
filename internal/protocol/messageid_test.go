@@ -153,10 +153,10 @@ func TestMessageIDFromBytes(t *testing.T) {
 	assert.Equalf(t, labMID, id.String(), "13 байт обязаны печататься теми же 26 цифрами")
 
 	_, err = MessageIDFromBytes(labMIDBytes[:12])
-	assert.Errorf(t, err, "12 байт — не идентификатор сообщения")
+	require.Errorf(t, err, "12 байт — не идентификатор сообщения")
 
 	_, err = MessageIDFromBytes(append(append([]byte{}, labMIDBytes...), 0x00))
-	assert.Errorf(t, err, "14 байт — не идентификатор сообщения")
+	require.Errorf(t, err, "14 байт — не идентификатор сообщения")
 
 	notDecimal := append([]byte{}, labMIDBytes...)
 	notDecimal[0] = 0xab
@@ -171,7 +171,7 @@ func TestMessageIDFromBytes(t *testing.T) {
 func TestMessageIDFromBytesChecksBothNibbles(t *testing.T) {
 	valid := []byte{0x17, 0x85, 0x87, 0x49, 0x35, 0, 0, 0, 0, 0, 0, 0x90, 0x99}
 	_, err := MessageIDFromBytes(valid)
-	assert.NoErrorf(t, err, "цифра 9 в старшем полубайте допустима")
+	require.NoErrorf(t, err, "цифра 9 в старшем полубайте допустима")
 
 	for _, bad := range []byte{0x1a, 0xa1, 0xaa} {
 		b := append([]byte(nil), valid...)

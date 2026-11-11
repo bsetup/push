@@ -13,7 +13,7 @@ import (
 func deploymentDoc(t *testing.T) string {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join("..", "..", "docs", "deployment.md"))
-	require.NoError(t, err, "документация развёртывания обязана лежать в docs/deployment.md")
+	require.NoErrorf(t, err, "документация развёртывания обязана лежать в docs/deployment.md")
 	return string(body)
 }
 

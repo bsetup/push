@@ -87,7 +87,7 @@ func TestEncodeLegacySatisfiesSmokeScriptAssertions(t *testing.T) {
 	assert.Truef(t, isDecimal(mid), "mid — только десятичные цифры: %q", mid)
 	assert.Equalf(t, "-", obj["channel"], "channel — литерал «-»")
 
-	assert.Equalf(t, float64(labMIDCounter), obj["id"], "id — число, а не строка")
+	assert.InDeltaf(t, float64(labMIDCounter), obj["id"], 0, "id — число, а не строка")
 }
 
 // FR-22: несколько сообщений конкатенируются без разделителя — границей служат
@@ -235,7 +235,7 @@ func TestEncodeBytesAllocatesTheStreamOnce(t *testing.T) {
 	allocs := testing.AllocsPerRun(20, func() { got = enc.EncodeBytes(msgs...) })
 
 	assert.Equalf(t, want, string(got), "EncodeBytes обязан давать те же байты, что Encode")
-	assert.Equalf(t, 1.0, allocs, "поток из %d сообщений (%d байт) обязан собираться одним выделением, выделений %.0f",
+	assert.InDeltaf(t, 1.0, allocs, 0, "поток из %d сообщений (%d байт) обязан собираться одним выделением, выделений %.0f",
 		len(msgs), len(got), allocs)
 	assert.Equalf(t, len(got), cap(got), "срез потока обязан быть точного размера, без запаса роста: длина %d, ёмкость %d",
 		len(got), cap(got))

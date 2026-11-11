@@ -110,7 +110,7 @@ func TestBusAndPresenceFactoriesBuildWorkingDrivers(t *testing.T) {
 
 		p, err := factory(t.Context(), config.Driver{Name: config.DriverMemory}, deps)
 		require.NoErrorf(t, err, "фабрика обязана собрать реестр присутствия")
-		t.Cleanup(func() { require.NoError(t, p.Close(), "закрытие драйвера присутствия") })
+		t.Cleanup(func() { require.NoErrorf(t, p.Close(), "закрытие драйвера присутствия") })
 
 		require.NoErrorf(t, p.Touch(t.Context(), "portal-a", refs), "собранный драйвер обязан принимать отметку")
 		online, err := p.Online(t.Context(), "portal-a", refs)
@@ -130,7 +130,7 @@ func TestBusAndPresenceFactoriesBuildWorkingDrivers(t *testing.T) {
 
 		b, err := factory(t.Context(), config.Driver{Name: config.DriverLocal}, deps)
 		require.NoErrorf(t, err, "фабрика обязана собрать шину")
-		t.Cleanup(func() { require.NoError(t, b.Close(), "закрытие драйвера шины") })
+		t.Cleanup(func() { require.NoErrorf(t, b.Close(), "закрытие драйвера шины") })
 
 		stream, err := b.Subscribe(t.Context())
 		require.NoErrorf(t, err, "собранная шина обязана открывать поток конвертов")

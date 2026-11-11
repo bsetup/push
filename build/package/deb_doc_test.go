@@ -64,7 +64,7 @@ func TestPackageShipsChangelog(t *testing.T) {
 
 	packed := readTree(t, dest, "/usr/share/doc/bsetup-pushd/changelog.Debian.gz")
 	reader, err := gzip.NewReader(strings.NewReader(string(packed)))
-	require.NoError(t, err, "changelog обязан быть сжат gzip — так требует Debian Policy §12.7")
+	require.NoErrorf(t, err, "changelog обязан быть сжат gzip — так требует Debian Policy §12.7")
 	body, err := io.ReadAll(reader)
 	require.NoError(t, err)
 

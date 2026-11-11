@@ -88,10 +88,10 @@ func runRelease(t *testing.T, dir string, env ...string) (string, error) {
 	t.Helper()
 
 	realMake, err := exec.LookPath("make")
-	require.NoError(t, err, "make обязан быть в системе")
+	require.NoErrorf(t, err, "make обязан быть в системе")
 
 	realGit, err := exec.LookPath("git")
-	require.NoError(t, err, "git обязан быть в системе")
+	require.NoErrorf(t, err, "git обязан быть в системе")
 	// git — настоящий, кроме подкоманды FAKE_GIT_FAIL: она отказывает.
 	fakeGit := "#!/usr/bin/env bash\n[ \"${FAKE_GIT_FAIL:-}\" = \"$1\" ] && { echo \"fatal: подменный сбой git $1\" >&2; exit 128; }\nexec " +
 		realGit + " \"$@\"\n"
