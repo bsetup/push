@@ -2,7 +2,6 @@ package app
 
 import (
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -57,7 +56,7 @@ func TestUnreachableServicesDoNotStopStartup(t *testing.T) {
 				"процесс жив и при недоступном хранилище")
 			assert.Equalf(t, http.StatusServiceUnavailable, probe(t, http.MethodGet, "http://"+address+"/readyz"),
 				"недоступное хранилище делает узел неготовым")
-			assert.Truef(t, strings.Contains(out.String(), "недоступно при старте"),
+			assert.Containsf(t, out.String(), "недоступно при старте",
 				"недоступность при старте обязана оставлять запись в логе, лог: %q", out.String())
 
 			cancel()

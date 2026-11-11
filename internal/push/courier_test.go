@@ -110,7 +110,7 @@ func TestBusReceivesEnvelopesInMidOrder(t *testing.T) {
 	for i, env := range sent {
 		id, err := protocol.MessageIDFromBytes(env.Message.GetId())
 		require.NoErrorf(t, err, "mid конверта обязан разбираться")
-		require.Truef(t, id.Compare(last) > 0, "конверт %d: mid %s после %s — порядок шины обязан быть порядком mid", i, id, last)
+		require.Positivef(t, id.Compare(last), "конверт %d: mid %s после %s — порядок шины обязан быть порядком mid", i, id, last)
 		last = id
 	}
 }

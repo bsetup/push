@@ -137,7 +137,7 @@ func TestZeroMessageID(t *testing.T) {
 	assert.Equalf(t, uint64(0), id.Counter(), "счётчик нулевого mid — ноль")
 	assert.Truef(t, id.IsZero(), "нулевой mid обязан опознаваться предикатом")
 	assert.Truef(t, MessageID{}.IsZero(), "zero value типа — тот же нулевой mid")
-	assert.Equalf(t, id, MessageID{}, "разобранные 26 нулей и zero value типа — одно значение")
+	assert.Equalf(t, MessageID{}, id, "разобранные 26 нулей и zero value типа — одно значение")
 
 	labID, err := ParseMessageID(labMID)
 	require.NoError(t, err)

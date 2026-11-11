@@ -45,7 +45,7 @@ func testCommitClampsExpiry(t *testing.T, newStore Factory) {
 
 	got, err := st.Since(t.Context(), tenantA, []channel.Ref{ref}, protocol.MessageID{})
 	require.NoError(t, err)
-	require.Equalf(t, 2, len(got), "оба сообщения обязаны сохраниться")
+	require.Lenf(t, got, 2, "оба сообщения обязаны сохраниться")
 	assert.Equalf(t, uint32(shortTTL.Seconds()), got[0].GetExpiry(),
 		"expiry сверх message_ttl обязан быть срезан до потолка (FR-29)")
 	assert.Equalf(t, uint32(60), got[1].GetExpiry(), "expiry в пределах потолка обязан остаться как есть")

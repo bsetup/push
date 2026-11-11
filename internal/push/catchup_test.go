@@ -212,7 +212,7 @@ func assertAscending(t *testing.T, msgs []*pb.OutgoingMessage) {
 	for _, m := range msgs {
 		id, err := protocol.MessageIDFromBytes(m.GetId())
 		require.NoErrorf(t, err, "mid обязан разбираться")
-		assert.Truef(t, id.Compare(last) > 0, "докачка идёт по возрастанию mid: %s после %s", id, last)
+		assert.Positivef(t, id.Compare(last), "докачка идёт по возрастанию mid: %s после %s", id, last)
 		last = id
 	}
 }

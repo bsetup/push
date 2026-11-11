@@ -1,7 +1,6 @@
 package storetest
 
 import (
-	"errors"
 	"fmt"
 	"testing"
 
@@ -82,7 +81,7 @@ func testCommitFailureLeavesNothing(t *testing.T, newStore Factory) {
 	})
 	require.Errorf(t, err, "партия с телом, которое нельзя закодировать, обязана отказать")
 	assert.Emptyf(t, ids, "отказавшая партия не выдаёт mid")
-	assert.Falsef(t, errors.Is(err, push.ErrUncertain),
+	assert.NotErrorIsf(t, err, push.ErrUncertain,
 		"отказ по данным — определённый, ядро обязано повторить партию по одному: %v", err)
 
 	got, err := st.Since(t.Context(), tenantA, []channel.Ref{ref}, protocol.MessageID{})

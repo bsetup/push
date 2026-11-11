@@ -129,7 +129,7 @@ func TestServiceImagesArePinnedByDigest(t *testing.T) {
 			}
 			images++
 			assert.Truef(t, pinned.MatchString(image), "%s:%d: образ сервиса не закреплён по digest: %s", name, i+1, image)
-			assert.Truef(t, strings.Contains(string(deps), "`"+image+"`"),
+			assert.Containsf(t, string(deps), "`"+image+"`",
 				"%s:%d: образ %s не назван в docs/dependencies.md дословно, с digest", name, i+1, image)
 		}
 	}

@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -178,7 +177,7 @@ func TestSecondSigtermEndsShutdown(t *testing.T) {
 	p.waitExit(t, 3*time.Second, "второй SIGTERM в паузе остановки")
 
 	var exitErr *exec.ExitError
-	require.Truef(t, errors.As(p.err, &exitErr), "процесс обязан завершиться сигналом, а не штатно: %v", p.err)
+	require.ErrorAsf(t, p.err, &exitErr, "процесс обязан завершиться сигналом, а не штатно: %v", p.err)
 	status, ok := exitErr.Sys().(syscall.WaitStatus)
 	require.Truef(t, ok, "статус завершения обязан разбираться")
 	assert.Truef(t, status.Signaled() && status.Signal() == syscall.SIGTERM,

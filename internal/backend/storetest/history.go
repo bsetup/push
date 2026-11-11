@@ -57,7 +57,7 @@ func testSinceLimits(t *testing.T, newStore Factory) {
 
 	got, err := st.Since(t.Context(), tenantA, []channel.Ref{refA}, protocol.MessageID{})
 	require.NoError(t, err)
-	require.Equalf(t, 100, len(got), "на один ключ индекса приходится не более 100 сообщений (FR-30)")
+	require.Lenf(t, got, 100, "на один ключ индекса приходится не более 100 сообщений (FR-30)")
 	assert.Equalf(t, "a051", got[0].GetBody(), "отсекается голова истории, а не хвост")
 	assert.Equalf(t, "a150", got[99].GetBody(), "последнее сообщение канала обязано попасть в выдачу")
 
@@ -72,7 +72,7 @@ func testSinceLimits(t *testing.T, newStore Factory) {
 
 	got, err = st.Since(t.Context(), tenantA, []channel.Ref{refA, refB, refC}, protocol.MessageID{})
 	require.NoError(t, err)
-	require.Equalf(t, 200, len(got), "суммарно по всем ключам — не более 200 сообщений (FR-30)")
+	require.Lenf(t, got, 200, "суммарно по всем ключам — не более 200 сообщений (FR-30)")
 	assert.Equalf(t, "b001", got[0].GetBody(),
 		"общий срез оставляет 200 самых свежих: сотня канала A обязана вытесниться целиком")
 	assert.Equalf(t, "c100", got[199].GetBody(), "последним остаётся самое свежее сообщение")

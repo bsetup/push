@@ -162,7 +162,7 @@ func TestSubscribeTimesOutWith304(t *testing.T) {
 	assert.Emptyf(t, body(t, resp), "тело ответа по таймауту пустое")
 	assert.Equalf(t, "Thu, 01 Jan 1973 11:11:01 GMT", resp.Header.Get("Expires"),
 		"Expires по таймауту — литерал оригинала, а не вычисляемая дата")
-	assert.Equalf(t, "", resp.Header.Get("Last-Message-Id"),
+	assert.Emptyf(t, resp.Header.Get("Last-Message-Id"),
 		"у канала без истории последнего идентификатора нет — заголовок пуст")
 	assert.Equalf(t, "*", resp.Header.Get("Access-Control-Allow-Origin"), "CORS-заголовок стоит на каждом ответе")
 	assert.Equalf(t, "Last-Message-Id", resp.Header.Get("Access-Control-Expose-Headers"),
@@ -523,21 +523,21 @@ func wireFields(t *testing.T, raw []byte) map[protowire.Number]wireField {
 	out := map[protowire.Number]wireField{}
 	for len(raw) > 0 {
 		num, typ, n := protowire.ConsumeTag(raw)
-		require.Greaterf(t, n, 0, "тег поля обязан разбираться")
+		require.Positivef(t, n, "тег поля обязан разбираться")
 		raw = raw[n:]
 
 		switch typ {
 		case protowire.VarintType:
 			v, n := protowire.ConsumeVarint(raw)
-			require.Greaterf(t, n, 0, "значение varint поля %d обязано разбираться", num)
+			require.Positivef(t, n, "значение varint поля %d обязано разбираться", num)
 			out[num], raw = wireField{typ: typ, num: v}, raw[n:]
 		case protowire.Fixed32Type:
 			v, n := protowire.ConsumeFixed32(raw)
-			require.Greaterf(t, n, 0, "значение fixed32 поля %d обязано разбираться", num)
+			require.Positivef(t, n, "значение fixed32 поля %d обязано разбираться", num)
 			out[num], raw = wireField{typ: typ, num: uint64(v)}, raw[n:]
 		case protowire.BytesType:
 			v, n := protowire.ConsumeBytes(raw)
-			require.Greaterf(t, n, 0, "значение поля %d обязано разбираться", num)
+			require.Positivef(t, n, "значение поля %d обязано разбираться", num)
 			out[num], raw = wireField{typ: typ, bytes: v}, raw[n:]
 		default:
 			t.Fatalf("поле %d пришло с неожиданным wire type %d", num, typ)

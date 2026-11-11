@@ -50,7 +50,7 @@ func TestRefusedBatchLeavesNoNotJSONWarning(t *testing.T) {
 		resp := h.do(postProto(t, restTarget(channelPair(t, chanPrivate, chanPublic)), notJSONMessages(messages, unsigned(t))))
 		assert.Equalf(t, protocol.CodeInvalidChannelSignature.StatusText(), body(t, resp),
 			"батч с неподписанным получателем обязан отвергаться 4021")
-		assert.Zerof(t, len(notJSONRecords(h)),
+		assert.Emptyf(t, notJSONRecords(h),
 			"отвергнутый батч не публикуется, и предупреждать о его телах нечего: записей FR-23 %d на %d сообщений",
 			len(notJSONRecords(h)), messages)
 	})
@@ -64,7 +64,7 @@ func TestRefusedBatchLeavesNoNotJSONWarning(t *testing.T) {
 		_, _, err := read(t, c)
 		assert.Equalf(t, websocket.StatusCode(protocol.CodeInvalidChannelSignature), websocket.CloseStatus(err),
 			"батч с неподписанным получателем обязан закрывать соединение кодом 4021: %v", err)
-		assert.Zerof(t, len(notJSONRecords(h.harness)),
+		assert.Emptyf(t, notJSONRecords(h.harness),
 			"отвергнутый батч не публикуется, и предупреждать о его телах нечего: записей FR-23 %d на %d сообщений",
 			len(notJSONRecords(h.harness)), messages)
 	})
@@ -113,6 +113,6 @@ func TestRefusedTextPublicationLeavesNoNotJSONWarning(t *testing.T) {
 
 	_, refused := h.logs.find(refusedRecord)
 	require.Truef(t, refused, "публикация с неразобранным CHANNEL_ID обязана отказывать с записью, лог: %v", h.logs.all())
-	assert.Zerof(t, len(notJSONRecords(h)),
+	assert.Emptyf(t, notJSONRecords(h),
 		"непринятая текстовая публикация не оставляет записи FR-23, а оставила %d", len(notJSONRecords(h)))
 }

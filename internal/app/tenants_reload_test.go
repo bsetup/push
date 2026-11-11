@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"log/slog"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -52,7 +51,7 @@ func TestTenantReloadHangingPastIntervalIsCountedAsFailure(t *testing.T) {
 
 		assert.Containsf(t, scrapeHandler(t, metrics), `bsetup_push_driver_errors_total{driver="tenants",op="reload"} 2`,
 			"каждая перезагрузка, не уложившаяся в период, обязана считаться отказом (начато загрузок: %d)", src.loads.Load())
-		assert.Truef(t, strings.Contains(out.String(), "перезагрузка арендаторов не удалась"),
+		assert.Containsf(t, out.String(), "перезагрузка арендаторов не удалась",
 			"зависшая перезагрузка обязана оставлять запись в журнале, лог: %q", out.String())
 
 		cancel()

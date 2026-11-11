@@ -178,7 +178,7 @@ func TestLargeAndMultibyteBodiesRoundTrip(t *testing.T) {
 				got, err := st.Since(t.Context(), "portal", []channel.Ref{ref}, protocol.MessageID{})
 				require.NoErrorf(t, err, "%s: история обязана читаться", name)
 				require.Lenf(t, got, 1, "%s: в истории канала ровно одно сообщение", name)
-				assert.Truef(t, got[0].GetBody() == body, "%s: тело обязано вернуться без изменений", name)
+				assert.Equalf(t, got[0].GetBody(), body, "%s: тело обязано вернуться без изменений", name)
 			}
 		})
 	}
@@ -656,7 +656,7 @@ func TestLockWaitEndsWithServerErrorBeforeOpTimeout(t *testing.T) {
 			elapsed := time.Since(start)
 
 			require.Errorf(t, err, "%s: выдача на заблокированной строке обязана отказывать", driver)
-			assert.Falsef(t, errors.Is(err, context.DeadlineExceeded),
+			assert.NotErrorIsf(t, err, context.DeadlineExceeded,
 				"%s: ожидание обязана оборвать СУБД, а не срок операции у клиента: %v", driver, err)
 			var (
 				my *gomysql.MySQLError

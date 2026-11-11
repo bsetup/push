@@ -55,7 +55,7 @@ func TestCollectGarbageLoopSurvivesDriverFailure(t *testing.T) {
 
 	require.Eventuallyf(t, func() bool { return st.calls() >= 2 }, 2*time.Second, time.Millisecond,
 		"отказ сборщика не должен прекращать периодический обход")
-	assert.Truef(t, strings.Contains(out.String(), "хранилище недоступно"),
+	assert.Containsf(t, out.String(), "хранилище недоступно",
 		"отказ сборщика обязан попадать в лог, лог: %q", out.String())
 }
 

@@ -136,7 +136,7 @@ func TestShutdownFlushesWindowBeforeGoingAway(t *testing.T) {
 	h.stop()
 
 	frames := readFrames(t, c, wsWait)
-	assert.Truef(t, strings.Contains(strings.Join(frames, ""), `"в окне"`),
+	assert.Containsf(t, strings.Join(frames, ""), `"в окне"`,
 		"накопленное в окне обязано уйти до закрытия, кадры: %q", frames)
 }
 
@@ -153,7 +153,7 @@ func TestEvictionFlushesWindowBeforeClose(t *testing.T) {
 	h.mustDial(t, subscribeTargetWS(pair))
 
 	frames := readFrames(t, old, wsWait)
-	assert.Truef(t, strings.Contains(strings.Join(frames, ""), `"в окне"`),
+	assert.Containsf(t, strings.Join(frames, ""), `"в окне"`,
 		"накопленное в окне обязано уйти до 4029, кадры: %q", frames)
 }
 

@@ -171,14 +171,14 @@ func TestKeyCountIsBounded(t *testing.T) {
 		r.Log(t.Context(), log, slog.LevelWarn, fmt.Sprintf("k%d", i), "отказ")
 	}
 	assert.LessOrEqualf(t, r.size(), maxKeys, "ключей не больше %d", maxKeys)
-	assert.Equalf(t, maxKeys+1, len(j.records(t)),
+	assert.Lenf(t, j.records(t), maxKeys+1,
 		"каждый заведённый ключ проходит первой записью, а сто ключей сверх предела — одной на всех")
 
 	// Окна старых ключей закончились — их место освобождается под новые.
 	c.advance(2 * time.Minute)
 	r.Log(t.Context(), log, slog.LevelWarn, "свежий", "отказ")
 	r.Log(t.Context(), log, slog.LevelWarn, "свежий", "отказ")
-	assert.Equalf(t, maxKeys+2, len(j.records(t)),
+	assert.Lenf(t, j.records(t), maxKeys+2,
 		"после уборки отживших окон новый ключ заводится своим: второй его повтор подавлен")
 }
 

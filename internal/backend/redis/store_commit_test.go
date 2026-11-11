@@ -3,7 +3,6 @@
 package redis
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +33,7 @@ func TestCommitChecksKeysBeforeFirstWrite(t *testing.T) {
 
 	require.Errorf(t, err, "партия с индексом чужого типа обязана отказать")
 	assert.Containsf(t, err.Error(), "BSPUSH-REFUSED", "отказ обязан прийти от проверки, а не от записи: %v", err)
-	assert.Falsef(t, errors.Is(err, push.ErrUncertain), "отказ проверки — определённый: %v", err)
+	assert.NotErrorIsf(t, err, push.ErrUncertain, "отказ проверки — определённый: %v", err)
 	got, err := st.Since(t.Context(), "portal", []channel.Ref{good}, protocol.MessageID{})
 	require.NoErrorf(t, err, "история обязана читаться")
 	assert.Emptyf(t, got, "сосед по отказавшей партии не записан")
@@ -68,7 +67,7 @@ func TestCommitBrokenMidScriptBurnsIDsAndRetryKeepsOrder(t *testing.T) {
 	_, err := st.Commit(t.Context(), "portal", drafts)
 	require.Errorf(t, err, "оборванный скрипт обязан отказать")
 	assert.Containsf(t, err.Error(), "BSPUSH-PARTIAL", "обрыв после записей обязан называться частичным: %v", err)
-	assert.Falsef(t, errors.Is(err, push.ErrUncertain), "ответ Redis — не потерянный ответ: %v", err)
+	assert.NotErrorIsf(t, err, push.ErrUncertain, "ответ Redis — не потерянный ответ: %v", err)
 
 	st.commit = healthy
 	var retried []protocol.MessageID
@@ -181,7 +180,7 @@ func TestCommitIssuesLastCounterValueExactly(t *testing.T) {
 	_, err = st.Commit(t.Context(), "portal", []push.Draft{commitDraft("a", ref), commitDraft("b", ref)})
 	require.Errorf(t, err, "партия, не помещающаяся в остаток счётчика, обязана отказать")
 	assert.Containsf(t, err.Error(), "BSPUSH-REFUSED", "отказ — до первой записи: %v", err)
-	assert.Falsef(t, errors.Is(err, push.ErrUncertain), "отказ проверки — определённый: %v", err)
+	assert.NotErrorIsf(t, err, push.ErrUncertain, "отказ проверки — определённый: %v", err)
 	n, err := raw.HGet(t.Context(), st.counterKey("portal"), "n").Result()
 	require.NoError(t, err)
 	assert.Equalf(t, "9999999999999998", n, "отказавшая партия счётчик не сдвигает")

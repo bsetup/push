@@ -2,7 +2,6 @@ package sqlite
 
 import (
 	"database/sql"
-	"errors"
 	"path/filepath"
 	"testing"
 
@@ -74,7 +73,7 @@ func TestTenantSourceFailsLoudlyWithoutTable(t *testing.T) {
 	loaded, err := tenant.NewSQLSource(db, config.Limits{}, nil).Load(t.Context())
 	require.Errorf(t, err, "без таблицы арендаторов источник обязан отказать")
 	assert.Nilf(t, loaded, "при ошибке список обязан быть пустым")
-	assert.Falsef(t, errors.Is(err, sql.ErrNoRows), "отсутствие таблицы — не отсутствие строк: %v", err)
+	assert.NotErrorIsf(t, err, sql.ErrNoRows, "отсутствие таблицы — не отсутствие строк: %v", err)
 }
 
 func openTenantDB(t *testing.T) *sql.DB {

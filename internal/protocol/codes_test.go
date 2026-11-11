@@ -197,7 +197,7 @@ func TestCloseCodeRaisesValuesBelowThousand(t *testing.T) {
 // диапазона, чтобы не столкнуться с 4023/4027/4028, если Bitrix однажды их
 // займёт.
 func TestProtocolV5CodeIsOutsideInheritedRange(t *testing.T) {
-	assert.Equalf(t, Code(4001), CodeProtocolV5NotSupported, "код отклонения протокола v5 — 4001")
+	assert.Equalf(t, CodeProtocolV5NotSupported, Code(4001), "код отклонения протокола v5 — 4001")
 	assert.Equalf(t, "Protocol v5 is not supported.", CodeProtocolV5NotSupported.Text(),
 		"текст 4001 задан docs/compatibility.md §5.3")
 	assert.Equalf(t, "4001: Protocol v5 is not supported.", CodeProtocolV5NotSupported.StatusText(),

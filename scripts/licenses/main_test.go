@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,7 +97,7 @@ func TestRenderRefusesUnreadableLicense(t *testing.T) {
 	err := render(&bytes.Buffer{}, libs, stdlibInfo{}, files(nil), noNotices)
 
 	require.Error(t, err)
-	assert.Truef(t, errors.Is(err, os.ErrNotExist), "отказ обязан нести причину чтения: %v", err)
+	assert.ErrorIsf(t, err, os.ErrNotExist, "отказ обязан нести причину чтения: %v", err)
 }
 
 func TestModuleOfPicksTheLongestModulePrefix(t *testing.T) {

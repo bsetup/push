@@ -4,7 +4,6 @@ package sqldb
 
 import (
 	"database/sql"
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -151,7 +150,7 @@ func TestTenantSourceFailsLoudlyWithoutTable(t *testing.T) {
 			loaded, srcErr := tenant.NewSQLSource(db.DB, config.Limits{}, nil).Load(t.Context())
 			require.Errorf(t, srcErr, "без таблицы арендаторов источник обязан отказать")
 			assert.Nilf(t, loaded, "при ошибке список обязан быть пустым")
-			assert.Falsef(t, errors.Is(srcErr, sql.ErrNoRows),
+			assert.NotErrorIsf(t, srcErr, sql.ErrNoRows,
 				"отсутствие таблицы — не отсутствие строк: %v", srcErr)
 		})
 	}
