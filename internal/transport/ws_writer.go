@@ -47,7 +47,9 @@ func (w *wsSession) write(ctx context.Context, backlog []*pb.OutgoingMessage) {
 		pending []pendingItem
 		held    int64
 		timer   *time.Timer
-		window  <-chan time.Time
+		// window — канал таймера окна; nil, пока окно закрыто, и ветка
+		// select по нему тогда выключена намеренно.
+		window <-chan time.Time
 	)
 	flushAt := w.srv.core.Hub().BufferBytes() / 2
 
