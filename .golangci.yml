@@ -62,8 +62,16 @@ linters:
     - errname
     - intrange
     - perfsprint
+    - goconst
 
   settings:
+    goconst:
+      # При умолчании (3 вхождения) шесть срабатываний, пять из них — ровно
+      # три повтора (`true`, `pipe`, `HTTP/1.1`, имена драйверов), константа
+      # там не добавила бы ясности. С четырьмя остаётся адрес пира в тестах
+      # transport (теперь testPeerAddr).
+      min-len: 3
+      min-occurrences: 4
     testifylint:
       # Правило проекта (development.md §5): ассершны — с информативными
       # *f-сообщениями, голый require.NoError(t, err) не принимается.

@@ -59,7 +59,7 @@ func TestSubscribeChainRefusalsCarryExposeHeaders(t *testing.T) {
 			tune: []func(*tuning){func(o *tuning) { o.Limits.MaxPayload = 64 }},
 			request: func(t *testing.T) *http.Request {
 				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/bitrix/sub/", strings.NewReader(strings.Repeat("x", 65)))
-				r.RemoteAddr = "203.0.113.7:5555"
+				r.RemoteAddr = testPeerAddr
 				return r
 			},
 			status: http.StatusRequestEntityTooLarge,

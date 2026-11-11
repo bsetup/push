@@ -82,7 +82,7 @@ func messageBodies(msgs []*pb.OutgoingMessage) []string {
 func optionsRequest(t *testing.T, target string) *http.Request {
 	t.Helper()
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodOptions, target, nil)
-	r.RemoteAddr = "203.0.113.7:5555"
+	r.RemoteAddr = testPeerAddr
 	return r
 }
 

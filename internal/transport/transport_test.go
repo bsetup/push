@@ -35,6 +35,10 @@ const (
 	// (FR-04).
 	testKey = "ключ подписи стенда"
 
+	// testPeerAddr — адрес пира запроса (TEST-NET-3, RFC 5737): без него
+	// RemoteAddr пуст и адрес источника не определяется.
+	testPeerAddr = "203.0.113.7:5555"
+
 	// testPoll — таймаут long-polling в тестах. Боевые 40 секунд проверяются
 	// отдельным утверждением о константе: гонять их по-настоящему на каждом
 	// случае означало бы часовой прогон пакета.
@@ -286,7 +290,7 @@ func testTenants(t testing.TB, limits config.Limits, tenants ...config.Tenant) *
 func get(t *testing.T, target string) *http.Request {
 	t.Helper()
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
-	r.RemoteAddr = "203.0.113.7:5555"
+	r.RemoteAddr = testPeerAddr
 	return r
 }
 

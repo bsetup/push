@@ -124,7 +124,7 @@ func BenchmarkRouteLargeQuery(b *testing.B) {
 					b.Fatalf("запрос не собрался: %v", err)
 				}
 				r.RequestURI = tt.target
-				r.RemoteAddr = "203.0.113.7:5555"
+				r.RemoteAddr = testPeerAddr
 				_ = h.do(r).Body.Close()
 			}
 		})
