@@ -45,7 +45,7 @@ func TestReadRefusalsDoNotNameChannel(t *testing.T) {
 					"Since": sinceErr, "LastID": lastErr, "Touch": touchErr, "Online": onlineErr,
 				} {
 					require.Errorf(t, err, "%s, %s: отменённый контекст обязан давать отказ", name, op)
-					assert.ErrorIsf(t, err, context.Canceled, "%s, %s: причина отказа сохраняется: %v", name, op, err)
+					require.ErrorIsf(t, err, context.Canceled, "%s, %s: причина отказа сохраняется: %v", name, op, err)
 					assert.Containsf(t, err.Error(), `"portal"`, "%s, %s: отказ называет арендатора: %v", name, op, err)
 					for _, id := range []channel.ID{private, public} {
 						assert.NotContainsf(t, err.Error(), id.Hex(),
