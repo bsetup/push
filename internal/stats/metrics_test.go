@@ -118,6 +118,8 @@ func TestMetricsDeclareKnownLabelsBeforeFirstEvent(t *testing.T) {
 		`bsetup_push_client_input_rejected_total{reason="text_frame"} 0`,
 		`bsetup_push_client_input_rejected_total{reason="no_public_channel"} 0`,
 		`bsetup_push_client_input_rejected_total{reason="cursor"} 0`,
+		`bsetup_push_client_input_rejected_total{reason="body_too_large"} 0`,
+		`bsetup_push_client_input_rejected_total{reason="body_timeout"} 0`,
 		`bsetup_push_connections_evicted_total 0`,
 		`bsetup_push_websocket_pongs_skipped_total 0`,
 		`bsetup_push_connections_refused_total{limit="process"} 0`,

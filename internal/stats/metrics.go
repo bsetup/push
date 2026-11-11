@@ -36,11 +36,14 @@ const (
 
 // Значения метки reason у bsetup_push_client_input_rejected_total: вход
 // клиента, отвергнутый с прореженной записью в журнале, — кадр вне
-// binaryMode, /rest/ без публичного канала (4012), неразобранный курсор mid.
+// binaryMode, /rest/ без публичного канала (4012), неразобранный курсор mid,
+// тело больше max_payload (413) и тело, не дочитанное в срок (408).
 const (
 	InputTextFrame       = "text_frame"
 	InputNoPublicChannel = "no_public_channel"
 	InputCursor          = "cursor"
+	InputBodyTooLarge    = "body_too_large"
+	InputBodyTimeout     = "body_timeout"
 )
 
 // Значения метки limit у bsetup_push_connections_refused_total: какой предел
@@ -235,7 +238,7 @@ func (m *Metrics) declareKnownLabels() {
 	for _, reason := range []string{UnparsableMethod, UnparsableTarget, UnparsableConnect} {
 		m.unparsable.WithLabelValues(reason)
 	}
-	for _, reason := range []string{InputTextFrame, InputNoPublicChannel, InputCursor} {
+	for _, reason := range []string{InputTextFrame, InputNoPublicChannel, InputCursor, InputBodyTooLarge, InputBodyTimeout} {
 		m.inputReject.WithLabelValues(reason)
 	}
 	m.evicted.Add(0)

@@ -12,44 +12,56 @@ import (
 // Точка отображения ошибок в ответ (NFR-12): обработчики и обвязка возвращают
 // или передают ошибку, а не решают, каким кодом на неё отвечать. Вынесено из
 // chain.go по сущности — обвязка решает, пускать ли запрос, а здесь решается,
-// чем ответить на отказ.
+// чем ответить на отказ и как о нём сообщить.
 
-// failRequest — fail для отказа обработчика. Тело без объявленной длины
-// отсекается при чтении, и у диагностического запроса этот 413 уходит без
-// записи в журнал (FR-53) так же, как отказ по объявленной длине в
-// checkPayload: у оригинала обе ветки — один processBody с одной проверкой
-// testKey (routing.js:302-318).
+// Записи об отказе по телу запроса — 413 и 408.
+const (
+	msgBodyTooLarge = "тело запроса больше предела"
+	msgBodyTimeout  = "тело запроса не дочитано в отведённый срок"
+)
+
+// failRequest — точка отображения отказа обработчика в ответ HTTP (NFR-12):
+// обработчики возвращают ошибку, а не решают, каким кодом на неё отвечать.
+// Отказы обвязки до обработчика отвечают прикладным кодом сразу (failCode).
 func (s *Server) failRequest(w http.ResponseWriter, rq *request, err error) {
 	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) && diagnostic(rq) {
-		writeText(w, http.StatusRequestEntityTooLarge, "")
-		return
-	}
-	s.fail(w, rq.log, err)
-}
-
-// fail — точка отображения ошибки в ответ HTTP (NFR-12): обработчики
-// возвращают ошибку, а не решают, каким кодом на неё отвечать.
-func (s *Server) fail(w http.ResponseWriter, log *slog.Logger, err error) {
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
+	switch {
+	case errors.As(err, &tooLarge):
 		// Тело переросло предел уже при чтении: кода 40xx у этого отказа нет —
 		// он транспортный (FR-20). У WebSocket аналога нет: там предел кадра
 		// стережёт сама библиотека и закрывает соединение кодом 1009.
-		log.Warn("тело запроса больше предела", slog.Int64("limit", tooLarge.Limit))
+		s.bodyRefused(rq, InputBodyTooLarge, msgBodyTooLarge, slog.Int64("limit", tooLarge.Limit))
 		writeText(w, http.StatusRequestEntityTooLarge, "")
-		return
-	}
-	if errors.Is(err, errBodyTimeout) {
+	case errors.Is(err, errBodyTimeout):
 		// Тело не дочитано в срок (П3-07): отказ транспортный, как и 413, —
 		// кода 40xx у него нет. Соединение закрывается: недочитанный хвост
 		// сбил бы разбор следующего запроса на том же keep-alive.
-		log.Warn("тело запроса не дочитано в отведённый срок", slog.Any("error", err))
+		s.bodyRefused(rq, InputBodyTimeout, msgBodyTimeout, slog.Any("error", err))
 		w.Header().Set(headerConnection, "close")
 		writeText(w, http.StatusRequestTimeout, "")
+	default:
+		writeCode(w, failCode(rq.log, err))
+	}
+}
+
+// bodyRefused сообщает об отказе по телу запроса — 413 или 408: метрика —
+// каждый отказ, журнал — запись warn одна на окно по причине и арендатору.
+// Отказ по объявленной длине клиенту ничего не стоит — заголовок
+// Content-Length и закрытое соединение, — и строка на запрос выбирала бы предел
+// journald на маршруте, открытом наружу (СК-222, NFR-14). Диагностический
+// запрос отказ по размеру в журнал не пишет вовсе (FR-53): у оригинала обе
+// ветки 413 — один processBody с одной проверкой testKey (routing.js:302-318).
+func (s *Server) bodyRefused(rq *request, reason, msg string, attrs ...slog.Attr) {
+	s.metrics.ClientInputRejected(reason)
+	if reason == InputBodyTooLarge && diagnostic(rq) {
 		return
 	}
-	writeCode(w, failCode(log, err))
+	tenantID := ""
+	if rq.tenant != nil {
+		tenantID = rq.tenant.ID
+	}
+	attrs = append(attrs, slog.String("route", rq.route), slog.String("client", clientText(rq.client)))
+	s.repeats.Log(rq.http.Context(), rq.log, slog.LevelWarn, reason+"/"+tenantID, msg, attrs...)
 }
 
 // failCode — единственная точка отображения ошибки в прикладной код (NFR-12):

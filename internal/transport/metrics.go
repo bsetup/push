@@ -33,6 +33,10 @@ const (
 	InputNoPublicChannel = "no_public_channel"
 	// InputCursor — курсор mid не разобран: подписка обслуживается без него.
 	InputCursor = "cursor"
+	// InputBodyTooLarge — тело запроса больше max_payload: 413.
+	InputBodyTooLarge = "body_too_large"
+	// InputBodyTimeout — тело не дочитано за read_body_timeout: 408.
+	InputBodyTimeout = "body_timeout"
 )
 
 // Metrics — наблюдаемость транспорта глазами транспорта. Отдельный интерфейс от

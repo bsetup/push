@@ -50,7 +50,8 @@ type spec struct {
 // request — разобранный запрос: то, что обвязка вычислила один раз и передала
 // обработчику, чтобы тот не пересобирал это сам.
 type request struct {
-	http *http.Request
+	http  *http.Request
+	route string
 
 	// query — параметры запроса, разобранные один раз — обвязкой (СК-22):
 	// разбор строки из уникальных пар стоит памяти, кратной её длине, а
@@ -99,14 +100,17 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 			w.Header().Set(headerExposeHeaders, headerLastMessageID)
 		}
 
-		rq := &request{http: r, query: searchParams(r), client: clientAddr(r, s.trusted), log: Logger(ctx), trust: sp.trust}
+		rq := &request{
+			http: r, route: sp.name, query: searchParams(r),
+			client: clientAddr(r, s.trusted), log: Logger(ctx), trust: sp.trust,
+		}
 
 		var tenantErr error
 		if sp.needTenant {
 			rq.tenant, tenantErr = s.tenants.Resolve(ctx, rq.query.Get(paramClientID), r.Host)
 		}
 
-		if !s.checkPayload(w, rq, sp) {
+		if !s.checkPayload(w, rq) {
 			return
 		}
 		if s.rejectProtocolV5(w, rq, sp) {
@@ -119,13 +123,13 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 			if code, ok := protocol.CodeOf(tenantErr); ok {
 				s.metrics.TenantRejected(int(code))
 			}
-			s.fail(w, rq.log, tenantErr)
+			writeCode(w, failCode(rq.log, tenantErr))
 			return
 		}
 		if sp.limited {
 			if err := s.core.Allow(rq.tenant, sp.class, clientKey(rq.client)); err != nil {
 				s.rateLimited(rq, sp, err)
-				s.fail(w, rq.log, err)
+				writeCode(w, failCode(rq.log, err))
 				return
 			}
 		}
@@ -139,13 +143,13 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 // checkPayload отбраковывает слишком большое тело до любого разбора (FR-20).
 // Объявленная длина проверяется здесь, а тело сверх предела без объявленной
 // длины (Transfer-Encoding: chunked) отсекает http.MaxBytesReader уже при
-// чтении — его ошибка доезжает до fail и превращается в тот же 413. В обоих
+// чтении — его ошибка доезжает до failRequest и превращается в тот же 413. В обоих
 // случаях ответ уходит, когда прочитан limit+1 байт тела, как у оригинала:
 // тот копит тело до превышения предела и лишь тогда отвечает 413 и рвёт
 // соединение (routing.js:302-318). Ответ по одной объявленной длине клиент,
 // пишущий тело целиком до чтения ответа, получал обрывом записи вместо 413
 // (аудит П2-05).
-func (s *Server) checkPayload(w http.ResponseWriter, rq *request, sp spec) bool {
+func (s *Server) checkPayload(w http.ResponseWriter, rq *request) bool {
 	r := rq.http
 	limit := int64(s.core.MaxPayload(rq.tenant))
 	if r.ContentLength > limit {
@@ -154,10 +158,8 @@ func (s *Server) checkPayload(w http.ResponseWriter, rq *request, sp spec) bool 
 		// запроса на том же keep-alive (docs/compatibility.md §5.1).
 		w.Header().Set(headerConnection, "close")
 		s.drain(w, r, limit+1)
-		if !diagnostic(rq) {
-			rq.log.Warn("тело запроса больше предела",
-				slog.String("route", sp.name), slog.Int64("bytes", r.ContentLength), slog.Int64("limit", limit))
-		}
+		s.bodyRefused(rq, InputBodyTooLarge, msgBodyTooLarge,
+			slog.Int64("bytes", r.ContentLength), slog.Int64("limit", limit))
 		writeText(w, http.StatusRequestEntityTooLarge, "")
 		return false
 	}

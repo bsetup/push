@@ -24,7 +24,7 @@ add('X07-token-not-rejected', [[X+'chain.go', 'case q.Get(paramToken) != "":', '
 add('X08-preflight-on-pub', [[X+'transport.go', 'rt.add(s.paths.Pub, s.route(specPub, s.handleChannelStats), http.MethodGet)', 'rt.add(s.paths.Pub, s.route(specPub, s.handleChannelStats), http.MethodGet, http.MethodOptions)']])
 add('X09-ratelimit-off', [[X+'chain.go', '		if sp.limited {', '		if false {']])
 add('X10-tenant-payload-ignored', [[X+'chain.go', 'limit := int64(s.core.MaxPayload(rq.tenant))', 'limit := int64(s.core.MaxPayload(nil))']])
-add('X11-v5-before-413', [[X+'chain.go', '		if !s.checkPayload(w, rq, sp) {\n			return\n		}\n		if s.rejectProtocolV5(w, rq, sp) {\n			return\n		}', '		if s.rejectProtocolV5(w, rq, sp) {\n			return\n		}\n		if !s.checkPayload(w, rq, sp) {\n			return\n		}']])
+add('X11-v5-before-413', [[X+'chain.go', '		if !s.checkPayload(w, rq) {\n			return\n		}\n		if s.rejectProtocolV5(w, rq, sp) {\n			return\n		}', '		if s.rejectProtocolV5(w, rq, sp) {\n			return\n		}\n		if !s.checkPayload(w, rq) {\n			return\n		}']])
 # X12 до шага 24 ставил ограничитель частоты раньше отказа арендатора —
 # эквивалентный мутант: Resolve не возвращает арендатора вместе с отказом, а
 # корзина ключуется арендатором. Перенацелен на соседний порядок: ограничитель
@@ -32,7 +32,7 @@ add('X11-v5-before-413', [[X+'chain.go', '		if !s.checkPayload(w, rq, sp) {\n			
 # Шаг 27: X12 и X26 перенесены на текст после круга исправлений шага 26 (запись
 # «публикация доверенного маршрута отвергнута» в ограничителе и в publish) — до
 # переноса оба были «не применены», и transport давал 53 из 55.
-add('X12-ratelimit-before-v5', [[X+'chain.go', '\t\tif s.rejectProtocolV5(w, rq, sp) {', '\t\tif sp.limited && rq.tenant != nil {\n\t\t\tif err := s.core.Allow(rq.tenant, sp.class, clientKey(rq.client)); err != nil {\n\t\t\t\ts.rateLimited(rq, sp, err)\n\t\t\t\ts.fail(w, rq.log, err)\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t\tif s.rejectProtocolV5(w, rq, sp) {'], [X+'chain.go', '\t\tif sp.limited {\n\t\t\tif err := s.core.Allow(rq.tenant, sp.class, clientKey(rq.client)); err != nil {\n\t\t\t\ts.rateLimited(rq, sp, err)\n\t\t\t\ts.fail(w, rq.log, err)\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\n\t\tif err := h(', '\n\t\tif err := h(']])
+add('X12-ratelimit-before-v5', [[X+'chain.go', '\t\tif s.rejectProtocolV5(w, rq, sp) {', '\t\tif sp.limited && rq.tenant != nil {\n\t\t\tif err := s.core.Allow(rq.tenant, sp.class, clientKey(rq.client)); err != nil {\n\t\t\t\ts.rateLimited(rq, sp, err)\n\t\t\t\twriteCode(w, failCode(rq.log, err))\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t\tif s.rejectProtocolV5(w, rq, sp) {'], [X+'chain.go', '\t\tif sp.limited {\n\t\t\tif err := s.core.Allow(rq.tenant, sp.class, clientKey(rq.client)); err != nil {\n\t\t\t\ts.rateLimited(rq, sp, err)\n\t\t\t\twriteCode(w, failCode(rq.log, err))\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\n\t\tif err := h(', '\n\t\tif err := h(']])
 add('X13-ws-prefix-match', [[X+'handshake.go', '	case rawPath(r) != path:', '	case !strings.HasPrefix(rawPath(r), path):']])
 add('X14-route-by-decoded-path', [[X+'router.go', 'strings.HasPrefix(target(r), e.path)', 'strings.HasPrefix(r.URL.Path, e.path)']])
 # X15 до шага 24 делал метод чувствительным к регистру — теперь это и есть

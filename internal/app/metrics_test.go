@@ -27,6 +27,8 @@ func TestMetricLabelValuesAgreeAcrossPackages(t *testing.T) {
 		{stats.InputTextFrame, transport.InputTextFrame},
 		{stats.InputNoPublicChannel, transport.InputNoPublicChannel},
 		{stats.InputCursor, transport.InputCursor},
+		{stats.InputBodyTooLarge, transport.InputBodyTooLarge},
+		{stats.InputBodyTimeout, transport.InputBodyTimeout},
 		{stats.LimitProcess, transport.LimitProcess},
 		{stats.LimitAddr, transport.LimitAddr},
 	} {
