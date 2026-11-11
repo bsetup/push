@@ -58,6 +58,11 @@ for i = 2, #KEYS do
 	if i ~= 4 then
 		kind = redis.call('TYPE', KEYS[i]).ok
 		if kind ~= 'zset' and kind ~= 'none' then
+			-- Имя индекса несёт id канала, а отказ уходит в журнал: индекс
+			-- назван номером в партии.
+			if i > 4 then
+				return refuse('индекс канала №' .. (i - 4) .. ' партии — ' .. kind)
+			end
 			return refuse('ключ ' .. KEYS[i] .. ' — ' .. kind)
 		end
 	end
