@@ -93,7 +93,12 @@ func TestPublishersOnTwoPoolsNeverFail(t *testing.T) {
 	}
 	readFailures := 0
 	for time.Now().Before(deadline) {
-		if _, err := reader.Since(context.Background(), "portal", []channel.Ref{storestress.Ref(t, 1)}, protocol.MessageID{}); err != nil {
+		if _, err := reader.Since(
+			context.Background(),
+			"portal",
+			[]channel.Ref{storestress.Ref(t, 1)},
+			protocol.MessageID{},
+		); err != nil {
 			readFailures++
 		}
 		reopened, err := NewStore(context.Background(), path, Options{})
@@ -144,7 +149,10 @@ func TestCollectGarbageOnLargeHistory(t *testing.T) {
 	require.NoErrorf(t, err, "сборка мусора обязана проходить")
 	assert.Equalf(t, n/2, removed, "сборщик обязан удалить ровно протухшую половину истории")
 	var left int
-	require.NoError(t, st.db.QueryRowContext(t.Context(), "SELECT count(*) FROM messages WHERE tenant = 'portal'").Scan(&left))
+	require.NoError(
+		t,
+		st.db.QueryRowContext(t.Context(), "SELECT count(*) FROM messages WHERE tenant = 'portal'").Scan(&left),
+	)
 	assert.GreaterOrEqualf(t, left, n/2, "свежая половина истории обязана уцелеть")
 }
 
@@ -184,7 +192,8 @@ func TestReadOnlyDatabaseFailsAtStartup(t *testing.T) {
 	require.NoErrorf(t, st.Close(), "хранилище обязано закрываться")
 	_ = os.Remove(path + "-wal")
 	_ = os.Remove(path + "-shm")
-	require.NoError(t, os.Chmod(path, 0o444)) //nolint:gosec // G302: 0o444 намеренно — тест проверяет открытие базы без права записи
+	// 0o444 намеренно: тест проверяет открытие базы без права записи.
+	require.NoError(t, os.Chmod(path, 0o444)) //nolint:gosec // G302: см. строку выше
 	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
 
 	st, err = NewStore(t.Context(), path, Options{})

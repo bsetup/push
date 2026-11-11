@@ -165,8 +165,18 @@ func TestPresenceDoesNotShareDailyMapsWithCallersOrReaders(t *testing.T) {
 	second, err := p.Processes(t.Context())
 	require.NoError(t, err)
 	require.Len(t, second, 1)
-	assert.Equalf(t, int64(1), second[0].Daily.Requests["pull"], "карта читателя не меняет запись процесса: счётчик запросов")
-	assert.Equalf(t, int64(1), second[0].Daily.Messages["im"], "карта читателя не меняет запись процесса: счётчик сообщений")
+	assert.Equalf(
+		t,
+		int64(1),
+		second[0].Daily.Requests["pull"],
+		"карта читателя не меняет запись процесса: счётчик запросов",
+	)
+	assert.Equalf(
+		t,
+		int64(1),
+		second[0].Daily.Messages["im"],
+		"карта читателя не меняет запись процесса: счётчик сообщений",
+	)
 }
 
 // slog.Handler, проверяющий в каждой записи, свободна ли блокировка

@@ -119,8 +119,8 @@ func (s *Store) bodies(ctx context.Context, tenant string, ids []string) (map[st
 
 	// В конкатенацию идут только знаки вопроса по числу идентификаторов;
 	// сами значения уходят аргументами запроса и в текст не попадают.
-	query := `SELECT mid, body FROM messages WHERE tenant = ? AND expires_at > ? AND mid IN (?` + //nolint:gosec // G202: склеиваются только placeholders
-		strings.Repeat(", ?", len(seen)-1) + `)`
+	const head = `SELECT mid, body FROM messages WHERE tenant = ? AND expires_at > ? AND mid IN (?`
+	query := head + strings.Repeat(", ?", len(seen)-1) + `)`
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("чтение сообщений арендатора %q: %w", tenant, err)

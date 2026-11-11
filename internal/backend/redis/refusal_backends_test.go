@@ -47,8 +47,11 @@ func TestRefusalsDoNotNameChannel(t *testing.T) {
 	require.Errorf(t, err, "ссылка индекса не вида mid обязана давать отказ LastID")
 	assertRefusalNamesTenantOnly(t, "LastID, испорченная ссылка", err, "portal-index", private, public)
 
-	require.NoErrorf(t, raw.Set(t.Context(), st.indexKey("portal-type", indexKey{public: true, id: public}), "мусор", 0).Err(),
-		"чужой ключ на месте индекса обязан класться")
+	require.NoErrorf(
+		t,
+		raw.Set(t.Context(), st.indexKey("portal-type", indexKey{public: true, id: public}), "мусор", 0).Err(),
+		"чужой ключ на месте индекса обязан класться",
+	)
 	_, err = st.Commit(t.Context(), "portal-type", []push.Draft{commitDraft("сообщение", rcpt...)})
 	require.Errorf(t, err, "партия с индексом чужого типа обязана отказать")
 	assert.Containsf(t, err.Error(), "BSPUSH-REFUSED", "отказ обязан прийти от проверки до первой записи: %v", err)

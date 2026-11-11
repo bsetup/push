@@ -86,7 +86,9 @@ func (s *Store) commitArgs(tenant string, drafts []push.Draft) ([]string, []any,
 		// Не protocol.EncodeIssued: mid выдаёт скрипт, и тело хранится без
 		// id и created — их ставит Since по ключу тела.
 		expiry := min(d.Message.GetExpiry(), s.messageTTLSeconds)
-		body, err := proto.Marshal(&pb.OutgoingMessage{Body: d.Message.GetBody(), Expiry: expiry, Sender: d.Message.GetSender()})
+		body, err := proto.Marshal(
+			&pb.OutgoingMessage{Body: d.Message.GetBody(), Expiry: expiry, Sender: d.Message.GetSender()},
+		)
 		if err != nil {
 			return nil, nil, fmt.Errorf("кодирование сообщения №%d партии: %w", i+1, err)
 		}

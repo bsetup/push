@@ -59,11 +59,13 @@ func TestPostgresDSNRefusalNamesItsCause(t *testing.T) {
 // Схема адреса регистра не различает (RFC 3986 §3.1): Postgres:// — тот же
 // адрес PostgreSQL, что postgres://. Раньше Dialect сравнивал её с учётом
 // регистра и отдавал такой адрес драйверу SQLite как путь к файлу (СК-304).
+// Ведущий пробел в ключе таблицы — тоже предмет проверки: адрес из файла
+// бывает с ним.
 func TestDialectIgnoresSchemeCase(t *testing.T) {
 	cases := map[string]string{
 		"Postgres://u:pw@h/db":           DriverPostgres,
 		"POSTGRESQL://u:pw@h/db":         DriverPostgres,
-		" postgres://u:pw@h/db":          DriverPostgres, //nolint:gocritic // mapKey: ведущий пробел в ключе — предмет проверки (адрес из файла бывает с ним)
+		" postgres://u:pw@h/db":          DriverPostgres, //nolint:gocritic // mapKey: ведущий пробел — предмет проверки
 		"MySQL://u:pw@h/db":              DriverMySQL,
 		"u:pw@unix(/run/mysqld.sock)/db": DriverMySQL,
 		"u:pw@tcp(h:3306)/db":            DriverMySQL,
@@ -87,7 +89,13 @@ func TestUppercaseSchemeReachesDriverAsURL(t *testing.T) {
 
 	_, err = Open(t.Context(), DriverMySQL, "MySQL://u:s3cret@127.0.0.1:1/db", Pool{OpTimeout: time.Second})
 	require.Errorf(t, err, "на 127.0.0.1:1 СУБД нет")
-	assert.Containsf(t, err.Error(), "база недоступна", "go-sql-driver получил адрес tcp(127.0.0.1:1) и подключался: %v", err)
+	assert.Containsf(
+		t,
+		err.Error(),
+		"база недоступна",
+		"go-sql-driver получил адрес tcp(127.0.0.1:1) и подключался: %v",
+		err,
+	)
 	assert.NotContainsf(t, err.Error(), "s3cret", "отказ не цитирует пароль: %v", err)
 }
 

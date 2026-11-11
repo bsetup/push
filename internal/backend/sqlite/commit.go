@@ -74,7 +74,10 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 	defer func() { _ = bodies.Close() }()
 	// OR IGNORE — семантика множества, как у ZADD оригинала: канал, названный
 	// получателем дважды, не получает второй ссылки.
-	refs, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO channel_index (tenant, public, channel, mid) VALUES (?, ?, ?, ?)`)
+	refs, err := tx.PrepareContext(
+		ctx,
+		`INSERT OR IGNORE INTO channel_index (tenant, public, channel, mid) VALUES (?, ?, ?, ?)`,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("запись партии арендатора %q: %w", tenant, err)
 	}

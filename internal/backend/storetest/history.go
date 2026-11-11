@@ -38,8 +38,12 @@ func testSinceAfterCursor(t *testing.T, newStore Factory) {
 
 	require.Len(t, all, 3)
 	assert.Equalf(t, first.Bytes(), all[0].GetId(), "идентификатор сообщения обязан вернуться дословно")
-	assert.Equalf(t, uint32(first.Created().Unix()), all[0].GetCreated(), //nolint:gosec // секунды mid помещаются в uint32 до 2106 года
-		"created обязан пережить хранение: это fixed32 в секундах, секунды mid")
+	assert.Equalf(
+		t,
+		uint32(first.Created().Unix()), //nolint:gosec // секунды mid помещаются в uint32 до 2106 года
+		all[0].GetCreated(),
+		"created обязан пережить хранение: это fixed32 в секундах, секунды mid",
+	)
 	assert.Equalf(t, dayExpiry, all[0].GetExpiry(), "expiry обязан пережить хранение")
 }
 
@@ -141,8 +145,12 @@ func testTenantIsolation(t *testing.T, newStore Factory) {
 
 	theirs := put(t, st, tenantA, "письмо портала A", dayExpiry, ref)
 	mine := put(t, st, tenantB, "письмо портала B", dayExpiry, ref)
-	require.Equalf(t, theirs.String(), mine.String(),
-		"счётчик у каждого арендатора свой (ADR-0002), поэтому первые mid обязаны совпасть — на этом и держится проверка ниже")
+	require.Equalf(
+		t,
+		theirs.String(),
+		mine.String(),
+		"счётчик у каждого арендатора свой (ADR-0002), поэтому первые mid обязаны совпасть — на этом и держится проверка ниже",
+	)
 
 	got, err := st.Since(t.Context(), tenantB, []channel.Ref{ref}, protocol.MessageID{})
 	require.NoError(t, err)

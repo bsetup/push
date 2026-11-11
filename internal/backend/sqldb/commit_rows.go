@@ -122,7 +122,14 @@ func (s *Store) insert(ctx context.Context, tx *sql.Tx, tenant string, rows batc
 		for _, m := range rows.messages[start:end] {
 			args = append(args, tenant, m.mid, m.body, m.expiresAt)
 		}
-		if err := s.execRows(ctx, tx, `INSERT INTO messages (tenant, mid, body, expires_at) VALUES `, end-start, "", args); err != nil {
+		if err := s.execRows(
+			ctx,
+			tx,
+			`INSERT INTO messages (tenant, mid, body, expires_at) VALUES `,
+			end-start,
+			"",
+			args,
+		); err != nil {
 			return fmt.Errorf("запись тел партии арендатора %q: %w", tenant, err)
 		}
 		start = end

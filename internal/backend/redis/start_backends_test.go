@@ -61,7 +61,10 @@ func TestEvictingPolicyIsRefusedAtStartupAndOnFirstContact(t *testing.T) {
 
 	px := newProxy(t, dsn)
 	px.Break()
-	st, err := NewStore(t.Context(), StoreOptions{DSN: px.dsn(), KeyPrefix: testPrefix(t), OpTimeout: 300 * time.Millisecond})
+	st, err := NewStore(
+		t.Context(),
+		StoreOptions{DSN: px.dsn(), KeyPrefix: testPrefix(t), OpTimeout: 300 * time.Millisecond},
+	)
 	require.NoErrorf(t, err, "недоступный при старте Redis не отказ")
 	t.Cleanup(func() { _ = st.Close() })
 	px.Repair()

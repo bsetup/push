@@ -58,7 +58,11 @@ func TestEnsureTenantSchemaIsIdempotent(t *testing.T) {
 	require.NoErrorf(t, EnsureTenantSchema(t.Context(), db), "повторное применение схемы обязано пройти")
 
 	var count int
-	require.NoErrorf(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM tenants`).Scan(&count), "строки таблицы арендаторов считаются")
+	require.NoErrorf(
+		t,
+		db.QueryRowContext(t.Context(), `SELECT count(*) FROM tenants`).Scan(&count),
+		"строки таблицы арендаторов считаются",
+	)
 	assert.Equalf(t, 1, count, "повторное применение схемы не должно трогать строки")
 }
 

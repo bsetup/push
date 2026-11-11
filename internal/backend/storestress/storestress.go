@@ -76,8 +76,18 @@ func RandomRef(t testing.TB) channel.Ref {
 
 // Publish фиксирует одно сообщение партией из одного черновика — путь
 // публикации ядра без ядра.
-func Publish(ctx context.Context, st Store, tenant, body string, expiry uint32, rcpt ...channel.Ref) (protocol.MessageID, error) {
-	ids, err := st.Commit(ctx, tenant, []push.Draft{{Message: &pb.OutgoingMessage{Body: body, Expiry: expiry}, Rcpt: rcpt}})
+func Publish(
+	ctx context.Context,
+	st Store,
+	tenant, body string,
+	expiry uint32,
+	rcpt ...channel.Ref,
+) (protocol.MessageID, error) {
+	ids, err := st.Commit(
+		ctx,
+		tenant,
+		[]push.Draft{{Message: &pb.OutgoingMessage{Body: body, Expiry: expiry}, Rcpt: rcpt}},
+	)
 	if err != nil {
 		return protocol.MessageID{}, err
 	}

@@ -202,7 +202,11 @@ func TestCommitAcceptsZeroCounter(t *testing.T) {
 	raw := rawClient(t)
 	require.NoError(t, raw.HSet(t.Context(), st.counterKey("portal"), "s", "1000000000", "n", "0").Err())
 
-	ids, err := st.Commit(t.Context(), "portal", []push.Draft{commitDraft("m", commitRef(t, "aa000000000000000000000000000001"))})
+	ids, err := st.Commit(
+		t.Context(),
+		"portal",
+		[]push.Draft{commitDraft("m", commitRef(t, "aa000000000000000000000000000001"))},
+	)
 
 	require.NoErrorf(t, err, "счётчик «0» обязан выдавать")
 	assert.Equalf(t, uint64(1), ids[0].Counter(), "за нулём — единица: выдано %s", ids[0])
@@ -232,7 +236,11 @@ func TestCommitRefusesMalformedCounterBeforeWriting(t *testing.T) {
 			key := st.counterKey("portal")
 			require.NoError(t, raw.HSet(t.Context(), key, bad).Err())
 
-			_, err := st.Commit(t.Context(), "portal", []push.Draft{commitDraft("m", commitRef(t, "aa000000000000000000000000000001"))})
+			_, err := st.Commit(
+				t.Context(),
+				"portal",
+				[]push.Draft{commitDraft("m", commitRef(t, "aa000000000000000000000000000001"))},
+			)
 
 			require.Errorf(t, err, "испорченный счётчик %v обязан отказывать", bad)
 			assert.Containsf(t, err.Error(), "BSPUSH-REFUSED", "отказ — до первой записи: %v", err)

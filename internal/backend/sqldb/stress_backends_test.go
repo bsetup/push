@@ -179,7 +179,12 @@ func TestLargeAndMultibyteBodiesRoundTrip(t *testing.T) {
 				require.NoErrorf(t, err, "%s: история обязана читаться", name)
 				require.Lenf(t, got, 1, "%s: в истории канала ровно одно сообщение", name)
 				// Тела до 8 МиБ: Equalf при расхождении напечатал бы обе стороны целиком.
-				assert.Truef(t, got[0].GetBody() == body, "%s: тело обязано вернуться без изменений", name) //nolint:testifylint // compares: тела в мегабайты, см. строку выше
+				assert.Truef( //nolint:testifylint // compares: тела в мегабайты, см. строку выше
+					t,
+					got[0].GetBody() == body,
+					"%s: тело обязано вернуться без изменений",
+					name,
+				)
 			}
 		})
 	}
@@ -311,7 +316,12 @@ func TestNewerSchemaIsRefusedAtStartup(t *testing.T) {
 		t.Run(driver, func(t *testing.T) {
 			dsn := fresh(t)
 			st := openStress(t, driver, dsn, nil)
-			_, err := st.db.ExecContext(t.Context(), st.d.bind(`UPDATE schema_version SET version = ? WHERE component = ?`), 99, "store")
+			_, err := st.db.ExecContext(
+				t.Context(),
+				st.d.bind(`UPDATE schema_version SET version = ? WHERE component = ?`),
+				99,
+				"store",
+			)
 			require.NoErrorf(t, err, "версия схемы обязана записываться")
 
 			_, err = NewStore(t.Context(), StoreOptions{Driver: driver, DSN: dsn})
@@ -601,9 +611,22 @@ func TestLockedCounterNeitherPilesServerConnectionsNorOutlivesOpTimeout(t *testi
 			t.Logf("%s: отказов %d, самый долгий %s, соединений на сервере в пике %d",
 				driver, failed.Load(), time.Duration(slowest.Load()), worst)
 
-			assert.Equalf(t, int64(200), failed.Load(), "%s: при заблокированной строке счётчика выдача обязана отказывать", driver)
-			assert.LessOrEqualf(t, time.Duration(slowest.Load()), opTimeout+500*time.Millisecond,
-				"%s: отказ обязан приходить за op_timeout = %s, самый долгий — %s", driver, opTimeout, time.Duration(slowest.Load()))
+			assert.Equalf(
+				t,
+				int64(200),
+				failed.Load(),
+				"%s: при заблокированной строке счётчика выдача обязана отказывать",
+				driver,
+			)
+			assert.LessOrEqualf(
+				t,
+				time.Duration(slowest.Load()),
+				opTimeout+500*time.Millisecond,
+				"%s: отказ обязан приходить за op_timeout = %s, самый долгий — %s",
+				driver,
+				opTimeout,
+				time.Duration(slowest.Load()),
+			)
 			if driver == DriverPostgres {
 				// Отмена по сроку уходит на сервер запросом отмены: серверный
 				// процесс бросает ожидание вместе с клиентом, и соединение
@@ -701,7 +724,12 @@ func serverConnections(t *testing.T, driver, dsn string) connProbe {
 		q := u.Query()
 		q.Set("application_name", name)
 		u.RawQuery = q.Encode()
-		return connProbe{driver: driver, dsn: u.String(), admin: openAdmin(t, "pgx", requireEnv(t, postgresDSNEnv)), name: name}
+		return connProbe{
+			driver: driver,
+			dsn:    u.String(),
+			admin:  openAdmin(t, "pgx", requireEnv(t, postgresDSNEnv)),
+			name:   name,
+		}
 	}
 }
 
@@ -750,7 +778,9 @@ func lockCounterRow(t *testing.T, driver string, p connProbe, tenant string) fun
 	t.Helper()
 	conn, err := p.admin.Conn(t.Context())
 	require.NoErrorf(t, err, "служебное соединение обязано открываться")
-	stmt := "UPDATE `" + p.name + "`.counters SET counter = counter WHERE tenant = ?" //nolint:gosec // G202: p.name — имя схемы, созданной самим тестом, не ввод; значение арендатора идёт placeholder'ом
+	// p.name — имя схемы, созданной самим тестом, не ввод; значение арендатора
+	// идёт placeholder'ом.
+	stmt := "UPDATE `" + p.name + "`.counters SET counter = counter WHERE tenant = ?" //nolint:gosec // G202: см. выше
 	if driver != DriverMySQL {
 		u, perr := url.Parse(p.dsn)
 		require.NoErrorf(t, perr, "строка подключения обязана разбираться")

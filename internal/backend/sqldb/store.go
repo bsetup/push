@@ -90,7 +90,12 @@ type Store struct {
 
 // NewStore открывает подключение и приводит схему к актуальной.
 func NewStore(ctx context.Context, o StoreOptions) (*Store, error) {
-	db, err := openPool(ctx, o.Driver, o.DSN, Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns, ReadOnly: o.ReadOnly})
+	db, err := openPool(
+		ctx,
+		o.Driver,
+		o.DSN,
+		Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns, ReadOnly: o.ReadOnly},
+	)
 	if err != nil {
 		return nil, err
 	}

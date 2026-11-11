@@ -46,8 +46,13 @@ func testCommitIssuesConsecutiveIDs(t *testing.T, newStore Factory) {
 	require.Lenf(t, got, 3, "в истории три сообщения")
 	for i, want := range []protocol.MessageID{first[0], first[3], second[0]} {
 		assert.Equalf(t, want.Bytes(), got[i].GetId(), "сообщение %q обязано хранить выданный ему mid", got[i].GetBody())
-		assert.Equalf(t, uint32(want.Created().Unix()), got[i].GetCreated(), //nolint:gosec // секунды mid помещаются в uint32 до 2106 года
-			"created сообщения %q — секунды его mid, других часов у сообщения нет (ADR-0002)", got[i].GetBody())
+		assert.Equalf(
+			t,
+			uint32(want.Created().Unix()), //nolint:gosec // секунды mid помещаются в uint32 до 2106 года
+			got[i].GetCreated(),
+			"created сообщения %q — секунды его mid, других часов у сообщения нет (ADR-0002)",
+			got[i].GetBody(),
+		)
 	}
 }
 
