@@ -27,7 +27,8 @@ import (
 // остальное отвечает уже кодом закрытия — так же, как у оригинала, где
 // addToAdapter вызывается на уже установленном соединении.
 func (s *Server) handleWebSocket(w http.ResponseWriter, rq *request) error {
-	sess := &wsSession{srv: s, rq: rq, binary: binaryMode(rq.query)}
+	channels, mid := rq.takeSubscription()
+	sess := &wsSession{srv: s, rq: rq, binary: rq.binary, channels: channels, mid: mid}
 
 	// Сессия встаёт на учёт до ответа 101 и снимается с возвратом обработчика:
 	// остановка процесса обязана дождаться кадра закрытия (ADR-0007), а
@@ -125,6 +126,10 @@ type wsSession struct {
 	sock   *websocket.Conn
 	binary bool
 
+	// channels и mid — CHANNEL_ID и курсор из query: разобранный query
+	// сессия не держит (takeSubscription).
+	channels, mid string
+
 	// raw — перехваченный сокет под библиотекой: на нём ставится срок
 	// закрытия (closeWithin). nil, если перехват шёл мимо обёртки.
 	raw net.Conn
@@ -170,7 +175,7 @@ func (w *wsSession) serve() {
 	// или писателем, и CloseNow отвечает ошибкой закрытого — она не отказ.
 	defer func() { _ = w.sock.CloseNow() }()
 
-	refs, err := w.rq.tenant.Verifier().ParseChannelID(w.rq.query.Get(paramChannelID), true)
+	refs, err := w.rq.tenant.Verifier().ParseChannelID(w.channels, true)
 	if err != nil {
 		w.fail(err)
 		return
@@ -180,7 +185,7 @@ func (w *wsSession) serve() {
 	sub, err := w.srv.core.Subscribe(ctx, push.SubscribeRequest{
 		Tenant: w.rq.tenant,
 		Refs:   refs,
-		Cursor: w.srv.parseCursor(w.rq, w.rq.query.Get(paramMessageID), TransportWebSocket),
+		Cursor: w.srv.parseCursor(w.rq, w.mid, TransportWebSocket),
 	})
 	if err != nil {
 		w.fail(err)

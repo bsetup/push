@@ -18,10 +18,12 @@ import (
 // слушателе ограничена только max_header_bytes (1 МиБ): каждый лишний разбор
 // — десятки мегабайт мусора на неаутентифицированный запрос, ещё до проверки
 // подписи. Цена разбора здесь — выделения одного вызова searchParams на том же
-// запросе; запрос маршрута обязан стоить меньше двух таких.
+// запросе; запрос маршрута обязан стоить меньше полутора таких: с порогом в
+// два разбора лишний разбор ловился через раз — отношение с ним 1,99–2,07.
 
 // largeQuery — query не короче size байт из уникальных пар, не задевающих ни
-// одного параметра контракта: подписи в нём нет, и запрос отвергается.
+// одного параметра контракта: подписи в нём нет, и без подписанного канала
+// запрос отвергается.
 func largeQuery(size int) string {
 	var b strings.Builder
 	b.Grow(size + 16)
@@ -48,7 +50,9 @@ const queryCostSize = 256 << 10
 // Каждый HTTP-маршрут разбирает query одного отвергнутого запроса один раз:
 // подписка без канала (4010), /rest/ без публичного канала (4012), текстовая
 // публикация с неразобранным каналом (4010 после подтверждения приёма),
-// присутствие каналов и статистика процессов.
+// присутствие каналов и статистика процессов, — и подписка с подписанным
+// каналом и курсором, дожившая до таймаута опроса: разбор после проверки
+// подписи виден только на ней.
 func TestRouteParsesQueryOnce(t *testing.T) {
 	query := largeQuery(queryCostSize)
 	for _, tt := range []struct {
@@ -56,6 +60,9 @@ func TestRouteParsesQueryOnce(t *testing.T) {
 		request func(t *testing.T) *http.Request
 	}{
 		{"GET /bitrix/sub/", func(t *testing.T) *http.Request { return get(t, "/bitrix/sub/?"+query) }},
+		{"GET /bitrix/sub/ с подписью и курсором", func(t *testing.T) *http.Request {
+			return get(t, subscribeTarget(t, chanPrivate, "mid=17858749350000000000000003", query))
+		}},
 		{"POST /bitrix/rest/", func(t *testing.T) *http.Request { return post(t, "/bitrix/rest/?"+query, "") }},
 		{"POST /bitrix/pub/", func(t *testing.T) *http.Request { return post(t, "/bitrix/pub/?"+query, `{"n":1}`) }},
 		{"GET /bitrix/pub/", func(t *testing.T) *http.Request { return get(t, "/bitrix/pub/?"+query) }},
@@ -68,7 +75,7 @@ func TestRouteParsesQueryOnce(t *testing.T) {
 
 			spent := allocated(func() { require.NoError(t, h.do(r).Body.Close()) })
 
-			assert.Lessf(t, spent, 2*one,
+			assert.Lessf(t, spent, one*3/2,
 				"запрос с query в %d КиБ выделил %d КиБ при %d КиБ на один разбор: query разбирается больше одного раза",
 				queryCostSize>>10, spent>>10, one>>10)
 		})
@@ -91,7 +98,7 @@ func TestWebSocketParsesQueryOnce(t *testing.T) {
 			"закрытое клиентом соединение обязано сняться с реестра")
 	})
 
-	assert.Lessf(t, spent, 2*one,
+	assert.Lessf(t, spent, one*3/2,
 		"соединение с query в %d КиБ выделило %d КиБ при %d КиБ на один разбор: query разбирается больше одного раза",
 		queryCostSize>>10, spent>>10, one>>10)
 }

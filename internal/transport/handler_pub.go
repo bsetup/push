@@ -22,7 +22,7 @@ const headerMessageExpiry = "Message-Expiry"
 // (docs/compatibility.md §1.4). Маршрут доверенный (FR-08), защищён
 // исключительно сетевой изоляцией (NFR-21).
 func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
-	if binaryMode(rq.query) {
+	if rq.binary {
 		// Тело в этом режиме — protobuf RequestBatch: получатели, срок жизни и
 		// сами сообщения приходят его полями, а не из query и заголовков
 		// (docs/compatibility.md §1.4). Разбор общий с маршрутом /rest/ —

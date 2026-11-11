@@ -56,12 +56,27 @@ type request struct {
 	// query — параметры запроса, разобранные один раз — обвязкой (СК-22):
 	// разбор строки из уникальных пар стоит памяти, кратной её длине, а
 	// длину на прямом слушателе ограничивает только max_header_bytes.
+	// Подписка отпускает его до ожидания (takeSubscription).
 	query url.Values
+
+	// binary — режим protobuf (binaryMode), решённый по query один раз.
+	binary bool
 
 	tenant *tenant.Tenant
 	client netip.Addr
 	log    *slog.Logger
 	trust  push.Trust
+}
+
+// takeSubscription отдаёт CHANNEL_ID и курсор подписки и отпускает
+// разобранный query: опрос ждёт до сорока секунд, WebSocket живёт часами, а
+// разобранный query из уникальных пар весит больше десяти длин своей строки.
+// Строку запроса держит net/http, и с ней ничего не поделать; её разбор —
+// незачем.
+func (rq *request) takeSubscription() (channels, mid string) {
+	channels, mid = rq.query.Get(paramChannelID), rq.query.Get(paramMessageID)
+	rq.query = nil
+	return channels, mid
 }
 
 // handlerFunc — обработчик маршрута. Ошибку он возвращает, а не отображает:
@@ -100,8 +115,9 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 			w.Header().Set(headerExposeHeaders, headerLastMessageID)
 		}
 
+		q := searchParams(r)
 		rq := &request{
-			http: r, route: sp.name, query: searchParams(r),
+			http: r, route: sp.name, query: q, binary: binaryMode(q),
 			client: clientAddr(r, s.trusted), log: Logger(ctx), trust: sp.trust,
 		}
 

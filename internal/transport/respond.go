@@ -109,7 +109,7 @@ func writeCode(w http.ResponseWriter, code protocol.Code) {
 // Connection.send оригинала (httprequest.js:20-58) — маршрут в выборе формы не
 // участвует.
 func writeResponse(w http.ResponseWriter, rq *request, resp *pb.Response) error {
-	if binaryMode(rq.query) {
+	if rq.binary {
 		data, err := protocol.EncodeFrame(&pb.ResponseBatch{Responses: []*pb.Response{resp}})
 		if err != nil {
 			// Писать в ответ ещё нечего: отказ уезжает в общую точку отображения

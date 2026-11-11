@@ -8,7 +8,7 @@ def add(id, edits, run=None):
         d['run'] = run
     MUTANTS.append(d)
 X = 'internal/transport/'
-add('X01-sub-no-signature', [[X+'handler_sub.go', 'ParseChannelID(rq.query.Get(paramChannelID), true)', 'ParseChannelID(rq.query.Get(paramChannelID), false)']])
+add('X01-sub-no-signature', [[X+'handler_sub.go', 'ParseChannelID(channels, true)', 'ParseChannelID(channels, false)']])
 add('X02-pub-requires-signature', [[X+'handler_pub.go', 'ParseChannelID(rq.query.Get(paramChannelID), false)', 'ParseChannelID(rq.query.Get(paramChannelID), true)']])
 add('X03-payload-boundary', [[X+'chain.go', 'if r.ContentLength > limit {', 'if r.ContentLength >= limit {']])
 # X04 до шага 24 менял ветку «max_payload <= 0 — без предела», мёртвую с шага

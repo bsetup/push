@@ -38,7 +38,7 @@ func (s *Server) publicationRefused(rq *request, err error) bool {
 		id = rq.tenant.ID
 	}
 	mode := "text"
-	if binaryMode(rq.query) {
+	if rq.binary {
 		mode = "protobuf"
 	}
 	s.metrics.PublicationRefused(id, int(code))
