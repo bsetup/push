@@ -27,7 +27,7 @@ import (
 // остальное отвечает уже кодом закрытия — так же, как у оригинала, где
 // addToAdapter вызывается на уже установленном соединении.
 func (s *Server) handleWebSocket(w http.ResponseWriter, rq *request) error {
-	sess := &wsSession{srv: s, rq: rq, binary: binaryMode(rq.http)}
+	sess := &wsSession{srv: s, rq: rq, binary: binaryMode(rq.query)}
 
 	// Сессия встаёт на учёт до ответа 101 и снимается с возвратом обработчика:
 	// остановка процесса обязана дождаться кадра закрытия (ADR-0007), а
@@ -170,7 +170,7 @@ func (w *wsSession) serve() {
 	// или писателем, и CloseNow отвечает ошибкой закрытого — она не отказ.
 	defer func() { _ = w.sock.CloseNow() }()
 
-	refs, err := w.rq.tenant.Verifier().ParseChannelID(searchParams(w.rq.http).Get(paramChannelID), true)
+	refs, err := w.rq.tenant.Verifier().ParseChannelID(w.rq.query.Get(paramChannelID), true)
 	if err != nil {
 		w.fail(err)
 		return
@@ -180,7 +180,7 @@ func (w *wsSession) serve() {
 	sub, err := w.srv.core.Subscribe(ctx, push.SubscribeRequest{
 		Tenant: w.rq.tenant,
 		Refs:   refs,
-		Cursor: w.srv.parseCursor(w.rq, searchParams(w.rq.http).Get(paramMessageID), TransportWebSocket),
+		Cursor: w.srv.parseCursor(w.rq, w.rq.query.Get(paramMessageID), TransportWebSocket),
 	})
 	if err != nil {
 		w.fail(err)

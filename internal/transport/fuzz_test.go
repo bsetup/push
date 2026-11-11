@@ -178,8 +178,8 @@ func FuzzQueryDecisions(f *testing.F) {
 		params := searchParams(r)
 
 		jsBin, _ := whatwgGet(target, "binaryMode")
-		if binaryMode(r) != (jsBin == "true") {
-			t.Fatalf("binaryMode расходится: у нас %v, у оригинала %q (query %q)", binaryMode(r), jsBin, q)
+		if binaryMode(params) != (jsBin == "true") {
+			t.Fatalf("binaryMode расходится: у нас %v, у оригинала %q (query %q)", binaryMode(params), jsBin, q)
 		}
 
 		jsMid, ok := whatwgGet(target, "mid")

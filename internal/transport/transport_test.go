@@ -118,7 +118,7 @@ type tuning struct {
 // после применения tune: так случай может задать собственные лимиты, и они
 // дойдут и до ядра, и до реестра арендаторов — иначе поарендный предел
 // проверялся бы против чужого значения.
-func newHarness(t *testing.T, routes []string, tune ...func(*tuning)) *harness {
+func newHarness(t testing.TB, routes []string, tune ...func(*tuning)) *harness {
 	t.Helper()
 	logs := newLogBuffer()
 	o := tuning{
@@ -182,7 +182,7 @@ func newCore(o *tuning) *push.Core {
 
 // newFullHarness — слушатель со всеми четырьмя маршрутами, как в пресете
 // standalone.
-func newFullHarness(t *testing.T, tune ...func(*tuning)) *harness {
+func newFullHarness(t testing.TB, tune ...func(*tuning)) *harness {
 	t.Helper()
 	return newHarness(t, allRoutes(), tune...)
 }
@@ -270,7 +270,7 @@ func (h *harness) publishRequest(t *testing.T, hexChannel, body string) push.Pub
 
 // testTenants — реестр арендаторов тем же путём, каким его собирает
 // internal/app: через конфигурацию, а не сборкой структуры руками.
-func testTenants(t *testing.T, limits config.Limits, tenants ...config.Tenant) *tenant.Registry {
+func testTenants(t testing.TB, limits config.Limits, tenants ...config.Tenant) *tenant.Registry {
 	t.Helper()
 	reg := tenant.FromConfig(config.Config{
 		Security:   config.Security{Key: testKey, Algo: "sha1"},

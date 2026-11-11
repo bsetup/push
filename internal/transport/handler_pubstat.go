@@ -53,7 +53,7 @@ func (s *Server) handleChannelStats(w http.ResponseWriter, rq *request) error {
 // (connection.js:82-115), и отвечает поэтому 4017 «каналов нет», а не 4010.
 // Молчать о самой беде всё же нельзя (NFR-13).
 func statsChannels(rq *request) []*pb.ChannelId {
-	refs, err := rq.tenant.Verifier().ParseChannelID(searchParams(rq.http).Get(paramChannelID), false)
+	refs, err := rq.tenant.Verifier().ParseChannelID(rq.query.Get(paramChannelID), false)
 	if err != nil {
 		rq.log.Warn("список каналов не разобран, статистика соберётся по пустому списку",
 			slog.Any("error", err))

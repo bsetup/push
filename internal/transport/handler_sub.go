@@ -23,14 +23,12 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 	// общую точку выхода и о маршруте уже не знает.
 	w.Header().Set(headerExposeHeaders, headerLastMessageID)
 
-	query := searchParams(rq.http)
-
-	refs, err := rq.tenant.Verifier().ParseChannelID(query.Get(paramChannelID), true)
+	refs, err := rq.tenant.Verifier().ParseChannelID(rq.query.Get(paramChannelID), true)
 	if err != nil {
 		return err
 	}
 
-	cursor := s.parseCursor(rq, query.Get(paramMessageID), TransportPolling)
+	cursor := s.parseCursor(rq, rq.query.Get(paramMessageID), TransportPolling)
 
 	sub, err := s.core.Subscribe(rq.http.Context(), push.SubscribeRequest{
 		Tenant: rq.tenant, Refs: refs, Cursor: cursor,
@@ -79,7 +77,7 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 // неразбираемым mid — ответ собирается обычным путём, который об этом пишет.
 func (s *Server) writeLive(w http.ResponseWriter, rq *request, o *protocol.Outgoing) error {
 	id, idErr := protocol.MessageIDFromBytes(o.Message.GetId())
-	if binaryMode(rq.http) {
+	if binaryMode(rq.query) {
 		if frame, err := o.Frame(); err == nil && idErr == nil {
 			setLastMessageID(w.Header(), id)
 			writeFrame(w, frame)
@@ -96,7 +94,7 @@ func (s *Server) writeLive(w http.ResponseWriter, rq *request, o *protocol.Outgo
 // writeMessages отдаёт сообщения в том формате, который выбран при подписке:
 // кадр ResponseBatch в binaryMode и легаси-текстовый поток иначе (FR-21, FR-22).
 func (s *Server) writeMessages(w http.ResponseWriter, rq *request, msgs []*pb.OutgoingMessage) error {
-	if binaryMode(rq.http) {
+	if binaryMode(rq.query) {
 		return s.writeBatch(w, rq, msgs)
 	}
 	s.writeLegacy(w, rq, msgs)

@@ -22,7 +22,7 @@ const headerMessageExpiry = "Message-Expiry"
 // (docs/compatibility.md §1.4). Маршрут доверенный (FR-08), защищён
 // исключительно сетевой изоляцией (NFR-21).
 func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
-	if binaryMode(rq.http) {
+	if binaryMode(rq.query) {
 		// Тело в этом режиме — protobuf RequestBatch: получатели, срок жизни и
 		// сами сообщения приходят его полями, а не из query и заголовков
 		// (docs/compatibility.md §1.4). Разбор общий с маршрутом /rest/ —
@@ -31,7 +31,7 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 		if err != nil {
 			// Отказ отвечает своим кодом, как и прежде, но PHP его не читает:
 			// без записи warn и счётчика потеря была бы видна только на debug.
-			s.publicationRefused(rq.http, rq.log, rq.tenant, rq.client, err)
+			s.publicationRefused(rq, err)
 		}
 		return err
 	}
@@ -60,7 +60,7 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 	// как есть (ADR-0017). Её единственное следствие у доверенного маршрута —
 	// запись FR-23, и делает её publish, когда ядро сообщение приняло.
 	if err := s.publish(rq, nodeString(body)); err != nil &&
-		!s.publicationRefused(rq.http, rq.log, rq.tenant, rq.client, err) {
+		!s.publicationRefused(rq, err) {
 		publishFailed(rq.log, err)
 	}
 	return nil
@@ -90,7 +90,7 @@ func (s *Server) warnNotJSON(rq *request, messages int) {
 // Предупреждение FR-23 о теле не JSON пишется после того, как ядро сообщение
 // приняло, как и у публикации protobuf.
 func (s *Server) publish(rq *request, body string) error {
-	refs, err := rq.tenant.Verifier().ParseChannelID(searchParams(rq.http).Get(paramChannelID), false)
+	refs, err := rq.tenant.Verifier().ParseChannelID(rq.query.Get(paramChannelID), false)
 	if err != nil {
 		return err
 	}

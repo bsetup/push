@@ -4,12 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
-	"net/netip"
 
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/push"
-	"bsetup-push/internal/tenant"
 )
 
 // publicationRefused пишет и считает публикацию доверенного маршрута pub,
@@ -26,7 +23,7 @@ import (
 // без кода (413, 408, 500) — общая точка отображения. Недоверенные маршруты
 // остаются на debug: их отказы — ошибки клиентов браузера, а не потери портала.
 // Возвращает, записан ли отказ.
-func (s *Server) publicationRefused(r *http.Request, log *slog.Logger, tn *tenant.Tenant, client netip.Addr, err error) bool {
+func (s *Server) publicationRefused(rq *request, err error) bool {
 	if errors.Is(err, push.ErrNotExecuted) {
 		return false
 	}
@@ -35,17 +32,17 @@ func (s *Server) publicationRefused(r *http.Request, log *slog.Logger, tn *tenan
 		return false
 	}
 	id := ""
-	if tn != nil {
-		id = tn.ID
+	if rq.tenant != nil {
+		id = rq.tenant.ID
 	}
 	mode := "text"
-	if binaryMode(r) {
+	if binaryMode(rq.query) {
 		mode = "protobuf"
 	}
 	s.metrics.PublicationRefused(id, int(code))
-	s.repeats.Log(r.Context(), log, slog.LevelWarn, fmt.Sprintf("pub-refused/%s/%d", id, code),
+	s.repeats.Log(rq.http.Context(), rq.log, slog.LevelWarn, fmt.Sprintf("pub-refused/%s/%d", id, code),
 		"публикация доверенного маршрута отвергнута",
 		slog.Int("code", int(code)), slog.String("tenant", id), slog.String("mode", mode),
-		slog.String("client", clientKey(client)), slog.Any("error", err))
+		slog.String("client", clientKey(rq.client)), slog.Any("error", err))
 	return true
 }

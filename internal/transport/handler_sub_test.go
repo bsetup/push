@@ -387,7 +387,8 @@ func TestLastMessageIDIsMaximumNotLastInOrder(t *testing.T) {
 	for _, target := range []string{"/bitrix/sub/", "/bitrix/sub/?binaryMode=true"} {
 		t.Run(target, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			h.server.writeMessages(rec, &request{http: get(t, target), log: discardLogger()},
+			r := get(t, target)
+			h.server.writeMessages(rec, &request{http: r, query: searchParams(r), log: discardLogger()},
 				[]*pb.OutgoingMessage{
 					{Id: newer.Bytes(), Body: `{"n":2}`},
 					{Id: older.Bytes(), Body: `{"n":1}`},
