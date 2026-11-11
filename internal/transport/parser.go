@@ -45,7 +45,7 @@ func unparsable(r *http.Request) (reason, text string) {
 		return UnparsableMethod, "метод вне списка разборщика Node или не в верхнем регистре"
 	}
 	t := target(r)
-	for i := 0; i < len(t); i++ {
+	for i := range len(t) {
 		if c := t[i]; c < 0x21 || c > 0x7e {
 			return UnparsableTarget, "байт вне видимых символов ASCII в request-target"
 		}

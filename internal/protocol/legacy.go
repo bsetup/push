@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -194,7 +195,7 @@ func decodeLegacyFrame(payload string) (LegacyFrame, error) {
 
 	text, ok := strings.CutSuffix(p.rest, `}`)
 	if !ok {
-		return LegacyFrame{}, fmt.Errorf("кадр не закрыт символом }")
+		return LegacyFrame{}, errors.New("кадр не закрыт символом }")
 	}
 	frame.Text = text
 

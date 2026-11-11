@@ -10,6 +10,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"net/url"
@@ -71,7 +72,7 @@ func (p Pool) withDefaults() Pool {
 // запуске, и отказ «нет такого каталога» был бы единственным препятствием.
 func Open(ctx context.Context, dsn string, p Pool) (*sql.DB, error) {
 	if strings.TrimSpace(dsn) == "" {
-		return nil, fmt.Errorf("sqlite: пустая строка подключения — драйверу нужен путь к файлу базы")
+		return nil, errors.New("sqlite: пустая строка подключения — драйверу нужен путь к файлу базы")
 	}
 	p = p.withDefaults()
 	path, query, _ := strings.Cut(dsn, "?")

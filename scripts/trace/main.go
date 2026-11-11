@@ -99,13 +99,13 @@ func check(fsys fs.FS, listed map[string]map[string]bool) ([]string, error) {
 	for _, r := range rows {
 		switch {
 		case seen[r.id]:
-			problems = append(problems, fmt.Sprintf("%s: строка повторяется", r.id))
+			problems = append(problems, r.id+": строка повторяется")
 		case !slices.Contains(reqs, r.id):
 			problems = append(problems, fmt.Sprintf("%s: такого требования нет в %s", r.id, requirementsPath))
 		}
 		seen[r.id] = true
 		if len(r.tests) == 0 && len(r.bare) == 0 && r.otherwise == "" {
-			problems = append(problems, fmt.Sprintf("%s: не названо ни теста, ни иной проверки", r.id))
+			problems = append(problems, r.id+": не названо ни теста, ни иной проверки")
 		}
 		for _, name := range r.bare {
 			problems = append(problems, fmt.Sprintf("%s: тест %s назван без пакета — «путь.%s»", r.id, name, name))
@@ -118,7 +118,7 @@ func check(fsys fs.FS, listed map[string]map[string]bool) ([]string, error) {
 	}
 	for _, id := range reqs {
 		if !seen[id] {
-			problems = append(problems, fmt.Sprintf("%s: требования нет в таблице", id))
+			problems = append(problems, id+": требования нет в таблице")
 		}
 	}
 	return problems, nil

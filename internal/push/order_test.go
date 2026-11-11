@@ -167,7 +167,7 @@ func TestRefusalTextNamesChannelByPosition(t *testing.T) {
 func TestUntrustedSignedShortIDIsInvalidChannelID(t *testing.T) {
 	core := newCore(t, Options{})
 	short := []byte{0xbb, 0x01, 0x02}
-	rcpt := &pb.Receiver{Id: short, Signature: sign(t, fmt.Sprintf("%x", short))}
+	rcpt := &pb.Receiver{Id: short, Signature: sign(t, hex.EncodeToString(short))}
 
 	_, err := core.Prepare(request(t, Untrusted, batch(incoming(message("тело", 60, rcpt)))))
 	assert.Equalf(t, protocol.CodeInvalidChannelID, codeOf(t, err), "подписанный короткий получатель — 4019")

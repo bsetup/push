@@ -33,6 +33,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -175,7 +176,7 @@ func text(base, ch, body string, expiry uint) {
 	if err != nil {
 		log.Fatalf("публикация: %v", err)
 	}
-	rq.Header.Set("Message-Expiry", fmt.Sprint(expiry))
+	rq.Header.Set("Message-Expiry", strconv.FormatUint(uint64(expiry), 10))
 	res, err := http.DefaultClient.Do(rq)
 	if err != nil {
 		log.Fatalf("публикация: %v", err)

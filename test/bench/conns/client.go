@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -158,7 +159,7 @@ func publish(client *http.Client, pub, channel, body string, expiry int) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Message-Expiry", fmt.Sprint(expiry))
+	req.Header.Set("Message-Expiry", strconv.Itoa(expiry))
 	res, err := client.Do(req)
 	if err != nil {
 		return err

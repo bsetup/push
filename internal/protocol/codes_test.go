@@ -3,6 +3,7 @@ package protocol
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -95,7 +96,7 @@ func TestCodeConstantsHaveInheritedNumbers(t *testing.T) {
 func TestInheritedRangeTextAndHTTPStatus(t *testing.T) {
 	for n := firstInheritedCode; n <= lastInheritedCode; n++ {
 		code := Code(n)
-		t.Run(fmt.Sprint(n), func(t *testing.T) {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
 			want, listed := inheritedCodes[code]
 			require.Truef(t, listed, "код %d обязан присутствовать в таблице §5.2 хотя бы дырой", n)
 

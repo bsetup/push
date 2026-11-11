@@ -60,6 +60,8 @@ linters:
     - whitespace
     - predeclared
     - errname
+    - intrange
+    - perfsprint
 
   settings:
     testifylint:

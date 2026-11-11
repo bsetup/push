@@ -4,6 +4,7 @@ package redis
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net"
 	"sync"
@@ -132,7 +133,7 @@ func (p *proxy) connect(client net.Conn) (net.Conn, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.broken {
-		return nil, fmt.Errorf("посредник в разрыве")
+		return nil, errors.New("посредник в разрыве")
 	}
 	upstream, err := net.Dial("tcp", p.target)
 	if err != nil {

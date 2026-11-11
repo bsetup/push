@@ -150,7 +150,7 @@ func (s *Server) senderOf(rq *request) (channel.ID, error) {
 		if id := publicOf(refs); !id.IsZero() {
 			return id, nil
 		}
-		err = fmt.Errorf("публичной части нет ни у одного канала списка")
+		err = errors.New("публичной части нет ни у одного канала списка")
 	}
 
 	// Код отказа причины не несёт, а общая точка отображения пишет коды уровнем

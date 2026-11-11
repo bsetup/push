@@ -2,6 +2,7 @@ package stats
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"bsetup-push/internal/push"
@@ -14,6 +15,10 @@ const (
 	presenceOpProcesses    = "processes"
 	presenceOpRemoveStats  = "remove_stats"
 )
+
+// errNoPresence — у процесса не задан реестр присутствия (ProcessOptions.Presence):
+// публиковать, снимать и читать запись нечего.
+var errNoPresence = errors.New("реестр присутствия не подключён")
 
 // Presence — та часть порта присутствия, что нужна статистике: опубликовать
 // свою запись и прочитать записи всех живых. Интерфейс объявлен здесь, у
@@ -109,7 +114,7 @@ func (p *Process) Snapshot() push.ProcessStats {
 // процесса: сам по себе пакет ничего не публикует.
 func (p *Process) Publish(ctx context.Context) error {
 	if p.presence == nil {
-		return fmt.Errorf("реестр присутствия не подключён")
+		return errNoPresence
 	}
 	if err := p.presence.PublishStats(ctx, p.Snapshot()); err != nil {
 		p.failed(presenceOpPublishStats)
@@ -123,7 +128,7 @@ func (p *Process) Publish(ctx context.Context) error {
 // online_ttl + online_delta (П6-17).
 func (p *Process) Remove(ctx context.Context) error {
 	if p.presence == nil {
-		return fmt.Errorf("реестр присутствия не подключён")
+		return errNoPresence
 	}
 	if err := p.presence.RemoveStats(ctx, p.uid); err != nil {
 		p.failed(presenceOpRemoveStats)
@@ -138,7 +143,7 @@ func (p *Process) Remove(ctx context.Context) error {
 // на /server-stat/ и смотрят.
 func (p *Process) JSON(ctx context.Context) (string, error) {
 	if p.presence == nil {
-		return "", fmt.Errorf("реестр присутствия не подключён")
+		return "", errNoPresence
 	}
 	living, err := p.presence.Processes(ctx)
 	if err != nil {

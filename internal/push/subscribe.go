@@ -2,6 +2,7 @@ package push
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -55,7 +56,7 @@ func (s *Subscription) Seen(m *pb.OutgoingMessage) bool {
 // (docs/architecture.md §7.2).
 func (c *Core) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscription, error) {
 	if req.Tenant == nil {
-		return nil, fmt.Errorf("арендатор запроса не определён")
+		return nil, errors.New("арендатор запроса не определён")
 	}
 	if len(req.Refs) == 0 {
 		// Тот же код, что у ошибки разбора: клиенту нет разницы, пустым
@@ -181,7 +182,7 @@ func uniqueRefs(refs []channel.Ref) []channel.Ref {
 // транспорт отдаёт его, а не пустой курсор, который начал бы клиента с нуля.
 func (c *Core) LastID(ctx context.Context, tn *tenant.Tenant, refs []channel.Ref) (protocol.MessageID, error) {
 	if tn == nil {
-		return protocol.MessageID{}, fmt.Errorf("арендатор запроса не определён")
+		return protocol.MessageID{}, errors.New("арендатор запроса не определён")
 	}
 	start := time.Now()
 	id, err := c.store.LastID(ctx, tn.ID, refs)
