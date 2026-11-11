@@ -75,11 +75,14 @@ func TestPublishersOnTwoPoolsNeverFail(t *testing.T) {
 		if w%2 == 1 {
 			st = b
 		}
+		// Канал разбирается в горутине теста: Ref отказывает через require
+		// (СК-14).
+		ref := storestress.Ref(t, w)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for time.Now().Before(deadline) {
-				_, err := storestress.Publish(context.Background(), st, "portal", "x", 3600, storestress.Ref(t, w))
+				_, err := storestress.Publish(context.Background(), st, "portal", "x", 3600, ref)
 				published.Add(1)
 				if err != nil {
 					failed.Add(1)
@@ -128,7 +131,8 @@ func TestCollectGarbageOnLargeHistory(t *testing.T) {
 	stop := make(chan struct{})
 	results := make(chan storestress.Latency, 2)
 	for i := range 2 {
-		go func() { results <- storestress.Probe(probe, "portal", stop, storestress.Ref(t, channels+10+i)) }()
+		ref := storestress.Ref(t, channels+10+i) // в горутине теста: Ref отказывает через require (СК-14)
+		go func() { results <- storestress.Probe(probe, "portal", stop, ref) }()
 	}
 	removed, err := st.CollectGarbage(context.Background())
 	close(stop)
