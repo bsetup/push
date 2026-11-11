@@ -22,7 +22,8 @@ type hostileCase struct {
 	// refuse — подстроки, обязанные быть в тексте отказа; пусто — файл
 	// обязан приниматься.
 	refuse []string
-	// warn — подстроки, обязанные быть среди предупреждений принятого файла.
+	// warn — подстроки предупреждений принятого файла: каждая обязана
+	// найтись, и каждое предупреждение обязано содержать одну из них.
 	warn []string
 	// check — дополнительное утверждение о принятой конфигурации.
 	check func(t *testing.T, cfg Config)
@@ -32,30 +33,33 @@ type hostileCase struct {
 // предупреждением. Файл без строки таблицы — тоже отказ теста: новая
 // враждебная конфигурация без ожидания ничего не доказывает.
 func TestHostileConfigurations(t *testing.T) {
+	// Ключи враждебных конфигураций короткие: файлы testdata не меняются, а
+	// короткий ключ портала — предупреждение (ADR-0060).
+	shortKey := []string{"security.key короче 32 байт"}
 	cases := map[string]hostileCase{
 		// Контроли аудита: на d3ed41c уже вели себя верно.
 		"algo.toml":           {refuse: []string{`security.algo = "SHA1"`}},
 		"bad.toml":            {refuse: []string{"разбор TOML"}},
 		"bad2.toml":           {refuse: []string{"разбор TOML"}},
-		"base.toml":           {},
+		"base.toml":           {warn: shortKey},
 		"cidr.toml":           {refuse: []string{"security.trusted_proxies", `"10.0.0.1"`}},
 		"clusterstoreok.toml": {refuse: []string{"bus.dsn"}},
 		"emptylist.toml":      {refuse: []string{"пустой routes"}},
 		"nokey.toml":          {refuse: []string{"NFR-18"}},
 		"obsdup.toml":         {refuse: []string{`observability.address = "127.0.0.1:19090"`}},
 		"obswild.toml":        {refuse: []string{"разбор TOML"}},
-		"pp.toml":             {},
-		"pprof.toml":          {},
-		"ratewarn.toml":       {},
-		"tenantsql.toml":      {},
+		"pp.toml":             {warn: shortKey},
+		"pprof.toml":          {warn: shortKey},
+		"ratewarn.toml":       {warn: shortKey},
+		"tenantsql.toml":      {warn: shortKey},
 		"typo1.toml":          {refuse: []string{"неизвестные ключи", "listner"}},
 		"typo2.toml":          {refuse: []string{"неизвестные ключи", "max_paylod"}},
-		"leak.toml": {check: func(t *testing.T, cfg Config) {
+		"leak.toml": {warn: shortKey, check: func(t *testing.T, cfg Config) {
 			for _, s := range cfg.ResolvedSources() {
 				assert.NotContainsf(t, s.DSN, "SECRETPW4", "пароль строки подключения в выводе config: %+v", s)
 			}
 		}},
-		"r.toml": {warn: []string{"security.key не действует"}, check: func(t *testing.T, cfg Config) {
+		"r.toml": {warn: []string{"security.key не действует", `ключ арендатора "a" короче 32 байт`}, check: func(t *testing.T, cfg Config) {
 			for _, s := range cfg.ResolvedSources() {
 				assert.NotContainsf(t, s.DSN, "TENANTSECRET", "ключ арендатора в выводе config: %+v", s)
 				assert.NotContainsf(t, s.DSN, "SIGNKEY123", "ключ подписи в выводе config: %+v", s)
@@ -65,8 +69,8 @@ func TestHostileConfigurations(t *testing.T) {
 		}},
 		// inspect на базе, которой нет, — свойство подкоманды, а не разбора:
 		// его проверяет cmd/bsetup-pushd; конфигурация сама по себе корректна.
-		"ins.toml":  {},
-		"ins2.toml": {},
+		"ins.toml":  {warn: shortKey},
+		"ins2.toml": {warn: shortKey},
 
 		// Находки шага 22.
 		"alldisabled.toml": {refuse: []string{"ни одного включённого арендатора"}},
@@ -74,7 +78,8 @@ func TestHostileConfigurations(t *testing.T) {
 		"dupl.toml":        {refuse: []string{`"localhost:18081"`, `"127.0.0.1:18081"`, "конфликт биндинга"}},
 		"duproute.toml":    {refuse: []string{`listener[1]: маршрут "sub" повторён`}},
 		"envl.toml": {
-			env: []string{"BSPUSH_LISTENER_0_ADDRESS", "127.0.0.1:18092"},
+			env:  []string{"BSPUSH_LISTENER_0_ADDRESS", "127.0.0.1:18092"},
+			warn: shortKey,
 			check: func(t *testing.T, cfg Config) {
 				require.NotEmptyf(t, cfg.Listeners, "слушатели по умолчанию обязаны подставиться")
 				assert.Equalf(t, "127.0.0.1:18092", cfg.Listeners[0].Address,
@@ -93,13 +98,14 @@ func TestHostileConfigurations(t *testing.T) {
 		"shut.toml": {refuse: []string{"server.shutdown_timeout = -1s", "server.read_header_timeout = 0s",
 			"server.max_header_bytes = -1"}},
 		"suffix.toml": {refuse: []string{"server.instance_suffix"}},
-		"tendefault.toml": {warn: []string{"security.key не действует"}, check: func(t *testing.T, cfg Config) {
+		"tendefault.toml": {warn: []string{"security.key не действует", `ключ арендатора "default" короче 32 байт`}, check: func(t *testing.T, cfg Config) {
 			require.Lenf(t, cfg.TenantList, 1, "явный арендатор default — обычный арендатор")
 			assert.Equalf(t, "default", cfg.TenantList[0].ID, "id явного арендатора")
 		}},
 		"tenwskey.toml": {refuse: []string{`tenant[0] (id = "a"): key`, "пробел"}},
 		"tl.toml": {
-			env: []string{"BSPUSH_LIMITS_MAX_PAYLOAD", "2048", "BSPUSH_LIMITS_MESSAGE_TTL", "1h"},
+			env:  []string{"BSPUSH_LIMITS_MAX_PAYLOAD", "2048", "BSPUSH_LIMITS_MESSAGE_TTL", "1h"},
+			warn: []string{`ключ арендатора "a" короче 32 байт`},
 			check: func(t *testing.T, cfg Config) {
 				require.Lenf(t, cfg.TenantList, 1, "арендатор из файла")
 				assert.Equalf(t, 2048, cfg.TenantList[0].Limits.MaxPayload,
@@ -154,8 +160,9 @@ func TestHostileConfigurations(t *testing.T) {
 				assert.Truef(t, slices.ContainsFunc(warnings, func(w string) bool { return strings.Contains(w, want) }),
 					"%s: ожидалось предупреждение %q, получено: %q", name, want, warnings)
 			}
-			if len(c.warn) == 0 {
-				assert.Emptyf(t, warnings, "%s принимается без предупреждений", name)
+			for _, w := range warnings {
+				assert.Truef(t, slices.ContainsFunc(c.warn, func(want string) bool { return strings.Contains(w, want) }),
+					"%s: неожиданное предупреждение %q", name, w)
 			}
 			if c.check != nil {
 				c.check(t, cfg)

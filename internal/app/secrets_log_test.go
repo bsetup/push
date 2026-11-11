@@ -29,7 +29,7 @@ import (
 func TestSecretsStayOutOfDebugLog(t *testing.T) {
 	const (
 		key           = "signing-key-NFR22-main"
-		testKey       = "signing-key-NFR22-diagnostic"
+		testKey       = "signing-key-NFR22-diagnostic-ADR-0060"
 		redisPassword = "RedisNFR22Secret"
 		pgPassword    = "PgNFR22Secret"
 	)

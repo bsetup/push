@@ -71,13 +71,24 @@ func (c Config) checkSecurity(add reporter) {
 	}
 	// Диагностический ключ необязателен, но заданный подписывает каналы любого
 	// арендатора (ADR-0028), и правило у него то же, что у ключа подписи:
-	// пробелы — обрезанная подстановка, CHANGE-ME… — плейсхолдер (Ф-М3).
+	// пробелы — обрезанная подстановка, CHANGE-ME… — плейсхолдер (Ф-М3). Сверх
+	// того — длина: его задаёт сам эксплуатант, не портал, и короткий ключ,
+	// подбираемый онлайн, открывал бы каналы всех арендаторов (ADR-0060).
 	if c.Security.TestKey != "" {
 		if err := CheckSigningKey(c.Security.TestKey); err != nil {
 			add("security.test_key: %v (ADR-0028)", err)
+		} else if len(c.Security.TestKey) < MinKeyBytes {
+			add("security.test_key короче %d байт: им подписываются каналы любого арендатора, и короткий ключ "+
+				"подбирается — задайте случайный ключ не короче %d байт или оставьте пустым (ADR-0060)", MinKeyBytes, MinKeyBytes)
 		}
 	}
 }
+
+// MinKeyBytes — длина ключа подписи в байтах, ниже которой ключ считается
+// слабым (ADR-0060): у security.test_key — отказ при старте, у ключа портала
+// (security.key, [[tenant]].key) — предупреждение. 32 байта — длина вывода
+// SHA-256 и ключа openssl rand -hex 16; ключ bitrix-env — 128 символов.
+const MinKeyBytes = 32
 
 func (c Config) checkTenants(add reporter) {
 	seenID := map[string]bool{}

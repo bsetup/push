@@ -37,7 +37,8 @@ func (c Config) collectWarnings() []string {
 			"один адрес и так не займёт больше мест, чем есть у процесса (ADR-0056)", l.MaxConnectionsPerAddr, l.MaxConnections)
 	}
 	c.trustedRoutesOnWildcard(add)
-	if c.Security.Key != "" && len(c.TenantList) > 0 && c.Tenants.Source != TenantSourceSQL {
+	keyUnused := c.Security.Key != "" && len(c.TenantList) > 0 && c.Tenants.Source != TenantSourceSQL
+	if keyUnused {
 		add("security.key не действует: при явных [[tenant]] неявный арендатор default не создаётся, и запрос без " +
 			"совпавшего clientId или Host получает 4036 (FR-45)")
 	}
@@ -45,7 +46,9 @@ func (c Config) collectWarnings() []string {
 		add("tenants.source = \"sql\": [[tenant]] из файла не читаются — арендаторы берутся только из таблицы; " +
 			"файл и таблица вместе — tenants.source = \"both\"")
 	}
+	c.shortSigningKeys(add, keyUnused)
 	if c.Security.TestKey != "" {
+		add("security.test_key задан: им подписываются каналы всех арендаторов — в бою оставьте его пустым (ADR-0028)")
 		if c.Security.TestKey == c.Security.Key {
 			add("security.test_key совпадает с security.key: диагностический трафик неотличим от боевого")
 		}
@@ -56,6 +59,29 @@ func (c Config) collectWarnings() []string {
 		}
 	}
 	return w
+}
+
+// shortSigningKeys предупреждает о ключах портала короче MinKeyBytes. Отказом
+// это не сделано: ключ задаёт портал (pull.signature_key), и сервер, не
+// принявший его, не обслуживал бы портал вовсе (ADR-0060). Ключ, который
+// уже отвергнут (пустой, пробелы, плейсхолдер), и ключ, который не действует
+// (security.key при явных [[tenant]], [[tenant]] при source = "sql"), о длине
+// не предупреждают: о нём уже сказано.
+func (c Config) shortSigningKeys(add reporter, keyUnused bool) {
+	weak := func(key string) bool { return CheckSigningKey(key) == nil && len(key) < MinKeyBytes }
+	advice := fmt.Sprintf("подпись коротким ключом подбирается быстрее — задайте на портале случайный ключ не короче %d байт "+
+		"(ADR-0060)", MinKeyBytes)
+	if !keyUnused && weak(c.Security.Key) {
+		add("security.key короче %d байт: %s", MinKeyBytes, advice)
+	}
+	if c.Tenants.Source == TenantSourceSQL {
+		return
+	}
+	for _, t := range c.TenantList {
+		if weak(t.Key) {
+			add("ключ арендатора %q короче %d байт: %s", t.ID, MinKeyBytes, advice)
+		}
+	}
 }
 
 // trustedRoutesOnWildcard предупреждает о доверенных маршрутах на адресе,

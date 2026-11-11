@@ -150,3 +150,55 @@ func TestRedisBusWarnsOnlyWhereItIsNotTheModeDefault(t *testing.T) {
 	assert.Truef(t, containsSubstring(warnings, "внешняя шина"),
 		"standalone с явно названной Redis-шиной предупреждает: %v", warnings)
 }
+
+// Ключ подписи задаёт портал (pull.signature_key), и отказать ему сервер не
+// вправе — но короткий ключ подбирается быстрее, и эксплуатант узнаёт об этом
+// предупреждением (ADR-0060, СК-24). Длина — в байтах, граница 32 —
+// включительно. security.key, который не действует при явных [[tenant]], и
+// [[tenant]], которых не читает source = "sql", о длине не предупреждают: о
+// них уже сказано, что они не действуют.
+func TestShortSigningKeysAreWarned(t *testing.T) {
+	const short = "0123456789abcdef0123456789abcde" // 31 байт
+	cases := []struct {
+		name, src, want string
+	}{
+		{"security.key в 31 байт", "[security]\nkey=\"" + short + "\"\n", "security.key короче 32 байт"},
+		{"security.key в 32 байта", "[security]\nkey=\"" + key32 + "\"\n", ""},
+		{"ключ арендатора в 31 байт", "[[tenant]]\nid=\"a\"\nkey=\"" + short + "\"\n", `ключ арендатора "a" короче 32 байт`},
+		{"ключ арендатора в 32 байта", "[[tenant]]\nid=\"a\"\nkey=\"" + key32 + "\"\n", ""},
+		{"недействующий security.key", "[security]\nkey=\"k\"\n[[tenant]]\nid=\"a\"\nkey=\"" + key32 + "\"\n", ""},
+		{"арендатор при source = sql", "[security]\nkey=\"" + key32 + "\"\n[tenants]\nsource=\"sql\"\ndsn=\"t.db\"\n" +
+			"[[tenant]]\nid=\"a\"\nkey=\"k\"\n", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, warnings, err := Parse([]byte("[store]\ndsn=\"/tmp/s.db\"\n"+c.src), noEnv)
+
+			require.NoErrorf(t, err, "короткий ключ портала — предупреждение, а не отказ")
+			if c.want == "" {
+				assert.Falsef(t, hasWarning(warnings, "короче 32 байт"), "предупреждать о длине не о чем: %q", warnings)
+				return
+			}
+			assert.Truef(t, hasWarning(warnings, c.want), "ожидалось предупреждение %q, получено: %q", c.want, warnings)
+			assert.Falsef(t, hasWarning(warnings, short), "предупреждение не цитирует ключ: %q", warnings)
+		})
+	}
+}
+
+// Заданный диагностический ключ подписывает каналы всех арендаторов
+// (ADR-0028), и предупреждение об этом звучит всегда, а не только при
+// совпадении с боевым ключом: в бою его оставляют пустым (СК-45).
+func TestConfiguredTestKeyIsAlwaysWarned(t *testing.T) {
+	src := "[store]\ndsn=\"/tmp/s.db\"\n[security]\nkey=\"" + key32 + "-основной\"\ntest_key=\"" + key32 + "-стенд\"\n"
+
+	_, warnings, err := Parse([]byte(src), noEnv)
+
+	require.NoErrorf(t, err, "длинный test_key, отличный от боевого, принимается")
+	assert.Truef(t, hasWarning(warnings, "security.test_key задан: им подписываются каналы всех арендаторов"),
+		"заданный test_key обязан предупреждать: %q", warnings)
+	assert.Falsef(t, hasWarning(warnings, key32), "предупреждение не цитирует ключ: %q", warnings)
+
+	_, warnings, err = Parse([]byte("[store]\ndsn=\"/tmp/s.db\"\n[security]\nkey=\""+key32+"\"\n"), noEnv)
+	require.NoError(t, err)
+	assert.Falsef(t, hasWarning(warnings, "security.test_key"), "без test_key предупреждать не о чем: %q", warnings)
+}

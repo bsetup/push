@@ -1121,7 +1121,7 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 | 21 | Батч, смешавший публикацию с командой-ответом, отвечает кадром после исполнения, а не подтверждением приёма | [ADR-0022](adr/0022-answer-of-mixed-batch.md) | §1.4, §1.6 |
 | 22 | Нули protobuf (`isOnline: false`, `expiry: 0`) не пишутся в кадр; `Last-Message-Id` ставится и на ответе long-poll с данными; в записи `/server-stat/` последним полем стоит `version`; ответ `101` на апгрейд по HTTP/1.0 — в записи `HTTP/1.0`, у `ws` — `HTTP/1.1` — разборщику клиента расхождения не видны | [ADR-0052](adr/0052-response-differences-invisible-to-parsers.md) | §2.3, §7.1, §9.2 |
 | 23 | Готовность узла (`/readyz`) решает только хранилище; отказ шины и присутствия виден метрикой | [ADR-0027](adr/0027-readiness-follows-store.md) | — |
-| 24 | Диагностический ключ предъявляется подписью, а не query-параметром `testKey` | [ADR-0028](adr/0028-diagnostic-key-is-a-signing-key.md) | §2.1 |
+| 24 | Диагностический ключ предъявляется подписью, а не query-параметром `testKey`; заданный `security.test_key` короче 32 байт — отказ при старте | [ADR-0028](adr/0028-diagnostic-key-is-a-signing-key.md), [ADR-0060](adr/0060-signing-key-length.md) | §2.1 |
 | 25 | Сообщение, попавшее в окно ожидания pong, доставляется, а не теряется молча | [ADR-0023](adr/0023-message-during-pong-wait.md) | §8.1 |
 | 26 | Полезная нагрузка ping — счётчик библиотеки WebSocket, а не строка `"ws ping"`; браузерный JavaScript управляющих кадров не видит | [ADR-0016](adr/0016-websocket-library.md) | §8.1 |
 | 27 | Статистика процесса не разделяется по арендаторам | [ADR-0026](adr/0026-process-scoped-statistics.md) | §9.2 |
