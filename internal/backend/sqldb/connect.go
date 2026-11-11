@@ -140,6 +140,14 @@ func mysqlPool(dsn string, p Pool) (*sql.DB, error) {
 // ожидание блокировки на сервере — lockWait. Отменённую по сроку операцию pgx
 // и сам снимает на сервере запросом отмены, закрывая соединение; ожидание,
 // которое сервер обрывает раньше клиента, оставляет соединение в пуле.
+//
+// Уровень изоляции сессии — READ COMMITTED, какой бы ни стоял по умолчанию у
+// сервера, базы или роли: партия держит порядок mid строкой счётчика под
+// блокировкой (ADR-0040), а при REPEATABLE READ и SERIALIZABLE PostgreSQL
+// отвечает на UPDATE строки, изменённой соседней транзакцией после снимка, и
+// на вставку строки, заведённой соседом после снимка, отказом 40001 — партии
+// двух процессов одного арендатора отказывали бы почти все. Уровень,
+// заданный в строке подключения, как и сроки, не переопределяется.
 func postgresPool(dsn string, p Pool) (*sql.DB, error) {
 	target, err := postgresDSN(dsn)
 	if err != nil {
@@ -157,6 +165,9 @@ func postgresPool(dsn string, p Pool) (*sql.DB, error) {
 	}
 	if _, set := cfg.RuntimeParams["lock_timeout"]; !set {
 		cfg.RuntimeParams["lock_timeout"] = strconv.FormatInt(max(1, p.lockWait().Milliseconds()), 10)
+	}
+	if _, set := cfg.RuntimeParams["default_transaction_isolation"]; !set {
+		cfg.RuntimeParams["default_transaction_isolation"] = "read committed"
 	}
 	return stdlib.OpenDB(*cfg), nil
 }
