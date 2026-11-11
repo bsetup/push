@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -76,23 +77,33 @@ func (w *wsSession) writeFailed(writeCtx context.Context, err error) {
 // ResponseBatch в binaryMode и легаси-текстовый поток иначе (FR-21, FR-22).
 // Одно сообщение уходит своим кадром, общим для всех его получателей, без
 // копии (П7-02); несколько — склейкой этих кадров.
+//
+// Склейка — одним выделением точного размера, когда куски собраны: рост среза
+// по куску у больших кадров перевыделяет его почти на каждом куске, и окно из
+// восьми кадров по 128 КиБ стоило 4,5 МиБ на мегабайт кадра (СК-203). Окно —
+// до половины буфера писателя на соединение (ADR-0043), и при рассылке такой
+// мусор умножается на число соединений.
 func (w *wsSession) encode(items []pendingItem) (websocket.MessageType, []byte, error) {
 	typ := websocket.MessageText
 	if w.binary {
 		typ = websocket.MessageBinary
 	}
-	var data []byte
+	if len(items) == 1 {
+		piece, err := w.piece(items[0])
+		if err != nil {
+			return typ, nil, err
+		}
+		return typ, piece, nil
+	}
+	pieces := make([][]byte, 0, len(items))
 	for _, it := range items {
 		piece, err := w.piece(it)
 		if err != nil {
 			return typ, nil, err
 		}
-		if len(items) == 1 {
-			return typ, piece, nil
-		}
-		data = append(data, piece...)
+		pieces = append(pieces, piece)
 	}
-	return typ, data, nil
+	return typ, bytes.Join(pieces, nil), nil
 }
 
 // piece — кадр одного элемента. Пустой кадр — у элемента нет представления в
