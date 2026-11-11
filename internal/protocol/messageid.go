@@ -39,8 +39,15 @@ type MessageID [midBytes]byte
 // ParseMessageID разбирает внешнюю запись mid: ровно 26 десятичных цифр по
 // регулярке оригинала ^[0-9]{26}$ (docs/compatibility.md §2.1). Буквы
 // hex-алфавита декодировались бы, но выходят за грамматику и отвергаются.
+//
+// Строку чужой длины отказ не цитирует, а называет её длину: курсор приходит
+// из query, и цитата строки до max_header_bytes стоила бы мегабайтов на
+// отказ, который вызывающий отбрасывает (СК-201).
 func ParseMessageID(s string) (MessageID, error) {
-	if len(s) != midDigits || !isDecimal(s) {
+	if len(s) != midDigits {
+		return MessageID{}, fmt.Errorf("идентификатор сообщения — это %d десятичных цифр, получено %d байт", midDigits, len(s))
+	}
+	if !isDecimal(s) {
 		return MessageID{}, fmt.Errorf("идентификатор сообщения — это %d десятичных цифр, получено %q", midDigits, s)
 	}
 	var id MessageID

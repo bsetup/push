@@ -51,7 +51,7 @@ add('P24-lastid-drops-read-on-wait-failure', 'push', [[P+'subscribe.go', '		retu
 R = 'internal/protocol/'
 add('R01-mid-high-nibble-9', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 >= 9 || c&0x0f > 9 {']])
 add('R02-mid-nibble-and', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 > 9 && c&0x0f > 9 {']])
-add('R03-mid-hex-letters', 'protocol', [[R+'messageid.go', 'if len(s) != midDigits || !isDecimal(s) {', 'if len(s) != midDigits {']])
+add('R03-mid-hex-letters', 'protocol', [[R+'messageid.go', '	if !isDecimal(s) {', '	if false {']])
 add('R04-infos-break', 'protocol', [[R+'infos.go', '		if !ch.GetIsOnline() || !ch.GetIsPrivate() {\n			continue', '		if !ch.GetIsOnline() || !ch.GetIsPrivate() {\n			break']])
 add('R05-legacy-id-is-created', 'protocol', [[R+'legacy.go', 'strconv.AppendUint(dst, m.ID.Counter(), 10)', 'strconv.AppendInt(dst, m.ID.Created().Unix(), 10)']])
 add('R06-4029-is-400', 'protocol', [[R+'codes.go', '	case CodeTooManyConnections:\n		return http.StatusTooManyRequests\n', '']])
