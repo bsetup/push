@@ -63,7 +63,9 @@ func CheckTenantID(id string) error {
 func (c Config) checkSecurity(add reporter) {
 	switch {
 	case c.Security.Key == "" && len(c.TenantList) == 0:
-		add("не задан ни security.key, ни один [[tenant]]: работоспособная конфигурация без ключа подписи невозможна (NFR-18, ADR-0006)")
+		add(
+			"не задан ни security.key, ни один [[tenant]]: работоспособная конфигурация без ключа подписи невозможна (NFR-18, ADR-0006)",
+		)
 	case c.Security.Key != "":
 		if err := CheckSigningKey(c.Security.Key); err != nil {
 			add("security.key: %v (ADR-0006)", err)
@@ -114,7 +116,8 @@ func (c Config) checkTenants(add reporter) {
 			// Пресет cluster ключей арендаторов не хранит вовсе — их задаёт
 			// окружение (ADR-0006, П8-12), и отказ называет переменную.
 			add("%s (id = %q): key: ключ подписи пуст — задайте key в файле или переменную %s: "+
-				"без ключа арендатор не сможет проверить ни одной подписи", where, t.ID, envName(fmt.Sprintf("tenant_%d", i), "key"))
+				"без ключа арендатор не сможет проверить ни одной подписи",
+				where, t.ID, envName(fmt.Sprintf("tenant_%d", i), "key"))
 		} else if err := CheckSigningKey(t.Key); err != nil {
 			add("%s (id = %q): key: %v — арендатор не сможет проверить ни одной подписи", where, t.ID, err)
 		}
@@ -138,15 +141,25 @@ func (c Config) checkTenants(add reporter) {
 			// регистра: имена доменов регистронезависимы (FR-41, П11-10).
 			lower := strings.ToLower(h)
 			if prev, dup := seenHost[lower]; dup {
-				add("хост %q у арендатора %q и хост %q у %q совпадают без учёта регистра: арендатор запроса не определяется однозначно (FR-41)",
-					h, t.ID, prev, hostOwner[lower])
+				add(
+					"хост %q у арендатора %q и хост %q у %q совпадают без учёта регистра: арендатор запроса не определяется однозначно (FR-41)",
+					h,
+					t.ID,
+					prev,
+					hostOwner[lower],
+				)
 			}
 			seenHost[lower] = h
 			hostOwner[lower] = t.ID
 		}
 		if t.ClientID != "" {
 			if prev, dup := seenClientID[t.ClientID]; dup {
-				add("client_id %q объявлен и у арендатора %q, и у %q: арендатор запроса не определяется однозначно (FR-41)", t.ClientID, prev, t.ID)
+				add(
+					"client_id %q объявлен и у арендатора %q, и у %q: арендатор запроса не определяется однозначно (FR-41)",
+					t.ClientID,
+					prev,
+					t.ID,
+				)
 			}
 			seenClientID[t.ClientID] = t.ID
 		}
@@ -160,6 +173,9 @@ func (c Config) checkTenants(add reporter) {
 			"каждый запрос получил бы 4036")
 	}
 	if c.Tenants.Source != TenantSourceConfig && c.Tenants.DSN == "" {
-		add("tenants.source = %q, но tenants.dsn пуст: источник арендаторов в БД включён, а подключаться некуда", c.Tenants.Source)
+		add(
+			"tenants.source = %q, но tenants.dsn пуст: источник арендаторов в БД включён, а подключаться некуда",
+			c.Tenants.Source,
+		)
 	}
 }

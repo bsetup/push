@@ -36,7 +36,11 @@ func FuzzConfigParse(f *testing.F) {
 	}
 	f.Add("[store]\ndsn = \"x.db\"\n[security]\nkey = \"k\"\n", "", "")
 	f.Add("[security]\nkey = \"\"\n", "BSPUSH_SECURITY_KEY", "")
-	f.Add("[store]\ndsn = \"x.db\"\n[limits]\nmax_payload = -1\n[security]\nkey=\"k\"\n", "BSPUSH_LIMITS_MAX_MESSAGES_PER_REQUEST", "0")
+	f.Add(
+		"[store]\ndsn = \"x.db\"\n[limits]\nmax_payload = -1\n[security]\nkey=\"k\"\n",
+		"BSPUSH_LIMITS_MAX_MESSAGES_PER_REQUEST",
+		"0",
+	)
 	// Хосты арендаторов, различающиеся только регистром: до шага 22 config
 	// принимал, а реестр отвергал (П11-10).
 	f.Add("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"a\"\nkey = \"k\"\nhosts = [\"A.example\"]\n"+
@@ -46,8 +50,11 @@ func FuzzConfigParse(f *testing.F) {
 	f.Add("[security]\nkey = \"k\"\n[store]\ndsn = \"x.db\"\n[observability]\naddress = \"127.0.0.1:19091\"\n"+
 		"[[listener]]\naddress = \"localhost:18081\"\nroutes = [\"sub\"]\n"+
 		"[[listener]]\naddress = \"0.0.0.0:19091\"\nroutes = [\"pub\"]\n", "BSPUSH_LISTENER_1_ADDRESS", "127.0.0.1:18081")
-	f.Add("[security]\nkey = \"k\"\n[store]\ndsn = \"x.db\"\n[[listener]]\naddress = \"[::1]:18081\"\nroutes = [\"sub\"]\n",
-		"BSPUSH_OBSERVABILITY_ADDRESS", "localhost:18081")
+	f.Add(
+		"[security]\nkey = \"k\"\n[store]\ndsn = \"x.db\"\n[[listener]]\naddress = \"[::1]:18081\"\nroutes = [\"sub\"]\n",
+		"BSPUSH_OBSERVABILITY_ADDRESS",
+		"localhost:18081",
+	)
 
 	ipv6 := loopbackIPv6()
 

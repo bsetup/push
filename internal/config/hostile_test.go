@@ -59,14 +59,17 @@ func TestHostileConfigurations(t *testing.T) {
 				assert.NotContainsf(t, s.DSN, "SECRETPW4", "пароль строки подключения в выводе config: %+v", s)
 			}
 		}},
-		"r.toml": {warn: []string{"security.key не действует", `ключ арендатора "a" короче 32 байт`}, check: func(t *testing.T, cfg Config) {
-			for _, s := range cfg.ResolvedSources() {
-				assert.NotContainsf(t, s.DSN, "TENANTSECRET", "ключ арендатора в выводе config: %+v", s)
-				assert.NotContainsf(t, s.DSN, "SIGNKEY123", "ключ подписи в выводе config: %+v", s)
-			}
-			assert.Equalf(t, Redacted, cfg.ResolvedSources()[0].DSN,
-				"путь с «@» скрывается целиком: граница пароля в нём неизвестна (шаг 17)")
-		}},
+		"r.toml": {
+			warn: []string{"security.key не действует", `ключ арендатора "a" короче 32 байт`},
+			check: func(t *testing.T, cfg Config) {
+				for _, s := range cfg.ResolvedSources() {
+					assert.NotContainsf(t, s.DSN, "TENANTSECRET", "ключ арендатора в выводе config: %+v", s)
+					assert.NotContainsf(t, s.DSN, "SIGNKEY123", "ключ подписи в выводе config: %+v", s)
+				}
+				assert.Equalf(t, Redacted, cfg.ResolvedSources()[0].DSN,
+					"путь с «@» скрывается целиком: граница пароля в нём неизвестна (шаг 17)")
+			},
+		},
 		// inspect на базе, которой нет, — свойство подкоманды, а не разбора:
 		// его проверяет cmd/bsetup-pushd; конфигурация сама по себе корректна.
 		"ins.toml":  {warn: shortKey},
@@ -98,10 +101,13 @@ func TestHostileConfigurations(t *testing.T) {
 		"shut.toml": {refuse: []string{"server.shutdown_timeout = -1s", "server.read_header_timeout = 0s",
 			"server.max_header_bytes = -1"}},
 		"suffix.toml": {refuse: []string{"server.instance_suffix"}},
-		"tendefault.toml": {warn: []string{"security.key не действует", `ключ арендатора "default" короче 32 байт`}, check: func(t *testing.T, cfg Config) {
-			require.Lenf(t, cfg.TenantList, 1, "явный арендатор default — обычный арендатор")
-			assert.Equalf(t, "default", cfg.TenantList[0].ID, "id явного арендатора")
-		}},
+		"tendefault.toml": {
+			warn: []string{"security.key не действует", `ключ арендатора "default" короче 32 байт`},
+			check: func(t *testing.T, cfg Config) {
+				require.Lenf(t, cfg.TenantList, 1, "явный арендатор default — обычный арендатор")
+				assert.Equalf(t, "default", cfg.TenantList[0].ID, "id явного арендатора")
+			},
+		},
 		"tenwskey.toml": {refuse: []string{`tenant[0] (id = "a"): key`, "пробел"}},
 		"tl.toml": {
 			env:  []string{"BSPUSH_LIMITS_MAX_PAYLOAD", "2048", "BSPUSH_LIMITS_MESSAGE_TTL", "1h"},

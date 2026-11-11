@@ -372,7 +372,10 @@ func TestShortTestKeyIsRejected(t *testing.T) {
 		})
 	}
 
-	_, _, err := Parse([]byte("[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n"), env("BSPUSH_SECURITY_TEST_KEY", "short"))
+	_, _, err := Parse(
+		[]byte("[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n"),
+		env("BSPUSH_SECURITY_TEST_KEY", "short"),
+	)
 	require.Errorf(t, err, "короткий test_key из окружения отвергается так же, как из файла")
 	assert.Containsf(t, err.Error(), "security.test_key короче 32 байт", "отказ: %v", err)
 }

@@ -171,7 +171,12 @@ func TestShippedConfigurationsKeepTrustedRoutesOnLoopback(t *testing.T) {
 				assert.Falsef(t, outward, "у bitrix-env все слушатели — на WS_HOST, по умолчанию loopback: %+v", cfg.Listeners)
 				return
 			}
-			assert.Truef(t, outward, "подписка обязана слушать не только loopback: браузеру нужен sub, слушатели: %+v", cfg.Listeners)
+			assert.Truef(
+				t,
+				outward,
+				"подписка обязана слушать не только loopback: браузеру нужен sub, слушатели: %+v",
+				cfg.Listeners,
+			)
 		})
 	}
 }
@@ -188,8 +193,11 @@ func TestShippedPresetsWarnAboutWideTrustedProxyNetworks(t *testing.T) {
 	for _, path := range presets {
 		src, err := os.ReadFile(path)
 		require.NoErrorf(t, err, "пресет %s", path)
-		cfg, _, err := Parse(src, env("BSPUSH_SECURITY_KEY", key32, "BSPUSH_TENANT_0_KEY", key32, "BSPUSH_TENANT_1_KEY", key32,
-			"BSPUSH_LISTENER_0_TLS_CERT_FILE", "", "BSPUSH_LISTENER_0_TLS_KEY_FILE", ""))
+		cfg, _, err := Parse(
+			src,
+			env("BSPUSH_SECURITY_KEY", key32, "BSPUSH_TENANT_0_KEY", key32, "BSPUSH_TENANT_1_KEY", key32,
+				"BSPUSH_LISTENER_0_TLS_CERT_FILE", "", "BSPUSH_LISTENER_0_TLS_KEY_FILE", ""),
+		)
 		require.NoErrorf(t, err, "пресет %s разбирается", path)
 
 		var network bool

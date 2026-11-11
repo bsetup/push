@@ -17,7 +17,10 @@ func (c Config) collectWarnings() []string {
 	storeIsLocal := c.Store.Name == DriverSQLite || c.Store.Name == DriverMemory
 
 	if storeIsLocal && c.Bus.Name == DriverRedis {
-		add("store.driver = %q при bus.driver = \"redis\": история останется локальной для инстанса — межинстансная шина есть, читать историю с других узлов нечем", c.Store.Name)
+		add(
+			"store.driver = %q при bus.driver = \"redis\": история останется локальной для инстанса — межинстансная шина есть, читать историю с других узлов нечем",
+			c.Store.Name,
+		)
 	}
 	if c.Server.Mode == ModeSingle && c.Store.Name == DriverMemory {
 		add("режим single со store.driver = \"memory\": данные не переживут перезапуск процесса")
@@ -76,8 +79,11 @@ func (c Config) collectWarnings() []string {
 // (security.key при явных [[tenant]], [[tenant]] при source = "sql"), о длине
 // не предупреждают: о нём уже сказано.
 func (c Config) shortSigningKeys(add reporter, keyUnused bool) {
-	advice := fmt.Sprintf("подпись коротким ключом подбирается быстрее — задайте на портале случайный ключ не короче %d байт "+
-		"(ADR-0060)", MinKeyBytes)
+	advice := fmt.Sprintf(
+		"подпись коротким ключом подбирается быстрее — задайте на портале случайный ключ не короче %d байт "+
+			"(ADR-0060)",
+		MinKeyBytes,
+	)
 	if !keyUnused && IsShortSigningKey(c.Security.Key) {
 		add("security.key короче %d байт: %s", MinKeyBytes, advice)
 	}

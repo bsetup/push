@@ -71,7 +71,12 @@ func TestTenantsIgnoredBySQLSourceAreWarned(t *testing.T) {
 	_, warnings, err := Parse([]byte(src), noEnv)
 
 	require.NoError(t, err)
-	assert.Truef(t, hasWarning(warnings, `tenants.source = "sql": [[tenant]] из файла не читаются`), "предупреждения: %q", warnings)
+	assert.Truef(
+		t,
+		hasWarning(warnings, `tenants.source = "sql": [[tenant]] из файла не читаются`),
+		"предупреждения: %q",
+		warnings,
+	)
 }
 
 // Переменная BSPUSH_, не соответствующая ни одному ключу, не действует — и

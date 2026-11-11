@@ -83,7 +83,10 @@ func (c Config) checkWriterBuffer(add reporter) {
 	size := c.Server.MaxBufferBytes
 	switch {
 	case size <= 0:
-		add("server.max_buffer_bytes = %d: предел буфера писателя обязан быть больше нуля — ноль не означает «без предела»", size)
+		add(
+			"server.max_buffer_bytes = %d: предел буфера писателя обязан быть больше нуля — ноль не означает «без предела»",
+			size,
+		)
 		return
 	case size > maxBufferCeiling:
 		add("server.max_buffer_bytes = %d больше потолка %d (1 ГиБ на соединение)", size, maxBufferCeiling)
