@@ -244,10 +244,10 @@ func layout(archive, want, out string) error {
 		}
 		dst := filepath.Join(out, filepath.FromSlash(name))
 		// Макет читает trivy в контейнере от своего пользователя.
-		if merr := os.MkdirAll(filepath.Dir(dst), 0o755); merr != nil { //nolint:gosec // G301: см. выше
+		if merr := os.MkdirAll(filepath.Dir(dst), 0o755); merr != nil { //nolint:gosec // G301: макет читает trivy в контейнере от другого пользователя
 			return merr
 		}
-		if werr := os.WriteFile(dst, body, 0o644); werr != nil { //nolint:gosec // G306: см. выше
+		if werr := os.WriteFile(dst, body, 0o644); werr != nil { //nolint:gosec // G306: макет читает trivy в контейнере от другого пользователя
 			return werr
 		}
 	}
@@ -255,5 +255,5 @@ func layout(archive, want, out string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(out, "index.json"), root, 0o644) //nolint:gosec // G306: см. выше
+	return os.WriteFile(filepath.Join(out, "index.json"), root, 0o644) //nolint:gosec // G306: макет читает trivy в контейнере от другого пользователя
 }
