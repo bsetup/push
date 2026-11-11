@@ -46,8 +46,19 @@ linters:
     - noctx
     - containedctx
     - exhaustive
+    # Этап Б (волна 5): логи и тесты.
+    - sloglint
+    - loggercheck
+    - usetesting
+    - tparallel
 
   settings:
+    sloglint:
+      # Только типизированные атрибуты (slog.String, slog.Any): пара «ключ,
+      # значение» подряд при нечётном числе аргументов даёт !BADKEY, а
+      # атрибут проверяется компилятором. `context: scope` не включаем:
+      # контекстного Handler в проекте нет, а 43 призыва к *Context — шум.
+      attr-only: true
     errorlint:
       # `fmt.Errorf("%w: …: %v", Sentinel, cause)` — образец проекта: причина
       # под сентинелом намеренно текстом, а код отказа достаёт protocol.CodeOf

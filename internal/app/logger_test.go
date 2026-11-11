@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,7 +24,7 @@ func TestJSONFormatGivesValidJSONPerLine(t *testing.T) {
 		assert.NoErrorf(t, closeLog(), "закрытие журнала в буфер не должно отказывать")
 	})
 
-	logger.Info("первая", "k", "v")
+	logger.Info("первая", slog.String("k", "v"))
 	logger.Warn("вторая")
 
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
