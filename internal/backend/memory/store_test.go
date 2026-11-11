@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"log/slog"
 	"testing"
 	"time"
 
@@ -85,4 +86,41 @@ func TestMemoryDriversReportThemselvesAvailable(t *testing.T) {
 	require.NoErrorf(t, NewStore(StoreOptions{}).Ping(t.Context()), "хранилище в памяти доступно всегда")
 	require.NoErrorf(t, NewBus().Ping(t.Context()), "шина в памяти доступна всегда")
 	require.NoErrorf(t, NewPresence(PresenceOptions{}).Ping(t.Context()), "присутствие в памяти доступно всегда")
+}
+
+// Запись о недекодируемом сообщении докачки идёт вне замка хранилища: тот же
+// замок держит публикации, и обработчик журнала — чужой код — не должен
+// задерживать их на время вывода, а декодирование тел — на время докачки
+// волны переподключений (CON-08, СК-343). Порча тела выставляется напрямую:
+// через публичный API испортить сохранённое сообщение нечем.
+func TestSinceDecodesAndLogsOutsideStoreLock(t *testing.T) {
+	h := &lockProbe{}
+	st := NewStore(StoreOptions{Logger: slog.New(h)})
+	h.probe = func() bool {
+		if !st.mu.TryLock() {
+			return false
+		}
+		st.mu.Unlock()
+		return true
+	}
+	ref := channel.Ref{Private: mustChannelID(t, "aa000000000000000000000000000001")}
+	ids, err := st.Commit(t.Context(), "portal-a", []push.Draft{
+		{Message: &pb.OutgoingMessage{Body: "испорченное", Expiry: 3600}, Rcpt: []channel.Ref{ref}},
+		{Message: &pb.OutgoingMessage{Body: "целое", Expiry: 3600}, Rcpt: []channel.Ref{ref}},
+	})
+	require.NoError(t, err)
+	st.mu.Lock()
+	td := st.tenants["portal-a"]
+	rec := td.msgs[ids[0]]
+	rec.body = []byte{0xff, 0xff}
+	td.msgs[ids[0]] = rec
+	st.mu.Unlock()
+
+	got, err := st.Since(t.Context(), "portal-a", []channel.Ref{ref}, protocol.MessageID{})
+
+	require.NoError(t, err)
+	require.Lenf(t, got, 1, "испорченное сообщение пропускается, целое отдаётся")
+	assert.Equalf(t, "целое", got[0].GetBody(), "докачка отдаёт целое сообщение")
+	require.Equalf(t, int64(1), h.seen.Load(), "порча данных не молчит — запись в журнал")
+	assert.Zerof(t, h.held.Load(), "запись в журнал идёт после снятия замка хранилища")
 }

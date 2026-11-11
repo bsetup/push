@@ -33,12 +33,43 @@ func (s *Store) Since(
 		return nil, nil
 	}
 
+	// Под замком хранилища только отбор: декодирование до двухсот тел и запись
+	// в журнал держали бы публикации, идущие через тот же замок, на всё время
+	// докачки волны переподключений (CON-08, СК-343).
+	found := s.liveBodies(tenant, keys, cursor)
+	if len(found) == 0 {
+		return nil, nil
+	}
+	out := make([]*pb.OutgoingMessage, 0, len(found))
+	for _, f := range found {
+		var msg pb.OutgoingMessage
+		if err := proto.Unmarshal(f.body, &msg); err != nil {
+			s.log.Error("сообщение не декодируется и пропущено в докачке",
+				slog.String("tenant", tenant), slog.String("mid", f.id.String()), slog.Any("error", err))
+			continue
+		}
+		out = append(out, &msg)
+	}
+	return out, nil
+}
+
+// liveBody — закодированное тело живого сообщения докачки.
+type liveBody struct {
+	id   protocol.MessageID
+	body []byte
+}
+
+// liveBodies отбирает тела докачки под замком хранилища: до maxPerKey ссылок
+// с каждого ключа, общий срез в maxTotal самых свежих, без протухших. Тело
+// после Commit не меняется никогда — сборщик мусора лишь убирает запись из
+// карты, — поэтому читать его после снятия замка безопасно.
+func (s *Store) liveBodies(tenant string, keys []indexKey, cursor protocol.MessageID) []liveBody {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	td := s.tenants[tenant]
 	if td == nil {
-		return nil, nil
+		return nil
 	}
 
 	var ids []protocol.MessageID
@@ -57,25 +88,19 @@ func (s *Store) Since(
 	}
 
 	now := s.now()
-	out := make([]*pb.OutgoingMessage, 0, len(ids))
+	out := make([]liveBody, 0, len(ids))
 	for _, id := range ids {
 		rec, ok := td.msgs[id]
 		// Ссылка в индексе переживает тело: сообщение могло протухнуть по
 		// собственному expiry раньше, чем до индекса дошёл сборщик мусора.
 		// Оригинал в этом месте получает от MGET null и молча пропускает
-		// запись — воспроизводим, но без молчания в случае порчи данных.
+		// запись — воспроизводим.
 		if !ok || !rec.expiresAt.After(now) {
 			continue
 		}
-		var msg pb.OutgoingMessage
-		if err := proto.Unmarshal(rec.body, &msg); err != nil {
-			s.log.Error("сообщение не декодируется и пропущено в докачке",
-				slog.String("tenant", tenant), slog.String("mid", id.String()), slog.Any("error", err))
-			continue
-		}
-		out = append(out, &msg)
+		out = append(out, liveBody{id: id, body: rec.body})
 	}
-	return out, nil
+	return out
 }
 
 // LastID отдаёт наибольший mid по всем ключам подписки — значение заголовка

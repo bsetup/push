@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -42,7 +43,9 @@ type Presence struct {
 
 	mu    sync.Mutex
 	marks map[markKey]time.Time
-	procs map[string]push.ProcessStats
+	// sweepAt — когда Touch в следующий раз вычистит метки с вышедшим сроком.
+	sweepAt time.Time
+	procs   map[string]push.ProcessStats
 }
 
 // markKey — ключ метки. Приватная и публичная части канала — два разных ключа
@@ -94,13 +97,32 @@ func (p *Presence) Touch(ctx context.Context, tenant string, rcpt []channel.Ref)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	until := p.now().Add(p.ttl)
+	now := p.now()
+	p.sweepLocked(now)
+	until := now.Add(p.ttl)
 	for _, ref := range rcpt {
 		for _, k := range markKeys(tenant, ref) {
 			p.marks[k] = until
 		}
 	}
 	return nil
+}
+
+// sweepLocked удаляет метки с вышедшим сроком, но не чаще раза в срок жизни
+// метки. Метки ставит только Touch, а читатель протухшую просто не считает
+// живой: без вычистки карта росла бы на каждый канал, который процесс когда
+// бы то ни было видел, — а каналы клиентов Bitrix сменяются (СК-341). Метка
+// живёт после срока не дольше ещё одного срока. Вызывается только под mu.
+func (p *Presence) sweepLocked(now time.Time) {
+	if now.Before(p.sweepAt) {
+		return
+	}
+	for k, until := range p.marks {
+		if !until.After(now) {
+			delete(p.marks, k)
+		}
+	}
+	p.sweepAt = now.Add(p.ttl)
 }
 
 // Online отвечает по каждому каналу в порядке запроса. Канал с обеими частями
@@ -140,6 +162,10 @@ func (p *Presence) PublishStats(ctx context.Context, s push.ProcessStats) error 
 	defer p.mu.Unlock()
 
 	s.At = p.now()
+	// Карты счётчиков в запись переходят копией: драйвер в памяти, в отличие от
+	// Redis и SQL, не сериализует запись, и без копии вызывающий и читатели
+	// делили бы одни и те же карты (СК-342).
+	s.Daily = cloneDaily(s.Daily)
 	p.procs[s.UID] = s
 	return nil
 }
@@ -152,21 +178,39 @@ func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
 		return nil, err
 	}
 
+	live, dead := p.liveProcesses()
+	// Запись о вычистке — после снятия mu: обработчик журнала — чужой код, и
+	// под замком он держал бы Touch и Online на время вывода (CON-08, СК-343).
+	for _, s := range dead {
+		p.log.Info("запись мёртвого процесса вычищена", slog.String("uid", s.UID), slog.Time("at", s.At))
+	}
+	slices.SortFunc(live, func(a, b push.ProcessStats) int { return strings.Compare(a.UID, b.UID) })
+	return live, nil
+}
+
+// liveProcesses отдаёт живые записи копиями (карты счётчиков — свои у каждого
+// вызова, СК-342) и вычищенные мёртвые.
+func (p *Presence) liveProcesses() (live, dead []push.ProcessStats) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	now := p.now()
-	out := make([]push.ProcessStats, 0, len(p.procs))
+	live = make([]push.ProcessStats, 0, len(p.procs))
 	for uid, s := range p.procs {
 		if s.At.Add(p.ttl).After(now) {
-			out = append(out, s)
+			s.Daily = cloneDaily(s.Daily)
+			live = append(live, s)
 			continue
 		}
 		delete(p.procs, uid)
-		p.log.Info("запись мёртвого процесса вычищена", slog.String("uid", uid), slog.Time("at", s.At))
+		dead = append(dead, s)
 	}
-	slices.SortFunc(out, func(a, b push.ProcessStats) int { return strings.Compare(a.UID, b.UID) })
-	return out, nil
+	return live, dead
+}
+
+// cloneDaily копирует карты суточных счётчиков; nil остаётся nil.
+func cloneDaily(d push.DailyStats) push.DailyStats {
+	return push.DailyStats{Requests: maps.Clone(d.Requests), Messages: maps.Clone(d.Messages)}
 }
 
 // RemoveStats снимает запись процесса uid (П6-17): штатно остановленный
