@@ -119,7 +119,12 @@ func (o *observability) checkAll(ctx context.Context) portStates {
 // возвращает ради pprof: список разрешённых сетей разбирается здесь же
 // (ADR-0015), и неразбираемая запись — отказ при старте, а не открытый всем
 // профилировщик.
-func newObservability(cfg config.Observability, m *stats.Metrics, p ports, logger *slog.Logger) (*observability, error) {
+func newObservability(
+	cfg config.Observability,
+	m *stats.Metrics,
+	p ports,
+	logger *slog.Logger,
+) (*observability, error) {
 	o := &observability{metrics: m, ports: p, log: logger, repeats: logrepeat.New(logrepeat.DefaultWindow, nil)}
 	if o.log == nil {
 		o.log = slog.Default()

@@ -104,7 +104,13 @@ func TestRunStopsCleanlyAndLogsShutdownBounds(t *testing.T) {
 
 	require.NoErrorf(t, waitDone(t, done), "плановая остановка обязана завершаться без ошибки, лог: %q", out.String())
 	assert.Containsf(t, out.String(), "остановка начата", "лог обязан фиксировать начало остановки, лог: %q", out.String())
-	assert.Containsf(t, out.String(), "остановка завершена", "лог обязан фиксировать конец остановки, лог: %q", out.String())
+	assert.Containsf(
+		t,
+		out.String(),
+		"остановка завершена",
+		"лог обязан фиксировать конец остановки, лог: %q",
+		out.String(),
+	)
 }
 
 // Критерий шага 1: лог в format = "json" даёт валидный JSON на каждую строку —
@@ -153,7 +159,13 @@ func TestRunLogsProcessUID(t *testing.T) {
 
 	started := logRecord(t, out.String(), "процесс запущен")
 	uid, _ := started["uid"].(string)
-	assert.Regexpf(t, `.+-\d+-[0-9a-f]{8}$`, uid, "запись о запуске обязана нести uid вида hostname-pid-суффикс, получено %q", uid)
+	assert.Regexpf(
+		t,
+		`.+-\d+-[0-9a-f]{8}$`,
+		uid,
+		"запись о запуске обязана нести uid вида hostname-pid-суффикс, получено %q",
+		uid,
+	)
 }
 
 // Слушатель поднимается по-настоящему: адрес из лога принимает HTTP-запрос.

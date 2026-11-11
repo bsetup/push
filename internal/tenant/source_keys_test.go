@@ -97,7 +97,12 @@ func TestSQLSourceWarnsOncePerTenantAndKeyChange(t *testing.T) {
 	assert.Equalf(t, 2, load(row("portal-a", weak+"b", true)), "смена ключа на другой слабый — новое предупреждение")
 	assert.Equalf(t, 2, load(row("portal-a", strings.Repeat("z", config.MinKeyBytes), true)),
 		"ключ, ставший достаточным, предупреждения не вызывает")
-	assert.Equalf(t, 3, load(row("portal-a", weak, true)), "слабый ключ, вернувшийся после длинного, — снова предупреждение")
+	assert.Equalf(
+		t,
+		3,
+		load(row("portal-a", weak, true)),
+		"слабый ключ, вернувшийся после длинного, — снова предупреждение",
+	)
 	assert.Equalf(t, 4, load(row("portal-a", weak, true), row("portal-b", weak, true)),
 		"второй арендатор с тем же слабым ключом — своё предупреждение, не одно на ключ")
 }

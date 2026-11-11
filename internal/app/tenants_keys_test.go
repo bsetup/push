@@ -26,7 +26,12 @@ func TestLoadTenantsWarnsAboutShortTableKeyInCallersLogger(t *testing.T) {
 	out := &syncBuffer{}
 	logger := slog.New(slog.NewJSONHandler(out, nil))
 
-	registry, closeTenants, err := loadTenants(t.Context(), tenantsRunConfig(t, config.TenantSourceSQL, dsn, "30s"), readWrite, logger)
+	registry, closeTenants, err := loadTenants(
+		t.Context(),
+		tenantsRunConfig(t, config.TenantSourceSQL, dsn, "30s"),
+		readWrite,
+		logger,
+	)
 	require.NoErrorf(t, err, "загрузка арендаторов из таблицы обязана проходить")
 	defer closeTenants()
 	require.NoErrorf(t, registry.Reload(t.Context()), "перезагрузка той же таблицы обязана проходить")

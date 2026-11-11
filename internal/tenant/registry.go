@@ -100,7 +100,8 @@ func (r *Registry) Reload(ctx context.Context) error {
 	if len(loaded) == 0 {
 		if r.def.Key.Empty() {
 			return errors.New(
-				"не задан ни один арендатор, а ключ [security] пуст: работоспособной конфигурации без ключа подписи не бывает (ADR-0006, NFR-18)")
+				"не задан ни один арендатор, а ключ [security] пуст: работоспособной конфигурации без ключа подписи не бывает (ADR-0006, NFR-18)",
+			)
 		}
 		loaded = []Tenant{{ID: DefaultID, Key: r.def.Key, Algo: r.def.Algo, Enabled: true, Limits: r.def.Limits}}
 	}
@@ -219,7 +220,11 @@ func (r *Registry) Resolve(_ context.Context, clientID, host string) (*Tenant, e
 		if t := snap.byClientID[clientID]; t != nil && t.Enabled {
 			return t, nil
 		}
-		return nil, fmt.Errorf("%w: clientId %q не принадлежит ни одному включённому арендатору", ErrUnknownTenant, clipClientID(clientID))
+		return nil, fmt.Errorf(
+			"%w: clientId %q не принадлежит ни одному включённому арендатору",
+			ErrUnknownTenant,
+			clipClientID(clientID),
+		)
 	}
 	if host != "" {
 		if t := snap.byHost[strings.ToLower(host)]; t != nil {

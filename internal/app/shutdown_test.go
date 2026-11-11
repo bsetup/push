@@ -254,7 +254,10 @@ func TestStopperFollowsShutdownOrder(t *testing.T) {
 	}
 
 	stopper{
-		cfg:   config.Server{ShutdownDelay: config.Duration(20 * time.Millisecond), ShutdownTimeout: config.Duration(2 * time.Second)},
+		cfg: config.Server{
+			ShutdownDelay:   config.Duration(20 * time.Millisecond),
+			ShutdownTimeout: config.Duration(2 * time.Second),
+		},
 		early: []*http.Server{early},
 		late:  []*http.Server{late},
 		restart: func(context.Context) int {
@@ -391,8 +394,11 @@ func TestRunStopsWithinTimeoutsDespiteHangingStore(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(budget):
-		t.Fatalf("Run не вернулся за %s (shutdown_delay + shutdown_timeout + 1 с): остановка ждёт зависшее хранилище без срока, лог: %s",
-			budget, out.String())
+		t.Fatalf(
+			"Run не вернулся за %s (shutdown_delay + shutdown_timeout + 1 с): остановка ждёт зависшее хранилище без срока, лог: %s",
+			budget,
+			out.String(),
+		)
 	}
 	log := out.String()
 	assert.Equalf(t, "остановка завершена", lastRecord(t, log)["msg"],
@@ -421,7 +427,12 @@ func lastRecord(t *testing.T, log string) map[string]any {
 	lines := strings.Split(strings.TrimSpace(log), "\n")
 	require.NotEmptyf(t, lines, "журнал пуст")
 	var rec map[string]any
-	require.NoErrorf(t, json.Unmarshal([]byte(lines[len(lines)-1]), &rec), "последняя строка журнала обязана быть JSON: %q", lines[len(lines)-1])
+	require.NoErrorf(
+		t,
+		json.Unmarshal([]byte(lines[len(lines)-1]), &rec),
+		"последняя строка журнала обязана быть JSON: %q",
+		lines[len(lines)-1],
+	)
 	return rec
 }
 

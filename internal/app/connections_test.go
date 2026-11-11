@@ -33,7 +33,12 @@ func TestRunAppliesConnectionLimitFromConfig(t *testing.T) {
 
 	ctx, stop := context.WithTimeout(t.Context(), 3*time.Second)
 	defer stop()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/bitrix/sub/?CHANNEL_ID="+parkedChannel, nil)
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodGet,
+		"http://"+address+"/bitrix/sub/?CHANNEL_ID="+parkedChannel,
+		nil,
+	)
 	require.NoErrorf(t, err, "запрос опроса обязан собираться")
 	resp, err := testClient(t).Do(req)
 	require.NoErrorf(t, err, "опрос сверх предела обязан получить ответ сразу, а не парковаться")

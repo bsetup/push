@@ -33,7 +33,12 @@ func TestObservabilityServerCarriesServerLimits(t *testing.T) {
 		MaxHeaderBytes:    4096,
 	}, errorLog, http.NotFoundHandler())
 
-	assert.Equalf(t, 7*time.Second, srv.ReadHeaderTimeout, "read_header_timeout обязан действовать и на служебном слушателе")
+	assert.Equalf(
+		t,
+		7*time.Second,
+		srv.ReadHeaderTimeout,
+		"read_header_timeout обязан действовать и на служебном слушателе",
+	)
 	assert.Equalf(t, 9*time.Second, srv.IdleTimeout, "idle_timeout обязан действовать и на служебном слушателе")
 	assert.Equalf(t, 4096, srv.MaxHeaderBytes, "max_header_bytes обязан действовать и на служебном слушателе")
 	assert.Equalf(t, observabilityWriteTimeout, srv.WriteTimeout, "срок записи служебного слушателя — свой")
@@ -112,7 +117,8 @@ func TestTLSHandshakeFloodIsThinnedButCounted(t *testing.T) {
 	metrics := observabilityAddress(t, out)
 	require.Eventuallyf(t, func() bool {
 		return strings.Contains(scrapeMetrics(t, metrics), `bsetup_push_http_server_errors_total{kind="tls_handshake"} 100`)
-	}, 5*time.Second, 20*time.Millisecond, "каждое оборванное рукопожатие обязано попасть в счётчик, лог: %q", out.String())
+	}, 5*time.Second, 20*time.Millisecond,
+		"каждое оборванное рукопожатие обязано попасть в счётчик, лог: %q", out.String())
 
 	records := logRecords(t, out.String(), "ошибка HTTP-сервера")
 	require.Lenf(t, records, 1, "%d оборванных рукопожатий за окно обязаны дать одну запись", flood)

@@ -23,7 +23,13 @@ const storeOpGC = "gc"
 // но сами себя не вызывают — периодический обход принадлежит процессу, а не
 // ядру (ADR-0008). Отказ драйвера цикл не прекращает: хранилище может быть
 // недоступно временно, а история от этого не становится вечной.
-func collectGarbage(ctx context.Context, st store, interval time.Duration, metrics *stats.Metrics, logger *slog.Logger) {
+func collectGarbage(
+	ctx context.Context,
+	st store,
+	interval time.Duration,
+	metrics *stats.Metrics,
+	logger *slog.Logger,
+) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 

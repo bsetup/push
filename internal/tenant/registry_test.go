@@ -54,7 +54,12 @@ func TestResolveByClientIDAndHost(t *testing.T) {
 		{name: "Host сопоставляется без учёта регистра", host: "B.Example.ORG", wantID: "b"},
 		{name: "неизвестный clientId — 4036", clientID: "нет-такого", wantErr: ErrUnknownTenant},
 		{name: "clientId отключённого арендатора — 4036", clientID: "client-off", wantErr: ErrUnknownTenant},
-		{name: "неизвестный clientId не откатывается на Host", clientID: "нет-такого", host: "b.example.org", wantErr: ErrUnknownTenant},
+		{
+			name:     "неизвестный clientId не откатывается на Host",
+			clientID: "нет-такого",
+			host:     "b.example.org",
+			wantErr:  ErrUnknownTenant,
+		},
 		{name: "Host отключённого арендатора — 4036", host: "off.example.org", wantErr: ErrUnknownTenant},
 		{name: "ни clientId, ни известного Host — 4025", host: "unknown.example.org", wantErr: ErrTenantRequired},
 		{name: "вовсе без признаков — 4025", wantErr: ErrTenantRequired},

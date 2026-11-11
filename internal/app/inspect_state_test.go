@@ -159,7 +159,13 @@ func TestInspectHistoryStartsStrictlyAfterCursor(t *testing.T) {
 
 	require.NoErrorf(t, err, "история с курсора обязана собираться, вывод: %q", out.String())
 	assert.Containsf(t, out.String(), "история: 1", "после курсора остаётся одно сообщение: %q", out.String())
-	assert.Containsf(t, out.String(), "  mid: "+ids[1].String(), "сообщение после курсора обязано попасть в выдачу: %q", out.String())
+	assert.Containsf(
+		t,
+		out.String(),
+		"  mid: "+ids[1].String(),
+		"сообщение после курсора обязано попасть в выдачу: %q",
+		out.String(),
+	)
 	// Сам курсор в заголовке раздела назван, поэтому проверяется список
 	// сообщений, а не весь вывод.
 	assert.NotContainsf(t, out.String(), "  mid: "+ids[0].String(), "сообщение курсора не повторяется: %q", out.String())

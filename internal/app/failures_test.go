@@ -122,5 +122,10 @@ func TestStopperLogsEveryUnfinishedStep(t *testing.T) {
 	} {
 		assert.Containsf(t, log, msg, "незавершённый шаг остановки обязан оставить запись %q", msg)
 	}
-	assert.Equalf(t, "остановка завершена", lastRecord(t, log)["msg"], "остановка доходит до конца и пишет об этом последней")
+	assert.Equalf(
+		t,
+		"остановка завершена",
+		lastRecord(t, log)["msg"],
+		"остановка доходит до конца и пишет об этом последней",
+	)
 }

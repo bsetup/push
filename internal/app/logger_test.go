@@ -44,7 +44,13 @@ func TestTextFormatGivesKeyValueLines(t *testing.T) {
 
 	logger.Info("привет")
 
-	assert.Containsf(t, buf.String(), "msg=привет", "text-формат обязан давать пары ключ=значение, вывод: %q", buf.String())
+	assert.Containsf(
+		t,
+		buf.String(),
+		"msg=привет",
+		"text-формат обязан давать пары ключ=значение, вывод: %q",
+		buf.String(),
+	)
 	assert.Containsf(t, buf.String(), "level=INFO", "text-формат обязан нести уровень, вывод: %q", buf.String())
 }
 

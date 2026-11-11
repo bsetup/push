@@ -101,7 +101,12 @@ func (s *countingStore) Commit(context.Context, string, []push.Draft) ([]protoco
 	return nil, nil
 }
 
-func (s *countingStore) Since(context.Context, string, []channel.Ref, protocol.MessageID) ([]*pb.OutgoingMessage, error) {
+func (s *countingStore) Since(
+	context.Context,
+	string,
+	[]channel.Ref,
+	protocol.MessageID,
+) ([]*pb.OutgoingMessage, error) {
 	return nil, nil
 }
 

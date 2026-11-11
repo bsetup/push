@@ -190,7 +190,13 @@ func sqlStore(driver string) factory[store] {
 // порта: такая конфигурация неработоспособна, и узнать об этом эксплуатант
 // обязан сразу, а не по отсутствию доставки. Совпадение таблиц фабрик с
 // именами валидатора держит TestFactoryTablesMatchConfigDriverNames (NFR-09).
-func build[T any](ctx context.Context, port string, table map[string]factory[T], cfg config.Driver, deps driverDeps) (T, error) {
+func build[T any](
+	ctx context.Context,
+	port string,
+	table map[string]factory[T],
+	cfg config.Driver,
+	deps driverDeps,
+) (T, error) {
 	var zero T
 	f, ok := table[cfg.Name]
 	if !ok {

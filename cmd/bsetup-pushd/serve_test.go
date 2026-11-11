@@ -99,7 +99,12 @@ func TestBitrixEnvPresetWithAddressFromEnvironmentBinds(t *testing.T) {
 
 	var out, errOut bytes.Buffer
 	code := run([]string{"config", "-config", preset}, &out, &errOut)
-	require.Zerof(t, code, "config на пресете bitrix-env с адресами из окружения обязан проходить, stderr: %q", errOut.String())
+	require.Zerof(
+		t,
+		code,
+		"config на пресете bitrix-env с адресами из окружения обязан проходить, stderr: %q",
+		errOut.String(),
+	)
 	assert.Emptyf(t, errOut.String(), "предупреждений нет: адрес не wildcard, переменные известны")
 	for i, a := range addresses {
 		routes := "sub"

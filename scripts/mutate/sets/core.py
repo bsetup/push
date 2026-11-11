@@ -79,4 +79,4 @@ T = 'internal/tenant/'
 add('T01-host-case-sensitive', 'tenant', [[T+'registry.go', 'if t := snap.byHost[strings.ToLower(host)]; t != nil {', 'if t := snap.byHost[host]; t != nil {']])
 add('T02-testkey-not-propagated', 'tenant', [[T+'registry.go', 't.verifier = v.WithTestKey(r.def.TestKey.Bytes())', 't.verifier = v']])
 add('T03-disabled-clientid-resolves', 'tenant', [[T+'registry.go', 'if t := snap.byClientID[clientID]; t != nil && t.Enabled {', 'if t := snap.byClientID[clientID]; t != nil {']])
-add('T04-unknown-clientid-falls-to-host', 'tenant', [[T+'registry.go', '			return t, nil\n		}\n		return nil, fmt.Errorf("%w: clientId %q не принадлежит ни одному включённому арендатору", ErrUnknownTenant, clipClientID(clientID))\n	}', '			return t, nil\n		}\n	}']])
+add('T04-unknown-clientid-falls-to-host', 'tenant', [[T+'registry.go', '			return t, nil\n		}\n		return nil, fmt.Errorf(\n			"%w: clientId %q не принадлежит ни одному включённому арендатору",\n			ErrUnknownTenant,\n			clipClientID(clientID),\n		)\n	}', '			return t, nil\n		}\n	}']])

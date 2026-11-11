@@ -21,7 +21,14 @@ const defaultStatsInterval = 120 * time.Second
 // newProcessStats собирает статистику процесса. Реестр соединений приходит
 // готовым, а не берётся у ядра: ядру нужны счётчики, статистике — реестр, и
 // собранный заранее hub разрывает эту зависимость по кругу.
-func newProcessStats(cfg config.Config, uid string, h *hub.Hub, counters *stats.Counters, pr presence, metrics *stats.Metrics) *stats.Process {
+func newProcessStats(
+	cfg config.Config,
+	uid string,
+	h *hub.Hub,
+	counters *stats.Counters,
+	pr presence,
+	metrics *stats.Metrics,
+) *stats.Process {
 	return stats.NewProcess(stats.ProcessOptions{
 		UID:     uid,
 		PID:     os.Getpid(),

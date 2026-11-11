@@ -98,7 +98,12 @@ address = %q
 
 	code := run([]string{"config", "-config", path}, &out, &errOut)
 
-	require.Zerof(t, code, "config на занятых адресах и недоступных драйверах обязан проходить, stderr: %q", errOut.String())
+	require.Zerof(
+		t,
+		code,
+		"config на занятых адресах и недоступных драйверах обязан проходить, stderr: %q",
+		errOut.String(),
+	)
 	assert.Containsf(t, out.String(), "store: redis", "набор драйверов обязан печататься: %q", out.String())
 }
 
@@ -148,8 +153,20 @@ address = "127.0.0.1:19090"
 	path = writeConfig(t, "[security]\nkey = \"k\"\n[store]\ndriver = \"memory\"\n[observability]\naddress = \"\"\n")
 	out.Reset()
 	require.Zero(t, run([]string{"config", "-config", path}, &out, &errOut))
-	assert.Containsf(t, out.String(), "observability: выключен\n", "пустой адрес — служебного слушателя нет: %q", out.String())
-	assert.Containsf(t, out.String(), "listener[0]: 0.0.0.0:8080 — sub\n", "слушатели по умолчанию тоже печатаются: %q", out.String())
+	assert.Containsf(
+		t,
+		out.String(),
+		"observability: выключен\n",
+		"пустой адрес — служебного слушателя нет: %q",
+		out.String(),
+	)
+	assert.Containsf(
+		t,
+		out.String(),
+		"listener[0]: 0.0.0.0:8080 — sub\n",
+		"слушатели по умолчанию тоже печатаются: %q",
+		out.String(),
+	)
 }
 
 // tlsFiles выписывает самоподписанную пару: config проверяет, что она
@@ -158,7 +175,11 @@ func tlsFiles(t *testing.T) (certFile, keyFile string) {
 	t.Helper()
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	tmpl := x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	tmpl := x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+	}
 	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
 	require.NoError(t, err)
 	keyDER, err := x509.MarshalECPrivateKey(priv)

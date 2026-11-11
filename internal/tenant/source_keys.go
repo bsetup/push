@@ -35,9 +35,17 @@ func (s *SQLSource) warnShortKeys(ctx context.Context, loaded []Tenant) {
 		if known, ok := s.short[t.ID]; ok && known == t.Key {
 			continue
 		}
-		s.log.LogAttrs(ctx, slog.LevelWarn, shortKeyMessage,
-			slog.String("tenant", t.ID), slog.Int("min_bytes", config.MinKeyBytes),
-			slog.String("reason", "подпись коротким ключом подбирается быстрее — задайте на портале случайный ключ длиннее (ADR-0060)"))
+		s.log.LogAttrs(
+			ctx,
+			slog.LevelWarn,
+			shortKeyMessage,
+			slog.String("tenant", t.ID),
+			slog.Int("min_bytes", config.MinKeyBytes),
+			slog.String(
+				"reason",
+				"подпись коротким ключом подбирается быстрее — задайте на портале случайный ключ длиннее (ADR-0060)",
+			),
+		)
 	}
 	s.short = now
 }

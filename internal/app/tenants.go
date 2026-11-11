@@ -29,7 +29,12 @@ const tenantsOpReload = "reload"
 // незачем про это знать. logger — логгер вызывающего: в него пишут источник
 // из таблицы (предупреждения о ключах) и закрыватель базы, поэтому ему
 // самому логгер не нужен; `inspect` и `serve` передают каждый свой.
-func loadTenants(ctx context.Context, cfg config.Config, access dbAccess, logger *slog.Logger) (*tenant.Registry, func(), error) {
+func loadTenants(
+	ctx context.Context,
+	cfg config.Config,
+	access dbAccess,
+	logger *slog.Logger,
+) (*tenant.Registry, func(), error) {
 	var (
 		sources []tenant.Source
 		closeDB = func() {}
@@ -110,7 +115,13 @@ func openTenantDB(ctx context.Context, dsn string, access dbAccess) (*sql.DB, er
 // ради нового портала был бы простоем. Отказ загрузки цикл не прекращает и
 // действующий снимок не трогает — база может быть недоступна временно, а
 // обслуживать известных арендаторов процесс обязан и в это время.
-func reloadTenants(ctx context.Context, registry *tenant.Registry, interval time.Duration, metrics *stats.Metrics, logger *slog.Logger) {
+func reloadTenants(
+	ctx context.Context,
+	registry *tenant.Registry,
+	interval time.Duration,
+	metrics *stats.Metrics,
+	logger *slog.Logger,
+) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 

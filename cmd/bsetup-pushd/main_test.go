@@ -49,7 +49,13 @@ func TestShippedConfigsPassConfigSubcommand(t *testing.T) {
 			code := run([]string{"config", "-config", filepath.Join("..", "..", "configs", c.file)}, &out, &errOut)
 
 			require.Zerof(t, code, "config на %s обязан проходить, stderr: %q", c.file, errOut.String())
-			assert.Containsf(t, out.String(), "режим: "+c.mode, "config обязан печатать выбранный пресет, вывод: %q", out.String())
+			assert.Containsf(
+				t,
+				out.String(),
+				"режим: "+c.mode,
+				"config обязан печатать выбранный пресет, вывод: %q",
+				out.String(),
+			)
 		})
 	}
 }
@@ -110,7 +116,13 @@ dsn = "redis://h:6379/0"
 	code := run([]string{"config", "-config", path}, &out, &errOut)
 
 	require.Zerof(t, code, "предупреждения не должны менять код выхода, stderr: %q", errOut.String())
-	assert.Containsf(t, errOut.String(), "предупреждение", "предупреждения валидатора обязаны печататься: %q", errOut.String())
+	assert.Containsf(
+		t,
+		errOut.String(),
+		"предупреждение",
+		"предупреждения валидатора обязаны печататься: %q",
+		errOut.String(),
+	)
 }
 
 func TestConfigWithoutConfigFlagFails(t *testing.T) {
@@ -193,7 +205,10 @@ func TestExtraArgumentsAreRefused(t *testing.T) {
 	path := writeConfig(t, "[security]\nkey = \"k\"\n[store]\ndriver = \"memory\"\n")
 	// serve с лишним аргументом, проглоченным молча, запустился бы; хранилище
 	// на месте каталога валит такой запуск сразу, и тест не повисает.
-	broken := writeConfig(t, fmt.Sprintf("[security]\nkey = \"k\"\n[store]\ndsn = %q\n[observability]\naddress = \"\"\n", t.TempDir()))
+	broken := writeConfig(
+		t,
+		fmt.Sprintf("[security]\nkey = \"k\"\n[store]\ndsn = %q\n[observability]\naddress = \"\"\n", t.TempDir()),
+	)
 	cases := map[string][]string{
 		"version":      {"version", "лишний"},
 		"config":       {"config", "-config", path, "лишний"},
