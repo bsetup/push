@@ -51,8 +51,18 @@ type config struct {
 
 func main() {
 	var c config
-	flag.StringVar(&c.base, "base", "http://127.0.0.1:8080", "адрес слушателя с маршрутом sub (и pub, если -pubbase не задан)")
-	flag.StringVar(&c.pubbase, "pubbase", "", "адрес издателей (по умолчанию -base): кластер — подписчики на одном инстансе, издатели на другом")
+	flag.StringVar(
+		&c.base,
+		"base",
+		"http://127.0.0.1:8080",
+		"адрес слушателя с маршрутом sub (и pub, если -pubbase не задан)",
+	)
+	flag.StringVar(
+		&c.pubbase,
+		"pubbase",
+		"",
+		"адрес издателей (по умолчанию -base): кластер — подписчики на одном инстансе, издатели на другом",
+	)
 	flag.StringVar(&c.key, "key", "dev-only-insecure-key-do-not-deploy", "ключ подписи (security.key)")
 	flag.IntVar(&c.lp, "lp", 8, "клиентов long-polling на A/B")
 	flag.IntVar(&c.ws, "ws", 2, "подписчиков WebSocket на A/B")
@@ -149,11 +159,17 @@ func batchOf(c config, pi, i int, aid, bid []byte) []byte {
 	for j := range c.k {
 		msgs = append(msgs, &pb.IncomingMessage{
 			Receivers: []*pb.Receiver{{IsPrivate: true, Id: aid}},
-			Expiry:    uint32(c.expiry), Body: fmt.Sprintf(`"p%d-%d-a%d"`, pi, i, j), Type: "x"}) //nolint:gosec // G115: expiry из флага
+			Expiry:    uint32(c.expiry), //nolint:gosec // G115: expiry из флага
+			Body:      fmt.Sprintf(`"p%d-%d-a%d"`, pi, i, j),
+			Type:      "x",
+		})
 	}
 	msgs = append(msgs, &pb.IncomingMessage{
 		Receivers: []*pb.Receiver{{IsPrivate: true, Id: bid}},
-		Expiry:    uint32(c.expiry), Body: fmt.Sprintf(`"p%d-%d-b"`, pi, i), Type: "x"}) //nolint:gosec // G115: expiry из флага
+		Expiry:    uint32(c.expiry), //nolint:gosec // G115: expiry из флага
+		Body:      fmt.Sprintf(`"p%d-%d-b"`, pi, i),
+		Type:      "x",
+	})
 	raw, err := proto.Marshal(&pb.RequestBatch{Requests: []*pb.Request{{
 		Command: &pb.Request_IncomingMessages{IncomingMessages: &pb.IncomingMessagesRequest{Messages: msgs}}}}})
 	if err != nil {

@@ -109,7 +109,16 @@ func report(ctx context.Context, tool, pkg, goos, goarch string) ([]library, err
 
 	env := append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0")
 	// Свой модуль не отчитывается: его лицензия — LICENSE рядом.
-	cmd := exec.CommandContext(ctx, tool, "report", "--ignore", "bsetup-push", "--template", tpl.Name(), pkg) //nolint:gosec // G204: путь к инструменту и пакет задаёт Makefile
+	cmd := exec.CommandContext( //nolint:gosec // G204: путь к инструменту и пакет задаёт Makefile
+		ctx,
+		tool,
+		"report",
+		"--ignore",
+		"bsetup-push",
+		"--template",
+		tpl.Name(),
+		pkg,
+	)
 	cmd.Env = env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

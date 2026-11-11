@@ -46,7 +46,9 @@ type skip struct {
 func (s skip) String() string { return fmt.Sprintf("%s (%s): %s", s.test, s.file, s.reason) }
 
 var (
-	rowRe    = regexp.MustCompile("^\\|\\s*`([A-Za-z0-9_]+)`\\s*\\|\\s*`([^`]+)`\\s*\\|\\s*(шаг \\d+: [^|\\s]+)\\s*\\|\\s*$")
+	rowRe = regexp.MustCompile(
+		"^\\|\\s*`([A-Za-z0-9_]+)`\\s*\\|\\s*`([^`]+)`\\s*\\|\\s*(шаг \\d+: [^|\\s]+)\\s*\\|\\s*$",
+	)
 	funcRe   = regexp.MustCompile(`^func ([A-Za-z0-9_]+)\(`)
 	skipRe   = regexp.MustCompile(`t\.Skip\("шаг (\d+): ([^"\s]+)"\)`)
 	markerRe = regexp.MustCompile(`t\.Skipf?\("шаг`)

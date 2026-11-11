@@ -88,7 +88,8 @@ func openWS(d *net.Dialer, base, channelID, cursor string) (net.Conn, *bufio.Rea
 		return nil, nil, werr
 	}
 	r := bufio.NewReaderSize(c, 4096)
-	res, err := http.ReadResponse(r, nil) //nolint:bodyclose // ответ 101 без тела: соединение c уходит вызывающему, закрывать нечего
+	// Ответ 101 без тела: соединение c уходит вызывающему, закрывать нечего.
+	res, err := http.ReadResponse(r, nil) //nolint:bodyclose // см. строку выше
 	if err != nil {
 		_ = c.Close()
 		return nil, nil, err
@@ -155,7 +156,12 @@ func pollOn(c net.Conn, host, channelID string) error {
 
 // publish — текстовая публикация на доверенный маршрут.
 func publish(client *http.Client, pub, channel, body string, expiry int) error {
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, pub+"/bitrix/pub/?CHANNEL_ID="+channel, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(
+		context.Background(),
+		http.MethodPost,
+		pub+"/bitrix/pub/?CHANNEL_ID="+channel,
+		strings.NewReader(body),
+	)
 	if err != nil {
 		return err
 	}

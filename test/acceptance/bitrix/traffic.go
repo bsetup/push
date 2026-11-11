@@ -89,7 +89,12 @@ func runTraffic(o options, t trafficOptions) int {
 	}
 	wg.Wait()
 	l.mu.Lock()
-	log.Printf("издатели остановлены: принято событий %d, POST %d; ждём доставки до %s", len(l.published), l.posts, t.settle)
+	log.Printf(
+		"издатели остановлены: принято событий %d, POST %d; ждём доставки до %s",
+		len(l.published),
+		l.posts,
+		t.settle,
+	)
 	l.mu.Unlock()
 	settle(clients, l, t.settle)
 	close(stop)

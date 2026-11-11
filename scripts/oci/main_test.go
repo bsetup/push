@@ -34,7 +34,10 @@ func layerWith(t *testing.T, files map[string]string) []byte {
 	gz := gzip.NewWriter(&raw)
 	tw := tar.NewWriter(gz)
 	for name, body := range files {
-		require.NoError(t, tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg}))
+		require.NoError(
+			t,
+			tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg}),
+		)
 		_, err := tw.Write([]byte(body))
 		require.NoError(t, err)
 	}
@@ -50,14 +53,19 @@ func buildArchive(t *testing.T, binaries map[string]string) string {
 	var platforms []descriptor
 	for _, arch := range []string{"amd64", "arm64"} {
 		cfg, err := json.Marshal(map[string]any{"architecture": arch, "os": "linux", "config": map[string]any{
-			"Labels": map[string]string{"org.opencontainers.image.version": "1.0.0-rc.1", "org.opencontainers.image.revision": "abc"},
+			"Labels": map[string]string{
+				"org.opencontainers.image.version":  "1.0.0-rc.1",
+				"org.opencontainers.image.revision": "abc",
+			},
 		}})
 		require.NoErrorf(t, err, "конфиг образа обязан кодироваться")
 		layer := a.put(layerWith(t, map[string]string{"usr/bin/bsetup-pushd": binaries[arch], "etc/x": "y"}))
 		layer.MediaType = "application/vnd.oci.image.layer.v1.tar+gzip"
 		config := a.put(cfg)
 		config.MediaType = "application/vnd.oci.image.config.v1+json"
-		man, err := json.Marshal(manifest{SchemaVersion: 2, MediaType: mediaManifest, Config: config, Layers: []descriptor{layer}})
+		man, err := json.Marshal(
+			manifest{SchemaVersion: 2, MediaType: mediaManifest, Config: config, Layers: []descriptor{layer}},
+		)
 		require.NoErrorf(t, err, "манифест образа обязан кодироваться")
 		d := a.put(man)
 		d.MediaType = mediaManifest
@@ -76,7 +84,10 @@ func buildArchive(t *testing.T, binaries map[string]string) string {
 	require.NoError(t, err)
 	tw := tar.NewWriter(f)
 	write := func(name string, body []byte) {
-		require.NoError(t, tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg}))
+		require.NoError(
+			t,
+			tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg}),
+		)
 		_, err := tw.Write(body)
 		require.NoError(t, err)
 	}

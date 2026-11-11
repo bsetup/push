@@ -28,9 +28,21 @@ func explain(p *poller, lost string) string {
 					na++
 				}
 			}
-			return fmt.Sprintf("   ответ #%d: курсор %s, событий %d (A %d, B %d), %s пришло в нём %d-м с mid %s; первое %s %s, последнее %s %s",
-				n, r.cursor, len(r.bodies), na, nb, bBody, j+1, r.mids[j], r.mids[0], r.bodies[0],
-				r.mids[len(r.mids)-1], r.bodies[len(r.bodies)-1])
+			return fmt.Sprintf(
+				"   ответ #%d: курсор %s, событий %d (A %d, B %d), %s пришло в нём %d-м с mid %s; первое %s %s, последнее %s %s",
+				n,
+				r.cursor,
+				len(r.bodies),
+				na,
+				nb,
+				bBody,
+				j+1,
+				r.mids[j],
+				r.mids[0],
+				r.bodies[0],
+				r.mids[len(r.mids)-1],
+				r.bodies[len(r.bodies)-1],
+			)
 		}
 	}
 	return "   сообщение B того же батча не пришло"

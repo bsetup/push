@@ -103,7 +103,9 @@ func runRelease(t *testing.T, dir string, env ...string) (string, error) {
 
 	cmd := exec.Command(realMake, "--no-print-directory", "release")
 	cmd.Dir = dir
-	cmd.Env = append(gitEnv(t), append([]string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}, env...)...)
+	cmd.Env = append(
+		gitEnv(t),
+		append([]string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}, env...)...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -136,7 +138,13 @@ func TestReleaseLaysOutTheSetUnderItsVersion(t *testing.T) {
 
 	sums, err := os.ReadFile(filepath.Join(dir, "dist", "release", "1.0.0-rc.1", "SHA256SUMS"))
 	require.NoError(t, err)
-	assert.Equalf(t, len(want)-1, strings.Count(string(sums), "\n"), "SHA256SUMS перечисляет каждый файл набора, кроме себя:\n%s", sums)
+	assert.Equalf(
+		t,
+		len(want)-1,
+		strings.Count(string(sums), "\n"),
+		"SHA256SUMS перечисляет каждый файл набора, кроме себя:\n%s",
+		sums,
+	)
 	assert.Containsf(t, out, "release: OK   образ linux/arm64: ревизия", "самопроверка образа обязана пройти:\n%s", out)
 	assert.Containsf(t, out, "release: OK   SBOM linux/amd64: платформа", "самопроверка SBOM обязана пройти:\n%s", out)
 }

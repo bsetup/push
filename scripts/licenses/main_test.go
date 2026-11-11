@@ -25,8 +25,22 @@ func noNotices(string) ([]string, error) { return nil, nil }
 
 func TestRenderCarriesLicenseTextOfEveryLibraryAndTheStandardLibrary(t *testing.T) {
 	libs := []library{
-		{Name: "example.org/a", Module: "example.org/a", Version: "v1.0.0", License: "MIT", URL: "https://example.org/a/LICENSE", Path: "/m/a/LICENSE"},
-		{Name: "example.org/b/sub", Module: "example.org/b", Version: "v2.1.0", License: "BSD-3-Clause", URL: "https://example.org/b/LICENSE", Path: "/m/b/LICENSE"},
+		{
+			Name:    "example.org/a",
+			Module:  "example.org/a",
+			Version: "v1.0.0",
+			License: "MIT",
+			URL:     "https://example.org/a/LICENSE",
+			Path:    "/m/a/LICENSE",
+		},
+		{
+			Name:    "example.org/b/sub",
+			Module:  "example.org/b",
+			Version: "v2.1.0",
+			License: "BSD-3-Clause",
+			URL:     "https://example.org/b/LICENSE",
+			Path:    "/m/b/LICENSE",
+		},
 	}
 	read := files(map[string]string{"/m/a/LICENSE": "текст MIT\n\n", "/m/b/LICENSE": "текст BSD"})
 
@@ -54,16 +68,33 @@ func TestRenderPointsMPLModulesToTheirSourceArchive(t *testing.T) {
 		License: "MPL-2.0", URL: "u", Path: "/m/LICENSE"}}
 
 	var out bytes.Buffer
-	require.NoError(t, render(&out, libs, stdlibInfo{Version: "go1.26.9"}, files(map[string]string{"/m/LICENSE": "MPL"}), noNotices))
+	require.NoError(
+		t,
+		render(&out, libs, stdlibInfo{Version: "go1.26.9"}, files(map[string]string{"/m/LICENSE": "MPL"}), noNotices),
+	)
 
-	assert.Containsf(t, out.String(), "Исходный код (MPL-2.0, §3.2): https://proxy.golang.org/github.com/!go-!s!q!l/mysql/@v/v1.10.1.zip\n",
-		"модуль под MPL-2.0 обязан нести ссылку на исходный код своей версии:\n%s", out.String())
+	assert.Containsf(
+		t,
+		out.String(),
+		"Исходный код (MPL-2.0, §3.2): https://proxy.golang.org/github.com/!go-!s!q!l/mysql/@v/v1.10.1.zip\n",
+		"модуль под MPL-2.0 обязан нести ссылку на исходный код своей версии:\n%s",
+		out.String(),
+	)
 }
 
 // Apache-2.0 §4(d): уведомления NOTICE распространяются вместе с работой;
 // лицензии встроенного в модуль чужого кода (musl в modernc.org/libc) — тоже.
 func TestRenderAppendsNoticesFoundNextToTheLicense(t *testing.T) {
-	libs := []library{{Name: "example.org/p", Module: "example.org/p", Version: "v0.1.0", License: "Apache-2.0", URL: "u", Path: "/m/p/LICENSE"}}
+	libs := []library{
+		{
+			Name:    "example.org/p",
+			Module:  "example.org/p",
+			Version: "v0.1.0",
+			License: "Apache-2.0",
+			URL:     "u",
+			Path:    "/m/p/LICENSE",
+		},
+	}
 	read := files(map[string]string{"/m/p/LICENSE": "Apache", "/m/p/NOTICE": "Copyright The P Authors"})
 	notices := func(license string) ([]string, error) {
 		require.Equal(t, "/m/p/LICENSE", license)
@@ -73,7 +104,13 @@ func TestRenderAppendsNoticesFoundNextToTheLicense(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, render(&out, libs, stdlibInfo{Version: "go1.26.9"}, read, notices))
 
-	assert.Containsf(t, out.String(), "\n--- NOTICE ---\n\nCopyright The P Authors\n", "NOTICE обязан ехать рядом с лицензией:\n%s", out.String())
+	assert.Containsf(
+		t,
+		out.String(),
+		"\n--- NOTICE ---\n\nCopyright The P Authors\n",
+		"NOTICE обязан ехать рядом с лицензией:\n%s",
+		out.String(),
+	)
 }
 
 // docs/dependencies.md §7: GPL, AGPL и нераспознанная лицензия — отказ, а не
@@ -81,7 +118,9 @@ func TestRenderAppendsNoticesFoundNextToTheLicense(t *testing.T) {
 func TestRenderRefusesLicenseOutsideTheAllowedList(t *testing.T) {
 	for _, license := range []string{"GPL-3.0", "AGPL-3.0", "Unknown"} {
 		t.Run(license, func(t *testing.T) {
-			libs := []library{{Name: "example.org/x", Module: "example.org/x", Version: "v1.0.0", License: license, Path: "/m/LICENSE"}}
+			libs := []library{
+				{Name: "example.org/x", Module: "example.org/x", Version: "v1.0.0", License: license, Path: "/m/LICENSE"},
+			}
 
 			err := render(&bytes.Buffer{}, libs, stdlibInfo{}, files(map[string]string{"/m/LICENSE": "x"}), noNotices)
 
@@ -92,7 +131,9 @@ func TestRenderRefusesLicenseOutsideTheAllowedList(t *testing.T) {
 }
 
 func TestRenderRefusesUnreadableLicense(t *testing.T) {
-	libs := []library{{Name: "example.org/x", Module: "example.org/x", Version: "v1.0.0", License: "MIT", Path: "/нет/LICENSE"}}
+	libs := []library{
+		{Name: "example.org/x", Module: "example.org/x", Version: "v1.0.0", License: "MIT", Path: "/нет/LICENSE"},
+	}
 
 	err := render(&bytes.Buffer{}, libs, stdlibInfo{}, files(nil), noNotices)
 
@@ -105,7 +146,11 @@ func TestModuleOfPicksTheLongestModulePrefix(t *testing.T) {
 
 	assert.Equal(t, "github.com/prometheus/client_golang",
 		moduleOf("github.com/prometheus/client_golang/internal/github.com/golang/gddo/httputil", modules))
-	assert.Equal(t, "github.com/prometheus/client_golang/v2", moduleOf("github.com/prometheus/client_golang/v2/x", modules))
+	assert.Equal(
+		t,
+		"github.com/prometheus/client_golang/v2",
+		moduleOf("github.com/prometheus/client_golang/v2/x", modules),
+	)
 	assert.Equal(t, "github.com/x/y", moduleOf("github.com/x/y", modules))
 	assert.Emptyf(t, moduleOf("github.com/x/yz", modules), "префикс обязан кончаться на границе сегмента пути")
 }

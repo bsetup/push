@@ -72,8 +72,15 @@ func broadcast(o options) {
 			}
 		}
 		slices.Sort(lat)
-		fmt.Printf("broadcast: раунд %d, подписчиков %d, тело %d байт: p50 %s, p99 %s, последний %s\n", r, o.n, o.body,
-			lat[len(lat)/2].Round(time.Millisecond), lat[len(lat)*99/100].Round(time.Millisecond), lat[len(lat)-1].Round(time.Millisecond))
+		fmt.Printf(
+			"broadcast: раунд %d, подписчиков %d, тело %d байт: p50 %s, p99 %s, последний %s\n",
+			r,
+			o.n,
+			o.body,
+			lat[len(lat)/2].Round(time.Millisecond),
+			lat[len(lat)*99/100].Round(time.Millisecond),
+			lat[len(lat)-1].Round(time.Millisecond),
+		)
 	}
 	s := mustScrape(o.metrics)
 	fmt.Printf("  RSS %s → %s\n", mib(base.rss), mib(s.rss))
@@ -116,10 +123,25 @@ func slow(o options) {
 	time.Sleep(2 * time.Second)
 	top := p.end()
 	limit := float64(o.slow) * 1.2 * (1 << 20)
-	fmt.Printf("slow: клиентов %d (SO_RCVBUF %d), всплеск %d × %d байт за %s; сняты переполнением %.0f за %s\n",
-		o.slow, o.rcvbuf, o.burst, o.burstSize, sent.Round(time.Millisecond), end.overflow-base.overflow, time.Since(start).Round(time.Millisecond))
-	fmt.Printf("  RSS до %s, пик %s (+%s, %s на клиента); куча в пике %s; N × max_buffer_bytes × 1,2 = %s\n",
-		mib(base.rss), mib(top.rss), mib(top.rss-base.rss), kib((top.rss-base.rss)/float64(o.slow)), mib(top.heap), mib(limit))
+	fmt.Printf(
+		"slow: клиентов %d (SO_RCVBUF %d), всплеск %d × %d байт за %s; сняты переполнением %.0f за %s\n",
+		o.slow,
+		o.rcvbuf,
+		o.burst,
+		o.burstSize,
+		sent.Round(time.Millisecond),
+		end.overflow-base.overflow,
+		time.Since(start).Round(time.Millisecond),
+	)
+	fmt.Printf(
+		"  RSS до %s, пик %s (+%s, %s на клиента); куча в пике %s; N × max_buffer_bytes × 1,2 = %s\n",
+		mib(base.rss),
+		mib(top.rss),
+		mib(top.rss-base.rss),
+		kib((top.rss-base.rss)/float64(o.slow)),
+		mib(top.heap),
+		mib(limit),
+	)
 	for _, c := range conns {
 		_ = c.Close()
 	}
@@ -193,10 +215,25 @@ func wave(o options) {
 	finished.Wait()
 	took := time.Since(start)
 	top := p.end()
-	fmt.Printf("wave: подключений %d (поднялись за %s), докачка %d × %d байт каждому; получили целиком %d за %s, клиенты читают сразу: %v\n",
-		o.n, opened.Round(time.Millisecond), o.messages, o.body, complete.Load(), took.Round(time.Millisecond), o.read)
-	fmt.Printf("  RSS до %s, пик %s (+%s, %s на подключение); куча в пике %s, горутин %.0f\n",
-		mib(base.rss), mib(top.rss), mib(top.rss-base.rss), kib((top.rss-base.rss)/float64(o.n)), mib(top.heap), top.goroutines)
+	fmt.Printf(
+		"wave: подключений %d (поднялись за %s), докачка %d × %d байт каждому; получили целиком %d за %s, клиенты читают сразу: %v\n",
+		o.n,
+		opened.Round(time.Millisecond),
+		o.messages,
+		o.body,
+		complete.Load(),
+		took.Round(time.Millisecond),
+		o.read,
+	)
+	fmt.Printf(
+		"  RSS до %s, пик %s (+%s, %s на подключение); куча в пике %s, горутин %.0f\n",
+		mib(base.rss),
+		mib(top.rss),
+		mib(top.rss-base.rss),
+		kib((top.rss-base.rss)/float64(o.n)),
+		mib(top.heap),
+		top.goroutines,
+	)
 	if o.hold > 0 {
 		fmt.Printf("  соединения открыты ещё %s\n", o.hold)
 		time.Sleep(o.hold)

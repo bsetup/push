@@ -125,7 +125,8 @@ func channelOf(i int) string { return fmt.Sprintf("%032x", i+1) }
 func subscribe(base, key, ch string, got *counter) *websocket.Conn {
 	mac := hmac.New(sha1.New, []byte(key))
 	mac.Write([]byte(ch))
-	url := "ws" + strings.TrimPrefix(base, "http") + "/bitrix/subws/?CHANNEL_ID=" + ch + "." + hex.EncodeToString(mac.Sum(nil))
+	url := "ws" + strings.TrimPrefix(base, "http") + "/bitrix/subws/?CHANNEL_ID=" + ch + "." +
+		hex.EncodeToString(mac.Sum(nil))
 	conn, resp, err := websocket.Dial(context.Background(), url, nil)
 	if err != nil {
 		log.Fatalf("подключение WebSocket: %v", err)

@@ -68,7 +68,10 @@ func (l *ledger) post(kind string, r outcome) {
 		l.kinds[kind+" недоступен в окне перезапуска"]++
 	default:
 		l.kinds[kind+" недоступен вне окна"]++
-		l.fatal = append(l.fatal, fmt.Sprintf("%s %s: недоступен вне окна перезапуска: %s", time.Now().Format("15:04:05.000"), kind, r))
+		l.fatal = append(
+			l.fatal,
+			fmt.Sprintf("%s %s: недоступен вне окна перезапуска: %s", time.Now().Format("15:04:05.000"), kind, r),
+		)
 	}
 }
 

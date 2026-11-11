@@ -45,7 +45,13 @@ func TestLintianOverridesAreJustifiedAndClosed(t *testing.T) {
 		}
 		assert.Truef(t, above >= 0 && strings.HasPrefix(lines[above], "#"),
 			"подавление %q обязано идти под комментарием с причиной", line)
-		assert.Containsf(t, rest, "[", "подавление %q обязано указывать файл: тег без указателя спрячет его на любом файле", line)
+		assert.Containsf(
+			t,
+			rest,
+			"[",
+			"подавление %q обязано указывать файл: тег без указателя спрячет его на любом файле",
+			line,
+		)
 		seen[tag] = true
 	}
 	for tag := range acceptedLintianTags {

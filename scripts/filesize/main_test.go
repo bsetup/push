@@ -96,7 +96,13 @@ func TestStaleExceptionIsReported(t *testing.T) {
 	require.NoErrorf(t, err, "обход дерева обязан проходить")
 	require.Lenf(t, problems, 2, "обе устаревшие записи обязаны попасть в отчёт: %v", problems)
 	assert.Containsf(t, problems[0], "internal/a/a.go", "отчёт обязан называть файл, вернувшийся в предел: %v", problems)
-	assert.Containsf(t, problems[0], "шаг 18", "отчёт обязан напоминать шаг, к которому была привязана запись: %v", problems)
+	assert.Containsf(
+		t,
+		problems[0],
+		"шаг 18",
+		"отчёт обязан напоминать шаг, к которому была привязана запись: %v",
+		problems,
+	)
 	assert.Containsf(t, problems[1], "internal/b/gone.go", "отчёт обязан называть исчезнувший файл: %v", problems)
 }
 

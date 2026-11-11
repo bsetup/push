@@ -50,7 +50,11 @@ func main() {
 	n := flag.Int("n", 100, "сообщений в запросе (не больше max_messages_per_request)")
 	rounds := flag.Int("rounds", 20, "раундов, каждый на свежем соединении и своём канале")
 	expiry := flag.Uint("expiry", 3600, "expiry сообщений; 0 — эфемерные")
-	extra := flag.Int("extra", -1, "после закрытия: опубликовать ещё столько сообщений и переподключиться с курсором; -1 — нет")
+	extra := flag.Int(
+		"extra",
+		-1,
+		"после закрытия: опубликовать ещё столько сообщений и переподключиться с курсором; -1 — нет",
+	)
 	flag.Parse()
 
 	outcomes := map[string]int{}
@@ -59,7 +63,8 @@ func main() {
 		ch := fmt.Sprintf("%032x", rand.Uint64()) //nolint:gosec // G404: случайный канал прогона, не секрет
 		mac := hmac.New(sha1.New, []byte(*key))
 		mac.Write([]byte(ch))
-		target := "ws" + strings.TrimPrefix(*base, "http") + "/bitrix/subws/?CHANNEL_ID=" + ch + "." + hex.EncodeToString(mac.Sum(nil))
+		target := "ws" + strings.TrimPrefix(*base, "http") + "/bitrix/subws/?CHANNEL_ID=" + ch + "." +
+			hex.EncodeToString(mac.Sum(nil))
 
 		conn := dial(target)
 		got, last := 0, ""
@@ -172,7 +177,12 @@ func publish(base string, raw []byte) {
 }
 
 func text(base, ch, body string, expiry uint) {
-	rq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, base+"/bitrix/pub/?CHANNEL_ID="+ch, strings.NewReader(body))
+	rq, err := http.NewRequestWithContext(
+		context.Background(),
+		http.MethodPost,
+		base+"/bitrix/pub/?CHANNEL_ID="+ch,
+		strings.NewReader(body),
+	)
 	if err != nil {
 		log.Fatalf("публикация: %v", err)
 	}

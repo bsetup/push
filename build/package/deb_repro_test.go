@@ -73,7 +73,9 @@ func TestStagedTreeIsStampedWithSourceDateEpoch(t *testing.T) {
 func TestChangelogIsDatedBySourceDateEpoch(t *testing.T) {
 	dest := stage(t, "trixie", "arm64")
 
-	reader, err := gzip.NewReader(strings.NewReader(string(readTree(t, dest, "/usr/share/doc/bsetup-pushd/changelog.Debian.gz"))))
+	reader, err := gzip.NewReader(
+		strings.NewReader(string(readTree(t, dest, "/usr/share/doc/bsetup-pushd/changelog.Debian.gz"))),
+	)
 	require.NoError(t, err)
 	body, err := io.ReadAll(reader)
 	require.NoError(t, err)

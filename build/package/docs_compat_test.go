@@ -49,7 +49,12 @@ func TestEveryDeviationOfCompatibilityHasADR(t *testing.T) {
 		links := adrLinkRe.FindAllStringSubmatch(cells[3], -1)
 		assert.NotEmptyf(t, links, "у отклонения №%d нет ссылки на ADR в столбце «ADR»: %q", n, strings.TrimSpace(cells[3]))
 		for _, l := range links {
-			assert.FileExistsf(t, filepath.Join("..", "..", "docs", "adr", l[1]), "отклонение №%d ссылается на несуществующую запись", n)
+			assert.FileExistsf(
+				t,
+				filepath.Join("..", "..", "docs", "adr", l[1]),
+				"отклонение №%d ссылается на несуществующую запись",
+				n,
+			)
 			inTable[l[2]] = true
 		}
 	}

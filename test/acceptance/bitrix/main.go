@@ -84,12 +84,32 @@ func main() {
 		fs.IntVar(&t.perKind, "per-kind", 2, "клиентов на сочетание транспорта, формата и порта (их 12)")
 		fs.Float64Var(&t.rate, "rate", 3, "хитов PHP в секунду на всех издателей")
 		fs.IntVar(&t.publishers, "publishers", 2, "издателей — воркеров PHP")
-		fs.StringVar(&t.ready, "ready", "/tmp/traffic.ready", "файл, который появляется, когда все клиенты получили опорное сообщение")
+		fs.StringVar(
+			&t.ready,
+			"ready",
+			"/tmp/traffic.ready",
+			"файл, который появляется, когда все клиенты получили опорное сообщение",
+		)
 		fs.StringVar(&t.stop, "stop", "/tmp/traffic.stop", "файл, по появлению которого издатели останавливаются")
-		fs.StringVar(&t.window, "window", "/tmp/traffic.window", "файл окна перезапуска: пока он есть (и три секунды после), недоступность сервера законна")
+		fs.StringVar(
+			&t.window,
+			"window",
+			"/tmp/traffic.window",
+			"файл окна перезапуска: пока он есть (и три секунды после), недоступность сервера законна",
+		)
 		fs.DurationVar(&t.limit, "limit", 15*time.Minute, "наибольшая длительность сценария")
-		fs.DurationVar(&t.settle, "settle", 90*time.Second, "сколько ждать доставки опубликованного после остановки издателей")
-		fs.IntVar(&t.restarts, "restarts", 0, "сколько перезапусков сервера ждёт сценарий: каждый подписчик WebSocket обязан увидеть SERVER_RESTART столько раз")
+		fs.DurationVar(
+			&t.settle,
+			"settle",
+			90*time.Second,
+			"сколько ждать доставки опубликованного после остановки издателей",
+		)
+		fs.IntVar(
+			&t.restarts,
+			"restarts",
+			0,
+			"сколько перезапусков сервера ждёт сценарий: каждый подписчик WebSocket обязан увидеть SERVER_RESTART столько раз",
+		)
 		_ = fs.Parse(os.Args[2:])
 		need(o)
 		os.Exit(runTraffic(o, t))

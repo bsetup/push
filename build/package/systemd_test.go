@@ -173,8 +173,14 @@ func TestUnitPairsGOMEMLIMITWithMemoryMax(t *testing.T) {
 	}
 	memoryMax := u["Service"]["MemoryMax"]
 
-	assert.Equalf(t, limit == "", len(memoryMax) == 0,
-		"GOMEMLIMIT (%q) задаётся только вместе с MemoryMax (%v): без жёсткого предела мягкий лишь гоняет сборщик", limit, memoryMax)
+	assert.Equalf(
+		t,
+		limit == "",
+		len(memoryMax) == 0,
+		"GOMEMLIMIT (%q) задаётся только вместе с MemoryMax (%v): без жёсткого предела мягкий лишь гоняет сборщик",
+		limit,
+		memoryMax,
+	)
 	assert.Emptyf(t, limit, "размер памяти зависит от машины — пару задаёт дроп-ин администратора, а не пакет")
 }
 

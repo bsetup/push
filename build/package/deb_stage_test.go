@@ -56,7 +56,9 @@ func stageWith(t *testing.T, dist, arch string, binary []byte, extraEnv ...strin
 		"--arch", arch,
 		"--binary", path,
 	)
-	cmd.Env = append(os.Environ(), append([]string{"SOURCE_DATE_EPOCH=" + strconv.Itoa(testSourceDateEpoch)}, extraEnv...)...)
+	cmd.Env = append(
+		os.Environ(),
+		append([]string{"SOURCE_DATE_EPOCH=" + strconv.Itoa(testSourceDateEpoch)}, extraEnv...)...)
 	out, err := cmd.CombinedOutput()
 	return dest, string(out), err
 }

@@ -74,7 +74,14 @@ func TestPostinstOpensBothConfigurationsToTheService(t *testing.T) {
 
 	require.NoErrorf(t, err, "postinst configure обязан пройти:\n%s", out)
 	for _, path := range []string{installedConfig, installedEnv} {
-		assert.Containsf(t, log, "chown root:"+serviceUser+" "+root+path, "владелец %s — root и группа сервиса:\n%s", path, log)
+		assert.Containsf(
+			t,
+			log,
+			"chown root:"+serviceUser+" "+root+path,
+			"владелец %s — root и группа сервиса:\n%s",
+			path,
+			log,
+		)
 		assert.Containsf(t, log, "chmod 0640 "+root+path, "права %s — 0640:\n%s", path, log)
 	}
 }
@@ -94,7 +101,13 @@ func TestPostinstSurvivesAMissingConfiguration(t *testing.T) {
 			root, log, out, err := runPostinstConfigure(t, tc.present)
 
 			require.NoErrorf(t, err, "postinst configure без %s обязан пройти, иначе пакет остаётся «iF»:\n%s", tc.missing, out)
-			assert.Containsf(t, log, "chown root:"+serviceUser+" "+root+tc.present, "оставшаяся конфигурация открыта сервису:\n%s", log)
+			assert.Containsf(
+				t,
+				log,
+				"chown root:"+serviceUser+" "+root+tc.present,
+				"оставшаяся конфигурация открыта сервису:\n%s",
+				log,
+			)
 			assert.Containsf(t, log, "chmod 0640 "+root+tc.present, "права оставшейся конфигурации:\n%s", log)
 			assert.Containsf(t, log, "install -d -o "+serviceUser, "каталоги данных заводятся и без конфигурации:\n%s", log)
 		})
