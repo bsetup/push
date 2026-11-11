@@ -2,7 +2,9 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"net"
 	"time"
 )
 
@@ -46,9 +48,11 @@ func (w *wsSession) ping(ctx context.Context) {
 		if err == nil {
 			continue
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 			// Сессия и так заканчивается — про её конец расскажет тот, кто его
-			// начал.
+			// начал. Закрытое соединение — тоже конец сессии, а не молчащий
+			// клиент: его закрыл клиент или писатель, пока ping ждал pong, а
+			// отмена сессии приходит позже — когда вернётся читатель (СК-141).
 			return
 		}
 

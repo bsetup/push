@@ -2,8 +2,10 @@ package transport
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"sync"
@@ -19,8 +21,9 @@ import (
 
 // Коды управляющих кадров (RFC 6455 §5.5).
 const (
-	opPing = 0x9
-	opPong = 0xA
+	opClose = 0x8
+	opPing  = 0x9
+	opPong  = 0xA
 )
 
 // rawWS — WebSocket-клиент на голом сокете. Клиентская библиотека шлёт pong
@@ -230,4 +233,88 @@ func TestUnsolicitedPongRenewsPresenceOncePerRenewalPeriod(t *testing.T) {
 	renewed := len(presence.calls()) - 1
 	assert.LessOrEqualf(t, renewed, int(elapsed/renewal)+1,
 		"за %s незапрошенные pong продлили метки %d раз — чаще раза в %s", elapsed, renewed, renewal)
+}
+
+// Записи, между которыми встаёт readerHold.
+const (
+	msgReadStopped = "чтение соединения прекращено"
+	msgPongMissing = "pong не пришёл к следующему ping: соединение обрывается"
+)
+
+// readerHold задерживает читателя на записи о конце чтения — до записи об
+// отсутствии pong или, если её нет, на срок hold. Сессия отменяется, когда
+// читатель вернулся, и задержка открывает окно, в котором горутина ping уже
+// видит закрытое соединение, а отмены сессии ещё нет. Без задержки это окно —
+// микросекунды, и гонка ловилась бы через раз.
+type readerHold struct {
+	slog.Handler
+	hold   time.Duration
+	warned chan struct{}
+	once   *sync.Once
+}
+
+func newReaderHold(next slog.Handler, hold time.Duration) readerHold {
+	return readerHold{Handler: next, hold: hold, warned: make(chan struct{}), once: new(sync.Once)}
+}
+
+// Enabled пропускает и debug: запись о конце чтения идёт этим уровнем.
+func (h readerHold) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h readerHold) Handle(ctx context.Context, r slog.Record) error {
+	switch r.Message {
+	case msgPongMissing:
+		h.once.Do(func() { close(h.warned) })
+	case msgReadStopped:
+		select {
+		case <-h.warned:
+		case <-time.After(h.hold):
+		}
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+func (h readerHold) WithAttrs(attrs []slog.Attr) slog.Handler {
+	h.Handler = h.Handler.WithAttrs(attrs)
+	return h
+}
+
+func (h readerHold) WithGroup(name string) slog.Handler {
+	h.Handler = h.Handler.WithGroup(name)
+	return h
+}
+
+// Клиент, закрывший соединение, пока ping сервера ждёт pong, — не мёртвый
+// клиент (СК-141): ping обрывается закрытым соединением, а не сроком, и
+// записи «pong не пришёл» быть не должно. Раньше горутина ping отличала конец
+// сессии только по её отмене, а сессия отменяется, когда читатель вернулся, —
+// и обычное закрытие вкладки, пришедшееся на ожидание pong, давало warn о
+// мёртвом клиенте (под -race — в 17 случаях из 20).
+func TestPeerCloseDuringPingWaitIsNotMissingPong(t *testing.T) {
+	h := newWSHarness(t, func(o *tuning) {
+		o.PingInterval = 100 * time.Millisecond
+		o.Logger = slog.New(newReaderHold(o.Logger.Handler(), wsWait/4))
+	})
+	c := dialRaw(t, h, wsTarget(t, chanPrivate))
+	h.awaitSubscribed(t, 1)
+
+	// Ping сервера — без ответа: дальше pong ждёт горутина ping.
+	for {
+		op, _, err := c.next()
+		require.NoErrorf(t, err, "ping сервера обязан прийти")
+		if op == opPing {
+			break
+		}
+	}
+	require.NoErrorf(t, c.send(opClose, []byte{0x03, 0xe8}), "кадр закрытия 1000 уходит")
+	for {
+		if _, _, err := c.next(); err != nil {
+			break
+		}
+	}
+
+	ended, cancel := context.WithTimeout(t.Context(), wsWait)
+	defer cancel()
+	require.NoErrorf(t, h.server.WaitSessions(ended), "сессия обязана закончиться")
+	_, warned := h.logs.find(msgPongMissing)
+	assert.Falsef(t, warned, "закрытие клиентом во время ожидания pong — не отсутствие pong, лог: %v", h.logs.all())
 }
