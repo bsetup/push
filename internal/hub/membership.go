@@ -133,6 +133,10 @@ func (h *Hub) drop(c *Conn, r Reason) {
 	if code := r.Code(); code != 0 {
 		attrs = append(attrs, slog.Int("code", int(code)))
 	}
+	// Контекст записи — фоновый, а не запроса, из которого пришёл вызов:
+	// событие принадлежит реестру — вытесняется чужое соединение, переполнение
+	// случается в рассылке конвейера или шины, где запроса нет вовсе, — а
+	// обработчики журнала контекст не читают (СК-123).
 	h.repeats.Log(context.Background(), h.log, slog.LevelWarn, fmt.Sprintf("drop/%d/%s", r, c.tenant),
 		"соединение закрыто реестром", attrs...)
 }
