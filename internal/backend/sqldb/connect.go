@@ -48,6 +48,14 @@ const (
 	// операции после затишья.
 	maxIdleConns    = 10
 	connMaxIdleTime = 5 * time.Minute
+
+	// connMaxLifetime — срок жизни соединения, простаивает оно или нет.
+	// Соединение под нагрузкой не простаивает никогда, и после переключения
+	// СУБД по DNS — старый сервер жив, но только на чтение — процесс держался
+	// бы за старый сервер до перезапуска, отказывая каждой записи. Срок тот
+	// же, что у простоя: пул из 32 соединений пересоздаёт около шести в
+	// минуту, это доли процента его работы.
+	connMaxLifetime = 5 * time.Minute
 )
 
 func (p Pool) withDefaults() Pool {
@@ -98,6 +106,7 @@ func connect(ctx context.Context, d *dialect, dsn string, p Pool) (*sql.DB, erro
 	db.SetMaxOpenConns(p.MaxOpenConns)
 	db.SetMaxIdleConns(min(maxIdleConns, p.MaxOpenConns))
 	db.SetConnMaxIdleTime(connMaxIdleTime)
+	db.SetConnMaxLifetime(connMaxLifetime)
 	return db, nil
 }
 
