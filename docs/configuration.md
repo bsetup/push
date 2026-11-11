@@ -727,7 +727,7 @@ CREATE TABLE IF NOT EXISTS tenants (
 | `bus.dsn` | строка | `""` | `BSPUSH_BUS_DSN` | строка подключения; не используется при `driver = "local"` |
 | `presence.driver` | строка: `memory`\|`redis`\|`sql` | `"memory"` | `BSPUSH_PRESENCE_DRIVER` | драйвер порта Presence |
 | `presence.dsn` | строка | `""` | `BSPUSH_PRESENCE_DSN` | строка подключения; при `driver = "sql"` диалект СУБД определяется по DSN |
-| `store.op_timeout`, `bus.op_timeout`, `presence.op_timeout` | duration | `"5s"` | `BSPUSH_STORE_OP_TIMEOUT` и т. д. | срок одной операции порта: выдачи `mid`, записи, чтения истории, отметки присутствия, публикации на шину. Зависший сервис даёт отказ за этот срок, а не держит публикацию без срока (П5-02, П4-06). Больше нуля. Драйверы `memory` и `local` ключ не читают |
+| `store.op_timeout`, `bus.op_timeout`, `presence.op_timeout` | duration | `"5s"` | `BSPUSH_STORE_OP_TIMEOUT` и т. д. | срок одной операции порта: выдачи `mid`, записи, чтения истории, отметки присутствия, публикации на шину, подтверждения подписки на шину и ответа на её пинг. Зависший сервис даёт отказ за этот срок, а не держит публикацию без срока (П5-02, П4-06). Больше нуля. Драйверы `memory` и `local` ключ не читают |
 | `store.max_open_conns`, `bus.max_open_conns`, `presence.max_open_conns` | целое | `32` | `BSPUSH_STORE_MAX_OPEN_CONNS` и т. д. | предел соединений процесса с сервисом порта; операции сверх предела ждут свободного соединения в пределах своего `op_timeout`. У `redis` задаёт и размер пула (параметр `pool_size` в адресе перекрывается), у `sqlite` — пул соединений с файлом. Больше нуля |
 
 Формат `dsn` по драйверу:

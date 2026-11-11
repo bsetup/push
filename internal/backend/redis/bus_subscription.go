@@ -58,10 +58,14 @@ func (b *Bus) run(ctx context.Context, ps *goredis.PubSub, cause error, stream c
 }
 
 // open подписывается на канал шины и дожидается подтверждения: Subscribe лишь
-// пишет команду, а установленной подписка становится по ответу сервера.
+// пишет команду, а установленной подписка становится по ответу сервера. Ответ
+// ждётся не дольше срока операции шины: контекст подписки срока не несёт, и
+// без своего срока ожидание у замёрзшего сервера длилось бы до таймаутов TCP,
+// а приём с шины всё это время не отметил бы разрыва — первая попытка идёт
+// внутри Subscribe, раньше цикла приёма.
 func (b *Bus) open(ctx context.Context) (*goredis.PubSub, error) {
 	ps := b.client.Subscribe(ctx, b.channel)
-	if _, err := ps.Receive(ctx); err != nil {
+	if _, err := ps.ReceiveTimeout(ctx, b.pool.opTimeout); err != nil {
 		_ = ps.Close()
 		return nil, fmt.Errorf("подписка на канал шины: %w", err)
 	}
@@ -69,24 +73,40 @@ func (b *Bus) open(ctx context.Context) (*goredis.PubSub, error) {
 }
 
 // receive читает канал шины до разрыва или отмены контекста. Отмену чтение из
-// сокета само не замечает — go-redis читает ответ на context.Background, — и
-// без закрытия подписки по отмене поток закрывался бы только по сроку
-// тишины, затягивая на него остановку процесса.
+// сокета само не замечает — go-redis берёт у контекста только срок, а его у
+// подписки нет, — и без закрытия подписки по отмене поток закрывался бы
+// только по сроку тишины, затягивая на него остановку процесса.
+//
+// Тишина дольше срока — повод для пинга, а пинг без ответа в срок операции
+// шины — разрыв: запись пинга в сокет проходит и тогда, когда сервер уже не
+// отвечает, и без учёта ответа замёрзшая связь пинговалась бы до таймаутов
+// TCP, теряя межинстансную доставку без отметки разрыва. Ответом считается
+// любой ответ сервера — понг, конверт, подтверждение.
 func (b *Bus) receive(ctx context.Context, ps *goredis.PubSub, stream chan<- push.Envelope) error {
 	stop := context.AfterFunc(ctx, func() { _ = ps.Close() })
 	defer stop()
+	pinged := false
 	for {
-		raw, err := ps.ReceiveTimeout(ctx, b.readIdle)
+		wait := b.readIdle
+		if pinged {
+			wait = b.pool.opTimeout
+		}
+		raw, err := ps.ReceiveTimeout(ctx, wait)
 		if err != nil {
 			var netErr net.Error
 			if ctx.Err() != nil || !errors.As(err, &netErr) || !netErr.Timeout() {
 				return err
 			}
+			if pinged {
+				return fmt.Errorf("пинг подписки шины без ответа дольше %s: %w", wait, err)
+			}
 			if perr := ps.Ping(ctx); perr != nil {
 				return perr
 			}
+			pinged = true
 			continue
 		}
+		pinged = false
 
 		msg, ok := raw.(*goredis.Message)
 		if !ok {

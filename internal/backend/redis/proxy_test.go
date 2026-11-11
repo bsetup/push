@@ -3,6 +3,7 @@
 package redis
 
 import (
+	"bytes"
 	"fmt"
 	"net"
 	"sync"
@@ -39,6 +40,10 @@ type proxy struct {
 	// accepted — сколько соединений посредник принял: так снаружи видно,
 	// сколько соединений открыл пул драйвера.
 	accepted atomic.Int64
+
+	// freezeOnSubscribe — заморозка на первой команде SUBSCRIBE, до её
+	// пересылки: соединение подписки установлено, а подтверждения нет.
+	freezeOnSubscribe atomic.Bool
 }
 
 func newProxy(t *testing.T, dsn string) *proxy {
@@ -144,6 +149,10 @@ func (p *proxy) pipe(dst, src net.Conn) {
 	for {
 		n, err := src.Read(buf)
 		if n > 0 {
+			if p.freezeOnSubscribe.Load() && bytes.Contains(buf[:n], []byte("subscribe")) &&
+				p.freezeOnSubscribe.CompareAndSwap(true, false) {
+				p.Freeze()
+			}
 			p.frozen.RLock()
 			_, werr := dst.Write(buf[:n])
 			p.frozen.RUnlock()
