@@ -3,6 +3,7 @@ package transport
 import (
 	"net/http"
 	"strings"
+	"time"
 )
 
 // entry — одна запись роутера: методы и префикс пути.
@@ -35,6 +36,10 @@ type router struct {
 	upgradeHandler http.Handler
 	// handshake отвечает на апгрейд, которому отказала бы библиотека ws.
 	handshake func(w http.ResponseWriter, r *http.Request, status int, text string)
+
+	// bodyTimeout — server.read_body_timeout: срок чтения тела ставится
+	// всякому запросу с телом, кроме апгрейда, до ответа (boundBody).
+	bodyTimeout time.Duration
 }
 
 // add регистрирует префиксную запись для перечисленных методов. Метод входит в
@@ -65,9 +70,12 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// сырому request-target, и путь, который прокси перед сервером
 	// нормализует, иначе достался бы не тому маршруту (ADR-0033).
 	if reason := nonCanonical(r); reason != "" {
+		boundBody(w, r, rt.bodyTimeout)
 		rt.refuse(w, r, reason)
 		return
 	}
+	// Апгрейду срок тела не ставится: перехваченное соединение унесло бы его
+	// в WebSocket, а отказ рукопожатия закрывает соединение и тела не ждёт.
 	if rt.upgradeHandler != nil && nodeUpgrade(r) {
 		if status, text := handshakeVerdict(r, rt.upgradePath); status != 0 {
 			rt.handshake(w, r, status, text)
@@ -76,6 +84,7 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rt.upgradeHandler.ServeHTTP(w, r)
 		return
 	}
+	boundBody(w, r, rt.bodyTimeout)
 	for _, e := range rt.entries {
 		if e.matches(r) {
 			e.handler.ServeHTTP(w, r)

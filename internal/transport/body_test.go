@@ -128,3 +128,42 @@ func bodyText(t *testing.T, resp *http.Response) string {
 	require.NoError(t, err)
 	return string(data)
 }
+
+// Тело, которого обработчик не читает, — отказ, ясный до тела, или запрос
+// мимо маршрутов, — net/http дочитывает до ответа сам (до 256 КиБ), и срок
+// чтения тела действует и на это дочитывание. До исправления срока у него не
+// было: клиент, объявивший тело и не приславший его, не получал ответа вовсе,
+// а соединение и его горутина жили, пока клиент не уйдёт, — мимо
+// read_body_timeout и до срока остановки процесса.
+func TestUnreadBodyDoesNotHoldResponse(t *testing.T) {
+	h := newFullHarness(t, func(o *tuning) { o.ReadBodyTimeout = 200 * time.Millisecond })
+	srv := httptest.NewServer(h.handler)
+	t.Cleanup(srv.Close)
+
+	cases := []struct {
+		name   string
+		line   string
+		status int
+	}{
+		{"4012 без публичного канала", "POST /bitrix/rest/?CHANNEL_ID=" + channelID(t, chanPrivate), http.StatusBadRequest},
+		{"мимо маршрутов", "POST /nowhere/", http.StatusNotFound},
+		{"неканонический путь", "POST /bitrix/pub/../rest/", http.StatusBadRequest},
+		{"признак протокола v5", "GET /bitrix/sub/?jsonRpc=true", http.StatusBadRequest},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := net.Dial("tcp", srv.Listener.Addr().String())
+			require.NoErrorf(t, err, "соединение со слушателем")
+			t.Cleanup(func() { _ = c.Close() })
+			_, err = fmt.Fprintf(c, "%s HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n0123456789", tc.line)
+			require.NoErrorf(t, err, "заголовки и начало тела уходят")
+
+			require.NoError(t, c.SetReadDeadline(time.Now().Add(3*time.Second)))
+			resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+			require.NoErrorf(t, err, "%s: ответ обязан уйти в срок чтения тела, а не ждать недосланного тела", tc.line)
+			defer func() { _ = resp.Body.Close() }()
+			assert.Equalf(t, tc.status, resp.StatusCode, "%s: код ответа — тот же, что без тела", tc.line)
+			assert.Truef(t, resp.Close, "%s: соединение с недочитанным телом закрывается", tc.line)
+		})
+	}
+}
