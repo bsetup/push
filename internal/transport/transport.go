@@ -95,33 +95,6 @@ type Options struct {
 	ReadBodyTimeout time.Duration
 }
 
-// Counters — счётчики процесса глазами транспорта (docs/compatibility.md §9.2).
-// Живые соединения считает он, а не реестр соединений: транспорт у соединения
-// знает только транспорт, и протаскивать этот признак через ядро в hub
-// пришлось бы ради единственного счётчика. Интерфейс объявлен здесь, у
-// потребителя (NFR-08); ведёт счётчики internal/stats.
-type Counters interface {
-	// Request считает команду по имени: incomingMessages, channelStats,
-	// serverStats.
-	Request(command string)
-
-	WebSocketOpened()
-	WebSocketClosed()
-	PollingOpened()
-	PollingClosed()
-}
-
-// nopCounters — счётчики процесса, которых нет: транспорт собирается и без
-// статистики, а разыменование nil на каждом соединении стоило бы дороже
-// пустого вызова.
-type nopCounters struct{}
-
-func (nopCounters) Request(string)   {}
-func (nopCounters) WebSocketOpened() {}
-func (nopCounters) WebSocketClosed() {}
-func (nopCounters) PollingOpened()   {}
-func (nopCounters) PollingClosed()   {}
-
 // Server — собранный транспорт процесса. Обработчик слушателя выдаётся
 // отдельно на каждый набор маршрутов: один процесс поднимает произвольное число
 // слушателей, и у каждого свой набор (FR-46).
