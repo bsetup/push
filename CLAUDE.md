@@ -174,3 +174,4 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 | Реестр зависимостей с обоснованием | [docs/dependencies.md](docs/dependencies.md) |
 | Порядок работ | [docs/plans/00-roadmap.md](docs/plans/00-roadmap.md) |
 | Принятые решения | [docs/adr/](docs/adr/README.md) |
+| Программа скиллов: волны, реестр, чек-листы | [docs/plans/04-skills.md](docs/plans/04-skills.md) |
