@@ -425,18 +425,9 @@ func TestCollectGarbageDoesNotBlockPublishers(t *testing.T) {
 				}
 				go func() { results <- storestress.Probe(probe, "portal", stop, ref) }()
 			}
-			blocked := make(chan int, 1)
+			blocked := make(chan sampled, 1)
 			go func() {
-				worst := 0
-				for {
-					worst = max(worst, locks.blockedByGC(t, db, app))
-					select {
-					case <-stop:
-						blocked <- worst
-						return
-					case <-time.After(5 * time.Millisecond): // выборка, а не ожидание события
-					}
-				}
+				blocked <- sample(stop, 5*time.Millisecond, func() (int, error) { return locks.blockedByGC(db, app) })
 			}()
 			gcStart := time.Now()
 			removed, err := st.CollectGarbage(context.Background())
@@ -452,7 +443,9 @@ func TestCollectGarbageDoesNotBlockPublishers(t *testing.T) {
 			t.Logf("%s: сборка мусора %s, худшая публикация %s", driver, gcTook, worst)
 			require.NoErrorf(t, err, "сборка мусора обязана проходить")
 			assert.Equalf(t, n/2, removed, "сборщик обязан удалить ровно протухшую половину истории")
-			assert.Zerof(t, <-blocked, "%s: публикации ждали блокировок сборщика мусора", driver)
+			waits := <-blocked
+			require.NoErrorf(t, waits.err, "%s: ожидания блокировок обязаны читаться", driver)
+			assert.Zerof(t, waits.worst, "%s: публикации ждали блокировок сборщика мусора", driver)
 		})
 	}
 }
@@ -567,19 +560,8 @@ func TestLockedCounterNeitherPilesServerConnectionsNorOutlivesOpTimeout(t *testi
 			unlock := lockCounterRow(t, driver, probe, "hot")
 
 			stop := make(chan struct{})
-			peak := make(chan int, 1)
-			go func() {
-				worst := 0
-				for {
-					worst = max(worst, probe.count(t))
-					select {
-					case <-stop:
-						peak <- worst
-						return
-					case <-time.After(20 * time.Millisecond): // выборка, а не ожидание события
-					}
-				}
-			}()
+			peak := make(chan sampled, 1)
+			go func() { peak <- sample(stop, 20*time.Millisecond, probe.count) }()
 
 			var (
 				failed  atomic.Int64
@@ -612,7 +594,9 @@ func TestLockedCounterNeitherPilesServerConnectionsNorOutlivesOpTimeout(t *testi
 				wg.Wait()
 			}
 			close(stop)
-			worst := <-peak
+			sampledPeak := <-peak
+			require.NoErrorf(t, sampledPeak.err, "%s: число соединений на сервере обязано читаться", driver)
+			worst := sampledPeak.worst
 			t.Logf("%s: отказов %d, самый долгий %s, соединений на сервере в пике %d",
 				driver, failed.Load(), time.Duration(slowest.Load()), worst)
 
@@ -635,7 +619,13 @@ func TestLockedCounterNeitherPilesServerConnectionsNorOutlivesOpTimeout(t *testi
 				// 150 соединений и 50 секунд).
 				assert.LessOrEqualf(t, worst, 2*maxConns,
 					"%s: соединений процесса на сервере СУБД стало %d при max_open_conns = %d", driver, worst, maxConns)
-				assert.Eventuallyf(t, func() bool { return probe.count(t) <= maxConns }, opTimeout, 50*time.Millisecond,
+				assert.EventuallyWithTf(t, func(c *assert.CollectT) {
+					n, err := probe.count()
+					if !assert.NoErrorf(c, err, "число соединений на сервере обязано читаться") {
+						return
+					}
+					assert.LessOrEqualf(c, n, maxConns, "соединений процесса на сервере СУБД")
+				}, opTimeout, 50*time.Millisecond,
 					"%s: висящие серверные потоки обязаны уходить за срок ожидания блокировки", driver)
 			}
 			unlock()
@@ -714,16 +704,43 @@ func serverConnections(t *testing.T, driver, dsn string) connProbe {
 	}
 }
 
-func (p connProbe) count(t *testing.T) int {
-	t.Helper()
+// count — соединения хранилища на сервере. Зовут его горутина выборки и
+// условие Eventually, а не горутина теста, поэтому ошибка отдаётся
+// вызывающему, а не останавливает тест (sample).
+func (p connProbe) count() (int, error) {
 	query := `SELECT count(*) FROM pg_stat_activity WHERE application_name = $1`
 	if p.driver == DriverMySQL {
 		query = `SELECT count(*) FROM information_schema.PROCESSLIST WHERE DB = ?`
 	}
 	var n int
-	require.NoErrorf(t, p.admin.QueryRowContext(context.Background(), query, p.name).Scan(&n),
-		"число соединений на сервере обязано читаться")
-	return n
+	err := p.admin.QueryRowContext(context.Background(), query, p.name).Scan(&n)
+	return n, err
+}
+
+// sampled — наибольшее значение выборки и первая ошибка чтения.
+type sampled struct {
+	worst int
+	err   error
+}
+
+// sample опрашивает f с паузой every, пока не закрыт stop, и отдаёт
+// наибольшее значение и первую ошибку. Горутина выборки — не горутина теста:
+// require в ней звал бы FailNow, а тот завершил бы горутину, не отправив
+// результата, и тест висел бы на его ожидании.
+func sample(stop <-chan struct{}, every time.Duration, f func() (int, error)) sampled {
+	var s sampled
+	for {
+		n, err := f()
+		if err != nil && s.err == nil {
+			s.err = err
+		}
+		s.worst = max(s.worst, n)
+		select {
+		case <-stop:
+			return s
+		case <-time.After(every): // выборка, а не ожидание события
+		}
+	}
 }
 
 // lockCounterRow держит строку счётчика арендатора заблокированной открытой

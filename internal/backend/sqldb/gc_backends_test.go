@@ -92,7 +92,13 @@ func TestOpenGCTransactionBlocksNoPublisher(t *testing.T) {
 					_, err := storestress.Publish(context.Background(), patient, "portal", "в удаляемый", 3600, *dropped)
 					published <- err
 				}()
-				require.Eventuallyf(t, func() bool { return locks.waits(t) == 1 }, 5*time.Second, 10*time.Millisecond,
+				require.EventuallyWithTf(t, func(c *assert.CollectT) {
+					n, err := locks.waiting()
+					if !assert.NoErrorf(c, err, "ожидания блокировок обязаны читаться") {
+						return
+					}
+					assert.Equalf(c, 1, n, "ожидающих блокировок")
+				}, 5*time.Second, 10*time.Millisecond,
 					"%s: публикация в удаляемый канал обязана ждать строку реестра", driver)
 				select {
 				case err := <-published:
@@ -280,9 +286,19 @@ func (p *lockProbe) tag(t *testing.T, dsn, role string) string {
 	return tagged
 }
 
-// waits — сколько запросов блокировок теста сейчас ждут.
+// waits — сколько запросов блокировок теста сейчас ждут. Только для горутины
+// теста: require останавливает её через FailNow; из чужой горутины —
+// waiting.
 func (p *lockProbe) waits(t *testing.T) int {
 	t.Helper()
+	n, err := p.waiting()
+	require.NoErrorf(t, err, "ожидания блокировок обязаны читаться")
+	return n
+}
+
+// waiting — то же, что waits, с ошибкой вместо остановки теста: условие
+// Eventually исполняется в своей горутине.
+func (p *lockProbe) waiting() (int, error) {
 	var (
 		n   int
 		err error
@@ -297,17 +313,16 @@ func (p *lockProbe) waits(t *testing.T) int {
 			`SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
 			  WHERE NOT l.granted AND a.application_name = ANY($1)`, p.apps).Scan(&n)
 	}
-	require.NoErrorf(t, err, "ожидания блокировок обязаны читаться")
-	return n
+	return n, err
 }
 
 // blockedByGC — сколько ожиданий блокировок сейчас вызвал сборщик мусора. У
 // MySQL это ожидания на таблицах истории базы теста: строку счётчика сборщик
 // не трогает, а издатели одного арендатора ждут на ней друг друга. У
 // PostgreSQL ожидание строки видно как ожидание транзакции, без таблицы,
-// поэтому сборщик узнаётся по application_name своих соединений.
-func (p *lockProbe) blockedByGC(t *testing.T, db, app string) int {
-	t.Helper()
+// поэтому сборщик узнаётся по application_name своих соединений. Зовётся из
+// горутины выборки, поэтому отдаёт ошибку, а не останавливает тест.
+func (p *lockProbe) blockedByGC(db, app string) (int, error) {
 	var (
 		n   int
 		err error
@@ -324,8 +339,7 @@ func (p *lockProbe) blockedByGC(t *testing.T, db, app string) int {
 			   JOIN pg_stat_activity g ON g.pid = b.pid
 			  WHERE g.application_name = $1`, app).Scan(&n)
 	}
-	require.NoErrorf(t, err, "ожидания блокировок обязаны читаться")
-	return n
+	return n, err
 }
 
 // tagged — строка подключения, соединения которой узнаются на сервере: у
