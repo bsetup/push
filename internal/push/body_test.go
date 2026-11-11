@@ -1,6 +1,8 @@
 package push
 
 import (
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -115,4 +117,27 @@ func TestBodyCheckComesAfterChecksOfOriginal(t *testing.T) {
 			assert.NotErrorIsf(t, err, ErrBodyNotJSON, "тело проверяется после проверок оригинала: %v", err)
 		})
 	}
+}
+
+// Проверка тела не копирует его: []byte(тело) для json.Valid компилятор
+// отдаёт без копии — функция срез не удерживает и не меняет (escape-анализ
+// Go 1.22+). Тело доходит до мегабайта (max_payload), и копия на каждое
+// сообщение, в том числе на текстовом /pub/ портала, стоила бы мегабайта на
+// публикацию (СК-208). Страж: правка, при которой компилятор начнёт копировать
+// (проверка, удерживающая или меняющая срез), видна здесь.
+func TestBodyCheckDoesNotCopyBody(t *testing.T) {
+	const size = 1 << 20
+	core := newCore(t, Options{})
+	req := request(t, Untrusted, batch(incoming(message(`"`+strings.Repeat("x", size)+`"`, 60, publicReceiver(t, chanPublic)))))
+	_, err := core.Prepare(req)
+	require.NoErrorf(t, err, "тело — одно JSON-значение и обязано приниматься")
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err = core.Prepare(req)
+	runtime.ReadMemStats(&after)
+
+	require.NoErrorf(t, err, "тело — одно JSON-значение и обязано приниматься")
+	assert.Lessf(t, after.TotalAlloc-before.TotalAlloc, uint64(size/4),
+		"проверка тела в %d КиБ выделила %d КиБ: тело копируется", size>>10, (after.TotalAlloc-before.TotalAlloc)>>10)
 }
