@@ -294,3 +294,11 @@ WebSocket это инверсии порядка, у long-polling — откат
 `TestLongPollOnShutdownBeyondGraceKeepsReadCursor`,
 `TestConnectionHandsOutArrivedMessageOnlyWhileRegistered`,
 `TestConnectionArrivedAfterEvictionIsTooManyConnections`.
+
+**2026-11-11, программа скиллов (СК-162).** Край «остановка, наступившая, когда опрос без курсора уже
+читает курсор по таймауту или ждёт партии, — ответ `4011` без курсора» из списка «вне гарантии» выше
+закрыт: отказ чтения, случившийся из-за остановки, ведёт туда же, куда опрос, отменённый остановкой до
+чтения, — курсор перечитывается на отвязанном контексте со сроком `lastIDGrace`, пришедшее за ожидание
+сообщение отдаётся им самим, не дождавшись партии — прочитанный `mid`. Отказ `4011` на таймауте
+остаётся только за настоящим отказом чтения и за клиентом, ушедшим посреди него. Тест —
+`internal/transport.TestLongPollShutdownDuringTimeoutReadIsNot4011`.
