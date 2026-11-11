@@ -30,9 +30,13 @@ func (w *wsSession) read(ctx context.Context) {
 			if errors.Is(err, websocket.ErrMessageTooBig) {
 				// Кадр клиента сверх max_payload: библиотека уже закрыла
 				// соединение кодом 1009. Это отказ клиента, видимый
-				// эксплуатанту, — warn и счётчик, а не debug (П6-15).
+				// эксплуатанту, — warn и счётчик, а не debug (П6-15). Клиент
+				// с подписью своего канала повторяет его по кругу —
+				// переподключение и кадр, — поэтому журнал получает одну
+				// запись на окно по арендатору, метрика — каждый отказ (СК-209).
 				w.srv.metrics.WebSocketFailed(wsOpTooBig)
-				w.rq.log.Warn("кадр клиента больше предела: соединение закрыто кодом 1009",
+				w.srv.repeats.Log(ctx, w.rq.log, slog.LevelWarn, "frame-too-big/"+w.rq.tenant.ID,
+					"кадр клиента больше предела: соединение закрыто кодом 1009",
 					slog.Int("limit", w.srv.core.MaxPayload(w.rq.tenant)))
 				return
 			}
