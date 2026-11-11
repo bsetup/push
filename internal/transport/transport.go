@@ -93,6 +93,14 @@ type Options struct {
 	// ReadBodyTimeout — server.read_body_timeout: срок чтения тела запроса
 	// (П3-07). Ноль означает умолчание конфигурации — 30 секунд.
 	ReadBodyTimeout time.Duration
+
+	// MaxConnections и MaxConnectionsPerAddr — limits.max_connections и
+	// limits.max_connections_per_addr: места соединений подписки на процесс и
+	// на адрес клиента (ADR-0056). Ноль — без предела. Их транспорт читает
+	// сам, а не спрашивает у ядра: места считаются на процесс, не на
+	// арендатора, и ядро соединения до подписки не видит.
+	MaxConnections        int
+	MaxConnectionsPerAddr int
 }
 
 // Server — собранный транспорт процесса. Обработчик слушателя выдаётся
@@ -115,6 +123,9 @@ type Server struct {
 	// pongRenewal — срок продления меток незапрошенным pong (ADR-0055); поле,
 	// а не константа, — шов теста, как и acceptPause.
 	pongRenewal time.Duration
+
+	// slots — места соединений подписки (ADR-0056).
+	slots *slots
 
 	// sessions — живые WebSocket-сессии процесса. Считаются отдельно от
 	// запросов: http.Server.Shutdown перехваченного соединения не видит вовсе
@@ -149,6 +160,7 @@ func New(o Options) (*Server, error) {
 
 	s := &Server{
 		sessions:       newSessions(),
+		slots:          newSlots(o.MaxConnections, o.MaxConnectionsPerAddr),
 		repeats:        logrepeat.New(logrepeat.DefaultWindow, nil),
 		core:           o.Core,
 		tenants:        o.Tenants,
@@ -220,9 +232,11 @@ func (s *Server) Handler(routes []string) (http.Handler, error) {
 		case config.RouteSub:
 			// Точная запись апгрейда идёт первой: обычный GET на тот же путь
 			// она пропускает дальше, в префиксные записи маршрута (FR-15).
-			rt.addUpgrade(s.paths.SubWS, s.route(specWS, s.handleWebSocket))
-			rt.add(s.paths.Sub, s.route(specSub, s.handleSubscribe), http.MethodGet, http.MethodOptions)
-			rt.add(s.paths.SubWS, s.route(specSub, s.handleSubscribe), http.MethodGet, http.MethodOptions)
+			// Подписка обоих транспортов держит место соединения (ADR-0056).
+			poll := s.route(specSub, s.held(TransportPolling, s.handleSubscribe))
+			rt.addUpgrade(s.paths.SubWS, s.route(specWS, s.held(TransportWebSocket, s.handleWebSocket)))
+			rt.add(s.paths.Sub, poll, http.MethodGet, http.MethodOptions)
+			rt.add(s.paths.SubWS, poll, http.MethodGet, http.MethodOptions)
 		case config.RoutePub:
 			// POST — публикация, GET — статистика присутствия каналов
 			// (docs/compatibility.md §1.4, FR-52). Обработчики разные, поэтому и

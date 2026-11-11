@@ -27,6 +27,8 @@ func TestMetricLabelValuesAgreeAcrossPackages(t *testing.T) {
 		{stats.InputTextFrame, transport.InputTextFrame},
 		{stats.InputNoPublicChannel, transport.InputNoPublicChannel},
 		{stats.InputCursor, transport.InputCursor},
+		{stats.LimitProcess, transport.LimitProcess},
+		{stats.LimitAddr, transport.LimitAddr},
 	} {
 		assert.Equalf(t, pair.inStats, pair.inTransport,
 			"метка %q обязана совпадать в stats и transport", pair.inStats)

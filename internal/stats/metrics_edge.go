@@ -65,6 +65,11 @@ func (m *Metrics) ConnectionEvicted() { m.evicted.Inc() }
 // присутствия: пришли раньше срока продления (ADR-0055).
 func (m *Metrics) PongSkipped() { m.pongSkipped.Inc() }
 
+// ConnectionRefused считает подписки, отвергнутые пределом соединений
+// процесса или адреса клиента (ADR-0056): запись об этом прореживается по
+// пределу, а счётчик видит каждый отказ.
+func (m *Metrics) ConnectionRefused(limit string) { m.connRefused.WithLabelValues(limit).Inc() }
+
 // WebSocketFailed считает отказы WebSocket-соединения по операциям: апгрейд,
 // запись кадра, отправка кадра закрытия, сборка ответа.
 func (m *Metrics) WebSocketFailed(op string) { m.websocketErrs.WithLabelValues(op).Inc() }

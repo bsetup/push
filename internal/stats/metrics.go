@@ -41,6 +41,14 @@ const (
 	InputCursor          = "cursor"
 )
 
+// Значения метки limit у bsetup_push_connections_refused_total: какой предел
+// соединений подписки отверг подключение — процесса или адреса клиента
+// (ADR-0056).
+const (
+	LimitProcess = "process"
+	LimitAddr    = "addr"
+)
+
 // Значения метки driver: три порта и источник арендаторов. Последний портом не
 // является, но отказывает так же молча, как и они (NFR-13).
 const (
@@ -83,6 +91,7 @@ type Metrics struct {
 	inputReject   *prometheus.CounterVec
 	evicted       prometheus.Counter
 	pongSkipped   prometheus.Counter
+	connRefused   *prometheus.CounterVec
 }
 
 // NewMetrics собирает реестр процесса. Реестр собственный, а не
@@ -173,12 +182,17 @@ func NewMetrics() *Metrics {
 			Name: "bsetup_push_websocket_pongs_skipped_total",
 			Help: "Незапрошенные pong WebSocket, пришедшие раньше срока продления меток присутствия (ADR-0055).",
 		}),
+		connRefused: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "bsetup_push_connections_refused_total",
+			Help: "Подписки, отвергнутые пределом одновременных соединений (4029), по пределу: процесс или адрес (ADR-0056).",
+		}, []string{"limit"}),
 	}
 
 	m.registry.MustRegister(
 		m.connections, m.published, m.publishQueue, m.busQueue, m.catchUpTrim, m.delivered, m.storeOp, m.overflow,
 		m.busBreaks, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
 		m.targetReject, m.unparsable, m.websocketErrs, m.pubRefused, m.inputReject, m.evicted, m.pongSkipped,
+		m.connRefused,
 		// Горутины, память и файловые дескрипторы процесса. Свой реестр их не
 		// отдаёт, пока коллекторы не заведены явно, а держателю десяти тысяч
 		// соединений (NFR-23) они нужнее прикладных счётчиков.
@@ -219,6 +233,9 @@ func (m *Metrics) declareKnownLabels() {
 	}
 	m.evicted.Add(0)
 	m.pongSkipped.Add(0)
+	for _, limit := range []string{LimitProcess, LimitAddr} {
+		m.connRefused.WithLabelValues(limit)
+	}
 }
 
 // Handler — обработчик /metrics. Реестр наружу не отдаётся: единственное, что с

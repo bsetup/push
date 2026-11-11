@@ -78,6 +78,10 @@ type Metrics interface {
 	// незапрошенный и раньше срока продления (ADR-0055). Это не отказ —
 	// RFC 6455 такие pong допускает, — поэтому записи в журнале нет.
 	PongSkipped()
+
+	// ConnectionRefused считает подписку, отвергнутую пределом соединений
+	// (4029), по пределу — LimitProcess или LimitAddr (ADR-0056).
+	ConnectionRefused(limit string)
 }
 
 // nopMetrics — метрики, которых нет: транспорт собирается и без них, а
@@ -94,3 +98,4 @@ func (nopMetrics) WebSocketFailed(string)         {}
 func (nopMetrics) PublicationRefused(string, int) {}
 func (nopMetrics) ClientInputRejected(string)     {}
 func (nopMetrics) PongSkipped()                   {}
+func (nopMetrics) ConnectionRefused(string)       {}

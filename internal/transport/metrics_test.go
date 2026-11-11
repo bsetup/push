@@ -26,6 +26,21 @@ type metricsSpy struct {
 	refused    []refusal
 	input      []string
 	pongs      int
+	slots      []string
+}
+
+func (m *metricsSpy) ConnectionRefused(limit string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.slots = append(m.slots, limit)
+}
+
+// connectionRefusals — отказы в месте соединения по пределам, в порядке
+// событий (ADR-0056).
+func (m *metricsSpy) connectionRefusals() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.slots...)
 }
 
 func (m *metricsSpy) PongSkipped() {
