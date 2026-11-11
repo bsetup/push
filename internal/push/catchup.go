@@ -86,7 +86,7 @@ func (c *Core) catchUp(ctx context.Context, tenantID string, refs []channel.Ref,
 // Предел списка сам по себе не причина: ровно catchUpLimit сообщений
 // собраны целиком, причина — только оставшееся за ним в буфере.
 func incomplete(conn *hub.Conn, more bool) string {
-	switch conn.Reason() {
+	switch conn.Reason() { //nolint:exhaustive // СК-206: остальные причины (активно, снято, пересинхронизация) живое не обрывают — это и значит «не по этой причине», дальше работает предел списка
 	case hub.ReasonEvicted:
 		return CatchUpEvicted
 	case hub.ReasonOverflow:

@@ -49,23 +49,27 @@ func buildArchive(t *testing.T, binaries map[string]string) string {
 
 	var platforms []descriptor
 	for _, arch := range []string{"amd64", "arm64"} {
-		cfg, _ := json.Marshal(map[string]any{"architecture": arch, "os": "linux", "config": map[string]any{
+		cfg, err := json.Marshal(map[string]any{"architecture": arch, "os": "linux", "config": map[string]any{
 			"Labels": map[string]string{"org.opencontainers.image.version": "1.0.0-rc.1", "org.opencontainers.image.revision": "abc"},
 		}})
+		require.NoErrorf(t, err, "конфиг образа обязан кодироваться")
 		layer := a.put(layerWith(t, map[string]string{"usr/bin/bsetup-pushd": binaries[arch], "etc/x": "y"}))
 		layer.MediaType = "application/vnd.oci.image.layer.v1.tar+gzip"
 		config := a.put(cfg)
 		config.MediaType = "application/vnd.oci.image.config.v1+json"
-		man, _ := json.Marshal(manifest{SchemaVersion: 2, MediaType: mediaManifest, Config: config, Layers: []descriptor{layer}})
+		man, err := json.Marshal(manifest{SchemaVersion: 2, MediaType: mediaManifest, Config: config, Layers: []descriptor{layer}})
+		require.NoErrorf(t, err, "манифест образа обязан кодироваться")
 		d := a.put(man)
 		d.MediaType = mediaManifest
 		d.Platform = &platform{OS: "linux", Architecture: arch}
 		platforms = append(platforms, d)
 	}
-	nested, _ := json.Marshal(index{SchemaVersion: 2, MediaType: mediaIndex, Manifests: platforms})
+	nested, err := json.Marshal(index{SchemaVersion: 2, MediaType: mediaIndex, Manifests: platforms})
+	require.NoErrorf(t, err, "вложенный индекс обязан кодироваться")
 	top := a.put(nested)
 	top.MediaType = mediaIndex
-	root, _ := json.Marshal(index{SchemaVersion: 2, MediaType: mediaIndex, Manifests: []descriptor{top}})
+	root, err := json.Marshal(index{SchemaVersion: 2, MediaType: mediaIndex, Manifests: []descriptor{top}})
+	require.NoErrorf(t, err, "корневой индекс обязан кодироваться")
 
 	path := filepath.Join(t.TempDir(), "oci.tar")
 	f, err := os.Create(path)

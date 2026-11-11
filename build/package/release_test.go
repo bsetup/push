@@ -1,6 +1,7 @@
 package packaging
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,7 +80,8 @@ func releaseVersion(t *testing.T, dir string, env ...string) (string, error) {
 	cmd.Dir = dir
 	cmd.Env = append(gitEnv(t), env...)
 	out, err := cmd.Output()
-	if exit, ok := err.(*exec.ExitError); ok {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
 		return string(exit.Stderr), err
 	}
 	return strings.TrimSpace(string(out)), err

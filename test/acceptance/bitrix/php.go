@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha1" //nolint:gosec // G505: HMAC-SHA1 — алгоритм подписи протокола Bitrix (FR-04)
 	"encoding/hex"
@@ -42,13 +43,35 @@ type event struct {
 	text string
 }
 
+// eventBody — тело события hit. Поля идут по алфавиту ключей, как их выдавало
+// кодирование map[string]any, а типы без any делают отказ кодирования невозможным.
+type eventBody struct {
+	Command  string      `json:"command"`
+	Extra    eventExtra  `json:"extra"`
+	ModuleID string      `json:"module_id"`
+	Params   eventParams `json:"params"`
+}
+
+type eventParams struct {
+	ID string `json:"id"`
+}
+
+type eventExtra struct {
+	RevisionWeb    int   `json:"revision_web"`
+	ServerTimeUnix int64 `json:"server_time_unix"`
+}
+
 func newEvent(channels []string, id string, expiry uint32) event {
-	b, _ := json.Marshal(map[string]any{
-		"module_id": "accept",
-		"command":   "hit",
-		"params":    map[string]string{"id": id},
-		"extra":     map[string]any{"server_time_unix": time.Now().Unix(), "revision_web": 19},
+	b, err := json.Marshal(eventBody{
+		Command:  "hit",
+		Extra:    eventExtra{RevisionWeb: 19, ServerTimeUnix: time.Now().Unix()},
+		ModuleID: "accept",
+		Params:   eventParams{ID: id},
 	})
+	if err != nil {
+		// Типы тела — строки и числа, кодирование не отказывает; отказ означал бы ошибку в самом харнессе.
+		panic("тело события hit не кодируется: " + err.Error())
+	}
 	return event{channels: channels, id: id, expiry: expiry, text: string(b)}
 }
 
@@ -206,7 +229,7 @@ func (p *php) online(channels []string) (map[string]bool, error) {
 }
 
 func (p *php) post(target string, body []byte, header http.Header) (int, []byte, error) {
-	req, err := http.NewRequest(http.MethodPost, target, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, err
 	}

@@ -117,7 +117,7 @@ func TestRunRefusesNewRequestsWhileFinishingStartedOnes(t *testing.T) {
 	client := testClient(t)
 	poll := make(chan answer, 1)
 	go func() {
-		resp, err := client.Get("http://" + address + "/bitrix/sub/?CHANNEL_ID=" + parkedChannel) //nolint:noctx // запрос обязан пережить контекст теста
+		resp, err := client.Get("http://" + address + "/bitrix/sub/?CHANNEL_ID=" + parkedChannel)
 		if err != nil {
 			poll <- answer{}
 			return
@@ -137,7 +137,7 @@ func TestRunRefusesNewRequestsWhileFinishingStartedOnes(t *testing.T) {
 	// Пока идёт пауза shutdown_delay, слушатель уже закрыт: новое соединение
 	// не устанавливается вовсе.
 	require.Eventuallyf(t, func() bool {
-		resp, err := client.Get("http://" + address + "/bitrix/sub/") //nolint:noctx // тесту нужен именно отказ соединения
+		resp, err := client.Get("http://" + address + "/bitrix/sub/")
 		if err != nil {
 			return true
 		}

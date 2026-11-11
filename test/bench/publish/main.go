@@ -81,7 +81,7 @@ func main() {
 			defer wg.Done()
 			cl := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 1}}
 			for i := 0; time.Now().Before(deadline); i++ {
-				req, err := http.NewRequest(http.MethodPost,
+				req, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
 					*base+"/bitrix/pub/?CHANNEL_ID="+channelOf((g*7919+i)%channels),
 					strings.NewReader(`{"module_id":"x","command":"y","params":{}}`))
 				if err != nil {

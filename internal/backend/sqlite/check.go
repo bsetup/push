@@ -81,7 +81,7 @@ func prepare(ctx context.Context, db *sql.DB, dsn string, check integrity) error
 		info, err := os.Stat(path)
 		if err != nil || info.Size() > quickCheckLimit {
 			// Размер неизвестен или велик: проверка — по флагу.
-			return nil
+			return nil //nolint:nilerr // СК-346: неизвестный размер приравнен к большому файлу; отказ старта из-за невозможности оценить цену проверки хуже её пропуска
 		}
 	}
 	if err := quickCheck(ctx, db); err != nil {

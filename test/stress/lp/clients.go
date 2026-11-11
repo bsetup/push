@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"log"
 	"net/http"
@@ -39,7 +40,11 @@ func (p *poller) poll(cursor string) answer {
 	if cursor != "" {
 		u += "&mid=" + cursor
 	}
-	res, err := p.client.Get(u)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, u, nil)
+	if err != nil {
+		log.Fatalf("запрос опроса: %v", err)
+	}
+	res, err := p.client.Do(req)
 	if err != nil {
 		log.Fatalf("опрос: %v", err)
 	}
@@ -132,7 +137,7 @@ func newPublisher(c config, channels ...string) *publisher {
 func (p *publisher) post(body string) {
 	url := p.urls[p.next%len(p.urls)]
 	p.next++
-	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, url, strings.NewReader(body))
 	if err != nil {
 		log.Fatalf("запрос публикации: %v", err)
 	}

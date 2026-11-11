@@ -153,7 +153,13 @@ func batchOf(ch string, r, n int, expiry uint32) []byte {
 }
 
 func publish(base string, raw []byte) {
-	res, err := http.Post(base+"/bitrix/pub/?binaryMode=true", "application/octet-stream", bytes.NewReader(raw))
+	rq, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
+		base+"/bitrix/pub/?binaryMode=true", bytes.NewReader(raw))
+	if err != nil {
+		log.Fatalf("запрос публикации: %v", err)
+	}
+	rq.Header.Set("Content-Type", "application/octet-stream")
+	res, err := http.DefaultClient.Do(rq)
 	if err != nil {
 		log.Fatalf("публикация: %v", err)
 	}
@@ -165,7 +171,7 @@ func publish(base string, raw []byte) {
 }
 
 func text(base, ch, body string, expiry uint) {
-	rq, err := http.NewRequest(http.MethodPost, base+"/bitrix/pub/?CHANNEL_ID="+ch, strings.NewReader(body))
+	rq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, base+"/bitrix/pub/?CHANNEL_ID="+ch, strings.NewReader(body))
 	if err != nil {
 		log.Fatalf("публикация: %v", err)
 	}

@@ -100,7 +100,11 @@ func (p *poller) poll() (int, []protocol.LegacyFrame, string) {
 	if p.cursor != "" {
 		u += "&mid=" + p.cursor
 	}
-	res, err := p.client.Get(u)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, u, nil)
+	if err != nil {
+		log.Fatalf("запрос опроса: %v", err)
+	}
+	res, err := p.client.Do(req)
 	if err != nil {
 		log.Fatalf("опрос: %v", err)
 	}

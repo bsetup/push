@@ -21,6 +21,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha1" //nolint:gosec // G505: HMAC-SHA1 — алгоритм подписи протокола Bitrix (FR-04)
 	"encoding/hex"
@@ -213,7 +214,7 @@ func (p *publisher) text(ch, body string) {
 }
 
 func (p *publisher) post(url string, body []byte, hdr map[string]string) {
-	rq, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+	rq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		log.Fatalf("публикация: %v", err)
 	}

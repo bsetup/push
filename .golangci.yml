@@ -29,8 +29,36 @@ linters:
     - revive
     - gosec
     - unparam
+    # Этап А (волна 5): корректность и ресурсы.
+    - errorlint
+    - nilerr
+    - copyloopvar
+    - durationcheck
+    - reassign
+    - rowserrcheck
+    - sqlclosecheck
+    - fatcontext
+    - bidichk
+    - asciicheck
+    - makezero
+    - errchkjson
+    - bodyclose
+    - noctx
+    - containedctx
+    - exhaustive
 
   settings:
+    errorlint:
+      # `fmt.Errorf("%w: …: %v", Sentinel, cause)` — образец проекта: причина
+      # под сентинелом намеренно текстом, а код отказа достаёт protocol.CodeOf
+      # (сперва errors.As по Coded, потом errors.Is по таблице). `%w: %w` код
+      # не меняет, а потребителя errors.Is(err, context.*) за такими ошибками
+      # нет. Проверка comparison и type assertion остаётся включённой.
+      errorf: false
+    exhaustive:
+      # switch с default считается исчерпывающим: default в проекте —
+      # осознанное «прочие» (HTTPStatus: прочие коды → 400), а не забытая ветка.
+      default-signifies-exhaustive: true
     errcheck:
       # Утверждение типа без проверки паникует: то, что не может быть иначе,
       # проверяется ради ясного отказа, а не паники. check-blank не включаем:
@@ -96,6 +124,13 @@ linters:
       - path: _test\.go
         linters:
           - unparam
+      # bodyclose и noctx в тестах: 76 ложных bodyclose (websocket.Dial, Hijack —
+      # тело не открывается) и десятки http.Get к httptest-серверам без контекста;
+      # в рабочем коде и харнессах оба линтера действуют.
+      - path: _test\.go
+        linters:
+          - bodyclose
+          - noctx
       # gosec в тестах: временные каталоги (t.TempDir), свои бинари и
       # фиктивные ключи — G101/G115/G204/G301/G304/G306 там шум (60 попаданий).
       # Остальные коды (G112, G202, G302 и прочее редкое) в тестах действуют.

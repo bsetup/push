@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -22,7 +23,11 @@ type sample struct {
 var scraper = &http.Client{Timeout: 10 * time.Second}
 
 func scrape(url string) (sample, error) {
-	res, err := scraper.Get(url)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
+	if err != nil {
+		return sample{}, err
+	}
+	res, err := scraper.Do(req)
 	if err != nil {
 		return sample{}, err
 	}

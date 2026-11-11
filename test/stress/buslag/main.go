@@ -101,7 +101,7 @@ func main() {
 			defer wg.Done()
 			c := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 1}}
 			for i := range *per {
-				rq, _ := http.NewRequest(http.MethodPost, *pub+"/bitrix/pub/?CHANNEL_ID="+ch, strings.NewReader(fmt.Sprintf(`"p%d-%d"`, p, i)))
+				rq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, *pub+"/bitrix/pub/?CHANNEL_ID="+ch, strings.NewReader(fmt.Sprintf(`"p%d-%d"`, p, i)))
 				rq.Header.Set("Message-Expiry", "3600")
 				res, err := c.Do(rq)
 				if err != nil {

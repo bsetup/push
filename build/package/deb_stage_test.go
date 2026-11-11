@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,7 +36,7 @@ func fakeELF(arch string) []byte {
 	header[16] = 2 // ET_EXEC
 	header[18] = elfMachine[arch]
 	header[20] = 1 // EV_CURRENT
-	return append(header, "метка теста раскладки\n"...)
+	return slices.Concat(header, []byte("метка теста раскладки\n"))
 }
 
 // stageArgs раскладывает дерево пакета скриптом сборки с заданным бинарём и

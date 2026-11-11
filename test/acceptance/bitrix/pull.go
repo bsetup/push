@@ -184,7 +184,11 @@ func (c *client) poll(stop <-chan struct{}) (bool, error) {
 			return opened, nil
 		default:
 		}
-		res, err := c.http.Get(c.path())
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, c.path(), nil)
+		if err != nil {
+			return opened, err
+		}
+		res, err := c.http.Do(req)
 		if err != nil {
 			return opened, err
 		}
