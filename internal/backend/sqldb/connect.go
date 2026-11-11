@@ -155,8 +155,9 @@ func mysqlPool(dsn string, p Pool) (*sql.DB, error) {
 // блокировкой (ADR-0040), а при REPEATABLE READ и SERIALIZABLE PostgreSQL
 // отвечает на UPDATE строки, изменённой соседней транзакцией после снимка, и
 // на вставку строки, заведённой соседом после снимка, отказом 40001 — партии
-// двух процессов одного арендатора отказывали бы почти все. Уровень,
-// заданный в строке подключения, как и сроки, не переопределяется.
+// двух процессов одного арендатора отказывали бы почти все. Уровень и срок,
+// заданные оператором — параметром строки подключения или строкой options
+// (в адресе либо PGOPTIONS), — не переопределяются (pgParamSet).
 func postgresPool(dsn string, p Pool) (*sql.DB, error) {
 	target, err := postgresDSN(dsn)
 	if err != nil {
@@ -172,10 +173,10 @@ func postgresPool(dsn string, p Pool) (*sql.DB, error) {
 	if cfg.ConnectTimeout == 0 {
 		cfg.ConnectTimeout = p.OpTimeout
 	}
-	if _, set := cfg.RuntimeParams["lock_timeout"]; !set {
+	if !pgParamSet(cfg.RuntimeParams, "lock_timeout") {
 		cfg.RuntimeParams["lock_timeout"] = strconv.FormatInt(max(1, p.lockWait().Milliseconds()), 10)
 	}
-	if _, set := cfg.RuntimeParams["default_transaction_isolation"]; !set {
+	if !pgParamSet(cfg.RuntimeParams, "default_transaction_isolation") {
 		cfg.RuntimeParams["default_transaction_isolation"] = "read committed"
 	}
 	return stdlib.OpenDB(*cfg), nil

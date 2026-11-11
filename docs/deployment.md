@@ -583,6 +583,22 @@ Redis стоит внутри того же доверенного периме�
 простаивает оно или нет: после переключения СУБД по DNS процесс уходит со старого сервера сам, без
 перезапуска.
 
+**PgBouncer.** Драйвер `postgres` передаёт в стартовом пакете два параметра сессии — `lock_timeout`
+и `default_transaction_isolation` (`configuration.md` §5), а PgBouncer по умолчанию отвергает
+незнакомые стартовые параметры (`unsupported startup parameter`), и соединение не открывается.
+Оба перечисляются в `ignore_startup_parameters` PgBouncer, а их значения задаются на сервере для
+роли процесса: отброшенный PgBouncer параметр до PostgreSQL не доходит.
+
+```sql
+ALTER ROLE bspush SET default_transaction_isolation = 'read committed';
+ALTER ROLE bspush SET lock_timeout = '4s';  -- на пятую часть короче op_timeout
+```
+
+Без `read committed` партии нескольких процессов одного арендатора отказывают ошибкой
+сериализации (`40001`), если умолчание базы или роли строже. Параметр, заданный оператором в
+строке подключения или строкой `options` (в адресе либо `PGOPTIONS`), драйвер своим умолчанием не
+перекрывает.
+
 ## 3. Docker
 
 ### 3.1. Образ
