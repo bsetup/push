@@ -3,6 +3,7 @@
 package redis
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 	"time"
@@ -93,7 +94,7 @@ func TestCommitBrokenMidScriptBurnsIDsAndRetryKeepsOrder(t *testing.T) {
 		assert.Falsef(t, seen[string(m.GetId())], "mid %x в истории дважды", m.GetId())
 		seen[string(m.GetId())] = true
 		if i > 0 {
-			assert.Positivef(t, strings.Compare(string(m.GetId()), string(got[i-1].GetId())), "история идёт по возрастанию mid")
+			assert.Positivef(t, bytes.Compare(m.GetId(), got[i-1].GetId()), "история идёт по возрастанию mid")
 		}
 	}
 	assert.Equalf(t, []string{"a", "a", "b", "c"}, history,

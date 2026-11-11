@@ -164,5 +164,4 @@ func TestSmokeVectorsAgainstBinary(t *testing.T) {
 			assert.Equalf(t, tt.upgrade, strings.Contains(head, "101"), "%s → %q", tt.path, head)
 		}
 	})
-
 }

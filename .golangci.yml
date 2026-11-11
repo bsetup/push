@@ -52,6 +52,14 @@ linters:
     - usetesting
     - tparallel
     - testifylint
+    # Этап В (волна 5): стиль и современность.
+    - unconvert
+    - usestdlibvars
+    - exptostd
+    - mirror
+    - whitespace
+    - predeclared
+    - errname
 
   settings:
     testifylint:
