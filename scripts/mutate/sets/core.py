@@ -20,7 +20,7 @@ add('C08-public-receiver-unprefixed', 'channel', [[C+'schemes.go', '[]byte("publ
 add('C09-diagnostic-nil-match-panics', 'channel', [[C+'parse.go', 'if m == nil || m[3] == "" {', 'if m == nil && m[3] == "" {']])
 add('C10-sig-from-testkey-only-when-main-fails-removed', 'channel', [[C+'verify.go', '	if hmac.Equal(v.digest(data), want) {\n		return true\n	}', '']])
 P = 'internal/push/'
-add('P01-untrusted-private-allowed', 'push', [[P+'validate.go', '			if item.GetIsPrivate() {\n				return nil, fmt.Errorf("%w: канал %s", ErrPrivateChannelNotAllowed, channelText(item.GetId()))\n			}\n', '']])
+add('P01-untrusted-private-allowed', 'push', [[P+'validate.go', '			if item.GetIsPrivate() {\n				return nil, fmt.Errorf("%w: элемент %d списка каналов", ErrPrivateChannelNotAllowed, i+1)\n			}\n', '']])
 add('P02-stats-channels-not-counted', 'push', [[P+'validate.go', '			channels += len(refs)\n', '']])
 add('P03-tenant-channels-limit-ignored', 'push', [[P+'core.go', 'if l.MaxChannelsPerRequest <= 0 {', 'if true {']])
 add('P04-tenant-ttl-ignored', 'push', [[P+'core.go', 'if l.MessageTTL <= 0 {', 'if true {']])
@@ -38,7 +38,7 @@ add('P15-subscription-repeats-kept', 'push', [[P+'subscribe.go', '	refs := uniqu
 # Шаг 24: порядок проверок батча как у оригинала (П2-04) и нулевой курсор (П2-07).
 add('P16-message-count-after-receivers', 'push', [[P+'validate.go', '			if messages > limits.MaxMessagesPerRequest {\n				return nil, fmt.Errorf("%w: больше %d за один запрос", ErrTooManyMessages, limits.MaxMessagesPerRequest)\n			}\n			for _, m := range msgs {', '			for _, m := range msgs {'], [P+'validate.go', '				cmd.messages = append(cmd.messages, outgoing{src: m, rcpt: rcpt})\n			}', '				cmd.messages = append(cmd.messages, outgoing{src: m, rcpt: rcpt})\n			}\n			if messages > limits.MaxMessagesPerRequest {\n				return nil, fmt.Errorf("%w: больше %d за один запрос", ErrTooManyMessages, limits.MaxMessagesPerRequest)\n			}']])
 add('P17-empty-command-is-4015-like', 'push', [[P+'validate.go', 'return nil, fmt.Errorf("%w: oneof command не заполнен", ErrWrongRequestData)', 'return nil, fmt.Errorf("%w: oneof command не заполнен", ErrCommandNotAllowed)']])
-add('P18-untrusted-length-first', 'push', [[P+'validate.go', '	for _, item := range list {\n		if req.Trust == Untrusted {', '	for _, item := range list {\n		if _, err := channel.IDFromBytes(item.GetId()); err != nil {\n			return nil, fmt.Errorf("%w: %v", ErrInvalidChannelID, err)\n		}\n		if req.Trust == Untrusted {']])
+add('P18-untrusted-length-first', 'push', [[P+'validate.go', '	for i, item := range list {\n		if req.Trust == Untrusted {', '	for i, item := range list {\n		if _, err := channel.IDFromBytes(item.GetId()); err != nil {\n			return nil, fmt.Errorf("%w: %v", ErrInvalidChannelID, err)\n		}\n		if req.Trust == Untrusted {']])
 add('P19-zero-cursor-reads-nothing', 'push', [[P+'subscribe.go', '	if req.Cursor != nil {\n		if err := c.catchUp(', '	if req.Cursor != nil && !req.Cursor.IsZero() {\n		if err := c.catchUp(']])
 # Финальная проверка: подписка дожидается партии, видимой в выборке (Ф-К1).
 add('P20-catchup-stops-before-partition', 'push', [[P+'catchup.go', '	if err == nil {\n		if werr := c.settle(ctx, tenantID); werr != nil {', '	if err == nil && false {\n		if werr := c.settle(ctx, tenantID); werr != nil {']])

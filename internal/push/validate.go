@@ -200,6 +200,12 @@ func batchChannelLimit(l config.Limits) int {
 // отдельности — у доверенного длина идентификатора (4019), у недоверенного
 // приватность (4020) и подпись (4021) (application.js:429-470).
 //
+// Отказ называет канал номером в списке, а не идентификатором: знание
+// приватного id равно праву читать канал (NFR-22), а текст отказа уходит в
+// журнал (debug общей точки отображения). Публичный id секретом не является,
+// но канал, который клиент назвал публичным, на деле может быть чужим
+// приватным, — и номер нужен обоим отказам одинаково (СК-29).
+//
 // Длина идентификатора у недоверенного проверяется последней, хотя оригинал
 // не проверяет её вовсе: канал с сошедшейся подписью и идентификатором не в
 // 16 байт он принял бы, а у нас его нечем представить — канал это ровно 16
@@ -214,13 +220,13 @@ func validateChannels[T channelSource](req PublishRequest, list []T, limit int) 
 	}
 
 	refs := make([]channel.Ref, 0, len(list))
-	for _, item := range list {
+	for i, item := range list {
 		if req.Trust == Untrusted {
 			if item.GetIsPrivate() {
-				return nil, fmt.Errorf("%w: канал %s", ErrPrivateChannelNotAllowed, channelText(item.GetId()))
+				return nil, fmt.Errorf("%w: элемент %d списка каналов", ErrPrivateChannelNotAllowed, i+1)
 			}
 			if !req.Tenant.Verifier().VerifyPublicReceiver(item.GetId(), item.GetSignature()) {
-				return nil, fmt.Errorf("%w: канал %s", ErrInvalidChannelSignature, channelText(item.GetId()))
+				return nil, fmt.Errorf("%w: элемент %d списка каналов", ErrInvalidChannelSignature, i+1)
 			}
 		}
 		id, err := channel.IDFromBytes(item.GetId())
@@ -230,16 +236,6 @@ func validateChannels[T channelSource](req PublishRequest, list []T, limit int) 
 		refs = append(refs, refOf(id, item.GetIsPrivate()))
 	}
 	return refs, nil
-}
-
-// channelText — идентификатор канала для текста отказа. Его присылает клиент, и
-// длина ничем не ограничена, кроме тела запроса: в ошибку и журнал идёт не
-// больше 16 байт в hex, дальше — «…».
-func channelText(id []byte) string {
-	if len(id) > len(channel.ID{}) {
-		return fmt.Sprintf("%x…", id[:len(channel.ID{})])
-	}
-	return fmt.Sprintf("%x", id)
 }
 
 // refOf — адрес канала так, как его понимают Store, Presence и hub: приватный
