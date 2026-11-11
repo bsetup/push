@@ -180,19 +180,24 @@ func TestTrustedRefusalIsLoggedAmidUntrustedRefusals(t *testing.T) {
 	}
 }
 
-// Издатели обоих классов наперегонки за стоящим конвейером: недоверенные не
-// поднимают очередь выше половины предела, портал добирает её до предела, и
-// всё принятое исполняется (гонки — под -race, NFR-02).
+// Издатели обоих классов наперегонки за стоящим конвейером, и недоверенных
+// вдесятеро больше: без квоты они заняли бы очередь почти целиком. С квотой
+// их принято не больше половины предела за вычетом первой группы портала,
+// публикации портала не отвергнуты ни одна, и всё принятое исполняется
+// (гонки — под -race, NFR-02).
 func TestConcurrentPublishersOfBothClassesKeepUntrustedWithinQuota(t *testing.T) {
 	const (
-		limit = 40
-		each  = 50
-		// Портал публикует больше, чем есть места, и добирает очередь до
-		// предела: за первой группой принимается ровно limit-1 групп.
-		refusals = 2*each - (limit - 1)
+		limit     = 40
+		untrusted = 100
+		trusted   = 10
+		// Первая группа — портала и уже стоит в очереди: недоверенной
+		// остаётся половина предела без неё.
+		quota = limit/2 - 1
 	)
 	store := newGatedNext(t)
-	core := newCore(t, Options{Store: store, QueueMessages: limit})
+	spy := &metricsSpy{}
+	core := newCore(t, Options{Store: store, Metrics: spy, QueueMessages: limit})
+	tenantID := testTenant(t).ID
 
 	first := runAsync(context.Background(), core, trustedBody(t, 10))
 	<-store.held
@@ -201,35 +206,46 @@ func TestConcurrentPublishersOfBothClassesKeepUntrustedWithinQuota(t *testing.T)
 		trust Trust
 		err   error
 	}
-	results := make(chan result, 2*each)
-	for range each {
-		for _, req := range []PublishRequest{untrustedBody(t, 10), trustedBody(t, 10)} {
-			go func() {
-				_, err := core.Publish(context.Background(), req)
-				results <- result{trust: req.Trust, err: err}
-			}()
+	results := make(chan result, untrusted+trusted)
+	publish := func(req PublishRequest) {
+		go func() {
+			_, err := core.Publish(context.Background(), req)
+			results <- result{trust: req.Trust, err: err}
+		}()
+	}
+	for i := range untrusted {
+		publish(untrustedBody(t, 10))
+		if i%(untrusted/trusted) == 0 {
+			publish(trustedBody(t, 10))
 		}
 	}
 
 	// Принятые ждут исполнения и не возвращаются, пока конвейер стоит:
-	// первые refusals исходов — это отказы.
+	// каждая публикация либо вернула отказ, либо стоит в очереди за первой.
 	refused := map[Trust]int{}
-	for i := range refusals {
+	settled := func() int { return refused[Untrusted] + refused[Trusted] + spy.queueDepth(tenantID) - 1 }
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	deadline := time.After(5 * time.Second)
+	for settled() < untrusted+trusted {
 		select {
 		case r := <-results:
 			require.ErrorIsf(t, r.err, ErrQueueFull, "за стоящим конвейером %s публикация может только отвергнуться", r.trust)
 			refused[r.trust]++
-		case <-time.After(2 * time.Second):
-			t.Fatalf("отвергнуто %d публикаций из %d: очередь приняла сверх предела", i, refusals)
+		case <-tick.C:
+		case <-deadline:
+			t.Fatalf("за пять секунд разошлись %d публикаций из %d", settled(), untrusted+trusted)
 		}
 	}
-	assert.LessOrEqualf(t, each-refused[Untrusted], limit/2,
-		"недоверенным принято не больше половины предела, отвергнуто %d из %d", refused[Untrusted], each)
+	accepted := untrusted - refused[Untrusted]
+	assert.LessOrEqualf(t, accepted, quota,
+		"недоверенным принято не больше половины предела за вычетом первой группы, отвергнуто %d из %d", refused[Untrusted], untrusted)
+	assert.Zerof(t, refused[Trusted], "публикациям портала место остаётся всегда: отвергнуто %d из %d", refused[Trusted], trusted)
 
 	store.open()
 	require.NoErrorf(t, outcome(t, first, 2*time.Second, "первая публикация не исполнилась"),
 		"первая публикация обязана исполниться")
-	for range limit - 1 {
+	for range accepted + trusted - refused[Trusted] {
 		select {
 		case r := <-results:
 			require.NoErrorf(t, r.err, "принятая %s публикация обязана исполниться", r.trust)
