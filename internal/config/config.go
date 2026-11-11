@@ -53,7 +53,10 @@ type Server struct {
 	// клиент присылает по байту, иначе держало бы обработчик без предела.
 	ReadBodyTimeout Duration `toml:"read_body_timeout"`
 	IdleTimeout     Duration `toml:"idle_timeout"`
-	MaxHeaderBytes  int      `toml:"max_header_bytes"`
+	// MaxHeaderBytes — предел строки запроса и заголовков (http.Server):
+	// он же — потолок цены разбора CHANNEL_ID, query и подпротоколов до
+	// проверки подписи (ADR-0037, ADR-0061).
+	MaxHeaderBytes int `toml:"max_header_bytes"`
 	// MaxBufferBytes — предел буфера писателя одного соединения в байтах
 	// (П7-03, ADR-0043): очередь, окно коалесцирования и кадр в записи.
 	MaxBufferBytes  int      `toml:"max_buffer_bytes"`
@@ -170,7 +173,7 @@ func defaults() Config {
 			ReadHeaderTimeout: Duration(5 * time.Second),
 			ReadBodyTimeout:   Duration(30 * time.Second),
 			IdleTimeout:       Duration(120 * time.Second),
-			MaxHeaderBytes:    1048576,
+			MaxHeaderBytes:    64 << 10,
 			MaxBufferBytes:    1048576,
 			ShutdownDelay:     Duration(5 * time.Second),
 			ShutdownTimeout:   Duration(30 * time.Second),

@@ -403,6 +403,11 @@ func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
 			// принимаемый трафик без решения эксплуатанта (ADR-0056).
 			assert.Zerof(t, cfg.Limits.MaxConnections, "пресет %s не ограничивает соединения процесса", name)
 			assert.Zerof(t, cfg.Limits.MaxConnectionsPerAddr, "пресет %s не ограничивает соединения адреса", name)
+			// Предел заголовков в поставке — умолчание схемы (ADR-0061):
+			// пресет, оставшийся на прежнем мегабайте, возвращал бы цену
+			// разбора, от которой умолчание ушло.
+			assert.Equalf(t, defaults().Server.MaxHeaderBytes, cfg.Server.MaxHeaderBytes,
+				"server.max_header_bytes пресета %s — умолчание схемы", name)
 		})
 	}
 }

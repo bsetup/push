@@ -11,10 +11,15 @@ import (
 // Цена разбора CHANNEL_ID. Значение приходит от клиента до всякой проверки
 // подписи, и предел ему один — server.max_header_bytes: на него ADR-0037
 // опирается как на потолок цены разбора, а замер здесь — вход решения по
-// СК-27 (docs/plans/04-skills.md).
+// СК-27 (docs/plans/04-skills.md, ADR-0061).
 
-// maxHeaderBytes — умолчание server.max_header_bytes (internal/config): потолок
-// строки запроса, а с ней и значения CHANNEL_ID.
+// defaultHeaderBytes — умолчание server.max_header_bytes (internal/config,
+// ADR-0061): потолок строки запроса, а с ней и значения CHANNEL_ID.
+const defaultHeaderBytes = 64 << 10
+
+// maxHeaderBytes — прежнее умолчание server.max_header_bytes (1 МиБ, до
+// ADR-0061) и значение, которое эксплуатант вправе задать: цена разбора
+// проверяется и на нём — с запасом над умолчанием.
 const maxHeaderBytes = 1 << 20
 
 // fillTo повторяет элемент через «/», пока список не дорастёт до limit байт.
@@ -55,8 +60,8 @@ func TestSeparatorFloodCostsNoMoreMemoryThanItself(t *testing.T) {
 		"пометка %d разделителей выделила %d байт: больше самого входа", len(raw), marked)
 }
 
-// Цена разбора: штатный список браузерного клиента и худшие входы на потолке
-// заголовков — подписанные элементы, каждый из которых стоит HMAC (приватные
+// Цена разбора: штатный список браузерного клиента и худшие входы на
+// умолчании и на прежнем потолке заголовков — подписанные элементы, каждый из которых стоит HMAC (приватные
 // короче пар, и их больше), и одни разделители, отвергаемые на первом же
 // элементе.
 func BenchmarkParseChannelID(b *testing.B) {
@@ -71,6 +76,8 @@ func BenchmarkParseChannelID(b *testing.B) {
 		ok   bool
 	}{
 		{"клиент/2 элемента", labPriv + "." + labSigPriv + "/" + pair, true},
+		{"умолчание/подписанные приватные", fillTo(labPriv+"."+labSigPriv, defaultHeaderBytes), true},
+		{"умолчание/подписанные пары", fillTo(pair, defaultHeaderBytes), true},
 		{"потолок/подписанные приватные", fillTo(labPriv+"."+labSigPriv, maxHeaderBytes), true},
 		{"потолок/подписанные пары", fillTo(pair, maxHeaderBytes), true},
 		{"потолок/разделители", strings.Repeat("/", maxHeaderBytes), false},
