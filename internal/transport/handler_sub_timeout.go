@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"bsetup-push/internal/channel"
 	"bsetup-push/internal/protocol"
 )
 
@@ -40,26 +41,8 @@ func (s *Server) writeTimeout(w http.ResponseWriter, rq *request, conn *Connecti
 	case shuttingDown(rq.http.Context()):
 		// Контекст мёртв — но ответ всё равно уходит: так выглядит остановка
 		// процесса, где отмена приходит через BaseContext слушателя, а 304
-		// доезжает до клиента. Курсор ему нужен именно тогда: с пустым
-		// заголовком клиент переподключится «с нуля» и пропустит всё, что
-		// опубликовано до его возвращения. Чтение идёт на отвязанном контексте
-		// с коротким сроком — отменённый дал бы отказ на ровном месте, — а
-		// неудача этого чтения не превращается в 4011: клиента, возможно, уже
-		// нет, и осмысленнее отдать пустой курсор, чем отказ.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(rq.http.Context()), lastIDGrace)
-		defer cancel()
-		id, err := s.core.LastID(ctx, rq.tenant, refs)
-		switch {
-		case err != nil && id.IsZero():
-			rq.log.Warn("последний идентификатор канала не прочитан на остановке", slog.Any("error", err))
-		case err != nil:
-			// Чтение прошло, а партия, видимая в нём, не уложилась в срок:
-			// курсор — прочитанный mid. Пустой начал бы клиента с нуля, и он
-			// потерял бы всё до своего возвращения, а прочитанный теряет
-			// только неразосланное этой партии (вторая поправка ADR-0039).
-			rq.log.Warn("курсор ответа на остановке — без ожидания партии публикаций",
-				slog.String("cursor", id.String()), slog.Any("error", err))
-		}
+		// доезжает до клиента.
+		id := s.lastIDOnShutdown(rq, refs)
 		if done, err := s.answerArrived(w, rq, conn); done {
 			return err
 		}
@@ -71,7 +54,13 @@ func (s *Server) writeTimeout(w http.ResponseWriter, rq *request, conn *Connecti
 	default:
 		id, err := s.core.LastID(rq.http.Context(), rq.tenant, refs)
 		if err != nil {
-			return err
+			if !shuttingDown(rq.http.Context()) {
+				return err
+			}
+			// Остановка пришла посреди чтения — отмена прервала ожидание
+			// партии, а ответ клиенту всё равно уходит, и курсор ему нужен
+			// тот же, что у опроса, отменённого остановкой до чтения.
+			id = s.lastIDOnShutdown(rq, refs)
 		}
 		if done, err := s.answerArrived(w, rq, conn); done {
 			return err
@@ -85,6 +74,30 @@ func (s *Server) writeTimeout(w http.ResponseWriter, rq *request, conn *Connecti
 	// таймаута (docs/compatibility.md §11.1) его и не содержит.
 	writeText(w, http.StatusNotModified, "")
 	return nil
+}
+
+// lastIDOnShutdown — курсор ответа опроса на остановке процесса. Курсор нужен
+// клиенту именно тогда: с пустым заголовком он переподключится «с нуля» и
+// пропустит всё, что опубликовано до его возвращения. Чтение идёт на
+// отвязанном контексте с коротким сроком — отменённый дал бы отказ на ровном
+// месте, — а неудача этого чтения не превращается в 4011: клиента, возможно,
+// уже нет, и осмысленнее отдать пустой курсор, чем отказ.
+func (s *Server) lastIDOnShutdown(rq *request, refs []channel.Ref) protocol.MessageID {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(rq.http.Context()), lastIDGrace)
+	defer cancel()
+	id, err := s.core.LastID(ctx, rq.tenant, refs)
+	switch {
+	case err != nil && id.IsZero():
+		rq.log.Warn("последний идентификатор канала не прочитан на остановке", slog.Any("error", err))
+	case err != nil:
+		// Чтение прошло, а партия, видимая в нём, не уложилась в срок:
+		// курсор — прочитанный mid. Пустой начал бы клиента с нуля, и он
+		// потерял бы всё до своего возвращения, а прочитанный теряет
+		// только неразосланное этой партии (вторая поправка ADR-0039).
+		rq.log.Warn("курсор ответа на остановке — без ожидания партии публикаций",
+			slog.String("cursor", id.String()), slog.Any("error", err))
+	}
+	return id
 }
 
 // answerArrived отвечает по исходу ожидания партии (Connection.arrived):
