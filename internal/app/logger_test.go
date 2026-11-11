@@ -19,7 +19,9 @@ func TestJSONFormatGivesValidJSONPerLine(t *testing.T) {
 	var buf bytes.Buffer
 	logger, closeLog, err := newLogger(config.Log{Level: "info", Format: "json"}, &buf)
 	require.NoErrorf(t, err, "json-логгер обязан собираться")
-	defer closeLog()
+	t.Cleanup(func() {
+		assert.NoErrorf(t, closeLog(), "закрытие журнала в буфер не должно отказывать")
+	})
 
 	logger.Info("первая", "k", "v")
 	logger.Warn("вторая")
@@ -35,7 +37,9 @@ func TestTextFormatGivesKeyValueLines(t *testing.T) {
 	var buf bytes.Buffer
 	logger, closeLog, err := newLogger(config.Log{Level: "info", Format: "text"}, &buf)
 	require.NoErrorf(t, err, "text-логгер обязан собираться")
-	defer closeLog()
+	t.Cleanup(func() {
+		assert.NoErrorf(t, closeLog(), "закрытие журнала в буфер не должно отказывать")
+	})
 
 	logger.Info("привет")
 
@@ -47,7 +51,9 @@ func TestLevelSilencesRecordsBelowIt(t *testing.T) {
 	var buf bytes.Buffer
 	logger, closeLog, err := newLogger(config.Log{Level: "warn", Format: "json"}, &buf)
 	require.NoError(t, err)
-	defer closeLog()
+	t.Cleanup(func() {
+		assert.NoErrorf(t, closeLog(), "закрытие журнала в буфер не должно отказывать")
+	})
 
 	logger.Info("шёпот")
 	logger.Warn("крик")
@@ -60,7 +66,9 @@ func TestDebugLevelPassesDebugRecords(t *testing.T) {
 	var buf bytes.Buffer
 	logger, closeLog, err := newLogger(config.Log{Level: "debug", Format: "json"}, &buf)
 	require.NoError(t, err)
-	defer closeLog()
+	t.Cleanup(func() {
+		assert.NoErrorf(t, closeLog(), "закрытие журнала в буфер не должно отказывать")
+	})
 
 	logger.Debug("подробность")
 

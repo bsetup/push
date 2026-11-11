@@ -388,12 +388,13 @@ func TestLastMessageIDIsMaximumNotLastInOrder(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			r := get(t, target)
-			h.server.writeMessages(rec, &request{http: r, query: searchParams(r), log: discardLogger()},
+			err := h.server.writeMessages(rec, &request{http: r, query: searchParams(r), log: discardLogger()},
 				[]*pb.OutgoingMessage{
 					{Id: newer.Bytes(), Body: `{"n":2}`},
 					{Id: older.Bytes(), Body: `{"n":1}`},
 				})
 
+			require.NoErrorf(t, err, "запись ответа в рекордер не должна отказывать")
 			assert.Equalf(t, newer.String(), rec.Header().Get("Last-Message-Id"),
 				"курсор обязан быть верхней границей отданного, а не идентификатором последнего элемента")
 		})

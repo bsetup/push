@@ -54,7 +54,12 @@ func TestSignatureComparisonIsConstantTime(t *testing.T) {
 					return true
 				}
 				for _, stmt := range n.Body.List {
-					for _, v := range stmt.(*ast.CaseClause).List {
+					clause, ok := stmt.(*ast.CaseClause)
+					if !ok {
+						t.Errorf("%s: тело switch состоит из case-веток, а не %T", f.position(stmt), stmt)
+						continue
+					}
+					for _, v := range clause.List {
 						if !trivialOperand(v) {
 							t.Errorf("%s: case с вычисленным значением — то же сравнение == (NFR-19)", f.position(v))
 						}

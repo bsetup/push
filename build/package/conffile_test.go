@@ -34,8 +34,8 @@ func TestConffileNamesOnlyWhatDefaultsCannotKnow(t *testing.T) {
 	body, err := os.ReadFile(conffileSource)
 	require.NoErrorf(t, err, "conffile пакета обязан лежать в build/package/%s", conffileSource)
 
-	var any map[string]any
-	md, err := toml.Decode(string(body), &any)
+	var doc map[string]any
+	md, err := toml.Decode(string(body), &doc)
 	require.NoError(t, err, "conffile обязан разбираться как TOML")
 
 	var keys []string

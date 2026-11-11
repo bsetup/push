@@ -100,7 +100,7 @@ func TestStopperLogsEveryUnfinishedStep(t *testing.T) {
 		restart:  func(context.Context) int { return 0 },
 		release:  func() {},
 		sessions: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() },
-		publications: func(ctx context.Context) error {
+		publications: func(context.Context) error {
 			return errors.New("очередь конвейера публикаций арендатора \"a\"")
 		},
 		background: func() { <-stuck },

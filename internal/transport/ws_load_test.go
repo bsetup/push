@@ -174,7 +174,13 @@ func newLoadDialer(t *testing.T, handler http.Handler, transport string, listene
 
 func serveLoad(t *testing.T, handler http.Handler, ln net.Listener) {
 	t.Helper()
-	srv := &http.Server{Handler: handler, ErrorLog: slog.NewLogLogger(discardLogger().Handler(), slog.LevelError)}
+	srv := &http.Server{
+		Handler: handler,
+		// Срок щедрый: на сотнях тысяч соединений accept и разбор идут с задержкой,
+		// и ложный обрыв рукопожатия испортил бы измерение, а не защитил сервер.
+		ReadHeaderTimeout: time.Minute,
+		ErrorLog:          slog.NewLogLogger(discardLogger().Handler(), slog.LevelError),
+	}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 }

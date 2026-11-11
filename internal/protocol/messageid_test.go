@@ -247,6 +247,7 @@ func TestCompareOrdersMessageIDsChronologically(t *testing.T) {
 	assert.Negativef(t, sameSecond.Compare(nextSecond),
 		"следующая секунда старше любого счётчика предыдущей: %s < %s", sameSecond, nextSecond)
 	assert.Positivef(t, nextSecond.Compare(older), "сравнение антисимметрично")
-	assert.Zerof(t, older.Compare(older), "идентификатор равен самому себе")
+	sameAsOlder := older
+	assert.Zerof(t, older.Compare(sameAsOlder), "идентификатор равен самому себе")
 	assert.Negativef(t, (MessageID{}).Compare(older), "нулевой mid меньше любого выданного")
 }

@@ -236,8 +236,9 @@ func TestLogDoesNotWriteIntoCallersAttributes(t *testing.T) {
 	got := j.records(t)
 	require.Lenf(t, got, 2, "окно и следующее за ним — две записи, журнал: %v", got)
 	require.EqualValuesf(t, 2, got[1]["suppressed"], "запись нового окна называет подавленные: %v", got[1])
-	assert.Equalf(t, slog.Attr{}, owned[:2][1],
-		"запас ёмкости среза вызывающего обязан остаться нетронутым, а в нём %v", owned[:2][1])
+	spare := owned[:2][1] //nolint:gosec // G602: ёмкость 2 задана make(…, 1, 2) выше, чтение запаса за длиной — предмет проверки
+	assert.Equalf(t, slog.Attr{}, spare,
+		"запас ёмкости среза вызывающего обязан остаться нетронутым, а в нём %v", spare)
 }
 
 // Прореживатель один на процесс, и пишут в него горутины всех потребителей:

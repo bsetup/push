@@ -467,7 +467,7 @@ func bulkFill(t *testing.T, st *Store, tenant string, n, channels int, t0 time.T
 			if i >= n/2 {
 				created = t0.Add(20 * time.Hour)
 			}
-			id, err := protocol.NewMessageID(created, uint64(i+1)) //nolint:gosec // G115: i неотрицателен
+			id, err := protocol.NewMessageID(created, uint64(i+1))
 			require.NoErrorf(t, err, "mid заполнения обязан собираться")
 			if i > start {
 				mq.WriteString(",")
@@ -749,7 +749,7 @@ func lockCounterRow(t *testing.T, driver string, p connProbe, tenant string) fun
 	t.Helper()
 	conn, err := p.admin.Conn(t.Context())
 	require.NoErrorf(t, err, "служебное соединение обязано открываться")
-	stmt := "UPDATE `" + p.name + "`.counters SET counter = counter WHERE tenant = ?"
+	stmt := "UPDATE `" + p.name + "`.counters SET counter = counter WHERE tenant = ?" //nolint:gosec // G202: p.name — имя схемы, созданной самим тестом, не ввод; значение арендатора идёт placeholder'ом
 	if driver != DriverMySQL {
 		u, perr := url.Parse(p.dsn)
 		require.NoErrorf(t, perr, "строка подключения обязана разбираться")

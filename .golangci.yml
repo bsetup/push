@@ -32,6 +32,11 @@ linters:
 
   settings:
     errcheck:
+      # Утверждение типа без проверки паникует: то, что не может быть иначе,
+      # проверяется ради ясного отказа, а не паники. check-blank не включаем:
+      # в рабочем коде 61 намеренное `_ = x.Close()` на пути, где ошибку
+      # некуда деть.
+      check-type-assertions: true
       # Вывод CLI в stdout/stderr: ошибку записи туда некуда сообщить, кроме
       # тех же stdout/stderr. Прямой fmt.Fprint* в файлы и сокеты в проекте
       # не используется — туда пишут кодеки и http, у которых ошибки проверяются.
@@ -40,8 +45,12 @@ linters:
         - fmt.Fprintf
         - fmt.Fprintln
     govet:
-      enable:
-        - shadow
+      # Все анализаторы go vet, включая shadow и nilness. fieldalignment
+      # выключен: порядок полей в проекте задают смысл и читаемость, а не
+      # выигрыш в байтах.
+      enable-all: true
+      disable:
+        - fieldalignment
     revive:
       # ВНИМАНИЕ: в golangci-lint v2 перечисленный список rules ЗАМЕНЯЕТ набор
       # revive по умолчанию, а не дополняет его. Указать здесь только два
@@ -77,18 +86,23 @@ linters:
         - name: time-naming
         - name: unexported-return
         - name: unreachable-code
+        - name: unused-parameter
         - name: var-declaration
 
   exclusions:
     rules:
-      # В тестах допустимо больше вольностей.
+      # unparam в тестах: 14 «всегда получает одно значение» на хелперах
+      # (общие фикстуры с параметрами про запас) — шум, не дефект.
       - path: _test\.go
         linters:
-          - revive
           - unparam
-          - errcheck
+      # gosec в тестах: временные каталоги (t.TempDir), свои бинари и
+      # фиктивные ключи — G101/G115/G204/G301/G304/G306 там шум (60 попаданий).
+      # Остальные коды (G112, G202, G302 и прочее редкое) в тестах действуют.
+      - path: _test\.go
+        linters:
           - gosec
-          - gocritic
+        text: 'G(101|115|204|301|304|306)'
       # Сгенерированный protobuf.
       - path: internal/protocol/pb/
         linters:

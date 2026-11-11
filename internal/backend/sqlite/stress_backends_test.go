@@ -184,7 +184,7 @@ func TestReadOnlyDatabaseFailsAtStartup(t *testing.T) {
 	require.NoErrorf(t, st.Close(), "хранилище обязано закрываться")
 	_ = os.Remove(path + "-wal")
 	_ = os.Remove(path + "-shm")
-	require.NoError(t, os.Chmod(path, 0o444))
+	require.NoError(t, os.Chmod(path, 0o444)) //nolint:gosec // G302: 0o444 намеренно — тест проверяет открытие базы без права записи
 	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
 
 	st, err = NewStore(t.Context(), path, Options{})
@@ -247,7 +247,7 @@ func corruptedDatabase(t *testing.T) string {
 	require.NoErrorf(t, err, "журнал WAL обязан сливаться в файл")
 	require.NoErrorf(t, st.Close(), "база обязана закрываться")
 
-	f, err := os.OpenFile(path, os.O_RDWR, 0) //nolint:gosec // G304: путь из t.TempDir
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	require.NoErrorf(t, err, "файл базы обязан открываться на запись")
 	fi, err := f.Stat()
 	require.NoErrorf(t, err, "размер файла базы обязан читаться")

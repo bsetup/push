@@ -27,7 +27,7 @@ const helperConfigVar = "PUSHD_TEST_HELPER_SERVE_CONFIG"
 
 // TestHelperServe — не тест, а процесс serve для тестов сигналов: без
 // переменной helperConfigVar он ничего не делает.
-func TestHelperServe(t *testing.T) {
+func TestHelperServe(_ *testing.T) {
 	path := os.Getenv(helperConfigVar)
 	if path == "" {
 		return
@@ -66,7 +66,7 @@ address = "127.0.0.1:0"
 
 func startServe(t *testing.T) *serveProcess {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperServe$") //nolint:gosec // G204: свой же тестовый бинарь
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperServe$")
 	cmd.Env = append(os.Environ(), helperConfigVar+"="+writeConfig(t, signalConfig))
 	p := &serveProcess{cmd: cmd, out: &syncBuffer{}, exited: make(chan struct{})}
 	cmd.Stdout, cmd.Stderr = p.out, p.out

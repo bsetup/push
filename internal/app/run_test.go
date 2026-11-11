@@ -181,7 +181,7 @@ func TestRunServesHTTPOnConfiguredListener(t *testing.T) {
 func TestRunFailsFastWhenAddressBusy(t *testing.T) {
 	occupied, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoErrorf(t, err, "тесту нужен занятый порт")
-	defer occupied.Close()
+	defer func() { _ = occupied.Close() }() // закрытие слушателя теста: отказывать ему некуда
 
 	runErr := runWithin(t, runConfig(t, occupied.Addr().String()))
 
