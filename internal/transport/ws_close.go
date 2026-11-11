@@ -93,6 +93,8 @@ func (w *wsSession) closeFrame(status websocket.StatusCode, reason string) {
 // чего библиотека закрывает соединение сама — как CloseNow.
 func (w *wsSession) closeWithin(status websocket.StatusCode, reason string) error {
 	if w.raw != nil {
+		// Срок не встаёт только на уже закрытом сокете — тогда и Close ниже
+		// вернёт ту же причину, и закрытие о ней расскажет само.
 		_ = w.raw.SetDeadline(time.Now().Add(w.srv.closeGrace))
 	}
 	return w.sock.Close(status, reason)

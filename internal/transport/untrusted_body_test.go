@@ -78,8 +78,8 @@ func TestUntrustedBodyThatIsNotOneJSONValueIsRefused(t *testing.T) {
 // допустимы, как у JSON.parse.
 func TestUntrustedBodyThatIsOneJSONValueIsDeliveredAsIs(t *testing.T) {
 	tests := map[string]string{
-		"объект":                  `{"module_id":"im","command":"ping"}`,
-		"строка JSON":             `"abc"`,
+		"объект":      `{"module_id":"im","command":"ping"}`,
+		"строка JSON": `"abc"`,
 		"пробелы вокруг значения": " \t[1,\"два\"]\n",
 	}
 

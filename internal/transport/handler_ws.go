@@ -166,6 +166,8 @@ type wsSession struct {
 // addToAdapter оригинала: каналы (4010), затем докачка по курсору (4011), затем
 // регистрация в реестре (application.js:116-164).
 func (w *wsSession) serve() {
+	// Страховка обрыва: обычно соединение к этому моменту уже закрыто кадром
+	// или писателем, и CloseNow отвечает ошибкой закрытого — она не отказ.
 	defer func() { _ = w.sock.CloseNow() }()
 
 	refs, err := w.rq.tenant.Verifier().ParseChannelID(searchParams(w.rq.http).Get(paramChannelID), true)
