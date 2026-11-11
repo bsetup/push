@@ -286,9 +286,12 @@ func TestLastIDWaitsForPartitionSeenInRead(t *testing.T) {
 			id  protocol.MessageID
 			err error
 		}
+		// Арендатор резолвится в горутине теста: require внутри testTenant
+		// из чужой горутины тест не останавливает (FailNow).
+		tn := testTenant(t)
 		done := make(chan read, 1)
 		go func() {
-			id, err := r.core.LastID(context.Background(), testTenant(t), r.refs)
+			id, err := r.core.LastID(context.Background(), tn, r.refs)
 			done <- read{id, err}
 		}()
 
