@@ -151,14 +151,20 @@ func TestRegistryUnderConcurrentPublishAndSubscribe(t *testing.T) {
 		rounds      = 50
 	)
 	h := New(Options{BufferBytes: 16 * protocol.NewOutgoing(message("под нагрузкой")).Size()})
-	channels := []string{privA, privB}
+	// Каналы разбираются здесь, в горутине теста: хелперы проверяют разбор
+	// через require, а FailNow из чужой горутины не останавливает тест (СК-14).
+	pairs := []channel.Ref{pairRef(t, privA, pubA), pairRef(t, privB, pubA)}
+	targets := [][]channel.Ref{
+		{privateRef(t, privA), publicRef(t, pubA)},
+		{privateRef(t, privB), publicRef(t, pubA)},
+	}
 
 	var wg sync.WaitGroup
 	for i := range subscribers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ref := pairRef(t, channels[i%len(channels)], pubA)
+			ref := pairs[i%len(pairs)]
 			for range rounds {
 				c := h.Add(tenantA, []channel.Ref{ref}, noLimit)
 				for range 4 {
@@ -174,8 +180,8 @@ func TestRegistryUnderConcurrentPublishAndSubscribe(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			rcpt := []channel.Ref{privateRef(t, channels[i%len(channels)]), publicRef(t, pubA)}
-			for range rounds * len(channels) {
+			rcpt := targets[i%len(targets)]
+			for range rounds * len(targets) {
 				h.Broadcast(tenantA, rcpt, message("под нагрузкой"))
 			}
 		}()
