@@ -66,14 +66,17 @@ func (s *Server) handleCommands(w http.ResponseWriter, rq *request) error {
 	return acknowledge(w, rq, plan)
 }
 
-// answer исполняет батч и отдаёт кадр ответа. Ожидание идёт на контексте
-// запроса: ответ ещё не отправлен, и ушедшему клиенту писать станет некому.
-// Публикующая часть батча от этого не отменяется — она уже в конвейере
-// арендатора и исполнится без ожидающего (ADR-0039).
+// answer исполняет батч и отдаёт кадр ответа. Ожидание отменяет уход клиента:
+// ответ ещё не отправлен, и ушедшему клиенту писать станет некому, — но не
+// остановка процесса (workContext). Публикующая часть батча от отмены не
+// зависит — она уже в конвейере арендатора и исполнится без ожидающего
+// (ADR-0039).
 func answer(w http.ResponseWriter, rq *request, plan *push.Plan) error {
-	batch, err := plan.Run(rq.http.Context())
+	ctx, cancel := workContext(rq.http)
+	defer cancel()
+	batch, err := plan.Run(ctx)
 	if err != nil {
-		if rq.http.Context().Err() != nil {
+		if ctx.Err() != nil {
 			// Клиент ушёл, не дождавшись ответа: это не отказ сервера, и
 			// писать отказ уровня error значило бы лгать журналу.
 			rq.log.Debug("клиент ушёл до ответа на батч", slog.Any("error", err))

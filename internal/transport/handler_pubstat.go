@@ -20,7 +20,11 @@ import (
 func (s *Server) handleChannelStats(w http.ResponseWriter, rq *request) error {
 	s.counters.Request(commandChannelStats)
 
-	batch, err := s.core.Publish(rq.http.Context(), push.PublishRequest{
+	// Чтение присутствия отменяет уход клиента, но не остановка процесса:
+	// иначе запрос, застигнутый ею, получил бы «все не в сети» (workContext).
+	ctx, cancel := workContext(rq.http)
+	defer cancel()
+	batch, err := s.core.Publish(ctx, push.PublishRequest{
 		Tenant: rq.tenant,
 		Trust:  rq.trust,
 		Batch: &pb.RequestBatch{Requests: []*pb.Request{{
