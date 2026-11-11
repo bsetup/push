@@ -125,11 +125,17 @@ type Driver struct {
 	MaxOpenConns int      `toml:"max_open_conns"`
 }
 
+// Limits — секция [limits] и лимиты арендатора tenant[].limits (FR-44).
+// MaxConnections и MaxConnectionsPerAddr — места соединений подписки на
+// процесс и на адрес клиента, ноль — без предела; у арендатора их нет
+// (ADR-0056, processWideLimits).
 type Limits struct {
 	MaxPayload            int      `toml:"max_payload"`
 	MaxMessagesPerRequest int      `toml:"max_messages_per_request"`
 	MaxChannelsPerRequest int      `toml:"max_channels_per_request"`
 	MaxConnPerChannel     int      `toml:"max_conn_per_channel"`
+	MaxConnections        int      `toml:"max_connections"`
+	MaxConnectionsPerAddr int      `toml:"max_connections_per_addr"`
 	MessageTTL            Duration `toml:"message_ttl"`
 	ChannelTTL            Duration `toml:"channel_ttl"`
 	OnlineTTL             Duration `toml:"online_ttl"`

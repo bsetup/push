@@ -32,6 +32,10 @@ func (c Config) collectWarnings() []string {
 	if !c.Limits.RateLimitEnabled && (c.Limits.RateLimitPubRPS > 0 || c.Limits.RateLimitSubRPS > 0) {
 		add("пороги частоты заданы, но limits.rate_limit_enabled = false — значения игнорируются")
 	}
+	if l := c.Limits; l.MaxConnections > 0 && l.MaxConnectionsPerAddr >= l.MaxConnections {
+		add("limits.max_connections_per_addr = %d не меньше limits.max_connections = %d: предел адреса не действует — "+
+			"один адрес и так не займёт больше мест, чем есть у процесса (ADR-0056)", l.MaxConnectionsPerAddr, l.MaxConnections)
+	}
 	c.trustedRoutesOnWildcard(add)
 	if c.Security.Key != "" && len(c.TenantList) > 0 && c.Tenants.Source != TenantSourceSQL {
 		add("security.key не действует: при явных [[tenant]] неявный арендатор default не создаётся, и запрос без " +

@@ -140,6 +140,11 @@ max_payload = 1048576
 max_messages_per_request = 100
 max_channels_per_request = 100
 max_conn_per_channel = 100
+# Места соединений подписки (WebSocket и long-polling) на процесс и на адрес
+# клиента; 0 — без предела, как у оригинала (ADR-0056). Включая предел адреса
+# за прокси, проверьте security.trusted_proxies: иначе адрес у всех клиентов один.
+max_connections = 0
+max_connections_per_addr = 0
 message_ttl = "24h"
 channel_ttl = "24h"
 online_ttl = "120s"
@@ -252,6 +257,11 @@ max_payload = 1048576
 max_messages_per_request = 100
 max_channels_per_request = 100
 max_conn_per_channel = 100
+# Места соединений подписки (WebSocket и long-polling) на процесс и на адрес
+# клиента; 0 — без предела, как у оригинала (ADR-0056). Включая предел адреса
+# за прокси, проверьте security.trusted_proxies: иначе адрес у всех клиентов один.
+max_connections = 0
+max_connections_per_addr = 0
 message_ttl = "24h"
 channel_ttl = "24h"
 online_ttl = "120s"
@@ -396,6 +406,11 @@ max_payload = 1048576
 max_messages_per_request = 100
 max_channels_per_request = 100
 max_conn_per_channel = 100
+# Места соединений подписки (WebSocket и long-polling) на процесс и на адрес
+# клиента; 0 — без предела, как у оригинала (ADR-0056). Включая предел адреса
+# за прокси, проверьте security.trusted_proxies: иначе адрес у всех клиентов один.
+max_connections = 0
+max_connections_per_addr = 0
 message_ttl = "24h"
 channel_ttl = "24h"
 online_ttl = "120s"
@@ -538,6 +553,11 @@ max_payload = 1048576
 max_messages_per_request = 100
 max_channels_per_request = 100
 max_conn_per_channel = 100
+# Места соединений подписки (WebSocket и long-polling) на процесс и на адрес
+# клиента; 0 — без предела, как у оригинала (ADR-0056). Включая предел адреса
+# за прокси, проверьте security.trusted_proxies: иначе адрес у всех клиентов один.
+max_connections = 0
+max_connections_per_addr = 0
 message_ttl = "24h"
 channel_ttl = "24h"
 online_ttl = "120s"
@@ -791,6 +811,8 @@ SQLite он не передаётся: `1` — проверять файл лю�
 | `limits.max_messages_per_request` | целое | `100` | `BSPUSH_LIMITS_MAX_MESSAGES_PER_REQUEST` | превышение — `4016`; лимит на `RequestBatch` целиком, не на отдельный `Request` (FR-34, ADR-0032) |
 | `limits.max_channels_per_request` | целое | `100` | `BSPUSH_LIMITS_MAX_CHANNELS_PER_REQUEST` | превышение — `4018`; лимит на каждый список каналов — получателей одного сообщения, каналы одного `channelStats`, `CHANNEL_ID` текстового `/pub/` и `CHANNEL_ID` подписки (long-polling и WebSocket, по элементам вместе с повторами); сумма каналов батча — не больше произведения двух пределов (FR-34, ADR-0032, ADR-0037). Потолок — 1000: подписка такой длины ещё помещается в один запрос отметки присутствия у SQL-драйверов (П3-12) |
 | `limits.max_conn_per_channel` | целое | `100` | `BSPUSH_LIMITS_MAX_CONN_PER_CHANNEL` | превышение закрывает самую старую связь канала; проверяется только для каналов с публичной частью (FR-35) |
+| `limits.max_connections` | целое | `0` | `BSPUSH_LIMITS_MAX_CONNECTIONS` | мест одновременных соединений подписки (WebSocket и long-polling) на процесс; `0` — без предела, как у оригинала. Сверх предела — `4029` → HTTP `429`, у WebSocket — до апгрейда; публикации, `/rest/` и `/server-stat/` мест не занимают, long-polling занимает место, пока запрос ждёт. Задаётся только общей секцией: в `tenant[].limits` — отказ при старте (`ADR-0056`) |
+| `limits.max_connections_per_addr` | целое | `0` | `BSPUSH_LIMITS_MAX_CONNECTIONS_PER_ADDR` | мест на адрес клиента — тот же адрес, что у ограничителя частоты: из `X-Forwarded-For` доверенного прокси (`security.trusted_proxies`), иначе адрес соединения; `0` — без предела. За прокси без `trusted_proxies` адрес у всех клиентов один — адрес прокси, и предел адреса становится пределом всего портала; за NAT его делят все пользователи сети. Не меньше `max_connections` — предупреждение: такой предел не действует (`ADR-0056`) |
 | `limits.message_ttl` | duration | `"24h"` | `BSPUSH_LIMITS_MESSAGE_TTL` | верхняя граница `expiry` сообщения (FR-29)¹ |
 | `limits.channel_ttl` | duration | `"24h"` | `BSPUSH_LIMITS_CHANNEL_TTL` | TTL индекса канала в Store; продлевается активностью, переписка не обрывает историю целиком (`ADR-0008`) — горизонт, который вычищает фоновый сборщик мусора, отдельно задаёт `message_ttl` |
 | `limits.online_ttl` | duration | `"120s"` | `BSPUSH_LIMITS_ONLINE_TTL` | TTL метки присутствия в Presence²; итоговый TTL записи — сумма с `online_delta` |
@@ -931,6 +953,7 @@ SQLite он не передаётся: `1` — проверять файл лю�
 | пустая или пробельная запись в `[[tenant]]`.`hosts` | ни один запрос под неё не подпадёт |
 | все `[[tenant]]` с `enabled = false` при `tenants.source = "config"` | каждый запрос получил бы `4036`; при `sql` и `both` включённые арендаторы могут прийти из таблицы |
 | `tenant[].limits.channel_ttl`, `online_ttl` или `online_delta` — в файле или переменной `BSPUSH_TENANT_<n>_LIMITS_*` | срок читают драйверы хранилища и присутствия, один на процесс: поарендное значение не действовало бы (П8-09) |
+| `tenant[].limits.max_connections` или `max_connections_per_addr` — в файле или переменной `BSPUSH_TENANT_<n>_LIMITS_*` | места соединений считаются на процесс и на адрес клиента, а не на арендатора: поарендное значение не действовало бы ([ADR-0056](adr/0056-connection-limits.md)) |
 | `tenant[].limits.rate_limit_enabled = false` при `limits.rate_limit_enabled = true` | ядро включает ограничитель арендатору при общем включённом всегда: значение не действовало бы; снять ограничение можно порогами арендатора |
 | `tenant[].limits.message_ttl` больше `limits.message_ttl` | хранилище держит историю по общему сроку: живой подписчик видел бы `expiry` арендатора, а докачка — общий, и больший срок не действовал бы (FR-29) |
 | `tenants.source` ∈ `{sql, both}` и `tenants.dsn = ""` | источник БД включён, но подключаться некуда |
@@ -955,6 +978,7 @@ SQLite он не передаётся: `1` — проверять файл лю�
 | значение `[paths]` с `%`, `\`, `//` или сегментом `.`/`..` | роутер отвергает такой путь запроса раньше сопоставления ([ADR-0033](adr/0033-canonical-request-target.md)), и маршрут был бы недостижим |
 | два ключа `[paths]` с одним значением | маршруты стали бы неразличимы для роутера |
 | ноль или отрицательное значение `limits.max_payload`, `max_messages_per_request`, `max_channels_per_request`, `max_conn_per_channel` — общих или арендатора | ноль не означает «без предела»: нулевой `max_payload` выключал предел тела, остальные отвергали бы каждый запрос (П8-02) |
+| отрицательный `limits.max_connections` или `limits.max_connections_per_addr` | без предела означает `0`, отрицательное значение — опечатка ([ADR-0056](adr/0056-connection-limits.md)) |
 | `message_ttl`, `channel_ttl`, `online_ttl` меньше секунды; `online_delta` не больше нуля; отрицательный порог `rate_limit_*` | срок в протоколе считается целыми секундами, и потолок в ноль секунд не ограничивал бы ничего; нулевую добавку драйверы присутствия подменяли бы умолчанием. Ноль порога частоты — умолчание ограничителя |
 | не больше нуля: `server.read_header_timeout`, `server.read_body_timeout`, `server.idle_timeout`, `server.shutdown_timeout`, `server.max_header_bytes`, `server.max_buffer_bytes`, `*.op_timeout`, `*.max_open_conns`; отрицательный `server.shutdown_delay` | нулевой срок у `net/http` значит «без срока», у драйвера — подмену умолчанием: записанное число молча не действовало бы |
 | `server.instance_suffix` не из латинских букв, цифр, `.`, `_`, `-` либо длиннее 32 символов | суффикс входит в uid процесса — в `/server-stat/`, ключи Redis и строку таблицы процессов (ADR-0019) |
@@ -973,6 +997,7 @@ SQLite он не передаётся: `1` — проверять файл лю�
 | `server.mode = "standalone"` и `bus.driver = "redis"` | внешняя шина не даёт выигрыша при одном процессе — не ошибка; задел на несколько инстансов даёт режим `single`, где шина на Redis — его умолчание и предупреждения не вызывает |
 | `server.mode = "single"` и `presence.driver = "memory"` | не соответствует смыслу режима («инфраструктура уже есть»), но корректно для одного процесса |
 | `limits.rate_limit_pub_rps > 0` или `limits.rate_limit_sub_rps > 0` при `limits.rate_limit_enabled = false` | значение задано, но проигнорировано, пока `rate_limit_enabled` не выставлен явно |
+| `limits.max_connections_per_addr` не меньше `limits.max_connections > 0` | предел адреса не действует: один адрес и так не займёт больше мест, чем есть у процесса ([ADR-0056](adr/0056-connection-limits.md)) |
 | `security.test_key` совпадает с `security.key` или ключом любого `[[tenant]]` | диагностический трафик неотличим от боевого в логах и учитывается в статистике арендатора |
 | слушатель с `pub` или `stat` в `routes` на wildcard-адресе (`0.0.0.0`, `::`, пустой хост) | доверенные маршруты не спрашивают подписи и защищены только сетевой изоляцией (NFR-21); отказом это не сделано — в контейнере и в топологии bitrix-env слушать шире loopback законно, если порт закрыт снаружи |
 | `security.key` задан вместе с `[[tenant]]` при `tenants.source` ∈ `{config, both}` | ключ не действует: при явных арендаторах неявный `default` не создаётся (FR-45). Явный `[[tenant]]` с `id = "default"` — обычный арендатор |

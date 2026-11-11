@@ -164,6 +164,16 @@ func limitProblems(section string, l Limits) []string {
 		add("%s = %d: предел обязан быть больше нуля — иначе каждое новое соединение вытесняло бы предыдущее",
 			key("max_conn_per_channel"), l.MaxConnPerChannel)
 	}
+	// У пределов соединений ноль — «без предела» и умолчание (ADR-0056), как
+	// у порогов частоты; отрицательное значение — опечатка.
+	if l.MaxConnections < 0 {
+		add("%s = %d: предел соединений не бывает отрицательным — без предела означает 0",
+			key("max_connections"), l.MaxConnections)
+	}
+	if l.MaxConnectionsPerAddr < 0 {
+		add("%s = %d: предел соединений не бывает отрицательным — без предела означает 0",
+			key("max_connections_per_addr"), l.MaxConnectionsPerAddr)
+	}
 	atLeastSecond(add, key("message_ttl"), l.MessageTTL)
 	atLeastSecond(add, key("channel_ttl"), l.ChannelTTL)
 	atLeastSecond(add, key("online_ttl"), l.OnlineTTL)

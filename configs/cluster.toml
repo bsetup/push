@@ -109,6 +109,11 @@ max_payload = 1048576
 max_messages_per_request = 100
 max_channels_per_request = 100
 max_conn_per_channel = 100
+# Места соединений подписки (WebSocket и long-polling) на процесс и на адрес
+# клиента; 0 — без предела, как у оригинала (ADR-0056). Включая предел адреса
+# за прокси, проверьте security.trusted_proxies: иначе адрес у всех клиентов один.
+max_connections = 0
+max_connections_per_addr = 0
 message_ttl = "24h"
 channel_ttl = "24h"
 online_ttl = "120s"

@@ -137,6 +137,9 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		Metrics:         metrics,
 		Logger:          logger,
 		ReadBodyTimeout: cfg.Server.ReadBodyTimeout.Duration(),
+
+		MaxConnections:        cfg.Limits.MaxConnections,
+		MaxConnectionsPerAddr: cfg.Limits.MaxConnectionsPerAddr,
 	})
 	if err != nil {
 		return err

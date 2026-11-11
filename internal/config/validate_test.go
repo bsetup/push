@@ -359,6 +359,10 @@ func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
 
 			require.NoErrorf(t, err, "пресет configs/%s.toml обязан быть валидным при заданном ключе", name)
 			assert.NotEmptyf(t, cfg.Listeners, "пресет обязан объявлять хотя бы один слушатель")
+			// Пределы соединений в поставке выключены: пресет не меняет
+			// принимаемый трафик без решения эксплуатанта (ADR-0056).
+			assert.Zerof(t, cfg.Limits.MaxConnections, "пресет %s не ограничивает соединения процесса", name)
+			assert.Zerof(t, cfg.Limits.MaxConnectionsPerAddr, "пресет %s не ограничивает соединения адреса", name)
 		})
 	}
 }

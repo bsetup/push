@@ -199,6 +199,8 @@ func limitBindings(l *Limits, prefix ...string) []limitBinding {
 		at("max_messages_per_request", integer(&l.MaxMessagesPerRequest)),
 		at("max_channels_per_request", integer(&l.MaxChannelsPerRequest)),
 		at("max_conn_per_channel", integer(&l.MaxConnPerChannel)),
+		at("max_connections", integer(&l.MaxConnections)),
+		at("max_connections_per_addr", integer(&l.MaxConnectionsPerAddr)),
 		at("message_ttl", duration(&l.MessageTTL)),
 		at("channel_ttl", duration(&l.ChannelTTL)),
 		at("online_ttl", duration(&l.OnlineTTL)),
