@@ -87,7 +87,7 @@ func (s *Server) writeLive(w http.ResponseWriter, rq *request, o *protocol.Outgo
 		}
 	} else if frame, err := o.Legacy(); err == nil {
 		setLastMessageID(w.Header(), id)
-		writeText(w, http.StatusOK, string(frame))
+		writeTextBytes(w, http.StatusOK, frame)
 		return nil
 	}
 	return s.writeMessages(w, rq, []*pb.OutgoingMessage{o.Message})

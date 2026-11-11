@@ -35,6 +35,8 @@ func boundBody(w http.ResponseWriter, r *http.Request, timeout time.Duration) {
 	if r.ContentLength == 0 {
 		return
 	}
+	// Срока не ставит только ответ без соединения (рекордер тестов, HTTP/2,
+	// которого слушатель не включает): тогда тело читается без срока.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(timeout))
 }
 
@@ -43,6 +45,7 @@ func boundBody(w http.ResponseWriter, r *http.Request, timeout time.Duration) {
 // чтения не важен: решение принято по объявленной длине, а клиент, не
 // дославший тела в срок, получит тот же 413.
 func (s *Server) drain(w http.ResponseWriter, r *http.Request, n int64) {
+	// Отказ установки срока — как у boundBody.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.bodyTimeout))
 	_, _ = io.CopyN(io.Discard, r.Body, n)
 }
@@ -51,6 +54,7 @@ func (s *Server) drain(w http.ResponseWriter, r *http.Request, n int64) {
 // Предел размера стоит раньше — его ставит обвязка (MaxBytesReader, FR-20).
 // Ответ без срока чтения (рекордер тестов) читает тело без срока.
 func (s *Server) readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	// Отказ установки срока — как у boundBody.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.bodyTimeout))
 	body, err := io.ReadAll(r.Body)
 	var tooLarge *http.MaxBytesError

@@ -59,6 +59,8 @@ func writeTextBytes(w http.ResponseWriter, status int, body []byte) {
 	h.Set(headerAllowOrigin, allowOriginAny)
 	w.WriteHeader(status)
 	if len(body) > 0 {
+		// Отказ записи — ушедший клиент: статус уже отдан, второго ответа
+		// не будет, а соединение net/http закроет сам.
 		_, _ = w.Write(body)
 	}
 }
@@ -91,6 +93,7 @@ func writeFrame(w http.ResponseWriter, body []byte) {
 	h.Set(headerAllowOrigin, allowOriginAny)
 	w.WriteHeader(http.StatusOK)
 	if len(body) > 0 {
+		// Отказ записи — ушедший клиент, как у writeTextBytes.
 		_, _ = w.Write(body)
 	}
 }

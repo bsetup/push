@@ -80,6 +80,7 @@ func (s *Server) refuseUnparsable(w http.ResponseWriter, r *http.Request, reason
 		// Перехват не удаётся только там, где соединения нет вовсе (HTTP/2,
 		// рекордер тестов): тогда остаётся ближайшее — 400 с закрытием.
 		if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
+			// Закрытие и есть ответ; его отказ — уже закрытый клиентом сокет.
 			_ = conn.Close()
 			return
 		}

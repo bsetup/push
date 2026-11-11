@@ -93,5 +93,6 @@ func writeHandshakeRefusal(w http.ResponseWriter, status int, text string) {
 		h.Set("Sec-WebSocket-Version", wsVersions)
 	}
 	w.WriteHeader(status)
+	// Отказ записи — ушедший клиент: соединение закрывается и так.
 	_, _ = w.Write([]byte(text))
 }
