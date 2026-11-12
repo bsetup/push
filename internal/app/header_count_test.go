@@ -94,11 +94,11 @@ func statusOf(t *testing.T, address, request string) int {
 	conn, err := new(net.Dialer).DialContext(t.Context(), "tcp", address)
 	require.NoErrorf(t, err, "слушатель обязан принимать соединение")
 	defer func() { _ = conn.Close() }()
-	require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+	require.NoErrorf(t, conn.SetDeadline(time.Now().Add(5*time.Second)), "срок соединения обязан ставиться")
 	_, err = io.WriteString(conn, request)
 	require.NoErrorf(t, err, "запрос обязан уйти")
 	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	require.NoErrorf(t, err, "слушатель обязан ответить")
-	require.NoError(t, resp.Body.Close())
+	require.NoErrorf(t, resp.Body.Close(), "тело ответа обязано закрываться")
 	return resp.StatusCode
 }

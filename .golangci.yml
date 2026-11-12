@@ -89,6 +89,8 @@ linters:
       # намеренны (Angry Tests: таблица читается без поиска констант), и два —
       # имена меток метрик и тела фикстур storetest. Call — умолчание; с
       # CompositeLit поведение то же, что у v2.5.0 (0 попаданий; СК-604).
+      # Исключение прячет и эти два попадания вне тестов (stats/metrics.go —
+      # метка "tenant" ×6, storetest/gc.go) — принято как поведение v2.5.0.
       exclude-types: [Call, CompositeLit]
     testifylint:
       # Правило проекта (development.md §5): ассершны — с информативными
