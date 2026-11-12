@@ -105,7 +105,7 @@ func (c Config) shortSigningKeys(add reporter, keyUnused bool) {
 }
 
 // trustedRoutesOnWildcard предупреждает о доверенных маршрутах на адресе,
-// открытом всем сетям: pub и stat не спрашивают подписи, и защищает их только
+// открытом всем сетям: pub не спрашивает подписи, и защищает его только
 // сетевая изоляция (NFR-21). Отказом это не сделано: в контейнере и в
 // топологии bitrix-env с WS_HOST слушать шире loopback законно, если сеть
 // закрыта снаружи (docs/deployment.md §3.2).
@@ -116,8 +116,8 @@ func (c Config) trustedRoutesOnWildcard(add func(format string, args ...any)) {
 			continue
 		}
 		for _, r := range l.Routes {
-			if r == RoutePub || r == RouteStat {
-				add("listener[%d]: маршрут %s на %s открыт всем сетям — доверенные pub и stat защищены только сетевой "+
+			if r == RoutePub {
+				add("listener[%d]: маршрут %s на %s открыт всем сетям — доверенный pub защищён только сетевой "+
 					"изоляцией, закройте порт снаружи или слушайте внутренний адрес (NFR-21)", i, r, l.Address)
 			}
 		}

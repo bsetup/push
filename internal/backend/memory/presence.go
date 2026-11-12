@@ -3,7 +3,6 @@ package memory
 import (
 	"context"
 	"log/slog"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -162,17 +161,13 @@ func (p *Presence) PublishStats(ctx context.Context, s push.ProcessStats) error 
 	defer p.mu.Unlock()
 
 	s.At = p.now()
-	// Карты счётчиков в запись переходят копией: драйвер в памяти, в отличие от
-	// Redis и SQL, не сериализует запись, и без копии вызывающий и читатели
-	// делили бы одни и те же карты (СК-342).
-	s.Daily = cloneDaily(s.Daily)
 	p.procs[s.UID] = s
 	return nil
 }
 
 // Processes отдаёт живые записи, вычищая мёртвые прямо на чтении (FR-40).
-// Порядок — по uid: у выдачи /server-stat/ порядок контрактом не задан, а
-// устойчивый ответ читать и сравнивать проще, чем случайный.
+// Порядок — по uid: порядок выдачи порт не задаёт, а устойчивый ответ читать
+// и сравнивать проще, чем случайный.
 func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -188,8 +183,7 @@ func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
 	return live, nil
 }
 
-// liveProcesses отдаёт живые записи копиями (карты счётчиков — свои у каждого
-// вызова, СК-342) и вычищенные мёртвые.
+// liveProcesses отдаёт живые записи копиями и вычищенные мёртвые.
 func (p *Presence) liveProcesses() (live, dead []push.ProcessStats) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -198,7 +192,6 @@ func (p *Presence) liveProcesses() (live, dead []push.ProcessStats) {
 	live = make([]push.ProcessStats, 0, len(p.procs))
 	for uid, s := range p.procs {
 		if s.At.Add(p.ttl).After(now) {
-			s.Daily = cloneDaily(s.Daily)
 			live = append(live, s)
 			continue
 		}
@@ -206,11 +199,6 @@ func (p *Presence) liveProcesses() (live, dead []push.ProcessStats) {
 		dead = append(dead, s)
 	}
 	return live, dead
-}
-
-// cloneDaily копирует карты суточных счётчиков; nil остаётся nil.
-func cloneDaily(d push.DailyStats) push.DailyStats {
-	return push.DailyStats{Requests: maps.Clone(d.Requests), Messages: maps.Clone(d.Messages)}
 }
 
 // RemoveStats снимает запись процесса uid (П6-17): штатно остановленный

@@ -10,9 +10,9 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Запись процесса переживает круг «опубликовали — прочитали» целиком: выдача
-// /server-stat/ собирается из неё, и потерянное здесь поле там уже не
-// восстановить (docs/compatibility.md §9.2).
+// Запись процесса переживает круг «опубликовали — прочитали» целиком: её
+// читают восстановление шины (ADR-0044) и inspect -processes, и потерянное
+// здесь поле там уже не восстановить.
 func testProcessRoundTrip(t *testing.T, newPresence Factory) {
 	c := newClock()
 	p := newPresence(t, c.options())
@@ -29,8 +29,6 @@ func testProcessRoundTrip(t *testing.T, newPresence Factory) {
 	assert.Equalf(t, want.Pollings, got[0].Pollings, "запись обязана сохранить число long-poll-соединений")
 	assert.Equalf(t, want.Version, got[0].Version, "запись обязана сохранить версию сборки процесса (NFR-30)")
 	assert.Equalf(t, want.ClusterMode, got[0].ClusterMode, "запись обязана сохранить признак кластера")
-	assert.Equalf(t, want.Limits, got[0].Limits, "запись обязана сохранить лимиты процесса")
-	assert.Equalf(t, want.Daily.Messages, got[0].Daily.Messages, "запись обязана сохранить счётчики суток")
 	assert.Truef(t, got[0].At.Equal(base),
 		"время записи проставляет драйвер по своим часам: ожидалось %s, получено %s", base, got[0].At)
 }
@@ -76,7 +74,7 @@ func testProcessExpires(t *testing.T, newPresence Factory) {
 
 // Снятая запись процесса исчезает из выдачи сразу, чужая остаётся: штатно
 // остановленный процесс иначе ещё online_ttl + online_delta числился бы живым
-// в /server-stat/ остальных инстансов (П6-17). Снять запись, которой нет, —
+// в реестре остальных инстансов (П6-17). Снять запись, которой нет, —
 // не отказ: процесс, чей реестр уже вычистил его как мёртвого, останавливается
 // так же штатно.
 func testProcessRemoved(t *testing.T, newPresence Factory) {
@@ -102,7 +100,8 @@ func processes(t *testing.T, p push.Presence) []push.ProcessStats {
 	return got
 }
 
-// processStats — запись процесса в том составе, в каком её собирает шаг 12.
+// processStats — запись процесса в том составе, в каком её собирает
+// internal/stats.
 func processStats(uid string, channels int) push.ProcessStats {
 	return push.ProcessStats{
 		UID:         uid,
@@ -112,12 +111,5 @@ func processStats(uid string, channels int) push.ProcessStats {
 		Websockets:  96,
 		Pollings:    32,
 		ClusterMode: true,
-		Limits: push.StatsLimits{
-			MaxPayload:            1048576,
-			MaxConnPerChannel:     100,
-			MaxMessagesPerRequest: 100,
-			MaxChannelsPerRequest: 100,
-		},
-		Daily: push.DailyStats{Messages: map[string]int64{"unknown": 4}},
 	}
 }

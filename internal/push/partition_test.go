@@ -186,17 +186,23 @@ func TestPanicDuringDeliveryIsUnknownOnlyForThatMessage(t *testing.T) {
 		"зафиксированное сообщение с неизвестной судьбой рассылки журнал называет по mid")
 }
 
-// panicOnce — счётчики процесса, первый вызов которых паникует: паника вне
-// фиксации и рассылки.
-type panicOnce struct{ once sync.Once }
+// panicOnce — метрики ядра, первая запись задержки хранилища которых
+// паникует: замер стоит в фиксации уже после перехвата паники драйвера, и
+// паника в нём — вне перехватов фиксации и рассылки.
+type panicOnce struct {
+	nopMetrics
+	once sync.Once
+}
 
-func (p *panicOnce) Message(string) { p.once.Do(func() { panic("счётчик сломался") }) }
+func (p *panicOnce) StoreOp(string, time.Duration) {
+	p.once.Do(func() { panic("счётчик сломался") })
+}
 
 // Паника вне фиксации и рассылки не роняет процесс и не оставляет ожидающих
 // без ответа: у партии отказ, в журнале запись со стеком, конвейер идёт дальше.
 func TestPanicOutsideCommitAndDeliveryKeepsLineRunning(t *testing.T) {
 	sink := &logSink{}
-	core := newCore(t, Options{Counters: &panicOnce{}, Logger: sink.logger()})
+	core := newCore(t, Options{Metrics: &panicOnce{}, Logger: sink.logger()})
 
 	err := outcome(t, runAsync(context.Background(), core, publishBatch(t, 1, 1)), 2*time.Second,
 		"паника заклинила конвейер")

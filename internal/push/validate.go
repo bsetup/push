@@ -56,14 +56,13 @@ func (c *Core) Prepare(req PublishRequest) (*Plan, error) {
 }
 
 // HasAnswer сообщает, есть ли по батчу чем ответить. Свойство состава команд, а
-// не результата исполнения: ответ имеют channelStats и serverStats, публикация
-// не имеет — издатель узнаёт об успехе только по коду HTTP (ADR-0004). Пустой
-// ответ команды, у которой ответ предусмотрен, этого свойства не меняет: кадр
-// уходит и тогда, когда ответить по существу нечем.
+// не результата исполнения: ответ имеет channelStats, публикация не имеет —
+// издатель узнаёт об успехе только по коду HTTP (ADR-0004). Других команд с
+// ответом проверенный батч не несёт: serverStats отвергается при проверке
+// (ADR-0064).
 func (p *Plan) HasAnswer() bool {
 	for _, cmd := range p.cmds {
-		switch cmd.request.GetCommand().(type) {
-		case *pb.Request_ChannelStats, *pb.Request_ServerStats:
+		if cmd.request.GetChannelStats() != nil {
 			return true
 		}
 	}
@@ -152,11 +151,11 @@ func (c *Core) plan(req PublishRequest) ([]command, error) {
 			cmd.channels = refs
 
 		case *pb.Request_ServerStats:
-			// Недоверенному команда недоступна (FR-09). Доверенному отвечает
-			// шов ServerStats: сама статистика — из internal/stats (шаг 12).
-			if req.Trust == Untrusted {
-				return nil, fmt.Errorf("%w: serverStats недоступен недоверенному источнику", ErrCommandNotAllowed)
-			}
+			// serverStats не доступен никому, как и registration: маршрута
+			// /server-stat/ нет, и отвечать команде нечем (ADR-0064), а поле
+			// в схеме сохранено ради побайтового соответствия .proto
+			// (docs/compatibility.md §7.3).
+			return nil, fmt.Errorf("%w: команда serverStats не реализована", ErrCommandNotAllowed)
 
 		case *pb.Request_Registration:
 			// registration не доступен никому, а не только недоверенному:

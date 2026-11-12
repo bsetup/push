@@ -85,25 +85,23 @@ max_buffer_bytes = 1048576
 shutdown_delay = "5s"
 shutdown_timeout = "30s"
 
-# Наружу слушает только подписка — её открывает браузер. Публикация, rest и
-# статистика — на loopback: /bitrix/pub/ доверенный и не спрашивает подписи,
-# защищает его только сеть (NFR-21), а nginx на этой же машине до loopback
-# достаёт. Та же пара — конфигурация по умолчанию, если [[listener]] в файле
-# не задан вовсе.
+# Наружу слушает только подписка — её открывает браузер. Публикация и rest —
+# на loopback: /bitrix/pub/ доверенный и не спрашивает подписи, защищает его
+# только сеть (NFR-21), а nginx на этой же машине до loopback достаёт. Та же
+# пара — конфигурация по умолчанию, если [[listener]] в файле не задан вовсе.
 [[listener]]
 address = "0.0.0.0:8080"
 routes = ["sub"]
 
 [[listener]]
 address = "127.0.0.1:9010"
-routes = ["pub", "rest", "stat"]
+routes = ["pub", "rest"]
 
 [paths]
 sub   = "/bitrix/sub/"
 subws = "/bitrix/subws/"
 pub   = "/bitrix/pub/"
 rest  = "/bitrix/rest/"
-stat  = "/server-stat/"
 
 [security]
 # Обязателен, если ниже не задано ни одного [[tenant]] — иначе отказ при
@@ -203,24 +201,23 @@ max_buffer_bytes = 1048576
 shutdown_delay = "5s"
 shutdown_timeout = "30s"
 
-# Наружу слушает только подписка; публикация, rest и статистика — на
-# loopback: /bitrix/pub/ доверенный и защищён только сетью (NFR-21). PHP-бэкенд
-# на другой машине — повод поставить сюда внутренний адрес и закрыть его
-# файрволом, а не открыть 0.0.0.0.
+# Наружу слушает только подписка; публикация и rest — на loopback:
+# /bitrix/pub/ доверенный и защищён только сетью (NFR-21). PHP-бэкенд на другой
+# машине — повод поставить сюда внутренний адрес и закрыть его файрволом, а не
+# открыть 0.0.0.0.
 [[listener]]
 address = "0.0.0.0:8080"
 routes = ["sub"]
 
 [[listener]]
 address = "127.0.0.1:9010"
-routes = ["pub", "rest", "stat"]
+routes = ["pub", "rest"]
 
 [paths]
 sub   = "/bitrix/sub/"
 subws = "/bitrix/subws/"
 pub   = "/bitrix/pub/"
 rest  = "/bitrix/rest/"
-stat  = "/server-stat/"
 
 [security]
 # Обязателен, если ниже не задано ни одного [[tenant]] — иначе отказ при
@@ -336,14 +333,13 @@ key_file  = "/etc/bsetup-pushd/tls/privkey.pem"
 # два инстанса выдают mid независимо (ADR-0039, docs/deployment.md §1.3).
 [[listener]]
 address = "10.0.1.10:9000"
-routes = ["pub", "rest", "stat"]
+routes = ["pub", "rest"]
 
 [paths]
 sub   = "/bitrix/sub/"
 subws = "/bitrix/subws/"
 pub   = "/bitrix/pub/"
 rest  = "/bitrix/rest/"
-stat  = "/server-stat/"
 
 [security]
 # Общий ключ не нужен — у каждого арендатора свой (ниже).
@@ -461,7 +457,7 @@ pprof_enabled = false
 # Топология портов эталонного окружения bitrix-env (push-server-multi с
 # /etc/sysconfig/push-server-multi: BASE_SUB=801, ID_SUB=5, BASE_PUB=901,
 # ID_PUB=1): шесть sub-портов 8010–8015 для подписчиков (браузер, через nginx,
-# upstream nodejs_sub) и два pub+rest+stat-порта 9010–9011 для PHP-бэкенда
+# upstream nodejs_sub) и два pub+rest-порта 9010–9011 для PHP-бэкенда
 # портала (upstream nodejs_pub). У оригинала это восемь процессов Node, здесь —
 # один процесс с восемью слушателями: mode = "standalone", bitrix-env
 # разворачивается на одной машине без внешних зависимостей. См.
@@ -522,18 +518,17 @@ routes = ["sub"]
 
 [[listener]]
 address = "127.0.0.1:9010"
-routes = ["pub", "rest", "stat"]
+routes = ["pub", "rest"]
 
 [[listener]]
 address = "127.0.0.1:9011"
-routes = ["pub", "rest", "stat"]
+routes = ["pub", "rest"]
 
 [paths]
 sub   = "/bitrix/sub/"
 subws = "/bitrix/subws/"
 pub   = "/bitrix/pub/"
 rest  = "/bitrix/rest/"
-stat  = "/server-stat/"
 
 [security]
 key = "" # см. BSPUSH_SECURITY_KEY выше — конфигурация без него не стартует
@@ -657,7 +652,6 @@ nginx, а не клиента.
 | `paths.subws` | строка | `"/bitrix/subws/"` | `BSPUSH_PATHS_SUBWS` | WebSocket-апгрейд; маршрутизатор сравнивает точно (FR-15) |
 | `paths.pub` | строка | `"/bitrix/pub/"` | `BSPUSH_PATHS_PUB` | публикация, доверенный маршрут (FR-08) |
 | `paths.rest` | строка | `"/bitrix/rest/"` | `BSPUSH_PATHS_REST` | REST-команды, недоверенный маршрут (FR-08) |
-| `paths.stat` | строка | `"/server-stat/"` | `BSPUSH_PATHS_STAT` | список живых процессов, доверенный маршрут (FR-08, FR-40) |
 
 Путь обязан быть каноническим — без `%`, `\`, `//` и сегментов `.`/`..`: запрос с таким путём роутер
 отвергает раньше сопоставления, потому что nginx выбирает `location` по нормализованному пути, а

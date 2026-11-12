@@ -111,14 +111,14 @@ routes = ["pub"]
 `
 	cfg, _, err := Parse([]byte(src), env(
 		"BSPUSH_LISTENER_1_ADDRESS", "0.0.0.0:9999",
-		"BSPUSH_LISTENER_1_ROUTES", "pub,rest,stat",
+		"BSPUSH_LISTENER_1_ROUTES", "pub,rest",
 	))
 	require.NoError(t, err)
 
 	require.Len(t, cfg.Listeners, 2)
 	assert.Equalf(t, "127.0.0.1:1", cfg.Listeners[0].Address, "нулевой слушатель не тронут")
 	assert.Equalf(t, "0.0.0.0:9999", cfg.Listeners[1].Address, "первый слушатель переопределён по индексу")
-	assert.Equalf(t, []string{"pub", "rest", "stat"}, cfg.Listeners[1].Routes, "список маршрутов из окружения")
+	assert.Equalf(t, []string{"pub", "rest"}, cfg.Listeners[1].Routes, "список маршрутов из окружения")
 }
 
 // Количество слушателей и арендаторов задаёт только файл: переменная с
@@ -188,7 +188,7 @@ func TestEnvRejectsMalformedDuration(t *testing.T) {
 func TestEnvOverridesDefaultListeners(t *testing.T) {
 	cfg, _, err := Parse([]byte(minimalSrc), env(
 		"BSPUSH_LISTENER_0_ADDRESS", "127.0.0.1:18080",
-		"BSPUSH_LISTENER_1_ROUTES", "pub,stat",
+		"BSPUSH_LISTENER_1_ROUTES", "pub",
 	))
 	require.NoError(t, err)
 
@@ -196,5 +196,5 @@ func TestEnvOverridesDefaultListeners(t *testing.T) {
 	assert.Equalf(t, "127.0.0.1:18080", cfg.Listeners[0].Address, "адрес подписки из окружения")
 	assert.Equalf(t, []string{"sub"}, cfg.Listeners[0].Routes, "маршруты подписки — умолчание")
 	assert.Equalf(t, "127.0.0.1:9010", cfg.Listeners[1].Address, "адрес доверенных маршрутов — умолчание")
-	assert.Equalf(t, []string{"pub", "stat"}, cfg.Listeners[1].Routes, "маршруты второго слушателя из окружения")
+	assert.Equalf(t, []string{"pub"}, cfg.Listeners[1].Routes, "маршруты второго слушателя из окружения")
 }

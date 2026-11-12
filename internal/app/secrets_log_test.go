@@ -50,7 +50,7 @@ driver = "sql"
 dsn = "postgres://push:` + pgPassword + `@127.0.0.1:1/push?sslmode=disable"
 [[listener]]
 address = "127.0.0.1:0"
-routes = ["sub", "pub", "rest", "stat"]
+routes = ["sub", "pub", "rest"]
 [log]
 level = "debug"
 format = "json"
@@ -107,7 +107,6 @@ address = "127.0.0.1:0"
 		{http.MethodPost, "/bitrix/rest/?CHANNEL_ID=" + url.QueryEscape(diagnostic), strings.Repeat("x", 1<<20+1)},
 		{http.MethodPost, "/bitrix/rest/?CHANNEL_ID=" + url.QueryEscape(pair), strings.Repeat("x", 1<<20+1)},
 		{http.MethodGet, "/bitrix/pub/?CHANNEL_ID=" + priv, ""},
-		{http.MethodGet, "/server-stat/", ""},
 	} {
 		req, err := http.NewRequestWithContext(t.Context(), rq.method, base+rq.target, strings.NewReader(rq.body))
 		require.NoErrorf(t, err, "запрос %s %s собирается", rq.method, rq.target)

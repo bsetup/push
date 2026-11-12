@@ -1,7 +1,6 @@
 package push
 
 import (
-	"context"
 	"log/slog"
 	"math"
 	"sync"
@@ -14,8 +13,8 @@ import (
 )
 
 // Trust — доверенность источника запроса. Свойство маршрута, а не сети и не
-// адреса: /pub/ и /server-stat/ доверенные, /rest/ и любой кадр WebSocket —
-// нет (FR-08). Сам /pub/ защищён исключительно сетевой изоляцией (NFR-21).
+// адреса: /pub/ доверенный, /rest/ и любой кадр WebSocket — нет (FR-08). Сам
+// /pub/ защищён исключительно сетевой изоляцией (NFR-21).
 type Trust int
 
 const (
@@ -30,40 +29,17 @@ func (t Trust) String() string {
 	return "недоверенный"
 }
 
-// ServerStatsFunc — источник JSON для команды serverStats и маршрута
-// /server-stat/. Ядро его не собирает: счётчики процесса живут в
-// internal/stats (шаг 12), а здесь остаётся только шов, чтобы команда
-// отвечала тем же телом, что и HTTP-маршрут (docs/compatibility.md §9.2).
-type ServerStatsFunc func(ctx context.Context) (string, error)
-
-// Counters — суточные счётчики процесса глазами ядра: считать публикуемые
-// сообщения по полю IncomingMessage.type умеет только оно. Интерфейс объявлен
-// здесь, у потребителя (NFR-08); ведёт счётчики internal/stats, а свести тип
-// вне шаблона к «unknown» — правило самого счётчика, а не ядра.
-type Counters interface {
-	Message(kind string)
-}
-
-// nopCounters — счётчики процесса, которых нет. Ядро собирают и без них:
-// в тестах доменных правил статистика лишняя, а разыменование nil на горячем
-// пути публикации стоило бы дороже пустого вызова.
-type nopCounters struct{}
-
-func (nopCounters) Message(string) {}
-
 // Options — зависимости ядра. Собираются в DI-корне (internal/app), а не по
 // конструкторам доменных пакетов (docs/development.md §4).
 type Options struct {
-	Store       Store
-	Bus         Bus
-	Presence    Presence
-	Hub         *hub.Hub
-	Origin      string
-	Limits      config.Limits
-	ServerStats ServerStatsFunc
-	Counters    Counters
-	Metrics     Metrics
-	Logger      *slog.Logger
+	Store    Store
+	Bus      Bus
+	Presence Presence
+	Hub      *hub.Hub
+	Origin   string
+	Limits   config.Limits
+	Metrics  Metrics
+	Logger   *slog.Logger
 
 	// Now — часы ограничителя частоты. Вынесены полем по той же причине, что и
 	// у драйверов: восполнение корзины иначе проверялось бы ожиданием реальной
@@ -96,16 +72,14 @@ type Options struct {
 // знает вовсе (NFR-12), драйверов — тоже: только порты Store, Bus, Presence и
 // локальный реестр соединений (NFR-08).
 type Core struct {
-	store       Store
-	bus         Bus
-	presence    Presence
-	hub         *hub.Hub
-	origin      string
-	limits      config.Limits
-	serverStats ServerStatsFunc
-	counters    Counters
-	metrics     Metrics
-	log         *slog.Logger
+	store    Store
+	bus      Bus
+	presence Presence
+	hub      *hub.Hub
+	origin   string
+	limits   config.Limits
+	metrics  Metrics
+	log      *slog.Logger
 
 	// repeats прореживает записи об отказах, которые при долгой аварии
 	// приходят на каждую публикацию: хранилище, шина, присутствие
@@ -137,18 +111,16 @@ type Core struct {
 
 func New(o Options) *Core {
 	c := &Core{
-		store:       o.Store,
-		bus:         o.Bus,
-		presence:    o.Presence,
-		hub:         o.Hub,
-		origin:      o.Origin,
-		limits:      o.Limits,
-		serverStats: o.ServerStats,
-		counters:    o.Counters,
-		metrics:     o.Metrics,
-		log:         o.Logger,
-		repeats:     logrepeat.New(logrepeat.DefaultWindow, nil),
-		limiter:     newLimiter(o.Now),
+		store:    o.Store,
+		bus:      o.Bus,
+		presence: o.Presence,
+		hub:      o.Hub,
+		origin:   o.Origin,
+		limits:   o.Limits,
+		metrics:  o.Metrics,
+		log:      o.Logger,
+		repeats:  logrepeat.New(logrepeat.DefaultWindow, nil),
+		limiter:  newLimiter(o.Now),
 
 		lines:         map[string]*line{},
 		queueMessages: o.QueueMessages,
@@ -171,9 +143,6 @@ func New(o Options) *Core {
 	}
 	if c.queueBytes <= 0 {
 		c.queueBytes = defaultQueueBytes
-	}
-	if c.counters == nil {
-		c.counters = nopCounters{}
 	}
 	if c.metrics == nil {
 		c.metrics = nopMetrics{}

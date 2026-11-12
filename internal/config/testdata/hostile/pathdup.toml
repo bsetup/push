@@ -9,7 +9,7 @@ dsn = "data/n.db"
 address = "127.0.0.1:19091"
 [[listener]]
 address = "127.0.0.1:18081"
-routes=["sub","pub","rest","stat"]
+routes=["sub","pub","rest"]
 
 [paths]
 sub="/x/"

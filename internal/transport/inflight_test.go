@@ -19,7 +19,7 @@ import (
 // Запрос, начатый до остановки процесса, остановка дожидается (ADR-0007), и
 // ответ ему нужен настоящий. Отмена контекста запросов на остановке будит
 // припаркованный опрос и закрывает WebSocket, а короткому запросу — статистике
-// каналов, статистике процессов, батчу с ответом — она не повод отвечать
+// каналов, батчу с ответом — она не повод отвечать
 // пустым, «не в сети» или отказом: слушатель публикации закрывается только
 // после отмены, и запрос портала, начатый в паузе, застаёт её посреди чтения.
 
@@ -96,25 +96,6 @@ func TestChannelStatsInFlightAtShutdownAnswersPresence(t *testing.T) {
 		"канал с подписчиком в сети и на остановке: ответ — присутствие, а не «все не в сети»")
 	_, failed := h.logs.find("присутствие каналов не прочитано: отвечаем «не в сети»")
 	assert.Falsef(t, failed, "остановка — не отказ драйвера присутствия, лог: %v", h.logs.all())
-}
-
-// /server-stat/, застигнутый остановкой посреди сбора, отдаёт собранное, а не
-// 500 с записью «запрос не обслужен».
-func TestServerStatInFlightAtShutdownAnswersStats(t *testing.T) {
-	g := newGate()
-	h := newFullHarness(t, func(o *tuning) {
-		o.ServerStats = func(ctx context.Context) (string, error) {
-			if err := g.wait(ctx); err != nil {
-				return "", err
-			}
-			return statBody, nil
-		}
-	})
-
-	resp := shutdownMidway(h, get(t, "/server-stat/"), g)
-
-	assert.Equalf(t, http.StatusOK, resp.StatusCode, "начатый до остановки сбор статистики обязан дойти до ответа")
-	assert.Equalf(t, statBody, body(t, resp), "тело — то, что собрало ядро")
 }
 
 // Батч /rest/ с ответом, застигнутый остановкой, пока ждёт исполнения своей

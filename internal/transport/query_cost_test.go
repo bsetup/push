@@ -52,7 +52,7 @@ const queryCostSize = 256 << 10
 // Каждый HTTP-маршрут разбирает query одного отвергнутого запроса один раз:
 // подписка без канала (4010), /rest/ без публичного канала (4012), текстовая
 // публикация с неразобранным каналом (4010 после подтверждения приёма),
-// присутствие каналов и статистика процессов, — и подписка с подписанным
+// присутствие каналов, — и подписка с подписанным
 // каналом и курсором, дожившая до таймаута опроса: разбор после проверки
 // подписи виден только на ней.
 func TestRouteParsesQueryOnce(t *testing.T) {
@@ -68,7 +68,6 @@ func TestRouteParsesQueryOnce(t *testing.T) {
 		{"POST /bitrix/rest/", func(t *testing.T) *http.Request { return post(t, "/bitrix/rest/?"+query, "") }},
 		{"POST /bitrix/pub/", func(t *testing.T) *http.Request { return post(t, "/bitrix/pub/?"+query, `{"n":1}`) }},
 		{"GET /bitrix/pub/", func(t *testing.T) *http.Request { return get(t, "/bitrix/pub/?"+query) }},
-		{"GET /server-stat/", func(t *testing.T) *http.Request { return get(t, "/server-stat/?"+query) }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newFullHarness(t)

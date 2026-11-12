@@ -17,14 +17,13 @@ shutdown_timeout = "5s"
 
 [[listener]]
 address = "127.0.0.1:8080"
-routes = ["sub", "pub", "rest", "stat"]
+routes = ["sub", "pub", "rest"]
 
 [paths]
 sub   = "/bitrix/sub/"
 subws = "/bitrix/subws/"
 pub   = "/bitrix/pub/"
 rest  = "/bitrix/rest/"
-stat  = "/server-stat/"
 
 [security]
 key = "dev-only-insecure-key-do-not-deploy"

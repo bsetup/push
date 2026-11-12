@@ -49,7 +49,6 @@ func TestParseEmptyFileYieldsDocumentedDefaults(t *testing.T) {
 	assert.Equalf(t, "/bitrix/subws/", cfg.Paths.SubWS, "paths.subws")
 	assert.Equalf(t, "/bitrix/pub/", cfg.Paths.Pub, "paths.pub")
 	assert.Equalf(t, "/bitrix/rest/", cfg.Paths.Rest, "paths.rest")
-	assert.Equalf(t, "/server-stat/", cfg.Paths.Stat, "paths.stat")
 
 	assert.Equalf(t, "sha1", cfg.Security.Algo, "security.algo")
 
@@ -93,6 +92,6 @@ func TestParseWithoutListenersAddsDefaultPair(t *testing.T) {
 	assert.Equalf(t, "0.0.0.0:8080", cfg.Listeners[0].Address, "адрес подписки по умолчанию")
 	assert.Equalf(t, []string{"sub"}, cfg.Listeners[0].Routes, "наружу по умолчанию слушает только подписка")
 	assert.Equalf(t, "127.0.0.1:9010", cfg.Listeners[1].Address, "адрес доверенных маршрутов по умолчанию")
-	assert.Equalf(t, []string{"pub", "rest", "stat"}, cfg.Listeners[1].Routes,
-		"публикация, rest и статистика по умолчанию — на loopback")
+	assert.Equalf(t, []string{"pub", "rest"}, cfg.Listeners[1].Routes,
+		"публикация и rest по умолчанию — на loopback")
 }

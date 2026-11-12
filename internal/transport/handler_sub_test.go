@@ -112,12 +112,12 @@ func TestOptionsOnSubscribeRouteAnswersCORSPreflight(t *testing.T) {
 	}
 }
 
-// На pub, rest и stat правило CORS не распространяется: OPTIONS там —
+// На pub и rest правило CORS не распространяется: OPTIONS там —
 // обычный метод маршрута (docs/compatibility.md §2.3).
 func TestOptionsOnOtherRoutesIsNotPreflight(t *testing.T) {
 	h := newFullHarness(t)
 
-	for _, path := range []string{"/bitrix/pub/", "/bitrix/rest/", "/server-stat/"} {
+	for _, path := range []string{"/bitrix/pub/", "/bitrix/rest/"} {
 		t.Run(path, func(t *testing.T) {
 			resp := h.do(optionsRequest(t, path))
 			defer func() { require.NoError(t, resp.Body.Close()) }()

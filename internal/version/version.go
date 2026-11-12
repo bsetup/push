@@ -8,7 +8,8 @@ var Version string
 
 // String возвращает версию сборки. Пустое значение означает сборку без
 // ldflags — обычный сценарий для go run и go test, — и подменяется на "dev",
-// чтобы версия оставалась читаемой в логах и в /server-stat/.
+// чтобы версия оставалась читаемой в логах и в записи процесса, которую
+// печатает inspect -processes.
 func String() string {
 	if Version == "" {
 		return "dev"

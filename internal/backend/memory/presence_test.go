@@ -141,44 +141,6 @@ func TestPresenceSweepsExpiredMarks(t *testing.T) {
 	assert.Equalf(t, []bool{false}, gone, "вычищенная метка — не в сети")
 }
 
-// Запись процесса переходит в драйвер и выходит из него копией карт счётчиков:
-// драйвер в памяти не сериализует запись, как Redis и SQL, и без копии
-// вызывающий и все читатели делили бы одни и те же карты (СК-342).
-func TestPresenceDoesNotShareDailyMapsWithCallersOrReaders(t *testing.T) {
-	p := NewPresence(PresenceOptions{})
-	t.Cleanup(func() { _ = p.Close() })
-	daily := push.DailyStats{
-		Requests: map[string]int64{"pull": 1},
-		Messages: map[string]int64{"im": 1},
-	}
-	require.NoError(t, p.PublishStats(t.Context(), push.ProcessStats{UID: "host-1-1-aaaa", Daily: daily}))
-
-	daily.Requests["pull"] = 99
-	first, err := p.Processes(t.Context())
-	require.NoError(t, err)
-	require.Len(t, first, 1)
-	assert.Equalf(t, int64(1), first[0].Daily.Requests["pull"],
-		"карта публикующего, изменённая после PublishStats, не меняет запись процесса")
-
-	first[0].Daily.Requests["pull"] = 77
-	first[0].Daily.Messages["im"] = 77
-	second, err := p.Processes(t.Context())
-	require.NoError(t, err)
-	require.Len(t, second, 1)
-	assert.Equalf(
-		t,
-		int64(1),
-		second[0].Daily.Requests["pull"],
-		"карта читателя не меняет запись процесса: счётчик запросов",
-	)
-	assert.Equalf(
-		t,
-		int64(1),
-		second[0].Daily.Messages["im"],
-		"карта читателя не меняет запись процесса: счётчик сообщений",
-	)
-}
-
 // slog.Handler, проверяющий в каждой записи, свободна ли блокировка
 // присутствия: запись под блокировкой держала бы Touch и Online на время
 // вывода журнала — чужого кода (CON-08, СК-343).

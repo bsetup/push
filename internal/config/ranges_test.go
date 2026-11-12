@@ -84,8 +84,8 @@ func TestEqualPathsAreRejected(t *testing.T) {
 	)
 }
 
-// server.instance_suffix входит в uid процесса — в /server-stat/, ключи Redis
-// и строку таблицы процессов (ADR-0019).
+// server.instance_suffix входит в uid процесса — в вывод inspect -processes,
+// ключи Redis и строку таблицы процессов (ADR-0019).
 func TestInstanceSuffixGrammar(t *testing.T) {
 	for _, bad := range []string{"a b", "a/b", "узел", "x\\n", "0123456789012345678901234567890123"} {
 		_, _, err := Parse([]byte(rangesBase+"[server]\ninstance_suffix=\""+bad+"\"\n"), noEnv)

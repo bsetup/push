@@ -120,9 +120,9 @@ func TestPublishListenerStaysOpenThroughShutdownDelay(t *testing.T) {
 }
 
 // Штатная остановка убирает запись процесса из реестра присутствия: иначе
-// /server-stat/ остальных инстансов ещё online_ttl + online_delta показывал бы
-// процесс, которого уже нет (П6-17). Реестр — общий файл SQLite через sqldb,
-// чтобы его можно было прочитать после возврата Run.
+// реестр ещё online_ttl + online_delta показывал бы остальным инстансам и
+// inspect -processes процесс, которого уже нет (П6-17). Реестр — общий файл
+// SQLite через sqldb, чтобы его можно было прочитать после возврата Run.
 func TestShutdownRemovesProcessRecord(t *testing.T) {
 	presencePath := filepath.Join(t.TempDir(), "presence.db")
 	cfg := runConfig(t, "127.0.0.1:0")

@@ -45,7 +45,7 @@ address = "127.0.0.1:0"
 routes = ["sub"]
 [[listener]]
 address = "127.0.0.1:0"
-routes = ["pub", "rest", "stat"]
+routes = ["pub", "rest"]
 [log]
 level = "info"
 format = "json"

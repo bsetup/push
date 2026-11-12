@@ -10,8 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// uid обязан начинаться с hostname и pid: по ним оператор на /server-stat/
-// опознаёт хост и процесс без расшифровки случайной строки (ADR-0019).
+// uid обязан начинаться с hostname и pid: по ним оператор в выводе
+// inspect -processes опознаёт хост и процесс без расшифровки случайной строки
+// (ADR-0019).
 func TestProcessUIDStartsWithHostnameAndPid(t *testing.T) {
 	host, err := os.Hostname()
 	require.NoErrorf(t, err, "os.Hostname обязан работать в тестовом окружении")

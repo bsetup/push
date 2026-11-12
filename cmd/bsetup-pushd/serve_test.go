@@ -109,7 +109,7 @@ func TestBitrixEnvPresetWithAddressFromEnvironmentBinds(t *testing.T) {
 	for i, a := range addresses {
 		routes := "sub"
 		if i >= 6 {
-			routes = "pub, rest, stat"
+			routes = "pub, rest"
 		}
 		assert.Containsf(t, out.String(), fmt.Sprintf("listener[%d]: %s — %s\n", i, a, routes),
 			"адрес listener[%d] — из окружения: %q", i, out.String())

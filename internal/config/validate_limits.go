@@ -34,8 +34,8 @@ const MaxChannelsPerListCeiling = 1000
 const maxBufferCeiling = 1 << 30
 
 // instanceSuffixGrammar — допустимый server.instance_suffix: суффикс входит в
-// uid процесса, а uid — в /server-stat/, в ключи Redis и в строку таблицы
-// процессов (ADR-0019), и пробел, «/» или перевод строки там неуместны.
+// uid процесса, а uid — в вывод inspect -processes, в ключи Redis и в строку
+// таблицы процессов (ADR-0019), и пробел, «/» или перевод строки там неуместны.
 var instanceSuffixGrammar = regexp.MustCompile(`^[A-Za-z0-9._-]{0,32}$`)
 
 // checkServer проверяет секцию [server].

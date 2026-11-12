@@ -147,7 +147,7 @@ func TestRunLogsConfigWarnings(t *testing.T) {
 }
 
 // uid процесса генерируется на старте и виден в логе: отсюда же он поедет в
-// шину (шаг 10) и /server-stat/ (шаг 12).
+// шину (шаг 10) и реестр процессов (шаг 12).
 func TestRunLogsProcessUID(t *testing.T) {
 	out := &syncBuffer{}
 	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), nil, out)

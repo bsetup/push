@@ -45,12 +45,6 @@ func (c *Core) runPart(tenantID string, part []*group) {
 	for _, g := range part {
 		for _, d := range g.drafts {
 			items = append(items, item{g: g, d: d})
-			if !d.restart {
-				// Считается сообщение, дошедшее до публикации, — как у
-				// оригинала, где счётчик стоит внутри publish
-				// (application.js:172-178).
-				c.counters.Message(d.kind)
-			}
 		}
 	}
 

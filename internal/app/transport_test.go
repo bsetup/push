@@ -51,7 +51,7 @@ func TestBitrixEnvPresetDeclaresEightListeners(t *testing.T) {
 	}
 
 	sub := []string{config.RouteSub}
-	pub := []string{config.RoutePub, config.RouteRest, config.RouteStat}
+	pub := []string{config.RoutePub, config.RouteRest}
 	assert.Equalf(t, map[string][]string{
 		"127.0.0.1:8010": sub, "127.0.0.1:8011": sub, "127.0.0.1:8012": sub,
 		"127.0.0.1:8013": sub, "127.0.0.1:8014": sub, "127.0.0.1:8015": sub,
@@ -59,8 +59,8 @@ func TestBitrixEnvPresetDeclaresEightListeners(t *testing.T) {
 	}, got, "топология портов пресета bitrix-env принадлежит контракту развёртывания")
 }
 
-// Тот же пресет, поднятый по-настоящему: на sub-слушателях недоступны pub, rest
-// и stat, а на pub-слушателях — sub (FR-46). Адреса подменяются свободными
+// Тот же пресет, поднятый по-настоящему: на sub-слушателях недоступны pub и
+// rest, а на pub-слушателях — sub (FR-46). Адреса подменяются свободными
 // портами: занимать 8010–9011 на машине разработчика тест не вправе, а
 // проверяемое свойство — набор маршрутов на слушателе, а не номер порта.
 func TestRunServesBitrixEnvRoutesPerListener(t *testing.T) {
@@ -89,7 +89,6 @@ func TestRunServesBitrixEnvRoutesPerListener(t *testing.T) {
 				{"/bitrix/subws/", config.RouteSub, http.MethodGet},
 				{"/bitrix/pub/", config.RoutePub, http.MethodGet},
 				{"/bitrix/rest/", config.RouteRest, http.MethodPost},
-				{"/server-stat/", config.RouteStat, http.MethodGet},
 			} {
 				code := probe(t, p.method, "http://"+address+p.path)
 				if contains(routes, p.route) {

@@ -131,7 +131,7 @@ func TestTranslationDoesNotOutliveItsSubscriber(t *testing.T) {
 	assertNothing(t, plain)
 }
 
-// Число каналов с локальными подписчиками — то, что уходит в /server-stat/
+// Число каналов с локальными подписчиками — то, что уходит в запись процесса
 // полем channels, и одновременно единственный внешний способ увидеть, что
 // реестр не копит осиротевшие записи снятых соединений.
 func TestChannelsCountsOnlyLiveSubscriptions(t *testing.T) {

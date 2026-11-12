@@ -130,18 +130,15 @@ func writeResponse(w http.ResponseWriter, rq *request, resp *pb.Response) error 
 
 // textOf — текстовая форма ответа команды, конвертер Connection.convertResponse
 // оригинала (connection.js:322-345). Сообщения подписки сюда не заходят: у них
-// свой путь с курсором и логгером (writeLegacy), а здесь остаются две выдачи,
-// ради которых текстовый конвертер и существует, — статистика процессов и
-// присутствие каналов.
+// свой путь с курсором и логгером (writeLegacy), а здесь остаётся выдача,
+// ради которой текстовый конвертер и существует, — присутствие каналов.
+// Статистики процессов здесь нет: команда serverStats отвергается при
+// проверке батча (ADR-0064).
 func textOf(resp *pb.Response) (string, error) {
-	switch body := resp.GetCommand().(type) {
-	case *pb.Response_ServerStats:
-		return body.ServerStats.GetJson(), nil
-	case *pb.Response_ChannelStats:
+	if body, ok := resp.GetCommand().(*pb.Response_ChannelStats); ok {
 		return protocol.EncodeChannelInfos(body.ChannelStats.GetChannels()), nil
-	default:
-		// Форму, которой у текстового режима нет, молча в пустое тело не
-		// превращаем: это ошибка сборки ответа, а не запроса (NFR-13).
-		return "", fmt.Errorf("ответ команды %T не имеет текстовой формы", resp.GetCommand())
 	}
+	// Форму, которой у текстового режима нет, молча в пустое тело не
+	// превращаем: это ошибка сборки ответа, а не запроса (NFR-13).
+	return "", fmt.Errorf("ответ команды %T не имеет текстовой формы", resp.GetCommand())
 }

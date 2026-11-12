@@ -59,7 +59,6 @@ var ErrQueueFull = errors.New("очередь публикаций аренда�
 type draft struct {
 	msg  *pb.OutgoingMessage
 	rcpt []channel.Ref
-	kind string
 
 	// restart — SERVER_RESTART: адресован каждому соединению арендатора, а не
 	// каналам, на шину не уходит и публикацией не считается (ADR-0007).

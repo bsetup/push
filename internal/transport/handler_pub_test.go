@@ -583,20 +583,25 @@ func TestBinaryPublishAnswersChannelStats(t *testing.T) {
 	assert.Truef(t, stats[0].GetIsPrivate(), "признак приватности возвращается тем же, каким пришёл")
 }
 
-// Источник статистики процессов приходит в шаге 12; до тех пор команда
-// доверенному разрешена, но ответить ей нечем — уходит пустой кадр, а причина
-// остаётся в логе (NFR-13).
-func TestBinaryServerStatsWithoutSourceAnswersEmptyFrame(t *testing.T) {
-	h := newFullHarness(t)
+// Команды serverStats нет и у доверенного источника (ADR-0064): бинарный батч
+// с ней на /pub/ получает 400 и «4014: Request command is not allowed.», как
+// registration, а отказ, как и любой отказ публикации портала, оставляет запись
+// warn и считается (NFR-13).
+func TestBinaryServerStatsIsRefusedToTrustedSource(t *testing.T) {
+	spy := &metricsSpy{}
+	h := newFullHarness(t, withMetrics(spy))
 
 	resp := h.do(postProto(t, binaryPublishTarget(), serverStatsBatch()))
 
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "команда доверенному разрешена")
-	assert.Equalf(t, "application/octet-stream", resp.Header.Get("Content-Type"),
-		"объявленная форма ответа не зависит от того, собрался ли он")
-	assert.Emptyf(t, batchOf(t, resp).GetResponses(), "шов статистики процессов пуст до шага 12")
-	_, ok := h.logs.find("ответ serverStats не собран")
-	assert.Truef(t, ok, "несобранный ответ обязан быть виден в логе, лог: %v", h.logs.all())
+	assert.Equalf(t, http.StatusBadRequest, resp.StatusCode, "4014 отображается в HTTP 400")
+	assert.Equalf(t, "4014: Request command is not allowed.", body(t, resp),
+		"тело отказа — «<код>: <текст>» дословно (FR-25)")
+	rec, ok := h.logs.find(refusedRecord)
+	require.Truef(t, ok, "отказ доверенному источнику обязан оставлять запись, лог: %v", h.logs.all())
+	assert.Equalf(t, "WARN", rec["level"], "уровень записи — warn: виден в журнале по умолчанию")
+	assert.EqualValuesf(t, int(protocol.CodeCommandNotAllowed), rec["code"], "запись называет код отказа")
+	assert.Equalf(t, []refusal{{"default", int(protocol.CodeCommandNotAllowed)}}, spy.publicationRefusals(),
+		"метрика считает отказ")
 }
 
 // Лимиты действуют и на бинарном пути (FR-34, ADR-0032): сообщения — суммой по

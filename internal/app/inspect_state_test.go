@@ -335,8 +335,8 @@ func TestInspectSortsProcessesByUID(t *testing.T) {
 	assert.Lessf(t, first, second, "процессы обязаны идти по порядку uid: %q", out.String())
 }
 
-// FR-50: список живых процессов — тот же, что отдаёт /server-stat/, но с
-// локальной машины, без похода через nginx.
+// FR-50: список живых процессов — реестр процессов, прочитанный с локальной
+// машины, без похода через nginx.
 func TestInspectShowsLiveProcesses(t *testing.T) {
 	dir := t.TempDir()
 	dbPath, presencePath := serverCreated(t, filepath.Join(dir, "push.db")), filepath.Join(dir, "presence.db")
@@ -357,7 +357,7 @@ func TestInspectShowsLiveProcesses(t *testing.T) {
 }
 
 // FR-50: inspect не изменяет данные. Собственной записи в реестр присутствия он
-// не публикует — иначе диагностика добавляла бы в /server-stat/ живой процесс,
+// не публикует — иначе диагностика добавляла бы в реестр живой процесс,
 // которого нет.
 func TestInspectDoesNotRegisterItselfAmongProcesses(t *testing.T) {
 	dir := t.TempDir()

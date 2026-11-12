@@ -44,8 +44,8 @@ var (
 	ErrBodyNotJSON = newError(protocol.CodeWrongRequestData, "тело сообщения не одно JSON-значение")
 
 	// ErrCommandNotAllowed — команда недоступна источнику (4014): FR-09 для
-	// недоверенного, плюс registration — она недоступна никому
-	// (docs/compatibility.md §7.3).
+	// недоверенного, плюс registration и serverStats — они недоступны никому
+	// (docs/compatibility.md §7.3, ADR-0064).
 	ErrCommandNotAllowed = newError(protocol.CodeCommandNotAllowed, "команда недоступна источнику")
 
 	// ErrTooManyMessages — сообщений в батче больше лимита (4016, FR-34).

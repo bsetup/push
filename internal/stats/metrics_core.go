@@ -39,8 +39,7 @@ const (
 // Published считает сообщение арендатора по исходу — одно из значений
 // Publish*: остальное к моменту публикации уже проверено
 // (docs/architecture.md §7.1). Размерность tenant допустима именно в метрике:
-// множество арендаторов задано конфигурацией и невелико, а разбор /server-stat/
-// она не задевает вовсе (ADR-0026).
+// множество арендаторов задано конфигурацией и невелико (ADR-0026).
 func (m *Metrics) Published(tenant, result string) {
 	m.published.WithLabelValues(tenant, result).Inc()
 }

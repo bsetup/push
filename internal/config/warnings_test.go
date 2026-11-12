@@ -15,21 +15,21 @@ func hasWarning(warnings []string, want string) bool {
 	return slices.ContainsFunc(warnings, func(w string) bool { return strings.Contains(w, want) })
 }
 
-// Доверенные pub и stat на адресе, открытом всем сетям, — предупреждение, а
-// не отказ: в контейнере и в топологии bitrix-env слушать шире loopback
-// законно, если сеть закрыта снаружи (NFR-21). sub и rest — недоверенные,
-// предупреждать о них нечего.
+// Доверенный pub на адресе, открытом всем сетям, — предупреждение, а не
+// отказ: в контейнере и в топологии bitrix-env слушать шире loopback законно,
+// если сеть закрыта снаружи (NFR-21). sub и rest — недоверенные, предупреждать
+// о них нечего.
 func TestTrustedRoutesOnWildcardAreWarned(t *testing.T) {
 	cases := map[string]struct {
 		address, routes string
 		want            string
 	}{
 		"pub на 0.0.0.0":  {"0.0.0.0:9010", `"pub"`, "listener[0]: маршрут pub на 0.0.0.0:9010 открыт всем сетям"},
-		"stat на [::]":    {"[::]:9010", `"rest","stat"`, "listener[0]: маршрут stat на [::]:9010 открыт всем сетям"},
+		"pub на [::]":     {"[::]:9010", `"rest","pub"`, "listener[0]: маршрут pub на [::]:9010 открыт всем сетям"},
 		"pub без хоста":   {":9010", `"pub"`, "маршрут pub на :9010 открыт всем сетям"},
 		"sub и rest":      {"0.0.0.0:8080", `"sub","rest"`, ""},
-		"pub на loopback": {"127.0.0.1:9010", `"pub","stat"`, ""},
-		"pub на адресе":   {"10.0.0.5:9010", `"pub","stat"`, ""},
+		"pub на loopback": {"127.0.0.1:9010", `"pub","rest"`, ""},
+		"pub на адресе":   {"10.0.0.5:9010", `"pub","rest"`, ""},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

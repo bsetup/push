@@ -88,15 +88,13 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	shelf.put("presence", pr.Close)
 
 	// Реестр соединений собирается здесь, а не внутри ядра: он нужен обоим —
-	// ядру как реестр, статистике как источник числа каналов
-	// (docs/compatibility.md §9.2), — и собранный заранее разрывает зависимость
-	// по кругу «ядру нужны счётчики, статистике нужен реестр».
+	// ядру как реестр, записи процесса как источник числа каналов.
 	connections := hub.New(hub.Options{
 		BufferBytes: int64(cfg.Server.MaxBufferBytes),
 		Metrics:     metrics,
 		Logger:      logger,
 	})
-	counters := stats.NewCounters(stats.CountersOptions{})
+	counters := stats.NewCounters()
 	process := newProcessStats(cfg, uid, connections, counters, pr, metrics)
 
 	// Origin берётся из тех же deps, что уехали в драйверы: uid у процесса
@@ -104,16 +102,14 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	// Core.Consume. Два независимых присваивания могли бы разъехаться, и
 	// разъезд был бы виден только двойной доставкой в бою.
 	core := push.New(push.Options{
-		Store:       st,
-		Bus:         bs,
-		Presence:    pr,
-		Hub:         connections,
-		Origin:      deps.Origin,
-		Limits:      cfg.Limits,
-		ServerStats: process.JSON,
-		Counters:    counters,
-		Metrics:     metrics,
-		Logger:      logger,
+		Store:    st,
+		Bus:      bs,
+		Presence: pr,
+		Hub:      connections,
+		Origin:   deps.Origin,
+		Limits:   cfg.Limits,
+		Metrics:  metrics,
+		Logger:   logger,
 
 		// Сроки операций конвейера публикаций — те же, что у драйверов:
 		// конвейер один на арендатора, и ядро не полагается на то, что
@@ -179,9 +175,9 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	}
 
 	// Первая запись о процессе уходит в реестр до того, как слушатели начнут
-	// отвечать, а не с первым тиком цикла: иначе /server-stat/ первые две
-	// минуты показывал бы кластер без этого процесса (FR-40, cluster.js:88).
-	// Отказ публикации
+	// отвечать, а не с первым тиком цикла: иначе восстановление шины других
+	// инстансов (ADR-0044) и inspect -processes первые две минуты видели бы
+	// кластер без этого процесса (FR-40, cluster.js:88). Отказ публикации
 	// старт не валит — присутствие может быть недоступно временно, а
 	// обслуживать клиентов процесс обязан и в это время (NFR-13).
 	if err := announce(ctx, process, core.RefreshPeers); err != nil {
