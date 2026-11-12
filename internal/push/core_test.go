@@ -42,7 +42,7 @@ var base = time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
 // (push.Envelope, push.ProcessStats), и тест в пакете push замкнул бы импорт в
 // цикл. Фейки к тому же дают то, чего живой драйвер не даст, — управляемую
 // задержку записи (ADR-0004).
-func newCore(t *testing.T, o Options) *Core {
+func newCore(t testing.TB, o Options) *Core {
 	t.Helper()
 	if o.Store == nil {
 		o.Store = newFakeStore()
@@ -80,7 +80,7 @@ func testLimits() config.Limits {
 // testTenant резолвит арендатора тем же путём, каким это делает транспорт, —
 // через реестр, а не собирая структуру руками: иначе тест не заметил бы, что
 // реестр перестал подставлять Verifier или лимиты.
-func testTenant(t *testing.T) *tenant.Tenant {
+func testTenant(t testing.TB) *tenant.Tenant {
 	t.Helper()
 	reg := tenant.FromConfig(config.Config{
 		Security: config.Security{Key: testKey, Algo: "sha1"},
@@ -103,7 +103,7 @@ func sign(t *testing.T, hexID string) []byte {
 	return mac.Sum(nil)
 }
 
-func idBytes(t *testing.T, hexID string) []byte {
+func idBytes(t testing.TB, hexID string) []byte {
 	t.Helper()
 	raw, err := hex.DecodeString(hexID)
 	require.NoErrorf(t, err, "идентификатор канала %q обязан быть hex", hexID)
@@ -138,7 +138,7 @@ func message(body string, expiry uint32, rcpt ...*pb.Receiver) *pb.IncomingMessa
 	return &pb.IncomingMessage{Receivers: rcpt, Body: body, Expiry: expiry}
 }
 
-func privateReceiver(t *testing.T, hexID string) *pb.Receiver {
+func privateReceiver(t testing.TB, hexID string) *pb.Receiver {
 	t.Helper()
 	return &pb.Receiver{Id: idBytes(t, hexID), IsPrivate: true}
 }

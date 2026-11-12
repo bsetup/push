@@ -122,13 +122,14 @@ func TestBodyCheckComesAfterChecksOfOriginal(t *testing.T) {
 	}
 }
 
-// Проверка тела не копирует его: []byte(тело) для json.Valid компилятор
-// отдаёт без копии — функция срез не удерживает и не меняет (escape-анализ
-// Go 1.22+). Тело доходит до мегабайта (max_payload), и копия на каждое
-// сообщение, в том числе на текстовом /pub/ портала, стоила бы мегабайта на
-// публикацию (СК-208). Страж: правка, при которой компилятор начнёт копировать
-// (проверка, удерживающая или меняющая срез), видна здесь.
-func TestBodyCheckDoesNotCopyBody(t *testing.T) {
+// Проверка тела копирует его не больше одного раза. На Go 1.27 json.Valid идёт
+// через encoding/json v2, срез []byte(тело) уходит в кучу, и одна копия на
+// сообщение при публикации принята (ADR-0063); на Go 1.26 копии не было
+// (СК-208). Тело доходит до мегабайта (max_payload), и вторая копия — ещё
+// мегабайт на публикацию, в том числе на текстовом /pub/ портала. Страж:
+// правка, добавившая копию тела на пути проверки, видна здесь; убрать и
+// единственную — место для оптимизации (СК-601).
+func TestBodyCheckCopiesBodyAtMostOnce(t *testing.T) {
 	const size = 1 << 20
 	core := newCore(t, Options{})
 	req := request(
@@ -145,7 +146,36 @@ func TestBodyCheckDoesNotCopyBody(t *testing.T) {
 	runtime.ReadMemStats(&after)
 
 	require.NoErrorf(t, err, "тело — одно JSON-значение и обязано приниматься")
-	assert.Lessf(t, after.TotalAlloc-before.TotalAlloc, uint64(size/4),
-		"проверка тела в %d КиБ выделила %d КиБ: тело копируется (Go 1.27+: encoding/json v2 — см. СК-501)",
+	assert.Lessf(t, after.TotalAlloc-before.TotalAlloc, uint64(size+size/4),
+		"проверка тела в %d КиБ выделила %d КиБ: тело копируется дважды (принята одна копия — ADR-0063, СК-601)",
 		size>>10, (after.TotalAlloc-before.TotalAlloc)>>10)
+}
+
+// BenchmarkPrepareBody — цена проверки батча доверенного /pub/ из одного
+// сообщения, тело которого — строка JSON в 1 КиБ, 64 КиБ и 1 МиБ: проверка
+// тела (json.Valid) в нём главная часть. Цифры go1.26.10 против go1.27 — в
+// ADR-0063.
+func BenchmarkPrepareBody(b *testing.B) {
+	for _, bc := range []struct {
+		name string
+		size int
+	}{
+		{"1KiB", 1 << 10},
+		{"64KiB", 64 << 10},
+		{"1MiB", 1 << 20},
+	} {
+		b.Run(bc.name, func(b *testing.B) {
+			core := newCore(b, Options{})
+			body := `"` + strings.Repeat("x", bc.size-2) + `"`
+			req := request(b, Trusted, batch(incoming(message(body, 60, privateReceiver(b, chanPrivate)))))
+			b.SetBytes(int64(len(body)))
+			b.ReportAllocs()
+			for b.Loop() {
+				plan, err := core.Prepare(req)
+				if err != nil || plan.NotJSON() != 0 {
+					b.Fatalf("тело в %d байт — одно JSON-значение и обязано приниматься: %v", len(body), err)
+				}
+			}
+		})
+	}
 }
