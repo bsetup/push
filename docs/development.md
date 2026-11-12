@@ -29,7 +29,8 @@ ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 в него входит `make mutate/check`; `make ci-local` и стендам `test/acceptance/` — Docker.
 
 Первый запуск `make lint` или `make proto` один раз тянет модуль инструмента в `GOMODCACHE` — для
-этого нужна сеть. Требованию NFR-28 («установка пакета не требует доступа в сеть») это не
+этого нужна сеть; `make lint` (и `make audit` через него) ходит в сеть и дальше: `config verify`
+каждый раз скачивает схему конфига с `golangci-lint.run` (§2). Требованию NFR-28 («установка пакета не требует доступа в сеть») это не
 противоречит: NFR-28 — про установку поставляемого артефакта (DEB, Docker-образ, бинарь), а не про
 цикл разработки; конечная сборка идёт из закоммиченного кода и ни `buf`, ни `golangci-lint` не трогает.
 
@@ -112,14 +113,14 @@ Makefile через `awk`).
 | `make test/nginx` | `bash test/nginx/run.sh` — nginx из `deployment.md` §5 и конфиг роли bitrix-env перед сервером в контейнере: `nginx -t`, граница доверия, клиенты (нужен Docker), §11 |
 | `make bench/linux` | `bash test/bench/linux.sh` — Linux-замеры приёмки (шаг 27) в контейнерах одной сети: сервер (бинарь рабочего дерева или `BSPUSH_BENCH_BINARY`) и нагрузка `test/bench/conns` — 10 000 простаивающих WebSocket и long-polling (RSS, куча, стеки по метрикам самого сервера), рассылка 10 000 подписчикам одного канала, 1000 медленных клиентов, волна 10 000 переподключений с докачкой (читающих и молчащих), доставка `test/bench/publish -c 50` на sqlite и redis (медиана пяти) и `make test/load`; `BSPUSH_BENCH_SCALE` — ряд линейности WebSocket (нужен Docker) |
 | `make vet` | `go vet ./...` |
-| `make lint` | `golangci-lint config verify`, затем `golangci-lint run ./...` через `go run`, конфиг `.golangci.yml` |
+| `make lint` | `golangci-lint config verify`, затем `golangci-lint run ./...` через `go run`, конфиг `.golangci.yml`; нужна сеть: `config verify` при каждом запуске скачивает схему конфига с `golangci-lint.run` (локальной схемы v2.5 в модуле инструмента нет) |
 | `make tidy` | `go mod tidy -v` |
 | `make filesize` | `go run ./scripts/filesize` — проверка NFR-03 (§4): файл рабочего кода не длиннее 300 строк |
 | `make auditskips` | `go run ./scripts/auditskips` — пропуски `t.Skip("шаг N: ID")` в тестах совпадают с таблицей «Тесты, ждущие своего шага» в `docs/plans/02-audit.md` (§5) |
 | `make trace` | `go run ./scripts/trace` — у каждого FR и NFR из `requirements.md` есть строка таблицы «Трассируемость требований» в `docs/plans/02-audit.md`, у строки — тест или иная проверка, и каждый названный тест существует по `go test -tags backends,load -list` (§5) |
 | `make links` | `go run ./scripts/links` — ссылки документации без сети: у относительной ссылки есть файл или каталог, у ссылки с якорем — заголовок с таким якорем (как его строит GitHub), внешний адрес — URL http(s) на домен из списка в скрипте; блоки кода не проверяются (§5) |
-| `make audit` | `vet` → `lint` → `test` → `filesize` → `auditskips` → `trace` → `links` → `mutate/check`, затем `go mod tidy -diff`; обязательное условие любого коммита (NFR-01) |
-| `make vuln` | `govulncheck ./...` через `go run` — известные уязвимости в достижимом коде, включая стандартную библиотеку закреплённого тулчейна; нужна сеть (база vuln.go.dev), поэтому в `audit` не входит и идёт ночным прогоном CI |
+| `make audit` | `vet` → `lint` → `test` → `filesize` → `auditskips` → `trace` → `links` → `mutate/check`, затем `go mod tidy -diff`; обязательное условие любого коммита (NFR-01); через `lint` нужен доступ к `golangci-lint.run` (схема конфига — см. строку `make lint`) |
+| `make vuln` | `govulncheck ./...` через `go run` — известные уязвимости в достижимом коде, включая стандартную библиотеку закреплённого тулчейна; нужна сеть (база vuln.go.dev), поэтому в `audit` не входит и идёт ночным прогоном CI; в отличие от неё `make lint` и `make audit` сети нуждаются всегда — `config verify` ходит на `golangci-lint.run` |
 | `make licenses` | `go install` закреплённого `go-licenses` в `bin/tools`, затем `go run ./scripts/licenses` — пересобрать `THIRD_PARTY_LICENSES` для `linux/amd64` и `linux/arm64`: лицензии, уведомления рядом с ними, ссылка на исходники MPL-2.0, лицензия стандартной библиотеки Go; лицензия вне разрешённых `dependencies.md` §7 — отказ. Нужна сеть; обязательна после любого изменения `go.mod` — иначе краснеет `TestThirdPartyLicensesCoverEveryModuleOfTheBuild` (§10) |
 | `make lint/workflows` | `actionlint` через `go run` по `.github/workflows/` (§11) |
 | `make build/harness` | `go build -tags harness ./test/...` — харнессы компилируются, чтобы не сгнить (§5) |
