@@ -138,7 +138,8 @@ signature.`, поскольку подпись тела заполняется �
 - `/server-stat/` — доверенный маршрут `stat` портов `pub`: JSON-массив записей живых процессов с их
   лимитами и суточными счётчиками, тот же, что отдавала команда `serverStats`; она отвечает `4014` от
   любого источника (§7.3). Маршрут `stat` в `[[listener]].routes` и ключ `[paths] stat` — отказ при
-  старте. За процессом наблюдают `/metrics`, `/readyz` и `inspect -processes` (`deployment.md` §8).
+  старте. За процессом наблюдают `/metrics` и `/readyz`, за составом кластера на общем реестре —
+  `inspect -processes` (`deployment.md` §8; реестр в памяти `inspect` со стороны не видит).
 
 > **Отклонение ([ADR-0064](adr/0064-server-stat-not-implemented.md)).** Портал этим маршрутом не
 > пользуется: PHP-модуль `pull` его не зовёт, а nginx роли bitrix-env проксирует `/server-stat` лишь
@@ -1041,7 +1042,7 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 | Коды закрытия `1013` (переполнение буфера) и `1009` (кадр сверх `max_payload`) | §8.2, [ADR-0005](adr/0005-slow-client.md) |
 | Отброшенный кадр клиента вне `binaryMode` пишется в лог | [ADR-0049](adr/0049-failures-visible-where-original-was-silent.md), §8.1 |
 | `Last-Message-Id` на ответе long-poll с данными | [ADR-0052](adr/0052-response-differences-invisible-to-parsers.md), §2.3 (аддитивно; у оригинала заголовок только на таймауте) |
-| Нет `/server-stat/` и команды `serverStats`; за процессом наблюдают `/metrics`, `/readyz` и `inspect -processes` | [ADR-0064](adr/0064-server-stat-not-implemented.md), §1.3, §7.3 |
+| Нет `/server-stat/` и команды `serverStats`; за процессом наблюдают `/metrics` и `/readyz`, за составом кластера на общем реестре — `inspect -processes` | [ADR-0064](adr/0064-server-stat-not-implemented.md), §1.3, §7.3 |
 | Замены в теле легаси-кадра: решётка маркера, U+2028/U+2029 — JSON-escape, LF и CR — пробел | [ADR-0062](adr/0062-legacy-frame-escapes-client-splitters.md), §6.3 |
 
 ## 12. Сводка отклонений от оригинала
@@ -1101,18 +1102,19 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 [ADR-0026](adr/0026-process-scoped-statistics.md) → ADR-0064) или касаются только устройства,
 эксплуатации и поставки — [ADR-0003](adr/0003-three-ports-and-modes.md),
 [ADR-0013](adr/0013-protobuf-as-domain-type.md), [ADR-0014](adr/0014-config-format.md),
-[ADR-0019](adr/0019-process-uid.md), [ADR-0024](adr/0024-bus-envelope-format.md),
-[ADR-0025](adr/0025-expiry-in-shared-stores.md),
+[ADR-0024](adr/0024-bus-envelope-format.md), [ADR-0025](adr/0025-expiry-in-shared-stores.md),
 [ADR-0029](adr/0029-inspect-through-runtime-ports.md), [ADR-0030](adr/0030-deb-from-staged-tree.md),
 [ADR-0031](adr/0031-package-does-not-start-the-service.md),
 [ADR-0034](adr/0034-schema-version-and-migrations.md),
 [ADR-0035](adr/0035-unreachable-service-at-startup.md),
 [ADR-0036](adr/0036-sql-gc-without-locking-publishers.md),
 [ADR-0041](adr/0041-inspect-opens-stores-read-only.md), [ADR-0047](adr/0047-release-from-tag.md),
-[ADR-0048](adr/0048-one-process-many-listeners.md),
 [ADR-0053](adr/0053-bus-publishes-batches.md),
 [ADR-0059](adr/0059-commit-script-without-library-retry.md),
 [ADR-0063](adr/0063-body-check-copy-on-go-1-27.md),
-[ADR-0065](adr/0065-signing-key-from-bspush-only.md). Формат `uid` процесса (ADR-0019) и одна запись
-реестра на процесс (ADR-0048) были видны в записи `/server-stat/`; с тех пор как её нет (ADR-0064),
-они живут только во внутреннем реестре процессов, журнале и `inspect`.
+[ADR-0065](adr/0065-signing-key-from-bspush-only.md).
+
+Из сводки сняты [ADR-0019](adr/0019-process-uid.md) и
+[ADR-0048](adr/0048-one-process-many-listeners.md): их строки — формат `processUniqueId` и одна
+запись на процесс, а не на слушатель, — описывали запись `/server-stat/`, а запись реестра процессов
+клиенту больше не отдаётся (ADR-0064). Сами решения этих записей действуют по-прежнему.
