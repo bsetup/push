@@ -200,7 +200,7 @@ SQLite — 28 674 и 27 228); на macOS сервер — процесс маш�
 | `/usr/bin/bsetup-pushd` | статический бинарь | `root:root` | `0755` |
 | `/etc/bsetup-pushd/config.toml` | основной конфиг (содержит `security.key`) | `root:bsetup-pushd` | `0640` |
 | `/usr/share/bsetup-pushd/examples/` | пресеты для копирования (`standalone.toml`, `single.toml`, `cluster.toml`, `bitrix-env.toml`); конфигурация разработки `dev.toml` с общеизвестным ключом в поставку не входит | `root:root` | `0755`, файлы `0644` |
-| `/etc/default/bsetup-pushd` | `EnvironmentFile` — `BSPUSH_*` и `BX_PUSH_SECURITY_KEY` | `root:bsetup-pushd` | `0640` |
+| `/etc/default/bsetup-pushd` | `EnvironmentFile` — переменные `BSPUSH_*` | `root:bsetup-pushd` | `0640` |
 | `/var/lib/bsetup-pushd/store.db` | файл sqlite (режимы с `store.driver = "sqlite"`); таблица арендаторов `tenants` — там же, если `tenants.dsn` указывает на этот файл | `bsetup-pushd:bsetup-pushd` | `0640` |
 | `/var/log/bsetup-pushd/` | файловые логи, только если явно включён файловый sink | `bsetup-pushd:bsetup-pushd` | `0750` |
 
@@ -236,7 +236,7 @@ SQLite — 28 674 и 27 228); на macOS сервер — процесс маш�
 [security]
 # Ключ подписи портала — pull.signature_key из .settings.php. Пустой — сервер
 # не стартует (ADR-0006). Вместо файла его можно задать переменной
-# BSPUSH_SECURITY_KEY или BX_PUSH_SECURITY_KEY в /etc/default/bsetup-pushd.
+# BSPUSH_SECURITY_KEY в /etc/default/bsetup-pushd.
 key = ""
 
 [store]
@@ -246,10 +246,9 @@ dsn = "/var/lib/bsetup-pushd/store.db"
 Умолчания дают ту же пару слушателей, что пресет `standalone`: подписка (`sub`) на `0.0.0.0:8080`,
 публикация, `rest` и статистика (`pub`, `rest`, `stat`) на `127.0.0.1:9010` — доверенные маршруты
 наружу не открыты (раздел 5, NFR-21). Ключ подписи удобнее держать не в файле, а переменной
-`BSPUSH_SECURITY_KEY` (или `BX_PUSH_SECURITY_KEY`, раздел 6) в `/etc/default/bsetup-pushd`: файл
-остаётся нетронутым conffile, и апгрейд пакета вопросов не задаёт (§4.2). Пресеты целиком — в
-`/usr/share/bsetup-pushd/examples/` и в [configuration.md](configuration.md) §1–§4; пресет копируется
-на место conffile, а не правится рядом.
+`BSPUSH_SECURITY_KEY` в `/etc/default/bsetup-pushd`: файл остаётся нетронутым conffile, и апгрейд
+пакета вопросов не задаёт (§4.2). Пресеты целиком — в `/usr/share/bsetup-pushd/examples/` и в
+[configuration.md](configuration.md) §1–§4; пресет копируется на место conffile, а не правится рядом.
 
 Чаще всего к conffile дописывают слушателей — например, когда PHP-бэкенд портала стоит на другой
 машине и публикует по внутренней сети:
@@ -869,7 +868,7 @@ volumes:
 | бинарь | `/usr/bin/bsetup-pushd` | сам сервер, статический |
 | юнит | `/usr/lib/systemd/system/bsetup-pushd.service` | из раздела 2.3 |
 | conffile | `/etc/bsetup-pushd/config.toml` | минимальный: только `security.key` (пустой) и путь к базе SQLite, остальное — умолчания режима `standalone`; при апгрейде не перезаписывается |
-| conffile | `/etc/default/bsetup-pushd` | шаблон под `BSPUSH_*`/`BX_PUSH_SECURITY_KEY` и адреса слушателей пресета bitrix-env, все строки закомментированы |
+| conffile | `/etc/default/bsetup-pushd` | шаблон под `BSPUSH_*` и адреса слушателей пресета bitrix-env, все строки закомментированы |
 | conffile | `/etc/logrotate.d/bsetup-pushd` | только для файлового sink, см. ниже |
 | пресеты | `/usr/share/bsetup-pushd/examples/*.toml` | справочные копии пресетов репозитория, включая `bitrix-env.toml` (FR-46), кроме `dev.toml`: пресет целиком копируется на место conffile |
 | подавления lintian | `/usr/share/lintian/overrides/bsetup-pushd` | сознательные замечания `lintian` с причиной у каждого (§4.2) |
@@ -900,14 +899,13 @@ volumes:
 | `postrm` | `purge` | удаляет `/var/lib/bsetup-pushd` и `/var/log/bsetup-pushd`; conffiles вычищает сам dpkg |
 
 Сервис при установке **не включается и не запускается** — [ADR-0031](adr/0031-package-does-not-start-the-service.md).
-Ключ подписи `postinst` не генерирует и никуда не подставляет: в топологии bitrix-env ключ портала
-уже задан переменной `BX_PUSH_SECURITY_KEY`, которую выставляет сам bitrix-env (раздел 6.2), и
-случайное значение, молча дописанное поверх пустого `security.key`, либо было бы тут же перекрыто
-(без вреда, но и без смысла), либо — при установке без bitrix-env — тихо создало бы работающий, но
-ни с одним порталом не совпадающий ключ: сервер стартовал бы и отвечал `4010` на каждую подписку и
-`4012` на каждую команду `/bitrix/rest/` без единого сообщения о причине. Вместо этого `postinst` печатает в вывод инструкцию: задать
-`security.key` в `/etc/bsetup-pushd/config.toml` вручную либо выставить
-`BSPUSH_SECURITY_KEY`/`BX_PUSH_SECURITY_KEY` в `/etc/default/bsetup-pushd`, после чего включить
+Ключ подписи `postinst` не генерирует и никуда не подставляет: ключ задаёт портал — его
+`pull.signature_key`, в топологии bitrix-env это `SECURITY_KEY` из `/etc/sysconfig/push-server-multi`
+(раздел 6), — и случайное значение, молча дописанное поверх пустого `security.key`, тихо создало бы
+работающий, но ни с одним порталом не совпадающий ключ: сервер стартовал бы и отвечал `4010` на каждую
+подписку и `4012` на каждую команду `/bitrix/rest/` без единого сообщения о причине. Вместо этого
+`postinst` печатает в вывод инструкцию: задать `security.key` в `/etc/bsetup-pushd/config.toml`
+вручную либо выставить `BSPUSH_SECURITY_KEY` в `/etc/default/bsetup-pushd`, после чего включить
 сервис самому. Сам конфиг `postinst` не правит — `config.toml` conffile, а Debian Policy §10.7.3
 запрещает maintainer-скриптам его редактировать. Это ровно поведение, которое требует
 [ADR-0006](adr/0006-require-signing-key.md): процесс с пустым `security.key` и без единого
@@ -1314,16 +1312,14 @@ enabled = true
 на своём адресе, без общего `push_pub`. Для одного портала на процессе (неявный `default`) вопрос не
 встаёт — выбирать между несколькими арендаторами не из чего.
 
-Для топологии bitrix-env ключ можно не прописывать в `.settings.php` руками вовсе: bitrix-env сам
-экспортирует переменную окружения `BX_PUSH_SECURITY_KEY` — в окружение Apache (через `SetEnv`) и в
-окружение процесса push-сервера. `bsetup-pushd` эту переменную принимает как есть, поверх значения
-`security.key` из файла — но уступает `BSPUSH_SECURITY_KEY`, если задана и она: итоговый приоритет —
-`BSPUSH_SECURITY_KEY` > `BX_PUSH_SECURITY_KEY` > значение из файла > умолчание. В типовой инсталляции
-bitrix-env `BSPUSH_SECURITY_KEY` не выставляется, поэтому именно `BX_PUSH_SECURITY_KEY` и определяет
-итоговый ключ. Если модуль pull портала сам читает `BX_PUSH_SECURITY_KEY` из окружения Apache при
-формировании `signature_key`, обе стороны получают один и тот же ключ без единой ручной правки.
-Явное значение в `.settings.php` — путь для установок без bitrix-env или там, где
-`BX_PUSH_SECURITY_KEY` не выставляется.
+В топологии bitrix-env ключ уже есть: bitrix-env хранит его как `SECURITY_KEY` в
+`/etc/sysconfig/push-server-multi`, подставляет в конфиги процессов Node, пишет в `signature_key`
+`.settings.php` портала и отдаёт Apache переменной окружения `BX_PUSH_SECURITY_KEY` (`SetEnv` в
+`/etc/httpd/bx/conf/00-environment.conf`, на CentOS 6 — строка в `/etc/sysconfig/httpd`). Юниту
+`bsetup-pushd` bitrix-env ничего не выставляет: значение `SECURITY_KEY` переносится в
+`BSPUSH_SECURITY_KEY` в `/etc/default/bsetup-pushd` (раздел 7, шаг 1). `BX_PUSH_SECURITY_KEY` сервер
+не читает ([ADR-0065](adr/0065-signing-key-from-bspush-only.md)), даже если она окажется в его
+окружении. Явное значение в `.settings.php` — путь для установок без bitrix-env.
 
 ## 7. Замена работающего оригинала
 
@@ -1341,8 +1337,8 @@ bitrix-env с upstream'ами на её hostname, затем клиенты pull
    `stat` на `9010`–`9011` (`push-server-multi` с `ID_SUB=5`, `ID_PUB=1`), — и nginx bitrix-env
    доходит до них без единой правки. В `/etc/default/bsetup-pushd` (строки там заготовлены):
    - ключ подписи — значение `SECURITY_KEY` из `/etc/sysconfig/push-server-multi`, переменной
-     `BX_PUSH_SECURITY_KEY` или `BSPUSH_SECURITY_KEY`: bitrix-env выставляет её Node и Apache, а не
-     юниту `bsetup-pushd`;
+     `BSPUSH_SECURITY_KEY`: bitrix-env отдаёт ключ Node и Apache, а не юниту `bsetup-pushd`
+     (раздел 6);
    - адрес слушателей — `WS_HOST` того же файла. Пресет слушает `127.0.0.1`, умолчание оригинала;
      если роль bitrix-env переписала `WS_HOST` на внутренний адрес хоста, upstream'ы nginx смотрят
      туда, и адреса задают `BSPUSH_LISTENER_0_ADDRESS` … `BSPUSH_LISTENER_7_ADDRESS` — `WS_HOST` с
@@ -1710,7 +1706,7 @@ conffile, неинтерактивный апгрейд — с `--force-confdef 
 
 | Признак | Причина | Что делать |
 |---|---|---|
-| Юнит не стартует, в журнале «не задан ни security.key, ни один [[tenant]]» | ключ подписи не задан ни в `config.toml`, ни переменной | `BSPUSH_SECURITY_KEY` или `BX_PUSH_SECURITY_KEY` в `/etc/default/bsetup-pushd` (§2.2); после пяти неудачных попыток за минуту юнит в `failed` — `systemctl reset-failed bsetup-pushd`, затем `systemctl start` (§2.3) |
+| Юнит не стартует, в журнале «не задан ни security.key, ни один [[tenant]]» | ключ подписи не задан ни в `config.toml`, ни переменной | `BSPUSH_SECURITY_KEY` в `/etc/default/bsetup-pushd` (§2.2); после пяти неудачных попыток за минуту юнит в `failed` — `systemctl reset-failed bsetup-pushd`, затем `systemctl start` (§2.3) |
 | Юнит не стартует после обновления, в журнале «security.test_key короче 32 байт» | диагностический ключ подписывает каналы всех арендаторов, и короткий с этой версии не принимается ([ADR-0060](adr/0060-signing-key-length.md)) | случайный ключ не короче 32 байт (`openssl rand -hex 16`) или пустой `test_key` — в бою он не нужен; затем `systemctl reset-failed bsetup-pushd` и `systemctl start` (§2.3) |
 | Все подписки получают `4010`, команды браузера на `/bitrix/rest/` — `4012` | ключ или алгоритм подписи расходятся с `pull.signature_key`/`signature_algo` портала | сверить ключ (раздел 6); при нескольких порталах — ключ именно этого арендатора |
 | `4036` или `4025` на всё | арендатор не определился по `clientId` или `Host` | `hosts` арендатора включает домен портала; публикация на внутренний адрес — с `?clientId=` (раздел 6) |

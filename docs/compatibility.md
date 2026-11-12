@@ -1176,4 +1176,5 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 [ADR-0041](adr/0041-inspect-opens-stores-read-only.md), [ADR-0047](adr/0047-release-from-tag.md),
 [ADR-0053](adr/0053-bus-publishes-batches.md),
 [ADR-0059](adr/0059-commit-script-without-library-retry.md),
-[ADR-0063](adr/0063-body-check-copy-on-go-1-27.md).
+[ADR-0063](adr/0063-body-check-copy-on-go-1-27.md),
+[ADR-0065](adr/0065-signing-key-from-bspush-only.md).

@@ -6,10 +6,9 @@
 # ([store].dsn → BSPUSH_STORE_DSN), порядок приоритета — docs/configuration.md §6.
 
 # Ключ подписи портала — pull.signature_key из .settings.php. Без него и без
-# security.key в config.toml сервер не стартует (ADR-0006).
-# BX_PUSH_SECURITY_KEY — то же значение под именем, которое выставляет bitrix-env.
+# security.key в config.toml сервер не стартует (ADR-0006). У bitrix-env это
+# значение SECURITY_KEY из /etc/sysconfig/push-server-multi.
 #BSPUSH_SECURITY_KEY=
-#BX_PUSH_SECURITY_KEY=
 
 # Пресет bitrix-env (/usr/share/bsetup-pushd/examples/bitrix-env.toml) слушает
 # 127.0.0.1 — умолчание WS_HOST оригинала. Если bitrix-env переписал WS_HOST в

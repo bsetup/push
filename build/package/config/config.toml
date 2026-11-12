@@ -15,7 +15,7 @@
 [security]
 # Ключ подписи портала — pull.signature_key из .settings.php. Пустой — сервер
 # не стартует (ADR-0006). Вместо файла его можно задать переменной
-# BSPUSH_SECURITY_KEY или BX_PUSH_SECURITY_KEY в /etc/default/bsetup-pushd.
+# BSPUSH_SECURITY_KEY в /etc/default/bsetup-pushd.
 key = ""
 
 [store]

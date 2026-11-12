@@ -134,29 +134,34 @@ func TestEnvIndexBeyondArrayIsIgnored(t *testing.T) {
 	assert.Equal(t, "127.0.0.1:1", cfg.Listeners[0].Address)
 }
 
-// У ключа подписи добавочный слой: BX_PUSH_SECURITY_KEY выставляет bitrix-env,
-// он перекрывает файл, но проигрывает общему механизму BSPUSH_ (ADR-0014).
+// Ключ подписи переопределяется тем же слоем BSPUSH_, что и любой другой ключ.
+// Имя BX_PUSH_SECURITY_KEY, под которым bitrix-env отдаёт ключ Apache, не
+// читается вовсе (ADR-0065): ни поверх файла, ни вместо пустого ключа.
 func TestSecurityKeyPrecedence(t *testing.T) {
-	t.Run("файл, когда переменных нет", func(t *testing.T) {
+	t.Run("файл, когда переменной нет", func(t *testing.T) {
 		cfg, _, err := Parse([]byte(minimalSrc), noEnv)
 		require.NoError(t, err)
 		assert.Equal(t, "from-file", cfg.Security.Key)
 	})
 
-	t.Run("BX_PUSH_SECURITY_KEY перекрывает файл", func(t *testing.T) {
-		cfg, _, err := Parse([]byte(minimalSrc), env("BX_PUSH_SECURITY_KEY", "from-bitrix-env"))
+	t.Run("BSPUSH_SECURITY_KEY перекрывает файл", func(t *testing.T) {
+		cfg, _, err := Parse([]byte(minimalSrc), env("BSPUSH_SECURITY_KEY", "explicit"))
 		require.NoError(t, err)
-		assert.Equal(t, "from-bitrix-env", cfg.Security.Key)
+		assert.Equalf(t, "explicit", cfg.Security.Key, "переменная окружения сильнее файла")
 	})
 
-	t.Run("BSPUSH_SECURITY_KEY сильнее BX_PUSH_SECURITY_KEY", func(t *testing.T) {
-		cfg, _, err := Parse([]byte(minimalSrc), env(
-			"BX_PUSH_SECURITY_KEY", "from-bitrix-env",
-			"BSPUSH_SECURITY_KEY", "explicit",
-		))
+	t.Run("BX_PUSH_SECURITY_KEY не перекрывает файл", func(t *testing.T) {
+		cfg, _, err := Parse([]byte(minimalSrc), env("BX_PUSH_SECURITY_KEY", "from-bitrix-env"))
 		require.NoError(t, err)
-		assert.Equalf(t, "explicit", cfg.Security.Key,
-			"явный BSPUSH_-префикс имеет приоритет над алиасом bitrix-env")
+		assert.Equalf(t, "from-file", cfg.Security.Key,
+			"старое имя переменной ключа подписи не действует (ADR-0065)")
+	})
+
+	t.Run("BX_PUSH_SECURITY_KEY не заменяет пустой ключ", func(t *testing.T) {
+		_, _, err := Parse([]byte("[store]\ndsn = \"/tmp/s.db\"\n"), env("BX_PUSH_SECURITY_KEY", "from-bitrix-env"))
+		require.Errorf(t, err,
+			"без security.key и BSPUSH_SECURITY_KEY конфигурация отвергается (ADR-0006), старое имя её не спасает")
+		assert.Containsf(t, err.Error(), "NFR-18", "отказ называет причину: %v", err)
 	})
 }
 

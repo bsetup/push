@@ -83,7 +83,7 @@ check "сервис не включён и не запущен (ADR-0031)" push 
 on push 'cp /usr/share/bsetup-pushd/examples/bitrix-env.toml /etc/bsetup-pushd/config.toml'
 ws_host=$(on push 'hostname -I' | awk '{print $1}')
 case "$ws_host" in 127.*|"") fail "WS_HOST стенда — не loopback: «$ws_host»" ;; *) ok "WS_HOST стенда — адрес сети стенда $ws_host" ;; esac
-on push "printf 'BX_PUSH_SECURITY_KEY=%s\n' '$key' >> /etc/default/bsetup-pushd"
+on push "printf 'BSPUSH_SECURITY_KEY=%s\n' '$key' >> /etc/default/bsetup-pushd"
 for i in 0 1 2 3 4 5 6 7; do
   port=$((i < 6 ? 8010 + i : 9010 + i - 6))
   on push "echo BSPUSH_LISTENER_${i}_ADDRESS=$ws_host:$port >> /etc/default/bsetup-pushd"

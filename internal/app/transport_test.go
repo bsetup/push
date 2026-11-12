@@ -21,15 +21,16 @@ import (
 
 // bitrixEnvConfig разбирает поставляемый пресет так же, как это сделает
 // `bsetup-pushd serve -config bitrix-env.toml`. Ключ подписи в файле пуст
-// намеренно — bitrix-env отдаёт его переменной окружения (docs/configuration.md
-// §8), поэтому окружение здесь подставляется явно, а не читается из процесса.
+// намеренно — его задаёт переменная окружения BSPUSH_SECURITY_KEY
+// (docs/configuration.md §6), поэтому окружение здесь подставляется явно, а не
+// читается из процесса.
 func bitrixEnvConfig(t *testing.T) config.Config {
 	t.Helper()
 	src, err := os.ReadFile(filepath.Join("..", "..", "configs", "bitrix-env.toml"))
 	require.NoErrorf(t, err, "пресет bitrix-env обязан входить в поставку (FR-46)")
 
 	cfg, _, err := config.Parse(src, func(name string) (string, bool) {
-		if name == "BX_PUSH_SECURITY_KEY" {
+		if name == "BSPUSH_SECURITY_KEY" {
 			return "ключ подписи портала", true
 		}
 		return "", false

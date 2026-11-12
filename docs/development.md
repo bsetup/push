@@ -157,7 +157,7 @@ cmd/bsetup-pushd/          точка входа; подкоманды serve | i
 internal/
   app/                      DI-корень: сборка графа зависимостей в одной точке, таблицы
                              фабрик драйверов, лайфсайкл, сигналы, graceful shutdown
-  config/                   TOML + env-override (BSPUSH_*, BX_PUSH_SECURITY_KEY), пресеты
+  config/                   TOML + env-override (BSPUSH_*), пресеты
                              режимов standalone|single|cluster, валидация, таблицы допустимых
                              значений драйверов
   version/                  версия из ldflags
