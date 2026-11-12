@@ -104,7 +104,9 @@ func TestURLIsNotOpenedAsSQLiteFile(t *testing.T) {
 			src: "[store]\ndsn=\"push:s3cret@tcp(db:3306)/push\"\n", key: "store.dsn", form: "go-sql-driver",
 		},
 		"store.driver = sqlite с сокетом go-sql-driver": {
-			src: "[store]\ndriver=\"sqlite\"\ndsn=\"push:s3cret@unix(/run/mysqld.sock)/push\"\n", key: "store.dsn", form: "store.driver = \"mysql\"",
+			src:  "[store]\ndriver=\"sqlite\"\ndsn=\"push:s3cret@unix(/run/mysqld.sock)/push\"\n",
+			key:  "store.dsn",
+			form: "store.driver = \"mysql\"",
 		},
 		"store с учётными данными без адреса": {
 			src: "[store]\ndsn=\"push:s3cret@/push\"\n", key: "store.dsn", form: "«пользователь:пароль@»",
@@ -117,7 +119,9 @@ func TestURLIsNotOpenedAsSQLiteFile(t *testing.T) {
 			key: "presence.dsn", form: "ключ=значение",
 		},
 		"presence.driver = sql с учётными данными без адреса": {
-			src: single + "[presence]\ndriver=\"sql\"\ndsn=\"push:s3cret@/push\"\n", key: "presence.dsn", form: "«пользователь:пароль@»",
+			src:  single + "[presence]\ndriver=\"sql\"\ndsn=\"push:s3cret@/push\"\n",
+			key:  "presence.dsn",
+			form: "«пользователь:пароль@»",
 		},
 		"tenants.dsn ключ=значение": {
 			src: "[store]\ndsn=\"/tmp/s.db\"\n[tenants]\nsource=\"sql\"\ndsn=\" host = db password=s3cret\"\n",

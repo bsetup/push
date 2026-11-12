@@ -13,12 +13,13 @@ const registry = registryPath
 
 // doc — реестр с таблицей пропусков из перечисленных строк.
 func doc(rows ...string) *fstest.MapFile {
-	text := "# Реестр\n\n## Тесты, ждущие своего шага\n\n| Тест | Файл | Пропуск |\n|---|---|---|\n"
+	var text strings.Builder
+	text.WriteString("# Реестр\n\n## Тесты, ждущие своего шага\n\n| Тест | Файл | Пропуск |\n|---|---|---|\n")
 	for _, r := range rows {
-		text += r + "\n"
+		text.WriteString(r + "\n")
 	}
-	text += "\n## Следующий раздел\n\n| `TestElsewhere` | `x_test.go` | шаг 99: П0-00 |\n"
-	return &fstest.MapFile{Data: []byte(text)}
+	text.WriteString("\n## Следующий раздел\n\n| `TestElsewhere` | `x_test.go` | шаг 99: П0-00 |\n")
+	return &fstest.MapFile{Data: []byte(text.String())}
 }
 
 // goFile — тестовый файл фикстуры. Вызовы пропуска в исходнике фикстур

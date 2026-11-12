@@ -19,11 +19,7 @@ import (
 // получателей, а представление самого соединения: из его публичной части
 // сервер берёт Sender.id (FR-12, docs/compatibility.md §4.3).
 func restTarget(channelID string, query ...string) string {
-	target := "/bitrix/rest/?CHANNEL_ID=" + channelID
-	for _, q := range query {
-		target += "&" + q
-	}
-	return target
+	return strings.Join(append([]string{"/bitrix/rest/?CHANNEL_ID=" + channelID}, query...), "&")
 }
 
 // postProto — запрос с телом-кадром protobuf. Content-Type выставляется

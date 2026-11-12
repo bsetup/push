@@ -150,42 +150,6 @@ func TestQueueFullOfUntrustedStillAdmitsAndDeliversTrusted(t *testing.T) {
 	}
 }
 
-// Отказ публикации портала журнал называет и посреди потока отказов
-// браузерам: ключи прореживания у источников раздельные. Иначе отказы квоты
-// недоверенных закрывали бы окно, и единственный след потерянной публикации
-// PHP — запись в журнале, ответ портал не разбирает (ADR-0004) — пропал бы.
-func TestTrustedRefusalIsLoggedAmidUntrustedRefusals(t *testing.T) {
-	store := newGatedNext(t)
-	spy := &metricsSpy{}
-	sink := &logSink{}
-	core := newCore(t, Options{Store: store, Metrics: spy, Logger: sink.logger(), QueueMessages: 4})
-
-	first := runAsync(context.Background(), core, trustedBody(t, 10))
-	<-store.held
-	untrusted, refusal := fillUntilRefused(t, core, spy, 4, func() PublishRequest { return untrustedBody(t, 10) })
-	require.ErrorIsf(t, refusal, ErrQueueFull, "недоверенная сверх половины предела обязана отвергаться")
-	for i := range 3 {
-		_, err := core.Publish(t.Context(), untrustedBody(t, 10))
-		require.ErrorIsf(t, err, ErrQueueFull, "повторная недоверенная %d сверх квоты обязана отвергаться", i)
-	}
-	trusted, refusal := fillUntilRefused(t, core, spy, 4, func() PublishRequest { return trustedBody(t, 10) })
-	require.ErrorIsf(t, refusal, ErrQueueFull, "публикация портала сверх предела обязана отвергаться")
-
-	log := sink.String()
-	assert.Equalf(t, 2, strings.Count(log, "публикация отвергнута до выдачи mid"),
-		"отказы браузерам и отказ порталу — по записи на источник в окне, журнал: %s", log)
-	assert.Containsf(t, log, "trust=недоверенный", "запись об отказе называет источник, журнал: %s", log)
-	assert.Containsf(t, log, "trust=доверенный", "отказ порталу виден и после отказов браузерам, журнал: %s", log)
-	published, _, _, _ := spy.snapshot()
-	assert.Equalf(t, 5, countOf(published, PublishOverflow), "метрика считает каждый отказ, получено %v", published)
-
-	store.open()
-	for i, w := range append(append([]<-chan error{first}, untrusted...), trusted...) {
-		require.NoErrorf(t, outcome(t, w, 2*time.Second, "принятая публикация не исполнилась"),
-			"принятая публикация %d обязана исполниться", i)
-	}
-}
-
 // Издатели обоих классов наперегонки за стоящим конвейером, и недоверенных
 // вдесятеро больше: без квоты они заняли бы очередь почти целиком. С квотой
 // их принято не больше половины предела за вычетом первой группы портала,

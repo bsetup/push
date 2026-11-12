@@ -149,7 +149,9 @@ func serve(srv *http.Server, ln net.Listener, errs chan<- error) {
 // оставленное открытым после ответа, без IdleTimeout держалось бы без срока,
 // а заголовки без MaxHeaderBytes принимались бы до мегабайта. Своих ключей у
 // служебного слушателя нет — эти три не зависят от того, что за ними
-// обслуживается.
+// обслуживается. Число строк заголовков — умолчание net/http (500, Go 1.27):
+// служебная поверхность — не контракт клиента оригинала, её запросы шлют
+// Prometheus, пробы и эксплуатант.
 func newObservabilityServer(cfg config.Server, errorLog *log.Logger, handler http.Handler) *http.Server {
 	return &http.Server{
 		Handler:           handler,
@@ -244,6 +246,8 @@ func listenerTLS(cfg config.TLS) (*tls.Config, error) {
 // Общий обработчик «OPTIONS *» выключен: иначе net/http отвечает на такой
 // запрос 200 сам, не показывая его роутеру, а оригинал отдаёт его своему
 // роутеру и получает 404 (routing.js:258-269; ADR-0033).
+//
+// Заголовки ограничены только байтами (headerValueLimit).
 func newServer(requests context.Context, cfg config.Server, errorLog *log.Logger, handler http.Handler) *http.Server {
 	return &http.Server{
 		Handler:                      handler,
@@ -252,6 +256,20 @@ func newServer(requests context.Context, cfg config.Server, errorLog *log.Logger
 		ReadHeaderTimeout:            cfg.ReadHeaderTimeout.Duration(),
 		IdleTimeout:                  cfg.IdleTimeout.Duration(),
 		MaxHeaderBytes:               cfg.MaxHeaderBytes,
+		MaxHeaderValueCount:          headerValueLimit(cfg.MaxHeaderBytes),
 		ErrorLog:                     errorLog,
 	}
 }
+
+// headerReadSlop — запас буфера, который net/http читает сверх MaxHeaderBytes
+// (docs/configuration.md, server.max_header_bytes).
+const headerReadSlop = 4 << 10
+
+// headerValueLimit — предел числа значений заголовков клиентского слушателя.
+// С Go 1.27 net/http по умолчанию отвергает 431 запрос больше чем с 500
+// строками заголовков (http.DefaultMaxHeaderValueCount), даже уложившийся в
+// server.max_header_bytes, а Node такой запрос принимал (compatibility.md §1.2,
+// СК-603). Каждое значение занимает в прочитанном хотя бы байт, а прочитать
+// net/http даёт не больше предела байтов с запасом буфера, — так что предел
+// числа не срабатывает раньше байтового: решают байты, как до Go 1.27.
+func headerValueLimit(maxHeaderBytes int) int { return maxHeaderBytes + headerReadSlop }

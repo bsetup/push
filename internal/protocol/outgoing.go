@@ -49,8 +49,7 @@ func (o *Outgoing) Legacy() ([]byte, error) {
 			o.legacyErr = err
 			return
 		}
-		m := LegacyMessage{ID: id, Body: o.Message.GetBody()}
-		o.legacy = LegacyEncoder{}.Append(make([]byte, 0, legacySize(m)), m)
+		o.legacy = LegacyEncoder{}.EncodeBytes(LegacyMessage{ID: id, Body: o.Message.GetBody()})
 	})
 	return o.legacy, o.legacyErr
 }

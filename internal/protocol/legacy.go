@@ -57,9 +57,11 @@ type LegacyEncoder struct {
 }
 
 // Encode собирает поток из сообщений. Сообщений нет — результат пустой, без
-// обрамления. Тело подставляется побайтово, без экранирования: единственная
-// операция над ним — копирование в шаблон
-// ([ADR-0017](../../docs/adr/0017-legacy-text-raw-body.md)).
+// обрамления. Тело подставляется значением, а не JSON-строкой
+// ([ADR-0017](../../docs/adr/0017-legacy-text-raw-body.md)), и меняется в трёх
+// местах, которые резали бы кадр на клиенте: решётка маркера и U+2028/U+2029
+// пишутся своими JSON-escape, LF и CR — пробелом; значение одного JSON-значения
+// от этого не меняется ([ADR-0062](../../docs/adr/0062-legacy-frame-escapes-client-splitters.md)).
 func (e LegacyEncoder) Encode(msgs ...LegacyMessage) string { return string(e.EncodeBytes(msgs...)) }
 
 // EncodeBytes — тот же поток срезом байт, собранный одним выделением памяти
@@ -68,13 +70,17 @@ func (e LegacyEncoder) Encode(msgs ...LegacyMessage) string { return string(e.En
 // кодирует их одновременно: рост среза удвоением и копии string ↔ []byte
 // утраивали её память (Linux-замеры шага 27).
 func (e LegacyEncoder) EncodeBytes(msgs ...LegacyMessage) []byte {
-	size := 0
+	size, growth := 0, 0
 	for _, m := range msgs {
-		size += legacySize(m)
+		n, g := legacySize(m)
+		size += n
+		growth += g
 	}
 	out := make([]byte, 0, size)
 	for _, m := range msgs {
-		out = e.Append(out, m)
+		// Ни одно тело потока не удлиняется заменами — так почти всегда, — и
+		// маркеры с разделителями строк второй раз не ищутся.
+		out = e.appendFrame(out, m, growth > 0 && hasEscapes(m.Body))
 	}
 	return out
 }
@@ -93,19 +99,22 @@ const (
 	legacyTimeLen = len(http.TimeFormat)
 )
 
-// legacySize — размер кадра сообщения: шаблон, десятичная запись счётчика,
-// 26 цифр mid, три цифры tag, время и тело. Для момента отдачи раньше
-// 1970-01-01 00:00:00.100 tag короче трёх цифр, и размер — верхняя граница.
-func legacySize(m LegacyMessage) int {
+// legacySize — размер кадра сообщения и рост тела от замен, в размер уже
+// вошедший: шаблон, десятичная запись счётчика, 26 цифр mid, три цифры tag,
+// время и тело с заменами. Для момента отдачи раньше 1970-01-01 00:00:00.100
+// tag короче трёх цифр, и размер — верхняя граница.
+func legacySize(m LegacyMessage) (size, growth int) {
 	var digits [20]byte
+	growth = legacyGrowth(m.Body)
 	return len(LegacyBegin) + len(legacyID) + len(strconv.AppendUint(digits[:0], m.ID.Counter(), 10)) +
 		len(legacyMID) + 2*midBytes + len(legacyChannel) + legacyTagDigits + len(legacyTime) + legacyTimeLen +
-		len(legacyText) + len(m.Body) + len(legacyClose) + len(LegacyEnd)
+		len(legacyText) + len(m.Body) + growth + len(legacyClose) + len(LegacyEnd), growth
 }
 
-// Append дописывает к dst кадр одного сообщения, не выделяя памяти сверх роста
-// самого dst.
-func (e LegacyEncoder) Append(dst []byte, m LegacyMessage) []byte {
+// appendFrame дописывает к dst кадр одного сообщения, не выделяя памяти сверх
+// роста самого dst. Тело — с заменами ADR-0062; escapes — hasEscapes(m.Body):
+// есть ли в теле маркер или разделитель строк.
+func (e LegacyEncoder) appendFrame(dst []byte, m LegacyMessage, escapes bool) []byte {
 	at := e.now()
 	dst = append(dst, LegacyBegin...)
 	dst = append(dst, legacyID...)
@@ -117,19 +126,20 @@ func (e LegacyEncoder) Append(dst []byte, m LegacyMessage) []byte {
 	dst = append(dst, legacyTime...)
 	dst = at.UTC().AppendFormat(dst, http.TimeFormat)
 	dst = append(dst, legacyText...)
-	dst = append(dst, m.Body...)
+	dst = appendLegacyBody(dst, m.Body, escapes)
 	dst = append(dst, legacyClose...)
 	return append(dst, LegacyEnd...)
 }
 
 // ValidLegacyBody сообщает, одно ли тело JSON-значение (RFC 8259, пробелы
 // вокруг допустимы, как у JSON.parse). На байты кадра проверка не влияет —
-// тело подставляется сырым в любом случае. Её следствие — у источника:
-// недоверенному иное тело отвергается, иначе оно дописывало бы кадру свои поля
-// (ADR-0057), доверенному стоит предупреждения в журнале (FR-23, ADR-0017), а
-// браузерный клиент тело, не ставшее JSON, молча пропускает
-// (docs/compatibility.md §6.3). Зовётся при публикации, один раз на сообщение
-// (П7-02).
+// тело подставляется в любом случае, с одними и теми же заменами (ADR-0062),
+// а значение у клиента они сохраняют одному JSON-значению. Её следствие — у
+// источника: недоверенному иное тело отвергается, иначе оно дописывало бы
+// кадру свои поля (ADR-0057), доверенному стоит предупреждения в журнале
+// (FR-23, ADR-0017), а браузерный клиент тело, не ставшее JSON, молча
+// пропускает (docs/compatibility.md §6.3). Зовётся при публикации, один раз на
+// сообщение (П7-02).
 func ValidLegacyBody(body []byte) bool { return json.Valid(body) }
 
 func (e LegacyEncoder) now() time.Time {
@@ -151,14 +161,16 @@ func appendLegacyTag(dst []byte, at time.Time) []byte {
 }
 
 // DecodeLegacy разбирает легаси-поток на кадры. Разбор идёт по шаблону, а не
-// как JSON: поле text подставлено сырым и валидным JSON быть не обязано, а
-// граница кадра определяется маркерами. Пустой поток — ноль кадров без ошибки:
-// это законный ответ на запрос без сообщений.
+// как JSON: поле text подставлено значением и валидным JSON быть не обязано, а
+// граница кадра определяется маркерами. Text — тело так, как оно стоит в кадре,
+// с заменами кодировщика (ADR-0062), а не исходное. Пустой поток — ноль кадров
+// без ошибки: это законный ответ на запрос без сообщений.
 //
 // Разбор строг к обрамлению — мусор между кадрами означает повреждённый поток.
-// Подстрока LegacyEnd внутри тела ломает разбор так же, как ломает его на
-// браузерном клиенте: оригинал этого случая не защищает, и защита здесь была
-// бы отклонением от побайтовой совместимости (docs/compatibility.md §6.3).
+// В кадре собственного кодировщика маркеров внутри тела нет. Подстрока
+// LegacyEnd внутри тела чужого кадра — например, оригинала, который тело не
+// экранирует, — ломает разбор так же, как ломает его на браузерном клиенте
+// (docs/compatibility.md §6.3).
 func DecodeLegacy(stream string) ([]LegacyFrame, error) {
 	var frames []LegacyFrame
 	for rest := stream; rest != ""; {

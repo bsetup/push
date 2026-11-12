@@ -120,7 +120,9 @@ func TestEncodeLegacyOfNothingIsEmpty(t *testing.T) {
 
 // FR-23, ADR-0017: text подставляется сырым. Экранирование превратило бы
 // подготовленный вызывающей стороной JSON в строку с JSON внутри и сломало бы
-// клиента, который ожидает значение, а не строку.
+// клиента, который ожидает значение, а не строку. Замены ADR-0062 — маркер,
+// перевод строки, U+2028/U+2029 — проверяет legacy_escape_test.go; прочее
+// тело, в том числе решётка и тире не у маркера, не меняется ни на байт.
 func TestEncodeLegacyInsertsBodyRaw(t *testing.T) {
 	id, err := ParseMessageID(labMID)
 	require.NoError(t, err)
@@ -134,8 +136,8 @@ func TestEncodeLegacyInsertsBodyRaw(t *testing.T) {
 		{name: "обратный слэш не удваивается", body: `{"p":"C:\\tmp"}`},
 		{name: "тело — не JSON вовсе", body: `просто строка`},
 		{name: "тело пустое", body: ``},
-		{name: "перевод строки внутри тела", body: "{\"a\":1}\n{\"b\":2}"},
-		{name: "тело содержит закрывающий маркер", body: `{"a":"#!NGINXNME!#"}`},
+		{name: "табуляция между лексемами", body: "{\"a\":\t1}"},
+		{name: "решётка, тире и многоточие не у маркера", body: `{"a":"#!NGINX — #тег…"}`},
 	}
 
 	for _, tt := range tests {

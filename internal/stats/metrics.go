@@ -18,52 +18,9 @@ import (
 // Имена и метки серий зафиксированы в docs/deployment.md §8.1 — их читают
 // дашборды и правила тревог, поэтому переименование серии равносильно смене
 // контракта с эксплуатантом, а не правке кода.
-
-// Значения метки transport у bsetup_push_connections. Строки, а не типы:
-// метка уходит в выдачу как есть, и второе представление ей не нужно.
-const (
-	TransportWebSocket = "websocket"
-	TransportPolling   = "longpoll"
-)
-
-// Значения метки reason у bsetup_push_request_unparsable_total: метод, которого
-// не принял бы разборщик Node, байт вне ASCII в request-target, CONNECT.
-const (
-	UnparsableMethod  = "method"
-	UnparsableTarget  = "target"
-	UnparsableConnect = "connect"
-)
-
-// Значения метки reason у bsetup_push_client_input_rejected_total: вход
-// клиента, отвергнутый с прореженной записью в журнале, — кадр вне
-// binaryMode, /rest/ без публичного канала (4012), неразобранный курсор mid,
-// тело больше max_payload (413), тело, не дочитанное в срок (408), и запрос к
-// pprof с адреса вне observability.pprof_allow (403).
-const (
-	InputTextFrame       = "text_frame"
-	InputNoPublicChannel = "no_public_channel"
-	InputCursor          = "cursor"
-	InputBodyTooLarge    = "body_too_large"
-	InputBodyTimeout     = "body_timeout"
-	InputPprofForbidden  = "pprof_forbidden"
-)
-
-// Значения метки limit у bsetup_push_connections_refused_total: какой предел
-// соединений подписки отверг подключение — процесса или адреса клиента
-// (ADR-0056).
-const (
-	LimitProcess = "process"
-	LimitAddr    = "addr"
-)
-
-// Значения метки driver: три порта и источник арендаторов. Последний портом не
-// является, но отказывает так же молча, как и они (NFR-13).
-const (
-	DriverStore    = "store"
-	DriverBus      = "bus"
-	DriverPresence = "presence"
-	DriverTenants  = "tenants"
-)
+//
+// Значения меток лежат рядом с событиями, которые их несут: ядра — в
+// metrics_core.go, транспорта и драйверов — в metrics_edge.go.
 
 // storeOpBuckets — границы гистограммы задержек хранилища. Половина
 // миллисекунды снизу и удвоение вверх: операции memory и sqlite укладываются в
@@ -78,29 +35,30 @@ var storeOpBuckets = prometheus.ExponentialBuckets(0.0005, 2, 12)
 type Metrics struct {
 	registry *prometheus.Registry
 
-	connections   *prometheus.GaugeVec
-	published     *prometheus.CounterVec
-	publishQueue  *prometheus.GaugeVec
-	busQueue      *prometheus.GaugeVec
-	catchUpTrim   *prometheus.CounterVec
-	delivered     *prometheus.CounterVec
-	storeOp       *prometheus.HistogramVec
-	overflow      prometheus.Counter
-	busBreaks     prometheus.Counter
-	driverUp      *prometheus.GaugeVec
-	driverErrors  *prometheus.CounterVec
-	tenantReject  *prometheus.CounterVec
-	protocolV5    prometheus.Counter
-	targetReject  prometheus.Counter
-	unparsable    *prometheus.CounterVec
-	websocketErrs *prometheus.CounterVec
-	pubRefused    *prometheus.CounterVec
-	inputReject   *prometheus.CounterVec
-	evicted       prometheus.Counter
-	pongSkipped   prometheus.Counter
-	connRefused   *prometheus.CounterVec
-	rateLimited   *prometheus.CounterVec
-	serverErrors  *prometheus.CounterVec
+	connections       *prometheus.GaugeVec
+	published         *prometheus.CounterVec
+	untrustedOverflow *prometheus.CounterVec
+	publishQueue      *prometheus.GaugeVec
+	busQueue          *prometheus.GaugeVec
+	catchUpTrim       *prometheus.CounterVec
+	delivered         *prometheus.CounterVec
+	storeOp           *prometheus.HistogramVec
+	overflow          prometheus.Counter
+	busBreaks         prometheus.Counter
+	driverUp          *prometheus.GaugeVec
+	driverErrors      *prometheus.CounterVec
+	tenantReject      *prometheus.CounterVec
+	protocolV5        prometheus.Counter
+	targetReject      prometheus.Counter
+	unparsable        *prometheus.CounterVec
+	websocketErrs     *prometheus.CounterVec
+	pubRefused        *prometheus.CounterVec
+	inputReject       *prometheus.CounterVec
+	evicted           prometheus.Counter
+	pongSkipped       prometheus.Counter
+	connRefused       *prometheus.CounterVec
+	rateLimited       *prometheus.CounterVec
+	serverErrors      *prometheus.CounterVec
 }
 
 // NewMetrics собирает реестр процесса. Реестр собственный, а не
@@ -118,6 +76,11 @@ func NewMetrics() *Metrics {
 			Name: "bsetup_push_publish_total",
 			Help: "Публикации по арендатору и результату.",
 		}, []string{"tenant", "result"}),
+		untrustedOverflow: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "bsetup_push_publish_untrusted_overflow_total",
+			Help: "Сообщения недоверенных издателей (/rest/, кадр WebSocket), отвергнутые квотой очереди арендатора — " +
+				"половиной её предела (ADR-0054); они же — в bsetup_push_publish_total{result=\"overflow\"}.",
+		}, []string{"tenant"}),
 		publishQueue: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "bsetup_push_publish_queue_messages",
 			Help: "Сообщений в очереди конвейера публикаций арендатора, считая исполняемую группу (ADR-0039).",
@@ -206,8 +169,8 @@ func NewMetrics() *Metrics {
 	}
 
 	m.registry.MustRegister(
-		m.connections, m.published, m.publishQueue, m.busQueue, m.catchUpTrim, m.delivered, m.storeOp, m.overflow,
-		m.busBreaks, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
+		m.connections, m.published, m.untrustedOverflow, m.publishQueue, m.busQueue, m.catchUpTrim, m.delivered, m.storeOp,
+		m.overflow, m.busBreaks, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
 		m.targetReject, m.unparsable, m.websocketErrs, m.pubRefused, m.inputReject, m.evicted, m.pongSkipped,
 		m.connRefused, m.rateLimited, m.serverErrors,
 		// Горутины, память и файловые дескрипторы процесса. Свой реестр их не

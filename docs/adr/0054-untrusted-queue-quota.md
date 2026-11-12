@@ -4,7 +4,8 @@
 [`04-skills.md`](../plans/04-skills.md)). Уточняет [ADR-0039](0039-write-before-broadcast.md):
 предел очереди арендатора делится по доверенности издателя. [ADR-0040](0040-batch-commit.md) не
 меняется — партии собираются из очереди так же; [ADR-0004](0004-unconfirmed-publish.md) сохраняется —
-подтверждение приёма по-прежнему уходит издателю до исполнения.
+подтверждение приёма по-прежнему уходит издателю до исполнения. Поправка 2026-11-12 (СК-191): отказы
+квоты недоверенных считает и отдельный счётчик — см. «Поправки».
 
 ## Контекст
 
@@ -100,3 +101,17 @@ WebSocket ответа не имеет (ADR-0004); сообщение не за�
 Тесты — `internal/push/quota_test.go`: `TestQueueFullOfUntrustedStillAdmitsAndDeliversTrusted` (по
 сообщениям и по байтам), `TestTrustedRefusalIsLoggedAmidUntrustedRefusals`,
 `TestConcurrentPublishersOfBothClassesKeepUntrustedWithinQuota` (под `-race`).
+
+## Поправки
+
+**2026-11-12, доработки программы скиллов (СК-191, решение заказчика).** Отложенная в «Альтернативах»
+различимость отказов по источнику введена отдельным счётчиком, а не меткой:
+`bsetup_push_publish_untrusted_overflow_total{tenant}` считает каждое сообщение недоверенной группы,
+отвергнутой очередью. Отказ недоверенному — всегда отказ квоты: его порог — половина предела, и
+очередь, отвергнувшая его, выше половины, полна она целиком или нет. `publish_total{result="overflow"}`
+по-прежнему считает все отказы — состав его меток не изменился, и панели эксплуатанта по нему
+работают как прежде; разность двух серий — отказы публикациям портала при полной очереди
+([`deployment.md`](../deployment.md) §8.1). Решение квоты не меняется. Тесты —
+`internal/push.TestUntrustedQuotaRefusalIsCountedApartFromFullQueue` (квота недоверенных — растут обе
+серии; полная очередь у портала — только `overflow`), `TestTrustedRefusalIsLoggedAmidUntrustedRefusals`
+(в смешанном потоке свой счётчик видит только отказы браузерам), `internal/stats.TestMetricsCoverEveryCategoryOfNFR16`.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -18,12 +19,13 @@ const requirements = `# Требования
 // registry — реестр с таблицей трассируемости из перечисленных строк и чужой
 // таблицей следом: строки вне раздела не читаются.
 func registry(rows ...string) *fstest.MapFile {
-	text := "# Реестр\n\n## Трассируемость требований\n\n| Требование | Тесты | Иначе |\n|---|---|---|\n"
+	var text strings.Builder
+	text.WriteString("# Реестр\n\n## Трассируемость требований\n\n| Требование | Тесты | Иначе |\n|---|---|---|\n")
 	for _, r := range rows {
-		text += r + "\n"
+		text.WriteString(r + "\n")
 	}
-	text += "\n## Следующий раздел\n\n| FR-99 | `TestElsewhere` | — |\n"
-	return &fstest.MapFile{Data: []byte(text)}
+	text.WriteString("\n## Следующий раздел\n\n| FR-99 | `TestElsewhere` | — |\n")
+	return &fstest.MapFile{Data: []byte(text.String())}
 }
 
 func tree(reg *fstest.MapFile) fstest.MapFS {

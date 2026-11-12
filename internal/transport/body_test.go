@@ -55,6 +55,55 @@ func TestStalledBodyIsCutByReadDeadline(t *testing.T) {
 	assert.Truef(t, found, "отказ оставляет запись в журнале, лог: %v", h.logs.all())
 }
 
+// 413 за тело сверх max_payload — одни и те же байты заголовков, объявлена
+// длина или нет: Connection: close стоит в заголовках ответа сервера, а не
+// дописывается net/http после Content-Length. Go 1.27 перестал класть его в
+// заголовки сам при переполнении MaxBytesReader, и у тела без объявленной
+// длины порядок строк разошёлся с go1.26 и с отказом по Content-Length (СК-605).
+func TestBodyOverLimitAnswers413WithSameHeaderLines(t *testing.T) {
+	const limit = 64
+	body := strings.Repeat("x", limit+1)
+	want := []string{
+		"HTTP/1.1 413 Request Entity Too Large",
+		"Access-Control-Allow-Origin: *",
+		"Connection: close",
+		"Content-Type: text/plain",
+		"Content-Length: 0",
+	}
+	for name, framing := range map[string]string{
+		"объявленная длина": fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(body), body),
+		"chunked":           fmt.Sprintf("Transfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n0\r\n\r\n", len(body), body),
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newFullHarness(t, func(o *tuning) { o.Limits.MaxPayload = limit })
+			srv := httptest.NewServer(h.handler)
+			t.Cleanup(srv.Close)
+			c, err := net.Dial("tcp", srv.Listener.Addr().String())
+			require.NoErrorf(t, err, "соединение со слушателем")
+			t.Cleanup(func() { _ = c.Close() })
+			require.NoErrorf(t, c.SetDeadline(time.Now().Add(5*time.Second)), "срок соединения обязан ставиться")
+
+			_, err = fmt.Fprintf(c, "POST /bitrix/pub/?CHANNEL_ID=%s HTTP/1.1\r\nHost: x\r\n%s", chanPrivate, framing)
+			require.NoErrorf(t, err, "запрос уходит")
+
+			var got []string
+			reader := bufio.NewReader(c)
+			for {
+				line, err := reader.ReadString('\n')
+				require.NoErrorf(t, err, "заголовки ответа обязаны прийти целиком, прочитано: %q", got)
+				line = strings.TrimRight(line, "\r\n")
+				if line == "" {
+					break
+				}
+				if !strings.HasPrefix(line, "Date: ") {
+					got = append(got, line)
+				}
+			}
+			assert.Equalf(t, want, got, "строки заголовков 413 (%s) — те же, что у go1.26 и у отказа по Content-Length", name)
+		})
+	}
+}
+
 // slowStore фиксирует партию не раньше, чем через delay.
 type slowStore struct {
 	push.Store

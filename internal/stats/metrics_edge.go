@@ -5,6 +5,52 @@ import "strconv"
 // События транспорта и драйверов: живые соединения, отказы запросов на входе,
 // отказы WebSocket, доступность и отказы драйверов портов, разрывы шины.
 
+// Значения метки transport у bsetup_push_connections. Строки, а не типы:
+// метка уходит в выдачу как есть, и второе представление ей не нужно.
+const (
+	TransportWebSocket = "websocket"
+	TransportPolling   = "longpoll"
+)
+
+// Значения метки reason у bsetup_push_request_unparsable_total: метод, которого
+// не принял бы разборщик Node, байт вне ASCII в request-target, CONNECT.
+const (
+	UnparsableMethod  = "method"
+	UnparsableTarget  = "target"
+	UnparsableConnect = "connect"
+)
+
+// Значения метки reason у bsetup_push_client_input_rejected_total: вход
+// клиента, отвергнутый с прореженной записью в журнале, — кадр вне
+// binaryMode, /rest/ без публичного канала (4012), неразобранный курсор mid,
+// тело больше max_payload (413), тело, не дочитанное в срок (408), и запрос к
+// pprof с адреса вне observability.pprof_allow (403).
+const (
+	InputTextFrame       = "text_frame"
+	InputNoPublicChannel = "no_public_channel"
+	InputCursor          = "cursor"
+	InputBodyTooLarge    = "body_too_large"
+	InputBodyTimeout     = "body_timeout"
+	InputPprofForbidden  = "pprof_forbidden"
+)
+
+// Значения метки limit у bsetup_push_connections_refused_total: какой предел
+// соединений подписки отверг подключение — процесса или адреса клиента
+// (ADR-0056).
+const (
+	LimitProcess = "process"
+	LimitAddr    = "addr"
+)
+
+// Значения метки driver: три порта и источник арендаторов. Последний портом не
+// является, но отказывает так же молча, как и они (NFR-13).
+const (
+	DriverStore    = "store"
+	DriverBus      = "bus"
+	DriverPresence = "presence"
+	DriverTenants  = "tenants"
+)
+
 // ConnectionOpened и ConnectionClosed ведут живые соединения по транспортам.
 func (m *Metrics) ConnectionOpened(transport string) { m.connections.WithLabelValues(transport).Inc() }
 func (m *Metrics) ConnectionClosed(transport string) { m.connections.WithLabelValues(transport).Dec() }

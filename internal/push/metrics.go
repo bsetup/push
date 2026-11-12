@@ -70,6 +70,13 @@ type Metrics interface {
 	// (ADR-0026).
 	Published(tenant, result string)
 
+	// UntrustedOverflow считает сообщение недоверенного издателя, отвергнутое
+	// квотой очереди арендатора (ADR-0054). Published считает то же сообщение
+	// исходом overflow, как и отказ полной очереди, и по нему одному панель не
+	// отличит «браузеры упёрлись в свою половину» от «очередь забита целиком»
+	// (СК-191).
+	UntrustedOverflow(tenant string)
+
 	// Delivered считает доставки локальным подписчикам — по числу соединений,
 	// до которых сообщение дошло.
 	Delivered(tenant string, n int)
@@ -102,6 +109,7 @@ type Metrics interface {
 type nopMetrics struct{}
 
 func (nopMetrics) Published(string, string)      {}
+func (nopMetrics) UntrustedOverflow(string)      {}
 func (nopMetrics) Delivered(string, int)         {}
 func (nopMetrics) PublishQueue(string, int)      {}
 func (nopMetrics) BusQueue(string, int)          {}

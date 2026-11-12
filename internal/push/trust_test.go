@@ -226,7 +226,7 @@ func TestUntrustedSourceRequiresPublicChannelOfConnection(t *testing.T) {
 // request собирает запрос публикации. Недоверенный источник всегда приходит с
 // публичным каналом соединения: без него он не проходит дальше 4012, и все
 // прочие проверки остались бы недостижимыми.
-func request(t *testing.T, trust Trust, b *pb.RequestBatch) PublishRequest {
+func request(t testing.TB, trust Trust, b *pb.RequestBatch) PublishRequest {
 	t.Helper()
 	req := PublishRequest{Tenant: testTenant(t), Trust: trust, Batch: b}
 	if trust == Untrusted {

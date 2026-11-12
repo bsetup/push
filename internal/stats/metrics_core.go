@@ -45,6 +45,16 @@ func (m *Metrics) Published(tenant, result string) {
 	m.published.WithLabelValues(tenant, result).Inc()
 }
 
+// UntrustedOverflow считает сообщение недоверенного издателя, отвергнутое
+// квотой очереди арендатора — половиной её предела (ADR-0054). Published
+// считает то же сообщение исходом overflow: publish_total видит все отказы,
+// эта серия — только отказы квоты, и разность — отказы порталу при полной
+// очереди (СК-191). Метки result у publish_total ради этого не прибавилось:
+// панели по overflow видят прежнее.
+func (m *Metrics) UntrustedOverflow(tenant string) {
+	m.untrustedOverflow.WithLabelValues(tenant).Inc()
+}
+
 // PublishQueue — сколько сообщений в очереди конвейера арендатора, считая
 // исполняемую группу: предел — 10 000 (ADR-0039), и приближение к нему —
 // хранилище не успевает за потоком публикаций.

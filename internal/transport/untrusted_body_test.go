@@ -75,15 +75,18 @@ func TestUntrustedBodyThatIsNotOneJSONValueIsRefused(t *testing.T) {
 
 // Тело, которое одно JSON-значение, доходит недоверенному как и прежде —
 // сырым (ADR-0017): значение любое, не только объект, и пробелы вокруг него
-// допустимы, как у JSON.parse.
+// допустимы, как у JSON.parse. Перевод строки в кадре — пробел: через него не
+// прошла бы регулярка клиента (ADR-0062).
 func TestUntrustedBodyThatIsOneJSONValueIsDeliveredAsIs(t *testing.T) {
-	tests := map[string]string{
-		"объект":      `{"module_id":"im","command":"ping"}`,
-		"строка JSON": `"abc"`,
-		"пробелы вокруг значения": " \t[1,\"два\"]\n",
+	const object = `{"module_id":"im","command":"ping"}`
+	tests := map[string]struct{ payload, text string }{
+		"объект":      {payload: object, text: object},
+		"строка JSON": {payload: `"abc"`, text: `"abc"`},
+		"пробелы вокруг значения": {payload: " \t[1,\"два\"]\n", text: " \t[1,\"два\"] "},
 	}
 
-	for name, payload := range tests {
+	for name, tt := range tests {
+		payload := tt.payload
 		t.Run(name, func(t *testing.T) {
 			h := newFullHarness(t)
 			done := h.subscriberRaw(t, channelPair(t, chanOther, chanPublic))
@@ -95,7 +98,7 @@ func TestUntrustedBodyThatIsOneJSONValueIsDeliveredAsIs(t *testing.T) {
 
 			got := frames(t, <-done)
 			require.Lenf(t, got, 1, "подписчик получает ровно опубликованное сообщение")
-			assert.Equalf(t, payload, got[0].Text, "тело доходит сырым, байт в байт (ADR-0017)")
+			assert.Equalf(t, tt.text, got[0].Text, "тело доходит сырым, байт в байт, кроме перевода строки (ADR-0017, ADR-0062)")
 		})
 	}
 }

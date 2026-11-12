@@ -1,6 +1,8 @@
 package protocol
 
 import (
+	"encoding/json"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -128,13 +130,25 @@ func FuzzNewMessageID(f *testing.F) {
 	})
 }
 
+// legacyEscapeOracle — замены ADR-0062, записанные независимо от кодировщика:
+// префикс маркера, U+2028 и U+2029 — их JSON-escape, LF и CR — пробел.
+var legacyEscapeOracle = strings.NewReplacer(
+	"#!NGINXNM", `\`+"u0023!NGINXNM",
+	"\xe2\x80\xa8", `\`+"u2028",
+	"\xe2\x80\xa9", `\`+"u2029",
+	"\n", " ",
+	"\r", " ",
+)
+
 // Кадр легаси-формата ограничен маркерами и разбирается обратно в то же
-// сообщение, если маркеров нет в самом теле: маркер в теле — известное
-// наследство оригинала (аудит П11-14), не дефект кодека.
+// сообщение при любом теле: маркер внутри тела — наследство оригинала (аудит
+// П11-14) — кодировщик больше не пропускает (ADR-0062), и text кадра — тело с
+// заменами, ни больше ни меньше.
 func FuzzLegacyRoundTrip(f *testing.F) {
 	f.Add(`{"n":1}`, int64(1785874935), uint64(3), int64(1785874990123))
 	f.Add(`x}`+LegacyEnd+`y`, int64(1), uint64(1), int64(0))
 	f.Add(``, int64(0), uint64(0), int64(5))
+	f.Add("a\r\n"+LegacyBegin+"\xe2\x80\xa9#", int64(9), uint64(9), int64(9))
 
 	f.Fuzz(func(t *testing.T, body string, sec int64, counter uint64, nowMs int64) {
 		id, err := NewMessageID(time.Unix(sec, 0), counter)
@@ -149,24 +163,59 @@ func FuzzLegacyRoundTrip(f *testing.F) {
 		}
 
 		frames, err := DecodeLegacy(s)
-		hasMarker := strings.Contains(body, LegacyEnd) || strings.Contains(body, LegacyBegin)
 		if err != nil {
-			if !hasMarker {
-				t.Fatalf("кадр без маркеров в теле не разобрался: %v (тело %q)", err, body)
-			}
-			return
+			t.Fatalf("кадр собственного кодировщика не разобрался: %v (тело %q)", err, body)
 		}
 		if len(frames) != 1 {
-			if !hasMarker {
-				t.Fatalf("кадров %d из тела без маркеров %q", len(frames), body)
-			}
-			return
+			t.Fatalf("кадров %d из одного сообщения с телом %q", len(frames), body)
 		}
 		if frames[0].MID != id || frames[0].ID != counter {
 			t.Fatalf("mid и id не пережили круг: %v, %d", frames[0].MID, frames[0].ID)
 		}
-		if frames[0].Text != body && !hasMarker {
-			t.Fatalf("тело %q вернулось как %q", body, frames[0].Text)
+		if want := legacyEscapeOracle.Replace(body); frames[0].Text != want {
+			t.Fatalf("тело %q вернулось как %q, а ждали %q", body, frames[0].Text, want)
+		}
+	})
+}
+
+// СК-205, СК-602, ADR-0062: кадр с любым телом регулярка клиента находит ровно
+// одним куском, а у тела, которое одно JSON-значение, поле text куска — то же
+// значение. Размер кадра известен заранее точно: поток собирается одним
+// выделением памяти.
+func FuzzLegacyFrameSurvivesClientSplit(f *testing.F) {
+	for _, tt := range legacySplitCases {
+		f.Add(tt.body)
+	}
+	id, err := ParseMessageID(labMID)
+	if err != nil {
+		f.Fatalf("mid эталона обязан разбираться: %v", err)
+	}
+	enc := LegacyEncoder{Now: fixedClock(labDelivery)}
+
+	f.Fuzz(func(t *testing.T, body string) {
+		m := LegacyMessage{ID: id, Body: body}
+		frame := enc.EncodeBytes(m)
+		if size, _ := legacySize(m); len(frame) != size || cap(frame) != size {
+			t.Fatalf("кадр в %d байт с ёмкостью %d, а legacySize — %d: тело %q", len(frame), cap(frame), size, body)
+		}
+
+		pieces := clientSplit(string(frame))
+		if len(pieces) != 1 {
+			t.Fatalf("регулярка клиента нашла кусков %d вместо одного: кадр %q", len(pieces), frame)
+		}
+		if !json.Valid([]byte(body)) {
+			return
+		}
+		got, err := clientText(pieces[0])
+		if err != nil {
+			t.Fatalf("кусок не разобрался JSON.parse клиента: %v, кадр %q", err, frame)
+		}
+		want, err := decodeJSON(body)
+		if err != nil {
+			t.Fatalf("тело прошло json.Valid, но не разобралось: %v, тело %q", err, body)
+		}
+		if !reflect.DeepEqual(want, got) {
+			t.Fatalf("text у клиента %#v, а тело — %#v: кадр %q", got, want, frame)
 		}
 	})
 }

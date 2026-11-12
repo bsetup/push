@@ -30,7 +30,12 @@ func (s *Server) failRequest(w http.ResponseWriter, rq *request, err error) {
 		// Тело переросло предел уже при чтении: кода 40xx у этого отказа нет —
 		// он транспортный (FR-20). У WebSocket аналога нет: там предел кадра
 		// стережёт сама библиотека и закрывает соединение кодом 1009.
+		// Соединение закрывается явно, как у отказа по Content-Length
+		// (checkPayload): net/http Go 1.27 при переполнении MaxBytesReader
+		// дописывает Connection: close уже после Content-Length, и байты
+		// ответа расходились бы с отказом по объявленной длине (СК-605).
 		s.bodyRefused(rq, InputBodyTooLarge, msgBodyTooLarge, slog.Int64("limit", tooLarge.Limit))
+		w.Header().Set(headerConnection, "close")
 		writeText(w, http.StatusRequestEntityTooLarge, "")
 	case errors.Is(err, errBodyTimeout):
 		// Тело не дочитано в срок (П3-07): отказ транспортный, как и 413, —

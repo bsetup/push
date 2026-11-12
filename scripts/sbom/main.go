@@ -37,7 +37,7 @@ func main() {
 			}
 		}
 	case "inspect":
-		body, err := os.ReadFile(os.Args[2])
+		body, err := os.ReadFile(os.Args[2]) //nolint:gosec // G703: путь — аргумент разработчика (Makefile, выпуск)
 		if err == nil {
 			var line string
 			if line, err = inspect(body); err == nil {

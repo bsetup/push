@@ -42,6 +42,13 @@ func (c Config) collectWarnings() []string {
 		add("limits.max_connections_per_addr = %d не меньше limits.max_connections = %d: предел адреса не действует — "+
 			"один адрес и так не займёт больше мест, чем есть у процесса (ADR-0056)", l.MaxConnectionsPerAddr, l.MaxConnections)
 	}
+	// Отказом это не сделано: на прямом слушателе без прокси доверенные сети
+	// не нужны, и такая конфигурация верна (СК-192).
+	if n := c.Limits.MaxConnectionsPerAddr; n > 0 && len(c.Security.TrustedProxies) == 0 {
+		add("limits.max_connections_per_addr = %d при пустом security.trusted_proxies: за обратным прокси все клиенты "+
+			"приходят с его адреса, и предел адреса становится пределом всего портала — впишите адрес прокси в "+
+			"security.trusted_proxies; на прямом слушателе без прокси предупреждение можно не учитывать (ADR-0056)", n)
+	}
 	c.trustedRoutesOnWildcard(add)
 	c.trustEveryForwardedFor(add)
 	if c.Observability.PprofEnabled && c.Observability.Address == "" {

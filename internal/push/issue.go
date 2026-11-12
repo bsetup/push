@@ -185,9 +185,17 @@ func (c *Core) report(tenantID string, items []item, err error, result string) i
 // недоверенных (ADR-0054) иначе прятал бы в том же окне отказ публикации
 // портала, а её единственный след — эта запись: ответ портал не разбирает
 // (ADR-0004).
+//
+// Отказ недоверенному — всегда отказ квоты: его порог — половина предела
+// (queueRoom), и очередь, отвергнувшая его, выше половины, полна она или
+// нет. Его считает ещё и свой счётчик, а publish_total{overflow} по-прежнему
+// видит все отказы: разность серий — отказы порталу (СК-191).
 func (c *Core) refuse(tenantID string, trust Trust, g *group, err error) {
 	for range g.drafts {
 		c.metrics.Published(tenantID, PublishOverflow)
+		if trust == Untrusted {
+			c.metrics.UntrustedOverflow(tenantID)
+		}
 	}
 	c.repeats.Log(context.Background(), c.log, slog.LevelError, "refuse/"+trust.String()+"/"+tenantID,
 		"публикация отвергнута до выдачи mid",

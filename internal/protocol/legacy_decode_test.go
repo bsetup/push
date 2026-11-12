@@ -59,15 +59,24 @@ func TestLegacyIDIsNumericValueOfLastSixteenDigits(t *testing.T) {
 }
 
 // Обратное преобразование обязано быть тождественным на всём, что кодек может
-// произвести, включая тело, не являющееся JSON, и тело с маркером внутри.
+// произвести, включая тело, не являющееся JSON. Тело с маркером или переводом
+// строки разбирается тоже — в том виде, в каком стоит в кадре: с заменами
+// ADR-0062, а не исходным.
 func TestDecodeLegacyRoundTrip(t *testing.T) {
 	id, err := ParseMessageID(labMID)
 	require.NoError(t, err)
 
-	bodies := []string{labBody, `просто строка`, ``, `{"a":"}"}`, "многострочное\nтело"}
+	bodies := []struct{ body, text string }{
+		{body: labBody, text: labBody},
+		{body: `просто строка`, text: `просто строка`},
+		{body: ``, text: ``},
+		{body: `{"a":"}"}`, text: `{"a":"}"}`},
+		{body: "многострочное\nтело", text: "многострочное тело"},
+		{body: `{"a":"#!NGINXNME!#"}`, text: `{"a":"` + `\` + `u0023!NGINXNME!#"}`},
+	}
 	msgs := make([]LegacyMessage, 0, len(bodies))
 	for _, b := range bodies {
-		msgs = append(msgs, LegacyMessage{ID: id, Body: b})
+		msgs = append(msgs, LegacyMessage{ID: id, Body: b.body})
 	}
 
 	enc := LegacyEncoder{Now: fixedClock(labDelivery)}
@@ -78,7 +87,7 @@ func TestDecodeLegacyRoundTrip(t *testing.T) {
 	require.Lenf(t, frames, len(bodies), "число кадров обязано совпасть с числом сообщений")
 
 	for i, want := range bodies {
-		assert.Equalf(t, want, frames[i].Text, "тело сообщения %d обязано вернуться байт-в-байт", i)
+		assert.Equalf(t, want.text, frames[i].Text, "тело сообщения %d обязано вернуться тем, что стоит в кадре", i)
 	}
 }
 

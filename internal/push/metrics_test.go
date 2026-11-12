@@ -28,6 +28,20 @@ type metricsSpy struct {
 	queued    map[string]int
 	busQueued map[string][]int
 	truncated []string
+	untrusted []string
+}
+
+func (m *metricsSpy) UntrustedOverflow(tenant string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.untrusted = append(m.untrusted, tenant)
+}
+
+// untrustedOverflows — арендаторы отказов квоты недоверенных, по сообщению.
+func (m *metricsSpy) untrustedOverflows() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.untrusted...)
 }
 
 func (m *metricsSpy) CatchUpTruncated(reason string) {

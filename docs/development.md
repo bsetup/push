@@ -8,18 +8,20 @@
 
 ## 1. Требования к окружению
 
-Единственное, что нужно поставить, — **Go 1.26** или новее. Патч закреплён: `go.mod` несёт
-`go 1.26.0` и директиву `toolchain go1.26.10`, а `Makefile` экспортирует `GOTOOLCHAIN ?= go1.26.10`.
-Так всё, что запускает `make`, идёт на одном патче, даже если в системе стоит Go новее: первый
-запуск скачает go1.26.10 в кеш модулей. Директивы `toolchain` самой по себе для этого мало — более
-новый локальный Go она не останавливает, а на go1.27 `golangci-lint` v2.5.0 не работает вовсе.
-Прямой `go test` мимо `make` идёт на локальном Go; тесты обязаны быть зелёными и на нём.
+Единственное, что нужно поставить, — **Go 1.27** или новее. Патч закреплён: `go.mod` несёт
+`go 1.27.0` и директиву `toolchain go1.27.4`, а `Makefile` экспортирует `GOTOOLCHAIN ?= go1.27.4`.
+Так всё, что запускает `make`, идёт на одном патче, даже если в системе стоит Go другого патча:
+первый запуск скачает go1.27.4 в кеш модулей. Директивы `toolchain` самой по себе для этого мало —
+более новый локальный Go она не останавливает. `golangci-lint` собирается тем же закреплённым
+тулчейном и обязан знать формат данных экспорта его стандартной библиотеки, поэтому версия линтера идёт
+за тулчейном (v2.5.0 формата go1.27 не знал и не работал вовсе; `dependencies.md` §4.3, §5). Прямой
+`go test` мимо `make` идёт на локальном Go; тесты обязаны быть зелёными и на нём.
 
 Больше ничего: `golangci-lint`, `buf`, `govulncheck` и `actionlint` в систему не устанавливаются,
 все запускаются через `go run` с версией, зашитой в `Makefile`:
 
 ```
-GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.5.0
+GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.47.2
 GOVULNCHECK   := go run golang.org/x/vuln/cmd/govulncheck@v1.8.0
 ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
@@ -48,7 +50,7 @@ ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 переносит `golines`, форматтер включён в `.golangci.yml` (`max-len: 120`, `tab-len: 1`; комментарии,
 теги структур и цепочки через точку он не трогает, сгенерированный `internal/protocol/pb/`
 исключён), и `make lint` отказывает на строке, которую форматтер перенёс бы иначе. Приводит файл к
-нужному виду `golangci-lint fmt ./путь/...` (так же через `go run …@v2.5.0`), руками переносить не
+нужному виду `golangci-lint fmt ./путь/...` (так же через `go run …@v2.15.0`), руками переносить не
 надо. Строка-литерал длиннее предела (текст отказа, SQL, строка таблицы) остаётся как есть: разрез
 `"…"+"…"` ломает поиск текста по журналу. Директива `//nolint` обязана стоять на той строке, где
 линтер видит замечание: у перенесённого вызова это первая строка (`f( //nolint:…`), а длинную
@@ -56,7 +58,7 @@ ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
 ### Линтеры
 
-`.golangci.yml` — конфиг схемы v2 (под пришпиленный `golangci-lint@v2.5.0`), таймаут запуска 5 минут,
+`.golangci.yml` — конфиг схемы v2 (под пришпиленный `golangci-lint@v2.15.0`), таймаут запуска 5 минут,
 тесты линтуются наравне с остальным кодом (`tests: true`), файлы за тегами `backends`, `harness`,
 `load` — тоже (`run.build-tags`). Вывод не обрезается: `issues.max-issues-per-linter` и
 `max-same-issues` равны `0` (умолчания v2 молча прятали попадания сверх трёх одинаковых).
@@ -232,7 +234,7 @@ test/                        харнессы и стенды — не тест�
 .github/workflows/           ci.yml (audit, nginx, compose, deb, image, acceptance, backends), nightly.yml (vuln,
                              fuzz), release.yml (выпуск по тегу v*)
 Makefile                     цели §2
-go.mod                       module bsetup-push, go 1.26.0, toolchain go1.26.10
+go.mod                       module bsetup-push, go 1.27.0, toolchain go1.27.4
 .golangci.yml                конфиг golangci-lint v2 (§1)
 ```
 
@@ -720,7 +722,7 @@ git push origin v1.0.0
 
 ## 11. CI и его повтор на этой машине
 
-`.github/workflows/ci.yml` — семь job'ов на `ubuntu-24.04` с Go 1.26.10 (тот же патч, что в `go.mod`
+`.github/workflows/ci.yml` — семь job'ов на `ubuntu-24.04` с Go 1.27.4 (тот же патч, что в `go.mod`
 и Makefile): **audit** — `make audit`, `make build/harness`, `make test/quickstart`, `make test/sbom`, `make lint/workflows`; **nginx** —
 `make test/nginx`; **compose** — `make test/compose`; **deb** — `make lint/deb` и `make test/deb`; **image** — `make package/docker`,
 `make test/image`, `make scan/image`, `make package/oci`, `make scan/oci` (builder `docker-container`

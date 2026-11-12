@@ -392,7 +392,8 @@ func TestRunStopsWithinTimeoutsDespiteHangingStore(t *testing.T) {
 	cancel()
 	budget := cfg.Server.ShutdownDelay.Duration() + cfg.Server.ShutdownTimeout.Duration() + time.Second
 	select {
-	case <-done:
+	case err := <-done:
+		require.NoErrorf(t, err, "остановка с зависшим хранилищем уложилась в сроки: Run обязан вернуться без ошибки (FR-47)")
 	case <-time.After(budget):
 		t.Fatalf(
 			"Run не вернулся за %s (shutdown_delay + shutdown_timeout + 1 с): остановка ждёт зависшее хранилище без срока, лог: %s",

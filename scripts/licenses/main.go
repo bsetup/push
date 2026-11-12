@@ -150,7 +150,15 @@ func report(ctx context.Context, tool, pkg, goos, goarch string) ([]library, err
 
 // moduleList — пути модулей, вкомпилированных в pkg.
 func moduleList(ctx context.Context, pkg string, env []string) ([]string, error) {
-	cmd := exec.CommandContext(ctx, "go", "list", "-deps", "-f", "{{with .Module}}{{.Path}}{{end}}", pkg)
+	cmd := exec.CommandContext( //nolint:gosec // G204: пакет задаёт Makefile, команда — go list
+		ctx,
+		"go",
+		"list",
+		"-deps",
+		"-f",
+		"{{with .Module}}{{.Path}}{{end}}",
+		pkg,
+	)
 	cmd.Env = env
 	out, err := cmd.Output()
 	if err != nil {
