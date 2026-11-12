@@ -130,7 +130,7 @@ func TestRestAnswerInFlightAtShutdownAnswersFrame(t *testing.T) {
 	})
 	batch := incomingBatch(outgoing(`{"n":1}`, 60, publicReceiver(t, chanPublic)))
 	batch.Requests = append(batch.Requests,
-		statsBatch(&pb.ChannelId{Id: idBytes(t, chanPublic), Signature: signPublic(t, chanPublic)}).Requests...)
+		statsBatch(&pb.ChannelId{Id: idBytes(t, chanPublic), Signature: signPublic(t, chanPublic)}).GetRequests()...)
 	held, release := st.gateCommit()
 	g := &gate{entered: make(chan struct{}), hold: make(chan struct{})}
 	g.release = release
@@ -159,7 +159,7 @@ func TestRestAnswerStopsWaitingWhenClientLeaves(t *testing.T) {
 	})
 	batch := incomingBatch(outgoing(`{"n":1}`, 60, publicReceiver(t, chanPublic)))
 	batch.Requests = append(batch.Requests,
-		statsBatch(&pb.ChannelId{Id: idBytes(t, chanPublic), Signature: signPublic(t, chanPublic)}).Requests...)
+		statsBatch(&pb.ChannelId{Id: idBytes(t, chanPublic), Signature: signPublic(t, chanPublic)}).GetRequests()...)
 	held, release := st.gateCommit()
 	t.Cleanup(release)
 	ctx, cancel := context.WithCancel(t.Context())

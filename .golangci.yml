@@ -64,6 +64,10 @@ linters:
     - perfsprint
     - goconst
     - nolintlint
+    # Прямое поле protobuf-сообщения вместо геттера паникует на nil-сообщении;
+    # доменный тип проекта — сгенерированный (ADR-0013), геттеры безопасны
+    # на nil (СК-18, 5 мест в тестах, в рабочем коде 0).
+    - protogetter
 
   settings:
     nolintlint:
@@ -82,7 +86,10 @@ linters:
       min-occurrences: 4
     testifylint:
       # Правило проекта (development.md §5): ассершны — с информативными
-      # *f-сообщениями, голый require.NoError(t, err) не принимается.
+      # *f-сообщениями. require-f-funcs требует лишь *f-форму, когда сообщение
+      # передано (NoError с сообщением -> NoErrorf); голый require.NoError(t, err)
+      # без сообщения он пропускает (в дереве таких 504), наличие сообщения
+      # держит ревью (СК-17).
       formatter:
         require-f-funcs: true
       # encoded-compare (Equal → JSONEq) выключен: тела ответов и кадры — побайтный
@@ -172,9 +179,12 @@ linters:
       - path: _test\.go
         linters:
           - unparam
-      # bodyclose и noctx в тестах: 76 ложных bodyclose (websocket.Dial, Hijack —
-      # тело не открывается) и десятки http.Get к httptest-серверам без контекста;
-      # в рабочем коде и харнессах оба линтера действуют.
+      # bodyclose и noctx в тестах: из ~100 попаданий bodyclose ложные почти все —
+      # httptest.ResponseRecorder.Result() (h.do: тело в памяти) и
+      # http.ReadResponse по сырому соединению, закрываемому тестом; меньшая
+      # часть — websocket.Dial и Hijack, где тело не открывается; десятки
+      # http.Get к httptest-серверам без контекста. В рабочем коде и харнессах
+      # оба линтера действуют.
       - path: _test\.go
         linters:
           - bodyclose

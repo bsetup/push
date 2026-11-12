@@ -146,9 +146,12 @@ func TestSlowClientsKeepMemoryBounded(t *testing.T) {
 	close(slow)
 	payload := `"` + strings.Repeat("x", body-2) + `"`
 	burst := loadPublication(t, h, payload)
-	list := burst.Batch.Requests[0].GetIncomingMessages()
+	list := burst.Batch.GetRequests()[0].GetIncomingMessages()
 	for range messages - 1 {
-		list.Messages = append(list.Messages, &pb.IncomingMessage{Receivers: list.Messages[0].GetReceivers(), Body: payload})
+		list.Messages = append(
+			list.Messages,
+			&pb.IncomingMessage{Receivers: list.GetMessages()[0].GetReceivers(), Body: payload},
+		)
 	}
 	_, err = h.core.Publish(t.Context(), burst)
 	require.NoErrorf(t, err, "всплеск обязан публиковаться")

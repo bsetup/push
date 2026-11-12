@@ -79,7 +79,7 @@ func TestReadDeadlineIsClearedAfterBody(t *testing.T) {
 	t.Cleanup(srv.Close)
 	batch := incomingBatch(outgoing(`{"n":1}`, 60, publicReceiver(t, chanPublic)))
 	batch.Requests = append(batch.Requests,
-		statsBatch(&pb.ChannelId{Id: idBytes(t, chanPublic), Signature: signPublic(t, chanPublic)}).Requests...)
+		statsBatch(&pb.ChannelId{Id: idBytes(t, chanPublic), Signature: signPublic(t, chanPublic)}).GetRequests()...)
 	raw, err := protocol.EncodeFrame(batch)
 	require.NoError(t, err)
 
