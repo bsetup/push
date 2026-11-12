@@ -22,7 +22,9 @@ import (
 // проверяется один раз на сообщение, при публикации, а не на каждого
 // подписчика при отдаче (П7-02), и без копии: []byte(тело) для json.Valid
 // компилятор отдаёт без выделения — срез не удерживается и не меняется
-// (СК-208, страж TestBodyCheckDoesNotCopyBody).
+// (СК-208, страж TestBodyCheckDoesNotCopyBody). «Без копии» верно для
+// encoding/json v1 (Go 1.26, пин проекта): на Go 1.27 json.Valid идёт через
+// encoding/json v2, срез уходит в кучу и копия возвращается (СК-501).
 func checkBodies(trust Trust, cmds []command) (int, error) {
 	notJSON := 0
 	for r, cmd := range cmds {

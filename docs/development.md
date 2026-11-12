@@ -66,7 +66,9 @@ ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 |---|---|
 | Включены | `errcheck` (+ `check-type-assertions`) · `govet` (`enable-all` без `fieldalignment`) · `ineffassign` · `staticcheck` · `unused` · `gocritic` · `revive` · `gosec` · `unparam` |
 | Корректность и ресурсы | `errorlint` (с `errorf: false`) · `nilerr` · `copyloopvar` · `durationcheck` · `reassign` · `rowserrcheck` · `sqlclosecheck` · `fatcontext` · `bidichk` · `asciicheck` · `makezero` · `errchkjson` · `bodyclose` · `noctx` · `containedctx` · `exhaustive` (с `default-signifies-exhaustive`) |
-| Форматтеры | `gofmt` · `goimports` |
+| Логи и тесты | `sloglint` (с `attr-only`) · `loggercheck` · `usetesting` · `tparallel` · `testifylint` (с `require-f-funcs`, без `encoded-compare`) |
+| Стиль | `unconvert` · `usestdlibvars` · `exptostd` · `mirror` · `whitespace` · `predeclared` · `errname` · `intrange` · `perfsprint` · `goconst` (с `min-occurrences: 4`) · `nolintlint` (с `allow-unused: false`, `require-explanation`, `require-specific`) · `protogetter` |
+| Форматтеры | `gofmt` · `goimports` · `golines` (`max-len: 120`, `tab-len: 1`) |
 | Отключены точечно у `revive` | `var-naming` · `package-comments` · `exported` |
 
 Подавление — только `//nolint:<линтер> // причина` (на той же строке), со ссылкой на ADR или строку

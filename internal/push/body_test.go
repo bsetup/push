@@ -146,5 +146,6 @@ func TestBodyCheckDoesNotCopyBody(t *testing.T) {
 
 	require.NoErrorf(t, err, "тело — одно JSON-значение и обязано приниматься")
 	assert.Lessf(t, after.TotalAlloc-before.TotalAlloc, uint64(size/4),
-		"проверка тела в %d КиБ выделила %d КиБ: тело копируется", size>>10, (after.TotalAlloc-before.TotalAlloc)>>10)
+		"проверка тела в %d КиБ выделила %d КиБ: тело копируется (Go 1.27+: encoding/json v2 — см. СК-501)",
+		size>>10, (after.TotalAlloc-before.TotalAlloc)>>10)
 }
