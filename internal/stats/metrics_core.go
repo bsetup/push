@@ -52,7 +52,7 @@ func (m *Metrics) Published(tenant, result string) {
 // очереди (СК-191). Метки result у publish_total ради этого не прибавилось:
 // панели по overflow видят прежнее.
 func (m *Metrics) UntrustedOverflow(tenant string) {
-	m.quotaRefused.WithLabelValues(tenant).Inc()
+	m.untrustedOverflow.WithLabelValues(tenant).Inc()
 }
 
 // PublishQueue — сколько сообщений в очереди конвейера арендатора, считая

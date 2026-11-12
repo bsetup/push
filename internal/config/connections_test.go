@@ -2,8 +2,10 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -161,13 +163,29 @@ func TestConnectionLimitPerAddrWithoutTrustedProxiesIsWarned(t *testing.T) {
 // там, где доверенных прокси нет (standalone, single, dev), и не получает за
 // доверенным nginx (bitrix-env) и сетью прокси (cluster).
 func TestShippedPresetsWarnAboutAddrLimitOnlyWithoutTrustedProxies(t *testing.T) {
+	// Ожидание записано по имени пресета, а не выведено из его trusted_proxies:
+	// иначе тест повторял бы проверку валидатора и не держал обещание выше.
+	// Новый пресет без строки здесь — провал: его ожидание решается явно.
+	warnsWithAddrLimit := map[string]bool{
+		"bitrix-env.toml": false, // доверенный nginx на 127.0.0.1
+		"cluster.toml":    false, // доверенная сеть прокси 10.0.0.0/8
+		"dev.toml":        true,
+		"single.toml":     true,
+		"standalone.toml": true,
+	}
 	presets, err := filepath.Glob(filepath.Join("..", "..", "configs", "*.toml"))
-	require.NoError(t, err)
-	require.NotEmptyf(t, presets, "пресеты configs/*.toml обязаны находиться")
+	require.NoErrorf(t, err, "поиск пресетов configs/*.toml: %v", err)
+	names := make([]string, 0, len(presets))
+	for _, path := range presets {
+		names = append(names, filepath.Base(path))
+	}
+	require.ElementsMatchf(t, slices.Collect(maps.Keys(warnsWithAddrLimit)), names,
+		"таблица ожиданий обязана перечислять ровно пресеты configs/*.toml, найдены: %v", names)
 	base := []string{"BSPUSH_SECURITY_KEY", key32, "BSPUSH_TENANT_0_KEY", key32, "BSPUSH_TENANT_1_KEY", key32,
 		"BSPUSH_LISTENER_0_TLS_CERT_FILE", "", "BSPUSH_LISTENER_0_TLS_KEY_FILE", ""}
 	for _, path := range presets {
-		t.Run(filepath.Base(path), func(t *testing.T) {
+		name := filepath.Base(path)
+		t.Run(name, func(t *testing.T) {
 			src, err := os.ReadFile(path)
 			require.NoErrorf(t, err, "пресет %s", path)
 
@@ -178,8 +196,9 @@ func TestShippedPresetsWarnAboutAddrLimitOnlyWithoutTrustedProxies(t *testing.T)
 
 			cfg, warnings, err := Parse(src, env(append(base, "BSPUSH_LIMITS_MAX_CONNECTIONS_PER_ADDR", "50")...))
 			require.NoErrorf(t, err, "пресет %s с пределом адреса разбирается", path)
-			assert.Equalf(t, len(cfg.Security.TrustedProxies) == 0, containsSubstring(warnings, addrLimitBehindProxy),
-				"предупреждение — ровно при пустом trusted_proxies %v, получено: %v", cfg.Security.TrustedProxies, warnings)
+			assert.Equalf(t, warnsWithAddrLimit[name], containsSubstring(warnings, addrLimitBehindProxy),
+				"пресет %s с пределом адреса: ожидалось предупреждение — %t, trusted_proxies %v, получено: %v",
+				name, warnsWithAddrLimit[name], cfg.Security.TrustedProxies, warnings)
 		})
 	}
 }

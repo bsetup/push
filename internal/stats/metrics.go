@@ -35,30 +35,30 @@ var storeOpBuckets = prometheus.ExponentialBuckets(0.0005, 2, 12)
 type Metrics struct {
 	registry *prometheus.Registry
 
-	connections   *prometheus.GaugeVec
-	published     *prometheus.CounterVec
-	quotaRefused  *prometheus.CounterVec
-	publishQueue  *prometheus.GaugeVec
-	busQueue      *prometheus.GaugeVec
-	catchUpTrim   *prometheus.CounterVec
-	delivered     *prometheus.CounterVec
-	storeOp       *prometheus.HistogramVec
-	overflow      prometheus.Counter
-	busBreaks     prometheus.Counter
-	driverUp      *prometheus.GaugeVec
-	driverErrors  *prometheus.CounterVec
-	tenantReject  *prometheus.CounterVec
-	protocolV5    prometheus.Counter
-	targetReject  prometheus.Counter
-	unparsable    *prometheus.CounterVec
-	websocketErrs *prometheus.CounterVec
-	pubRefused    *prometheus.CounterVec
-	inputReject   *prometheus.CounterVec
-	evicted       prometheus.Counter
-	pongSkipped   prometheus.Counter
-	connRefused   *prometheus.CounterVec
-	rateLimited   *prometheus.CounterVec
-	serverErrors  *prometheus.CounterVec
+	connections       *prometheus.GaugeVec
+	published         *prometheus.CounterVec
+	untrustedOverflow *prometheus.CounterVec
+	publishQueue      *prometheus.GaugeVec
+	busQueue          *prometheus.GaugeVec
+	catchUpTrim       *prometheus.CounterVec
+	delivered         *prometheus.CounterVec
+	storeOp           *prometheus.HistogramVec
+	overflow          prometheus.Counter
+	busBreaks         prometheus.Counter
+	driverUp          *prometheus.GaugeVec
+	driverErrors      *prometheus.CounterVec
+	tenantReject      *prometheus.CounterVec
+	protocolV5        prometheus.Counter
+	targetReject      prometheus.Counter
+	unparsable        *prometheus.CounterVec
+	websocketErrs     *prometheus.CounterVec
+	pubRefused        *prometheus.CounterVec
+	inputReject       *prometheus.CounterVec
+	evicted           prometheus.Counter
+	pongSkipped       prometheus.Counter
+	connRefused       *prometheus.CounterVec
+	rateLimited       *prometheus.CounterVec
+	serverErrors      *prometheus.CounterVec
 }
 
 // NewMetrics собирает реестр процесса. Реестр собственный, а не
@@ -76,7 +76,7 @@ func NewMetrics() *Metrics {
 			Name: "bsetup_push_publish_total",
 			Help: "Публикации по арендатору и результату.",
 		}, []string{"tenant", "result"}),
-		quotaRefused: prometheus.NewCounterVec(prometheus.CounterOpts{
+		untrustedOverflow: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "bsetup_push_publish_untrusted_overflow_total",
 			Help: "Сообщения недоверенных издателей (/rest/, кадр WebSocket), отвергнутые квотой очереди арендатора — " +
 				"половиной её предела (ADR-0054); они же — в bsetup_push_publish_total{result=\"overflow\"}.",
@@ -169,7 +169,7 @@ func NewMetrics() *Metrics {
 	}
 
 	m.registry.MustRegister(
-		m.connections, m.published, m.quotaRefused, m.publishQueue, m.busQueue, m.catchUpTrim, m.delivered, m.storeOp,
+		m.connections, m.published, m.untrustedOverflow, m.publishQueue, m.busQueue, m.catchUpTrim, m.delivered, m.storeOp,
 		m.overflow, m.busBreaks, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
 		m.targetReject, m.unparsable, m.websocketErrs, m.pubRefused, m.inputReject, m.evicted, m.pongSkipped,
 		m.connRefused, m.rateLimited, m.serverErrors,
