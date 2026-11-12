@@ -119,7 +119,8 @@ func (s *Server) writeBatch(w http.ResponseWriter, rq *request, msgs []*pb.Outgo
 }
 
 // writeLegacy отдаёт сообщения легаси-текстовым потоком: маркеры без
-// разделителя между кадрами, тело подставляется сырым (FR-22, FR-23).
+// разделителя между кадрами, тело подставляется сырым, кроме замен, без которых
+// кадр резала бы регулярка клиента (FR-22, FR-23, ADR-0062).
 func (s *Server) writeLegacy(w http.ResponseWriter, rq *request, msgs []*pb.OutgoingMessage) {
 	stream, last := legacyStream(msgs, rq.log)
 	setLastMessageID(w.Header(), last)

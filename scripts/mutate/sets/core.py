@@ -55,6 +55,8 @@ add('R03-mid-hex-letters', 'protocol', [[R+'messageid.go', '	if !isDecimal(s) {'
 add('R04-infos-break', 'protocol', [[R+'infos.go', '		if !ch.GetIsOnline() || !ch.GetIsPrivate() {\n			continue', '		if !ch.GetIsOnline() || !ch.GetIsPrivate() {\n			break']])
 add('R05-legacy-id-is-created', 'protocol', [[R+'legacy.go', 'strconv.AppendUint(dst, m.ID.Counter(), 10)', 'strconv.AppendInt(dst, m.ID.Created().Unix(), 10)']])
 add('R06-4029-is-400', 'protocol', [[R+'codes.go', '	case CodeTooManyConnections:\n		return http.StatusTooManyRequests\n', '']])
+# Доработки СК, шаг 1: тело легаси-кадра экранируется (СК-205, СК-602, ADR-0062).
+add('R07-legacy-escapes-off', 'protocol', [[R+'legacy_escape.go', '	if !escapes && !hasLineBreak(body) {', '	if true {']])
 H = 'internal/hub/'
 add('H01-broadcast-break', 'hub', [[H+'broadcast.go', '		if !ok {\n			continue\n		}', '		if !ok {\n			break\n		}']])
 add('H02-evict-private-only-too', 'hub', [[H+'membership.go', 'if len(b.publics) > 0 && maxPerChannel > 0 && len(list) > maxPerChannel {', 'if maxPerChannel > 0 && len(list) > maxPerChannel {']])

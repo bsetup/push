@@ -102,3 +102,11 @@ JSON-значение в `text` уже гарантирует ровно шес�
 `TestUntrustedBodyThatIsNotOneJSONValueIsRefused` (`/rest/` и кадр WebSocket, подписчик в текстовом
 режиме), `TestUntrustedBodyThatIsOneJSONValueIsDeliveredAsIs`,
 `TestTrustedBodyThatIsNotOneJSONValueIsPublishedAsBefore`.
+
+## Поправки
+
+**2026-11-12, доработки программы скиллов (СК-205).** Остаток из «Последствий» — маркеры внутри строк
+тела — закрыт решением заказчика: при сборке легаси-кадра решётка маркера пишется своим JSON-escape, и
+кадр больше не режется, от какого бы источника ни пришло тело
+([ADR-0062](0062-legacy-frame-escapes-client-splitters.md)). Перевод строки в теле — тоже: недоверенное
+тело `" \t[1,\"два\"]\n"` по-прежнему доставляется, но в кадре LF стоит пробелом.
