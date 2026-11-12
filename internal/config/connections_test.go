@@ -1,6 +1,9 @@
 package config
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -112,6 +115,71 @@ func TestConnectionLimitPerAddrNotBelowProcessIsWarned(t *testing.T) {
 
 			assert.Equalf(t, c.warned, containsSubstring(warnings, "предел адреса не действует"),
 				"предупреждение о пределе адреса при %q, получено: %v", c.limits, warnings)
+		})
+	}
+}
+
+// addrLimitBehindProxy — признак предупреждения о пределе адреса без
+// доверенных прокси.
+const addrLimitBehindProxy = "при пустом security.trusted_proxies"
+
+// Предел адреса при пустом security.trusted_proxies: за обратным прокси адрес
+// у всех клиентов один — адрес прокси, и предел адреса становится пределом
+// всего портала (ADR-0056, «Последствия»). Отказом это не сделано: на прямом
+// слушателе без прокси доверенные сети не нужны (СК-192).
+func TestConnectionLimitPerAddrWithoutTrustedProxiesIsWarned(t *testing.T) {
+	cases := []struct {
+		name    string
+		proxies string
+		perAddr int
+		want    string // подстрока предупреждения; пусто — предупреждения нет
+	}{
+		{"предел адреса без доверенных прокси", "[]", 50, "limits.max_connections_per_addr = 50 " + addrLimitBehindProxy},
+		{"предел адреса за доверенным прокси", `["127.0.0.1/32"]`, 50, ""},
+		{"предела адреса нет", "[]", 0, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			src := fmt.Sprintf("[security]\nkey = \"k\"\ntrusted_proxies = %s\n[store]\ndsn = \"/tmp/s.db\"\n"+
+				"[limits]\nmax_connections_per_addr = %d\n", c.proxies, c.perAddr)
+
+			_, warnings, err := Parse([]byte(src), noEnv)
+
+			require.NoErrorf(t, err, "предупреждение не блокирует старт: %v", err)
+			if c.want == "" {
+				assert.Falsef(t, containsSubstring(warnings, addrLimitBehindProxy),
+					"%s: предупреждать не о чем, получено: %v", c.name, warnings)
+				return
+			}
+			assert.Truef(t, containsSubstring(warnings, c.want), "ожидалось предупреждение %q, получено: %v", c.want, warnings)
+		})
+	}
+}
+
+// Поставляемые пресеты предела адреса не включают (ADR-0056) и о нём не
+// предупреждают. Включивший его переменной окружения получает предупреждение
+// там, где доверенных прокси нет (standalone, single, dev), и не получает за
+// доверенным nginx (bitrix-env) и сетью прокси (cluster).
+func TestShippedPresetsWarnAboutAddrLimitOnlyWithoutTrustedProxies(t *testing.T) {
+	presets, err := filepath.Glob(filepath.Join("..", "..", "configs", "*.toml"))
+	require.NoError(t, err)
+	require.NotEmptyf(t, presets, "пресеты configs/*.toml обязаны находиться")
+	base := []string{"BSPUSH_SECURITY_KEY", key32, "BSPUSH_TENANT_0_KEY", key32, "BSPUSH_TENANT_1_KEY", key32,
+		"BSPUSH_LISTENER_0_TLS_CERT_FILE", "", "BSPUSH_LISTENER_0_TLS_KEY_FILE", ""}
+	for _, path := range presets {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			src, err := os.ReadFile(path)
+			require.NoErrorf(t, err, "пресет %s", path)
+
+			_, warnings, err := Parse(src, env(base...))
+			require.NoErrorf(t, err, "пресет %s разбирается", path)
+			assert.Falsef(t, containsSubstring(warnings, addrLimitBehindProxy),
+				"пресет с выключенным пределом адреса не предупреждает о нём, получено: %v", warnings)
+
+			cfg, warnings, err := Parse(src, env(append(base, "BSPUSH_LIMITS_MAX_CONNECTIONS_PER_ADDR", "50")...))
+			require.NoErrorf(t, err, "пресет %s с пределом адреса разбирается", path)
+			assert.Equalf(t, len(cfg.Security.TrustedProxies) == 0, containsSubstring(warnings, addrLimitBehindProxy),
+				"предупреждение — ровно при пустом trusted_proxies %v, получено: %v", cfg.Security.TrustedProxies, warnings)
 		})
 	}
 }

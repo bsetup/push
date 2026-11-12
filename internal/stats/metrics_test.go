@@ -34,6 +34,7 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 	for _, result := range []string{PublishOK, PublishError, PublishOverflow, PublishUnknown} {
 		m.Published("portal-a", result)
 	}
+	m.UntrustedOverflow("portal-a")
 	m.Delivered("portal-a", 3)
 	m.PublishQueue("portal-a", 7)
 	m.BusQueue("portal-a", 5)
@@ -66,6 +67,9 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 		`bsetup_push_publish_total{result="error",tenant="portal-a"} 1`,
 		`bsetup_push_publish_total{result="overflow",tenant="portal-a"} 1`,
 		`bsetup_push_publish_total{result="unknown",tenant="portal-a"} 1`,
+		// Отказ квоты недоверенных ядро считает обеими сериями (СК-191):
+		// overflow выше — от Published, эта — своя и overflow не трогает.
+		`bsetup_push_publish_untrusted_overflow_total{tenant="portal-a"} 1`,
 		`bsetup_push_delivered_total{tenant="portal-a"} 3`,
 		`bsetup_push_publish_queue_messages{tenant="portal-a"} 7`,
 		`bsetup_push_bus_queue_messages{tenant="portal-a"} 5`,
