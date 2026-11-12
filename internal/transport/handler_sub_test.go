@@ -393,7 +393,12 @@ func TestLastMessageIDIsMaximumNotLastInOrder(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			r := get(t, target)
-			err := h.server.writeMessages(rec, &request{http: r, query: searchParams(r), log: discardLogger()},
+			// Режим ответа решает обвязка (route) и кладёт в request.binary; запрос,
+			// собранный здесь вручную, обязан нести тот же признак, иначе подслучай
+			// binaryMode=true молча проверяет текстовую ветку (мутант X19).
+			q := searchParams(r)
+			rq := &request{http: r, query: q, binary: binaryMode(q), log: discardLogger()}
+			err := h.server.writeMessages(rec, rq,
 				[]*pb.OutgoingMessage{
 					{Id: newer.Bytes(), Body: `{"n":2}`},
 					{Id: older.Bytes(), Body: `{"n":1}`},
