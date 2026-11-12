@@ -12,14 +12,17 @@
 #                подменяется одно — адрес listen внутреннего блока (10.0.0.5 в
 #                контейнере не поднять). Проверяется nginx -t и каждый блок:
 #                pull.js и PHP через домен портала, мобильные 8893/8894 и
-#                внутренний 8895 доходят до сервера; /server-stat/ снаружи
-#                нет; обходы «..» nginx нормализует сам (путь в proxy_pass) и
-#                публикацией они не становятся; X-Forwarded-For несёт адрес
-#                клиента; тело сверх max_payload отвергает сервер, а не nginx.
+#                внутренний 8895 доходят до сервера; /server-stat/ нет ни
+#                снаружи, ни во внутреннем блоке (ADR-0064); обходы «..» nginx
+#                нормализует сам (путь в proxy_pass) и публикацией они не
+#                становятся; X-Forwarded-For несёт адрес клиента; тело сверх
+#                max_payload отвергает сервер, а не nginx.
 #   bitrix-env — конфиг, который ставит роль push-server bitrix-env
 #                (test/nginx/bitrix-env*.conf): regex-location без пути в
 #                proxy_pass передают сырой request-target, и обходы обязан
-#                отвергнуть сам сервер — 400 с его CORS и пустым телом.
+#                отвергнуть сам сервер — 400 с его CORS и пустым телом;
+#                /server-stat роль проксирует на 8895 по-прежнему, и сервер
+#                отвечает 404 роутера.
 #
 # Контейнер — ${BSPUSH_NGINX_PREFIX:-bspush-nginx}-edge, без сети (--network
 # none: nginx и сервер говорят через loopback, запросы идут docker exec), и
@@ -111,12 +114,15 @@ use() {
   docker exec "$c" nginx -c "$main"
 }
 
+# Готовность — /readyz служебного слушателя пресета (127.0.0.1:9090): его
+# адрес открывается после слушателей маршрутов, и 200 значит, что те уже
+# принимают соединения, а хранилище открыто.
 ready=""
 for _ in $(seq 1 60); do
-  docker exec "$c" sh -c 'curl -s -o /dev/null http://127.0.0.1:9010/server-stat/' && { ready=1; break; }
+  docker exec "$c" sh -c 'curl -sf -o /dev/null http://127.0.0.1:9090/readyz' && { ready=1; break; }
   sleep 0.5
 done
-[ -n "$ready" ] || fail "сервер не ответил на /server-stat/"
+[ -n "$ready" ] || fail "сервер не ответил 200 на /readyz"
 echo "nginx: $(docker exec "$c" nginx -v 2>&1), сервер отвечает"
 
 sign() { printf '%s' "$1" | openssl dgst -sha1 -hmac "$key" | awk '{print $NF}'; }

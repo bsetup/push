@@ -65,7 +65,7 @@ address = "0.0.0.0:8080"
 routes = ["sub"]
 [[listener]]
 address = "0.0.0.0:9010"
-routes = ["pub", "rest", "stat"]
+routes = ["pub", "rest"]
 [[listener]]
 address = "0.0.0.0:8081"
 routes = ["sub", "pub"]

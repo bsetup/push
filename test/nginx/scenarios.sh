@@ -12,6 +12,17 @@ refused() {
   echo "nginx: $what → 400 от сервера"
 }
 
+# unrouted <что> <ответ call> — 404 роутера самого сервера: с его CORS-заголовком
+# и пустым телом (у 404 nginx CORS нет, а тело своё) — nginx запрос проксировал,
+# а маршрута у сервера нет.
+unrouted() {
+  local what=$1 out=$2
+  [ "$(code "$out")" = 404 ] || fail "$what: код $(code "$out") вместо 404; ответ:\n$out"
+  grep -qi '^Access-Control-Allow-Origin: \*' <<<"$out" || fail "$what: 404 без CORS — ответил не сервер:\n$out"
+  [ -z "$(body "$out")" ] || fail "$what: тело непустое — ответил не роутер сервера:\n$out"
+  echo "nginx: $what → 404 роутера сервера"
+}
+
 # delivered <что> <ответ call> <команда> — ответ long-poll с публикацией PHP
 # и без сообщений обхода.
 delivered() {
@@ -42,17 +53,18 @@ scenario_docs() {
     expect "[docs] POST $path" 400 "$out"
     grep -q '^4012: ' <<<"$(body "$out")" || fail "[docs] POST $path: не отказ /bitrix/rest/ — куда ушёл запрос?\n$out"
   done
-  # /server-stat/ на домене портала нет: и прямо, и обходом.
+  # /server-stat/ нет нигде (ADR-0064): на домене портала — ни прямо, ни
+  # обходом, а внутренний блок его не проксирует — там его запрещает
+  # location / самого блока.
   expect "[docs] GET /server-stat/ на домене портала" 404 "$(call GET "$portal/server-stat/")"
   expect "[docs] GET /bitrix/pub/../../server-stat/" 404 "$(call GET "$portal/bitrix/pub/../../server-stat/")"
+  expect "[docs] GET :8895/server-stat/ — внутренний блок его не проксирует" 403 \
+    "$(call GET "http://127.0.0.1:8895/server-stat/")"
 
   # PHP публикует во внутренний блок: «/» в CHANNEL_ID как есть.
   out=$(call POST "http://127.0.0.1:8895/bitrix/pub/?CHANNEL_ID=$priv/$other" -H 'message-expiry: 3600' \
     --data-binary '{"module_id":"probe","command":"docs26","params":{}}')
   expect "[docs] POST :8895/bitrix/pub/ (PHP)" 200 "$out"
-  out=$(call GET "http://127.0.0.1:8895/server-stat/")
-  expect "[docs] GET :8895/server-stat/" 200 "$out"
-  grep -q '^\[{"pid":' <<<"$(body "$out")" || fail "[docs] /server-stat/ — не массив записей процессов:\n$out"
 
   # pull.js: encodeURIComponent — «%2F» в query; домен портала и мобильные порты.
   local cursor="mid=00000000010000000000000000&revision=19"
@@ -105,7 +117,9 @@ scenario_bitrix_env() {
   out=$(call POST "http://127.0.0.1:8895/bitrix/pub/?CHANNEL_ID=$priv/$other" -H 'message-expiry: 3600' \
     --data-binary '{"module_id":"probe","command":"env26","params":{}}')
   expect "[bitrix-env] POST :8895/bitrix/pub/ (PHP)" 200 "$out"
-  expect "[bitrix-env] GET :8895/server-stat/" 200 "$(call GET "http://127.0.0.1:8895/server-stat/")"
+  # Роль проксирует /server-stat на 8895 по-прежнему, а маршрута у сервера
+  # нет (ADR-0064).
+  unrouted "[bitrix-env] GET :8895/server-stat/" "$(call GET "http://127.0.0.1:8895/server-stat/")"
   delivered "[bitrix-env] GET /bitrix/sub/ портала" \
     "$(call GET "http://127.0.0.1/bitrix/sub/?CHANNEL_ID=$ids&mid=00000000010000000000000000&revision=19" --max-time 50)" env26
   delivered "[bitrix-env] GET :8893/bitrix/sub/" \

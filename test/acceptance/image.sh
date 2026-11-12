@@ -65,7 +65,7 @@ docker cp "$here/configs/cluster.toml" "$prefix-files:/etc/bsetup-pushd/config.t
 docker cp "$work/tls" "$prefix-files:/etc/bsetup-pushd/tls" >/dev/null
 resolved=$(docker start -a "$prefix-files" 2>&1 || true)
 docker rm -fv "$prefix-files" >/dev/null
-if grep -q '^listener\[1\]: 10.0.1.10:9000 — pub, rest, stat$' <<<"$resolved"; then
+if grep -q '^listener\[1\]: 10.0.1.10:9000 — pub, rest$' <<<"$resolved"; then
   ok "pub смонтированного cluster.toml остался на 10.0.1.10:9000"
 else
   fail "pub смонтированного cluster.toml переехал:"; printf '%s\n' "$resolved"

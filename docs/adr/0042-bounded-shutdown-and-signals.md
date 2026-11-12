@@ -96,3 +96,11 @@ ADR-0007 задал содержание мягкой остановки — `SE
 Тесты — `internal/transport.TestChannelStatsInFlightAtShutdownAnswersPresence`,
 `TestServerStatInFlightAtShutdownAnswersStats`, `TestRestAnswerInFlightAtShutdownAnswersFrame`,
 `TestRestAnswerStopsWaitingWhenClientLeaves`.
+
+**2026-11-12, решение заказчика.** `/server-stat/` больше нет
+([ADR-0064](0064-server-stat-not-implemented.md)): снятая на остановке запись процесса исчезает из
+реестра процессов — из `inspect -processes` и из знания восстановления шины остальных инстансов
+([ADR-0044](0044-bus-resync-closes-local-connections.md)), — а не из ответа маршрута. Тест
+`TestServerStatInFlightAtShutdownAnswersStats` из поправки СК-163 удалён вместе с маршрутом; короткие
+запросы, начатые в паузе, по-прежнему держат `TestChannelStatsInFlightAtShutdownAnswersPresence` и
+`TestRestAnswerInFlightAtShutdownAnswersFrame`. Решение это не меняет.
