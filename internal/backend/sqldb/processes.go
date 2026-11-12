@@ -118,7 +118,7 @@ func (p *Presence) forget(ctx context.Context, dead []string) {
 	for i, uid := range dead {
 		args[i] = uid
 	}
-	stmt := `DELETE FROM presence_processes WHERE uid IN (?` + //nolint:gosec // G202: склеиваются только placeholders
+	stmt := `DELETE FROM presence_processes WHERE uid IN (?` + // склеиваются только placeholders
 		strings.Repeat(", ?", len(dead)-1) + `)`
 	if _, err := p.db.ExecContext(ctx, p.d.bind(stmt), args...); err != nil {
 		p.log.Error("мёртвые записи процессов не вычищены",

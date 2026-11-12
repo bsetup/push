@@ -85,7 +85,7 @@ func TestCommitRefusesExhaustedTenantCounter(t *testing.T) {
 
 	_, err = st.Commit(t.Context(), testTenant, one)
 	require.Errorf(t, err, "за пределом шестнадцати цифр обязан быть явный отказ, а не испорченный mid")
-	assert.ErrorContainsf(t, err, "10000000000000000",
+	require.ErrorContainsf(t, err, "10000000000000000",
 		"отказ обязан называть вышедшее за разряд значение, иначе причину не найти: %v", err)
 	assert.ErrorContainsf(t, err, testTenant, "отказ обязан называть арендатора: %v", err)
 }
@@ -115,7 +115,7 @@ func TestOpenRejectsEmptyDSN(t *testing.T) {
 
 	_, err := Open(t.Context(), "   ", Pool{})
 	require.Errorf(t, err, "без пути к файлу драйверу нечего открывать")
-	assert.ErrorContainsf(t, err, "путь к файлу", "отказ обязан объяснять, чего не хватает: %v", err)
+	require.ErrorContainsf(t, err, "путь к файлу", "отказ обязан объяснять, чего не хватает: %v", err)
 
 	entries, err := os.ReadDir(dir)
 	require.NoErrorf(t, err, "рабочий каталог теста читается")

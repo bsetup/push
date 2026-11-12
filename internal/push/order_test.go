@@ -1,8 +1,8 @@
 package push
 
 import (
+	"encoding/hex"
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -129,20 +129,34 @@ func TestUntrustedChecksPrivacyAndSignatureBeforeIDLength(t *testing.T) {
 	}
 }
 
-// Идентификатор в тексте отказа 4020 и 4021 присылает клиент, и длина его
-// ничем не ограничена, кроме тела запроса: в журнал и в ошибку идёт не больше
-// 16 байт в hex, дальше — «…».
-func TestRefusalTextCutsLongChannelID(t *testing.T) {
+// Текст отказа 4020 и 4021 называет канал номером в списке, а не
+// идентификатором: текст уходит в журнал, а знание приватного id равно праву
+// читать канал (NFR-22, СК-29). Канал, названный публичным, тоже может быть
+// чужим приватным. Идентификатор присылает клиент, и длина его ничем не
+// ограничена, кроме тела запроса, — номер короток при любой.
+func TestRefusalTextNamesChannelByPosition(t *testing.T) {
 	long := make([]byte, 64<<10)
-	for _, rcpt := range []*pb.Receiver{{Id: long, IsPrivate: true}, {Id: long}} {
-		core := newCore(t, Options{})
+	long[0] = 0xdd
+	signed := &pb.Receiver{Id: idBytes(t, chanOther), Signature: sign(t, chanOther)}
+	for _, id := range [][]byte{idBytes(t, chanPrivate), long} {
+		for _, tt := range []struct {
+			name string
+			rcpt *pb.Receiver
+			want protocol.Code
+		}{
+			{"приватный", &pb.Receiver{Id: id, IsPrivate: true}, protocol.CodePrivateChannelNotAllowed},
+			{"публичный с чужой подписью", &pb.Receiver{Id: id, Signature: sign(t, chanPublic)}, protocol.CodeInvalidChannelSignature},
+		} {
+			core := newCore(t, Options{})
 
-		_, err := core.Prepare(request(t, Untrusted, batch(incoming(message("тело", 60, rcpt)))))
+			_, err := core.Prepare(request(t, Untrusted, batch(incoming(message("тело", 60, signed, tt.rcpt)))))
 
-		require.Errorf(t, err, "недоверенный с таким получателем отвергается")
-		text := err.Error()
-		assert.Lessf(t, len(text), 200, "текст отказа без мегабайта hex: %d байт", len(text))
-		assert.Truef(t, strings.Contains(text, strings.Repeat("00", 16)+"…"), "идентификатор обрезан до 16 байт: %.120s", text)
+			require.Equalf(t, tt.want, codeOf(t, err), "второй получатель — %s, %d байт", tt.name, len(id))
+			text := err.Error()
+			assert.Containsf(t, text, "элемент 2 списка каналов", "отказ называет номер получателя: %.120s", text)
+			assert.NotContainsf(t, text, hex.EncodeToString(id[:16]), "идентификатора в тексте нет: %.120s", text)
+			assert.Lessf(t, len(text), 200, "текст отказа короток: %d байт", len(text))
+		}
 	}
 }
 
@@ -153,13 +167,15 @@ func TestRefusalTextCutsLongChannelID(t *testing.T) {
 func TestUntrustedSignedShortIDIsInvalidChannelID(t *testing.T) {
 	core := newCore(t, Options{})
 	short := []byte{0xbb, 0x01, 0x02}
-	rcpt := &pb.Receiver{Id: short, Signature: sign(t, fmt.Sprintf("%x", short))}
+	rcpt := &pb.Receiver{Id: short, Signature: sign(t, hex.EncodeToString(short))}
 
 	_, err := core.Prepare(request(t, Untrusted, batch(incoming(message("тело", 60, rcpt)))))
 	assert.Equalf(t, protocol.CodeInvalidChannelID, codeOf(t, err), "подписанный короткий получатель — 4019")
 
 	// channelStats проверяется тем же validateChannels, что и получатели: оригинал
 	// назвал бы такой канал офлайн, у нас тот же 4019 (ADR-0046).
-	_, err = core.Prepare(request(t, Untrusted, batch(channelStats(&pb.ChannelId{Id: short, Signature: rcpt.GetSignature()}))))
+	_, err = core.Prepare(
+		request(t, Untrusted, batch(channelStats(&pb.ChannelId{Id: short, Signature: rcpt.GetSignature()}))),
+	)
 	assert.Equalf(t, protocol.CodeInvalidChannelID, codeOf(t, err), "подписанный короткий канал channelStats — 4019")
 }

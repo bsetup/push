@@ -53,7 +53,10 @@ type Server struct {
 	// клиент присылает по байту, иначе держало бы обработчик без предела.
 	ReadBodyTimeout Duration `toml:"read_body_timeout"`
 	IdleTimeout     Duration `toml:"idle_timeout"`
-	MaxHeaderBytes  int      `toml:"max_header_bytes"`
+	// MaxHeaderBytes — предел строки запроса и заголовков (http.Server):
+	// он же — потолок цены разбора CHANNEL_ID, query и подпротоколов до
+	// проверки подписи (ADR-0037, ADR-0061).
+	MaxHeaderBytes int `toml:"max_header_bytes"`
 	// MaxBufferBytes — предел буфера писателя одного соединения в байтах
 	// (П7-03, ADR-0043): очередь, окно коалесцирования и кадр в записи.
 	MaxBufferBytes  int      `toml:"max_buffer_bytes"`
@@ -62,9 +65,9 @@ type Server struct {
 }
 
 type Listener struct {
-	Address string `toml:"address"`
-	Routes  []string
-	TLS     TLS `toml:"tls"`
+	Address string   `toml:"address"`
+	Routes  []string `toml:"routes"`
+	TLS     TLS      `toml:"tls"`
 }
 
 type TLS struct {
@@ -125,11 +128,17 @@ type Driver struct {
 	MaxOpenConns int      `toml:"max_open_conns"`
 }
 
+// Limits — секция [limits] и лимиты арендатора tenant[].limits (FR-44).
+// MaxConnections и MaxConnectionsPerAddr — места соединений подписки на
+// процесс и на адрес клиента, ноль — без предела; у арендатора их нет
+// (ADR-0056, processWideLimits).
 type Limits struct {
 	MaxPayload            int      `toml:"max_payload"`
 	MaxMessagesPerRequest int      `toml:"max_messages_per_request"`
 	MaxChannelsPerRequest int      `toml:"max_channels_per_request"`
 	MaxConnPerChannel     int      `toml:"max_conn_per_channel"`
+	MaxConnections        int      `toml:"max_connections"`
+	MaxConnectionsPerAddr int      `toml:"max_connections_per_addr"`
 	MessageTTL            Duration `toml:"message_ttl"`
 	ChannelTTL            Duration `toml:"channel_ttl"`
 	OnlineTTL             Duration `toml:"online_ttl"`
@@ -164,7 +173,7 @@ func defaults() Config {
 			ReadHeaderTimeout: Duration(5 * time.Second),
 			ReadBodyTimeout:   Duration(30 * time.Second),
 			IdleTimeout:       Duration(120 * time.Second),
-			MaxHeaderBytes:    1048576,
+			MaxHeaderBytes:    64 << 10,
 			MaxBufferBytes:    1048576,
 			ShutdownDelay:     Duration(5 * time.Second),
 			ShutdownTimeout:   Duration(30 * time.Second),

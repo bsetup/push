@@ -117,7 +117,7 @@ func TestRunRefusesNewRequestsWhileFinishingStartedOnes(t *testing.T) {
 	client := testClient(t)
 	poll := make(chan answer, 1)
 	go func() {
-		resp, err := client.Get("http://" + address + "/bitrix/sub/?CHANNEL_ID=" + parkedChannel) //nolint:noctx // запрос обязан пережить контекст теста
+		resp, err := client.Get("http://" + address + "/bitrix/sub/?CHANNEL_ID=" + parkedChannel)
 		if err != nil {
 			poll <- answer{}
 			return
@@ -137,7 +137,7 @@ func TestRunRefusesNewRequestsWhileFinishingStartedOnes(t *testing.T) {
 	// Пока идёт пауза shutdown_delay, слушатель уже закрыт: новое соединение
 	// не устанавливается вовсе.
 	require.Eventuallyf(t, func() bool {
-		resp, err := client.Get("http://" + address + "/bitrix/sub/") //nolint:noctx // тесту нужен именно отказ соединения
+		resp, err := client.Get("http://" + address + "/bitrix/sub/")
 		if err != nil {
 			return true
 		}
@@ -254,7 +254,10 @@ func TestStopperFollowsShutdownOrder(t *testing.T) {
 	}
 
 	stopper{
-		cfg:   config.Server{ShutdownDelay: config.Duration(20 * time.Millisecond), ShutdownTimeout: config.Duration(2 * time.Second)},
+		cfg: config.Server{
+			ShutdownDelay:   config.Duration(20 * time.Millisecond),
+			ShutdownTimeout: config.Duration(2 * time.Second),
+		},
 		early: []*http.Server{early},
 		late:  []*http.Server{late},
 		restart: func(context.Context) int {
@@ -391,8 +394,11 @@ func TestRunStopsWithinTimeoutsDespiteHangingStore(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(budget):
-		t.Fatalf("Run не вернулся за %s (shutdown_delay + shutdown_timeout + 1 с): остановка ждёт зависшее хранилище без срока, лог: %s",
-			budget, out.String())
+		t.Fatalf(
+			"Run не вернулся за %s (shutdown_delay + shutdown_timeout + 1 с): остановка ждёт зависшее хранилище без срока, лог: %s",
+			budget,
+			out.String(),
+		)
 	}
 	log := out.String()
 	assert.Equalf(t, "остановка завершена", lastRecord(t, log)["msg"],
@@ -421,7 +427,12 @@ func lastRecord(t *testing.T, log string) map[string]any {
 	lines := strings.Split(strings.TrimSpace(log), "\n")
 	require.NotEmptyf(t, lines, "журнал пуст")
 	var rec map[string]any
-	require.NoErrorf(t, json.Unmarshal([]byte(lines[len(lines)-1]), &rec), "последняя строка журнала обязана быть JSON: %q", lines[len(lines)-1])
+	require.NoErrorf(
+		t,
+		json.Unmarshal([]byte(lines[len(lines)-1]), &rec),
+		"последняя строка журнала обязана быть JSON: %q",
+		lines[len(lines)-1],
+	)
 	return rec
 }
 

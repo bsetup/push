@@ -82,7 +82,7 @@ func (s *Store) refs(ctx context.Context, tenant string, k indexKey, cursor stri
 		  ORDER BY mid DESC LIMIT ?`,
 		tenant, k.publicFlag(), k.channel, cursor, maxPerKey)
 	if err != nil {
-		return nil, fmt.Errorf("чтение индекса канала %s: %w", k.channel, err)
+		return nil, fmt.Errorf("чтение индексов арендатора %q: %w", tenant, err)
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -90,12 +90,12 @@ func (s *Store) refs(ctx context.Context, tenant string, k indexKey, cursor stri
 	for rows.Next() {
 		var mid string
 		if err := rows.Scan(&mid); err != nil {
-			return nil, fmt.Errorf("чтение индекса канала %s: %w", k.channel, err)
+			return nil, fmt.Errorf("чтение индексов арендатора %q: %w", tenant, err)
 		}
 		out = append(out, mid)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("чтение индекса канала %s: %w", k.channel, err)
+		return nil, fmt.Errorf("чтение индексов арендатора %q: %w", tenant, err)
 	}
 	return out, nil
 }
@@ -119,8 +119,8 @@ func (s *Store) bodies(ctx context.Context, tenant string, ids []string) (map[st
 
 	// В конкатенацию идут только знаки вопроса по числу идентификаторов;
 	// сами значения уходят аргументами запроса и в текст не попадают.
-	query := `SELECT mid, body FROM messages WHERE tenant = ? AND expires_at > ? AND mid IN (?` + //nolint:gosec // G202: склеиваются только placeholders
-		strings.Repeat(", ?", len(seen)-1) + `)`
+	const head = `SELECT mid, body FROM messages WHERE tenant = ? AND expires_at > ? AND mid IN (?`
+	query := head + strings.Repeat(", ?", len(seen)-1) + `)`
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("чтение сообщений арендатора %q: %w", tenant, err)
@@ -170,14 +170,14 @@ func (s *Store) LastID(ctx context.Context, tenant string, rcpt []channel.Ref) (
 			`SELECT max(mid) FROM channel_index WHERE tenant = ? AND public = ? AND channel = ?`,
 			tenant, k.publicFlag(), k.channel).Scan(&newest)
 		if err != nil {
-			return protocol.MessageID{}, fmt.Errorf("последний mid канала %s: %w", k.channel, err)
+			return protocol.MessageID{}, fmt.Errorf("последний mid арендатора %q: %w", tenant, err)
 		}
 		if !newest.Valid {
 			continue
 		}
 		id, err := protocol.ParseMessageID(newest.String)
 		if err != nil {
-			return protocol.MessageID{}, fmt.Errorf("последний mid канала %s: %w", k.channel, err)
+			return protocol.MessageID{}, fmt.Errorf("последний mid арендатора %q: %w", tenant, err)
 		}
 		if id.Compare(last) > 0 {
 			last = id

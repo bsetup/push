@@ -50,7 +50,11 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 	sec := s.second(td)
 	// Исчерпанный счётчик (ADR-0020) — отказ: партия не фиксируется вовсе,
 	// счётчик не сдвигается, и следующая попытка упрётся в тот же предел.
-	ids, err := protocol.IssueRange(sec, int64(td.counter)+1, len(drafts)) //nolint:gosec // счётчик не больше шестнадцати цифр
+	ids, err := protocol.IssueRange(
+		sec,
+		int64(td.counter)+1, //nolint:gosec // счётчик не больше шестнадцати цифр
+		len(drafts),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("выдача mid арендатору %q: %w", tenant, err)
 	}

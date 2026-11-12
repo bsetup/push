@@ -54,7 +54,7 @@ address = "127.0.0.1:0"
 // serverStat читает ответ /server-stat/ и разбирает его как массив записей.
 func serverStat(t *testing.T, address string) []map[string]any {
 	t.Helper()
-	resp, err := testClient(t).Get("http://" + address + "/server-stat/") //nolint:noctx // адрес свой, слушатель тестовый
+	resp, err := testClient(t).Get("http://" + address + "/server-stat/")
 	require.NoErrorf(t, err, "слушатель обязан принимать запрос статистики")
 	defer func() { require.NoError(t, resp.Body.Close()) }()
 
@@ -90,7 +90,7 @@ func TestServerStatShowsThisProcess(t *testing.T) {
 	uid, _ := records[0]["processUniqueId"].(string)
 	assert.Truef(t, strings.HasPrefix(uid, host+"-"+strconv.Itoa(os.Getpid())+"-"),
 		"uid обязан быть вида <hostname>-<pid>-<суффикс>, получен %q", uid)
-	assert.Equalf(t, float64(os.Getpid()), records[0]["pid"], "запись обязана нести pid процесса")
+	assert.InDeltaf(t, float64(os.Getpid()), records[0]["pid"], 0, "запись обязана нести pid процесса")
 	assert.Equalf(t, false, records[0]["clusterMode"],
 		"шина local — это не кластер (§9.2)")
 
@@ -164,7 +164,7 @@ func TestChannelStatsOnLiveListener(t *testing.T) {
 	waitStarted(t, out)
 
 	address := listenerAddress(t, out)
-	resp, err := testClient(t).Get("http://" + address + "/bitrix/pub/?CHANNEL_ID=" + //nolint:noctx // адрес свой, слушатель тестовый
+	resp, err := testClient(t).Get("http://" + address + "/bitrix/pub/?CHANNEL_ID=" +
 		"aa000000000000000000000000000001")
 	require.NoErrorf(t, err, "слушатель обязан принимать запрос присутствия каналов")
 	body, err := io.ReadAll(resp.Body)

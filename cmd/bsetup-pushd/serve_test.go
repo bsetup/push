@@ -89,7 +89,7 @@ address = "127.0.0.1:0"
 func TestBitrixEnvPresetWithAddressFromEnvironmentBinds(t *testing.T) {
 	isolateEnvironment(t)
 	addresses := freeAddresses(t, 8)
-	t.Setenv("BSPUSH_SECURITY_KEY", "тестовый-ключ")
+	t.Setenv("BSPUSH_SECURITY_KEY", "тестовый-ключ-не-короче-32-байт")
 	t.Setenv("BSPUSH_STORE_DSN", filepath.Join(t.TempDir(), "store.db"))
 	t.Setenv("BSPUSH_OBSERVABILITY_ADDRESS", "127.0.0.1:0")
 	for i, a := range addresses {
@@ -99,7 +99,12 @@ func TestBitrixEnvPresetWithAddressFromEnvironmentBinds(t *testing.T) {
 
 	var out, errOut bytes.Buffer
 	code := run([]string{"config", "-config", preset}, &out, &errOut)
-	require.Zerof(t, code, "config на пресете bitrix-env с адресами из окружения обязан проходить, stderr: %q", errOut.String())
+	require.Zerof(
+		t,
+		code,
+		"config на пресете bitrix-env с адресами из окружения обязан проходить, stderr: %q",
+		errOut.String(),
+	)
 	assert.Emptyf(t, errOut.String(), "предупреждений нет: адрес не wildcard, переменные известны")
 	for i, a := range addresses {
 		routes := "sub"

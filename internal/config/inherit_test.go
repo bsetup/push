@@ -75,7 +75,10 @@ func TestTenantProcessWideTTLsAreRejected(t *testing.T) {
 	require.Errorf(t, err, "поарендный online_ttl из окружения обязан отвергаться")
 	assert.Containsf(t, err.Error(), "tenant[0].limits.online_ttl", "отказ обязан называть ключ: %v", err)
 
-	cfg, _, err := Parse([]byte("[store]\ndsn = \"x.db\"\n[limits]\nchannel_ttl = \"2h\"\n[[tenant]]\nid = \"a\"\nkey = \"k\"\n"), noEnv)
+	cfg, _, err := Parse(
+		[]byte("[store]\ndsn = \"x.db\"\n[limits]\nchannel_ttl = \"2h\"\n[[tenant]]\nid = \"a\"\nkey = \"k\"\n"),
+		noEnv,
+	)
 	require.NoErrorf(t, err, "унаследованный срок — не поарендный")
 	assert.Equalf(t, 2*time.Hour, cfg.TenantList[0].Limits.ChannelTTL.Duration(), "срок наследуется как есть")
 }
@@ -92,7 +95,10 @@ func TestTenantCannotSwitchOffGlobalRateLimiter(t *testing.T) {
 	require.Errorf(t, err, "выключение ограничителя одному арендатору обязано отвергаться")
 	assert.Containsf(t, err.Error(), "tenant[0].limits.rate_limit_enabled = false", "отказ обязан называть ключ: %v", err)
 
-	cfg, _, err := Parse([]byte("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"a\"\nkey = \"k\"\n[tenant.limits]\nrate_limit_enabled = true\n"), noEnv)
+	cfg, _, err := Parse(
+		[]byte("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"a\"\nkey = \"k\"\n[tenant.limits]\nrate_limit_enabled = true\n"),
+		noEnv,
+	)
 	require.NoErrorf(t, err, "включить ограничитель одному арендатору можно")
 	assert.Truef(t, cfg.TenantList[0].Limits.RateLimitEnabled, "поарендный выключатель")
 }
@@ -108,7 +114,13 @@ func TestInheritedLimitProblemIsReportedOnce(t *testing.T) {
 	require.Errorf(t, err, "отрицательные лимиты обязаны отвергаться")
 	assert.Containsf(t, err.Error(), "  - limits.max_payload = -5", "общее нарушение: %v", err)
 	assert.NotContainsf(t, err.Error(), "tenant[0].limits.max_payload", "унаследованное не повторяется: %v", err)
-	assert.Containsf(t, err.Error(), "tenant[1].limits.max_conn_per_channel = -1", "собственное нарушение арендатора: %v", err)
+	assert.Containsf(
+		t,
+		err.Error(),
+		"tenant[1].limits.max_conn_per_channel = -1",
+		"собственное нарушение арендатора: %v",
+		err,
+	)
 }
 
 // Собственное нарушение арендатора называется, даже если оно совпадает с
@@ -124,6 +136,18 @@ func TestTenantOwnLimitProblemIsReportedEvenWhenGlobalMatches(t *testing.T) {
 
 	require.Errorf(t, err, "отрицательный предел тела обязан отвергаться")
 	assert.Containsf(t, err.Error(), "  - limits.max_payload = -5", "общее нарушение: %v", err)
-	assert.Containsf(t, err.Error(), "tenant[0].limits.max_payload = -5", "собственное нарушение арендатора из файла: %v", err)
-	assert.Containsf(t, err.Error(), "tenant[1].limits.max_payload = -5", "собственное нарушение арендатора из окружения: %v", err)
+	assert.Containsf(
+		t,
+		err.Error(),
+		"tenant[0].limits.max_payload = -5",
+		"собственное нарушение арендатора из файла: %v",
+		err,
+	)
+	assert.Containsf(
+		t,
+		err.Error(),
+		"tenant[1].limits.max_payload = -5",
+		"собственное нарушение арендатора из окружения: %v",
+		err,
+	)
 }

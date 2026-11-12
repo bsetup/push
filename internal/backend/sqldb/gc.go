@@ -107,7 +107,8 @@ func (s *Store) collectRefs(ctx context.Context, horizon string) error {
 		if err != nil || !bound.Valid {
 			return err
 		}
-		if _, err := s.deleteUpTo(ctx, "ссылки", `DELETE FROM channel_index WHERE mid <= ?`, bound.String); err != nil || !full {
+		_, err = s.deleteUpTo(ctx, "ссылки", `DELETE FROM channel_index WHERE mid <= ?`, bound.String)
+		if err != nil || !full {
 			return err
 		}
 	}

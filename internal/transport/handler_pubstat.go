@@ -20,7 +20,11 @@ import (
 func (s *Server) handleChannelStats(w http.ResponseWriter, rq *request) error {
 	s.counters.Request(commandChannelStats)
 
-	batch, err := s.core.Publish(rq.http.Context(), push.PublishRequest{
+	// Чтение присутствия отменяет уход клиента, но не остановка процесса:
+	// иначе запрос, застигнутый ею, получил бы «все не в сети» (workContext).
+	ctx, cancel := workContext(rq.http)
+	defer cancel()
+	batch, err := s.core.Publish(ctx, push.PublishRequest{
 		Tenant: rq.tenant,
 		Trust:  rq.trust,
 		Batch: &pb.RequestBatch{Requests: []*pb.Request{{
@@ -49,7 +53,7 @@ func (s *Server) handleChannelStats(w http.ResponseWriter, rq *request) error {
 // (connection.js:82-115), и отвечает поэтому 4017 «каналов нет», а не 4010.
 // Молчать о самой беде всё же нельзя (NFR-13).
 func statsChannels(rq *request) []*pb.ChannelId {
-	refs, err := rq.tenant.Verifier().ParseChannelID(searchParams(rq.http).Get(paramChannelID), false)
+	refs, err := rq.tenant.Verifier().ParseChannelID(rq.query.Get(paramChannelID), false)
 	if err != nil {
 		rq.log.Warn("список каналов не разобран, статистика соберётся по пустому списку",
 			slog.Any("error", err))

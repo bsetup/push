@@ -108,7 +108,12 @@ func TestReadyzKeepsNodeWithBrokenBusAndPresence(t *testing.T) {
 	body := ask(t, h, "/metrics").Body.String()
 	assert.Containsf(t, body, `bsetup_push_driver_up{driver="store"} 1`, "живое хранилище обязано быть видно метрикой")
 	assert.Containsf(t, body, `bsetup_push_driver_up{driver="bus"} 0`, "мёртвая шина обязана быть видна метрикой")
-	assert.Containsf(t, body, `bsetup_push_driver_up{driver="presence"} 0`, "мёртвое присутствие обязано быть видно метрикой")
+	assert.Containsf(
+		t,
+		body,
+		`bsetup_push_driver_up{driver="presence"} 0`,
+		"мёртвое присутствие обязано быть видно метрикой",
+	)
 }
 
 // barrierProbe — порт, отвечающий только тогда, когда опрошены все порты
@@ -158,7 +163,12 @@ func TestReadyzAsksPortsConcurrently(t *testing.T) {
 func TestBackgroundProbeAsksPortsConcurrently(t *testing.T) {
 	probe := newBarrier(3)
 	m := stats.NewMetrics()
-	o, err := newObservability(config.Observability{}, m, ports{store: probe(), bus: probe(), presence: probe()}, discardLogger())
+	o, err := newObservability(
+		config.Observability{},
+		m,
+		ports{store: probe(), bus: probe(), presence: probe()},
+		discardLogger(),
+	)
 	require.NoErrorf(t, err, "служебный обработчик обязан собираться")
 
 	o.probe(t.Context())

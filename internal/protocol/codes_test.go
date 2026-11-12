@@ -3,6 +3,7 @@ package protocol
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -95,7 +96,7 @@ func TestCodeConstantsHaveInheritedNumbers(t *testing.T) {
 func TestInheritedRangeTextAndHTTPStatus(t *testing.T) {
 	for n := firstInheritedCode; n <= lastInheritedCode; n++ {
 		code := Code(n)
-		t.Run(fmt.Sprint(n), func(t *testing.T) {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
 			want, listed := inheritedCodes[code]
 			require.Truef(t, listed, "код %d обязан присутствовать в таблице §5.2 хотя бы дырой", n)
 
@@ -197,7 +198,7 @@ func TestCloseCodeRaisesValuesBelowThousand(t *testing.T) {
 // диапазона, чтобы не столкнуться с 4023/4027/4028, если Bitrix однажды их
 // займёт.
 func TestProtocolV5CodeIsOutsideInheritedRange(t *testing.T) {
-	assert.Equalf(t, Code(4001), CodeProtocolV5NotSupported, "код отклонения протокола v5 — 4001")
+	assert.Equalf(t, 4001, int(CodeProtocolV5NotSupported), "код отклонения протокола v5 — 4001")
 	assert.Equalf(t, "Protocol v5 is not supported.", CodeProtocolV5NotSupported.Text(),
 		"текст 4001 задан docs/compatibility.md §5.3")
 	assert.Equalf(t, "4001: Protocol v5 is not supported.", CodeProtocolV5NotSupported.StatusText(),

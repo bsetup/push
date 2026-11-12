@@ -81,7 +81,11 @@ func TestParseChannelID(t *testing.T) {
 		{"пара с неверной подписью без verify", labPriv + ":" + labPub + "." + strings.Repeat("0", 40), false},
 		{"пара с подписью приватного вместо пары", labPriv + ":" + labPub + "." + labSigPriv, false},
 		{"обрыв второго элемента отбрасывает весь список", labPriv + ":" + labPub + "." + labSigPair + "/deadbeef", false},
-		{"неверная подпись второго элемента отбрасывает весь список", labPriv + "." + labSigPriv + "/" + labPriv + "." + strings.Repeat("0", 40), true},
+		{
+			"неверная подпись второго элемента отбрасывает весь список",
+			labPriv + "." + labSigPriv + "/" + labPriv + "." + strings.Repeat("0", 40),
+			true,
+		},
 		{"хвостовой разделитель", labPriv + "." + labSigPriv + "/", true},
 		{"пустая публичная часть", labPriv + ":", false},
 		{"пустая подпись после точки", labPriv + ".", false},

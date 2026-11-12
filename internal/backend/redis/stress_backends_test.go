@@ -222,7 +222,14 @@ func TestCollectGarbageRechecksActivityBeforeDropping(t *testing.T) {
 	for _, m := range got {
 		bodies = append(bodies, m.GetBody())
 	}
-	assert.Containsf(t, bodies, "свежее", "сообщение %s, записанное между выборкой и удалением, обязано уцелеть: %v", fresh, bodies)
+	assert.Containsf(
+		t,
+		bodies,
+		"свежее",
+		"сообщение %s, записанное между выборкой и удалением, обязано уцелеть: %v",
+		fresh,
+		bodies,
+	)
 	left, err := writer.Since(t.Context(), "portal", []channel.Ref{quiet}, protocol.MessageID{})
 	require.NoErrorf(t, err, "история канала обязана читаться")
 	assert.Emptyf(t, left, "индекс канала, так и молчавшего дольше channel_ttl, обязан уйти целиком")
@@ -240,7 +247,12 @@ func TestMultibyteBodyRoundTrips(t *testing.T) {
 
 	require.NoErrorf(t, err, "история обязана читаться")
 	require.Lenf(t, got, 1, "в истории канала ровно одно сообщение")
-	assert.Truef(t, got[0].GetBody() == body, "тело обязано вернуться без изменений")
+	// Тело в мегабайт: Equalf при расхождении напечатал бы обе стороны целиком.
+	assert.Truef( //nolint:testifylint // compares: тело в мегабайт, см. строку выше
+		t,
+		got[0].GetBody() == body,
+		"тело обязано вернуться без изменений",
+	)
 }
 
 // Сборщик мусора на крупной истории удаляет ровно протухшую половину, а

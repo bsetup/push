@@ -102,7 +102,13 @@ func TestBroadcastShutdownMidIsGreaterThanEveryBroadcast(t *testing.T) {
 	require.NoErrorf(t, err, "mid публикации обязан разбираться")
 	restartID, err := protocol.MessageIDFromBytes(second.GetId())
 	require.NoErrorf(t, err, "mid предупреждения обязан разбираться")
-	assert.Truef(t, restartID.Compare(firstID) > 0, "mid предупреждения %s обязан быть больше разосланного %s", restartID, firstID)
+	assert.Positivef(
+		t,
+		restartID.Compare(firstID),
+		"mid предупреждения %s обязан быть больше разосланного %s",
+		restartID,
+		firstID,
+	)
 	assert.Equalf(t, 1, <-warned, "предупреждение доставлено одному соединению")
 }
 

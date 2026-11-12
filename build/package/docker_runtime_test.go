@@ -38,7 +38,7 @@ func TestImageHasItsOwnConfigWithPublicationOpenInsideTheContainer(t *testing.T)
 	require.NoError(t, err)
 
 	got, _, err := config.Parse(image, keyEnv)
-	require.NoError(t, err, "конфигурация образа с ключом обязана проходить валидацию")
+	require.NoErrorf(t, err, "конфигурация образа с ключом обязана проходить валидацию")
 	want, _, err := config.Parse(preset, keyEnv)
 	require.NoError(t, err)
 	require.Lenf(t, want.Listeners, 2, "пресет standalone — два слушателя")
@@ -134,7 +134,7 @@ func TestDockerfileOwnsTheStateDirectory(t *testing.T) {
 // они попадают в сборочный слой целиком и остаются в кеше сборки.
 func TestBuildContextExcludesRepositoryLitter(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join("..", "..", ".dockerignore"))
-	require.NoError(t, err, ".dockerignore обязан лежать в корне репозитория — рядом с контекстом сборки")
+	require.NoErrorf(t, err, ".dockerignore обязан лежать в корне репозитория — рядом с контекстом сборки")
 
 	ignored := strings.Fields(string(body))
 	for _, pattern := range []string{".git", "bin", "dist", "data", "*.db"} {

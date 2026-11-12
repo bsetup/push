@@ -45,7 +45,7 @@ func unparsable(r *http.Request) (reason, text string) {
 		return UnparsableMethod, "метод вне списка разборщика Node или не в верхнем регистре"
 	}
 	t := target(r)
-	for i := 0; i < len(t); i++ {
+	for i := range len(t) {
 		if c := t[i]; c < 0x21 || c > 0x7e {
 			return UnparsableTarget, "байт вне видимых символов ASCII в request-target"
 		}
@@ -71,15 +71,16 @@ func (s *Server) refuseUnparsable(w http.ResponseWriter, r *http.Request, reason
 	if len(path) > maxLoggedPath {
 		path = path[:maxLoggedPath]
 	}
-	ctx := WithRequestID(r.Context(), s.log, newRequestID())
+	ctx := withRequestID(r.Context(), s.log, newRequestID())
 	s.repeats.Log(ctx, Logger(ctx), slog.LevelWarn, "parser", "запрос отклонён: разборщик Node его не принял бы",
 		slog.String("method", method), slog.String("path", path), slog.String("reason", text),
-		slog.String("client", clientKey(clientAddr(r, s.trusted))))
+		slog.String("client", clientText(clientAddr(r, s.trusted))))
 
 	if reason == UnparsableConnect {
 		// Перехват не удаётся только там, где соединения нет вовсе (HTTP/2,
 		// рекордер тестов): тогда остаётся ближайшее — 400 с закрытием.
 		if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
+			// Закрытие и есть ответ; его отказ — уже закрытый клиентом сокет.
 			_ = conn.Close()
 			return
 		}

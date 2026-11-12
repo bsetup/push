@@ -35,6 +35,10 @@ const (
 	// (FR-04).
 	testKey = "ключ подписи стенда"
 
+	// testPeerAddr — адрес пира запроса (TEST-NET-3, RFC 5737): без него
+	// RemoteAddr пуст и адрес источника не определяется.
+	testPeerAddr = "203.0.113.7:5555"
+
 	// testPoll — таймаут long-polling в тестах. Боевые 40 секунд проверяются
 	// отдельным утверждением о константе: гонять их по-настоящему на каждом
 	// случае означало бы часовой прогон пакета.
@@ -84,8 +88,9 @@ type harness struct {
 
 // tuning — настройки случая: зависимости транспорта плюс лимиты, на которых
 // собираются ядро и реестр арендаторов. Лимиты живут здесь, а не в Options:
-// транспорт их не читает — единственный нужный ему предел он спрашивает у ядра
-// (NFR-12).
+// поарендный предел транспорт спрашивает у ядра (NFR-12). Исключение — места
+// соединений процесса и адреса: они не поарендные, ядро соединения до
+// подписки не видит, и транспорт получает их полями Options (ADR-0056).
 type tuning struct {
 	Options
 	Limits config.Limits
@@ -107,13 +112,17 @@ type tuning struct {
 	// Store — хранилище. Подменяется случаю про порядок операций: ему нужен
 	// инструментированный Commit, а остальным — обычный memory.
 	Store push.Store
+
+	// Now — часы ограничителя частоты. Замёрзшие часы нужны случаю, которому
+	// корзина не должна восполняться посреди проверки; nil — системные.
+	Now func() time.Time
 }
 
 // newHarness поднимает слушатель с набором маршрутов routes. Ядро собирается
 // после применения tune: так случай может задать собственные лимиты, и они
 // дойдут и до ядра, и до реестра арендаторов — иначе поарендный предел
 // проверялся бы против чужого значения.
-func newHarness(t *testing.T, routes []string, tune ...func(*tuning)) *harness {
+func newHarness(t testing.TB, routes []string, tune ...func(*tuning)) *harness {
 	t.Helper()
 	logs := newLogBuffer()
 	o := tuning{
@@ -171,12 +180,13 @@ func newCore(o *tuning) *push.Core {
 		Limits:      o.Limits,
 		ServerStats: o.ServerStats,
 		Logger:      o.Logger,
+		Now:         o.Now,
 	})
 }
 
 // newFullHarness — слушатель со всеми четырьмя маршрутами, как в пресете
 // standalone.
-func newFullHarness(t *testing.T, tune ...func(*tuning)) *harness {
+func newFullHarness(t testing.TB, tune ...func(*tuning)) *harness {
 	t.Helper()
 	return newHarness(t, allRoutes(), tune...)
 }
@@ -264,7 +274,7 @@ func (h *harness) publishRequest(t *testing.T, hexChannel, body string) push.Pub
 
 // testTenants — реестр арендаторов тем же путём, каким его собирает
 // internal/app: через конфигурацию, а не сборкой структуры руками.
-func testTenants(t *testing.T, limits config.Limits, tenants ...config.Tenant) *tenant.Registry {
+func testTenants(t testing.TB, limits config.Limits, tenants ...config.Tenant) *tenant.Registry {
 	t.Helper()
 	reg := tenant.FromConfig(config.Config{
 		Security:   config.Security{Key: testKey, Algo: "sha1"},
@@ -280,7 +290,7 @@ func testTenants(t *testing.T, limits config.Limits, tenants ...config.Tenant) *
 func get(t *testing.T, target string) *http.Request {
 	t.Helper()
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
-	r.RemoteAddr = "203.0.113.7:5555"
+	r.RemoteAddr = testPeerAddr
 	return r
 }
 

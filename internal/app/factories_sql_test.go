@@ -88,7 +88,7 @@ func TestPresenceFactoryWithLiveSQL(t *testing.T) {
 
 			p, err := factory(t.Context(), cfg, deps)
 			require.NoErrorf(t, err, "фабрика обязана собрать реестр присутствия")
-			t.Cleanup(func() { require.NoError(t, p.Close(), "закрытие драйвера присутствия") })
+			t.Cleanup(func() { require.NoErrorf(t, p.Close(), "закрытие драйвера присутствия") })
 
 			require.NoErrorf(t, p.Touch(t.Context(), "portal-a", refs), "собранный драйвер обязан принимать отметку")
 			online, err := p.Online(t.Context(), "portal-a", refs)

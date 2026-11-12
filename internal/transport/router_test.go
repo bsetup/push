@@ -23,7 +23,11 @@ func status(t *testing.T, resp *http.Response) int {
 func TestListenerServesOnlyItsOwnRoutes(t *testing.T) {
 	type probe struct{ path, method string }
 	sub := []probe{{"/bitrix/sub/", http.MethodGet}, {"/bitrix/subws/", http.MethodGet}}
-	rest := []probe{{"/bitrix/pub/", http.MethodGet}, {"/bitrix/rest/", http.MethodPost}, {"/server-stat/", http.MethodGet}}
+	rest := []probe{
+		{"/bitrix/pub/", http.MethodGet},
+		{"/bitrix/rest/", http.MethodPost},
+		{"/server-stat/", http.MethodGet},
+	}
 
 	tests := []struct {
 		name   string

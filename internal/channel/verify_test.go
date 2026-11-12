@@ -114,7 +114,7 @@ func TestKeyIsUsedAsRawStringBytes(t *testing.T) {
 		sigKeyHexDecode = "770be22b266a6d82686c483ba605eeef7bd94a32" // HMAC-SHA1(key=0xAA,0xBB,0xCC,0xDD, labPriv)
 	)
 	_, err = v.ParseChannelID(labPriv+"."+sigKeyAsBytes, true)
-	assert.NoErrorf(t, err, "подпись, посчитанная от байтов строки ключа, обязана сходиться")
+	require.NoErrorf(t, err, "подпись, посчитанная от байтов строки ключа, обязана сходиться")
 
 	_, err = v.ParseChannelID(labPriv+"."+sigKeyHexDecode, true)
 	assert.ErrorIsf(t, err, ErrWrongChannelID,

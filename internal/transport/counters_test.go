@@ -63,11 +63,13 @@ func TestPollingIsCountedWhileRequestIsParked(t *testing.T) {
 	spy := &countersSpy{}
 	h := newFullHarness(t, withCounters(spy))
 
+	// В горутине опроса — assert, а не require: FailNow вне горутины теста
+	// не останавливает тест (СК-14).
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		resp := h.do(get(t, subscribeTarget(t, chanPrivate)))
-		require.NoError(t, resp.Body.Close())
+		assert.NoErrorf(t, resp.Body.Close(), "тело ответа опроса обязано закрываться")
 	}()
 
 	require.Eventuallyf(t, func() bool {

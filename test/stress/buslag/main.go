@@ -101,7 +101,12 @@ func main() {
 			defer wg.Done()
 			c := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 1}}
 			for i := range *per {
-				rq, _ := http.NewRequest(http.MethodPost, *pub+"/bitrix/pub/?CHANNEL_ID="+ch, strings.NewReader(fmt.Sprintf(`"p%d-%d"`, p, i)))
+				rq, _ := http.NewRequestWithContext(
+					context.Background(),
+					http.MethodPost,
+					*pub+"/bitrix/pub/?CHANNEL_ID="+ch,
+					strings.NewReader(fmt.Sprintf(`"p%d-%d"`, p, i)),
+				)
 				rq.Header.Set("Message-Expiry", "3600")
 				res, err := c.Do(rq)
 				if err != nil {
@@ -147,8 +152,13 @@ func main() {
 	}
 	fmt.Printf("опубликовано %d за %s (%.0f/с); у инстанса издателя %d, у второго %d\n",
 		want, pubDur.Round(time.Millisecond), float64(want)/pubDur.Seconds(), len(a1.at), len(a2.at))
-	fmt.Printf("задержка второго инстанса: p50 %s, p90 %s, max %s; последнее сообщение у второго позже на %s\n",
-		q(0.5).Round(time.Millisecond), q(0.9).Round(time.Millisecond), q(1).Round(time.Millisecond), last2.Sub(last1).Round(time.Millisecond))
+	fmt.Printf(
+		"задержка второго инстанса: p50 %s, p90 %s, max %s; последнее сообщение у второго позже на %s\n",
+		q(0.5).Round(time.Millisecond),
+		q(0.9).Round(time.Millisecond),
+		q(1).Round(time.Millisecond),
+		last2.Sub(last1).Round(time.Millisecond),
+	)
 	if len(a1.at) < want || len(a2.at) < want {
 		os.Exit(1)
 	}

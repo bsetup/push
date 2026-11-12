@@ -86,8 +86,12 @@ func main() {
 			defer wg.Done()
 			cl := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 1}}
 			for i := range *per {
-				req, err := http.NewRequest(http.MethodPost, "http://"+*base+"/bitrix/pub/?CHANNEL_ID="+ch,
-					strings.NewReader(fmt.Sprintf(`"p%d-%d"`, p, i)))
+				req, err := http.NewRequestWithContext(
+					context.Background(),
+					http.MethodPost,
+					"http://"+*base+"/bitrix/pub/?CHANNEL_ID="+ch,
+					strings.NewReader(fmt.Sprintf(`"p%d-%d"`, p, i)),
+				)
 				if err != nil {
 					log.Fatalf("запрос публикации: %v", err)
 				}

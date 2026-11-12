@@ -49,9 +49,12 @@ func TestPrepareTouchesNoPort(t *testing.T) {
 		"статистика каналов":       {trust: Trusted, batch: batch(trustedStats(t))},
 		"статистика процессов":     {trust: Trusted, batch: batch(serverStats())},
 		"смешанный батч":           {trust: Trusted, batch: batch(trustedPublish(t), trustedStats(t), serverStats())},
-		"отказ модели доверия":     {trust: Untrusted, batch: batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))},
-		"отказ лимита":             {trust: Trusted, batch: batch(incoming(message("тело", 60)))},
-		"пустой батч":              {trust: Trusted, batch: batch()},
+		"отказ модели доверия": {
+			trust: Untrusted,
+			batch: batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate)))),
+		},
+		"отказ лимита": {trust: Trusted, batch: batch(incoming(message("тело", 60)))},
+		"пустой батч":  {trust: Trusted, batch: batch()},
 	}
 
 	for name, tt := range tests {
@@ -103,11 +106,31 @@ func TestPrepareRejectsBeforeExecution(t *testing.T) {
 		batch *pb.RequestBatch
 		want  protocol.Code
 	}{
-		"команда недоступна недоверенному": {trust: Untrusted, batch: batch(serverStats()), want: protocol.CodeCommandNotAllowed},
-		"приватный канал недоверенному":    {trust: Untrusted, batch: batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate)))), want: protocol.CodePrivateChannelNotAllowed},
-		"публичный канал без подписи":      {trust: Untrusted, batch: batch(incoming(message("тело", 60, &pb.Receiver{Id: idBytes(t, chanPublic)}))), want: protocol.CodeInvalidChannelSignature},
-		"пустой список получателей":        {trust: Trusted, batch: batch(incoming(message("тело", 60))), want: protocol.CodeNoChannelsFound},
-		"команда не заполнена":             {trust: Trusted, batch: batch(&pb.Request{}), want: protocol.CodeWrongRequestData},
+		"команда недоступна недоверенному": {
+			trust: Untrusted,
+			batch: batch(serverStats()),
+			want:  protocol.CodeCommandNotAllowed,
+		},
+		"приватный канал недоверенному": {
+			trust: Untrusted,
+			batch: batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate)))),
+			want:  protocol.CodePrivateChannelNotAllowed,
+		},
+		"публичный канал без подписи": {
+			trust: Untrusted,
+			batch: batch(incoming(message("тело", 60, &pb.Receiver{Id: idBytes(t, chanPublic)}))),
+			want:  protocol.CodeInvalidChannelSignature,
+		},
+		"пустой список получателей": {
+			trust: Trusted,
+			batch: batch(incoming(message("тело", 60))),
+			want:  protocol.CodeNoChannelsFound,
+		},
+		"команда не заполнена": {
+			trust: Trusted,
+			batch: batch(&pb.Request{}),
+			want:  protocol.CodeWrongRequestData,
+		},
 	}
 
 	for name, tt := range tests {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,7 +36,7 @@ func fakeELF(arch string) []byte {
 	header[16] = 2 // ET_EXEC
 	header[18] = elfMachine[arch]
 	header[20] = 1 // EV_CURRENT
-	return append(header, "метка теста раскладки\n"...)
+	return slices.Concat(header, []byte("метка теста раскладки\n"))
 }
 
 // stageArgs раскладывает дерево пакета скриптом сборки с заданным бинарём и
@@ -55,7 +56,9 @@ func stageWith(t *testing.T, dist, arch string, binary []byte, extraEnv ...strin
 		"--arch", arch,
 		"--binary", path,
 	)
-	cmd.Env = append(os.Environ(), append([]string{"SOURCE_DATE_EPOCH=" + strconv.Itoa(testSourceDateEpoch)}, extraEnv...)...)
+	cmd.Env = append(
+		os.Environ(),
+		append([]string{"SOURCE_DATE_EPOCH=" + strconv.Itoa(testSourceDateEpoch)}, extraEnv...)...)
 	out, err := cmd.CombinedOutput()
 	return dest, string(out), err
 }
@@ -115,7 +118,7 @@ func presets(t *testing.T) []string {
 	t.Helper()
 	found, err := filepath.Glob(filepath.Join("..", "..", "configs", "*.toml"))
 	require.NoError(t, err)
-	require.NotEmpty(t, found, "в configs/ нет ни одного пресета")
+	require.NotEmptyf(t, found, "в configs/ нет ни одного пресета")
 
 	var shipped []string
 	for _, f := range found {
@@ -157,7 +160,7 @@ func dep5(t *testing.T, doc string) []map[string]string {
 		}
 		paragraphs = append(paragraphs, p)
 	}
-	require.NotEmpty(t, paragraphs, "copyright пуст")
+	require.NotEmptyf(t, paragraphs, "copyright пуст")
 	return paragraphs
 }
 

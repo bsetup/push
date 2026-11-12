@@ -321,8 +321,8 @@ func TestValidateWarns(t *testing.T) {
 		},
 		{
 			name: "диагностический ключ совпадает с боевым",
-			src:  "[security]\nkey=\"k\"\ntest_key=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n",
-			want: "test_key",
+			src:  "[security]\nkey=\"" + key32 + "\"\ntest_key=\"" + key32 + "\"\n[store]\ndsn=\"/tmp/s.db\"\n",
+			want: "security.test_key совпадает с security.key",
 		},
 	}
 
@@ -335,6 +335,49 @@ func TestValidateWarns(t *testing.T) {
 				"ожидалось предупреждение со словом %q, получено: %v", c.want, warnings)
 		})
 	}
+}
+
+// key32 — ключ ровно в 32 байта: нижняя граница длины ключа подписи (ADR-0060).
+const key32 = "0123456789abcdef0123456789abcdef"
+
+// Диагностический ключ подписывает каналы любого арендатора (ADR-0028), а
+// задаёт его сам эксплуатант: короче 32 байт — отказ при старте, граница
+// включительно (ADR-0060, СК-24). Длина — в байтах: ключ берётся как есть, и
+// кириллица весит вдвое. Раньше принимался ключ любой длины, хоть «test».
+func TestShortTestKeyIsRejected(t *testing.T) {
+	cases := []struct {
+		name, testKey string
+		refuse        bool
+	}{
+		{"два символа", "ZZ", true},
+		{"31 байт", key32[:31], true},
+		{"32 байта", key32, false},
+		{"33 байта", key32 + "!", false},
+		{"16 кириллических букв — 32 байта", strings.Repeat("ключ", 4), false},
+		{"15 кириллических букв — 30 байт", strings.Repeat("ключ", 4)[:30], true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			src := "[security]\nkey=\"" + key32 + "-основной\"\ntest_key=\"" + c.testKey + "\"\n[store]\ndsn=\"/tmp/s.db\"\n"
+
+			_, _, err := Parse([]byte(src), noEnv)
+
+			if !c.refuse {
+				assert.NoErrorf(t, err, "test_key в %d байт принимается", len(c.testKey))
+				return
+			}
+			require.Errorf(t, err, "test_key в %d байт обязан отвергаться", len(c.testKey))
+			assert.Containsf(t, err.Error(), "security.test_key короче 32 байт", "отказ называет ключ и предел: %v", err)
+			assert.NotContainsf(t, err.Error(), c.testKey, "отказ не цитирует ключ: %v", err)
+		})
+	}
+
+	_, _, err := Parse(
+		[]byte("[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n"),
+		env("BSPUSH_SECURITY_TEST_KEY", "short"),
+	)
+	require.Errorf(t, err, "короткий test_key из окружения отвергается так же, как из файла")
+	assert.Containsf(t, err.Error(), "security.test_key короче 32 байт", "отказ: %v", err)
 }
 
 // Пресеты из поставки обязаны проходить валидацию, когда ключ подписи задан:
@@ -359,6 +402,15 @@ func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
 
 			require.NoErrorf(t, err, "пресет configs/%s.toml обязан быть валидным при заданном ключе", name)
 			assert.NotEmptyf(t, cfg.Listeners, "пресет обязан объявлять хотя бы один слушатель")
+			// Пределы соединений в поставке выключены: пресет не меняет
+			// принимаемый трафик без решения эксплуатанта (ADR-0056).
+			assert.Zerof(t, cfg.Limits.MaxConnections, "пресет %s не ограничивает соединения процесса", name)
+			assert.Zerof(t, cfg.Limits.MaxConnectionsPerAddr, "пресет %s не ограничивает соединения адреса", name)
+			// Предел заголовков в поставке — умолчание схемы (ADR-0061):
+			// пресет, оставшийся на прежнем мегабайте, возвращал бы цену
+			// разбора, от которой умолчание ушло.
+			assert.Equalf(t, defaults().Server.MaxHeaderBytes, cfg.Server.MaxHeaderBytes,
+				"server.max_header_bytes пресета %s — умолчание схемы", name)
 		})
 	}
 }

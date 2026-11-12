@@ -11,6 +11,50 @@ import (
 // живут здесь, потому что config драйверов не импортирует
 // (docs/development.md §4), а драйверы config — могут.
 
+// DSNScheme — схема строки подключения, записанной адресом URL: всё до «://»
+// в нижнем регистре, если это схема по грамматике RFC 3986 §3.1 (буква, затем
+// буквы, цифры, «+», «-», «.»), иначе — пустая строка. Схема регистра не
+// различает: Postgres:// — тот же адрес, что postgres://, а сравнение с учётом
+// регистра отдавало его драйверу SQLite как путь к файлу, и пароль становился
+// именем каталога (СК-304). У ключа=значения libpq и нотации go-sql-driver
+// схемы нет, и «://» в значении ключа (sslrootcert=file://…) схемой не
+// считается.
+func DSNScheme(dsn string) string {
+	head, _, found := strings.Cut(dsn, "://")
+	if !found || head == "" || !isLetter(head[0]) {
+		return ""
+	}
+	for i := 1; i < len(head); i++ {
+		c := head[i]
+		if !isLetter(c) && (c < '0' || c > '9') && c != '+' && c != '-' && c != '.' {
+			return ""
+		}
+	}
+	return strings.ToLower(head)
+}
+
+func isLetter(c byte) bool { return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' }
+
+// SQLDialect — СУБД по строке подключения там, где драйвер в конфигурации
+// назван один на все диалекты (presence.driver = "sql", tenants.dsn):
+// postgres:// и postgresql:// — PostgreSQL, mysql:// и нотация go-sql-driver
+// (…@tcp(…), …@unix(…)) — MySQL, иначе — путь к файлу SQLite. Схема — без
+// учёта регистра. Правило одно на драйвер sqldb и валидатор: его копия в
+// валидаторе разошлась с драйвером — не знала @unix( (СК-421).
+func SQLDialect(dsn string) string {
+	trimmed := strings.TrimSpace(dsn)
+	switch DSNScheme(trimmed) {
+	case "postgres", "postgresql":
+		return DriverPostgres
+	case "mysql":
+		return DriverMySQL
+	}
+	if strings.Contains(trimmed, "@tcp(") || strings.Contains(trimmed, "@unix(") {
+		return DriverMySQL
+	}
+	return DriverSQLite
+}
+
 // AtOutsideUserinfo отвечает, оказался ли «@» разобранного URL вне учётных
 // данных — в пути, query или фрагменте. Так url.Parse читает пароль, начатый
 // «/», «?» или «#» (или цифрами перед ними): начало пароля — порт, остальное
@@ -34,15 +78,13 @@ func AtOutsideUserinfo(u *url.URL) bool {
 // Ф-В4). Два «@» в этом отрезке значат одно — граница пароля неизвестна:
 // RedactDSN скрывает такую строку целиком, драйвер sqldb отвергает её
 // постоянным текстом. У mysql:// и redis:// разборщики режут по последнему
-// «@», как url.Parse, и правило им не нужно.
+// «@», как url.Parse, и правило им не нужно. Схема — в любом регистре:
+// драйвер приводит её к строчной и отдаёт строку pgx.
 func PostgresUserinfoAmbiguous(dsn string) bool {
-	rest, ok := strings.CutPrefix(dsn, "postgresql://")
-	if !ok {
-		rest, ok = strings.CutPrefix(dsn, "postgres://")
-	}
-	if !ok {
+	if s := DSNScheme(dsn); s != "postgres" && s != "postgresql" {
 		return false
 	}
+	_, rest, _ := strings.Cut(dsn, "://")
 	if i := strings.IndexByte(rest, '/'); i >= 0 {
 		rest = rest[:i]
 	}
@@ -56,20 +98,77 @@ func PostgresUserinfoAmbiguous(dsn string) bool {
 // postgresql:// — «@» вне учётных данных и два «@» до первого «/». Строку
 // PostgreSQL, которой не принимает url.Parse, драйвер отдаёт pgx (многоадресный
 // URL законен), и здесь она не отвергается. Остальные формы — ключ=значение,
-// нотация go-sql-driver, путь к файлу — правилам не подлежат.
+// нотация go-sql-driver, путь к файлу — правилам не подлежат. Схема — в любом
+// регистре (DSNScheme).
 func dsnBoundaryUnknown(dsn string) bool {
-	switch {
-	case strings.HasPrefix(dsn, "postgres://"), strings.HasPrefix(dsn, "postgresql://"):
+	switch DSNScheme(dsn) {
+	case "postgres", "postgresql":
 		if PostgresUserinfoAmbiguous(dsn) {
 			return true
 		}
 		u, err := url.Parse(dsn)
 		return err == nil && AtOutsideUserinfo(u)
-	case strings.HasPrefix(dsn, "mysql://"), strings.HasPrefix(dsn, "redis://"), strings.HasPrefix(dsn, "rediss://"):
+	case "mysql", "redis", "rediss":
 		u, err := url.Parse(dsn)
 		return err != nil || AtOutsideUserinfo(u)
 	}
 	return false
+}
+
+// checkFileDSNs отказывает на строке подключения к СУБД там, где её открыл бы
+// драйвер SQLite как путь к файлу: store.driver = "sqlite", а у
+// presence.driver = "sql" и tenants.dsn — строка, в которой диалект не
+// узнан. Опечатка в схеме, неподдерживаемая СУБД, забытый store.driver или
+// форма, которой правило диалекта не знает, иначе молча открывали бы файл, и
+// строка вместе с паролем становилась бы каталогами и файлом на диске
+// (СК-304, СК-428). Отказ называет ключ и форму строки, но не саму строку.
+//
+// Форма ключ=значение libpq у presence.driver = "sql" и tenants.dsn — тоже
+// отказ, а не PostgreSQL: узнавать её значило бы завести новую поддерживаемую
+// форму с непроверенными путями драйвера, тогда как URL postgres:// у этих
+// ключей есть и описан (docs/configuration.md §5).
+func (c Config) checkFileDSNs(add reporter) {
+	refuse := func(key, dsn, hint string) {
+		if form := notAFilePath(dsn); form != "" {
+			add("%s: %s открылась бы как путь к файлу SQLite — каталоги и файл на диске получили бы имена из "+
+				"строки вместе с паролем; %s (NFR-22)", key, form, hint)
+		}
+	}
+	if c.Store.Name == DriverSQLite {
+		refuse("store.dsn", c.Store.DSN, "у PostgreSQL — store.driver = \"postgres\", у MySQL — store.driver = \"mysql\"")
+	}
+	const known = "диалект узнаётся по схемам postgres://, postgresql:// и mysql:// в любом регистре и по нотации " +
+		"go-sql-driver (…@tcp(…), …@unix(…)); форму ключ=значение запишите адресом postgres://"
+	if c.Presence.Name == DriverSQL && SQLDialect(c.Presence.DSN) == DriverSQLite {
+		refuse("presence.dsn", c.Presence.DSN, known)
+	}
+	if c.Tenants.Source != TenantSourceConfig && SQLDialect(c.Tenants.DSN) == DriverSQLite {
+		refuse("tenants.dsn", c.Tenants.DSN, known)
+	}
+}
+
+// notAFilePath называет форму строки подключения к СУБД, если строка —
+// не путь к файлу SQLite, и пусто, если путь. Формы: адрес со схемой (кроме
+// file: — URI самого SQLite; схема печатается — до «://» пароля нет),
+// ключ=значение libpq (то же правило, что у RedactDSN), нотация go-sql-driver
+// и учётные данные «пользователь:пароль@» в начале строки (go-sql-driver без
+// адреса: user:pass@/db). Путь с «@» в имени каталога законен: до первого «@»
+// в нём стоит «/».
+func notAFilePath(dsn string) string {
+	trimmed := strings.TrimSpace(dsn)
+	if s := DSNScheme(trimmed); s != "" && s != "file" {
+		return "строка со схемой «" + s + "://»"
+	}
+	switch {
+	case keyValueForm.MatchString(trimmed):
+		return "строка в форме ключ=значение (libpq)"
+	case strings.Contains(trimmed, "@tcp("), strings.Contains(trimmed, "@unix("):
+		return "строка в нотации go-sql-driver (…@tcp(…), …@unix(…))"
+	}
+	if user, _, found := strings.Cut(trimmed, "@"); found && strings.Contains(user, ":") && !strings.Contains(user, "/") {
+		return "строка с учётными данными «пользователь:пароль@» в начале"
+	}
+	return ""
 }
 
 // checkDSNs отказывает на строке подключения, которую драйвер отвергнет при

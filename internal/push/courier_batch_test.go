@@ -53,7 +53,7 @@ func TestCourierSendsQueuedEnvelopesAsOneBatchInMidOrder(t *testing.T) {
 	for i, env := range bus.envelopes() {
 		id, err := protocol.MessageIDFromBytes(env.Message.GetId())
 		require.NoErrorf(t, err, "mid конверта обязан разбираться")
-		require.Truef(t, id.Compare(last) > 0, "конверт %d: mid %s после %s — пачка хранит порядок mid", i, id, last)
+		require.Positivef(t, id.Compare(last), "конверт %d: mid %s после %s — пачка хранит порядок mid", i, id, last)
 		last = id
 	}
 }
@@ -127,12 +127,12 @@ func TestBusQueueDepthIsObservable(t *testing.T) {
 	const queued = 4
 
 	queueBehindStuckBus(t, core, bus, queued)
-	depth := spy.busQueue(testTenant(t).ID)
+	depth := spy.busQueueDepths(testTenant(t).ID)
 	require.NotEmptyf(t, depth, "глубина очереди шины обязана сообщаться")
 	assert.Equalf(t, 1+queued, depth[len(depth)-1], "в очереди — висящий конверт и %d за ним", queued)
 
 	bus.open()
 	require.NoErrorf(t, core.Drain(t.Context()), "отпущенная шина обязана дослать очередь")
-	depth = spy.busQueue(testTenant(t).ID)
+	depth = spy.busQueueDepths(testTenant(t).ID)
 	assert.Zerof(t, depth[len(depth)-1], "опустевшая очередь шины — ноль")
 }

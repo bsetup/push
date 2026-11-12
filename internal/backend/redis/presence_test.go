@@ -59,7 +59,11 @@ func TestPresenceMarkExpiresInRedis(t *testing.T) {
 	p, prefix := newTestPresence(t, PresenceOptions{OnlineTTL: 120 * time.Second, OnlineDelta: 10 * time.Second})
 	id := parseID(t, "aa000000000000000000000000000001")
 
-	require.NoErrorf(t, p.Touch(t.Context(), "portal-a", []channel.Ref{{Private: id}}), "отметка присутствия обязана пройти")
+	require.NoErrorf(
+		t,
+		p.Touch(t.Context(), "portal-a", []channel.Ref{{Private: id}}),
+		"отметка присутствия обязана пройти",
+	)
 
 	ttl, err := rawClient(t).TTL(t.Context(), markKey(prefix, "portal-a", privateMark, id)).Result()
 	require.NoErrorf(t, err, "чтение срока ключа метки обязано пройти")
@@ -142,7 +146,9 @@ func TestReadOnlyPresenceDoesNotForgetProcesses(t *testing.T) {
 		"публикация записи процесса обязана пройти")
 
 	readerClock := &testClock{at: serverClock.now().Add(time.Hour)}
-	reader, err := NewPresence(PresenceOptions{DSN: requireDSN(t), KeyPrefix: prefix, Now: readerClock.now, ReadOnly: true})
+	reader, err := NewPresence(
+		PresenceOptions{DSN: requireDSN(t), KeyPrefix: prefix, Now: readerClock.now, ReadOnly: true},
+	)
 	require.NoErrorf(t, err, "присутствие на чтение обязано открываться")
 	t.Cleanup(func() { _ = reader.Close() })
 

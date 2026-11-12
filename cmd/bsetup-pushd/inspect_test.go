@@ -241,7 +241,11 @@ func TestInspectOnMissingDatabaseFailsAndCreatesNothing(t *testing.T) {
 			path := writeConfig(t, cfg)
 			var out, errOut bytes.Buffer
 
-			code := run([]string{"inspect", "-config", path, "-tenant", "default", "-channel", cliPriv, "-history"}, &out, &errOut)
+			code := run(
+				[]string{"inspect", "-config", path, "-tenant", "default", "-channel", cliPriv, "-history"},
+				&out,
+				&errOut,
+			)
 
 			require.NotZerof(t, code, "inspect без базы обязан отказывать, stdout: %q", out.String())
 			assert.Containsf(t, errOut.String(), "не создаёт", "отказ обязан объяснять, почему базы нет: %q", errOut.String())

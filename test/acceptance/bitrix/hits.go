@@ -114,9 +114,20 @@ func runPHP(o options) int {
 
 	c := newEvent(chans, "text-150", expiry)
 	groups, ok := p.sendText(c)
-	check(len(groups) == 2 && len(groups[0]) == commandPerHit && len(groups[1]) == n-commandPerHit && ok[0].ok() && ok[1].ok(),
-		"текстовый путь: POST %d (каналов %d и %d), приняты %v", len(groups), len(groups[0]), len(groups[len(groups)-1]), ok)
-	check(deliveredTo(c.id, rangeOf(0, n)) == n, "текстовый путь: доставлено %d из %d", deliveredTo(c.id, rangeOf(0, n)), n)
+	check(
+		len(groups) == 2 && len(groups[0]) == commandPerHit && len(groups[1]) == n-commandPerHit && ok[0].ok() && ok[1].ok(),
+		"текстовый путь: POST %d (каналов %d и %d), приняты %v",
+		len(groups),
+		len(groups[0]),
+		len(groups[len(groups)-1]),
+		ok,
+	)
+	check(
+		deliveredTo(c.id, rangeOf(0, n)) == n,
+		"текстовый путь: доставлено %d из %d",
+		deliveredTo(c.id, rangeOf(0, n)),
+		n,
+	)
 
 	dups, inverted := 0, 0
 	for _, s := range subs {

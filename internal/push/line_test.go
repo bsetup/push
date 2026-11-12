@@ -290,7 +290,7 @@ func TestBatchIsIssuedAsOneGroupInBatchOrder(t *testing.T) {
 		bodies = append(bodies, m.GetBody())
 		id, err := protocol.MessageIDFromBytes(m.GetId())
 		require.NoErrorf(t, err, "mid обязан разбираться")
-		assert.Truef(t, id.Compare(last) > 0, "mid растут в порядке доставки: %s после %s", id, last)
+		assert.Positivef(t, id.Compare(last), "mid растут в порядке доставки: %s после %s", id, last)
 		last = id
 	}
 	assert.Equalf(t, []string{"a1", "a2", "a3", "b1", "b2"}, bodies, "батч доставляется подряд и в своём порядке")

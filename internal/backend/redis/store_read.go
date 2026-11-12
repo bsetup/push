@@ -57,11 +57,13 @@ func (s *Store) Since(
 		return nil, fmt.Errorf("чтение индексов арендатора %q: %w", tenant, execErr)
 	}
 
+	// Отказ называет арендатора, но не канал: текст уходит в журнал с отказом
+	// подписки, а знание приватного id равно праву читать канал (СК-29).
 	var ids []string
-	for i, cmd := range cmds {
+	for _, cmd := range cmds {
 		part, refErr := cmd.Result()
 		if refErr != nil {
-			return nil, fmt.Errorf("чтение индекса канала %s: %w", keys[i].id, refErr)
+			return nil, fmt.Errorf("чтение индексов арендатора %q: %w", tenant, refErr)
 		}
 		ids = append(ids, part...)
 	}
@@ -182,17 +184,18 @@ func (s *Store) LastID(ctx context.Context, tenant string, rcpt []channel.Ref) (
 	}
 
 	var last protocol.MessageID
-	for i, cmd := range cmds {
+	for _, cmd := range cmds {
 		newest, err := cmd.Result()
 		if err != nil {
-			return protocol.MessageID{}, fmt.Errorf("последний mid канала %s: %w", keys[i].id, err)
+			return protocol.MessageID{}, fmt.Errorf("последний mid арендатора %q: %w", tenant, err)
 		}
 		if len(newest) == 0 {
 			continue
 		}
 		id, err := protocol.ParseMessageID(newest[0])
 		if err != nil {
-			return protocol.MessageID{}, fmt.Errorf("последний mid канала %s: %w", keys[i].id, err)
+			// Канал не назван — по той же причине, что и в Since.
+			return protocol.MessageID{}, fmt.Errorf("последний mid арендатора %q: %w", tenant, err)
 		}
 		if id.Compare(last) > 0 {
 			last = id

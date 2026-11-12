@@ -9,7 +9,6 @@ import (
 
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/config"
-	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
 	"bsetup-push/internal/push"
 )
@@ -23,7 +22,7 @@ const headerMessageExpiry = "Message-Expiry"
 // (docs/compatibility.md §1.4). Маршрут доверенный (FR-08), защищён
 // исключительно сетевой изоляцией (NFR-21).
 func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
-	if binaryMode(rq.http) {
+	if rq.binary {
 		// Тело в этом режиме — protobuf RequestBatch: получатели, срок жизни и
 		// сами сообщения приходят его полями, а не из query и заголовков
 		// (docs/compatibility.md §1.4). Разбор общий с маршрутом /rest/ —
@@ -32,7 +31,7 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 		if err != nil {
 			// Отказ отвечает своим кодом, как и прежде, но PHP его не читает:
 			// без записи warn и счётчика потеря была бы видна только на debug.
-			s.publicationRefused(rq.http, rq.log, rq.tenant, rq.client, err)
+			s.publicationRefused(rq, err)
 		}
 		return err
 	}
@@ -58,10 +57,10 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 		return nil
 	}
 	// На байты публикации проверка JSON не влияет: тело подставляется в кадр
-	// как есть (ADR-0017). Её единственное следствие — запись FR-23, и делает
-	// её publish, когда ядро сообщение приняло.
-	if err := s.publish(rq, nodeString(body), !protocol.ValidLegacyBody(body)); err != nil &&
-		!s.publicationRefused(rq.http, rq.log, rq.tenant, rq.client, err) {
+	// как есть (ADR-0017). Её единственное следствие у доверенного маршрута —
+	// запись FR-23, и делает её publish, когда ядро сообщение приняло.
+	if err := s.publish(rq, nodeString(body)); err != nil &&
+		!s.publicationRefused(rq, err) {
 		publishFailed(rq.log, err)
 	}
 	return nil
@@ -70,10 +69,10 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 // warnNotJSON — предупреждение FR-23 о принятых сообщениях, чьё тело не
 // разбирается как JSON. Публикуются они как есть, но браузерный клиент такое
 // сообщение молча пропускает (docs/compatibility.md §6.3), и без записи потеря
-// выглядела бы беспричинной. Запись делается при публикации — один раз на
-// сообщение, а не на подписчика при отдаче (П7-02), — и только о принятом:
-// отвергнутый моделью доверия или лимитами батч не публикуется, и недоверенный
-// клиент не должен заливать журнал телами, которые никуда не уйдут. Одна запись
+// выглядела бы беспричинной. Такие сообщения бывают только у доверенного
+// /pub/: недоверенному ядро их отвергает кодом 4013 (ADR-0057). Число считает
+// ядро — один раз на сообщение и только о принятом (push.Plan.NotJSON): отказ
+// модели доверия или лимитов приходит раньше, и публиковать нечего. Одна запись
 // на запрос с числом таких сообщений, повторы по арендатору прореживаются
 // (logrepeat): портал, шлющий не JSON потоком, иначе писал бы строку на
 // сообщение. Тела в журнале нет — оно принадлежит порталу (NFR-22).
@@ -85,27 +84,13 @@ func (s *Server) warnNotJSON(rq *request, messages int) {
 		"тело публикации не разбирается как JSON, публикуется как есть", slog.Int("messages", messages))
 }
 
-// notJSON — сколько публикуемых сообщений батча несут тело, не разбираемое
-// как JSON.
-func notJSON(batch *pb.RequestBatch) int {
-	n := 0
-	for _, r := range batch.GetRequests() {
-		for _, m := range r.GetIncomingMessages().GetMessages() {
-			if !protocol.ValidLegacyBody([]byte(m.GetBody())) {
-				n++
-			}
-		}
-	}
-	return n
-}
-
 // publish собирает батч из одного сообщения и отдаёт его ядру. Тело запроса
 // целиком становится телом сообщения, получатели берутся из query CHANNEL_ID —
 // разбора тела в текстовом режиме нет вовсе (docs/compatibility.md §1.4).
-// notJSON — тело не разбирается как JSON: предупреждение FR-23 пишется после
-// того, как ядро сообщение приняло, как и у публикации protobuf.
-func (s *Server) publish(rq *request, body string, notJSON bool) error {
-	refs, err := rq.tenant.Verifier().ParseChannelID(searchParams(rq.http).Get(paramChannelID), false)
+// Предупреждение FR-23 о теле не JSON пишется после того, как ядро сообщение
+// приняло, как и у публикации protobuf.
+func (s *Server) publish(rq *request, body string) error {
+	refs, err := rq.tenant.Verifier().ParseChannelID(rq.query.Get(paramChannelID), false)
 	if err != nil {
 		return err
 	}
@@ -134,9 +119,7 @@ func (s *Server) publish(rq *request, body string, notJSON bool) error {
 	if err != nil {
 		return err
 	}
-	if notJSON {
-		s.warnNotJSON(rq, 1)
-	}
+	s.warnNotJSON(rq, plan.NotJSON())
 	_, err = plan.Run(ctx)
 	return err
 }

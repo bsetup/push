@@ -75,11 +75,14 @@ func TestPublishersOnTwoPoolsNeverFail(t *testing.T) {
 		if w%2 == 1 {
 			st = b
 		}
+		// Канал разбирается в горутине теста: Ref отказывает через require
+		// (СК-14).
+		ref := storestress.Ref(t, w)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for time.Now().Before(deadline) {
-				_, err := storestress.Publish(context.Background(), st, "portal", "x", 3600, storestress.Ref(t, w))
+				_, err := storestress.Publish(context.Background(), st, "portal", "x", 3600, ref)
 				published.Add(1)
 				if err != nil {
 					failed.Add(1)
@@ -90,7 +93,12 @@ func TestPublishersOnTwoPoolsNeverFail(t *testing.T) {
 	}
 	readFailures := 0
 	for time.Now().Before(deadline) {
-		if _, err := reader.Since(context.Background(), "portal", []channel.Ref{storestress.Ref(t, 1)}, protocol.MessageID{}); err != nil {
+		if _, err := reader.Since(
+			context.Background(),
+			"portal",
+			[]channel.Ref{storestress.Ref(t, 1)},
+			protocol.MessageID{},
+		); err != nil {
 			readFailures++
 		}
 		reopened, err := NewStore(context.Background(), path, Options{})
@@ -128,7 +136,8 @@ func TestCollectGarbageOnLargeHistory(t *testing.T) {
 	stop := make(chan struct{})
 	results := make(chan storestress.Latency, 2)
 	for i := range 2 {
-		go func() { results <- storestress.Probe(probe, "portal", stop, storestress.Ref(t, channels+10+i)) }()
+		ref := storestress.Ref(t, channels+10+i) // в горутине теста: Ref отказывает через require (СК-14)
+		go func() { results <- storestress.Probe(probe, "portal", stop, ref) }()
 	}
 	removed, err := st.CollectGarbage(context.Background())
 	close(stop)
@@ -140,7 +149,10 @@ func TestCollectGarbageOnLargeHistory(t *testing.T) {
 	require.NoErrorf(t, err, "сборка мусора обязана проходить")
 	assert.Equalf(t, n/2, removed, "сборщик обязан удалить ровно протухшую половину истории")
 	var left int
-	require.NoError(t, st.db.QueryRowContext(t.Context(), "SELECT count(*) FROM messages WHERE tenant = 'portal'").Scan(&left))
+	require.NoError(
+		t,
+		st.db.QueryRowContext(t.Context(), "SELECT count(*) FROM messages WHERE tenant = 'portal'").Scan(&left),
+	)
 	assert.GreaterOrEqualf(t, left, n/2, "свежая половина истории обязана уцелеть")
 }
 
@@ -180,7 +192,8 @@ func TestReadOnlyDatabaseFailsAtStartup(t *testing.T) {
 	require.NoErrorf(t, st.Close(), "хранилище обязано закрываться")
 	_ = os.Remove(path + "-wal")
 	_ = os.Remove(path + "-shm")
-	require.NoError(t, os.Chmod(path, 0o444))
+	// 0o444 намеренно: тест проверяет открытие базы без права записи.
+	require.NoError(t, os.Chmod(path, 0o444)) //nolint:gosec // G302: см. строку выше
 	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
 
 	st, err = NewStore(t.Context(), path, Options{})
@@ -243,7 +256,7 @@ func corruptedDatabase(t *testing.T) string {
 	require.NoErrorf(t, err, "журнал WAL обязан сливаться в файл")
 	require.NoErrorf(t, st.Close(), "база обязана закрываться")
 
-	f, err := os.OpenFile(path, os.O_RDWR, 0) //nolint:gosec // G304: путь из t.TempDir
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	require.NoErrorf(t, err, "файл базы обязан открываться на запись")
 	fi, err := f.Stat()
 	require.NoErrorf(t, err, "размер файла базы обязан читаться")

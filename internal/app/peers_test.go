@@ -80,5 +80,10 @@ func TestFailedOwnRecordPublicationDoesNotRefreshPeers(t *testing.T) {
 
 	require.Eventuallyf(t, func() bool { return presence.attempts.Load() >= 3 }, 2*time.Second, time.Millisecond,
 		"цикл обязан пытаться публиковать запись и при недоступном реестре")
-	assert.Zerof(t, refreshes.Load(), "после неудачной публикации реестр не перечитывается, перечитан %d раз", refreshes.Load())
+	assert.Zerof(
+		t,
+		refreshes.Load(),
+		"после неудачной публикации реестр не перечитывается, перечитан %d раз",
+		refreshes.Load(),
+	)
 }

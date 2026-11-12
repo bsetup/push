@@ -82,7 +82,7 @@ func messageBodies(msgs []*pb.OutgoingMessage) []string {
 func optionsRequest(t *testing.T, target string) *http.Request {
 	t.Helper()
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodOptions, target, nil)
-	r.RemoteAddr = "203.0.113.7:5555"
+	r.RemoteAddr = testPeerAddr
 	return r
 }
 
@@ -162,7 +162,7 @@ func TestSubscribeTimesOutWith304(t *testing.T) {
 	assert.Emptyf(t, body(t, resp), "тело ответа по таймауту пустое")
 	assert.Equalf(t, "Thu, 01 Jan 1973 11:11:01 GMT", resp.Header.Get("Expires"),
 		"Expires по таймауту — литерал оригинала, а не вычисляемая дата")
-	assert.Equalf(t, "", resp.Header.Get("Last-Message-Id"),
+	assert.Emptyf(t, resp.Header.Get("Last-Message-Id"),
 		"у канала без истории последнего идентификатора нет — заголовок пуст")
 	assert.Equalf(t, "*", resp.Header.Get("Access-Control-Allow-Origin"), "CORS-заголовок стоит на каждом ответе")
 	assert.Equalf(t, "Last-Message-Id", resp.Header.Get("Access-Control-Expose-Headers"),
@@ -182,7 +182,12 @@ func TestSubscribeTimeoutCarriesRealLastMessageID(t *testing.T) {
 	resp := h.do(get(t, subscribeTarget(t, chanPrivate)))
 	defer func() { require.NoError(t, resp.Body.Close()) }()
 
-	assert.Equalf(t, http.StatusNotModified, resp.StatusCode, "накопленное без курсора не отдаётся: клиент подписался «с нуля»")
+	assert.Equalf(
+		t,
+		http.StatusNotModified,
+		resp.StatusCode,
+		"накопленное без курсора не отдаётся: клиент подписался «с нуля»",
+	)
 	assert.Equalf(t, last.String(), resp.Header.Get("Last-Message-Id"),
 		"по таймауту без курсора отдаётся последний идентификатор канала")
 }
@@ -387,12 +392,19 @@ func TestLastMessageIDIsMaximumNotLastInOrder(t *testing.T) {
 	for _, target := range []string{"/bitrix/sub/", "/bitrix/sub/?binaryMode=true"} {
 		t.Run(target, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			h.server.writeMessages(rec, &request{http: get(t, target), log: discardLogger()},
+			r := get(t, target)
+			// Режим ответа решает обвязка (route) и кладёт в request.binary; запрос,
+			// собранный здесь вручную, обязан нести тот же признак, иначе подслучай
+			// binaryMode=true молча проверяет текстовую ветку (мутант X19).
+			q := searchParams(r)
+			rq := &request{http: r, query: q, binary: binaryMode(q), log: discardLogger()}
+			err := h.server.writeMessages(rec, rq,
 				[]*pb.OutgoingMessage{
 					{Id: newer.Bytes(), Body: `{"n":2}`},
 					{Id: older.Bytes(), Body: `{"n":1}`},
 				})
 
+			require.NoErrorf(t, err, "запись ответа в рекордер не должна отказывать")
 			assert.Equalf(t, newer.String(), rec.Header().Get("Last-Message-Id"),
 				"курсор обязан быть верхней границей отданного, а не идентификатором последнего элемента")
 		})
@@ -521,21 +533,21 @@ func wireFields(t *testing.T, raw []byte) map[protowire.Number]wireField {
 	out := map[protowire.Number]wireField{}
 	for len(raw) > 0 {
 		num, typ, n := protowire.ConsumeTag(raw)
-		require.Greaterf(t, n, 0, "тег поля обязан разбираться")
+		require.Positivef(t, n, "тег поля обязан разбираться")
 		raw = raw[n:]
 
 		switch typ {
 		case protowire.VarintType:
 			v, n := protowire.ConsumeVarint(raw)
-			require.Greaterf(t, n, 0, "значение varint поля %d обязано разбираться", num)
+			require.Positivef(t, n, "значение varint поля %d обязано разбираться", num)
 			out[num], raw = wireField{typ: typ, num: v}, raw[n:]
 		case protowire.Fixed32Type:
 			v, n := protowire.ConsumeFixed32(raw)
-			require.Greaterf(t, n, 0, "значение fixed32 поля %d обязано разбираться", num)
+			require.Positivef(t, n, "значение fixed32 поля %d обязано разбираться", num)
 			out[num], raw = wireField{typ: typ, num: uint64(v)}, raw[n:]
 		case protowire.BytesType:
 			v, n := protowire.ConsumeBytes(raw)
-			require.Greaterf(t, n, 0, "значение поля %d обязано разбираться", num)
+			require.Positivef(t, n, "значение поля %d обязано разбираться", num)
 			out[num], raw = wireField{typ: typ, bytes: v}, raw[n:]
 		default:
 			t.Fatalf("поле %d пришло с неожиданным wire type %d", num, typ)

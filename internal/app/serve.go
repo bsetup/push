@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -104,11 +105,11 @@ type liveServers struct {
 // отменой запросов: слушатель с маршрутом pub принимает публикации портала до
 // конца паузы — подписчики ещё подключены, и сообщение, опубликованное в
 // паузе, доходит до них (П4-05).
-func startServers(requests context.Context, cfg config.Config, logger *slog.Logger, observer http.Handler,
-	serviceListener net.Listener, listeners []net.Listener, handlers []http.Handler) liveServers {
+func startServers(requests context.Context, cfg config.Config, logger *slog.Logger, errs serverErrors,
+	observer http.Handler, serviceListener net.Listener, listeners []net.Listener, handlers []http.Handler) liveServers {
 	up := liveServers{errs: make(chan error, len(listeners)+1)}
 	if serviceListener != nil {
-		srv := newObservabilityServer(cfg, logger, observer)
+		srv := newObservabilityServer(cfg.Server, errs.errorLog(serviceListener.Addr().String()), observer)
 		up.early = append(up.early, srv)
 		logger.Info("служебный слушатель поднят",
 			slog.String("address", serviceListener.Addr().String()),
@@ -117,7 +118,7 @@ func startServers(requests context.Context, cfg config.Config, logger *slog.Logg
 	}
 
 	for i, ln := range listeners {
-		srv := newServer(requests, cfg.Server, logger, handlers[i])
+		srv := newServer(requests, cfg.Server, errs.errorLog(ln.Addr().String()), handlers[i])
 		if slices.Contains(cfg.Listeners[i].Routes, config.RoutePub) {
 			up.late = append(up.late, srv)
 		} else {
@@ -142,15 +143,21 @@ func serve(srv *http.Server, ln net.Listener, errs chan<- error) {
 }
 
 // newObservabilityServer собирает http.Server служебного слушателя. Свой, а не
-// общий с [[listener]]: таймауты внешнего контракта служебной поверхности не
-// подходят — WriteTimeout здесь уместен ровно потому, что long-polling на ней
-// не живёт (docs/architecture.md §8).
-func newObservabilityServer(cfg config.Config, logger *slog.Logger, handler http.Handler) *http.Server {
+// общий с [[listener]]: WriteTimeout здесь уместен ровно потому, что
+// long-polling на служебной поверхности не живёт (docs/architecture.md §8).
+// Остальные пределы — те же, что у [[listener]], из [server]: соединение,
+// оставленное открытым после ответа, без IdleTimeout держалось бы без срока,
+// а заголовки без MaxHeaderBytes принимались бы до мегабайта. Своих ключей у
+// служебного слушателя нет — эти три не зависят от того, что за ними
+// обслуживается.
+func newObservabilityServer(cfg config.Server, errorLog *log.Logger, handler http.Handler) *http.Server {
 	return &http.Server{
 		Handler:           handler,
-		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout.Duration(),
+		ReadHeaderTimeout: cfg.ReadHeaderTimeout.Duration(),
+		IdleTimeout:       cfg.IdleTimeout.Duration(),
+		MaxHeaderBytes:    cfg.MaxHeaderBytes,
 		WriteTimeout:      observabilityWriteTimeout,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
+		ErrorLog:          errorLog,
 	}
 }
 
@@ -159,11 +166,11 @@ func newObservabilityServer(cfg config.Config, logger *slog.Logger, handler http
 // обязан занимать под неё порт. Занятый адрес — отказ при старте по тому же
 // правилу, что и у [[listener]]: тихо остаться без метрик хуже, чем не
 // запуститься.
-func listenObservability(address string) (net.Listener, error) {
+func listenObservability(ctx context.Context, address string) (net.Listener, error) {
 	if address == "" {
 		return nil, nil
 	}
-	ln, err := net.Listen("tcp", address)
+	ln, err := new(net.ListenConfig).Listen(ctx, "tcp", address)
 	if err != nil {
 		return nil, fmt.Errorf("служебный слушатель %s: %w", address, err)
 	}
@@ -172,8 +179,9 @@ func listenObservability(address string) (net.Listener, error) {
 
 // listen поднимает все адреса из [[listener]] до начала обслуживания: если
 // хоть один занят, процесс отказывает сразу и целиком, а не работает с частью
-// слушателей («явный отказ вместо неработающей конфигурации»).
-func listen(cfgs []config.Listener) ([]net.Listener, error) {
+// слушателей («явный отказ вместо неработающей конфигурации»). ctx ограничивает
+// разрешение адреса, а не жизнь слушателя (net.ListenConfig.Listen).
+func listen(ctx context.Context, cfgs []config.Listener) ([]net.Listener, error) {
 	// Сертификаты читаются до открытия адресов: слушатель, у которого TLS не
 	// поднялся, отвергал бы каждое соединение, и такая конфигурация
 	// неработоспособна целиком, а не наполовину.
@@ -186,9 +194,10 @@ func listen(cfgs []config.Listener) ([]net.Listener, error) {
 		tlsConfigs[i] = cfg
 	}
 
+	var netCfg net.ListenConfig
 	listeners := make([]net.Listener, 0, len(cfgs))
 	for i, lc := range cfgs {
-		ln, err := net.Listen("tcp", lc.Address)
+		ln, err := netCfg.Listen(ctx, "tcp", lc.Address)
 		if err != nil {
 			for _, opened := range listeners {
 				_ = opened.Close()
@@ -235,7 +244,7 @@ func listenerTLS(cfg config.TLS) (*tls.Config, error) {
 // Общий обработчик «OPTIONS *» выключен: иначе net/http отвечает на такой
 // запрос 200 сам, не показывая его роутеру, а оригинал отдаёт его своему
 // роутеру и получает 404 (routing.js:258-269; ADR-0033).
-func newServer(requests context.Context, cfg config.Server, logger *slog.Logger, handler http.Handler) *http.Server {
+func newServer(requests context.Context, cfg config.Server, errorLog *log.Logger, handler http.Handler) *http.Server {
 	return &http.Server{
 		Handler:                      handler,
 		DisableGeneralOptionsHandler: true,
@@ -243,6 +252,6 @@ func newServer(requests context.Context, cfg config.Server, logger *slog.Logger,
 		ReadHeaderTimeout:            cfg.ReadHeaderTimeout.Duration(),
 		IdleTimeout:                  cfg.IdleTimeout.Duration(),
 		MaxHeaderBytes:               cfg.MaxHeaderBytes,
-		ErrorLog:                     slog.NewLogLogger(logger.Handler(), slog.LevelError),
+		ErrorLog:                     errorLog,
 	}
 }

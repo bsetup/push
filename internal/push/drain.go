@@ -40,7 +40,11 @@ func (c *Core) busyLine() (string, <-chan struct{}) {
 		busy, idle, queued := l.busy, l.idle, l.msgs
 		l.mu.Unlock()
 		if busy {
-			return fmt.Sprintf("очередь конвейера публикаций арендатора %q (сообщений: %d; висит хранилище)", tenantID, queued), idle
+			return fmt.Sprintf(
+				"очередь конвейера публикаций арендатора %q (сообщений: %d; висит хранилище)",
+				tenantID,
+				queued,
+			), idle
 		}
 	}
 	return "", nil

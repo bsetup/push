@@ -171,14 +171,14 @@ func TestKeyCountIsBounded(t *testing.T) {
 		r.Log(t.Context(), log, slog.LevelWarn, fmt.Sprintf("k%d", i), "отказ")
 	}
 	assert.LessOrEqualf(t, r.size(), maxKeys, "ключей не больше %d", maxKeys)
-	assert.Equalf(t, maxKeys+1, len(j.records(t)),
+	assert.Lenf(t, j.records(t), maxKeys+1,
 		"каждый заведённый ключ проходит первой записью, а сто ключей сверх предела — одной на всех")
 
 	// Окна старых ключей закончились — их место освобождается под новые.
 	c.advance(2 * time.Minute)
 	r.Log(t.Context(), log, slog.LevelWarn, "свежий", "отказ")
 	r.Log(t.Context(), log, slog.LevelWarn, "свежий", "отказ")
-	assert.Equalf(t, maxKeys+2, len(j.records(t)),
+	assert.Lenf(t, j.records(t), maxKeys+2,
 		"после уборки отживших окон новый ключ заводится своим: второй его повтор подавлен")
 }
 
@@ -214,4 +214,65 @@ func TestFullTableSweepsAtMostOncePerWindow(t *testing.T) {
 	r.Log(t.Context(), log, slog.LevelWarn, "после окна", "отказ")
 	assert.Equalf(t, 2, r.passes(), "по истечении окна таблица убирается снова")
 	assert.Lessf(t, r.size(), maxKeys, "уборка после окна освобождает место отжившими ключами")
+}
+
+// Атрибуты записи принадлежат вызывающему: Log дописывает к ним число
+// подавленных, и запись в запас ёмкости его среза (attrs...) переписала бы
+// чужой массив — вызывающий видел бы лишний атрибут там, где его не клал.
+func TestLogDoesNotWriteIntoCallersAttributes(t *testing.T) {
+	var j journal
+	c := newClock()
+	r := New(time.Minute, c.Now)
+	log := j.logger(slog.LevelInfo)
+
+	owned := make([]slog.Attr, 1, 2)
+	owned[0] = slog.String("route", "pub")
+	for range 3 {
+		r.Log(t.Context(), log, slog.LevelWarn, "k", "отказ", owned...)
+	}
+	c.advance(time.Minute)
+	r.Log(t.Context(), log, slog.LevelWarn, "k", "отказ", owned...)
+
+	got := j.records(t)
+	require.Lenf(t, got, 2, "окно и следующее за ним — две записи, журнал: %v", got)
+	require.EqualValuesf(t, 2, got[1]["suppressed"], "запись нового окна называет подавленные: %v", got[1])
+	// Ёмкость 2 задана make(…, 1, 2) выше, чтение запаса за длиной — предмет проверки.
+	spare := owned[:2][1] //nolint:gosec // G602: см. строку выше
+	assert.Equalf(t, slog.Attr{}, spare,
+		"запас ёмкости среза вызывающего обязан остаться нетронутым, а в нём %v", spare)
+}
+
+// Прореживатель один на процесс, и пишут в него горутины всех потребителей:
+// ни одно событие не теряется из счёта (проходит или подавлено), а окно
+// пропускает ровно одну запись. Гонки ловит детектор.
+func TestRepeatsAreExactUnderConcurrentUse(t *testing.T) {
+	const (
+		writers = 8
+		each    = 200
+	)
+	var j journal
+	c := newClock()
+	r := New(time.Minute, c.Now)
+	log := j.logger(slog.LevelInfo)
+
+	var wg sync.WaitGroup
+	for range writers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range each {
+				r.Log(t.Context(), log, slog.LevelWarn, "общий", "отказ")
+			}
+		}()
+	}
+	wg.Wait()
+	require.Lenf(t, j.records(t), 1, "окно пропускает ровно одну запись из %d событий", writers*each)
+
+	c.advance(time.Minute)
+	r.Log(t.Context(), log, slog.LevelWarn, "общий", "отказ")
+
+	got := j.records(t)
+	require.Lenf(t, got, 2, "следующее окно — вторая запись, журнал: %v", got)
+	assert.EqualValuesf(t, writers*each-1, got[1]["suppressed"],
+		"подавленные из всех горутин обязаны считаться без потерь: %v", got[1])
 }

@@ -176,9 +176,15 @@ func TestTenantIDGrammarAndLength(t *testing.T) {
 // не трогаются — подпись на стороне PHP их учитывает.
 func TestSigningKeyPlaceholdersAreRejected(t *testing.T) {
 	cases := map[string]struct{ src, want string }{
-		"security.key из пробелов":      {"[security]\nkey = \" \\t \"\n", "security.key: ключ подписи состоит из одних пробелов"},
-		"security.key — плейсхолдер":    {"[security]\nkey = \"CHANGE-ME\"\n", "security.key: ключ подписи — плейсхолдер"},
-		"плейсхолдер в нижнем регистре": {"[security]\nkey = \"change-me-please\"\n", "security.key: ключ подписи — плейсхолдер"},
+		"security.key из пробелов": {
+			"[security]\nkey = \" \\t \"\n",
+			"security.key: ключ подписи состоит из одних пробелов",
+		},
+		"security.key — плейсхолдер": {"[security]\nkey = \"CHANGE-ME\"\n", "security.key: ключ подписи — плейсхолдер"},
+		"плейсхолдер в нижнем регистре": {
+			"[security]\nkey = \"change-me-please\"\n",
+			"security.key: ключ подписи — плейсхолдер",
+		},
 		"ключ арендатора — плейсхолдер": {"[[tenant]]\nid = \"a\"\nkey = \"CHANGE-ME-portal-a\"\n",
 			`tenant[0] (id = "a"): key: ключ подписи — плейсхолдер`},
 	}

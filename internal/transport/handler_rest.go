@@ -55,7 +55,7 @@ func (s *Server) handleCommands(w http.ResponseWriter, rq *request) error {
 	if err != nil {
 		return err
 	}
-	s.warnNotJSON(rq, notJSON(batch))
+	s.warnNotJSON(rq, plan.NotJSON())
 
 	// Чем отвечать, решает состав батча, а не маршрут: у команд с ответом это
 	// кадр ResponseBatch после исполнения, у публикации — подтверждение приёма
@@ -66,14 +66,17 @@ func (s *Server) handleCommands(w http.ResponseWriter, rq *request) error {
 	return acknowledge(w, rq, plan)
 }
 
-// answer исполняет батч и отдаёт кадр ответа. Ожидание идёт на контексте
-// запроса: ответ ещё не отправлен, и ушедшему клиенту писать станет некому.
-// Публикующая часть батча от этого не отменяется — она уже в конвейере
-// арендатора и исполнится без ожидающего (ADR-0039).
+// answer исполняет батч и отдаёт кадр ответа. Ожидание отменяет уход клиента:
+// ответ ещё не отправлен, и ушедшему клиенту писать станет некому, — но не
+// остановка процесса (workContext). Публикующая часть батча от отмены не
+// зависит — она уже в конвейере арендатора и исполнится без ожидающего
+// (ADR-0039).
 func answer(w http.ResponseWriter, rq *request, plan *push.Plan) error {
-	batch, err := plan.Run(rq.http.Context())
+	ctx, cancel := workContext(rq.http)
+	defer cancel()
+	batch, err := plan.Run(ctx)
 	if err != nil {
-		if rq.http.Context().Err() != nil {
+		if ctx.Err() != nil {
 			// Клиент ушёл, не дождавшись ответа: это не отказ сервера, и
 			// писать отказ уровня error значило бы лгать журналу.
 			rq.log.Debug("клиент ушёл до ответа на батч", slog.Any("error", err))
@@ -142,12 +145,12 @@ func (s *Server) senderOf(rq *request) (channel.ID, error) {
 		return channel.ID{}, nil
 	}
 
-	refs, err := rq.tenant.Verifier().ParseChannelID(searchParams(rq.http).Get(paramChannelID), true)
+	refs, err := rq.tenant.Verifier().ParseChannelID(rq.query.Get(paramChannelID), true)
 	if err == nil {
 		if id := publicOf(refs); !id.IsZero() {
 			return id, nil
 		}
-		err = fmt.Errorf("публичной части нет ни у одного канала списка")
+		err = errors.New("публичной части нет ни у одного канала списка")
 	}
 
 	// Код отказа причины не несёт, а общая точка отображения пишет коды уровнем

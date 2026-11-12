@@ -89,6 +89,9 @@ type shard struct {
 	declared map[aliasRef]int
 }
 
+// New собирает реестр; незаданные поля Options получают умолчания. Другого
+// способа получить рабочий реестр нет: карты шардов заводит только New, и
+// нулевой Hub упал бы на первой же подписке.
 func New(o Options) *Hub {
 	h := &Hub{bufferBytes: o.BufferBytes, metrics: o.Metrics, log: o.Logger,
 		repeats: logrepeat.New(logrepeat.DefaultWindow, nil)}

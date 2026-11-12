@@ -88,7 +88,11 @@ func TestWebSocketClosesOnRejectedCommand(t *testing.T) {
 		code  protocol.Code
 	}{
 		{name: "батч пуст", batch: &pb.RequestBatch{}, code: protocol.CodeWrongRequestData},
-		{name: "команда не заполнена", batch: &pb.RequestBatch{Requests: []*pb.Request{{}}}, code: protocol.CodeWrongRequestData},
+		{
+			name:  "команда не заполнена",
+			batch: &pb.RequestBatch{Requests: []*pb.Request{{}}},
+			code:  protocol.CodeWrongRequestData,
+		},
 		{name: "serverStats недоверенному запрещён", batch: serverStatsBatch(), code: protocol.CodeCommandNotAllowed},
 		{
 			name:  "приватный канал-получатель",

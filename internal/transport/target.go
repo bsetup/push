@@ -48,10 +48,10 @@ func (s *Server) refuseTarget(w http.ResponseWriter, r *http.Request, reason str
 	}
 	// Сканер перебирает обходы потоком: журнал получает одну запись на окно,
 	// метрика выше — каждый отказ (тот же механизм, что у протокола v5).
-	ctx := WithRequestID(r.Context(), s.log, newRequestID())
+	ctx := withRequestID(r.Context(), s.log, newRequestID())
 	s.repeats.Log(ctx, Logger(ctx), slog.LevelWarn, "target", "неканонический путь запроса отклонён",
 		slog.String("method", r.Method), slog.String("path", path), slog.String("reason", reason),
-		slog.String("client", clientKey(clientAddr(r, s.trusted))))
+		slog.String("client", clientText(clientAddr(r, s.trusted))))
 
 	if isWebSocketUpgrade(r) {
 		writeHandshakeRefusal(w, http.StatusBadRequest, http.StatusText(http.StatusBadRequest))
@@ -71,10 +71,10 @@ func (s *Server) refuseHandshake(w http.ResponseWriter, r *http.Request, status 
 	if len(path) > maxLoggedPath {
 		path = path[:maxLoggedPath]
 	}
-	ctx := WithRequestID(r.Context(), s.log, newRequestID())
+	ctx := withRequestID(r.Context(), s.log, newRequestID())
 	s.repeats.Log(ctx, Logger(ctx), slog.LevelWarn, "handshake", "апгрейд WebSocket отклонён",
 		slog.String("method", r.Method), slog.String("path", path), slog.String("reason", text),
-		slog.String("client", clientKey(clientAddr(r, s.trusted))))
+		slog.String("client", clientText(clientAddr(r, s.trusted))))
 
 	writeHandshakeRefusal(w, status, text)
 }
@@ -93,5 +93,6 @@ func writeHandshakeRefusal(w http.ResponseWriter, status int, text string) {
 		h.Set("Sec-WebSocket-Version", wsVersions)
 	}
 	w.WriteHeader(status)
+	// Отказ записи — ушедший клиент: соединение закрывается и так.
 	_, _ = w.Write([]byte(text))
 }

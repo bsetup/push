@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -25,7 +27,8 @@ import (
 // остальное отвечает уже кодом закрытия — так же, как у оригинала, где
 // addToAdapter вызывается на уже установленном соединении.
 func (s *Server) handleWebSocket(w http.ResponseWriter, rq *request) error {
-	sess := &wsSession{srv: s, rq: rq, binary: binaryMode(rq.http)}
+	channels, mid := rq.takeSubscription()
+	sess := &wsSession{srv: s, rq: rq, binary: rq.binary, channels: channels, mid: mid}
 
 	// Сессия встаёт на учёт до ответа 101 и снимается с возвратом обработчика:
 	// остановка процесса обязана дождаться кадра закрытия (ADR-0007), а
@@ -56,9 +59,10 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, rq *request) error {
 		// клиент волен не присылать.
 		InsecureSkipVerify: true,
 
-		// Метка присутствия продлевается на каждый pong (FR-39, ADR-0009).
-		// Колбэк вызывается из цикла чтения — той же горутины, что вела
-		// подписку, — поэтому поля сессии он читает без гонки.
+		// Метка присутствия продлевается по pong (FR-39, ADR-0009): на ping
+		// сервера — всегда, незапрошенным — не чаще срока (ADR-0055). Колбэк
+		// библиотека зовёт под своим замком чтения, и поля сессии, заданные
+		// до чтения, он читает без гонки.
 		OnPongReceived: func(ctx context.Context, _ []byte) { sess.touch(ctx) },
 	})
 	if err != nil {
@@ -86,33 +90,6 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, rq *request) error {
 	return nil
 }
 
-// acceptable — запрос в том виде, в котором его примет библиотека. Версию,
-// которую ws принимает иначе чем «13» (8, «13.0», «0xd» — сторож рукопожатия
-// уже проверил, что Number() JS даёт 8 или 13), библиотека знает только как
-// «13» и отвечала бы 400 (аудит П2-09): кадры у версий 8 и 13 одни, и ws их не
-// различает. Апгрейд по HTTP/1.0 ws тоже принимает, а библиотека отвечала бы
-// 426. Строку статуса 101 net/http при этом пишет версией исходного запроса —
-// «HTTP/1.0 101», а ws пишет «HTTP/1.1 101»; клиент WebSocket смотрит на код и
-// заголовки (ADR-0052).
-func acceptable(r *http.Request) *http.Request {
-	if joinedHeader(r, "Sec-WebSocket-Version") == "13" && r.ProtoAtLeast(1, 1) {
-		return r
-	}
-	r = r.Clone(r.Context())
-	r.Header.Set("Sec-WebSocket-Version", "13")
-	r.Proto, r.ProtoMajor, r.ProtoMinor = "HTTP/1.1", 1, 1
-	return r
-}
-
-// offered — подпротокол, который ответ на апгрейд назовёт: первый
-// предложенный клиентом, если он есть.
-func offered(r *http.Request) []string {
-	if first, ok := firstSubprotocol(r); ok && first != "" {
-		return []string{first}
-	}
-	return nil
-}
-
 // wsSession — одно WebSocket-соединение: сокет, его подписка в реестре и режим
 // кодирования. Библиотека спрятана здесь (ADR-0016): обработчик, писатель и
 // читатель обращаются к сокету только через методы этого типа.
@@ -121,6 +98,10 @@ type wsSession struct {
 	rq     *request
 	sock   *websocket.Conn
 	binary bool
+
+	// channels и mid — CHANNEL_ID и курсор из query: разобранный query
+	// сессия не держит (takeSubscription).
+	channels, mid string
 
 	// raw — перехваченный сокет под библиотекой: на нём ставится срок
 	// закрытия (closeWithin). nil, если перехват шёл мимо обёртки.
@@ -139,8 +120,9 @@ type wsSession struct {
 	sender channel.ID
 
 	// writes — контекст записей писателя (write): отмену сессии не слушает,
-	// отменяется переполнением буфера.
-	writes context.Context
+	// отменяется переполнением буфера. Параметром поведение не сохранить, поэтому
+	// поле (ADR-0043, СК-142).
+	writes context.Context //nolint:containedctx // ADR-0043, СК-142
 
 	// backlog — докачка до её отправки писателем (takeBacklog).
 	backlog []*pb.OutgoingMessage
@@ -149,15 +131,25 @@ type wsSession struct {
 	// нужна потому, что писатель у соединения один (ADR-0005), а источников
 	// исходящего два: рассылка через реестр и ответы читателя.
 	replies chan *pb.Response
+
+	// renewedAt — когда метки присутствия соединения продлены последний раз:
+	// подпиской или pong. Читает и пишет только колбэк pong (touch).
+	renewedAt time.Time
+
+	// pinged — ping сервера ждёт pong: первый пришедший pong продлевает метки
+	// вне срока (ADR-0055). Ставит горутина ping, снимает колбэк pong.
+	pinged atomic.Bool
 }
 
 // serve ведёт соединение от подписки до закрытия. Порядок проверок повторяет
 // addToAdapter оригинала: каналы (4010), затем докачка по курсору (4011), затем
 // регистрация в реестре (application.js:116-164).
 func (w *wsSession) serve() {
+	// Страховка обрыва: обычно соединение к этому моменту уже закрыто кадром
+	// или писателем, и CloseNow отвечает ошибкой закрытого — она не отказ.
 	defer func() { _ = w.sock.CloseNow() }()
 
-	refs, err := w.rq.tenant.Verifier().ParseChannelID(searchParams(w.rq.http).Get(paramChannelID), true)
+	refs, err := w.rq.tenant.Verifier().ParseChannelID(w.channels, true)
 	if err != nil {
 		w.fail(err)
 		return
@@ -167,7 +159,7 @@ func (w *wsSession) serve() {
 	sub, err := w.srv.core.Subscribe(ctx, push.SubscribeRequest{
 		Tenant: w.rq.tenant,
 		Refs:   refs,
-		Cursor: w.srv.parseCursor(w.rq, searchParams(w.rq.http).Get(paramMessageID), TransportWebSocket),
+		Cursor: w.srv.parseCursor(w.rq, w.mid, TransportWebSocket),
 	})
 	if err != nil {
 		w.fail(err)
@@ -186,6 +178,9 @@ func (w *wsSession) serve() {
 	w.seen = sub.Seen
 	w.sender = publicOf(refs)
 	w.replies = make(chan *pb.Response)
+	// Метки по всем каналам подписка уже поставила (push.Core.Subscribe):
+	// незапрошенный pong продлит их не раньше срока (ADR-0055).
+	w.renewedAt = time.Now()
 	// Докачку держит только писатель и только до отправки: подписка живёт всю
 	// сессию — её метод Seen у сессии, — и тела докачки остались бы занятыми
 	// на всё время соединения (волна переподключений, Linux-замеры шага 27).

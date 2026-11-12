@@ -38,7 +38,7 @@ func routeAddress(t *testing.T, out *syncBuffer, route string) string {
 // metricsText снимает метрики без утверждений: им пользуются условия
 // require.Eventually, а они исполняются не в горутине теста.
 func metricsText(address string) string {
-	resp, err := http.Get("http://" + address + "/metrics") //nolint:noctx // условие ожидания, у него нет контекста
+	resp, err := http.Get("http://" + address + "/metrics")
 	if err != nil {
 		return ""
 	}
@@ -95,7 +95,7 @@ func TestPublishListenerStaysOpenThroughShutdownDelay(t *testing.T) {
 
 	// Пауза идёт: подписка уже не принимает, публикация — принимает.
 	require.Eventuallyf(t, func() bool {
-		resp, dialErr := http.Get("http://" + sub + "/bitrix/sub/") //nolint:noctx // нужен именно отказ соединения
+		resp, dialErr := http.Get("http://" + sub + "/bitrix/sub/")
 		if dialErr != nil {
 			return true
 		}

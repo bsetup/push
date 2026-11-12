@@ -4,6 +4,33 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
+// Counters — счётчики процесса глазами транспорта (docs/compatibility.md §9.2).
+// Живые соединения считает он, а не реестр соединений: транспорт у соединения
+// знает только транспорт, и протаскивать этот признак через ядро в hub
+// пришлось бы ради единственного счётчика. Интерфейс объявлен здесь, у
+// потребителя (NFR-08); ведёт счётчики internal/stats.
+type Counters interface {
+	// Request считает команду по имени: incomingMessages, channelStats,
+	// serverStats.
+	Request(command string)
+
+	WebSocketOpened()
+	WebSocketClosed()
+	PollingOpened()
+	PollingClosed()
+}
+
+// nopCounters — счётчики процесса, которых нет: транспорт собирается и без
+// статистики, а разыменование nil на каждом соединении стоило бы дороже
+// пустого вызова.
+type nopCounters struct{}
+
+func (nopCounters) Request(string)   {}
+func (nopCounters) WebSocketOpened() {}
+func (nopCounters) WebSocketClosed() {}
+func (nopCounters) PollingOpened()   {}
+func (nopCounters) PollingClosed()   {}
+
 // Имена команд в суточных счётчиках — те же, что у оригинала: ключом там
 // служит имя поля oneof (application.js:341), а два текстовых маршрута
 // называют себя сами (routing.js:63,157).

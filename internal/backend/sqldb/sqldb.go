@@ -16,6 +16,8 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+
+	"bsetup-push/internal/config"
 )
 
 // Имена диалектов. Совпадают со значениями store.driver в конфигурации, но
@@ -45,15 +47,17 @@ func (db *DB) op(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 // Dialect определяет диалект по строке подключения (docs/configuration.md §5):
-// postgres:// — PostgreSQL, mysql:// или вид user:pass@tcp(...) — MySQL, иначе
-// — путь к файлу SQLite. Нужен там, где имя драйвера в конфигурации одно на
-// все диалекты: presence.driver = "sql" и tenants.dsn.
+// postgres:// и postgresql:// — PostgreSQL, mysql:// или вид
+// user:pass@tcp(...) и user:pass@unix(...) — MySQL, иначе — путь к файлу
+// SQLite; схема — в любом регистре. Нужен там, где имя драйвера в
+// конфигурации одно на все диалекты: presence.driver = "sql" и tenants.dsn.
+// Правило живёт в config.SQLDialect: валидатор отвечает по нему же, файл ли
+// это, и вторая копия правила разошлась бы с первой (СК-421).
 func Dialect(dsn string) string {
-	switch trimmed := strings.TrimSpace(dsn); {
-	case strings.HasPrefix(trimmed, "postgres://"), strings.HasPrefix(trimmed, "postgresql://"):
+	switch config.SQLDialect(dsn) {
+	case config.DriverPostgres:
 		return DriverPostgres
-	case strings.HasPrefix(trimmed, "mysql://"),
-		strings.Contains(trimmed, "@tcp("), strings.Contains(trimmed, "@unix("):
+	case config.DriverMySQL:
 		return DriverMySQL
 	default:
 		return DriverSQLite

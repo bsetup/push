@@ -2,6 +2,7 @@ package push
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -55,7 +56,7 @@ func (s *Subscription) Seen(m *pb.OutgoingMessage) bool {
 // (docs/architecture.md §7.2).
 func (c *Core) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscription, error) {
 	if req.Tenant == nil {
-		return nil, fmt.Errorf("арендатор запроса не определён")
+		return nil, errors.New("арендатор запроса не определён")
 	}
 	if len(req.Refs) == 0 {
 		// Тот же код, что у ошибки разбора: клиенту нет разницы, пустым
@@ -86,13 +87,23 @@ func (c *Core) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscripti
 	// ADR-0039): сообщение, записанное после выборки, иначе разошлось бы,
 	// пока соединения в реестре ещё нет, и не досталось бы клиенту никак.
 	sub := &Subscription{Conn: c.hub.Add(req.Tenant.ID, refs, limits.MaxConnPerChannel)}
+	// Не вернув подписку, соединение снимаем сами — и на отказе, и на панике
+	// драйвера, которую поймает net/http: транспорт соединения не получит и
+	// снять его не сможет, а в реестре оно занимало бы место канала
+	// (max_conn_per_channel) и копило рассылку.
+	subscribed := false
+	defer func() {
+		if !subscribed {
+			c.hub.Remove(sub.Conn)
+		}
+	}()
 	if req.Cursor != nil {
 		if err := c.catchUp(ctx, req.Tenant.ID, refs, *req.Cursor, sub); err != nil {
-			c.hub.Remove(sub.Conn)
 			return nil, err
 		}
 	}
-	c.touch(ctx, req.Tenant.ID, refs)
+	c.touchOrLog(ctx, req.Tenant.ID, refs)
+	subscribed = true
 	return sub, nil
 }
 
@@ -171,7 +182,7 @@ func uniqueRefs(refs []channel.Ref) []channel.Ref {
 // транспорт отдаёт его, а не пустой курсор, который начал бы клиента с нуля.
 func (c *Core) LastID(ctx context.Context, tn *tenant.Tenant, refs []channel.Ref) (protocol.MessageID, error) {
 	if tn == nil {
-		return protocol.MessageID{}, fmt.Errorf("арендатор запроса не определён")
+		return protocol.MessageID{}, errors.New("арендатор запроса не определён")
 	}
 	start := time.Now()
 	id, err := c.store.LastID(ctx, tn.ID, refs)
@@ -213,10 +224,10 @@ func (c *Core) touchRefs(ctx context.Context, tenantID string, refs []channel.Re
 	return err
 }
 
-// touch отмечает присутствие, не проваливая подписку: недоступный Presence
+// touchOrLog отмечает присутствие, не проваливая подписку: недоступный Presence
 // делает channelStats неточным, но доставку не затрагивает
 // (docs/architecture.md §9).
-func (c *Core) touch(ctx context.Context, tenantID string, refs []channel.Ref) {
+func (c *Core) touchOrLog(ctx context.Context, tenantID string, refs []channel.Ref) {
 	if err := c.touchRefs(ctx, tenantID, refs); err != nil {
 		// Недоступный Presence отказывает на каждую подписку: журнал получает
 		// одну запись на окно, метрика отказов драйвера — каждую.

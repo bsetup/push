@@ -36,7 +36,10 @@ func TestParseEmptyFileYieldsDocumentedDefaults(t *testing.T) {
 	assert.Equalf(t, "standalone", cfg.Server.Mode, "режим по умолчанию")
 	assert.Equalf(t, 5*time.Second, cfg.Server.ReadHeaderTimeout.Duration(), "server.read_header_timeout")
 	assert.Equalf(t, 120*time.Second, cfg.Server.IdleTimeout.Duration(), "server.idle_timeout")
-	assert.Equalf(t, 1048576, cfg.Server.MaxHeaderBytes, "server.max_header_bytes")
+	// 64 КиБ — вчетверо больше умолчания Node (16 КиБ), но в 16 раз меньше
+	// прежнего мегабайта: цена разбора CHANNEL_ID, query и подпротоколов до
+	// проверки подписи растёт с длиной (ADR-0061, СК-27).
+	assert.Equalf(t, 64<<10, cfg.Server.MaxHeaderBytes, "server.max_header_bytes")
 	assert.Equalf(t, 5*time.Second, cfg.Server.ShutdownDelay.Duration(), "server.shutdown_delay")
 	assert.Equalf(t, 30*time.Second, cfg.Server.ShutdownTimeout.Duration(), "server.shutdown_timeout")
 	assert.Equalf(t, 30*time.Second, cfg.Server.ReadBodyTimeout.Duration(), "server.read_body_timeout")

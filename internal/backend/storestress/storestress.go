@@ -76,8 +76,18 @@ func RandomRef(t testing.TB) channel.Ref {
 
 // Publish фиксирует одно сообщение партией из одного черновика — путь
 // публикации ядра без ядра.
-func Publish(ctx context.Context, st Store, tenant, body string, expiry uint32, rcpt ...channel.Ref) (protocol.MessageID, error) {
-	ids, err := st.Commit(ctx, tenant, []push.Draft{{Message: &pb.OutgoingMessage{Body: body, Expiry: expiry}, Rcpt: rcpt}})
+func Publish(
+	ctx context.Context,
+	st Store,
+	tenant, body string,
+	expiry uint32,
+	rcpt ...channel.Ref,
+) (protocol.MessageID, error) {
+	ids, err := st.Commit(
+		ctx,
+		tenant,
+		[]push.Draft{{Message: &pb.OutgoingMessage{Body: body, Expiry: expiry}, Rcpt: rcpt}},
+	)
 	if err != nil {
 		return protocol.MessageID{}, err
 	}
@@ -97,6 +107,12 @@ func Fill(t *testing.T, st Store, tenant string, n, channels, workers int, expir
 		errs  atomic.Int64
 		first atomic.Value
 	)
+	// Каналы разбираются в горутине теста: Ref отказывает через require, а
+	// FailNow из чужой горутины завершил бы её, не остановив тест (СК-14).
+	refs := make([]channel.Ref, channels)
+	for c := range refs {
+		refs[c] = Ref(t, offset+c)
+	}
 	for range workers {
 		wg.Add(1)
 		go func() {
@@ -106,7 +122,7 @@ func Fill(t *testing.T, st Store, tenant string, n, channels, workers int, expir
 				if i >= n {
 					return
 				}
-				if _, err := Publish(context.Background(), st, tenant, "m", expiry, Ref(t, offset+i%channels)); err != nil {
+				if _, err := Publish(context.Background(), st, tenant, "m", expiry, refs[i%channels]); err != nil {
 					errs.Add(1)
 					first.CompareAndSwap(nil, err.Error())
 				}

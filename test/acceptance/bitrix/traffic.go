@@ -89,7 +89,12 @@ func runTraffic(o options, t trafficOptions) int {
 	}
 	wg.Wait()
 	l.mu.Lock()
-	log.Printf("издатели остановлены: принято событий %d, POST %d; ждём доставки до %s", len(l.published), l.posts, t.settle)
+	log.Printf(
+		"издатели остановлены: принято событий %d, POST %d; ждём доставки до %s",
+		len(l.published),
+		l.posts,
+		t.settle,
+	)
 	l.mu.Unlock()
 	settle(clients, l, t.settle)
 	close(stop)
@@ -117,10 +122,10 @@ func hit(p *php, l *ledger, clients []*client, privOf func(*client) string, shar
 		for len(chans) < n {
 			chans = append(chans, fmt.Sprintf("%032x", rand.Uint64())) //nolint:gosec // G404: офлайн-получатель
 		}
-		rand.Shuffle(len(chans), func(i, j int) { chans[i], chans[j] = chans[j], chans[i] }) //nolint:gosec // G404
+		rand.Shuffle(len(chans), func(i, j int) { chans[i], chans[j] = chans[j], chans[i] })
 		return chans, owner
 	}
-	all := rand.Perm(len(clients)) //nolint:gosec // G404: выбор получателей
+	all := rand.Perm(len(clients))
 	half := all[:len(all)/2]
 	other := all[len(all)/2:]
 

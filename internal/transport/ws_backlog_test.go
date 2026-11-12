@@ -27,7 +27,12 @@ type cloningStore struct {
 	given []weak.Pointer[pb.OutgoingMessage]
 }
 
-func (s *cloningStore) Since(ctx context.Context, tenant string, rcpt []channel.Ref, cursor protocol.MessageID) ([]*pb.OutgoingMessage, error) {
+func (s *cloningStore) Since(
+	ctx context.Context,
+	tenant string,
+	rcpt []channel.Ref,
+	cursor protocol.MessageID,
+) ([]*pb.OutgoingMessage, error) {
 	msgs, err := s.hookStore.Since(ctx, tenant, rcpt, cursor)
 	out := make([]*pb.OutgoingMessage, 0, len(msgs))
 	s.mu.Lock()

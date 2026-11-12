@@ -45,7 +45,7 @@ func twoTenants(t *testing.T) func(*tuning) {
 func post(t *testing.T, target, payload string) *http.Request {
 	t.Helper()
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, target, strings.NewReader(payload))
-	r.RemoteAddr = "203.0.113.7:5555"
+	r.RemoteAddr = testPeerAddr
 	return r
 }
 
@@ -173,14 +173,16 @@ func TestPayloadLimitIsPerTenant(t *testing.T) {
 // точка выхода.
 func TestFailMapsMaxBytesErrorTo413(t *testing.T) {
 	h := newFullHarness(t)
+	r := post(t, "/bitrix/rest/", "")
+	rq := &request{http: r, query: searchParams(r), log: h.server.log}
 	rec := httptest.NewRecorder()
 
-	h.server.fail(rec, h.server.log, errors.New("чтение тела: "+(&http.MaxBytesError{Limit: 64}).Error()))
+	h.server.failRequest(rec, rq, errors.New("чтение тела: "+(&http.MaxBytesError{Limit: 64}).Error()))
 	assert.NotEqualf(t, http.StatusRequestEntityTooLarge, rec.Code,
 		"строка с тем же текстом ошибкой размера не является — отображение обязано идти по типу, а не по тексту")
 
 	rec = httptest.NewRecorder()
-	h.server.fail(rec, h.server.log, &http.MaxBytesError{Limit: 64})
+	h.server.failRequest(rec, rq, &http.MaxBytesError{Limit: 64})
 
 	assert.Equalf(t, http.StatusRequestEntityTooLarge, rec.Code,
 		"переполнение MaxBytesReader — транспортный отказ 413, а не 500 (FR-20)")

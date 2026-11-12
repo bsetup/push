@@ -3,7 +3,7 @@
 package redis
 
 import (
-	"errors"
+	"bytes"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +34,7 @@ func TestCommitChecksKeysBeforeFirstWrite(t *testing.T) {
 
 	require.Errorf(t, err, "партия с индексом чужого типа обязана отказать")
 	assert.Containsf(t, err.Error(), "BSPUSH-REFUSED", "отказ обязан прийти от проверки, а не от записи: %v", err)
-	assert.Falsef(t, errors.Is(err, push.ErrUncertain), "отказ проверки — определённый: %v", err)
+	require.NotErrorIsf(t, err, push.ErrUncertain, "отказ проверки — определённый: %v", err)
 	got, err := st.Since(t.Context(), "portal", []channel.Ref{good}, protocol.MessageID{})
 	require.NoErrorf(t, err, "история обязана читаться")
 	assert.Emptyf(t, got, "сосед по отказавшей партии не записан")
@@ -68,7 +68,7 @@ func TestCommitBrokenMidScriptBurnsIDsAndRetryKeepsOrder(t *testing.T) {
 	_, err := st.Commit(t.Context(), "portal", drafts)
 	require.Errorf(t, err, "оборванный скрипт обязан отказать")
 	assert.Containsf(t, err.Error(), "BSPUSH-PARTIAL", "обрыв после записей обязан называться частичным: %v", err)
-	assert.Falsef(t, errors.Is(err, push.ErrUncertain), "ответ Redis — не потерянный ответ: %v", err)
+	require.NotErrorIsf(t, err, push.ErrUncertain, "ответ Redis — не потерянный ответ: %v", err)
 
 	st.commit = healthy
 	var retried []protocol.MessageID
@@ -94,7 +94,7 @@ func TestCommitBrokenMidScriptBurnsIDsAndRetryKeepsOrder(t *testing.T) {
 		assert.Falsef(t, seen[string(m.GetId())], "mid %x в истории дважды", m.GetId())
 		seen[string(m.GetId())] = true
 		if i > 0 {
-			assert.Positivef(t, strings.Compare(string(m.GetId()), string(got[i-1].GetId())), "история идёт по возрастанию mid")
+			assert.Positivef(t, bytes.Compare(m.GetId(), got[i-1].GetId()), "история идёт по возрастанию mid")
 		}
 	}
 	assert.Equalf(t, []string{"a", "a", "b", "c"}, history,
@@ -104,10 +104,10 @@ func TestCommitBrokenMidScriptBurnsIDsAndRetryKeepsOrder(t *testing.T) {
 	assert.Positivef(t, ttl, "индекс, записанный оборванным скриптом, обязан получить срок уборщика")
 }
 
-// go-redis повторяет команду, если соединение оборвалось или ответ не пришёл в
-// свой срок, — скрипт мог уже отработать. Повтор того же вызова получает ответ
-// первого прогона по метке вызова и ничего не пишет второй раз: иначе партия
-// получила бы новые mid, а в истории осталась бы её копия.
+// Второй прогон того же вызова — повтор, который скрипт партии мог бы получить
+// от go-redis, если отключение повтора (ADR-0059) перестанет работать, —
+// получает ответ первого прогона по метке вызова и ничего не пишет второй
+// раз: иначе партия получила бы новые mid, а в истории осталась бы её копия.
 func TestCommitRepeatedCallReturnsFirstAnswer(t *testing.T) {
 	st := openStress(t, StoreOptions{})
 	ref := commitRef(t, "aa000000000000000000000000000001")
@@ -181,7 +181,7 @@ func TestCommitIssuesLastCounterValueExactly(t *testing.T) {
 	_, err = st.Commit(t.Context(), "portal", []push.Draft{commitDraft("a", ref), commitDraft("b", ref)})
 	require.Errorf(t, err, "партия, не помещающаяся в остаток счётчика, обязана отказать")
 	assert.Containsf(t, err.Error(), "BSPUSH-REFUSED", "отказ — до первой записи: %v", err)
-	assert.Falsef(t, errors.Is(err, push.ErrUncertain), "отказ проверки — определённый: %v", err)
+	require.NotErrorIsf(t, err, push.ErrUncertain, "отказ проверки — определённый: %v", err)
 	n, err := raw.HGet(t.Context(), st.counterKey("portal"), "n").Result()
 	require.NoError(t, err)
 	assert.Equalf(t, "9999999999999998", n, "отказавшая партия счётчик не сдвигает")
@@ -202,7 +202,11 @@ func TestCommitAcceptsZeroCounter(t *testing.T) {
 	raw := rawClient(t)
 	require.NoError(t, raw.HSet(t.Context(), st.counterKey("portal"), "s", "1000000000", "n", "0").Err())
 
-	ids, err := st.Commit(t.Context(), "portal", []push.Draft{commitDraft("m", commitRef(t, "aa000000000000000000000000000001"))})
+	ids, err := st.Commit(
+		t.Context(),
+		"portal",
+		[]push.Draft{commitDraft("m", commitRef(t, "aa000000000000000000000000000001"))},
+	)
 
 	require.NoErrorf(t, err, "счётчик «0» обязан выдавать")
 	assert.Equalf(t, uint64(1), ids[0].Counter(), "за нулём — единица: выдано %s", ids[0])
@@ -232,7 +236,11 @@ func TestCommitRefusesMalformedCounterBeforeWriting(t *testing.T) {
 			key := st.counterKey("portal")
 			require.NoError(t, raw.HSet(t.Context(), key, bad).Err())
 
-			_, err := st.Commit(t.Context(), "portal", []push.Draft{commitDraft("m", commitRef(t, "aa000000000000000000000000000001"))})
+			_, err := st.Commit(
+				t.Context(),
+				"portal",
+				[]push.Draft{commitDraft("m", commitRef(t, "aa000000000000000000000000000001"))},
+			)
 
 			require.Errorf(t, err, "испорченный счётчик %v обязан отказывать", bad)
 			assert.Containsf(t, err.Error(), "BSPUSH-REFUSED", "отказ — до первой записи: %v", err)

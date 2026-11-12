@@ -93,34 +93,15 @@ type Options struct {
 	// ReadBodyTimeout — server.read_body_timeout: срок чтения тела запроса
 	// (П3-07). Ноль означает умолчание конфигурации — 30 секунд.
 	ReadBodyTimeout time.Duration
+
+	// MaxConnections и MaxConnectionsPerAddr — limits.max_connections и
+	// limits.max_connections_per_addr: места соединений подписки на процесс и
+	// на адрес клиента (ADR-0056). Ноль — без предела. Их транспорт читает
+	// сам, а не спрашивает у ядра: места считаются на процесс, не на
+	// арендатора, и ядро соединения до подписки не видит.
+	MaxConnections        int
+	MaxConnectionsPerAddr int
 }
-
-// Counters — счётчики процесса глазами транспорта (docs/compatibility.md §9.2).
-// Живые соединения считает он, а не реестр соединений: транспорт у соединения
-// знает только транспорт, и протаскивать этот признак через ядро в hub
-// пришлось бы ради единственного счётчика. Интерфейс объявлен здесь, у
-// потребителя (NFR-08); ведёт счётчики internal/stats.
-type Counters interface {
-	// Request считает команду по имени: incomingMessages, channelStats,
-	// serverStats.
-	Request(command string)
-
-	WebSocketOpened()
-	WebSocketClosed()
-	PollingOpened()
-	PollingClosed()
-}
-
-// nopCounters — счётчики процесса, которых нет: транспорт собирается и без
-// статистики, а разыменование nil на каждом соединении стоило бы дороже
-// пустого вызова.
-type nopCounters struct{}
-
-func (nopCounters) Request(string)   {}
-func (nopCounters) WebSocketOpened() {}
-func (nopCounters) WebSocketClosed() {}
-func (nopCounters) PollingOpened()   {}
-func (nopCounters) PollingClosed()   {}
 
 // Server — собранный транспорт процесса. Обработчик слушателя выдаётся
 // отдельно на каждый набор маршрутов: один процесс поднимает произвольное число
@@ -138,6 +119,13 @@ type Server struct {
 	wsWriteTimeout time.Duration
 	closeGrace     time.Duration
 	bodyTimeout    time.Duration
+
+	// pongRenewal — срок продления меток незапрошенным pong (ADR-0055); поле,
+	// а не константа, — шов теста, как и acceptPause.
+	pongRenewal time.Duration
+
+	// slots — места соединений подписки (ADR-0056).
+	slots *slots
 
 	// sessions — живые WebSocket-сессии процесса. Считаются отдельно от
 	// запросов: http.Server.Shutdown перехваченного соединения не видит вовсе
@@ -172,6 +160,7 @@ func New(o Options) (*Server, error) {
 
 	s := &Server{
 		sessions:       newSessions(),
+		slots:          newSlots(o.MaxConnections, o.MaxConnectionsPerAddr),
 		repeats:        logrepeat.New(logrepeat.DefaultWindow, nil),
 		core:           o.Core,
 		tenants:        o.Tenants,
@@ -185,6 +174,7 @@ func New(o Options) (*Server, error) {
 		wsWriteTimeout: o.WSWriteTimeout,
 		closeGrace:     o.CloseGrace,
 		bodyTimeout:    o.ReadBodyTimeout,
+		pongRenewal:    defaultPongRenewal,
 	}
 	if s.counters == nil {
 		s.counters = nopCounters{}
@@ -222,8 +212,21 @@ func New(o Options) (*Server, error) {
 // Ограничителя частоты у него по той же причине нет — классов ровно два, и оба
 // заданы поарендно (docs/configuration.md §5).
 var (
-	specSub  = spec{name: config.RouteSub, trust: push.Untrusted, class: push.RateSub, limited: true, needTenant: true}
-	specWS   = spec{name: config.RouteSub + "/websocket", trust: push.Untrusted, class: push.RateSub, limited: true, needTenant: true}
+	specSub = spec{
+		name:         config.RouteSub,
+		trust:        push.Untrusted,
+		class:        push.RateSub,
+		limited:      true,
+		needTenant:   true,
+		exposeCursor: true,
+	}
+	specWS = spec{
+		name:       config.RouteSub + "/websocket",
+		trust:      push.Untrusted,
+		class:      push.RateSub,
+		limited:    true,
+		needTenant: true,
+	}
 	specPub  = spec{name: config.RoutePub, trust: push.Trusted, class: push.RatePub, limited: true, needTenant: true}
 	specRest = spec{name: config.RouteRest, trust: push.Untrusted, class: push.RateSub, limited: true, needTenant: true}
 	specStat = spec{name: config.RouteStat, trust: push.Trusted}
@@ -233,15 +236,20 @@ var (
 // Порядок регистрации значим: выигрывает первое совпадение
 // (docs/compatibility.md §1.2).
 func (s *Server) Handler(routes []string) (http.Handler, error) {
-	rt := &router{refuse: s.refuseTarget, unparsable: s.refuseUnparsable, handshake: s.refuseHandshake}
+	rt := &router{
+		refuse: s.refuseTarget, unparsable: s.refuseUnparsable, handshake: s.refuseHandshake,
+		bodyTimeout: s.bodyTimeout,
+	}
 	for _, name := range routes {
 		switch name {
 		case config.RouteSub:
 			// Точная запись апгрейда идёт первой: обычный GET на тот же путь
 			// она пропускает дальше, в префиксные записи маршрута (FR-15).
-			rt.addUpgrade(s.paths.SubWS, s.route(specWS, s.handleWebSocket))
-			rt.add(s.paths.Sub, s.route(specSub, s.handleSubscribe), http.MethodGet, http.MethodOptions)
-			rt.add(s.paths.SubWS, s.route(specSub, s.handleSubscribe), http.MethodGet, http.MethodOptions)
+			// Подписка обоих транспортов держит место соединения (ADR-0056).
+			poll := s.route(specSub, s.held(TransportPolling, s.handleSubscribe))
+			rt.addUpgrade(s.paths.SubWS, s.route(specWS, s.held(TransportWebSocket, s.handleWebSocket)))
+			rt.add(s.paths.Sub, poll, http.MethodGet, http.MethodOptions)
+			rt.add(s.paths.SubWS, poll, http.MethodGet, http.MethodOptions)
 		case config.RoutePub:
 			// POST — публикация, GET — статистика присутствия каналов
 			// (docs/compatibility.md §1.4, FR-52). Обработчики разные, поэтому и

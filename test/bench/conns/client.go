@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha1" //nolint:gosec // G505: HMAC-SHA1 — алгоритм подписи протокола Bitrix (FR-04)
 	"encoding/binary"
@@ -15,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -86,7 +88,8 @@ func openWS(d *net.Dialer, base, channelID, cursor string) (net.Conn, *bufio.Rea
 		return nil, nil, werr
 	}
 	r := bufio.NewReaderSize(c, 4096)
-	res, err := http.ReadResponse(r, nil)
+	// Ответ 101 без тела: соединение c уходит вызывающему, закрывать нечего.
+	res, err := http.ReadResponse(r, nil) //nolint:bodyclose // см. строку выше
 	if err != nil {
 		_ = c.Close()
 		return nil, nil, err
@@ -153,11 +156,16 @@ func pollOn(c net.Conn, host, channelID string) error {
 
 // publish — текстовая публикация на доверенный маршрут.
 func publish(client *http.Client, pub, channel, body string, expiry int) error {
-	req, err := http.NewRequest(http.MethodPost, pub+"/bitrix/pub/?CHANNEL_ID="+channel, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(
+		context.Background(),
+		http.MethodPost,
+		pub+"/bitrix/pub/?CHANNEL_ID="+channel,
+		strings.NewReader(body),
+	)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Message-Expiry", fmt.Sprint(expiry))
+	req.Header.Set("Message-Expiry", strconv.Itoa(expiry))
 	res, err := client.Do(req)
 	if err != nil {
 		return err

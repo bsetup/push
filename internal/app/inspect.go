@@ -76,11 +76,11 @@ func Inspect(ctx context.Context, cfg config.Config, o InspectOptions) error {
 	// Реестр арендаторов собирается из тех же источников, что и у рантайма:
 	// арендатор, заведённый строкой в таблице БД, обязан быть виден наравне с
 	// записанным в [[tenant]] (FR-50).
-	tenants, closeTenants, err := loadTenants(ctx, cfg, readOnly)
+	tenants, closeTenants, err := loadTenants(ctx, cfg, readOnly, logger)
 	if err != nil {
 		return err
 	}
-	defer closeTenants(logger)
+	defer closeTenants()
 
 	target, err := o.target(tenants)
 	if err != nil {
@@ -186,12 +186,12 @@ func (o InspectOptions) open(ctx context.Context, cfg config.Config, logger *slo
 	// столько же, сколько сама команда.
 	deps := driverDeps{Limits: cfg.Limits, Metrics: stats.NewMetrics(), Logger: logger, ReadOnly: true}
 
-	if len(o.Channel) > 0 || o.Processes {
+	if o.Channel != "" || o.Processes {
 		if drivers.presence, err = build(ctx, "presence", presenceFactories, cfg.Presence, deps); err != nil {
 			return inspectDrivers{}, err
 		}
 	}
-	if len(o.Channel) > 0 {
+	if o.Channel != "" {
 		if drivers.store, err = build(ctx, "store", storeFactories, cfg.Store, deps); err != nil {
 			drivers.close(logger)
 			return inspectDrivers{}, err

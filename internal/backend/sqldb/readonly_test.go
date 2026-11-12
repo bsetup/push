@@ -70,7 +70,7 @@ func TestReadOnlyPresenceReadsWithoutChangingAnything(t *testing.T) {
 
 	assert.Equalf(t, []bool{true}, online, "метка сервера видна")
 	assert.Emptyf(t, live, "протухшая запись процесса не выдаётся")
-	assert.Errorf(t, touchErr, "запись через присутствие на чтение невозможна")
+	require.Errorf(t, touchErr, "запись через присутствие на чтение невозможна")
 	assert.Equalf(t, before, dirListing(t, dir), "чтение не оставляет рядом с базой новых файлов")
 	assert.NotContainsf(t, logged.String(), "не вычищены",
 		"чтение не пытается вычищать мёртвых и не пишет об этом ошибок: %s", logged.String())

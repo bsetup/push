@@ -4,7 +4,6 @@ package sqldb
 
 import (
 	"database/sql"
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -48,7 +47,7 @@ func TestTenantSourceResolvesLikeConfigSource(t *testing.T) {
 					Enabled:  true,
 					Limits:   limits,
 				}}),
-				tenant.NewSQLSource(db.DB, limits),
+				tenant.NewSQLSource(db.DB, limits, nil),
 			)
 			require.NoErrorf(t, registry.Reload(t.Context()), "загрузка арендаторов из конфига и таблицы обязана пройти")
 
@@ -96,7 +95,7 @@ func TestTenantsDifferingByCaseAreDistinctInTenantTable(t *testing.T) {
 				}
 			}
 
-			registry := tenant.NewRegistry(tenant.Default{Algo: "sha1"}, tenant.NewSQLSource(db.DB, config.Limits{}))
+			registry := tenant.NewRegistry(tenant.Default{Algo: "sha1"}, tenant.NewSQLSource(db.DB, config.Limits{}, nil))
 			require.NoErrorf(t, registry.Reload(t.Context()), "загрузка арендаторов из таблицы обязана пройти")
 			st := newTestStore(t, driver, dsn, storetest.Options{})
 			ref := channel.Ref{Private: mustChannelID(t, "aa000000000000000000000000000001")}
@@ -148,10 +147,10 @@ func TestTenantSourceFailsLoudlyWithoutTable(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, db.Close()) })
 
-			loaded, srcErr := tenant.NewSQLSource(db.DB, config.Limits{}).Load(t.Context())
+			loaded, srcErr := tenant.NewSQLSource(db.DB, config.Limits{}, nil).Load(t.Context())
 			require.Errorf(t, srcErr, "без таблицы арендаторов источник обязан отказать")
 			assert.Nilf(t, loaded, "при ошибке список обязан быть пустым")
-			assert.Falsef(t, errors.Is(srcErr, sql.ErrNoRows),
+			assert.NotErrorIsf(t, srcErr, sql.ErrNoRows,
 				"отсутствие таблицы — не отсутствие строк: %v", srcErr)
 		})
 	}

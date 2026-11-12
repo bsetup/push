@@ -52,7 +52,12 @@ func (s *perKeyStore) gateBetweenKeys() (held <-chan struct{}, release func()) {
 	return entered, sync.OnceFunc(func() { close(hold) })
 }
 
-func (s *perKeyStore) Since(_ context.Context, _ string, refs []channel.Ref, cursor protocol.MessageID) ([]*pb.OutgoingMessage, error) {
+func (s *perKeyStore) Since(
+	_ context.Context,
+	_ string,
+	refs []channel.Ref,
+	cursor protocol.MessageID,
+) ([]*pb.OutgoingMessage, error) {
 	s.mu.Lock()
 	hold, entered := s.hold, s.entered
 	s.hold, s.entered = nil, nil
@@ -63,7 +68,7 @@ func (s *perKeyStore) Since(_ context.Context, _ string, refs []channel.Ref, cur
 			close(entered)
 			<-hold
 		}
-		out = append(out, s.since([]channel.Ref{r}, cursor)...)
+		out = append(out, s.sinceInHistory([]channel.Ref{r}, cursor)...)
 	}
 	slices.SortFunc(out, func(a, b *pb.OutgoingMessage) int { return bytes.Compare(a.GetId(), b.GetId()) })
 	return out, nil
@@ -160,7 +165,7 @@ func (r *partitionRig) longPoll(t *testing.T, sub *Subscription) (bodies []strin
 	bodies = bodiesOf(sub.Backlog)
 	next, err := protocol.MessageIDFromBytes(sub.Backlog[len(sub.Backlog)-1].GetId())
 	require.NoErrorf(t, err, "mid последнего события обязан разбираться")
-	return append(bodies, bodiesOf(r.store.since(r.refs, next))...), next
+	return append(bodies, bodiesOf(r.store.sinceInHistory(r.refs, next))...), next
 }
 
 // Ф-К1, межключевой вариант: m легло в историю раньше, чем выборка дочитала
@@ -286,9 +291,12 @@ func TestLastIDWaitsForPartitionSeenInRead(t *testing.T) {
 			id  protocol.MessageID
 			err error
 		}
+		// Арендатор резолвится в горутине теста: require внутри testTenant
+		// из чужой горутины тест не останавливает (FailNow).
+		tn := testTenant(t)
 		done := make(chan read, 1)
 		go func() {
-			id, err := r.core.LastID(context.Background(), testTenant(t), r.refs)
+			id, err := r.core.LastID(context.Background(), tn, r.refs)
 			done <- read{id, err}
 		}()
 
@@ -322,7 +330,14 @@ func TestLastIDLeavingWhileWaitingForPartitionIsCode4011(t *testing.T) {
 	id, err := r.core.LastID(ctx, testTenant(t), r.refs)
 
 	code, ok := protocol.CodeOf(err)
-	assert.Truef(t, ok && code == protocol.CodeCouldNotGetLastMessages, "код отказа — 4011, получено %d (%t): %v", code, ok, err)
+	assert.Truef(
+		t,
+		ok && code == protocol.CodeCouldNotGetLastMessages,
+		"код отказа — 4011, получено %d (%t): %v",
+		code,
+		ok,
+		err,
+	)
 	read, rerr := r.store.LastID(context.Background(), testTenant(t).ID, r.refs)
 	require.NoError(t, rerr)
 	assert.Equalf(t, read, id, "вместе с отказом ожидания возвращается прочитанный mid")

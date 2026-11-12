@@ -33,6 +33,10 @@ const (
 	InputNoPublicChannel = "no_public_channel"
 	// InputCursor — курсор mid не разобран: подписка обслуживается без него.
 	InputCursor = "cursor"
+	// InputBodyTooLarge — тело запроса больше max_payload: 413.
+	InputBodyTooLarge = "body_too_large"
+	// InputBodyTimeout — тело не дочитано за read_body_timeout: 408.
+	InputBodyTimeout = "body_timeout"
 )
 
 // Metrics — наблюдаемость транспорта глазами транспорта. Отдельный интерфейс от
@@ -73,6 +77,20 @@ type Metrics interface {
 	// ClientInputRejected считает вход клиента, отвергнутый с прореженной
 	// записью в журнале, по причине — одному из значений Input*.
 	ClientInputRejected(reason string)
+
+	// PongSkipped считает pong WebSocket, не продливший метки присутствия:
+	// незапрошенный и раньше срока продления (ADR-0055). Это не отказ —
+	// RFC 6455 такие pong допускает, — поэтому записи в журнале нет.
+	PongSkipped()
+
+	// ConnectionRefused считает подписку, отвергнутую пределом соединений
+	// (4029), по пределу — LimitProcess или LimitAddr (ADR-0056).
+	ConnectionRefused(limit string)
+
+	// RateLimited считает запрос или кадр команды WebSocket, отвергнутый
+	// ограничителем частоты (4029), по классу маршрута — "pub" или "sub",
+	// строке push.RateClass (ADR-0018, ADR-0058).
+	RateLimited(class string)
 }
 
 // nopMetrics — метрики, которых нет: транспорт собирается и без них, а
@@ -88,3 +106,6 @@ func (nopMetrics) RequestUnparsable(string)       {}
 func (nopMetrics) WebSocketFailed(string)         {}
 func (nopMetrics) PublicationRefused(string, int) {}
 func (nopMetrics) ClientInputRejected(string)     {}
+func (nopMetrics) PongSkipped()                   {}
+func (nopMetrics) ConnectionRefused(string)       {}
+func (nopMetrics) RateLimited(string)             {}

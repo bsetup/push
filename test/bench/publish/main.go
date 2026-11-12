@@ -81,7 +81,7 @@ func main() {
 			defer wg.Done()
 			cl := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 1}}
 			for i := 0; time.Now().Before(deadline); i++ {
-				req, err := http.NewRequest(http.MethodPost,
+				req, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
 					*base+"/bitrix/pub/?CHANNEL_ID="+channelOf((g*7919+i)%channels),
 					strings.NewReader(`{"module_id":"x","command":"y","params":{}}`))
 				if err != nil {
@@ -125,7 +125,8 @@ func channelOf(i int) string { return fmt.Sprintf("%032x", i+1) }
 func subscribe(base, key, ch string, got *counter) *websocket.Conn {
 	mac := hmac.New(sha1.New, []byte(key))
 	mac.Write([]byte(ch))
-	url := "ws" + strings.TrimPrefix(base, "http") + "/bitrix/subws/?CHANNEL_ID=" + ch + "." + hex.EncodeToString(mac.Sum(nil))
+	url := "ws" + strings.TrimPrefix(base, "http") + "/bitrix/subws/?CHANNEL_ID=" + ch + "." +
+		hex.EncodeToString(mac.Sum(nil))
 	conn, resp, err := websocket.Dial(context.Background(), url, nil)
 	if err != nil {
 		log.Fatalf("подключение WebSocket: %v", err)

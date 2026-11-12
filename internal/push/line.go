@@ -32,6 +32,7 @@ const (
 	// хранилище медленнее потока публикаций. Ключей конфигурации у предела
 	// нет — по той же причине, что у буфера писателя (ADR-0005): значение — это
 	// компромисс памяти и терпимости к всплеску, а не настройка эксплуатанта.
+	// Недоверенным издателям доступна половина предела (queueRoom, ADR-0054).
 	defaultQueueMessages = 10_000
 	defaultQueueBytes    = 64 << 20
 
@@ -45,7 +46,8 @@ const (
 	partBytes    = 8 << 20
 )
 
-// ErrQueueFull — очередь публикаций арендатора полна: публикация отвергнута до
+// ErrQueueFull — очередь публикаций арендатора полна для источника публикации
+// (у недоверенного — половина предела, ADR-0054): публикация отвергнута до
 // выдачи mid. Прикладного кода у отказа нет — таблица кодов принадлежит
 // контракту и новых значений не приобретает, — поэтому издатель с ответом
 // получает 500, остальные — запись в журнале и метрику.
@@ -137,18 +139,20 @@ func (c *Core) lineOf(tenantID string) *line {
 	return l
 }
 
-// enqueue ставит группу в конвейер арендатора. Предел очереди не мешает
-// группе, пришедшей в пустую очередь, — иначе батч крупнее предела не
-// публиковался бы никогда; limited = false снимает предел совсем — так встаёт
-// SERVER_RESTART, которому отказывать нельзя.
-func (c *Core) enqueue(tenantID string, g *group, limited bool) error {
+// enqueue ставит группу источника trust в конвейер арендатора: в пределах
+// queueRoom. Предел очереди не мешает группе, пришедшей в пустую очередь, —
+// иначе батч крупнее предела не публиковался бы никогда; limited = false
+// снимает предел совсем — так встаёт SERVER_RESTART, которому отказывать
+// нельзя.
+func (c *Core) enqueue(tenantID string, g *group, trust Trust, limited bool) error {
 	l := c.lineOf(tenantID)
+	messages, bytes := c.queueRoom(trust)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if limited && l.msgs > 0 &&
-		(l.msgs+len(g.drafts) > c.queueMessages || l.bytes+g.bytes > c.queueBytes) {
-		return fmt.Errorf("%w: арендатор %q, в очереди сообщений %d и байт %d",
-			ErrQueueFull, tenantID, l.msgs, l.bytes)
+		(l.msgs+len(g.drafts) > messages || l.bytes+g.bytes > bytes) {
+		return fmt.Errorf("%w: арендатор %q, источник %s, в очереди сообщений %d и байт %d при доступных ему %d и %d",
+			ErrQueueFull, tenantID, trust, l.msgs, l.bytes, messages, bytes)
 	}
 	l.queue = append(l.queue, g)
 	l.msgs += len(g.drafts)
@@ -162,12 +166,30 @@ func (c *Core) enqueue(tenantID string, g *group, limited bool) error {
 	return nil
 }
 
+// queueRoom — сколько очереди арендатора доступно группе источника trust,
+// считая уже стоящие в ней группы любого источника (ADR-0054): доверенному —
+// весь предел, недоверенному — половина. Порог один на всю очередь, а не
+// своя доля у класса: недоверенная группа встаёт, только пока очередь вместе
+// с ней не выше половины, поэтому недоверенных в очереди никогда не больше
+// половины — кроме группы, вставшей в пустую очередь (enqueue пускает её при
+// любом размере), — а портал на /pub/ находит вторую половину свободной от
+// них, сколько бы ни публиковали браузеры (СК-20).
+func (c *Core) queueRoom(trust Trust) (messages, bytes int) {
+	if trust == Trusted {
+		return c.queueMessages, c.queueBytes
+	}
+	return c.queueMessages / 2, c.queueBytes / 2
+}
+
 // drive — горутина конвейера: исполняет партии по одной, пока очередь не
 // опустеет.
 func (c *Core) drive(l *line) {
 	for {
 		l.mu.Lock()
 		if len(l.queue) == 0 {
+			// Массив, выросший под всплеск, отпускается вместе с горутиной:
+			// пустой подсрез держал бы его у затихшего арендатора навсегда.
+			l.queue = nil
 			l.busy = false
 			close(l.idle)
 			l.mu.Unlock()

@@ -11,7 +11,8 @@ import (
 // Тело запроса читается в срок server.read_body_timeout (П3-07). Срок
 // http.Server.ReadTimeout для этого не годится: он действует на всё
 // соединение и обрывал бы и долгие опросы, и WebSocket, — поэтому срок
-// ставится обработчиком на время чтения тела. Снимает его сам net/http:
+// ставится на время чтения тела: роутером всякому запросу с телом (boundBody)
+// и обработчиком перед чтением. Снимает его сам net/http:
 // дочитав тело до конца, он начинает фоновое чтение соединения и сбрасывает
 // срок чтения (connReader.startBackgroundRead), — и ответ, который ждёт
 // исполнения батча дольше срока, не обрывается (TestReadDeadlineIsClearedAfterBody).
@@ -20,11 +21,31 @@ import (
 // не присылает вовсе.
 var errBodyTimeout = errors.New("тело запроса не дочитано в отведённый срок")
 
+// boundBody ставит срок чтения тела запросу, у которого тело есть, ещё до
+// маршрута. Тело, которого обработчик не читает, — отказ, ясный до тела, ответ
+// мимо маршрутов, отказ апгрейду до 101, — net/http дочитывает сам перед
+// отправкой ответа (до 256 КиБ), и без срока недосланное тело держало бы
+// ответ, соединение и его горутину, пока клиент не уйдёт. Со сроком
+// дочитывание обрывается, ответ уходит и соединение закрывается. В
+// WebSocket-сессию срок не переходит: перехват соединения снимает сроки
+// сокета (Hijack). Запросу без тела срок не ставится:
+// net/http уже начал фоновое чтение соединения, и срок оборвал бы его —
+// отменой контекста запроса, которую обработчик принял бы за уход клиента.
+func boundBody(w http.ResponseWriter, r *http.Request, timeout time.Duration) {
+	if r.ContentLength == 0 {
+		return
+	}
+	// Срока не ставит только ответ без соединения (рекордер тестов, HTTP/2,
+	// которого слушатель не включает): тогда тело читается без срока.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(timeout))
+}
+
 // drain вычитывает и выбрасывает до n байт тела в срок
 // server.read_body_timeout — тело, которое уже решено отвергнуть 413. Исход
 // чтения не важен: решение принято по объявленной длине, а клиент, не
 // дославший тела в срок, получит тот же 413.
 func (s *Server) drain(w http.ResponseWriter, r *http.Request, n int64) {
+	// Отказ установки срока — как у boundBody.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.bodyTimeout))
 	_, _ = io.CopyN(io.Discard, r.Body, n)
 }
@@ -33,6 +54,7 @@ func (s *Server) drain(w http.ResponseWriter, r *http.Request, n int64) {
 // Предел размера стоит раньше — его ставит обвязка (MaxBytesReader, FR-20).
 // Ответ без срока чтения (рекордер тестов) читает тело без срока.
 func (s *Server) readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	// Отказ установки срока — как у boundBody.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.bodyTimeout))
 	body, err := io.ReadAll(r.Body)
 	var tooLarge *http.MaxBytesError

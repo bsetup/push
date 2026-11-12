@@ -69,10 +69,16 @@ func Run(t *testing.T, newStore Factory) {
 	t.Run("Commit выдаёт партии mid подряд", func(t *testing.T) { testCommitIssuesConsecutiveIDs(t, newStore) })
 	t.Run("Commit считает счётчик отдельно по арендаторам", func(t *testing.T) { testCommitCountsPerTenant(t, newStore) })
 	t.Run("Commit переживает перевод часов назад и очистку", func(t *testing.T) { testCommitResilient(t, newStore) })
-	t.Run("Commit после очистки в ту же секунду не даёт меньшего mid", func(t *testing.T) { testCommitAfterWipeInSameSecond(t, newStore) })
+	t.Run(
+		"Commit после очистки в ту же секунду не даёт меньшего mid",
+		func(t *testing.T) { testCommitAfterWipeInSameSecond(t, newStore) },
+	)
 	t.Run("Commit атомарен под конкурентной нагрузкой", func(t *testing.T) { testCommitConcurrent(t, newStore) })
 	t.Run("Commit виден читателю только целиком", func(t *testing.T) { testCommitIsVisibleAsWhole(t, newStore) })
-	t.Run("Commit с отказом посреди партии не оставляет ни mid, ни строки", func(t *testing.T) { testCommitFailureLeavesNothing(t, newStore) })
+	t.Run(
+		"Commit с отказом посреди партии не оставляет ни mid, ни строки",
+		func(t *testing.T) { testCommitFailureLeavesNothing(t, newStore) },
+	)
 	t.Run("Commit партии 100 сообщений по 100 получателям", func(t *testing.T) { testCommitLargePartition(t, newStore) })
 	t.Run("Commit не хранит эфемерное сообщение", func(t *testing.T) { testCommitEphemeral(t, newStore) })
 	t.Run("Commit ограничивает expiry потолком message_ttl", func(t *testing.T) { testCommitClampsExpiry(t, newStore) })
@@ -81,7 +87,10 @@ func Run(t *testing.T, newStore Factory) {
 	t.Run("Since отдаёт накопленное строго после курсора", func(t *testing.T) { testSinceAfterCursor(t, newStore) })
 	t.Run("Since отсекает историю по 100 на ключ и 200 суммарно", func(t *testing.T) { testSinceLimits(t, newStore) })
 	t.Run("Since различает приватное и публичное пространства", func(t *testing.T) { testSinceNamespaces(t, newStore) })
-	t.Run("Since не дедуплицирует сообщение по нескольким ключам", func(t *testing.T) { testSinceKeepsDuplicatesAcrossKeys(t, newStore) })
+	t.Run(
+		"Since не дедуплицирует сообщение по нескольким ключам",
+		func(t *testing.T) { testSinceKeepsDuplicatesAcrossKeys(t, newStore) },
+	)
 	t.Run("Since не видит записи чужого арендатора", func(t *testing.T) { testTenantIsolation(t, newStore) })
 	t.Run("LastID отдаёт максимум по всем ключам", func(t *testing.T) { testLastID(t, newStore) })
 

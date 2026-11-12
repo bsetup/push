@@ -21,7 +21,7 @@ func TestIssueRangeGivesConsecutiveIDsOfOneSecond(t *testing.T) {
 	require.NoErrorf(t, err, "партия в пределах счётчика обязана выдаваться")
 	require.Lenf(t, ids, 3, "партия из трёх получает три mid")
 	for i, id := range ids {
-		assert.Equalf(t, uint64(41+i), id.Counter(), "счётчик %d-го mid партии", i) //nolint:gosec // индекс среза
+		assert.Equalf(t, uint64(41+i), id.Counter(), "счётчик %d-го mid партии", i)
 		assert.Equalf(t, issueSecond, id.Created().Unix(), "вся партия — в одной секунде: %s", id)
 	}
 	assert.Negativef(t, ids[0].Compare(ids[2]), "mid партии растут в её порядке: %s, %s", ids[0], ids[2])
@@ -45,7 +45,7 @@ func TestIssueRangeRefusesCounterBeyondSixteenDigits(t *testing.T) {
 func TestIssueRangeRefusesCorruptedCounter(t *testing.T) {
 	for _, first := range []int64{0, -5} {
 		_, err := IssueRange(issueSecond, first, 1)
-		assert.ErrorIsf(t, err, ErrCounterCorrupted, "первое значение %d — испорченный счётчик: %v", first, err)
+		require.ErrorIsf(t, err, ErrCounterCorrupted, "первое значение %d — испорченный счётчик: %v", first, err)
 	}
 	_, err := IssueRange(issueSecond, 1, 0)
 	assert.Errorf(t, err, "пустая партия mid не получает")
@@ -65,7 +65,7 @@ func TestEncodeIssuedCarriesIDAndSecondsOfMid(t *testing.T) {
 	var got pb.OutgoingMessage
 	require.NoError(t, proto.Unmarshal(raw, &got))
 	assert.Equalf(t, ids[0].Bytes(), got.GetId(), "id — выданный mid")
-	assert.Equalf(t, uint32(issueSecond), got.GetCreated(), "created — секунды mid") //nolint:gosec // 2026 год в uint32 помещается
+	assert.Equalf(t, uint32(issueSecond), got.GetCreated(), "created — секунды mid")
 	assert.Equalf(t, uint32(3600), got.GetExpiry(), "expiry — переданный, уже ограниченный срок")
 	assert.Equalf(t, `{"n":1}`, got.GetBody(), "тело — как есть")
 	assert.Equalf(t, pb.SenderType_BACKEND, got.GetSender().GetType(), "отправитель — как есть")

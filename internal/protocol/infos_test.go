@@ -80,3 +80,22 @@ func TestChannelInfosEmptyIsEmptyArray(t *testing.T) {
 	require.Equalf(t, `{"infos":[]}`, EncodeChannelInfos(nil),
 		"пустая выборка обязана быть пустым массивом, а не null")
 }
+
+// Ответ GET /pub/ собирается одним выделением: до ста каналов на запрос
+// (max_channels_per_request), и рост буфера удвоением с отдельной строкой hex
+// на каждый канал давал на сотне каналов тринадцать выделений и вчетверо
+// больше памяти, чем сам ответ (СК-202).
+func TestChannelInfosAllocateTheBodyOnce(t *testing.T) {
+	channels := make([]*pb.ChannelStats, 100)
+	for i := range channels {
+		channels[i] = statsOf(t, privOne, true, true)
+	}
+	want := EncodeChannelInfos(channels)
+
+	var got string
+	allocs := testing.AllocsPerRun(20, func() { got = EncodeChannelInfos(channels) })
+
+	require.Equalf(t, want, got, "ответ не зависит от числа прогонов")
+	require.InDeltaf(t, 1.0, allocs, 0, "ответ о %d каналах (%d байт) обязан собираться одним выделением, выделений %.0f",
+		len(channels), len(got), allocs)
+}

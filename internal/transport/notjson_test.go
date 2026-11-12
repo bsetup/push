@@ -47,10 +47,12 @@ func TestRefusedBatchLeavesNoNotJSONWarning(t *testing.T) {
 
 	t.Run("/rest/", func(t *testing.T) {
 		h := newFullHarness(t)
-		resp := h.do(postProto(t, restTarget(channelPair(t, chanPrivate, chanPublic)), notJSONMessages(messages, unsigned(t))))
+		resp := h.do(
+			postProto(t, restTarget(channelPair(t, chanPrivate, chanPublic)), notJSONMessages(messages, unsigned(t))),
+		)
 		assert.Equalf(t, protocol.CodeInvalidChannelSignature.StatusText(), body(t, resp),
 			"батч с неподписанным получателем обязан отвергаться 4021")
-		assert.Zerof(t, len(notJSONRecords(h)),
+		assert.Emptyf(t, notJSONRecords(h),
 			"отвергнутый батч не публикуется, и предупреждать о его телах нечего: записей FR-23 %d на %d сообщений",
 			len(notJSONRecords(h)), messages)
 	})
@@ -64,7 +66,7 @@ func TestRefusedBatchLeavesNoNotJSONWarning(t *testing.T) {
 		_, _, err := read(t, c)
 		assert.Equalf(t, websocket.StatusCode(protocol.CodeInvalidChannelSignature), websocket.CloseStatus(err),
 			"батч с неподписанным получателем обязан закрывать соединение кодом 4021: %v", err)
-		assert.Zerof(t, len(notJSONRecords(h.harness)),
+		assert.Emptyf(t, notJSONRecords(h.harness),
 			"отвергнутый батч не публикуется, и предупреждать о его телах нечего: записей FR-23 %d на %d сообщений",
 			len(notJSONRecords(h.harness)), messages)
 	})
@@ -73,22 +75,27 @@ func TestRefusedBatchLeavesNoNotJSONWarning(t *testing.T) {
 // Принятые сообщения с телом не JSON предупреждают о себе прореженно: одна
 // запись на батч с их числом, и повторы по арендатору в окне только
 // считаются (logrepeat). Публикация портала, шлющего не JSON потоком, иначе
-// писала бы строку журнала на каждое сообщение.
+// писала бы строку журнала на каждое сообщение. Принимает такие сообщения
+// только доверенный /pub/: недоверенному они отвергаются кодом 4013 (ADR-0057).
 func TestNotJSONWarningIsThinnedPerTenant(t *testing.T) {
 	h := newFullHarness(t)
-	target := restTarget(channelPair(t, chanPrivate, chanPublic))
 
-	resp := h.do(postProto(t, target, notJSONMessages(20, publicReceiver(t, chanPublic))))
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "батч с подписанным получателем обязан приниматься")
+	resp := h.do(postProto(t, binaryPublishTarget(), notJSONMessages(20, privateReceiver(t, chanPrivate))))
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "бинарная публикация доверенного источника обязана приниматься")
 	require.NoError(t, resp.Body.Close())
 
 	records := notJSONRecords(h)
-	require.Lenf(t, records, 1, "батч из двадцати сообщений не JSON — одна запись, а не по записи на сообщение: записей %d",
-		len(records))
+	require.Lenf(
+		t,
+		records,
+		1,
+		"батч из двадцати сообщений не JSON — одна запись, а не по записи на сообщение: записей %d",
+		len(records),
+	)
 	assert.EqualValuesf(t, 20, records[0]["messages"], "запись называет число сообщений батча: %v", records[0])
 	assert.NotEmptyf(t, records[0]["request_id"], "запись пишется при публикации, с request_id: %v", records[0])
 
-	resp = h.do(postProto(t, target, notJSONMessages(3, publicReceiver(t, chanPublic))))
+	resp = h.do(postProto(t, binaryPublishTarget(), notJSONMessages(3, privateReceiver(t, chanPrivate))))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "второй батч обязан приниматься")
 	require.NoError(t, resp.Body.Close())
 	r := post(t, publishTarget(chanPrivate), "и текстовая публикация")
@@ -96,7 +103,7 @@ func TestNotJSONWarningIsThinnedPerTenant(t *testing.T) {
 	require.NoError(t, h.do(r).Body.Close())
 
 	assert.Lenf(t, notJSONRecords(h), 1,
-		"повторы арендатора в окне прореживаются — и с /rest/, и с текстовой /pub/: записей %d", len(notJSONRecords(h)))
+		"повторы арендатора в окне прореживаются — и с бинарной, и с текстовой /pub/: записей %d", len(notJSONRecords(h)))
 }
 
 // Текстовая публикация, которую ядро не приняло, — с неразобранным CHANNEL_ID
@@ -113,6 +120,6 @@ func TestRefusedTextPublicationLeavesNoNotJSONWarning(t *testing.T) {
 
 	_, refused := h.logs.find(refusedRecord)
 	require.Truef(t, refused, "публикация с неразобранным CHANNEL_ID обязана отказывать с записью, лог: %v", h.logs.all())
-	assert.Zerof(t, len(notJSONRecords(h)),
+	assert.Emptyf(t, notJSONRecords(h),
 		"непринятая текстовая публикация не оставляет записи FR-23, а оставила %d", len(notJSONRecords(h)))
 }

@@ -145,14 +145,14 @@ func TestCounterOverflowFailsWithoutTouchingOtherTenant(t *testing.T) {
 				{Message: &pb.OutgoingMessage{Body: "a", Expiry: 3600}, Rcpt: []channel.Ref{ref}},
 				{Message: &pb.OutgoingMessage{Body: "b", Expiry: 3600}, Rcpt: []channel.Ref{ref}},
 			})
-			assert.Errorf(t, err, "партия, не помещающаяся в остаток счётчика, обязана отказывать")
+			require.Errorf(t, err, "партия, не помещающаяся в остаток счётчика, обязана отказывать")
 			last, err := storestress.Publish(t.Context(), st, "portal", "последнее", 3600, ref)
 			require.NoErrorf(t, err, "последнее допустимое значение счётчика обязано выдаваться")
 			assert.Equalf(t, uint64(9999999999999999), last.Counter(), "предельное значение — шестнадцать девяток")
 			_, err = storestress.Publish(t.Context(), st, "portal", "за пределом", 3600, ref)
-			assert.Errorf(t, err, "выдача за пределом обязана отказывать")
+			require.Errorf(t, err, "выдача за пределом обязана отказывать")
 			_, err = storestress.Publish(t.Context(), st, "portal", "снова", 3600, ref)
-			assert.Errorf(t, err, "отказ за пределом обязан повторяться, а не откатывать счётчик")
+			require.Errorf(t, err, "отказ за пределом обязан повторяться, а не откатывать счётчик")
 			_, err = storestress.Publish(t.Context(), st, "other", "сосед", 3600, ref)
 			assert.NoErrorf(t, err, "исчерпанный счётчик одного арендатора не задевает другого")
 		})
@@ -178,7 +178,13 @@ func TestLargeAndMultibyteBodiesRoundTrip(t *testing.T) {
 				got, err := st.Since(t.Context(), "portal", []channel.Ref{ref}, protocol.MessageID{})
 				require.NoErrorf(t, err, "%s: история обязана читаться", name)
 				require.Lenf(t, got, 1, "%s: в истории канала ровно одно сообщение", name)
-				assert.Truef(t, got[0].GetBody() == body, "%s: тело обязано вернуться без изменений", name)
+				// Тела до 8 МиБ: Equalf при расхождении напечатал бы обе стороны целиком.
+				assert.Truef( //nolint:testifylint // compares: тела в мегабайты, см. строку выше
+					t,
+					got[0].GetBody() == body,
+					"%s: тело обязано вернуться без изменений",
+					name,
+				)
 			}
 		})
 	}
@@ -310,7 +316,12 @@ func TestNewerSchemaIsRefusedAtStartup(t *testing.T) {
 		t.Run(driver, func(t *testing.T) {
 			dsn := fresh(t)
 			st := openStress(t, driver, dsn, nil)
-			_, err := st.db.ExecContext(t.Context(), st.d.bind(`UPDATE schema_version SET version = ? WHERE component = ?`), 99, "store")
+			_, err := st.db.ExecContext(
+				t.Context(),
+				st.d.bind(`UPDATE schema_version SET version = ? WHERE component = ?`),
+				99,
+				"store",
+			)
 			require.NoErrorf(t, err, "версия схемы обязана записываться")
 
 			_, err = NewStore(t.Context(), StoreOptions{Driver: driver, DSN: dsn})
@@ -425,18 +436,9 @@ func TestCollectGarbageDoesNotBlockPublishers(t *testing.T) {
 				}
 				go func() { results <- storestress.Probe(probe, "portal", stop, ref) }()
 			}
-			blocked := make(chan int, 1)
+			blocked := make(chan sampled, 1)
 			go func() {
-				worst := 0
-				for {
-					worst = max(worst, locks.blockedByGC(t, db, app))
-					select {
-					case <-stop:
-						blocked <- worst
-						return
-					case <-time.After(5 * time.Millisecond): // выборка, а не ожидание события
-					}
-				}
+				blocked <- sample(stop, 5*time.Millisecond, func() (int, error) { return locks.blockedByGC(db, app) })
 			}()
 			gcStart := time.Now()
 			removed, err := st.CollectGarbage(context.Background())
@@ -452,7 +454,9 @@ func TestCollectGarbageDoesNotBlockPublishers(t *testing.T) {
 			t.Logf("%s: сборка мусора %s, худшая публикация %s", driver, gcTook, worst)
 			require.NoErrorf(t, err, "сборка мусора обязана проходить")
 			assert.Equalf(t, n/2, removed, "сборщик обязан удалить ровно протухшую половину истории")
-			assert.Zerof(t, <-blocked, "%s: публикации ждали блокировок сборщика мусора", driver)
+			waits := <-blocked
+			require.NoErrorf(t, waits.err, "%s: ожидания блокировок обязаны читаться", driver)
+			assert.Zerof(t, waits.worst, "%s: публикации ждали блокировок сборщика мусора", driver)
 		})
 	}
 }
@@ -474,7 +478,7 @@ func bulkFill(t *testing.T, st *Store, tenant string, n, channels int, t0 time.T
 			if i >= n/2 {
 				created = t0.Add(20 * time.Hour)
 			}
-			id, err := protocol.NewMessageID(created, uint64(i+1)) //nolint:gosec // G115: i неотрицателен
+			id, err := protocol.NewMessageID(created, uint64(i+1))
 			require.NoErrorf(t, err, "mid заполнения обязан собираться")
 			if i > start {
 				mq.WriteString(",")
@@ -567,19 +571,8 @@ func TestLockedCounterNeitherPilesServerConnectionsNorOutlivesOpTimeout(t *testi
 			unlock := lockCounterRow(t, driver, probe, "hot")
 
 			stop := make(chan struct{})
-			peak := make(chan int, 1)
-			go func() {
-				worst := 0
-				for {
-					worst = max(worst, probe.count(t))
-					select {
-					case <-stop:
-						peak <- worst
-						return
-					case <-time.After(20 * time.Millisecond): // выборка, а не ожидание события
-					}
-				}
-			}()
+			peak := make(chan sampled, 1)
+			go func() { peak <- sample(stop, 20*time.Millisecond, probe.count) }()
 
 			var (
 				failed  atomic.Int64
@@ -612,13 +605,28 @@ func TestLockedCounterNeitherPilesServerConnectionsNorOutlivesOpTimeout(t *testi
 				wg.Wait()
 			}
 			close(stop)
-			worst := <-peak
+			sampledPeak := <-peak
+			require.NoErrorf(t, sampledPeak.err, "%s: число соединений на сервере обязано читаться", driver)
+			worst := sampledPeak.worst
 			t.Logf("%s: отказов %d, самый долгий %s, соединений на сервере в пике %d",
 				driver, failed.Load(), time.Duration(slowest.Load()), worst)
 
-			assert.Equalf(t, int64(200), failed.Load(), "%s: при заблокированной строке счётчика выдача обязана отказывать", driver)
-			assert.LessOrEqualf(t, time.Duration(slowest.Load()), opTimeout+500*time.Millisecond,
-				"%s: отказ обязан приходить за op_timeout = %s, самый долгий — %s", driver, opTimeout, time.Duration(slowest.Load()))
+			assert.Equalf(
+				t,
+				int64(200),
+				failed.Load(),
+				"%s: при заблокированной строке счётчика выдача обязана отказывать",
+				driver,
+			)
+			assert.LessOrEqualf(
+				t,
+				time.Duration(slowest.Load()),
+				opTimeout+500*time.Millisecond,
+				"%s: отказ обязан приходить за op_timeout = %s, самый долгий — %s",
+				driver,
+				opTimeout,
+				time.Duration(slowest.Load()),
+			)
 			if driver == DriverPostgres {
 				// Отмена по сроку уходит на сервер запросом отмены: серверный
 				// процесс бросает ожидание вместе с клиентом, и соединение
@@ -635,7 +643,13 @@ func TestLockedCounterNeitherPilesServerConnectionsNorOutlivesOpTimeout(t *testi
 				// 150 соединений и 50 секунд).
 				assert.LessOrEqualf(t, worst, 2*maxConns,
 					"%s: соединений процесса на сервере СУБД стало %d при max_open_conns = %d", driver, worst, maxConns)
-				assert.Eventuallyf(t, func() bool { return probe.count(t) <= maxConns }, opTimeout, 50*time.Millisecond,
+				assert.EventuallyWithTf(t, func(c *assert.CollectT) {
+					n, err := probe.count()
+					if !assert.NoErrorf(c, err, "число соединений на сервере обязано читаться") {
+						return
+					}
+					assert.LessOrEqualf(c, n, maxConns, "соединений процесса на сервере СУБД")
+				}, opTimeout, 50*time.Millisecond,
 					"%s: висящие серверные потоки обязаны уходить за срок ожидания блокировки", driver)
 			}
 			unlock()
@@ -666,7 +680,7 @@ func TestLockWaitEndsWithServerErrorBeforeOpTimeout(t *testing.T) {
 			elapsed := time.Since(start)
 
 			require.Errorf(t, err, "%s: выдача на заблокированной строке обязана отказывать", driver)
-			assert.Falsef(t, errors.Is(err, context.DeadlineExceeded),
+			require.NotErrorIsf(t, err, context.DeadlineExceeded,
 				"%s: ожидание обязана оборвать СУБД, а не срок операции у клиента: %v", driver, err)
 			var (
 				my *gomysql.MySQLError
@@ -710,20 +724,52 @@ func serverConnections(t *testing.T, driver, dsn string) connProbe {
 		q := u.Query()
 		q.Set("application_name", name)
 		u.RawQuery = q.Encode()
-		return connProbe{driver: driver, dsn: u.String(), admin: openAdmin(t, "pgx", requireEnv(t, postgresDSNEnv)), name: name}
+		return connProbe{
+			driver: driver,
+			dsn:    u.String(),
+			admin:  openAdmin(t, "pgx", requireEnv(t, postgresDSNEnv)),
+			name:   name,
+		}
 	}
 }
 
-func (p connProbe) count(t *testing.T) int {
-	t.Helper()
+// count — соединения хранилища на сервере. Зовут его горутина выборки и
+// условие Eventually, а не горутина теста, поэтому ошибка отдаётся
+// вызывающему, а не останавливает тест (sample).
+func (p connProbe) count() (int, error) {
 	query := `SELECT count(*) FROM pg_stat_activity WHERE application_name = $1`
 	if p.driver == DriverMySQL {
 		query = `SELECT count(*) FROM information_schema.PROCESSLIST WHERE DB = ?`
 	}
 	var n int
-	require.NoErrorf(t, p.admin.QueryRowContext(context.Background(), query, p.name).Scan(&n),
-		"число соединений на сервере обязано читаться")
-	return n
+	err := p.admin.QueryRowContext(context.Background(), query, p.name).Scan(&n)
+	return n, err
+}
+
+// sampled — наибольшее значение выборки и первая ошибка чтения.
+type sampled struct {
+	worst int
+	err   error
+}
+
+// sample опрашивает f с паузой every, пока не закрыт stop, и отдаёт
+// наибольшее значение и первую ошибку. Горутина выборки — не горутина теста:
+// require в ней звал бы FailNow, а тот завершил бы горутину, не отправив
+// результата, и тест висел бы на его ожидании.
+func sample(stop <-chan struct{}, every time.Duration, f func() (int, error)) sampled {
+	var s sampled
+	for {
+		n, err := f()
+		if err != nil && s.err == nil {
+			s.err = err
+		}
+		s.worst = max(s.worst, n)
+		select {
+		case <-stop:
+			return s
+		case <-time.After(every): // выборка, а не ожидание события
+		}
+	}
 }
 
 // lockCounterRow держит строку счётчика арендатора заблокированной открытой
@@ -732,7 +778,9 @@ func lockCounterRow(t *testing.T, driver string, p connProbe, tenant string) fun
 	t.Helper()
 	conn, err := p.admin.Conn(t.Context())
 	require.NoErrorf(t, err, "служебное соединение обязано открываться")
-	stmt := "UPDATE `" + p.name + "`.counters SET counter = counter WHERE tenant = ?"
+	// p.name — имя схемы, созданной самим тестом, не ввод; значение арендатора
+	// идёт placeholder'ом.
+	stmt := "UPDATE `" + p.name + "`.counters SET counter = counter WHERE tenant = ?" //nolint:gosec // G202: см. выше
 	if driver != DriverMySQL {
 		u, perr := url.Parse(p.dsn)
 		require.NoErrorf(t, perr, "строка подключения обязана разбираться")
@@ -743,7 +791,7 @@ func lockCounterRow(t *testing.T, driver string, p connProbe, tenant string) fun
 	_, err = tx.ExecContext(t.Context(), stmt, tenant)
 	require.NoErrorf(t, err, "строка счётчика обязана блокироваться")
 	return func() {
-		require.NoError(t, tx.Rollback(), "транзакция удержания обязана откатываться")
-		require.NoError(t, conn.Close(), "служебное соединение обязано закрываться")
+		require.NoErrorf(t, tx.Rollback(), "транзакция удержания обязана откатываться")
+		require.NoErrorf(t, conn.Close(), "служебное соединение обязано закрываться")
 	}
 }

@@ -15,7 +15,10 @@ import (
 func (s *Server) handleServerStats(w http.ResponseWriter, rq *request) error {
 	s.counters.Request(commandServerStats)
 
-	resp, err := s.core.ServerStats(rq.http.Context())
+	// Сбор отменяет уход клиента, но не остановка процесса (workContext).
+	ctx, cancel := workContext(rq.http)
+	defer cancel()
+	resp, err := s.core.ServerStats(ctx)
 	if err != nil {
 		// Недоступный реестр присутствия — отказ сервера, а не запроса: пустой
 		// массив скрыл бы ровно тот случай, ради которого на /server-stat/ и

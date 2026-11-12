@@ -104,7 +104,12 @@ func TestLongPollTimeoutEvictedDuringPartitionAnswers4029(t *testing.T) {
 	resp := <-done
 	require.NoErrorf(t, <-pub, "публикация обязана приниматься")
 
-	assert.Equalf(t, http.StatusTooManyRequests, resp.StatusCode, "вытесненный за ожидание партии опрос отвечает 4029 → 429")
+	assert.Equalf(
+		t,
+		http.StatusTooManyRequests,
+		resp.StatusCode,
+		"вытесненный за ожидание партии опрос отвечает 4029 → 429",
+	)
 	assert.Equalf(t, protocol.CodeTooManyConnections.StatusText(), body(t, resp),
 		"вытесненный за ожидание партии опрос отвечает кодом 4029, а не курсором")
 	assert.Equalf(t, []string{`{"n":0}`}, bodies(frames(t, <-second)), "сообщение дошло до нового соединения пары")
@@ -155,4 +160,39 @@ func TestLongPollOnShutdownBeyondGraceKeepsReadCursor(t *testing.T) {
 	require.NoErrorf(t, err, "последний mid обязан читаться")
 	assert.Equalf(t, read2.String(), resp.Header.Get("Last-Message-Id"),
 		"курсор — прочитанный mid, а не пустой: пустой начал бы клиента с нуля")
+}
+
+// Остановка, пришедшая, пока опрос по таймауту ждёт партию, видимую в чтении
+// курсора, — та же остановка: ответ уходит клиенту, и в нём пришедшее за
+// ожидание сообщение или курсор, а не 4011. Отмена прерывает ожидание партии,
+// и до исправления ветка таймаута отдавала её отказ клиенту как отказ чтения
+// истории — 400 «4011» вместо ответа, ради которого остановка и ждёт опрос.
+func TestLongPollShutdownDuringTimeoutReadIsNot4011(t *testing.T) {
+	r := newTimeoutRig(t, nil)
+	ctx, cancel := context.WithCancelCause(t.Context())
+	done := make(chan *http.Response, 1)
+	go func() { done <- r.h.do(get(t, subscribeTarget(t, chanPrivate)).WithContext(ctx)) }()
+	require.Eventuallyf(t, func() bool { return r.h.core.Hub().Channels() > 0 }, wsWait, time.Millisecond,
+		"опрос обязан припарковаться")
+	read, pub := r.holdPartition(t, 1)
+	<-read // таймаут: курсор прочитан, опрос ждёт партию
+	reread := r.st.watchLastID()
+	cancel(ErrShutdown)
+	var resp *http.Response
+	select {
+	case <-reread:
+		// Курсор перечитан на остановке — партия отпускается, пока её ждут.
+		r.release()
+		resp = <-done
+	case resp = <-done:
+		r.release()
+	}
+	require.NoErrorf(t, <-pub, "публикация обязана приниматься")
+
+	text := body(t, resp)
+	require.Equalf(t, http.StatusOK, resp.StatusCode,
+		"остановка посреди чтения курсора — ответ пришедшим сообщением, а не отказ: %q", text)
+	got, err := protocol.DecodeLegacy(text)
+	require.NoErrorf(t, err, "тело ответа опроса обязано быть легаси-потоком: %q", text)
+	assert.Equalf(t, []string{`{"n":0}`}, bodies(got), "отдаётся сообщение партии")
 }

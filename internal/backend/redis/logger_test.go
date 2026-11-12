@@ -59,5 +59,6 @@ func TestLibraryMessagesGoToProcessLog(t *testing.T) {
 	require.Eventuallyf(t, func() bool {
 		log := out.String()
 		return strings.Contains(log, `"msg":"сообщение go-redis"`) && strings.Contains(log, "failed to dial")
-	}, 5*time.Second, 10*time.Millisecond, "сообщение go-redis о неудавшемся подключении обязано прийти в журнал процесса, журнал: %s", out.String())
+	}, 5*time.Second, 10*time.Millisecond,
+		"сообщение go-redis о неудавшемся подключении обязано прийти в журнал процесса, журнал: %s", out.String())
 }

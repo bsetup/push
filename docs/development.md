@@ -29,7 +29,8 @@ ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 в него входит `make mutate/check`; `make ci-local` и стендам `test/acceptance/` — Docker.
 
 Первый запуск `make lint` или `make proto` один раз тянет модуль инструмента в `GOMODCACHE` — для
-этого нужна сеть. Требованию NFR-28 («установка пакета не требует доступа в сеть») это не
+этого нужна сеть; `make lint` (и `make audit` через него) ходит в сеть и дальше: `config verify`
+каждый раз скачивает схему конфига с `golangci-lint.run` (§2). Требованию NFR-28 («установка пакета не требует доступа в сеть») это не
 противоречит: NFR-28 — про установку поставляемого артефакта (DEB, Docker-образ, бинарь), а не про
 цикл разработки; конечная сборка идёт из закоммиченного кода и ни `buf`, ни `golangci-lint` не трогает.
 
@@ -43,16 +44,37 @@ ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 `make lint` проверяет форматирование сам. `.editorconfig` задаёт табы для `*.go` и два пробела для
 `*.{toml,yml,yaml,json,md,proto}` на случай редактора без интеграции с Go-форматтерами.
 
+Строки кода — до 120 знаков (табуляция считается за один знак): длинный вызов, сигнатуру и литерал
+переносит `golines`, форматтер включён в `.golangci.yml` (`max-len: 120`, `tab-len: 1`; комментарии,
+теги структур и цепочки через точку он не трогает, сгенерированный `internal/protocol/pb/`
+исключён), и `make lint` отказывает на строке, которую форматтер перенёс бы иначе. Приводит файл к
+нужному виду `golangci-lint fmt ./путь/...` (так же через `go run …@v2.5.0`), руками переносить не
+надо. Строка-литерал длиннее предела (текст отказа, SQL, строка таблицы) остаётся как есть: разрез
+`"…"+"…"` ломает поиск текста по журналу. Директива `//nolint` обязана стоять на той строке, где
+линтер видит замечание: у перенесённого вызова это первая строка (`f( //nolint:…`), а длинную
+причину пишут обычным комментарием над строкой.
+
 ### Линтеры
 
 `.golangci.yml` — конфиг схемы v2 (под пришпиленный `golangci-lint@v2.5.0`), таймаут запуска 5 минут,
-тесты линтуются наравне с остальным кодом (`tests: true`).
+тесты линтуются наравне с остальным кодом (`tests: true`), файлы за тегами `backends`, `harness`,
+`load` — тоже (`run.build-tags`). Вывод не обрезается: `issues.max-issues-per-linter` и
+`max-same-issues` равны `0` (умолчания v2 молча прятали попадания сверх трёх одинаковых).
+`make lint` первой строкой проверяет схему самого конфига (`golangci-lint config verify`): невалидный
+ключ иначе действовал бы молча.
 
 | Категория | Линтеры |
 |---|---|
-| Включены | `errcheck` · `govet` (+ `shadow`) · `ineffassign` · `staticcheck` · `unused` · `gocritic` · `revive` · `gosec` · `unparam` |
-| Форматтеры | `gofmt` · `goimports` |
+| Включены | `errcheck` (+ `check-type-assertions`) · `govet` (`enable-all` без `fieldalignment`) · `ineffassign` · `staticcheck` · `unused` · `gocritic` · `revive` · `gosec` · `unparam` |
+| Корректность и ресурсы | `errorlint` (с `errorf: false`) · `nilerr` · `copyloopvar` · `durationcheck` · `reassign` · `rowserrcheck` · `sqlclosecheck` · `fatcontext` · `bidichk` · `asciicheck` · `makezero` · `errchkjson` · `bodyclose` · `noctx` · `containedctx` · `exhaustive` (с `default-signifies-exhaustive`) |
+| Логи и тесты | `sloglint` (с `attr-only`) · `loggercheck` · `usetesting` · `tparallel` · `testifylint` (с `require-f-funcs`, без `encoded-compare`) |
+| Стиль | `unconvert` · `usestdlibvars` · `exptostd` · `mirror` · `whitespace` · `predeclared` · `errname` · `intrange` · `perfsprint` · `goconst` (с `min-occurrences: 4`) · `nolintlint` (с `allow-unused: false`, `require-explanation`, `require-specific`) · `protogetter` |
+| Форматтеры | `gofmt` · `goimports` · `golines` (`max-len: 120`, `tab-len: 1`) |
 | Отключены точечно у `revive` | `var-naming` · `package-comments` · `exported` |
+
+Подавление — только `//nolint:<линтер> // причина` (на той же строке), со ссылкой на ADR или строку
+реестра программы скиллов, когда причина в решении проекта; голая директива и директива без причины не
+принимаются.
 
 В golangci-lint v2 список `revive.rules` в `.golangci.yml` **заменяет** набор правил `revive` по
 умолчанию, а не дополняет его — перечислить в нём только то, что нужно выключить, значило бы
@@ -66,7 +88,9 @@ ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
 | Путь | Что отключено | Почему |
 |---|---|---|
-| `_test\.go` | `revive`, `unparam`, `errcheck`, `gosec`, `gocritic` | тестам разрешено больше вольностей — не проверять возврат `Close()`, не выносить очевидное дублирование в хелпер, если это дублирование делает конкретный тест понятнее |
+| `_test\.go` | `unparam` | хелперы тестов принимают параметры про запас — «всегда получает одно значение» там шум |
+| `_test\.go` | `bodyclose`, `noctx` | `websocket.Dial` и Hijack не открывают тела, `http.Get` к `httptest`-серверу контекста не требует; в рабочем коде и харнессах оба линтера действуют |
+| `_test\.go` | `gosec`, только `G101`, `G115`, `G204`, `G301`, `G304`, `G306` | временные каталоги (`t.TempDir`), свои бинари и фиктивные ключи; остальные коды (`G112`, `G202`, `G302` …) в тестах действуют |
 | `internal/protocol/pb/` | `revive`, `gocritic`, `staticcheck`, `unused` | сгенерированный protobuf-код, подгонять его под линтер незачем |
 
 ## 2. Цели Makefile
@@ -89,14 +113,14 @@ Makefile через `awk`).
 | `make test/nginx` | `bash test/nginx/run.sh` — nginx из `deployment.md` §5 и конфиг роли bitrix-env перед сервером в контейнере: `nginx -t`, граница доверия, клиенты (нужен Docker), §11 |
 | `make bench/linux` | `bash test/bench/linux.sh` — Linux-замеры приёмки (шаг 27) в контейнерах одной сети: сервер (бинарь рабочего дерева или `BSPUSH_BENCH_BINARY`) и нагрузка `test/bench/conns` — 10 000 простаивающих WebSocket и long-polling (RSS, куча, стеки по метрикам самого сервера), рассылка 10 000 подписчикам одного канала, 1000 медленных клиентов, волна 10 000 переподключений с докачкой (читающих и молчащих), доставка `test/bench/publish -c 50` на sqlite и redis (медиана пяти) и `make test/load`; `BSPUSH_BENCH_SCALE` — ряд линейности WebSocket (нужен Docker) |
 | `make vet` | `go vet ./...` |
-| `make lint` | `golangci-lint run ./...` через `go run`, конфиг `.golangci.yml` |
+| `make lint` | `golangci-lint config verify`, затем `golangci-lint run ./...` через `go run`, конфиг `.golangci.yml`; нужна сеть: `config verify` при каждом запуске скачивает схему конфига с `golangci-lint.run` (локальной схемы v2.5 в модуле инструмента нет) |
 | `make tidy` | `go mod tidy -v` |
 | `make filesize` | `go run ./scripts/filesize` — проверка NFR-03 (§4): файл рабочего кода не длиннее 300 строк |
 | `make auditskips` | `go run ./scripts/auditskips` — пропуски `t.Skip("шаг N: ID")` в тестах совпадают с таблицей «Тесты, ждущие своего шага» в `docs/plans/02-audit.md` (§5) |
 | `make trace` | `go run ./scripts/trace` — у каждого FR и NFR из `requirements.md` есть строка таблицы «Трассируемость требований» в `docs/plans/02-audit.md`, у строки — тест или иная проверка, и каждый названный тест существует по `go test -tags backends,load -list` (§5) |
 | `make links` | `go run ./scripts/links` — ссылки документации без сети: у относительной ссылки есть файл или каталог, у ссылки с якорем — заголовок с таким якорем (как его строит GitHub), внешний адрес — URL http(s) на домен из списка в скрипте; блоки кода не проверяются (§5) |
-| `make audit` | `vet` → `lint` → `test` → `filesize` → `auditskips` → `trace` → `links` → `mutate/check`, затем `go mod tidy -diff`; обязательное условие любого коммита (NFR-01) |
-| `make vuln` | `govulncheck ./...` через `go run` — известные уязвимости в достижимом коде, включая стандартную библиотеку закреплённого тулчейна; нужна сеть (база vuln.go.dev), поэтому в `audit` не входит и идёт ночным прогоном CI |
+| `make audit` | `vet` → `lint` → `test` → `filesize` → `auditskips` → `trace` → `links` → `mutate/check`, затем `go mod tidy -diff`; обязательное условие любого коммита (NFR-01); через `lint` нужен доступ к `golangci-lint.run` (схема конфига — см. строку `make lint`) |
+| `make vuln` | `govulncheck ./...` через `go run` — известные уязвимости в достижимом коде, включая стандартную библиотеку закреплённого тулчейна; нужна сеть (база vuln.go.dev), поэтому в `audit` не входит и идёт ночным прогоном CI; в отличие от неё `make lint` и `make audit` сети нуждаются всегда — `config verify` ходит на `golangci-lint.run` |
 | `make licenses` | `go install` закреплённого `go-licenses` в `bin/tools`, затем `go run ./scripts/licenses` — пересобрать `THIRD_PARTY_LICENSES` для `linux/amd64` и `linux/arm64`: лицензии, уведомления рядом с ними, ссылка на исходники MPL-2.0, лицензия стандартной библиотеки Go; лицензия вне разрешённых `dependencies.md` §7 — отказ. Нужна сеть; обязательна после любого изменения `go.mod` — иначе краснеет `TestThirdPartyLicensesCoverEveryModuleOfTheBuild` (§10) |
 | `make lint/workflows` | `actionlint` через `go run` по `.github/workflows/` (§11) |
 | `make build/harness` | `go build -tags harness ./test/...` — харнессы компилируются, чтобы не сгнить (§5) |

@@ -65,16 +65,23 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 		return nil, fmt.Errorf("выдача mid арендатору %q: %w", tenant, err)
 	}
 
+	// Операторы подготовлены в tx и закрылись бы вместе с ней; явное закрытие
+	// не оставляет этого на неявном правиле database/sql (СК-16).
 	bodies, err := tx.PrepareContext(ctx, `INSERT INTO messages (tenant, mid, body, expires_at) VALUES (?, ?, ?, ?)`)
 	if err != nil {
 		return nil, fmt.Errorf("запись партии арендатора %q: %w", tenant, err)
 	}
+	defer func() { _ = bodies.Close() }()
 	// OR IGNORE — семантика множества, как у ZADD оригинала: канал, названный
 	// получателем дважды, не получает второй ссылки.
-	refs, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO channel_index (tenant, public, channel, mid) VALUES (?, ?, ?, ?)`)
+	refs, err := tx.PrepareContext(
+		ctx,
+		`INSERT OR IGNORE INTO channel_index (tenant, public, channel, mid) VALUES (?, ?, ?, ?)`,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("запись партии арендатора %q: %w", tenant, err)
 	}
+	defer func() { _ = refs.Close() }()
 	for i, d := range drafts {
 		if d.Message.GetExpiry() == 0 || len(keys[i]) == 0 {
 			continue
@@ -92,7 +99,7 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 		}
 		for _, k := range keys[i] {
 			if _, err := refs.ExecContext(ctx, tenant, k.public, k.channel, mid); err != nil {
-				return nil, fmt.Errorf("запись ссылки на сообщение %s в канал %s: %w", mid, k.channel, err)
+				return nil, fmt.Errorf("запись ссылки на сообщение %s арендатора %q: %w", mid, tenant, err)
 			}
 		}
 	}

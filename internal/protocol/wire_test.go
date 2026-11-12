@@ -236,7 +236,10 @@ func TestDecodeFrameAcceptsLegitimateBatches(t *testing.T) {
 	for i := range 100 {
 		var rcpt []*pb.Receiver
 		for j := range 100 {
-			rcpt = append(rcpt, &pb.Receiver{Id: bytes.Repeat([]byte{byte(i), byte(j)}, 8), Signature: bytes.Repeat([]byte{1}, 20)})
+			rcpt = append(
+				rcpt,
+				&pb.Receiver{Id: bytes.Repeat([]byte{byte(i), byte(j)}, 8), Signature: bytes.Repeat([]byte{1}, 20)},
+			)
 		}
 		msgs = append(msgs, &pb.IncomingMessage{Receivers: rcpt, Body: `{"n":1}`, Expiry: 60})
 	}
@@ -245,7 +248,10 @@ func TestDecodeFrameAcceptsLegitimateBatches(t *testing.T) {
 	}}}
 	small := &pb.RequestBatch{}
 	for range 10 {
-		small.Requests = append(small.Requests, &pb.Request{Command: &pb.Request_ServerStats{ServerStats: &pb.ServerStatsRequest{}}})
+		small.Requests = append(
+			small.Requests,
+			&pb.Request{Command: &pb.Request_ServerStats{ServerStats: &pb.ServerStatsRequest{}}},
+		)
 	}
 
 	for name, batch := range map[string]*pb.RequestBatch{"наибольший": large, "из пустых команд": small} {

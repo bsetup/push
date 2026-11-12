@@ -113,11 +113,11 @@ func TestWebSocketHoldsManyConnections(t *testing.T) {
 		"на соединение обязано уходить не больше 128 КиБ кучи и стеков вместе, вышло %s", mib(heapInuse+stacks))
 }
 
-func mib(bytes uint64) string {
-	if bytes < 1<<20 {
-		return fmt.Sprintf("%.1f КиБ", float64(bytes)/1024)
+func mib(size uint64) string {
+	if size < 1<<20 {
+		return fmt.Sprintf("%.1f КиБ", float64(size)/1024)
 	}
-	return fmt.Sprintf("%.1f МиБ", float64(bytes)/(1<<20))
+	return fmt.Sprintf("%.1f МиБ", float64(size)/(1<<20))
 }
 
 func envInt(t *testing.T, name string, fallback int) int {
@@ -174,7 +174,13 @@ func newLoadDialer(t *testing.T, handler http.Handler, transport string, listene
 
 func serveLoad(t *testing.T, handler http.Handler, ln net.Listener) {
 	t.Helper()
-	srv := &http.Server{Handler: handler, ErrorLog: slog.NewLogLogger(discardLogger().Handler(), slog.LevelError)}
+	srv := &http.Server{
+		Handler: handler,
+		// Срок щедрый: на сотнях тысяч соединений accept и разбор идут с задержкой,
+		// и ложный обрыв рукопожатия испортил бы измерение, а не защитил сервер.
+		ReadHeaderTimeout: time.Minute,
+		ErrorLog:          slog.NewLogLogger(discardLogger().Handler(), slog.LevelError),
+	}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 }

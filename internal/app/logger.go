@@ -28,7 +28,7 @@ func newLogger(cfg config.Log, stdout io.Writer) (*slog.Logger, func() error, er
 	closeLog := func() error { return nil }
 	if cfg.File != "" {
 		// Путь задаёт оператор ключом log.file — читать его и есть задача.
-		f, err := os.OpenFile(cfg.File, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // G304
+		f, err := os.OpenFile(cfg.File, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
 			return nil, nil, fmt.Errorf("log.file: %w", err)
 		}

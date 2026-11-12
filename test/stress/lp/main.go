@@ -68,8 +68,18 @@ func main() {
 	flag.StringVar(&c.expiry, "expiry", "3600", "значение заголовка Message-Expiry")
 	flag.IntVar(&c.clients, "clients", 1, "клиентов long-polling на канале раунда")
 	flag.IntVar(&c.ws, "ws", 0, "подписчиков WebSocket на канале раунда")
-	flag.IntVar(&c.channels, "channels", 1, "каналов раунда (1 или 2): клиенты подписаны на все, издатели публикуют по очереди")
-	flag.DurationVar(&c.every, "wsreconnect", 0, "WebSocket переподключается с курсором через этот срок; 0 — не переподключается")
+	flag.IntVar(
+		&c.channels,
+		"channels",
+		1,
+		"каналов раунда (1 или 2): клиенты подписаны на все, издатели публикуют по очереди",
+	)
+	flag.DurationVar(
+		&c.every,
+		"wsreconnect",
+		0,
+		"WebSocket переподключается с курсором через этот срок; 0 — не переподключается",
+	)
 	flag.Parse()
 	if c.channels < 1 || c.channels > 2 {
 		log.Fatalf("-channels — 1 или 2")

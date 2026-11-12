@@ -30,9 +30,13 @@ func (w *wsSession) read(ctx context.Context) {
 			if errors.Is(err, websocket.ErrMessageTooBig) {
 				// Кадр клиента сверх max_payload: библиотека уже закрыла
 				// соединение кодом 1009. Это отказ клиента, видимый
-				// эксплуатанту, — warn и счётчик, а не debug (П6-15).
+				// эксплуатанту, — warn и счётчик, а не debug (П6-15). Клиент
+				// с подписью своего канала повторяет его по кругу —
+				// переподключение и кадр, — поэтому журнал получает одну
+				// запись на окно по арендатору, метрика — каждый отказ (СК-209).
 				w.srv.metrics.WebSocketFailed(wsOpTooBig)
-				w.rq.log.Warn("кадр клиента больше предела: соединение закрыто кодом 1009",
+				w.srv.repeats.Log(ctx, w.rq.log, slog.LevelWarn, "frame-too-big/"+w.rq.tenant.ID,
+					"кадр клиента больше предела: соединение закрыто кодом 1009",
 					slog.Int("limit", w.srv.core.MaxPayload(w.rq.tenant)))
 				return
 			}
@@ -64,6 +68,17 @@ func (w *wsSession) read(ctx context.Context) {
 // закончена: отказ на этом транспорте закрывает соединение, а не отвечает
 // статусом (application.js:301-357).
 func (w *wsSession) command(ctx context.Context, data []byte) bool {
+	// Кадр команды — тот же запрос, что POST /rest/: тот же недоверенный
+	// источник, тот же батч и тот же разбор. Ограничитель частоты считает его
+	// наравне с ним — тем же классом маршрута, в той же корзине источника, —
+	// иначе включённый лимит обходился бы одним соединением (ADR-0058).
+	// Порядок — как у обвязки запроса: частота раньше публичного канала и
+	// разбора, отказ — общей точкой отображения (4029, NFR-12).
+	if err := w.srv.core.Allow(w.rq.tenant, specRest.class, clientKey(w.rq.client)); err != nil {
+		w.srv.rateLimited(w.rq, specWS, err)
+		w.fail(err)
+		return false
+	}
 	if w.rq.trust == push.Untrusted && w.sender.IsZero() {
 		// Публичный канал соединения — раньше разбора кадра, как у
 		// оригинала: 4012 стоит до RequestBatch.decode
@@ -88,10 +103,12 @@ func (w *wsSession) command(ctx context.Context, data []byte) bool {
 		Sender: w.sender,
 	})
 	if err != nil {
+		// Сюда же приходит и тело публикации, которое не одно JSON-значение:
+		// кадр WebSocket недоверен, и ядро такое тело отвергает кодом 4013, а
+		// не публикует с предупреждением FR-23 (ADR-0057).
 		w.fail(err)
 		return false
 	}
-	w.srv.warnNotJSON(w.rq, notJSON(batch))
 
 	// Подтверждения приёма у этого транспорта нет вовсе: close(200) оригинала
 	// стоит под условием type === "httprequest" (application.js:376-379).

@@ -71,7 +71,12 @@ func TestTenantsIgnoredBySQLSourceAreWarned(t *testing.T) {
 	_, warnings, err := Parse([]byte(src), noEnv)
 
 	require.NoError(t, err)
-	assert.Truef(t, hasWarning(warnings, `tenants.source = "sql": [[tenant]] из файла не читаются`), "предупреждения: %q", warnings)
+	assert.Truef(
+		t,
+		hasWarning(warnings, `tenants.source = "sql": [[tenant]] из файла не читаются`),
+		"предупреждения: %q",
+		warnings,
+	)
 }
 
 // Переменная BSPUSH_, не соответствующая ни одному ключу, не действует — и
@@ -149,4 +154,115 @@ func TestRedisBusWarnsOnlyWhereItIsNotTheModeDefault(t *testing.T) {
 	require.NoErrorf(t, err, "standalone с Redis-шиной — рабочая конфигурация")
 	assert.Truef(t, containsSubstring(warnings, "внешняя шина"),
 		"standalone с явно названной Redis-шиной предупреждает: %v", warnings)
+}
+
+// Ключ подписи задаёт портал (pull.signature_key), и отказать ему сервер не
+// вправе — но короткий ключ подбирается быстрее, и эксплуатант узнаёт об этом
+// предупреждением (ADR-0060, СК-24). Длина — в байтах, граница 32 —
+// включительно. security.key, который не действует при явных [[tenant]], и
+// [[tenant]], которых не читает source = "sql", о длине не предупреждают: о
+// них уже сказано, что они не действуют.
+func TestShortSigningKeysAreWarned(t *testing.T) {
+	const short = "0123456789abcdef0123456789abcde" // 31 байт
+	cases := []struct {
+		name, src, want string
+	}{
+		{"security.key в 31 байт", "[security]\nkey=\"" + short + "\"\n", "security.key короче 32 байт"},
+		{"security.key в 32 байта", "[security]\nkey=\"" + key32 + "\"\n", ""},
+		{"ключ арендатора в 31 байт", "[[tenant]]\nid=\"a\"\nkey=\"" + short + "\"\n", `ключ арендатора "a" короче 32 байт`},
+		{"ключ арендатора в 32 байта", "[[tenant]]\nid=\"a\"\nkey=\"" + key32 + "\"\n", ""},
+		{"недействующий security.key", "[security]\nkey=\"k\"\n[[tenant]]\nid=\"a\"\nkey=\"" + key32 + "\"\n", ""},
+		{"арендатор при source = sql", "[security]\nkey=\"" + key32 + "\"\n[tenants]\nsource=\"sql\"\ndsn=\"t.db\"\n" +
+			"[[tenant]]\nid=\"a\"\nkey=\"k\"\n", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, warnings, err := Parse([]byte("[store]\ndsn=\"/tmp/s.db\"\n"+c.src), noEnv)
+
+			require.NoErrorf(t, err, "короткий ключ портала — предупреждение, а не отказ")
+			if c.want == "" {
+				assert.Falsef(t, hasWarning(warnings, "короче 32 байт"), "предупреждать о длине не о чем: %q", warnings)
+				return
+			}
+			assert.Truef(t, hasWarning(warnings, c.want), "ожидалось предупреждение %q, получено: %q", c.want, warnings)
+			assert.Falsef(t, hasWarning(warnings, short), "предупреждение не цитирует ключ: %q", warnings)
+		})
+	}
+}
+
+// Заданный диагностический ключ подписывает каналы всех арендаторов
+// (ADR-0028), и предупреждение об этом звучит всегда, а не только при
+// совпадении с боевым ключом: в бою его оставляют пустым (СК-45).
+func TestConfiguredTestKeyIsAlwaysWarned(t *testing.T) {
+	src := "[store]\ndsn=\"/tmp/s.db\"\n[security]\nkey=\"" + key32 + "-основной\"\ntest_key=\"" + key32 + "-стенд\"\n"
+
+	_, warnings, err := Parse([]byte(src), noEnv)
+
+	require.NoErrorf(t, err, "длинный test_key, отличный от боевого, принимается")
+	assert.Truef(t, hasWarning(warnings, "security.test_key задан: им подписываются каналы всех арендаторов"),
+		"заданный test_key обязан предупреждать: %q", warnings)
+	assert.Falsef(t, hasWarning(warnings, key32), "предупреждение не цитирует ключ: %q", warnings)
+
+	_, warnings, err = Parse([]byte("[store]\ndsn=\"/tmp/s.db\"\n[security]\nkey=\""+key32+"\"\n"), noEnv)
+	require.NoError(t, err)
+	assert.Falsef(t, hasWarning(warnings, "security.test_key"), "без test_key предупреждать не о чем: %q", warnings)
+}
+
+// Включённый профилировщик без служебного слушателя не поднимается — и
+// молчать об этом нельзя (СК-426). С заданным адресом предупреждать не о чем.
+func TestPprofWithoutServiceListenerIsWarned(t *testing.T) {
+	base := "[store]\ndsn=\"/tmp/s.db\"\n[security]\nkey=\"" + key32 + "\"\n[observability]\npprof_enabled=true\n"
+
+	_, warnings, err := Parse([]byte(base+"address=\"\"\n"), noEnv)
+	require.NoErrorf(t, err, "предупреждение старт не блокирует")
+	assert.Truef(t, hasWarning(warnings, "профилировщик не поднимется: служебный слушатель не задан"),
+		"pprof без observability.address обязан предупреждать: %q", warnings)
+
+	_, warnings, err = Parse([]byte(base+"address=\"127.0.0.1:9090\"\n"), noEnv)
+	require.NoError(t, err)
+	assert.Falsef(t, hasWarning(warnings, "профилировщик не поднимется"), "слушатель задан: %q", warnings)
+}
+
+// Сеть /0 в trusted_proxies — доверие X-Forwarded-For любого клиента: адрес
+// журнала, ключ ограничителя и предел соединений адреса выбирает клиент
+// (СК-427, в стиле СК-30). Узкая сеть прокси предупреждения не вызывает.
+func TestTrustedProxiesCoveringEveryAddressAreWarned(t *testing.T) {
+	for list, want := range map[string]bool{
+		`["0.0.0.0/0"]`:             true,
+		`["10.0.1.2/32", "::/0"]`:   true,
+		`["10.0.0.0/8", "::1/128"]`: false,
+		`["127.0.0.1/32"]`:          false,
+	} {
+		t.Run(list, func(t *testing.T) {
+			src := "[store]\ndsn=\"/tmp/s.db\"\n[security]\nkey=\"" + key32 + "\"\ntrusted_proxies=" + list + "\n"
+
+			_, warnings, err := Parse([]byte(src), noEnv)
+
+			require.NoErrorf(t, err, "предупреждение старт не блокирует")
+			assert.Equalf(t, want, hasWarning(warnings, "доверие X-Forwarded-For любого клиента"),
+				"trusted_proxies = %s: предупреждения %q", list, warnings)
+		})
+	}
+}
+
+// IsShortSigningKey — правило «слабый ключ» для ключей файла и таблицы
+// арендаторов: короче MinKeyBytes в байтах и принятый правилами ADR-0006.
+// Отвергнутый ключ о длине не предупреждает — о нём скажет сам отказ.
+func TestIsShortSigningKey(t *testing.T) {
+	for name, tc := range map[string]struct {
+		key  string
+		want bool
+	}{
+		"31 байт":               {key: strings.Repeat("k", MinKeyBytes-1), want: true},
+		"32 байта":              {key: strings.Repeat("k", MinKeyBytes), want: false},
+		"15 кириллических букв": {key: strings.Repeat("ё", 15), want: true},
+		"16 кириллических букв": {key: strings.Repeat("ё", 16), want: false},
+		"пустой":                {key: "", want: false},
+		"пробелы":               {key: "   ", want: false},
+		"плейсхолдер":           {key: "CHANGE-ME", want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equalf(t, tc.want, IsShortSigningKey(tc.key), "ключ %q (%d байт)", tc.key, len(tc.key))
+		})
+	}
 }

@@ -1,6 +1,9 @@
 package config
 
-import "fmt"
+import (
+	"fmt"
+	"net"
+)
 
 // Предупреждения валидатора: сочетания, которые работают, но почти наверняка
 // означают ошибку эксплуатанта. Вынесено из validate.go по сущности: отказ и
@@ -14,7 +17,10 @@ func (c Config) collectWarnings() []string {
 	storeIsLocal := c.Store.Name == DriverSQLite || c.Store.Name == DriverMemory
 
 	if storeIsLocal && c.Bus.Name == DriverRedis {
-		add("store.driver = %q при bus.driver = \"redis\": история останется локальной для инстанса — межинстансная шина есть, читать историю с других узлов нечем", c.Store.Name)
+		add(
+			"store.driver = %q при bus.driver = \"redis\": история останется локальной для инстанса — межинстансная шина есть, читать историю с других узлов нечем",
+			c.Store.Name,
+		)
 	}
 	if c.Server.Mode == ModeSingle && c.Store.Name == DriverMemory {
 		add("режим single со store.driver = \"memory\": данные не переживут перезапуск процесса")
@@ -32,8 +38,18 @@ func (c Config) collectWarnings() []string {
 	if !c.Limits.RateLimitEnabled && (c.Limits.RateLimitPubRPS > 0 || c.Limits.RateLimitSubRPS > 0) {
 		add("пороги частоты заданы, но limits.rate_limit_enabled = false — значения игнорируются")
 	}
+	if l := c.Limits; l.MaxConnections > 0 && l.MaxConnectionsPerAddr >= l.MaxConnections {
+		add("limits.max_connections_per_addr = %d не меньше limits.max_connections = %d: предел адреса не действует — "+
+			"один адрес и так не займёт больше мест, чем есть у процесса (ADR-0056)", l.MaxConnectionsPerAddr, l.MaxConnections)
+	}
 	c.trustedRoutesOnWildcard(add)
-	if c.Security.Key != "" && len(c.TenantList) > 0 && c.Tenants.Source != TenantSourceSQL {
+	c.trustEveryForwardedFor(add)
+	if c.Observability.PprofEnabled && c.Observability.Address == "" {
+		add("observability.pprof_enabled = true при пустом observability.address: профилировщик не поднимется: " +
+			"служебный слушатель не задан")
+	}
+	keyUnused := c.Security.Key != "" && len(c.TenantList) > 0 && c.Tenants.Source != TenantSourceSQL
+	if keyUnused {
 		add("security.key не действует: при явных [[tenant]] неявный арендатор default не создаётся, и запрос без " +
 			"совпавшего clientId или Host получает 4036 (FR-45)")
 	}
@@ -41,7 +57,9 @@ func (c Config) collectWarnings() []string {
 		add("tenants.source = \"sql\": [[tenant]] из файла не читаются — арендаторы берутся только из таблицы; " +
 			"файл и таблица вместе — tenants.source = \"both\"")
 	}
+	c.shortSigningKeys(add, keyUnused)
 	if c.Security.TestKey != "" {
+		add("security.test_key задан: им подписываются каналы всех арендаторов — в бою оставьте его пустым (ADR-0028)")
 		if c.Security.TestKey == c.Security.Key {
 			add("security.test_key совпадает с security.key: диагностический трафик неотличим от боевого")
 		}
@@ -52,6 +70,31 @@ func (c Config) collectWarnings() []string {
 		}
 	}
 	return w
+}
+
+// shortSigningKeys предупреждает о ключах портала короче MinKeyBytes. Отказом
+// это не сделано: ключ задаёт портал (pull.signature_key), и сервер, не
+// принявший его, не обслуживал бы портал вовсе (ADR-0060). Ключ, который
+// уже отвергнут (пустой, пробелы, плейсхолдер), и ключ, который не действует
+// (security.key при явных [[tenant]], [[tenant]] при source = "sql"), о длине
+// не предупреждают: о нём уже сказано.
+func (c Config) shortSigningKeys(add reporter, keyUnused bool) {
+	advice := fmt.Sprintf(
+		"подпись коротким ключом подбирается быстрее — задайте на портале случайный ключ не короче %d байт "+
+			"(ADR-0060)",
+		MinKeyBytes,
+	)
+	if !keyUnused && IsShortSigningKey(c.Security.Key) {
+		add("security.key короче %d байт: %s", MinKeyBytes, advice)
+	}
+	if c.Tenants.Source == TenantSourceSQL {
+		return
+	}
+	for _, t := range c.TenantList {
+		if IsShortSigningKey(t.Key) {
+			add("ключ арендатора %q короче %d байт: %s", t.ID, MinKeyBytes, advice)
+		}
+	}
 }
 
 // trustedRoutesOnWildcard предупреждает о доверенных маршрутах на адресе,
@@ -69,6 +112,22 @@ func (c Config) trustedRoutesOnWildcard(add func(format string, args ...any)) {
 			if r == RoutePub || r == RouteStat {
 				add("listener[%d]: маршрут %s на %s открыт всем сетям — доверенные pub и stat защищены только сетевой "+
 					"изоляцией, закройте порт снаружи или слушайте внутренний адрес (NFR-21)", i, r, l.Address)
+			}
+		}
+	}
+}
+
+// trustEveryForwardedFor предупреждает о сети /0 в trusted_proxies: заголовку
+// X-Forwarded-For тогда верят от любого пира, и адрес в журнале, ключ
+// ограничителя частоты и предел соединений адреса выбирает сам клиент
+// (СК-427). Отказом это не сделано — как и широкая сеть пресета cluster
+// (СК-30), это решение эксплуатанта.
+func (c Config) trustEveryForwardedFor(add reporter) {
+	for _, s := range c.Security.TrustedProxies {
+		if _, n, err := net.ParseCIDR(s); err == nil {
+			if ones, _ := n.Mask.Size(); ones == 0 {
+				add("security.trusted_proxies содержит %s: доверие X-Forwarded-For любого клиента — адрес в журнале, "+
+					"ключ ограничителя частоты и предел соединений на адрес выбирает клиент; укажите адреса своих прокси", s)
 			}
 		}
 	}

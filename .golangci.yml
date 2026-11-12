@@ -1,8 +1,21 @@
 version: "2"
 
+issues:
+  # Умолчания v2 (50 на линтер, 3 одинаковых) молча режут вывод: bodyclose с
+  # 76 попаданиями печатал три и писал «3 issues». Нам нужен весь список (NFR-13).
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
 run:
   timeout: 5m
   tests: true
+  # Файлы за тегами иначе не линтуются вовсе: backends (живые redis/mysql/
+  # postgres), harness (харнессы test/), load (нагрузочный сценарий). Тег race
+  # не нужен: он парный с !race и покрывает три файла.
+  build-tags:
+    - backends
+    - harness
+    - load
 
 linters:
   default: none
@@ -16,9 +29,97 @@ linters:
     - revive
     - gosec
     - unparam
+    # Этап А (волна 5): корректность и ресурсы.
+    - errorlint
+    - nilerr
+    - copyloopvar
+    - durationcheck
+    - reassign
+    - rowserrcheck
+    - sqlclosecheck
+    - fatcontext
+    - bidichk
+    - asciicheck
+    - makezero
+    - errchkjson
+    - bodyclose
+    - noctx
+    - containedctx
+    - exhaustive
+    # Этап Б (волна 5): логи и тесты.
+    - sloglint
+    - loggercheck
+    - usetesting
+    - tparallel
+    - testifylint
+    # Этап В (волна 5): стиль и современность.
+    - unconvert
+    - usestdlibvars
+    - exptostd
+    - mirror
+    - whitespace
+    - predeclared
+    - errname
+    - intrange
+    - perfsprint
+    - goconst
+    - nolintlint
+    # Прямое поле protobuf-сообщения вместо геттера паникует на nil-сообщении;
+    # доменный тип проекта — сгенерированный (ADR-0013), геттеры безопасны
+    # на nil (СК-18, 5 мест в тестах, в рабочем коде 0).
+    - protogetter
 
   settings:
+    nolintlint:
+      # Директива — только с именем линтера и причиной после `//`; мёртвая
+      # (линтер на неё не срабатывает) отказывает: подавка, которая ничего не
+      # подавляет, прячет, что код или версия линтера уехали (СК-08).
+      allow-unused: false
+      require-explanation: true
+      require-specific: true
+    goconst:
+      # При умолчании (3 вхождения) шесть срабатываний, пять из них — ровно
+      # три повтора (`true`, `pipe`, `HTTP/1.1`, имена драйверов), константа
+      # там не добавила бы ясности. С четырьмя остаётся адрес пира в тестах
+      # transport (теперь testPeerAddr).
+      min-len: 3
+      min-occurrences: 4
+    testifylint:
+      # Правило проекта (development.md §5): ассершны — с информативными
+      # *f-сообщениями. require-f-funcs требует лишь *f-форму, когда сообщение
+      # передано (NoError с сообщением -> NoErrorf); голый require.NoError(t, err)
+      # без сообщения он пропускает (в дереве таких 504), наличие сообщения
+      # держит ревью (СК-17).
+      formatter:
+        require-f-funcs: true
+      # encoded-compare (Equal → JSONEq) выключен: тела ответов и кадры — побайтный
+      # контракт (compatibility.md; порядок ключей и пробелы видит клиент), а JSONEq
+      # их игнорирует. Замена 21 места ослабила бы проверки, а не уточнила их.
+      disable:
+        - encoded-compare
+    sloglint:
+      # Только типизированные атрибуты (slog.String, slog.Any): пара «ключ,
+      # значение» подряд при нечётном числе аргументов даёт !BADKEY, а
+      # атрибут проверяется компилятором. `context: scope` не включаем:
+      # контекстного Handler в проекте нет, а 43 призыва к *Context — шум.
+      attr-only: true
+    errorlint:
+      # `fmt.Errorf("%w: …: %v", Sentinel, cause)` — образец проекта: причина
+      # под сентинелом намеренно текстом, а код отказа достаёт protocol.CodeOf
+      # (сперва errors.As по Coded, потом errors.Is по таблице). `%w: %w` код
+      # не меняет, а потребителя errors.Is(err, context.*) за такими ошибками
+      # нет. Проверка comparison и type assertion остаётся включённой.
+      errorf: false
+    exhaustive:
+      # switch с default считается исчерпывающим: default в проекте —
+      # осознанное «прочие» (HTTPStatus: прочие коды → 400), а не забытая ветка.
+      default-signifies-exhaustive: true
     errcheck:
+      # Утверждение типа без проверки паникует: то, что не может быть иначе,
+      # проверяется ради ясного отказа, а не паники. check-blank не включаем:
+      # в рабочем коде 61 намеренное `_ = x.Close()` на пути, где ошибку
+      # некуда деть.
+      check-type-assertions: true
       # Вывод CLI в stdout/stderr: ошибку записи туда некуда сообщить, кроме
       # тех же stdout/stderr. Прямой fmt.Fprint* в файлы и сокеты в проекте
       # не используется — туда пишут кодеки и http, у которых ошибки проверяются.
@@ -26,17 +127,13 @@ linters:
         - fmt.Fprint
         - fmt.Fprintf
         - fmt.Fprintln
-    gosec:
-      # G705 (XSS via taint analysis) появилась в gosec 2.23 и срабатывает на
-      # любом fmt.Fprintf в io.Writer, куда приходит значение извне, — включая
-      # stdout и stderr подкоманд CLI. HTML там не рендерится и рендериться не
-      # может, а настоящий вывод клиенту идёт через http.ResponseWriter и
-      # кодеки, где формат задан контрактом (docs/compatibility.md §5).
-      excludes:
-        - G705
     govet:
-      enable:
-        - shadow
+      # Все анализаторы go vet, включая shadow и nilness. fieldalignment
+      # выключен: порядок полей в проекте задают смысл и читаемость, а не
+      # выигрыш в байтах.
+      enable-all: true
+      disable:
+        - fieldalignment
     revive:
       # ВНИМАНИЕ: в golangci-lint v2 перечисленный список rules ЗАМЕНЯЕТ набор
       # revive по умолчанию, а не дополняет его. Указать здесь только два
@@ -72,18 +169,33 @@ linters:
         - name: time-naming
         - name: unexported-return
         - name: unreachable-code
+        - name: unused-parameter
         - name: var-declaration
 
   exclusions:
     rules:
-      # В тестах допустимо больше вольностей.
+      # unparam в тестах: 14 «всегда получает одно значение» на хелперах
+      # (общие фикстуры с параметрами про запас) — шум, не дефект.
       - path: _test\.go
         linters:
-          - revive
           - unparam
-          - errcheck
+      # bodyclose и noctx в тестах: из ~100 попаданий bodyclose ложные почти все —
+      # httptest.ResponseRecorder.Result() (h.do: тело в памяти) и
+      # http.ReadResponse по сырому соединению, закрываемому тестом; меньшая
+      # часть — websocket.Dial и Hijack, где тело не открывается; десятки
+      # http.Get к httptest-серверам без контекста. В рабочем коде и харнессах
+      # оба линтера действуют.
+      - path: _test\.go
+        linters:
+          - bodyclose
+          - noctx
+      # gosec в тестах: временные каталоги (t.TempDir), свои бинари и
+      # фиктивные ключи — G101/G115/G204/G301/G304/G306 там шум (60 попаданий).
+      # Остальные коды (G112, G202, G302 и прочее редкое) в тестах действуют.
+      - path: _test\.go
+        linters:
           - gosec
-          - gocritic
+        text: 'G(101|115|204|301|304|306)'
       # Сгенерированный protobuf.
       - path: internal/protocol/pb/
         linters:
@@ -96,3 +208,22 @@ formatters:
   enable:
     - gofmt
     - goimports
+    # Строки кода не длиннее 120 знаков (STY-01, СК-561): golines переносит
+    # вызовы и литералы, `make lint` держит правило. Табуляция — один знак,
+    # потому что отступ в проекте — табы, а не ширина экрана; комментарии,
+    # теги структур и цепочки через точку форматтер не трогает: комментарий
+    # правится словами, а не механическим переносом. Строка-литерал длиннее
+    # предела остаётся как есть (СК-563): разрез "…"+"…" ломает поиск текста.
+    - golines
+  settings:
+    golines:
+      max-len: 120
+      tab-len: 1
+      shorten-comments: false
+      reformat-tags: false
+      chain-split-dots: false
+  exclusions:
+    # Сгенерированный protobuf (make proto): правка руками перетёрлась бы
+    # следующей генерацией.
+    paths:
+      - internal/protocol/pb/

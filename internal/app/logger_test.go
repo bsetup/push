@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,9 +20,11 @@ func TestJSONFormatGivesValidJSONPerLine(t *testing.T) {
 	var buf bytes.Buffer
 	logger, closeLog, err := newLogger(config.Log{Level: "info", Format: "json"}, &buf)
 	require.NoErrorf(t, err, "json-логгер обязан собираться")
-	defer closeLog()
+	t.Cleanup(func() {
+		assert.NoErrorf(t, closeLog(), "закрытие журнала в буфер не должно отказывать")
+	})
 
-	logger.Info("первая", "k", "v")
+	logger.Info("первая", slog.String("k", "v"))
 	logger.Warn("вторая")
 
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
@@ -35,11 +38,19 @@ func TestTextFormatGivesKeyValueLines(t *testing.T) {
 	var buf bytes.Buffer
 	logger, closeLog, err := newLogger(config.Log{Level: "info", Format: "text"}, &buf)
 	require.NoErrorf(t, err, "text-логгер обязан собираться")
-	defer closeLog()
+	t.Cleanup(func() {
+		assert.NoErrorf(t, closeLog(), "закрытие журнала в буфер не должно отказывать")
+	})
 
 	logger.Info("привет")
 
-	assert.Containsf(t, buf.String(), "msg=привет", "text-формат обязан давать пары ключ=значение, вывод: %q", buf.String())
+	assert.Containsf(
+		t,
+		buf.String(),
+		"msg=привет",
+		"text-формат обязан давать пары ключ=значение, вывод: %q",
+		buf.String(),
+	)
 	assert.Containsf(t, buf.String(), "level=INFO", "text-формат обязан нести уровень, вывод: %q", buf.String())
 }
 
@@ -47,7 +58,9 @@ func TestLevelSilencesRecordsBelowIt(t *testing.T) {
 	var buf bytes.Buffer
 	logger, closeLog, err := newLogger(config.Log{Level: "warn", Format: "json"}, &buf)
 	require.NoError(t, err)
-	defer closeLog()
+	t.Cleanup(func() {
+		assert.NoErrorf(t, closeLog(), "закрытие журнала в буфер не должно отказывать")
+	})
 
 	logger.Info("шёпот")
 	logger.Warn("крик")
@@ -60,7 +73,9 @@ func TestDebugLevelPassesDebugRecords(t *testing.T) {
 	var buf bytes.Buffer
 	logger, closeLog, err := newLogger(config.Log{Level: "debug", Format: "json"}, &buf)
 	require.NoError(t, err)
-	defer closeLog()
+	t.Cleanup(func() {
+		assert.NoErrorf(t, closeLog(), "закрытие журнала в буфер не должно отказывать")
+	})
 
 	logger.Debug("подробность")
 

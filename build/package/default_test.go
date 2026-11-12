@@ -23,7 +23,8 @@ func TestDefaultEnvironmentPreparesBitrixEnvListenerAddresses(t *testing.T) {
 	template, err := os.ReadFile(filepath.Join("default", "bsetup-pushd"))
 	require.NoErrorf(t, err, "шаблон /etc/default")
 
-	ports := regexp.MustCompile(`(?m)^\[\[listener\]\]\naddress = "127\.0\.0\.1:(\d+)"$`).FindAllStringSubmatch(string(preset), -1)
+	listener := regexp.MustCompile(`(?m)^\[\[listener\]\]\naddress = "127\.0\.0\.1:(\d+)"$`)
+	ports := listener.FindAllStringSubmatch(string(preset), -1)
 	require.Lenf(t, ports, 8, "пресет bitrix-env — восемь слушателей на 127.0.0.1")
 	for i, p := range ports {
 		line := fmt.Sprintf("#BSPUSH_LISTENER_%d_ADDRESS=WS_HOST:%s\n", i, p[1])

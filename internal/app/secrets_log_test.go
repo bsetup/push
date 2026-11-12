@@ -11,8 +11,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"bsetup-push/internal/config"
+	"bsetup-push/internal/protocol/pb"
 )
 
 // Секреты не попадают в журнал ни на одном уровне (NFR-22) — и на debug, где
@@ -21,11 +23,13 @@ import (
 // ключом подписи и с паролями в строках подключения шины и присутствия к
 // недоступным сервисам — так драйверы пишут об отказах подключения, — и
 // обслуживает запросы на всех маршрутах, включая отказы. Ни одна запись не
-// несёт ни ключа, ни пароля, ни в каком виде.
+// несёт ни ключа, ни пароля, ни в каком виде. Секрет и идентификатор канала,
+// который недоверенный клиент назвал получателем: знание приватного id равно
+// праву читать канал, а отказы 4020 и 4021 его называли (СК-29).
 func TestSecretsStayOutOfDebugLog(t *testing.T) {
 	const (
 		key           = "signing-key-NFR22-main"
-		testKey       = "signing-key-NFR22-diagnostic"
+		testKey       = "signing-key-NFR22-diagnostic-ADR-0060"
 		redisPassword = "RedisNFR22Secret"
 		pgPassword    = "PgNFR22Secret"
 	)
@@ -71,6 +75,25 @@ address = "127.0.0.1:0"
 	pair := priv + ":" + pub + "." + sign(key, priv+":"+pub)
 	diagnostic := priv + ":" + pub + "." + sign(testKey, priv+":"+pub)
 
+	// Получатели недоверенной публикации, отвергнутые моделью доверия:
+	// приватный канал (4020) и канал, названный публичным, с чужой подписью
+	// (4021). Их идентификаторов нет больше нигде в запросах случая.
+	const refusedPrivate, refusedPublic = "dd0000000000000000000000000000d4", "ee0000000000000000000000000000e5"
+	untrusted := func(receiver *pb.Receiver) string {
+		raw, err := proto.Marshal(&pb.RequestBatch{Requests: []*pb.Request{{
+			Command: &pb.Request_IncomingMessages{IncomingMessages: &pb.IncomingMessagesRequest{
+				Messages: []*pb.IncomingMessage{{Receivers: []*pb.Receiver{receiver}, Body: `{"n":1}`}},
+			}},
+		}}})
+		require.NoErrorf(t, err, "батч недоверенной публикации обязан кодироваться")
+		return string(raw)
+	}
+	idOf := func(hexID string) []byte {
+		id, err := hex.DecodeString(hexID)
+		require.NoErrorf(t, err, "идентификатор канала %s — hex", hexID)
+		return id
+	}
+
 	client := testClient(t)
 	for _, rq := range []struct{ method, target, body string }{
 		{http.MethodGet, "/bitrix/sub/?CHANNEL_ID=garbage", ""},
@@ -79,6 +102,8 @@ address = "127.0.0.1:0"
 		{http.MethodPost, "/bitrix/pub/?CHANNEL_ID=" + priv, `{"n":1}`},
 		{http.MethodPost, "/bitrix/pub/?CHANNEL_ID=garbage", `{"n":1}`},
 		{http.MethodPost, "/bitrix/rest/?CHANNEL_ID=" + url.QueryEscape(pair), "\xff\xff"},
+		{http.MethodPost, "/bitrix/rest/?CHANNEL_ID=" + url.QueryEscape(pair), untrusted(&pb.Receiver{Id: idOf(refusedPrivate), IsPrivate: true})},
+		{http.MethodPost, "/bitrix/rest/?CHANNEL_ID=" + url.QueryEscape(pair), untrusted(&pb.Receiver{Id: idOf(refusedPublic), Signature: idOf(refusedPrivate)})},
 		{http.MethodPost, "/bitrix/rest/?CHANNEL_ID=" + url.QueryEscape(diagnostic), strings.Repeat("x", 1<<20+1)},
 		{http.MethodPost, "/bitrix/rest/?CHANNEL_ID=" + url.QueryEscape(pair), strings.Repeat("x", 1<<20+1)},
 		{http.MethodGet, "/bitrix/pub/?CHANNEL_ID=" + priv, ""},
@@ -96,9 +121,12 @@ address = "127.0.0.1:0"
 
 	log := out.String()
 	require.Containsf(t, log, `"level":"DEBUG"`, "журнал случая обязан быть на уровне debug")
+	require.Containsf(t, log, `"code":4020`, "отказ 4020 обязан дойти до журнала, иначе случай ничего не проверяет")
+	require.Containsf(t, log, `"code":4021`, "отказ 4021 обязан дойти до журнала, иначе случай ничего не проверяет")
 	for name, secret := range map[string]string{
 		"ключ подписи": key, "диагностический ключ": testKey,
 		"пароль Redis": redisPassword, "пароль PostgreSQL": pgPassword,
+		"приватный канал отказа 4020": refusedPrivate, "канал отказа 4021": refusedPublic,
 	} {
 		assert.NotContainsf(t, log, secret, "%s не должен попадать в журнал ни на каком уровне (NFR-22)", name)
 	}

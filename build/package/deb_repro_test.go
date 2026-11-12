@@ -73,7 +73,9 @@ func TestStagedTreeIsStampedWithSourceDateEpoch(t *testing.T) {
 func TestChangelogIsDatedBySourceDateEpoch(t *testing.T) {
 	dest := stage(t, "trixie", "arm64")
 
-	reader, err := gzip.NewReader(strings.NewReader(string(readTree(t, dest, "/usr/share/doc/bsetup-pushd/changelog.Debian.gz"))))
+	reader, err := gzip.NewReader(
+		strings.NewReader(string(readTree(t, dest, "/usr/share/doc/bsetup-pushd/changelog.Debian.gz"))),
+	)
 	require.NoError(t, err)
 	body, err := io.ReadAll(reader)
 	require.NoError(t, err)
@@ -163,7 +165,7 @@ func TestStagingRefusesBinaryOfAnotherArchitecture(t *testing.T) {
 // на этом перечне, обязан остановить раскладку.
 func TestStagingRefusesWhenTheSizeListingFails(t *testing.T) {
 	realFind, err := exec.LookPath("find")
-	require.NoError(t, err, "find обязан быть в системе")
+	require.NoErrorf(t, err, "find обязан быть в системе")
 	shim := t.TempDir()
 	fake := "#!/usr/bin/env bash\nfor a in \"$@\"; do [ \"$a\" = -print0 ] && { echo 'find: подменный сбой' >&2; exit 1; }; done\nexec " +
 		realFind + " \"$@\"\n"

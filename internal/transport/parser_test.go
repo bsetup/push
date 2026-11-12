@@ -2,6 +2,7 @@ package transport
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -27,7 +28,7 @@ type rawReply struct {
 // это лишь там, где закрытие ожидается.
 func (r rawReply) closed() bool {
 	_, err := r.conn.Read(make([]byte, 1))
-	return err == io.EOF
+	return errors.Is(err, io.EOF)
 }
 
 // rawConn — соединение с живым слушателем со сроком в пять секунд.

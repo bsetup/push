@@ -95,8 +95,18 @@ func TestSnapshotCollectsProcessCountersAndChannels(t *testing.T) {
 	require.Equalf(t, 7, got.Channels, "число каналов обязано браться из реестра соединений")
 	require.Equalf(t, 2, got.Websockets, "живые WebSocket-соединения обязаны попадать в запись")
 	require.Equalf(t, 1, got.Pollings, "живые опросы обязаны попадать в запись")
-	require.Equalf(t, map[string]int64{"im_message": 1}, got.Daily.Messages, "суточные сообщения обязаны попадать в запись")
-	require.Equalf(t, map[string]int64{"channelStats": 1}, got.Daily.Requests, "суточные запросы обязаны попадать в запись")
+	require.Equalf(
+		t,
+		map[string]int64{"im_message": 1},
+		got.Daily.Messages,
+		"суточные сообщения обязаны попадать в запись",
+	)
+	require.Equalf(
+		t,
+		map[string]int64{"channelStats": 1},
+		got.Daily.Requests,
+		"суточные запросы обязаны попадать в запись",
+	)
 	require.Equalf(t, 1048576, got.Limits.MaxPayload, "лимиты процесса обязаны попадать в запись")
 }
 

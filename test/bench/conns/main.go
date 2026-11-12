@@ -133,11 +133,22 @@ func hold(o options) {
 	time.Sleep(3 * time.Second) // сборщик мусора сервера успевает пройти
 	s := mustScrape(o.metrics)
 	n := float64(o.n)
-	fmt.Printf("%s: соединений %d, подняты за %s (%.0f/с)\n", o.scenario, o.n, took.Round(time.Millisecond), n/took.Seconds())
+	fmt.Printf(
+		"%s: соединений %d, подняты за %s (%.0f/с)\n",
+		o.scenario,
+		o.n,
+		took.Round(time.Millisecond),
+		n/took.Seconds(),
+	)
 	fmt.Printf("  RSS %s → %s: %s на соединение\n", mib(base.rss), mib(s.rss), kib((s.rss-base.rss)/n))
 	fmt.Printf("  куча (inuse) %s → %s: %s на соединение; стеки %s → %s: %s на соединение\n",
 		mib(base.heap), mib(s.heap), kib((s.heap-base.heap)/n), mib(base.stack), mib(s.stack), kib((s.stack-base.stack)/n))
-	fmt.Printf("  горутин %.0f → %.0f: %.1f на соединение\n", base.goroutines, s.goroutines, (s.goroutines-base.goroutines)/n)
+	fmt.Printf(
+		"  горутин %.0f → %.0f: %.1f на соединение\n",
+		base.goroutines,
+		s.goroutines,
+		(s.goroutines-base.goroutines)/n,
+	)
 	for _, c := range conns {
 		_ = c.Close()
 	}

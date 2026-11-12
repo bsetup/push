@@ -82,7 +82,7 @@ func TestReadOnlyStoreReadsWithoutLeavingFiles(t *testing.T) {
 
 	require.Lenf(t, got, 1, "история читается")
 	assert.Equalf(t, "записано сервером", got[0].GetBody(), "тело сообщения дословно")
-	assert.Errorf(t, writeErr, "запись через хранилище на чтение невозможна")
+	require.Errorf(t, writeErr, "запись через хранилище на чтение невозможна")
 	assert.Equalf(t, before, listing(t, dir), "чтение не оставляет рядом с базой новых файлов")
 }
 

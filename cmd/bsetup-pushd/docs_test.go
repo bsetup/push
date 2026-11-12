@@ -98,9 +98,20 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 			// Ключ подписи в документе не пишется вовсе: значение, переписанное
 			// из примера, — общеизвестный ключ (П8-12). Блок берёт его из
 			// окружения, как пресеты (ADR-0006).
-			assert.Emptyf(t, doc.Security.Key, "блок %s показывает значение security.key — ключ задаётся переменной", block.where)
+			assert.Emptyf(
+				t,
+				doc.Security.Key,
+				"блок %s показывает значение security.key — ключ задаётся переменной",
+				block.where,
+			)
 			for i, tn := range doc.Tenant {
-				assert.Emptyf(t, tn.Key, "блок %s показывает значение ключа арендатора %d — ключ задаётся переменной", block.where, i)
+				assert.Emptyf(
+					t,
+					tn.Key,
+					"блок %s показывает значение ключа арендатора %d — ключ задаётся переменной",
+					block.where,
+					i,
+				)
 				t.Setenv(fmt.Sprintf("BSPUSH_TENANT_%d_KEY", i), fmt.Sprintf("ключ-арендатора-%d", i))
 			}
 			for i, l := range doc.Listener {

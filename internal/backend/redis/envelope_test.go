@@ -23,7 +23,11 @@ func TestEnvelopeSurvivesRoundTrip(t *testing.T) {
 		Rcpt: []channel.Ref{
 			{Private: parseID(t, "aa000000000000000000000000000001")},
 			{Public: parseID(t, "bb000000000000000000000000000002"), HasPublic: true},
-			{Private: parseID(t, "cc000000000000000000000000000003"), Public: parseID(t, "dd000000000000000000000000000004"), HasPublic: true},
+			{
+				Private:   parseID(t, "cc000000000000000000000000000003"),
+				Public:    parseID(t, "dd000000000000000000000000000004"),
+				HasPublic: true,
+			},
 		},
 		Message: &pb.OutgoingMessage{
 			Id:      []byte{0x17, 0x5b, 0x2c, 0x9d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2a},
@@ -48,9 +52,18 @@ func TestEnvelopeSurvivesRoundTrip(t *testing.T) {
 		"идентификатор сообщения обязан пережить круг байт в байт")
 	assert.Equalf(t, want.Message.GetExpiry(), got.Message.GetExpiry(), "срок жизни сообщения обязан пережить круг")
 	assert.Equalf(t, want.Message.GetCreated(), got.Message.GetCreated(), "время создания обязано пережить круг")
-	assert.Equalf(t, want.Message.GetSender().GetType(), got.Message.GetSender().GetType(), "тип отправителя обязан пережить круг (FR-12)")
-	assert.Equalf(t, hex.EncodeToString(want.Message.GetSender().GetId()), hex.EncodeToString(got.Message.GetSender().GetId()),
-		"публичный канал отправителя обязан пережить круг")
+	assert.Equalf(
+		t,
+		want.Message.GetSender().GetType(),
+		got.Message.GetSender().GetType(),
+		"тип отправителя обязан пережить круг (FR-12)",
+	)
+	assert.Equalf(
+		t,
+		hex.EncodeToString(want.Message.GetSender().GetId()),
+		hex.EncodeToString(got.Message.GetSender().GetId()),
+		"публичный канал отправителя обязан пережить круг",
+	)
 }
 
 // Конверт без получателей — тоже конверт: список получателей проверяет ядро, а
@@ -68,7 +81,10 @@ func TestEnvelopeWithoutRecipientsSurvives(t *testing.T) {
 // Неизвестное поле пропускается, а не валит разбор: формат конверта наш, и
 // расширять его придётся раньше, чем обновится последний инстанс кластера.
 func TestEnvelopeSkipsUnknownField(t *testing.T) {
-	raw := mustEncode(t, push.Envelope{Origin: "host-a-1-a", Tenant: "portal-a", Message: &pb.OutgoingMessage{Body: "тело"}})
+	raw := mustEncode(
+		t,
+		push.Envelope{Origin: "host-a-1-a", Tenant: "portal-a", Message: &pb.OutgoingMessage{Body: "тело"}},
+	)
 	raw = protowire.AppendTag(raw, 15, protowire.VarintType)
 	raw = protowire.AppendVarint(raw, 42)
 
@@ -118,7 +134,11 @@ func TestEnvelopeRejectsMissingMessage(t *testing.T) {
 // схемы объявлено как string. Отказ обязан быть явным — иначе конверт ушёл бы
 // на шину обрезанным (NFR-13).
 func TestEnvelopeRejectsInvalidUTF8Body(t *testing.T) {
-	env := push.Envelope{Origin: "host-a-1-a", Tenant: "portal-a", Message: &pb.OutgoingMessage{Body: string([]byte{0xff, 0xfe})}}
+	env := push.Envelope{
+		Origin:  "host-a-1-a",
+		Tenant:  "portal-a",
+		Message: &pb.OutgoingMessage{Body: string([]byte{0xff, 0xfe})},
+	}
 
 	_, err := encodeEnvelope(env)
 

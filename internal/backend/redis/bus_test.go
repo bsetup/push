@@ -206,7 +206,9 @@ func TestBusPublishReportsUnreachableRedis(t *testing.T) {
 // при этом остаётся живым — переподключением занимается цикл приёма.
 func TestBusReportsUnreachableRedisOnSubscribe(t *testing.T) {
 	logs := newLogBuffer()
-	b, err := NewBus(BusOptions{DSN: "redis://127.0.0.1:1/0", Origin: "host-b-1-b", KeyPrefix: "bspush-test", Logger: logs.logger()})
+	b, err := NewBus(
+		BusOptions{DSN: "redis://127.0.0.1:1/0", Origin: "host-b-1-b", KeyPrefix: "bspush-test", Logger: logs.logger()},
+	)
 	require.NoErrorf(t, err, "шина обязана открываться без сети")
 	t.Cleanup(func() { _ = b.Close() })
 

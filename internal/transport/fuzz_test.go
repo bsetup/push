@@ -178,8 +178,8 @@ func FuzzQueryDecisions(f *testing.F) {
 		params := searchParams(r)
 
 		jsBin, _ := whatwgGet(target, "binaryMode")
-		if binaryMode(r) != (jsBin == "true") {
-			t.Fatalf("binaryMode расходится: у нас %v, у оригинала %q (query %q)", binaryMode(r), jsBin, q)
+		if binaryMode(params) != (jsBin == "true") {
+			t.Fatalf("binaryMode расходится: у нас %v, у оригинала %q (query %q)", binaryMode(params), jsBin, q)
 		}
 
 		jsMid, ok := whatwgGet(target, "mid")
@@ -224,7 +224,9 @@ func FuzzRestEndToEnd(f *testing.F) {
 			Body:      "{}", Expiry: 60,
 		}}}}}}}), "")
 	f.Add(frame(&pb.RequestBatch{Requests: []*pb.Request{{Command: &pb.Request_ChannelStats{
-		ChannelStats: &pb.ChannelStatsRequest{Channels: []*pb.ChannelId{{Id: make([]byte, 16), IsPrivate: true}}}}}}}), "binaryMode=true")
+		ChannelStats: &pb.ChannelStatsRequest{
+			Channels: []*pb.ChannelId{{Id: make([]byte, 16), IsPrivate: true}},
+		}}}}}), "binaryMode=true")
 	f.Add([]byte("garbage"), "token=x")
 	f.Add([]byte{}, "jsonRpc=true")
 

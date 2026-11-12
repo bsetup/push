@@ -65,16 +65,16 @@ func TestCodeOfLeavesForeignErrorsWithoutCode(t *testing.T) {
 	}
 }
 
-// codedStub — ошибка пакета, который таблица errorCodes назвать не может.
+// codedStubError — ошибка пакета, который таблица errorCodes назвать не может.
 // Именно так устроен internal/push: он импортирует protocol ради MessageID и
 // pb, поэтому обратный импорт был бы циклом.
-type codedStub struct{ code Code }
+type codedStubError struct{ code Code }
 
-func (e codedStub) Error() string {
+func (e codedStubError) Error() string {
 	return "ошибка пакета, недоступного таблице"
 }
 
-func (e codedStub) Code() Code { return e.code }
+func (e codedStubError) Code() Code { return e.code }
 
 // Ошибка, знающая собственный код, отображается через тот же CodeOf: точка
 // отображения остаётся единственной (NFR-12), даже когда таблица до ошибки не
@@ -85,8 +85,12 @@ func TestCodeOfAsksErrorThatKnowsItsOwnCode(t *testing.T) {
 		err  error
 		want Code
 	}{
-		{name: "ошибка как есть", err: codedStub{code: CodeTooManyChannels}, want: CodeTooManyChannels},
-		{name: "обёрнутая", err: fmt.Errorf("публикация: %w", codedStub{code: CodeTooManyMessages}), want: CodeTooManyMessages},
+		{name: "ошибка как есть", err: codedStubError{code: CodeTooManyChannels}, want: CodeTooManyChannels},
+		{
+			name: "обёрнутая",
+			err:  fmt.Errorf("публикация: %w", codedStubError{code: CodeTooManyMessages}),
+			want: CodeTooManyMessages,
+		},
 	}
 
 	for _, tt := range tests {

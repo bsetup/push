@@ -122,11 +122,11 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		BusTimeout:   cfg.Bus.OpTimeout.Duration(),
 	})
 
-	tenants, closeTenants, err := loadTenants(ctx, cfg, readWrite)
+	tenants, closeTenants, err := loadTenants(ctx, cfg, readWrite, logger)
 	if err != nil {
 		return err
 	}
-	shelf.put("tenants", func() error { closeTenants(logger); return nil })
+	shelf.put("tenants", func() error { closeTenants(); return nil })
 
 	tr, err := transport.New(transport.Options{
 		Core:            core,
@@ -137,6 +137,9 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		Metrics:         metrics,
 		Logger:          logger,
 		ReadBodyTimeout: cfg.Server.ReadBodyTimeout.Duration(),
+
+		MaxConnections:        cfg.Limits.MaxConnections,
+		MaxConnectionsPerAddr: cfg.Limits.MaxConnectionsPerAddr,
 	})
 	if err != nil {
 		return err
@@ -160,14 +163,14 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		return err
 	}
 
-	listeners, err := listen(cfg.Listeners)
+	listeners, err := listen(ctx, cfg.Listeners)
 	if err != nil {
 		return err
 	}
 
 	// Служебный адрес открывается после [[listener]]: он вспомогательный, и
 	// занимать его под конфигурацию, которая всё равно не поднимется, незачем.
-	serviceListener, err := listenObservability(cfg.Observability.Address)
+	serviceListener, err := listenObservability(ctx, cfg.Observability.Address)
 	if err != nil {
 		for _, ln := range listeners {
 			_ = ln.Close()
@@ -220,7 +223,8 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	stopRequests := func() { cancelRequests(transport.ErrShutdown) }
 	defer stopRequests()
 
-	up := startServers(requests, cfg, logger, observer, serviceListener, listeners, handlers)
+	up := startServers(requests, cfg, logger, newServerErrors(logger, metrics), observer,
+		serviceListener, listeners, handlers)
 
 	logger.Info("процесс запущен",
 		slog.String("version", version.String()),

@@ -25,6 +25,50 @@ type metricsSpy struct {
 	unparsable []string
 	refused    []refusal
 	input      []string
+	pongs      int
+	slots      []string
+	rate       []string
+}
+
+func (m *metricsSpy) RateLimited(class string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.rate = append(m.rate, class)
+}
+
+// rateLimits — отказы ограничителя частоты по классам маршрута, в порядке
+// событий (СК-182).
+func (m *metricsSpy) rateLimits() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.rate...)
+}
+
+func (m *metricsSpy) ConnectionRefused(limit string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.slots = append(m.slots, limit)
+}
+
+// connectionRefusals — отказы в месте соединения по пределам, в порядке
+// событий (ADR-0056).
+func (m *metricsSpy) connectionRefusals() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.slots...)
+}
+
+func (m *metricsSpy) PongSkipped() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pongs++
+}
+
+// pongsSkipped — сколько pong не продлили метки присутствия (ADR-0055).
+func (m *metricsSpy) pongsSkipped() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.pongs
 }
 
 func (m *metricsSpy) ClientInputRejected(reason string) {

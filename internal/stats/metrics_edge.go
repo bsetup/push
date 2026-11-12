@@ -61,6 +61,35 @@ func (m *Metrics) ClientInputRejected(reason string) { m.inputReject.WithLabelVa
 // max_conn_per_channel (FR-35): запись об этом прореживается по арендатору.
 func (m *Metrics) ConnectionEvicted() { m.evicted.Inc() }
 
+// PongSkipped считает незапрошенные pong WebSocket, не продлившие метки
+// присутствия: пришли раньше срока продления (ADR-0055).
+func (m *Metrics) PongSkipped() { m.pongSkipped.Inc() }
+
+// ConnectionRefused считает подписки, отвергнутые пределом соединений
+// процесса или адреса клиента (ADR-0056): запись об этом прореживается по
+// пределу, а счётчик видит каждый отказ.
+func (m *Metrics) ConnectionRefused(limit string) { m.connRefused.WithLabelValues(limit).Inc() }
+
+// RateLimited считает запросы и кадры команд WebSocket, отвергнутые
+// ограничителем частоты, по классу маршрута — строке push.RateClass: запись об
+// этом прореживается, а счётчик видит каждый отказ (ADR-0018, ADR-0058).
+func (m *Metrics) RateLimited(class string) { m.rateLimited.WithLabelValues(class).Inc() }
+
 // WebSocketFailed считает отказы WebSocket-соединения по операциям: апгрейд,
 // запись кадра, отправка кадра закрытия, сборка ответа.
 func (m *Metrics) WebSocketFailed(op string) { m.websocketErrs.WithLabelValues(op).Inc() }
+
+// Значения метки kind у bsetup_push_http_server_errors_total: запись журнала
+// ошибок самой net/http, а не обработчика, — оборванное или чужое
+// TLS-рукопожатие (сканер, клиент открытым текстом), паника обработчика, отказ
+// приёма соединения (кончились дескрипторы) и прочие.
+const (
+	ServerErrorTLSHandshake = "tls_handshake"
+	ServerErrorPanic        = "panic"
+	ServerErrorAccept       = "accept"
+	ServerErrorOther        = "other"
+)
+
+// HTTPServerFailed считает записи журнала ошибок HTTP-сервера (ErrorLog
+// net/http) по виду: запись прореживается, а счётчик видит каждую.
+func (m *Metrics) HTTPServerFailed(kind string) { m.serverErrors.WithLabelValues(kind).Inc() }

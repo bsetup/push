@@ -65,23 +65,26 @@ func upgradesToWebSocket(r *http.Request) bool {
 // Upgrade, ключ, версия, путь, подпротоколы. Нулевой статус — апгрейд проходит
 // дальше, к библиотеке WebSocket; версию, которую ws принял бы иначе чем «13»
 // (8, «13.0»), обработчик ей подаёт как «13» (docs/compatibility.md §1.2).
-func handshakeVerdict(r *http.Request, path string) (int, string) {
+// Прошедшему апгрейду возвращается и первый предложенный подпротокол: заголовок
+// разбирается здесь один раз, и обработчик берёт его отсюда (withSubprotocol).
+func handshakeVerdict(r *http.Request, path string) (status int, text, subprotocol string) {
 	switch {
 	case r.Method != http.MethodGet:
-		return http.StatusMethodNotAllowed, "Invalid HTTP method"
+		return http.StatusMethodNotAllowed, "Invalid HTTP method", ""
 	case !upgradesToWebSocket(r):
-		return http.StatusBadRequest, "Invalid Upgrade header"
+		return http.StatusBadRequest, "Invalid Upgrade header", ""
 	case !wsKeyRe.MatchString(joinedHeader(r, "Sec-WebSocket-Key")):
-		return http.StatusBadRequest, "Missing or invalid Sec-WebSocket-Key header"
+		return http.StatusBadRequest, "Missing or invalid Sec-WebSocket-Key header", ""
 	case !wsVersionAccepted(joinedHeader(r, "Sec-WebSocket-Version")):
-		return http.StatusBadRequest, wsVersionRefusal
+		return http.StatusBadRequest, wsVersionRefusal, ""
 	case rawPath(r) != path:
-		return http.StatusBadRequest, http.StatusText(http.StatusBadRequest)
+		return http.StatusBadRequest, http.StatusText(http.StatusBadRequest), ""
 	}
-	if _, ok := firstSubprotocol(r); !ok {
-		return http.StatusBadRequest, "Invalid Sec-WebSocket-Protocol header"
+	first, ok := firstSubprotocol(r)
+	if !ok {
+		return http.StatusBadRequest, "Invalid Sec-WebSocket-Protocol header", ""
 	}
-	return 0, ""
+	return 0, "", first
 }
 
 // firstSubprotocol разбирает Sec-WebSocket-Protocol грамматикой ws

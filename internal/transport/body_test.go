@@ -38,7 +38,11 @@ func TestStalledBodyIsCutByReadDeadline(t *testing.T) {
 	c, err := net.Dial("tcp", srv.Listener.Addr().String())
 	require.NoErrorf(t, err, "соединение со слушателем")
 	t.Cleanup(func() { _ = c.Close() })
-	_, err = fmt.Fprintf(c, "POST /bitrix/pub/?CHANNEL_ID=%s HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n0123456789", chanPrivate)
+	_, err = fmt.Fprintf(
+		c,
+		"POST /bitrix/pub/?CHANNEL_ID=%s HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n0123456789",
+		chanPrivate,
+	)
 	require.NoErrorf(t, err, "заголовки и начало тела уходят")
 
 	require.NoError(t, c.SetReadDeadline(time.Now().Add(5*time.Second)))
@@ -75,7 +79,7 @@ func TestReadDeadlineIsClearedAfterBody(t *testing.T) {
 	t.Cleanup(srv.Close)
 	batch := incomingBatch(outgoing(`{"n":1}`, 60, publicReceiver(t, chanPublic)))
 	batch.Requests = append(batch.Requests,
-		statsBatch(&pb.ChannelId{Id: idBytes(t, chanPublic), Signature: signPublic(t, chanPublic)}).Requests...)
+		statsBatch(&pb.ChannelId{Id: idBytes(t, chanPublic), Signature: signPublic(t, chanPublic)}).GetRequests()...)
 	raw, err := protocol.EncodeFrame(batch)
 	require.NoError(t, err)
 
@@ -117,7 +121,12 @@ func TestRestRefusesWithoutPublicChannelBeforeReadingBody(t *testing.T) {
 	resp := h.do(r)
 
 	assert.Equalf(t, http.StatusBadRequest, resp.StatusCode, "без публичного канала — 4012")
-	assert.Equalf(t, protocol.CodePublicChannelIDRequired.StatusText(), bodyText(t, resp), "тело отказа — по таблице кодов")
+	assert.Equalf(
+		t,
+		protocol.CodePublicChannelIDRequired.StatusText(),
+		bodyText(t, resp),
+		"тело отказа — по таблице кодов",
+	)
 	assert.Zerof(t, body.reads.Load(), "тело недоверенного клиента не читается, когда отказ ясен до него")
 }
 
@@ -127,4 +136,79 @@ func bodyText(t *testing.T, resp *http.Response) string {
 	data, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	return string(data)
+}
+
+// Тело, которого обработчик не читает, — отказ, ясный до тела, или запрос
+// мимо маршрутов, — net/http дочитывает до ответа сам (до 256 КиБ), и срок
+// чтения тела действует и на это дочитывание. До исправления срока у него не
+// было: клиент, объявивший тело и не приславший его, не получал ответа вовсе,
+// а соединение и его горутина жили, пока клиент не уйдёт, — мимо
+// read_body_timeout и до срока остановки процесса.
+func TestUnreadBodyDoesNotHoldResponse(t *testing.T) {
+	h := newFullHarness(t, func(o *tuning) { o.ReadBodyTimeout = 200 * time.Millisecond })
+	srv := httptest.NewServer(h.handler)
+	t.Cleanup(srv.Close)
+
+	// Апгрейд, отвергнутый обвязкой до 101, отвечает обычным статусом HTTP, и
+	// его тело net/http дочитывает так же.
+	upgrade := "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n" +
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+	cases := []struct {
+		name    string
+		line    string
+		headers string
+		status  int
+	}{
+		{
+			"4012 без публичного канала",
+			"POST /bitrix/rest/?CHANNEL_ID=" + channelID(t, chanPrivate),
+			"",
+			http.StatusBadRequest,
+		},
+		{"мимо маршрутов", "POST /nowhere/", "", http.StatusNotFound},
+		{"неканонический путь", "POST /bitrix/pub/../rest/", "", http.StatusBadRequest},
+		{"признак протокола v5", "GET /bitrix/sub/?jsonRpc=true", "", http.StatusBadRequest},
+		{"апгрейд, отвергнутый до 101", "GET " + wsTarget(t, chanPrivate, "jsonRpc=true"), upgrade, http.StatusBadRequest},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := net.Dial("tcp", srv.Listener.Addr().String())
+			require.NoErrorf(t, err, "соединение со слушателем")
+			t.Cleanup(func() { _ = c.Close() })
+			_, err = fmt.Fprintf(c, "%s HTTP/1.1\r\nHost: x\r\n%sContent-Length: 100\r\n\r\n0123456789", tc.line, tc.headers)
+			require.NoErrorf(t, err, "заголовки и начало тела уходят")
+
+			require.NoError(t, c.SetReadDeadline(time.Now().Add(3*time.Second)))
+			resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+			require.NoErrorf(t, err, "%s: ответ обязан уйти в срок чтения тела, а не ждать недосланного тела", tc.line)
+			defer func() { _ = resp.Body.Close() }()
+			assert.Equalf(t, tc.status, resp.StatusCode, "%s: код ответа — тот же, что без тела", tc.line)
+			assert.Truef(t, resp.Close, "%s: соединение с недочитанным телом закрывается", tc.line)
+		})
+	}
+}
+
+// Срок тела, поставленный апгрейду с телом, в WebSocket-сессию не переходит:
+// перехват соединения (Hijack) снимает сроки сокета, и сессия живёт дольше
+// read_body_timeout. Ping клиента идут, пока срок тела не истечёт трижды, и
+// каждый получает pong.
+func TestUpgradeWithDeclaredBodyOutlivesBodyDeadline(t *testing.T) {
+	const timeout = 100 * time.Millisecond
+	h := newWSHarness(t, func(o *tuning) { o.ReadBodyTimeout = timeout })
+	conn, err := net.Dial("tcp", h.srv.Listener.Addr().String())
+	require.NoErrorf(t, err, "подключение к слушателю")
+	t.Cleanup(func() { _ = conn.Close() })
+	require.NoErrorf(t, conn.SetDeadline(time.Now().Add(10*time.Second)), "срок соединения ставится")
+	_, err = io.WriteString(conn,
+		handshakeWith(wsTarget(t, chanPrivate), "Sec-WebSocket-Version: 13", "Content-Length: 10")+"0123456789")
+	require.NoErrorf(t, err, "рукопожатие уходит")
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	require.NoErrorf(t, err, "ответ на рукопожатие читается")
+	require.Equalf(t, http.StatusSwitchingProtocols, resp.StatusCode, "апгрейд с телом проходит")
+	c := &rawWS{conn: conn, br: br}
+
+	for until := time.Now().Add(3 * timeout); time.Now().Before(until); {
+		c.roundTrip(t)
+	}
 }

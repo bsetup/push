@@ -5,7 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
+	"sync"
+	"time"
 
 	"bsetup-push/internal/config"
 )
@@ -49,14 +52,40 @@ func (s *ConfigSource) Load(_ context.Context) ([]Tenant, error) {
 //
 // Load отвечает явной ошибкой, а не пустым списком: тихая пустота означала бы
 // «арендаторов нет», и реестр молча подставил бы неявного default вместо
-// арендаторов портала (NFR-13).
+// арендаторов портала (NFR-13). Чтение ограничено сроком loadTimeout: оно идёт
+// при старте, в inspect и в каждом цикле перезагрузки, и таблица, вставшая за
+// блокировкой, не должна держать ни одно из трёх без срока (NFR-13).
+//
+// Ключи записей таблицы валидатор конфигурации не видит, поэтому о ключе короче
+// config.MinKeyBytes предупреждает сам источник (ADR-0060, СК-425): один раз на
+// арендатора и смену ключа, а не на каждое перечитывание.
 type SQLSource struct {
 	db     *sql.DB
 	limits config.Limits
+	log    *slog.Logger
+
+	// mu охраняет short: Load зовут цикл перезагрузки, старт и тесты.
+	mu    sync.Mutex
+	short map[string]Secret
 }
 
-func NewSQLSource(db *sql.DB, limits config.Limits) *SQLSource {
-	return &SQLSource{db: db, limits: limits}
+// loadTimeout — срок одного чтения таблицы арендаторов. Тот же, что у
+// op_timeout драйверов по умолчанию: подключение к таблице открывается без
+// собственного ключа срока (sqldb.Pool и sqlite.Pool с нулевым OpTimeout), а
+// серверные пределы ожидания блокировки — lock_timeout и busy_timeout —
+// драйверы выводят из этих же пяти секунд. Читается небольшая таблица целиком,
+// и дольше пяти секунд ей незачем отвечать. Срок перезагрузки tenants.reload_interval
+// длиннее или короче — действует меньший из двух: контекст берёт ближайший
+// срок.
+const loadTimeout = 5 * time.Second
+
+// NewSQLSource собирает источник. log — логгер предупреждений источника; nil —
+// slog.Default().
+func NewSQLSource(db *sql.DB, limits config.Limits, log *slog.Logger) *SQLSource {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &SQLSource{db: db, limits: limits, log: log}
 }
 
 // tenantsQuery — единственный запрос источника. Порядок по идентификатору
@@ -72,6 +101,9 @@ func (s *SQLSource) Load(ctx context.Context) ([]Tenant, error) {
 	if s.db == nil {
 		return nil, errNoTenantDatabase
 	}
+
+	ctx, cancel := context.WithTimeout(ctx, loadTimeout)
+	defer cancel()
 
 	rows, err := s.db.QueryContext(ctx, tenantsQuery)
 	if err != nil {
@@ -100,6 +132,7 @@ func (s *SQLSource) Load(ctx context.Context) ([]Tenant, error) {
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("чтение таблицы арендаторов: %w", err)
 	}
+	s.warnShortKeys(ctx, out)
 	return out, nil
 }
 

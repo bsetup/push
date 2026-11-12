@@ -6,6 +6,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	"bsetup-push/internal/push"
 )
 
 // Метрики процесса живут здесь же, где суточные счётчики, но общего с ними не
@@ -34,11 +36,24 @@ const (
 
 // Значения метки reason у bsetup_push_client_input_rejected_total: вход
 // клиента, отвергнутый с прореженной записью в журнале, — кадр вне
-// binaryMode, /rest/ без публичного канала (4012), неразобранный курсор mid.
+// binaryMode, /rest/ без публичного канала (4012), неразобранный курсор mid,
+// тело больше max_payload (413), тело, не дочитанное в срок (408), и запрос к
+// pprof с адреса вне observability.pprof_allow (403).
 const (
 	InputTextFrame       = "text_frame"
 	InputNoPublicChannel = "no_public_channel"
 	InputCursor          = "cursor"
+	InputBodyTooLarge    = "body_too_large"
+	InputBodyTimeout     = "body_timeout"
+	InputPprofForbidden  = "pprof_forbidden"
+)
+
+// Значения метки limit у bsetup_push_connections_refused_total: какой предел
+// соединений подписки отверг подключение — процесса или адреса клиента
+// (ADR-0056).
+const (
+	LimitProcess = "process"
+	LimitAddr    = "addr"
 )
 
 // Значения метки driver: три порта и источник арендаторов. Последний портом не
@@ -82,6 +97,10 @@ type Metrics struct {
 	pubRefused    *prometheus.CounterVec
 	inputReject   *prometheus.CounterVec
 	evicted       prometheus.Counter
+	pongSkipped   prometheus.Counter
+	connRefused   *prometheus.CounterVec
+	rateLimited   *prometheus.CounterVec
+	serverErrors  *prometheus.CounterVec
 }
 
 // NewMetrics собирает реестр процесса. Реестр собственный, а не
@@ -168,12 +187,29 @@ func NewMetrics() *Metrics {
 			Name: "bsetup_push_connections_evicted_total",
 			Help: "Соединений вытеснено лимитом max_conn_per_channel (4029).",
 		}),
+		pongSkipped: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "bsetup_push_websocket_pongs_skipped_total",
+			Help: "Незапрошенные pong WebSocket, пришедшие раньше срока продления меток присутствия (ADR-0055).",
+		}),
+		connRefused: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "bsetup_push_connections_refused_total",
+			Help: "Подписки, отвергнутые пределом одновременных соединений (4029), по пределу: процесс или адрес (ADR-0056).",
+		}, []string{"limit"}),
+		rateLimited: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "bsetup_push_rate_limited_total",
+			Help: "Запросы и кадры команд WebSocket, отвергнутые ограничителем частоты (4029), по классу маршрута: pub или sub (ADR-0018).",
+		}, []string{"class"}),
+		serverErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "bsetup_push_http_server_errors_total",
+			Help: "Записи журнала ошибок HTTP-сервера net/http по виду: TLS-рукопожатие, паника обработчика, приём соединения, прочие.",
+		}, []string{"kind"}),
 	}
 
 	m.registry.MustRegister(
 		m.connections, m.published, m.publishQueue, m.busQueue, m.catchUpTrim, m.delivered, m.storeOp, m.overflow,
 		m.busBreaks, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
-		m.targetReject, m.unparsable, m.websocketErrs, m.pubRefused, m.inputReject, m.evicted,
+		m.targetReject, m.unparsable, m.websocketErrs, m.pubRefused, m.inputReject, m.evicted, m.pongSkipped,
+		m.connRefused, m.rateLimited, m.serverErrors,
 		// Горутины, память и файловые дескрипторы процесса. Свой реестр их не
 		// отдаёт, пока коллекторы не заведены явно, а держателю десяти тысяч
 		// соединений (NFR-23) они нужнее прикладных счётчиков.
@@ -209,10 +245,22 @@ func (m *Metrics) declareKnownLabels() {
 	for _, reason := range []string{UnparsableMethod, UnparsableTarget, UnparsableConnect} {
 		m.unparsable.WithLabelValues(reason)
 	}
-	for _, reason := range []string{InputTextFrame, InputNoPublicChannel, InputCursor} {
+	for _, reason := range []string{
+		InputTextFrame, InputNoPublicChannel, InputCursor, InputBodyTooLarge, InputBodyTimeout, InputPprofForbidden,
+	} {
 		m.inputReject.WithLabelValues(reason)
 	}
 	m.evicted.Add(0)
+	m.pongSkipped.Add(0)
+	for _, limit := range []string{LimitProcess, LimitAddr} {
+		m.connRefused.WithLabelValues(limit)
+	}
+	for _, class := range []push.RateClass{push.RatePub, push.RateSub} {
+		m.rateLimited.WithLabelValues(class.String())
+	}
+	for _, kind := range []string{ServerErrorTLSHandshake, ServerErrorPanic, ServerErrorAccept, ServerErrorOther} {
+		m.serverErrors.WithLabelValues(kind)
+	}
 }
 
 // Handler — обработчик /metrics. Реестр наружу не отдаётся: единственное, что с

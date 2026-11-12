@@ -58,9 +58,13 @@ func allowed(t *testing.T, core *Core, tn *tenant.Tenant, class RateClass, clien
 	passed := 0
 	for range attempts {
 		if err := core.Allow(tn, class, client); err != nil {
-			assert.Equalf(t, protocol.CodeTooManyConnections, codeOf(t, err),
+			assert.Equalf(
+				t,
+				protocol.CodeTooManyConnections,
+				codeOf(t, err),
 				"отказ ограничителя частоты обязан нести код %d — тот же 4029 → HTTP 429, что и у max_conn_per_channel (docs/configuration.md §5)",
-				int(protocol.CodeTooManyConnections))
+				int(protocol.CodeTooManyConnections),
+			)
 			return passed
 		}
 		passed++

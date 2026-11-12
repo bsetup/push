@@ -31,7 +31,12 @@ func (s spyStore) Commit(ctx context.Context, tn string, drafts []Draft) ([]prot
 	return s.Store.Commit(ctx, tn, drafts)
 }
 
-func (s spyStore) Since(ctx context.Context, tn string, rcpt []channel.Ref, c protocol.MessageID) ([]*pb.OutgoingMessage, error) {
+func (s spyStore) Since(
+	ctx context.Context,
+	tn string,
+	rcpt []channel.Ref,
+	c protocol.MessageID,
+) ([]*pb.OutgoingMessage, error) {
 	s.spy.store.Add(1)
 	return s.Store.Since(ctx, tn, rcpt, c)
 }

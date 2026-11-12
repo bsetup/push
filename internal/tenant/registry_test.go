@@ -54,7 +54,12 @@ func TestResolveByClientIDAndHost(t *testing.T) {
 		{name: "Host сопоставляется без учёта регистра", host: "B.Example.ORG", wantID: "b"},
 		{name: "неизвестный clientId — 4036", clientID: "нет-такого", wantErr: ErrUnknownTenant},
 		{name: "clientId отключённого арендатора — 4036", clientID: "client-off", wantErr: ErrUnknownTenant},
-		{name: "неизвестный clientId не откатывается на Host", clientID: "нет-такого", host: "b.example.org", wantErr: ErrUnknownTenant},
+		{
+			name:     "неизвестный clientId не откатывается на Host",
+			clientID: "нет-такого",
+			host:     "b.example.org",
+			wantErr:  ErrUnknownTenant,
+		},
 		{name: "Host отключённого арендатора — 4036", host: "off.example.org", wantErr: ErrUnknownTenant},
 		{name: "ни clientId, ни известного Host — 4025", host: "unknown.example.org", wantErr: ErrTenantRequired},
 		{name: "вовсе без признаков — 4025", wantErr: ErrTenantRequired},
@@ -205,7 +210,7 @@ func TestReloadRejectsBrokenUnion(t *testing.T) {
 			NewConfigSource([]config.Tenant{{ID: "x", Key: "k1", Hosts: []string{" "}, Enabled: true}}),
 		},
 		"ошибка источника пробрасывается": {
-			NewSQLSource(nil, config.Limits{}),
+			NewSQLSource(nil, config.Limits{}, nil),
 		},
 	}
 	for name, sources := range cases {
@@ -271,6 +276,9 @@ func TestResolveDuringReloadIsRaceFree(t *testing.T) {
 
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
+	// Отказ перезагрузки уходит в канал и разбирается горутиной теста:
+	// require.FailNow из чужой горутины завершил бы только её (testifylint go-require).
+	reloadErrs := make(chan error, 1)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -279,7 +287,10 @@ func TestResolveDuringReloadIsRaceFree(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				require.NoError(t, r.Reload(context.Background()))
+				if err := r.Reload(context.Background()); err != nil {
+					reloadErrs <- err
+					return
+				}
 			}
 		}
 	}()
@@ -289,6 +300,11 @@ func TestResolveDuringReloadIsRaceFree(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+	select {
+	case err := <-reloadErrs:
+		require.NoErrorf(t, err, "перезагрузка во время резолюции обязана проходить")
+	default:
+	}
 }
 
 // Диагностический ключ общий для всех арендаторов и приходит из [security], а

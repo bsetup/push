@@ -13,11 +13,13 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"regexp"
 	"slices"
 	"strings"
@@ -36,7 +38,10 @@ const (
 )
 
 func main() {
-	listed, err := listTests()
+	// Прерывание (Ctrl-C) обрывает и дочерний go test: контекст привязан к команде.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	listed, err := listTests(ctx)
+	stop()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "trace: %v\n", err)
 		os.Exit(2)
@@ -94,13 +99,13 @@ func check(fsys fs.FS, listed map[string]map[string]bool) ([]string, error) {
 	for _, r := range rows {
 		switch {
 		case seen[r.id]:
-			problems = append(problems, fmt.Sprintf("%s: строка повторяется", r.id))
+			problems = append(problems, r.id+": строка повторяется")
 		case !slices.Contains(reqs, r.id):
 			problems = append(problems, fmt.Sprintf("%s: такого требования нет в %s", r.id, requirementsPath))
 		}
 		seen[r.id] = true
 		if len(r.tests) == 0 && len(r.bare) == 0 && r.otherwise == "" {
-			problems = append(problems, fmt.Sprintf("%s: не названо ни теста, ни иной проверки", r.id))
+			problems = append(problems, r.id+": не названо ни теста, ни иной проверки")
 		}
 		for _, name := range r.bare {
 			problems = append(problems, fmt.Sprintf("%s: тест %s назван без пакета — «путь.%s»", r.id, name, name))
@@ -113,7 +118,7 @@ func check(fsys fs.FS, listed map[string]map[string]bool) ([]string, error) {
 	}
 	for _, id := range reqs {
 		if !seen[id] {
-			problems = append(problems, fmt.Sprintf("%s: требования нет в таблице", id))
+			problems = append(problems, id+": требования нет в таблице")
 		}
 	}
 	return problems, nil
@@ -190,8 +195,8 @@ func readTable(fsys fs.FS) ([]row, error) {
 
 // listTests — тесты верхнего уровня всех пакетов модуля со всеми тегами
 // тестов, как их перечисляет go test -list, по пакетам.
-func listTests() (map[string]map[string]bool, error) {
-	cmd := exec.Command("go", "test", "-tags", testTags, "-list", "^(Test|Fuzz|Example|Benchmark)", "./...")
+func listTests(ctx context.Context) (map[string]map[string]bool, error) {
+	cmd := exec.CommandContext(ctx, "go", "test", "-tags", testTags, "-list", "^(Test|Fuzz|Example|Benchmark)", "./...")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

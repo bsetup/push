@@ -63,7 +63,12 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 }
 
 // commit — одна транзакция партии.
-func (s *Store) commit(ctx context.Context, tenant string, drafts []push.Draft, keys [][]indexKey) ([]protocol.MessageID, error) {
+func (s *Store) commit(
+	ctx context.Context,
+	tenant string,
+	drafts []push.Draft,
+	keys [][]indexKey,
+) ([]protocol.MessageID, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("запись партии арендатора %q: %w", tenant, err)

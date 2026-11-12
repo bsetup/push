@@ -6,6 +6,7 @@ import (
 	"net/http/pprof"
 
 	"bsetup-push/internal/config"
+	"bsetup-push/internal/stats"
 	"bsetup-push/internal/transport"
 )
 
@@ -56,8 +57,12 @@ func (o *observability) allowOnly(allow transport.Allowlist, next http.Handler) 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !allow.AllowsPeer(r) {
 			// Молчаливого отказа быть не должно (NFR-13): попытка добраться до
-			// дампов процесса с постороннего адреса — событие для журнала.
-			o.log.Warn("доступ к pprof запрещён",
+			// дампов процесса с постороннего адреса — событие для журнала. Но не
+			// запись на запрос: служебный адрес в образе слушает 0.0.0.0, и поток
+			// таких запросов выбирал бы предел journald. Первая запись окна
+			// называет адрес, счётчик видит каждый отказ (NFR-14).
+			o.metrics.ClientInputRejected(stats.InputPprofForbidden)
+			o.repeats.Log(r.Context(), o.log, slog.LevelWarn, "pprof", "доступ к pprof запрещён",
 				slog.String("peer", r.RemoteAddr), slog.String("path", r.URL.Path))
 			writePlain(w, http.StatusForbidden, "forbidden\n")
 			return

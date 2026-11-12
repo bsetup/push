@@ -50,7 +50,7 @@ func TestSecretIsRedactedInSlog(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var buf bytes.Buffer
-			slog.New(handler(&buf)).Info("тест", "key", Secret(probe), "tenant", Tenant{Key: Secret(probe)})
+			slog.New(handler(&buf)).Info("тест", slog.Any("key", Secret(probe)), slog.Any("tenant", Tenant{Key: Secret(probe)}))
 			assert.NotContainsf(t, buf.String(), probe, "хендлер %s не должен раскрывать секрет", name)
 		})
 	}

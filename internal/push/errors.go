@@ -38,6 +38,11 @@ var (
 	// оригинала все три — один отказ (application.js:318-327, 486-508).
 	ErrWrongRequestData = newError(protocol.CodeWrongRequestData, "запрос не содержит команды")
 
+	// ErrBodyNotJSON — тело сообщения недоверенной публикации не одно
+	// JSON-значение (4013, ADR-0057). Код тот же, что у неразобранного тела:
+	// собственного у отказа нет, таблица кодов принадлежит контракту.
+	ErrBodyNotJSON = newError(protocol.CodeWrongRequestData, "тело сообщения не одно JSON-значение")
+
 	// ErrCommandNotAllowed — команда недоступна источнику (4014): FR-09 для
 	// недоверенного, плюс registration — она недоступна никому
 	// (docs/compatibility.md §7.3).
@@ -57,7 +62,10 @@ var (
 
 	// ErrPrivateChannelNotAllowed — недоверенный адресует приватный канал
 	// (4020, FR-10).
-	ErrPrivateChannelNotAllowed = newError(protocol.CodePrivateChannelNotAllowed, "приватный канал недоступен недоверенному источнику")
+	ErrPrivateChannelNotAllowed = newError(
+		protocol.CodePrivateChannelNotAllowed,
+		"приватный канал недоступен недоверенному источнику",
+	)
 
 	// ErrInvalidChannelSignature — подпись публичного получателя не сошлась
 	// (4021, FR-10).

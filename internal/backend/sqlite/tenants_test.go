@@ -2,7 +2,6 @@ package sqlite
 
 import (
 	"database/sql"
-	"errors"
 	"path/filepath"
 	"testing"
 
@@ -27,7 +26,7 @@ func TestTenantSourceResolvesRowInsertedBySQL(t *testing.T) {
 	limits := config.Limits{MaxPayload: 4096}
 	registry := tenant.NewRegistry(
 		tenant.Default{Key: "ключ-конфига", Algo: "sha1", Limits: limits},
-		tenant.NewSQLSource(db, limits),
+		tenant.NewSQLSource(db, limits, nil),
 	)
 	require.NoErrorf(t, registry.Reload(t.Context()), "загрузка арендаторов из таблицы обязана пройти")
 
@@ -59,7 +58,11 @@ func TestEnsureTenantSchemaIsIdempotent(t *testing.T) {
 	require.NoErrorf(t, EnsureTenantSchema(t.Context(), db), "повторное применение схемы обязано пройти")
 
 	var count int
-	require.NoErrorf(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM tenants`).Scan(&count), "строки таблицы арендаторов считаются")
+	require.NoErrorf(
+		t,
+		db.QueryRowContext(t.Context(), `SELECT count(*) FROM tenants`).Scan(&count),
+		"строки таблицы арендаторов считаются",
+	)
 	assert.Equalf(t, 1, count, "повторное применение схемы не должно трогать строки")
 }
 
@@ -71,10 +74,10 @@ func TestTenantSourceFailsLoudlyWithoutTable(t *testing.T) {
 	require.NoErrorf(t, err, "пустая база открывается")
 	t.Cleanup(func() { require.NoErrorf(t, db.Close(), "база закрывается") })
 
-	loaded, err := tenant.NewSQLSource(db, config.Limits{}).Load(t.Context())
+	loaded, err := tenant.NewSQLSource(db, config.Limits{}, nil).Load(t.Context())
 	require.Errorf(t, err, "без таблицы арендаторов источник обязан отказать")
 	assert.Nilf(t, loaded, "при ошибке список обязан быть пустым")
-	assert.Falsef(t, errors.Is(err, sql.ErrNoRows), "отсутствие таблицы — не отсутствие строк: %v", err)
+	assert.NotErrorIsf(t, err, sql.ErrNoRows, "отсутствие таблицы — не отсутствие строк: %v", err)
 }
 
 func openTenantDB(t *testing.T) *sql.DB {

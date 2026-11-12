@@ -80,7 +80,8 @@ func countMessages(data []byte, md protoreflect.MessageDescriptor, budget *int) 
 			if size < 0 {
 				return nil
 			}
-			if *budget--; *budget < 0 {
+			*budget--
+			if *budget < 0 {
 				return errTooManyMessages
 			}
 			if err := countMessages(v, fd.Message(), budget); err != nil {

@@ -74,6 +74,11 @@ func TestRefusedUntrustedCommandStaysOnDebug(t *testing.T) {
 	resp := h.do(postProto(t, restTarget(channelPair(t, chanPrivate, chanPublic)), repeatedMessages(t, 101)))
 
 	require.Equalf(t, http.StatusBadRequest, status(t, resp), "недоверенный батч сверх предела — 400")
-	assert.Zerof(t, h.logs.count(refusedRecord), "отказ недоверенного — не отказ публикации портала, лог: %v", h.logs.all())
+	assert.Zerof(
+		t,
+		h.logs.count(refusedRecord),
+		"отказ недоверенного — не отказ публикации портала, лог: %v",
+		h.logs.all(),
+	)
 	assert.Emptyf(t, spy.publicationRefusals(), "счётчик отказов публикаций — только доверенный маршрут")
 }

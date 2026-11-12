@@ -77,7 +77,12 @@ type Presence struct {
 
 // NewPresence открывает подключение и приводит схему к актуальной.
 func NewPresence(ctx context.Context, o PresenceOptions) (*Presence, error) {
-	db, err := openPool(ctx, Dialect(o.DSN), o.DSN, Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns, ReadOnly: o.ReadOnly})
+	db, err := openPool(
+		ctx,
+		Dialect(o.DSN),
+		o.DSN,
+		Pool{OpTimeout: o.OpTimeout, MaxOpenConns: o.MaxOpenConns, ReadOnly: o.ReadOnly},
+	)
 	if err != nil {
 		return nil, err
 	}

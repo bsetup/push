@@ -130,7 +130,12 @@ func (s *historyStore) Commit(_ context.Context, _ string, drafts []Draft) ([]pr
 	return ids, nil
 }
 
-func (s *historyStore) Since(_ context.Context, _ string, refs []channel.Ref, cursor protocol.MessageID) ([]*pb.OutgoingMessage, error) {
+func (s *historyStore) Since(
+	_ context.Context,
+	_ string,
+	refs []channel.Ref,
+	cursor protocol.MessageID,
+) ([]*pb.OutgoingMessage, error) {
 	s.mu.Lock()
 	hold, entered := s.holdRead, s.readHeld
 	s.holdRead, s.readHeld = nil, nil
@@ -139,7 +144,7 @@ func (s *historyStore) Since(_ context.Context, _ string, refs []channel.Ref, cu
 		close(entered)
 		<-hold
 	}
-	out := s.since(refs, cursor)
+	out := s.sinceInHistory(refs, cursor)
 	s.mu.Lock()
 	hold, entered = s.holdSince, s.sinceHeld
 	s.holdSince, s.sinceHeld = nil, nil
@@ -151,7 +156,7 @@ func (s *historyStore) Since(_ context.Context, _ string, refs []channel.Ref, cu
 	return out, nil
 }
 
-func (s *historyStore) since(refs []channel.Ref, cursor protocol.MessageID) []*pb.OutgoingMessage {
+func (s *historyStore) sinceInHistory(refs []channel.Ref, cursor protocol.MessageID) []*pb.OutgoingMessage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var found []storedMessage
@@ -272,7 +277,10 @@ func (r *deliveryRig) waitStored(t *testing.T, bodies ...string) {
 // сразу идёт в got.
 func (r *deliveryRig) subscribe(t *testing.T, cursor *protocol.MessageID, got map[string]bool) *Subscription {
 	t.Helper()
-	sub, err := r.core.Subscribe(context.Background(), SubscribeRequest{Tenant: testTenant(t), Refs: r.refs, Cursor: cursor})
+	sub, err := r.core.Subscribe(
+		context.Background(),
+		SubscribeRequest{Tenant: testTenant(t), Refs: r.refs, Cursor: cursor},
+	)
 	require.NoErrorf(t, err, "подписка с курсором %v обязана проходить", cursor)
 	for _, m := range sub.Backlog {
 		got[m.GetBody()] = true

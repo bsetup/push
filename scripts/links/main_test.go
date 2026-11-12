@@ -57,7 +57,11 @@ func TestBrokenLinksAreReported(t *testing.T) {
 // Пример в блоке кода и `ссылка` в строке кода — не ссылки документа: путь
 // в примере команды проверять не на чем.
 func TestLinksInCodeAreIgnored(t *testing.T) {
-	fsys := fstest.MapFS{"README.md": md("# R\n\n```markdown\n[x](missing.md)\n```\n\n  ```bash\n  [y](gone.md)\n  ```\n\nстрока `[z](nowhere.md)` с кодом\n")}
+	fsys := fstest.MapFS{
+		"README.md": md(
+			"# R\n\n```markdown\n[x](missing.md)\n```\n\n  ```bash\n  [y](gone.md)\n  ```\n\nстрока `[z](nowhere.md)` с кодом\n",
+		),
+	}
 
 	problems, err := check(fsys)
 

@@ -20,11 +20,16 @@ type Plan struct {
 	core *Core
 	req  PublishRequest
 	cmds []command
+
+	// notJSON — сколько сообщений батча несут тело не одним JSON-значением;
+	// бывают только у доверенного источника (ADR-0057).
+	notJSON int
 }
 
 // Prepare проверяет батч целиком и ни одного драйвера не касается: модель
-// доверия (FR-08–FR-12) и лимиты (FR-34, ADR-0032). Отказ здесь случается до
-// первой записи — и до того, как транспорт ответил приёмом.
+// доверия (FR-08–FR-12), лимиты (FR-34, ADR-0032) и тела недоверенной
+// публикации (ADR-0057). Отказ здесь случается до первой записи — и до того,
+// как транспорт ответил приёмом.
 func (c *Core) Prepare(req PublishRequest) (*Plan, error) {
 	if req.Tenant == nil {
 		return nil, errors.New("арендатор запроса не определён")
@@ -43,7 +48,11 @@ func (c *Core) Prepare(req PublishRequest) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Plan{core: c, req: req, cmds: cmds}, nil
+	notJSON, err := checkBodies(req.Trust, cmds)
+	if err != nil {
+		return nil, err
+	}
+	return &Plan{core: c, req: req, cmds: cmds, notJSON: notJSON}, nil
 }
 
 // HasAnswer сообщает, есть ли по батчу чем ответить. Свойство состава команд, а
@@ -191,6 +200,12 @@ func batchChannelLimit(l config.Limits) int {
 // отдельности — у доверенного длина идентификатора (4019), у недоверенного
 // приватность (4020) и подпись (4021) (application.js:429-470).
 //
+// Отказ называет канал номером в списке, а не идентификатором: знание
+// приватного id равно праву читать канал (NFR-22), а текст отказа уходит в
+// журнал (debug общей точки отображения). Публичный id секретом не является,
+// но канал, который клиент назвал публичным, на деле может быть чужим
+// приватным, — и номер нужен обоим отказам одинаково (СК-29).
+//
 // Длина идентификатора у недоверенного проверяется последней, хотя оригинал
 // не проверяет её вовсе: канал с сошедшейся подписью и идентификатором не в
 // 16 байт он принял бы, а у нас его нечем представить — канал это ровно 16
@@ -205,13 +220,13 @@ func validateChannels[T channelSource](req PublishRequest, list []T, limit int) 
 	}
 
 	refs := make([]channel.Ref, 0, len(list))
-	for _, item := range list {
+	for i, item := range list {
 		if req.Trust == Untrusted {
 			if item.GetIsPrivate() {
-				return nil, fmt.Errorf("%w: канал %s", ErrPrivateChannelNotAllowed, channelText(item.GetId()))
+				return nil, fmt.Errorf("%w: элемент %d списка каналов", ErrPrivateChannelNotAllowed, i+1)
 			}
 			if !req.Tenant.Verifier().VerifyPublicReceiver(item.GetId(), item.GetSignature()) {
-				return nil, fmt.Errorf("%w: канал %s", ErrInvalidChannelSignature, channelText(item.GetId()))
+				return nil, fmt.Errorf("%w: элемент %d списка каналов", ErrInvalidChannelSignature, i+1)
 			}
 		}
 		id, err := channel.IDFromBytes(item.GetId())
@@ -221,16 +236,6 @@ func validateChannels[T channelSource](req PublishRequest, list []T, limit int) 
 		refs = append(refs, refOf(id, item.GetIsPrivate()))
 	}
 	return refs, nil
-}
-
-// channelText — идентификатор канала для текста отказа. Его присылает клиент, и
-// длина ничем не ограничена, кроме тела запроса: в ошибку и журнал идёт не
-// больше 16 байт в hex, дальше — «…».
-func channelText(id []byte) string {
-	if len(id) > len(channel.ID{}) {
-		return fmt.Sprintf("%x…", id[:len(channel.ID{})])
-	}
-	return fmt.Sprintf("%x", id)
 }
 
 // refOf — адрес канала так, как его понимают Store, Presence и hub: приватный

@@ -146,9 +146,12 @@ func TestSlowClientsKeepMemoryBounded(t *testing.T) {
 	close(slow)
 	payload := `"` + strings.Repeat("x", body-2) + `"`
 	burst := loadPublication(t, h, payload)
-	list := burst.Batch.Requests[0].GetIncomingMessages()
+	list := burst.Batch.GetRequests()[0].GetIncomingMessages()
 	for range messages - 1 {
-		list.Messages = append(list.Messages, &pb.IncomingMessage{Receivers: list.Messages[0].GetReceivers(), Body: payload})
+		list.Messages = append(
+			list.Messages,
+			&pb.IncomingMessage{Receivers: list.GetMessages()[0].GetReceivers(), Body: payload},
+		)
 	}
 	_, err = h.core.Publish(t.Context(), burst)
 	require.NoErrorf(t, err, "всплеск обязан публиковаться")
@@ -188,7 +191,7 @@ func peakRSS(t *testing.T) uint64 {
 	t.Helper()
 	var ru syscall.Rusage
 	require.NoErrorf(t, syscall.Getrusage(syscall.RUSAGE_SELF, &ru), "getrusage")
-	rss := uint64(ru.Maxrss) //nolint:gosec // G115: размер памяти неотрицателен
+	rss := uint64(ru.Maxrss)
 	if runtime.GOOS != "darwin" {
 		rss *= 1024
 	}

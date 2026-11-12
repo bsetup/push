@@ -48,6 +48,14 @@ const (
 	// операции после затишья.
 	maxIdleConns    = 10
 	connMaxIdleTime = 5 * time.Minute
+
+	// connMaxLifetime — срок жизни соединения, простаивает оно или нет.
+	// Соединение под нагрузкой не простаивает никогда, и после переключения
+	// СУБД по DNS — старый сервер жив, но только на чтение — процесс держался
+	// бы за старый сервер до перезапуска, отказывая каждой записи. Срок тот
+	// же, что у простоя: пул из 32 соединений пересоздаёт около шести в
+	// минуту, это доли процента его работы.
+	connMaxLifetime = 5 * time.Minute
 )
 
 func (p Pool) withDefaults() Pool {
@@ -98,6 +106,7 @@ func connect(ctx context.Context, d *dialect, dsn string, p Pool) (*sql.DB, erro
 	db.SetMaxOpenConns(p.MaxOpenConns)
 	db.SetMaxIdleConns(min(maxIdleConns, p.MaxOpenConns))
 	db.SetConnMaxIdleTime(connMaxIdleTime)
+	db.SetConnMaxLifetime(connMaxLifetime)
 	return db, nil
 }
 
@@ -140,6 +149,15 @@ func mysqlPool(dsn string, p Pool) (*sql.DB, error) {
 // ожидание блокировки на сервере — lockWait. Отменённую по сроку операцию pgx
 // и сам снимает на сервере запросом отмены, закрывая соединение; ожидание,
 // которое сервер обрывает раньше клиента, оставляет соединение в пуле.
+//
+// Уровень изоляции сессии — READ COMMITTED, какой бы ни стоял по умолчанию у
+// сервера, базы или роли: партия держит порядок mid строкой счётчика под
+// блокировкой (ADR-0040), а при REPEATABLE READ и SERIALIZABLE PostgreSQL
+// отвечает на UPDATE строки, изменённой соседней транзакцией после снимка, и
+// на вставку строки, заведённой соседом после снимка, отказом 40001 — партии
+// двух процессов одного арендатора отказывали бы почти все. Уровень и срок,
+// заданные оператором — параметром строки подключения или строкой options
+// (в адресе либо PGOPTIONS), — не переопределяются (pgParamSet).
 func postgresPool(dsn string, p Pool) (*sql.DB, error) {
 	target, err := postgresDSN(dsn)
 	if err != nil {
@@ -155,8 +173,11 @@ func postgresPool(dsn string, p Pool) (*sql.DB, error) {
 	if cfg.ConnectTimeout == 0 {
 		cfg.ConnectTimeout = p.OpTimeout
 	}
-	if _, set := cfg.RuntimeParams["lock_timeout"]; !set {
+	if !pgParamSet(cfg.RuntimeParams, "lock_timeout") {
 		cfg.RuntimeParams["lock_timeout"] = strconv.FormatInt(max(1, p.lockWait().Milliseconds()), 10)
+	}
+	if !pgParamSet(cfg.RuntimeParams, "default_transaction_isolation") {
+		cfg.RuntimeParams["default_transaction_isolation"] = "read committed"
 	}
 	return stdlib.OpenDB(*cfg), nil
 }

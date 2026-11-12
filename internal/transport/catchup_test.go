@@ -20,7 +20,7 @@ import (
 
 // readBodies читает кадры легаси-потока, пока не наберётся want тел или не
 // придёт тело last.
-func readBodies(t *testing.T, h *wsHarness, read func() []string, last string, want int) []string {
+func readBodies(t *testing.T, read func() []string, last string, want int) []string {
 	t.Helper()
 	var got []string
 	for len(got) < want && !slices.Contains(got, last) {
@@ -63,7 +63,7 @@ func TestWebSocketGetsMessageFromBacklogAndLiveOnce(t *testing.T) {
 	require.NoErrorf(t, <-doneB, "публикация B обязана приниматься")
 	h.publishFast(t, chanPrivate, `"C"`)
 
-	assert.Equalf(t, []string{`"C"`}, readBodies(t, h, next, `"C"`, 1),
+	assert.Equalf(t, []string{`"C"`}, readBodies(t, next, `"C"`, 1),
 		"живая копия B, уже отданного докачкой, клиенту не уходит — следом приходит только C")
 }
 
@@ -107,7 +107,7 @@ func TestWebSocketSurvivesSlowHistoryRead(t *testing.T) {
 		got = append(got, bodies(fs)...)
 		return bodies(fs)
 	}
-	assert.Equalf(t, want, readBodies(t, h, next, want[len(want)-1], len(want)),
+	assert.Equalf(t, want, readBodies(t, next, want[len(want)-1], len(want)),
 		"всё пришедшее за время чтения истории доходит по разу и по порядку")
 }
 
@@ -192,8 +192,13 @@ func TestLongPollTimeoutWithoutCursorDoesNotSkipPartitionSeenByLastID(t *testing
 		cursor, err := protocol.ParseMessageID(resp.Header.Get("Last-Message-Id"))
 		require.NoErrorf(t, err, "курсор ответа 304 обязан разбираться")
 		require.NoError(t, resp.Body.Close())
-		assert.Containsf(t, h.catchUp(t, chanPrivate, cursor), `"m"`,
-			"ответ 304 с курсором %s: m в Last-Message-Id уже учтён, а клиенту не доставлен — следующий опрос его не получит", cursor)
+		assert.Containsf(
+			t,
+			h.catchUp(t, chanPrivate, cursor),
+			`"m"`,
+			"ответ 304 с курсором %s: m в Last-Message-Id уже учтён, а клиенту не доставлен — следующий опрос его не получит",
+			cursor,
+		)
 	default:
 		t.Fatalf("опрос обязан ответить 200 или 304, получено %d", resp.StatusCode)
 	}

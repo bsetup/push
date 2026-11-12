@@ -197,10 +197,10 @@ func TestCountersSurviveConcurrentUse(t *testing.T) {
 	const workers = 8
 	var wg sync.WaitGroup
 	wg.Add(workers)
-	for i := 0; i < workers; i++ {
+	for range workers {
 		go func() {
 			defer wg.Done()
-			for j := 0; j < 100; j++ {
+			for range 100 {
 				c.Request("channelStats")
 				c.Message("im_message")
 				c.WebSocketOpened()

@@ -86,7 +86,12 @@ func TestSubscribeRejectsChannelListBeyondLimit(t *testing.T) {
 	}
 
 	require.Errorf(t, err, "подписка на %d каналов обязана отвергаться кодом отказа", len(refs))
-	assert.Equalf(t, protocol.CodeTooManyChannels, codeOf(t, err), "список каналов подписки сверх предела обязан давать 4018")
+	assert.Equalf(
+		t,
+		protocol.CodeTooManyChannels,
+		codeOf(t, err),
+		"список каналов подписки сверх предела обязан давать 4018",
+	)
 	assert.Nilf(t, store.sinceRefs(), "история по отвергнутому списку не читается")
 	assert.Emptyf(t, presence.touches(), "присутствие по отвергнутому списку не отмечается")
 	assert.Zerof(t, core.Hub().Channels(), "отвергнутая подписка не оставляет ни одной записи в реестре")

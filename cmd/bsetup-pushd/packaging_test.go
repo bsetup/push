@@ -20,7 +20,7 @@ func unitCommand(t *testing.T, key string) []string {
 	t.Helper()
 
 	body, err := os.ReadFile(filepath.Join("..", "..", "build", "package", "systemd", "bsetup-pushd.service"))
-	require.NoError(t, err, "юнит поставки обязан лежать в build/package/systemd")
+	require.NoErrorf(t, err, "юнит поставки обязан лежать в build/package/systemd")
 
 	for _, line := range strings.Split(string(body), "\n") {
 		name, value, ok := strings.Cut(strings.TrimSpace(line), "=")

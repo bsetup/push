@@ -18,7 +18,7 @@ func ciLocal(t *testing.T, workflow string, job string) (string, error) {
 	t.Helper()
 	root := t.TempDir()
 	body, err := os.ReadFile(filepath.Join("..", "..", "scripts", "ci-local.sh"))
-	require.NoError(t, err, "scripts/ci-local.sh")
+	require.NoErrorf(t, err, "scripts/ci-local.sh обязан читаться")
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "scripts"), 0o755))
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".github", "workflows"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "scripts", "ci-local.sh"), body, 0o755))
@@ -71,9 +71,9 @@ func TestCILocalRunsEveryStepWithJobEnvironment(t *testing.T) {
 // вовсе, а рецензия шага видела бы «все job'ы зелёные».
 func TestCILocalRunsEveryJobOfCIByDefault(t *testing.T) {
 	workflow, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "ci.yml"))
-	require.NoError(t, err, ".github/workflows/ci.yml")
+	require.NoErrorf(t, err, ".github/workflows/ci.yml обязан читаться")
 	script, err := os.ReadFile(filepath.Join("..", "..", "scripts", "ci-local.sh"))
-	require.NoError(t, err, "scripts/ci-local.sh")
+	require.NoErrorf(t, err, "scripts/ci-local.sh обязан читаться")
 
 	var inCI []string
 	inJobs := false

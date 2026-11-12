@@ -89,7 +89,11 @@ func appendMessage(
 	t *testing.T, st *Store, tenant, body string, expiry uint32, rcpt ...channel.Ref,
 ) protocol.MessageID {
 	t.Helper()
-	ids, err := st.Commit(t.Context(), tenant, []push.Draft{{Message: &pb.OutgoingMessage{Body: body, Expiry: expiry}, Rcpt: rcpt}})
+	ids, err := st.Commit(
+		t.Context(),
+		tenant,
+		[]push.Draft{{Message: &pb.OutgoingMessage{Body: body, Expiry: expiry}, Rcpt: rcpt}},
+	)
 	require.NoErrorf(t, err, "запись %q обязана пройти", body)
 	return ids[0]
 }

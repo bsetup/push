@@ -29,6 +29,10 @@ const (
 	// нулевой срок отказывал бы каждой операции.
 	defaultOpTimeout    = 5 * time.Second
 	defaultMaxOpenConns = 32
+
+	// defaultReadTimeout — срок чтения go-redis по умолчанию (v9.23.0): нижняя
+	// граница срока чтения соединения, когда адрес его не задаёт.
+	defaultReadTimeout = 5 * time.Second
 )
 
 // pool — срок одной операции порта и размер пула соединений.
@@ -61,8 +65,9 @@ func (p pool) op(ctx context.Context) (context.Context, context.CancelFunc) {
 // Размер пула задаёт max_open_conns, а не pool_size из адреса: у ключа
 // конфигурации всегда есть значение, и второе место для одной настройки
 // разъезжалось бы с первым. Сроки чтения и записи из адреса (read_timeout,
-// write_timeout) остаются в силе, а без них действуют умолчания go-redis — три
-// секунды; срок всей операции, с повторами, ограничивает контекст.
+// write_timeout) остаются в силе; без них срок чтения — не короче op_timeout
+// (умолчание go-redis — пять секунд), а записи go-redis берёт равным ему.
+// Срок всей операции, с повторами, ограничивает контекст.
 func newClient(dsn string, p pool) (*goredis.Client, error) {
 	useProcessLog()
 	// «@» вне учётных данных — пароль, начатый «/», «?» или «#» (или цифрами
@@ -93,6 +98,12 @@ func newClient(dsn string, p pool) (*goredis.Client, error) {
 	opt.PoolSize = p.maxOpenConns
 	opt.MaxActiveConns = p.maxOpenConns
 	opt.PipelinePoolSize = -1
+	// Срок чтения короче op_timeout обрывал бы ответ раньше срока операции, а
+	// скрипт партии go-redis не повторяет (ADR-0059): исход unknown при живом,
+	// но медленном Redis. Ноль — в адресе срока нет.
+	if opt.ReadTimeout == 0 {
+		opt.ReadTimeout = max(defaultReadTimeout, p.opTimeout)
+	}
 	// Без этого go-redis не переносит срок контекста на сокет: чтение ждёт
 	// свой ReadTimeout, повторы идут поверх, и операция переживает срок
 	// контекста на несколько секунд.

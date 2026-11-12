@@ -159,6 +159,26 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
   через ADR. Список того, что воспроизводится намеренно, — в `docs/architecture.md` и
   `docs/differences.md`.
 
+## Go-скиллы при правке кода
+
+Скиллы `samber/cc-skills-golang` закреплены на `d68d80a` и лежат вне репозитория:
+`~/.claude/skill-library/cc-skills-golang@d68d80a/golang-<name>/SKILL.md`. Плагин не ставится,
+скиллы не подгружаются автоматически. При правке пакета читается только секция нужного скилла из
+[`docs/plans/04-skills-checklists.md`](docs/plans/04-skills-checklists.md) — проектный чек-лист с
+переопределениями; оригинал SKILL.md открывается лишь по ссылке «спорно». Режим — Review,
+последовательно: Orchestration/Audit mode скиллов, fan-out субагентов и ultrathink не применяются.
+
+| Пакет | Скиллы в режиме Review |
+|---|---|
+| `push`, `hub`, `channel` | concurrency, safety, context, error-handling |
+| `transport`, `protocol` | concurrency, context, error-handling, security, data-structures |
+| `backend/*` | database, data-structures, safety |
+| `app`, `cmd`, `config`, `tenant`, `stats`, `logrepeat` | dependency-injection, structs-interfaces, design-patterns, context |
+| везде | code-style, naming; lint держит `.golangci.yml` (`make lint`) |
+
+Находка против `docs/compatibility.md`, ADR или этого файла не правится молча — запись в реестр
+СК [`docs/plans/04-skills.md`](docs/plans/04-skills.md) с решением.
+
 ## Документация
 
 | Тема | Файл |
@@ -174,3 +194,4 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 | Реестр зависимостей с обоснованием | [docs/dependencies.md](docs/dependencies.md) |
 | Порядок работ | [docs/plans/00-roadmap.md](docs/plans/00-roadmap.md) |
 | Принятые решения | [docs/adr/](docs/adr/README.md) |
+| Программа скиллов: волны, реестр, чек-листы | [docs/plans/04-skills.md](docs/plans/04-skills.md) |

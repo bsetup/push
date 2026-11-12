@@ -16,11 +16,13 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -44,20 +46,24 @@ func main() {
 	platforms := flag.String("platforms", "linux/amd64,linux/arm64", "платформы поставки")
 	flag.Parse()
 
-	if err := run(*tool, *out, *pkg, strings.Split(*platforms, ",")); err != nil {
+	// Прерывание (Ctrl-C) обрывает и дочерние go и go-licenses: контекст привязан к командам.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	err := run(ctx, *tool, *out, *pkg, strings.Split(*platforms, ","))
+	stop()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "licenses:", err)
 		os.Exit(1)
 	}
 }
 
-func run(tool, out, pkg string, platforms []string) error {
+func run(ctx context.Context, tool, out, pkg string, platforms []string) error {
 	byName := map[string]library{}
 	for _, platform := range platforms {
 		goos, goarch, ok := strings.Cut(platform, "/")
 		if !ok {
 			return fmt.Errorf("платформа %q не вида os/arch", platform)
 		}
-		libs, err := report(tool, pkg, goos, goarch)
+		libs, err := report(ctx, tool, pkg, goos, goarch)
 		if err != nil {
 			return err
 		}
@@ -75,7 +81,7 @@ func run(tool, out, pkg string, platforms []string) error {
 	}
 	sort.Slice(libs, func(i, j int) bool { return libs[i].Name < libs[j].Name })
 
-	std, err := stdlib()
+	std, err := stdlib(ctx)
 	if err != nil {
 		return err
 	}
@@ -88,7 +94,7 @@ func run(tool, out, pkg string, platforms []string) error {
 }
 
 // report — библиотеки, вкомпилированные в pkg на платформе, с модулем каждой.
-func report(tool, pkg, goos, goarch string) ([]library, error) {
+func report(ctx context.Context, tool, pkg, goos, goarch string) ([]library, error) {
 	tpl, err := os.CreateTemp("", "licenses-*.tpl")
 	if err != nil {
 		return nil, err
@@ -103,7 +109,16 @@ func report(tool, pkg, goos, goarch string) ([]library, error) {
 
 	env := append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0")
 	// Свой модуль не отчитывается: его лицензия — LICENSE рядом.
-	cmd := exec.Command(tool, "report", "--ignore", "bsetup-push", "--template", tpl.Name(), pkg) //nolint:gosec // G204: путь к инструменту и пакет задаёт Makefile
+	cmd := exec.CommandContext( //nolint:gosec // G204: путь к инструменту и пакет задаёт Makefile
+		ctx,
+		tool,
+		"report",
+		"--ignore",
+		"bsetup-push",
+		"--template",
+		tpl.Name(),
+		pkg,
+	)
 	cmd.Env = env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -112,7 +127,7 @@ func report(tool, pkg, goos, goarch string) ([]library, error) {
 		return nil, fmt.Errorf("go-licenses на %s/%s: %w\n%s", goos, goarch, err, stderr.String())
 	}
 
-	modules, err := moduleList(pkg, env)
+	modules, err := moduleList(ctx, pkg, env)
 	if err != nil {
 		return nil, err
 	}
@@ -134,8 +149,8 @@ func report(tool, pkg, goos, goarch string) ([]library, error) {
 }
 
 // moduleList — пути модулей, вкомпилированных в pkg.
-func moduleList(pkg string, env []string) ([]string, error) {
-	cmd := exec.Command("go", "list", "-deps", "-f", "{{with .Module}}{{.Path}}{{end}}", pkg)
+func moduleList(ctx context.Context, pkg string, env []string) ([]string, error) {
+	cmd := exec.CommandContext(ctx, "go", "list", "-deps", "-f", "{{with .Module}}{{.Path}}{{end}}", pkg)
 	cmd.Env = env
 	out, err := cmd.Output()
 	if err != nil {
@@ -162,8 +177,8 @@ func moduleOf(name string, modules []string) string {
 // stdlibInfo — версия тулчейна и текст лицензии стандартной библиотеки.
 type stdlibInfo struct{ Version, Text string }
 
-func stdlib() (stdlibInfo, error) {
-	out, err := exec.Command("go", "env", "GOVERSION", "GOROOT").Output()
+func stdlib(ctx context.Context) (stdlibInfo, error) {
+	out, err := exec.CommandContext(ctx, "go", "env", "GOVERSION", "GOROOT").Output()
 	if err != nil {
 		return stdlibInfo{}, fmt.Errorf("go env: %w", err)
 	}

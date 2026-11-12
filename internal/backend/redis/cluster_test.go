@@ -153,7 +153,9 @@ func newNode(t *testing.T, o BusOptions, presence *memory.Presence) *node {
 
 	limits := clusterLimits()
 	core := push.New(push.Options{
-		Store:    memory.NewStore(memory.StoreOptions{MessageTTL: limits.MessageTTL.Duration(), ChannelTTL: limits.ChannelTTL.Duration()}),
+		Store: memory.NewStore(
+			memory.StoreOptions{MessageTTL: limits.MessageTTL.Duration(), ChannelTTL: limits.ChannelTTL.Duration()},
+		),
 		Bus:      bus,
 		Presence: presence,
 		Origin:   o.Origin,

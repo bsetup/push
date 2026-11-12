@@ -63,6 +63,27 @@ func TestParseMessageIDRejectsAnythingButTwentySixDigits(t *testing.T) {
 	}
 }
 
+// Курсор mid приходит из query подписки, и длину его ничто не держит, кроме
+// предела заголовков (max_header_bytes: по умолчанию 64 КиБ, эксплуатант
+// вправе поднять до мегабайта и выше, ADR-0061). Отказ разбора
+// не цитирует строку чужой длины: цитата мегабайта управляющих символов —
+// около 30 МБ выделений и миллисекунды на запрос ради ошибки, которую
+// транспорт отбрасывает (СК-201). Строку верной длины — 26 байт — отказ
+// по-прежнему называет.
+func TestParseMessageIDRefusalStaysShortForLongInput(t *testing.T) {
+	raw := strings.Repeat("\x01", 1<<20)
+
+	_, err := ParseMessageID(raw)
+
+	require.Errorf(t, err, "мегабайт управляющих символов не является идентификатором сообщения")
+	assert.Lessf(t, len(err.Error()), 256,
+		"отказ не цитирует ввод чужой длины: в тексте отказа %d байт на вход в %d", len(err.Error()), len(raw))
+
+	_, err = ParseMessageID("1785874935000000000000000a")
+	require.Errorf(t, err, "буква hex-алфавита выходит за грамматику")
+	assert.Containsf(t, err.Error(), `"1785874935000000000000000a"`, "строку верной длины отказ называет: %v", err)
+}
+
 // ADR-0002: mid собирается из unix-времени создания (10 цифр) и монотонного
 // счётчика арендатора (16 цифр). Именно это разбиение делает возможной сборку
 // мусора по времени, зашитому в идентификатор.
@@ -116,7 +137,7 @@ func TestZeroMessageID(t *testing.T) {
 	assert.Equalf(t, uint64(0), id.Counter(), "счётчик нулевого mid — ноль")
 	assert.Truef(t, id.IsZero(), "нулевой mid обязан опознаваться предикатом")
 	assert.Truef(t, MessageID{}.IsZero(), "zero value типа — тот же нулевой mid")
-	assert.Equalf(t, id, MessageID{}, "разобранные 26 нулей и zero value типа — одно значение")
+	assert.Equalf(t, MessageID{}, id, "разобранные 26 нулей и zero value типа — одно значение")
 
 	labID, err := ParseMessageID(labMID)
 	require.NoError(t, err)
@@ -132,10 +153,10 @@ func TestMessageIDFromBytes(t *testing.T) {
 	assert.Equalf(t, labMID, id.String(), "13 байт обязаны печататься теми же 26 цифрами")
 
 	_, err = MessageIDFromBytes(labMIDBytes[:12])
-	assert.Errorf(t, err, "12 байт — не идентификатор сообщения")
+	require.Errorf(t, err, "12 байт — не идентификатор сообщения")
 
 	_, err = MessageIDFromBytes(append(append([]byte{}, labMIDBytes...), 0x00))
-	assert.Errorf(t, err, "14 байт — не идентификатор сообщения")
+	require.Errorf(t, err, "14 байт — не идентификатор сообщения")
 
 	notDecimal := append([]byte{}, labMIDBytes...)
 	notDecimal[0] = 0xab
@@ -150,7 +171,7 @@ func TestMessageIDFromBytes(t *testing.T) {
 func TestMessageIDFromBytesChecksBothNibbles(t *testing.T) {
 	valid := []byte{0x17, 0x85, 0x87, 0x49, 0x35, 0, 0, 0, 0, 0, 0, 0x90, 0x99}
 	_, err := MessageIDFromBytes(valid)
-	assert.NoErrorf(t, err, "цифра 9 в старшем полубайте допустима")
+	require.NoErrorf(t, err, "цифра 9 в старшем полубайте допустима")
 
 	for _, bad := range []byte{0x1a, 0xa1, 0xaa} {
 		b := append([]byte(nil), valid...)
@@ -226,6 +247,7 @@ func TestCompareOrdersMessageIDsChronologically(t *testing.T) {
 	assert.Negativef(t, sameSecond.Compare(nextSecond),
 		"следующая секунда старше любого счётчика предыдущей: %s < %s", sameSecond, nextSecond)
 	assert.Positivef(t, nextSecond.Compare(older), "сравнение антисимметрично")
-	assert.Zerof(t, older.Compare(older), "идентификатор равен самому себе")
+	sameAsOlder := older
+	assert.Zerof(t, older.Compare(sameAsOlder), "идентификатор равен самому себе")
 	assert.Negativef(t, (MessageID{}).Compare(older), "нулевой mid меньше любого выданного")
 }

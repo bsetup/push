@@ -8,8 +8,8 @@ def add(id, edits, run=None):
         d['run'] = run
     MUTANTS.append(d)
 X = 'internal/transport/'
-add('X01-sub-no-signature', [[X+'handler_sub.go', 'ParseChannelID(query.Get(paramChannelID), true)', 'ParseChannelID(query.Get(paramChannelID), false)']])
-add('X02-pub-requires-signature', [[X+'handler_pub.go', 'ParseChannelID(searchParams(rq.http).Get(paramChannelID), false)', 'ParseChannelID(searchParams(rq.http).Get(paramChannelID), true)']])
+add('X01-sub-no-signature', [[X+'handler_sub.go', 'ParseChannelID(channels, true)', 'ParseChannelID(channels, false)']])
+add('X02-pub-requires-signature', [[X+'handler_pub.go', 'ParseChannelID(rq.query.Get(paramChannelID), false)', 'ParseChannelID(rq.query.Get(paramChannelID), true)']])
 add('X03-payload-boundary', [[X+'chain.go', 'if r.ContentLength > limit {', 'if r.ContentLength >= limit {']])
 # X04 до шага 24 менял ветку «max_payload <= 0 — без предела», мёртвую с шага
 # 22 (валидатор требует max_payload > 0); ветка удалена, мутант перенацелен
@@ -23,8 +23,8 @@ add('X07-token-not-rejected', [[X+'chain.go', 'case q.Get(paramToken) != "":', '
 # удалён, мутант перенацелен на сам ключ роутера: OPTIONS на pub.
 add('X08-preflight-on-pub', [[X+'transport.go', 'rt.add(s.paths.Pub, s.route(specPub, s.handleChannelStats), http.MethodGet)', 'rt.add(s.paths.Pub, s.route(specPub, s.handleChannelStats), http.MethodGet, http.MethodOptions)']])
 add('X09-ratelimit-off', [[X+'chain.go', '		if sp.limited {', '		if false {']])
-add('X10-tenant-payload-ignored', [[X+'chain.go', 'limit := int64(s.core.MaxPayload(tn))', 'limit := int64(s.core.MaxPayload(nil))']])
-add('X11-v5-before-413', [[X+'chain.go', '		if !s.checkPayload(w, r, log, sp, tn) {\n			return\n		}\n		if s.rejectProtocolV5(w, r, log, sp, client) {\n			return\n		}', '		if s.rejectProtocolV5(w, r, log, sp, client) {\n			return\n		}\n		if !s.checkPayload(w, r, log, sp, tn) {\n			return\n		}']])
+add('X10-tenant-payload-ignored', [[X+'chain.go', 'limit := int64(s.core.MaxPayload(rq.tenant))', 'limit := int64(s.core.MaxPayload(nil))']])
+add('X11-v5-before-413', [[X+'chain.go', '		if !s.checkPayload(w, rq) {\n			return\n		}\n		if s.rejectProtocolV5(w, rq, sp) {\n			return\n		}', '		if s.rejectProtocolV5(w, rq, sp) {\n			return\n		}\n		if !s.checkPayload(w, rq) {\n			return\n		}']])
 # X12 до шага 24 ставил ограничитель частоты раньше отказа арендатора —
 # эквивалентный мутант: Resolve не возвращает арендатора вместе с отказом, а
 # корзина ключуется арендатором. Перенацелен на соседний порядок: ограничитель
@@ -32,7 +32,7 @@ add('X11-v5-before-413', [[X+'chain.go', '		if !s.checkPayload(w, r, log, sp, tn
 # Шаг 27: X12 и X26 перенесены на текст после круга исправлений шага 26 (запись
 # «публикация доверенного маршрута отвергнута» в ограничителе и в publish) — до
 # переноса оба были «не применены», и transport давал 53 из 55.
-add('X12-ratelimit-before-v5', [[X+'chain.go', '\t\tif s.rejectProtocolV5(w, r, log, sp, client) {', '\t\tif sp.limited && tn != nil {\n\t\t\tif err := s.core.Allow(tn, sp.class, clientKey(client)); err != nil {\n\t\t\t\tif sp.name == config.RoutePub && r.Method == http.MethodPost {\n\t\t\t\t\ts.publicationRefused(r, log, tn, client, err)\n\t\t\t\t}\n\t\t\t\ts.fail(w, log, err)\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t\tif s.rejectProtocolV5(w, r, log, sp, client) {'], [X+'chain.go', '\t\tif sp.limited {\n\t\t\tif err := s.core.Allow(tn, sp.class, clientKey(client)); err != nil {\n\t\t\t\tif sp.name == config.RoutePub && r.Method == http.MethodPost {\n\t\t\t\t\ts.publicationRefused(r, log, tn, client, err)\n\t\t\t\t}\n\t\t\t\ts.fail(w, log, err)\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\n\t\tif err := h(', '\n\t\tif err := h(']])
+add('X12-ratelimit-before-v5', [[X+'chain.go', '\t\tif s.rejectProtocolV5(w, rq, sp) {', '\t\tif sp.limited && rq.tenant != nil {\n\t\t\tif err := s.core.Allow(rq.tenant, sp.class, clientKey(rq.client)); err != nil {\n\t\t\t\ts.rateLimited(rq, sp, err)\n\t\t\t\twriteCode(w, failCode(rq.log, err))\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t\tif s.rejectProtocolV5(w, rq, sp) {'], [X+'chain.go', '\t\tif sp.limited {\n\t\t\tif err := s.core.Allow(rq.tenant, sp.class, clientKey(rq.client)); err != nil {\n\t\t\t\ts.rateLimited(rq, sp, err)\n\t\t\t\twriteCode(w, failCode(rq.log, err))\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\n\t\tif err := h(', '\n\t\tif err := h(']])
 add('X13-ws-prefix-match', [[X+'handshake.go', '	case rawPath(r) != path:', '	case !strings.HasPrefix(rawPath(r), path):']])
 add('X14-route-by-decoded-path', [[X+'router.go', 'strings.HasPrefix(target(r), e.path)', 'strings.HasPrefix(r.URL.Path, e.path)']])
 # X15 до шага 24 делал метод чувствительным к регистру — теперь это и есть
@@ -40,7 +40,7 @@ add('X14-route-by-decoded-path', [[X+'router.go', 'strings.HasPrefix(target(r), 
 # мутант перенацелен на него — сторож без учёта регистра.
 add('X15-parser-method-casefold', [[X+'parser.go', '	if !nodeMethods[r.Method] {', '	if !nodeMethods[strings.ToUpper(r.Method)] {'], [X+'parser.go', 'import (\n	"log/slog"', 'import (\n	"strings"\n	"log/slog"']])
 add('X16-connection-token-no-trim', [[X+'handshake.go', 'if strings.EqualFold(strings.TrimSpace(token), "upgrade") {', 'if strings.EqualFold(token, "upgrade") {']])
-add('X17-binarymode-casefold', [[X+'chain.go', 'return searchParams(r).Get(paramBinaryMode) == "true"', 'return strings.EqualFold(searchParams(r).Get(paramBinaryMode), "true")'], [X+'chain.go', 'import (\n	"errors"', 'import (\n	"strings"\n	"errors"']])
+add('X17-binarymode-casefold', [[X+'chain.go', 'return q.Get(paramBinaryMode) == "true"', 'return strings.EqualFold(q.Get(paramBinaryMode), "true")'], [X+'chain.go', 'import (\n	"log/slog"', 'import (\n	"strings"\n	"log/slog"']])
 add('X18-timeout-always-reads-store', [[X+'handler_sub_timeout.go', '	if cursor != nil {\n		// С курсором', '	if false {\n		// С курсором']])
 add('X19-lastid-by-order', [[X+'handler_sub.go', '		if id.Compare(last) > 0 {\n			last = id\n		}\n	}\n	return last\n}', '		last = id\n	}\n	return last\n}']])
 add('X20-legacy-last-by-order', [[X+'handler_sub.go', '		if id.Compare(last) > 0 {\n			last = id\n		}\n	}\n	return protocol.LegacyEncoder', '		last = id\n	}\n	return protocol.LegacyEncoder']])
@@ -49,7 +49,7 @@ add('X22-pub-drop-public', [[X+'handler_pub.go', '		if ref.HasPublic {\n			out =
 add('X23-expiry-overflow-boundary', [[X+'handler_pub.go', 'if value > (math.MaxUint32-digit)/10 {', 'if value >= (math.MaxUint32-digit)/10 {']])
 add('X24-sub-no-unsubscribe', [[X+'handler_sub.go', '	defer s.core.Unsubscribe(sub.Conn)\n', '	_ = sub.Conn\n']])
 add('X25-cursor-garbage-is-zero-cursor', [[X+'handler_sub.go', '			slog.String("transport", transport), slog.String("cursor", cursor), slog.Int("length", len(raw)))\n		return nil', '			slog.String("transport", transport), slog.String("cursor", cursor), slog.Int("length", len(raw)))\n		return &protocol.MessageID{}']])
-add('X26-pub-ack-after-publish', [[X+'handler_pub.go', '\tackReceipt(w, rq.log)\n\n', ''], [X+'handler_pub.go', '\tif err := s.publish(rq, nodeString(body), !protocol.ValidLegacyBody(body)); err != nil &&\n\t\t!s.publicationRefused(rq.http, rq.log, rq.tenant, rq.client, err) {\n\t\tpublishFailed(rq.log, err)\n\t}\n\treturn nil', '\tif err := s.publish(rq, nodeString(body), !protocol.ValidLegacyBody(body)); err != nil &&\n\t\t!s.publicationRefused(rq.http, rq.log, rq.tenant, rq.client, err) {\n\t\tpublishFailed(rq.log, err)\n\t}\n\tackReceipt(w, rq.log)\n\treturn nil']])
+add('X26-pub-ack-after-publish', [[X+'handler_pub.go', '\tackReceipt(w, rq.log)\n\n', ''], [X+'handler_pub.go', '\tif err := s.publish(rq, nodeString(body)); err != nil &&\n\t\t!s.publicationRefused(rq, err) {\n\t\tpublishFailed(rq.log, err)\n\t}\n\treturn nil', '\tif err := s.publish(rq, nodeString(body)); err != nil &&\n\t\t!s.publicationRefused(rq, err) {\n\t\tpublishFailed(rq.log, err)\n\t}\n\tackReceipt(w, rq.log)\n\treturn nil']])
 add('X27-pub-context-cancellable', [[X+'handler_pub.go', 'ctx := context.WithoutCancel(rq.http.Context())', 'ctx := context.Context(rq.http.Context())']])
 # X28 до шага 24 был неприменимым по смыслу: подмена давала тот же код
 # (закрывающая скобка исходного if закрывала вставленный if false). Отказ
@@ -83,18 +83,18 @@ add('X47-connect-answered', [[X+'parser.go', '	if reason == UnparsableConnect {'
 # версии, ключ раньше версии, повторы Upgrade склеиваются, регистр в Upgrade —
 # только ASCII.
 add('X48-version-refusal-without-header', [[X+'target.go', '		h.Set("Sec-WebSocket-Version", wsVersions)\n', '']])
-add('X49-handshake-version-before-key', [[X+'handshake.go', '	case !wsKeyRe.MatchString(joinedHeader(r, "Sec-WebSocket-Key")):\n		return http.StatusBadRequest, "Missing or invalid Sec-WebSocket-Key header"\n	case !wsVersionAccepted(joinedHeader(r, "Sec-WebSocket-Version")):\n		return http.StatusBadRequest, wsVersionRefusal\n', '	case !wsVersionAccepted(joinedHeader(r, "Sec-WebSocket-Version")):\n		return http.StatusBadRequest, wsVersionRefusal\n	case !wsKeyRe.MatchString(joinedHeader(r, "Sec-WebSocket-Key")):\n		return http.StatusBadRequest, "Missing or invalid Sec-WebSocket-Key header"\n']])
+add('X49-handshake-version-before-key', [[X+'handshake.go', '	case !wsKeyRe.MatchString(joinedHeader(r, "Sec-WebSocket-Key")):\n		return http.StatusBadRequest, "Missing or invalid Sec-WebSocket-Key header", ""\n	case !wsVersionAccepted(joinedHeader(r, "Sec-WebSocket-Version")):\n		return http.StatusBadRequest, wsVersionRefusal, ""\n', '	case !wsVersionAccepted(joinedHeader(r, "Sec-WebSocket-Version")):\n		return http.StatusBadRequest, wsVersionRefusal, ""\n	case !wsKeyRe.MatchString(joinedHeader(r, "Sec-WebSocket-Key")):\n		return http.StatusBadRequest, "Missing or invalid Sec-WebSocket-Key header", ""\n']])
 add('X50-upgrade-first-value', [[X+'handshake.go', '	got := joinedHeader(r, "Upgrade")', '	got := r.Header.Get("Upgrade")']])
 add('X51-upgrade-unicode-fold', [[X+'handshake.go', '	got := joinedHeader(r, "Upgrade")\n', '	got := joinedHeader(r, "Upgrade")\n	if strings.EqualFold(got, want) {\n		return true\n	}\n']])
 # Шаг 26 (П2-09): остаток паритета рукопожатия — подпротоколы по грамматике ws,
 # первый предложенный — в ответе, версия и HTTP/1.0, которые ws принимает.
-add('X52-handshake-any-subprotocol', [[X+'handshake.go', '	if _, ok := firstSubprotocol(r); !ok {', '	if _, ok := firstSubprotocol(r); false && !ok {']])
+add('X52-handshake-any-subprotocol', [[X+'handshake.go', '	first, ok := firstSubprotocol(r)\n	if !ok {', '	first, ok := firstSubprotocol(r)\n	if false && !ok {']])
 add('X53-subprotocol-not-echoed', [[X+'handler_ws.go', '		Subprotocols: offered(rq.http),', '		Subprotocols: nil,']])
-add('X54-version-not-normalized', [[X+'handler_ws.go', '	if joinedHeader(r, "Sec-WebSocket-Version") == "13" && r.ProtoAtLeast(1, 1) {', '	if true {']])
+add('X54-version-not-normalized', [[X+'ws_accept.go', '	if joinedHeader(r, "Sec-WebSocket-Version") == "13" && r.ProtoAtLeast(1, 1) && onlyOffered(r, subprotocol) {', '	if onlyOffered(r, subprotocol) {']])
 add('X55-subprotocol-duplicates-allowed', [[X+'handshake.go', '		if seen[p] {\n			return false\n		}\n', '']])
 # Финальная проверка: прореживание недоверенных путей (Ф-В3) и отказ исполнения
 # смешанного батча — без второй записи error (Ф-П1).
-add('X56-not-executed-logged-twice', [[X+'chain.go', '	if errors.Is(err, push.ErrNotExecuted) {\n		// Отказ исполнения', '	if false {\n		// Отказ исполнения']])
+add('X56-not-executed-logged-twice', [[X+'fail.go', '	if errors.Is(err, push.ErrNotExecuted) {\n		// Отказ исполнения', '	if false && errors.Is(err, push.ErrNotExecuted) {\n		// Отказ исполнения']])
 add('X57-cursor-quoted-whole', [[X+'handler_sub.go', '		if len(cursor) > maxLoggedPath {', '		if false {']])
 add('X58-text-frame-not-counted', [[X+'ws_reader.go', '			w.srv.metrics.ClientInputRejected(InputTextFrame)\n', '']])
 # Остаток финального круга: ответ по таймауту отдаёт пришедшее за чтение курсора (Ф-В7).

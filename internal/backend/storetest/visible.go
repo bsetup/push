@@ -95,7 +95,7 @@ func visibleRound(t *testing.T, writers []Store, reader Store, tenant string, re
 		}()
 	}
 
-	total := seen + uint64(visiblePartitions*(visiblePartitions+1)/2)*uint64(len(writers)) //nolint:gosec // длина среза неотрицательна
+	total := seen + uint64(visiblePartitions*(visiblePartitions+1)/2)*uint64(len(writers))
 	var (
 		cursor   protocol.MessageID
 		previous string
@@ -130,8 +130,13 @@ func visibleRound(t *testing.T, writers []Store, reader Store, tenant string, re
 			cursor = id
 		}
 		if active == 0 {
-			require.NotEmptyf(t, got, "запись закончена, а чтение остановилось на счётчике %d из %d: сообщений в истории не хватает",
-				seen, total)
+			require.NotEmptyf(
+				t,
+				got,
+				"запись закончена, а чтение остановилось на счётчике %d из %d: сообщений в истории не хватает",
+				seen,
+				total,
+			)
 		}
 	}
 	return observed

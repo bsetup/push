@@ -63,7 +63,9 @@ func CheckTenantID(id string) error {
 func (c Config) checkSecurity(add reporter) {
 	switch {
 	case c.Security.Key == "" && len(c.TenantList) == 0:
-		add("не задан ни security.key, ни один [[tenant]]: работоспособная конфигурация без ключа подписи невозможна (NFR-18, ADR-0006)")
+		add(
+			"не задан ни security.key, ни один [[tenant]]: работоспособная конфигурация без ключа подписи невозможна (NFR-18, ADR-0006)",
+		)
 	case c.Security.Key != "":
 		if err := CheckSigningKey(c.Security.Key); err != nil {
 			add("security.key: %v (ADR-0006)", err)
@@ -71,12 +73,32 @@ func (c Config) checkSecurity(add reporter) {
 	}
 	// Диагностический ключ необязателен, но заданный подписывает каналы любого
 	// арендатора (ADR-0028), и правило у него то же, что у ключа подписи:
-	// пробелы — обрезанная подстановка, CHANGE-ME… — плейсхолдер (Ф-М3).
+	// пробелы — обрезанная подстановка, CHANGE-ME… — плейсхолдер (Ф-М3). Сверх
+	// того — длина: его задаёт сам эксплуатант, не портал, и короткий ключ,
+	// подбираемый онлайн, открывал бы каналы всех арендаторов (ADR-0060).
 	if c.Security.TestKey != "" {
 		if err := CheckSigningKey(c.Security.TestKey); err != nil {
 			add("security.test_key: %v (ADR-0028)", err)
+		} else if len(c.Security.TestKey) < MinKeyBytes {
+			add("security.test_key короче %d байт: им подписываются каналы любого арендатора, и короткий ключ "+
+				"подбирается — задайте случайный ключ не короче %d байт или оставьте пустым (ADR-0060)", MinKeyBytes, MinKeyBytes)
 		}
 	}
+}
+
+// MinKeyBytes — длина ключа подписи в байтах, ниже которой ключ считается
+// слабым (ADR-0060): у security.test_key — отказ при старте, у ключа портала
+// (security.key, [[tenant]].key) — предупреждение. 32 байта — длина вывода
+// SHA-256 и ключа openssl rand -hex 16; ключ bitrix-env — 128 символов.
+const MinKeyBytes = 32
+
+// IsShortSigningKey — ключ принят правилами ADR-0006, но короче MinKeyBytes:
+// о нём предупреждают, а не отказывают (ADR-0060). Отвергнутый ключ (пустой,
+// пробелы, плейсхолдер) о длине не предупреждает — о нём уже сказано другое.
+// Правило одно на ключи файла (предупреждения конфигурации) и на ключи таблицы
+// арендаторов (предупреждение источника tenant.SQLSource).
+func IsShortSigningKey(key string) bool {
+	return CheckSigningKey(key) == nil && len(key) < MinKeyBytes
 }
 
 func (c Config) checkTenants(add reporter) {
@@ -94,7 +116,8 @@ func (c Config) checkTenants(add reporter) {
 			// Пресет cluster ключей арендаторов не хранит вовсе — их задаёт
 			// окружение (ADR-0006, П8-12), и отказ называет переменную.
 			add("%s (id = %q): key: ключ подписи пуст — задайте key в файле или переменную %s: "+
-				"без ключа арендатор не сможет проверить ни одной подписи", where, t.ID, envName(fmt.Sprintf("tenant_%d", i), "key"))
+				"без ключа арендатор не сможет проверить ни одной подписи",
+				where, t.ID, envName(fmt.Sprintf("tenant_%d", i), "key"))
 		} else if err := CheckSigningKey(t.Key); err != nil {
 			add("%s (id = %q): key: %v — арендатор не сможет проверить ни одной подписи", where, t.ID, err)
 		}
@@ -118,15 +141,25 @@ func (c Config) checkTenants(add reporter) {
 			// регистра: имена доменов регистронезависимы (FR-41, П11-10).
 			lower := strings.ToLower(h)
 			if prev, dup := seenHost[lower]; dup {
-				add("хост %q у арендатора %q и хост %q у %q совпадают без учёта регистра: арендатор запроса не определяется однозначно (FR-41)",
-					h, t.ID, prev, hostOwner[lower])
+				add(
+					"хост %q у арендатора %q и хост %q у %q совпадают без учёта регистра: арендатор запроса не определяется однозначно (FR-41)",
+					h,
+					t.ID,
+					prev,
+					hostOwner[lower],
+				)
 			}
 			seenHost[lower] = h
 			hostOwner[lower] = t.ID
 		}
 		if t.ClientID != "" {
 			if prev, dup := seenClientID[t.ClientID]; dup {
-				add("client_id %q объявлен и у арендатора %q, и у %q: арендатор запроса не определяется однозначно (FR-41)", t.ClientID, prev, t.ID)
+				add(
+					"client_id %q объявлен и у арендатора %q, и у %q: арендатор запроса не определяется однозначно (FR-41)",
+					t.ClientID,
+					prev,
+					t.ID,
+				)
 			}
 			seenClientID[t.ClientID] = t.ID
 		}
@@ -140,6 +173,9 @@ func (c Config) checkTenants(add reporter) {
 			"каждый запрос получил бы 4036")
 	}
 	if c.Tenants.Source != TenantSourceConfig && c.Tenants.DSN == "" {
-		add("tenants.source = %q, но tenants.dsn пуст: источник арендаторов в БД включён, а подключаться некуда", c.Tenants.Source)
+		add(
+			"tenants.source = %q, но tenants.dsn пуст: источник арендаторов в БД включён, а подключаться некуда",
+			c.Tenants.Source,
+		)
 	}
 }

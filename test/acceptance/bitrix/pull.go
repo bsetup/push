@@ -184,7 +184,11 @@ func (c *client) poll(stop <-chan struct{}) (bool, error) {
 			return opened, nil
 		default:
 		}
-		res, err := c.http.Get(c.path())
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, c.path(), nil)
+		if err != nil {
+			return opened, err
+		}
+		res, err := c.http.Do(req)
 		if err != nil {
 			return opened, err
 		}
@@ -268,7 +272,8 @@ func (c *client) websocket(stop <-chan struct{}) (bool, error) {
 // (LONG_POLLING_TIMEOUT), самоподписанный сертификат 8894 принимается.
 func httpClient() *http.Client {
 	tr := &http.Transport{
-		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // G402: стенд, сертификат nginx самоподписан
+		// Стенд: сертификат nginx самоподписан.
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // G402: см. строку выше
 		MaxIdleConnsPerHost: 1,
 	}
 	return &http.Client{Timeout: 60 * time.Second, Transport: tr}

@@ -42,7 +42,10 @@ func TestSubscribeWithoutCursorDoesNotReadHistory(t *testing.T) {
 	store.since = []*pb.OutgoingMessage{{Body: "не должно прийти"}}
 	core := newCore(t, Options{Store: store})
 
-	sub, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: []channel.Ref{ref(t, chanPrivate)}})
+	sub, err := core.Subscribe(
+		t.Context(),
+		SubscribeRequest{Tenant: testTenant(t), Refs: []channel.Ref{ref(t, chanPrivate)}},
+	)
 	require.NoErrorf(t, err, "подписка без курсора обязана пройти")
 
 	assert.Emptyf(t, sub.Backlog, "без курсора накопленное не отдаётся")
@@ -144,7 +147,10 @@ func TestSubscribeAppliesTenantConnectionLimit(t *testing.T) {
 // Снятая подписка перестаёт получать публикации.
 func TestUnsubscribeStopsDelivery(t *testing.T) {
 	core := newCore(t, Options{})
-	sub, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: []channel.Ref{ref(t, chanPrivate)}})
+	sub, err := core.Subscribe(
+		t.Context(),
+		SubscribeRequest{Tenant: testTenant(t), Refs: []channel.Ref{ref(t, chanPrivate)}},
+	)
 	require.NoErrorf(t, err, "подписка обязана пройти")
 
 	core.Unsubscribe(sub.Conn)
@@ -163,7 +169,10 @@ func TestUnsubscribeStopsDelivery(t *testing.T) {
 func TestConsumeDeliversForeignEnvelopes(t *testing.T) {
 	bus := newFakeBus()
 	core := newCore(t, Options{Bus: bus})
-	sub, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: []channel.Ref{ref(t, chanPrivate)}})
+	sub, err := core.Subscribe(
+		t.Context(),
+		SubscribeRequest{Tenant: testTenant(t), Refs: []channel.Ref{ref(t, chanPrivate)}},
+	)
 	require.NoErrorf(t, err, "подписка обязана пройти")
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -177,7 +186,12 @@ func TestConsumeDeliversForeignEnvelopes(t *testing.T) {
 		Message: &pb.OutgoingMessage{Body: "с чужого инстанса"},
 	}
 
-	assert.Equalf(t, "с чужого инстанса", receive(t, sub.Conn).GetBody(), "конверт чужого инстанса обязан дойти до подписчика")
+	assert.Equalf(
+		t,
+		"с чужого инстанса",
+		receive(t, sub.Conn).GetBody(),
+		"конверт чужого инстанса обязан дойти до подписчика",
+	)
 }
 
 // Собственный конверт отбрасывается: локальным соединениям сообщение уже
@@ -185,7 +199,10 @@ func TestConsumeDeliversForeignEnvelopes(t *testing.T) {
 func TestConsumeSkipsOwnEnvelopes(t *testing.T) {
 	bus := newFakeBus()
 	core := newCore(t, Options{Bus: bus})
-	sub, err := core.Subscribe(t.Context(), SubscribeRequest{Tenant: testTenant(t), Refs: []channel.Ref{ref(t, chanPrivate)}})
+	sub, err := core.Subscribe(
+		t.Context(),
+		SubscribeRequest{Tenant: testTenant(t), Refs: []channel.Ref{ref(t, chanPrivate)}},
+	)
 	require.NoErrorf(t, err, "подписка обязана пройти")
 
 	ctx, cancel := context.WithCancel(t.Context())

@@ -11,11 +11,25 @@ import (
 // файла и из BSPUSH_TENANT_<n>_LIMITS_*. До шага 22 наследование шло от
 // значений файла, и BSPUSH_LIMITS_* до арендатора не доходил вовсе (П8-09).
 
-// processWideLimits — ключи [limits], у которых значение одно на процесс: их
-// читают драйверы хранилища и присутствия и цикл публикации записи процесса,
-// а не ядро по арендатору. Поарендное значение принималось бы и не
+// processWideLimits — ключи [limits], у которых значение одно на процесс, и
+// почему: сроки читают драйверы хранилища и присутствия и цикл публикации
+// записи процесса, места соединений считает транспорт процесса (ADR-0056) —
+// не ядро по арендатору. Поарендное значение принималось бы и не
 // действовало (П8-09), поэтому оно отвергается.
-var processWideLimits = []string{"channel_ttl", "online_ttl", "online_delta"}
+var processWideLimits = []struct{ key, why string }{
+	{"channel_ttl", ttlPerProcess},
+	{"online_ttl", ttlPerProcess},
+	{"online_delta", ttlPerProcess},
+	{"max_connections", connectionsPerProcess},
+	{"max_connections_per_addr", connectionsPerProcess},
+}
+
+const (
+	ttlPerProcess = "срок задаётся только общей секцией [limits] — драйверы хранилища и присутствия " +
+		"читают его один на процесс, и поарендное значение не действовало бы (П8-09)"
+	connectionsPerProcess = "предел соединений задаётся только общей секцией [limits] — места считаются " +
+		"на процесс и на адрес клиента, а не на арендатора, и поарендное значение не действовало бы (ADR-0056)"
+)
 
 // inheritTenantLimits собирает лимиты каждого арендатора и возвращает
 // нарушения правил наследования для валидатора. Ошибка — неразбираемое
@@ -47,11 +61,9 @@ func inheritTenantLimits(cfg *Config, own []map[string]bool, getenv func(string)
 
 		t.ownLimits = named
 
-		for _, key := range processWideLimits {
-			if named[key] {
-				problems = append(problems, fmt.Sprintf(
-					"tenant[%d].limits.%s: срок задаётся только общей секцией [limits] — драйверы хранилища и присутствия "+
-						"читают его один на процесс, и поарендное значение не действовало бы (П8-09)", i, key))
+		for _, w := range processWideLimits {
+			if named[w.key] {
+				problems = append(problems, fmt.Sprintf("tenant[%d].limits.%s: %s", i, w.key, w.why))
 			}
 		}
 		if named["message_ttl"] && t.Limits.MessageTTL > cfg.Limits.MessageTTL {

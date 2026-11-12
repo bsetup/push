@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"runtime"
@@ -89,7 +90,12 @@ func (s *hookStore) gateRead() (held <-chan struct{}, release func()) {
 	return entered, sync.OnceFunc(func() { close(hold) })
 }
 
-func (s *hookStore) Since(ctx context.Context, tenant string, rcpt []channel.Ref, cursor protocol.MessageID) ([]*pb.OutgoingMessage, error) {
+func (s *hookStore) Since(
+	ctx context.Context,
+	tenant string,
+	rcpt []channel.Ref,
+	cursor protocol.MessageID,
+) ([]*pb.OutgoingMessage, error) {
 	s.mu.Lock()
 	hold, entered := s.holdRead, s.readHeld
 	s.holdRead, s.readHeld = nil, nil
@@ -383,7 +389,15 @@ func longPollRound(t *testing.T, h *harness, hexCh string, publishers, perPublis
 		for {
 			resp := h.do(get(t, subscribeTarget(t, hexCh, "mid="+cursor)))
 			if resp.StatusCode == http.StatusOK {
-				fs, err := protocol.DecodeLegacy(body(t, resp))
+				// Тело — без хелпера body: его require вне горутины теста
+				// не останавливает тест (СК-14).
+				raw, err := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				if err != nil {
+					t.Errorf("тело ответа опроса не читается: %v", err)
+					return
+				}
+				fs, err := protocol.DecodeLegacy(string(raw))
 				if err != nil {
 					t.Errorf("ответ опроса не разбирается: %v", err)
 					return

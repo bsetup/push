@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -144,7 +145,7 @@ func TestShippedConfigurationsKeepTrustedRoutesOnLoopback(t *testing.T) {
 	// адреса контейнера, а закрывает её публикация порта на 127.0.0.1 хоста —
 	// её держит build/package.TestImageHasItsOwnConfigWithPublicationOpenInsideTheContainer.
 	conffile, err := os.ReadFile(filepath.Join("..", "..", "build", "package", "config", "config.toml"))
-	require.NoError(t, err, "conffile пакета обязан читаться")
+	require.NoErrorf(t, err, "conffile пакета обязан читаться")
 	sources["conffile пакета"] = conffile
 
 	for name, src := range sources {
@@ -170,7 +171,56 @@ func TestShippedConfigurationsKeepTrustedRoutesOnLoopback(t *testing.T) {
 				assert.Falsef(t, outward, "у bitrix-env все слушатели — на WS_HOST, по умолчанию loopback: %+v", cfg.Listeners)
 				return
 			}
-			assert.Truef(t, outward, "подписка обязана слушать не только loopback: браузеру нужен sub, слушатели: %+v", cfg.Listeners)
+			assert.Truef(
+				t,
+				outward,
+				"подписка обязана слушать не только loopback: браузеру нужен sub, слушатели: %+v",
+				cfg.Listeners,
+			)
 		})
 	}
+}
+
+// Доверенный прокси вправе назвать адрес клиента, и клиент из доверенной сети
+// подменяет X-Forwarded-For: адрес в журнале, ключ ограничителя частоты и
+// предел соединений на адрес. Пресет, доверяющий сети шире одного адреса
+// (cluster — 10.0.0.0/8 как пример), обязан сказать над списком, что в нём
+// место адресам прокси, а не всей сети (решение заказчика по СК-30).
+func TestShippedPresetsWarnAboutWideTrustedProxyNetworks(t *testing.T) {
+	presets, err := filepath.Glob(filepath.Join("..", "..", "configs", "*.toml"))
+	require.NoError(t, err)
+	var wide int
+	for _, path := range presets {
+		src, err := os.ReadFile(path)
+		require.NoErrorf(t, err, "пресет %s", path)
+		cfg, _, err := Parse(
+			src,
+			env("BSPUSH_SECURITY_KEY", key32, "BSPUSH_TENANT_0_KEY", key32, "BSPUSH_TENANT_1_KEY", key32,
+				"BSPUSH_LISTENER_0_TLS_CERT_FILE", "", "BSPUSH_LISTENER_0_TLS_KEY_FILE", ""),
+		)
+		require.NoErrorf(t, err, "пресет %s разбирается", path)
+
+		var network bool
+		for _, s := range cfg.Security.TrustedProxies {
+			_, n, err := net.ParseCIDR(s)
+			require.NoErrorf(t, err, "trusted_proxies %q", s)
+			ones, bits := n.Mask.Size()
+			network = network || ones < bits
+		}
+		if !network {
+			continue
+		}
+		wide++
+		before, _, found := strings.Cut(string(src), "\ntrusted_proxies =")
+		require.Truef(t, found, "%s: trusted_proxies не найден строкой файла", path)
+		lines := strings.Split(before, "\n")
+		var comment []string
+		for i := len(lines) - 1; i >= 0 && strings.HasPrefix(lines[i], "#"); i-- {
+			comment = append(comment, lines[i])
+		}
+		text := strings.Join(comment, " ")
+		assert.Containsf(t, text, "X-Forwarded-For", "%s: над trusted_proxies нет предупреждения о подмене заголовка", path)
+		assert.Containsf(t, text, "не вся сеть", "%s: предупреждение обязано сказать, что в списке — прокси, а не сеть", path)
+	}
+	assert.Positivef(t, wide, "пресет cluster доверяет сети 10.0.0.0/8 — проверять было что")
 }

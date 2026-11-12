@@ -1,7 +1,6 @@
 package storetest
 
 import (
-	"errors"
 	"fmt"
 	"testing"
 
@@ -47,8 +46,13 @@ func testCommitIssuesConsecutiveIDs(t *testing.T, newStore Factory) {
 	require.Lenf(t, got, 3, "в истории три сообщения")
 	for i, want := range []protocol.MessageID{first[0], first[3], second[0]} {
 		assert.Equalf(t, want.Bytes(), got[i].GetId(), "сообщение %q обязано хранить выданный ему mid", got[i].GetBody())
-		assert.Equalf(t, uint32(want.Created().Unix()), got[i].GetCreated(), //nolint:gosec // секунды mid помещаются в uint32 до 2106 года
-			"created сообщения %q — секунды его mid, других часов у сообщения нет (ADR-0002)", got[i].GetBody())
+		assert.Equalf(
+			t,
+			uint32(want.Created().Unix()), //nolint:gosec // секунды mid помещаются в uint32 до 2106 года
+			got[i].GetCreated(),
+			"created сообщения %q — секунды его mid, других часов у сообщения нет (ADR-0002)",
+			got[i].GetBody(),
+		)
 	}
 }
 
@@ -82,7 +86,7 @@ func testCommitFailureLeavesNothing(t *testing.T, newStore Factory) {
 	})
 	require.Errorf(t, err, "партия с телом, которое нельзя закодировать, обязана отказать")
 	assert.Emptyf(t, ids, "отказавшая партия не выдаёт mid")
-	assert.Falsef(t, errors.Is(err, push.ErrUncertain),
+	require.NotErrorIsf(t, err, push.ErrUncertain,
 		"отказ по данным — определённый, ядро обязано повторить партию по одному: %v", err)
 
 	got, err := st.Since(t.Context(), tenantA, []channel.Ref{ref}, protocol.MessageID{})

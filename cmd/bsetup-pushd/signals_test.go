@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -27,7 +26,7 @@ const helperConfigVar = "PUSHD_TEST_HELPER_SERVE_CONFIG"
 
 // TestHelperServe — не тест, а процесс serve для тестов сигналов: без
 // переменной helperConfigVar он ничего не делает.
-func TestHelperServe(t *testing.T) {
+func TestHelperServe(_ *testing.T) {
 	path := os.Getenv(helperConfigVar)
 	if path == "" {
 		return
@@ -66,7 +65,7 @@ address = "127.0.0.1:0"
 
 func startServe(t *testing.T) *serveProcess {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperServe$") //nolint:gosec // G204: свой же тестовый бинарь
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperServe$")
 	cmd.Env = append(os.Environ(), helperConfigVar+"="+writeConfig(t, signalConfig))
 	p := &serveProcess{cmd: cmd, out: &syncBuffer{}, exited: make(chan struct{})}
 	cmd.Stdout, cmd.Stderr = p.out, p.out
@@ -146,7 +145,7 @@ func TestSecondSigtermEndsShutdown(t *testing.T) {
 	// Припаркованный опрос — подписчик, ради которого остановка держит паузу.
 	answered := make(chan string, 1)
 	go func() {
-		resp, err := http.Get("http://" + address + "/bitrix/sub/?CHANNEL_ID=" + //nolint:noctx // опрос живёт до остановки процесса
+		resp, err := http.Get("http://" + address + "/bitrix/sub/?CHANNEL_ID=" +
 			"aa000000000000000000000000000001.d9b23bd4fd20191425f35ac14f06d9d10e820be6")
 		if err != nil {
 			answered <- ""
@@ -157,7 +156,7 @@ func TestSecondSigtermEndsShutdown(t *testing.T) {
 		answered <- string(body)
 	}()
 	require.Eventuallyf(t, func() bool {
-		resp, err := http.Get("http://" + metrics + "/metrics") //nolint:noctx // условие ожидания
+		resp, err := http.Get("http://" + metrics + "/metrics")
 		if err != nil {
 			return false
 		}
@@ -178,7 +177,7 @@ func TestSecondSigtermEndsShutdown(t *testing.T) {
 	p.waitExit(t, 3*time.Second, "второй SIGTERM в паузе остановки")
 
 	var exitErr *exec.ExitError
-	require.Truef(t, errors.As(p.err, &exitErr), "процесс обязан завершиться сигналом, а не штатно: %v", p.err)
+	require.ErrorAsf(t, p.err, &exitErr, "процесс обязан завершиться сигналом, а не штатно: %v", p.err)
 	status, ok := exitErr.Sys().(syscall.WaitStatus)
 	require.Truef(t, ok, "статус завершения обязан разбираться")
 	assert.Truef(t, status.Signaled() && status.Signal() == syscall.SIGTERM,
@@ -202,7 +201,7 @@ func TestSighupDoesNotStopServe(t *testing.T) {
 	if p.done() {
 		t.Fatalf("SIGHUP завершил процесс: %v, вывод: %s", p.err, p.out.String())
 	}
-	resp, err := http.Get("http://" + metrics + "/healthz") //nolint:noctx // проба живого процесса
+	resp, err := http.Get("http://" + metrics + "/healthz")
 	require.NoErrorf(t, err, "после SIGHUP процесс обязан отвечать")
 	require.NoError(t, resp.Body.Close())
 	assert.Equalf(t, http.StatusOK, resp.StatusCode, "после SIGHUP процесс жив")

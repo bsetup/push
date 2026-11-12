@@ -30,7 +30,11 @@ func TestConfigPrintsNoPasswordOfAuditForms(t *testing.T) {
 				"dsn = \"redis://127.0.0.1:1/0\"\n[bus]\ndsn = \"redis://127.0.0.1:1/0\"\n[presence]\ndriver = \"sql\"\n",
 			"арендаторы": "[security]\nkey = \"k\"\n[store]\ndsn = \"/tmp/s.db\"\n[tenants]\nsource = \"sql\"\n",
 		}
-		env := map[string]string{"store": "BSPUSH_STORE_DSN", "presence": "BSPUSH_PRESENCE_DSN", "арендаторы": "BSPUSH_TENANTS_DSN"}
+		env := map[string]string{
+			"store":      "BSPUSH_STORE_DSN",
+			"presence":   "BSPUSH_PRESENCE_DSN",
+			"арендаторы": "BSPUSH_TENANTS_DSN",
+		}
 
 		for where, src := range cases {
 			t.Run(where+" "+f.driver+" "+f.secret, func(t *testing.T) {
@@ -135,7 +139,8 @@ address = "127.0.0.1:0"
 				default:
 					return strings.Contains(out.String(), "недоступн")
 				}
-			}, 10*time.Second, 10*time.Millisecond, "serve обязан отказать или записать отказ драйвера, журнал: %q", out.String())
+			}, 10*time.Second, 10*time.Millisecond,
+				"serve обязан отказать или записать отказ драйвера, журнал: %q", out.String())
 			if !exited {
 				require.NoErrorf(t, syscall.Kill(os.Getpid(), syscall.SIGTERM), "отправка SIGTERM самому себе")
 				select {
@@ -176,7 +181,10 @@ func TestConfigRefusesDSNThatDriverRefusesToParse(t *testing.T) {
 	} {
 		t.Run(f.dsn, func(t *testing.T) {
 			t.Setenv("BSPUSH_STORE_DSN", f.dsn)
-			path := writeConfig(t, "[security]\nkey = \"k\"\n[store]\ndriver = \""+f.driver+"\"\n[observability]\naddress = \"127.0.0.1:0\"\n")
+			path := writeConfig(
+				t,
+				"[security]\nkey = \"k\"\n[store]\ndriver = \""+f.driver+"\"\n[observability]\naddress = \"127.0.0.1:0\"\n",
+			)
 			var out, errOut bytes.Buffer
 
 			code := run([]string{"config", "-config", path}, &out, &errOut)

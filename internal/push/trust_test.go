@@ -93,7 +93,7 @@ func TestUntrustedSourceMustSignEveryPublicReceiver(t *testing.T) {
 	for name, receiver := range tests {
 		t.Run(name, func(t *testing.T) {
 			core := newCore(t, Options{})
-			b := batch(incoming(message("тело", 60, receiver(t))))
+			b := batch(incoming(message(`"тело"`, 60, receiver(t))))
 
 			_, err := core.Publish(t.Context(), request(t, Untrusted, b))
 
@@ -193,7 +193,7 @@ func TestSenderIsAlwaysSetByServer(t *testing.T) {
 			bus := newFakeBus()
 			core := newCore(t, Options{Bus: bus})
 			// Отправитель, присланный клиентом, обязан быть выброшен.
-			msg := message("тело", 60, publicReceiver(t, chanPublic))
+			msg := message(`"тело"`, 60, publicReceiver(t, chanPublic))
 			msg.Sender = &pb.Sender{Type: pb.SenderType_BACKEND, Id: idBytes(t, chanOther)}
 
 			_, err := core.Publish(t.Context(), request(t, tt.trust, batch(incoming(msg))))
@@ -250,9 +250,11 @@ func trustedPublish(t *testing.T) *pb.Request {
 	return incoming(message("тело", 60, privateReceiver(t, chanPrivate)))
 }
 
+// untrustedPublish — публикация недоверенного источника. Тело — одно
+// JSON-значение: иное недоверенному отвергается кодом 4013 (ADR-0057).
 func untrustedPublish(t *testing.T) *pb.Request {
 	t.Helper()
-	return incoming(message("тело", 60, publicReceiver(t, chanPublic)))
+	return incoming(message(`"тело"`, 60, publicReceiver(t, chanPublic)))
 }
 
 func trustedStats(t *testing.T) *pb.Request {

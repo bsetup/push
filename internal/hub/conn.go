@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -89,8 +90,9 @@ type Conn struct {
 
 	// ctx отменяется, когда соединение выбыло из реестра: Done — его канал, а
 	// сам контекст нужен писателю, чтобы оборвать запись, начатую до
-	// переполнения (ADR-0043).
-	ctx    context.Context
+	// переполнения (ADR-0043). Контекст — жизнь записи писателя, а не запроса,
+	// поэтому он поле, а не параметр (СК-142).
+	ctx    context.Context //nolint:containedctx // ADR-0043, СК-142
 	cancel context.CancelFunc
 
 	// buffered — цена сообщений, отданных соединению и ещё не отданных
@@ -210,8 +212,10 @@ func (c *Conn) Reason() Reason { return Reason(c.reason.Load()) }
 func (c *Conn) Tenant() string { return c.tenant }
 
 // Refs — каналы подписки в том виде, в каком их получил Add: в порядке
-// клиента и без повторов — ядро убирает их раньше (ADR-0037).
-func (c *Conn) Refs() []channel.Ref { return c.refs }
+// клиента и без повторов — ядро убирает их раньше (ADR-0037). Копией: срез
+// уходит в порты (Presence.Touch на pong, Store.LastID на таймауте
+// long-polling), и что драйвер с ним сделает, реестру неподвластно (СК-122).
+func (c *Conn) Refs() []channel.Ref { return slices.Clone(c.refs) }
 
 // reserve занимает в буфере цену сообщения, если она помещается в предел.
 // Пустой буфер принимает и сообщение крупнее предела: иначе такое сообщение не

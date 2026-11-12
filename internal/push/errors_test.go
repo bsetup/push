@@ -1,7 +1,6 @@
 package push
 
 import (
-	"errors"
 	"fmt"
 	"testing"
 
@@ -41,7 +40,7 @@ func TestErrorsCarryProtocolCodes(t *testing.T) {
 			require.Truef(t, ok, "ошибка ядра %v обязана нести протокольный код", tt.err)
 			assert.Equalf(t, tt.want, got, "ошибка ядра %v обязана отображаться в код %d", tt.err, int(tt.want))
 			assert.NotEmptyf(t, got.Text(), "код %d обязан иметь текст для клиента", int(tt.want))
-			assert.Truef(t, errors.Is(wrapped, tt.err), "обёртывание не должно ломать errors.Is по sentinel-значению")
+			assert.ErrorIsf(t, wrapped, tt.err, "обёртывание не должно ломать errors.Is по sentinel-значению")
 		})
 	}
 }
@@ -64,7 +63,7 @@ func TestErrorCodesAreDistinct(t *testing.T) {
 	for _, err := range errs {
 		code, ok := protocol.CodeOf(err)
 		require.Truef(t, ok, "ошибка ядра %v обязана нести протокольный код", err)
-		require.Nilf(t, seen[code], "код %d занят и ошибкой %v, и ошибкой %v", int(code), seen[code], err)
+		require.NoErrorf(t, seen[code], "код %d занят и ошибкой %v, и ошибкой %v", int(code), seen[code], err)
 		seen[code] = err
 	}
 }

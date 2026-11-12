@@ -77,7 +77,9 @@ func (r *Repeats) Log(ctx context.Context, log *slog.Logger, level slog.Level, k
 		return
 	}
 	if suppressed > 0 {
-		attrs = append(attrs, slog.Int("suppressed", suppressed))
+		// Полное выражение среза: атрибуты принадлежат вызывающему (attrs...), и
+		// append в их запас ёмкости записал бы число подавленных в его массив.
+		attrs = append(attrs[:len(attrs):len(attrs)], slog.Int("suppressed", suppressed))
 	}
 	log.LogAttrs(ctx, level, msg, attrs...)
 }

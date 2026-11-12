@@ -40,7 +40,7 @@ func TestCommitFailedBetweenStatementsLeavesNothing(t *testing.T) {
 					{Message: &pb.OutgoingMessage{Body: "b", Expiry: 3600}, Rcpt: []channel.Ref{ref}},
 				})
 				require.ErrorIsf(t, err, broken, "обрыв обязан дойти до вызывающего")
-				assert.Falsef(t, errors.Is(err, push.ErrUncertain), "обрыв до фиксации — определённый отказ: %v", err)
+				require.NotErrorIsf(t, err, push.ErrUncertain, "обрыв до фиксации — определённый отказ: %v", err)
 				st.commitFault = nil
 
 				got, err := st.Since(t.Context(), "portal", []channel.Ref{ref}, first)

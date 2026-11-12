@@ -47,7 +47,14 @@ func licenseEntries(t *testing.T) []licenseEntry {
 func buildModules(t *testing.T, goarch string) map[string]string {
 	t.Helper()
 
-	cmd := exec.Command("go", "list", "-deps", "-f", "{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}", "./cmd/bsetup-pushd")
+	cmd := exec.Command(
+		"go",
+		"list",
+		"-deps",
+		"-f",
+		"{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}",
+		"./cmd/bsetup-pushd",
+	)
 	cmd.Dir = filepath.Join("..", "..")
 	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+goarch, "CGO_ENABLED=0")
 	out, err := cmd.Output()
@@ -112,7 +119,7 @@ func TestThirdPartyLicensesCarryTheGoStandardLibrary(t *testing.T) {
 	gomod, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
 	require.NoError(t, err)
 	toolchain := regexp.MustCompile(`(?m)^toolchain (go\S+)$`).FindSubmatch(gomod)
-	require.NotNil(t, toolchain, "go.mod обязан закреплять тулчейн директивой toolchain")
+	require.NotNilf(t, toolchain, "go.mod обязан закреплять тулчейн директивой toolchain")
 
 	var std *licenseEntry
 	entries := licenseEntries(t)
@@ -153,8 +160,13 @@ func TestThirdPartyLicensesCarryTextsAndSourceForMPL(t *testing.T) {
 			}
 		}
 		require.NotEmptyf(t, module, "библиотека %s под MPL-2.0 не принадлежит модулю сборки", e.Name)
-		assert.Containsf(t, e.Body, "Исходный код (MPL-2.0, §3.2): https://proxy.golang.org/"+escapeModulePath(module)+"/@v/"+e.Version+".zip\n",
-			"модуль %s под MPL-2.0 обязан нести ссылку на исходный код своей версии", module)
+		assert.Containsf(
+			t,
+			e.Body,
+			"Исходный код (MPL-2.0, §3.2): https://proxy.golang.org/"+escapeModulePath(module)+"/@v/"+e.Version+".zip\n",
+			"модуль %s под MPL-2.0 обязан нести ссылку на исходный код своей версии",
+			module,
+		)
 	}
 }
 

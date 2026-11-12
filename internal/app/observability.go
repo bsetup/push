@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"bsetup-push/internal/config"
+	"bsetup-push/internal/logrepeat"
 	"bsetup-push/internal/stats"
 )
 
@@ -35,8 +36,9 @@ const probeOp = "ping"
 // observabilityWriteTimeout — предел записи ответа служебного слушателя.
 // Здесь он уместен, в отличие от [[listener]], где убил бы long-polling
 // (docs/architecture.md §8): дампы pprof и выдача метрик конечны, а
-// зависший сборщик метрик не должен держать соединение вечно. Тридцать
-// секунд — с запасом на профиль CPU по умолчанию.
+// зависший сборщик метрик не должен держать соединение вечно. Минута — вдвое
+// против профиля CPU по умолчанию (30 секунд): профиль длиннее срока записи
+// net/http/pprof отвергает сам.
 const observabilityWriteTimeout = 60 * time.Second
 
 // pinger — драйвер глазами проверки готовности: доступен ли он прямо сейчас.
@@ -68,6 +70,9 @@ type observability struct {
 	metrics *stats.Metrics
 	ports   ports
 	log     *slog.Logger
+
+	// repeats прореживает записи об отказах pprof (pprof.go).
+	repeats *logrepeat.Repeats
 }
 
 // ServeHTTP отдаёт запрос своему маршрутизатору. Тип отвечает и за обработчик, и
@@ -114,8 +119,13 @@ func (o *observability) checkAll(ctx context.Context) portStates {
 // возвращает ради pprof: список разрешённых сетей разбирается здесь же
 // (ADR-0015), и неразбираемая запись — отказ при старте, а не открытый всем
 // профилировщик.
-func newObservability(cfg config.Observability, m *stats.Metrics, p ports, logger *slog.Logger) (*observability, error) {
-	o := &observability{metrics: m, ports: p, log: logger}
+func newObservability(
+	cfg config.Observability,
+	m *stats.Metrics,
+	p ports,
+	logger *slog.Logger,
+) (*observability, error) {
+	o := &observability{metrics: m, ports: p, log: logger, repeats: logrepeat.New(logrepeat.DefaultWindow, nil)}
 	if o.log == nil {
 		o.log = slog.Default()
 	}
