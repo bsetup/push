@@ -78,13 +78,9 @@ func (e LegacyEncoder) EncodeBytes(msgs ...LegacyMessage) []byte {
 	}
 	out := make([]byte, 0, size)
 	for _, m := range msgs {
-		if growth == 0 {
-			// Ни одно тело потока не удлиняется заменами — так почти всегда, —
-			// и маркеры с разделителями строк второй раз не ищутся.
-			out = e.appendFrame(out, m, false)
-			continue
-		}
-		out = e.Append(out, m)
+		// Ни одно тело потока не удлиняется заменами — так почти всегда, — и
+		// маркеры с разделителями строк второй раз не ищутся.
+		out = e.appendFrame(out, m, growth > 0 && hasEscapes(m.Body))
 	}
 	return out
 }
@@ -115,14 +111,9 @@ func legacySize(m LegacyMessage) (size, growth int) {
 		len(legacyText) + len(m.Body) + growth + len(legacyClose) + len(LegacyEnd), growth
 }
 
-// Append дописывает к dst кадр одного сообщения, не выделяя памяти сверх роста
-// самого dst. Тело — с заменами ADR-0062, как у Encode.
-func (e LegacyEncoder) Append(dst []byte, m LegacyMessage) []byte {
-	return e.appendFrame(dst, m, hasEscapes(m.Body))
-}
-
-// appendFrame — Append, которому уже известно, есть ли в теле маркер или
-// разделитель строк (escapes).
+// appendFrame дописывает к dst кадр одного сообщения, не выделяя памяти сверх
+// роста самого dst. Тело — с заменами ADR-0062; escapes — hasEscapes(m.Body):
+// есть ли в теле маркер или разделитель строк.
 func (e LegacyEncoder) appendFrame(dst []byte, m LegacyMessage, escapes bool) []byte {
 	at := e.now()
 	dst = append(dst, LegacyBegin...)

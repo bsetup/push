@@ -79,7 +79,7 @@ var legacySplitCases = []struct {
 // значением, что тело, а кадр тела без особых байтов — остаться прежним.
 func TestLegacyFrameSurvivesClientSplit(t *testing.T) {
 	id, err := ParseMessageID(labMID)
-	require.NoError(t, err)
+	require.NoErrorf(t, err, "mid эталона обязан разбираться")
 	enc := LegacyEncoder{Now: fixedClock(labDelivery)}
 	head := labLegacy[:strings.Index(labLegacy, `"text":`)+len(`"text":`)]
 
@@ -108,7 +108,7 @@ func TestLegacyStreamOfEscapedFramesSplitsPerMessage(t *testing.T) {
 	msgs := make([]LegacyMessage, 0, len(legacySplitCases))
 	for i, tt := range legacySplitCases {
 		id, err := NewMessageID(time.Unix(labMIDCreated, 0), uint64(i+1))
-		require.NoError(t, err)
+		require.NoErrorf(t, err, "mid сообщения %d обязан собираться", i+1)
 		msgs = append(msgs, LegacyMessage{ID: id, Body: tt.body})
 	}
 	stream := LegacyEncoder{Now: fixedClock(labDelivery)}.Encode(msgs...)
@@ -119,7 +119,7 @@ func TestLegacyStreamOfEscapedFramesSplitsPerMessage(t *testing.T) {
 		got, err := clientText(piece)
 		require.NoErrorf(t, err, "кусок %d (%s) обязан разбираться: %q", i, legacySplitCases[i].name, piece)
 		want, err := decodeJSON(msgs[i].Body)
-		require.NoError(t, err)
+		require.NoErrorf(t, err, "тело случая %s обязано быть JSON", legacySplitCases[i].name)
 		assert.Equalf(t, want, got, "сообщение %d потока (%s) пришло не тем значением", i, legacySplitCases[i].name)
 	}
 }
@@ -130,7 +130,7 @@ func TestLegacyStreamOfEscapedFramesSplitsPerMessage(t *testing.T) {
 // декодированный в сам символ при правке исходника, этот тест ловит.
 func TestLegacyEscapesExactBytes(t *testing.T) {
 	id, err := ParseMessageID(labMID)
-	require.NoError(t, err)
+	require.NoErrorf(t, err, "mid эталона обязан разбираться")
 	const bs = `\`
 	body := "{\"m\":\"#!NGINXNMS!#\xe2\x80\xa8#\xe2\x80\xa9\",\r\n\"n\":\"#1\"}"
 	want := `{"m":"` + bs + `u0023!NGINXNMS!#` + bs + `u2028#` + bs + `u2029",  "n":"#1"}`
@@ -142,6 +142,38 @@ func TestLegacyEscapesExactBytes(t *testing.T) {
 	assert.Equalf(t, want, frames[0].Text, "замены в теле кадра обязаны быть ровно такими")
 	assert.Lenf(t, frames[0].Text, len(body)+5+3+3,
 		"рост тела: +5 на маркер, +3 на U+2028 и на U+2029, LF и CR — без роста")
+}
+
+// ADR-0062, «Решение»: тело не JSON (только у доверенного /pub/) замены могут
+// сделать JSON. Сырой LF внутри строки и обратная косая перед маркером или
+// разделителем строк раньше теряли кадр целиком, теперь он доходит — но с
+// изменённым значением. Тест закрепляет это следствие, а не обещание значения.
+func TestLegacyEscapesMakeSomeBodiesThatAreNotJSONParse(t *testing.T) {
+	id, err := ParseMessageID(labMID)
+	require.NoErrorf(t, err, "mid эталона обязан разбираться")
+	enc := LegacyEncoder{Now: fixedClock(labDelivery)}
+	const bs = `\`
+
+	tests := []struct {
+		name string
+		body string
+		want any
+	}{
+		{name: "сырой LF внутри строки", body: "{\"a\":\"x\ny\"}", want: map[string]any{"a": "x y"}},
+		{name: "обратная косая перед маркером", body: `"` + bs + `#!NGINXNME!#"`, want: bs + "u0023!NGINXNME!#"},
+		{name: "обратная косая перед U+2028", body: "\"" + bs + "\xe2\x80\xa8\"", want: bs + "u2028"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Falsef(t, json.Valid([]byte(tt.body)), "тело случая обязано не быть JSON: %q", tt.body)
+
+			pieces := clientSplit(enc.Encode(LegacyMessage{ID: id, Body: tt.body}))
+			require.Lenf(t, pieces, 1, "кадр обязан дойти до клиента одним куском")
+			got, err := clientText(pieces[0])
+			require.NoErrorf(t, err, "после замен кусок разбирается JSON.parse клиента: %q", pieces[0])
+			assert.Equalf(t, tt.want, got, "значение у клиента — тело с заменами, а не исходное")
+		})
+	}
 }
 
 // benchBody — JSON-массив строк ровно в 1 КиБ: элемент item с разделителем sep
