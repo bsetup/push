@@ -187,8 +187,10 @@ func TestPanicDuringDeliveryIsUnknownOnlyForThatMessage(t *testing.T) {
 }
 
 // panicOnce — метрики ядра, первая запись задержки хранилища которых
-// паникует: замер стоит в фиксации уже после перехвата паники драйвера, и
-// паника в нём — вне перехватов фиксации и рассылки.
+// паникует. Замер стоит в отложенной функции фиксации уже после её recover():
+// паника в нём проходит мимо перехватов фиксации и рассылки и доходит до
+// runGuarded. Другого шва между ними у конвейера нет — до вызова драйвера
+// фиксация никого не зовёт.
 type panicOnce struct {
 	nopMetrics
 	once sync.Once
@@ -200,17 +202,26 @@ func (p *panicOnce) StoreOp(string, time.Duration) {
 
 // Паника вне фиксации и рассылки не роняет процесс и не оставляет ожидающих
 // без ответа: у партии отказ, в журнале запись со стеком, конвейер идёт дальше.
+// Ловит её именно последний рубеж — runGuarded: отказ и запись — его, а не
+// перехвата фиксации. Партия к этому моменту уже зафиксирована, но рубеж этого
+// не знает и отвечает отказом, как на любую панику вне перехватов.
 func TestPanicOutsideCommitAndDeliveryKeepsLineRunning(t *testing.T) {
 	sink := &logSink{}
 	core := newCore(t, Options{Metrics: &panicOnce{}, Logger: sink.logger()})
 
 	err := outcome(t, runAsync(context.Background(), core, publishBatch(t, 1, 1)), 2*time.Second,
 		"паника заклинила конвейер")
-	require.Errorf(t, err, "группа, на которой упало исполнение, обязана получить отказ")
+	require.ErrorContainsf(t, err, "паника при исполнении партии",
+		"группа, на которой упало исполнение, обязана получить отказ последнего рубежа")
 	err = outcome(t, runAsync(context.Background(), core, publishBatch(t, 1, 1)), 2*time.Second,
 		"после паники конвейер встал")
 	require.NoErrorf(t, err, "следующая публикация арендатора обязана пройти")
-	assert.Containsf(t, sink.String(), "счётчик сломался", "запись о панике несёт её значение")
+
+	log := sink.String()
+	assert.Containsf(t, log, "исполнение публикации упало с паникой", "запись о панике — runGuarded: %s", log)
+	assert.NotContainsf(t, log, "фиксация партии упала с паникой",
+		"паника обязана пройти мимо перехвата фиксации, иначе случай не проверяет runGuarded: %s", log)
+	assert.Containsf(t, log, "счётчик сломался", "запись о панике несёт её значение")
 }
 
 // publishBodies — батч одного запроса: по сообщению на тело приватному

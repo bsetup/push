@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"bsetup-push/internal/config"
+	"bsetup-push/internal/version"
 )
 
 // syncBuffer — потокобезопасный буфер: Run пишет лог из своих горутин, тест
@@ -166,6 +167,25 @@ func TestRunLogsProcessUID(t *testing.T) {
 		"запись о запуске обязана нести uid вида hostname-pid-суффикс, получено %q",
 		uid,
 	)
+}
+
+// Запись «процесс запущен» несёт версию сборки (NFR-30): по журналу видно,
+// какая версия поднялась, — на эту запись опираются проверка после замены
+// оригинала (docs/deployment.md §7, шаг 5) и стенд приёмки после обновления.
+// Реестр процессов её тоже несёт, но у пресета bitrix-env он в памяти и снаружи
+// не виден.
+func TestRunLogsBuildVersionAtStart(t *testing.T) {
+	out := &syncBuffer{}
+	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), nil, out)
+	defer cancel()
+	waitStarted(t, out)
+
+	cancel()
+	require.NoError(t, waitDone(t, done))
+
+	started := logRecord(t, out.String(), "процесс запущен")
+	assert.Equalf(t, version.String(), started["version"],
+		"запись о запуске обязана нести версию сборки, получено %v", started)
 }
 
 // Слушатель поднимается по-настоящему: адрес из лога принимает HTTP-запрос.

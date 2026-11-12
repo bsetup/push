@@ -202,26 +202,25 @@ func New(o Options) (*Server, error) {
 	return s, nil
 }
 
-// Свойства маршрутов: доверенность (FR-08), класс ограничителя частоты
-// (ADR-0018) и то, нужен ли маршруту арендатор.
+// Свойства маршрутов: доверенность (FR-08) и класс ограничителя частоты
+// (ADR-0018). Арендатор нужен каждому маршруту — его обвязка определяет до
+// обработчика (route).
 var (
 	specSub = spec{
 		name:         config.RouteSub,
 		trust:        push.Untrusted,
 		class:        push.RateSub,
 		limited:      true,
-		needTenant:   true,
 		exposeCursor: true,
 	}
 	specWS = spec{
-		name:       config.RouteSub + "/websocket",
-		trust:      push.Untrusted,
-		class:      push.RateSub,
-		limited:    true,
-		needTenant: true,
+		name:    config.RouteSub + "/websocket",
+		trust:   push.Untrusted,
+		class:   push.RateSub,
+		limited: true,
 	}
-	specPub  = spec{name: config.RoutePub, trust: push.Trusted, class: push.RatePub, limited: true, needTenant: true}
-	specRest = spec{name: config.RouteRest, trust: push.Untrusted, class: push.RateSub, limited: true, needTenant: true}
+	specPub  = spec{name: config.RoutePub, trust: push.Trusted, class: push.RatePub, limited: true}
+	specRest = spec{name: config.RouteRest, trust: push.Untrusted, class: push.RateSub, limited: true}
 )
 
 // Handler собирает обработчик одного слушателя по его набору маршрутов.

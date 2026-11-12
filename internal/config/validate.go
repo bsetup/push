@@ -111,8 +111,8 @@ func (c Config) checkClusterCombination(add reporter) {
 		add("режим cluster с bus.driver = \"local\": публикация с одного узла не достигнет подписчиков на других (FR-37)")
 	}
 	if c.Presence.Name == DriverMemory {
-		add("режим cluster с presence.driver = \"memory\": channelStats, восстановление шины и " +
-			"inspect -processes увидят только свой процесс")
+		add("режим cluster с presence.driver = \"memory\": channelStats и восстановление шины увидят " +
+			"только свой процесс, а inspect -processes со стороны — ни одного")
 	}
 	if c.Presence.Name == DriverSQL && fileDSN(c.Presence.DSN) {
 		// Адрес печатается без пароля: отказ валидатора уходит в journald

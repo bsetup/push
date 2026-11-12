@@ -30,13 +30,20 @@ func TestConnectionGaugesCountEachTransportApart(t *testing.T) {
 func TestCountersSurviveConcurrentUse(t *testing.T) {
 	c := NewCounters()
 
-	const workers = 8
+	// Каждая горутина открывает по два соединения и закрывает одно: потерянный
+	// инкремент или декремент сдвинул бы итог, а равный счёт открытий и
+	// закрытий его бы спрятал.
+	const workers, rounds = 8, 100
 	var wg sync.WaitGroup
 	for range workers {
 		wg.Go(func() {
-			for range 100 {
+			for range rounds {
+				c.WebSocketOpened()
 				c.WebSocketOpened()
 				c.PollingOpened()
+				c.PollingOpened()
+				c.WebSocketClosed()
+				c.PollingClosed()
 				c.Connections()
 			}
 		})
@@ -44,6 +51,6 @@ func TestCountersSurviveConcurrentUse(t *testing.T) {
 	wg.Wait()
 
 	ws, poll := c.Connections()
-	require.Equalf(t, workers*100, ws, "ни одного открытия WebSocket не должно потеряться")
-	require.Equalf(t, workers*100, poll, "ни одного открытия опроса не должно потеряться")
+	require.Equalf(t, workers*rounds, ws, "ни одного открытия и закрытия WebSocket не должно потеряться")
+	require.Equalf(t, workers*rounds, poll, "ни одного открытия и закрытия опроса не должно потеряться")
 }
