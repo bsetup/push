@@ -18,12 +18,14 @@ func handshakeWith(target string, lines ...string) string {
 	if len(lines) > 0 && strings.HasPrefix(lines[0], "HTTP/") {
 		proto, lines = lines[0], lines[1:]
 	}
-	req := "GET " + target + " " + proto + "\r\nHost: portal.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
-		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+	var req strings.Builder
+	req.WriteString("GET " + target + " " + proto + "\r\nHost: portal.example\r\nUpgrade: websocket\r\n" +
+		"Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n")
 	for _, l := range lines {
-		req += l + "\r\n"
+		req.WriteString(l + "\r\n")
 	}
-	return req + "\r\n"
+	req.WriteString("\r\n")
+	return req.String()
 }
 
 // Остаток паритета рукопожатия (аудит П2-09, шаг 26): прошедший проверки

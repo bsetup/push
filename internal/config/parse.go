@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
@@ -173,12 +174,9 @@ func decode(src []byte) (Config, fileFacts, error) {
 }
 
 func joinKeys(keys []toml.Key) string {
-	out := ""
+	names := make([]string, len(keys))
 	for i, k := range keys {
-		if i > 0 {
-			out += ", "
-		}
-		out += k.String()
+		names[i] = k.String()
 	}
-	return out
+	return strings.Join(names, ", ")
 }

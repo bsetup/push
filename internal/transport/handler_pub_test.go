@@ -30,11 +30,7 @@ import (
 // намеренно: маршрут доверенный, и verifySignature на нём false
 // (docs/compatibility.md §3.5).
 func publishTarget(hexChannel string, query ...string) string {
-	target := "/bitrix/pub/?CHANNEL_ID=" + hexChannel
-	for _, q := range query {
-		target += "&" + q
-	}
-	return target
+	return strings.Join(append([]string{"/bitrix/pub/?CHANNEL_ID=" + hexChannel}, query...), "&")
 }
 
 // Публикация подтверждается кодом 200 с пустым телом: это ACK приёма, а не

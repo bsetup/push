@@ -133,7 +133,7 @@ func testCommitConcurrent(t *testing.T, newStore Factory) {
 
 	sort.Slice(issued, func(i, j int) bool { return issued[i].Compare(issued[j]) < 0 })
 	for i, id := range issued {
-		require.Equalf(t, uint64(i+1), id.Counter(), //nolint:gosec // i — индекс среза, неотрицателен
+		require.Equalf(t, uint64(i+1), id.Counter(),
 			"счётчики обязаны идти без повторов и дыр, начиная с единицы: на месте %d выдано %s", i, id)
 	}
 }

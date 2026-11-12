@@ -71,11 +71,7 @@ func newWSHarnessOn(t *testing.T, gate *writeGate, tune ...func(*tuning)) *wsHar
 // wsTarget — путь апгрейда с подписанным приватным каналом.
 func wsTarget(t *testing.T, hexChannel string, query ...string) string {
 	t.Helper()
-	target := "/bitrix/subws/?CHANNEL_ID=" + channelID(t, hexChannel)
-	for _, q := range query {
-		target += "&" + q
-	}
-	return target
+	return subscribeTargetWS(channelID(t, hexChannel), query...)
 }
 
 // dialWait — срок рукопожатия в тестах. Без него апгрейд, ушедший не туда
@@ -397,11 +393,7 @@ func TestWebSocketClosesOnWriterBufferOverflow(t *testing.T) {
 
 // subscribeTargetWS — путь апгрейда на готовое значение CHANNEL_ID.
 func subscribeTargetWS(channelID string, query ...string) string {
-	target := "/bitrix/subws/?CHANNEL_ID=" + channelID
-	for _, q := range query {
-		target += "&" + q
-	}
-	return target
+	return strings.Join(append([]string{"/bitrix/subws/?CHANNEL_ID=" + channelID}, query...), "&")
 }
 
 // writeGate замораживает запись в соединения слушателя. Без него переполнение

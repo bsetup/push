@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -303,11 +304,7 @@ func subscribeTarget(t *testing.T, hexChannel string, query ...string) string {
 // subscribeTargetRaw — путь подписки на готовое значение CHANNEL_ID: пара
 // private:public собирается иначе, чем одиночный приватный канал.
 func subscribeTargetRaw(channelID string, query ...string) string {
-	target := "/bitrix/sub/?CHANNEL_ID=" + channelID
-	for _, q := range query {
-		target += "&" + q
-	}
-	return target
+	return strings.Join(append([]string{"/bitrix/sub/?CHANNEL_ID=" + channelID}, query...), "&")
 }
 
 // signPrivate — подпись приватного канала, схема №1: HMAC от ASCII-записи

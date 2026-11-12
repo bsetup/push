@@ -29,7 +29,7 @@ HTTP-запросом во внутренней сети, доступ разг�
 ## Быстрый старт
 
 Собрать бинарь и поднять сервер на пресете `standalone` — SQLite внутри, без внешних сервисов
-(нужны Go 1.26 и `make`):
+(нужны Go 1.27 и `make`):
 
 ```bash
 make build
@@ -139,7 +139,7 @@ make release          # полный набор выпуска из тега vX.
 
 ## Стек
 
-Go 1.26, сборка `CGO_ENABLED=0` — статический бинарник без внешних библиотек.
+Go 1.27, сборка `CGO_ENABLED=0` — статический бинарник без внешних библиотек.
 `net/http` и `log/slog` из стандартной библиотеки, `coder/websocket`, `google.golang.org/protobuf`,
 `modernc.org/sqlite` (чистый Go, без CGO), `redis/go-redis/v9`, `go-sql-driver/mysql`, `jackc/pgx/v5`,
 `BurntSushi/toml`, `prometheus/client_golang`.

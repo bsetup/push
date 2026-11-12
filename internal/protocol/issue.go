@@ -39,7 +39,7 @@ func IssueRange(sec, first int64, n int) ([]MessageID, error) {
 	}
 	ids := make([]MessageID, n)
 	for i := range ids {
-		id, err := NewMessageID(time.Unix(sec, 0), uint64(first)+uint64(i)) //nolint:gosec // first проверен: положителен
+		id, err := NewMessageID(time.Unix(sec, 0), uint64(first)+uint64(i))
 		if err != nil {
 			return nil, err
 		}

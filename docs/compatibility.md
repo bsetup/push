@@ -75,7 +75,10 @@ Node разбирает, но отдаёт событию `connect`, а без �
 Large` с `Connection: close` и без тела. У `bsetup-pushd` предел — `server.max_header_bytes`, по
 умолчанию 64 КиБ, и ответ сверх него — тот же `431` с `Connection: close`, только `net/http` добавляет
 тело с тем же текстом и `Content-Type: text/plain` ([ADR-0061](adr/0061-header-limit-64k.md)). Всё, что
-принимал Node, принимается.
+принимал Node, принимается. Число строк заголовков отдельно не ограничено и у `bsetup-pushd`: Node
+сверх `maxHeadersCount` (2000) лишние заголовки отбрасывает, не отвергая запрос, а предел `net/http`
+Go 1.27 по умолчанию (500 строк, сверх — `431`) на клиентских слушателях поднят выше байтового
+(`app.TestListenerRefusesHeadersByBytesNotByLineCount`).
 
 WebSocket-апгрейд — исключение: путь сравнивается **точно**. `GET /bitrix/subws/` даёт `101`,
 `GET /bitrix/subws/x` — нет (проверено экспериментально, см. §11). Асимметрия воспроизводится

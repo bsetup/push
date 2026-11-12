@@ -19,9 +19,10 @@ export SOURCE_DATE_EPOCH
 
 # Тулчейн Go закреплён на одном патче для всего, что запускает make: audit,
 # сборка, линтер и govulncheck идут на той же версии, что записана в go.mod
-# директивой toolchain. Без этого локальный Go новее (go1.27) молча
-# перехватывал бы сборку: golangci-lint v2.5.0 на нём не работает вовсе.
-GOTOOLCHAIN ?= go1.26.10
+# директивой toolchain. Без этого локальный Go другого патча молча
+# перехватывал бы сборку, а golangci-lint собирается тем тулчейном, под
+# который выпущен (v2.5.0 на go1.27 не работал вовсе).
+GOTOOLCHAIN ?= go1.27.4
 export GOTOOLCHAIN
 
 # Поставка (шаги 15, 25). Версию пакета из VERSION выводит
@@ -42,7 +43,7 @@ LDFLAGS = -s -w -X bsetup-push/internal/version.Version=$(VERSION)
 # в байт (ADR-0047).
 GOBUILD_DIST = CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="$(LDFLAGS)"
 
-GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.5.0
+GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.47.2
 GOVULNCHECK   := go run golang.org/x/vuln/cmd/govulncheck@v1.8.0
 ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
