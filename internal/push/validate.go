@@ -151,10 +151,9 @@ func (c *Core) plan(req PublishRequest) ([]command, error) {
 			cmd.channels = refs
 
 		case *pb.Request_ServerStats:
-			// serverStats не доступен никому, как и registration: маршрута
-			// /server-stat/ нет, и отвечать команде нечем (ADR-0064), а поле
-			// в схеме сохранено ради побайтового соответствия .proto
-			// (docs/compatibility.md §7.3).
+			// serverStats не доступен никому, как и registration: отвечать
+			// команде нечем (ADR-0064), а поле в схеме сохранено ради
+			// побайтового соответствия .proto (docs/compatibility.md §7.3).
 			return nil, fmt.Errorf("%w: команда serverStats не реализована", ErrCommandNotAllowed)
 
 		case *pb.Request_Registration:

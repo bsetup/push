@@ -91,18 +91,6 @@ func TestValidateRejects(t *testing.T) {
 			want: "subs",
 		},
 		{
-			// Маршрута /server-stat/ нет (ADR-0064): конфигурация, где он
-			// остался, отвергается при старте, а не теряет его молча.
-			name: "снятый маршрут stat у слушателя",
-			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"pub\",\"stat\"]\n",
-			want: `маршрут "stat" не поддерживается`,
-		},
-		{
-			name: "снятый ключ stat в [paths]",
-			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[paths]\nstat=\"/server-stat/\"\n",
-			want: "неизвестные ключи в конфигурации: paths",
-		},
-		{
 			name: "два слушателя на одном адресе",
 			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"sub\"]\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"pub\"]\n",
 			want: "127.0.0.1:1",

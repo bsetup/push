@@ -40,7 +40,7 @@ func bitrixEnvConfig(t *testing.T) config.Config {
 }
 
 // Пресет bitrix-env поднимает ровно восемь слушателей на портах оригинала:
-// шесть под подписку и два под публикацию, rest и статистику, — все на WS_HOST
+// шесть под подписку и два под публикацию и rest, — все на WS_HOST
 // оригинала, по умолчанию 127.0.0.1 (FR-46, docs/compatibility.md §1.1).
 func TestBitrixEnvPresetDeclaresEightListeners(t *testing.T) {
 	cfg := bitrixEnvConfig(t)

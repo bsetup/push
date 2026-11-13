@@ -77,8 +77,7 @@ func TestConffileResolvesToTheStandalonePreset(t *testing.T) {
 // Conffile не меняется между версиями: изменённый в пакете conffile,
 // который администратор тоже правил, — вопрос dpkg на апгрейде, а без tty —
 // отказ установки. Суммы ниже — файлы, поставленные в 1.0.0, а config.toml и
-// default/bsetup-pushd — в редакции ADR-0065 (config.toml — ещё и ADR-0064:
-// в комментарии больше нет маршрута статистики); правка любого из них —
+// default/bsetup-pushd — в редакции ADR-0065; правка любого из них —
 // осознанное решение, и его последствие для апгрейда обязано быть описано в
 // заметках к выпуску (docs/deployment.md §4.2).
 func TestConffilesStayTheSameBetweenVersions(t *testing.T) {
