@@ -1,13 +1,13 @@
 // Command trace сверяет трассируемость требований: у каждого FR и NFR из
-// docs/requirements.md есть строка в таблице «Трассируемость требований»
-// реестра docs/plans/02-audit.md, у каждой строки — тест или названная
-// проверка, а каждый названный тест существует в названном пакете. Тест в
-// таблице пишется с пакетом — `internal/app.TestX`: одноимённый тест другого
-// пакета не должен выдавать себя за удалённый. Существование спрашивается у
-// самого go test -list по всем пакетам и со всеми тегами тестов (backends,
-// load): тест, переименованный или удалённый, иначе оставался бы в таблице
-// свидетельством того, чего больше не проверяет никто. Расхождение — отказ
-// make audit, а не наблюдение на ревью.
+// docs/requirements.md ровно одна строка в таблице раздела «Требования и
+// проверки» документа docs/traceability.md, у каждой строки — тест или
+// названная проверка, а каждый названный тест существует в названном пакете.
+// Тест в таблице пишется с пакетом — `internal/app.TestX`: одноимённый тест
+// другого пакета не должен выдавать себя за удалённый. Существование
+// спрашивается у самого go test -list по всем пакетам и со всеми тегами
+// тестов (backends, load): тест, переименованный или удалённый, иначе
+// оставался бы в таблице свидетельством того, чего больше не проверяет никто.
+// Расхождение — отказ make audit, а не наблюдение на ревью.
 package main
 
 import (
@@ -28,8 +28,12 @@ import (
 const (
 	modulePath       = "bsetup-push"
 	requirementsPath = "docs/requirements.md"
-	registryPath     = "docs/plans/02-audit.md"
-	sectionTitle     = "## Трассируемость требований"
+	tracePath        = "docs/traceability.md"
+
+	// sectionTitle — раздел документа с таблицей. Раздел кончается следующим
+	// заголовком второго уровня или концом файла: строки других таблиц
+	// документа не читаются.
+	sectionTitle = "## Требования и проверки"
 
 	// testTags — теги, за которыми живут тесты: backends — драйверы на живых
 	// сервисах, load — нагрузочные сценарии. Харнессы под тегом harness —
@@ -52,7 +56,7 @@ func main() {
 		os.Exit(2)
 	}
 	if len(problems) > 0 {
-		fmt.Fprintf(os.Stderr, "trace: трассируемость требований расходится с %s:\n", registryPath)
+		fmt.Fprintf(os.Stderr, "trace: трассируемость требований расходится с %s:\n", tracePath)
 		for _, p := range problems {
 			fmt.Fprintf(os.Stderr, "  - %s\n", p)
 		}
@@ -142,11 +146,11 @@ func readRequirements(fsys fs.FS) ([]string, error) {
 	return ids, nil
 }
 
-// readTable читает таблицу трассируемости реестра.
+// readTable читает таблицу трассируемости.
 func readTable(fsys fs.FS) ([]row, error) {
-	data, err := fs.ReadFile(fsys, registryPath)
+	data, err := fs.ReadFile(fsys, tracePath)
 	if err != nil {
-		return nil, fmt.Errorf("реестр: %w", err)
+		return nil, fmt.Errorf("трассируемость: %w", err)
 	}
 	var (
 		rows            []row
@@ -185,10 +189,10 @@ func readTable(fsys fs.FS) ([]row, error) {
 		rows = append(rows, r)
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("реестр: %w", err)
+		return nil, fmt.Errorf("трассируемость: %w", err)
 	}
 	if !present {
-		return nil, errors.New("в реестре нет раздела «" + strings.TrimPrefix(sectionTitle, "## ") + "»")
+		return nil, errors.New("в " + tracePath + " нет раздела «" + strings.TrimPrefix(sectionTitle, "## ") + "»")
 	}
 	return rows, nil
 }

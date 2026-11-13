@@ -1,4 +1,4 @@
-// Command links проверяет ссылки документации без сети (шаг 26): у каждой
+// Command links проверяет ссылки документации без сети: у каждой
 // относительной ссылки Markdown есть файл или каталог, на который она
 // указывает, у ссылки с якорем — заголовок с таким якорем в целевом
 // документе, а внешний адрес записан как URL http(s) и ведёт на домен из
@@ -27,8 +27,6 @@ var externalHosts = []string{
 	"raw.githubusercontent.com", // тексты руководств стиля (CLAUDE.md, development.md)
 	"www.alexedwards.net",       // статьи Alex Edwards (development.md §9)
 	"datatracker.ietf.org",      // RFC
-	"keepachangelog.com",        // формат CHANGELOG.md
-	"semver.org",                // версия выпуска (ADR-0047)
 }
 
 // skipDirs — каталоги, где Markdown не документация проекта: служебные

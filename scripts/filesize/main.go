@@ -23,11 +23,13 @@ import (
 // резать ради счёта строк незачем.
 const limit = 300
 
-// exceptions — файлы, уже переросшие предел, и шаг плана, в котором каждый
-// режется (docs/plans/00-roadmap.md). Список только убывает: файл,
-// вернувшийся в предел, обязан уйти отсюда тем же коммитом, иначе проверка
-// откажет — запись, переставшая быть нужной, тоже ошибка.
-var exceptions = map[string]int{}
+// exceptions — файлы, уже переросшие предел, и причина, по которой каждый
+// пока не разрезан: что мешает резать сейчас и чем снимается запись. Запись
+// без причины — ошибка: исключение обязано объяснять себя само. Список
+// только убывает: файл, вернувшийся в предел, обязан уйти отсюда тем же
+// коммитом, иначе проверка откажет — запись, переставшая быть нужной, тоже
+// ошибка.
+var exceptions = map[string]string{}
 
 func main() {
 	problems, err := check(os.DirFS("."), limit, exceptions)
@@ -44,9 +46,10 @@ func main() {
 	}
 }
 
-// check обходит дерево и возвращает нарушения в порядке путей: сначала
-// переросшие файлы, затем устаревшие записи списка исключений.
-func check(fsys fs.FS, limit int, exceptions map[string]int) ([]string, error) {
+// check обходит дерево и возвращает нарушения: сначала, в порядке путей,
+// переросшие файлы и записи списка исключений — без причины или о файле,
+// вернувшемся в предел, — затем записи о файлах, которых больше нет.
+func check(fsys fs.FS, limit int, exceptions map[string]string) ([]string, error) {
 	var problems []string
 	seen := map[string]bool{}
 	err := fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, err error) error {
@@ -70,13 +73,17 @@ func check(fsys fs.FS, limit int, exceptions map[string]int) ([]string, error) {
 			return nil
 		}
 		n := countLines(data)
-		step, listed := exceptions[path]
+		reason, listed := exceptions[path]
 		switch {
 		case listed:
 			seen[path] = true
-			if n <= limit {
+			switch {
+			case n <= limit:
 				problems = append(problems, fmt.Sprintf(
-					"%s: %d строк, в пределе — запись в списке исключений (шаг %d) больше не нужна", path, n, step))
+					"%s: %d строк, в пределе — запись в списке исключений («%s») больше не нужна", path, n, reason))
+			case strings.TrimSpace(reason) == "":
+				problems = append(problems, fmt.Sprintf(
+					"%s: %d строк — запись в списке исключений не называет причины", path, n))
 			}
 		case n > limit:
 			problems = append(problems, fmt.Sprintf("%s: %d строк — режется по сущностям (NFR-03)", path, n))
@@ -96,7 +103,7 @@ func check(fsys fs.FS, limit int, exceptions map[string]int) ([]string, error) {
 	slices.Sort(gone)
 	for _, path := range gone {
 		problems = append(problems, fmt.Sprintf(
-			"%s: файла нет — запись в списке исключений (шаг %d) больше не нужна", path, exceptions[path]))
+			"%s: файла нет — запись в списке исключений («%s») больше не нужна", path, exceptions[path]))
 	}
 	return problems, nil
 }

@@ -76,10 +76,23 @@ func TestGeneratedMarkerOutsideHeaderDoesNotExempt(t *testing.T) {
 func TestListedFileOverLimitPasses(t *testing.T) {
 	fsys := fstest.MapFS{"internal/a/a.go": lines(testLimit + 1)}
 
-	problems, err := check(fsys, testLimit, map[string]int{"internal/a/a.go": 18})
+	problems, err := check(fsys, testLimit, map[string]string{"internal/a/a.go": "режется вместе с новым форматом кадра"})
 
 	require.NoErrorf(t, err, "обход дерева обязан проходить")
-	assert.Emptyf(t, problems, "файл из списка исключений ждёт своего шага и отчёт не засоряет")
+	assert.Emptyf(t, problems, "файл из списка исключений с причиной отчёт не засоряет")
+}
+
+// Исключение обязано объяснять себя само: запись без причины — ошибка, иначе
+// список копил бы файлы, о которых никто не помнит, почему они не разрезаны.
+func TestExceptionWithoutReasonIsReported(t *testing.T) {
+	fsys := fstest.MapFS{"internal/a/a.go": lines(testLimit + 1)}
+
+	problems, err := check(fsys, testLimit, map[string]string{"internal/a/a.go": " "})
+
+	require.NoErrorf(t, err, "обход дерева обязан проходить")
+	require.Lenf(t, problems, 1, "запись без причины обязана попасть в отчёт: %v", problems)
+	assert.Containsf(t, problems[0], "internal/a/a.go", "отчёт обязан называть файл: %q", problems[0])
+	assert.Containsf(t, problems[0], "не называет причины", "отчёт обязан назвать, чего не хватает: %q", problems[0])
 }
 
 // Список исключений только убывает: запись о файле, который уже вернулся в
@@ -88,9 +101,9 @@ func TestListedFileOverLimitPasses(t *testing.T) {
 func TestStaleExceptionIsReported(t *testing.T) {
 	fsys := fstest.MapFS{"internal/a/a.go": lines(testLimit)}
 
-	problems, err := check(fsys, testLimit, map[string]int{
-		"internal/a/a.go":    18,
-		"internal/b/gone.go": 23,
+	problems, err := check(fsys, testLimit, map[string]string{
+		"internal/a/a.go":    "режется вместе с новым форматом кадра",
+		"internal/b/gone.go": "ждёт удаления устаревшего драйвера",
 	})
 
 	require.NoErrorf(t, err, "обход дерева обязан проходить")
@@ -99,11 +112,13 @@ func TestStaleExceptionIsReported(t *testing.T) {
 	assert.Containsf(
 		t,
 		problems[0],
-		"шаг 18",
-		"отчёт обязан напоминать шаг, к которому была привязана запись: %v",
+		"«режется вместе с новым форматом кадра»",
+		"отчёт обязан напоминать причину, ради которой была заведена запись: %v",
 		problems,
 	)
 	assert.Containsf(t, problems[1], "internal/b/gone.go", "отчёт обязан называть исчезнувший файл: %v", problems)
+	assert.Containsf(t, problems[1], "«ждёт удаления устаревшего драйвера»",
+		"отчёт об исчезнувшем файле тоже напоминает причину записи: %v", problems)
 }
 
 // Последняя строка без перевода строки тоже строка: счёт обязан совпадать с
