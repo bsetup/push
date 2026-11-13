@@ -11,9 +11,9 @@ HTTP-запросом во внутренней сети, доступ разг�
 коды ошибок, таймауты и лимиты воспроизведены точно — правки в браузерном клиенте, PHP-модуле или
 конфигурации портала не требуются.
 
-> **Статус: 1.0.0.** Первый выпуск: реализация полна, внешний контракт оригинала воспроизведён и
-> сверен тестами, поставка — статический бинарь, пакеты DEB для Debian 12 и 13, образ Docker. Что
-> изменилось относительно оригинала и какие ограничения известны — в [CHANGELOG.md](CHANGELOG.md).
+> **Статус: в разработке, выпуска ещё не было.** Что отличается от оригинала — в
+> [docs/differences.md](docs/differences.md), какие ограничения известны — в
+> [docs/deployment.md](docs/deployment.md#11-известные-ограничения), раздел «Известные ограничения».
 
 ## Три режима работы
 
@@ -73,8 +73,8 @@ curl -s "http://127.0.0.1:8080/bitrix/sub/?CHANNEL_ID=$CHANNEL.$SIGNATURE&mid=00
 
 ## Где взять выпуск
 
-Выпуск — на странице [GitHub Releases](https://github.com/bsetup/push/releases) под тегом
-`v<версия>`: статические бинари `bsetup-pushd-<версия>-linux-amd64` и `…-linux-arm64`, пакеты
+Выпуски публикуются на странице [GitHub Releases](https://github.com/bsetup/push/releases) под
+тегом `v<версия>`: статические бинари `bsetup-pushd-<версия>-linux-amd64` и `…-linux-arm64`, пакеты
 `bsetup-pushd_<версия>_bookworm_<арх>.deb` (Debian 12) и `…_trixie_<арх>.deb` (Debian 13), архив
 образа OCI, SBOM, `THIRD_PARTY_LICENSES` и `SHA256SUMS`. Скачанное сверяется с `SHA256SUMS`:
 
@@ -131,10 +131,9 @@ make release          # полный набор выпуска из тега vX.
 | Отличия от оригинального push-сервера | [docs/differences.md](docs/differences.md) |
 | Справочник конфигурации | [docs/configuration.md](docs/configuration.md) |
 | Развёртывание и интеграция с nginx и PHP, замена оригинала, обновление, неисправности | [docs/deployment.md](docs/deployment.md) |
-| Изменения по версиям и известные ограничения | [CHANGELOG.md](CHANGELOG.md) |
+| Известные ограничения | [docs/deployment.md, раздел 11](docs/deployment.md#11-известные-ограничения) |
 | Разработка: команды, структура, тесты | [docs/development.md](docs/development.md) |
 | Зависимости и обоснование выбора | [docs/dependencies.md](docs/dependencies.md) |
-| Порядок работ | [docs/plans/00-roadmap.md](docs/plans/00-roadmap.md) |
 | Принятые решения | [docs/adr/](docs/adr/README.md) |
 
 ## Стек

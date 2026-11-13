@@ -56,11 +56,11 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` |
 | `make tidy` | `go mod tidy -v` |
-| `make audit` | `vet` + `lint` + `test` + `filesize` + `auditskips` + `trace` + `links` + `mutate/check` + `tidy -diff` — обязательно перед коммитом |
+| `make audit` | `vet` + `lint` + `test` + `filesize` + `trace` + `links` + `mutate/check` + `tidy -diff` — обязательно перед коммитом |
 | `make links` | Ссылки документации без сети: файлы, якоря, домены внешних адресов |
 | `make test/quickstart` | Быстрый старт README как написан (порты 8080, 9010, 9090) |
 | `make test/compose` | compose из `deployment.md` §3: `config`, `up`, `/healthz`, публикация и доставка (Docker) |
-| `make trace` | Трассируемость: строка `02-audit.md` на каждый FR/NFR, названные тесты есть в `go test -list` |
+| `make trace` | Трассируемость: строка `docs/traceability.md` на каждый FR/NFR, названные тесты есть в `go test -list` |
 | `make fuzz` | Поиск по каждой фазз-цели `FUZZTIME` (умолчание `30s`); находка — в `testdata/fuzz` пакета |
 | `make vuln` | `govulncheck` (нужна сеть, в `audit` не входит; ночной прогон CI) |
 | `make mutate` | Мутационная проверка: `MUTANTS=core\|transport\|sabotage`, `IDS="C06 R01"`; `make mutate/check` (в `audit`) — подмены всех наборов применимы к коду |
@@ -163,9 +163,9 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 
 Скиллы `samber/cc-skills-golang` закреплены на `d68d80a` и лежат вне репозитория:
 `~/.claude/skill-library/cc-skills-golang@d68d80a/golang-<name>/SKILL.md`. Плагин не ставится,
-скиллы не подгружаются автоматически. При правке пакета читается только секция нужного скилла из
-[`docs/plans/04-skills-checklists.md`](docs/plans/04-skills-checklists.md) — проектный чек-лист с
-переопределениями; оригинал SKILL.md открывается лишь по ссылке «спорно». Режим — Review,
+скиллы не подгружаются автоматически. При правке пакета читаются общие правила и секция нужного
+скилла из [`docs/go-skills.md`](docs/go-skills.md) — проектного чек-листа с переопределениями;
+оригинал SKILL.md открывается лишь при сомнении в пункте. Режим — Review,
 последовательно: Orchestration/Audit mode скиллов, fan-out субагентов и ultrathink не применяются.
 
 | Пакет | Скиллы в режиме Review |
@@ -176,8 +176,8 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 | `app`, `cmd`, `config`, `tenant`, `stats`, `logrepeat` | dependency-injection, structs-interfaces, design-patterns, context |
 | везде | code-style, naming; lint держит `.golangci.yml` (`make lint`) |
 
-Находка против `docs/compatibility.md`, ADR или этого файла не правится молча — запись в реестр
-СК [`docs/plans/04-skills.md`](docs/plans/04-skills.md) с решением.
+Находка против `docs/compatibility.md`, ADR или этого файла не правится молча — она выносится на
+решение заказчика и оформляется ADR.
 
 ## Документация
 
@@ -185,13 +185,12 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 |---|---|
 | Устройство: порты, режимы, потоки данных, конкурентность | [docs/architecture.md](docs/architecture.md) |
 | Требования, проверяемые утверждения FR/NFR | [docs/requirements.md](docs/requirements.md) |
+| Трассируемость требований → тесты | [docs/traceability.md](docs/traceability.md) |
 | Внешний контракт до последнего байта | [docs/compatibility.md](docs/compatibility.md) |
 | Отличия от оригинала — для пользователя | [docs/differences.md](docs/differences.md) |
 | Справочник конфигурации | [docs/configuration.md](docs/configuration.md) |
 | Разработка: команды, структура, тесты, кодогенерация | [docs/development.md](docs/development.md) |
 | Развёртывание и интеграция с nginx и PHP, замена, обновление, неисправности | [docs/deployment.md](docs/deployment.md) |
-| Изменения по версиям и известные ограничения | [CHANGELOG.md](CHANGELOG.md) |
 | Реестр зависимостей с обоснованием | [docs/dependencies.md](docs/dependencies.md) |
-| Порядок работ | [docs/plans/00-roadmap.md](docs/plans/00-roadmap.md) |
 | Принятые решения | [docs/adr/](docs/adr/README.md) |
-| Программа скиллов: волны, реестр, чек-листы | [docs/plans/04-skills.md](docs/plans/04-skills.md) |
+| Проектный чек-лист Go-скиллов | [docs/go-skills.md](docs/go-skills.md) |
