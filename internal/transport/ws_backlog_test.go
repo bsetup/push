@@ -61,8 +61,8 @@ func (s *cloningStore) alive() int {
 // Докачка уходит клиенту одним кадром, и дальше сессии она не нужна. Сессия,
 // державшая её до конца соединения, держала сотню тел на каждого
 // переподключившегося: волна в десять тысяч переподключений после перезапуска
-// оставляла занятыми 1,2 ГиБ кучи на всё время жизни соединений (Linux-замеры
-// шага 27, test/bench/conns -scenario wave).
+// оставляла занятыми 1,2 ГиБ кучи на всё время жизни соединений
+// (test/bench/conns -scenario wave).
 func TestWebSocketSessionReleasesBacklogOnceSent(t *testing.T) {
 	var st *cloningStore
 	h := newWSHarness(t, func(o *tuning) {

@@ -71,7 +71,7 @@ func TestNegativeConnectionLimitsAreRejected(t *testing.T) {
 
 // Места считаются на процесс и на адрес, а не на арендатора: поарендное
 // значение принималось бы и не действовало, поэтому оно отвергается — и из
-// файла, и из окружения, как поарендные сроки (П8-09).
+// файла, и из окружения, как поарендные сроки.
 func TestTenantConnectionLimitsAreRejected(t *testing.T) {
 	for _, key := range []string{"max_connections", "max_connections_per_addr"} {
 		t.Run("файл "+key, func(t *testing.T) {
@@ -128,7 +128,7 @@ const addrLimitBehindProxy = "при пустом security.trusted_proxies"
 // Предел адреса при пустом security.trusted_proxies: за обратным прокси адрес
 // у всех клиентов один — адрес прокси, и предел адреса становится пределом
 // всего портала (ADR-0056, «Последствия»). Отказом это не сделано: на прямом
-// слушателе без прокси доверенные сети не нужны (СК-192).
+// слушателе без прокси доверенные сети не нужны.
 func TestConnectionLimitPerAddrWithoutTrustedProxiesIsWarned(t *testing.T) {
 	cases := []struct {
 		name    string

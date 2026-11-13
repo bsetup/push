@@ -14,7 +14,7 @@ import (
 
 // След отказа квоты недоверенных (ADR-0054): запись в журнале, прореженная
 // раздельно по источникам, и счётчики — publish_total{overflow} для всякого
-// отказа и свой счётчик только для отказа квоты (СК-191). Сама квота — в
+// отказа и свой счётчик только для отказа квоты. Сама квота — в
 // quota_test.go.
 
 // Отказ публикации портала журнал называет и посреди потока отказов
@@ -46,7 +46,7 @@ func TestTrustedRefusalIsLoggedAmidUntrustedRefusals(t *testing.T) {
 	published, _, _, _ := spy.snapshot()
 	assert.Equalf(t, 5, countOf(published, PublishOverflow), "метрика считает каждый отказ, получено %v", published)
 	assert.Lenf(t, spy.untrustedOverflows(), 4,
-		"счётчик квоты недоверенных — только отказы браузерам, без отказа порталу (СК-191)")
+		"счётчик квоты недоверенных — только отказы браузерам, без отказа порталу")
 
 	store.open()
 	for i, w := range append(append([]<-chan error{first}, untrusted...), trusted...) {
@@ -71,7 +71,7 @@ func groupOfTwo(t *testing.T, trust Trust) PublishRequest {
 
 // Отказ квоты недоверенных считают две серии: publish_total{overflow} — как
 // всякий отказ до выдачи mid, и свой счётчик — только его, по сообщению
-// группы (СК-191). Отказ порталу при полной очереди свой счётчик не трогает:
+// группы. Отказ порталу при полной очереди свой счётчик не трогает:
 // по нему эксплуатант отличает «браузеры упёрлись в свою половину» от
 // «очередь арендатора забита целиком», а панели по overflow видят оба.
 func TestUntrustedQuotaRefusalIsCountedApartFromFullQueue(t *testing.T) {

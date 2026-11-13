@@ -46,7 +46,7 @@ func TestPackageShipsCopyrightInDEP5(t *testing.T) {
 	assert.Truef(t, text, "в copyright нет отдельного абзаца License: MIT с текстом лицензии")
 }
 
-// Б7: тексты лицензий вкомпилированных модулей едут в пакете рядом с
+// Тексты лицензий вкомпилированных модулей едут в пакете рядом с
 // copyright — тот же файл, что в корне репозитория и в выпуске.
 func TestPackageShipsThirdPartyLicenses(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")

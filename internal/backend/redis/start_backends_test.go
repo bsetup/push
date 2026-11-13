@@ -46,8 +46,8 @@ func TestUnreachableRedisAtStartupIsCheckedOnFirstContact(t *testing.T) {
 }
 
 // Политика allkeys-* — отказ при старте, если Redis доступен, и отказ порта
-// до перезапуска, если она обнаружилась при первой связи после старта (П5-05,
-// ADR-0035). Нужен отдельный инстанс с этой политикой.
+// до перезапуска, если она обнаружилась при первой связи после старта
+// (ADR-0035). Нужен отдельный инстанс с этой политикой.
 func TestEvictingPolicyIsRefusedAtStartupAndOnFirstContact(t *testing.T) {
 	dsn := os.Getenv("TEST_REDIS_LRU_DSN")
 	if dsn == "" {
@@ -83,7 +83,7 @@ func TestEvictingPolicyIsRefusedAtStartupAndOnFirstContact(t *testing.T) {
 
 // Политику, которую нельзя спросить — CONFIG запрещён списком доступа, как у
 // облачных Redis, — драйвер не угадывает: работа продолжается с
-// предупреждением в логе (П5-05).
+// предупреждением в логе.
 func TestUnreadablePolicyIsWarnedAbout(t *testing.T) {
 	dsn := requireDSN(t)
 	raw := rawClient(t)

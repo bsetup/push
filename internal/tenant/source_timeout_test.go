@@ -18,7 +18,7 @@ import (
 // lock_timeout обрывает только ожидание блокировки, а при обрыве сети срока
 // чтения у pgx нет. Тем же чтением реестр загружается при старте и в inspect,
 // и без общего срока процесс ждал бы до открытия портов без единой записи
-// (СК-401, NFR-13).
+// (NFR-13).
 func TestSQLSourceLoadGivesUpOnHangingRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		table := &fakeTable{hang: true}
@@ -59,7 +59,7 @@ func TestSQLSourceLoadGivesUpOnHangingRead(t *testing.T) {
 }
 
 // Срок вызывающего, более близкий, чем loadTimeout, остаётся в силе: цикл
-// перезагрузки ставит срок tenants.reload_interval (СК-401, 4A), и источник
+// перезагрузки ставит срок tenants.reload_interval, и источник
 // его не удлиняет.
 func TestSQLSourceLoadKeepsCallerEarlierDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

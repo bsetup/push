@@ -49,7 +49,7 @@ type Server struct {
 	Mode              string   `toml:"mode"`
 	InstanceSuffix    string   `toml:"instance_suffix"`
 	ReadHeaderTimeout Duration `toml:"read_header_timeout"`
-	// ReadBodyTimeout — срок чтения тела запроса (П3-07): тело, которое
+	// ReadBodyTimeout — срок чтения тела запроса: тело, которое
 	// клиент присылает по байту, иначе держало бы обработчик без предела.
 	ReadBodyTimeout Duration `toml:"read_body_timeout"`
 	IdleTimeout     Duration `toml:"idle_timeout"`
@@ -58,7 +58,7 @@ type Server struct {
 	// проверки подписи (ADR-0037, ADR-0061).
 	MaxHeaderBytes int `toml:"max_header_bytes"`
 	// MaxBufferBytes — предел буфера писателя одного соединения в байтах
-	// (П7-03, ADR-0043): очередь, окно коалесцирования и кадр в записи.
+	// (ADR-0043): очередь, окно коалесцирования и кадр в записи.
 	MaxBufferBytes  int      `toml:"max_buffer_bytes"`
 	ShutdownDelay   Duration `toml:"shutdown_delay"`
 	ShutdownTimeout Duration `toml:"shutdown_timeout"`
@@ -114,7 +114,7 @@ type Tenant struct {
 
 // Driver — секция одного порта: драйвер, адрес и границы работы с сервисом
 // за ним. OpTimeout ограничивает одну операцию порта, MaxOpenConns — число
-// соединений процесса с сервисом (П5-02, П4-06): без них одна зависшая
+// соединений процесса с сервисом: без них одна зависшая
 // операция держала бы горутину издателя без срока, а пул рос бы до
 // «Too many connections» у соседей по СУБД. Драйверы без сервиса (memory,
 // local) их не читают. Ноль и отрицательное значение валидатор не пропускает;
@@ -225,8 +225,8 @@ func defaultLimits() Limits {
 // defaultListeners подставляются, когда в файле нет ни одного [[listener]]:
 // наружу — только подписка, а публикация и rest — на loopback.
 // Доверенные маршруты защищены только сетевой изоляцией (NFR-21), и
-// конфигурация, которую получают не думая, не должна открывать их миру (аудит
-// П3-02); nginx на той же машине до loopback достаёт.
+// конфигурация, которую получают не думая, не должна открывать их миру;
+// nginx на той же машине до loopback достаёт.
 func defaultListeners() []Listener {
 	return []Listener{
 		{Address: "0.0.0.0:8080", Routes: []string{RouteSub}},

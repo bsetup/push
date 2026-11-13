@@ -117,7 +117,7 @@ var postgresDialect = dialect{
 	normalize: postgresDSN,
 	greatest:  "GREATEST",
 	// floor, а не одно приведение: CAST к целому округляет, и mid во второй
-	// половине секунды получал бы секунду из будущего (П5-12).
+	// половине секунды получал бы секунду из будущего.
 	clock:     "CAST(floor(EXTRACT(EPOCH FROM now())) AS BIGINT)",
 	returning: true,
 	ignore:    func(string) string { return " ON CONFLICT DO NOTHING" },

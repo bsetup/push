@@ -37,9 +37,9 @@ type PublishRequest struct {
 // коду HTTP, а об отказе записи — никак (ADR-0004).
 //
 // Форма для тех вызывающих, которым порядок «проверили — ответили — исполнили»
-// не нужен: текстовая публикация отвечает ещё до разбора тела, а WebSocket-кадр
-// шага 9 не отвечает приёмом вовсе. Бинарным маршрутам нужны обе фазы по
-// отдельности — Prepare и Plan.Run.
+// не нужен: текстовая публикация отвечает ещё до разбора тела. Бинарным
+// маршрутам и кадрам WebSocket нужны обе фазы по отдельности — Prepare и
+// Plan.Run.
 func (c *Core) Publish(ctx context.Context, req PublishRequest) (*pb.ResponseBatch, error) {
 	plan, err := c.Prepare(req)
 	if err != nil {

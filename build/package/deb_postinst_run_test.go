@@ -86,7 +86,7 @@ func TestPostinstOpensBothConfigurationsToTheService(t *testing.T) {
 	}
 }
 
-// Финальная проверка, Ф-М7: /etc/default/bsetup-pushd юнит считает
+// /etc/default/bsetup-pushd юнит считает
 // необязательным (EnvironmentFile=-), а удалённый администратором conffile
 // dpkg при апгрейде не восстанавливает (без --force-confmiss). postinst падал
 // на chown отсутствующего файла, пакет оставался «iF», apt отказывал на любой

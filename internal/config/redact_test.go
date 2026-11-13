@@ -106,7 +106,7 @@ func TestRedactDSNKeepsAddressReadable(t *testing.T) {
 // строка и секрет, которого не должно быть в выводе.
 type auditDSN struct{ driver, dsn, secret string }
 
-// readAuditDSN читает формы DSN с паролем, собранные аудитом П3, П8 и V3
+// readAuditDSN читает формы DSN с паролем, собранные аудитом
 // (testdata/hostile/dsn.txt): двадцать восемь строк, каждая — драйвер, строка и
 // секрет через табуляцию.
 func readAuditDSN(t *testing.T) []auditDSN {
@@ -128,9 +128,9 @@ func readAuditDSN(t *testing.T) []auditDSN {
 
 // Ни одна из форм DSN, собранных аудитом, не выходит из RedactDSN с паролем:
 // её печатает подкоманда config, а config зовётся из ExecStartPre юнита — то
-// есть пароль ушёл бы в journald при каждом старте (NFR-22). До шага 17
+// есть пароль ушёл бы в journald при каждом старте (NFR-22). Прежде
 // пароль оставался у четырёх форм PostgreSQL: key=value, key=value с
-// кавычками и URL с «/» и «?» в пароле (П3-08, П8-03; блокер Б5).
+// кавычками и URL с «/» и «?» в пароле.
 func TestRedactDSNHidesPasswordOfEveryAuditForm(t *testing.T) {
 	for _, f := range readAuditDSN(t) {
 		t.Run(f.driver+" "+f.secret, func(t *testing.T) {
@@ -162,7 +162,7 @@ func TestAtOutsideUserinfo(t *testing.T) {
 
 // URL PostgreSQL с двумя «@» до первого «/» скрывается целиком: pgx режет
 // учётные данные по первому «@», url.Parse — по последнему, и граница пароля
-// неизвестна (Ф-В4). У mysql:// и redis:// разборщики согласны с url.Parse,
+// неизвестна. У mysql:// и redis:// разборщики согласны с url.Parse,
 // и там скрывается только пароль.
 func TestRedactDSNHidesPostgresURLWithAmbiguousUserinfo(t *testing.T) {
 	for _, dsn := range []string{
@@ -179,7 +179,7 @@ func TestRedactDSNHidesPostgresURLWithAmbiguousUserinfo(t *testing.T) {
 }
 
 // Имя параметра-пароля в query сравнивается декодированным: pgx декодирует
-// ключ, и «pass%77ord=» для него — password (Ф-М2).
+// ключ, и «pass%77ord=» для него — password.
 func TestRedactDSNHidesPercentEncodedPasswordKey(t *testing.T) {
 	for dsn, want := range map[string]string{
 		"postgres://u@h/db?pass%77ord=s3cret":        "postgres://u@h/db?pass%77ord=" + Redacted,

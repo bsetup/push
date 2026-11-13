@@ -86,7 +86,7 @@ local sec, hi, lo
 if not last and not count then
 	-- Свежий счётчик — на секунду вперёд: Redis, очищенный в ту же секунду,
 	-- что и последняя выдача, иначе выдал бы mid меньше уже разосланных
-	-- курсоров (П5-06, FR-32).
+	-- курсоров (FR-32).
 	sec, hi, lo = now + 1, 0, 0
 else
 	if not canonical(last) or not canonical(count) or #last > 10 or #count > 16 then

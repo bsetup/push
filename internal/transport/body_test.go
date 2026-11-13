@@ -24,12 +24,12 @@ import (
 )
 
 // Тело запроса — ресурс клиента: читается в срок, а там, где ответ ясен до
-// него, не читается вовсе (шаг 23).
+// него, не читается вовсе.
 
 // Тело, которое клиент присылает по байту или не присылает вовсе, не держит
-// обработчик без срока (П3-07): по истечении server.read_body_timeout ответ —
-// 408 и закрытие соединения. До шага 23 срока не было: заголовки пришли, а
-// тело обработчик ждал вечно.
+// обработчик без срока: по истечении server.read_body_timeout ответ —
+// 408 и закрытие соединения. Без срока обработчик, получив заголовки, ждал бы
+// тело вечно.
 func TestStalledBodyIsCutByReadDeadline(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) { o.ReadBodyTimeout = 200 * time.Millisecond })
 	srv := httptest.NewServer(h.handler)
@@ -59,7 +59,7 @@ func TestStalledBodyIsCutByReadDeadline(t *testing.T) {
 // длина или нет: Connection: close стоит в заголовках ответа сервера, а не
 // дописывается net/http после Content-Length. Go 1.27 перестал класть его в
 // заголовки сам при переполнении MaxBytesReader, и у тела без объявленной
-// длины порядок строк разошёлся с go1.26 и с отказом по Content-Length (СК-605).
+// длины порядок строк разошёлся с go1.26 и с отказом по Content-Length.
 func TestBodyOverLimitAnswers413WithSameHeaderLines(t *testing.T) {
 	const limit = 64
 	body := strings.Repeat("x", limit+1)
@@ -157,9 +157,9 @@ func (b *countingBody) Read(p []byte) (int, error) {
 
 func (b *countingBody) Close() error { return nil }
 
-// /rest/ без публичного канала соединения отвечает 4012, не читая тела (П3-11,
-// V3): ответ ясен из query, а тело недоверенного клиента — до max_payload
-// байт, которые иначе читались бы и держались в памяти ради отказа.
+// /rest/ без публичного канала соединения отвечает 4012, не читая тела: ответ
+// ясен из query, а тело недоверенного клиента — до max_payload байт, которые
+// иначе читались бы и держались в памяти ради отказа.
 func TestRestRefusesWithoutPublicChannelBeforeReadingBody(t *testing.T) {
 	h := newFullHarness(t)
 	body := &countingBody{Reader: strings.NewReader(strings.Repeat("x", 4096))}

@@ -74,7 +74,7 @@ func TestDockerfileBuildsTheSameStaticBinaryAsMake(t *testing.T) {
 		"тулчейн образа — закреплённый, а не скачанный по директиве go.mod посреди сборки")
 }
 
-// П10-14: buildx linux/amd64 на машине arm64 падал «exec format error» —
+// buildx linux/amd64 на машине arm64 падал «exec format error» —
 // сборочный слой запускался под целевой платформой. Сборка идёт под
 // платформой сборочной машины и кросс-компилирует под целевую: эмуляции не
 // нужно ни для одной архитектуры манифеста.
@@ -91,7 +91,7 @@ func TestDockerfileCrossCompilesOnTheBuildPlatform(t *testing.T) {
 	}
 }
 
-// Базы закреплены по digest (П1-06, П10-12): тег плавает, и образ одного
+// Базы закреплены по digest: тег плавает, и образ одного
 // коммита собирался бы из разных баз. Тег golang — тот же патч, что
 // toolchain в go.mod.
 func TestDockerfilePinsBaseImagesByDigest(t *testing.T) {
@@ -117,10 +117,10 @@ func TestDockerfilePinsBaseImagesByDigest(t *testing.T) {
 	}
 	assert.Equalf(t, 2, froms, "два слоя: сборка и финальный")
 	assert.Containsf(t, finalStage(t)[0], "distroless/static-debian13:nonroot@",
-		"финальный слой — distroless/static на Debian 13 (П10-12: у debian12 — tzdata DLA-4792-1)")
+		"финальный слой — distroless/static на Debian 13 (у debian12 — tzdata DLA-4792-1)")
 }
 
-// П10-12: OCI-метки — версия и коммит видны в реестре и в docker inspect без
+// OCI-метки — версия и коммит видны в реестре и в docker inspect без
 // запуска образа; source связывает образ ghcr.io с репозиторием.
 func TestDockerfileLabelsTheImage(t *testing.T) {
 	stage := strings.Join(finalStage(t), "\n")
@@ -150,7 +150,7 @@ func TestDockerfileStopsWithSIGTERMAndDeclaresNoVolume(t *testing.T) {
 	}
 }
 
-// Б7 (П10-13): в образе — LICENSE и THIRD_PARTY_LICENSES, по тому же пути,
+// В образе — LICENSE и THIRD_PARTY_LICENSES, по тому же пути,
 // что в пакете.
 func TestDockerfileShipsLicenses(t *testing.T) {
 	assert.Containsf(t, finalStage(t), "COPY LICENSE THIRD_PARTY_LICENSES /usr/share/doc/bsetup-pushd/",

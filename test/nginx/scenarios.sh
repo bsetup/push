@@ -127,8 +127,7 @@ scenario_bitrix_env() {
   upgraded "[bitrix-env] апгрейд /bitrix/subws/ портала" "http://127.0.0.1/bitrix/subws/?CHANNEL_ID=$ids&revision=19"
   upgraded "[bitrix-env] апгрейд :8894/bitrix/subws/ (TLS)" "https://127.0.0.1:8894/bitrix/subws/?CHANNEL_ID=$ids&revision=19"
 
-  # X-Forwarded-For за nginx роли (финальная проверка, подозрение П3;
-  # deployment.md §7): s1.conf выставляет заголовок на уровне server, и
+  # X-Forwarded-For за nginx роли (deployment.md §7): s1.conf выставляет заголовок на уровне server, и
   # /bitrix/rest/ на 80 его наследует — сервер видит настоящий адрес клиента.
   # location /bitrix/subws/ задаёт свои proxy_set_header и серверные не
   # наследует, а у 8893/8894 серверных нет вовсе: nginx передаёт заголовок

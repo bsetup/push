@@ -122,7 +122,7 @@ var (
 				Origin:       deps.Origin,
 				OpTimeout:    cfg.OpTimeout.Duration(),
 				MaxOpenConns: cfg.MaxOpenConns,
-				// Шов OnDisconnect заведён драйвером в шаге 10 ровно под этот
+				// Шов OnDisconnect заведён драйвером ровно под этот
 				// счётчик: разрыв подписки виден только внутри драйвера, а
 				// межинстансная доставка на нём и прекращается (NFR-16).
 				OnDisconnect: func(int, time.Duration, error) { deps.Metrics.BusDisconnected() },

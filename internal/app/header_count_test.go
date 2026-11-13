@@ -22,7 +22,7 @@ import (
 // 1.27. С Go 1.27 net/http по умолчанию отвергает 431 запрос больше чем с 500
 // строками заголовков (http.DefaultMaxHeaderValueCount), даже если он
 // укладывается в байты, а Node такой запрос принимал: «всё, что принимал Node,
-// принимается» (docs/compatibility.md §1.2; СК-603). Число строк не должно
+// принимается» (docs/compatibility.md §1.2). Число строк не должно
 // отвергать запрос, который проходит по байтам, — а сверх байтов по-прежнему 431.
 func TestListenerRefusesHeadersByBytesNotByLineCount(t *testing.T) {
 	tests := []struct {

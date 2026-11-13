@@ -34,7 +34,7 @@ func VisibleAcrossPools(t *testing.T, writers []Store, reader Store, tenant stri
 
 // PastFreshSecond публикует в канал, пока секунда mid не уйдёт дальше той, с
 // которой заведён счётчик, и отдаёт последний выданный mid. Свежий счётчик
-// заводится на секунду вперёд (П5-06), и mid «из будущего» в его первую
+// заводится на секунду вперёд, и mid «из будущего» в его первую
 // секунду — не округление часов, а правило; защита от очистки в ту же секунду
 // тоже действует с этого момента (ADR-0040).
 func PastFreshSecond(t *testing.T, st Store, tenant string, ref channel.Ref) protocol.MessageID {

@@ -33,7 +33,7 @@ func ciLocal(t *testing.T, workflow string, job string) (string, error) {
 const ciHead = "name: ci\non: push\njobs:\n"
 
 // Шаг в форме, которой разбор не знает, не нашёлся бы вовсе, и job прошёл бы
-// зелёным, не исполнив его (отложенное шага 25): многострочный «run: |»,
+// зелёным, не исполнив его: многострочный «run: |»,
 // «- run:» без name, переменная окружения с многострочным значением, job без
 // шагов — отказ с объяснением, а не пустой прогон.
 func TestCILocalRefusesWhatItCannotParse(t *testing.T) {
@@ -68,7 +68,7 @@ func TestCILocalRunsEveryStepWithJobEnvironment(t *testing.T) {
 
 // scripts/ci-local.sh без аргументов повторяет каждый job ci.yml: job,
 // заведённый в workflow и забытый в списке скрипта, локально не гонялся бы
-// вовсе, а рецензия шага видела бы «все job'ы зелёные».
+// вовсе, а итог показывал бы «все job'ы зелёные».
 func TestCILocalRunsEveryJobOfCIByDefault(t *testing.T) {
 	workflow, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "ci.yml"))
 	require.NoErrorf(t, err, ".github/workflows/ci.yml обязан читаться")

@@ -38,7 +38,7 @@ func (it pendingItem) size() int64 {
 // кадром по его истечении, после чего окно закрывается — следующий ответ снова
 // уходит немедленно.
 //
-// Накопленное в окне ограничено (П7-06): дойдя до половины буфера писателя,
+// Накопленное в окне ограничено: дойдя до половины буфера писателя,
 // оно уходит кадром раньше конца окна, а окно продолжается. Сообщение
 // занимает буфер писателя (hub.Conn.Release) до тех пор, пока его кадр не
 // записан: очередь, окно и запись делят один предел (ADR-0043).
@@ -55,7 +55,7 @@ func (w *wsSession) write(ctx context.Context, backlog []*pb.OutgoingMessage) {
 
 	// Контекст записей — один на сессию: отмену сессии он не слушает, а
 	// переполнение буфера писателя его отменяет и обрывает начатую запись
-	// (dispatch, П7-03).
+	// (dispatch).
 	writes, abort := context.WithCancel(context.WithoutCancel(ctx))
 	defer abort()
 	stopAbort := context.AfterFunc(w.conn.Context(), func() {
@@ -86,7 +86,7 @@ func (w *wsSession) write(ctx context.Context, backlog []*pb.OutgoingMessage) {
 	flush := func() bool { return flushWithin(w.srv.wsWriteTimeout) }
 	// last отдаёт накопленное перед закрытием — окно и всё, что уже лежит
 	// в очереди: эфемерное сообщение (expiry = 0) иначе терялось бы
-	// насовсем (П4-13). Срок — срок закрытия, а не записи.
+	// насовсем. Срок — срок закрытия, а не записи.
 	last := func() {
 		pending = w.takeQueued(pending)
 		if len(pending) > 0 {

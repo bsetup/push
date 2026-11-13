@@ -12,7 +12,7 @@ import (
 )
 
 // Отказ 4036 цитирует clientId из query, а присылает его клиент: запись об
-// отказе росла бы с запросом до max_header_bytes (СК-46). В тексте — не больше
+// отказе росла бы с запросом до max_header_bytes. В тексте — не больше
 // maxQuotedClientID байт идентификатора, остальное постоянно.
 func TestUnknownClientIDIsQuotedBoundedInRefusal(t *testing.T) {
 	r := multiTenantRegistry(t)

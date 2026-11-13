@@ -20,8 +20,8 @@ import (
 
 // Конвейер арендатора (ADR-0039): порядок, предел очереди, сроки операций и
 // исполнение без ожидающего. Порядок «запись, затем рассылка» проверяют
-// TestPublishBroadcastsOnlyAfterCommitCompletes и доказательства П4-01,
-// П4-02 в delivery_test.go; партии и их исходы (ADR-0040) — partition_test.go.
+// TestPublishBroadcastsOnlyAfterCommitCompletes и тесты двух окон потери
+// в delivery_test.go; партии и их исходы (ADR-0040) — partition_test.go.
 
 // logSink — журнал теста: записи ядра читаются из горутины теста.
 type logSink struct {
@@ -195,7 +195,7 @@ func TestQueueAdmitsOversizedBatchWhenEmpty(t *testing.T) {
 
 // Зависшее хранилище отказывает за срок операции, и конвейер не встаёт
 // навсегда: следующая публикация того же арендатора тоже получает ответ за
-// срок, а не ждёт вечно за первой (ADR-0039, П5-02). Срок вышел — исход
+// срок, а не ждёт вечно за первой (ADR-0039). Срок вышел — исход
 // неизвестен: фиксация могла и пройти (ADR-0040).
 func TestHangingStoreFailsWithinOpTimeout(t *testing.T) {
 	const opTimeout = 50 * time.Millisecond
@@ -235,7 +235,7 @@ func (b ctxBus) Publish(ctx context.Context, envs ...Envelope) error {
 // Ожидающий, ушедший раньше исполнения, исполнение не отменяет: сообщение уже
 // в очереди, и клиент, закрывший соединение сразу за кадром, иначе отменял бы
 // собственное сообщение. Шина при этом не видит отменённого контекста — на нём
-// локальная шина отвечала ложным ERROR (П4-14).
+// локальная шина отвечала ложным ERROR.
 func TestCanceledWaiterDoesNotCancelPublication(t *testing.T) {
 	store := newGatedNext(t)
 	bus := ctxBus{newFakeBus()}
@@ -256,7 +256,7 @@ func TestCanceledWaiterDoesNotCancelPublication(t *testing.T) {
 	require.NoErrorf(t, core.Drain(t.Context()), "конвейер обязан опустеть")
 	assert.Lenf(t, bus.envelopes(), 1, "конверт обязан уйти на шину")
 	assert.NotContainsf(t, sink.String(), "публикация на шину не удалась",
-		"отмена ожидающего не доходит до шины — ложного ERROR быть не должно (П4-14)")
+		"отмена ожидающего не доходит до шины — ложного ERROR быть не должно")
 }
 
 // Батч встаёт в очередь одной группой: его сообщения получают mid подряд и

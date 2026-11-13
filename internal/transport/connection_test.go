@@ -134,7 +134,7 @@ func TestConnectionSkipsSeenMessageInEveryBranch(t *testing.T) {
 
 // Опрос, снятый восстановлением шины, не отдаёт лежащее в очереди: ответ с
 // ним продвинул бы курсор клиента за конверты, потерянные за разрыв, и
-// следующий опрос их бы уже не докачал (П4-07, ADR-0044).
+// следующий опрос их бы уже не докачал (ADR-0044).
 func TestConnectionDoesNotHandOutQueuedMessageOnBusResync(t *testing.T) {
 	h := hub.New(hub.Options{Logger: discardLogger()})
 	refs := []channel.Ref{privateRef(t, chanPrivate)}
@@ -150,7 +150,7 @@ func TestConnectionDoesNotHandOutQueuedMessageOnBusResync(t *testing.T) {
 }
 
 // Сообщение, пришедшее, пока опрос читал курсор ответа по таймауту, опрос
-// отдаёт им самим (Ф-В7) — но только соединение, которое ещё в реестре.
+// отдаёт им самим — но только соединение, которое ещё в реестре.
 // Снятое восстановлением шины лежащего в очереди не отдаёт: курсор клиента
 // перешагнул бы конверты, потерянные за разрыв (ADR-0044).
 func TestConnectionHandsOutArrivedMessageOnlyWhileRegistered(t *testing.T) {

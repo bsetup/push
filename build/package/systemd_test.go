@@ -1,7 +1,7 @@
-// Пакет packaging не содержит кода — только тесты артефактов поставки
-// (шаг 15). Юнит systemd, дерево DEB-пакета и Dockerfile проверяются здесь
-// как файлы: ни dpkg, ни Docker, ни сеть для этого не нужны, поэтому состав
-// поставки остаётся под make audit наравне с кодом.
+// Пакет packaging не содержит кода — только тесты артефактов поставки.
+// Юнит systemd, дерево DEB-пакета и Dockerfile проверяются здесь как файлы: ни
+// dpkg, ни Docker, ни сеть для этого не нужны, поэтому состав поставки
+// остаётся под make audit наравне с кодом.
 package packaging
 
 import (
@@ -157,9 +157,9 @@ func TestUnitRaisesFileDescriptorLimitAboveTenThousandConnections(t *testing.T) 
 		"LimitNOFILE=%d не оставляет запаса над планкой NFR-23 в 10 000 соединений", limit)
 }
 
-// П7-05: GOMEMLIMIT — только в паре с MemoryMax. Мягкий предел без жёсткого
+// GOMEMLIMIT — только в паре с MemoryMax. Мягкий предел без жёсткого
 // не защищает от OOM, а под нагрузкой выше него сборщик мусора работает
-// непрерывно: 450MiB юнита шага 15 — около 10 тысяч WebSocket при планке
+// непрерывно: прежние 450MiB в юните — около 10 тысяч WebSocket при планке
 // NFR-23 в десять. Пара задаётся дроп-ином по памяти машины
 // (docs/deployment.md §2.3); в пакетном юните нет ни того, ни другого.
 func TestUnitPairsGOMEMLIMITWithMemoryMax(t *testing.T) {
@@ -184,7 +184,7 @@ func TestUnitPairsGOMEMLIMITWithMemoryMax(t *testing.T) {
 	assert.Emptyf(t, limit, "размер памяти зависит от машины — пару задаёт дроп-ин администратора, а не пакет")
 }
 
-// П10-05: без ключа ExecStartPre отказывает, и Restart=always повторял старт
+// Без ключа ExecStartPre отказывает, и Restart=always повторял старт
 // без конца — 17 раз за 40 с: умолчание systemd (5 запусков за 10 с) при
 // RestartSec=2 не срабатывает никогда. Предел обязан успевать сработать:
 // StartLimitBurst перезапусков с паузой RestartSec укладываются в
@@ -199,11 +199,11 @@ func TestUnitStopsRestartingAConfigurationThatCannotStart(t *testing.T) {
 
 	assert.Lessf(t, time.Duration(burst)*pause, interval,
 		"%d перезапусков по %v не укладываются в StartLimitIntervalSec=%v — предел не сработает", burst, pause, interval)
-	assert.Equalf(t, 60*time.Second, interval, "StartLimitIntervalSec=60 (бриф шага 25)")
-	assert.Equalf(t, 5, burst, "StartLimitBurst=5 (бриф шага 25)")
+	assert.Equalf(t, 60*time.Second, interval, "StartLimitIntervalSec=60")
+	assert.Equalf(t, 5, burst, "StartLimitBurst=5")
 }
 
-// П10-10: срок остановки задан явно и покрывает весь бюджет мягкой остановки
+// Срок остановки задан явно и покрывает весь бюджет мягкой остановки
 // конфигурации пакета — shutdown_delay + shutdown_timeout и три последних
 // шага по 250 мс (ADR-0042), — иначе systemd добивает процесс SIGKILL посреди
 // рассылки SERVER_RESTART и ожидания запросов.

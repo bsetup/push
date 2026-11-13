@@ -152,7 +152,7 @@ func TestRegistryUnderConcurrentPublishAndSubscribe(t *testing.T) {
 	)
 	h := New(Options{BufferBytes: 16 * protocol.NewOutgoing(message("под нагрузкой")).Size()})
 	// Каналы разбираются здесь, в горутине теста: хелперы проверяют разбор
-	// через require, а FailNow из чужой горутины не останавливает тест (СК-14).
+	// через require, а FailNow из чужой горутины не останавливает тест.
 	pairs := []channel.Ref{pairRef(t, privA, pubA), pairRef(t, privB, pubA)}
 	targets := [][]channel.Ref{
 		{privateRef(t, privA), publicRef(t, pubA)},
@@ -194,7 +194,7 @@ func TestRegistryUnderConcurrentPublishAndSubscribe(t *testing.T) {
 
 // Вытеснение лимитом канала устраивает клиент — любой пользователь портала
 // может открыть сколько угодно соединений своего канала, — и запись на каждое
-// заливала бы журнал так же, как недоверенный вход транспорта (Ф-В3): одна
+// заливала бы журнал так же, как недоверенный вход транспорта: одна
 // запись на окно по причине и арендатору, следующая называет пропущенные,
 // метрика считает каждое вытеснение.
 func TestEvictionsAreThinnedButEachIsCounted(t *testing.T) {

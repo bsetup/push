@@ -42,8 +42,8 @@ type Presence interface {
 	Processes(ctx context.Context) ([]ProcessStats, error)
 
 	// RemoveStats снимает запись процесса uid: так штатно остановленный
-	// процесс уходит из выдачи сразу, а не через online_ttl + online_delta
-	// (П6-17). Записи нет — не отказ.
+	// процесс уходит из выдачи сразу, а не через online_ttl + online_delta.
+	// Записи нет — не отказ.
 	RemoveStats(ctx context.Context, uid string) error
 }
 

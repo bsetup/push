@@ -20,7 +20,7 @@
 
 set -euo pipefail
 # Права каталогов дерева не зависят от umask того, кто собирает: под umask 002
-# они вышли бы 0775, и пакет зависел бы от настроек оболочки (П10-06).
+# они вышли бы 0775, и пакет зависел бы от настроек оболочки.
 umask 022
 
 pkg="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -87,7 +87,7 @@ if [ "$command" != "debversion" ]; then
   [ -f "$binary" ] || die "бинаря «${binary}» нет или это не файл"
 
   # Архитектура пакета задаётся флагом, а бинарь подаётся любой: без сверки
-  # заголовка ELF пакет arm64 с бинарём amd64 собирался молча (П10-11).
+  # заголовка ELF пакет arm64 с бинарём amd64 собирался молча.
   header=$(od -An -v -tx1 -N20 "$binary" | tr -d ' \n')
   [ "${header:0:8}" = 7f454c46 ] || die "бинарь «${binary}» — не ELF"
   [ "${header:8:4}" = 0201 ] || die "бинарь «${binary}» — не ELF64 little-endian"
@@ -155,8 +155,8 @@ case "$command" in
         command -v docker >/dev/null 2>&1 ||
           die "нет docker — запечатать пакет нечем (DEB_SEAL=local — системный dpkg-deb)"
         # Дерево уходит в контейнер архивом через stdin, а не монтированием:
-        # каталог вне расшаренных в Docker на macOS приезжал в контейнер пустым
-        # (П10-15). Без сети: dpkg-deb она не нужна.
+        # каталог вне расшаренных в Docker на macOS приезжал в контейнер пустым.
+        # Без сети: dpkg-deb она не нужна.
         COPYFILE_DISABLE=1 tar -C "$tmp/tree" --no-xattrs -cf - . |
           docker run --rm -i --network none --name "${BSPUSH_CI_PREFIX:-bspush}-deb-seal-$$" \
             -e SOURCE_DATE_EPOCH="$sde" "$image" sh -c '

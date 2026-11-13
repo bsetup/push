@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# run.sh — bsetup-pushd за nginx (шаги 17 и 26, ADR-0033, аудит П3-01, П3-03,
-# П3-04, П6-05…П6-07, П6-16).
+# run.sh — bsetup-pushd за nginx (ADR-0033).
 #
 #   test/nginx/run.sh                # make test/nginx
 #

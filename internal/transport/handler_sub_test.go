@@ -319,8 +319,8 @@ func (s *lastIDCounter) count() int {
 
 // Клиент, бросивший припаркованный опрос, — не остановка процесса: отвечать
 // ему некому, курсор читать незачем, и запись «на остановке» в журнале лгала
-// бы о причине (V1, П4-15). На коде до шага 23 такой обрыв шёл в хранилище за
-// последним mid и при его отказе писал предупреждение об остановке.
+// бы о причине. Такой обрыв не идёт в хранилище за последним mid и при его
+// отказе не пишет предупреждения об остановке.
 func TestClientLeavingLongPollIsNotTakenForShutdown(t *testing.T) {
 	store := &lastIDCounter{Store: memory.NewStore(memory.StoreOptions{})}
 	h := newFullHarness(t, func(o *tuning) {

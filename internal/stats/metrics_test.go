@@ -24,7 +24,7 @@ func scrape(t *testing.T, m *Metrics) string {
 // NFR-16 перечисляет категории, которые обязаны экспортироваться: соединения по
 // транспортам, публикации и доставки, задержки операций хранилища, переполнения
 // буферов писателей, разрывы шины, отказы драйверов. К ним добавлены отказы, у
-// которых до шага 13 был только лог (NFR-13).
+// которых иначе был бы только лог (NFR-13).
 func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 	m := NewMetrics()
 
@@ -67,7 +67,7 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 		`bsetup_push_publish_total{result="error",tenant="portal-a"} 1`,
 		`bsetup_push_publish_total{result="overflow",tenant="portal-a"} 1`,
 		`bsetup_push_publish_total{result="unknown",tenant="portal-a"} 1`,
-		// Отказ квоты недоверенных ядро считает обеими сериями (СК-191):
+		// Отказ квоты недоверенных ядро считает обеими сериями:
 		// overflow выше — от Published, эта — своя и overflow не трогает.
 		`bsetup_push_publish_untrusted_overflow_total{tenant="portal-a"} 1`,
 		`bsetup_push_delivered_total{tenant="portal-a"} 3`,

@@ -17,7 +17,7 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Остановка процесса глазами клиента и реестра процессов (шаг 23): публикация
+// Остановка процесса глазами клиента и реестра процессов: публикация
 // живёт до конца паузы, запись процесса убирается из реестра присутствия.
 
 // routeAddress — фактический адрес слушателя, несущего маршрут route.
@@ -52,7 +52,7 @@ func metricsText(address string) string {
 // и докачка — на установленном соединении, как addToAdapter у оригинала, — и
 // остановка, начатая сразу за апгрейдом, законно не находит такую подписку в
 // реестре и закрывает её кодом 1001 без предупреждения. Тест, не дождавшийся
-// регистрации, видел это как флак (шаг 23).
+// регистрации, видел бы это как флак.
 func dialSubscriber(t *testing.T, out *syncBuffer, address string) *websocket.Conn {
 	t.Helper()
 	conn, resp, err := websocket.Dial(t.Context(), "ws://"+address+"/bitrix/subws/?CHANNEL_ID="+parkedChannel, nil)
@@ -69,7 +69,7 @@ func dialSubscriber(t *testing.T, out *syncBuffer, address string) *websocket.Co
 
 // Публикация принимается до конца паузы shutdown_delay: подписчики ещё
 // подключены, и сообщение, опубликованное порталом в паузе, доходит до них, а
-// не теряется на закрытом порту (П4-05). Закрывается раньше всех только
+// не теряется на закрытом порту. Закрывается раньше всех только
 // подписка — новым подписчикам взяться неоткуда; слушатель с маршрутом pub —
 // вместе с отменой запросов, после паузы.
 func TestPublishListenerStaysOpenThroughShutdownDelay(t *testing.T) {
@@ -121,7 +121,7 @@ func TestPublishListenerStaysOpenThroughShutdownDelay(t *testing.T) {
 
 // Штатная остановка убирает запись процесса из реестра присутствия: иначе
 // реестр ещё online_ttl + online_delta показывал бы остальным инстансам и
-// inspect -processes процесс, которого уже нет (П6-17). Реестр — общий файл
+// inspect -processes процесс, которого уже нет. Реестр — общий файл
 // SQLite через sqldb, чтобы его можно было прочитать после возврата Run.
 func TestShutdownRemovesProcessRecord(t *testing.T) {
 	presencePath := filepath.Join(t.TempDir(), "presence.db")

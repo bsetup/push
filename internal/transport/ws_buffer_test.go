@@ -22,7 +22,7 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Память и кадры писателя WebSocket (шаг 23, ADR-0043): окно коалесцирования
+// Память и кадры писателя WebSocket (ADR-0043): окно коалесцирования
 // ограничено, переполнение обрывает запись сразу, накопленное в окне не
 // теряется на остановке и при вытеснении, отказы пишутся по уровням.
 
@@ -46,10 +46,10 @@ func readFrames(t *testing.T, c *websocket.Conn, within time.Duration) []string 
 	}
 }
 
-// Накопленное в окне 400 мс ограничено (П7-06): дойдя до половины буфера
-// писателя, оно уходит кадром раньше конца окна. На коде до шага 23 окно
-// копило без предела — читающий клиент под плотным потоком крупных сообщений
-// получал за окно кадр в сотни мегабайт, и такой кадр собирался на каждого.
+// Накопленное в окне 400 мс ограничено: дойдя до половины буфера
+// писателя, оно уходит кадром раньше конца окна. Окно без предела давало бы
+// читающему клиенту под плотным потоком крупных сообщений кадр в сотни
+// мегабайт, и такой кадр собирался бы на каждого.
 func TestWindowFlushesEarlyAtHalfBuffer(t *testing.T) {
 	h := newWSHarness(t, withBuffer(64<<10))
 	c := h.mustDial(t, wsTarget(t, chanPrivate))
@@ -100,10 +100,10 @@ func TestWindowFlushesEarlyAtHalfBuffer(t *testing.T) {
 	assert.Equalf(t, burst+1, total, "все сообщения всплеска доходят, ни одно не теряется")
 }
 
-// Переполнение буфера обрывает и запись, начатую до него (П7-03): кадр в
-// записи держит память, а соединение уже снято. На коде до шага 23 писатель
-// ждал в Write срока записи — здесь десяти секунд, — и клиент видел обрыв
-// только по нему.
+// Переполнение буфера обрывает и запись, начатую до него: кадр в
+// записи держит память, а соединение уже снято. Иначе писатель ждал бы в
+// Write срока записи — здесь десяти секунд, — и клиент видел бы обрыв только
+// по нему.
 func TestOverflowAbortsWriteInProgress(t *testing.T) {
 	gate := newWriteGate()
 	// Предел — тысяча байт: первое сообщение держит буфер, пока стоит его
@@ -129,9 +129,9 @@ func TestOverflowAbortsWriteInProgress(t *testing.T) {
 		"обрыв обязан прийти сразу по переполнению, а не по сроку записи в десять секунд: %v", err)
 }
 
-// Накопленное в окне уходит до кадра 1001 на остановке (П4-13): эфемерное
-// сообщение (expiry = 0) докачать нечем, и на коде до шага 23 оно терялось
-// насовсем вместе с окном.
+// Накопленное в окне уходит до кадра 1001 на остановке: эфемерное
+// сообщение (expiry = 0) докачать нечем, и вместе с окном оно терялось бы
+// насовсем.
 func TestShutdownFlushesWindowBeforeGoingAway(t *testing.T) {
 	h := newWSHarness(t)
 	c := h.mustDial(t, wsTarget(t, chanPrivate))
@@ -164,8 +164,8 @@ func TestEvictionFlushesWindowBeforeClose(t *testing.T) {
 }
 
 // Тело, не разбираемое как JSON, предупреждает о себе один раз — при
-// публикации, — а не на каждого подписчика каждого сообщения (П7-02, FR-23):
-// на коде до шага 23 кодировщик проверял тело на каждой отдаче.
+// публикации, — а не на каждого подписчика каждого сообщения (FR-23):
+// кодировщик не проверяет тело на каждой отдаче.
 func TestNonJSONBodyIsWarnedOnceAtPublication(t *testing.T) {
 	h := newWSHarness(t)
 	const subscribers = 3
@@ -199,7 +199,7 @@ func TestNonJSONBodyIsWarnedOnceAtPublication(t *testing.T) {
 
 // Кадр клиента сверх max_payload — отказ клиента, видимый эксплуатанту:
 // библиотека закрывает соединение кодом 1009, а сервер пишет warn и считает
-// отказ (П6-15). На коде до шага 23 это была запись debug без счётчика.
+// отказ, а не оставляет запись debug без счётчика.
 func TestOversizedClientFrameIsLoggedAndCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newWSHarness(t, withMetrics(spy), func(o *tuning) { o.Limits.MaxPayload = 1024 })
@@ -218,7 +218,7 @@ func TestOversizedClientFrameIsLoggedAndCounted(t *testing.T) {
 }
 
 // Обычный уход клиента — не отказ: счётчик отказов закрытия шумел бы от
-// каждого закрытого браузера (П6-15). Счёт идёт только клиенту, который жив, но
+// каждого закрытого браузера. Счёт идёт только клиенту, который жив, но
 // не отвечает в срок.
 func TestCloseFailureClassification(t *testing.T) {
 	gone := []error{
@@ -243,7 +243,7 @@ func TestCloseFailureClassification(t *testing.T) {
 }
 
 // Восстановление шины после разрыва закрывает WebSocket кодом 1012 «служба
-// перезапущена» (П4-07, ADR-0044): конверты за разрыв клиенту не пришли, и
+// перезапущена» (ADR-0044): конверты за разрыв клиенту не пришли, и
 // докачать их он может, только переподключившись со своим курсором. Накопленное
 // в окне при этом не отдаётся: курсор клиента перешагнул бы потерянное.
 func TestWebSocketClosesWithServiceRestartOnBusResync(t *testing.T) {
@@ -264,7 +264,7 @@ func TestWebSocketClosesWithServiceRestartOnBusResync(t *testing.T) {
 
 // Припаркованный опрос на восстановлении шины отвечает как по таймауту — 304
 // со своим курсором: следующий опрос с ним докачает пропущенное за разрыв
-// (П4-07, ADR-0044).
+// (ADR-0044).
 func TestLongPollAnswersWithCursorOnBusResync(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) { o.PollTimeout = time.Minute })
 	h.publish(t, chanPrivate, `{"n":1}`, 60)
@@ -336,7 +336,7 @@ func TestUnparsableCursorIsLogged(t *testing.T) {
 
 // Накопленное отдаётся на остановке в срок закрытия, а не в срок записи:
 // клиент, переставший читать, иначе держал бы остановку десять секунд сверх
-// паузы (П4-13 вместе с П6-04).
+// паузы.
 func TestShutdownFlushIsBoundedByCloseGrace(t *testing.T) {
 	gate := newWriteGate()
 	h := newWSHarnessOn(t, gate, func(o *tuning) { o.WSWriteTimeout = 10 * time.Second })

@@ -127,7 +127,7 @@ func (c Config) checkClusterCombination(add reporter) {
 // fileDSN отвечает, указывает ли строка подключения на локальный файл, а не на
 // сетевую СУБД: валидатору нужен ответ на вопрос «разделяемое ли это
 // состояние». Правило то же, по которому драйвер выбирает диалект
-// (SQLDialect, sqldb.Dialect): своя копия в валидаторе разошлась с ним (СК-421).
+// (SQLDialect, sqldb.Dialect): своя копия в валидаторе разошлась с ним.
 func fileDSN(dsn string) bool {
 	return strings.TrimSpace(dsn) != "" && SQLDialect(dsn) == DriverSQLite
 }

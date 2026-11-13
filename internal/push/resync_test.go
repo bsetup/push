@@ -116,7 +116,7 @@ func (s *resyncStand) requireDropped(t *testing.T, log string) {
 
 // Другой инстанс в реестре сейчас — его конверты, опубликованные за разрыв,
 // сюда не пришли и уже не придут: докачать их клиент может, только
-// переподключившись (П4-07, ADR-0044).
+// переподключившись (ADR-0044).
 func TestResyncWithAnotherInstanceDropsLocalConnections(t *testing.T) {
 	s := newResyncStand(t)
 	s.registry(testOrigin)
@@ -134,8 +134,8 @@ func TestResyncWithAnotherInstanceDropsLocalConnections(t *testing.T) {
 // реестре только этот процесс: запись соседа могла истечь за время сбоя
 // (живёт online_ttl + online_delta), а своя — уже обновиться. Значит, сосед
 // мог публиковать, и соединения снимаются. Чтение реестра в разрыве знания «до
-// разрыва» не меняет. На коде круга исправлений 1 ядро здесь решало «я один»,
-// и клиенты молча теряли конверты соседа.
+// разрыва» не меняет. Раньше ядро здесь решало «я один», и клиенты молча
+// теряли конверты соседа.
 func TestResyncAfterPeerSeenBeforeBreakDropsLocalConnections(t *testing.T) {
 	s := newResyncStand(t)
 	s.registry(testOrigin, peerOther)
@@ -298,9 +298,8 @@ func (s *resyncStand) holdNextRead() (entered <-chan struct{}, release func()) {
 // (поколение знания при нём не менялось). Два случая: чтение началось до
 // разрыва и закончилось после восстановления, и чтение началось в разрыве. В
 // обоих реестр читается уже стёртым — только своя запись, — и, будь такое
-// чтение принято, следующий разрыв решил бы «я один», хотя сосед был. На коде
-// круга исправлений 2 заморозка проверялась в момент записи, и оба чтения
-// принимались.
+// чтение принято, следующий разрыв решил бы «я один», хотя сосед был. Раньше
+// заморозка проверялась в момент записи, и оба чтения принимались.
 func TestRefreshSpanningBreakDoesNotChangeKnowledge(t *testing.T) {
 	for name, startDuringBreak := range map[string]bool{
 		"чтение началось до разрыва": false,

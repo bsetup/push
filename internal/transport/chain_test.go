@@ -221,7 +221,7 @@ func TestProtocolV5MarkersRejectedOnEveryRoute(t *testing.T) {
 }
 
 // Портал с включённым протоколом v5 шлёт такие запросы потоком, и запись на
-// каждый заливала бы журнал (П3-13): он получает одну запись на окно
+// каждый заливала бы журнал: он получает одну запись на окно
 // прореживания, а метрика считает каждый отказ (NFR-13).
 func TestProtocolV5RejectionsAreThinnedInLogButEachIsCounted(t *testing.T) {
 	spy := &metricsSpy{}

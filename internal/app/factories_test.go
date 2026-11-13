@@ -17,11 +17,9 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// NFR-09: множества совпадают целиком. До шага 11 таблицы фабрик были
-// подмножеством списков конфига — часть драйверов ещё не существовала; теперь
-// список полон, и расхождение в любую сторону — дефект. Имя, допустимое в
-// конфиге без фабрики, даёт отказ при старте вместо работающей конфигурации;
-// фабрика без имени в конфиге недостижима вовсе.
+// NFR-09: множества совпадают целиком, и расхождение в любую сторону —
+// дефект. Имя, допустимое в конфиге без фабрики, даёт отказ при старте вместо
+// работающей конфигурации; фабрика без имени в конфиге недостижима вовсе.
 func TestFactoryTablesMatchConfigDriverNames(t *testing.T) {
 	ports := []struct {
 		port    string
@@ -91,7 +89,7 @@ func TestStoreFactoriesBuildWorkingDrivers(t *testing.T) {
 	}
 }
 
-// Шаг 5 заводит первые записи таблиц Bus и Presence. Проверяется не только
+// Фабрики memory и local таблиц Bus и Presence. Проверяется не только
 // сборка, но и проводка настроек: срок жизни метки берётся из [limits], и
 // увидеть это можно лишь по тому, что метка действительно протухает.
 func TestBusAndPresenceFactoriesBuildWorkingDrivers(t *testing.T) {
@@ -140,10 +138,9 @@ func TestBusAndPresenceFactoriesBuildWorkingDrivers(t *testing.T) {
 	})
 }
 
-// Шаг 10 добавляет драйвер redis в таблицы Bus и Presence. Сборка живого
-// Redis не требует: соединение открывается лениво, потому что недоступная шина
-// — это деградация, а не неработоспособная конфигурация
-// (docs/architecture.md §9). Работоспособность собранных драйверов проверяется
+// Драйвер redis в таблицах Bus и Presence. Сборка живого Redis не требует:
+// соединение открывается лениво, потому что недоступная шина — это
+// деградация, а не неработоспособная конфигурация (docs/architecture.md §9). Работоспособность собранных драйверов проверяется
 // на живом инстансе — internal/backend/redis за тегом backends.
 func TestRedisFactoriesBuildDriversWithoutConnection(t *testing.T) {
 	deps := driverDeps{
@@ -196,8 +193,7 @@ func mustChannelID(t *testing.T, hexID string) channel.ID {
 }
 
 // driverNames — ключи таблицы фабрик. Таблицы трёх портов имеют разные типы
-// значений: у Store интерфейс уже объявлен (шаг 4), у Bus и Presence он
-// появится в шаге 5.
+// значений, поэтому функция обобщённая.
 func driverNames[V any](factories map[string]V) []string {
 	names := make([]string, 0, len(factories))
 	for name := range factories {

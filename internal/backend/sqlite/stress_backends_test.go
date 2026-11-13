@@ -1,8 +1,8 @@
 //go:build backends
 
-// Нагрузочные и отказные проверки sqlite из аудита П5 (docs/plans/02-audit.md).
-// Живого сервиса им не нужно, но за тегом backends они по той же причине, что и
-// тесты сетевых драйверов: секунды нагрузки в обычном make test не нужны.
+// Нагрузочные и отказные проверки sqlite. Живого сервиса им не нужно, но за
+// тегом backends они по той же причине, что и тесты сетевых драйверов: секунды
+// нагрузки в обычном make test не нужны.
 package sqlite
 
 import (
@@ -52,8 +52,8 @@ func TestPartitionsOfTwoPoolsOnOneFileAreVisibleAsWhole(t *testing.T) {
 
 // Шестьдесят четыре издателя на двух пулах одного файла и параллельное
 // чтение и переоткрытие базы — без единого отказа: ожидание блокировки
-// укладывается в busy_timeout. Аудит П5 мерил задержки до 4,85 с при
-// busy_timeout 5 с (П5-11): тест держит то, что отказов при этом нет.
+// укладывается в busy_timeout. Задержки доходили до 4,85 с при busy_timeout
+// 5 с: тест держит то, что отказов при этом нет.
 func TestPublishersOnTwoPoolsNeverFail(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
 	a := openStress(t, path, nil)
@@ -75,8 +75,7 @@ func TestPublishersOnTwoPoolsNeverFail(t *testing.T) {
 		if w%2 == 1 {
 			st = b
 		}
-		// Канал разбирается в горутине теста: Ref отказывает через require
-		// (СК-14).
+		// Канал разбирается в горутине теста: Ref отказывает через require.
 		ref := storestress.Ref(t, w)
 		wg.Add(1)
 		go func() {
@@ -126,7 +125,7 @@ func TestCollectGarbageOnLargeHistory(t *testing.T) {
 
 	// История заполняется одним писателем: этому случаю нужна большая
 	// история, а не конкурентная запись — её голодание проверяет отдельный
-	// случай ниже (П5-11).
+	// случай ниже.
 	storestress.Fill(t, st, "portal", n/2, channels, 1, 86400, 0)
 	clock.Set(t0.Add(20 * time.Hour))
 	storestress.Fill(t, st, "portal", n/2, channels, 1, 86400, 0)
@@ -136,7 +135,7 @@ func TestCollectGarbageOnLargeHistory(t *testing.T) {
 	stop := make(chan struct{})
 	results := make(chan storestress.Latency, 2)
 	for i := range 2 {
-		ref := storestress.Ref(t, channels+10+i) // в горутине теста: Ref отказывает через require (СК-14)
+		ref := storestress.Ref(t, channels+10+i) // в горутине теста: Ref отказывает через require
 		go func() { results <- storestress.Probe(probe, "portal", stop, ref) }()
 	}
 	removed, err := st.CollectGarbage(context.Background())
@@ -159,10 +158,9 @@ func TestCollectGarbageOnLargeHistory(t *testing.T) {
 // Несколько писателей одного процесса на одном файле не голодают дольше
 // busy_timeout: обработчик занятости sqlite несправедлив — ждущее соединение
 // спит с растущей паузой, а соседи тем временем перехватывают блокировку
-// снова и снова. На коде до шага 18 под -race четыре писателя за десять тысяч
-// публикаций получают по нескольку SQLITE_BUSY с ожиданием ровно 5 с, и
-// каждая такая публикация теряется для истории (П5-11; аудит П5 мерил
-// задержки до 4,85 с).
+// снова и снова. Без очереди записи под -race четыре писателя за десять тысяч
+// публикаций получали по нескольку SQLITE_BUSY с ожиданием ровно 5 с, и
+// каждая такая публикация терялась для истории.
 func TestConcurrentWritersOnOnePoolNeverStarve(t *testing.T) {
 	st := openStress(t, filepath.Join(t.TempDir(), "store.db"), nil)
 
@@ -173,7 +171,7 @@ func TestConcurrentWritersOnOnePoolNeverStarve(t *testing.T) {
 // очереди процесса, а не обработчика занятости. Чтобы встреча была видна
 // сразу, busy_timeout здесь — 20 мс: два писателя, столкнувшиеся на
 // блокировке файла, получили бы SQLITE_BUSY почти на каждой публикации, а с
-// очередью не получают ни разу (П5-11).
+// очередью не получают ни разу.
 func TestWritersOfOnePoolNeverMeetInsideSQLite(t *testing.T) {
 	st := openStress(t, filepath.Join(t.TempDir(), "store.db")+"?_pragma=busy_timeout(20)", nil)
 
@@ -181,7 +179,7 @@ func TestWritersOfOnePoolNeverMeetInsideSQLite(t *testing.T) {
 }
 
 // Файл, в который процесс не может писать, — отказ при старте, а не сервер,
-// который отвечает /readyz и теряет каждую публикацию (П5-10).
+// который отвечает /readyz и теряет каждую публикацию.
 func TestReadOnlyDatabaseFailsAtStartup(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("под root права файла запись не ограничивают")
@@ -205,7 +203,7 @@ func TestReadOnlyDatabaseFailsAtStartup(t *testing.T) {
 }
 
 // Испорченные страницы в середине базы — отказ при старте, а не сервер,
-// который стартует и отказывает потом на чтении истории (П5-10).
+// который стартует и отказывает потом на чтении истории.
 func TestCorruptedPagesFailAtStartup(t *testing.T) {
 	path := corruptedDatabase(t)
 
@@ -221,7 +219,7 @@ func TestCorruptedPagesFailAtStartup(t *testing.T) {
 // quick_check читает базу целиком, поэтому сам он идёт только у небольшого
 // файла — иначе старт большой базы длился бы дольше TimeoutStartSec, — а
 // флаг _quick_check в строке подключения включает его всегда или выключает
-// совсем (П5-10).
+// совсем.
 func TestQuickCheckRunsBySizeOrByFlag(t *testing.T) {
 	path := corruptedDatabase(t)
 	start := func(dsn string) error {

@@ -12,9 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Остаток критерия шага 2: sentinel-ошибки, объявленные в channel и tenant,
-// обязаны замкнуться здесь на численные коды. Ошибки о кодах не знают —
-// отображение собрано одной таблицей в этом пакете (development.md §4).
+// Sentinel-ошибки, объявленные в channel и tenant, обязаны замкнуться здесь на
+// численные коды. Ошибки о кодах не знают — отображение собрано одной таблицей в этом пакете (development.md §4).
 func TestCodeOfClosesSentinelErrorsOnNumericCodes(t *testing.T) {
 	tests := []struct {
 		name string

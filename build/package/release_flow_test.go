@@ -110,8 +110,8 @@ func runRelease(t *testing.T, dir string, env ...string) (string, error) {
 	return string(out), err
 }
 
-// Набор выпуска ложится в dist/release/<версия>/ — критерий шага 27 ждёт
-// dist/release/1.0.0/ рядом с dist/release/1.0.0-rc.1/ того же коммита.
+// Набор выпуска ложится в dist/release/<версия>/: выпуск и его кандидат одного
+// коммита лежат рядом — dist/release/1.0.0/ и dist/release/1.0.0-rc.1/.
 func TestReleaseLaysOutTheSetUnderItsVersion(t *testing.T) {
 	dir := releaseRepo(t)
 	git(t, dir, "tag", "v1.0.0-rc.1")
@@ -149,7 +149,7 @@ func TestReleaseLaysOutTheSetUnderItsVersion(t *testing.T) {
 	assert.Containsf(t, out, "release: OK   SBOM linux/amd64: платформа", "самопроверка SBOM обязана пройти:\n%s", out)
 }
 
-// Самопроверка SBOM (финальная проверка, Ф-В6): генератор берёт версию из git
+// Самопроверка SBOM: генератор берёт версию из git
 // сам, и SBOM с чужой версией или платформой иначе ушёл бы в выпуск
 // незамеченным; непрочитанный SBOM — тоже отказ, а не пропуск проверки.
 func TestReleaseRefusesWhenTheSBOMSelfCheckFails(t *testing.T) {
@@ -201,8 +201,7 @@ func TestReleaseRefusesWhenTheImageSelfCheckFails(t *testing.T) {
 
 // Версия выпуска считается в подстановке команды, а там bash set -e не
 // действует (ни 3.2, ни 5.x без inherit_errexit): отказавший git status давал
-// пустой список грязи, и выпуск собирался будто с чистого дерева (отложенное
-// шага 25). Каждая команда функции версии отказывает явно.
+// пустой список грязи, и выпуск собирался будто с чистого дерева. Каждая команда функции версии отказывает явно.
 func TestReleaseRefusesWhenGitFailsWhileComputingTheVersion(t *testing.T) {
 	for _, sub := range []string{"status", "tag"} {
 		t.Run(sub, func(t *testing.T) {

@@ -144,7 +144,7 @@ func (p *barrierProbe) Ping(ctx context.Context) error {
 
 // Порты опрашиваются одновременно: медленный драйвер не прибавляет своё
 // ожидание к соседним, и ответ /readyz укладывается в один срок проверки, а не
-// в три подряд (П5-16).
+// в три подряд.
 func TestReadyzAsksPortsConcurrently(t *testing.T) {
 	probe := newBarrier(3)
 	h, _ := newObservabilityHarness(t, config.Observability{}, ports{
@@ -158,7 +158,7 @@ func TestReadyzAsksPortsConcurrently(t *testing.T) {
 		rec.Body.String())
 }
 
-// Фоновая проверка идёт тем же одновременным обходом (П5-16): иначе метрика
+// Фоновая проверка идёт тем же одновременным обходом: иначе метрика
 // доступности отставала бы на сумму сроков трёх портов.
 func TestBackgroundProbeAsksPortsConcurrently(t *testing.T) {
 	probe := newBarrier(3)
@@ -328,7 +328,7 @@ func TestMetricsReflectRealTraffic(t *testing.T) {
 	require.NotEmptyf(t, address, "запись о слушателе обязана нести фактический адрес")
 
 	// Публикация текстом: маршрут доверенный, подпись приватного канала на нём
-	// не проверяется (шаг 7), поэтому CHANNEL_ID достаточно голого.
+	// не проверяется, поэтому CHANNEL_ID достаточно голого.
 	publish, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
 		"http://"+address+"/bitrix/pub/?CHANNEL_ID=aa000000000000000000000000000001",
 		strings.NewReader(`{"module_id":"im"}`))

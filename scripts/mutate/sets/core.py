@@ -1,7 +1,6 @@
-"""Мутанты ядра: channel, push, protocol, hub, tenant (аудит П11, gremlins и
-ручные точки). Каждый — подмена в рабочем коде, которую обязан поймать хотя бы
-один тест пакета pkg; выживший мутант — дыра в тестах (docs/plans/02-audit.md,
-П11-01…П11-12)."""
+"""Мутанты ядра: channel, push, protocol, hub, tenant (gremlins и ручные точки).
+Каждый — подмена в рабочем коде, которую обязан поймать хотя бы один тест
+пакета pkg; выживший мутант — дыра в тестах."""
 MUTANTS = []
 def add(id, pkg, edits, run=None):
     d = {'id': id, 'pkg': pkg, 'edits': edits}
@@ -35,20 +34,20 @@ add('P11-ttlSeconds-negative-wraps', 'push', [[P+'core.go', '	case seconds <= 0:
 add('P12-subscribe-touch-skipped', 'push', [[P+'subscribe.go', '	c.touchOrLog(ctx, req.Tenant.ID, refs)\n	subscribed = true\n	return sub, nil', '	subscribed = true\n	return sub, nil']])
 add('P14-subscription-limit-ignored', 'push', [[P+'subscribe.go', 'if len(req.Refs) > limits.MaxChannelsPerRequest {', 'if len(req.Refs) > limits.MaxChannelsPerRequest*2 {']])
 add('P15-subscription-repeats-kept', 'push', [[P+'subscribe.go', '	refs := uniqueRefs(req.Refs)', '	refs := req.Refs']])
-# Шаг 24: порядок проверок батча как у оригинала (П2-04) и нулевой курсор (П2-07).
+# Порядок проверок батча как у оригинала и нулевой курсор.
 add('P16-message-count-after-receivers', 'push', [[P+'validate.go', '			if messages > limits.MaxMessagesPerRequest {\n				return nil, fmt.Errorf("%w: больше %d за один запрос", ErrTooManyMessages, limits.MaxMessagesPerRequest)\n			}\n			for _, m := range msgs {', '			for _, m := range msgs {'], [P+'validate.go', '				cmd.messages = append(cmd.messages, outgoing{src: m, rcpt: rcpt})\n			}', '				cmd.messages = append(cmd.messages, outgoing{src: m, rcpt: rcpt})\n			}\n			if messages > limits.MaxMessagesPerRequest {\n				return nil, fmt.Errorf("%w: больше %d за один запрос", ErrTooManyMessages, limits.MaxMessagesPerRequest)\n			}']])
 add('P17-empty-command-is-4015-like', 'push', [[P+'validate.go', 'return nil, fmt.Errorf("%w: oneof command не заполнен", ErrWrongRequestData)', 'return nil, fmt.Errorf("%w: oneof command не заполнен", ErrCommandNotAllowed)']])
 add('P18-untrusted-length-first', 'push', [[P+'validate.go', '	for i, item := range list {\n		if req.Trust == Untrusted {', '	for i, item := range list {\n		if _, err := channel.IDFromBytes(item.GetId()); err != nil {\n			return nil, fmt.Errorf("%w: %v", ErrInvalidChannelID, err)\n		}\n		if req.Trust == Untrusted {']])
 add('P19-zero-cursor-reads-nothing', 'push', [[P+'subscribe.go', '	if req.Cursor != nil {\n		if err := c.catchUp(', '	if req.Cursor != nil && !req.Cursor.IsZero() {\n		if err := c.catchUp(']])
-# Финальная проверка: подписка дожидается партии, видимой в выборке (Ф-К1).
+# Подписка дожидается партии, видимой в выборке.
 add('P20-catchup-stops-before-partition', 'push', [[P+'catchup.go', '	if err == nil {\n		if werr := c.settle(ctx, tenantID); werr != nil {', '	if err == nil && false {\n		if werr := c.settle(ctx, tenantID); werr != nil {']])
-# Финальная проверка: отправитель в шину шлёт готовые конверты пачкой (Ф-В2).
+# Отправитель в шину шлёт готовые конверты пачкой.
 add('P21-bus-batch-of-one', 'push', [[P+'courier.go', 'n < len(k.queue) && n < busBatchMessages', 'n < len(k.queue) && n < 1']])
 add('P22-bus-batch-failure-counted-once', 'push', [[P+'courier.go', '		for range batch {\n			c.metrics.DriverFailed(DriverBus, busOpPublish)\n		}\n		c.repeats.Log', '		c.metrics.DriverFailed(DriverBus, busOpPublish)\n		c.repeats.Log']])
-# Остаток финального круга: последний mid каналов ждёт партию, видимую в чтении (Ф-В7).
+# Последний mid каналов ждёт партию, видимую в чтении.
 add('P23-lastid-does-not-settle', 'push', [[P+'subscribe.go', '	if werr := c.settle(ctx, tn.ID); werr != nil {\n		return id,', '	if werr := error(nil); werr != nil {\n		return id,']])
 add('P24-lastid-drops-read-on-wait-failure', 'push', [[P+'subscribe.go', '		return id, fmt.Errorf("%w: арендатор %q, каналов %d: чтение не дождалось партии', '		return protocol.MessageID{}, fmt.Errorf("%w: арендатор %q, каналов %d: чтение не дождалось партии']])
-# Доработки СК: отказ квоты недоверенных считает свой счётчик, и только его (СК-191).
+# Отказ квоты недоверенных считает свой счётчик, и только его.
 add('P25-untrusted-overflow-not-counted', 'push', [[P+'issue.go', '		if trust == Untrusted {\n			c.metrics.UntrustedOverflow(tenantID)\n		}\n', '']])
 add('P26-untrusted-overflow-counts-portal', 'push', [[P+'issue.go', '		if trust == Untrusted {\n			c.metrics.UntrustedOverflow(tenantID)', '		if true {\n			c.metrics.UntrustedOverflow(tenantID)']])
 R = 'internal/protocol/'
@@ -58,7 +57,7 @@ add('R03-mid-hex-letters', 'protocol', [[R+'messageid.go', '	if !isDecimal(s) {'
 add('R04-infos-break', 'protocol', [[R+'infos.go', '		if !ch.GetIsOnline() || !ch.GetIsPrivate() {\n			continue', '		if !ch.GetIsOnline() || !ch.GetIsPrivate() {\n			break']])
 add('R05-legacy-id-is-created', 'protocol', [[R+'legacy.go', 'strconv.AppendUint(dst, m.ID.Counter(), 10)', 'strconv.AppendInt(dst, m.ID.Created().Unix(), 10)']])
 add('R06-4029-is-400', 'protocol', [[R+'codes.go', '	case CodeTooManyConnections:\n		return http.StatusTooManyRequests\n', '']])
-# Доработки СК, шаг 1: тело легаси-кадра экранируется (СК-205, СК-602, ADR-0062).
+# Тело легаси-кадра экранируется (ADR-0062).
 add('R07-legacy-escapes-off', 'protocol', [[R+'legacy_escape.go', '	if !escapes && !hasLineBreak(body) {', '	if true {']])
 H = 'internal/hub/'
 add('H01-broadcast-break', 'hub', [[H+'broadcast.go', '		if !ok {\n			continue\n		}', '		if !ok {\n			break\n		}']])
@@ -70,14 +69,14 @@ add('H06-tenant-filter-break', 'hub', [[H+'broadcast.go', '			if k.tenant != ten
 add('H07-alias-counter-ignored', 'hub', [[H+'alias.go', '	if n := sh.declared[r]; n > 1 {', '	if n := sh.declared[r]; n > 1 && false {']])
 add('H08-undeclare-without-membership', 'hub', [[H+'membership.go', '	if i < 0 || len(b.publics) == 0 {', '	if len(b.publics) == 0 {']])
 add('H09-membership-per-element', 'hub', [[H+'alias.go', '		i, seen := at[ref.Private]\n', '		i, seen := at[ref.Private]\n		seen = false\n']])
-# Финальная проверка: очередь соединения — срез с сигналом, только в байтах (Ф-В1).
+# Очередь соединения — срез с сигналом, только в байтах.
 add('H10-take-does-not-resignal', 'hub', [[H+'conn.go', '\t\tc.compact()\n\t}\n\tc.signal()\n\treturn o', '\t\tc.compact()\n\t}\n\treturn o']])
-# H11 до остатка финального круга снимал отпускание массива у опустевшей
+# H11 раньше снимал отпускание массива у опустевшей
 # очереди; с compact эта ветка мертва — массив сжимается по ходу вычитывания и к
 # последнему сообщению не больше retainedQueue, — и ветка удалена. Мутант
 # перенацелен на соседнее решение: опустевшая очередь сбрасывает позицию чтения.
 add('H11-empty-queue-keeps-head', 'hub', [[H+'conn.go', '		c.queue = c.queue[:0]\n		c.head = 0\n		return o', '		c.queue = c.queue[:0]\n		return o']])
-# Остаток финального круга: массив очереди ограничен длиной очереди (Ф-М13).
+# Массив очереди ограничен длиной очереди.
 add('H12-queue-not-compacted', 'hub', [[H+'conn.go', '	case c.head >= len(c.queue)-c.head:', '	case false:']])
 add('H13-burst-array-not-shrunk', 'hub', [[H+'conn.go', 'if cap(c.queue) > retainedQueue && 4*len(rest) < cap(c.queue) {', 'if false {']])
 T = 'internal/tenant/'

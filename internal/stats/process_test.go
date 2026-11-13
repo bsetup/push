@@ -100,7 +100,7 @@ func TestPublishReportsPresenceFailure(t *testing.T) {
 	require.Errorf(t, p.Publish(t.Context()), "отказ реестра обязан доезжать до вызывающего")
 }
 
-// Отказ реестра присутствия на записи процесса до шага 13 был виден только
+// Отказ реестра присутствия на записи процесса не должен быть виден только
 // логом цикла публикации. Счётчик нужен: по нему видно, что кластер
 // разъехался, и тогда, когда журнал никто не читает (NFR-13, NFR-16).
 func TestPresenceFailuresOfProcessRecordAreCounted(t *testing.T) {
@@ -117,7 +117,7 @@ func TestPresenceFailuresOfProcessRecordAreCounted(t *testing.T) {
 
 // Штатная остановка снимает запись своего процесса — по своему uid, — а отказ
 // снятия доходит до вызывающего и считается, как и прочие отказы реестра
-// процессов (П6-17, NFR-13).
+// процессов (NFR-13).
 func TestProcessRemovesOwnRecord(t *testing.T) {
 	m := NewMetrics()
 	pr := &fakePresence{}

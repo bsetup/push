@@ -29,7 +29,7 @@ func dirListing(t *testing.T, dir string) []string {
 }
 
 // Присутствие на чтение (inspect, ADR-0041) поверх файла SQLite базы не
-// заводит: файла нет — отказ, и ничего не создано (П8-05).
+// заводит: файла нет — отказ, и ничего не создано.
 func TestReadOnlyPresenceRefusesMissingFile(t *testing.T) {
 	dir := t.TempDir()
 

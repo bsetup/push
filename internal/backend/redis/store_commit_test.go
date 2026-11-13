@@ -142,7 +142,7 @@ func TestCommitSetsJanitorTTL(t *testing.T) {
 	client := rawClient(t)
 	bodyTTL, err := client.TTL(t.Context(), st.bodyKey("portal", ids[0].String())).Result()
 	require.NoError(t, err)
-	// Секунда свежего счётчика — на секунду вперёд часов (П5-06): срок тела
+	// Секунда свежего счётчика — на секунду вперёд часов: срок тела
 	// отсчитывается от неё.
 	assert.InDeltaf(t, (time.Hour + time.Second).Seconds(), bodyTTL.Seconds(), 5,
 		"срок ключа тела обязан совпадать с его expiry от секунды mid: получено %s", bodyTTL)

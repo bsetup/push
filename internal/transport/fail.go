@@ -33,12 +33,12 @@ func (s *Server) failRequest(w http.ResponseWriter, rq *request, err error) {
 		// Соединение закрывается явно, как у отказа по Content-Length
 		// (checkPayload): net/http Go 1.27 при переполнении MaxBytesReader
 		// дописывает Connection: close уже после Content-Length, и байты
-		// ответа расходились бы с отказом по объявленной длине (СК-605).
+		// ответа расходились бы с отказом по объявленной длине.
 		s.bodyRefused(rq, InputBodyTooLarge, msgBodyTooLarge, slog.Int64("limit", tooLarge.Limit))
 		w.Header().Set(headerConnection, "close")
 		writeText(w, http.StatusRequestEntityTooLarge, "")
 	case errors.Is(err, errBodyTimeout):
-		// Тело не дочитано в срок (П3-07): отказ транспортный, как и 413, —
+		// Тело не дочитано в срок: отказ транспортный, как и 413, —
 		// кода 40xx у него нет. Соединение закрывается: недочитанный хвост
 		// сбил бы разбор следующего запроса на том же keep-alive.
 		s.bodyRefused(rq, InputBodyTimeout, msgBodyTimeout, slog.Any("error", err))
@@ -53,7 +53,7 @@ func (s *Server) failRequest(w http.ResponseWriter, rq *request, err error) {
 // каждый отказ, журнал — запись warn одна на окно по причине и арендатору.
 // Отказ по объявленной длине клиенту ничего не стоит — заголовок
 // Content-Length и закрытое соединение, — и строка на запрос выбирала бы предел
-// journald на маршруте, открытом наружу (СК-222, NFR-14). Диагностический
+// journald на маршруте, открытом наружу (NFR-14). Диагностический
 // запрос отказ по размеру в журнал не пишет вовсе (FR-53): у оригинала обе
 // ветки 413 — один processBody с одной проверкой testKey (routing.js:302-318).
 func (s *Server) bodyRefused(rq *request, reason, msg string, attrs ...slog.Attr) {
@@ -84,9 +84,9 @@ func failCode(log *slog.Logger, err error) protocol.Code {
 	// тот же код становится 1000: значения ниже 1000 там недопустимы (FR-18).
 	if errors.Is(err, push.ErrNotExecuted) {
 		// Отказ исполнения публикации ядро уже записало — одной записью на
-		// окно по арендатору (П6-12); смешанный батч /rest/ и кадра WebSocket
+		// окно по арендатору; смешанный батч /rest/ и кадра WebSocket
 		// повторяет его здесь только на debug, как и путь подтверждения
-		// приёма (publishFailed, Ф-П1).
+		// приёма (publishFailed).
 		log.Debug("запрос не обслужен", slog.Any("error", err))
 		return protocol.Code(http.StatusInternalServerError)
 	}

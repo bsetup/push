@@ -52,8 +52,7 @@ func TestWaitSessionsReturnsImmediatelyWithoutSessions(t *testing.T) {
 // по истечении срока он рвёт соединение, и клиент видит обрыв, а не тишину.
 //
 // Клиент, переставший читать, — отказ, видимый эксплуатанту: запись warn и
-// счётчик websocket_errors_total{op="write"} (П6-15); до шага 23 это была
-// запись debug.
+// счётчик websocket_errors_total{op="write"}, а не запись debug.
 func TestWriterGivesUpOnStuckSocket(t *testing.T) {
 	gate := newWriteGate()
 	spy := &metricsSpy{}
@@ -90,7 +89,7 @@ func TestWriterGivesUpOnStuckSocket(t *testing.T) {
 // Сессия встаёт на учёт до ответа 101, а не после: остановка, у которой
 // http.Server.Shutdown уже вернулся (соединение перехвачено), иначе не видела
 // сессию между 101 и учётом и завершала процесс, не дождавшись её кадра
-// закрытия (П11-11). Окно ставит точка остановки acceptPause — сразу за
+// закрытия. Окно ставит точка остановки acceptPause — сразу за
 // апгрейдом.
 func TestSessionIsCountedBeforeUpgradeAnswer(t *testing.T) {
 	h := newWSHarness(t)
@@ -122,7 +121,7 @@ func TestSessionIsCountedBeforeUpgradeAnswer(t *testing.T) {
 
 // Закрытие не ждёт ответного кадра молчащего клиента дольше короткого срока:
 // библиотека ждёт его до пяти секунд, и остановка с таким клиентом затягивалась
-// на них сверх shutdown_delay (П6-04). Клиент здесь — голый сокет после
+// на них сверх shutdown_delay. Клиент здесь — голый сокет после
 // рукопожатия, который ничего не читает и на закрытие не отвечает.
 func TestWebSocketCloseDoesNotWaitForSilentPeer(t *testing.T) {
 	h := newWSHarness(t)

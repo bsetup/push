@@ -38,7 +38,7 @@ const defaultWSWriteTimeout = 10 * time.Second
 // defaultCloseGrace — сколько закрытие WebSocket ждёт ответного кадра
 // клиента. Ключа конфигурации у срока нет: исправный клиент отвечает за одно
 // время доставки, а молчащего ждать незачем — он и так узнает о закрытии по
-// обрыву (П6-04).
+// обрыву.
 const defaultCloseGrace = time.Second
 
 // defaultReadBodyTimeout — срок чтения тела, когда он не задан: умолчание
@@ -89,8 +89,8 @@ type Options struct {
 	// значение.
 	CloseGrace time.Duration
 
-	// ReadBodyTimeout — server.read_body_timeout: срок чтения тела запроса
-	// (П3-07). Ноль означает умолчание конфигурации — 30 секунд.
+	// ReadBodyTimeout — server.read_body_timeout: срок чтения тела запроса.
+	// Ноль означает умолчание конфигурации — 30 секунд.
 	ReadBodyTimeout time.Duration
 
 	// MaxConnections и MaxConnectionsPerAddr — limits.max_connections и
@@ -131,7 +131,7 @@ type Server struct {
 	// (ADR-0007).
 	sessions *sessions
 
-	// acceptPause — шов теста учёта сессии (П11-11): зовётся сразу за
+	// acceptPause — шов теста учёта сессии: зовётся сразу за
 	// апгрейдом. В работе nil, и проверка на nil — вся его цена.
 	acceptPause func()
 

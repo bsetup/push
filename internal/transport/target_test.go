@@ -15,9 +15,8 @@ import (
 )
 
 // nonCanonicalTargets — пути, которые nginx нормализует перед выбором location,
-// а роутер видел бы сырыми (аудит П3-01). Первые три — критерий шага 17: так
-// запрос на открытый наружу /bitrix/rest/ доходил до доверенного
-// /bitrix/pub/.
+// а роутер видел бы сырыми. Первые три — обходы границы доверия: так запрос
+// на открытый наружу /bitrix/rest/ доходил бы до доверенного /bitrix/pub/.
 var nonCanonicalTargets = []string{
 	"/bitrix/pub/../rest/",
 	"/bitrix/pub/%2e%2e/rest/",
@@ -153,7 +152,8 @@ func TestUpgradeOnNonCanonicalTargetGetsRawBadRequest(t *testing.T) {
 }
 
 // Сканер перебирает обходы потоком: журнал получает одну запись на окно
-// прореживания, метрика — каждый отказ (шаг 23, тот же механизм, что у П3-13).
+// прореживания, метрика — каждый отказ (тот же механизм, что у отказов
+// протокола v5).
 func TestNonCanonicalTargetRefusalsAreThinnedInLogButEachIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))

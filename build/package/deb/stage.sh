@@ -56,7 +56,7 @@ stage_tree() {
   } > "$tree/usr/share/doc/bsetup-pushd/copyright"
   chmod 0644 "$tree/usr/share/doc/bsetup-pushd/copyright"
 
-  # Тексты лицензий всего, что вкомпилировано в бинарь (Б7), — файл,
+  # Тексты лицензий всего, что вкомпилировано в бинарь, — файл,
   # собранный make licenses. Не сжат, как и copyright: это юридические
   # уведомления, и в образе без gzip их тоже читают как есть.
   install_file "$root/THIRD_PARTY_LICENSES"         /usr/share/doc/bsetup-pushd/THIRD_PARTY_LICENSES 0644
@@ -121,7 +121,7 @@ stage_tree() {
   chmod 0644 "$tree/DEBIAN/md5sums"
 
   # mtime каждого файла и каталога — момент сборки, а не время раскладки:
-  # иначе два запуска на одном коммите дают разные архивы (П10-06).
+  # иначе два запуска на одном коммите дают разные архивы.
   local stamp
   stamp=$(date_of '+%Y%m%d%H%M.%S')
   find "$tree" -exec env TZ=UTC touch -h -t "$stamp" {} +

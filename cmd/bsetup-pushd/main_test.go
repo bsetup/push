@@ -14,7 +14,7 @@ import (
 )
 
 // NFR-30: подкоманда version печатает версию сборки. Подстановку значения из
-// -ldflags проверяет прогон собранного бинаря (критерий шага 1) — внутри
+// -ldflags проверяет прогон собранного бинаря — внутри
 // go test версия всегда фолбэк "dev".
 func TestVersionPrintsBuildVersion(t *testing.T) {
 	var out, errOut bytes.Buffer
@@ -25,7 +25,7 @@ func TestVersionPrintsBuildVersion(t *testing.T) {
 	assert.Equalf(t, version.String()+"\n", out.String(), "version обязан печатать ровно версию сборки")
 }
 
-// Критерий шага 1: config на всех трёх поставляемых пресетах завершается без
+// config на всех трёх поставляемых пресетах завершается без
 // ошибок и печатает выбранный пресет. Шаблоны без ключа проверяются с
 // BSPUSH_SECURITY_KEY — без него они намеренно не проходят (ADR-0006).
 func TestShippedConfigsPassConfigSubcommand(t *testing.T) {
@@ -73,7 +73,7 @@ func TestConfigPrintsResolvedDrivers(t *testing.T) {
 	assert.Containsf(t, out.String(), "presence: memory", "итоговый драйвер presence, вывод: %q", out.String())
 }
 
-// Критерий шага 1: mode = "cluster" со store.driver = "sqlite" отклоняется с
+// mode = "cluster" со store.driver = "sqlite" отклоняется с
 // понятной ошибкой — история осталась бы локальной у каждого узла.
 func TestClusterWithSqliteStoreIsRejected(t *testing.T) {
 	path := writeConfig(t, `
@@ -169,8 +169,7 @@ func writeConfig(t *testing.T, src string) string {
 }
 
 // Просьба о подсказке — не ошибка: -h, --help и help завершаются нулём и
-// печатают подсказку в stdout, откуда её читают через less (П8-11). До шага 22
-// -h давал код 1, а help считался неизвестной подкомандой.
+// печатают подсказку в stdout, откуда её читают через less.
 func TestHelpExitsZero(t *testing.T) {
 	path := writeConfig(t, "[security]\nkey = \"k\"\n[store]\ndriver = \"memory\"\n")
 	cases := map[string]struct {
@@ -200,7 +199,7 @@ func TestHelpExitsZero(t *testing.T) {
 
 // Лишний позиционный аргумент — опечатка, а не то, что можно молча
 // пропустить: «config -config a.toml b.toml» иначе проверял бы только первый
-// файл (П8-11). Отказ — кодом 2, как у неизвестной подкоманды и флага.
+// файл. Отказ — кодом 2, как у неизвестной подкоманды и флага.
 func TestExtraArgumentsAreRefused(t *testing.T) {
 	path := writeConfig(t, "[security]\nkey = \"k\"\n[store]\ndriver = \"memory\"\n")
 	// serve с лишним аргументом, проглоченным молча, запустился бы; хранилище

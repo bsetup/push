@@ -14,7 +14,7 @@ case "$1" in
     # policy-rc.d, а пакет в bookworm и trixie Essential: yes.
     [ -d /run/systemd/system ] && deb-systemd-invoke stop bsetup-pushd.service || true
     # Автозапуск снимается здесь, пока файл юнита на месте: в postrm его уже
-    # нет, и disable лишь печатал «Unit file … does not exist» (П10-08).
+    # нет, и disable лишь печатал «Unit file … does not exist».
     # systemctl, а не deb-systemd-helper: тот снимает только ссылки, которые
     # сам завёл, а пакет юнит не включает (ADR-0031) — включает
     # администратор, systemctl enable.

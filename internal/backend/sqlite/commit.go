@@ -13,8 +13,8 @@ import (
 // размер партии, секунда — max(last_sec, часы), чтобы перевод часов назад не
 // дал значения меньше уже выданного (ADR-0002, FR-32). Свежий счётчик
 // заводится на секунду вперёд: база, очищенная в ту же секунду, что и
-// последняя выдача, иначе выдала бы mid меньше уже разосланных курсоров
-// (П5-06). Параметры: арендатор, часы + 1, размер партии, часы.
+// последняя выдача, иначе выдала бы mid меньше уже разосланных курсоров.
+// Параметры: арендатор, часы + 1, размер партии, часы.
 const reserveStatement = `
 	INSERT INTO counters (tenant, last_sec, counter) VALUES (?, ?, ?)
 	ON CONFLICT (tenant) DO UPDATE SET
@@ -66,7 +66,7 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 	}
 
 	// Операторы подготовлены в tx и закрылись бы вместе с ней; явное закрытие
-	// не оставляет этого на неявном правиле database/sql (СК-16).
+	// не оставляет этого на неявном правиле database/sql.
 	bodies, err := tx.PrepareContext(ctx, `INSERT INTO messages (tenant, mid, body, expires_at) VALUES (?, ?, ?, ?)`)
 	if err != nil {
 		return nil, fmt.Errorf("запись партии арендатора %q: %w", tenant, err)

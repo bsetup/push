@@ -78,7 +78,7 @@ func (s *Store) Since(
 
 // refs — ссылки одного ключа индекса, новее курсора: сотня самых свежих.
 // Отказ называет арендатора, а не канал: ядро пишет его в журнал, а знание
-// идентификатора приватного канала равно праву читать канал (СК-29).
+// идентификатора приватного канала равно праву читать канал.
 func (s *Store) refs(ctx context.Context, tenant string, k indexKey, cursor string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, s.d.bind(
 		`SELECT mid FROM channel_index
@@ -112,7 +112,7 @@ func (s *Store) refs(ctx context.Context, tenant string, k indexKey, cursor stri
 // а сравнивать со временем сервера означало бы двое часов на одно решение.
 // Тело декодируется прямо из буфера драйвера (sql.RawBytes), без копии на
 // сообщение: докачку волны переподключений Since читает на каждого клиента
-// разом (Linux-замеры шага 27). Порча данных не молчит — запись в журнал.
+// разом. Порча данных не молчит — запись в журнал.
 func (s *Store) bodies(ctx context.Context, tenant string, ids []string) (map[string]*pb.OutgoingMessage, error) {
 	args := make([]any, 0, len(ids)+2)
 	args = append(args, tenant, s.now().Unix())

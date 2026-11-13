@@ -49,7 +49,7 @@ func testTouchBothParts(t *testing.T, newPresence Factory) {
 // приватная часть), Pa:U/Pb:U (общий публичный). Ядро убирает только
 // одинаковые элементы целиком, и драйвер обязан отметить такой список, а не
 // отказать: PostgreSQL отвергает INSERT … ON CONFLICT DO UPDATE, затрагивающий
-// одну строку дважды (аудит П5-21).
+// одну строку дважды.
 func testTouchOverlappingElements(t *testing.T, newPresence Factory) {
 	const chanPub2 = "dd000000000000000000000000000004"
 	for _, tt := range []struct {
@@ -148,7 +148,7 @@ func testOnlineWithoutChannels(t *testing.T, newPresence Factory) {
 // каждый канал с обеими частями — отмечается и читается одним вызовом. Ядро
 // отдаёт драйверу CHANNEL_ID подписки целиком, а SQL-драйвер строит из него
 // один запрос с плейсхолдером на каждое значение метки: у SQLite их не больше
-// 32 766, у MySQL и PostgreSQL — 65 535 (П3-12, ADR-0037).
+// 32 766, у MySQL и PostgreSQL — 65 535 (ADR-0037).
 func testListAtCeiling(t *testing.T, newPresence Factory) {
 	p := newPresence(t, newClock().options())
 	refs := make([]channel.Ref, config.MaxChannelsPerListCeiling)

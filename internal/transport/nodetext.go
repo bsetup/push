@@ -15,7 +15,7 @@ import (
 // searchParams — параметры запроса так, как их читает оригинал:
 // new URLSearchParams(request.url.split('?')[1]) (connection.js:24-25,
 // routing.js:313-314). От url.ParseQuery это отличается трижды, и все три
-// раза видно клиенту (аудит П11-13): query — часть request-target между первым
+// раза видно клиенту: query — часть request-target между первым
 // и вторым «?», а не всё после первого; пара с «;» или битой
 // последовательностью «%» не выбрасывается, а читается как есть (WHATWG
 // application/x-www-form-urlencoded); невалидный после раскодирования UTF-8
@@ -79,7 +79,7 @@ func unhex(c byte) byte {
 // максимальную неполную последовательность на U+FFFD (алгоритм декодера
 // WHATWG). Байты не в UTF-8 как есть превращали сообщение в «ядовитое»:
 // protobuf не кодирует такую строку, и хранилища на sqlite и redis его не
-// записывали (П2-06, П5-13). strings.ToValidUTF8 сводит в один U+FFFD весь
+// записывали. strings.ToValidUTF8 сводит в один U+FFFD весь
 // подряд идущий мусор и с оригиналом расходится: «\xc0\xaf» у Node — два
 // U+FFFD.
 func nodeString(b []byte) string {

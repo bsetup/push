@@ -137,7 +137,7 @@ func (s *Store) reserve(ctx context.Context, tx *sql.Tx, tenant string, n int) (
 
 // freshCounterStatement заводит строку счётчика на секунду вперёд: база,
 // очищенная в ту же секунду, что и последняя выдача, иначе выдала бы mid
-// меньше уже разосланных курсоров (П5-06, FR-32). Счётчик — с нуля:
+// меньше уже разосланных курсоров (FR-32). Счётчик — с нуля:
 // приращение партии выдаст ей значения с единицы.
 func (s *Store) freshCounterStatement() string {
 	return `INSERT INTO counters (tenant, last_sec, counter) VALUES (?, COALESCE(?, ` + s.d.clock + `) + 1, 0)` +

@@ -29,7 +29,7 @@ func keyEnv(name string) (string, bool) {
 // Conffile пакета — минимальный: в нём названо только то, чего умолчания
 // знать не могут, — ключ подписи и путь к базе. Всё остальное берётся из
 // умолчаний режима, и правка умолчаний в новой версии доходит до установок,
-// а не застывает в файле, который апгрейд не трогает (П10-03).
+// а не застывает в файле, который апгрейд не трогает.
 func TestConffileNamesOnlyWhatDefaultsCannotKnow(t *testing.T) {
 	body, err := os.ReadFile(conffileSource)
 	require.NoErrorf(t, err, "conffile пакета обязан лежать в build/package/%s", conffileSource)
@@ -74,7 +74,7 @@ func TestConffileResolvesToTheStandalonePreset(t *testing.T) {
 	assert.Equalf(t, want, got, "conffile пакета обязан давать ту же конфигурацию, что пресет standalone")
 }
 
-// Conffile не меняется между версиями (П10-03): изменённый в пакете conffile,
+// Conffile не меняется между версиями: изменённый в пакете conffile,
 // который администратор тоже правил, — вопрос dpkg на апгрейде, а без tty —
 // отказ установки. Суммы ниже — файлы, поставленные в 1.0.0, а config.toml и
 // default/bsetup-pushd — в редакции ADR-0065 (config.toml — ещё и ADR-0064:

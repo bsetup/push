@@ -47,7 +47,7 @@ func TestPollingIsCountedWhileRequestIsParked(t *testing.T) {
 	h := newFullHarness(t, withCounters(spy))
 
 	// В горутине опроса — assert, а не require: FailNow вне горутины теста
-	// не останавливает тест (СК-14).
+	// не останавливает тест.
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

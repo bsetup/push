@@ -36,7 +36,7 @@ func testCommitIssuesConsecutiveIDs(t *testing.T, newStore Factory) {
 		assert.Equalf(t, want, id.Counter(),
 			"mid партий идут подряд, в порядке черновиков и без дыр: выдано %s", digits(all))
 		assert.Equalf(t, base.Unix()+1, id.Created().Unix(),
-			"свежий счётчик заводится на секунду вперёд (П5-06), и вся партия — в одной секунде: выдано %s", id)
+			"свежий счётчик заводится на секунду вперёд, и вся партия — в одной секунде: выдано %s", id)
 	}
 
 	got, err := st.Since(t.Context(), tenantA, []channel.Ref{ref}, protocol.MessageID{})

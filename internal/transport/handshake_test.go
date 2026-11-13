@@ -25,7 +25,7 @@ func upgradeRequest(method, target, upgrade, connection string) string {
 // (websocket-server.js:241-268): «400 Bad Request» мимо пути, 405 «Invalid
 // HTTP method» на чужой метод, 400 «Invalid Upgrade header» на чужой протокол
 // — text/html, Connection: close, без CORS. Апгрейд мимо пути WebSocket не
-// уходит в long-polling (аудит П2-03, вектор smoke.py №11).
+// уходит в long-polling (вектор smoke.py №11).
 func TestUpgradeOnSubListenerIsRefusedLikeWS(t *testing.T) {
 	h := newFullHarness(t)
 	query := "?CHANNEL_ID=" + channelID(t, chanPrivate)
