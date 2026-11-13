@@ -30,8 +30,6 @@
 ### 1.2. Модель доверия
 
 - **FR-08** Запросы на `/pub/` доверенные, на `/rest/` и из WebSocket-кадров — недоверенные.
-  Маршрута `/server-stat/` нет: путь получает `404` роутера
-  ([ADR-0064](adr/0064-server-stat-not-implemented.md)).
 - **FR-09** Недоверенному разрешены только команды `incomingMessages` и `channelStats`; `serverStats`
   и `registration` дают `4014` от любого источника, доверенного тоже
   ([ADR-0051](adr/0051-cloud-features-not-implemented.md),

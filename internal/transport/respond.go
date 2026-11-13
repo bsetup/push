@@ -132,8 +132,6 @@ func writeResponse(w http.ResponseWriter, rq *request, resp *pb.Response) error 
 // оригинала (connection.js:322-345). Сообщения подписки сюда не заходят: у них
 // свой путь с курсором и логгером (writeLegacy), а здесь остаётся выдача,
 // ради которой текстовый конвертер и существует, — присутствие каналов.
-// Статистики процессов здесь нет: команда serverStats отвергается при
-// проверке батча (ADR-0064).
 func textOf(resp *pb.Response) (string, error) {
 	if body, ok := resp.GetCommand().(*pb.Response_ChannelStats); ok {
 		return protocol.EncodeChannelInfos(body.ChannelStats.GetChannels()), nil

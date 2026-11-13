@@ -129,7 +129,7 @@ func TestOversizedBodyIsReadUpToLimitBeforeRefusal(t *testing.T) {
 }
 
 // Объявленная длина сверх предела решает раньше 4012 у /rest/ — как у
-// оригинала, где тело копится раньше разбора (ADR-0045, п. 3): соединение без
+// оригинала, где тело копится раньше разбора (ADR-0045, п. 2): соединение без
 // публичного канала получает тот же 413 после тех же limit+1 байт.
 func TestDeclaredOversizeOutranksMissingPublicChannel(t *testing.T) {
 	const limit = 64 << 10

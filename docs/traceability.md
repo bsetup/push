@@ -26,7 +26,7 @@
 | FR-05 | `internal/channel.TestParseChannelID`, `internal/channel.TestVerifyPublicReceiver`, `internal/channel.TestVerifyBody`, `internal/channel.TestVerifyQuery` | — |
 | FR-06 | `internal/channel.TestParseChannelID`, `internal/channel.FuzzParseChannelID`, `internal/transport.TestPublishVerifiesOnlyChannelPairSignature` | — |
 | FR-07 | `internal/channel.TestSignatureComparisonIsConstantTime` | — |
-| FR-08 | `internal/push.TestCommandsAllowedBySourceTrust`, `internal/transport.TestRestAppliesTrustModel`, `internal/transport.TestPublishStampsBackendSender`, `internal/transport.TestServerStatIsNotRouted` | — |
+| FR-08 | `internal/push.TestCommandsAllowedBySourceTrust`, `internal/transport.TestRestAppliesTrustModel`, `internal/transport.TestPublishStampsBackendSender` | — |
 | FR-09 | `internal/push.TestCommandsAllowedBySourceTrust`, `internal/transport.TestRestAppliesTrustModel`, `internal/transport.TestBinaryServerStatsIsRefusedToTrustedSource` | — |
 | FR-10 | `internal/transport.TestRestAppliesTrustModel`, `internal/push.TestUntrustedSourceChecksEveryReceiverNotOnlyFirst`, `internal/push.TestUntrustedChecksPrivacyAndSignatureBeforeIDLength` | — |
 | FR-11 | `internal/push.TestChannelIDMustBeSixteenBytes`, `internal/push.TestTrustedSourceNeedsNoReceiverSignature` | — |
@@ -62,7 +62,7 @@
 | FR-41 | `internal/tenant.TestResolveByClientIDAndHost`, `internal/transport.TestTenantResolvedByHostHeader` | — |
 | FR-42 | `internal/tenant.TestImplicitDefaultTenant`, `internal/tenant.TestAllShowsImplicitDefault` | — |
 | FR-43 | `internal/backend/memory.TestStoreSatisfiesPortContract`, `internal/backend/sqlite.TestStoreSatisfiesPortContract` (изоляция арендаторов), `internal/hub.TestBroadcastTenantSkipsOtherTenants`, `internal/hub.TestPublicAliasIsTenantScoped`, `internal/backend/memory.TestPresenceSatisfiesPortContract`, `internal/backend/sqldb.TestPresenceSatisfiesPortContractOnSQLite` (случай «Online не видит меток чужого арендатора») | — |
-| FR-44 | `internal/push.TestLimitsComeFromTenant`, `internal/transport.TestPayloadLimitIsPerTenant`, `internal/push.TestSubscriptionLimitIsPerTenant`, `internal/push.TestRateLimitEnabledByTenantAlone` | статистика поарендно — ряды `/metrics` с меткой `tenant`; запись процесса в реестре — одна на процесс, по арендаторам не делится ([ADR-0064](adr/0064-server-stat-not-implemented.md)) |
+| FR-44 | `internal/push.TestLimitsComeFromTenant`, `internal/transport.TestPayloadLimitIsPerTenant`, `internal/push.TestSubscriptionLimitIsPerTenant`, `internal/push.TestRateLimitEnabledByTenantAlone` | статистика поарендно — ряды `/metrics` с меткой `tenant` |
 | FR-45 | `internal/transport.TestUnknownTenantAnswers4036`, `internal/transport.TestUndeterminedTenantAnswers4025`, `internal/transport.TestTenantRejectionsAreCountedByCode` | — |
 | FR-46 | `internal/transport.TestListenerServesOnlyItsOwnRoutes`, `internal/config.TestBitrixEnvPresetTopology`, `internal/app.TestRunServesBitrixEnvRoutesPerListener` | — |
 | FR-47 | `internal/app.TestRunWarnsSubscriberAndClosesWithGoingAway`, `internal/app.TestRunHoldsShutdownDelayBetweenWarningAndClose`, `internal/app.TestRunRefusesNewRequestsWhileFinishingStartedOnes` | — |

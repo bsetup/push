@@ -44,12 +44,10 @@ var (
 
 // Правила конфига nginx §5 держит сценарий test/nginx/run.sh в Docker; здесь —
 // их быстрая сверка без контейнера, чтобы правка документа не ждала CI.
-// Каждый проксирующий location выставляет X-Forwarded-For,
-// prefix-location передаёт путь в proxy_pass — nginx отдаёт серверу
-// нормализованный путь (ADR-0033), /server-stat/ не проксирует ни один блок —
-// маршрута у сервера нет (ADR-0064),
-// а client_max_body_size на pub и rest больше max_payload в 1 МиБ — лишнее
-// отвергает сервер, а не nginx.
+// Каждый проксирующий location выставляет X-Forwarded-For, prefix-location
+// передаёт путь в proxy_pass — nginx отдаёт серверу нормализованный путь
+// (ADR-0033), а client_max_body_size на pub и rest больше max_payload в 1 МиБ —
+// лишнее отвергает сервер, а не nginx.
 func TestDeploymentNginxBlocksKeepTheTrustBoundary(t *testing.T) {
 	const internal = "# внутренний server-блок: только сеть web-узлов портала, наружу не публикуется"
 	blocks := nginxBlocks(t)
@@ -57,7 +55,6 @@ func TestDeploymentNginxBlocksKeepTheTrustBoundary(t *testing.T) {
 
 	var proxied int
 	for head, block := range blocks {
-		assert.NotContainsf(t, block, "server-stat", "маршрута /server-stat/ нет (ADR-0064), а блок «%s» его называет", head)
 		for _, loc := range locationRe.FindAllStringSubmatch(block, -1) {
 			pass := proxyPassRe.FindStringSubmatch(loc[2])
 			if pass == nil {

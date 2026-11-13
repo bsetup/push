@@ -28,8 +28,7 @@ ADR есть у каждого отклонения, в том числе у н�
 | `rest` | `/bitrix/rest/` | `/bitrix/rest/` | `POST` | недоверенный | команды от браузера: `incomingMessages`, `channelStats`, всегда protobuf (§1.6) |
 
 Маршрут `sub` регистрирует оба пути одновременно (`paths.sub` и `paths.subws`) — HTTP-запросы
-сравниваются по обоим префиксам, WebSocket-апгрейд принимается точно на `paths.subws`. Четвёртого
-маршрута оригинала, `stat` (`/server-stat/`), нет — §1.3.
+сравниваются по обоим префиксам, WebSocket-апгрейд принимается точно на `paths.subws`.
 
 Пути не зашиты — каждый слушатель конфигурируется списком маршрутов (`sub`, `pub`, `rest`) в
 `[[listener]]` (`architecture.md`, §6). Дефолтный конфиг — два слушателя: `sub` на `0.0.0.0:8080`,
@@ -137,9 +136,7 @@ signature.`, поскольку подпись тела заполняется �
   (`systemctl start|stop|restart bsetup-pushd`), см. `requirements.md` §3.
 - `/server-stat/` — доверенный маршрут `stat` портов `pub`: JSON-массив записей живых процессов с их
   лимитами и суточными счётчиками, тот же, что отдавала команда `serverStats`; она отвечает `4014` от
-  любого источника (§7.3). Маршрут `stat` в `[[listener]].routes` и ключ `[paths] stat` — отказ при
-  старте. За процессом наблюдают `/metrics` и `/readyz`, за составом кластера на общем реестре —
-  `inspect -processes` (`deployment.md` §8; реестр в памяти `inspect` со стороны не видит).
+  любого источника (§7.3). За процессом наблюдают `/metrics` и `/readyz` (`deployment.md` §8).
 
 > **Отклонение ([ADR-0064](adr/0064-server-stat-not-implemented.md)).** Портал этим маршрутом не
 > пользуется: PHP-модуль `pull` его не зовёт, а nginx роли bitrix-env проксирует `/server-stat` лишь
@@ -356,7 +353,7 @@ TTL всегда ограничивается сверху значением `l
 | `Access-Control-Expose-Headers` | ответы `sub` (long-polling) — и отказы, включая отказы до обработчика: `413`, `4001`, `4025`/`4036`, `4029`; не preflight и не ответ на апгрейд WebSocket | `Last-Message-Id` |
 | `Content-Type` | `sub`/`pub` text | `text/plain` |
 | `Content-Type` | `binaryMode=true` | `application/octet-stream` |
-| `Content-Type` | `GET /pub/` | `text/plain` (несмотря на JSON-тело; так же отвечал и `/server-stat/` оригинала — проверено экспериментально) |
+| `Content-Type` | `GET /pub/` | `text/plain` (несмотря на JSON-тело) |
 | `Expires` | ответ long-poll по таймауту | `Thu, 01 Jan 1973 11:11:01 GMT` — литерал, не вычисляется |
 | `Content-Length` | подтверждение приёма — `POST /pub/` в обоих режимах и `POST /rest/` с `incomingMessages` | `0` — ставится явно: ответ уходит из обработчика до публикации, и без объявленной длины `net/http` перешёл бы на `chunked`, заставив издателя ждать закрывающий кусок до конца публикации |
 
@@ -481,10 +478,9 @@ mac := hmac.New(sha1.New, []byte(securityKeyString))   // верно
 
 ### 4.1. Доверенность по маршруту
 
-Доверие — свойство **маршрута**, не сети и не запроса: `/pub/` доверенный (у оригинала — и
-`/server-stat/`, которого нет, §1.3), `/rest/` и любой WebSocket-кадр — недоверенные. `/pub/`
-защищён исключительно сетевой изоляцией (`requirements.md`, NFR-21) — модель доверия не проверяет
-исходный IP.
+Доверие — свойство **маршрута**, не сети и не запроса: `/pub/` доверенный, `/rest/` и любой
+WebSocket-кадр — недоверенные. `/pub/` защищён исключительно сетевой изоляцией (`requirements.md`,
+NFR-21) — модель доверия не проверяет исходный IP.
 
 ### 4.2. Что может недоверенный
 
@@ -735,7 +731,7 @@ protobufjs оригинала пишет, если свойство задано
 | | `sender` | 2 | `Sender` | значение из запроса игнорируется, §4.3 |
 | | `body` | 3 | `string` | тело сообщения |
 | | `expiry` | 4 | `uint32` | TTL в секундах, клампится `limits.message_ttl` |
-| | `type` | 5 | `string` | не используется; у оригинала — ключ суточного счётчика сообщений `/server-stat/` (`unknown`, если не заполнено), которого у нас нет (§1.3) |
+| | `type` | 5 | `string` | не используется; у оригинала — ключ суточного счётчика сообщений `/server-stat/` (`unknown`, если не заполнено) |
 | `ChannelStatsRequest` | `channels` | 1 | `repeated ChannelId` | ответ сохраняет порядок запроса |
 | `ChannelId` | `id` | 1 | `bytes` | 16 байт |
 | | `isPrivate` | 2 | `bool` | |
@@ -992,9 +988,7 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 | `/rest/` без публичной части → `4012` | §5.2 |
 | CORS-preflight только на `sub`, точный набор заголовков | §2.3 |
 | WebSocket сравнивает путь точно, HTTP — по префиксу (`101` против не-`101`) | §1.2 |
-| `/server-stat/` — `Content-Type: text/plain`, форма JSON | — маршрута у `bsetup-pushd` нет, §1.3; `text/plain` с JSON-телом — и у `GET /pub/`, §2.3 |
 | `binaryMode=true`: вложенность `ResponseBatch`, номера тегов, `id` — 13 сырых байт, `expiry` из заголовка, `created` — `fixed32` в unix-секундах, `sender.type = BACKEND` | §7.2 |
-| `daily.messages` ключуется `IncomingMessage.type`, `unknown` при незаполненном поле | — суточной статистики у `bsetup-pushd` нет, §1.3, §7.2 |
 | `GET /pub/` отдаёт `{"infos":[…]}` с сохранением порядка запроса, только приватные каналы | §1.4 |
 | Пустой `CHANNEL_ID` в `GET /pub/` даёт `4017`, 101 канал — `4018` | §1.4 |
 
@@ -1009,8 +1003,7 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 | Невыставление TTL канала повторно у оригинала | не актуально — `bsetup-pushd` продлевает TTL сознательно, [ADR-0008](adr/0008-channel-ttl-and-gc.md) |
 | Точное поведение при `max_payload` на WebSocket (библиотека закрывает сама, код закрытия не выводится в код приложения) | оговорено контрактно в §8.2: у `bsetup-pushd` это `1009`, совпадение с кодом оригинала не гарантируется |
 | Поведение PHP-клиента, если `Last-Message-Id` вернулся пустым | не проверено на живом портале ни в одном источнике |
-| Ключи `daily.requests` — имена команд (`statistics.js:42`, `application.js:341`, `routing.js:63,157`) | по коду прочитано целиком; на стенде счётчик был пуст, потому что сутки начинались с прогона. Для реализации риска нет: суточной статистики у `bsetup-pushd` нет (§1.3) |
-| Кадр `ResponseBatch` в ответ на `GET /pub/` (у оригинала — и на `/server-stat/`) с `binaryMode=true` (`httprequest.js:35-50`) | боевой клиент этот параметр на текстовых маршрутах не шлёт; воспроизводится ради правила «режим выбирает форму», а не ради известного вызывающего |
+| Кадр `ResponseBatch` в ответ на `GET /pub/` с `binaryMode=true` (`httprequest.js:35-50`) | боевой клиент этот параметр на текстовых маршрутах не шлёт; воспроизводится ради правила «режим выбирает форму», а не ради известного вызывающего |
 
 ### 11.3. Собственное поведение `bsetup-pushd` — не имеет эталона для сверки
 
@@ -1042,7 +1035,7 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 | Коды закрытия `1013` (переполнение буфера) и `1009` (кадр сверх `max_payload`) | §8.2, [ADR-0005](adr/0005-slow-client.md) |
 | Отброшенный кадр клиента вне `binaryMode` пишется в лог | [ADR-0049](adr/0049-failures-visible-where-original-was-silent.md), §8.1 |
 | `Last-Message-Id` на ответе long-poll с данными | [ADR-0052](adr/0052-response-differences-invisible-to-parsers.md), §2.3 (аддитивно; у оригинала заголовок только на таймауте) |
-| Нет `/server-stat/` и команды `serverStats`; за процессом наблюдают `/metrics` и `/readyz`, за составом кластера на общем реестре — `inspect -processes` | [ADR-0064](adr/0064-server-stat-not-implemented.md), §1.3, §7.3 |
+| Нет `/server-stat/` и команды `serverStats` | [ADR-0064](adr/0064-server-stat-not-implemented.md), §1.3, §7.3 |
 | Замены в теле легаси-кадра: решётка маркера, U+2028/U+2029 — JSON-escape, LF и CR — пробел | [ADR-0062](adr/0062-legacy-frame-escapes-client-splitters.md), §6.3 |
 
 ## 12. Сводка отклонений от оригинала
@@ -1094,7 +1087,7 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 | 38 | Включённый ограничитель частоты считает и кадры команд открытого WebSocket — в корзине `/rest/`; сверх порога соединение закрывается кодом `4029`. Источник ограничителя и предела соединений адреса — IPv4 адресом, IPv6 сетью `/64` | [ADR-0058](adr/0058-websocket-frames-under-rate-limit.md) | §8.2, §9.1 |
 | 39 | Предел строки запроса с заголовками — `server.max_header_bytes`, по умолчанию 64 КиБ, а не 16 КиБ Node; сверх предела — `431`, у `net/http` с телом и `Content-Type: text/plain` | [ADR-0061](adr/0061-header-limit-64k.md) | §1.2 |
 | 40 | В теле легаси-кадра решётка маркера и U+2028/U+2029 пишутся своими JSON-escape, LF и CR — пробелом: кадр с ними клиент получает, а не теряет или режет на лишнее событие; кадр тела без этих байтов побайтно прежний | [ADR-0062](adr/0062-legacy-frame-escapes-client-splitters.md) | §6.1, §6.3 |
-| 41 | `/server-stat/` и команда `serverStats` не реализуются: путь получает `404` роутера, как `/register-client/`, а `serverStats` — `4014` от любого источника, а не JSON записей процессов доверенному; nginx роли bitrix-env, проксирующий `/server-stat` на 8895, получит `404` | [ADR-0064](adr/0064-server-stat-not-implemented.md) | §1.3, §5.2, §7.3 |
+| 41 | `/server-stat/` и команда `serverStats` не реализуются: путь получает `404` роутера, как `/register-client/`, а `serverStats` — `4014` от любого источника, а не JSON записей процессов доверенному | [ADR-0064](adr/0064-server-stat-not-implemented.md) | §1.3, §5.2, §7.3 |
 
 Записи, которые внешнего контракта не меняют: воспроизводят оригинал
 ([ADR-0004](adr/0004-unconfirmed-publish.md), [ADR-0017](adr/0017-legacy-text-raw-body.md)),
@@ -1102,19 +1095,15 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 [ADR-0026](adr/0026-process-scoped-statistics.md) → ADR-0064) или касаются только устройства,
 эксплуатации и поставки — [ADR-0003](adr/0003-three-ports-and-modes.md),
 [ADR-0013](adr/0013-protobuf-as-domain-type.md), [ADR-0014](adr/0014-config-format.md),
-[ADR-0024](adr/0024-bus-envelope-format.md), [ADR-0025](adr/0025-expiry-in-shared-stores.md),
+[ADR-0019](adr/0019-process-uid.md), [ADR-0024](adr/0024-bus-envelope-format.md),
+[ADR-0025](adr/0025-expiry-in-shared-stores.md),
 [ADR-0029](adr/0029-inspect-through-runtime-ports.md), [ADR-0030](adr/0030-deb-from-staged-tree.md),
 [ADR-0031](adr/0031-package-does-not-start-the-service.md),
 [ADR-0034](adr/0034-schema-version-and-migrations.md),
 [ADR-0035](adr/0035-unreachable-service-at-startup.md),
 [ADR-0036](adr/0036-sql-gc-without-locking-publishers.md),
 [ADR-0041](adr/0041-inspect-opens-stores-read-only.md), [ADR-0047](adr/0047-release-from-tag.md),
-[ADR-0053](adr/0053-bus-publishes-batches.md),
+[ADR-0048](adr/0048-one-process-many-listeners.md), [ADR-0053](adr/0053-bus-publishes-batches.md),
 [ADR-0059](adr/0059-commit-script-without-library-retry.md),
 [ADR-0063](adr/0063-body-check-copy-on-go-1-27.md),
 [ADR-0065](adr/0065-signing-key-from-bspush-only.md).
-
-Из сводки сняты [ADR-0019](adr/0019-process-uid.md) и
-[ADR-0048](adr/0048-one-process-many-listeners.md): их строки — формат `processUniqueId` и одна
-запись на процесс, а не на слушатель, — описывали запись `/server-stat/`, а запись реестра процессов
-клиенту больше не отдаётся (ADR-0064). Сами решения этих записей действуют по-прежнему.
