@@ -187,9 +187,9 @@
   `tenant.Secret` и `config.RedactDSN`. Значения клиента в журнале — атрибутом и с обрезкой длины
   (`clientId` и `Host` в `tenant`, путь и target в `transport`).
 - Ресурсы клиента ограничены до разбора: размер и срок тела, число сообщений и каналов, бюджет
-  разбора protobuf (`protocol/wire.go`), типы в счётчике ([ADR-0043], [ADR-0045]); у
-  `[[listener]]` заданы `ReadHeaderTimeout`, `IdleTimeout`, `MaxHeaderBytes`. Новый разборщик
-  внешнего ввода приходит с фазз-целью (`make fuzz`).
+  разбора protobuf в `protocol/wire.go` ([ADR-0043], [ADR-0045]); у `[[listener]]` заданы
+  `ReadHeaderTimeout`, `IdleTimeout`, `MaxHeaderBytes`. Новый разборщик внешнего ввода приходит с
+  фазз-целью (`make fuzz`).
 - `X-Forwarded-For` и `X-Real-IP` — только от `security.trusted_proxies`, сопоставление сетью
   ([ADR-0015], NFR-20, `transport/clientip.go`). Переполнение из ввода (срок жизни, курсор `mid`,
   счётчик арендатора) проверяется до применения ([ADR-0020]).
@@ -380,7 +380,7 @@ redirect (исходящих HTTP нет), загрузки файлов и zip-
 
 **Применимо в проекте**
 - Аббревиатуры целиком (`ID`, `URL`, `HTTP`, `DSN`, `TTL`, `WS`, `JSON`, `TLS`, `UID`) — кроме
-  сгенерированного `pb` (`GetId`) и имён контракта (`clientId`, `privateId`, `processUniqueId`).
+  сгенерированного `pb` (`GetId`) и имён контракта (`clientId`, `privateId`).
 - Без заикания: `push.PushX`, `tenant.TenantSource` — нет; главный тип `hub.Hub` — допустим.
 - Конструктор — `New` при единственном главном типе пакета (`transport`, `push`, `hub`,
   `logrepeat`), `NewTypeName` — при нескольких (драйверы, `stats`, `tenant`). Константы

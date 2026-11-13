@@ -930,18 +930,17 @@ Job **nginx** сервисов не объявляет: `test/nginx/run.sh` са
 конфиг раздела 5 `deployment.md`: блоки ```` ```nginx ```` извлекаются из документа по первой
 строке-комментарию, а не держатся копией, — правка документа меняет и проверяемый конфиг, а
 исчезнувший блок — явный отказ; `nginx -t` их принимает, pull.js и PHP через домен портала,
-мобильные 8893/8894 и внутренний 8895 доходят до сервера, `/server-stat/` нет ни снаружи, ни во
-внутреннем блоке, обходы `..` nginx нормализует сам (путь в `proxy_pass`), `X-Forwarded-For` несёт
-адрес клиента (запрос с `127.0.0.2`), тело сверх `max_payload` отвергает сервер, а не nginx.
+мобильные 8893/8894 и внутренний 8895 доходят до сервера, обходы `..` nginx нормализует сам (путь
+в `proxy_pass`), `X-Forwarded-For` несёт адрес клиента (запрос с `127.0.0.2`), тело сверх
+`max_payload` отвергает сервер, а не nginx.
 **bitrix-env** — конфиг роли `push-server` bitrix-env (`test/nginx/bitrix-env*.conf`, сервер портала
 на 80 — с серверными `proxy_set_header` `s1.conf`): regex-`location` без пути в `proxy_pass` передают
 сырой путь, и обходы (`/bitrix/pub/../rest/`, `%2e%2e`, `//`) обязан отвергнуть сам сервер — `400` с
-его CORS-заголовком и пустым телом ([ADR-0033](adr/0033-canonical-request-target.md)); `/server-stat`
-роль проксирует на 8895 по-прежнему, и сервер отвечает `404` роутера
-([ADR-0064](adr/0064-server-stat-not-implemented.md)); `X-Forwarded-For`
-клиента с подложным адресом: `/bitrix/rest/` на 80 наследует заголовок `s1.conf` — сервер видит
-настоящий адрес, а `/bitrix/subws/` и 8893 передают заголовок клиента как есть (`deployment.md` §7). `BSPUSH_NGINX_BINARY` подставляет готовый бинарь
-вместо сборки — так тот же сценарий показывает обход на старом коде. Без Docker правила §5 сверяет
+его CORS-заголовком и пустым телом ([ADR-0033](adr/0033-canonical-request-target.md));
+`X-Forwarded-For` клиента с подложным адресом: `/bitrix/rest/` на 80 наследует заголовок `s1.conf` —
+сервер видит настоящий адрес, а `/bitrix/subws/` и 8893 передают заголовок клиента как есть
+(`deployment.md` §7). `BSPUSH_NGINX_BINARY` подставляет готовый бинарь вместо сборки — так тот же
+сценарий показывает обход на старом коде. Без Docker правила §5 сверяет
 `build/package.TestDeploymentNginxBlocksKeepTheTrustBoundary` в `make audit`.
 
 Job **compose** сервисов не объявляет: `test/compose/run.sh` извлекает файлы compose из раздела 3
@@ -964,10 +963,9 @@ Job **acceptance** сервисов не объявляет: `test/acceptance/st
 `WS_HOST` — адрес контейнера в сети стенда — в `/etc/default`); конфиг nginx — фикстура
 `test/nginx/bitrix-env*.conf`, upstream'ы которой переводятся с `127.0.0.1` на hostname
 `push.bitrix.test` (как `rtc_upstream` роли), внутри `nginx.conf` по образцу `nginx.conf.bx`;
-векторы `smoke.py` и `binary_mode.py` стенда оригинала (`stand/vectors/`, копии; у `smoke.py`
-вектор 1 ждёт `404` вместо записи `/server-stat/`, ADR-0064) идут с теми же именами `nginx` и
-`push-sub`; обходы `..` на домене портала, 8893 и 8894; формы хита PHP и
-клиенты pull.js — харнесс `test/acceptance/bitrix` (тег `harness`, статический бинарь в клиенте):
+векторы `smoke.py` и `binary_mode.py` стенда оригинала (`stand/vectors/`, копии) идут с теми же
+именами `nginx` и `push-sub`; обходы `..` на домене портала, 8893 и 8894; формы хита PHP и клиенты
+pull.js — харнесс `test/acceptance/bitrix` (тег `harness`, статический бинарь в клиенте):
 `bitrix php` — [100+50] и [60+60] одним `Request`, текстовый путь по `nginx_command_per_hit`,
 `getOnlineChannels`; `bitrix traffic` — 24 клиента (long-polling и WebSocket, текст и `binaryMode`,
 домен портала, 8893, 8894 с TLS) с курсором `session.mid`, переподключением через 15 с по
