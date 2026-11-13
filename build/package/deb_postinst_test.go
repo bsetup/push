@@ -105,7 +105,8 @@ func TestPostinstNeitherInventsAKeyNorEditsTheConffile(t *testing.T) {
 
 	assert.Containsf(t, body, "security.key", "postinst обязан назвать ключ, без которого сервер не стартует")
 	assert.Containsf(t, body, "BSPUSH_SECURITY_KEY", "postinst обязан назвать переменную окружения с ключом")
-	assert.Containsf(t, body, "BX_PUSH_SECURITY_KEY", "postinst обязан назвать переменную, которую выставляет bitrix-env")
+	assert.NotContainsf(t, body, "BX_PUSH_SECURITY_KEY",
+		"postinst не вправе называть имя, которое сервер не читает (ADR-0065)")
 }
 
 // ADR-0031: пакет не включает и не запускает юнит. Ключ подписи пуст, старт

@@ -44,7 +44,6 @@ func (s *Server) handleCommands(w http.ResponseWriter, rq *request) error {
 		// (NFR-22); ошибка protobuf его и не содержит.
 		return fmt.Errorf("%w: %v", push.ErrWrongRequestData, err)
 	}
-	s.countBatch(batch)
 
 	plan, err := s.core.Prepare(push.PublishRequest{
 		Tenant: rq.tenant,
@@ -89,9 +88,8 @@ func answer(w http.ResponseWriter, rq *request, plan *push.Plan) error {
 	if err != nil {
 		return err
 	}
-	// Кадр уходит даже пустым: раз план объявил ответ, клиент ждёт тело именно
-	// этой формы. Пустой ResponseBatch отдаёт, например, шов serverStats — сам
-	// источник статистики приходит в шаге 12.
+	// Раз план объявил ответ, клиент ждёт тело именно этой формы — кадр
+	// ResponseBatch, а не подтверждение приёма.
 	writeFrame(w, data)
 	return nil
 }

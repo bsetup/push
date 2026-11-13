@@ -21,15 +21,16 @@ import (
 
 // bitrixEnvConfig разбирает поставляемый пресет так же, как это сделает
 // `bsetup-pushd serve -config bitrix-env.toml`. Ключ подписи в файле пуст
-// намеренно — bitrix-env отдаёт его переменной окружения (docs/configuration.md
-// §8), поэтому окружение здесь подставляется явно, а не читается из процесса.
+// намеренно — его задаёт переменная окружения BSPUSH_SECURITY_KEY
+// (docs/configuration.md §6), поэтому окружение здесь подставляется явно, а не
+// читается из процесса.
 func bitrixEnvConfig(t *testing.T) config.Config {
 	t.Helper()
 	src, err := os.ReadFile(filepath.Join("..", "..", "configs", "bitrix-env.toml"))
 	require.NoErrorf(t, err, "пресет bitrix-env обязан входить в поставку (FR-46)")
 
 	cfg, _, err := config.Parse(src, func(name string) (string, bool) {
-		if name == "BX_PUSH_SECURITY_KEY" {
+		if name == "BSPUSH_SECURITY_KEY" {
 			return "ключ подписи портала", true
 		}
 		return "", false
@@ -50,7 +51,7 @@ func TestBitrixEnvPresetDeclaresEightListeners(t *testing.T) {
 	}
 
 	sub := []string{config.RouteSub}
-	pub := []string{config.RoutePub, config.RouteRest, config.RouteStat}
+	pub := []string{config.RoutePub, config.RouteRest}
 	assert.Equalf(t, map[string][]string{
 		"127.0.0.1:8010": sub, "127.0.0.1:8011": sub, "127.0.0.1:8012": sub,
 		"127.0.0.1:8013": sub, "127.0.0.1:8014": sub, "127.0.0.1:8015": sub,
@@ -58,8 +59,8 @@ func TestBitrixEnvPresetDeclaresEightListeners(t *testing.T) {
 	}, got, "топология портов пресета bitrix-env принадлежит контракту развёртывания")
 }
 
-// Тот же пресет, поднятый по-настоящему: на sub-слушателях недоступны pub, rest
-// и stat, а на pub-слушателях — sub (FR-46). Адреса подменяются свободными
+// Тот же пресет, поднятый по-настоящему: на sub-слушателях недоступны pub и
+// rest, а на pub-слушателях — sub (FR-46). Адреса подменяются свободными
 // портами: занимать 8010–9011 на машине разработчика тест не вправе, а
 // проверяемое свойство — набор маршрутов на слушателе, а не номер порта.
 func TestRunServesBitrixEnvRoutesPerListener(t *testing.T) {
@@ -88,7 +89,6 @@ func TestRunServesBitrixEnvRoutesPerListener(t *testing.T) {
 				{"/bitrix/subws/", config.RouteSub, http.MethodGet},
 				{"/bitrix/pub/", config.RoutePub, http.MethodGet},
 				{"/bitrix/rest/", config.RouteRest, http.MethodPost},
-				{"/server-stat/", config.RouteStat, http.MethodGet},
 			} {
 				code := probe(t, p.method, "http://"+address+p.path)
 				if contains(routes, p.route) {

@@ -109,7 +109,7 @@ func TestBitrixEnvPresetWithAddressFromEnvironmentBinds(t *testing.T) {
 	for i, a := range addresses {
 		routes := "sub"
 		if i >= 6 {
-			routes = "pub, rest, stat"
+			routes = "pub, rest"
 		}
 		assert.Containsf(t, out.String(), fmt.Sprintf("listener[%d]: %s — %s\n", i, a, routes),
 			"адрес listener[%d] — из окружения: %q", i, out.String())
@@ -151,16 +151,16 @@ func freeAddresses(t *testing.T, n int) []string {
 	return out
 }
 
-// isolateEnvironment снимает на время теста все переменные BSPUSH_ и
-// BX_PUSH_SECURITY_KEY окружения разработчика (BSPUSH_LOAD_* нагрузочного
-// сценария и прочие): тест, утверждающий «предупреждений нет», иначе зависел
-// бы от shell, в котором его запустили. t.Setenv запоминает значение и вернёт
-// его на t.Cleanup, а снимает переменную os.Unsetenv.
+// isolateEnvironment снимает на время теста все переменные BSPUSH_ окружения
+// разработчика (BSPUSH_LOAD_* нагрузочного сценария и прочие): тест,
+// утверждающий «предупреждений нет», иначе зависел бы от shell, в котором его
+// запустили. t.Setenv запоминает значение и вернёт его на t.Cleanup, а снимает
+// переменную os.Unsetenv.
 func isolateEnvironment(t *testing.T) {
 	t.Helper()
 	for _, kv := range os.Environ() {
 		name, value, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(name, "BSPUSH_") || name == "BX_PUSH_SECURITY_KEY" {
+		if strings.HasPrefix(name, "BSPUSH_") {
 			t.Setenv(name, value)
 			require.NoErrorf(t, os.Unsetenv(name), "снять переменную %s", name)
 		}

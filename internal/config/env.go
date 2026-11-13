@@ -14,10 +14,6 @@ func envName(path ...string) string {
 	return envPrefix + strings.ToUpper(strings.Join(path, "_"))
 }
 
-// bxSecurityKeyEnv — алиас ключа подписи, который выставляет bitrix-env. Он
-// перекрывает файл, но проигрывает общему BSPUSH_SECURITY_KEY (ADR-0014).
-const bxSecurityKeyEnv = "BX_PUSH_SECURITY_KEY"
-
 // binding связывает переменную окружения с присваиванием в конфигурацию.
 type binding struct {
 	name string
@@ -84,12 +80,6 @@ func list(dst *[]string) func(string) error {
 // означал бы, например, нулевой лимит размера тела. Лимиты арендаторов здесь
 // не трогаются: их собирает наследование уже после общих (inherit.go).
 func applyEnv(cfg *Config, getenv func(string) (string, bool)) error {
-	// Алиас bitrix-env лежит между файлом и BSPUSH_-слоем, поэтому
-	// применяется до общего списка привязок.
-	if v, ok := getenv(bxSecurityKeyEnv); ok {
-		cfg.Security.Key = v
-	}
-
 	for _, b := range bindings(cfg) {
 		v, ok := getenv(b.name)
 		if !ok {
@@ -118,7 +108,6 @@ func bindings(c *Config) []binding {
 		{envName("paths", "subws"), str(&c.Paths.SubWS)},
 		{envName("paths", "pub"), str(&c.Paths.Pub)},
 		{envName("paths", "rest"), str(&c.Paths.Rest)},
-		{envName("paths", "stat"), str(&c.Paths.Stat)},
 
 		{envName("security", "key"), str(&c.Security.Key)},
 		{envName("security", "algo"), str(&c.Security.Algo)},

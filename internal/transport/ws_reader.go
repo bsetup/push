@@ -94,7 +94,6 @@ func (w *wsSession) command(ctx context.Context, data []byte) bool {
 		w.fail(fmt.Errorf("%w: %v", push.ErrWrongRequestData, err))
 		return false
 	}
-	w.srv.countBatch(batch)
 
 	plan, err := w.srv.core.Prepare(push.PublishRequest{
 		Tenant: w.rq.tenant,

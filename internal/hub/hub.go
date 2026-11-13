@@ -118,8 +118,8 @@ func New(o Options) *Hub {
 func (h *Hub) BufferBytes() int64 { return h.bufferBytes }
 
 // Channels — число каналов, у которых есть локальные подписчики. Считаются
-// каналы, а не соединения: это поле channels записи /server-stat/
-// (docs/compatibility.md §9.2), у оригинала — размер карты connections.
+// каналы, а не соединения: это поле channels записи процесса в реестре
+// (inspect -processes), у оригинала — размер карты connections.
 // Псевдонимы не в счёт: публичный канал самостоятельной сущностью не является.
 func (h *Hub) Channels() int {
 	total := 0

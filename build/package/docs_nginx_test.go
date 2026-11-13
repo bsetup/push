@@ -46,9 +46,10 @@ var (
 // их быстрая сверка без контейнера, чтобы правка документа не ждала CI.
 // Каждый проксирующий location выставляет X-Forwarded-For (аудит П3-03),
 // prefix-location передаёт путь в proxy_pass — nginx отдаёт серверу
-// нормализованный путь (ADR-0033), /server-stat/ есть только во внутреннем
-// блоке (П3-04), а client_max_body_size на pub и rest больше max_payload в
-// 1 МиБ — лишнее отвергает сервер, а не nginx (П6-16).
+// нормализованный путь (ADR-0033), /server-stat/ не проксирует ни один блок —
+// маршрута у сервера нет (ADR-0064; до него — только внутренний блок, П3-04),
+// а client_max_body_size на pub и rest больше max_payload в 1 МиБ — лишнее
+// отвергает сервер, а не nginx (П6-16).
 func TestDeploymentNginxBlocksKeepTheTrustBoundary(t *testing.T) {
 	const internal = "# внутренний server-блок: только сеть web-узлов портала, наружу не публикуется"
 	blocks := nginxBlocks(t)
@@ -56,9 +57,7 @@ func TestDeploymentNginxBlocksKeepTheTrustBoundary(t *testing.T) {
 
 	var proxied int
 	for head, block := range blocks {
-		if head != internal {
-			assert.NotContainsf(t, block, "server-stat", "/server-stat/ — только во внутреннем блоке, а он есть в «%s»", head)
-		}
+		assert.NotContainsf(t, block, "server-stat", "маршрута /server-stat/ нет (ADR-0064), а блок «%s» его называет", head)
 		for _, loc := range locationRe.FindAllStringSubmatch(block, -1) {
 			pass := proxyPassRe.FindStringSubmatch(loc[2])
 			if pass == nil {
@@ -78,7 +77,7 @@ func TestDeploymentNginxBlocksKeepTheTrustBoundary(t *testing.T) {
 			}
 		}
 	}
-	assert.GreaterOrEqualf(t, proxied, 5, "проксирующих location найдено %d — разбор блоков сломался", proxied)
+	assert.GreaterOrEqualf(t, proxied, 4, "проксирующих location найдено %d — разбор блоков сломался", proxied)
 }
 
 // defaultMaxPayload — limits.max_payload по умолчанию (docs/configuration.md §5).

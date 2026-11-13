@@ -35,11 +35,10 @@ func binaryMode(q url.Values) bool {
 // маршрута (FR-08) здесь же: обработчики шагов 7 и 8 берут её отсюда, а не
 // решают заново.
 type spec struct {
-	name       string
-	trust      push.Trust
-	class      push.RateClass
-	limited    bool
-	needTenant bool
+	name    string
+	trust   push.Trust
+	class   push.RateClass
+	limited bool
 
 	// exposeCursor — ответы маршрута несут Access-Control-Expose-Headers:
 	// Last-Message-Id (docs/compatibility.md §2.3). Только у long-polling:
@@ -121,10 +120,10 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 			client: clientAddr(r, s.trusted), log: Logger(ctx), trust: sp.trust,
 		}
 
+		// Арендатор нужен каждому маршруту: его ключ проверяет подписи, его
+		// лимиты действуют (FR-43, FR-44). Отказ резолюции отложен (шаг 6).
 		var tenantErr error
-		if sp.needTenant {
-			rq.tenant, tenantErr = s.tenants.Resolve(ctx, rq.query.Get(paramClientID), r.Host)
-		}
+		rq.tenant, tenantErr = s.tenants.Resolve(ctx, rq.query.Get(paramClientID), r.Host)
 
 		if !s.checkPayload(w, rq) {
 			return

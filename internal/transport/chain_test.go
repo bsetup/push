@@ -18,7 +18,7 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// routeProbes — по одному запросу на каждый из четырёх HTTP-маршрутов. Метод
+// routeProbes — по одному запросу на каждый из трёх HTTP-маршрутов. Метод
 // значим: он входит в ключ роутера, и чужой метод даёт 404 вместо маршрута
 // (docs/compatibility.md §1.1).
 func routeProbes() []struct{ Route, Path, Method string } {
@@ -26,7 +26,6 @@ func routeProbes() []struct{ Route, Path, Method string } {
 		{config.RouteSub, "/bitrix/sub/", http.MethodGet},
 		{config.RoutePub, "/bitrix/pub/", http.MethodGet},
 		{config.RouteRest, "/bitrix/rest/", http.MethodPost},
-		{config.RouteStat, "/server-stat/", http.MethodGet},
 	}
 }
 
@@ -190,7 +189,7 @@ func TestFailMapsMaxBytesErrorTo413(t *testing.T) {
 
 // --- протокол v5 (FR-48, ADR-0011) ---
 
-// Признаки пятой версии протокола отвергаются кодом 4001 на каждом из четырёх
+// Признаки пятой версии протокола отвергаются кодом 4001 на каждом из трёх
 // HTTP-маршрутов, с записью в логе и не доходя до ядра.
 func TestProtocolV5MarkersRejectedOnEveryRoute(t *testing.T) {
 	for _, marker := range []string{"token=test", "jsonRpc=true"} {
@@ -353,9 +352,6 @@ func TestTenantResolvedByHostHeader(t *testing.T) {
 	assert.NotEqualf(t, "4025: Client Id is required.", body(t, resp),
 		"арендатор обязан определяться по Host, когда clientId не передан")
 }
-
-// Отсутствие требования арендатора у маршрута /server-stat/ проверяется там
-// же, где сам маршрут, — TestStatRouteDoesNotRequireTenant в handler_stat_test.go.
 
 // --- частота запросов (FR-36, ADR-0018) ---
 

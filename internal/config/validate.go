@@ -83,7 +83,6 @@ func (c Config) checkPaths(add reporter) {
 		{"paths.subws", c.Paths.SubWS},
 		{"paths.pub", c.Paths.Pub},
 		{"paths.rest", c.Paths.Rest},
-		{"paths.stat", c.Paths.Stat},
 	}
 	for i, p := range paths {
 		if p.path == "" {
@@ -112,7 +111,8 @@ func (c Config) checkClusterCombination(add reporter) {
 		add("режим cluster с bus.driver = \"local\": публикация с одного узла не достигнет подписчиков на других (FR-37)")
 	}
 	if c.Presence.Name == DriverMemory {
-		add("режим cluster с presence.driver = \"memory\": /server-stat/ и channelStats увидят только свой процесс")
+		add("режим cluster с presence.driver = \"memory\": channelStats и восстановление шины увидят " +
+			"только свой процесс, а inspect -processes со стороны — ни одного")
 	}
 	if c.Presence.Name == DriverSQL && fileDSN(c.Presence.DSN) {
 		// Адрес печатается без пароля: отказ валидатора уходит в journald

@@ -26,7 +26,6 @@ func TestListenerServesOnlyItsOwnRoutes(t *testing.T) {
 	rest := []probe{
 		{"/bitrix/pub/", http.MethodGet},
 		{"/bitrix/rest/", http.MethodPost},
-		{"/server-stat/", http.MethodGet},
 	}
 
 	tests := []struct {
@@ -37,8 +36,8 @@ func TestListenerServesOnlyItsOwnRoutes(t *testing.T) {
 	}{
 		{name: "только подписка", routes: []string{config.RouteSub}, served: sub, absent: rest},
 		{
-			name:   "публикация, rest и статистика",
-			routes: []string{config.RoutePub, config.RouteRest, config.RouteStat},
+			name:   "публикация и rest",
+			routes: []string{config.RoutePub, config.RouteRest},
 			served: rest,
 			absent: sub,
 		},
@@ -89,8 +88,6 @@ func TestRoutesMatchMethodTogetherWithPath(t *testing.T) {
 		{http.MethodOptions, "/bitrix/pub/", "404"},
 		{http.MethodPost, "/bitrix/rest/", "обслуживается"},
 		{http.MethodGet, "/bitrix/rest/", "404"},
-		{http.MethodGet, "/server-stat/", "обслуживается"},
-		{http.MethodPost, "/server-stat/", "404"},
 	}
 
 	for _, tt := range tests {
@@ -122,6 +119,25 @@ func TestNotFoundCarriesPlainTextAndCORS(t *testing.T) {
 	assert.Emptyf(t, body(t, resp), "тело 404 пустое")
 }
 
+// Маршрута /server-stat/ нет, как /register-client/ и /systemctl/: на слушателе
+// со всеми маршрутами любой метод получает 404 роутера с пустым телом
+// (ADR-0064, docs/compatibility.md §1.3).
+func TestServerStatIsNotRouted(t *testing.T) {
+	h := newFullHarness(t)
+
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		t.Run(method, func(t *testing.T) {
+			r := get(t, "/server-stat/")
+			r.Method = method
+
+			resp := h.do(r)
+
+			assert.Equalf(t, http.StatusNotFound, resp.StatusCode, "%s /server-stat/ обязан отвечать 404 роутера", method)
+			assert.Emptyf(t, body(t, resp), "тело 404 пустое")
+		})
+	}
+}
+
 // HTTP-маршруты сопоставляются по префиксу вместе с query-строкой, поэтому и
 // суффикс пути, и параметры запроса маршрут не ломают (FR-15, §1.2).
 func TestHTTPRoutesMatchByPrefix(t *testing.T) {
@@ -131,7 +147,7 @@ func TestHTTPRoutesMatchByPrefix(t *testing.T) {
 		"/bitrix/sub/?CHANNEL_ID=" + channelID(t, chanPrivate),
 		"/bitrix/sub/extra-suffix",
 		"/bitrix/subws/extra-suffix",
-		"/server-stat/?x=1",
+		"/bitrix/pub/?x=1",
 	} {
 		t.Run(path, func(t *testing.T) {
 			assert.NotEqualf(t, http.StatusNotFound, status(t, h.do(get(t, path))),

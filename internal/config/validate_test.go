@@ -91,6 +91,18 @@ func TestValidateRejects(t *testing.T) {
 			want: "subs",
 		},
 		{
+			// Маршрута /server-stat/ нет (ADR-0064): конфигурация, где он
+			// остался, отвергается при старте, а не теряет его молча.
+			name: "снятый маршрут stat у слушателя",
+			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"pub\",\"stat\"]\n",
+			want: `маршрут "stat" не поддерживается`,
+		},
+		{
+			name: "снятый ключ stat в [paths]",
+			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[paths]\nstat=\"/server-stat/\"\n",
+			want: "неизвестные ключи в конфигурации: paths",
+		},
+		{
 			name: "два слушателя на одном адресе",
 			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"sub\"]\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"pub\"]\n",
 			want: "127.0.0.1:1",
@@ -444,7 +456,7 @@ func mustRead(t *testing.T, path string) []byte {
 
 // Пресет bitrix-env встаёт под существующие upstream'ы nginx, поэтому его
 // топология — часть контракта поставки (FR-46): шесть sub-портов 8010–8015 и
-// два pub+rest+stat-порта 9010–9011, как у push-server-multi с ID_SUB=5 и
+// два pub+rest-порта 9010–9011, как у push-server-multi с ID_SUB=5 и
 // ID_PUB=1 (П2-02), все на одном адресе — WS_HOST оригинала, по умолчанию
 // 127.0.0.1. Порядок слушателей — тоже контракт: по индексу их адреса
 // переопределяет /etc/default/bsetup-pushd.
@@ -465,8 +477,8 @@ func TestBitrixEnvPresetTopology(t *testing.T) {
 		{"127.0.0.1:8013", []string{"sub"}},
 		{"127.0.0.1:8014", []string{"sub"}},
 		{"127.0.0.1:8015", []string{"sub"}},
-		{"127.0.0.1:9010", []string{"pub", "rest", "stat"}},
-		{"127.0.0.1:9011", []string{"pub", "rest", "stat"}},
+		{"127.0.0.1:9010", []string{"pub", "rest"}},
+		{"127.0.0.1:9011", []string{"pub", "rest"}},
 	}
 	for i, w := range want {
 		assert.Equalf(t, w.address, cfg.Listeners[i].Address, "адрес listener[%d]", i)

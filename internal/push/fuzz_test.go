@@ -141,10 +141,6 @@ func FuzzPrepare(f *testing.F) {
 						t.Fatalf("недоверенному пропущен channelStats с приватным или неподписанным каналом")
 					}
 				}
-			case *pb.Request_ServerStats:
-				if trust == Untrusted {
-					t.Fatalf("недоверенному пропущен serverStats")
-				}
 			default:
 				t.Fatalf("пропущена команда %T", c)
 			}

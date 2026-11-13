@@ -16,7 +16,8 @@ expect() { if [ "$(code "$3")" = "$2" ]; then ok "$1 → $2"; else fail "$1: к�
 
 # vectors — smoke.py и binary_mode.py стенда оригинала через nginx: их имена
 # (nginx:8895, push-sub:8010) и ключ (/cfg/sub-8010.json) — те же, что на
-# стенде оригинала. Скрипты не правлены.
+# стенде оригинала. Скрипты не правлены, кроме вектора 1 smoke.py:
+# маршрута /server-stat/ нет, и он ждёт 404 роутера (ADR-0064).
 vectors() {
   local name out
   for name in smoke binary_mode; do
@@ -61,14 +62,27 @@ bypass() {
     "test \"\$(curl -s -m 3 -o /dev/null -w '%{http_code}' 'http://nginx/bitrix/sub/?CHANNEL_ID=$priv.$sig&mid=00000000000000000000000000')\" = 000"
 }
 
+# unrouted <что> <ответ call> — 404 роутера самого сервера: с его CORS-заголовком
+# и пустым телом (у 404 nginx CORS нет, а тело своё) — nginx запрос проксировал,
+# а маршрута у сервера нет.
+unrouted() {
+  local what=$1 out=$2
+  if [ "$(code "$out")" = 404 ] && grep -qi '^Access-Control-Allow-Origin: \*' <<<"$out" && [ -z "$(body "$out")" ]; then
+    ok "$what → 404 роутера сервера"
+  else
+    fail "$what: не 404 роутера сервера — код $(code "$out"), тело «$(body "$out" | head -c 80)»"
+  fi
+}
+
 # mobile — мобильные порты 8893/8894: подписка доходит (её гоняет трафик),
-# остальное — 403; /server-stat/ — только во внутреннем 8895.
+# остальное — 403. /server-stat/ роль проксирует только во внутреннем 8895, и
+# там его встречает 404 роутера: маршрута у сервера нет (ADR-0064).
 mobile() {
   expect "GET :8893/ — остальное запрещено" 403 "$(call GET http://nginx:8893/)"
   expect "GET :8893/server-stat/" 403 "$(call GET http://nginx:8893/server-stat/)"
   expect "GET :8894/bitrix/pub/ (TLS)" 403 "$(call GET https://nginx:8894/bitrix/pub/)"
   expect "GET /server-stat/ на домене портала" 404 "$(call GET http://nginx/server-stat/)"
-  expect "GET :8895/server-stat/" 200 "$(call GET http://nginx:8895/server-stat/)"
+  unrouted "GET :8895/server-stat/" "$(call GET http://nginx:8895/server-stat/)"
 }
 
 # traffic — клиенты pull.js под публикациями PHP-формой; под ними — мягкая
@@ -88,9 +102,12 @@ mobile() {
 # и действует умолчание директивы server модуля ngx_http_upstream_module:
 # max_fails=1, fail_timeout=10s. Задаст роль их явно — менять здесь.
 nginx_fail_timeout=10
+# Проба — статистика присутствия приватного канала на доверенном /bitrix/pub/
+# через 8895: тот же upstream nodejs_pub, и 200 отдаёт только сам сервер.
+probe_channel=ee000000000000000000000000000095
 reopened() {
   local t0=$SECONDS
-  eventually 60 client 'curl -sf -m 2 -o /dev/null http://nginx:8895/server-stat/' ||
+  eventually 60 client "curl -sf -m 2 -o /dev/null 'http://nginx:8895/bitrix/pub/?CHANNEL_ID=$probe_channel'" ||
     fail "$1: nginx не пропускает к серверу через минуту после /readyz"
   echo "     $1: nginx пропустил пробу через $((SECONDS - t0)) с после /readyz; окно — ещё fail_timeout ${nginx_fail_timeout} с"
   sleep "$nginx_fail_timeout"

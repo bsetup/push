@@ -3,7 +3,7 @@
 # Топология портов эталонного окружения bitrix-env (push-server-multi с
 # /etc/sysconfig/push-server-multi: BASE_SUB=801, ID_SUB=5, BASE_PUB=901,
 # ID_PUB=1): шесть sub-портов 8010–8015 для подписчиков (браузер, через nginx,
-# upstream nodejs_sub) и два pub+rest+stat-порта 9010–9011 для PHP-бэкенда
+# upstream nodejs_sub) и два pub+rest-порта 9010–9011 для PHP-бэкенда
 # портала (upstream nodejs_pub). У оригинала это восемь процессов Node, здесь —
 # один процесс с восемью слушателями: mode = "standalone", bitrix-env
 # разворачивается на одной машине без внешних зависимостей. См.
@@ -19,10 +19,11 @@
 # заготовлены строки). Порядок слушателей ниже — часть этого контракта:
 # 0–5 — sub 8010–8015, 6–7 — pub 9010–9011.
 #
-# Ключ подписи в файле не хранится: bitrix-env выставляет переменную
-# окружения BX_PUSH_SECURITY_KEY при установке портала — значение совпадает
-# с pull.value.signature_key из .settings.php (см. docs/configuration.md,
-# §8). Этого достаточно для единственного неявного арендатора `default`.
+# Ключ подписи в файле не хранится: его задаёт переменная окружения
+# BSPUSH_SECURITY_KEY в /etc/default/bsetup-pushd — значение SECURITY_KEY из
+# /etc/sysconfig/push-server-multi, оно же pull.value.signature_key из
+# .settings.php (см. docs/configuration.md, §8). Этого достаточно для
+# единственного неявного арендатора `default`.
 #
 # Запуск: bsetup-pushd serve -config bitrix-env.toml
 
@@ -63,21 +64,20 @@ routes = ["sub"]
 
 [[listener]]
 address = "127.0.0.1:9010"
-routes = ["pub", "rest", "stat"]
+routes = ["pub", "rest"]
 
 [[listener]]
 address = "127.0.0.1:9011"
-routes = ["pub", "rest", "stat"]
+routes = ["pub", "rest"]
 
 [paths]
 sub   = "/bitrix/sub/"
 subws = "/bitrix/subws/"
 pub   = "/bitrix/pub/"
 rest  = "/bitrix/rest/"
-stat  = "/server-stat/"
 
 [security]
-key = "" # см. BX_PUSH_SECURITY_KEY выше — конфигурация без него не стартует
+key = "" # см. BSPUSH_SECURITY_KEY выше — конфигурация без него не стартует
 algo = "sha1"
 trusted_proxies = ["127.0.0.1/32"]
 test_key = ""

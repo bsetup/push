@@ -69,7 +69,7 @@ bsetup-pushd установлен, но не запущен.
 способов и включите сервис:
 
   1) security.key в /etc/bsetup-pushd/config.toml
-  2) BSPUSH_SECURITY_KEY (или BX_PUSH_SECURITY_KEY) в /etc/default/bsetup-pushd
+  2) BSPUSH_SECURITY_KEY в /etc/default/bsetup-pushd
 
   проверка без запуска — с окружением и пользователем юнита:
     systemd-run --pipe --wait --quiet -p User=bsetup-pushd \

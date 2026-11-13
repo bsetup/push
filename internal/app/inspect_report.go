@@ -146,9 +146,10 @@ func (o InspectOptions) printPresence(ctx context.Context, pr presence, t inspec
 	return nil
 }
 
-// printProcesses — тот же список, что отдаёт GET /server-stat/, но с локальной
-// машины. Порядок задаётся uid, а не драйвером: у реестра в памяти он идёт от
-// обхода карты, и вывод двух запусков подряд иначе не сравнить.
+// printProcesses — реестр процессов, тот же, по которому ядро решает судьбу
+// соединений после разрыва шины (ADR-0044). Порядок задаётся uid, а не
+// драйвером: у реестра в памяти он идёт от обхода карты, и вывод двух
+// запусков подряд иначе не сравнить.
 func (o InspectOptions) printProcesses(ctx context.Context, pr presence) error {
 	list, err := pr.Processes(ctx)
 	if err != nil {

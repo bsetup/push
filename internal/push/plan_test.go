@@ -47,8 +47,8 @@ func TestPrepareTouchesNoPort(t *testing.T) {
 		"публикация доверенного":   {trust: Trusted, batch: batch(trustedPublish(t))},
 		"публикация недоверенного": {trust: Untrusted, batch: batch(untrustedPublish(t))},
 		"статистика каналов":       {trust: Trusted, batch: batch(trustedStats(t))},
-		"статистика процессов":     {trust: Trusted, batch: batch(serverStats())},
-		"смешанный батч":           {trust: Trusted, batch: batch(trustedPublish(t), trustedStats(t), serverStats())},
+		"смешанный батч":           {trust: Trusted, batch: batch(trustedPublish(t), trustedStats(t))},
+		"отказ serverStats":        {trust: Trusted, batch: batch(trustedPublish(t), serverStats())},
 		"отказ модели доверия": {
 			trust: Untrusted,
 			batch: batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate)))),
@@ -71,7 +71,7 @@ func TestPrepareTouchesNoPort(t *testing.T) {
 }
 
 // Есть ли по батчу чем ответить — свойство состава команд, а не результата
-// исполнения: ответ имеют channelStats и serverStats, публикация — нет
+// исполнения: ответ имеет channelStats, публикация — нет
 // (docs/compatibility.md §1.4).
 func TestPlanKnowsWhetherBatchHasAnswer(t *testing.T) {
 	tests := map[string]struct {
@@ -81,7 +81,6 @@ func TestPlanKnowsWhetherBatchHasAnswer(t *testing.T) {
 		"только публикация":       {batch: batch(trustedPublish(t)), want: false},
 		"две публикации":          {batch: batch(trustedPublish(t), trustedPublish(t)), want: false},
 		"статистика каналов":      {batch: batch(trustedStats(t)), want: true},
-		"статистика процессов":    {batch: batch(serverStats()), want: true},
 		"публикация и статистика": {batch: batch(trustedPublish(t), trustedStats(t)), want: true},
 	}
 

@@ -23,25 +23,23 @@ max_buffer_bytes = 1048576
 shutdown_delay = "5s"
 shutdown_timeout = "30s"
 
-# Наружу слушает только подписка — её открывает браузер. Публикация, rest и
-# статистика — на loopback: /bitrix/pub/ доверенный и не спрашивает подписи,
-# защищает его только сеть (NFR-21), а nginx на этой же машине до loopback
-# достаёт. Та же пара — конфигурация по умолчанию, если [[listener]] в файле
-# не задан вовсе.
+# Наружу слушает только подписка — её открывает браузер. Публикация и rest —
+# на loopback: /bitrix/pub/ доверенный и не спрашивает подписи, защищает его
+# только сеть (NFR-21), а nginx на этой же машине до loopback достаёт. Та же
+# пара — конфигурация по умолчанию, если [[listener]] в файле не задан вовсе.
 [[listener]]
 address = "0.0.0.0:8080"
 routes = ["sub"]
 
 [[listener]]
 address = "127.0.0.1:9010"
-routes = ["pub", "rest", "stat"]
+routes = ["pub", "rest"]
 
 [paths]
 sub   = "/bitrix/sub/"
 subws = "/bitrix/subws/"
 pub   = "/bitrix/pub/"
 rest  = "/bitrix/rest/"
-stat  = "/server-stat/"
 
 [security]
 # Обязателен, если ниже не задано ни одного [[tenant]] — иначе отказ при

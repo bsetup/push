@@ -135,7 +135,7 @@ cert_file = %q
 key_file = %q
 [[listener]]
 address = "127.0.0.1:19010"
-routes = ["pub", "rest", "stat"]
+routes = ["pub", "rest"]
 [observability]
 address = "127.0.0.1:19090"
 `, cert, key))
@@ -146,7 +146,7 @@ address = "127.0.0.1:19090"
 
 	require.Zerof(t, code, "config обязан проходить, stderr: %q", errOut.String())
 	assert.Containsf(t, out.String(), "listener[0]: 127.0.0.1:18080 — sub, TLS\n", "слушатель с TLS: %q", out.String())
-	assert.Containsf(t, out.String(), "listener[1]: 127.0.0.1:19011 — pub, rest, stat\n",
+	assert.Containsf(t, out.String(), "listener[1]: 127.0.0.1:19011 — pub, rest\n",
 		"адрес слушателя — из окружения, а не из файла: %q", out.String())
 	assert.Containsf(t, out.String(), "observability: 127.0.0.1:19090\n", "служебный слушатель: %q", out.String())
 

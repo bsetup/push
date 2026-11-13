@@ -152,7 +152,7 @@ func TestUpgradeTokenIsFoundAnywhereInConnection(t *testing.T) {
 // таком сервере нет обработчика события upgrade, и Node обслуживает запрос
 // как обычный (server.js:56-99) — по префиксу маршрута.
 func TestUpgradeOnListenerWithoutSubIsServedAsPlainRequest(t *testing.T) {
-	h := newHarness(t, []string{config.RoutePub, config.RouteRest, config.RouteStat})
+	h := newHarness(t, []string{config.RoutePub, config.RouteRest})
 
 	got := exchange(
 		t,

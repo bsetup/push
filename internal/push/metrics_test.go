@@ -151,7 +151,7 @@ func TestSuccessfulPublishIsCountedWithItsDeliveries(t *testing.T) {
 	assert.Equalf(t, []string{PublishOK}, published, "успешная публикация считается ровно один раз")
 	assert.Equalf(t, []int{2}, delivered, "доставки считаются по числу соединений, получивших сообщение")
 	assert.Equalf(t, []string{testTenant(t).ID, testTenant(t).ID}, spy.publishTenants(),
-		"публикация и доставки считаются под арендатором: разбивку по порталам даёт метрика, а не /server-stat/ (ADR-0026)")
+		"публикация и доставки считаются под арендатором: разбивку по порталам даёт только метрика (ADR-0064)")
 }
 
 // Отказ фиксации — отказ, который публикация возвращает вызывающему коду:

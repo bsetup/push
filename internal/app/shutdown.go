@@ -152,7 +152,7 @@ func (s stopper) finish(deadline time.Time) {
 	if s.retire != nil {
 		ctx, cancel := stepContext(deadline)
 		if err := s.retire(ctx); err != nil {
-			// Запись не снята — процесс исчезнет из /server-stat/ по сроку
+			// Запись не снята — процесс исчезнет из реестра процессов по сроку
 			// online_ttl + online_delta, как после kill -9 (FR-40).
 			s.log.Error("запись процесса не снята из реестра присутствия", slog.Any("error", err))
 		}

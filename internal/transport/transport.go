@@ -61,8 +61,7 @@ type Options struct {
 	// X-Forwarded-For можно верить при определении адреса клиента (NFR-20).
 	TrustedProxies []string
 
-	// Counters — счётчики процесса. Транспорт ведёт две их части: живые
-	// соединения по транспортам и суточные запросы по имени команды.
+	// Counters — счётчики процесса: живые соединения по транспортам.
 	Counters Counters
 
 	// Metrics — эксплуатационные ряды: те же соединения, отказы резолюции
@@ -203,33 +202,25 @@ func New(o Options) (*Server, error) {
 	return s, nil
 }
 
-// Свойства маршрутов: доверенность (FR-08), класс ограничителя частоты
-// (ADR-0018) и то, нужен ли маршруту арендатор.
-//
-// Маршрут stat арендатора не требует: запись /server-stat/ описывает процесс, а
-// не портал (docs/compatibility.md §9.2), и требовать на нём clientId в
-// мультиарендной установке значило бы отвечать 4025 на диагностический запрос.
-// Ограничителя частоты у него по той же причине нет — классов ровно два, и оба
-// заданы поарендно (docs/configuration.md §5).
+// Свойства маршрутов: доверенность (FR-08) и класс ограничителя частоты
+// (ADR-0018). Арендатор нужен каждому маршруту — его обвязка определяет до
+// обработчика (route).
 var (
 	specSub = spec{
 		name:         config.RouteSub,
 		trust:        push.Untrusted,
 		class:        push.RateSub,
 		limited:      true,
-		needTenant:   true,
 		exposeCursor: true,
 	}
 	specWS = spec{
-		name:       config.RouteSub + "/websocket",
-		trust:      push.Untrusted,
-		class:      push.RateSub,
-		limited:    true,
-		needTenant: true,
+		name:    config.RouteSub + "/websocket",
+		trust:   push.Untrusted,
+		class:   push.RateSub,
+		limited: true,
 	}
-	specPub  = spec{name: config.RoutePub, trust: push.Trusted, class: push.RatePub, limited: true, needTenant: true}
-	specRest = spec{name: config.RouteRest, trust: push.Untrusted, class: push.RateSub, limited: true, needTenant: true}
-	specStat = spec{name: config.RouteStat, trust: push.Trusted}
+	specPub  = spec{name: config.RoutePub, trust: push.Trusted, class: push.RatePub, limited: true}
+	specRest = spec{name: config.RouteRest, trust: push.Untrusted, class: push.RateSub, limited: true}
 )
 
 // Handler собирает обработчик одного слушателя по его набору маршрутов.
@@ -259,8 +250,6 @@ func (s *Server) Handler(routes []string) (http.Handler, error) {
 			rt.add(s.paths.Pub, s.route(specPub, s.handleChannelStats), http.MethodGet)
 		case config.RouteRest:
 			rt.add(s.paths.Rest, s.route(specRest, s.handleCommands), http.MethodPost)
-		case config.RouteStat:
-			rt.add(s.paths.Stat, s.route(specStat, s.handleServerStats), http.MethodGet)
 		default:
 			return nil, fmt.Errorf("маршрут %q не поддерживается", name)
 		}

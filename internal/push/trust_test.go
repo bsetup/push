@@ -1,7 +1,6 @@
 package push
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,10 +11,11 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Доверие — свойство маршрута, а не сети (FR-08): /pub/ и /server-stat/
-// доверенные, /rest/ и кадры WebSocket — нет. Недоверенному доступны только
-// incomingMessages и channelStats (FR-09); registration не доступен никому —
-// обработчика этой команды у нас нет вовсе (docs/compatibility.md §7.3).
+// Доверие — свойство маршрута, а не сети (FR-08): /pub/ доверенный, /rest/ и
+// кадры WebSocket — нет. Недоверенному доступны только incomingMessages и
+// channelStats (FR-09); registration и serverStats не доступны никому —
+// обработчиков этих команд у нас нет вовсе (docs/compatibility.md §7.3,
+// ADR-0064).
 func TestCommandsAllowedBySourceTrust(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -27,7 +27,11 @@ func TestCommandsAllowedBySourceTrust(t *testing.T) {
 		{name: "публикация недоверенным", trust: Untrusted, request: untrustedPublish},
 		{name: "channelStats доверенным", trust: Trusted, request: trustedStats},
 		{name: "channelStats недоверенным", trust: Untrusted, request: untrustedStats},
-		{name: "serverStats доверенным", trust: Trusted, request: func(*testing.T) *pb.Request { return serverStats() }},
+		{
+			name: "serverStats доверенным", trust: Trusted,
+			request: func(*testing.T) *pb.Request { return serverStats() },
+			want:    protocol.CodeCommandNotAllowed,
+		},
 		{
 			name: "serverStats недоверенным", trust: Untrusted,
 			request: func(*testing.T) *pb.Request { return serverStats() },
@@ -47,7 +51,7 @@ func TestCommandsAllowedBySourceTrust(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			core := newCore(t, Options{ServerStats: func(context.Context) (string, error) { return "[]", nil }})
+			core := newCore(t, Options{})
 
 			_, err := core.Publish(t.Context(), request(t, tt.trust, batch(tt.request(t))))
 

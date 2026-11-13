@@ -148,3 +148,9 @@
 `TestConnectionRefusalsAreThinnedButEachIsCounted`, `TestParallelAdmissionNeverExceedsLimits`;
 проводка конфигурации — `internal/app.TestRunAppliesConnectionLimitFromConfig`; ключи —
 `internal/config/connections_test.go`.
+
+## Поправки
+
+**2026-11-12, решение заказчика.** `/server-stat/` из п. 2 решения больше нет
+([ADR-0064](0064-server-stat-not-implemented.md)): мест не занимают публикации и `/rest/`. Решение это
+не меняет.

@@ -72,21 +72,15 @@ def main():
     print(f"  publicId  = {pub}")
     print(f"  signature = {sig}")
 
-    print("\n=== 1. GET /server-stat/ — схема ответа ===")
+    # Единственная правка копии для стенда bsetup-pushd: маршрута /server-stat/
+    # у него нет (ADR-0064), и вектор 1 ждёт 404 роутера сервера вместо массива
+    # записей процессов оригинала. Проверок по-прежнему три — итог 22/22.
+    print("\n=== 1. GET /server-stat/ — маршрута нет, 404 роутера (bsetup-pushd, ADR-0064) ===")
     status, hdrs, body = request(f"{BASE}/server-stat/")
-    ok = status == 200
-    stats = None
-    try:
-        stats = json.loads(body)
-    except Exception:
-        ok = False
-    check("статус 200 и валидный JSON", ok, f"Content-Type: {hdrs.get('Content-Type')}")
-    if isinstance(stats, list) and stats:
-        check("ответ — массив записей процессов", True, json.dumps(stats[0], ensure_ascii=False))
-        check("есть поля pid/date/processUniqueId/limits/clusterMode",
-              all(k in stats[0] for k in ("pid", "date", "processUniqueId", "limits", "clusterMode")))
-    else:
-        check("ответ — массив записей процессов", False, body[:400])
+    check("статус 404", status == 404, f"код {status}, Content-Type: {hdrs.get('Content-Type')}")
+    check("тело пустое — ответил роутер сервера, а не nginx", body == b"", body[:400])
+    check("CORS-заголовок сервера", hdrs.get("Access-Control-Allow-Origin") == "*",
+          f"Access-Control-Allow-Origin: {hdrs.get('Access-Control-Allow-Origin')}")
 
     print("\n=== 2. Подписка с неверным каналом → 4010 ===")
     status, hdrs, body = request(f"{BASE}/bitrix/sub/?CHANNEL_ID=deadbeef")

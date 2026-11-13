@@ -55,7 +55,6 @@ func testPaths() config.Paths {
 		SubWS: "/bitrix/subws/",
 		Pub:   "/bitrix/pub/",
 		Rest:  "/bitrix/rest/",
-		Stat:  "/server-stat/",
 	}
 }
 
@@ -73,7 +72,7 @@ func testLimits() config.Limits {
 }
 
 func allRoutes() []string {
-	return []string{config.RouteSub, config.RoutePub, config.RouteRest, config.RouteStat}
+	return []string{config.RouteSub, config.RoutePub, config.RouteRest}
 }
 
 // harness — транспорт, собранный так же, как его собирает internal/app, плюс
@@ -104,11 +103,6 @@ type tuning struct {
 	// Presence — драйвер присутствия. Подменяется случаю, которому нужно
 	// увидеть сами вызовы Touch, а не их последствия.
 	Presence push.Presence
-
-	// ServerStats — источник статистики процессов. Сама сборка записи живёт в
-	// internal/stats и проверяется там: транспорту важно только то, что тело
-	// приходит от ядра (docs/compatibility.md §9.2).
-	ServerStats push.ServerStatsFunc
 
 	// Store — хранилище. Подменяется случаю про порядок операций: ему нужен
 	// инструментированный Commit, а остальным — обычный memory.
@@ -173,19 +167,18 @@ func newCore(o *tuning) *push.Core {
 		})
 	}
 	return push.New(push.Options{
-		Store:       store,
-		Bus:         memory.NewBus(),
-		Presence:    presence,
-		Hub:         hub.New(hub.Options{BufferBytes: o.BufferBytes, Logger: o.Logger}),
-		Origin:      "host-1-84213-9f2c7a1b",
-		Limits:      o.Limits,
-		ServerStats: o.ServerStats,
-		Logger:      o.Logger,
-		Now:         o.Now,
+		Store:    store,
+		Bus:      memory.NewBus(),
+		Presence: presence,
+		Hub:      hub.New(hub.Options{BufferBytes: o.BufferBytes, Logger: o.Logger}),
+		Origin:   "host-1-84213-9f2c7a1b",
+		Limits:   o.Limits,
+		Logger:   o.Logger,
+		Now:      o.Now,
 	})
 }
 
-// newFullHarness — слушатель со всеми четырьмя маршрутами, как в пресете
+// newFullHarness — слушатель со всеми тремя маршрутами, как в пресете
 // standalone.
 func newFullHarness(t testing.TB, tune ...func(*tuning)) *harness {
 	t.Helper()

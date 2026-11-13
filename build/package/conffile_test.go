@@ -76,13 +76,15 @@ func TestConffileResolvesToTheStandalonePreset(t *testing.T) {
 
 // Conffile не меняется между версиями (П10-03): изменённый в пакете conffile,
 // который администратор тоже правил, — вопрос dpkg на апгрейде, а без tty —
-// отказ установки. Суммы ниже — тот самый файл, что поставлен в 1.0.0; правка
-// любого из них — осознанное решение, и его последствие для апгрейда обязано
-// быть описано в заметках к выпуску (docs/deployment.md §4.2).
+// отказ установки. Суммы ниже — файлы, поставленные в 1.0.0, а config.toml и
+// default/bsetup-pushd — в редакции ADR-0065 (config.toml — ещё и ADR-0064:
+// в комментарии больше нет маршрута статистики); правка любого из них —
+// осознанное решение, и его последствие для апгрейда обязано быть описано в
+// заметках к выпуску (docs/deployment.md §4.2).
 func TestConffilesStayTheSameBetweenVersions(t *testing.T) {
 	frozen := map[string]string{
-		conffileSource:           "63bf4e5e3f6477afcec484c6577ac980816cae491b9c2ab959d07f6483763539",
-		"default/bsetup-pushd":   "99b023c98785ad0b74b5cae89e6bd2e7500c80ce8c6981ab442d63bef60916a9",
+		conffileSource:           "ccc81626e4b3adee0e41067f6263d5e03f5b519c7247a68660084ebd961afd26",
+		"default/bsetup-pushd":   "5ebad0ca46708411783dc00e99cc989a719bf2e8c214e6c607107d8073a52da3",
 		"logrotate/bsetup-pushd": "c693163f4ee280da98944c79b32d78ba243f2428e923227b9a431a3da89a2b88",
 	}
 

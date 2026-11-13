@@ -14,15 +14,18 @@
 #   2. nginx роли push-server bitrix-env (фикстура test/nginx/bitrix-env*.conf)
 #      с upstream'ами на hostname push-сервера, а не на 127.0.0.1;
 #   3. векторы smoke.py и binary_mode.py стенда оригинала через nginx —
-#      дословные копии (vectors/, sha256 ниже), имена стенда те же;
-#   4. обходы «..» к доверенной публикации, мобильные порты, /server-stat/;
+#      копии (vectors/, sha256 ниже), имена стенда те же;
+#   4. обходы «..» к доверенной публикации, мобильные порты, /server-stat/
+#      (маршрута нет — 404 роутера, ADR-0064);
 #   5. формы хита PHP (харнесс test/acceptance/bitrix php);
 #   6. клиенты pull.js под непрерывными публикациями PHP-формой (bitrix
 #      traffic), и под этим трафиком — мягкая остановка и старт, затем апгрейд
 #      пакета до new: ни одно принятое сообщение не потеряно, mid не идёт назад.
 #
-# Векторы: vectors/smoke.py sha256 0250b8eb…8d9b, vectors/binary_mode.py
-# f6eaf934…4d8b98 — копии скриптов стенда оригинала.
+# Векторы: vectors/smoke.py sha256 c2f236ad…eae207, vectors/binary_mode.py
+# f6eaf934…4d8b98 — копии скриптов стенда оригинала;
+# binary_mode.py — дословная, в smoke.py правлен один вектор 1: маршрута
+# /server-stat/ у bsetup-pushd нет, и он ждёт 404 роутера (ADR-0064).
 #
 # Проект compose — ${BSPUSH_CI_PREFIX:-bspush-acceptance}-stand; снимается с
 # томами при любом исходе. Каждая проверка печатает OK или FAIL, любой FAIL —
@@ -83,7 +86,7 @@ check "сервис не включён и не запущен (ADR-0031)" push 
 on push 'cp /usr/share/bsetup-pushd/examples/bitrix-env.toml /etc/bsetup-pushd/config.toml'
 ws_host=$(on push 'hostname -I' | awk '{print $1}')
 case "$ws_host" in 127.*|"") fail "WS_HOST стенда — не loopback: «$ws_host»" ;; *) ok "WS_HOST стенда — адрес сети стенда $ws_host" ;; esac
-on push "printf 'BX_PUSH_SECURITY_KEY=%s\n' '$key' >> /etc/default/bsetup-pushd"
+on push "printf 'BSPUSH_SECURITY_KEY=%s\n' '$key' >> /etc/default/bsetup-pushd"
 for i in 0 1 2 3 4 5 6 7; do
   port=$((i < 6 ? 8010 + i : 9010 + i - 6))
   on push "echo BSPUSH_LISTENER_${i}_ADDRESS=$ws_host:$port >> /etc/default/bsetup-pushd"
@@ -101,8 +104,17 @@ for port in 8010 8011 8012 8013 8014 8015 9010 9011; do
 done
 check "на 127.0.0.1:8010 слушателя нет — он на WS_HOST" push '! curl -s -o /dev/null -m 2 http://127.0.0.1:8010/'
 check "bsetup-pushd version — $old_version" push "test \"\$(bsetup-pushd version)\" = '$old_version'"
-check "/server-stat/ на WS_HOST:9010 (§7, шаг 5) — одна запись процесса" push \
-  "curl -sf -m 2 http://$ws_host:9010/server-stat/ | grep -q '^\[{\"pid\":' && test \"\$(curl -sf -m 2 http://$ws_host:9010/server-stat/ | grep -o '\"pid\":' | wc -l)\" = 1"
+# §7, шаг 5: /readyz уже проверен выше; запись «процесс запущен» — одна на
+# процесс, а не на слушатель, и несёт версию. Реестр процессов пресета — в
+# памяти процесса, и inspect -processes со стороны его не видит. Запись
+# пишется следом за подъёмом слушателей и до journald доходит не мгновенно —
+# отсюда eventually.
+started="journalctl -u bsetup-pushd -o cat --no-pager | grep '^{' | grep '\"msg\":\"процесс запущен\"'"
+if eventually 10 push "test \"\$($started | wc -l)\" -eq 1 && $started | grep -qF '\"version\":\"$old_version\"'"; then
+  ok "в журнале одна запись «процесс запущен» (§7, шаг 5), версия $old_version"
+else
+  fail "запись «процесс запущен» (§7, шаг 5): не одна или не с версией $old_version"
+fi
 
 echo "== nginx роли push-server bitrix-env, upstream — hostname push-сервера"
 sed -E 's/^( +server )127\.0\.0\.1:([0-9]+);$/\1push.bitrix.test:\2;/' "$root/test/nginx/bitrix-env.conf" > "$work/bitrix-env.conf"
@@ -134,8 +146,8 @@ if on client "/opt/bitrix php -key $key"; then ok "формы хита PHP до�
 
 echo "== трафик pull.js и PHP: мягкая остановка и апгрейд пакета под ним"
 traffic
-check "/server-stat/ через 8895 — одна запись процесса, версия $new_version" client \
-  "curl -sf http://nginx:8895/server-stat/ | python3 -c 'import json,sys; s=json.load(sys.stdin); assert len(s)==1 and s[0][\"version\"]==\"$new_version\"'"
+check "последняя запись «процесс запущен» в журнале — версия $new_version" push \
+  "$started | tail -1 | grep -qF '\"version\":\"$new_version\"'"
 check "в журнале сервиса нет записей уровня ERROR" push \
   "! journalctl -u bsetup-pushd -o cat --no-pager | grep -q '\"level\":\"ERROR\"'"
 

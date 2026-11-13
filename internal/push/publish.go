@@ -68,19 +68,8 @@ func (c *Core) execute(ctx context.Context, req PublishRequest, cmds []command) 
 
 	out := &pb.ResponseBatch{}
 	for _, cmd := range cmds {
-		switch cmd.request.GetCommand().(type) {
-		case *pb.Request_ChannelStats:
+		if cmd.request.GetChannelStats() != nil {
 			out.Responses = append(out.Responses, c.channelStats(ctx, req, cmd))
-
-		case *pb.Request_ServerStats:
-			resp, err := c.ServerStats(ctx)
-			if err != nil {
-				// Команда разрешена, а ответить нечем — это отказ сервера, а
-				// не запроса: молчать о нём нельзя (NFR-13).
-				c.log.Error("ответ serverStats не собран", slog.Any("error", err))
-				continue
-			}
-			out.Responses = append(out.Responses, resp)
 		}
 	}
 
@@ -110,7 +99,6 @@ func (c *Core) draftsOf(req PublishRequest, cmds []command) []draft {
 					Sender: senderOf(req),
 				},
 				rcpt: m.rcpt,
-				kind: m.src.GetType(),
 			})
 		}
 	}
@@ -145,24 +133,6 @@ func (c *Core) channelStats(ctx context.Context, req PublishRequest, cmd command
 	return &pb.Response{Command: &pb.Response_ChannelStats{
 		ChannelStats: &pb.ChannelStatsResponse{Channels: stats},
 	}}
-}
-
-// ServerStats — ответ команды serverStats: JSON статистики процессов, обёрнутый
-// в Response. Метод экспортирован ради маршрута /server-stat/: у него нет ни
-// батча, ни арендатора — запись описывает процесс, а не портал (§9.2), — но
-// тело он обязан отдавать то же самое, что и команда. Собирать его в транспорте
-// значило бы завести второе место, где эта форма определена (NFR-12).
-func (c *Core) ServerStats(ctx context.Context) (*pb.Response, error) {
-	if c.serverStats == nil {
-		return nil, errors.New("источник статистики процессов не подключён")
-	}
-	body, err := c.serverStats(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("сбор статистики процессов: %w", err)
-	}
-	return &pb.Response{Command: &pb.Response_ServerStats{
-		ServerStats: &pb.JsonResponse{Json: body},
-	}}, nil
 }
 
 // senderOf — отправитель, проставленный сервером. Значение из запроса

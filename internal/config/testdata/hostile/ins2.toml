@@ -9,4 +9,4 @@ dsn="data/newdir/x.db"
 address="127.0.0.1:19094"
 [[listener]]
 address="127.0.0.1:18094"
-routes=["sub","pub","rest","stat"]
+routes=["sub","pub","rest"]

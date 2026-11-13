@@ -18,8 +18,6 @@ import (
 // (routing.js:132-159), и здесь сходятся тоже — иначе проверки каналов и лимит
 // max_channels_per_request пришлось бы описывать во второй раз (NFR-12).
 func (s *Server) handleChannelStats(w http.ResponseWriter, rq *request) error {
-	s.counters.Request(commandChannelStats)
-
 	// Чтение присутствия отменяет уход клиента, но не остановка процесса:
 	// иначе запрос, застигнутый ею, получил бы «все не в сети» (workContext).
 	ctx, cancel := workContext(rq.http)

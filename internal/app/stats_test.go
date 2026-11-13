@@ -1,10 +1,8 @@
 package app
 
 import (
-	"encoding/json"
-	"fmt"
+	"bytes"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,10 +16,11 @@ import (
 	"bsetup-push/internal/version"
 )
 
-// statConfig — процесс с одним слушателем маршрута stat. Присутствие задаётся
-// строкой подключения: два процесса случая обязаны видеть друг друга, а для
-// этого им нужен общий реестр, а не память каждого.
-func statConfig(t *testing.T, presenceDSN string) config.Config {
+// processConfig — процесс с одним слушателем маршрута pub. Реестр процессов
+// задаётся строкой подключения: inspect читает его снаружи процесса, а два
+// процесса случая обязаны видеть друг друга, и для этого реестр нужен общий, а
+// не память каждого. Пустая строка — реестр в памяти процесса.
+func processConfig(t *testing.T, presenceDSN string) config.Config {
 	t.Helper()
 	presence := `driver = "memory"`
 	if presenceDSN != "" {
@@ -39,7 +38,7 @@ driver = "memory"
 ` + presence + `
 [[listener]]
 address = "127.0.0.1:0"
-routes = ["stat", "pub"]
+routes = ["pub"]
 [log]
 level = "info"
 format = "json"
@@ -51,107 +50,107 @@ address = "127.0.0.1:0"
 	return cfg
 }
 
-// serverStat читает ответ /server-stat/ и разбирает его как массив записей.
-func serverStat(t *testing.T, address string) []map[string]any {
+// registryRecords читает реестр процессов так же, как inspect -processes, —
+// снаружи процесса, тем же драйвером присутствия, — и разбирает вывод на
+// записи: поле записи — строка «ключ: значение», запись начинается с uid.
+func registryRecords(t *testing.T, cfg config.Config) []map[string]string {
 	t.Helper()
-	resp, err := testClient(t).Get("http://" + address + "/server-stat/")
-	require.NoErrorf(t, err, "слушатель обязан принимать запрос статистики")
-	defer func() { require.NoError(t, resp.Body.Close()) }()
+	var out bytes.Buffer
+	err := Inspect(t.Context(), cfg, InspectOptions{Processes: true, Out: &out, Logger: discardLogger()})
+	require.NoErrorf(t, err, "реестр процессов обязан читаться снаружи процесса, вывод: %q", out.String())
 
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "статистика процессов обязана отдаваться успехом")
-	assert.Equalf(t, "text/plain", resp.Header.Get("Content-Type"),
-		"Content-Type у /server-stat/ — text/plain, несмотря на JSON в теле (§9.2)")
-
-	raw, err := io.ReadAll(resp.Body)
-	require.NoErrorf(t, err, "тело ответа обязано читаться")
-
-	var records []map[string]any
-	require.NoErrorf(t, json.Unmarshal(raw, &records), "тело обязано быть массивом записей, получено %q", raw)
+	var records []map[string]string
+	for line := range strings.Lines(out.String()) {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), ": ")
+		switch {
+		case !ok || key == "процессы":
+			continue
+		case key == "uid":
+			records = append(records, map[string]string{})
+		case len(records) == 0:
+			t.Fatalf("поле %q раньше первой записи, вывод: %q", key, out.String())
+		}
+		records[len(records)-1][key] = value
+	}
 	return records
 }
 
-// Запущенный процесс виден в собственной выдаче /server-stat/ сразу, а не через
-// период публикации: первая запись уходит в реестр до открытия портов (FR-40,
-// cluster.js:88).
-func TestServerStatShowsThisProcess(t *testing.T) {
-	out := &syncBuffer{}
-	done, cancel := startRun(statConfig(t, ""), nil, out)
-	defer cancel()
-	waitStarted(t, out)
-
-	records := serverStat(t, listenerAddress(t, out))
-
-	require.Lenf(t, records, 1, "живой процесс один — и запись обязана быть одна на процесс, а не на слушатель")
-	assert.Equalf(t, version.String(), records[0]["version"],
-		"запись обязана нести версию сборки (NFR-30)")
-
+// uidPrefix — начало uid процесса теста: <hostname>-<pid>- (ADR-0019).
+func uidPrefix(t *testing.T) string {
+	t.Helper()
 	host, err := os.Hostname()
 	require.NoErrorf(t, err, "hostname обязан читаться")
-	uid, _ := records[0]["processUniqueId"].(string)
-	assert.Truef(t, strings.HasPrefix(uid, host+"-"+strconv.Itoa(os.Getpid())+"-"),
-		"uid обязан быть вида <hostname>-<pid>-<суффикс>, получен %q", uid)
-	assert.InDeltaf(t, float64(os.Getpid()), records[0]["pid"], 0, "запись обязана нести pid процесса")
-	assert.Equalf(t, false, records[0]["clusterMode"],
-		"шина local — это не кластер (§9.2)")
-
-	cancel()
-	require.NoError(t, waitDone(t, done))
+	return host + "-" + strconv.Itoa(os.Getpid()) + "-"
 }
 
-// Запись в выдаче — одна на процесс, сколько бы слушателей ни отдавали
-// /server-stat/: у оригинала процесс публиковал запись на каждый сервер
-// конфига (роль-порт), у нас слушатели одного процесса делят одну запись
-// (FR-40, docs/compatibility.md §9.2). Каждый слушатель отвечает тем же
-// массивом из одной записи.
-func TestServerStatHasOneRecordPerProcessAcrossListeners(t *testing.T) {
-	cfg := statConfig(t, "")
-	cfg.Listeners = append(cfg.Listeners, config.Listener{Address: "127.0.0.1:0", Routes: []string{config.RouteStat}})
+// Запущенный процесс виден в реестре процессов сразу, а не через период
+// публикации: первая запись уходит в реестр до открытия портов (FR-40,
+// cluster.js:88). Запись несёт версию сборки — в смешанном парке иначе не
+// узнать, кто из процессов какой (NFR-30).
+func TestProcessRegistryShowsThisProcess(t *testing.T) {
+	cfg := processConfig(t, filepath.Join(t.TempDir(), "presence.db"))
 	out := &syncBuffer{}
 	done, cancel := startRun(cfg, nil, out)
 	defer cancel()
 	waitStarted(t, out)
 
-	listeners := logRecords(t, out.String(), "слушатель поднят")
-	require.Lenf(t, listeners, 2, "процесс случая поднимает два слушателя с маршрутом stat")
-	var uids []string
-	for _, rec := range listeners {
-		address, _ := rec["address"].(string)
-		records := serverStat(t, address)
-		require.Lenf(t, records, 1, "слушатель %s обязан отдавать одну запись на процесс, а не на слушатель", address)
-		uid, _ := records[0]["processUniqueId"].(string)
-		uids = append(uids, uid)
-	}
-	assert.Equalf(t, uids[0], uids[1], "оба слушателя отдают запись одного и того же процесса")
+	records := registryRecords(t, cfg)
+
+	require.Lenf(t, records, 1, "живой процесс один — и запись в реестре обязана быть одна")
+	assert.Equalf(t, version.String(), records[0]["версия"], "запись обязана нести версию сборки (NFR-30)")
+	assert.Truef(t, strings.HasPrefix(records[0]["uid"], uidPrefix(t)),
+		"uid обязан быть вида <hostname>-<pid>-<суффикс>, получен %q", records[0]["uid"])
+	assert.Equalf(t, strconv.Itoa(os.Getpid()), records[0]["pid"], "запись обязана нести pid процесса")
+	assert.Equalf(t, "нет", records[0]["кластер"], "шина local — это не кластер")
 
 	cancel()
 	require.NoError(t, waitDone(t, done))
 }
 
-// Два процесса с общим реестром присутствия видят друг друга: в выдаче любого
-// из них две записи с разными uid (FR-40).
-func TestServerStatShowsEveryProcessOfSharedPresence(t *testing.T) {
-	dsn := filepath.Join(t.TempDir(), "presence.db")
+// Запись в реестре — одна на процесс, сколько бы слушателей он ни поднял: у
+// оригинала процесс публиковал запись на каждый сервер конфига (роль-порт), у
+// нас слушатели одного процесса делят одну запись (FR-40).
+func TestProcessRegistryHasOneRecordPerProcessAcrossListeners(t *testing.T) {
+	cfg := processConfig(t, filepath.Join(t.TempDir(), "presence.db"))
+	cfg.Listeners = append(cfg.Listeners, config.Listener{Address: "127.0.0.1:0", Routes: []string{config.RouteRest}})
+	out := &syncBuffer{}
+	done, cancel := startRun(cfg, nil, out)
+	defer cancel()
+	waitStarted(t, out)
 
-	outs := make([]*syncBuffer, 2)
-	for i := range outs {
-		outs[i] = &syncBuffer{}
-		done, cancel := startRun(statConfig(t, dsn), nil, outs[i])
+	require.Lenf(t, logRecords(t, out.String(), "слушатель поднят"), 2, "процесс случая поднимает два слушателя")
+	records := registryRecords(t, cfg)
+	require.Lenf(t, records, 1, "запись в реестре обязана быть одна на процесс, а не на слушатель: %v", records)
+	assert.Truef(t, strings.HasPrefix(records[0]["uid"], uidPrefix(t)),
+		"запись обязана быть про этот процесс, получен uid %q", records[0]["uid"])
+
+	cancel()
+	require.NoError(t, waitDone(t, done))
+}
+
+// Два процесса с общим реестром присутствия видят друг друга: в реестре две
+// записи с разными uid, и каждая несёт версию своей сборки (FR-40, NFR-30).
+func TestProcessRegistryShowsEveryProcessOfSharedPresence(t *testing.T) {
+	cfg := processConfig(t, filepath.Join(t.TempDir(), "presence.db"))
+
+	for range 2 {
+		out := &syncBuffer{}
+		done, cancel := startRun(cfg, nil, out)
 		defer func() {
 			cancel()
 			require.NoError(t, waitDone(t, done))
 		}()
-		waitStarted(t, outs[i])
+		waitStarted(t, out)
 	}
 
-	for i, out := range outs {
-		t.Run(fmt.Sprintf("процесс %d", i+1), func(t *testing.T) {
-			records := serverStat(t, listenerAddress(t, out))
+	records := registryRecords(t, cfg)
 
-			require.Lenf(t, records, 2, "оба процесса общего реестра обязаны быть в выдаче")
-			first, _ := records[0]["processUniqueId"].(string)
-			second, _ := records[1]["processUniqueId"].(string)
-			assert.NotEqualf(t, first, second, "процессы обязаны различаться идентификаторами (ADR-0019)")
-		})
+	require.Lenf(t, records, 2, "оба процесса общего реестра обязаны быть в нём: %v", records)
+	assert.NotEqualf(t, records[0]["uid"], records[1]["uid"], "процессы обязаны различаться идентификаторами (ADR-0019)")
+	for _, r := range records {
+		assert.Truef(t, strings.HasPrefix(r["uid"], uidPrefix(t)),
+			"uid вида <hostname>-<pid>-<суффикс>, получен %q", r["uid"])
+		assert.Equalf(t, version.String(), r["версия"], "запись %s обязана нести версию сборки (NFR-30)", r["uid"])
 	}
 }
 
@@ -159,7 +158,7 @@ func TestServerStatShowsEveryProcessOfSharedPresence(t *testing.T) {
 // выдачу не попадает вовсе (FR-52).
 func TestChannelStatsOnLiveListener(t *testing.T) {
 	out := &syncBuffer{}
-	done, cancel := startRun(statConfig(t, ""), nil, out)
+	done, cancel := startRun(processConfig(t, ""), nil, out)
 	defer cancel()
 	waitStarted(t, out)
 

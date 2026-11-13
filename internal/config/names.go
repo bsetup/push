@@ -14,7 +14,6 @@ const (
 	RouteSub  = "sub"
 	RoutePub  = "pub"
 	RouteRest = "rest"
-	RouteStat = "stat"
 )
 
 const (
@@ -37,7 +36,7 @@ const (
 // для каждого порта (docs/configuration.md §5).
 var (
 	Modes           = []string{ModeStandalone, ModeSingle, ModeCluster}
-	Routes          = []string{RouteSub, RoutePub, RouteRest, RouteStat}
+	Routes          = []string{RouteSub, RoutePub, RouteRest}
 	StoreDrivers    = []string{DriverMemory, DriverSQLite, DriverRedis, DriverMySQL, DriverPostgres}
 	BusDrivers      = []string{DriverLocal, DriverRedis}
 	PresenceDrivers = []string{DriverMemory, DriverRedis, DriverSQL}

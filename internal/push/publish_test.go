@@ -213,19 +213,6 @@ func TestShortPresenceAnswerReadsAsOffline(t *testing.T) {
 	assert.Falsef(t, stats[0].GetIsOnline(), "при коротком ответе Presence канал отвечает «не в сети»")
 }
 
-// serverStats доверенному источнику отдаёт тот же JSON, что и GET
-// /server-stat/, обёрнутый в JsonResponse (docs/compatibility.md §9.2).
-func TestServerStatsReturnsJSONFromSource(t *testing.T) {
-	const want = `[{"pid":84213}]`
-	core := newCore(t, Options{ServerStats: func(context.Context) (string, error) { return want, nil }})
-
-	resp, err := core.Publish(t.Context(), request(t, Trusted, batch(serverStats())))
-	require.NoErrorf(t, err, "запрос статистики процессов обязан пройти")
-
-	require.Lenf(t, resp.GetResponses(), 1, "на запрос статистики обязан прийти один ответ")
-	assert.Equalf(t, want, resp.GetResponses()[0].GetServerStats().GetJson(), "ответ обязан нести JSON источника")
-}
-
 // receive достаёт очередное сообщение соединения.
 func receive(t *testing.T, conn *hub.Conn) *pb.OutgoingMessage {
 	t.Helper()
