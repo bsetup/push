@@ -1,6 +1,6 @@
-# Враждебная конфигурация аудита П8 (П8-02, П11-09): нулевые max_payload, max_messages_per_request, max_conn_per_channel.
-# Ожидание: отказ: нулевой лимит (шаг 22).
-# На d3ed41c: принят, лимит молча выключен.
+# Враждебная конфигурация: нулевые max_payload, max_messages_per_request, max_conn_per_channel.
+# Ожидание: отказ: нулевой лимит.
+# До исправления: принят, лимит молча выключен.
 [security]
 key = "k"
 [store]

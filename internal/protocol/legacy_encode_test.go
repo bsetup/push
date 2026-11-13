@@ -155,7 +155,7 @@ func TestEncodeLegacyInsertsBodyRaw(t *testing.T) {
 
 // FR-23: тело, не разбираемое как JSON, доставляется всё равно. Проверка тела
 // — с записью в журнал — делается при публикации, один раз на сообщение, а не
-// кодировщиком на каждого подписчика (П7-02): кодировщик тело не разбирает.
+// кодировщиком на каждого подписчика: кодировщик тело не разбирает.
 func TestEncodeLegacyDeliversBodyThatIsNotJSON(t *testing.T) {
 	id, err := ParseMessageID(labMID)
 	require.NoError(t, err)
@@ -220,7 +220,7 @@ func TestEncodeLegacyTagAndTimeComeFromDeliveryMoment(t *testing.T) {
 
 // Докачка — кадр из сотни сообщений на каждого переподключившегося клиента,
 // и волна в десять тысяч переподключений после перезапуска кодирует их
-// одновременно (стенд Linux-замеров шага 27). Кадр обязан собираться одним
+// одновременно (стенд Linux-замеров, make bench/linux). Кадр обязан собираться одним
 // выделением памяти точного размера: рост среза удвоением и копии string ↔
 // []byte утраивали память волны.
 func TestEncodeBytesAllocatesTheStreamOnce(t *testing.T) {

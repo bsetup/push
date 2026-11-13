@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# linux.sh — Linux-замеры приёмки выпуска (шаг 27, test/acceptance/CHECKLIST.md
-# раздел В; NFR-23, аудит П7-01, П7-03): живой bsetup-pushd и нагрузка — в
+# linux.sh — Linux-замеры приёмки выпуска (test/acceptance/CHECKLIST.md
+# раздел В; NFR-23): живой bsetup-pushd и нагрузка — в
 # контейнерах одной сети на Linux Docker этой машины (на macOS — виртуальная
 # машина Docker Desktop). Цена соединения — по метрикам самого сервера
 # (test/bench/conns), доставка — test/bench/publish.

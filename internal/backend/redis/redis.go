@@ -1,8 +1,7 @@
-// Package redis — драйверы портов Bus и Presence поверх Redis (шаг 10);
-// драйвер Store добавляется шагом 11. Пакет называется так же, как библиотека
-// github.com/redis/go-redis/v9, поэтому она импортируется под именем goredis:
-// имя каталога задано раскладкой backend-драйверов (docs/development.md §3), а
-// не удобством импорта.
+// Package redis — драйверы портов Store, Bus и Presence поверх Redis. Пакет
+// называется так же, как библиотека github.com/redis/go-redis/v9, поэтому она
+// импортируется под именем goredis: имя каталога задано раскладкой
+// backend-драйверов (docs/development.md §3), а не удобством импорта.
 package redis
 
 import (
@@ -52,7 +51,7 @@ func newPool(opTimeout time.Duration, maxOpenConns int) pool {
 }
 
 // op ограничивает одну операцию порта сроком op_timeout. Замёрзший Redis без
-// него держал бы её ReadTimeout и три повтора — около десяти секунд (П4-06).
+// него держал бы её ReadTimeout и три повтора — около десяти секунд.
 func (p pool) op(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, p.opTimeout)
 }
@@ -81,7 +80,7 @@ func newClient(dsn string, p pool) (*goredis.Client, error) {
 	if err != nil {
 		// Отказ url.Parse цитирует строку целиком, а его Err — её фрагмент
 		// (`invalid URL escape "%zz"` — два символа пароля): ни то ни другое в
-		// текст не попадает (NFR-22; аудит П3-10). Остальные отказы go-redis
+		// текст не попадает (NFR-22). Остальные отказы go-redis
 		// называют схему, путь, номер базы или имя параметра; пароль в них
 		// попадал только через «@» вне учётных данных, отсечённый выше.
 		var unparsed *url.Error

@@ -41,7 +41,7 @@ func bitrixEnvConfig(t *testing.T) config.Config {
 
 // Пресет bitrix-env поднимает ровно восемь слушателей на портах оригинала:
 // шесть под подписку и два под публикацию, rest и статистику, — все на WS_HOST
-// оригинала, по умолчанию 127.0.0.1 (FR-46, П2-02, docs/compatibility.md §1.1).
+// оригинала, по умолчанию 127.0.0.1 (FR-46, docs/compatibility.md §1.1).
 func TestBitrixEnvPresetDeclaresEightListeners(t *testing.T) {
 	cfg := bitrixEnvConfig(t)
 
@@ -222,7 +222,7 @@ func TestRunStopsWhileLongPollIsParked(t *testing.T) {
 
 	select {
 	case code := <-poll:
-		// С шага 13 припаркованный опрос узнаёт об остановке тем же
+		// Припаркованный опрос узнаёт об остановке тем же
 		// предупреждением, что и WebSocket: SERVER_RESTART для него — обычное
 		// сообщение, и ответ на него 200, а не 304 (ADR-0007, §10).
 		assert.Equalf(t, http.StatusOK, code, "прерванный остановкой опрос обязан получить предупреждение")

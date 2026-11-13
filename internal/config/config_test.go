@@ -38,7 +38,7 @@ func TestParseEmptyFileYieldsDocumentedDefaults(t *testing.T) {
 	assert.Equalf(t, 120*time.Second, cfg.Server.IdleTimeout.Duration(), "server.idle_timeout")
 	// 64 КиБ — вчетверо больше умолчания Node (16 КиБ), но в 16 раз меньше
 	// прежнего мегабайта: цена разбора CHANNEL_ID, query и подпротоколов до
-	// проверки подписи растёт с длиной (ADR-0061, СК-27).
+	// проверки подписи растёт с длиной (ADR-0061).
 	assert.Equalf(t, 64<<10, cfg.Server.MaxHeaderBytes, "server.max_header_bytes")
 	assert.Equalf(t, 5*time.Second, cfg.Server.ShutdownDelay.Duration(), "server.shutdown_delay")
 	assert.Equalf(t, 30*time.Second, cfg.Server.ShutdownTimeout.Duration(), "server.shutdown_timeout")
@@ -73,8 +73,7 @@ func TestParseEmptyFileYieldsDocumentedDefaults(t *testing.T) {
 	assert.Equalf(t, 30*time.Second, cfg.Tenants.ReloadInterval.Duration(), "tenants.reload_interval")
 
 	// Срок операции и предел пула — у каждого из трёх портов свои: хранилище
-	// и присутствие бывают на разных СУБД, а шине нужен срок публикации (П5-02,
-	// П4-06).
+	// и присутствие бывают на разных СУБД, а шине нужен срок публикации.
 	for port, d := range map[string]Driver{"store": cfg.Store, "bus": cfg.Bus, "presence": cfg.Presence} {
 		assert.Equalf(t, 5*time.Second, d.OpTimeout.Duration(), "%s.op_timeout", port)
 		assert.Equalf(t, 32, d.MaxOpenConns, "%s.max_open_conns", port)
@@ -83,7 +82,7 @@ func TestParseEmptyFileYieldsDocumentedDefaults(t *testing.T) {
 
 // Отсутствие [[listener]] в файле — не ошибка: подставляются два слушателя —
 // подписка наружу и доверенные маршруты на loopback (docs/configuration.md §5,
-// раздел [[listener]]; аудит П3-02).
+// раздел [[listener]]).
 func TestParseWithoutListenersAddsDefaultPair(t *testing.T) {
 	cfg, _, err := Parse(nil, env("BSPUSH_SECURITY_KEY", "k", "BSPUSH_STORE_DSN", "/tmp/s.db"))
 	require.NoError(t, err)

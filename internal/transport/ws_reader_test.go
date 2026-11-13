@@ -153,7 +153,7 @@ func TestWebSocketRequiresPublicChannelToPublish(t *testing.T) {
 
 // Публичный канал соединения проверяется раньше разбора кадра: у оригинала
 // 4012 стоит до RequestBatch.decode (application.js:304-327), и неразбираемый
-// кадр соединения без публичной части закрывается 4012, а не 4013 (П2-04).
+// кадр соединения без публичной части закрывается 4012, а не 4013.
 func TestWebSocketPublicChannelOutranksFrameDecoding(t *testing.T) {
 	h := newWSHarness(t)
 	c := h.mustDial(t, wsTarget(t, chanPrivate, "binaryMode=true"))

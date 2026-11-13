@@ -34,7 +34,7 @@ func TestDSNSchemeIgnoresCase(t *testing.T) {
 // регистре, а MySQL — и по сокету go-sql-driver (…@unix(…)): адрес сетевой
 // СУБД в режиме cluster — разделяемое состояние, а не файл узла. Раньше
 // валидатор сравнивал схему с учётом регистра и не знал @unix( — и отказывал,
-// называя такой адрес «путём к файлу» (СК-304, СК-421).
+// называя такой адрес «путём к файлу».
 func TestClusterPresenceOnNetworkDatabaseInAnyNotation(t *testing.T) {
 	for name, dsn := range map[string]string{
 		"схема с заглавной":  "Postgres://push:pw@pg.internal/push",
@@ -82,9 +82,8 @@ func TestPasswordBoundaryRulesIgnoreSchemeCase(t *testing.T) {
 
 // Строка подключения к СУБД там, где её открыл бы драйвер SQLite, — отказ при
 // старте: иначе SQLite молча открывал бы её как путь к файлу, и строка вместе
-// с паролем становилась бы каталогами и файлом на диске (СК-304, рецензия
-// волны 4). Формы: адрес со схемой, ключ=значение libpq, нотация go-sql-driver
-// и учётные данные «пользователь:пароль@» в начале. URI самого SQLite (file:)
+// с паролем становилась бы каталогами и файлом на диске. Формы: адрес со
+// схемой, ключ=значение libpq, нотация go-sql-driver и учётные данные «пользователь:пароль@» в начале. URI самого SQLite (file:)
 // и путь с «@» в имени каталога законны.
 func TestURLIsNotOpenedAsSQLiteFile(t *testing.T) {
 	const single = "[server]\nmode=\"single\"\n[store]\ndsn=\"/tmp/s.db\"\n[bus]\ndsn=\"redis://h/0\"\n"

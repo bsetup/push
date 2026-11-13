@@ -43,9 +43,9 @@ func keyPaths(t reflect.Type, prefix string) []string {
 
 // Справочник конфигурации — обещание, что каждый ключ схемы описан: ключ,
 // добавленный в код без строки в docs/configuration.md §5, оператор
-// находит только чтением исходников (шаг 26: «новые ключи» — op_timeout,
-// max_open_conns, read_body_timeout, max_buffer_bytes появились в шагах
-// 18–23). Тест сверяет схему из тегов toml с таблицами §5.
+// находит только чтением исходников — так случилось с op_timeout,
+// max_open_conns, read_body_timeout и max_buffer_bytes. Тест сверяет схему из
+// тегов toml с таблицами §5.
 func TestEveryKeyIsDocumentedInConfigurationReference(t *testing.T) {
 	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "configuration.md"))
 	require.NoErrorf(t, err, "docs/configuration.md обязан читаться")
@@ -65,7 +65,7 @@ func TestEveryKeyIsDocumentedInConfigurationReference(t *testing.T) {
 // выше), а наследование узнаёт ключи лимитов арендатора (overlayLimits). Поле
 // без тега разборщик TOML всё равно находит — по имени без учёта регистра, —
 // но обе сверки его молча пропускают: listener[].routes справочник не
-// проверял (СК-422).
+// проверял.
 func TestEverySchemaFieldHasTOMLTag(t *testing.T) {
 	var walk func(rt reflect.Type, path string)
 	walk = func(rt reflect.Type, path string) {

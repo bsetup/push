@@ -18,7 +18,7 @@ func outgoingMessage(t *testing.T, body string, counter uint64) *pb.OutgoingMess
 	return &pb.OutgoingMessage{Id: id.Bytes(), Body: body, Expiry: 60, Created: 1785874935}
 }
 
-// Кадр сообщения кодируется один раз на сообщение, а не на подписчика (П7-02):
+// Кадр сообщения кодируется один раз на сообщение, а не на подписчика:
 // тысяча подписчиков одного канала получают один и тот же срез байт, и ни
 // копии тела, ни повторного прохода по нему на каждого нет.
 func TestOutgoingFramesAreEncodedOnce(t *testing.T) {

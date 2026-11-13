@@ -32,7 +32,7 @@ func closeDriver(logger *slog.Logger, port string, drv io.Closer) {
 
 // shelf — то, что процесс закрывает на выходе: драйверы портов и база
 // арендаторов. Закрытие идёт в сроке остановки и до записи «остановка
-// завершена» (П4-04): sql.DB.Close ждёт начатые запросы, и драйвер за
+// завершена»: sql.DB.Close ждёт начатые запросы, и драйвер за
 // полуоткрытым TCP держал бы процесс без срока. Неудача закрытия — запись в
 // лог, а не смена кода выхода: остановка остаётся плановой (FR-47).
 type shelf struct {
@@ -104,7 +104,7 @@ type liveServers struct {
 // делятся на закрываемые первым шагом остановки и закрываемые вместе с
 // отменой запросов: слушатель с маршрутом pub принимает публикации портала до
 // конца паузы — подписчики ещё подключены, и сообщение, опубликованное в
-// паузе, доходит до них (П4-05).
+// паузе, доходит до них.
 func startServers(requests context.Context, cfg config.Config, logger *slog.Logger, errs serverErrors,
 	observer http.Handler, serviceListener net.Listener, listeners []net.Listener, handlers []http.Handler) liveServers {
 	up := liveServers{errs: make(chan error, len(listeners)+1)}
@@ -268,8 +268,8 @@ const headerReadSlop = 4 << 10
 // headerValueLimit — предел числа значений заголовков клиентского слушателя.
 // С Go 1.27 net/http по умолчанию отвергает 431 запрос больше чем с 500
 // строками заголовков (http.DefaultMaxHeaderValueCount), даже уложившийся в
-// server.max_header_bytes, а Node такой запрос принимал (compatibility.md §1.2,
-// СК-603). Каждое значение занимает в прочитанном хотя бы байт, а прочитать
+// server.max_header_bytes, а Node такой запрос принимал (compatibility.md §1.2).
+// Каждое значение занимает в прочитанном хотя бы байт, а прочитать
 // net/http даёт не больше предела байтов с запасом буфера, — так что предел
 // числа не срабатывает раньше байтового: решают байты, как до Go 1.27.
 func headerValueLimit(maxHeaderBytes int) int { return maxHeaderBytes + headerReadSlop }

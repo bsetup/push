@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run.sh — стенд приёмки релиз-кандидата (шаг 27, test/acceptance/CHECKLIST.md
+# run.sh — стенд приёмки релиз-кандидата (test/acceptance/CHECKLIST.md
 # раздел Б): машина bitrix-env без живого портала. Его зовёт make
 # test/acceptance (job acceptance в CI).
 #
@@ -22,7 +22,7 @@
 #      traffic), и под этим трафиком — мягкая остановка и старт, затем апгрейд
 #      пакета до new: ни одно принятое сообщение не потеряно, mid не идёт назад.
 #
-# Векторы: vectors/smoke.py sha256 c2f236ad…eae207, vectors/binary_mode.py
+# Векторы: vectors/smoke.py sha256 9035f3a8…66b6cd, vectors/binary_mode.py
 # f6eaf934…4d8b98 — копии скриптов стенда оригинала;
 # binary_mode.py — дословная, в smoke.py правлен один вектор 1: маршрута
 # /server-stat/ у bsetup-pushd нет, и он ждёт 404 роутера (ADR-0064).

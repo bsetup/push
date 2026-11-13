@@ -55,7 +55,7 @@ func shell(t *testing.T, script string) *exec.Cmd {
 	return exec.Command("sh", "-c", script)
 }
 
-// П10-06: mtime файлов дерева — момент сборки, а не время раскладки: иначе
+// mtime файлов дерева — момент сборки, а не время раскладки: иначе
 // два запуска на одном коммите дают разные архивы dpkg-deb.
 func TestStagedTreeIsStampedWithSourceDateEpoch(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
@@ -137,7 +137,7 @@ func TestInstalledSizeCountsFileSizesNotDiskBlocks(t *testing.T) {
 		"Installed-Size обязан считаться по размерам файлов, а не по занятым блокам")
 }
 
-// П10-11: пакет arm64 с бинарём amd64 собирался молча — архитектура в control
+// Пакет arm64 с бинарём amd64 собирался молча — архитектура в control
 // задаётся флагом, а бинарь подаётся любой. Раскладка сверяет заголовок ELF.
 func TestStagingRefusesBinaryOfAnotherArchitecture(t *testing.T) {
 	for _, tc := range []struct {
@@ -161,7 +161,7 @@ func TestStagingRefusesBinaryOfAnotherArchitecture(t *testing.T) {
 // Перечень файлов для Installed-Size читался подстановкой процесса, а её код
 // выхода bash не проверяет и под set -euo pipefail: отказавший find давал
 // Installed-Size из того, что успело прочитаться, — и пакет без единого
-// сообщения об ошибке (отложенное шага 25). find, который отказывает именно
+// сообщения об ошибке. find, который отказывает именно
 // на этом перечне, обязан остановить раскладку.
 func TestStagingRefusesWhenTheSizeListingFails(t *testing.T) {
 	realFind, err := exec.LookPath("find")

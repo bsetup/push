@@ -16,8 +16,8 @@ import (
 // Нулевой лимит арендатора означает «не задан» и берётся из общих (FR-44):
 // валидатор конфигурации нулей не пропускает, но арендатор, собранный не из
 // файла, лимитов может не нести вовсе, и лимит в ноль сообщений отверг бы
-// любую его публикацию. Аудит П11-03: мутанты P06 (ноль не наследуется) и S04
-// (max_payload не наследуется) выживали.
+// любую его публикацию. Мутанты P06 (ноль не наследуется) и S04 (max_payload
+// не наследуется) выживали.
 func TestTenantZeroLimitsAreInheritedFromGlobal(t *testing.T) {
 	core := newCore(t, Options{})
 	tn := tenantWithLimits(t, config.Limits{})
@@ -31,7 +31,7 @@ func TestTenantZeroLimitsAreInheritedFromGlobal(t *testing.T) {
 }
 
 // Неположительный горизонт message_ttl — не потолок в ноль секунд: потолок
-// expiry в ноль делал бы каждое сообщение эфемерным (П11-03, мутант P07).
+// expiry в ноль делал бы каждое сообщение эфемерным (мутант P07).
 // Валидатор такой горизонт не пропускает, а ядро на нём потолка не ставит
 // вовсе.
 func TestZeroMessageTTLLeavesExpiryUncapped(t *testing.T) {
@@ -43,7 +43,7 @@ func TestZeroMessageTTLLeavesExpiryUncapped(t *testing.T) {
 }
 
 // Отрицательный горизонт не превращается в потолок из переполнения: секунды
-// длительности ниже нуля приводятся к нулю, а не к 2³²−5 (П11-03, мутант P11).
+// длительности ниже нуля приводятся к нулю, а не к 2³²−5 (мутант P11).
 func TestNegativeMessageTTLDoesNotWrapIntoCeiling(t *testing.T) {
 	limits := testLimits()
 	limits.MessageTTL = config.Duration(-5 * time.Second)

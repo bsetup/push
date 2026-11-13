@@ -114,7 +114,7 @@ func TestMaintainerScriptsRefuseUnknownArgument(t *testing.T) {
 	}
 }
 
-// П10-08: запуском и остановкой юнита maintainer-скрипты управляют через
+// Запуском и остановкой юнита maintainer-скрипты управляют через
 // deb-systemd-invoke из init-system-helpers — он уважает policy-rc.d, а пакет
 // в bookworm и trixie Essential: yes, зависимость сверх passwd не нужна.
 // systemctl остаётся для daemon-reload и для disable: deb-systemd-helper

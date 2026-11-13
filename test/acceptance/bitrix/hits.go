@@ -13,7 +13,7 @@ import (
 // подписчиками WebSocket через домен портала: [100+50] одним Request,
 // [60+60] одним Request, текстовый путь двумя POST (100 и 50 каналов), и
 // getOnlineChannels пачками channelStats. Каждый получатель обязан получить
-// своё ровно один раз (аудит П2-01, ADR-0032).
+// своё ровно один раз (ADR-0032).
 func runPHP(o options) int {
 	const n = 150
 	chans := make([]string, n)

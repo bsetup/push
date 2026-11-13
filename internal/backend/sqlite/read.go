@@ -105,7 +105,7 @@ func (s *Store) refs(ctx context.Context, tenant string, k indexKey, cursor stri
 // каналам подписки, и второй раз читать его из базы незачем. Тело
 // декодируется прямо из буфера драйвера (sql.RawBytes), без копии на
 // сообщение: докачка волны переподключений читает его на каждого клиента
-// разом (Linux-замеры шага 27). Порча данных не молчит — запись в журнал.
+// разом. Порча данных не молчит — запись в журнал.
 func (s *Store) bodies(ctx context.Context, tenant string, ids []string) (map[string]*pb.OutgoingMessage, error) {
 	args := make([]any, 0, len(ids)+2)
 	args = append(args, tenant, s.now().Unix())

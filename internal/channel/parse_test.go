@@ -202,8 +202,8 @@ func TestDiagnosticKeySignsChannelPair(t *testing.T) {
 
 // Без диагностического ключа подпись, посчитанная на пустом ключе, не
 // сходится: «ключа нет» не значит «ключ — пустая строка», иначе HMAC от
-// пустого ключа, который посчитает кто угодно, открывал бы любой канал. Аудит
-// П11-02: мутант, убиравший эту проверку, выживал.
+// пустого ключа, который посчитает кто угодно, открывал бы любой канал. Подмена,
+// убирающая эту проверку, обязана быть поймана.
 func TestEmptyKeySignatureIsNeverAccepted(t *testing.T) {
 	mac := hmac.New(sha1.New, nil)
 	mac.Write([]byte(labPriv))
@@ -215,8 +215,8 @@ func TestEmptyKeySignatureIsNeverAccepted(t *testing.T) {
 }
 
 // Включённый диагностический ключ добавляет одну верную подпись, а не
-// открывает любые: чужая подпись по-прежнему отвергается. Аудит П11-02:
-// мутант «test_key задан — подпись верна» выживал.
+// открывает любые: чужая подпись по-прежнему отвергается. Подмена «test_key
+// задан — подпись верна» обязана быть поймана.
 func TestForeignSignatureIsRejectedWithTestKeyConfigured(t *testing.T) {
 	v := labVerifier(t).WithTestKey([]byte("диагностический ключ стенда"))
 
@@ -227,7 +227,7 @@ func TestForeignSignatureIsRejectedWithTestKeyConfigured(t *testing.T) {
 
 // Пометка диагностического запроса смотрит на CHANNEL_ID, который разбор ещё
 // мог не пропустить: элемент вне грамматики пропускается, а не роняет
-// обработчик. Аудит П11-12: мутант условия разбора доходил до паники.
+// обработчик. Подмена условия разбора не должна доходить до паники.
 func TestDiagnosticSkipsUngrammaticalElement(t *testing.T) {
 	v := labVerifier(t).WithTestKey([]byte("диагностический ключ стенда"))
 

@@ -16,7 +16,7 @@ import (
 // подсказка про экранирование, у ключ=значение — про кавычки. Строка, которая
 // разобралась, а отвергнут её параметр (sslmode, connect_timeout), получает
 // причину pgx без самой строки: подсказка про экранирование пароля там только
-// сбивала бы (отложено шагом 17).
+// сбивала бы.
 func TestPostgresDSNRefusalNamesItsCause(t *testing.T) {
 	cases := map[string]struct {
 		dsn  string
@@ -58,7 +58,7 @@ func TestPostgresDSNRefusalNamesItsCause(t *testing.T) {
 
 // Схема адреса регистра не различает (RFC 3986 §3.1): Postgres:// — тот же
 // адрес PostgreSQL, что postgres://. Раньше Dialect сравнивал её с учётом
-// регистра и отдавал такой адрес драйверу SQLite как путь к файлу (СК-304).
+// регистра и отдавал такой адрес драйверу SQLite как путь к файлу.
 // Ведущий пробел в ключе таблицы — тоже предмет проверки: адрес из файла
 // бывает с ним.
 func TestDialectIgnoresSchemeCase(t *testing.T) {
@@ -101,7 +101,7 @@ func TestUppercaseSchemeReachesDriverAsURL(t *testing.T) {
 
 // Присутствие на адресе Postgres:// не заводит файлов: раньше драйвер SQLite
 // открывал его как путь и создавал в рабочем каталоге каталоги
-// «Postgres:/push:<пароль>@…» (СК-304).
+// «Postgres:/push:<пароль>@…».
 func TestPresenceOnUppercaseSchemeCreatesNoFiles(t *testing.T) {
 	t.Chdir(t.TempDir())
 

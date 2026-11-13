@@ -70,7 +70,7 @@ func (m *Metrics) DriverUp(driver string, up bool) {
 }
 
 // DriverFailed считает отказ драйвера в названной операции. Здесь сходится всё,
-// что до шага 13 оставалось только записью в логе (NFR-13).
+// что иначе оставалось бы только записью в логе (NFR-13).
 func (m *Metrics) DriverFailed(driver, op string) {
 	m.driverErrors.WithLabelValues(driver, op).Inc()
 }

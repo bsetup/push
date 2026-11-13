@@ -22,8 +22,7 @@ import (
 // Недоступная при старте СУБД — не отказ: хранилище и присутствие
 // собираются, отвечают отказом на операции и проверку готовности, а работы
 // старта — связь и миграцию схемы — исполняют при первой удачной связи
-// (ADR-0035, П8-13). На коде до шага 18 MySQL и PostgreSQL отказывали при
-// старте, а Redis — нет.
+// (ADR-0035) — так же, как у Redis.
 func TestUnreachableDatabaseIsPreparedOnFirstContact(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {

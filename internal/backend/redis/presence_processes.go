@@ -91,7 +91,7 @@ func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
 }
 
 // RemoveStats снимает запись процесса uid из индекса и хранилища одним
-// конвейером (П6-17): штатно остановленный процесс уходит из выдачи сразу.
+// конвейером: штатно остановленный процесс уходит из выдачи сразу.
 // Записи нет — не отказ: SREM и DEL отсутствующего ничего не меняют.
 func (p *Presence) RemoveStats(ctx context.Context, uid string) error {
 	ctx, cancel := p.pool.op(ctx)

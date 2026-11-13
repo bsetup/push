@@ -30,10 +30,10 @@ func (w *wsSession) read(ctx context.Context) {
 			if errors.Is(err, websocket.ErrMessageTooBig) {
 				// Кадр клиента сверх max_payload: библиотека уже закрыла
 				// соединение кодом 1009. Это отказ клиента, видимый
-				// эксплуатанту, — warn и счётчик, а не debug (П6-15). Клиент
+				// эксплуатанту, — warn и счётчик, а не debug. Клиент
 				// с подписью своего канала повторяет его по кругу —
 				// переподключение и кадр, — поэтому журнал получает одну
-				// запись на окно по арендатору, метрика — каждый отказ (СК-209).
+				// запись на окно по арендатору, метрика — каждый отказ.
 				w.srv.metrics.WebSocketFailed(wsOpTooBig)
 				w.srv.repeats.Log(ctx, w.rq.log, slog.LevelWarn, "frame-too-big/"+w.rq.tenant.ID,
 					"кадр клиента больше предела: соединение закрыто кодом 1009",
@@ -51,7 +51,7 @@ func (w *wsSession) read(ctx context.Context) {
 			// Молча выбрасывать кадр всё же нельзя — портал, приславший его,
 			// иначе не узнает о рассинхроне настройки (NFR-13). Кадры шлёт
 			// клиент, и потоком: журнал получает одну запись на окно по
-			// арендатору, метрика — каждый кадр (Ф-В3).
+			// арендатору, метрика — каждый кадр.
 			w.srv.metrics.ClientInputRejected(InputTextFrame)
 			w.srv.repeats.Log(ctx, w.rq.log, slog.LevelWarn, "text-frame/"+w.rq.tenant.ID,
 				"кадр клиента вне binaryMode не обрабатывается",
@@ -82,7 +82,7 @@ func (w *wsSession) command(ctx context.Context, data []byte) bool {
 	if w.rq.trust == push.Untrusted && w.sender.IsZero() {
 		// Публичный канал соединения — раньше разбора кадра, как у
 		// оригинала: 4012 стоит до RequestBatch.decode
-		// (application.js:304-327, П2-04). То же проверит и Prepare, но уже
+		// (application.js:304-327). То же проверит и Prepare, но уже
 		// после разбора — и неразбираемый кадр получил бы 4013.
 		w.fail(fmt.Errorf("%w: недоверенное соединение обязано иметь публичный канал", push.ErrPublicChannelRequired))
 		return false

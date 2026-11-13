@@ -28,7 +28,7 @@ const infoSize = len(`{"channel":"`) + 2*len(channel.ID{}) + len(`","subscribers
 // сервером — hex-идентификатор и литеральная единица, — экранировать здесь
 // нечего, а форма ответа принадлежит контракту и обязана быть видна в коде
 // целиком. Буфер заводится сразу на все каналы запроса — до ста
-// (max_channels_per_request), — а не растёт удвоением (СК-202); каналы,
+// (max_channels_per_request), — а не растёт удвоением; каналы,
 // выпавшие из выборки, оставляют лишь неиспользованный запас.
 func EncodeChannelInfos(channels []*pb.ChannelStats) string {
 	var b strings.Builder

@@ -34,14 +34,14 @@ jobs:
         run: make build/harness
       - name: make test/quickstart
         run: make test/quickstart
-      # Воспроизводимость SBOM выпуска (финальная проверка, Ф-В6): два
+      # Воспроизводимость SBOM выпуска: два
       # make sbom с разными кешами модулей дают одинаковые байты.
       - name: make test/sbom
         run: make test/sbom
       - name: make lint/workflows
         run: make lint/workflows
 
-  # nginx перед сервером (шаги 17, 26; ADR-0033): конфиг из
+  # nginx перед сервером (ADR-0033): конфиг из
   # docs/deployment.md §5 и конфиг роли bitrix-env — nginx -t, граница
   # доверия и клиенты; сервер на пресете bitrix-env в том же контейнере.
   nginx:
@@ -57,7 +57,7 @@ jobs:
       - name: make test/nginx
         run: make test/nginx
 
-  # compose из docs/deployment.md §3 (шаг 26): файлы извлекаются из
+  # compose из docs/deployment.md §3: файлы извлекаются из
   # документа, docker compose config, сборка образа, up, проба /healthz,
   # публикация на 127.0.0.1:9010 и доставка подписчику на 8080. Проект compose
   # снимается с томами при любом исходе (test/compose/run.sh).
@@ -71,7 +71,7 @@ jobs:
       - name: make test/compose
         run: make test/compose
 
-  # Поставка (шаг 25): lintian по пакетам и жизненный цикл .deb под systemd
+  # Поставка: lintian по пакетам и жизненный цикл .deb под systemd
   # без сети на Debian 12 и 13 — установка, отказ без ключа, песочница и
   # пробы, апгрейд с неизменным и изменённым conffile, remove, purge.
   # Контейнеры поднимают сами цели (test/acceptance/*.sh) и убирают их с томами.
@@ -90,7 +90,7 @@ jobs:
       - name: make test/deb
         run: make test/deb
 
-  # Образ (шаг 25): сборка под платформу раннера, проверка запуском, trivy;
+  # Образ: сборка под платформу раннера, проверка запуском, trivy;
   # затем архив OCI linux/amd64 и linux/arm64 — кросс-компиляцией, без
   # эмуляции — и trivy по каждой платформе. Экспорт OCI нескольких платформ
   # требует builder'а docker-container: его заводит setup-buildx-action.
@@ -122,7 +122,7 @@ jobs:
       - name: make scan/oci
         run: make scan/oci
 
-  # Стенд приёмки (шаг 27): машина bitrix-env без живого портала — пакет
+  # Стенд приёмки: машина bitrix-env без живого портала — пакет
   # .deb под systemd на пресете bitrix-env (docs/deployment.md §7), nginx роли
   # push-server с upstream'ами на hostname push-сервера, векторы smoke.py и
   # binary_mode.py стенда оригинала, издатель PHP-формой и клиенты pull.js;
@@ -142,10 +142,9 @@ jobs:
       - name: make test/acceptance
         run: make test/acceptance
 
-  # Живые драйверы: образы сервисов закреплены по digest (финальная проверка,
-  # Ф-М10) — тег плавает, и прогон одного коммита шёл бы на разных сборках
-  # СУБД; те же ссылки — в docs/dependencies.md §5.1, ci-local.sh берёт их
-  # отсюда.
+  # Живые драйверы: образы сервисов закреплены по digest — тег плавает,
+  # и прогон одного коммита шёл бы на разных сборках СУБД; те же ссылки —
+  # в docs/dependencies.md §5.1, ci-local.sh берёт их отсюда.
   backends:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -160,7 +159,7 @@ jobs:
           --health-timeout 5s
           --health-retries 30
       # Второй Redis — с политикой вытеснения allkeys-lru: его ждёт проверка
-      # отказа хранилища на такой политике (П5-05). Команду запуска
+      # отказа хранилища на такой политике. Команду запуска
       # service-контейнеру GitHub Actions задать нельзя, поэтому политику
       # выставляет проверка готовности — до первого шага и повторно.
       redis-lru:

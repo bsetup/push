@@ -126,13 +126,13 @@ func TestBrokenTOMLIsRejected(t *testing.T) {
 // подписи, ни ключа у публикующего он не спрашивает. Поэтому конфигурация,
 // которую человек получает не думая, — умолчание без [[listener]], пресеты
 // standalone и single (первый же — пакетный conffile) и пресет bitrix-env, —
-// держит pub и rest на loopback, а наружу слушает только sub (аудит П3-02).
+// держит pub и rest на loopback, а наружу слушает только sub.
 // rest с ним же: в nginx из deployment.md §5 он проксируется в тот же
 // upstream, что и pub.
 //
 // У пресета bitrix-env наружу не слушает никто: все его слушатели — на WS_HOST
-// оригинала, по умолчанию 127.0.0.1, и браузер приходит к ним через nginx
-// (П2-02); внутренний адрес задаёт оператор переменными окружения.
+// оригинала, по умолчанию 127.0.0.1, и браузер приходит к ним через nginx;
+// внутренний адрес задаёт оператор переменными окружения.
 func TestShippedConfigurationsKeepTrustedRoutesOnLoopback(t *testing.T) {
 	sources := map[string][]byte{"умолчание без [[listener]]": nil}
 	for _, name := range []string{"standalone", "single", "bitrix-env"} {
@@ -140,7 +140,7 @@ func TestShippedConfigurationsKeepTrustedRoutesOnLoopback(t *testing.T) {
 		require.NoErrorf(t, err, "пресет %s обязан читаться", name)
 		sources[name] = src
 	}
-	// Conffile пакета (шаг 25) — тоже поставляемая конфигурация. У образа
+	// Conffile пакета — тоже поставляемая конфигурация. У образа
 	// своя, build/package/config/docker.toml: публикация в ней слушает все
 	// адреса контейнера, а закрывает её публикация порта на 127.0.0.1 хоста —
 	// её держит build/package.TestImageHasItsOwnConfigWithPublicationOpenInsideTheContainer.
@@ -185,7 +185,7 @@ func TestShippedConfigurationsKeepTrustedRoutesOnLoopback(t *testing.T) {
 // подменяет X-Forwarded-For: адрес в журнале, ключ ограничителя частоты и
 // предел соединений на адрес. Пресет, доверяющий сети шире одного адреса
 // (cluster — 10.0.0.0/8 как пример), обязан сказать над списком, что в нём
-// место адресам прокси, а не всей сети (решение заказчика по СК-30).
+// место адресам прокси, а не всей сети.
 func TestShippedPresetsWarnAboutWideTrustedProxyNetworks(t *testing.T) {
 	presets, err := filepath.Glob(filepath.Join("..", "..", "configs", "*.toml"))
 	require.NoError(t, err)

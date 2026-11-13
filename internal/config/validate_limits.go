@@ -7,20 +7,20 @@ import (
 	"time"
 )
 
-// Знаки и диапазоны чисел и длительностей конфигурации (П8-02, П11-09). Ноль
+// Знаки и диапазоны чисел и длительностей конфигурации. Ноль
 // и отрицательное значение — не «без предела», а ошибка: max_payload = 0
 // молча выключал предел размера тела, нулевой message_ttl делал каждое
 // сообщение эфемерным, а нулевой срок в драйвере подменялся умолчанием.
 
-// maxPayloadCeiling — потолок limits.max_payload (П5-13). Тело запроса
+// maxPayloadCeiling — потолок limits.max_payload. Тело запроса
 // становится телом сообщения, а сообщение — строкой хранилища, и у каждого
 // драйвера свой предел: у MySQL это колонка тела и max_allowed_packet. 16 МиБ —
 // наибольший размер, который все драйверы принимают при настройках СУБД по
 // умолчанию вместе со служебными полями сообщения (docs/configuration.md §5).
 const maxPayloadCeiling = 16 << 20
 
-// MaxChannelsPerListCeiling — потолок limits.max_channels_per_request (П3-12,
-// ADR-0037). Предел длины списка действует и на CHANNEL_ID подписки, а список
+// MaxChannelsPerListCeiling — потолок limits.max_channels_per_request
+// (ADR-0037). Предел длины списка действует и на CHANNEL_ID подписки, а список
 // подписки целиком уходит одним запросом отметки присутствия: у SQL-драйверов —
 // четыре плейсхолдера на метку и до двух меток на канал. Самый тесный предел
 // числа плейсхолдеров в одном запросе — 32 766 у SQLite (у MySQL и PostgreSQL
@@ -57,14 +57,14 @@ func (c Config) checkServer(add reporter) {
 	positive(add, "server.read_body_timeout", s.ReadBodyTimeout)
 	c.checkWriterBuffer(add)
 	// Интервал читает только цикл перечитывания таблицы арендаторов, а
-	// time.NewTicker с неположительным периодом паникует (П8-01).
+	// time.NewTicker с неположительным периодом паникует.
 	if c.Tenants.Source != TenantSourceConfig && c.Tenants.ReloadInterval <= 0 {
 		add("tenants.reload_interval = %s при tenants.source = %q: период опроса таблицы арендаторов обязан быть больше нуля",
 			c.Tenants.ReloadInterval, c.Tenants.Source)
 	}
 }
 
-// checkWriterBuffer проверяет предел буфера писателя (П7-03, ADR-0043). Пустой
+// checkWriterBuffer проверяет предел буфера писателя (ADR-0043). Пустой
 // буфер принимает сообщение любого размера, поэтому доставку одиночного
 // сообщения предел не запрещает никогда. Но цена сообщения в буфере — тело
 // плюс 256 байт, и сообщение предельного размера рядом с другими помещается
@@ -148,7 +148,7 @@ func limitProblems(section string, l Limits) []string {
 	case l.MaxPayload <= 0:
 		add("%s = %d: предел тела обязан быть больше нуля — ноль не означает «без предела»", key("max_payload"), l.MaxPayload)
 	case l.MaxPayload > maxPayloadCeiling:
-		add("%s = %d больше потолка %d (16 МиБ): сообщение такого размера не примет хранилище (П5-13)",
+		add("%s = %d больше потолка %d (16 МиБ): сообщение такого размера не примет хранилище",
 			key("max_payload"), l.MaxPayload, maxPayloadCeiling)
 	}
 	if l.MaxMessagesPerRequest <= 0 {
@@ -160,7 +160,7 @@ func limitProblems(section string, l Limits) []string {
 		add("%s = %d: предел обязан быть больше нуля — иначе отвергались бы любая публикация и подписка",
 			key("max_channels_per_request"), l.MaxChannelsPerRequest)
 	case l.MaxChannelsPerRequest > MaxChannelsPerListCeiling:
-		add("%s = %d больше потолка %d: подписку такой длины не отметит в присутствии SQL-драйвер (П3-12)",
+		add("%s = %d больше потолка %d: подписку такой длины не отметит в присутствии SQL-драйвер",
 			key("max_channels_per_request"), l.MaxChannelsPerRequest, MaxChannelsPerListCeiling)
 	}
 	if l.MaxConnPerChannel <= 0 {

@@ -32,8 +32,8 @@ func binaryMode(q url.Values) bool {
 }
 
 // spec — свойства маршрута, от которых зависит обвязка запроса. Доверенность
-// маршрута (FR-08) здесь же: обработчики шагов 7 и 8 берут её отсюда, а не
-// решают заново.
+// маршрута (FR-08) здесь же: обработчики /pub/ и /rest/ берут её отсюда, а
+// не решают заново.
 type spec struct {
 	name    string
 	trust   push.Trust
@@ -52,7 +52,7 @@ type request struct {
 	http  *http.Request
 	route string
 
-	// query — параметры запроса, разобранные один раз — обвязкой (СК-22):
+	// query — параметры запроса, разобранные один раз — обвязкой:
 	// разбор строки из уникальных пар стоит памяти, кратной её длине, а
 	// длину на прямом слушателе ограничивает только max_header_bytes.
 	// Подписка отпускает его до ожидания (takeSubscription).
@@ -110,7 +110,7 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 		if sp.exposeCursor {
 			// Заголовок принадлежит всем ответам маршрута, кроме preflight, —
 			// и отказам обвязки тоже (§2.3): отказ уезжает в общую точку
-			// выхода, а она о маршруте не знает (СК-181).
+			// выхода, а она о маршруте не знает.
 			w.Header().Set(headerExposeHeaders, headerLastMessageID)
 		}
 
@@ -121,7 +121,8 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 		}
 
 		// Арендатор нужен каждому маршруту: его ключ проверяет подписи, его
-		// лимиты действуют (FR-43, FR-44). Отказ резолюции отложен (шаг 6).
+		// лимиты действуют (FR-43, FR-44). Отказ резолюции отложен: раньше
+		// него идут проверки длины тела и протокола v5.
 		var tenantErr error
 		rq.tenant, tenantErr = s.tenants.Resolve(ctx, rq.query.Get(paramClientID), r.Host)
 
@@ -162,8 +163,7 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 // случаях ответ уходит, когда прочитан limit+1 байт тела, как у оригинала:
 // тот копит тело до превышения предела и лишь тогда отвечает 413 и рвёт
 // соединение (routing.js:302-318). Ответ по одной объявленной длине клиент,
-// пишущий тело целиком до чтения ответа, получал обрывом записи вместо 413
-// (аудит П2-05).
+// пишущий тело целиком до чтения ответа, получал бы обрывом записи вместо 413.
 func (s *Server) checkPayload(w http.ResponseWriter, rq *request) bool {
 	r := rq.http
 	limit := int64(s.core.MaxPayload(rq.tenant))
@@ -215,7 +215,7 @@ func (s *Server) rejectProtocolV5(w http.ResponseWriter, rq *request, sp spec) b
 	}
 
 	// Портал с включённым v5 шлёт такие запросы потоком: журнал получает одну
-	// запись на окно по маршруту, метрика — каждый отказ (П3-13).
+	// запись на окно по маршруту, метрика — каждый отказ.
 	s.metrics.ProtocolV5Rejected()
 	s.repeats.Log(rq.http.Context(), rq.log, slog.LevelWarn, "v5/"+sp.name, "отклонён запрос протокола v5",
 		slog.String("route", sp.name), slog.String("client", clientText(rq.client)), slog.String("marker", marker))

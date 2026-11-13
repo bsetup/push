@@ -4,8 +4,8 @@
 // соединений против отдельно запущенного bsetup-pushd, цена — по его
 // собственным метрикам (process_resident_memory_bytes, go_memstats_*,
 // go_goroutines), а не по куче процесса теста, как у make test/load.
-// Харнесс Linux-замеров приёмки (шаг 27, test/acceptance/CHECKLIST.md раздел
-// В; NFR-23, аудит П7-01, П7-03):
+// Харнесс Linux-замеров приёмки (test/acceptance/CHECKLIST.md раздел В;
+// NFR-23):
 //
 //	ws        — N WebSocket, у каждого свой канал: RSS, куча, стеки на соединение
 //	lp        — N припаркованных long-polling, у каждого свой канал

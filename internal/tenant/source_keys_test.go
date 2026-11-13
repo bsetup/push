@@ -36,7 +36,7 @@ func (r *recorder) records(t *testing.T) []map[string]any {
 }
 
 // Ключи арендаторов из таблицы валидатор конфигурации не видит, и о ключе
-// короче config.MinKeyBytes (ADR-0060) не говорил никто (СК-425). Граница — в
+// короче config.MinKeyBytes (ADR-0060) не говорил никто. Граница — в
 // байтах: 31 предупреждает, 32 и 33 — нет; кириллица весит вдвое.
 func TestSQLSourceWarnsAboutShortKeyFromTable(t *testing.T) {
 	cases := []struct {

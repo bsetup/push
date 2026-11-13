@@ -43,7 +43,7 @@ func (c Config) collectWarnings() []string {
 			"один адрес и так не займёт больше мест, чем есть у процесса (ADR-0056)", l.MaxConnectionsPerAddr, l.MaxConnections)
 	}
 	// Отказом это не сделано: на прямом слушателе без прокси доверенные сети
-	// не нужны, и такая конфигурация верна (СК-192).
+	// не нужны, и такая конфигурация верна.
 	if n := c.Limits.MaxConnectionsPerAddr; n > 0 && len(c.Security.TrustedProxies) == 0 {
 		add("limits.max_connections_per_addr = %d при пустом security.trusted_proxies: за обратным прокси все клиенты "+
 			"приходят с его адреса, и предел адреса становится пределом всего портала — впишите адрес прокси в "+
@@ -126,9 +126,9 @@ func (c Config) trustedRoutesOnWildcard(add func(format string, args ...any)) {
 
 // trustEveryForwardedFor предупреждает о сети /0 в trusted_proxies: заголовку
 // X-Forwarded-For тогда верят от любого пира, и адрес в журнале, ключ
-// ограничителя частоты и предел соединений адреса выбирает сам клиент
-// (СК-427). Отказом это не сделано — как и широкая сеть пресета cluster
-// (СК-30), это решение эксплуатанта.
+// ограничителя частоты и предел соединений адреса выбирает сам клиент.
+// Отказом это не сделано — как и широкая сеть пресета cluster, это решение
+// эксплуатанта.
 func (c Config) trustEveryForwardedFor(add reporter) {
 	for _, s := range c.Security.TrustedProxies {
 		if _, n, err := net.ParseCIDR(s); err == nil {

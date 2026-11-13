@@ -24,7 +24,7 @@ func TestPostinstCreatesSystemUser(t *testing.T) {
 	assert.Containsf(t, configure, serviceUser, "имя пользователя обязано совпадать с User= юнита")
 }
 
-// П10-07: группа заводится отдельно от пользователя. С --user-group useradd
+// Группа заводится отдельно от пользователя. С --user-group useradd
 // отказывает, если одноимённая группа уже есть (осталась от прежней
 // установки или заведена администратором), и пакет застревает в состоянии
 // «распакован, но не настроен».
@@ -39,11 +39,11 @@ func TestPostinstCreatesGroupSeparatelyFromUser(t *testing.T) {
 	assert.Containsf(t, configure, "getent group "+serviceUser, "группа заводится, только если её нет")
 	assert.Containsf(t, configure, "getent passwd "+serviceUser, "пользователь заводится, только если его нет")
 	assert.Containsf(t, configure, "--gid "+serviceUser, "пользователь входит в уже существующую группу")
-	assert.NotContainsf(t, configure, "--user-group", "--user-group отказывает при оставшейся группе (П10-07)")
+	assert.NotContainsf(t, configure, "--user-group", "--user-group отказывает при оставшейся группе")
 }
 
-// П10-11: права каталогов данных и журналов держит смысл, а не цитата в
-// документации, — саботаж 0750 → 0755 в postinst аудит не поймал. Каталог,
+// Права каталогов данных и журналов держит смысл, а не цитата в
+// документации: подмена 0750 → 0755 в postinst проходила незамеченной. Каталог,
 // который заводит postinst, обязан совпадать с тем, что заводит юнит
 // (StateDirectory/LogsDirectory): владелец — сервис, права — 0750.
 func TestPostinstOwnsStateAndLogDirectoriesLikeTheUnit(t *testing.T) {

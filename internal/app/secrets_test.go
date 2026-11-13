@@ -16,16 +16,16 @@ import (
 
 // Текст отказа драйвера при старте — тот, что serve и inspect печатают в
 // stderr, а systemd уносит в journald (при Restart=always — каждые две
-// секунды), — не несёт пароля ни одной формы DSN, собранной аудитом
+// секунды), — не несёт пароля ни одной формы DSN из набора враждебных строк
 // (internal/config/testdata/hostile/dsn.txt). Хранилище строится той же
 // таблицей фабрик, что и в Run: проверяется весь путь «драйвер → обёртка
-// build». До шага 17 пароль уходил в текст у четырёх форм: ошибка разбора URL
-// (*url.Error) цитирует строку целиком — у mysql:// и redis:// с битым «%», —
-// а pgx цитирует хвост пароля с «/» и «?» как параметр (П3-10; блокер Б5,
-// NFR-22).
+// build». Отказ разбора — постоянный текст без цитат, иначе пароль уходил бы в
+// текст у четырёх форм: ошибка разбора URL (*url.Error) цитирует строку
+// целиком — у mysql:// и redis:// с битым «%», — а pgx цитирует хвост пароля
+// с «/» и «?» как параметр (NFR-22).
 func TestDriverStartupErrorsCarryNoPassword(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "config", "testdata", "hostile", "dsn.txt"))
-	require.NoErrorf(t, err, "набор форм DSN аудита обязан читаться")
+	require.NoErrorf(t, err, "набор враждебных форм DSN обязан читаться")
 	deps := driverDeps{Limits: runConfig(t, "127.0.0.1:0").Limits, Metrics: stats.NewMetrics(), Logger: discardLogger()}
 
 	for _, line := range strings.Split(string(raw), "\n") {

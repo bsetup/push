@@ -160,7 +160,7 @@ func TestBatchWithoutRequestsIsRejected(t *testing.T) {
 			_, err := core.Publish(t.Context(), request(t, Trusted, b))
 
 			// Request без команды у оригинала — тот же 4013, что и пустой
-			// батч: команда undefined (application.js:318-327, П2-04).
+			// батч: команда undefined (application.js:318-327).
 			assert.Equalf(t, protocol.CodeWrongRequestData, codeOf(t, err), "обязан быть код 4013")
 		})
 	}
@@ -189,9 +189,9 @@ func TestMessageWithoutReceiversIsRejected(t *testing.T) {
 // сообщения по max_channels получателей, и до ста сообщений идут одним
 // IncomingMessagesRequest (protobuftransport.php:243-313). Оригинал проверяет
 // лимит каналов на каждое сообщение (application.js:407-414), поэтому хит
-// [100+50] или [60+60] получателей им принимается. На коде до шага 17 лимит —
-// сумма по батчу: такой хит получал 4018, а PHP ответа не читает, и события
-// хита терялись молча (П2-01, блокер Б2).
+// [100+50] или [60+60] получателей им принимается. С лимитом суммой по батчу
+// такой хит получал бы 4018, а PHP ответа не читает, и события хита терялись
+// бы молча.
 func TestPHPHitWithManyReceiversInOneRequestIsAccepted(t *testing.T) {
 	tests := map[string][]int{
 		"событие на 150 получателей: [100+50]": {100, 50},
@@ -283,7 +283,7 @@ func TestBatchChannelTotalSurvivesHugeLimits(t *testing.T) {
 }
 
 // Лимит каналов на запрос — поарендный (FR-44): собственное значение
-// арендатора сильнее общего. Аудит П11-03: мутант «лимит каналов арендатора
+// арендатора сильнее общего. Мутант «лимит каналов арендатора
 // игнорируется» выживал — тест на поарендный лимит держал только размер тела.
 func TestTenantChannelLimitApplies(t *testing.T) {
 	own := testLimits()
@@ -298,8 +298,8 @@ func TestTenantChannelLimitApplies(t *testing.T) {
 }
 
 // Потолок expiry — тоже поарендный (FR-29, FR-44): сообщение арендатора с
-// message_ttl в минуту уходит подписчику с expiry не больше минуты. Аудит
-// П11-03: мутант «потолок арендатора игнорируется» выживал.
+// message_ttl в минуту уходит подписчику с expiry не больше минуты. Мутант
+// «потолок арендатора игнорируется» выживал.
 func TestTenantMessageTTLCapsExpiry(t *testing.T) {
 	own := testLimits()
 	own.MessageTTL = config.Duration(time.Minute)

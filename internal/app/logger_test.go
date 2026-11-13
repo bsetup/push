@@ -15,7 +15,7 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Критерий шага 1: лог в format = "json" даёт валидный JSON на каждую строку.
+// Лог в format = "json" даёт валидный JSON на каждую строку.
 func TestJSONFormatGivesValidJSONPerLine(t *testing.T) {
 	var buf bytes.Buffer
 	logger, closeLog, err := newLogger(config.Log{Level: "info", Format: "json"}, &buf)

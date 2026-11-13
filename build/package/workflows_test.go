@@ -63,11 +63,11 @@ func makeVariable(t *testing.T, name string) string {
 	return m[1]
 }
 
-// Финальная проверка, Ф-В5: база образа несла ca-certificates с DSA-6572-1, а
-// гейт trivy с порогом HIGH,CRITICAL её не видел — у записи степень UNKNOWN.
-// Пакеты базы сканируются без порога: ночью — образ рабочего дерева, при
-// выпуске — каждая платформа архива. Исправленная уязвимость базы — красный
-// прогон и повод поднять digest.
+// База образа несла ca-certificates с DSA-6572-1, а гейт trivy с порогом
+// HIGH,CRITICAL её не видел — у записи степень UNKNOWN. Пакеты базы
+// сканируются без порога: ночью — образ рабочего дерева, при выпуске — каждая
+// платформа архива. Исправленная уязвимость базы — красный прогон и повод
+// поднять digest.
 func TestImageBaseIsScannedWithoutSeverityThreshold(t *testing.T) {
 	base := makeVariable(t, "TRIVY_BASE")
 	assert.NotContainsf(t, base, "--severity", "скан базы без порога по степени: %s", base)
@@ -83,7 +83,7 @@ func TestImageBaseIsScannedWithoutSeverityThreshold(t *testing.T) {
 	assert.Containsf(t, release, "make scan/oci/base", "выпуск не выходит с исправленной уязвимостью базы")
 }
 
-// Финальная проверка, Ф-М10: токен checkout не остаётся в .git/config на время
+// Токен checkout не остаётся в .git/config на время
 // сборки — job'ам после checkout git с правами не нужен.
 func TestCheckoutKeepsNoCredentials(t *testing.T) {
 	for _, name := range workflowFiles {
@@ -111,10 +111,10 @@ func TestCheckoutKeepsNoCredentials(t *testing.T) {
 	}
 }
 
-// Финальная проверка, Ф-М10: образы сервисов закреплены по digest — тег
-// redis:7 плавает, и прогон одного коммита шёл бы на разных сборках СУБД. Тот
-// же образ назван в реестре зависимостей дословно, вместе с digest;
-// scripts/ci-local.sh читает образ из самого workflow.
+// Образы сервисов закреплены по digest — тег redis:7 плавает, и прогон одного
+// коммита шёл бы на разных сборках СУБД. Тот же образ назван в реестре
+// зависимостей дословно, вместе с digest; scripts/ci-local.sh читает образ из
+// самого workflow.
 func TestServiceImagesArePinnedByDigest(t *testing.T) {
 	deps, err := os.ReadFile(filepath.Join("..", "..", "docs", "dependencies.md"))
 	require.NoErrorf(t, err, "docs/dependencies.md обязан читаться")
@@ -136,7 +136,7 @@ func TestServiceImagesArePinnedByDigest(t *testing.T) {
 	assert.Positivef(t, images, "в workflow не найдено ни одного образа сервиса — разбор сломан")
 }
 
-// Финальная проверка, подозрение П10-2: образ уходил в ghcr.io под тегом
+// Образ уходил в ghcr.io под тегом
 // версии раньше черновика GitHub Release, и упавший после этого job оставлял
 // опубликованный образ без выпуска. Порядок — черновик, образ версии,
 // публикация черновика, latest.

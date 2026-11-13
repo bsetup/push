@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# run.sh — compose из docs/deployment.md §3 работает (шаг 26, аудит П9-02,
-# П6-02, П10-10).
+# run.sh — compose из docs/deployment.md §3 работает.
 #
 #   test/compose/run.sh              # make test/compose
 #

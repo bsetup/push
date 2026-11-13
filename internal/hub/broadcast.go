@@ -22,7 +22,7 @@ import (
 // докачке (docs/compatibility.md §1.5). Это воспроизведение, а не недосмотр.
 func (h *Hub) Broadcast(tenant string, rcpt []channel.Ref, msg *pb.OutgoingMessage) int {
 	// Одно исходящее на рассылку: кадр кодируется в нём один раз и делится
-	// между всеми получателями (П7-02).
+	// между всеми получателями.
 	o := protocol.NewOutgoing(msg)
 	sent := 0
 	for _, ref := range rcpt {

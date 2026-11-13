@@ -3,10 +3,8 @@
 # установка, включение без ключа, песочница юнита и пробы работающего сервиса,
 # правка conffile администратором, апгрейд без tty — с неизменным conffile и с
 # изменённым, удаление, повторная установка, purge, установка поверх
-# оставшейся группы и без /etc/default. Харнесс аудита П10
-# (docs/plans/02-audit.md: П10-03, П10-04, П10-05, П10-07, П10-08; финальная
-# проверка, Ф-М7): каждая проверка печатает OK или FAIL, любой FAIL — код
-# выхода 1. Его зовёт make test/deb (job deb в CI).
+# оставшейся группы и без /etc/default. Каждая проверка печатает OK или FAIL,
+# любой FAIL — код выхода 1. Харнесс зовёт make test/deb (job deb в CI).
 #
 #   test/acceptance/deb-lifecycle.sh bookworm old.deb new.deb [версия-old версия-new]
 #
@@ -33,7 +31,7 @@ done
 here=$(cd "$(dirname "$0")" && pwd)
 image="bspush-systemd:debian$debian"
 name="${BSPUSH_CI_PREFIX:-bspush-acceptance}-deb"
-# Предел оценки systemd-analyze security: у юнита шага 15 — 8,3 EXPOSED (П10-04).
+# Предел оценки systemd-analyze security: у юнита без песочницы — 8,3 EXPOSED.
 exposure_max=${BSPUSH_EXPOSURE_MAX:-2.5}
 key=acceptancekeyacceptancekey0123456789
 failures=0
@@ -54,7 +52,7 @@ check() { # check <описание> <команда…>: OK, если кома�
 run() { docker exec "$name" sh -c "$*"; }
 
 # quiet <описание> <команда…> — команда в контейнере успешна и не печатает
-# предупреждений и ошибок: шум в выводе dpkg — то, что П10-08 нашёл у purge.
+# предупреждений и ошибок: шум в выводе dpkg — то, что находили у purge.
 quiet() {
   local what=$1 out noise; shift
   if out=$(docker exec "$name" sh -c "$*" 2>&1); then
@@ -101,7 +99,7 @@ check "лицензии на месте" 'test -s /usr/share/doc/bsetup-pushd/co
 check "сервис не включён и не запущен (ADR-0031)" '! systemctl is-enabled bsetup-pushd && ! systemctl is-active bsetup-pushd'
 [ -z "$old_version" ] || check "bsetup-pushd version — $old_version" "test \"\$(bsetup-pushd version)\" = '$old_version'"
 
-echo "== включение без ключа подписи (П10-05)"
+echo "== включение без ключа подписи"
 run 'systemctl enable --now bsetup-pushd' >/dev/null 2>&1 || true
 if eventually 60 'test "$(systemctl show -p ActiveState --value bsetup-pushd)" = failed'; then
   echo "OK   юнит останавливается в состоянии failed"
@@ -112,7 +110,7 @@ fi
 check "перезапуски упираются в StartLimitBurst" 'test "$(systemctl show -p NRestarts --value bsetup-pushd)" -le 5'
 check "журнал называет причину — ключ подписи" 'journalctl -u bsetup-pushd --no-pager | grep -q "key"'
 
-echo "== ключ задан, администратор правит conffile; песочница (П10-04)"
+echo "== ключ задан, администратор правит conffile; песочница"
 run 'systemctl stop bsetup-pushd; systemctl reset-failed bsetup-pushd'
 run "echo BSPUSH_SECURITY_KEY=$key >> /etc/default/bsetup-pushd"
 run 'echo "# правка администратора" >> /etc/bsetup-pushd/config.toml'
@@ -128,7 +126,7 @@ echo "     systemd-analyze security: ${score:-?}"
 check "оценка systemd-analyze security не выше $exposure_max" "test -n '$score' && awk 'BEGIN { exit !($score <= $exposure_max) }'"
 pid=$(run 'systemctl show -p MainPID --value bsetup-pushd')
 
-echo "== апгрейд без tty, conffile в пакете не менялся (П10-03)"
+echo "== апгрейд без tty, conffile в пакете не менялся"
 check "dpkg -i новой версии без флагов проходит" "$noninteractive; dpkg -i /new.deb </dev/null"
 check "пакет в состоянии ii" 'dpkg -l bsetup-pushd | grep -q "^ii"'
 check "правка администратора в conffile сохранена" 'grep -q "правка администратора" /etc/bsetup-pushd/config.toml'
@@ -136,7 +134,7 @@ check "рядом нет config.toml.dpkg-dist — вопроса не было"
 check "сервис активен на новом бинаре" "systemctl is-active bsetup-pushd && test \"\$(systemctl show -p MainPID --value bsetup-pushd)\" != \"$pid\""
 [ -z "$new_version" ] || check "bsetup-pushd version — $new_version" "test \"\$(bsetup-pushd version)\" = '$new_version'"
 
-echo "== апгрейд без tty, conffile изменился и в пакете (П10-03)"
+echo "== апгрейд без tty, conffile изменился и в пакете"
 # Пакет с изменённым conffile собирается тут же из нового: распаковать,
 # дописать строку, поднять версию, запечатать — тем же dpkg-deb.
 run 'rm -rf /x && dpkg-deb -R /new.deb /x && echo "# изменение в пакете" >> /x/etc/bsetup-pushd/config.toml &&
@@ -163,18 +161,18 @@ check "данные и конфигурация остались" 'test -f /var/
 check "повторная установка того же пакета проходит" "$noninteractive; dpkg -i /conf.deb </dev/null"
 check "автозапуск после повторной установки не возвращается" '! systemctl is-enabled bsetup-pushd'
 
-echo "== purge невключённого сервиса (П10-08)"
+echo "== purge невключённого сервиса"
 quiet "dpkg -P проходит без предупреждений" 'dpkg -P bsetup-pushd </dev/null'
 check "данные, журналы и конфигурация удалены" '! test -e /var/lib/bsetup-pushd && ! test -e /var/log/bsetup-pushd && ! test -e /etc/bsetup-pushd'
 check "учётная запись сохранена намеренно" 'id bsetup-pushd'
 
-echo "== установка поверх оставшейся группы без пользователя (П10-07)"
+echo "== установка поверх оставшейся группы без пользователя"
 run 'userdel bsetup-pushd 2>/dev/null; getent group bsetup-pushd >/dev/null || groupadd --system bsetup-pushd'
 check "dpkg -i проходит" "$noninteractive; dpkg -i /old.deb </dev/null"
 check "пакет в состоянии ii" 'dpkg -l bsetup-pushd | grep -q "^ii"'
 check "пользователь заведён в оставшуюся группу" 'test "$(id -gn bsetup-pushd)" = bsetup-pushd'
 
-echo "== конфигурации окружения нет (финальная проверка, Ф-М7)"
+echo "== конфигурации окружения нет"
 # /etc/default юнит считает необязательным (EnvironmentFile=-), а удалённый
 # администратором conffile dpkg при переустановке и апгрейде не
 # восстанавливает: postinst обязан пройти и без него.

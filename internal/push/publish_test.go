@@ -58,7 +58,7 @@ func TestPublishSendsEnvelopeToBus(t *testing.T) {
 
 // Сообщение расходится подписчикам только после того, как легло в историю
 // (I1, ADR-0039): клиент, переподключившийся с курсором между рассылкой и
-// записью, иначе не получил бы его ни живьём, ни докачкой (П4-01). Ответ
+// записью, иначе не получил бы его ни живьём, ни докачкой. Ответ
 // издателю это не задерживает — его транспорт отдаёт до исполнения
 // (ADR-0004), а возврат Publish означает «исполнено».
 func TestPublishBroadcastsOnlyAfterCommitCompletes(t *testing.T) {
@@ -196,7 +196,7 @@ func (shortPresence) Online(context.Context, string, []channel.Ref) ([]bool, err
 }
 
 // Ответ Presence короче списка каналов не роняет запрос, а читается как
-// «никто не онлайн» — так же, как отказ драйвера. Аудит П11-06: защита от
+// «никто не онлайн» — так же, как отказ драйвера. Защита от
 // короткого ответа не была покрыта, и мутант без неё доходил до паники.
 func TestShortPresenceAnswerReadsAsOffline(t *testing.T) {
 	core := newCore(t, Options{Presence: shortPresence{newFakePresence()}})

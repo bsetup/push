@@ -49,7 +49,7 @@ func (m *Metrics) Published(tenant, result string) {
 // квотой очереди арендатора — половиной её предела (ADR-0054). Published
 // считает то же сообщение исходом overflow: publish_total видит все отказы,
 // эта серия — только отказы квоты, и разность — отказы порталу при полной
-// очереди (СК-191). Метки result у publish_total ради этого не прибавилось:
+// очереди. Метки result у publish_total ради этого не прибавилось:
 // панели по overflow видят прежнее.
 func (m *Metrics) UntrustedOverflow(tenant string) {
 	m.untrustedOverflow.WithLabelValues(tenant).Inc()

@@ -156,7 +156,7 @@ func refMarks(ref channel.Ref) []mark {
 // совпадающие одной частью — P:U1/P:U2, P:U/P, Pa:U/Pb:U, — дают одну метку
 // дважды, а ядро убирает только одинаковые элементы целиком (ADR-0037):
 // PostgreSQL отвергает INSERT … ON CONFLICT DO UPDATE, затрагивающий одну
-// строку дважды, и отметка такой подписки отказывала бы (аудит П5-21).
+// строку дважды, и отметка такой подписки отказывала бы.
 func markKeys(rcpt []channel.Ref) []mark {
 	marks := make([]mark, 0, 2*len(rcpt))
 	seen := make(map[mark]struct{}, 2*len(rcpt))

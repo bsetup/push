@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// unitSandbox — песочница юнита (П10-04: у юнита шага 15 systemd-analyze
-// security давал 8,3 EXPOSED). Значение — то, что юнит обязан задать; причина
+// unitSandbox — песочница юнита (без неё systemd-analyze security оценивал
+// юнит в 8,3 EXPOSED). Значение — то, что юнит обязан задать; причина
 // — почему процессу это не мешает. Что проверяется прогоном под настоящим
 // systemd — test/acceptance/deb-lifecycle.sh: сервис стартует, отвечает
 // /healthz, /readyz и /metrics, пишет базу SQLite.
@@ -63,8 +63,8 @@ func TestUnitSandboxesTheService(t *testing.T) {
 }
 
 // Каждый ключ юнита держит смысловой тест, а не только цитата в
-// docs/deployment.md (П10-11): цитату правят вместе с юнитом, и саботаж
-// проходит незамеченным. Ключ вне этого списка — решение без теста.
+// docs/deployment.md: цитату правят вместе с юнитом, и подмена проходит
+// незамеченной. Ключ вне этого списка — решение без теста.
 func TestUnitHasNoKeyWithoutATest(t *testing.T) {
 	tested := map[string]map[string]bool{
 		"Unit": {

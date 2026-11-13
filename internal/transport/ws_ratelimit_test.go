@@ -37,7 +37,7 @@ func ownStats(t *testing.T) *pb.RequestBatch {
 // ограничитель считает его наравне с ним: апгрейд берёт из корзины один
 // запрос, каждый кадр команды — ещё один, а кадр сверх корзины закрывает
 // соединение кодом 4029 (ADR-0058). Без этого включённый лимит обходился
-// одним соединением: кадров по нему — сколько угодно (СК-25).
+// одним соединением: кадров по нему — сколько угодно.
 func TestWebSocketCommandFramesCountAgainstRateLimit(t *testing.T) {
 	const burst = 3
 	h := newWSHarness(t, frozenRateLimit(burst))

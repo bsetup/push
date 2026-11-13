@@ -51,7 +51,7 @@ key = "k2"
 // Ноль, заданный арендатором явно, — ошибка конфигурации, а не «выключить
 // лимит для этого портала»: ядро понимает нулевой лимит арендатора как «не
 // задан» и подставляет общий (FR-44), так что явный ноль молча не действовал
-// бы. До шага 22 разбор такой ноль принимал (П8-02).
+// бы. Раньше разбор такой ноль принимал.
 func TestTenantZeroLimitIsRejected(t *testing.T) {
 	src := `
 [store]
@@ -114,9 +114,8 @@ max_payload = 1
 
 // Хост арендатора сравнивается без учёта регистра — так его разрешает реестр
 // (FR-41), — поэтому два арендатора с хостами, различающимися только
-// регистром, — та же коллизия, что и с одинаковыми. На коде до шага 22 её
-// замечает только реестр при старте serve, а config называет конфигурацию
-// корректной (П11-10).
+// регистром, — та же коллизия, что и с одинаковыми. Раньше её замечал
+// только реестр при старте serve, а config называл конфигурацию корректной.
 func TestTenantHostsDifferingOnlyByCaseAreRejected(t *testing.T) {
 	src := `
 [store]
@@ -135,8 +134,8 @@ hosts = ["a.example"]
 	require.Errorf(t, err, "хосты A.example и a.example — один хост для реестра арендаторов")
 }
 
-// Пустая строка в hosts арендатора — не хост: на коде до шага 22 config её
-// пропускает, а реестр отвергает при старте (П11-10).
+// Пустая строка в hosts арендатора — не хост: раньше config её пропускал, а
+// реестр отвергал при старте.
 func TestEmptyTenantHostIsRejected(t *testing.T) {
 	src := `
 [store]
@@ -154,7 +153,7 @@ hosts = [""]
 // Идентификатор арендатора становится частью ключей Redis, первичных ключей
 // таблиц и метки метрик: буквы, цифры, «.», «_» и «-», первым — буква или
 // цифра, не длиннее 64 символов. Длиннее 190 каждая запись арендатора на
-// MySQL отказывала бы (П5-14).
+// MySQL отказывала бы.
 func TestTenantIDGrammarAndLength(t *testing.T) {
 	src := func(id string) []byte {
 		return []byte("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"" + id + "\"\nkey = \"k\"\n")
@@ -172,7 +171,7 @@ func TestTenantIDGrammarAndLength(t *testing.T) {
 
 // Ключ подписи из одних пробелов — почти наверняка обрезанная подстановка, а
 // CHANGE-ME… — плейсхолдер шаблона: сервер с таким ключом работал бы с
-// общеизвестным секретом (ADR-0006, П8-10). Пробелы по краям настоящего ключа
+// общеизвестным секретом (ADR-0006). Пробелы по краям настоящего ключа
 // не трогаются — подпись на стороне PHP их учитывает.
 func TestSigningKeyPlaceholdersAreRejected(t *testing.T) {
 	cases := map[string]struct{ src, want string }{
@@ -203,7 +202,7 @@ func TestSigningKeyPlaceholdersAreRejected(t *testing.T) {
 }
 
 // Хотя бы один арендатор обязан быть включён, когда других источников нет:
-// иначе каждый запрос получал бы 4036 (П8-10). Таблица БД может добавить
+// иначе каждый запрос получал бы 4036. Таблица БД может добавить
 // включённых, поэтому при source = "both" отказа нет.
 func TestAllDisabledTenantsAreRejectedOnlyWithoutDatabase(t *testing.T) {
 	tenants := "[[tenant]]\nid = \"a\"\nkey = \"k\"\nenabled = false\n[[tenant]]\nid = \"b\"\nkey = \"k2\"\nenabled = false\n"
@@ -217,7 +216,7 @@ func TestAllDisabledTenantsAreRejectedOnlyWithoutDatabase(t *testing.T) {
 }
 
 // Запись hosts из одних пробелов — тот же пустой хост: ни один заголовок Host
-// под неё не подпадёт (П11-10).
+// под неё не подпадёт.
 func TestBlankTenantHostIsRejected(t *testing.T) {
 	_, _, err := Parse([]byte("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"a\"\nkey = \"k\"\nhosts = [\"  \"]\n"), noEnv)
 

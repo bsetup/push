@@ -34,13 +34,13 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, rq *request) error {
 	// остановка процесса обязана дождаться кадра закрытия (ADR-0007), а
 	// http.Server.Shutdown перехваченного соединения уже не видит. Учёт после
 	// апгрейда оставлял окно, в котором Shutdown вернулся, а сессии на учёте
-	// ещё нет (П11-11).
+	// ещё нет.
 	s.sessions.begin()
 	defer s.sessions.end()
 
 	// Сокет перехватывается через обёртку, запоминающую соединение:
 	// библиотека его прячет, а закрытие с коротким сроком ставит срок прямо
-	// на сокете (closeWithin, П6-04).
+	// на сокете (closeWithin).
 	hijacked := &hijackRecorder{ResponseWriter: w}
 	sock, err := websocket.Accept(hijacked, acceptable(rq.http), &websocket.AcceptOptions{
 		// Первый предложенный подпротокол уходит в ответ, как у ws без
@@ -121,8 +121,8 @@ type wsSession struct {
 
 	// writes — контекст записей писателя (write): отмену сессии не слушает,
 	// отменяется переполнением буфера. Параметром поведение не сохранить, поэтому
-	// поле (ADR-0043, СК-142).
-	writes context.Context //nolint:containedctx // ADR-0043, СК-142
+	// поле (ADR-0043).
+	writes context.Context //nolint:containedctx // ADR-0043: записи писателя не слушают отмену сессии
 
 	// backlog — докачка до её отправки писателем (takeBacklog).
 	backlog []*pb.OutgoingMessage
@@ -183,7 +183,8 @@ func (w *wsSession) serve() {
 	w.renewedAt = time.Now()
 	// Докачку держит только писатель и только до отправки: подписка живёт всю
 	// сессию — её метод Seen у сессии, — и тела докачки остались бы занятыми
-	// на всё время соединения (волна переподключений, Linux-замеры шага 27).
+	// на всё время соединения — в волну переподключений это память на каждого
+	// клиента разом.
 	w.backlog, sub.Backlog = sub.Backlog, nil
 
 	// Читатель живёт в горутине обработчика, писатель — в своей: библиотека

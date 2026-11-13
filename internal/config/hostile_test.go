@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// hostileCase — ожидание по одной враждебной конфигурации аудита П8
-// (testdata/hostile/, заголовок каждого файла называет находку). Отказ
+// hostileCase — ожидание по одной враждебной конфигурации
+// (testdata/hostile/, заголовок каждого файла называет дефект). Отказ
 // проверяется подстроками текста, а не одним фактом ошибки: «упало где-то» —
 // не то же самое, что «отказано с объяснением».
 type hostileCase struct {
@@ -29,7 +29,7 @@ type hostileCase struct {
 	check func(t *testing.T, cfg Config)
 }
 
-// Критерий шага 22: каждый файл testdata/hostile/ — с ожидаемым отказом или
+// Каждый файл testdata/hostile/ — с ожидаемым отказом или
 // предупреждением. Файл без строки таблицы — тоже отказ теста: новая
 // враждебная конфигурация без ожидания ничего не доказывает.
 func TestHostileConfigurations(t *testing.T) {
@@ -38,7 +38,7 @@ func TestHostileConfigurations(t *testing.T) {
 	// — предупреждение (ADR-0060).
 	shortKey := []string{"security.key короче 32 байт"}
 	cases := map[string]hostileCase{
-		// Контроли аудита: на d3ed41c уже вели себя верно.
+		// Контроли: на них разбор вёл себя верно и до исправлений.
 		"algo.toml":           {refuse: []string{`security.algo = "SHA1"`}},
 		"bad.toml":            {refuse: []string{"разбор TOML"}},
 		"bad2.toml":           {refuse: []string{"разбор TOML"}},
@@ -68,7 +68,7 @@ func TestHostileConfigurations(t *testing.T) {
 					assert.NotContainsf(t, s.DSN, "SIGNKEY123", "ключ подписи в выводе config: %+v", s)
 				}
 				assert.Equalf(t, Redacted, cfg.ResolvedSources()[0].DSN,
-					"путь с «@» скрывается целиком: граница пароля в нём неизвестна (шаг 17)")
+					"путь с «@» скрывается целиком: граница пароля в нём неизвестна")
 			},
 		},
 		// inspect на базе, которой нет, — свойство подкоманды, а не разбора:
@@ -76,7 +76,7 @@ func TestHostileConfigurations(t *testing.T) {
 		"ins.toml":  {warn: shortKey},
 		"ins2.toml": {warn: shortKey},
 
-		// Находки шага 22.
+		// Дефекты разбора, найденные враждебными конфигурациями.
 		"alldisabled.toml": {refuse: []string{"ни одного включённого арендатора"}},
 		"badaddr.toml":     {refuse: []string{`listener[0].address = "notanaddr"`, "host:port"}},
 		"dupl.toml":        {refuse: []string{`"localhost:18081"`, `"127.0.0.1:18081"`, "конфликт биндинга"}},
@@ -87,7 +87,7 @@ func TestHostileConfigurations(t *testing.T) {
 			check: func(t *testing.T, cfg Config) {
 				require.NotEmptyf(t, cfg.Listeners, "слушатели по умолчанию обязаны подставиться")
 				assert.Equalf(t, "127.0.0.1:18092", cfg.Listeners[0].Address,
-					"BSPUSH_LISTENER_0_ADDRESS обязан действовать и без [[listener]] в файле (П8-08)")
+					"BSPUSH_LISTENER_0_ADDRESS обязан действовать и без [[listener]] в файле")
 			},
 		},
 		"hostcase.toml": {refuse: []string{`"a.example.com"`, `"A.example.com"`, "без учёта регистра"}},
@@ -116,9 +116,9 @@ func TestHostileConfigurations(t *testing.T) {
 			check: func(t *testing.T, cfg Config) {
 				require.Lenf(t, cfg.TenantList, 1, "арендатор из файла")
 				assert.Equalf(t, 2048, cfg.TenantList[0].Limits.MaxPayload,
-					"BSPUSH_LIMITS_MAX_PAYLOAD обязан доходить до арендатора без своего лимита (П8-09)")
+					"BSPUSH_LIMITS_MAX_PAYLOAD обязан доходить до арендатора без своего лимита")
 				assert.Equalf(t, time.Hour, cfg.TenantList[0].Limits.MessageTTL.Duration(),
-					"BSPUSH_LIMITS_MESSAGE_TTL обязан доходить до арендатора без своего лимита (П8-09)")
+					"BSPUSH_LIMITS_MESSAGE_TTL обязан доходить до арендатора без своего лимита")
 			},
 		},
 		"tls.toml":  {refuse: []string{"listener[1].tls", "/nonexist.pem"}},
@@ -127,12 +127,12 @@ func TestHostileConfigurations(t *testing.T) {
 		"zero.toml": {refuse: []string{"limits.max_payload = 0", "limits.max_messages_per_request = 0",
 			"limits.max_conn_per_channel = 0"}},
 
-		// Находки финальной проверки.
+		// Диагностический ключ и поарендный срок истории.
 		"testkeyws.toml": {refuse: []string{"security.test_key", "пробел"}},
 		"testkeyph.toml": {refuse: []string{"security.test_key", "плейсхолдер"}},
 		"tenantttl.toml": {refuse: []string{"tenant[0].limits.message_ttl", "только понизить"}},
 
-		// Остаток финального круга.
+		// Строка PostgreSQL с «@» в пароле.
 		"pgat.toml": {refuse: []string{"store.dsn", "не разобрана"}},
 	}
 

@@ -16,7 +16,7 @@ func TestPrermStopsTheServiceOnRemovalButNotOnUpgrade(t *testing.T) {
 		"на апгрейде остановка лишняя: новый бинарь подхватывает try-restart из postinst")
 }
 
-// П10-08: автозапуск снимается в prerm, пока файл юнита ещё на месте. В
+// Автозапуск снимается в prerm, пока файл юнита ещё на месте. В
 // postrm его уже нет, и disable печатал «Failed to disable unit:
 // Unit file bsetup-pushd.service does not exist» на каждом удалении и purge.
 func TestAutostartIsDroppedWhileTheUnitFileStillExists(t *testing.T) {

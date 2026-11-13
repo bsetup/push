@@ -37,9 +37,9 @@ func listing(t *testing.T, dir string) []string {
 }
 
 // Хранилище, открытое на чтение, базы не заводит: файла нет — отказ, и ни
-// файла, ни каталога после него нет (П8-05). inspect, запущенный от root до
+// файла, ни каталога после него нет. inspect, запущенный от root до
 // первого старта сервиса, иначе оставлял бы принадлежащую root базу, которую
-// сервис потом не открыл бы (П8-14).
+// сервис потом не открыл бы.
 func TestReadOnlyStoreRefusesMissingFileAndCreatesNothing(t *testing.T) {
 	root := t.TempDir()
 	for name, dsn := range map[string]string{
@@ -60,8 +60,8 @@ func TestReadOnlyStoreRefusesMissingFileAndCreatesNothing(t *testing.T) {
 
 // Базу, заведённую сервером и закрытую им, хранилище на чтение читает, не
 // оставляя рядом ни журнала WAL, ни файла общей памяти: их создал бы
-// читатель режима WAL, и после запуска от root сервис не смог бы их открыть
-// (П8-14). Запись через такое хранилище невозможна.
+// читатель режима WAL, и после запуска от root сервис не смог бы их открыть.
+// Запись через такое хранилище невозможна.
 func TestReadOnlyStoreReadsWithoutLeavingFiles(t *testing.T) {
 	dir := t.TempDir()
 	dsn := filepath.Join(dir, "store.db")

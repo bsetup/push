@@ -98,7 +98,7 @@ func (c *Core) commit(tenantID string, items []item, limit time.Duration) (ids [
 	}
 	// Ошибка драйвера уходит как есть: операцию и арендатора она называет
 	// сама, а арендатор ещё и атрибут записи — приставка здесь удваивала бы
-	// текст (П6-12).
+	// текст.
 	return ids, err
 }
 
@@ -132,7 +132,7 @@ func (c *Core) deliver(tenantID string, it item, id protocol.MessageID) {
 func (c *Core) lose(tenantID string, items []item, err error) {
 	if n := c.report(tenantID, items, err, PublishError); n > 0 {
 		// Недоступное хранилище теряет каждую публикацию: журнал получает одну
-		// запись на окно, метрика publish_total — каждое сообщение (П6-12).
+		// запись на окно, метрика publish_total — каждое сообщение.
 		c.repeats.Log(context.Background(), c.log, slog.LevelError, "lose/"+tenantID,
 			"публикация потеряна: mid не выдан",
 			slog.String("tenant", tenantID), slog.Int("messages", n), slog.Any("error", err))
@@ -183,7 +183,7 @@ func (c *Core) report(tenantID string, items []item, err error, result string) i
 // Отказ недоверенному — всегда отказ квоты: его порог — половина предела
 // (queueRoom), и очередь, отвергнувшая его, выше половины, полна она или
 // нет. Его считает ещё и свой счётчик, а publish_total{overflow} по-прежнему
-// видит все отказы: разность серий — отказы порталу (СК-191).
+// видит все отказы: разность серий — отказы порталу.
 func (c *Core) refuse(tenantID string, trust Trust, g *group, err error) {
 	for range g.drafts {
 		c.metrics.Published(tenantID, PublishOverflow)

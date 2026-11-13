@@ -35,7 +35,7 @@ func (w *wsSession) closeReason(r hub.Reason) {
 	if r == hub.ReasonResync {
 		// Шина восстановлена после разрыва, и конверты за разрыв этому
 		// соединению не пришли: «служба перезапущена» — клиент переподключится
-		// со своим курсором и докачает пропущенное (П4-07, ADR-0044).
+		// со своим курсором и докачает пропущенное (ADR-0044).
 		w.closeFrame(websocket.StatusServiceRestart, "")
 		return
 	}
@@ -67,7 +67,7 @@ func (w *wsSession) closeOnContext() {
 // closeFrame закрывает соединение кодом status и пишет, если кадр не дошёл.
 // Клиент, ушедший раньше, — не отказ (debug); клиент, не ответивший на
 // закрытие в срок closeGrace, — отказ закрытия со счётчиком: он жив, но не
-// читает (П6-15). Счётчик не шумит от обычных обрывов клиентом.
+// читает. Счётчик не шумит от обычных обрывов клиентом.
 func (w *wsSession) closeFrame(status websocket.StatusCode, reason string) {
 	err := w.closeWithin(status, reason)
 	switch {
@@ -88,7 +88,7 @@ func (w *wsSession) closeFrame(status websocket.StatusCode, reason string) {
 
 // closeWithin закрывает соединение кадром закрытия, ожидая ответного не
 // дольше closeGrace. Библиотека ждёт ответный кадр до пяти секунд, и молчащий
-// клиент затягивал на них остановку сверх shutdown_delay (П6-04); срок ставится
+// клиент затягивал на них остановку сверх shutdown_delay; срок ставится
 // прямо на сокет, поэтому обрывает и запись кадра, и ожидание ответа, после
 // чего библиотека закрывает соединение сама — как CloseNow.
 func (w *wsSession) closeWithin(status websocket.StatusCode, reason string) error {

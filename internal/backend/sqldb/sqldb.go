@@ -5,8 +5,8 @@
 // диалектом SQL, а не кодом.
 //
 // Порт Store обслуживают только MySQL и PostgreSQL: хранилище на файле SQLite
-// — это отдельный драйвер store.driver = "sqlite" (internal/backend/sqlite,
-// шаг 4), и заводить ему вторую схему здесь значило бы держать два описания
+// — это отдельный драйвер store.driver = "sqlite" (internal/backend/sqlite),
+// и заводить ему вторую схему здесь значило бы держать два описания
 // одной таблицы. Порт Presence обслуживают все три диалекта: собственных
 // таблиц присутствия у пакета sqlite нет (docs/configuration.md §5).
 package sqldb
@@ -52,7 +52,7 @@ func (db *DB) op(ctx context.Context) (context.Context, context.CancelFunc) {
 // SQLite; схема — в любом регистре. Нужен там, где имя драйвера в
 // конфигурации одно на все диалекты: presence.driver = "sql" и tenants.dsn.
 // Правило живёт в config.SQLDialect: валидатор отвечает по нему же, файл ли
-// это, и вторая копия правила разошлась бы с первой (СК-421).
+// это, и вторая копия правила разошлась бы с первой.
 func Dialect(dsn string) string {
 	switch config.SQLDialect(dsn) {
 	case config.DriverPostgres:

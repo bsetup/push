@@ -22,7 +22,7 @@ import (
 
 // Служебный слушатель стоит перед сетью тем же http.Server, что и [[listener]]:
 // без IdleTimeout соединение, оставленное открытым после ответа, держалось бы
-// без срока, без MaxHeaderBytes заголовки принимались бы до мегабайта (СК-32).
+// без срока, без MaxHeaderBytes заголовки принимались бы до мегабайта.
 // Пределы — те же ключи [server], WriteTimeout — свой: long-polling здесь не
 // живёт.
 func TestObservabilityServerCarriesServerLimits(t *testing.T) {
@@ -93,7 +93,7 @@ func TestRunServiceListenerEnforcesServerLimits(t *testing.T) {
 
 // Сканер, бросающий TLS-рукопожатие, даёт net/http по записи уровня error на
 // каждое соединение. Поток таких записей прореживается — одна на окно
-// слушателя, — а счётчик видит каждое (СК-33, NFR-13, NFR-14).
+// слушателя, — а счётчик видит каждое (NFR-13, NFR-14).
 func TestTLSHandshakeFloodIsThinnedButCounted(t *testing.T) {
 	certFile, keyFile, _ := selfSignedCert(t)
 	cfg := runConfig(t, "127.0.0.1:0")

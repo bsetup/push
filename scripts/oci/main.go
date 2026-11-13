@@ -1,5 +1,5 @@
 // Command oci читает архив образа OCI, который собирает make package/oci
-// (buildx --output type=oci, шаг 25):
+// (buildx --output type=oci):
 //
 //	go run ./scripts/oci inspect <архив>                     # по платформе: метки и sha256 бинаря
 //	go run ./scripts/oci layout <архив> <os/arch> <каталог>  # макет OCI одной платформы

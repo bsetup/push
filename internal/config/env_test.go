@@ -42,7 +42,7 @@ func TestEnvOverridesFileValues(t *testing.T) {
 
 // Срок операции и предел пула задаются у каждого порта отдельно — файлом и
 // окружением, как и адрес подключения: хранилище и присутствие бывают на
-// разных СУБД (П5-02, П4-06).
+// разных СУБД.
 func TestDriverPoolAndTimeoutComeFromFileAndEnv(t *testing.T) {
 	src := "[security]\nkey = \"k\"\n[store]\ndsn = \"/tmp/s.db\"\nop_timeout = \"2s\"\nmax_open_conns = 8\n"
 
@@ -183,8 +183,8 @@ func TestEnvRejectsMalformedDuration(t *testing.T) {
 }
 
 // Слушатели по умолчанию подставляются до окружения: BSPUSH_LISTENER_<n>_*
-// действует и на конфигурацию без [[listener]] в файле (П8-08). До шага 22
-// умолчание подставлялось после окружения, и переменная молча пропадала.
+// действует и на конфигурацию без [[listener]] в файле. Когда умолчание
+// подставлялось после окружения, переменная молча пропадала.
 func TestEnvOverridesDefaultListeners(t *testing.T) {
 	cfg, _, err := Parse([]byte(minimalSrc), env(
 		"BSPUSH_LISTENER_0_ADDRESS", "127.0.0.1:18080",

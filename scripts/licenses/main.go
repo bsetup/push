@@ -1,5 +1,5 @@
 // Command licenses собирает THIRD_PARTY_LICENSES — тексты лицензий и
-// уведомлений всего, что вкомпилировано в бинарь bsetup-pushd (шаг 25, Б7):
+// уведомлений всего, что вкомпилировано в бинарь bsetup-pushd:
 //
 //	go run ./scripts/licenses -tool bin/tools/go-licenses -out THIRD_PARTY_LICENSES
 //

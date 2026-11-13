@@ -43,7 +43,7 @@ refused() {
 
 # bypass — обходы «..» к доверенной публикации через nginx bitrix-env:
 # regex-location без пути в proxy_pass передают сырой request-target, и
-# отвергнуть его обязан сам сервер (ADR-0033, П3-01).
+# отвергнуть его обязан сам сервер (ADR-0033).
 bypass() {
   local priv=ee000000000000000000000000000027 base path out
   for base in http://nginx http://nginx:8893 https://nginx:8894; do

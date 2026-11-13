@@ -67,7 +67,7 @@ func TestConfigPrintsDriverWithoutDSNPlain(t *testing.T) {
 	assert.Containsf(t, out.String(), "presence: memory\n", "presence без dsn печатается одним именем: %q", out.String())
 }
 
-// Критерий шага 14: config печатает набор драйверов, не открывая сетевых
+// config печатает набор драйверов, не открывая сетевых
 // портов и не подключаясь к драйверам. Адреса слушателей заняты самим тестом —
 // попытка их занять дала бы отказ; строки подключения указывают в никуда —
 // попытка подключиться дала бы отказ или зависание.
@@ -119,7 +119,7 @@ func hold(t *testing.T) string {
 
 // config печатает адреса, которые процесс займёт: каждый слушатель с его
 // маршрутами и служебный слушатель — после всех слоёв, в том числе
-// окружения (П6-09). Адрес, переопределённый переменной, по файлу не узнать.
+// окружения. Адрес, переопределённый переменной, по файлу не узнать.
 func TestConfigPrintsListenerAddresses(t *testing.T) {
 	cert, key := tlsFiles(t)
 	path := writeConfig(t, fmt.Sprintf(`
@@ -192,8 +192,7 @@ func tlsFiles(t *testing.T) (certFile, keyFile string) {
 }
 
 // Отказ конфигурации печатается вместе с предупреждением о переменной с
-// опечаткой: оператору, у которого ключ «не задан», нужна именно эта строка
-// (П8-07).
+// опечаткой: оператору, у которого ключ «не задан», нужна именно эта строка.
 func TestConfigRefusalShowsUnknownEnvironmentVariable(t *testing.T) {
 	path := writeConfig(t, "[store]\ndriver = \"memory\"\n")
 	t.Setenv("BSPUSH_SECURTY_KEY", "ключ-портала")

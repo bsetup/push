@@ -150,7 +150,7 @@ func TestValidateRejects(t *testing.T) {
 		},
 		{
 			// Потолок — 16 МиБ: тело выше него не принимает ни одно хранилище
-			// при настройках по умолчанию (П5-13).
+			// при настройках по умолчанию.
 			name: "max_payload выше 16 МиБ",
 			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_payload=16777217\n",
 			want: "limits.max_payload",
@@ -162,8 +162,7 @@ func TestValidateRejects(t *testing.T) {
 		},
 		{
 			// Потолок — 1000: CHANNEL_ID подписки такой длины ещё помещается
-			// одним запросом отметки присутствия у SQL-драйверов (П3-12,
-			// ADR-0037).
+			// одним запросом отметки присутствия у SQL-драйверов (ADR-0037).
 			name: "max_channels_per_request выше 1000",
 			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_channels_per_request=1001\n",
 			want: "limits.max_channels_per_request = 1001",
@@ -192,9 +191,8 @@ func TestValidateRejects(t *testing.T) {
 }
 
 // Нулевые и отрицательные лимиты и длительности — не «без предела», а ошибка
-// конфигурации: на коде до шага 22 валидатор их пропускает, и max_payload = 0
-// молча выключает предел размера тела, а нулевой message_ttl делает каждое
-// сообщение эфемерным (П8-02, П11-09).
+// конфигурации: без проверки знака max_payload = 0 молча выключал бы предел
+// размера тела, а нулевой message_ttl делал бы каждое сообщение эфемерным.
 func TestNonPositiveLimitsAreRejected(t *testing.T) {
 	cases := map[string]string{
 		"max_payload = 0":               "max_payload = 0",
@@ -216,7 +214,7 @@ func TestNonPositiveLimitsAreRejected(t *testing.T) {
 }
 
 // Сам потолок допустим: граница — «не больше 16 МиБ», а не «меньше», и
-// конфигурация с ровно 16 МиБ обязана стартовать (П5-13).
+// конфигурация с ровно 16 МиБ обязана стартовать.
 func TestMaxPayloadAtCeilingIsAccepted(t *testing.T) {
 	// Буфер писателя не меньше предела тела (ADR-0043): поднятый предел тела
 	// поднимает и его.
@@ -231,7 +229,7 @@ func TestMaxPayloadAtCeilingIsAccepted(t *testing.T) {
 }
 
 // Потолок числа каналов в списке тоже включительный: ровно 1000 — рабочая
-// конфигурация и для общей секции, и для арендатора (П3-12, ADR-0037).
+// конфигурация и для общей секции, и для арендатора (ADR-0037).
 func TestMaxChannelsPerRequestAtCeilingIsAccepted(t *testing.T) {
 	src := "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_channels_per_request=1000\n" +
 		"[[tenant]]\nid=\"a\"\nkey=\"k\"\n[tenant.limits]\nmax_channels_per_request=1000\n"
@@ -354,7 +352,7 @@ const key32 = "0123456789abcdef0123456789abcdef"
 
 // Диагностический ключ подписывает каналы любого арендатора (ADR-0028), а
 // задаёт его сам эксплуатант: короче 32 байт — отказ при старте, граница
-// включительно (ADR-0060, СК-24). Длина — в байтах: ключ берётся как есть, и
+// включительно (ADR-0060). Длина — в байтах: ключ берётся как есть, и
 // кириллица весит вдвое. Раньше принимался ключ любой длины, хоть «test».
 func TestShortTestKeyIsRejected(t *testing.T) {
 	cases := []struct {
@@ -430,8 +428,8 @@ func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
 // Пресет — шаблон, а не готовая к запуску конфигурация: без ключа подписи он
 // обязан отклоняться. Плейсхолдер вместо пустого значения означал бы сервер,
 // поднятый с общеизвестным ключом (ADR-0006). У cluster ключи — у арендаторов,
-// и отказ называет их (аудит П8-12: прежние «…-please-rotate» поднимали
-// кластер с ключами из документации).
+// и отказ называет их: прежние «…-please-rotate» поднимали кластер с
+// ключами из документации.
 func TestShippedTemplatePresetsRefuseToStartWithoutKey(t *testing.T) {
 	for name, missing := range map[string]string{
 		"standalone": "security.key", "single": "security.key", "bitrix-env": "security.key",
@@ -457,7 +455,7 @@ func mustRead(t *testing.T, path string) []byte {
 // Пресет bitrix-env встаёт под существующие upstream'ы nginx, поэтому его
 // топология — часть контракта поставки (FR-46): шесть sub-портов 8010–8015 и
 // два pub+rest-порта 9010–9011, как у push-server-multi с ID_SUB=5 и
-// ID_PUB=1 (П2-02), все на одном адресе — WS_HOST оригинала, по умолчанию
+// ID_PUB=1, все на одном адресе — WS_HOST оригинала, по умолчанию
 // 127.0.0.1. Порядок слушателей — тоже контракт: по индексу их адреса
 // переопределяет /etc/default/bsetup-pushd.
 func TestBitrixEnvPresetTopology(t *testing.T) {

@@ -15,7 +15,8 @@ import (
 
 // Отказ хранилища называет арендатора, а не канал: ядро кладёт текст отказа в
 // журнал на уровне error, а знание идентификатора приватного канала равно
-// праву читать канал (channel/parse.go; СК-29, образец — СК-301 у sqldb).
+// праву читать канал (channel/parse.go; образец —
+// TestReadRefusalsDoNotNameChannel у sqldb).
 func TestRefusalsDoNotNameChannel(t *testing.T) {
 	private := mustChannelID(t, "aa0000000000000000000000000000a1")
 	public := mustChannelID(t, "bb0000000000000000000000000000b2")

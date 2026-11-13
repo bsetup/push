@@ -4,13 +4,13 @@ BIN  := bin/bsetup-pushd
 CMD  := ./cmd/bsetup-pushd
 DIST := dist
 
-# Версия сборки (NFR-30, П10-01): тег vX.Y.Z[-пре] без «v»; вне тега —
+# Версия сборки (NFR-30): тег vX.Y.Z[-пре] без «v»; вне тега —
 # git describe (dev-сборка), без git — dev. Одна строка уходит в бинарь,
 # пакеты и образ; make release берёт её только из тега на чистом дереве
 # (scripts/release.sh, ADR-0047).
 VERSION ?= $(shell git describe --tags --always --dirty --match 'v[0-9]*' 2>/dev/null | sed 's/^v//' | grep . || echo dev)
 
-# Воспроизводимость (П10-06): момент сборки — время коммита HEAD. Им датируются
+# Воспроизводимость: момент сборки — время коммита HEAD. Им датируются
 # changelog пакета, mtime файлов .deb и слои образа; двойная сборка одного
 # коммита даёт те же байты.
 SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
@@ -26,15 +26,15 @@ export SOURCE_DATE_EPOCH
 GOTOOLCHAIN ?= go1.27.4
 export GOTOOLCHAIN
 
-# Поставка (шаги 15, 25). Версию пакета из VERSION выводит
-# build/package/deb/build.sh (пререлиз — «~», ревизия с кодовым именем
-# дистрибутива), он же остаётся единственным местом, где она считается.
+# Поставка. Версию пакета из VERSION выводит build/package/deb/build.sh
+# (пререлиз — «~», ревизия с кодовым именем дистрибутива), он же остаётся
+# единственным местом, где она считается.
 DEB_SCRIPT  := build/package/deb/build.sh
 DEB_DISTS   ?= bookworm trixie
 ARCHS       ?= amd64 arm64
 IMAGE       ?= bsetup-pushd:local
 
-# Фаззинг (шаг 24): срок поиска на одну цель; ночной прогон CI берёт 60s.
+# Фаззинг: срок поиска на одну цель; ночной прогон CI берёт 60s.
 FUZZTIME ?= 30s
 
 LDFLAGS = -s -w -X bsetup-push/internal/version.Version=$(VERSION)
@@ -49,7 +49,7 @@ BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.47.2
 GOVULNCHECK   := go run golang.org/x/vuln/cmd/govulncheck@v1.8.0
 ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
-# Инструменты выпуска (шаг 25) ставятся go install в bin/tools, а не зовутся
+# Инструменты выпуска ставятся go install в bin/tools, а не зовутся
 # go run: анализ идёт под GOOS=linux, а go run собрал бы сам инструмент под
 # linux, и на macOS он не запустился бы.
 TOOLS               := $(abspath bin/tools)
@@ -88,7 +88,7 @@ test/cover: ## тесты + HTML-отчёт покрытия
 
 # Пакеты идут параллельно, как и в make test: схему на общей базе заводит
 # миграция под блокировкой (ADR-0034), а пространства данных тестов
-# различаются меткой прогона (П5-09, П5-19).
+# различаются меткой прогона.
 .PHONY: test/backends
 test/backends: ## тесты против живых redis/mysql/postgres (нужны DSN в окружении)
 	go test -race -count=1 -tags backends ./...
@@ -110,7 +110,7 @@ test/load: ## нагрузка WebSocket (NFR-23) и медленные клие
 	go test -count=1 -tags load -timeout 30m -run TestWebSocketHoldsManyConnections -v ./internal/transport/
 	go test -count=1 -tags load -timeout 30m -run TestSlowClientsKeepMemoryBounded -v ./internal/transport/
 
-# Linux-замеры приёмки (шаг 27): живой процесс и нагрузка в контейнерах одной
+# Linux-замеры приёмки выпуска: живой процесс и нагрузка в контейнерах одной
 # сети — цена соединения по метрикам сервера, рассылка, медленные клиенты,
 # волна переподключений с докачкой, доставка на sqlite и redis, make test/load.
 .PHONY: bench/linux
@@ -134,12 +134,8 @@ tidy: ## привести go.mod в актуальный вид
 filesize: ## проверить NFR-03: файл рабочего кода не длиннее 300 строк
 	go run ./scripts/filesize
 
-.PHONY: auditskips
-auditskips: ## сверить t.Skip("шаг N: ID") тестов с реестром docs/plans/02-audit.md
-	go run ./scripts/auditskips
-
 .PHONY: trace
-trace: ## сверить трассируемость требований: строка docs/plans/02-audit.md на каждый FR/NFR, тесты существуют
+trace: ## сверить трассируемость требований: строка docs/traceability.md на каждый FR/NFR, тесты существуют
 	go run ./scripts/trace
 
 .PHONY: links
@@ -147,7 +143,7 @@ links: ## проверить ссылки документации без сет
 	go run ./scripts/links
 
 .PHONY: audit
-audit: vet lint test filesize auditskips trace links mutate/check ## vet + lint + test + filesize + auditskips + trace + links + mutate/check (перед коммитом)
+audit: vet lint test filesize trace links mutate/check ## vet + lint + test + filesize + trace + links + mutate/check (перед коммитом)
 	go mod tidy -diff
 
 .PHONY: vuln
@@ -162,9 +158,9 @@ licenses: ## пересобрать THIRD_PARTY_LICENSES go-licenses (нужна
 # SBOM выпуска — по платформе, без серийного номера и метки времени, и без
 # хешей самого генератора (scripts/sbom normalize): тот собран go install под
 # ОС сборщика с путями его кеша модулей, и SBOM одного тега на двух машинах
-# расходился ровно в них (финальная проверка, Ф-В6; ADR-0047, поправка).
-# Без -licenses: определение лицензий генератором эвристическое и у трёх
-# модулей неверное (Ф-М9); лицензии выпуска — THIRD_PARTY_LICENSES.
+# расходился ровно в них (ADR-0047, поправка). Без -licenses: определение
+# лицензий генератором эвристическое и у трёх модулей неверное; лицензии
+# выпуска — THIRD_PARTY_LICENSES.
 .PHONY: sbom
 sbom: ## SBOM CycloneDX бинарей linux/amd64 и linux/arm64 в dist/ (cyclonedx-gomod; нужна сеть при установке)
 	GOBIN=$(TOOLS) go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@$(CYCLONEDX_VERSION)
@@ -175,8 +171,8 @@ sbom: ## SBOM CycloneDX бинарей linux/amd64 и linux/arm64 в dist/ (cycl
 	  go run ./scripts/sbom normalize $(DIST)/bsetup-pushd-$(VERSION)-linux-$$arch.cdx.json; \
 	done
 
-# Воспроизводимость SBOM (финальная проверка, Ф-В6): два make sbom — с кешами
-# машины и с пустыми GOMODCACHE и GOCACHE — дают одинаковые байты.
+# Воспроизводимость SBOM: два make sbom — с кешами машины и с пустыми
+# GOMODCACHE и GOCACHE — дают одинаковые байты.
 .PHONY: test/sbom
 test/sbom: ## SBOM при двух разных сборках генератора (кеш модулей машины и пустой) совпадают байт в байт (нужна сеть)
 	bash test/sbom/run.sh
@@ -226,7 +222,7 @@ DEB_FILES = $(foreach d,$(DEB_DISTS),$(foreach a,$(ARCHS),$(DIST)/bsetup-pushd_$
 lint/deb: package/deb ## lintian по пакетам VERSION (нужен Docker): замечание сверх подавленных — отказ
 	bash test/acceptance/lintian.sh $(DEB_FILES)
 
-# Жизненный цикл пакета (П10): два пакета архитектуры этой машины — кандидат и
+# Жизненный цикл пакета: два пакета архитектуры этой машины — кандидат и
 # выпуск одной версии, чтобы апгрейд заодно доказывал «~» в версии dpkg, — и
 # харнесс под systemd на каждом дистрибутиве.
 DEB_TEST_ARCH ?= $(shell go env GOARCH)
@@ -244,7 +240,7 @@ test/deb: ## жизненный цикл .deb под systemd без сети н�
 	    $(DEB_TEST_OLD) $(DEB_TEST_NEW); \
 	done
 
-# Стенд приёмки (шаг 27): машина bitrix-env без живого портала — nginx роли
+# Стенд приёмки выпуска: машина bitrix-env без живого портала — nginx роли
 # push-server, пакет под systemd на пресете bitrix-env, издатель PHP-формой и
 # клиенты pull.js; под трафиком — мягкая остановка и апгрейд ACCEPT_OLD →
 # ACCEPT_NEW. Пакеты — Debian 12, архитектура этой машины, из рабочего дерева;
@@ -262,9 +258,9 @@ test/acceptance: ## стенд bitrix-env: nginx роли, .deb под systemd, 
 	  $(DIST)/acceptance/new/bsetup-pushd_$$(bash $(DEB_SCRIPT) debversion --version $(ACCEPT_NEW) --dist bookworm)_$(DEB_TEST_ARCH).deb \
 	  $(ACCEPT_OLD) $(ACCEPT_NEW)
 
-# Образ (шаг 25): метки OCI, момент сборки из SOURCE_DATE_EPOCH, без
-# аттестаций buildx — в provenance время сборки, и образ одного коммита
-# перестал бы совпадать байт в байт (ADR-0047). CREATED — тот же момент в
+# Образ: метки OCI, момент сборки из SOURCE_DATE_EPOCH, без аттестаций
+# buildx — в provenance время сборки, и образ одного коммита перестал бы
+# совпадать байт в байт (ADR-0047). CREATED — тот же момент в
 # RFC 3339 для метки org.opencontainers.image.created.
 IMAGE_NAME    ?= ghcr.io/bsetup/push
 OCI_PLATFORMS ?= linux/amd64,linux/arm64
@@ -297,14 +293,14 @@ test/image: ## образ $(IMAGE): version, метки, лицензии, /heal
 
 # trivy — образом по digest, только в контейнере; кеш базы уязвимостей — в
 # .cache/trivy под .gitignore. Отказ — HIGH или CRITICAL, у которой есть
-# исправление: неисправленную нечем закрыть, кроме смены базы (П10-12).
+# исправление: неисправленную нечем закрыть, кроме смены базы.
 TRIVY_IMAGE := aquasec/trivy:0.76.0@sha256:2416d1f74045b57274df1a340eee6b510cacd73c66a6ccb8da092b117eb7d222
 TRIVY_CACHE ?= .cache/trivy
 TRIVY_SCAN  = --no-progress --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
-# Пакеты базы образа — без порога по степени (финальная проверка, Ф-В5): у
-# исправления Debian Security Advisory степень бывает UNKNOWN — DSA-6572-1
-# (отозванные корни ca-certificates) порог HIGH,CRITICAL не видел. Любая
-# исправленная уязвимость пакета базы — повод поднять digest distroless.
+# Пакеты базы образа — без порога по степени: у исправления Debian Security
+# Advisory степень бывает UNKNOWN — DSA-6572-1 (отозванные корни
+# ca-certificates) порог HIGH,CRITICAL не видел. Любая исправленная
+# уязвимость пакета базы — повод поднять digest distroless.
 # Уязвимости Go в бинаре здесь не смотрятся: их с достижимостью судит
 # govulncheck (make vuln), а без порога trivy красил бы прогон и
 # недостижимыми.

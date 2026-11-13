@@ -45,7 +45,7 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	slog.SetDefault(logger)
 
 	// SIGHUP перехватывается раньше всего прочего: действие по умолчанию у
-	// него — завершение без мягкой остановки (П8-06).
+	// него — завершение без мягкой остановки.
 	defer ignoreHangup(logger)()
 
 	for _, w := range warnings {
@@ -191,7 +191,7 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	// приходят из БД — их перезагрузка. Живут своим контекстом, а не
 	// контекстом сигнала: в паузе остановки подписчики ещё подключены, и
 	// конверты остальных инстансов доходят до них так же, как публикации
-	// этого (П4-05). Останавливает циклы сама остановка — после ожидания
+	// этого. Останавливает циклы сама остановка — после ожидания
 	// сессий и публикаций.
 	background, stopBackground := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopBackground()
@@ -214,7 +214,7 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	// до каждого запроса: припаркованный опрос отвечает немедленно, а
 	// WebSocket закрывается кодом 1001 (ADR-0007).
 	// Отмена — с причиной transport.ErrShutdown: по ней транспорт отличает
-	// остановку от клиента, бросившего запрос (V1).
+	// остановку от клиента, бросившего запрос.
 	requests, cancelRequests := context.WithCancelCause(context.Background())
 	stopRequests := func() { cancelRequests(transport.ErrShutdown) }
 	defer stopRequests()
@@ -239,7 +239,7 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	// Перехват сигналов снимается сразу: второй SIGTERM или Ctrl-C во время
 	// остановки завершает процесс действием по умолчанию — оператор, которому
 	// не хочется ждать shutdown_delay + shutdown_timeout, не обязан звать
-	// SIGKILL (П4-04, П8-13).
+	// SIGKILL.
 	stop()
 
 	stopper{

@@ -25,7 +25,7 @@ key = "k2"
 
 // Общий лимит из окружения доходит до арендатора, который этот ключ не задал,
 // и не трогает того, кто задал его сам: наследование идёт от итоговых общих
-// [limits], а не от значений файла (П8-09).
+// [limits], а не от значений файла.
 func TestGlobalLimitFromEnvReachesTenantsWithoutOwnValue(t *testing.T) {
 	cfg, _, err := Parse([]byte(twoTenants), env(
 		"BSPUSH_LIMITS_MAX_PAYLOAD", "2048",
@@ -56,7 +56,7 @@ func TestTenantLimitFromEnvOverridesFile(t *testing.T) {
 
 // channel_ttl, online_ttl и online_delta читают драйверы хранилища и
 // присутствия — один срок на процесс. Поарендное значение принималось бы и не
-// действовало, поэтому отвергается — и из файла, и из окружения (П8-09).
+// действовало, поэтому отвергается — и из файла, и из окружения.
 func TestTenantProcessWideTTLsAreRejected(t *testing.T) {
 	for _, key := range []string{"channel_ttl", "online_ttl", "online_delta"} {
 		t.Run("файл "+key, func(t *testing.T) {

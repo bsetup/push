@@ -152,7 +152,7 @@ func TestWebSocketUpgradeIsRejectedOnSuffixedPath(t *testing.T) {
 	require.Errorf(t, err, "апгрейд на путь с суффиксом точного сравнения не проходит")
 	require.NotNilf(t, resp, "отказ апгрейда обязан прийти обычным ответом HTTP")
 	require.Equalf(t, http.StatusBadRequest, status(t, resp),
-		"апгрейд мимо пути WebSocket — отказ рукопожатия, как у ws оригинала, а не long-polling (П2-03)")
+		"апгрейд мимо пути WebSocket — отказ рукопожатия, как у ws оригинала, а не long-polling")
 }
 
 // Апгрейд с чужим Origin принимается. Портал и push-сервер живут на разных
@@ -580,8 +580,8 @@ func TestWebSocketUpgradeRejectsProtocolV5(t *testing.T) {
 }
 
 // Плановая остановка процесса закрывает WebSocket-соединения кодом 1001
-// (docs/compatibility.md §10). Рассылка SERVER_RESTART и пауза перед закрытием —
-// шаг 13 (ADR-0007).
+// (docs/compatibility.md §10); рассылка SERVER_RESTART и пауза перед закрытием
+// описаны в ADR-0007.
 func TestWebSocketClosesWithGoingAwayOnShutdown(t *testing.T) {
 	h := newWSHarness(t)
 	c := h.mustDial(t, wsTarget(t, chanPrivate))

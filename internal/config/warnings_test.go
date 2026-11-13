@@ -80,7 +80,7 @@ func TestTenantsIgnoredBySQLSourceAreWarned(t *testing.T) {
 }
 
 // Переменная BSPUSH_, не соответствующая ни одному ключу, не действует — и
-// оператор узнаёт об этом предупреждением, а не по поведению (П8-07). Индекс
+// оператор узнаёт об этом предупреждением, а не по поведению. Индекс
 // слушателя за пределами файла — то же самое: переменная не действует.
 func TestLoadWarnsAboutUnknownEnvironmentVariables(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
@@ -106,7 +106,7 @@ func TestLoadWarnsAboutUnknownEnvironmentVariables(t *testing.T) {
 // Опечатка в имени переменной — частая причина отказа конфигурации: ключ
 // подписи, записанный как BSPUSH_SECURTY_KEY, не доходит до конфигурации, и
 // старт отказывает по NFR-18. Предупреждение о переменной обязано прийти и
-// вместе с отказом — иначе причина отказа не видна вовсе (П8-07).
+// вместе с отказом — иначе причина отказа не видна вовсе.
 func TestLoadWarnsAboutUnknownEnvironmentVariablesAlongWithRefusal(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	require.NoError(t, os.WriteFile(path, []byte("[store]\ndsn=\"/tmp/s.db\"\n"), 0o600))
@@ -139,7 +139,7 @@ func TestLoadDoesNotGuessUnknownVariablesForBrokenFile(t *testing.T) {
 // Шина на Redis — умолчание самого режима single: пресет заводит её заранее,
 // чтобы переход к cluster не трогал конфигурацию шины (configs/single.toml,
 // docs/architecture.md §3.1). Предупреждение «внешняя шина не даёт выигрыша»
-// на пресете и примере compose §3.4 противоречило бы им (рецензия шага 26). У
+// на пресете и примере compose §3.4 противоречило бы им. У
 // standalone, где шина — local, Redis назван явно, и предупреждение остаётся.
 func TestRedisBusWarnsOnlyWhereItIsNotTheModeDefault(t *testing.T) {
 	single := "[server]\nmode=\"single\"\n[security]\nkey=\"k\"\n[store]\ndriver=\"redis\"\ndsn=\"redis://h/0\"\n" +
@@ -158,7 +158,7 @@ func TestRedisBusWarnsOnlyWhereItIsNotTheModeDefault(t *testing.T) {
 
 // Ключ подписи задаёт портал (pull.signature_key), и отказать ему сервер не
 // вправе — но короткий ключ подбирается быстрее, и эксплуатант узнаёт об этом
-// предупреждением (ADR-0060, СК-24). Длина — в байтах, граница 32 —
+// предупреждением (ADR-0060). Длина — в байтах, граница 32 —
 // включительно. security.key, который не действует при явных [[tenant]], и
 // [[tenant]], которых не читает source = "sql", о длине не предупреждают: о
 // них уже сказано, что они не действуют.
@@ -192,7 +192,7 @@ func TestShortSigningKeysAreWarned(t *testing.T) {
 
 // Заданный диагностический ключ подписывает каналы всех арендаторов
 // (ADR-0028), и предупреждение об этом звучит всегда, а не только при
-// совпадении с боевым ключом: в бою его оставляют пустым (СК-45).
+// совпадении с боевым ключом: в бою его оставляют пустым.
 func TestConfiguredTestKeyIsAlwaysWarned(t *testing.T) {
 	src := "[store]\ndsn=\"/tmp/s.db\"\n[security]\nkey=\"" + key32 + "-основной\"\ntest_key=\"" + key32 + "-стенд\"\n"
 
@@ -209,7 +209,7 @@ func TestConfiguredTestKeyIsAlwaysWarned(t *testing.T) {
 }
 
 // Включённый профилировщик без служебного слушателя не поднимается — и
-// молчать об этом нельзя (СК-426). С заданным адресом предупреждать не о чем.
+// молчать об этом нельзя. С заданным адресом предупреждать не о чем.
 func TestPprofWithoutServiceListenerIsWarned(t *testing.T) {
 	base := "[store]\ndsn=\"/tmp/s.db\"\n[security]\nkey=\"" + key32 + "\"\n[observability]\npprof_enabled=true\n"
 
@@ -224,8 +224,9 @@ func TestPprofWithoutServiceListenerIsWarned(t *testing.T) {
 }
 
 // Сеть /0 в trusted_proxies — доверие X-Forwarded-For любого клиента: адрес
-// журнала, ключ ограничителя и предел соединений адреса выбирает клиент
-// (СК-427, в стиле СК-30). Узкая сеть прокси предупреждения не вызывает.
+// журнала, ключ ограничителя и предел соединений адреса выбирает клиент.
+// Предупреждение, а не отказ, — как у широкой сети пресета cluster. Узкая
+// сеть прокси предупреждения не вызывает.
 func TestTrustedProxiesCoveringEveryAddressAreWarned(t *testing.T) {
 	for list, want := range map[string]bool{
 		`["0.0.0.0/0"]`:             true,

@@ -337,9 +337,8 @@ func TestPublishWithWrongChannelIDLogsFailure(t *testing.T) {
 
 // Тело без объявленной длины (Transfer-Encoding: chunked) проверкой
 // Content-Length не ловится — его отсекает http.MaxBytesReader уже при чтении,
-// и эта ошибка обязана становиться тем же 413 (FR-20). Шаг 6 проверял
-// отображение прямым вызовом: обработчиков, читающих тело, тогда не было
-// вовсе.
+// и эта ошибка обязана становиться тем же 413 (FR-20). Проверяется сквозь
+// обработчик, читающий тело, а не прямым вызовом отображения.
 func TestPublishRejectsOversizedChunkedBody(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) { o.Limits.MaxPayload = 64 })
 	done := h.subscriber(t, chanPrivate)
@@ -667,9 +666,9 @@ func repeatedReceivers(t *testing.T, count int) []*pb.Receiver {
 // Хит PHP-модуля — один POST с одним Request, в котором событие порезано на
 // сообщения по max_channels получателей (protobuftransport.php:243-313). Хит
 // [100+50] — одно событие на сто пятьдесят пользователей, [60+60] — два события
-// по шестьдесят: оба принимаются и доходят до получателей обоих сообщений. До
-// шага 17 лимит каналов был суммой по батчу, и такой хит получал 4018, которого
-// PHP не читает (П2-01, блокер Б2).
+// по шестьдесят: оба принимаются и доходят до получателей обоих сообщений.
+// Лимит каналов, посчитанный суммой по батчу, давал бы такому хиту 4018,
+// которого PHP не читает.
 func TestBinaryPublishOfPHPHitWithManyReceiversIsDelivered(t *testing.T) {
 	for name, split := range map[string][]int{"[100+50]": {100, 50}, "[60+60]": {60, 60}} {
 		t.Run(name, func(t *testing.T) {
@@ -753,8 +752,8 @@ func TestBinaryPublishHidesExecutionFailureAfterReceipt(t *testing.T) {
 	}, wsWait, time.Millisecond, "отказ исполнения обязан быть виден в логе, лог: %v", h.logs.all())
 }
 
-// Отказ исполнения ядро записывает само — одной записью на окно по арендатору
-// (П6-12); обработчик к ней ничего уровнем error не добавляет: иначе каждая
+// Отказ исполнения ядро записывает само — одной записью на окно по
+// арендатору; обработчик к ней ничего уровнем error не добавляет: иначе каждая
 // публикация при недоступном хранилище давала бы две записи об одном и том же
 // и прореживание в ядре ничего бы не стоило.
 func TestPublishExecutionFailureIsNotLoggedTwice(t *testing.T) {
@@ -824,7 +823,7 @@ func TestParseExpiryFollowsParseIntSemantics(t *testing.T) {
 		"4294967295": math.MaxUint32,
 		"4294967296": math.MaxUint32,
 		// Строка заголовка у Node — latin1, и байт 0xA0 в ней — NBSP, пробел
-		// для parseInt: оригинал его пропускает (аудит П11-13).
+		// для parseInt: оригинал его пропускает.
 		"\xa03600":     3600,
 		"\xa0\xa0+60":  60,
 		"\xa0-60":      0,
@@ -926,7 +925,7 @@ func TestMixedBatchAnswersFrameAfterExecution(t *testing.T) {
 // максимальную неполную последовательность на U+FFFD (алгоритм WHATWG).
 // Векторы сняты с Node: Buffer.from(hex, "hex").toString(). Иначе такое тело
 // было «ядовитым»: memory отдавал его как есть, а sqlite и redis не могли его
-// записать — protobuf не кодирует строку не в UTF-8 (П2-06, П5-13).
+// записать — protobuf не кодирует строку не в UTF-8.
 func TestTextPublishReplacesInvalidUTF8LikeNode(t *testing.T) {
 	const r = "�"
 	vectors := []struct {

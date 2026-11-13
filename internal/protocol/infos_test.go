@@ -47,8 +47,8 @@ func TestChannelInfosKeepOnlyPrivateAndOnline(t *testing.T) {
 }
 
 // Фильтр пропускает неподходящий канал и идёт дальше, а не останавливается на
-// нём: онлайн-канал после офлайн обязан попасть в ответ. Аудит П11-07: мутант
-// «break вместо continue» выживал — в тестах выше подходящий канал стоит
+// нём: онлайн-канал после офлайн обязан попасть в ответ. Мутант
+// «break вместо continue» выживал: в тестах выше подходящий канал стоит
 // первым.
 func TestChannelInfosFilterDoesNotStopAtFirstSkip(t *testing.T) {
 	got := EncodeChannelInfos([]*pb.ChannelStats{
@@ -84,7 +84,7 @@ func TestChannelInfosEmptyIsEmptyArray(t *testing.T) {
 // Ответ GET /pub/ собирается одним выделением: до ста каналов на запрос
 // (max_channels_per_request), и рост буфера удвоением с отдельной строкой hex
 // на каждый канал давал на сотне каналов тринадцать выделений и вчетверо
-// больше памяти, чем сам ответ (СК-202).
+// больше памяти, чем сам ответ.
 func TestChannelInfosAllocateTheBodyOnce(t *testing.T) {
 	channels := make([]*pb.ChannelStats, 100)
 	for i := range channels {

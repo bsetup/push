@@ -94,7 +94,7 @@ func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
 	return out, nil
 }
 
-// RemoveStats снимает запись процесса uid (П6-17): штатно остановленный
+// RemoveStats снимает запись процесса uid: штатно остановленный
 // процесс уходит из выдачи сразу. Записи нет — не отказ.
 func (p *Presence) RemoveStats(ctx context.Context, uid string) error {
 	ctx, cancel, err := p.begin(ctx)

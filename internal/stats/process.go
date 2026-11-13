@@ -116,7 +116,7 @@ func (p *Process) Publish(ctx context.Context) error {
 
 // Remove снимает запись процесса из реестра присутствия — на штатной
 // остановке, чтобы процесс ушёл из реестра сразу, а не через
-// online_ttl + online_delta (П6-17).
+// online_ttl + online_delta.
 func (p *Process) Remove(ctx context.Context) error {
 	if p.presence == nil {
 		return errNoPresence

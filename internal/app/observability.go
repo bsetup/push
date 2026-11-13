@@ -92,7 +92,7 @@ type portStates struct{ store, bus, presence bool }
 // checkAll опрашивает три порта одновременно, каждый в пределах probeTimeout.
 // Последовательный обход складывал бы сроки: зависший драйвер шины задерживал
 // бы ответ о хранилище, а /readyz отвечал бы за три срока вместо одного, и
-// балансировщик признал бы узел мёртвым по своему таймауту (П5-16).
+// балансировщик признал бы узел мёртвым по своему таймауту.
 func (o *observability) checkAll(ctx context.Context) portStates {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()

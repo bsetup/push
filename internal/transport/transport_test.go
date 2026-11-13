@@ -77,7 +77,7 @@ func allRoutes() []string {
 
 // harness — транспорт, собранный так же, как его собирает internal/app, плюс
 // доступ к ядру: тесту нужно публиковать сообщения тем же путём, каким это
-// сделает маршрут /pub/ в шаге 7.
+// делает маршрут /pub/.
 type harness struct {
 	server  *Server
 	handler http.Handler

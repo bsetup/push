@@ -110,7 +110,7 @@ func (p *Presence) Touch(ctx context.Context, tenant string, rcpt []channel.Ref)
 // sweepLocked удаляет метки с вышедшим сроком, но не чаще раза в срок жизни
 // метки. Метки ставит только Touch, а читатель протухшую просто не считает
 // живой: без вычистки карта росла бы на каждый канал, который процесс когда
-// бы то ни было видел (СК-341). Метка живёт после срока не дольше ещё одного
+// бы то ни было видел. Метка живёт после срока не дольше ещё одного
 // срока. Вызывается только под mu.
 func (p *Presence) sweepLocked(now time.Time) {
 	if now.Before(p.sweepAt) {
@@ -175,7 +175,7 @@ func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
 
 	live, dead := p.liveProcesses()
 	// Запись о вычистке — после снятия mu: обработчик журнала — чужой код, и
-	// под замком он держал бы Touch и Online на время вывода (CON-08, СК-343).
+	// под замком он держал бы Touch и Online на время вывода.
 	for _, s := range dead {
 		p.log.Info("запись мёртвого процесса вычищена", slog.String("uid", s.UID), slog.Time("at", s.At))
 	}
@@ -201,7 +201,7 @@ func (p *Presence) liveProcesses() (live, dead []push.ProcessStats) {
 	return live, dead
 }
 
-// RemoveStats снимает запись процесса uid (П6-17): штатно остановленный
+// RemoveStats снимает запись процесса uid: штатно остановленный
 // процесс уходит из выдачи сразу. Записи нет — не отказ.
 func (p *Presence) RemoveStats(ctx context.Context, uid string) error {
 	if err := ctx.Err(); err != nil {

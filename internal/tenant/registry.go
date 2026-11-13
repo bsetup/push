@@ -203,7 +203,7 @@ func (r *Registry) All() []Tenant {
 // Арендатор принадлежит действующему снимку и общий для всех запросов: читать
 // его можно, менять — нет. Текст отказа цитирует clientId не длиннее
 // maxQuotedClientID байт: идентификатор присылает клиент, и запись об отказе
-// иначе росла бы с запросом до max_header_bytes (СК-46).
+// иначе росла бы с запросом до max_header_bytes.
 func (r *Registry) Resolve(_ context.Context, clientID, host string) (*Tenant, error) {
 	snap := r.snap.Load()
 	if snap == nil {

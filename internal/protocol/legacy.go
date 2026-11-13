@@ -46,7 +46,7 @@ type LegacyFrame struct {
 // binaryMode не равен "true" (FR-22).
 //
 // Тело на валидность JSON кодировщик не проверяет: проверка делается один раз
-// при публикации, а не на каждого подписчика каждого сообщения (П7-02), — там
+// при публикации, а не на каждого подписчика каждого сообщения, — там
 // недоверенному источнику тело не JSON отвергается (ADR-0057), а доверенному
 // стоит записи в журнал (FR-23, ADR-0017).
 type LegacyEncoder struct {
@@ -68,7 +68,7 @@ func (e LegacyEncoder) Encode(msgs ...LegacyMessage) string { return string(e.En
 // точного размера. Докачка по курсору — до сотни сообщений на каждого
 // переподключившегося клиента, и волна переподключений после перезапуска
 // кодирует их одновременно: рост среза удвоением и копии string ↔ []byte
-// утраивали её память (Linux-замеры шага 27).
+// утраивали её память (Linux-замеры, make bench/linux).
 func (e LegacyEncoder) EncodeBytes(msgs ...LegacyMessage) []byte {
 	size, growth := 0, 0
 	for _, m := range msgs {
@@ -139,7 +139,7 @@ func (e LegacyEncoder) appendFrame(dst []byte, m LegacyMessage, escapes bool) []
 // кадру свои поля (ADR-0057), доверенному стоит предупреждения в журнале
 // (FR-23, ADR-0017), а браузерный клиент тело, не ставшее JSON, молча
 // пропускает (docs/compatibility.md §6.3). Зовётся при публикации, один раз на
-// сообщение (П7-02).
+// сообщение.
 func ValidLegacyBody(body []byte) bool { return json.Valid(body) }
 
 func (e LegacyEncoder) now() time.Time {

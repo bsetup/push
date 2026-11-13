@@ -12,7 +12,7 @@ const rangesBase = "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n"
 // Знак и диапазон каждого числа и каждой длительности, кроме [limits]
 // (их — TestNonPositiveLimitsAreRejected и враждебные конфигурации): ноль и
 // отрицательное значение не означают «без предела», а молча подменялись
-// умолчанием или выключали проверку (П8-02, П11-09).
+// умолчанием или выключали проверку.
 func TestServerDriverAndTenantSourceRangesAreChecked(t *testing.T) {
 	cases := map[string]struct{ src, want string }{
 		"idle_timeout = 0s":           {"[server]\nidle_timeout=\"0s\"\n", "server.idle_timeout = 0s"},
@@ -101,7 +101,7 @@ func TestInstanceSuffixGrammar(t *testing.T) {
 // Буфер писателя не меньше предела тела — общего и каждого арендатора: в
 // меньший буфер сообщение предельного размера не помещалось бы рядом ни с
 // одним другим, и соединение закрывалось бы переполнением на ровном месте
-// (П7-03, ADR-0043). Потолок ловит опечатку лишним нулём.
+// (ADR-0043). Потолок ловит опечатку лишним нулём.
 func TestWriterBufferIsCheckedAgainstPayload(t *testing.T) {
 	cases := map[string]struct{ src, want string }{
 		"меньше limits.max_payload": {"[server]\nmax_buffer_bytes=1000\n[limits]\nmax_payload=2000\n",

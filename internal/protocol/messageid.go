@@ -42,7 +42,7 @@ type MessageID [midBytes]byte
 //
 // Строку чужой длины отказ не цитирует, а называет её длину: курсор приходит
 // из query, и цитата строки до max_header_bytes стоила бы мегабайтов на
-// отказ, который вызывающий отбрасывает (СК-201).
+// отказ, который вызывающий отбрасывает.
 func ParseMessageID(s string) (MessageID, error) {
 	if len(s) != midDigits {
 		return MessageID{}, fmt.Errorf(

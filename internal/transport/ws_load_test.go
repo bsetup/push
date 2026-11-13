@@ -93,7 +93,7 @@ func TestWebSocketHoldsManyConnections(t *testing.T) {
 
 	// Цена соединения — куча и стеки его горутин: HeapAlloc один не видит
 	// стеков (три горутины на соединение) и того, что куча держит у ОС про
-	// запас, — аудит намерил 47 КиБ RSS против 19 КиБ кучи (П7-01).
+	// запас, — замер давал 47 КиБ RSS против 19 КиБ кучи.
 	perConn := (after.HeapAlloc - before.HeapAlloc) / uint64(total)
 	heapInuse := (after.HeapInuse - before.HeapInuse) / uint64(total)
 	stacks := (after.StackInuse - before.StackInuse) / uint64(total)

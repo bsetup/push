@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# run.sh — быстрый старт README.md исполняется так, как написан (шаг 26,
-# аудит П9-03, П9-04).
+# run.sh — быстрый старт README.md исполняется так, как написан.
 #
 #   test/quickstart/run.sh           # make test/quickstart
 #

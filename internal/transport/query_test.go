@@ -56,7 +56,7 @@ func TestSearchParamsFollowURLSearchParams(t *testing.T) {
 
 // Второй «?» в URL подписки: оригинал читает CHANNEL_ID до него и подписывает
 // клиента, а net/http склеил бы хвост с каналом, и подпись не сошлась бы
-// (4010). Расхождение найдено дифференциальным фаззингом (аудит П11-13).
+// (4010). Расхождение найдено дифференциальным фаззингом.
 func TestSubscriptionReadsQueryUpToSecondQuestionMark(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -68,8 +68,7 @@ func TestSubscriptionReadsQueryUpToSecondQuestionMark(t *testing.T) {
 
 // Битая последовательность «%» в первом mid: оригинал берёт первое значение
 // как есть, и оно не проходит регулярку курсора — запрос обслуживается без
-// курсора. net/http выбросил бы такую пару, и курсором стал бы второй mid
-// (аудит П11-13).
+// курсора. net/http выбросил бы такую пару, и курсором стал бы второй mid.
 func TestFirstCursorWithBrokenPercentMeansNoCursor(t *testing.T) {
 	h := newFullHarness(t)
 	first := h.publish(t, chanPrivate, `{"n":1}`, 60)

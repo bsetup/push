@@ -15,10 +15,10 @@ import (
 
 // Подкоманда config зовётся из ExecStartPre юнита, и всё, что она печатает, —
 // в обоих потоках, — systemd уносит в journald на каждом старте. Ни одна форма
-// строки подключения, собранная аудитом (internal/config/testdata/hostile/
-// dsn.txt), не выходит оттуда с паролем ни на одном из трёх путей, где config
-// её показывает: адрес Store, адрес присутствия в отказе валидатора и адрес
-// базы арендаторов (NFR-22; аудит П3-08, П8-03).
+// строки подключения из internal/config/testdata/hostile/dsn.txt не выходит
+// оттуда с паролем ни на одном из трёх путей, где config её показывает: адрес
+// Store, адрес присутствия в отказе валидатора и адрес базы арендаторов
+// (NFR-22).
 func TestConfigPrintsNoPasswordOfAuditForms(t *testing.T) {
 	for _, f := range auditDSN(t) {
 		cases := map[string]string{
@@ -51,13 +51,13 @@ func TestConfigPrintsNoPasswordOfAuditForms(t *testing.T) {
 	}
 }
 
-// auditForm — форма строки подключения из набора аудита.
+// auditForm — форма строки подключения из набора враждебных строк.
 type auditForm struct{ driver, dsn, secret string }
 
 func auditDSN(t *testing.T) []auditForm {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "internal", "config", "testdata", "hostile", "dsn.txt"))
-	require.NoErrorf(t, err, "набор форм DSN аудита обязан читаться")
+	require.NoErrorf(t, err, "набор форм DSN обязан читаться")
 	var out []auditForm
 	for _, line := range strings.Split(string(raw), "\n") {
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -67,13 +67,14 @@ func auditDSN(t *testing.T) []auditForm {
 		require.Lenf(t, f, 3, "строка набора — драйвер, DSN и секрет через табуляцию: %q", line)
 		out = append(out, auditForm{driver: f[0], dsn: f[1], secret: f[2]})
 	}
-	require.Lenf(t, out, 28, "в наборе аудита двадцать восемь форм DSN")
+	require.Lenf(t, out, 28, "в наборе двадцать восемь форм DSN")
 	return out
 }
 
 // inspect печатает отказ драйвера в stderr — оператор зовёт его на живой
 // установке, и вывод уходит в терминал и в историю оболочки. Ни одна форма
-// строки подключения из набора аудита не выходит оттуда с паролем (NFR-22).
+// строки подключения из набора враждебных строк не выходит оттуда с паролем
+// (NFR-22).
 func TestInspectPrintsNoPasswordOfAuditForms(t *testing.T) {
 	isolateEnvironment(t)
 	for _, f := range auditDSN(t) {
@@ -96,7 +97,7 @@ func TestInspectPrintsNoPasswordOfAuditForms(t *testing.T) {
 // serve пишет отказ драйвера в журнал — в journald на каждом старте юнита.
 // Строка PostgreSQL с «@» в учётных данных доходила туда хвостом пароля:
 // pgx режет учётные данные по первому «@», и хвост становился именем хоста
-// в отказе подключения (финальная проверка, Ф-В4). Тот же вид строки у
+// в отказе подключения. Тот же вид строки у
 // mysql:// и redis:// утечки не давал — их разборщики режут по последнему
 // «@», — и проверяется рядом.
 func TestServePrintsNoPasswordTailOfDSNWithAtInPassword(t *testing.T) {
@@ -159,7 +160,7 @@ address = "127.0.0.1:0"
 
 // config отказывает там же, где откажет разбор строки подключения у драйвера:
 // config зовётся из ExecStartPre, и строка, которую serve отвергнет при
-// старте, иначе давала зелёную проверку и юнит в перезапусках (Ф-М14). Отказ —
+// старте, иначе давала зелёную проверку и юнит в перезапусках. Отказ —
 // постоянным текстом, без строки и её фрагментов (NFR-22). Строки, которые
 // драйвер разбирает (mysql:// и redis:// режут учётные данные по последнему
 // «@»), config пропускает.
