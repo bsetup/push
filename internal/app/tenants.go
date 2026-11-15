@@ -35,7 +35,7 @@ func loadTenants(ctx context.Context, cfg config.Config, access dbAccess, logger
 		sources = append(sources, set.listed)
 	}
 	if cfg.Tenants.Source != config.TenantSourceConfig {
-		db, err := openTenantDB(ctx, cfg.Tenants.DSN, access)
+		db, err := openTenantDB(ctx, cfg.Tenants.DSN, access, logger)
 		if err != nil {
 			return tenantSet{}, fmt.Errorf("арендаторы: %w", err)
 		}
@@ -79,10 +79,12 @@ const (
 // openTenantDB открывает базу арендаторов и приводит таблицу к схеме — или, на
 // чтение, только сверяет её версию. Путь к файлу обслуживает драйвер sqlite,
 // сетевые адреса — sqldb: DDL диалектно зависим и принадлежит драйверу, а
-// запрос к таблице у всех общий (docs/configuration.md §5).
-func openTenantDB(ctx context.Context, dsn string, access dbAccess) (*sql.DB, error) {
+// запрос к таблице у всех общий (docs/configuration.md §5). В logger пишется
+// копия файла SQLite перед миграцией схемы (ADR-0072).
+func openTenantDB(ctx context.Context, dsn string, access dbAccess, logger *slog.Logger) (*sql.DB, error) {
 	if sqldb.Dialect(dsn) == sqldb.DriverSQLite {
-		open, ensure := sqlite.Open, sqlite.EnsureTenantSchema
+		open := sqlite.Open
+		ensure := func(ctx context.Context, db *sql.DB) error { return sqlite.EnsureTenantSchema(ctx, db, logger) }
 		if access == readOnly {
 			open, ensure = sqlite.OpenReadOnly, sqlite.CheckTenantSchema
 		}

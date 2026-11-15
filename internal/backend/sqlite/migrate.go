@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 )
 
 // Версия схемы и миграции (ADR-0034). Схема каждой группы таблиц — компонента
@@ -39,8 +40,26 @@ type querier interface {
 // DDL транзакционный, поэтому одновременные старты двух процессов на одном
 // файле применяют шаги ровно один раз, а оборванная миграция не оставляет
 // половины таблиц.
-func Migrate(ctx context.Context, db *sql.DB, component string, steps [][]string) error {
+//
+// Миграции существующей схемы — записанной версии меньше последней, но не
+// нулевой — предшествует копия файла базы рядом с ним (ADR-0072); не снятая
+// копия — отказ, и схема остаётся прежней. Новая база и схема последней версии
+// не копируются: откатывать в них нечего. Отказ до фиксации откатывает
+// транзакцию, и копия этой попытки удаляется; отказ самой фиксации её
+// оставляет — что осталось в файле, неизвестно. log — журнал записей о копии;
+// nil — slog.Default().
+func Migrate(
+	ctx context.Context,
+	db *sql.DB,
+	component string,
+	steps [][]string,
+	log *slog.Logger,
+) error {
+	if log == nil {
+		log = slog.Default()
+	}
 	want := len(steps)
+	var b backup
 	if v, err := readVersion(ctx, db, component); err == nil {
 		if v == want {
 			return nil
@@ -48,40 +67,68 @@ func Migrate(ctx context.Context, db *sql.DB, component string, steps [][]string
 		if v > want {
 			return NewerSchema(component, v, want)
 		}
+		if v > 0 {
+			if b, err = backupBeforeMigration(ctx, db, component, v, want, log); err != nil {
+				return err
+			}
+		}
 	}
+	atCommit, err := apply(ctx, db, component, steps, b.from)
+	if err != nil && !atCommit {
+		b.drop(component, log)
+	}
+	return err
+}
 
+// apply исполняет шаги миграции под блокировкой записи. atCommit — отказала
+// сама фиксация, а не то, что было до неё.
+func apply(
+	ctx context.Context,
+	db *sql.DB,
+	component string,
+	steps [][]string,
+	copiedFrom int,
+) (atCommit bool, _ error) {
+	want := len(steps)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("sqlite: миграция схемы %s: %w", component, err)
+		return false, fmt.Errorf("sqlite: миграция схемы %s: %w", component, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	if _, err = tx.ExecContext(ctx, versionSchema); err != nil {
-		return fmt.Errorf("sqlite: таблица версий схемы: %w", err)
+		return false, fmt.Errorf("sqlite: таблица версий схемы: %w", err)
 	}
 	v, err := readVersion(ctx, tx, component)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("sqlite: версия схемы %s: %w", component, err)
+		return false, fmt.Errorf("sqlite: версия схемы %s: %w", component, err)
 	}
 	if v > want {
-		return NewerSchema(component, v, want)
+		return false, NewerSchema(component, v, want)
+	}
+	if v > 0 && v < want && v != copiedFrom {
+		// Версию до блокировки прочесть не удалось или её сменил сосед: копии
+		// этой версии нет, а снять её здесь нельзя — VACUUM INTO не идёт внутри
+		// транзакции. Повторный старт прочтёт версию сразу и снимет копию.
+		return false, copyRefusal(component,
+			fmt.Errorf("схема версии %d прочитана только под блокировкой миграции", v))
 	}
 	for i := v; i < want; i++ {
 		for _, stmt := range steps[i] {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
-				return fmt.Errorf("sqlite: миграция схемы %s до версии %d: %w", component, i+1, err)
+				return false, fmt.Errorf("sqlite: миграция схемы %s до версии %d: %w", component, i+1, err)
 			}
 		}
 		// Версия — за каждым шагом, как и у сетевых СУБД; у SQLite в той же
 		// транзакции, поэтому обрыв откатывает и шаги, и версии.
 		if err := writeVersion(ctx, tx, component, i+1); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("sqlite: фиксация миграции схемы %s: %w", component, err)
+		return true, fmt.Errorf("sqlite: фиксация миграции схемы %s: %w", component, err)
 	}
-	return nil
+	return false, nil
 }
 
 // readVersion читает версию схемы компонента. Нет таблицы версий — ошибка

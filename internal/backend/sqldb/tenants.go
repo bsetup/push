@@ -13,12 +13,13 @@ import (
 //
 // Таблицу на файле SQLite заводит драйвер sqlite: она у него уже есть,
 // и второе описание одной и той же таблицы разъехалось бы при первой правке.
+// Поэтому и журнал копии файла перед миграцией (ADR-0072) здесь не нужен.
 func EnsureTenantSchema(ctx context.Context, db *DB) error {
 	if len(db.d.tenantSteps) == 0 {
 		return fmt.Errorf(
 			"sqldb: таблицу арендаторов на диалекте %s заводит отдельный драйвер", db.d.name)
 	}
-	return migrate(ctx, db, componentTenants, db.d.tenantSteps)
+	return migrate(ctx, db, componentTenants, db.d.tenantSteps, nil)
 }
 
 // CheckTenantSchema сверяет версию схемы арендаторов, ничего не меняя: так

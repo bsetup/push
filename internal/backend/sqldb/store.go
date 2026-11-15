@@ -130,7 +130,7 @@ func NewStore(ctx context.Context, o StoreOptions) (*Store, error) {
 		s.log = slog.Default()
 	}
 	s.messageTTLSeconds = ttlSeconds(s.messageTTL)
-	s.gate.prepare = prepareDB(db, componentStore, db.d.storeSteps)
+	s.gate.prepare = prepareDB(db, componentStore, db.d.storeSteps, s.log)
 	if err := s.gate.start(ctx, "хранилище", s.log); err != nil {
 		_ = db.Close()
 		return nil, err

@@ -106,7 +106,7 @@ func NewPresence(ctx context.Context, o PresenceOptions) (*Presence, error) {
 	if p.log == nil {
 		p.log = slog.Default()
 	}
-	p.gate.prepare = prepareDB(db, componentPresence, db.d.presenceSteps)
+	p.gate.prepare = prepareDB(db, componentPresence, db.d.presenceSteps, p.log)
 	if err := p.gate.start(ctx, "присутствие", p.log); err != nil {
 		_ = db.Close()
 		return nil, err

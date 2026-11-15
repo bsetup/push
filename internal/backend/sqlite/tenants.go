@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"log/slog"
 )
 
 // tenantSchema — таблица арендаторов, которую читает tenant.SQLSource
@@ -30,9 +31,10 @@ var tenantSchema = []string{
 // EnsureTenantSchema приводит таблицу арендаторов к актуальной схеме. Вызов
 // идемпотентен и не трогает строки, поэтому его делает и запуск процесса с
 // tenants.source ∈ {sql, both}: в пресете standalone базу заводить больше
-// некому.
-func EnsureTenantSchema(ctx context.Context, db *sql.DB) error {
-	return Migrate(ctx, db, componentTenants, [][]string{tenantSchema})
+// некому. log — журнал записи о копии базы перед миграцией (ADR-0072); nil —
+// slog.Default().
+func EnsureTenantSchema(ctx context.Context, db *sql.DB, log *slog.Logger) error {
+	return Migrate(ctx, db, componentTenants, [][]string{tenantSchema}, log)
 }
 
 // CheckTenantSchema сверяет версию схемы арендаторов, ничего не меняя:

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"strings"
@@ -65,9 +66,15 @@ func integrityMode(dsn string) (integrity, string, error) {
 }
 
 // prepare приводит схему к актуальной и проверяет файл: пробная запись и
-// quick_check.
-func prepare(ctx context.Context, db *sql.DB, dsn string, check integrity) error {
-	if err := Migrate(ctx, db, componentStore, storeSteps); err != nil {
+// quick_check. log — журнал записи о копии базы перед миграцией (ADR-0072).
+func prepare(
+	ctx context.Context,
+	db *sql.DB,
+	dsn string,
+	check integrity,
+	log *slog.Logger,
+) error {
+	if err := Migrate(ctx, db, componentStore, storeSteps, log); err != nil {
 		return err
 	}
 	path := filePath(dsn)

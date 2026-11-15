@@ -188,7 +188,7 @@ func openTenantsFile(t *testing.T, dsn string) *sql.DB {
 	db, err := sqlite.Open(t.Context(), dsn, sqlite.Pool{})
 	require.NoErrorf(t, err, "тестовая база арендаторов обязана открываться")
 	t.Cleanup(func() { require.NoErrorf(t, db.Close(), "база закрывается") })
-	require.NoErrorf(t, sqlite.EnsureTenantSchema(t.Context(), db), "схема таблицы арендаторов обязана применяться")
+	require.NoErrorf(t, sqlite.EnsureTenantSchema(t.Context(), db, nil), "схема таблицы арендаторов обязана применяться")
 	return db
 }
 

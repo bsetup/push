@@ -186,7 +186,7 @@ func TestMigrationRecordsEachStepAndResumesAfterFailure(t *testing.T) {
 				{`CREATE TABLE step_one (id INT)`},
 				{`CREATE TABLE IF NOT EXISTS step_two (id INT)`, `THIS IS NOT SQL`},
 			}
-			require.Errorf(t, migrate(t.Context(), db, "probe", broken), "%s: шаг с ошибкой обязан ронять миграцию", driver)
+			require.Errorf(t, migrate(t.Context(), db, "probe", broken, nil), "%s: шаг с ошибкой обязан ронять миграцию", driver)
 
 			v, err := readVersion(t.Context(), db.DB, db.d, "probe")
 			if driver == DriverMySQL {
@@ -202,7 +202,7 @@ func TestMigrationRecordsEachStepAndResumesAfterFailure(t *testing.T) {
 				{`CREATE TABLE step_one (id INT)`},
 				{`CREATE TABLE IF NOT EXISTS step_two (id INT)`},
 			}
-			require.NoErrorf(t, migrate(t.Context(), db, "probe", fixed),
+			require.NoErrorf(t, migrate(t.Context(), db, "probe", fixed, nil),
 				"%s: повтор обязан продолжиться с записанной версии", driver)
 			v, err = readVersion(t.Context(), db.DB, db.d, "probe")
 			require.NoErrorf(t, err, "%s: версия обязана читаться", driver)

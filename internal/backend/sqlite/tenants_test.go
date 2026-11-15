@@ -55,7 +55,7 @@ func TestEnsureTenantSchemaIsIdempotent(t *testing.T) {
 	db := openTenantDB(t)
 	insertTenant(t, db, "portal-db", "", "ключ", "", "", "", 1)
 
-	require.NoErrorf(t, EnsureTenantSchema(t.Context(), db), "повторное применение схемы обязано пройти")
+	require.NoErrorf(t, EnsureTenantSchema(t.Context(), db, nil), "повторное применение схемы обязано пройти")
 
 	var count int
 	require.NoErrorf(
@@ -85,7 +85,7 @@ func openTenantDB(t *testing.T) *sql.DB {
 	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "tenants.db"), Pool{})
 	require.NoErrorf(t, err, "база арендаторов открывается")
 	t.Cleanup(func() { require.NoErrorf(t, db.Close(), "база закрывается") })
-	require.NoErrorf(t, EnsureTenantSchema(t.Context(), db), "схема таблицы арендаторов обязана применяться")
+	require.NoErrorf(t, EnsureTenantSchema(t.Context(), db, nil), "схема таблицы арендаторов обязана применяться")
 	return db
 }
 

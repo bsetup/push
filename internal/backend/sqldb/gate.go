@@ -90,8 +90,9 @@ func (g *gate) start(ctx context.Context, port string, log *slog.Logger) error {
 // Отказ связи — недоступность; отказ миграции — неработоспособная
 // конфигурация, если это права или схема новее программы, и недоступность в
 // остальных случаях (обрыв, срок ожидания блокировки миграции). У файла SQLite
-// недоступности не бывает: любой отказ — конфигурация.
-func prepareDB(db *DB, component string, steps [][]string) func(ctx context.Context) error {
+// недоступности не бывает: любой отказ — конфигурация, в том числе не снятая
+// перед миграцией копия файла; о снятой пишется в log (ADR-0072).
+func prepareDB(db *DB, component string, steps [][]string, log *slog.Logger) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		pingCtx, cancel := db.op(ctx)
 		err := db.PingContext(pingCtx)
@@ -111,7 +112,7 @@ func prepareDB(db *DB, component string, steps [][]string) func(ctx context.Cont
 			}
 			return nil
 		}
-		err = migrate(ctx, db, component, steps)
+		err = migrate(ctx, db, component, steps, log)
 		if err != nil && (db.d.name == DriverSQLite || db.d.denied(err) || errors.Is(err, sqlite.ErrSchemaNewer)) {
 			return &refusal{err}
 		}
