@@ -122,6 +122,8 @@ func TestReloadFailsWithoutTenants(t *testing.T) {
 	err := r.Reload(t.Context())
 	require.Errorf(t, err, "пустой союз источников обязан быть фатальным")
 	assert.Containsf(t, err.Error(), "ни один источник не дал арендатора", "отказ называет причину: %v", err)
+	assert.Containsf(t, err.Error(), "в основной файл конфигурации или в файл арендаторов из [tenants] include "+
+		"(tenants.d)", "отказ называет оба места, где объявляют арендатора: %v", err)
 	_, err = r.Resolve(t.Context(), "", "")
 	require.Errorf(t, err, "после неудачной загрузки резолвить нечего")
 

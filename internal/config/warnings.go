@@ -55,9 +55,15 @@ func (c Config) collectWarnings() []string {
 		add("observability.pprof_enabled = true при пустом observability.address: профилировщик не поднимется: " +
 			"служебный слушатель не задан")
 	}
+	// При source = "sql" в TenantList — только арендаторы основного файла:
+	// файлы арендаторов тогда не читаются, о них предупреждает загрузка.
 	if c.Tenants.Source == TenantSourceSQL && len(c.TenantList) > 0 {
-		add("tenants.source = \"sql\": [[tenant]] из файла не читаются — арендаторы берутся только из таблицы; " +
-			"файл и таблица вместе — tenants.source = \"both\"")
+		main := ""
+		if file := c.TenantList[0].Origin(); file != "" {
+			main = " " + file
+		}
+		add("tenants.source = \"sql\": [[tenant]] основного файла%s не действуют — арендаторы берутся только из "+
+			"таблицы; файл и таблица вместе — tenants.source = \"both\"", main)
 	}
 	c.shortSigningKeys(add)
 	if c.Security.TestKey != "" {

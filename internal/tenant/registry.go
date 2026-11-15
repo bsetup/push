@@ -108,8 +108,8 @@ func (r *Registry) Reload(ctx context.Context) error {
 // источникам: при tenants.source = "sql" арендаторы файла не читаются, и
 // совет объявить [[tenant]] там увёл бы не туда.
 var errNoTenants = errors.New("ни один источник не дал арендатора: добавьте строку в таблицу tenants, а при " +
-	"tenants.source = \"config\" или \"both\" — [[tenant]] в конфигурацию; без арендатора нет ключа подписи " +
-	"(NFR-18, ADR-0067)")
+	"tenants.source = \"config\" или \"both\" — [[tenant]] в основной файл конфигурации или в файл арендаторов " +
+	"из [tenants] include (tenants.d); без арендатора нет ключа подписи (NFR-18, ADR-0067)")
 
 // build проверяет союз арендаторов и строит каждому Verifier. Идентификаторы
 // арендаторов, clientId и хосты в ошибках допустимы — секретом является

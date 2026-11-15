@@ -8,27 +8,45 @@ import (
 	"strings"
 )
 
-// expand раскрывает шаблоны include основного файла name в пути fsys: в
-// порядке шаблонов, внутри шаблона — по возрастанию имени. Файл, найденный
-// дважды, и сам основной файл — отказ: слой, наложенный второй раз, менял бы
-// порядок незаметно для читающего список.
-func (l loader) expand(name string, include []string) ([]string, []string, error) {
+// patternKey — ключ шаблонов файлов и то, что читается из найденных им
+// файлов: сообщения называют ключ, а предупреждение об отсутствующем каталоге
+// — ещё и то, чего конфигурация без него не получит.
+type patternKey struct {
+	name, reads string
+	// self — отказ, когда шаблон нашёл сам основной файл.
+	self string
+}
+
+var (
+	// includeKey — фрагменты общих настроек (FR-55).
+	includeKey = patternKey{"include", "фрагменты", "основной файл не включается сам в себя"}
+	// tenantsIncludeKey — файлы арендаторов (FR-56).
+	tenantsIncludeKey = patternKey{"tenants.include", "арендаторы", "основной файл не бывает файлом арендаторов"}
+)
+
+// expand раскрывает шаблоны key основного файла name в пути fsys: в порядке
+// шаблонов, внутри шаблона — по возрастанию имени. Файл, найденный дважды, и
+// сам основной файл — отказ: слой, наложенный второй раз, менял бы порядок
+// незаметно для читающего список, а арендаторы файла, прочитанного дважды,
+// совпали бы id сами с собой.
+func (l loader) expand(name string, key patternKey, patterns []string) ([]string, []string, error) {
 	var paths, warnings []string
 	from := map[string]string{} // путь → шаблон, которым он найден
-	for _, pattern := range include {
-		found, warning, err := l.expandPattern(path.Dir(name), pattern)
+	for _, pattern := range patterns {
+		found, warning, err := l.expandPattern(path.Dir(name), key, pattern)
 		if warning != "" {
 			warnings = append(warnings, warning)
 		}
 		if err != nil {
-			return nil, warnings, fmt.Errorf("include %q: %w", pattern, err)
+			return nil, warnings, fmt.Errorf("%s %q: %w", key.name, pattern, err)
 		}
 		for _, p := range found {
 			if p == name {
-				return nil, warnings, fmt.Errorf("include %q: основной файл не включается сам в себя", pattern)
+				return nil, warnings, fmt.Errorf("%s %q: %s", key.name, pattern, key.self)
 			}
 			if first, dup := from[p]; dup {
-				return nil, warnings, fmt.Errorf("include %q: файл %s уже включён шаблоном %q", pattern, l.show(p), first)
+				return nil, warnings, fmt.Errorf("%s %q: файл %s уже включён шаблоном %q",
+					key.name, pattern, l.show(p), first)
 			}
 			from[p] = pattern
 			paths = append(paths, p)
@@ -45,7 +63,7 @@ func (l loader) expand(name string, include []string) ([]string, []string, error
 // обычные файлы (симлинк разыменовывается) с именем не на «.»: скрытые файлы
 // редакторов слоями не становятся. Обход свой, а не fs.Glob: тот молча
 // пропускает каталог, который не прочитать.
-func (l loader) expandPattern(dir, pattern string) ([]string, string, error) {
+func (l loader) expandPattern(dir string, key patternKey, pattern string) ([]string, string, error) {
 	if pattern == "" {
 		return nil, "", errors.New("пустой шаблон")
 	}
@@ -76,7 +94,8 @@ func (l loader) expandPattern(dir, pattern string) ([]string, string, error) {
 
 	entries, err := fs.ReadDir(l.fsys, parent)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Sprintf("каталога %s из include %q нет: фрагменты из него не читаются", l.show(parent), pattern), nil
+		return nil, fmt.Sprintf("каталога %s из %s %q нет: %s из него не читаются",
+			l.show(parent), key.name, pattern, key.reads), nil
 	}
 	if err != nil {
 		return nil, "", fmt.Errorf("каталог %s не читается: %w", l.show(parent), pathCause(err))

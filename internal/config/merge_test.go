@@ -49,10 +49,13 @@ func presetEnv() func(string) (string, bool) {
 		"BSPUSH_TENANT_PORTAL_B_KEY", key32, "BSPUSH_LISTENER_0_TLS_CERT_FILE", "", "BSPUSH_LISTENER_0_TLS_KEY_FILE", "")
 }
 
-// withoutLayers — конфигурация без следов чтения файлов: include и списка
-// файлов у Parse нет.
+// withoutLayers — конфигурация без следов чтения файлов: include,
+// tenants.include, списка файлов и файлов арендаторов у Parse нет.
 func withoutLayers(cfg Config) Config {
-	cfg.Include, cfg.files = nil, nil
+	cfg.Include, cfg.Tenants.Include, cfg.files = nil, nil, nil
+	for i := range cfg.TenantList {
+		cfg.TenantList[i].origin = origin{}
+	}
 	return cfg
 }
 
@@ -116,8 +119,8 @@ func FuzzLoadFSAgreesWithParse(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, src string) {
 		want, _, wantErr := Parse([]byte(src), presetEnv())
-		if errors.Is(wantErr, errIncludeWithoutFiles) {
-			return // include читает только загрузка: сравнивать не с чем
+		if errors.Is(wantErr, errIncludeWithoutFiles) || errors.Is(wantErr, errTenantsIncludeWithoutFiles) {
+			return // include и tenants.include читает только загрузка: сравнивать не с чем
 		}
 		got, _, gotErr := LoadFS(fstest.MapFS{mainFile: {Data: []byte(src)}}, mainFile, presetEnv(), nil)
 		if (wantErr == nil) != (gotErr == nil) {

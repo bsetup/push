@@ -48,20 +48,23 @@ func TestTrustedRoutesOnWildcardAreWarned(t *testing.T) {
 	}
 }
 
-// source = "sql" значит «вместо [[tenant]]»: арендаторы файла не читаются, и
-// молча это происходить не должно.
+// source = "sql" значит «вместо [[tenant]]»: арендаторы основного файла не
+// действуют, и молча это происходить не должно. Загруженный файл
+// предупреждение называет.
 func TestTenantsIgnoredBySQLSourceAreWarned(t *testing.T) {
 	src := "[store]\ndsn=\"x.db\"\n[tenants]\nsource=\"sql\"\ndsn=\"t.db\"\n[[tenant]]\nid=\"a\"\nkey=\"k\"\n"
 
 	_, warnings, err := Parse([]byte(src), noEnv)
 
 	require.NoError(t, err)
-	assert.Truef(
-		t,
-		hasWarning(warnings, `tenants.source = "sql": [[tenant]] из файла не читаются`),
-		"предупреждения: %q",
-		warnings,
-	)
+	assert.Truef(t, hasWarning(warnings, `tenants.source = "sql": [[tenant]] основного файла не действуют`),
+		"предупреждения: %q", warnings)
+
+	_, warnings, err = LoadFS(layout("config.toml", src), mainFile, noEnv, nil)
+
+	require.NoError(t, err)
+	assert.Truef(t, hasWarning(warnings, `tenants.source = "sql": [[tenant]] основного файла `+mainFile+` не действуют`),
+		"предупреждение называет основной файл: %q", warnings)
 }
 
 // Переменная BSPUSH_, не соответствующая ни одному ключу, не действует — и

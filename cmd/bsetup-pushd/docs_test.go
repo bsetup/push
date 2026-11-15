@@ -25,6 +25,11 @@ const fragmentMark = "# фрагмент"
 // проверяется через include — так, как его прочитает сервер (ADR-0068).
 const confDMark = "# conf.d/"
 
+// tenantsDMark — то же для файла арендаторов: блок кладётся в tenants.d
+// рядом с минимальным основным файлом без арендаторов, включающим
+// tenants.d/*.toml ключом [tenants] include (FR-56).
+const tenantsDMark = "# tenants.d/"
+
 // docBlock — блок ```toml документации и место, где он стоит.
 type docBlock struct {
 	where string
@@ -75,7 +80,8 @@ func tomlBlocks(t *testing.T) []docBlock {
 // общеизвестным ключом. Поэтому каждый блок проходит саму подкоманду config:
 // полный — как есть, фрагмент (первая строка «# фрагмент») — дописанным к
 // минимальной конфигурации, фрагмент conf.d (первая строка
-// «# conf.d/<имя>.toml») — файлом, который включает минимальная конфигурация.
+// «# conf.d/<имя>.toml») и файл арендаторов («# tenants.d/<имя>.toml») —
+// файлом, который включает минимальная конфигурация.
 // Значения ключей в блоках нет вовсе: ключи арендаторов приходят переменными,
 // как и задумано у шаблонов без ключа (ADR-0006); пары TLS — самоподписанные,
 // config их загружает (FR-51).
@@ -92,6 +98,8 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 				src = completeFragment(t, src)
 			case strings.HasPrefix(src, confDMark):
 				configPath = writeConfD(t, src)
+			case strings.HasPrefix(src, tenantsDMark):
+				configPath = writeTenantsD(t, src)
 			}
 			var doc struct {
 				Listener []struct {
@@ -168,18 +176,37 @@ func completeFragment(t *testing.T, src string) string {
 // Арендатор основного файла — default, ключ ему задаёт переменная.
 func writeConfD(t *testing.T, src string) string {
 	t.Helper()
+	mainSrc := completeFragment(t, "include = [\"conf.d/*.toml\"]\n")
+	t.Setenv("BSPUSH_TENANT_DEFAULT_KEY", "ключ-арендатора-default")
+	return writeIncluded(t, src, "conf.d", mainSrc)
+}
+
+// writeTenantsD кладёт блок — файл арендаторов — в каталог tenants.d рядом с
+// минимальной конфигурацией, которая его включает, и возвращает путь
+// основного файла. Своих арендаторов у основного файла нет: конфигурация
+// проходит config только с арендаторами блока, а их ключи задают переменные.
+func writeTenantsD(t *testing.T, src string) string {
+	t.Helper()
+	mainSrc := fmt.Sprintf("[store]\ndsn = %q\n[tenants]\ninclude = [\"tenants.d/*.toml\"]\n",
+		filepath.Join(t.TempDir(), "store.db"))
+	return writeIncluded(t, src, "tenants.d", mainSrc)
+}
+
+// writeIncluded кладёт блок файлом каталога dir — имя файла называет первая
+// строка блока — рядом с основным файлом mainSrc и возвращает путь
+// основного файла.
+func writeIncluded(t *testing.T, src, dir, mainSrc string) string {
+	t.Helper()
 	first, _, _ := strings.Cut(src, "\n")
 	name, _, _ := strings.Cut(strings.TrimPrefix(first, "# "), " ")
-	matched, err := path.Match("conf.d/*.toml", name)
-	require.Truef(t, err == nil && matched, "метка %q называет не файл conf.d/*.toml", first)
+	matched, err := path.Match(dir+"/*.toml", name)
+	require.Truef(t, err == nil && matched, "метка %q называет не файл %s/*.toml", first, dir)
 
-	dir := t.TempDir()
-	mainPath := filepath.Join(dir, "config.toml")
-	mainSrc := completeFragment(t, "include = [\"conf.d/*.toml\"]\n")
+	root := t.TempDir()
+	mainPath := filepath.Join(root, "config.toml")
 	require.NoErrorf(t, os.WriteFile(mainPath, []byte(mainSrc), 0o600), "основной файл")
-	require.NoErrorf(t, os.MkdirAll(filepath.Join(dir, "conf.d"), 0o750), "каталог conf.d")
-	fragment := filepath.Join(dir, filepath.FromSlash(name))
-	require.NoErrorf(t, os.WriteFile(fragment, []byte(src), 0o600), "фрагмент %s", name)
-	t.Setenv("BSPUSH_TENANT_DEFAULT_KEY", "ключ-арендатора-default")
+	require.NoErrorf(t, os.MkdirAll(filepath.Join(root, dir), 0o750), "каталог %s", dir)
+	file := filepath.Join(root, filepath.FromSlash(name))
+	require.NoErrorf(t, os.WriteFile(file, []byte(src), 0o600), "файл %s", name)
 	return mainPath
 }

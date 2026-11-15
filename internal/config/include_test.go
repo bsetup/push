@@ -214,9 +214,11 @@ func TestIncludeInsideFragmentIsRefused(t *testing.T) {
 		"отказ называет фрагмент и причину: %v", err)
 }
 
-// Арендаторы объявляются в основном файле: массив [[tenant]] из фрагмента
-// заменил бы их целиком, и порталы пропали бы из-за файла, который правили
-// ради другой настройки.
+// Арендаторы объявляются в основном файле или в файлах арендаторов: массив
+// [[tenant]] из фрагмента заменил бы арендаторов основного файла целиком, и
+// порталы пропали бы из-за файла, который правили ради другой настройки.
+// Частая причина — файл портала в conf.d, подключённый и include, и
+// tenants.include: отказ подсказывает убрать его из include.
 func TestTenantArrayInFragmentIsRefused(t *testing.T) {
 	for name, fragment := range map[string]string{
 		"[[tenant]]":    "[[tenant]]\nid = \"other\"\nkey = \"" + key32 + "\"\nhosts = [\"other.example\"]\n",
@@ -230,7 +232,8 @@ func TestTenantArrayInFragmentIsRefused(t *testing.T) {
 			require.Errorf(t, err, "арендаторы во фрагменте обязаны отвергаться")
 			assert.Containsf(t, err.Error(), etcDir+"conf.d/portals.toml: [[tenant]] во фрагменте не допускается",
 				"отказ называет фрагмент: %v", err)
-			assert.Containsf(t, err.Error(), "арендаторы объявляются в основном файле", "отказ называет выход: %v", err)
+			assert.Containsf(t, err.Error(), "арендаторы — в основном файле или в файлах [tenants] include (tenants.d); "+
+				"если это файл арендаторов — уберите его из include", "отказ называет выход: %v", err)
 		})
 	}
 }
