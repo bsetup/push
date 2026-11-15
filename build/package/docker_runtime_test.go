@@ -3,8 +3,10 @@ package packaging
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,14 +18,24 @@ import (
 // служебный слушатель и каталог данных. Сборка образа и его метки — в
 // docker_test.go.
 
-// Конфигурация пакета держит pub на loopback — внутри контейнера это
-// его собственный loopback, и публикация снаружи была невозможна. У образа
-// своя конфигурация по умолчанию: та же, что пресет standalone, но слушатель
-// pub — на все адреса контейнера; закрывает его публикация порта на
-// 127.0.0.1 хоста (deployment.md §3.2, NFR-21). Адрес слушателя по индексу
-// через ENV образ не задаёт: переменная действовала бы и на смонтированный
-// конфиг пользователя — у bitrix-env.toml пересекалась бы с 9010, а pub
-// cluster.toml молча переезжал бы с 9000.
+// imageLayout — /etc/bsetup-pushd образа: его основной файл, пустой conf.d и
+// tenants.d/default.toml с порталом default без ключа.
+func imageLayout(t *testing.T) fstest.MapFS {
+	t.Helper()
+	return layout(
+		readSource(t, imageConfigSource),
+		map[string]string{"tenants.d/default.toml": readSource(t, imageTenantSource)},
+	)
+}
+
+// Конфигурация пакета держит слушателей на loopback — внутри контейнера это
+// его собственный loopback, и ни подписка, ни публикация снаружи были бы
+// невозможны. У образа своя конфигурация по умолчанию: режим standalone, как
+// у пресета, но подписка и публикация — на все адреса контейнера; закрывает
+// публикацию публикация порта на 127.0.0.1 хоста (deployment.md §3.2,
+// NFR-21). Адрес слушателя по индексу через ENV образ не задаёт: переменная
+// действовала бы и на смонтированный конфиг пользователя — pub cluster.toml
+// молча переезжал бы с 9000.
 func TestImageHasItsOwnConfigWithPublicationOpenInsideTheContainer(t *testing.T) {
 	for _, instruction := range dockerfile(t) {
 		assert.Falsef(t, strings.HasPrefix(instruction, "ENV BSPUSH_LISTENER_"),
@@ -32,24 +44,72 @@ func TestImageHasItsOwnConfigWithPublicationOpenInsideTheContainer(t *testing.T)
 	assert.Containsf(t, strings.Join(finalStage(t), "\n"), "EXPOSE 8080 9010 9090",
 		"образ объявляет порты подписки, публикации и служебный")
 
-	image, err := os.ReadFile(imageConfigSource)
-	require.NoErrorf(t, err, "конфигурация образа обязана лежать в build/package/%s", imageConfigSource)
-	preset, err := os.ReadFile(filepath.Join("..", "..", "configs", "standalone.toml"))
-	require.NoError(t, err)
-
-	got, _, err := config.Parse(image, keyEnv)
+	got, warnings, err := load(imageLayout(t), map[string]string{"BSPUSH_TENANT_DEFAULT_KEY": testKey})
 	require.NoErrorf(t, err, "конфигурация образа с ключом обязана проходить валидацию")
-	want, _, err := config.Parse(preset, keyEnv)
-	require.NoError(t, err)
-	require.Lenf(t, want.Listeners, 2, "пресет standalone — два слушателя")
-	want.Listeners[1].Address = "0.0.0.0:9010"
-	for _, c := range []*config.Config{&got, &want} {
-		if len(c.Security.TrustedProxies) == 0 {
-			c.Security.TrustedProxies = nil
+	preset, _, err := config.Parse([]byte(readSample(t, "standalone.toml")), func(name string) (string, bool) {
+		if name == "BSPUSH_TENANT_DEFAULT_KEY" {
+			return testKey, true
 		}
+		return "", false
+	})
+	require.NoError(t, err)
+	want := settingsOf(preset)
+	want.Listeners = []config.Listener{
+		{Address: "0.0.0.0:8080", Routes: []string{config.RouteSub}},
+		{Address: "0.0.0.0:9010", Routes: []string{config.RoutePub, config.RouteRest}},
 	}
 
-	assert.Equalf(t, want, got, "конфигурация образа — пресет standalone с pub на 0.0.0.0:9010 внутри контейнера")
+	assert.Equalf(t, want, settingsOf(got), "конфигурация образа — пресет standalone со слушателями на 0.0.0.0")
+	assert.Equalf(t, []string{"conf.d/*.toml"}, got.Include, "фрагменты — conf.d, как у пакета")
+	assert.Equalf(t, []string{"tenants.d/*.toml"}, got.Tenants.Include, "порталы — tenants.d, как у пакета")
+	for _, w := range warnings {
+		assert.Containsf(t, w, "0.0.0.0", "предупреждения образа — только о слушателях на всех адресах: %s", w)
+	}
+}
+
+// Портал образа — default из tenants.d/default.toml с пустым ключом: без
+// BSPUSH_TENANT_DEFAULT_KEY или …_KEY_FILE контейнер не стартует, и отказ
+// называет обе переменные (ADR-0006). С любой из них — стартует. Источник
+// арендаторов из таблицы (BSPUSH_TENANTS_SOURCE=sql) файлов арендаторов не
+// читает, и пустой ключ портала образа ему не мешает: портал default тогда не
+// действует вовсе, а о файле — предупреждение.
+func TestImageRefusesWithoutDefaultKeyAndStartsWithEnvKey(t *testing.T) {
+	_, _, err := load(imageLayout(t), nil)
+
+	require.Errorf(t, err, "образ без ключа портала обязан отказывать")
+	assert.Containsf(t, err.Error(), `арендатор "default" (`+etcDir+`/tenants.d/default.toml): key: ключ подписи пуст`,
+		"отказ называет портал и его файл: %v", err)
+	assert.Containsf(t, err.Error(), "BSPUSH_TENANT_DEFAULT_KEY либо BSPUSH_TENANT_DEFAULT_KEY_FILE",
+		"отказ называет переменные ключа: %v", err)
+
+	fsys := imageLayout(t)
+	fsys["run/secrets/push-key"] = &fstest.MapFile{Data: []byte(testKey + "\n"), Mode: 0o400}
+	for name, env := range map[string]map[string]string{
+		"ключ переменной": {"BSPUSH_TENANT_DEFAULT_KEY": testKey},
+		"ключ из секрета": {"BSPUSH_TENANT_DEFAULT_KEY_FILE": "/run/secrets/push-key"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, _, err := load(fsys, env)
+
+			require.NoErrorf(t, err, "образ с ключом портала обязан стартовать")
+			require.Lenf(t, cfg.TenantList, 1, "портал образа один: %+v", cfg.TenantList)
+			assert.Equalf(t, testKey, cfg.TenantList[0].Key, "ключ портала default — из окружения")
+		})
+	}
+	t.Run("арендаторы из таблицы", func(t *testing.T) {
+		cfg, warnings, err := load(imageLayout(t), map[string]string{
+			"BSPUSH_TENANTS_SOURCE": "sql", "BSPUSH_TENANTS_DSN": "/var/lib/bsetup-pushd/store.db",
+		})
+
+		require.NoErrorf(t, err, "при tenants.source = \"sql\" образ стартует без ключа портала default")
+		assert.Emptyf(t, cfg.TenantList, "арендаторы — только из таблицы: %+v", cfg.TenantList)
+		assert.Truef(
+			t,
+			slices.ContainsFunc(warnings, func(w string) bool { return strings.Contains(w, "tenants.d/default.toml") }),
+			"о файле портала, который не действует, — предупреждение:\n%s",
+			joined(warnings),
+		)
+	})
 }
 
 // Финальный слой — distroless/static: в нём нет ни шелла, ни пакетного
@@ -95,6 +155,9 @@ func TestDockerfileKeepsThePackagedPaths(t *testing.T) {
 	assert.Containsf(t, copies, installedBinary, "бинарь в образе обязан лежать по тому же пути, что в пакете: %v", copies)
 	assert.Equalf(t, "build/package/"+imageConfigSource, copies[installedConfig],
 		"в образ запекается своя конфигурация по умолчанию — по тому же пути, что conffile пакета")
+	assert.Equalf(t, "build/package/"+imageTenantSource, copies[defaultTenantPath],
+		"портал default образа — в tenants.d, как у пакета: при tenants.source = \"sql\" файл не читается")
+	assert.Containsf(t, copies, etcConfD, "пустой conf.d — тот же каталог фрагментов, что у пакета: %v", copies)
 	assert.Containsf(t, stage, "ENTRYPOINT [\""+installedBinary+"\"]",
 		"ENTRYPOINT обязан быть самим бинарём: так docker run <образ> version работает без обвязки")
 	assert.Containsf(t, stage, "\"serve\", \"-config\", \""+installedConfig+"\"",

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # image.sh — проверка собранного образа bsetup-pushd (make test/image, job
-# image в CI): версия, метки, пользователь, сигнал остановки, лицензии, пробы
-# работающего контейнера, публикация снаружи контейнера и мягкая остановка.
+# image в CI): версия, метки, пользователь, сигнал остановки, лицензии,
+# раскладка conf.d и tenants.d, пробы работающего контейнера, публикация
+# снаружи контейнера и мягкая остановка.
 #
 #   test/acceptance/image.sh bsetup-pushd:local 1.0.0-rc.1
 #
@@ -44,6 +45,19 @@ for f in LICENSE THIRD_PARTY_LICENSES; do
     fail "лицензия $f в образе"
   fi
 done
+# Раскладка пакета: пустой conf.d и портал default без ключа в tenants.d —
+# ключ задаёт переменная BSPUSH_TENANT_DEFAULT_KEY или …_KEY_FILE.
+if docker cp "$prefix-files:/etc/bsetup-pushd/conf.d" "$work/conf.d" >/dev/null 2>&1 && [ -z "$(ls -A "$work/conf.d")" ]; then
+  ok "пустой /etc/bsetup-pushd/conf.d в образе"
+else
+  fail "пустой /etc/bsetup-pushd/conf.d в образе"
+fi
+if docker cp "$prefix-files:/etc/bsetup-pushd/tenants.d/default.toml" "$work/default.toml" >/dev/null 2>&1 &&
+   grep -qx 'id = "default"' "$work/default.toml" && grep -qx 'key = ""' "$work/default.toml"; then
+  ok "портал default без ключа в /etc/bsetup-pushd/tenants.d/default.toml"
+else
+  fail "портал default без ключа в /etc/bsetup-pushd/tenants.d/default.toml"
+fi
 docker rm -fv "$prefix-files" >/dev/null
 
 echo "== смонтированный конфиг образ не трогает"

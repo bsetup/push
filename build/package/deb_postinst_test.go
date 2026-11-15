@@ -9,8 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Права конфигураций проверяет исполнение postinst на подменном корне
-// (deb_postinst_run_test.go): и с обеими конфигурациями, и без одной из них.
+// Права конфигурации, портал default и включение сервиса проверяет исполнение
+// postinst на подменном корне (deb_postinst_run_test.go и рядом); здесь —
+// устройство самого скрипта.
 func TestPostinstCreatesSystemUser(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 	configure := caseBranch(t, commands(string(readTree(t, dest, "/DEBIAN/postinst"))), "configure")
@@ -91,36 +92,34 @@ func installLine(t *testing.T, script, prefix string, want ...string) []string {
 	return nil
 }
 
-// ADR-0006: процесс с пустым ключом арендатора не стартует. postinst не
-// придумывает ключ и не правит conffile (Debian Policy §10.7.3) — он
-// печатает, что администратору сделать.
-func TestPostinstNeitherInventsAKeyNorEditsTheConffile(t *testing.T) {
-	dest := stage(t, "bookworm", "amd64")
-	body := string(readTree(t, dest, "/DEBIAN/postinst"))
-
-	for _, forbidden := range []string{"sed -i", ">>", "urandom", "openssl rand", "uuidgen", "tee "} {
-		assert.NotContainsf(t, body, forbidden,
-			"postinst не вправе ни править conffile, ни выдумывать ключ подписи: найдено %q", forbidden)
-	}
-
-	assert.Containsf(t, body, "key арендатора default", "postinst обязан назвать ключ, без которого сервер не стартует")
-	assert.Containsf(t, body, "BSPUSH_TENANT_DEFAULT_KEY", "postinst обязан назвать переменную окружения с ключом")
-	assert.NotContainsf(t, body, "BSPUSH_SECURITY_KEY",
-		"postinst не вправе называть переменную, которую сервер не читает (ADR-0067)")
-	assert.NotContainsf(t, body, "BX_PUSH_SECURITY_KEY",
-		"postinst не вправе называть имя, которое сервер не читает (ADR-0065)")
-}
-
-// ADR-0031: пакет не включает и не запускает юнит. Ключ подписи пуст, старт
-// всё равно отказал бы (ADR-0006), а провалившийся postinst оставил бы пакет
-// в состоянии «распакован, но не настроен».
-func TestPostinstDoesNotEnableOrStartTheService(t *testing.T) {
+// Основной файл postinst не правит: config.toml — conffile, и Debian Policy
+// §10.7.3 запрещает maintainer-скриптам его редактировать; путь к нему
+// встречается только в проверке, что файл на месте, и в его правах. Портал
+// default — файл tenants.d, которого у пакета нет, — postinst пишет сам, и
+// ключ для него берёт из /dev/urandom, а не из openssl, которого в минимальной
+// системе нет (ADR-0073).
+func TestPostinstNeverEditsTheConffileAndTakesTheKeyFromURandom(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 	body := commands(string(readTree(t, dest, "/DEBIAN/postinst")))
 
-	assert.NotContainsf(t, body, " enable", "включение юнита — решение администратора, а не установки")
-	assert.NotContainsf(t, body, " start", "старт с пустым ключом подписи всё равно откажет (ADR-0006)")
-	assert.Containsf(t, body, "daemon-reload", "systemd обязан узнать о новом юните")
-	assert.Containsf(t, body, "try-restart",
-		"апгрейд обязан подхватывать новый бинарь, но только если сервис уже был запущен")
+	for _, forbidden := range []string{"sed -i", ">>", "tee ", "openssl", "uuidgen"} {
+		assert.NotContainsf(
+			t,
+			body,
+			forbidden,
+			"postinst не правит файлов на месте и не берёт ключ мимо /dev/urandom: найдено %q",
+			forbidden,
+		)
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if !strings.Contains(line, installedConfig) {
+			continue
+		}
+		fields := strings.Fields(line)
+		assert.Truef(t, slices.Contains([]string{"chown", "chmod", "if"}, fields[0]),
+			"основной файл postinst только проверяет и открывает сервису: %s", strings.TrimSpace(line))
+	}
+	assert.Containsf(t, body, "od -An -tx1 -N32 /dev/urandom", "ключ портала — 32 байта /dev/urandom")
+	assert.NotContainsf(t, body, "BSPUSH_SECURITY_KEY",
+		"postinst не вправе называть переменную, которую сервер не читает (ADR-0067)")
 }

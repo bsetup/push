@@ -92,10 +92,15 @@ dpkg -i "bsetup-pushd_${version}_trixie_${arch}.deb"
 тег `latest`). Состав набора и установка бинаря руками, без пакета, — в
 [docs/deployment.md](docs/deployment.md#где-взять-выпуск).
 
-Пакет ставится без доступа в сеть (`dpkg -i`), заводит системного пользователя и каталоги, но
-сервис не включает: сперва задайте ключ подписи — `key` арендатора `default` в
-`/etc/bsetup-pushd/config.toml` либо `BSPUSH_TENANT_DEFAULT_KEY` в `/etc/default/bsetup-pushd`, затем
-`systemctl enable --now bsetup-pushd`.
+Пакет ставится без доступа в сеть (`dpkg -i`), заводит системного пользователя и каталоги, создаёт
+портал `default` со случайным ключом в `/etc/bsetup-pushd/tenants.d/default.toml`, включает и
+запускает сервис: подписка — `127.0.0.1:8010`, публикация — `127.0.0.1:9010`, перед ними — nginx
+([docs/deployment.md](docs/deployment.md), раздел 5). Ключ из файла вписывается в настройки модуля
+pull портала (`pull.signature_key`) — либо в файл вписывается ключ портала и делается
+`systemctl reload bsetup-pushd`. Основной файл `/etc/bsetup-pushd/config.toml` не правится: общие
+настройки — фрагменты `conf.d/*.toml`, порталы — файлы `tenants.d/*.toml`. Порты `8010` и `9010`
+заняты — оригинальный push-сервер останавливают до установки ([docs/deployment.md](docs/deployment.md),
+раздел 7).
 
 ## Артефакты поставки
 

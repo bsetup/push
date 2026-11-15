@@ -43,7 +43,7 @@ jobs:
 
   # nginx перед сервером (ADR-0033): конфиг из
   # docs/deployment.md §5 и конфиг роли bitrix-env — nginx -t, граница
-  # доверия и клиенты; сервер на пресете bitrix-env в том же контейнере.
+  # доверия и клиенты; сервер на конфиге пакета в том же контейнере.
   nginx:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -123,7 +123,7 @@ jobs:
         run: make scan/oci
 
   # Стенд приёмки: машина bitrix-env без живого портала — пакет
-  # .deb под systemd на пресете bitrix-env (docs/deployment.md §7), nginx роли
+  # .deb под systemd с фрагментом bitrix-env (docs/deployment.md §7), nginx роли
   # push-server с upstream'ами на hostname push-сервера, векторы smoke.py и
   # binary_mode.py стенда оригинала, издатель PHP-формой и клиенты pull.js;
   # под их трафиком — мягкая остановка и апгрейд пакета. Единственная сквозная

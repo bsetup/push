@@ -428,7 +428,9 @@ hex (дефолтный конфиг даёт 128 hex-символов, боев
 У оригинала ключ один на процесс — `security.key` его конфига; bitrix-env хранит его как
 `SECURITY_KEY` в `/etc/sysconfig/push-server-multi`. У `bsetup-pushd` ключ — у арендатора
 (`[[tenant]].key`, у таблицы арендаторов — `sign_key`): однопортальной установке это ключ
-арендатора `default`, переменная `BSPUSH_TENANT_DEFAULT_KEY`. Общего ключа в `[security]` нет
+арендатора `default` — у пакета в `tenants.d/default.toml`
+([ADR-0073](adr/0073-package-generates-default-tenant-and-starts.md)), у образа переменная
+`BSPUSH_TENANT_DEFAULT_KEY`. Общего ключа в `[security]` нет
 ([ADR-0067](adr/0067-explicit-tenants-only.md)); значение то же — `pull.signature_key` портала.
 
 ```go
@@ -1100,13 +1102,13 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 ([ADR-0004](adr/0004-unconfirmed-publish.md), [ADR-0017](adr/0017-legacy-text-raw-body.md)),
 заменены ([ADR-0010](adr/0010-request-batch.md) → ADR-0032,
 [ADR-0026](adr/0026-process-scoped-statistics.md) → ADR-0064,
+[ADR-0031](adr/0031-package-does-not-start-the-service.md) → ADR-0073,
 [ADR-0065](adr/0065-signing-key-from-bspush-only.md) → ADR-0067) или касаются только устройства,
 эксплуатации и поставки — [ADR-0003](adr/0003-three-ports-and-modes.md),
 [ADR-0013](adr/0013-protobuf-as-domain-type.md), [ADR-0014](adr/0014-config-format.md),
 [ADR-0019](adr/0019-process-uid.md), [ADR-0024](adr/0024-bus-envelope-format.md),
 [ADR-0025](adr/0025-expiry-in-shared-stores.md),
 [ADR-0029](adr/0029-inspect-through-runtime-ports.md), [ADR-0030](adr/0030-deb-from-staged-tree.md),
-[ADR-0031](adr/0031-package-does-not-start-the-service.md),
 [ADR-0034](adr/0034-schema-version-and-migrations.md),
 [ADR-0035](adr/0035-unreachable-service-at-startup.md),
 [ADR-0036](adr/0036-sql-gc-without-locking-publishers.md),
@@ -1116,4 +1118,5 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 [ADR-0063](adr/0063-body-check-copy-on-go-1-27.md),
 [ADR-0066](adr/0066-tenant-addressed-by-id.md), [ADR-0068](adr/0068-config-files.md),
 [ADR-0069](adr/0069-key-file.md), [ADR-0071](adr/0071-readiness-without-dependency.md),
-[ADR-0072](adr/0072-sqlite-copy-before-migration.md).
+[ADR-0072](adr/0072-sqlite-copy-before-migration.md),
+[ADR-0073](adr/0073-package-generates-default-tenant-and-starts.md).

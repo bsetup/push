@@ -15,8 +15,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"bsetup-push/internal/config"
 )
 
 const (
@@ -24,10 +22,19 @@ const (
 	// заданы один раз и сверяются с обоими артефактами по отдельности.
 	installedBinary = "/usr/bin/bsetup-pushd"
 	installedConfig = "/etc/bsetup-pushd/config.toml"
-	installedEnv    = "/etc/default/bsetup-pushd"
 	serviceUser     = "bsetup-pushd"
 	stateDir        = "/var/lib/bsetup-pushd"
 	logDir          = "/var/log/bsetup-pushd"
+
+	// Каталоги фрагментов и порталов и портал default: их заводит postinst,
+	// а не архив пакета (ADR-0073).
+	etcConfD          = "/etc/bsetup-pushd/conf.d"
+	etcTenantsD       = "/etc/bsetup-pushd/tenants.d"
+	defaultTenantPath = etcTenantsD + "/default.toml"
+
+	// installedEnv — EnvironmentFile юнита: файл администратора, пакет его
+	// не несёт, и юнит обходится без него (ведущий «-»).
+	installedEnv = "/etc/default/bsetup-pushd"
 
 	unitFilePath = "systemd/bsetup-pushd.service"
 )
@@ -167,8 +174,9 @@ func TestUnitConfinesWritesToStateAndLogDirectories(t *testing.T) {
 		"LogsDirectory обязан заводить каталог %s", logDir)
 }
 
-// EnvironmentFile с ведущим «-»: файл /etc/default — conffile, администратор
-// вправе его выпотрошить, и отсутствующий файл не должен валить юнит.
+// EnvironmentFile с ведущим «-»: /etc/default/bsetup-pushd пакет не ставит —
+// его заводит администратор, если переменные BSPUSH_* ему нужны, — и без
+// файла юнит обязан стартовать.
 func TestUnitReadsEnvironmentFileWithoutRequiringIt(t *testing.T) {
 	u := readUnit(t)
 
@@ -240,10 +248,9 @@ func TestUnitStopsRestartingAConfigurationThatCannotStart(t *testing.T) {
 // рассылки SERVER_RESTART и ожидания запросов.
 func TestUnitStopTimeoutCoversTheShutdownBudget(t *testing.T) {
 	u := readUnit(t)
-	src, err := os.ReadFile(conffileSource)
-	require.NoError(t, err)
-	cfg, _, err := config.Parse(src, keyEnv)
-	require.NoError(t, err)
+	fsys := layout(readSource(t, conffileSource), map[string]string{"tenants.d/default.toml": defaultTenantFile(testKey)})
+	cfg, _, err := load(fsys, nil)
+	require.NoErrorf(t, err, "конфигурация пакета с порталом default")
 
 	budget := cfg.Server.ShutdownDelay.Duration() + cfg.Server.ShutdownTimeout.Duration() + 3*250*time.Millisecond
 	stop := seconds(t, u.one(t, "Service", "TimeoutStopSec"))

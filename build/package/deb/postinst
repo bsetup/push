@@ -1,19 +1,86 @@
 #!/bin/sh
 # postinst пакета bsetup-pushd.
 #
-# Делает ровно три вещи: заводит системного пользователя, открывает ему свои
-# каталоги и конфиг, сообщает systemd о новом юните. Ключ подписи он не
-# генерирует и никуда не подставляет (ADR-0006, ADR-0031): случайный ключ либо
-# был бы тут же перекрыт значением bitrix-env, либо тихо создал бы работающий,
-# но ни с одним порталом не совпадающий сервер — тот самый молчаливый отказ,
-# против которого написан ADR-0006. Сам конфиг скрипт не правит: config.toml —
-# conffile, а Debian Policy §10.7.3 запрещает maintainer-скриптам его
-# редактировать.
+# Заводит системного пользователя, открывает ему конфигурацию и каталоги, при
+# установке с нуля — первой или повторной после удаления — создаёт портал
+# default со случайным ключом подписи, если порталов нет, затем включает и
+# запускает сервис по правилам dh_installsystemd (ADR-0073): типовая
+# установка работает сразу. Основной файл config.toml скрипт не
+# правит — он conffile, а Debian Policy §10.7.3 запрещает maintainer-скриптам
+# его редактировать; портал живёт в tenants.d/default.toml — файле
+# администратора, который пакету не принадлежит.
 #
 # Пути выписаны дословно, а не спрятаны за переменными: скрипт короткий, зато
 # разъехавшийся с юнитом путь виден и в самом файле, и в тесте раскладки.
 
 set -e
+
+# has_tenant_files — в tenants.d есть хотя бы один файл *.toml: тот же шаблон,
+# что tenants.include основного файла, и имена на «.» он так же не берёт.
+has_tenant_files() {
+  for f in /etc/bsetup-pushd/tenants.d/*.toml; do
+    if [ -e "$f" ] || [ -L "$f" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# generate_default_tenant — tenants.d/default.toml с порталом default и
+# случайным ключом: 32 байта /dev/urandom, 64 знака hex — od из coreutils
+# (Essential: yes), без openssl. Файл пишется во временный рядом — имя на «.»
+# сервер не читает — и переименовывается, уже с правами: прерванная установка
+# не оставляет ни арендатора с обрезанным ключом, ни ключа, открытого всем.
+generate_default_tenant() (
+  umask 077
+  key=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
+  case "$key" in
+    *[!0-9a-f]*) key= ;;
+  esac
+  if [ "${#key}" -ne 64 ]; then
+    echo "postinst: случайный ключ из /dev/urandom не получен — tenants.d/default.toml не создан" >&2
+    exit 1
+  fi
+  tmp=$(mktemp /etc/bsetup-pushd/tenants.d/.default.toml.XXXXXX)
+  # Таблица пишется printf в кавычках, а не строкой heredoc: «[[» в начале
+  # строки скрипта lintian принимает за конструкцию bash.
+  {
+    cat <<'EOF'
+# /etc/bsetup-pushd/tenants.d/default.toml — портал этого сервера.
+#
+# Файл создан установкой пакета со случайным ключом подписи. Ключ обязан
+# совпасть с ключом модуля pull портала — одно из двух:
+#   - впишите key ниже в настройки модуля pull портала: pull.signature_key в
+#     bitrix/.settings.php или страница настроек модуля «Push and Pull»;
+#   - либо замените key ключом портала и выполните
+#     systemctl reload bsetup-pushd.
+#
+# Ещё портал — ещё [[tenant]] здесь или файл рядом, затем тот же reload; при
+# двух и более порталах арендатора запроса определяют hosts или client_id —
+# они нужны каждому, этому тоже (образец —
+# /usr/share/bsetup-pushd/examples/tenants.d/example.toml).
+EOF
+    printf '%s\n' '[[tenant]]' 'id = "default"' "key = \"$key\""
+  } >"$tmp"
+  chown root:bsetup-pushd "$tmp"
+  chmod 0640 "$tmp"
+  mv "$tmp" /etc/bsetup-pushd/tenants.d/default.toml
+)
+
+# key_hint — что сделать с ключом созданного портала: и после старта, и после
+# отказа — иначе администратор, чья установка отказала, о файле ключа не узнал
+# бы вовсе: повторная настройка его уже не создаёт.
+key_hint() {
+  cat <<'EOF'
+
+Ключ подписи портала — случайный, в /etc/bsetup-pushd/tenants.d/default.toml.
+Он обязан совпасть с ключом модуля pull портала — одно из двух:
+  - впишите key из файла в настройки модуля pull: pull.signature_key в
+    bitrix/.settings.php или страница настроек модуля «Push and Pull»;
+  - либо замените key в файле ключом портала, затем перечитайте
+    конфигурацию без перезапуска: systemctl reload bsetup-pushd.
+EOF
+}
 
 case "$1" in
   configure)
@@ -34,18 +101,43 @@ case "$1" in
               --shell /usr/sbin/nologin bsetup-pushd
     fi
 
-    # Дерево пакета распаковывается от root:root — группу конфигу и файлу
-    # окружения проставляем здесь, иначе процесс юнита не прочитает
-    # собственную конфигурацию. Права выставляются каждый раз: dpkg
-    # восстанавливает их из архива при замене conffile. Файла может не быть:
-    # /etc/default юнит считает необязательным (EnvironmentFile=-), а
-    # удалённый администратором conffile dpkg при апгрейде не восстанавливает
-    # — отказ здесь оставлял бы пакет недонастроенным.
-    for f in /etc/bsetup-pushd/config.toml /etc/default/bsetup-pushd; do
-      [ -e "$f" ] || continue
-      chown root:bsetup-pushd "$f"
-      chmod 0640 "$f"
-    done
+    # Дерево пакета распаковывается от root:root — группу основному файлу
+    # проставляем здесь, иначе процесс юнита его не прочитает. Права
+    # выставляются каждый раз: dpkg восстанавливает их из архива при замене
+    # conffile. Файла может не быть: удалённый администратором conffile dpkg
+    # при апгрейде не восстанавливает — отказ здесь оставлял бы пакет
+    # недонастроенным, а причину назовёт отказ самого сервиса.
+    if [ -e /etc/bsetup-pushd/config.toml ]; then
+      chown root:bsetup-pushd /etc/bsetup-pushd/config.toml
+      chmod 0640 /etc/bsetup-pushd/config.toml
+    fi
+
+    # Каталоги фрагментов и порталов — администратора: пакет их не несёт и
+    # апгрейдом не трогает. Бит setgid отдаёт файлы, которые в них создаёт
+    # root, группе сервиса, а 0750 закрывает ключи порталов от остальных.
+    # Права — при каждой настройке, как у основного файла.
+    install -d -m 2750 -o root -g bsetup-pushd /etc/bsetup-pushd/conf.d /etc/bsetup-pushd/tenants.d
+
+    # Установка «с нуля» — первая ($2 пуст), повторная после dpkg -r или
+    # повтор настройки после отказа старта. Двум последним dpkg передаёт
+    # версию прежней настройки, как апгрейду, но сервис не работает, и
+    # try-restart апгрейда его не поднял бы: юнит включён, а не запущен, и
+    # установка молчит. Повторную отличает маска, которую оставил postrm
+    # remove, — смотреть до unmask ниже, он её снимает; повтор — метка
+    # незавершённого старта (ниже, у запуска).
+    fresh=
+    if [ -z "$2" ] || [ -e /var/lib/systemd/deb-systemd-helper-masked/bsetup-pushd.service ] ||
+       [ -e /var/lib/bsetup-pushd/.postinst-start-pending ]; then
+      fresh=yes
+    fi
+
+    # Портал default — только при установке с нуля и только там, где
+    # порталов ещё нет: существующий файл не перезаписывается никогда.
+    generated=
+    if [ -n "$fresh" ] && ! has_tenant_files; then
+      generate_default_tenant
+      generated=yes
+    fi
 
     # Те же каталоги заводит юнит через StateDirectory/LogsDirectory, но до
     # первого запуска их нет вовсе, а inspect и logrotate ходят туда и без
@@ -53,32 +145,96 @@ case "$1" in
     install -d -o bsetup-pushd -g bsetup-pushd -m 0750 /var/lib/bsetup-pushd
     install -d -o bsetup-pushd -g bsetup-pushd -m 0750 /var/log/bsetup-pushd
 
-    # systemd трогается только живой: в контейнере и chroot его нет, а dpkg -i
-    # там делают при сборке образов. Юнитом управляет deb-systemd-invoke из
-    # init-system-helpers — он уважает policy-rc.d, а пакет в bookworm и
-    # trixie Essential: yes, зависимости сверх passwd не нужно (NFR-28).
-    [ -d /run/systemd/system ] && systemctl daemon-reload || true
-    # Апгрейд обязан подхватить новый бинарь, но не поднимать сервис, который
-    # администратор не поднимал: try-restart трогает только активный юнит.
-    [ -d /run/systemd/system ] && deb-systemd-invoke try-restart bsetup-pushd.service || true
+    # systemctl и deb-systemd-invoke трогаются только при живом systemd: в
+    # контейнере и chroot его нет, а dpkg -i там делают при сборке образов.
+    if [ -d /run/systemd/system ]; then
+      systemctl daemon-reload
+    fi
 
-    cat <<'EOF'
-bsetup-pushd установлен, но не запущен.
+    # Включение — по правилам dh_installsystemd. was-enabled без файла
+    # состояния deb-systemd-helper (первая установка) отвечает «включён», и
+    # сервис включается; на апгрейде он включается, только если был включён, —
+    # отключение администратором уважается. Ссылки и своё состояние
+    # deb-systemd-helper ведёт и без живого systemd. init-system-helpers в
+    # bookworm и trixie — Essential: yes, зависимость сверх passwd не нужна
+    # (NFR-28).
+    deb-systemd-helper unmask bsetup-pushd.service >/dev/null
+    if deb-systemd-helper --quiet was-enabled bsetup-pushd.service; then
+      deb-systemd-helper enable bsetup-pushd.service >/dev/null
+    else
+      deb-systemd-helper update-state bsetup-pushd.service >/dev/null
+    fi
 
-Сервер не стартует без ключа подписи портала. Задайте его одним из двух
-способов и включите сервис:
+    # Установка с нуля запускает сервис, апгрейд перезапускает только
+    # работающий: try-restart не поднимает сервис, который администратор
+    # остановил. deb-systemd-invoke уважает policy-rc.d. Отказ старта — отказ
+    # установки (ADR-0073): пакет, «установленный» с неработающим сервисом,
+    # молча оставлял бы портал без push-сервера. Отказ try-restart systemctl
+    # называет сам.
+    #
+    # Метка незавершённого старта ставится до попытки и снимается после
+    # успеха: dpkg --configure -a после отказа получает ту же версию прежней
+    # настройки и без метки был бы апгрейдом с try-restart, а юнит не
+    # маскируется — systemctl start администратора работает. Метка — каталог,
+    # а не файл: каталог данных принадлежит сервису, и запись > от root прошла
+    # бы по подложенной им ссылке, а mkdir ссылок не разыменовывает. Запрет
+    # policy-rc.d (deb-systemd-invoke отвечает 0) метку тоже снимает: запуск
+    # вручную вывод установки называет сам.
+    if [ -d /run/systemd/system ]; then
+      if [ -n "$fresh" ]; then
+        if [ ! -e /var/lib/bsetup-pushd/.postinst-start-pending ] &&
+           [ ! -L /var/lib/bsetup-pushd/.postinst-start-pending ]; then
+          mkdir /var/lib/bsetup-pushd/.postinst-start-pending
+        fi
+        if ! deb-systemd-invoke start bsetup-pushd.service; then
+          if [ -n "$generated" ]; then
+            key_hint >&2
+          fi
+          cat >&2 <<'EOF'
 
-  1) key арендатора default в /etc/bsetup-pushd/config.toml
-  2) BSPUSH_TENANT_DEFAULT_KEY в /etc/default/bsetup-pushd
+bsetup-pushd установлен, но сервис не запустился — установка не завершена.
 
-  проверка без запуска — с окружением и пользователем юнита:
-    systemd-run --pipe --wait --quiet -p User=bsetup-pushd \
-      -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
-  включение и старт:     systemctl enable --now bsetup-pushd
-
-Значение обязано совпадать с pull.signature_key в .settings.php портала.
-Пресеты конфигурации: /usr/share/bsetup-pushd/examples/
+Причина — в журнале: journalctl -u bsetup-pushd -n 50 --no-pager
+Частая причина — порты 8010 и 9010 заняты другим push-сервером, например
+оригинальным push-server bitrix-env: остановите и отключите его
+(systemctl disable --now push-server), затем завершите настройку пакета —
+dpkg --configure -a. Проверка конфигурации без запуска — с окружением и
+пользователем юнита:
+  systemd-run --pipe --wait --quiet -p User=bsetup-pushd \
+    -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 EOF
+          exit 1
+        fi
+        rm -rf /var/lib/bsetup-pushd/.postinst-start-pending
+      else
+        deb-systemd-invoke try-restart bsetup-pushd.service || true
+      fi
+    fi
+
+    # Сообщение — только установке с нуля: апгрейд молчит.
+    if [ -n "$fresh" ]; then
+      if [ -d /run/systemd/system ] && systemctl --quiet is-active bsetup-pushd.service; then
+        cat <<'EOF'
+bsetup-pushd установлен и запущен: подписка — 127.0.0.1:8010, публикация —
+127.0.0.1:9010; nginx перед ними — docs/deployment.md §5.
+EOF
+      else
+        cat <<'EOF'
+bsetup-pushd установлен и включён, но не запущен: systemd не работает или
+policy-rc.d запретил старт. Запуск — systemctl start bsetup-pushd.
+EOF
+      fi
+      if [ -n "$generated" ]; then
+        key_hint
+      fi
+      cat <<'EOF'
+
+Ещё портал — файл в /etc/bsetup-pushd/tenants.d/ (образец —
+/usr/share/bsetup-pushd/examples/tenants.d/example.toml), затем тот же reload.
+Общие настройки — фрагменты /etc/bsetup-pushd/conf.d/*.toml, а не config.toml;
+топология bitrix-env — образец /usr/share/bsetup-pushd/examples/conf.d/.
+EOF
+    fi
     ;;
 
   abort-upgrade|abort-remove|abort-deconfigure)

@@ -29,8 +29,8 @@ func TestPackageInstallsBinaryUnitAndConfig(t *testing.T) {
 	assert.Equalf(t, fs.FileMode(0o644), modeOf(t, dest, "/usr/lib/systemd/system/bsetup-pushd.service"),
 		"юнит — не исполняемый файл")
 
-	assert.Equalf(t, fs.FileMode(0o640), modeOf(t, dest, installedEnv),
-		"в /etc/default кладут BSPUSH_TENANT_DEFAULT_KEY — тот же режим, что у конфига")
+	assert.NoFileExistsf(t, inTree(t, dest, installedEnv),
+		"/etc/default/bsetup-pushd — файл администратора: пакет его не несёт (ADR-0073)")
 }
 
 // Всё, на что ссылается юнит, обязано приезжать тем же пакетом: разъехавшийся
@@ -47,7 +47,8 @@ func TestPackageShipsEverythingTheUnitReferences(t *testing.T) {
 			referenced[fields[len(fields)-1]] = key
 		}
 	}
-	referenced[strings.TrimPrefix(u.one(t, "Service", "EnvironmentFile"), "-")] = "EnvironmentFile"
+	// EnvironmentFile с «-» необязателен, и пакет его не несёт: это файл
+	// администратора (TestUnitReadsEnvironmentFileWithoutRequiringIt).
 
 	for path, key := range referenced {
 		assert.FileExistsf(t, inTree(t, dest, path),
@@ -70,10 +71,27 @@ func TestPackageShipsEveryPresetAsExample(t *testing.T) {
 			"пресет %s — справочный файл, а не исполняемый", name)
 	}
 
-	assert.FileExistsf(t, inTree(t, dest, "/usr/share/bsetup-pushd/examples/bitrix-env.toml"),
-		"пресет топологии bitrix-env входит в поставку как файл конфигурации (FR-46)")
 	assert.NoFileExistsf(t, inTree(t, dest, "/usr/share/bsetup-pushd/examples/"+devPreset),
 		"%s с общеизвестным ключом подписи и pprof — конфигурация разработки, не пресет поставки", devPreset)
+}
+
+// Образцы фрагмента conf.d и файла порталов tenants.d едут в examples/ своими
+// каталогами — дословными копиями configs/, а не conffile'ами: их копируют в
+// /etc/bsetup-pushd, и апгрейд копию не трогает. Фрагмент bitrix-env — то, чем
+// пакет встаёт под nginx bitrix-env (FR-46).
+func TestPackageShipsSamplesOfFragmentsAndTenantFiles(t *testing.T) {
+	dest := stage(t, "bookworm", "amd64")
+
+	shipped := samples(t)
+	require.Containsf(t, shipped, "conf.d/bitrix-env.toml", "образец топологии bitrix-env (FR-46)")
+	require.Containsf(t, shipped, "tenants.d/example.toml", "образец файла порталов")
+	for _, name := range shipped {
+		path := "/usr/share/bsetup-pushd/examples/" + name
+		assert.Equalf(t, readSample(t, name), string(readTree(t, dest, path)), "образец %s — дословная копия configs/", name)
+		assert.Equalf(t, fs.FileMode(0o644), modeOf(t, dest, path), "образец %s — справочный файл", name)
+	}
+	assert.NotContainsf(t, string(readTree(t, dest, "/DEBIAN/conffiles")), "/usr/share/",
+		"образцы — не conffile'ы: их копируют, а не правят на месте")
 }
 
 func TestPackageContainsNothingBesidesTheDeclaredLayout(t *testing.T) {
@@ -88,7 +106,6 @@ func TestPackageContainsNothingBesidesTheDeclaredLayout(t *testing.T) {
 		"/DEBIAN/prerm",
 		installedBinary,
 		installedConfig,
-		installedEnv,
 		"/etc/logrotate.d/bsetup-pushd",
 		"/usr/lib/systemd/system/bsetup-pushd.service",
 		"/usr/share/doc/bsetup-pushd/changelog.Debian.gz",
@@ -98,6 +115,9 @@ func TestPackageContainsNothingBesidesTheDeclaredLayout(t *testing.T) {
 	}
 	for _, preset := range presets(t) {
 		expected = append(expected, "/usr/share/bsetup-pushd/examples/"+filepath.Base(preset))
+	}
+	for _, sample := range samples(t) {
+		expected = append(expected, "/usr/share/bsetup-pushd/examples/"+sample)
 	}
 	sort.Strings(expected)
 

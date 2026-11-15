@@ -38,9 +38,10 @@ func fencedBlocks(doc string) []string {
 	return blocks
 }
 
-// Документация цитирует юнит, logrotate, Dockerfile и conffile целиком. Цитата — копия,
-// а копия расходится с оригиналом при первой же правке, поэтому совпадение
-// проверяется тестом, а не вниманием читающего.
+// Документация цитирует юнит, logrotate, Dockerfile, conffile и портал
+// default образа целиком. Цитата — копия, а копия расходится с оригиналом при
+// первой же правке, поэтому совпадение проверяется тестом, а не вниманием
+// читающего.
 func TestDeploymentDocumentQuotesShippedFilesVerbatim(t *testing.T) {
 	blocks := fencedBlocks(deploymentDoc(t))
 
@@ -48,7 +49,8 @@ func TestDeploymentDocumentQuotesShippedFilesVerbatim(t *testing.T) {
 		unitFilePath,
 		"logrotate/bsetup-pushd",
 		dockerfilePath,
-		"config/config.toml",
+		conffileSource,
+		imageTenantSource,
 	} {
 		body, err := os.ReadFile(path)
 		require.NoErrorf(t, err, "поставляемый файл %s", path)
@@ -87,8 +89,9 @@ func TestDeploymentDocumentListsEveryPackagedPath(t *testing.T) {
 				continue
 			}
 			checked++
-			// Строка с пресетами описывает каталог целиком: имена файлов в
-			// ней заменены шаблоном, и сверяется существование каталога.
+			// Строки с пресетами и образцами описывают каталог целиком: имена
+			// файлов в них заменены шаблоном, и сверяется существование
+			// каталога.
 			if strings.Contains(path, "*") {
 				assert.DirExistsf(t, inTree(t, dest, filepath.Dir(path)),
 					"таблица §4 обещает пресеты в %s", path)

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # deb-lifecycle.sh — жизненный цикл пакета .deb под настоящим systemd без сети:
-# установка, включение без ключа, песочница юнита и пробы работающего сервиса,
+# установка, после которой сервис работает с созданным ключом портала, портал
+# без ключа и StartLimitBurst, песочница юнита и пробы работающего сервиса,
 # правка conffile администратором, апгрейд без tty — с неизменным conffile и с
-# изменённым, удаление, повторная установка, purge, установка поверх
-# оставшейся группы и без /etc/default. Каждая проверка печатает OK или FAIL,
-# любой FAIL — код выхода 1. Харнесс зовёт make test/deb (job deb в CI).
+# изменённым, удаление, повторная установка с запуском, purge и установка поверх
+# оставшейся группы. Каждая проверка печатает OK или FAIL, любой FAIL — код
+# выхода 1. Харнесс зовёт make test/deb (job deb в CI).
 #
 #   test/acceptance/deb-lifecycle.sh bookworm old.deb new.deb [версия-old версия-new]
 #
@@ -88,19 +89,42 @@ echo "== версии пакетов"
 check "новая версия старше прежней (кандидат младше выпуска)" \
   'dpkg --compare-versions "$(dpkg-deb -f /old.deb Version)" lt "$(dpkg-deb -f /new.deb Version)"'
 
-echo "== установка без сети"
+echo "== установка без сети: сервис работает сразу (ADR-0073)"
 check "dpkg -i проходит" "$noninteractive; dpkg -i /old.deb </dev/null"
 check "группа и пользователь сервиса заведены" 'getent group bsetup-pushd && id bsetup-pushd'
 check "каталог данных 0750 и принадлежит сервису" 'test "$(stat -c %a:%U:%G /var/lib/bsetup-pushd)" = 750:bsetup-pushd:bsetup-pushd'
 check "каталог журналов 0750 и принадлежит сервису" 'test "$(stat -c %a:%U:%G /var/log/bsetup-pushd)" = 750:bsetup-pushd:bsetup-pushd'
-check "конфигурации 0640 root:bsetup-pushd" \
-  'test "$(stat -c %a:%U:%G /etc/bsetup-pushd/config.toml /etc/default/bsetup-pushd | sort -u)" = 640:root:bsetup-pushd'
+check "основной файл 0640 root:bsetup-pushd" 'test "$(stat -c %a:%U:%G /etc/bsetup-pushd/config.toml)" = 640:root:bsetup-pushd'
+check "conf.d и tenants.d — 2750 root:bsetup-pushd" \
+  'test "$(stat -c %a:%U:%G /etc/bsetup-pushd/conf.d /etc/bsetup-pushd/tenants.d | sort -u)" = 2750:root:bsetup-pushd'
+check "портал default — 0640 root:bsetup-pushd, ключ — 64 знака hex" \
+  'test "$(stat -c %a:%U:%G /etc/bsetup-pushd/tenants.d/default.toml)" = 640:root:bsetup-pushd &&
+   grep -Eq "^key = \"[0-9a-f]{64}\"$" /etc/bsetup-pushd/tenants.d/default.toml'
+check "/etc/default/bsetup-pushd пакет не ставит" '! test -e /etc/default/bsetup-pushd'
 check "лицензии на месте" 'test -s /usr/share/doc/bsetup-pushd/copyright && test -s /usr/share/doc/bsetup-pushd/THIRD_PARTY_LICENSES'
-check "сервис не включён и не запущен (ADR-0031)" '! systemctl is-enabled bsetup-pushd && ! systemctl is-active bsetup-pushd'
+check "сервис включён и запущен" 'systemctl is-enabled bsetup-pushd && systemctl is-active bsetup-pushd'
 [ -z "$old_version" ] || check "bsetup-pushd version — $old_version" "test \"\$(bsetup-pushd version)\" = '$old_version'"
+# Ключ созданного портала подписывает подписку: публикация на доверенный
+# 127.0.0.1:9010 доходит до подписчика на 127.0.0.1:8010 по курсору.
+# Нет файла — FAIL, а не обрыв всего прогона: под set -e упавшая подстановка
+# завершила бы скрипт без строки FAIL.
+channel=0123456789abcdef0123456789abcdef
+if generated=$(run 'sed -n "s/^key = \"\(.*\)\"$/\1/p" /etc/bsetup-pushd/tenants.d/default.toml') &&
+   [ -n "$generated" ]; then
+  signature=$(printf %s "$channel" | openssl dgst -sha1 -hmac "$generated" | awk '{print $NF}')
+  check "ключ tenants.d/default.toml подписывает подписку: публикация доходит" \
+    "curl -sf -m 2 -X POST -H 'message-expiry: 3600' --data-binary '{\"module_id\":\"probe\",\"command\":\"generated\",\"params\":{}}' \
+       'http://127.0.0.1:9010/bitrix/pub/?CHANNEL_ID=$channel' &&
+     curl -s -m 5 'http://127.0.0.1:8010/bitrix/sub/?CHANNEL_ID=$channel.$signature&mid=00000000010000000000000000&revision=19' |
+       grep -q '\"command\":\"generated\"'"
+else
+  echo "FAIL ключ tenants.d/default.toml подписывает подписку: ключа из файла не прочитать"
+  failures=$((failures + 1))
+fi
 
-echo "== включение без ключа подписи"
-run 'systemctl enable --now bsetup-pushd' >/dev/null 2>&1 || true
+echo "== портал без ключа подписи"
+run "sed -i 's/^key = .*/key = \"\"/' /etc/bsetup-pushd/tenants.d/default.toml"
+run 'systemctl restart bsetup-pushd' >/dev/null 2>&1 || true
 if eventually 60 'test "$(systemctl show -p ActiveState --value bsetup-pushd)" = failed'; then
   echo "OK   юнит останавливается в состоянии failed"
 else
@@ -108,11 +132,11 @@ else
   failures=$((failures + 1))
 fi
 check "перезапуски упираются в StartLimitBurst" 'test "$(systemctl show -p NRestarts --value bsetup-pushd)" -le 5'
-check "журнал называет причину — ключ подписи" 'journalctl -u bsetup-pushd --no-pager | grep -q "key"'
+check "журнал называет причину — ключ подписи портала" 'journalctl -u bsetup-pushd --no-pager | grep -q "tenants.d/default.toml): key: ключ подписи пуст"'
 
-echo "== ключ задан, администратор правит conffile; песочница"
+echo "== ключ портала задан, администратор правит conffile; песочница"
 run 'systemctl stop bsetup-pushd; systemctl reset-failed bsetup-pushd'
-run "echo BSPUSH_TENANT_DEFAULT_KEY=$key >> /etc/default/bsetup-pushd"
+run "sed -i 's/^key = .*/key = \"$key\"/' /etc/bsetup-pushd/tenants.d/default.toml"
 run 'echo "# правка администратора" >> /etc/bsetup-pushd/config.toml'
 check "сервис стартует с ключом" 'systemctl start bsetup-pushd'
 # Type=notify (ADR-0071): systemctl start возвращается, когда процесс
@@ -168,16 +192,24 @@ run 'systemctl start bsetup-pushd'
 
 echo "== удаление и повторная установка"
 quiet "dpkg -r включённого сервиса проходит без предупреждений" 'dpkg -r bsetup-pushd </dev/null'
-check "сервис остановлен и снят с автозапуска" '! systemctl is-active bsetup-pushd && ! test -e /etc/systemd/system/multi-user.target.wants/bsetup-pushd.service'
-check "данные и конфигурация остались" 'test -f /var/lib/bsetup-pushd/store.db && test -f /etc/bsetup-pushd/config.toml'
+check "сервис остановлен и замаскирован (deb-systemd-helper mask)" \
+  '! systemctl is-active bsetup-pushd && test "$(systemctl is-enabled bsetup-pushd 2>/dev/null)" = masked'
+check "данные, конфигурация и портал остались" \
+  'test -f /var/lib/bsetup-pushd/store.db && test -f /etc/bsetup-pushd/config.toml && test -f /etc/bsetup-pushd/tenants.d/default.toml'
 # Повторно ставится тот же пакет, что сняли: его conffile совпадает с
 # оставшимся, и вопроса нет.
 check "повторная установка того же пакета проходит" "$noninteractive; dpkg -i /conf.deb </dev/null"
-check "автозапуск после повторной установки не возвращается" '! systemctl is-enabled bsetup-pushd'
+check "автозапуск возвращается: администратор его не снимал (dh_installsystemd)" 'systemctl is-enabled bsetup-pushd'
+check "сервис снова запущен: повторная установка — с нуля, а не try-restart (ADR-0073)" 'systemctl is-active bsetup-pushd'
+check "ключ портала администратора не тронут" "grep -qx 'key = \"$key\"' /etc/bsetup-pushd/tenants.d/default.toml"
 
-echo "== purge невключённого сервиса"
+echo "== purge"
 quiet "dpkg -P проходит без предупреждений" 'dpkg -P bsetup-pushd </dev/null'
-check "данные, журналы и конфигурация удалены" '! test -e /var/lib/bsetup-pushd && ! test -e /var/log/bsetup-pushd && ! test -e /etc/bsetup-pushd'
+check "данные, журналы, конфигурация, фрагменты и порталы удалены" \
+  '! test -e /var/lib/bsetup-pushd && ! test -e /var/log/bsetup-pushd && ! test -e /etc/bsetup-pushd'
+check "состояние юнита снято: ни ссылок, ни маски, ни записи deb-systemd-helper" \
+  '! test -L /etc/systemd/system/multi-user.target.wants/bsetup-pushd.service && ! test -L /etc/systemd/system/bsetup-pushd.service &&
+   ! test -e /var/lib/systemd/deb-systemd-helper-enabled/bsetup-pushd.service.dsh-also'
 check "учётная запись сохранена намеренно" 'id bsetup-pushd'
 
 echo "== установка поверх оставшейся группы без пользователя"
@@ -185,19 +217,8 @@ run 'userdel bsetup-pushd 2>/dev/null; getent group bsetup-pushd >/dev/null || g
 check "dpkg -i проходит" "$noninteractive; dpkg -i /old.deb </dev/null"
 check "пакет в состоянии ii" 'dpkg -l bsetup-pushd | grep -q "^ii"'
 check "пользователь заведён в оставшуюся группу" 'test "$(id -gn bsetup-pushd)" = bsetup-pushd'
-
-echo "== конфигурации окружения нет"
-# /etc/default юнит считает необязательным (EnvironmentFile=-), а удалённый
-# администратором conffile dpkg при переустановке и апгрейде не
-# восстанавливает: postinst обязан пройти и без него.
-run 'rm -f /etc/default/bsetup-pushd'
-check "переустановка после удалённого /etc/default проходит" "$noninteractive; dpkg -i /old.deb </dev/null"
-check "пакет в состоянии ii" 'dpkg -l bsetup-pushd | grep -q "^ii"'
-check "conffile остаётся удалённым — dpkg его не восстанавливает" '! test -e /etc/default/bsetup-pushd'
-check "config.toml по-прежнему 0640 root:bsetup-pushd" 'test "$(stat -c %a:%U:%G /etc/bsetup-pushd/config.toml)" = 640:root:bsetup-pushd'
-run 'dpkg -P bsetup-pushd </dev/null' >/dev/null 2>&1
-check "чистая установка без /etc/default (--path-exclude) проходит" \
-  "$noninteractive; dpkg -i --path-exclude=/etc/default/bsetup-pushd /new.deb </dev/null && dpkg -l bsetup-pushd | grep -q '^ii'"
+check "после вычистки установка — первая: новый портал, сервис запущен" \
+  'grep -Eq "^key = \"[0-9a-f]{64}\"$" /etc/bsetup-pushd/tenants.d/default.toml && systemctl is-active bsetup-pushd'
 
 echo "== итог $codename: $failures проверок не прошло"
 [ "$failures" -eq 0 ]

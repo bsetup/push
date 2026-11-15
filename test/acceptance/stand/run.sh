@@ -8,9 +8,11 @@
 # Пакеты — одной архитектуры (Docker этой машины) для Debian 12; new старше
 # old, версии — то, что печатает bsetup-pushd version. Сценарий:
 #
-#   1. пакет old ставится в debian:12 под systemd без сети, сервис заводится
-#      по docs/deployment.md §7: пресет bitrix-env на место conffile, ключ и
-#      WS_HOST — адрес контейнера в сети стенда — в /etc/default;
+#   1. пакет old ставится в debian:12 под systemd без сети — сервис
+#      запускается установкой на паре пакета, — и заводится по
+#      docs/deployment.md §7: ключ портала — в tenants.d/default.toml, копия
+#      фрагмента bitrix-env в conf.d с WS_HOST — адресом контейнера в сети
+#      стенда — вместо 127.0.0.1, затем restart;
 #   2. nginx роли push-server bitrix-env (фикстура test/nginx/bitrix-env*.conf)
 #      с upstream'ами на hostname push-сервера, а не на 127.0.0.1;
 #   3. векторы smoke.py и binary_mode.py стенда оригинала через nginx —
@@ -79,24 +81,32 @@ docker cp "$old" "$push:/old.deb"
 docker cp "$new" "$push:/new.deb"
 eventually 60 push 'systemctl is-system-running 2>/dev/null | grep -Eq "running|degraded"' || true
 
-echo "== замена по deployment.md §7: пакет, пресет bitrix-env, ключ и WS_HOST"
+echo "== замена по deployment.md §7: пакет, ключ портала, фрагмент bitrix-env с WS_HOST"
+# Оригинала на стенде нет — порты 8010 и 9010 свободны, и установка
+# запускает сервис сама (ADR-0073); на машине с оригиналом его останавливают
+# до установки (§7, шаг 1).
 check "dpkg -i без сети" push "DEBIAN_FRONTEND=noninteractive dpkg -i /old.deb </dev/null"
-check "сервис не включён и не запущен (ADR-0031)" push '! systemctl is-enabled bsetup-pushd && ! systemctl is-active bsetup-pushd'
-on push 'cp /usr/share/bsetup-pushd/examples/bitrix-env.toml /etc/bsetup-pushd/config.toml'
+check "сервис включён и запущен установкой (ADR-0073)" push 'systemctl is-enabled bsetup-pushd && systemctl is-active bsetup-pushd'
+check "портал default создан установкой со случайным ключом" push \
+  'grep -Eq "^key = \"[0-9a-f]{64}\"$" /etc/bsetup-pushd/tenants.d/default.toml'
 ws_host=$(on push 'hostname -I' | awk '{print $1}')
 case "$ws_host" in 127.*|"") fail "WS_HOST стенда — не loopback: «$ws_host»" ;; *) ok "WS_HOST стенда — адрес сети стенда $ws_host" ;; esac
-on push "printf 'BSPUSH_TENANT_DEFAULT_KEY=%s\n' '$key' >> /etc/default/bsetup-pushd"
-for i in 0 1 2 3 4 5 6 7; do
-  port=$((i < 6 ? 8010 + i : 9010 + i - 6))
-  on push "echo BSPUSH_LISTENER_${i}_ADDRESS=$ws_host:$port >> /etc/default/bsetup-pushd"
-done
-# Проверка без запуска (§7, шаг 1) — командой документа, с окружением юнита:
-# ключ живёт в /etc/default, и голый config законно отказывает.
-check "config без окружения юнита отказывает: ключа в оболочке нет" push \
-  "! bsetup-pushd config -config /etc/bsetup-pushd/config.toml"
-check "config с окружением и пользователем юнита (systemd-run -p User= -p EnvironmentFile=): восемь слушателей на WS_HOST" push \
-  "systemd-run --pipe --wait --quiet -p User=bsetup-pushd -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml | grep -c '^listener\[[0-7]\]: $ws_host:' | grep -qx 8"
-check "systemctl enable --now" push 'systemctl enable --now bsetup-pushd'
+# §7, шаг 3: ключ портала — SECURITY_KEY оригинала — в tenants.d/default.toml
+# вместо созданного; копия образца фрагмента — в conf.d, в копии 127.0.0.1
+# слушателей заменён на WS_HOST и WS_HOST дописан в доверенные прокси.
+on push "sed -i 's/^key = .*/key = \"$key\"/' /etc/bsetup-pushd/tenants.d/default.toml"
+on push "sed -e 's/^address = \"127\\.0\\.0\\.1:/address = \"$ws_host:/' \
+  -e 's|^trusted_proxies = \\[\"127\\.0\\.0\\.1/32\"\\]$|trusted_proxies = [\"127.0.0.1/32\", \"$ws_host/32\"]|' \
+  /usr/share/bsetup-pushd/examples/conf.d/bitrix-env.toml > /etc/bsetup-pushd/conf.d/bitrix-env.toml"
+check "копия фрагмента: восемь слушателей на WS_HOST, WS_HOST — доверенный прокси" push \
+  "test \"\$(grep -c '^address = \"$ws_host:' /etc/bsetup-pushd/conf.d/bitrix-env.toml)\" = 8 &&
+   grep -qF '\"$ws_host/32\"' /etc/bsetup-pushd/conf.d/bitrix-env.toml"
+# Проверка без запуска (§7) — командой документа, с окружением и
+# пользователем юнита; /etc/default/bsetup-pushd на стенде нет, и «-» в
+# EnvironmentFile= обязателен.
+check "config с окружением и пользователем юнита (systemd-run -p User= -p EnvironmentFile=-): восемь слушателей на WS_HOST" push \
+  "systemd-run --pipe --wait --quiet -p User=bsetup-pushd -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml | grep -c '^listener\[[0-7]\]: $ws_host:' | grep -qx 8"
+check "systemctl restart" push 'systemctl restart bsetup-pushd'
 if eventually 30 push 'curl -sf -m 2 http://127.0.0.1:9090/readyz'; then ok "/readyz — хранилище SQLite доступно"; else fail "/readyz"; fi
 for port in 8010 8011 8012 8013 8014 8015 9010 9011; do
   check "слушатель $ws_host:$port отвечает из сети стенда" client "curl -s -o /dev/null -m 2 http://push.bitrix.test:$port/"
@@ -104,12 +114,16 @@ done
 check "на 127.0.0.1:8010 слушателя нет — он на WS_HOST" push '! curl -s -o /dev/null -m 2 http://127.0.0.1:8010/'
 check "bsetup-pushd version — $old_version" push "test \"\$(bsetup-pushd version)\" = '$old_version'"
 # §7, шаг 5: /readyz уже проверен выше; запись «процесс запущен» — одна на
-# процесс, а не на слушатель, и несёт версию. Реестр процессов пресета — в
+# процесс, а не на слушатель, и несёт версию. Реестр процессов пакета — в
 # памяти процесса, и inspect -processes со стороны его не видит. Запись
 # пишется следом за подъёмом слушателей и до journald доходит не мгновенно —
 # отсюда eventually.
+# Процессов в журнале два — запущенный установкой и после restart, — и
+# записи считаются у нынешнего: journald метит их его PID.
 started="journalctl -u bsetup-pushd -o cat --no-pager | grep '^{' | grep '\"msg\":\"процесс запущен\"'"
-if eventually 10 push "test \"\$($started | wc -l)\" -eq 1 && $started | grep -qF '\"version\":\"$old_version\"'"; then
+current="journalctl -u bsetup-pushd _PID=\$(systemctl show -p MainPID --value bsetup-pushd) -o cat --no-pager | grep '^{' |
+  grep '\"msg\":\"процесс запущен\"'"
+if eventually 10 push "test \"\$($current | wc -l)\" -eq 1 && $current | grep -qF '\"version\":\"$old_version\"'"; then
   ok "в журнале одна запись «процесс запущен» (§7, шаг 5), версия $old_version"
 else
   fail "запись «процесс запущен» (§7, шаг 5): не одна или не с версией $old_version"

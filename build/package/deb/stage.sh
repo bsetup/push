@@ -28,18 +28,25 @@ stage_tree() {
   install_file "$binary"                             /usr/bin/bsetup-pushd                            0755
   install_file "$pkg/systemd/bsetup-pushd.service"   /usr/lib/systemd/system/bsetup-pushd.service     0644
   install_file "$pkg/config/config.toml"             /etc/bsetup-pushd/config.toml                    0640
-  install_file "$pkg/default/bsetup-pushd"           /etc/default/bsetup-pushd                        0640
   install_file "$pkg/logrotate/bsetup-pushd"         /etc/logrotate.d/bsetup-pushd                    0644
   install_file "$pkg/deb/lintian-overrides"          /usr/share/lintian/overrides/bsetup-pushd        0644
 
-  # Пресеты едут все, какие есть в репозитории, а не выбранный список: забытый
-  # в списке файл обнаружился бы на чужой машине, где его нечем заменить.
-  # Кроме dev.toml — конфигурации make run с общеизвестным ключом подписи и
-  # pprof: conffile отсылает администратора в examples/, ей там не место.
-  local preset
+  # Пресеты и образцы едут все, какие есть в репозитории, а не выбранный
+  # список: забытый в списке файл обнаружился бы на чужой машине, где его
+  # нечем заменить. Кроме dev.toml — конфигурации make run с общеизвестным
+  # ключом подписи и pprof: conffile отсылает администратора в examples/, ей
+  # там не место. Образцы фрагмента conf.d и файла арендаторов tenants.d — не
+  # conffile'ы: их копируют в /etc/bsetup-pushd, а не правят на месте.
+  local preset sample dir
   for preset in "$root"/configs/*.toml; do
     [ "$(basename "$preset")" = dev.toml ] && continue
     install_file "$preset" "/usr/share/bsetup-pushd/examples/$(basename "$preset")" 0644
+  done
+  for dir in conf.d tenants.d; do
+    for sample in "$root/configs/$dir"/*.toml; do
+      [ -e "$sample" ] || die "в configs/$dir нет ни одного образца"
+      install_file "$sample" "/usr/share/bsetup-pushd/examples/$dir/$(basename "$sample")" 0644
+    done
   done
 
   # copyright — DEP-5: заголовок с отсылкой к лицензиям вкомпилированных

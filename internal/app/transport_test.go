@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -19,30 +20,38 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// bitrixEnvConfig разбирает поставляемый пресет так же, как это сделает
-// `bsetup-pushd serve -config bitrix-env.toml`. Ключ арендатора default в файле
-// пуст намеренно — его задаёт переменная окружения BSPUSH_TENANT_DEFAULT_KEY
-// (docs/configuration.md §6), поэтому окружение здесь подставляется явно, а не
-// читается из процесса.
+// bitrixEnvConfig собирает конфигурацию пакета с фрагментом bitrix-env в
+// conf.d так же, как это сделает сервер на машине bitrix-env:
+// /etc/bsetup-pushd/config.toml пакета, conf.d/bitrix-env.toml из образцов и
+// tenants.d/default.toml с порталом default. Ключ портала — переменной
+// окружения, подставленной явно, а не прочитанной из процесса.
 func bitrixEnvConfig(t *testing.T) config.Config {
 	t.Helper()
-	src, err := os.ReadFile(filepath.Join("..", "..", "configs", "bitrix-env.toml"))
-	require.NoErrorf(t, err, "пресет bitrix-env обязан входить в поставку (FR-46)")
+	read := func(parts ...string) []byte {
+		body, err := os.ReadFile(filepath.Join(append([]string{"..", ".."}, parts...)...))
+		require.NoErrorf(t, err, "файл поставки %s", filepath.Join(parts...))
+		return body
+	}
+	fsys := fstest.MapFS{
+		"etc/bsetup-pushd/config.toml":            {Data: read("build", "package", "config", "config.toml")},
+		"etc/bsetup-pushd/conf.d/bitrix-env.toml": {Data: read("configs", "conf.d", "bitrix-env.toml")},
+		"etc/bsetup-pushd/tenants.d/default.toml": {Data: []byte("[[tenant]]\nid = \"default\"\n")},
+	}
 
-	cfg, _, err := config.Parse(src, func(name string) (string, bool) {
+	cfg, _, err := config.LoadFS(fsys, "etc/bsetup-pushd/config.toml", func(name string) (string, bool) {
 		if name == "BSPUSH_TENANT_DEFAULT_KEY" {
 			return "ключ подписи портала", true
 		}
 		return "", false
-	})
-	require.NoErrorf(t, err, "пресет bitrix-env обязан быть валидной конфигурацией")
+	}, nil)
+	require.NoErrorf(t, err, "конфигурация пакета с фрагментом bitrix-env обязана быть валидной (FR-46)")
 	return cfg
 }
 
-// Пресет bitrix-env поднимает ровно восемь слушателей на портах оригинала:
+// Фрагмент bitrix-env поднимает ровно восемь слушателей на портах оригинала:
 // шесть под подписку и два под публикацию и rest, — все на WS_HOST
 // оригинала, по умолчанию 127.0.0.1 (FR-46, docs/compatibility.md §1.1).
-func TestBitrixEnvPresetDeclaresEightListeners(t *testing.T) {
+func TestBitrixEnvFragmentDeclaresEightListeners(t *testing.T) {
 	cfg := bitrixEnvConfig(t)
 
 	got := map[string][]string{}
@@ -56,10 +65,10 @@ func TestBitrixEnvPresetDeclaresEightListeners(t *testing.T) {
 		"127.0.0.1:8010": sub, "127.0.0.1:8011": sub, "127.0.0.1:8012": sub,
 		"127.0.0.1:8013": sub, "127.0.0.1:8014": sub, "127.0.0.1:8015": sub,
 		"127.0.0.1:9010": pub, "127.0.0.1:9011": pub,
-	}, got, "топология портов пресета bitrix-env принадлежит контракту развёртывания")
+	}, got, "топология портов фрагмента bitrix-env принадлежит контракту развёртывания")
 }
 
-// Тот же пресет, поднятый по-настоящему: на sub-слушателях недоступны pub и
+// Та же конфигурация, поднятая по-настоящему: на sub-слушателях недоступны pub и
 // rest, а на pub-слушателях — sub (FR-46). Адреса подменяются свободными
 // портами: занимать 8010–9011 на машине разработчика тест не вправе, а
 // проверяемое свойство — набор маршрутов на слушателе, а не номер порта.
@@ -76,7 +85,7 @@ func TestRunServesBitrixEnvRoutesPerListener(t *testing.T) {
 	waitStarted(t, out)
 
 	listeners := logRecords(t, out.String(), "слушатель поднят")
-	require.Lenf(t, listeners, 8, "пресет обязан поднять восемь слушателей, лог: %q", out.String())
+	require.Lenf(t, listeners, 8, "фрагмент bitrix-env обязан поднять восемь слушателей, лог: %q", out.String())
 
 	for _, rec := range listeners {
 		address, _ := rec["address"].(string)
@@ -106,12 +115,12 @@ func TestRunServesBitrixEnvRoutesPerListener(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// Тот же пресет на своих настоящих портах: критерий шага говорит именно про
+// Та же конфигурация на своих настоящих портах: критерий шага говорит именно про
 // 8010–8012 и 9010–9011 (FR-46). Порты выше 1024 и прав не требуют, но занять
 // их на машине разработчика может кто угодно — тогда случай пропускается, а не
-// падает: проверяемое утверждение о пресете от занятости чужого порта не
+// падает: проверяемое утверждение о фрагменте от занятости чужого порта не
 // меняется.
-func TestRunBindsBitrixEnvPresetPorts(t *testing.T) {
+func TestRunBindsBitrixEnvFragmentPorts(t *testing.T) {
 	cfg := bitrixEnvConfig(t)
 	cfg.Store = config.Driver{Name: config.DriverSQLite, DSN: filepath.Join(t.TempDir(), "store.db")}
 
@@ -134,20 +143,20 @@ func TestRunBindsBitrixEnvPresetPorts(t *testing.T) {
 	if !started {
 		require.Errorf(t, startErr, "Run завершился без ошибки, не дойдя до обслуживания")
 		if strings.Contains(startErr.Error(), "address already in use") {
-			t.Skipf("порты пресета bitrix-env заняты на этой машине: %v", startErr)
+			t.Skipf("порты фрагмента bitrix-env заняты на этой машине: %v", startErr)
 		}
-		t.Fatalf("Run отказал на пресете bitrix-env: %v", startErr)
+		t.Fatalf("Run отказал на фрагменте bitrix-env: %v", startErr)
 	}
 
 	for _, port := range []string{"8010", "8011", "8012"} {
 		assert.NotEqualf(t, http.StatusNotFound, probe(t, http.MethodGet, "http://127.0.0.1:"+port+"/bitrix/sub/"),
-			"порт %s пресета обслуживает подписку", port)
+			"порт %s фрагмента обслуживает подписку", port)
 		assert.Equalf(t, http.StatusNotFound, probe(t, http.MethodGet, "http://127.0.0.1:"+port+"/bitrix/pub/"),
 			"на порту %s публикация недоступна", port)
 	}
 	for _, port := range []string{"9010", "9011"} {
 		assert.NotEqualf(t, http.StatusNotFound, probe(t, http.MethodGet, "http://127.0.0.1:"+port+"/bitrix/pub/"),
-			"порт %s пресета обслуживает публикацию", port)
+			"порт %s фрагмента обслуживает публикацию", port)
 		assert.Equalf(t, http.StatusNotFound, probe(t, http.MethodGet, "http://127.0.0.1:"+port+"/bitrix/sub/"),
 			"на порту %s подписка недоступна", port)
 	}

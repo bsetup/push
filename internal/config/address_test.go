@@ -103,7 +103,7 @@ func TestObservabilityAddressIsChecked(t *testing.T) {
 }
 
 // Маршрут, повторённый в routes одного слушателя, — опечатка; один маршрут
-// на нескольких слушателях — законная топология (пресет bitrix-env).
+// на нескольких слушателях — законная топология (фрагмент bitrix-env).
 func TestRepeatedRouteWithinListenerIsRejected(t *testing.T) {
 	src := oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n" +
 		"[[listener]]\naddress=\"127.0.0.1:0\"\nroutes=[\"sub\",\"pub\",\"sub\"]\n"

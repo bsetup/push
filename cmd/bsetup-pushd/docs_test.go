@@ -96,10 +96,13 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 			switch {
 			case strings.HasPrefix(src, fragmentMark):
 				src = completeFragment(t, src)
+				configPath = writeConfig(t, src)
 			case strings.HasPrefix(src, confDMark):
 				configPath = writeConfD(t, src)
 			case strings.HasPrefix(src, tenantsDMark):
 				configPath = writeTenantsD(t, src)
+			default:
+				configPath = writeWithTenantFile(t, src)
 			}
 			var doc struct {
 				Listener []struct {
@@ -135,9 +138,6 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 					t.Setenv(fmt.Sprintf("BSPUSH_LISTENER_%d_TLS_CERT_FILE", i), cert)
 					t.Setenv(fmt.Sprintf("BSPUSH_LISTENER_%d_TLS_KEY_FILE", i), key)
 				}
-			}
-			if configPath == "" {
-				configPath = writeConfig(t, src)
 			}
 			var out, errOut bytes.Buffer
 
@@ -190,6 +190,43 @@ func writeTenantsD(t *testing.T, src string) string {
 	mainSrc := fmt.Sprintf("[store]\ndsn = %q\n[tenants]\ninclude = [\"tenants.d/*.toml\"]\n",
 		filepath.Join(t.TempDir(), "store.db"))
 	return writeIncluded(t, src, "tenants.d", mainSrc)
+}
+
+// writeWithTenantFile — основной файл, который берёт порталы из файлов
+// [tenants] include и своих [[tenant]] не объявляет, как conffile пакета:
+// рядом с ним, в каталоге первого шаблона, кладётся default.toml с порталом
+// default — тот, что создаёт postinst, — а ключ ему задаёт переменная. Каталоги
+// всех шаблонов заводятся: пустой каталог — норма установки. Иной блок
+// пишется как есть; возвращается путь основного файла.
+func writeWithTenantFile(t *testing.T, src string) string {
+	t.Helper()
+	var doc struct {
+		Include []string `toml:"include"`
+		Tenants struct {
+			Include []string `toml:"include"`
+		} `toml:"tenants"`
+		Tenant []map[string]any `toml:"tenant"`
+	}
+	_, err := toml.Decode(src, &doc)
+	require.NoErrorf(t, err, "блок обязан быть TOML:\n%s", src)
+	if len(doc.Tenants.Include) == 0 || len(doc.Tenant) > 0 {
+		return writeConfig(t, src)
+	}
+	mainPath := writeConfig(t, src)
+	root := filepath.Dir(mainPath)
+	for _, pattern := range append(doc.Include, doc.Tenants.Include...) {
+		require.Falsef(t, path.IsAbs(pattern), "шаблон блока %q — относительный, как у conffile", pattern)
+		require.NoErrorf(
+			t,
+			os.MkdirAll(filepath.Join(root, filepath.FromSlash(path.Dir(pattern))), 0o750),
+			"каталог %s",
+			pattern,
+		)
+	}
+	tenantFile := filepath.Join(root, filepath.FromSlash(path.Dir(doc.Tenants.Include[0])), "default.toml")
+	require.NoErrorf(t, os.WriteFile(tenantFile, []byte("[[tenant]]\nid = \"default\"\n"), 0o600), "портал default")
+	t.Setenv("BSPUSH_TENANT_DEFAULT_KEY", "ключ-арендатора-default")
+	return mainPath
 }
 
 // writeIncluded кладёт блок файлом каталога dir — имя файла называет первая

@@ -386,7 +386,7 @@ func TestShortTestKeyIsRejected(t *testing.T) {
 // поставляемый файл.
 func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
 	cert, key := tlsPair(t)
-	for _, name := range []string{"standalone", "single", "cluster", "bitrix-env", "dev"} {
+	for _, name := range []string{"standalone", "single", "cluster", "dev"} {
 		t.Run(name, func(t *testing.T) {
 			src, err := os.ReadFile("../../configs/" + name + ".toml")
 			require.NoErrorf(t, err, "пресет configs/%s.toml читается", name)
@@ -420,7 +420,7 @@ func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
 // ключами из документации.
 func TestShippedTemplatePresetsRefuseToStartWithoutKey(t *testing.T) {
 	for name, missing := range map[string]string{
-		"standalone": defaultKeyMissing, "single": defaultKeyMissing, "bitrix-env": defaultKeyMissing,
+		"standalone": defaultKeyMissing, "single": defaultKeyMissing,
 		"cluster": `арендатор "portal-a": key: ключ подписи пуст — задайте key или key_file в файле или переменную ` +
 			"BSPUSH_TENANT_PORTAL_A_KEY либо BSPUSH_TENANT_PORTAL_A_KEY_FILE",
 	} {
@@ -444,38 +444,6 @@ func mustRead(t *testing.T, path string) []byte {
 	src, err := os.ReadFile(path)
 	require.NoErrorf(t, err, "файл %s читается", path)
 	return src
-}
-
-// Пресет bitrix-env встаёт под существующие upstream'ы nginx, поэтому его
-// топология — часть контракта поставки (FR-46): шесть sub-портов 8010–8015 и
-// два pub+rest-порта 9010–9011, как у push-server-multi с ID_SUB=5 и
-// ID_PUB=1, все на одном адресе — WS_HOST оригинала, по умолчанию
-// 127.0.0.1. Порядок слушателей — тоже контракт: по индексу их адреса
-// переопределяет /etc/default/bsetup-pushd.
-func TestBitrixEnvPresetTopology(t *testing.T) {
-	src, err := os.ReadFile("../../configs/bitrix-env.toml")
-	require.NoError(t, err)
-	cfg, _, err := Parse(src, env("BSPUSH_TENANT_DEFAULT_KEY", "supplied-by-operator"))
-	require.NoError(t, err)
-
-	require.Lenf(t, cfg.Listeners, 8, "пресет bitrix-env обязан объявлять восемь слушателей: %+v", cfg.Listeners)
-	want := []struct {
-		address string
-		routes  []string
-	}{
-		{"127.0.0.1:8010", []string{"sub"}},
-		{"127.0.0.1:8011", []string{"sub"}},
-		{"127.0.0.1:8012", []string{"sub"}},
-		{"127.0.0.1:8013", []string{"sub"}},
-		{"127.0.0.1:8014", []string{"sub"}},
-		{"127.0.0.1:8015", []string{"sub"}},
-		{"127.0.0.1:9010", []string{"pub", "rest"}},
-		{"127.0.0.1:9011", []string{"pub", "rest"}},
-	}
-	for i, w := range want {
-		assert.Equalf(t, w.address, cfg.Listeners[i].Address, "адрес listener[%d]", i)
-		assert.Equalf(t, w.routes, cfg.Listeners[i].Routes, "маршруты listener[%d]", i)
-	}
 }
 
 func containsSubstring(items []string, want string) bool {

@@ -33,10 +33,12 @@ vX.Y.Z-rc.N`, там `make package/deb`): стенд и харнессы — и�
 дереве — `make test/acceptance`). Каждая проверка печатает `OK` или `FAIL`.
 
 7. **Установка без сети.** Пакет кандидата под systemd в debian:12, сеть стенда внутренняя.
-   Ожидается: `dpkg -i` проходит, сервис не включён и не запущен (ADR-0031).
-8. **Замена по `deployment.md` §7.** Пресет `bitrix-env` на место conffile, ключ и `WS_HOST` (адрес
-   машины в сети стенда, не loopback) в `/etc/default/bsetup-pushd`, проверка `config` с окружением
-   юнита, `systemctl enable --now`. Ожидается: восемь слушателей на `WS_HOST`, `/readyz` — 200, на
+   Ожидается: `dpkg -i` проходит, сервис включён и запущен, портал `default` в
+   `tenants.d/default.toml` — со случайным ключом (ADR-0073).
+8. **Замена по `deployment.md` §7.** Ключ стенда — в `tenants.d/default.toml`, копия образца
+   `conf.d/bitrix-env.toml` в `conf.d` с `WS_HOST` (адрес машины в сети стенда, не loopback) вместо
+   `127.0.0.1` и в доверенных прокси, проверка `config` с окружением и пользователем юнита,
+   `systemctl restart`. Ожидается: восемь слушателей на `WS_HOST`, `/readyz` — 200, на
    `127.0.0.1:8010` слушателя нет, в журнале — одна запись «процесс запущен» с версией old.
 9. **nginx роли push-server.** Фикстура `test/nginx/bitrix-env*.conf` с upstream'ами на hostname
    push-сервера в `nginx.conf` по образцу `nginx.conf.bx`. Ожидается: hostname разрешается не в

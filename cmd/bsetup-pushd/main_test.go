@@ -36,7 +36,6 @@ func TestShippedConfigsPassConfigSubcommand(t *testing.T) {
 	}{
 		{"standalone.toml", true, "standalone"},
 		{"dev.toml", false, "standalone"},
-		{"bitrix-env.toml", true, "standalone"},
 	}
 
 	for _, c := range cases {

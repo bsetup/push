@@ -1,5 +1,5 @@
 # scenarios.sh — сценарии test/nginx/run.sh: подключается им (source) и
-# пользуется его use, call, code, body, expect, sign, ws и fail.
+# пользуется его serve, use, call, code, body, expect, sign, ws и fail.
 
 # refused <что> <ответ call> — отказ самого сервера: 400 с его CORS-заголовком
 # (у собственного 400 nginx его нет) и пустым телом (у прикладного 40xx оно
@@ -29,6 +29,7 @@ upgraded() {
 }
 
 scenario_docs() {
+  serve docs
   use docs
   local priv=aa000000000000000000000000000026 other=bb000000000000000000000000000026
   local ids portal=https://127.0.0.1 out
@@ -61,7 +62,7 @@ scenario_docs() {
   expect "[docs] GET :8893/ — остальное запрещено" 403 "$(call GET "http://127.0.0.1:8893/")"
   expect "[docs] GET :8895/ — остальное запрещено" 403 "$(call GET "http://127.0.0.1:8895/")"
 
-  # X-Forwarded-For: клиент с 127.0.0.2 (не в trusted_proxies пресета) — его
+  # X-Forwarded-For: клиент с 127.0.0.2 (не в trusted_proxies пакета) — его
   # адрес сервер обязан увидеть в цепочке от nginx; без заголовка он увидел бы
   # адрес nginx, 127.0.0.1. Запись об отказе v5 несёт адрес клиента.
   out=$(call GET "$portal/bitrix/sub/?CHANNEL_ID=$ids&token=x26" --interface 127.0.0.2)
@@ -79,6 +80,7 @@ scenario_docs() {
 }
 
 scenario_bitrix_env() {
+  serve bitrix-env
   use bitrix-env
   local priv=cc000000000000000000000000000026 other=dd000000000000000000000000000026
   local ids out

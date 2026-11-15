@@ -3,22 +3,27 @@
 #
 #   test/nginx/run.sh                # make test/nginx
 #
-# Два сценария в одном контейнере с nginx и bsetup-pushd на пресете
-# bitrix-env (его порты — upstream'ы обоих конфигов):
+# Два сценария в одном контейнере с nginx и bsetup-pushd в раскладке пакета:
+# /opt/push/config.toml — conffile build/package/config/config.toml, рядом
+# conf.d/ и tenants.d/default.toml с порталом default, как после postinst.
 #
-#   docs       — конфиг из docs/deployment.md §5. Блоки ```nginx извлекаются
-#                из документа по первой строке-комментарию, а не копируются;
-#                подменяется одно — адрес listen внутреннего блока (10.0.0.5 в
-#                контейнере не поднять). Проверяется nginx -t и каждый блок:
-#                pull.js и PHP через домен портала, мобильные 8893/8894 и
-#                внутренний 8895 доходят до сервера; обходы «..» nginx
-#                нормализует сам (путь в proxy_pass) и публикацией они не
+#   docs       — конфиг из docs/deployment.md §5 перед конфигурацией пакета
+#                как есть: upstream'ы §5 — её пара 8010 и 9010. Блоки ```nginx
+#                извлекаются из документа по первой строке-комментарию, а не
+#                копируются; подменяется одно — адрес listen внутреннего блока
+#                (10.0.0.5 в контейнере не поднять). Проверяется nginx -t и
+#                каждый блок: pull.js и PHP через домен портала, мобильные
+#                8893/8894 и внутренний 8895 доходят до сервера; обходы «..»
+#                nginx нормализует сам (путь в proxy_pass) и публикацией они не
 #                становятся; X-Forwarded-For несёт адрес клиента; тело сверх
 #                max_payload отвергает сервер, а не nginx.
 #   bitrix-env — конфиг, который ставит роль push-server bitrix-env
-#                (test/nginx/bitrix-env*.conf): regex-location без пути в
-#                proxy_pass передают сырой request-target, и обходы обязан
-#                отвергнуть сам сервер — 400 с его CORS и пустым телом.
+#                (test/nginx/bitrix-env*.conf), перед конфигурацией пакета с
+#                фрагментом configs/conf.d/bitrix-env.toml в conf.d — восемь
+#                портов оригинала, сервер перезапускается с ним (§7):
+#                regex-location без пути в proxy_pass передают сырой
+#                request-target, и обходы обязан отвергнуть сам сервер — 400 с
+#                его CORS и пустым телом.
 #
 # Контейнер — ${BSPUSH_NGINX_PREFIX:-bspush-nginx}-edge, без сети (--network
 # none: nginx и сервер говорят через loopback, запросы идут docker exec), и
@@ -81,11 +86,16 @@ else
   (cd "$root" && GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -o "$work/bsetup-pushd" ./cmd/bsetup-pushd)
 fi
 
+# Раскладка пакета: ключ портала — в tenants.d/default.toml, как его пишет
+# postinst; база — в /tmp, каталога /var/lib/bsetup-pushd в образе nginx нет.
+mkdir -p "$work/push/conf.d" "$work/push/tenants.d"
+cp "$root/build/package/config/config.toml" "$work/push/config.toml"
+printf '[[tenant]]\nid = "default"\nkey = "%s"\n' "$key" >"$work/push/tenants.d/default.toml"
+
 docker rm -fv "$c" >/dev/null 2>&1 || true
-docker create --name "$c" --network none "$image" sh -c \
-  "BSPUSH_TENANT_DEFAULT_KEY=$key BSPUSH_STORE_DSN=/tmp/store.db /opt/bsetup-pushd serve -config /opt/push.toml >/tmp/push.log 2>&1 & exec sleep 100000" >/dev/null
+docker create --name "$c" --network none "$image" sleep 100000 >/dev/null
 docker cp "$work/bsetup-pushd" "$c:/opt/bsetup-pushd" >/dev/null
-docker cp "$root/configs/bitrix-env.toml" "$c:/opt/push.toml" >/dev/null
+docker cp "$work/push" "$c:/opt/push" >/dev/null
 docker start "$c" >/dev/null
 docker exec "$c" mkdir -p /etc/nginx/bx/conf /etc/nginx/tls
 for f in docs.conf docs-im_subscrider.conf bitrix-env-main.conf; do docker cp "$work/$f" "$c:/etc/nginx/$f" >/dev/null; done
@@ -110,16 +120,32 @@ use() {
   docker exec "$c" nginx -c "$main"
 }
 
-# Готовность — /readyz служебного слушателя пресета (127.0.0.1:9090): его
-# адрес открывается после слушателей маршрутов, и 200 значит, что те уже
-# принимают соединения, а хранилище открыто.
-ready=""
-for _ in $(seq 1 60); do
-  docker exec "$c" sh -c 'curl -sf -o /dev/null http://127.0.0.1:9090/readyz' && { ready=1; break; }
-  sleep 0.5
-done
-[ -n "$ready" ] || fail "сервер не ответил 200 на /readyz"
-echo "nginx: $(docker exec "$c" nginx -v 2>&1), сервер отвечает"
+# serve <docs|bitrix-env> — сервер на раскладке сценария: прежний процесс
+# останавливается SIGTERM, у bitrix-env в conf.d кладётся фрагмент. Готовность
+# — /readyz служебного слушателя (127.0.0.1:9090): его адрес открывается после
+# слушателей маршрутов, и 200 значит, что те уже принимают соединения, а
+# хранилище открыто.
+serve() {
+  # Прежний процесс ждут не дольше 10 с: остановка укладывается в
+  # shutdown_timeout = 5s, а зависший процесс иначе держал бы прогон вечно.
+  docker exec "$c" sh -c 'if [ -f /tmp/push.pid ]; then pid=$(cat /tmp/push.pid); kill "$pid"; i=0
+    while kill -0 "$pid" 2>/dev/null; do i=$((i + 1)); [ "$i" -le 100 ] || exit 1; sleep 0.1; done
+    rm -f /tmp/push.pid; fi' || fail "[$1] прежний сервер не остановился за 10 с"
+  case $1 in
+    docs) docker exec "$c" rm -f /opt/push/conf.d/bitrix-env.toml ;;
+    bitrix-env) docker cp "$root/configs/conf.d/bitrix-env.toml" "$c:/opt/push/conf.d/bitrix-env.toml" >/dev/null ;;
+  esac
+  docker exec -d "$c" sh -c 'echo $$ >/tmp/push.pid; BSPUSH_STORE_DSN=/tmp/store.db BSPUSH_SERVER_SHUTDOWN_DELAY=0s BSPUSH_SERVER_SHUTDOWN_TIMEOUT=5s \
+    exec /opt/bsetup-pushd serve -config /opt/push/config.toml >/tmp/push.log 2>&1'
+  local ready=""
+  for _ in $(seq 1 60); do
+    docker exec "$c" sh -c 'curl -sf -o /dev/null http://127.0.0.1:9090/readyz' && { ready=1; break; }
+    sleep 0.5
+  done
+  [ -n "$ready" ] || fail "[$1] сервер не ответил 200 на /readyz"
+  echo "nginx: [$1] сервер на раскладке пакета$([ "$1" = bitrix-env ] && echo " с фрагментом bitrix-env") отвечает"
+}
+echo "nginx: $(docker exec "$c" nginx -v 2>&1)"
 
 sign() { printf '%s' "$1" | openssl dgst -sha1 -hmac "$key" | awk '{print $NF}'; }
 ws=(-H 'Upgrade: websocket' -H 'Connection: Upgrade' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Sec-WebSocket-Version: 13')

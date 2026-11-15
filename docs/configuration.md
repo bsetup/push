@@ -4,7 +4,8 @@
 режимы standalone/single/cluster и мультиарендность описаны в [`architecture.md`](architecture.md),
 пределы и коды ошибок — в [`requirements.md`](requirements.md); здесь — только форма конфига и то, как
 его читать. Готовые пресеты лежат в [`configs/`](../configs/): `standalone.toml`, `single.toml`,
-`cluster.toml`, `bitrix-env.toml`, `dev.toml`.
+`cluster.toml`, `dev.toml`; образцы фрагмента и файла порталов — `conf.d/bitrix-env.toml` и
+`tenants.d/example.toml` там же (§4).
 
 Файл передаётся флагом `-config` любой подкоманде: `bsetup-pushd serve -config prod.toml` запускает
 сервер, `bsetup-pushd config -config prod.toml` проверяет конфигурацию и печатает без запуска
@@ -168,11 +169,12 @@ level = "warn"
 # инфраструктуры Redis/СУБД. См. docs/architecture.md, §3.1.
 #
 # Запуск: bsetup-pushd serve -config standalone.toml
-# Проверка без запуска на машине с пакетом, когда пресет скопирован на место
-# conffile, — с окружением и пользователем юнита (ключ арендатора может жить
-# в /etc/default/bsetup-pushd; docs/deployment.md §8.4):
+# У пакета основной файл не правят: ключи этого пресета, которые нужно
+# поменять, пишут фрагментом в /etc/bsetup-pushd/conf.d/, порталы — файлами в
+# tenants.d/ (docs/deployment.md §2.2). Проверка без запуска на машине с
+# пакетом — с окружением и пользователем юнита (docs/deployment.md §8.4):
 # systemd-run --pipe --wait --quiet -p User=bsetup-pushd \
-#   -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
+#   -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 
 [server]
 mode = "standalone"
@@ -291,11 +293,12 @@ pprof_enabled = false
 # docs/architecture.md, §3.1.
 #
 # Запуск: bsetup-pushd serve -config single.toml
-# Проверка без запуска на машине с пакетом, когда пресет скопирован на место
-# conffile, — с окружением и пользователем юнита (ключ арендатора может жить
-# в /etc/default/bsetup-pushd; docs/deployment.md §8.4):
+# У пакета основной файл не правят: ключи этого пресета, которые нужно
+# поменять, пишут фрагментом в /etc/bsetup-pushd/conf.d/, порталы — файлами в
+# tenants.d/ (docs/deployment.md §2.2). Проверка без запуска на машине с
+# пакетом — с окружением и пользователем юнита (docs/deployment.md §8.4):
 # systemd-run --pipe --wait --quiet -p User=bsetup-pushd \
-#   -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
+#   -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 
 [server]
 mode = "single"
@@ -553,55 +556,42 @@ pprof_enabled = false
 `default` требует `hosts` или `client_id` и у самого `default`. `tenant.limits` — не полный список,
 только переопределяемые ключи; отсутствующие наследуются из `[limits]` (см. §5, `tenant[].limits.*`).
 
-## 4. Пресет bitrix-env (восемь слушателей)
+## 4. Конфигурация пакета: фрагмент bitrix-env и файл порталов
+
+Пакет ставит основной файл, который не правят, — `include` фрагментов `conf.d`, пару слушателей на
+loopback под nginx (`sub` на `127.0.0.1:8010`, `pub` и `rest` на `127.0.0.1:9010`), доверенный nginx
+этой машины, `[tenants] include` порталов `tenants.d` и путь к базе; всё остальное — умолчания
+режима `standalone` (`deployment.md` §2.2). Правки живут рядом с ним — во фрагментах и файлах
+порталов ([«Файлы конфигурации»](#файлы-конфигурации)), — и для двух частых правок пакет несёт
+образцы в `/usr/share/bsetup-pushd/examples/`.
 
 Топология портов эталонного окружения bitrix-env — та, что поднимает `push-server-multi` с
 `/etc/sysconfig/push-server-multi` (`ID_SUB=5`, `ID_PUB=1`): шесть слушателей `sub` на 8010–8015 для
-подписчиков и два слушателя `pub+rest` на 9010–9011 для PHP-бэкенда портала. У оригинала это
+подписчиков и два слушателя `pub+rest` на 9010–9011 для PHP-бэкенда портала (FR-46). У оригинала это
 восемь процессов Node, здесь — один процесс, `server.mode = "standalone"`: деление на восемь
-слушателей — только сетевая топология, а не появление второго инстанса. Содержимое
-[`configs/bitrix-env.toml`](../configs/bitrix-env.toml):
+слушателей — только сетевая топология, а не появление второго инстанса. Её даёт фрагмент
+[`configs/conf.d/bitrix-env.toml`](../configs/conf.d/bitrix-env.toml), скопированный в
+`/etc/bsetup-pushd/conf.d/`:
 
 ```toml
-# bsetup-pushd — пресет bitrix-env.
+# conf.d/bitrix-env.toml — топология портов bitrix-env поверх конфигурации пакета.
 #
-# Топология портов эталонного окружения bitrix-env (push-server-multi с
-# /etc/sysconfig/push-server-multi: BASE_SUB=801, ID_SUB=5, BASE_PUB=901,
-# ID_PUB=1): шесть sub-портов 8010–8015 для подписчиков (браузер, через nginx,
-# upstream nodejs_sub) и два pub+rest-порта 9010–9011 для PHP-бэкенда
-# портала (upstream nodejs_pub). У оригинала это восемь процессов Node, здесь —
-# один процесс с восемью слушателями: mode = "standalone", bitrix-env
-# разворачивается на одной машине без внешних зависимостей. См.
-# docs/architecture.md, §3.1, FR-46.
+# Образец фрагмента: скопируйте его в /etc/bsetup-pushd/conf.d/ и перезапустите
+# сервис — systemctl restart bsetup-pushd (docs/deployment.md §7). Порты — те,
+# что слушает push-server-multi с /etc/sysconfig/push-server-multi
+# (BASE_SUB=801, ID_SUB=5, BASE_PUB=901, ID_PUB=1): шесть sub на 8010–8015 —
+# upstream nodejs_sub nginx bitrix-env, — и два pub+rest на 9010–9011 —
+# upstream nodejs_pub. У оригинала это восемь процессов Node, здесь — один
+# процесс с восемью слушателями (FR-46). Слушатели фрагмента заменяют слушателей
+# основного файла целиком, поэтому его пара 8010 и 9010 названа здесь снова.
 #
-# Адрес слушателей — WS_HOST оригинала: все восемь процессов Node слушают
-# его (поле "hostname" их конфигов). Умолчание оригинала — 127.0.0.1, оно же
-# здесь. Роль bitrix-env переписывает WS_HOST на внутренний адрес хоста
-# (bx_netaddr), и nginx ходит на upstream'ы по нему — тогда адрес задаётся
-# переменными BSPUSH_LISTENER_0_ADDRESS … BSPUSH_LISTENER_7_ADDRESS в
-# /etc/default/bsetup-pushd: значение WS_HOST из
-# /etc/sysconfig/push-server-multi с портом своего слушателя (там же
-# заготовлены строки). Порядок слушателей ниже — часть этого контракта:
-# 0–5 — sub 8010–8015, 6–7 — pub 9010–9011.
-#
-# Портал один — арендатор `default` ниже, после [security]. Его ключ подписи
-# в файле не хранится: его задаёт переменная окружения
-# BSPUSH_TENANT_DEFAULT_KEY в /etc/default/bsetup-pushd — значение
-# SECURITY_KEY из /etc/sysconfig/push-server-multi, оно же
-# pull.value.signature_key из .settings.php (см. docs/configuration.md, §8).
-#
-# Запуск: bsetup-pushd serve -config bitrix-env.toml
-
-[server]
-mode = "standalone"
-instance_suffix = ""
-read_header_timeout = "5s"
-read_body_timeout = "30s"
-idle_timeout = "120s"
-max_header_bytes = 65536
-max_buffer_bytes = 1048576
-shutdown_delay = "5s"
-shutdown_timeout = "30s"
+# Адрес слушателей — WS_HOST из /etc/sysconfig/push-server-multi: его слушают
+# все восемь процессов Node. Умолчание оригинала — 127.0.0.1, оно же здесь.
+# Если роль bitrix-env переписала WS_HOST на внутренний адрес хоста, nginx
+# ходит на upstream'ы по нему: в своей копии замените 127.0.0.1 в адресах
+# слушателей на WS_HOST и допишите "WS_HOST/32" в trusted_proxies — nginx
+# приходит к серверу с этого адреса, и адрес клиента сервер берёт из его
+# X-Forwarded-For только у доверенного прокси.
 
 [[listener]]
 address = "127.0.0.1:8010"
@@ -635,91 +625,67 @@ routes = ["pub", "rest"]
 address = "127.0.0.1:9011"
 routes = ["pub", "rest"]
 
-[paths]
-sub   = "/bitrix/sub/"
-subws = "/bitrix/subws/"
-pub   = "/bitrix/pub/"
-rest  = "/bitrix/rest/"
-
 [security]
-algo = "sha1"
 trusted_proxies = ["127.0.0.1/32"]
-test_key = ""
-
-[[tenant]]
-id = "default"
-key = "" # см. BSPUSH_TENANT_DEFAULT_KEY выше — конфигурация без него не стартует
-
-[store]
-driver = "sqlite"
-dsn = "/var/lib/bsetup-pushd/store.db"
-
-[bus]
-driver = "local"
-dsn = ""
-
-[presence]
-driver = "memory"
-dsn = ""
-
-[limits]
-max_payload = 1048576
-max_messages_per_request = 100
-max_channels_per_request = 100
-max_conn_per_channel = 100
-# Места соединений подписки (WebSocket и long-polling) на процесс и на адрес
-# клиента; 0 — без предела, как у оригинала (ADR-0056). Включая предел адреса
-# за прокси, проверьте security.trusted_proxies: иначе адрес у всех клиентов один.
-max_connections = 0
-max_connections_per_addr = 0
-message_ttl = "24h"
-channel_ttl = "24h"
-online_ttl = "120s"
-# Итоговый срок жизни метки присутствия = online_ttl + online_delta = 130s:
-# запас нужен потому, что метка обновляется по pong с периодом ровно online_ttl.
-online_delta = "10s"
-rate_limit_enabled = false
-rate_limit_pub_rps = 0
-rate_limit_pub_burst = 0
-rate_limit_sub_rps = 0
-rate_limit_sub_burst = 0
-
-[log]
-level = "info"
-format = "json"
-
-[observability]
-address = "127.0.0.1:9090"
-pprof_enabled = false
 ```
 
 Шесть `sub`-слушателей равнозначны — обслуживают один и тот же набор маршрутов (`paths.sub` и
 `paths.subws`), а разнесение по портам 8010–8015 нужно nginx bitrix-env (upstream `nodejs_sub`), не
-процессу.
+процессу. Массив `[[listener]]` фрагмента заменяет слушателей основного файла целиком, а не
+дописывается к ним, поэтому пара пакета — `8010` и `9010` — названа во фрагменте снова, и nginx
+§5 `deployment.md` с фрагментом работает так же, как без него.
 
 Адрес всех восьми слушателей — `WS_HOST` оригинала: все процессы Node слушают его (поле `hostname`
-их конфигов). Умолчание оригинала — `127.0.0.1`, оно же в пресете. Роль bitrix-env переписывает
+их конфигов). Умолчание оригинала — `127.0.0.1`, оно же во фрагменте. Роль bitrix-env переписывает
 `WS_HOST` на внутренний адрес хоста, и nginx ходит на upstream'ы `nodejs_sub` и `nodejs_pub` по нему;
-тогда адрес задают переменные `BSPUSH_LISTENER_0_ADDRESS` … `BSPUSH_LISTENER_7_ADDRESS` — значение
-`WS_HOST` из `/etc/sysconfig/push-server-multi` с портом своего слушателя. Строки заготовлены
-закомментированными в `/etc/default/bsetup-pushd`; индекс — номер слушателя в пресете: 0–5 — `sub`
-8010–8015, 6–7 — `pub` 9010–9011, поэтому порядок `[[listener]]` в пресете — часть контракта.
-Внутренний адрес — не wildcard: доверенный `pub` на нём открыт только внутренней сети
-(NFR-21); `0.0.0.0` вместо него валидатор примет, но предупредит. Если nginx стоит на другом хосте,
-его адрес добавляют в `security.trusted_proxies`, иначе в журнале и ограничителе частоты будет адрес
-nginx, а не клиента.
+тогда в копии фрагмента `127.0.0.1` в адресах слушателей заменяют значением `WS_HOST` из
+`/etc/sysconfig/push-server-multi` и дописывают `"WS_HOST/32"` в `security.trusted_proxies`: nginx
+приходит к серверу с этого адреса, а адрес клиента сервер берёт из `X-Forwarded-For` только у
+доверенного прокси. Внутренний адрес — не wildcard: доверенный `pub` на нём открыт только
+внутренней сети (NFR-21); `0.0.0.0` вместо него валидатор примет, но предупредит. Если nginx стоит
+на другом хосте, в `security.trusted_proxies` дописывают его адрес, иначе в журнале и ограничителе
+частоты будет адрес nginx, а не клиента.
+
+Портал — файл `tenants.d/*.toml` ([«Файлы арендаторов»](#файлы-арендаторов)). Портал `default` в
+`tenants.d/default.toml` со случайным ключом создаёт установка пакета; следующий — копия образца
+[`configs/tenants.d/example.toml`](../configs/tenants.d/example.toml) в `/etc/bsetup-pushd/tenants.d/`
+под любым именем:
+
+```toml
+# tenants.d/example.toml — образец файла арендаторов: портал, который
+# обслуживает сервер.
+#
+# Скопируйте его в /etc/bsetup-pushd/tenants.d/ под любым именем на .toml,
+# впишите id и ключ и выполните systemctl reload bsetup-pushd: портал
+# добавляется без перезапуска (docs/deployment.md §7). В файле — только
+# [[tenant]], один или несколько; id у каждого свой во всех файлах.
+#
+# key — pull.signature_key из .settings.php этого портала; пока он пуст, сервер
+# с этим файлом не стартует (ADR-0006). Вместо key — key_file с абсолютным путём
+# к файлу ключа (ADR-0069) или переменная BSPUSH_TENANT_PORTAL_B_KEY: имя — из
+# id, docs/configuration.md §6.
+#
+# При двух и более порталах арендатор запроса определяется по client_id, иначе
+# по Host: hosts или client_id нужны каждому, в том числе default.
+[[tenant]]
+id = "portal-b"
+key = ""
+# hosts = ["portal-b.example.com"]
+# client_id = "portal-b"
+```
 
 Конфигурация для локальной разработки — [`configs/dev.toml`](../configs/dev.toml), тот же
 `standalone`, но с `log.format = "text"`, `observability.pprof_enabled = true`, ключом арендатора
 `default` в файле вместо переменной окружения и SQLite-файлом в `./data` относительно рабочей
 директории. Её запускает `make run`; в пакет и образ она не входит — ключ в ней общеизвестен.
 
-Поставляемые конфигурации по умолчанию — не пресеты, а короткие файлы поверх умолчаний режима
-`standalone`: conffile пакета [`build/package/config/config.toml`](../build/package/config/config.toml)
-(только арендатор `default` с пустым ключом и путь к базе) и конфигурация образа
-[`build/package/config/docker.toml`](../build/package/config/docker.toml) — то же, но слушатель
-`pub`, `rest` на `0.0.0.0:9010`: loopback контейнера снаружи недоступен, а маршрут закрывает
-публикация порта на `127.0.0.1` хоста (`deployment.md` §3, NFR-21). Адреса слушателей образ задаёт
+Поставляемые конфигурации по умолчанию — не пресеты, а короткие основные файлы поверх умолчаний
+режима `standalone`: conffile пакета [`build/package/config/config.toml`](../build/package/config/config.toml)
+(выше) и основной файл образа [`build/package/config/docker.toml`](../build/package/config/docker.toml)
+— та же раскладка с `conf.d` и `tenants.d`, но подписка на `0.0.0.0:8080`, а `pub`, `rest` на
+`0.0.0.0:9010`: loopback контейнера снаружи недоступен, а маршрут публикации закрывает публикация
+порта на `127.0.0.1` хоста (`deployment.md` §3, NFR-21). Портал образа — `tenants.d/default.toml` без
+ключа, ключ — переменная `BSPUSH_TENANT_DEFAULT_KEY` или `…_KEY_FILE`. Адреса слушателей образ задаёт
 этим файлом, а не переменными `BSPUSH_LISTENER_<n>_ADDRESS`: переменная адресует слушатель по
 индексу и переписала бы чужой слушатель смонтированного конфига. Единственная переменная образа —
 `BSPUSH_OBSERVABILITY_ADDRESS=0.0.0.0:9090`: она называет ключ, а не индекс.
@@ -779,7 +745,7 @@ nginx, а не клиента.
 
 Маршрут `sub` регистрирует оба пути сразу: и `paths.sub`, и `paths.subws` принимают long-polling
 подписку на одном и том же слушателе, сравнение — по префиксу. Точное совпадение проверяется только
-для WebSocket-апгрейда. В пресете bitrix-env nginx переписывает `/bitrix/sub/` в `/bitrix/subws/` — не
+для WebSocket-апгрейда. nginx роли bitrix-env переписывает `/bitrix/sub/` в `/bitrix/subws/` — не
 потому, что иначе апгрейд не пройдёт маршрутизатор `bsetup-pushd` (прошёл бы по любому из двух путей
 маршрута `sub`), а чтобы long-polling и WebSocket настраивались в nginx раздельными `location`-блоками.
 

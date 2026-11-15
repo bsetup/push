@@ -10,7 +10,7 @@ bsetup-pushd: statically-linked-binary [usr/bin/bsetup-pushd]
 # docs/deployment.md и docs/configuration.md репозитория.
 bsetup-pushd: no-manual-page [usr/bin/bsetup-pushd]
 
-# Конфигурации несут ключ подписи портала и открыты только группе сервиса
-# (NFR-22); владельца и права им проставляет postinst.
+# Конфигурация открыта только группе сервиса (NFR-22): в её наборе — ключи
+# порталов tenants.d и пароли DSN фрагментов conf.d, и основной файл — тех же
+# прав, что каталоги рядом с ним; владельца и права проставляет postinst.
 bsetup-pushd: non-standard-file-perm 0640 != 0644 [etc/bsetup-pushd/config.toml]
-bsetup-pushd: non-standard-file-perm 0640 != 0644 [etc/default/bsetup-pushd]

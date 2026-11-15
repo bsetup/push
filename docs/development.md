@@ -151,8 +151,8 @@ Makefile через `awk`).
 | `make ci-local` | `bash scripts/ci-local.sh` — job'ы CI на этой машине, сервисы — временными контейнерами (§11) |
 | `make proto` | `buf generate` через `go run` — кодогенерация из `api/proto`, `protoc` в системе не нужен (§7) |
 | `make package/deb` | пакеты `.deb` для Debian 12 и 13, обе архитектуры, в `dist/` из бинарей `build/linux`; версия пакета выводится из `VERSION` (§10) |
-| `make test/deb` | жизненный цикл пакета под systemd без сети на Debian 12 и 13 (`test/acceptance/deb-lifecycle.sh`): два пакета архитектуры этой машины — кандидат `0.0.1-rc.1` и выпуск `0.0.1`, — установка, отказ без ключа с `StartLimitBurst`, песочница и пробы `/healthz`, `/readyz`, `/metrics`, апгрейд с неизменным и изменённым conffile, удаление, purge, установка поверх оставшейся группы и без `/etc/default/bsetup-pushd` (§10) |
-| `make test/acceptance` | стенд приёмки выпуска (`test/acceptance/stand/run.sh`): машина bitrix-env без живого портала — пакеты `ACCEPT_OLD` (`0.0.1-rc.1`) и `ACCEPT_NEW` (`0.0.1`) Debian 12 архитектуры этой машины, сервис под systemd по `deployment.md` §7 на `WS_HOST` сети стенда, nginx роли push-server с upstream'ами на hostname, векторы `smoke.py` и `binary_mode.py`, обходы, мобильные порты, формы хита PHP, клиенты pull.js под трафиком, мягкая остановка и апгрейд пакета под ним (§11) |
+| `make test/deb` | жизненный цикл пакета под systemd без сети на Debian 12 и 13 (`test/acceptance/deb-lifecycle.sh`): два пакета архитектуры этой машины — кандидат `0.0.1-rc.1` и выпуск `0.0.1`, — установка, после которой сервис работает и ключ `tenants.d/default.toml` подписывает подписку, портал без ключа и `StartLimitBurst`, песочница и пробы `/healthz`, `/readyz`, `/metrics`, апгрейд с неизменным и изменённым conffile, удаление с маской юнита и повторная установка, которая снова запускает сервис, purge с состоянием юнита, установка поверх оставшейся группы (§10) |
+| `make test/acceptance` | стенд приёмки выпуска (`test/acceptance/stand/run.sh`): машина bitrix-env без живого портала — пакеты `ACCEPT_OLD` (`0.0.1-rc.1`) и `ACCEPT_NEW` (`0.0.1`) Debian 12 архитектуры этой машины, сервис под systemd по `deployment.md` §7 — ключ в `tenants.d/default.toml`, копия фрагмента bitrix-env на `WS_HOST` сети стенда, nginx роли push-server с upstream'ами на hostname, векторы `smoke.py` и `binary_mode.py`, обходы, мобильные порты, формы хита PHP, клиенты pull.js под трафиком, мягкая остановка и апгрейд пакета под ним (§11) |
 | `make lint/deb` | `package/deb`, затем `lintian --fail-on error,warning --pedantic` по пакетам текущей `VERSION` во временном контейнере без сети (`test/acceptance/lintian.sh`): замечание сверх подавленных файлом пакета — отказ (`deployment.md` §4.2) |
 | `make package/docker` | образ `$(IMAGE)` (по умолчанию `bsetup-pushd:local`) платформы этой машины из `build/package/Dockerfile` (`docker buildx build --load`): `VERSION`, `REVISION`, `CREATED` и `SOURCE_DATE_EPOCH` — аргументами сборки, без аттестаций buildx |
 | `make package/oci` | тот же образ под `linux/amd64` и `linux/arm64` одним архивом OCI `dist/bsetup-pushd-<версия>-oci.tar` (`--output type=oci,rewrite-timestamp=true`, имя `$(IMAGE_NAME):<версия>`): кросс-компиляция без эмуляции; архив одного коммита воспроизводим на холодном кеше сборки — `make release` собирает с `DOCKER_BUILD_FLAGS=--no-cache` ([ADR-0047](adr/0047-release-from-tag.md)) |
@@ -209,13 +209,15 @@ internal/
                               запись ключа на окно, число подавленных — в следующей;
                               общий механизм ядра, транспорта и драйвера redis
 api/proto/                  .proto — исходники protobuf-схемы, дословно как у оригинала
-configs/                    пресеты конфигурации: standalone.toml, cluster.toml,
-                             bitrix-env.toml (8 слушателей: 8010–8015 sub, 9010/9011
-                             pub+rest), dev.toml (make run)
+configs/                    пресеты конфигурации: standalone.toml, single.toml,
+                             cluster.toml, dev.toml (make run); образцы conf.d/bitrix-env.toml
+                             (8 слушателей: 8010–8015 sub, 9010/9011 pub+rest) и
+                             tenants.d/example.toml
 build/package/               артефакты поставки и тесты к ним:
   systemd/                    юнит bsetup-pushd.service — ставится в /usr/lib/systemd/system
-  config/                     минимальный conffile /etc/bsetup-pushd/config.toml пакета и образа
-  default/                    шаблон /etc/default/bsetup-pushd (EnvironmentFile)
+  config/                     основной файл /etc/bsetup-pushd/config.toml пакета (config.toml) и
+                               образа (docker.toml), портал default образа без ключа
+                               (docker-default.toml)
   logrotate/                  шаблон /etc/logrotate.d/bsetup-pushd (только файловый sink)
   Dockerfile                  сборка на $BUILDPLATFORM + distroless/static-debian13:nonroot
   deb/                        control.in, conffiles, postinst, prerm, postrm, copyright.head
@@ -758,9 +760,9 @@ Node (`URLSearchParams`, `parseInt`, что разборщик HTTP приним
 
 ## 10. Артефакты поставки
 
-Всё, что уезжает на целевую машину, лежит в `build/package/` (§3): юнит systemd, conffile'ы
-(`config/`, `default/`, `logrotate/`), `Dockerfile` и каталог `deb/` с исходниками пакета, а в корне
-— `THIRD_PARTY_LICENSES`. Предметных Go-пакетов поставка не заводит — зато заводит тесты.
+Всё, что уезжает на целевую машину, лежит в `build/package/` (§3): юнит systemd, основные файлы
+пакета и образа (`config/`), conffile `logrotate/`, `Dockerfile` и каталог `deb/` с исходниками
+пакета, а в корне — `THIRD_PARTY_LICENSES`; образцы `conf.d` и `tenants.d` — в `configs/`. Предметных Go-пакетов поставка не заводит — зато заводит тесты.
 
 **Дерево пакета собирается без dpkg.** `build/package/deb/build.sh` разделён на подкоманды:
 `stage` раскладывает дерево обычными файловыми операциями (`stage.sh`), `deb` запечатывает его
@@ -777,16 +779,17 @@ Docker и сети. Тесты живут в том же каталоге пак
 |---|---|
 | `systemd_test.go`, `systemd_sandbox_test.go` | пути и подкоманды в `ExecStart`/`ExecStartPre`/`ExecReload`, `RuntimeDirectory` `0700` для передачи окружения, непривилегированный пользователь, `ProtectSystem=strict` с `ReadWritePaths`, `LimitNOFILE` выше планки NFR-23, `StartLimit*`, которые успевают сработать, `TimeoutStopSec` против бюджета остановки, `GOMEMLIMIT` только парой с `MemoryMax`, песочница ключ за ключом; ключ юнита без смыслового теста — красный |
 | `deb_test.go`, `deb_repro_test.go` | состав дерева целиком (лишний файл — красный тест), режимы, версия dpkg из версии продукта, архитектура в `control` и ELF бинаря, единственная зависимость `passwd`, `conffiles` = содержимое `/etc`, `md5sums`, copyright в DEP-5; mtime и дата changelog — `SOURCE_DATE_EPOCH`, независимость от umask, `Installed-Size` по размерам файлов |
-| `conffile_test.go` | conffile минимален (только ключ и путь к базе), разрешается в пресет standalone, три conffile'а заморожены суммами |
-| `deb_scripts_test.go`, `deb_postinst_test.go`, `deb_removal_test.go` | ветки `case` maintainer-скриптов: группа отдельно от пользователя, права и владелец `/var/lib` и `/var/log`, `postinst` не выдумывает ключ и не правит conffile, не включает и не запускает сервис, автозапуск снимает `prerm`, `postrm` чистит данные только на `purge` |
-| `deb_postinst_run_test.go` | `postinst configure` исполняется на подменном корне с подменными `chown`, `chmod`, `useradd`: обе конфигурации отданы группе сервиса с `0640`, а без любой из них установка проходит |
+| `conffile_test.go`, `layout_test.go` | ключи conffile — закрытый список с причиной у каждого; conffile с порталом `tenants.d` — режим standalone с парой на loopback, `include` и `[tenants] include` (через `config.LoadFS` на раскладке `/etc/bsetup-pushd`); два conffile'а заморожены суммами |
+| `deb_scripts_test.go`, `deb_postinst_test.go`, `deb_removal_test.go` | ветки `case` maintainer-скриптов: группа отдельно от пользователя, права и владелец `/var/lib` и `/var/log`, `postinst` не правит conffile и берёт ключ из `/dev/urandom`, `systemctl` и `deb-systemd-invoke` — только при живом systemd, автозапуск — `deb-systemd-helper` (маска при удалении, снятие при вычистке), `postrm` чистит данные, `conf.d` и `tenants.d` только на `purge` |
+| `deb_postinst_run_test.go`, `deb_postinst_tenant_test.go`, `deb_postinst_systemd_test.go` | `postinst configure` и `postrm` исполняются на подменном корне с подменными `chown`, `chmod`, `useradd`, `install`, `od`, `systemctl`, `deb-systemd-helper` и `deb-systemd-invoke`: основной файл отдан группе сервиса, `conf.d` и `tenants.d` — `2750`, портал `default` с 64 знаками hex — только при первой установке и без чужих файлов, включение и старт по правилам `dh_installsystemd`, отказ старта — отказ установки, вычистка снимает каталоги и состояние юнита |
+| `samples_test.go` | образец `conf.d/bitrix-env.toml` поверх conffile — восемь слушателей с парой пакета, копия с `WS_HOST` — без предупреждений; образец портала без ключа отвергается |
 | `lintian_test.go` | подавления lintian — закрытый список тегов, у каждого причина и указатель на файл |
 | `licenses_test.go` | каждый модуль `go list -deps` сборки `linux/amd64` и `linux/arm64` — в `THIRD_PARTY_LICENSES` с той же версией и ничего лишнего, тексты у каждой записи, ссылка на исходники MPL-2.0, лицензия стандартной библиотеки Go |
-| `docker_test.go` | `$BUILDPLATFORM` и кросс-компиляция, базы по digest (тег golang = toolchain), флаги как у `build/linux`, метки OCI, `STOPSIGNAL`, нет `VOLUME` и `RUN` в финальном слое, лицензии, те же пути, что в пакете, слушатель pub образа |
+| `docker_test.go`, `docker_runtime_test.go` | `$BUILDPLATFORM` и кросс-компиляция, базы по digest (тег golang = toolchain), флаги как у `build/linux`, метки OCI, `STOPSIGNAL`, нет `VOLUME` и `RUN` в финальном слое, лицензии, те же пути, что в пакете, раскладка `conf.d` и `tenants.d`, слушатели образа; без ключа портала образ отказывает, с переменной или файлом ключа — стартует, при `tenants.source = "sql"` — и без ключа |
 | `release_test.go`, `release_flow_test.go` | `make release` отказывает без тега, с двумя тегами, на кривом теге, на грязном дереве и в `git worktree` — до сборки; версия выпуска — тег без «v»; самопроверка набора (пакеты, образ, SBOM) на подменных `make`, `go` и `docker` останавливает выпуск без `SHA256SUMS` |
-| `docs_test.go` | `deployment.md` цитирует юнит, `logrotate` и `Dockerfile` дословно, а таблица §4 не обещает того, чего в пакете нет |
+| `docs_test.go`, `docs_nginx_test.go` | `deployment.md` цитирует юнит, `logrotate`, `Dockerfile`, conffile и портал образа дословно, таблица §4 не обещает того, чего в пакете нет, upstream'ы §5 — слушатели conffile |
 | `workflows_test.go` | workflow CI: `persist-credentials: false` у каждого checkout, образы сервисов по digest и в `dependencies.md`, ночной скан пакетов базы образа без порога по степени, в выпуске — то же по архиву, порядок выкладки «черновик → образ версии → публикация → latest» |
-| `cmd/bsetup-pushd/packaging_test.go` | командная строка `ExecStartPre` — настоящая подкоманда CLI, а conffile пакета без ключа подписи отвергается (ADR-0006, ADR-0031) |
+| `cmd/bsetup-pushd/packaging_test.go` | командная строка `ExecStartPre` — настоящая подкоманда CLI на раскладке пакета, а образ без ключа портала и пакет без файлов порталов отвергаются (ADR-0006, ADR-0073) |
 
 **Чего тесты не заменяют.** Установка пакета, `systemctl`, апгрейд и `purge` проверяются прогоном
 на живых Debian 12 и 13 — `make test/deb` (`test/acceptance/deb-lifecycle.sh`): контейнер с
@@ -932,15 +935,17 @@ workflow (у двух Redis порт контейнера один и тот ж�
 
 Job **nginx** сервисов не объявляет: `test/nginx/run.sh` сам поднимает один контейнер
 `${BSPUSH_NGINX_PREFIX:-bspush-nginx}-edge` (`nginx:1.26-alpine`, `--network none`) с nginx и
-`bsetup-pushd` на пресете `bitrix-env` и удаляет его при любом исходе. Сценариев два. **docs** —
-конфиг раздела 5 `deployment.md`: блоки ```` ```nginx ```` извлекаются из документа по первой
+`bsetup-pushd` в раскладке пакета — conffile и портал `default` в `tenants.d` — и удаляет его при
+любом исходе. Сценариев два. **docs** — конфиг раздела 5 `deployment.md` перед конфигурацией пакета
+как есть: блоки ```` ```nginx ```` извлекаются из документа по первой
 строке-комментарию, а не держатся копией, — правка документа меняет и проверяемый конфиг, а
 исчезнувший блок — явный отказ; `nginx -t` их принимает, pull.js и PHP через домен портала,
 мобильные 8893/8894 и внутренний 8895 доходят до сервера, обходы `..` nginx нормализует сам (путь
 в `proxy_pass`), `X-Forwarded-For` несёт адрес клиента (запрос с `127.0.0.2`), тело сверх
 `max_payload` отвергает сервер, а не nginx.
 **bitrix-env** — конфиг роли `push-server` bitrix-env (`test/nginx/bitrix-env*.conf`, сервер портала
-на 80 — с серверными `proxy_set_header` `s1.conf`): regex-`location` без пути в `proxy_pass` передают
+на 80 — с серверными `proxy_set_header` `s1.conf`) перед сервером, перезапущенным с фрагментом
+`configs/conf.d/bitrix-env.toml` в `conf.d`: regex-`location` без пути в `proxy_pass` передают
 сырой путь, и обходы (`/bitrix/pub/../rest/`, `%2e%2e`, `//`) обязан отвергнуть сам сервер — `400` с
 его CORS-заголовком и пустым телом ([ADR-0033](adr/0033-canonical-request-target.md));
 `X-Forwarded-For` клиента с подложным адресом: `/bitrix/rest/` на 80 наследует заголовок `s1.conf` —
@@ -965,8 +970,9 @@ Job **acceptance** сервисов не объявляет: `test/acceptance/st
 наружу — `push` (debian:12 под systemd, образ `bspush-systemd:debian12` жизненного цикла пакета),
 `nginx` (`nginx:1.26-alpine`) и `client` (`bspush-stand-client:debian12`: `python3` и `curl`) — и
 снимает его `down -v` при любом исходе. Порядок — раздел «Б» `test/acceptance/CHECKLIST.md`: пакет
-`ACCEPT_OLD` ставится без сети и заводится по `deployment.md` §7 (пресет `bitrix-env`, ключ и
-`WS_HOST` — адрес контейнера в сети стенда — в `/etc/default`); конфиг nginx — фикстура
+`ACCEPT_OLD` ставится без сети, запускается установкой и заводится по `deployment.md` §7 (ключ
+стенда — в `tenants.d/default.toml`, копия фрагмента bitrix-env в `conf.d` с `WS_HOST` — адресом
+контейнера в сети стенда, — затем `restart`); конфиг nginx — фикстура
 `test/nginx/bitrix-env*.conf`, upstream'ы которой переводятся с `127.0.0.1` на hostname
 `push.bitrix.test` (как `rtc_upstream` роли), внутри `nginx.conf` по образцу `nginx.conf.bx`;
 векторы `smoke.py` и `binary_mode.py` стенда оригинала (`stand/vectors/`, копии) идут с теми же

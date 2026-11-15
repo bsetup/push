@@ -112,7 +112,7 @@ traffic() {
   on client 'touch /tmp/traffic.window'
   check "systemctl stop под трафиком — штатно" push \
     'systemctl stop bsetup-pushd && test "$(systemctl show -p Result --value bsetup-pushd)" = success'
-  echo "     остановка заняла $((SECONDS - t0)) с (shutdown_delay пресета — 5 с)"
+  echo "     остановка заняла $((SECONDS - t0)) с (shutdown_delay по умолчанию — 5 с)"
   check "последняя запись процесса — «остановка завершена»" push \
     "journalctl -u bsetup-pushd -o cat --no-pager | grep '^{' | tail -1 | grep -q 'остановка завершена'"
   sleep 3

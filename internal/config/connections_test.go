@@ -162,13 +162,13 @@ func TestConnectionLimitPerAddrWithoutTrustedProxiesIsWarned(t *testing.T) {
 // Поставляемые пресеты предела адреса не включают (ADR-0056) и о нём не
 // предупреждают. Включивший его переменной окружения получает предупреждение
 // там, где доверенных прокси нет (standalone, single, dev), и не получает за
-// доверенным nginx (bitrix-env) и сетью прокси (cluster).
+// сетью прокси (cluster) и за доверенным nginx — у conffile пакета с
+// фрагментом bitrix-env.
 func TestShippedPresetsWarnAboutAddrLimitOnlyWithoutTrustedProxies(t *testing.T) {
 	// Ожидание записано по имени пресета, а не выведено из его trusted_proxies:
 	// иначе тест повторял бы проверку валидатора и не держал обещание выше.
 	// Новый пресет без строки здесь — провал: его ожидание решается явно.
 	warnsWithAddrLimit := map[string]bool{
-		"bitrix-env.toml": false, // доверенный nginx на 127.0.0.1
 		"cluster.toml":    false, // доверенная сеть прокси 10.0.0.0/8
 		"dev.toml":        true,
 		"single.toml":     true,
@@ -203,4 +203,23 @@ func TestShippedPresetsWarnAboutAddrLimitOnlyWithoutTrustedProxies(t *testing.T)
 				name, warnsWithAddrLimit[name], cfg.Security.TrustedProxies, warnings)
 		})
 	}
+
+	// Фрагмент bitrix-env — не пресет: его собирает LoadFS поверх conffile
+	// пакета, и доверенный nginx на 127.0.0.1 приходит из них же.
+	t.Run("conffile пакета с фрагментом bitrix-env", func(t *testing.T) {
+		conffile, err := os.ReadFile(filepath.Join("..", "..", "build", "package", "config", "config.toml"))
+		require.NoErrorf(t, err, "conffile пакета обязан читаться")
+		fragment, err := os.ReadFile(filepath.Join("..", "..", "configs", "conf.d", "bitrix-env.toml"))
+		require.NoErrorf(t, err, "фрагмент bitrix-env обязан читаться")
+		fsys := layout("config.toml", string(conffile), "tenants.d/default.toml", defaultTenant(key32),
+			"conf.d/bitrix-env.toml", string(fragment))
+
+		cfg, warnings, err := LoadFS(fsys, mainFile, env("BSPUSH_LIMITS_MAX_CONNECTIONS_PER_ADDR", "50"), nil)
+
+		require.NoErrorf(t, err, "conffile пакета с фрагментом bitrix-env и пределом адреса собирается")
+		assert.Equalf(t, 50, cfg.Limits.MaxConnectionsPerAddr, "предел адреса включён переменной")
+		assert.Equalf(t, []string{"127.0.0.1/32"}, cfg.Security.TrustedProxies, "nginx этой машины — доверенный прокси")
+		assert.Falsef(t, containsSubstring(warnings, addrLimitBehindProxy),
+			"за доверенным nginx предел адреса не предупреждает, получено: %v", warnings)
+	})
 }

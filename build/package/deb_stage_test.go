@@ -113,7 +113,7 @@ func treeFiles(t *testing.T, dest string) []string {
 }
 
 // presets — пресеты конфигурации репозитория, которые едут в пакет: все,
-// включая bitrix-env.toml (FR-46), кроме конфигурации разработки.
+// кроме конфигурации разработки.
 func presets(t *testing.T) []string {
 	t.Helper()
 	found, err := filepath.Glob(filepath.Join("..", "..", "configs", "*.toml"))
@@ -127,6 +127,22 @@ func presets(t *testing.T) []string {
 		}
 	}
 	return shipped
+}
+
+// samples — образцы фрагментов conf.d и файлов порталов tenants.d из
+// configs/, путями от configs: они едут в examples/ своими каталогами.
+func samples(t *testing.T) []string {
+	t.Helper()
+	var found []string
+	for _, dir := range []string{"conf.d", "tenants.d"} {
+		matches, err := filepath.Glob(filepath.Join("..", "..", "configs", dir, "*.toml"))
+		require.NoError(t, err)
+		require.NotEmptyf(t, matches, "в configs/%s нет ни одного образца", dir)
+		for _, m := range matches {
+			found = append(found, dir+"/"+filepath.Base(m))
+		}
+	}
+	return found
 }
 
 // devPreset — конфигурация make run: ключ подписи «dev-only-insecure-key» в
