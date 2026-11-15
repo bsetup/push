@@ -28,6 +28,15 @@ const maxKeyFileBytes = 64 << 10
 var errKeyFileWithoutFiles = errors.New(
 	"key_file: файл ключа читает только загрузка файла конфигурации, а разбор содержимого его не видит")
 
+// errRelativeKeyFile — key_file не абсолютным путём. Значения отказ не
+// показывает: на месте пути бывает сам ключ — BSPUSH_TENANT_<ID>_KEY_FILE,
+// заданная вместо …_KEY, — и отказ унёс бы его в stderr, а через
+// ExecStartPre — в journald (NFR-22). Абсолютный путь отказы чтения файла
+// цитируют: без него файл не найти.
+var errRelativeKeyFile = errors.New("key_file: путь не абсолютный (значение не показано — это может быть сам " +
+	"ключ, а ему место в key); относительный путь было бы не от чего отсчитывать — задайте полный, " +
+	"например /run/secrets/<имя> (ADR-0069)")
+
 // readKeyFiles кладёт в Key арендаторов с key_file ключ из файла и
 // возвращает нарушения: валидатор печатает их тем же списком, что и свои.
 // fsys — файловая система загрузки, путь key_file отсчитывается от её корня;
@@ -64,8 +73,7 @@ func keyFromFile(t Tenant, fsys fs.FS) (string, error) {
 	case fsys == nil:
 		return "", errKeyFileWithoutFiles
 	case !path.IsAbs(t.KeyFile):
-		return "", fmt.Errorf("key_file = %q: путь не абсолютный — относительный было бы не от чего отсчитывать; "+
-			"задайте полный путь, например /run/secrets/<имя> (ADR-0069)", t.KeyFile)
+		return "", errRelativeKeyFile
 	}
 	key, err := readKey(fsys, t.KeyFile)
 	if err != nil {

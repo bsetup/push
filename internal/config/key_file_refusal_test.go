@@ -135,8 +135,37 @@ func TestRelativeKeyFileIsRefused(t *testing.T) {
 	_, _, err := LoadFS(fsys, mainFile, noEnv, nil)
 
 	require.Errorf(t, err, "относительный key_file обязан отвергаться")
-	assert.Containsf(t, err.Error(), `арендатор "default": key_file = "secrets/push": путь не абсолютный`,
-		"отказ называет арендатора и путь: %v", err)
+	assert.Containsf(t, err.Error(), `арендатор "default": key_file: путь не абсолютный`,
+		"отказ называет арендатора и причину: %v", err)
+}
+
+// Не абсолютный key_file — часто сам ключ: переменная …_KEY_FILE, заданная
+// вместо …_KEY, или ключ, вписанный в key_file файла. Отказ значения не
+// показывает ни в тексте, ни в предупреждениях: из ExecStartPre он ушёл бы в
+// journald (NFR-22).
+func TestRelativeKeyFileValueIsNotShown(t *testing.T) {
+	const value = secretMarker + "-0123456789abcdef"
+	for name, c := range map[string]struct {
+		src  string
+		vars []string
+	}{
+		"в файле":     {keyFileMain(value), nil},
+		"в окружении": {keyMain(""), []string{"BSPUSH_TENANT_DEFAULT_KEY_FILE", value}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fsys := layout("config.toml", c.src)
+
+			_, warnings, err := LoadFS(fsys, mainFile, env(c.vars...), environ(c.vars...))
+
+			require.Errorf(t, err, "не абсолютный key_file обязан отвергаться")
+			assert.Containsf(t, err.Error(), `арендатор "default": key_file: путь не абсолютный (значение не показано`,
+				"отказ называет арендатора и причину: %v", err)
+			assert.NotContainsf(t, err.Error(), secretMarker, "отказ показывает значение key_file: %v", err)
+			for _, w := range warnings {
+				assert.NotContainsf(t, w, secretMarker, "предупреждение показывает значение key_file: %q", w)
+			}
+		})
+	}
 }
 
 // Parse разбирает содержимое без файловой системы, и ключ из файла ему

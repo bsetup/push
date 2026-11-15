@@ -24,8 +24,10 @@ import (
 
 // secretFields — ключи схемы, значение которых — секрет или содержит его:
 // ключ подписи арендатора, диагностический ключ и строки подключения с
-// паролем.
-var secretFields = []string{"key", "test_key", "dsn"}
+// паролем. key_file — путь, но на его место по ошибке вписывают сам ключ:
+// ключ подписи портала у tenant[].key_file, содержимое PEM у
+// listener[].tls.key_file.
+var secretFields = []string{"key", "key_file", "test_key", "dsn"}
 
 // plainFields — имена ключей и таблиц схемы, кроме секретных: теги toml
 // Config. Отказ о значении такого ключа текст разборщика сохраняет. Набор
@@ -35,7 +37,7 @@ var plainFields = schemaFields(reflect.TypeFor[Config]())
 
 // secretAssignment — присваивание секретному ключу на строке файла: отказ на
 // такой строке цитирует её, какой бы ключ разборщик ни назвал последним.
-var secretAssignment = regexp.MustCompile(`(?:^|[\s{,.])["']?(key|test_key|dsn)["']?\s*=`)
+var secretAssignment = regexp.MustCompile(`(?:^|[\s{,.])["']?(key_file|key|test_key|dsn)["']?\s*=`)
 
 // parseError оборачивает отказ разбора TOML файла src. Текст разборщика
 // остаётся, только если отказ — о значении известного несекретного ключа (или

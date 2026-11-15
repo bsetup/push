@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +21,7 @@ import (
 // Store, адрес присутствия в отказе валидатора и адрес базы арендаторов
 // (NFR-22).
 func TestConfigPrintsNoPasswordOfAuditForms(t *testing.T) {
-	for _, f := range auditDSN(t) {
+	for i, f := range auditDSN(t) {
 		cases := map[string]string{
 			"store": oneTenant + "[store]\ndriver = \"" + f.driver + "\"\n",
 			// Режим cluster не принимает присутствие на файле SQLite и
@@ -37,7 +38,9 @@ func TestConfigPrintsNoPasswordOfAuditForms(t *testing.T) {
 		}
 
 		for where, src := range cases {
-			t.Run(where+" "+f.driver+" "+f.secret, func(t *testing.T) {
+			// Имя подтеста — без маркера секрета: каталог теста назван по
+			// подтесту, а путь файла config печатает (FR-49).
+			t.Run(fmt.Sprintf("%s %s %d", where, f.driver, i), func(t *testing.T) {
 				t.Setenv(env[where], f.dsn)
 				var out, errOut bytes.Buffer
 

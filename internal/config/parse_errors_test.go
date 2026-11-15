@@ -151,6 +151,14 @@ func TestParseErrorOfOtherSecretsDoesNotShowTheValue(t *testing.T) {
 		"store.dsn":          {"[store]\ndsn=postgres://u:pass@h/db\n", "postgres", `ключ "store.dsn"`},
 		"хвост после ключа":  {oneTenant[:len(oneTenant)-1] + " secrettail\n", "secrettail", `ключ "key"`},
 		"встроенная таблица": {"tenant = [{ id = \"a\", key = inlinesecret }]\n", "inlinesecret", `ключ "tenant.key"`},
+		// key_file — путь, но на его место вписывают сам ключ: ключ портала
+		// без кавычек или содержимое PEM.
+		"tenant.key_file": {"[[tenant]]\nid = \"a\"\nkey_file = barekeyfilesecret\n", "barekeyfilesecret",
+			`ключ "tenant.key_file"`},
+		"listener.tls.key_file": {"[[listener]]\n[listener.tls]\nkey_file = MHcCAQEEIpemsecret\n", "MHcCAQEEIpemsecret",
+			`ключ "listener.tls.key_file"`},
+		"хвост после key_file": {"[[tenant]]\nid = \"a\"\nkey_file = \"/run/secrets/a\" tailsecret\n", "tailsecret",
+			`ключ "key_file"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := Parse([]byte(c.src), noEnv)
