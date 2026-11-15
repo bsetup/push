@@ -15,7 +15,6 @@ func TestEnvNameDerivation(t *testing.T) {
 	assert.Equal(t, "BSPUSH_LIMITS_MAX_PAYLOAD", envName("limits", "max_payload"))
 	assert.Equalf(t, "BSPUSH_LISTENER_0_ADDRESS", envName("listener", "0", "address"),
 		"элемент массива адресуется индексом на месте имени массива")
-	assert.Equal(t, "BSPUSH_TENANT_1_LIMITS_CHANNEL_TTL", envName("tenant", "1", "limits", "channel_ttl"))
 	assert.Equal(t, "BSPUSH_LISTENER_2_TLS_CERT_FILE", envName("listener", "2", "tls", "cert_file"))
 }
 
@@ -93,8 +92,9 @@ func TestEnvDriverBeatsModePreset(t *testing.T) {
 	assert.Equalf(t, DriverRedis, cfg.Bus.Name, "не заданный явно драйвер всё ещё берётся из пресета")
 }
 
-// Элементы [[listener]] и [[tenant]] переопределяются по индексу.
-func TestEnvOverridesArrayElementsByIndex(t *testing.T) {
+// Элементы [[listener]] переопределяются по индексу; арендаторы — по id
+// (tenant_env_test.go).
+func TestEnvOverridesListenersByIndex(t *testing.T) {
 	src := `
 [security]
 key = "k"
@@ -121,9 +121,10 @@ routes = ["pub"]
 	assert.Equalf(t, []string{"pub", "rest"}, cfg.Listeners[1].Routes, "список маршрутов из окружения")
 }
 
-// Количество слушателей и арендаторов задаёт только файл: переменная с
-// индексом за границей массива обязана игнорироваться, а не создавать элемент
-// с наполовину заданными полями.
+// Количество слушателей задаёт только файл: переменная с индексом за границей
+// массива обязана игнорироваться, а не создавать элемент с наполовину
+// заданными полями. Арендаторов окружение не создаёт так же
+// (TestTenantEnvDoesNotCreateTenant).
 func TestEnvIndexBeyondArrayIsIgnored(t *testing.T) {
 	src := minimalSrc + "\n[[listener]]\naddress = \"127.0.0.1:1\"\nroutes = [\"sub\"]\n"
 

@@ -123,8 +123,13 @@ func (r *Registry) build(loaded []Tenant) (*snapshot, error) {
 
 	for i := range loaded {
 		t := &loaded[i]
+		// Арендатор называется по id, а без id — причиной: номер в союзе
+		// источников оператору ничего не говорит (ADR-0066).
+		if t.ID == "" {
+			return nil, errors.New("у арендатора не задан id (FR-43)")
+		}
 		if err := config.CheckTenantID(t.ID); err != nil {
-			return nil, fmt.Errorf("арендатор №%d (id = %q): %w (FR-43)", i+1, t.ID, err)
+			return nil, fmt.Errorf("арендатор %q: %w (FR-43)", t.ID, err)
 		}
 		if seen[t.ID] {
 			return nil, fmt.Errorf("арендатор %q объявлен дважды: нарушает изоляцию по tenant_id (FR-43)", t.ID)

@@ -80,15 +80,16 @@ func TestTenantConnectionLimitsAreRejected(t *testing.T) {
 			_, _, err := Parse([]byte(src), noEnv)
 
 			require.Errorf(t, err, "tenant.limits.%s обязан отвергаться", key)
-			assert.Containsf(t, err.Error(), "tenant[0].limits."+key+": предел соединений задаётся только общей секцией",
+			assert.Containsf(t, err.Error(), `арендатор "a": limits.`+key+": предел соединений задаётся только общей секцией",
 				"отказ обязан называть ключ и причину: %v", err)
 		})
 	}
 
 	_, _, err := Parse([]byte("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"a\"\nkey = \"k\"\n"),
-		env("BSPUSH_TENANT_0_LIMITS_MAX_CONNECTIONS_PER_ADDR", "3"))
+		env("BSPUSH_TENANT_A_LIMITS_MAX_CONNECTIONS_PER_ADDR", "3"))
 	require.Errorf(t, err, "поарендный предел адреса из окружения обязан отвергаться")
-	assert.Containsf(t, err.Error(), "tenant[0].limits.max_connections_per_addr", "отказ обязан называть ключ: %v", err)
+	assert.Containsf(t, err.Error(), `арендатор "a": limits.max_connections_per_addr`,
+		"отказ обязан называть ключ: %v", err)
 
 	cfg, _, err := Parse([]byte("[store]\ndsn = \"x.db\"\n[limits]\nmax_connections = 100\n"+
 		"[[tenant]]\nid = \"a\"\nkey = \"k\"\n"), noEnv)
@@ -181,7 +182,8 @@ func TestShippedPresetsWarnAboutAddrLimitOnlyWithoutTrustedProxies(t *testing.T)
 	}
 	require.ElementsMatchf(t, slices.Collect(maps.Keys(warnsWithAddrLimit)), names,
 		"таблица ожиданий обязана перечислять ровно пресеты configs/*.toml, найдены: %v", names)
-	base := []string{"BSPUSH_SECURITY_KEY", key32, "BSPUSH_TENANT_0_KEY", key32, "BSPUSH_TENANT_1_KEY", key32,
+	base := []string{"BSPUSH_SECURITY_KEY", key32,
+		"BSPUSH_TENANT_PORTAL_A_KEY", key32, "BSPUSH_TENANT_PORTAL_B_KEY", key32,
 		"BSPUSH_LISTENER_0_TLS_CERT_FILE", "", "BSPUSH_LISTENER_0_TLS_KEY_FILE", ""}
 	for _, path := range presets {
 		name := filepath.Base(path)

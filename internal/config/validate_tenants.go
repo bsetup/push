@@ -101,28 +101,44 @@ func IsShortSigningKey(key string) bool {
 	return CheckSigningKey(key) == nil && len(key) < MinKeyBytes
 }
 
+// tenantRef называет арендатора в сообщении — по id, как его называет
+// оператор и как его адресует окружение (ADR-0066). Порядковый номер в
+// сообщение не идёт: он сдвигается, когда арендатора добавляют или убирают,
+// и указывал бы на соседа. Арендатор без id называется причиной.
+func tenantRef(t Tenant) string {
+	if t.ID == "" {
+		return "арендатор без id"
+	}
+	return fmt.Sprintf("арендатор %q", t.ID)
+}
+
 func (c Config) checkTenants(add reporter) {
 	seenID := map[string]bool{}
 	seenHost := map[string]string{}
 	hostOwner := map[string]string{}
-	seenClientID := map[string]string{}
+	clientOwner := map[string]string{}
 	enabled := 0
-	for i, t := range c.TenantList {
-		where := fmt.Sprintf("tenant[%d]", i)
-		if err := CheckTenantID(t.ID); err != nil {
-			add("%s: id = %q: %v (FR-43)", where, t.ID, err)
+	for _, t := range c.TenantList {
+		ref := tenantRef(t)
+		if t.ID == "" {
+			add("у арендатора не задан id — без него арендатора не различить ни в хранилище, ни в окружении (FR-43)")
+		} else if err := CheckTenantID(t.ID); err != nil {
+			add("%s: %v (FR-43)", ref, err)
 		}
 		if t.Key == "" {
 			// Пресет cluster ключей арендаторов не хранит вовсе — их задаёт
-			// окружение (ADR-0006), и отказ называет переменную.
-			add("%s (id = %q): key: ключ подписи пуст — задайте key в файле или переменную %s: "+
-				"без ключа арендатор не сможет проверить ни одной подписи",
-				where, t.ID, envName(fmt.Sprintf("tenant_%d", i), "key"))
+			// окружение (ADR-0006), и отказ называет переменную. Арендатору
+			// без годного id переменной нет — остаётся файл.
+			where := "задайте key в файле"
+			if envAddressable(t.ID) {
+				where += " или переменную " + tenantEnvName(t.ID, "key")
+			}
+			add("%s: key: ключ подписи пуст — %s: без ключа арендатор не сможет проверить ни одной подписи", ref, where)
 		} else if err := CheckSigningKey(t.Key); err != nil {
-			add("%s (id = %q): key: %v — арендатор не сможет проверить ни одной подписи", where, t.ID, err)
+			add("%s: key: %v — арендатор не сможет проверить ни одной подписи", ref, err)
 		}
 		if t.Algo != "" && !oneOf(t.Algo, SignAlgos) {
-			add("%s: algo = %q — допустимы %s", where, t.Algo, strings.Join(SignAlgos, ", "))
+			add("%s: algo = %q — допустимы %s", ref, t.Algo, strings.Join(SignAlgos, ", "))
 		}
 		if t.ID != "" && seenID[t.ID] {
 			add("два арендатора с одинаковым id = %q: нарушает изоляцию по tenant_id (FR-43)", t.ID)
@@ -134,34 +150,25 @@ func (c Config) checkTenants(add reporter) {
 
 		for _, h := range t.Hosts {
 			if strings.TrimSpace(h) == "" {
-				add("%s (id = %q): пустая запись в hosts — ни один запрос под неё не подпадёт", where, t.ID)
+				add("%s: пустая запись в hosts — ни один запрос под неё не подпадёт", ref)
 				continue
 			}
 			// Хост сравнивается так же, как его разрешает реестр, — без учёта
 			// регистра: имена доменов регистронезависимы (FR-41).
 			lower := strings.ToLower(h)
 			if prev, dup := seenHost[lower]; dup {
-				add(
-					"хост %q у арендатора %q и хост %q у %q совпадают без учёта регистра: арендатор запроса не определяется однозначно (FR-41)",
-					h,
-					t.ID,
-					prev,
-					hostOwner[lower],
-				)
+				add("хост %q (%s) и хост %q (%s) совпадают без учёта регистра: арендатор запроса не определяется "+
+					"однозначно (FR-41)", prev, hostOwner[lower], h, ref)
 			}
 			seenHost[lower] = h
-			hostOwner[lower] = t.ID
+			hostOwner[lower] = ref
 		}
 		if t.ClientID != "" {
-			if prev, dup := seenClientID[t.ClientID]; dup {
-				add(
-					"client_id %q объявлен и у арендатора %q, и у %q: арендатор запроса не определяется однозначно (FR-41)",
-					t.ClientID,
-					prev,
-					t.ID,
-				)
+			if prev, dup := clientOwner[t.ClientID]; dup {
+				add("client_id %q объявлен дважды — %s и %s: арендатор запроса не определяется однозначно (FR-41)",
+					t.ClientID, prev, ref)
 			}
-			seenClientID[t.ClientID] = t.ID
+			clientOwner[t.ClientID] = ref
 		}
 	}
 

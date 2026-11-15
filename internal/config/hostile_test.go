@@ -61,7 +61,7 @@ func TestHostileConfigurations(t *testing.T) {
 			}
 		}},
 		"r.toml": {
-			warn: []string{"security.key не действует", `ключ арендатора "a" короче 32 байт`},
+			warn: []string{"security.key не действует", `арендатор "a": ключ короче 32 байт`},
 			check: func(t *testing.T, cfg Config) {
 				for _, s := range cfg.ResolvedSources() {
 					assert.NotContainsf(t, s.DSN, "TENANTSECRET", "ключ арендатора в выводе config: %+v", s)
@@ -103,16 +103,16 @@ func TestHostileConfigurations(t *testing.T) {
 			"server.max_header_bytes = -1"}},
 		"suffix.toml": {refuse: []string{"server.instance_suffix"}},
 		"tendefault.toml": {
-			warn: []string{"security.key не действует", `ключ арендатора "default" короче 32 байт`},
+			warn: []string{"security.key не действует", `арендатор "default": ключ короче 32 байт`},
 			check: func(t *testing.T, cfg Config) {
 				require.Lenf(t, cfg.TenantList, 1, "явный арендатор default — обычный арендатор")
 				assert.Equalf(t, "default", cfg.TenantList[0].ID, "id явного арендатора")
 			},
 		},
-		"tenwskey.toml": {refuse: []string{`tenant[0] (id = "a"): key`, "пробел"}},
+		"tenwskey.toml": {refuse: []string{`арендатор "a": key`, "пробел"}},
 		"tl.toml": {
 			env:  []string{"BSPUSH_LIMITS_MAX_PAYLOAD", "2048", "BSPUSH_LIMITS_MESSAGE_TTL", "1h"},
-			warn: []string{`ключ арендатора "a" короче 32 байт`},
+			warn: []string{`арендатор "a": ключ короче 32 байт`},
 			check: func(t *testing.T, cfg Config) {
 				require.Lenf(t, cfg.TenantList, 1, "арендатор из файла")
 				assert.Equalf(t, 2048, cfg.TenantList[0].Limits.MaxPayload,
@@ -130,7 +130,7 @@ func TestHostileConfigurations(t *testing.T) {
 		// Диагностический ключ и поарендный срок истории.
 		"testkeyws.toml": {refuse: []string{"security.test_key", "пробел"}},
 		"testkeyph.toml": {refuse: []string{"security.test_key", "плейсхолдер"}},
-		"tenantttl.toml": {refuse: []string{"tenant[0].limits.message_ttl", "только понизить"}},
+		"tenantttl.toml": {refuse: []string{`арендатор "a": limits.message_ttl`, "только понизить"}},
 
 		// Строка PostgreSQL с «@» в пароле.
 		"pgat.toml": {refuse: []string{"store.dsn", "не разобрана"}},

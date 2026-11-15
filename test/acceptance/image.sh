@@ -52,14 +52,14 @@ echo "== смонтированный конфиг образ не трогае�
 # разрешившиеся адреса без сети и без биндинга. Файлы приезжают docker cp,
 # а не монтированием: временный каталог macOS в Docker не проброшен. Ключей
 # арендаторов в пресете нет: их, как и пользователя, передают переменные
-# BSPUSH_TENANT_<n>_KEY (docs/configuration.md §3).
+# BSPUSH_TENANT_<ID>_KEY (docs/configuration.md §3).
 here=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$work/tls"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
   -keyout "$work/tls/privkey.pem" -out "$work/tls/fullchain.pem" >/dev/null 2>&1
 chmod 0644 "$work/tls/privkey.pem"
 docker create --name "$prefix-files" --network none \
-  -e BSPUSH_TENANT_0_KEY="$key-a" -e BSPUSH_TENANT_1_KEY="$key-b" \
+  -e BSPUSH_TENANT_PORTAL_A_KEY="$key-a" -e BSPUSH_TENANT_PORTAL_B_KEY="$key-b" \
   "$image" config -config /etc/bsetup-pushd/config.toml >/dev/null
 docker cp "$here/configs/cluster.toml" "$prefix-files:/etc/bsetup-pushd/config.toml" >/dev/null
 docker cp "$work/tls" "$prefix-files:/etc/bsetup-pushd/tls" >/dev/null

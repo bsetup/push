@@ -849,12 +849,14 @@ volumes:
 старте. Присутствие — в базе `1`, отдельно от ключей истории; номер базы шины ни на что не влияет
 ([configuration.md](configuration.md) §5).
 
-`BSPUSH_*` переопределяют ключи конфигурации образа — любой скалярный ключ TOML переопределим
-переменной окружения с префиксом `BSPUSH_` (путь ключа в верхнем регистре через `_`: `[store].dsn` →
-`BSPUSH_STORE_DSN`, `[security].key` → `BSPUSH_SECURITY_KEY`). Элементы повторяющихся блоков
-`[[listener]]` и `[[tenant]]` переопределяются по индексу, считая от 0 в порядке объявления в файле:
-`BSPUSH_LISTENER_0_ADDRESS`, `BSPUSH_TENANT_1_KEY`. Добавить или убрать элемент массива через
-переменные окружения нельзя — их количество всегда определяет файл.
+`BSPUSH_*` переопределяют ключи конфигурации образа — любой скалярный ключ TOML, кроме `id`
+арендатора, переопределим переменной окружения с префиксом `BSPUSH_` (путь ключа в верхнем регистре
+через `_`: `[store].dsn` → `BSPUSH_STORE_DSN`, `[security].key` → `BSPUSH_SECURITY_KEY`). Слушатель
+`[[listener]]` переопределяется по индексу, считая от 0 в порядке объявления в файле
+(`BSPUSH_LISTENER_0_ADDRESS`), арендатор `[[tenant]]` — по `id` в верхнем регистре, где `.` и `-`
+заменены на `_`: ключ арендатора `portal-a` — `BSPUSH_TENANT_PORTAL_A_KEY`
+([configuration.md](configuration.md) §6). Добавить или убрать слушателя или арендатора через
+переменные окружения нельзя — их всегда определяет файл.
 
 Оба файла проверяет `make test/compose` (`test/compose/run.sh`, job `compose` в CI): блоки
 извлекаются из этого раздела по первой строке, `docker compose config` их принимает, `up` поднимает,
@@ -1265,7 +1267,7 @@ PHP и `bsetup-pushd`**, разойдясь — портал замолкает 
 [[tenant]]
 id      = "portal-a"
 hosts   = ["portal-a.example.com"]
-key     = ""      # pull.signature_key портала А — переменной BSPUSH_TENANT_0_KEY, не в файле
+key     = ""      # pull.signature_key портала А — переменной BSPUSH_TENANT_PORTAL_A_KEY, не в файле
 algo    = "sha1"
 enabled = true
 # client_id = "..."   # опционально — тогда арендатор определяется по query, а не по Host

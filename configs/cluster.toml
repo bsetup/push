@@ -69,8 +69,8 @@ reload_interval = "30s"
 id = "portal-a"
 name = "Портал А"
 # Ключ подписи — pull.signature_key портала А. В файле не хранится: его задаёт
-# переменная BSPUSH_TENANT_0_KEY (индекс — порядок [[tenant]] в файле, с
-# нуля). Пустой — отказ при старте (ADR-0006): значение из примера стало бы
+# переменная BSPUSH_TENANT_PORTAL_A_KEY (id в верхнем регистре, «.» и «-» —
+# «_»). Пустой — отказ при старте (ADR-0006): значение из примера стало бы
 # общеизвестным ключом.
 key = ""
 algo = "sha256"
@@ -84,7 +84,7 @@ max_conn_per_channel = 200
 [[tenant]]
 id = "portal-b"
 name = "Портал Б"
-key = "" # переменная BSPUSH_TENANT_1_KEY
+key = "" # переменная BSPUSH_TENANT_PORTAL_B_KEY
 algo = "sha1"
 hosts = ["portal-b.example.com"]
 client_id = "portal-b"

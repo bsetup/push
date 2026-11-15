@@ -108,7 +108,7 @@ func TestWriterBufferIsCheckedAgainstPayload(t *testing.T) {
 			"server.max_buffer_bytes = 1000 меньше limits.max_payload = 2000"},
 		"меньше max_payload арендатора": {"[server]\nmax_buffer_bytes=1048576\n" +
 			"[[tenant]]\nid=\"a\"\nkey=\"k\"\nenabled=true\n[tenant.limits]\nmax_payload=2097152\n",
-			"server.max_buffer_bytes = 1048576 меньше tenant[0].limits.max_payload = 2097152"},
+			`арендатор "a": limits.max_payload = 2097152 больше server.max_buffer_bytes = 1048576`},
 		"выше потолка": {"[server]\nmax_buffer_bytes=10737418240\n", "server.max_buffer_bytes = 10737418240 больше потолка"},
 	}
 	for name, c := range cases {

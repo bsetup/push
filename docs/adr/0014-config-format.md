@@ -1,7 +1,8 @@
 # ADR-0014. TOML с переопределением через переменные окружения
 
 **Статус:** принято, 2026-08-05; алиас `BX_PUSH_SECURITY_KEY` заменён
-[ADR-0065](0065-signing-key-from-bspush-only.md)
+[ADR-0065](0065-signing-key-from-bspush-only.md); адресация арендаторов окружением заменена
+[ADR-0066](0066-tenant-addressed-by-id.md)
 
 ## Контекст
 

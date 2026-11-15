@@ -90,7 +90,7 @@ func TestLoadWarnsAboutUnknownEnvironmentVariables(t *testing.T) {
 	t.Setenv("BSPUSH_LISTENER_5_ADDRESS", "127.0.0.1:1")
 	t.Setenv("BSPUSH_LOG_LEVEL", "debug")
 	t.Setenv("BSPUSH_LISTENER_1_ADDRESS", "127.0.0.1:0")
-	t.Setenv("BSPUSH_TENANT_0_LIMITS_MAX_PAYLOAD", "100")
+	t.Setenv("BSPUSH_TENANT_A_LIMITS_MAX_PAYLOAD", "100")
 
 	cfg, warnings, err := Load(path)
 
@@ -98,7 +98,7 @@ func TestLoadWarnsAboutUnknownEnvironmentVariables(t *testing.T) {
 	assert.Equalf(t, "debug", cfg.Log.Level, "известная переменная действует")
 	assert.Truef(t, hasWarning(warnings, "BSPUSH_LIMITS_MAX_PAYLAOD не соответствует"), "опечатка: %q", warnings)
 	assert.Truef(t, hasWarning(warnings, "BSPUSH_LISTENER_5_ADDRESS не соответствует"), "индекс вне файла: %q", warnings)
-	for _, known := range []string{"BSPUSH_LOG_LEVEL ", "BSPUSH_LISTENER_1_ADDRESS ", "BSPUSH_TENANT_0_LIMITS_MAX_PAYLOAD "} {
+	for _, known := range []string{"BSPUSH_LOG_LEVEL ", "BSPUSH_LISTENER_1_ADDRESS ", "BSPUSH_TENANT_A_LIMITS_MAX_PAYLOAD "} {
 		assert.Falsef(t, hasWarning(warnings, known), "%s — известная переменная: %q", known, warnings)
 	}
 }
@@ -169,7 +169,7 @@ func TestShortSigningKeysAreWarned(t *testing.T) {
 	}{
 		{"security.key в 31 байт", "[security]\nkey=\"" + short + "\"\n", "security.key короче 32 байт"},
 		{"security.key в 32 байта", "[security]\nkey=\"" + key32 + "\"\n", ""},
-		{"ключ арендатора в 31 байт", "[[tenant]]\nid=\"a\"\nkey=\"" + short + "\"\n", `ключ арендатора "a" короче 32 байт`},
+		{"ключ арендатора в 31 байт", "[[tenant]]\nid=\"a\"\nkey=\"" + short + "\"\n", `арендатор "a": ключ короче 32 байт`},
 		{"ключ арендатора в 32 байта", "[[tenant]]\nid=\"a\"\nkey=\"" + key32 + "\"\n", ""},
 		{"недействующий security.key", "[security]\nkey=\"k\"\n[[tenant]]\nid=\"a\"\nkey=\"" + key32 + "\"\n", ""},
 		{"арендатор при source = sql", "[security]\nkey=\"" + key32 + "\"\n[tenants]\nsource=\"sql\"\ndsn=\"t.db\"\n" +

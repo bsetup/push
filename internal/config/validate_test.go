@@ -146,7 +146,7 @@ func TestValidateRejects(t *testing.T) {
 		{
 			name: "max_payload арендатора выше 16 МиБ",
 			src:  "[store]\ndsn=\"/tmp/s.db\"\n[[tenant]]\nid=\"a\"\nkey=\"k\"\n[tenant.limits]\nmax_payload=33554432\n",
-			want: "tenant[0].limits.max_payload",
+			want: `арендатор "a": limits.max_payload = 33554432 больше потолка`,
 		},
 		{
 			// Потолок — 1000: CHANNEL_ID подписки такой длины ещё помещается
@@ -158,7 +158,7 @@ func TestValidateRejects(t *testing.T) {
 		{
 			name: "max_channels_per_request арендатора выше 1000",
 			src:  "[store]\ndsn=\"/tmp/s.db\"\n[[tenant]]\nid=\"a\"\nkey=\"k\"\n[tenant.limits]\nmax_channels_per_request=65536\n",
-			want: "tenant[0].limits.max_channels_per_request",
+			want: `арендатор "a": limits.max_channels_per_request = 65536 больше потолка`,
 		},
 		{
 			name: "битый CIDR в списке доступа к pprof",
@@ -393,7 +393,7 @@ func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
 			vars := []string{"BSPUSH_SECURITY_KEY", "supplied-by-operator"}
 			if name == "cluster" {
 				vars = append(vars, "BSPUSH_LISTENER_0_TLS_CERT_FILE", cert, "BSPUSH_LISTENER_0_TLS_KEY_FILE", key,
-					"BSPUSH_TENANT_0_KEY", "portal-a-key", "BSPUSH_TENANT_1_KEY", "portal-b-key")
+					"BSPUSH_TENANT_PORTAL_A_KEY", "portal-a-key", "BSPUSH_TENANT_PORTAL_B_KEY", "portal-b-key")
 			}
 
 			cfg, _, err := Parse(src, env(vars...))
@@ -421,7 +421,7 @@ func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
 func TestShippedTemplatePresetsRefuseToStartWithoutKey(t *testing.T) {
 	for name, missing := range map[string]string{
 		"standalone": "security.key", "single": "security.key", "bitrix-env": "security.key",
-		"cluster": "tenant[0] (id = \"portal-a\"): key: ключ подписи пуст — задайте key в файле или переменную BSPUSH_TENANT_0_KEY",
+		"cluster": `арендатор "portal-a": key: ключ подписи пуст — задайте key в файле или переменную BSPUSH_TENANT_PORTAL_A_KEY`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := Parse(mustRead(t, "../../configs/"+name+".toml"), noEnv)

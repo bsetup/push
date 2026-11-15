@@ -89,6 +89,7 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 					TLS map[string]any `toml:"tls"`
 				} `toml:"listener"`
 				Tenant []struct {
+					ID  string `toml:"id"`
 					Key string `toml:"key"`
 				} `toml:"tenant"`
 			}
@@ -104,15 +105,18 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 				"блок %s показывает значение security.key — ключ задаётся переменной",
 				block.where,
 			)
-			for i, tn := range doc.Tenant {
+			for _, tn := range doc.Tenant {
 				assert.Emptyf(
 					t,
 					tn.Key,
-					"блок %s показывает значение ключа арендатора %d — ключ задаётся переменной",
+					"блок %s показывает значение ключа арендатора %q — ключ задаётся переменной",
 					block.where,
-					i,
+					tn.ID,
 				)
-				t.Setenv(fmt.Sprintf("BSPUSH_TENANT_%d_KEY", i), fmt.Sprintf("ключ-арендатора-%d", i))
+				// Имя переменной — id в верхнем регистре, «.» и «-» — «_»
+				// (ADR-0066); тест строит его сам, как оператор по документу.
+				name := strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(tn.ID))
+				t.Setenv("BSPUSH_TENANT_"+name+"_KEY", "ключ-арендатора-"+tn.ID)
 			}
 			for i, l := range doc.Listener {
 				if l.TLS != nil {

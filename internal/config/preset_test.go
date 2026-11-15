@@ -195,7 +195,7 @@ func TestShippedPresetsWarnAboutWideTrustedProxyNetworks(t *testing.T) {
 		require.NoErrorf(t, err, "пресет %s", path)
 		cfg, _, err := Parse(
 			src,
-			env("BSPUSH_SECURITY_KEY", key32, "BSPUSH_TENANT_0_KEY", key32, "BSPUSH_TENANT_1_KEY", key32,
+			env("BSPUSH_SECURITY_KEY", key32, "BSPUSH_TENANT_PORTAL_A_KEY", key32, "BSPUSH_TENANT_PORTAL_B_KEY", key32,
 				"BSPUSH_LISTENER_0_TLS_CERT_FILE", "", "BSPUSH_LISTENER_0_TLS_KEY_FILE", ""),
 		)
 		require.NoErrorf(t, err, "пресет %s разбирается", path)

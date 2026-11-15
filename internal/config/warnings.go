@@ -72,7 +72,7 @@ func (c Config) collectWarnings() []string {
 		}
 		for _, t := range c.TenantList {
 			if c.Security.TestKey == t.Key {
-				add("security.test_key совпадает с ключом арендатора %q: диагностический трафик неотличим от боевого", t.ID)
+				add("%s: ключ совпадает с security.test_key: диагностический трафик неотличим от боевого", tenantRef(t))
 			}
 		}
 	}
@@ -99,7 +99,7 @@ func (c Config) shortSigningKeys(add reporter, keyUnused bool) {
 	}
 	for _, t := range c.TenantList {
 		if IsShortSigningKey(t.Key) {
-			add("ключ арендатора %q короче %d байт: %s", t.ID, MinKeyBytes, advice)
+			add("%s: ключ короче %d байт: %s", tenantRef(t), MinKeyBytes, advice)
 		}
 	}
 }
