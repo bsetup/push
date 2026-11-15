@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # deb-lifecycle.sh — жизненный цикл пакета .deb под настоящим systemd без сети:
 # установка, после которой сервис работает с созданным ключом портала, портал
-# без ключа и StartLimitBurst, песочница юнита и пробы работающего сервиса,
-# правка conffile администратором, апгрейд без tty — с неизменным conffile и с
-# изменённым, удаление, повторная установка с запуском, purge и установка поверх
-# оставшейся группы. Каждая проверка печатает OK или FAIL, любой FAIL — код
-# выхода 1. Харнесс зовёт make test/deb (job deb в CI).
+# без ключа и StartLimitBurst, песочница юнита и пробы работающего сервиса;
+# перечитывание — новый портал в tenants.d, битый файл, ключ переменной в
+# /etc/default; апгрейды без tty — conffile нетронут или изменён пакетом,
+# правка администратора с вопросом dpkg, конфигурация, которую отвергает
+# новый бинарь, отказ перезапуска, запрет policy-rc.d, отключённый юнит;
+# удаление, повторная установка с запуском, purge с файлами администратора и
+# установка поверх оставшейся группы. Образ стенда — без procps: kill и ps
+# ни скриптам пакета, ни юниту не нужны. Каждая проверка печатает OK или FAIL,
+# любой FAIL — код выхода 1. Харнесс зовёт make test/deb (job deb в CI).
 #
 #   test/acceptance/deb-lifecycle.sh bookworm old.deb new.deb [версия-old версия-new]
 #
@@ -34,19 +38,34 @@ image="bspush-systemd:debian$debian"
 name="${BSPUSH_CI_PREFIX:-bspush-acceptance}-deb"
 # Предел оценки systemd-analyze security: у юнита без песочницы — 8,3 EXPOSED.
 exposure_max=${BSPUSH_EXPOSURE_MAX:-2.5}
+# Ключи порталов: default — файлом, portal-b — файлом, ключ default из
+# переменной в /etc/default. Все не короче 32 байт: короткий ключ —
+# предупреждение в журнале (ADR-0060).
 key=acceptancekeyacceptancekey0123456789
+key_b=portalbkeyportalbkeyportalbkey0123456789
+env_key=envkeyenvkeyenvkeyenvkeyenvkey0123456789
+channel=0123456789abcdef0123456789abcdef
+channel_b=ee00000000000000000000000000000b
 failures=0
 
 cleanup() { docker rm -fv "$name" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
+ok()   { echo "OK   $1"; }
+fail() { echo "FAIL $1"; failures=$((failures + 1)); }
+
 check() { # check <описание> <команда…>: OK, если команда в контейнере успешна
   local what=$1; shift
-  if docker exec "$name" sh -c "$*" >/dev/null 2>&1; then
-    echo "OK   $what"
-  else
-    echo "FAIL $what"
-    failures=$((failures + 1))
+  if docker exec "$name" sh -c "$*" >/dev/null 2>&1; then ok "$what"; else fail "$what"; fi
+}
+
+# step <описание> <команда…> — подготовка сценария в контейнере: молча при
+# успехе, FAIL с хвостом вывода при отказе — прогон идёт дальше, а не
+# обрывается set -e.
+step() {
+  local what=$1 out; shift
+  if ! out=$(docker exec "$name" sh -c "$*" 2>&1); then
+    fail "подготовка: $what"; printf '%s\n' "$out" | tail -5
   fi
 }
 
@@ -58,12 +77,11 @@ quiet() {
   local what=$1 out noise; shift
   if out=$(docker exec "$name" sh -c "$*" 2>&1); then
     noise=$(printf '%s\n' "$out" | grep -Ei 'warning|error|failed|не удалось' || true)
-    if [ -z "$noise" ]; then echo "OK   $what"; return; fi
-    echo "FAIL $what — шум в выводе:"; printf '%s\n' "$noise"
+    if [ -z "$noise" ]; then ok "$what"; return; fi
+    fail "$what — шум в выводе:"; printf '%s\n' "$noise"
   else
-    echo "FAIL $what"; printf '%s\n' "$out" | tail -5
+    fail "$what"; printf '%s\n' "$out" | tail -5
   fi
-  failures=$((failures + 1))
 }
 
 # eventually <секунды> <команда…> — ждёт, пока команда в контейнере не станет
@@ -75,6 +93,72 @@ eventually() {
     sleep 0.5
   done
 }
+
+mainpid() { run 'systemctl show -p MainPID --value bsetup-pushd' || true; }
+sign() { printf %s "$2" | openssl dgst -sha1 -hmac "$1" | awk '{print $NF}'; }
+
+# delivered <описание> <ключ> <канал> [параметры запроса] [аргументы curl] —
+# публикация на 127.0.0.1:9010 доходит до подписки на 127.0.0.1:8010 с
+# подписью ключом, из истории по курсору. Параметры (&clientId=…) и аргументы
+# curl (-H 'Host: …') задают арендатора обоих запросов; метка публикации у
+# каждой пробы своя.
+probes=0
+delivered() {
+  local what=$1 k=$2 ch=$3 query=${4:-} head=${5:-}
+  probes=$((probes + 1))
+  check "$what" \
+    "curl -sf -m 2 $head -X POST -H 'message-expiry: 3600' \
+       --data-binary '{\"module_id\":\"probe\",\"command\":\"probe-$probes\",\"params\":{}}' \
+       'http://127.0.0.1:9010/bitrix/pub/?CHANNEL_ID=$ch$query' &&
+     curl -s -m 5 $head 'http://127.0.0.1:8010/bitrix/sub/?CHANNEL_ID=$ch.$(sign "$k" "$ch")$query&mid=00000000010000000000000000&revision=19' |
+       grep -q '\"command\":\"probe-$probes\"'"
+}
+
+# refused <описание> <ключ> <канал> — подпись ключом арендатор default не
+# принимает: 400 с кодом 4010. Сошедшаяся подпись без курсора встала бы в
+# долгий опрос и не ответила бы за 5 секунд — тоже FAIL.
+refused() {
+  check "$1" \
+    "test \"\$(curl -s -m 5 -o /tmp/refused -w '%{http_code}' 'http://127.0.0.1:8010/bitrix/sub/?CHANNEL_ID=$3.$(sign "$2" "$3")&revision=19')\" = 400 &&
+     grep -q '^4010' /tmp/refused"
+}
+
+# reloads — сколько записей «конфигурация перечитана» в журнале сервиса.
+journal='journalctl -u bsetup-pushd -o cat --no-pager'
+reloads() { run "$journal | grep -c '\"msg\":\"конфигурация перечитана\"'" || true; }
+
+# applied <описание> <записей до reload> <фрагмент> — процесс применил
+# перечитывание: новая запись «конфигурация перечитана» с фрагментом, юнит
+# снова active. systemctl reload возвращается раньше, чем процесс применит
+# набор (ADR-0070), — отсюда eventually.
+applied() {
+  local last="$journal | grep '\"msg\":\"конфигурация перечитана\"'"
+  if eventually 10 "test \"\$($last | wc -l)\" -gt $2 && $last | tail -1 | grep -qF '$3'" &&
+     eventually 10 'test "$(systemctl show -p ActiveState --value bsetup-pushd)" = active'; then
+    ok "$1"
+  else
+    fail "$1"
+  fi
+}
+
+# same_pid, new_pid <описание> <MainPID до> — сервис активен, MainPID тот же
+# или другой. MainPID до обязан быть процессом: пустой или 0 (сервис не
+# работал) — FAIL, а не сравнение с ничем.
+same_pid() {
+  check "$1" "test -n '$2' && test '$2' != 0 && systemctl is-active bsetup-pushd &&
+    test \"\$(systemctl show -p MainPID --value bsetup-pushd)\" = '$2'"
+}
+new_pid() {
+  check "$1" "test -n '$2' && test '$2' != 0 && systemctl is-active bsetup-pushd &&
+    test \"\$(systemctl show -p MainPID --value bsetup-pushd)\" != '$2'"
+}
+
+# fresh_starts — снять счёт стартов юнита (reset-failed). StartLimitBurst —
+# 5 стартов за 60 с, и считается каждый старт, в том числе try-restart
+# апгрейда; systemd 257 (Debian 13) не сбрасывает счёт и daemon-reload.
+# Сценарии идут подряд за секунды, и без сброса перед каждым из них шестой
+# старт отказал бы по StartLimitBurst, а не по причине сценария.
+fresh_starts() { step "счёт стартов юнита снят" 'systemctl reset-failed bsetup-pushd'; }
 
 docker build -q -t "$image" --build-arg BASE="$base" -f "$here/systemd.Dockerfile" "$here" >/dev/null
 cleanup
@@ -88,6 +172,17 @@ noninteractive='export DEBIAN_FRONTEND=noninteractive'
 echo "== версии пакетов"
 check "новая версия старше прежней (кандидат младше выпуска)" \
   'dpkg --compare-versions "$(dpkg-deb -f /old.deb Version)" lt "$(dpkg-deb -f /new.deb Version)"'
+# Пакеты апгрейдов собираются тут же из нового: распаковать, дописать строку
+# в conffile, поднять версию, запечатать — тем же dpkg-deb, gzip ради
+# скорости. conf — conffile изменён пакетом, conf2 — изменён ещё раз,
+# next1…next4 — conffile тот же, что у conf2, выше только версия.
+check "пакеты апгрейдов собраны из нового: conf, conf2, next1…next4" \
+  'pack() { sed -i "s/^Version: .*/Version: $base+$1/" /x/DEBIAN/control &&
+            dpkg-deb -Zgzip --build --root-owner-group /x "/$1.deb" >/dev/null; }
+   base=$(dpkg-deb -f /new.deb Version) && rm -rf /x && dpkg-deb -R /new.deb /x &&
+   echo "# изменение в пакете" >> /x/etc/bsetup-pushd/config.toml && pack conf &&
+   echo "# ещё изменение в пакете" >> /x/etc/bsetup-pushd/config.toml && pack conf2 &&
+   pack next1 && pack next2 && pack next3 && pack next4'
 
 echo "== установка без сети: сервис работает сразу (ADR-0073)"
 check "dpkg -i проходит" "$noninteractive; dpkg -i /old.deb </dev/null"
@@ -103,41 +198,32 @@ check "портал default — 0640 root:bsetup-pushd, ключ — 64 знак
 check "/etc/default/bsetup-pushd пакет не ставит" '! test -e /etc/default/bsetup-pushd'
 check "лицензии на месте" 'test -s /usr/share/doc/bsetup-pushd/copyright && test -s /usr/share/doc/bsetup-pushd/THIRD_PARTY_LICENSES'
 check "сервис включён и запущен" 'systemctl is-enabled bsetup-pushd && systemctl is-active bsetup-pushd'
+check "/readyz: хранилище SQLite открыто" 'curl -sf -m 2 --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:9090/readyz'
 [ -z "$old_version" ] || check "bsetup-pushd version — $old_version" "test \"\$(bsetup-pushd version)\" = '$old_version'"
-# Ключ созданного портала подписывает подписку: публикация на доверенный
-# 127.0.0.1:9010 доходит до подписчика на 127.0.0.1:8010 по курсору.
-# Нет файла — FAIL, а не обрыв всего прогона: под set -e упавшая подстановка
-# завершила бы скрипт без строки FAIL.
-channel=0123456789abcdef0123456789abcdef
+# Ключ созданного портала подписывает подписку. Нет файла — FAIL, а не обрыв
+# всего прогона: под set -e упавшая подстановка завершила бы скрипт без
+# строки FAIL.
 if generated=$(run 'sed -n "s/^key = \"\(.*\)\"$/\1/p" /etc/bsetup-pushd/tenants.d/default.toml') &&
    [ -n "$generated" ]; then
-  signature=$(printf %s "$channel" | openssl dgst -sha1 -hmac "$generated" | awk '{print $NF}')
-  check "ключ tenants.d/default.toml подписывает подписку: публикация доходит" \
-    "curl -sf -m 2 -X POST -H 'message-expiry: 3600' --data-binary '{\"module_id\":\"probe\",\"command\":\"generated\",\"params\":{}}' \
-       'http://127.0.0.1:9010/bitrix/pub/?CHANNEL_ID=$channel' &&
-     curl -s -m 5 'http://127.0.0.1:8010/bitrix/sub/?CHANNEL_ID=$channel.$signature&mid=00000000010000000000000000&revision=19' |
-       grep -q '\"command\":\"generated\"'"
+  delivered "ключ tenants.d/default.toml подписывает подписку: публикация доходит" "$generated" "$channel"
 else
-  echo "FAIL ключ tenants.d/default.toml подписывает подписку: ключа из файла не прочитать"
-  failures=$((failures + 1))
+  fail "ключ tenants.d/default.toml подписывает подписку: ключа из файла не прочитать"
 fi
 
 echo "== портал без ключа подписи"
-run "sed -i 's/^key = .*/key = \"\"/' /etc/bsetup-pushd/tenants.d/default.toml"
+step "ключ default опустошён" "sed -i 's/^key = .*/key = \"\"/' /etc/bsetup-pushd/tenants.d/default.toml"
 run 'systemctl restart bsetup-pushd' >/dev/null 2>&1 || true
 if eventually 60 'test "$(systemctl show -p ActiveState --value bsetup-pushd)" = failed'; then
-  echo "OK   юнит останавливается в состоянии failed"
+  ok "юнит останавливается в состоянии failed"
 else
-  echo "FAIL юнит останавливается в состоянии failed"
-  failures=$((failures + 1))
+  fail "юнит останавливается в состоянии failed"
 fi
 check "перезапуски упираются в StartLimitBurst" 'test "$(systemctl show -p NRestarts --value bsetup-pushd)" -le 5'
-check "журнал называет причину — ключ подписи портала" 'journalctl -u bsetup-pushd --no-pager | grep -q "tenants.d/default.toml): key: ключ подписи пуст"'
+check "журнал называет причину — ключ подписи портала" "$journal | grep -q 'tenants.d/default.toml): key: ключ подписи пуст'"
 
-echo "== ключ портала задан, администратор правит conffile; песочница"
-run 'systemctl stop bsetup-pushd; systemctl reset-failed bsetup-pushd'
-run "sed -i 's/^key = .*/key = \"$key\"/' /etc/bsetup-pushd/tenants.d/default.toml"
-run 'echo "# правка администратора" >> /etc/bsetup-pushd/config.toml'
+echo "== ключ портала задан; песочница"
+step "сервис остановлен, failed снят" 'systemctl stop bsetup-pushd; systemctl reset-failed bsetup-pushd'
+step "ключ default вписан" "sed -i 's/^key = .*/key = \"$key\"/' /etc/bsetup-pushd/tenants.d/default.toml"
 check "сервис стартует с ключом" 'systemctl start bsetup-pushd'
 # Type=notify (ADR-0071): systemctl start возвращается, когда процесс
 # обслуживает, — проба отвечает сразу, без повторов.
@@ -146,62 +232,188 @@ check "строки Status у готового сервиса нет" 'test -z "
 check "/readyz: хранилище SQLite доступно из песочницы" 'curl -sf -m 2 --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:9090/readyz'
 check "/metrics с коллектором процесса" 'curl -sf -m 2 http://127.0.0.1:9090/metrics | grep -q "^process_start_time_seconds "'
 check "публикация на доверенный маршрут" \
-  'curl -sf -m 2 -X POST --data-binary "{\"ok\":1}" "http://127.0.0.1:9010/bitrix/pub/?CHANNEL_ID=0123456789abcdef0123456789abcdef"'
+  "curl -sf -m 2 -X POST --data-binary '{\"ok\":1}' 'http://127.0.0.1:9010/bitrix/pub/?CHANNEL_ID=$channel'"
 check "база — 0640 и принадлежит сервису (UMask=0027)" 'test "$(stat -c %a:%U /var/lib/bsetup-pushd/store.db)" = 640:bsetup-pushd'
-score=$(run 'systemd-analyze security bsetup-pushd --no-pager' 2>/dev/null | sed -n 's/^→ Overall exposure level for bsetup-pushd.service: \([0-9.]*\).*/\1/p')
+score=$(run 'systemd-analyze security bsetup-pushd --no-pager' 2>/dev/null | sed -n 's/^→ Overall exposure level for bsetup-pushd.service: \([0-9.]*\).*/\1/p' || true)
 echo "     systemd-analyze security: ${score:-?}"
 check "оценка systemd-analyze security не выше $exposure_max" "test -n '$score' && awk 'BEGIN { exit !($score <= $exposure_max) }'"
-pid=$(run 'systemctl show -p MainPID --value bsetup-pushd')
 
-echo "== перечитывание"
-check "systemctl reload проходит, юнит снова active" 'systemctl reload bsetup-pushd && systemctl is-active bsetup-pushd'
-if eventually 10 'journalctl -u bsetup-pushd --no-pager | grep -q "конфигурация перечитана"' &&
-   eventually 10 'test "$(systemctl show -p ActiveState --value bsetup-pushd)" = active'; then
-  echo "OK   процесс применил перечитывание, юнит вернулся из reloading"
+echo "== перечитывание: новый портал в tenants.d без перезапуска (FR-57)"
+# При двух порталах арендатора запроса определяют hosts или client_id —
+# у каждого, и у default: его Host — адреса проб 127.0.0.1:8010 и :9010.
+pid=$(mainpid) before=$(reloads)
+step "default получил hosts" "echo 'hosts = [\"127.0.0.1:8010\", \"127.0.0.1:9010\"]' >> /etc/bsetup-pushd/tenants.d/default.toml"
+step "tenants.d/portal-b.toml с hosts и client_id" \
+  "umask 027; printf '%s\n' '[[tenant]]' 'id = \"portal-b\"' 'key = \"$key_b\"' 'hosts = [\"portal-b.test\"]' \
+     'client_id = \"portal-b\"' > /etc/bsetup-pushd/tenants.d/portal-b.toml"
+check "systemctl reload проходит" 'systemctl reload bsetup-pushd'
+applied "процесс применил перечитывание: в журнале добавлен portal-b, юнит снова active" "$before" '"added":["portal-b"]'
+same_pid "перечитывание не перезапускало процесс: MainPID прежний" "$pid"
+delivered "portal-b по своему Host: его ключ подписывает, публикация доходит" "$key_b" "$channel_b" '' "-H 'Host: portal-b.test'"
+delivered "portal-b по clientId" "$key_b" "$channel_b" '&clientId=portal-b'
+delivered "default по своему Host — как прежде" "$key" "$channel"
+refused "ключ portal-b подписи default не проходит: арендаторы разделены" "$key_b" "$channel"
+
+echo "== перечитывание: битый файл портала отвергается до сигнала"
+step "битый tenants.d/broken.toml" "printf '%s\n' '[[tenant]]' 'id = \"broken\"' 'key = ' > /etc/bsetup-pushd/tenants.d/broken.toml"
+check "systemctl reload отказывает" '! systemctl reload bsetup-pushd'
+if eventually 5 "$journal | grep -q '^reload: /etc/bsetup-pushd/tenants.d/broken.toml: разбор TOML'"; then
+  ok "журнал называет битый файл"
 else
-  echo "FAIL процесс применил перечитывание, юнит вернулся из reloading"
-  failures=$((failures + 1))
+  fail "журнал называет битый файл"
 fi
-check "перечитывание не перезапускало процесс" "test \"\$(systemctl show -p MainPID --value bsetup-pushd)\" = \"$pid\""
+same_pid "сервис активен, MainPID прежний" "$pid"
+delivered "default работает с прежним набором" "$key" "$channel"
+delivered "portal-b работает с прежним набором" "$key_b" "$channel_b" '&clientId=portal-b'
+step "битый файл убран" 'rm /etc/bsetup-pushd/tenants.d/broken.toml'
 
-echo "== апгрейд без tty, conffile в пакете не менялся"
+echo "== перечитывание: ключ default переменной в /etc/default (ADR-0070)"
+# Окружение работающего процесса снаружи не меняется; новое приносит
+# подкоманда ExecReload, которой systemd читает EnvironmentFile заново.
+before=$(reloads)
+step "/etc/default/bsetup-pushd с BSPUSH_TENANT_DEFAULT_KEY" \
+  "umask 077; echo 'BSPUSH_TENANT_DEFAULT_KEY=$env_key' > /etc/default/bsetup-pushd"
+check "systemctl reload проходит" 'systemctl reload bsetup-pushd'
+applied "процесс применил окружение reload: default изменён, юнит снова active" "$before" '"added":[],"removed":[],"changed":["default"]'
+same_pid "MainPID прежний" "$pid"
+delivered "ключ из переменной подписывает" "$env_key" "$channel"
+refused "ключ из файла подписи больше не проходит — 4010" "$key" "$channel"
+
+echo "== апгрейд без tty: conffile нетронут и в пакете не менялся"
+fresh_starts
+pid=$(mainpid)
 check "dpkg -i новой версии без флагов проходит" "$noninteractive; dpkg -i /new.deb </dev/null"
 check "пакет в состоянии ii" 'dpkg -l bsetup-pushd | grep -q "^ii"'
-check "правка администратора в conffile сохранена" 'grep -q "правка администратора" /etc/bsetup-pushd/config.toml'
-check "рядом нет config.toml.dpkg-dist — вопроса не было" '! test -e /etc/bsetup-pushd/config.toml.dpkg-dist'
-check "сервис активен на новом бинаре" "systemctl is-active bsetup-pushd && test \"\$(systemctl show -p MainPID --value bsetup-pushd)\" != \"$pid\""
+new_pid "сервис активен на новом бинаре" "$pid"
 [ -z "$new_version" ] || check "bsetup-pushd version — $new_version" "test \"\$(bsetup-pushd version)\" = '$new_version'"
+delivered "default — ключом из /etc/default" "$env_key" "$channel"
+delivered "portal-b — ключом файла" "$key_b" "$channel_b" '&clientId=portal-b'
 
-echo "== апгрейд без tty, conffile изменился и в пакете"
-# Пакет с изменённым conffile собирается тут же из нового: распаковать,
-# дописать строку, поднять версию, запечатать — тем же dpkg-deb.
-run 'rm -rf /x && dpkg-deb -R /new.deb /x && echo "# изменение в пакете" >> /x/etc/bsetup-pushd/config.toml &&
-     sed -i "s/^Version: .*/&+conf/" /x/DEBIAN/control && dpkg-deb --build --root-owner-group /x /conf.deb >/dev/null'
-check "без флагов dpkg отказывает на вопросе о conffile" "$noninteractive; ! dpkg -i /conf.deb </dev/null"
-check "с --force-confdef --force-confold проходит" "$noninteractive; dpkg -i --force-confdef --force-confold /conf.deb </dev/null"
+echo "== апгрейд без tty: нетронутый conffile, изменённый пакетом, заменяется молча"
+fresh_starts
+pid=$(mainpid)
+check "dpkg -i без флагов проходит — вопроса нет" "$noninteractive; dpkg -i /conf.deb </dev/null"
+check "пакет в состоянии ii" 'dpkg -l bsetup-pushd | grep -q "^ii"'
+check "config.toml — версия пакета, ни .dpkg-dist, ни .dpkg-old рядом" \
+  'grep -q "изменение в пакете" /etc/bsetup-pushd/config.toml &&
+   ! test -e /etc/bsetup-pushd/config.toml.dpkg-dist && ! test -e /etc/bsetup-pushd/config.toml.dpkg-old'
+new_pid "сервис активен на новом пакете" "$pid"
+
+echo "== апгрейд без tty: conffile правил администратор, и пакет его изменил"
+fresh_starts
+step "правка администратора в config.toml" 'echo "# правка администратора" >> /etc/bsetup-pushd/config.toml'
+pid=$(mainpid)
+check "без флагов dpkg отказывает на вопросе о conffile" "$noninteractive; ! dpkg -i /conf2.deb </dev/null"
+same_pid "работает прежний процесс" "$pid"
+check "с --force-confdef --force-confold проходит" "$noninteractive; dpkg -i --force-confdef --force-confold /conf2.deb </dev/null"
 check "пакет в состоянии ii" 'dpkg -l bsetup-pushd | grep -q "^ii"'
 check "правка администратора сохранена, файл пакета — рядом" \
-  'grep -q "правка администратора" /etc/bsetup-pushd/config.toml && grep -q "изменение в пакете" /etc/bsetup-pushd/config.toml.dpkg-dist'
+  'grep -q "правка администратора" /etc/bsetup-pushd/config.toml && grep -q "ещё изменение в пакете" /etc/bsetup-pushd/config.toml.dpkg-dist'
 check "сервис активен" 'systemctl is-active bsetup-pushd'
 
+echo "== апгрейд: конфигурацию отвергает новый бинарь — работает прежний процесс (ADR-0074)"
+# Отвергает конфигурация, а не версия: бинари обоих пакетов одни и те же.
+# Переменную из /etc/default проверка до перезапуска читает, как юнит, а
+# работающий процесс её не видит.
+fresh_starts
+pid=$(mainpid)
+step "BSPUSH_SERVER_MODE=bogus в /etc/default/bsetup-pushd" 'echo BSPUSH_SERVER_MODE=bogus >> /etc/default/bsetup-pushd'
+check "dpkg -i отказывает" "$noninteractive; ! dpkg -i /next1.deb </dev/null >/tmp/dpkg.out 2>&1"
+check "вывод называет причину и говорит, что работает прежний процесс" \
+  "grep -q 'server.mode = \"bogus\"' /tmp/dpkg.out && grep -q 'работает прежний процесс' /tmp/dpkg.out"
+check "пакет недонастроен (iF)" 'dpkg -l bsetup-pushd | grep -q "^iF"'
+same_pid "сервис активен, MainPID прежний" "$pid"
+check "метки перезапуска нет: перезапуска не было" '! test -e /var/lib/bsetup-pushd/.postinst-restart-pending'
+check "проверка не оставила юнита run-* в failed (--collect)" \
+  'test -z "$(systemctl list-units --state=failed --no-legend --plain "run-*")"'
+delivered "прежний процесс обслуживает" "$env_key" "$channel"
+step "переменная убрана" "sed -i '/^BSPUSH_SERVER_MODE=/d' /etc/default/bsetup-pushd"
+check "dpkg --configure -a проходит" "$noninteractive; dpkg --configure -a </dev/null"
+check "пакет в состоянии ii" 'dpkg -l bsetup-pushd | grep -q "^ii"'
+new_pid "сервис перезапущен на новом пакете" "$pid"
+check "правка администратора сохранена без вопроса: пакет conffile не менял" 'grep -q "правка администратора" /etc/bsetup-pushd/config.toml'
+
+echo "== апгрейд: перезапуск отказывает — отказ виден (ADR-0074)"
+# Environment= дроп-ина проверка до перезапуска не видит (deployment.md
+# §4.2): её конфигурация проходит, а ExecStartPre юнита — нет. Причина
+# отказа сверяется по журналу: отказ по StartLimitBurst выглядел бы так же.
+dropin=/etc/systemd/system/bsetup-pushd.service.d
+bogus="$journal | grep -c 'server.mode = \"bogus\"'"
+fresh_starts
+before=$(run "$bogus" || true)
+step "дроп-ин Environment=BSPUSH_SERVER_MODE=bogus" \
+  "mkdir -p $dropin && printf '%s\n' '[Service]' 'Environment=BSPUSH_SERVER_MODE=bogus' > $dropin/bogus.conf"
+check "dpkg -i отказывает" "$noninteractive; ! dpkg -i /next2.deb </dev/null >/tmp/dpkg.out 2>&1"
+check "вывод: новая версия не запустилась, причина — в журнале" \
+  "grep -q 'не запустилась' /tmp/dpkg.out && grep -q 'journalctl -u bsetup-pushd' /tmp/dpkg.out"
+if eventually 10 "test \"\$($bogus)\" -gt ${before:-0}"; then
+  ok "причина — ExecStartPre отверг server.mode из дроп-ина, а не StartLimitBurst"
+else
+  fail "причина — ExecStartPre отверг server.mode из дроп-ина, а не StartLimitBurst"
+fi
+check "пакет недонастроен (iF), метка перезапуска стоит" \
+  'dpkg -l bsetup-pushd | grep -q "^iF" && test -d /var/lib/bsetup-pushd/.postinst-restart-pending'
+# Restart=always повторяет старт до StartLimitBurst; дроп-ин убирается, когда
+# юнит уже в failed, — иначе автоперезапуск поднял бы его сам, и повтор
+# настройки ничего бы не доказал.
+if eventually 30 'test "$(systemctl show -p ActiveState --value bsetup-pushd)" = failed'; then
+  ok "сервис не работает: автоперезапуски исчерпаны, юнит в failed"
+else
+  fail "сервис не работает: автоперезапуски исчерпаны, юнит в failed"
+fi
+step "дроп-ин убран" "rm -r $dropin && systemctl daemon-reload"
+# Сразу после отказа и без reset-failed со стороны стенда: systemd 257
+# (Debian 13) отверг бы старт как слишком частый — повтор снимает failed сам.
+check "dpkg --configure -a сразу после правки проходит" "$noninteractive; dpkg --configure -a </dev/null"
+check "пакет ii, сервис активен, метка снята" \
+  'dpkg -l bsetup-pushd | grep -q "^ii" && systemctl is-active bsetup-pushd && ! test -e /var/lib/bsetup-pushd/.postinst-restart-pending'
+
+echo "== апгрейд при запрете policy-rc.d (101)"
+fresh_starts
+pid=$(mainpid)
+step "policy-rc.d отвечает 101" "printf '%s\n' '#!/bin/sh' 'exit 101' > /usr/sbin/policy-rc.d && chmod 0755 /usr/sbin/policy-rc.d"
+check "dpkg -i проходит" "$noninteractive; dpkg -i /next3.deb </dev/null >/tmp/dpkg.out 2>&1"
+check "пакет в состоянии ii" 'dpkg -l bsetup-pushd | grep -q "^ii"'
+same_pid "перезапуска не было: работает прежний процесс" "$pid"
+check "вывод говорит о запрете и велит systemctl restart bsetup-pushd" \
+  "grep -q 'policy-rc.d запретил перезапуск' /tmp/dpkg.out && grep -q 'systemctl restart bsetup-pushd' /tmp/dpkg.out"
+step "policy-rc.d убран, сервис перезапущен вручную" \
+  'rm /usr/sbin/policy-rc.d && systemctl reset-failed bsetup-pushd && systemctl restart bsetup-pushd'
+
+echo "== апгрейд отключённого администратором сервиса"
+fresh_starts
+step "systemctl disable --now" 'systemctl disable --now bsetup-pushd'
+check "dpkg -i проходит" "$noninteractive; dpkg -i /next4.deb </dev/null"
+check "пакет ii, юнит по-прежнему отключён и не запущен" \
+  'dpkg -l bsetup-pushd | grep -q "^ii" && test "$(systemctl is-enabled bsetup-pushd)" = disabled && ! systemctl is-active bsetup-pushd'
+check "администратор включает и запускает сервис" 'systemctl enable --now bsetup-pushd'
+
 echo "== остановка"
+fresh_starts
+pid=$(mainpid)
 check "systemctl stop укладывается в TimeoutStopSec и завершается штатно" \
   'systemctl stop bsetup-pushd && test "$(systemctl show -p Result --value bsetup-pushd)" = success'
-check "журнал заканчивается записью «остановка завершена»" 'journalctl -u bsetup-pushd --no-pager | grep -q "остановка завершена"'
-run 'systemctl start bsetup-pushd'
+# Запись того процесса, что остановлен: «остановка завершена» в журнале есть
+# от каждого прежнего перезапуска.
+check "последняя запись остановленного процесса — «остановка завершена»" \
+  "test -n '$pid' && test '$pid' != 0 &&
+   journalctl _PID=$pid -o cat --no-pager | grep '^{' | tail -1 | grep -q 'остановка завершена'"
+step "сервис запущен снова" 'systemctl start bsetup-pushd'
 
 echo "== удаление и повторная установка"
 quiet "dpkg -r включённого сервиса проходит без предупреждений" 'dpkg -r bsetup-pushd </dev/null'
 check "сервис остановлен и замаскирован (deb-systemd-helper mask)" \
   '! systemctl is-active bsetup-pushd && test "$(systemctl is-enabled bsetup-pushd 2>/dev/null)" = masked'
-check "данные, конфигурация и портал остались" \
-  'test -f /var/lib/bsetup-pushd/store.db && test -f /etc/bsetup-pushd/config.toml && test -f /etc/bsetup-pushd/tenants.d/default.toml'
+check "данные, конфигурация и порталы остались" \
+  'test -f /var/lib/bsetup-pushd/store.db && test -f /etc/bsetup-pushd/config.toml &&
+   test -f /etc/bsetup-pushd/tenants.d/default.toml && test -f /etc/bsetup-pushd/tenants.d/portal-b.toml'
 # Повторно ставится тот же пакет, что сняли: его conffile совпадает с
-# оставшимся, и вопроса нет.
-check "повторная установка того же пакета проходит" "$noninteractive; dpkg -i /conf.deb </dev/null"
+# записанным у dpkg, и правка администратора остаётся без вопроса.
+check "повторная установка того же пакета проходит" "$noninteractive; dpkg -i /next4.deb </dev/null"
 check "автозапуск возвращается: администратор его не снимал (dh_installsystemd)" 'systemctl is-enabled bsetup-pushd'
 check "сервис снова запущен: повторная установка — с нуля, а не try-restart (ADR-0073)" 'systemctl is-active bsetup-pushd'
 check "ключ портала администратора не тронут" "grep -qx 'key = \"$key\"' /etc/bsetup-pushd/tenants.d/default.toml"
+delivered "порталы работают: default — ключом из /etc/default" "$env_key" "$channel"
 
 echo "== purge"
 quiet "dpkg -P проходит без предупреждений" 'dpkg -P bsetup-pushd </dev/null'
@@ -210,15 +422,27 @@ check "данные, журналы, конфигурация, фрагмент�
 check "состояние юнита снято: ни ссылок, ни маски, ни записи deb-systemd-helper" \
   '! test -L /etc/systemd/system/multi-user.target.wants/bsetup-pushd.service && ! test -L /etc/systemd/system/bsetup-pushd.service &&
    ! test -e /var/lib/systemd/deb-systemd-helper-enabled/bsetup-pushd.service.dsh-also'
+check "/etc/default/bsetup-pushd администратора вычистка не трогает" 'test -s /etc/default/bsetup-pushd'
 check "учётная запись сохранена намеренно" 'id bsetup-pushd'
+step "администратор убрал свой /etc/default/bsetup-pushd" 'rm /etc/default/bsetup-pushd'
 
 echo "== установка поверх оставшейся группы без пользователя"
-run 'userdel bsetup-pushd 2>/dev/null; getent group bsetup-pushd >/dev/null || groupadd --system bsetup-pushd'
+step "пользователь удалён, группа осталась" 'userdel bsetup-pushd 2>/dev/null; getent group bsetup-pushd >/dev/null || groupadd --system bsetup-pushd'
 check "dpkg -i проходит" "$noninteractive; dpkg -i /old.deb </dev/null"
 check "пакет в состоянии ii" 'dpkg -l bsetup-pushd | grep -q "^ii"'
 check "пользователь заведён в оставшуюся группу" 'test "$(id -gn bsetup-pushd)" = bsetup-pushd'
 check "после вычистки установка — первая: новый портал, сервис запущен" \
   'grep -Eq "^key = \"[0-9a-f]{64}\"$" /etc/bsetup-pushd/tenants.d/default.toml && systemctl is-active bsetup-pushd'
+
+echo "== purge с файлами администратора в /etc/bsetup-pushd"
+# Пару TLS deployment.md §8.4 советует держать в /etc/bsetup-pushd/tls/.
+# Вычистка снимает своё, каталог остаётся с файлами администратора; о
+# непустом каталоге dpkg предупреждает сам, поэтому здесь не quiet.
+step "пара TLS администратора в tls/" 'mkdir -p /etc/bsetup-pushd/tls && echo cert > /etc/bsetup-pushd/tls/fullchain.pem'
+check "dpkg -P проходит" 'dpkg -P bsetup-pushd </dev/null'
+check "conffile, фрагменты и порталы удалены, пара TLS — на месте" \
+  '! test -e /etc/bsetup-pushd/config.toml && ! test -e /etc/bsetup-pushd/conf.d && ! test -e /etc/bsetup-pushd/tenants.d &&
+   test -s /etc/bsetup-pushd/tls/fullchain.pem'
 
 echo "== итог $codename: $failures проверок не прошло"
 [ "$failures" -eq 0 ]

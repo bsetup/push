@@ -74,11 +74,12 @@ type client struct {
 	channel string // CHANNEL_ID: приватный и общий, каждый с подписью, через «/»
 	log     *clientLog
 
-	http    *http.Client
-	attempt int    // connectionAttempt
-	mid     string // session.mid
-	restart bool   // SERVER_RESTART: reconnect(…, 15)
-	stopped chan struct{}
+	http      *http.Client
+	attempt   int     // connectionAttempt
+	mid       string  // session.mid
+	restart   bool    // SERVER_RESTART: reconnect(…, 15)
+	reloadWin *window // окно перечитывания: обрыв в нём — дефект; nil — окна нет
+	stopped   chan struct{}
 }
 
 // path — getConnectionPathByType (connector.js:409-463): CHANNEL_ID, binaryMode,
@@ -138,6 +139,9 @@ func (c *client) handle(events []incoming) {
 			continue
 		}
 		c.log.delivered(e.mid, body.Params["id"])
+		if c.reloadWin != nil && c.reloadWin.active() {
+			c.log.reloadDelivered()
+		}
 	}
 }
 
@@ -159,6 +163,15 @@ func (c *client) run(stop <-chan struct{}) {
 		if errors.Is(err, errFatal) {
 			c.log.fatal(err)
 			return
+		}
+		// Соединение кончилось не по остановке клиента: в окне перечитывания
+		// это обрыв — перечитывание соединений не трогает (ADR-0070).
+		select {
+		case <-stop:
+		default:
+			if c.reloadWin != nil && c.reloadWin.active() {
+				c.log.dropped()
+			}
 		}
 		wait := delay(c.attempt)
 		if c.restart {

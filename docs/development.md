@@ -28,7 +28,8 @@ ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 ```
 
 Сверх того `python3` (только стандартная библиотека) нужен `make mutate` и `make audit` — в него
-входит `make mutate/check`; `make ci-local` и стендам `test/acceptance/` — Docker.
+входит `make mutate/check` — и `make test/image`: таблицу арендаторов SQLite для образа он заводит
+модулем `sqlite3`; `make ci-local` и стендам `test/acceptance/` — Docker.
 
 Первый запуск `make lint` или `make proto` один раз тянет модуль инструмента в `GOMODCACHE` — для
 этого нужна сеть; `make lint` (и `make audit` через него) ходит в сеть и дальше: `config verify`
@@ -151,12 +152,12 @@ Makefile через `awk`).
 | `make ci-local` | `bash scripts/ci-local.sh` — job'ы CI на этой машине, сервисы — временными контейнерами (§11) |
 | `make proto` | `buf generate` через `go run` — кодогенерация из `api/proto`, `protoc` в системе не нужен (§7) |
 | `make package/deb` | пакеты `.deb` для Debian 12 и 13, обе архитектуры, в `dist/` из бинарей `build/linux`; версия пакета выводится из `VERSION` (§10) |
-| `make test/deb` | жизненный цикл пакета под systemd без сети на Debian 12 и 13 (`test/acceptance/deb-lifecycle.sh`): два пакета архитектуры этой машины — кандидат `0.0.1-rc.1` и выпуск `0.0.1`, — установка, после которой сервис работает и ключ `tenants.d/default.toml` подписывает подписку, портал без ключа и `StartLimitBurst`, песочница и пробы `/healthz`, `/readyz`, `/metrics`, апгрейд с неизменным и изменённым conffile, удаление с маской юнита и повторная установка, которая снова запускает сервис, purge с состоянием юнита, установка поверх оставшейся группы (§10) |
-| `make test/acceptance` | стенд приёмки выпуска (`test/acceptance/stand/run.sh`): машина bitrix-env без живого портала — пакеты `ACCEPT_OLD` (`0.0.1-rc.1`) и `ACCEPT_NEW` (`0.0.1`) Debian 12 архитектуры этой машины, сервис под systemd по `deployment.md` §7 — ключ в `tenants.d/default.toml`, копия фрагмента bitrix-env на `WS_HOST` сети стенда, nginx роли push-server с upstream'ами на hostname, векторы `smoke.py` и `binary_mode.py`, обходы, мобильные порты, формы хита PHP, клиенты pull.js под трафиком, мягкая остановка и апгрейд пакета под ним (§11) |
+| `make test/deb` | жизненный цикл пакета под systemd без сети на Debian 12 и 13 (`test/acceptance/deb-lifecycle.sh`): два пакета архитектуры этой машины — кандидат `0.0.1-rc.1` и выпуск `0.0.1` — и пакеты апгрейдов, пересобранные из выпуска в контейнере; установка, портал без ключа, песочница, перечитывание, апгрейды без tty — с вопросом о conffile и без, с отвергнутой конфигурацией, отказом перезапуска, запретом `policy-rc.d` и отключённым юнитом, — удаление, purge, установка поверх оставшейся группы (§10) |
+| `make test/acceptance` | стенд приёмки выпуска (`test/acceptance/stand/run.sh`): машина bitrix-env без живого портала — пакеты `ACCEPT_OLD` (`0.0.1-rc.1`) и `ACCEPT_NEW` (`0.0.1`) Debian 12 архитектуры этой машины, сервис под systemd по `deployment.md` §7 — ключ в `tenants.d/default.toml`, копия фрагмента bitrix-env на `WS_HOST` сети стенда, nginx роли push-server с upstream'ами на hostname, векторы `smoke.py` и `binary_mode.py`, обходы, мобильные порты, формы хита PHP, клиенты pull.js под трафиком, под ним — `systemctl reload` без обрывов подписки, мягкая остановка и апгрейд пакета (§10, §11) |
 | `make lint/deb` | `package/deb`, затем `lintian --fail-on error,warning --pedantic` по пакетам текущей `VERSION` во временном контейнере без сети (`test/acceptance/lintian.sh`): замечание сверх подавленных файлом пакета — отказ (`deployment.md` §4.2) |
 | `make package/docker` | образ `$(IMAGE)` (по умолчанию `bsetup-pushd:local`) платформы этой машины из `build/package/Dockerfile` (`docker buildx build --load`): `VERSION`, `REVISION`, `CREATED` и `SOURCE_DATE_EPOCH` — аргументами сборки, без аттестаций buildx |
 | `make package/oci` | тот же образ под `linux/amd64` и `linux/arm64` одним архивом OCI `dist/bsetup-pushd-<версия>-oci.tar` (`--output type=oci,rewrite-timestamp=true`, имя `$(IMAGE_NAME):<версия>`): кросс-компиляция без эмуляции; архив одного коммита воспроизводим на холодном кеше сборки — `make release` собирает с `DOCKER_BUILD_FLAGS=--no-cache` ([ADR-0047](adr/0047-release-from-tag.md)) |
-| `make test/image` | `bash test/acceptance/image.sh $(IMAGE) $(VERSION)` — версия, метки, пользователь, `STOPSIGNAL`, отсутствие `VOLUME`, лицензии в образе, `/healthz` и `/readyz` снаружи, публикация на `9010` снаружи контейнера, мягкая остановка с кодом 0 (нужен Docker) |
+| `make test/image` | `bash test/acceptance/image.sh $(IMAGE) $(VERSION)` — версия, метки, пользователь, `STOPSIGNAL`, отсутствие `VOLUME`, лицензии и раскладка в образе, отказ без ключа портала, ключ переменной и из смонтированного файла, `docker kill -s HUP`, арендаторы из таблицы SQLite, `/healthz` и `/readyz` снаружи, публикация на `9010` снаружи контейнера, мягкая остановка с кодом 0 (§10; нужны Docker и `python3` с модулем `sqlite3`; образ цель не собирает — сперва `make package/docker`) |
 | `make scan/image` | trivy (образ по digest, в контейнере) по образу `$(IMAGE)` в Docker: HIGH и CRITICAL с исправлением — отказ; кеш базы — `.cache/trivy` (нужна сеть) |
 | `make scan/oci` | то же по каждой платформе архива `$(OCI_ARCHIVE)`: макет OCI платформы готовит `go run ./scripts/oci layout` — trivy из многоплатформенного макета берёт первую платформу и `--platform` не слушает |
 | `make scan/base`, `make scan/oci/base` | trivy по пакетам базы образа (`--pkg-types os`) **без порога по степени**: исправленная уязвимость любой степени — отказ. У DSA бывает степень UNKNOWN (DSA-6572-1, корни `ca-certificates`), и порог HIGH/CRITICAL её не видит; ночной прогон — образ, выпуск — архив (§11) |
@@ -791,11 +792,21 @@ Docker и сети. Тесты живут в том же каталоге пак
 | `workflows_test.go` | workflow CI: `persist-credentials: false` у каждого checkout, образы сервисов по digest и в `dependencies.md`, ночной скан пакетов базы образа без порога по степени, в выпуске — то же по архиву, порядок выкладки «черновик → образ версии → публикация → latest» |
 | `cmd/bsetup-pushd/packaging_test.go` | командная строка `ExecStartPre` — настоящая подкоманда CLI на раскладке пакета, а образ без ключа портала и пакет без файлов порталов отвергаются (ADR-0006, ADR-0073) |
 
-**Чего тесты не заменяют.** Установка пакета, `systemctl`, апгрейд и `purge` проверяются прогоном
-на живых Debian 12 и 13 — `make test/deb` (`test/acceptance/deb-lifecycle.sh`): контейнер с
-systemd и `--network none` — половина проверки, NFR-28 требует установки без сети. Образ —
-запуском (`make test/image`) и trivy (`make scan/image`, `make scan/oci`). `lintian` —
-`make lint/deb`. Все они — job'ы `deb` и `image` CI (§11) и повторяются `scripts/ci-local.sh`.
+**Чего тесты не заменяют.** Установку пакета, `systemctl`, перечитывание, апгрейд и `purge`
+проверяет живой systemd на Debian 12 и 13, образ — запуск, конфиги nginx и compose — сами nginx и
+Docker Compose. Это цели в контейнерах; каждая проверка в них печатает `OK` или `FAIL`, прогон
+кончается числом `FAIL`, любой `FAIL` — ненулевой код выхода. Уязвимости образа — trivy
+(`make scan/image`, `make scan/oci`). Цели — job'ы CI (§11) и повторяются `scripts/ci-local.sh`.
+
+| Цель | Что проверяет |
+|---|---|
+| `make test/deb` | `test/acceptance/deb-lifecycle.sh` под systemd с `--network none` — половина проверки, NFR-28 требует установки без сети; в образе стенда нет `procps`: `kill` и `ps` ни скриптам пакета, ни юниту не нужны. **Установка:** сервис включён и запущен, `tenants.d/default.toml` — `0640 root:bsetup-pushd` с ключом в 64 знака hex, `conf.d` и `tenants.d` — `2750`, `/etc/default/bsetup-pushd` нет, `/readyz` отвечает, ключ портала подписывает подписку; портал без ключа упирается в `StartLimitBurst`; песочница — `systemd-analyze security` и пробы. **Перечитывание** (`systemctl reload`, `MainPID` прежний): новый файл в `tenants.d` — портал с `hosts` и `client_id` разрешается по `Host` и `clientId`; битый файл — `reload` отказывает, прежний набор обслуживает; `BSPUSH_TENANT_DEFAULT_KEY` в созданном `/etc/default/bsetup-pushd` — подписывает новый ключ, прежний получает `4010`. **Апгрейды без tty** — на пакетах, пересобранных из нового с другой версией: нетронутый conffile, изменённый пакетом, заменяется молча; conffile, правленный администратором и изменённый пакетом, — вопрос dpkg без флагов, `--force-confold` правку сохраняет; конфигурацию отвергает новый бинарь (переменная в `/etc/default`) — dpkg отказывает, пакет `iF`, работает прежний процесс, `dpkg --configure -a` после правки перезапускает; перезапуск отказывает (`Environment=` дроп-ина, которого проверка не видит) — отказ dpkg и метка перезапуска, `--configure -a` сразу после правки поднимает сервис; `policy-rc.d` с кодом 101 — апгрейд проходит без перезапуска, вывод велит `systemctl restart`; отключённый администратором юнит остаётся отключённым. **Удаление** маскирует юнит, повторная установка запускает сервис; **purge** снимает `/etc/bsetup-pushd` и состояние юнита, а `/etc/default/bsetup-pushd` и файлы администратора в `/etc/bsetup-pushd/tls/` оставляет; установка поверх оставшейся группы |
+| `make lint/deb` | lintian `--pedantic` по четырём пакетам `VERSION`: замечание сверх подавленных — отказ |
+| `make test/image` | `test/acceptance/image.sh`: версия, метки, пользователь `65532`, `STOPSIGNAL`, лицензии, пустой `conf.d` и портал `default` без ключа; без ключа контейнер не стартует, и отказ называет `tenants.d/default.toml` и обе переменные ключа; смонтированный конфиг образ не трогает; `BSPUSH_TENANT_DEFAULT_KEY_FILE` из смонтированного каталога секрета — старт и подпись, `docker kill -s HUP` перечитывает файл ключа без перезапуска — новый ключ подписывает, прежний получает `4010`; `BSPUSH_TENANTS_SOURCE=sql` с таблицей SQLite — старт без ключа файла и подпись ключом строки; с `BSPUSH_TENANT_DEFAULT_KEY` — пробы, публикация снаружи, подпись, мягкая остановка |
+| `make test/acceptance` | стенд bitrix-env (`test/acceptance/stand/`, раздел Б `test/acceptance/CHECKLIST.md`): пакет по `deployment.md` §7, nginx роли, векторы оригинала, обходы, формы хита PHP; клиенты pull.js под трафиком — `systemctl reload` без единого обрыва подписки и с доставкой в окне перечитывания, мягкая остановка и апгрейд пакета без потерь (§11) |
+| `make test/nginx` | nginx `deployment.md` §5 и конфиг роли bitrix-env перед раскладкой пакета — у bitrix-env с фрагментом `conf.d/bitrix-env.toml`: `nginx -t`, граница доверия, обходы, клиенты |
+| `make test/compose` | оба файла compose `deployment.md` §3: `config`, отказ без ключа, `up`, пробы, публикация и доставка докачкой и живьём |
+| `make test/quickstart` | быстрый старт README так, как написан, — на хосте, без Docker |
 
 **Выпуск** — `make release` (`scripts/release.sh`) на теге `vX.Y.Z[-пре]` и чистом дереве:
 
@@ -982,15 +993,19 @@ pull.js — харнесс `test/acceptance/bitrix` (тег `harness`, стат�
 `getOnlineChannels`; `bitrix traffic` — 24 клиента (long-polling и WebSocket, текст и `binaryMode`,
 домен портала, 8893, 8894 с TLS) с курсором `session.mid`, переподключением через 15 с по
 `SERVER_RESTART` и задержками `getConnectionAttemptDelay`, издатели — формы хита PHP; под этим
-трафиком — `systemctl stop`/`start` и `dpkg -i` пакета `ACCEPT_NEW`. Итог — принятое (`200`) дошло до
-каждого адресата, `mid` не шёл назад, повторов нет, каждый подписчик WebSocket увидел `SERVER_RESTART`
-каждого перезапуска. Харнесс проверен и против старого кода: на коммите `21710d0` он показывает
+трафиком — `systemctl reload`, `systemctl stop`/`start` и `dpkg -i` пакета `ACCEPT_NEW`. Итог —
+принятое (`200`) дошло до каждого адресата, `mid` не шёл назад, повторов нет, каждый подписчик
+WebSocket увидел `SERVER_RESTART` каждого перезапуска, а в окне перечитывания (файл
+`/tmp/traffic.reload` клиента, флаг `-reload` харнесса) доставка шла и ни одна подписка не
+оборвалась. Харнесс проверен и против старого кода: на коммите `21710d0` он показывает
 потери long-polling и отказы хита [100+50] — дефекты, исправленные после этого коммита.
 
 Job'ы **deb** и **image** сервисов тоже не объявляют: контейнеры поднимают сами цели —
 `${BSPUSH_CI_PREFIX:-bspush-ci}-lintian` и `-trivy` (оба с `--rm`), `-deb-seal-<pid>` у
-запечатывания пакета, `${BSPUSH_CI_PREFIX:-bspush-acceptance}-deb` у жизненного цикла и `-image`
-у проверки образа; харнессы удаляют их вместе с томами в `trap` при любом исходе. Шаг
+запечатывания пакета, `${BSPUSH_CI_PREFIX:-bspush-acceptance}-deb` у жизненного цикла и `-image*`
+у проверки образа; харнессы удаляют их вместе с томами в `trap` при любом исходе. Каталог секрета
+проверки образа — временный в `.cache/` репозитория: временный каталог macOS Docker Desktop не
+монтирует. Шаг
 `setup-buildx-action` локально пропускается вместе с остальными `uses:`: Docker Desktop с
 хранилищем образов containerd экспортирует OCI нескольких платформ и штатным builder'ом. Образы
 стендов (`bspush-systemd:debian12`, `bspush-systemd:debian13`, `bspush-lintian:debian13`)

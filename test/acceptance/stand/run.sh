@@ -20,8 +20,9 @@
 #   4. обходы «..» к доверенной публикации, мобильные порты;
 #   5. формы хита PHP (харнесс test/acceptance/bitrix php);
 #   6. клиенты pull.js под непрерывными публикациями PHP-формой (bitrix
-#      traffic), и под этим трафиком — мягкая остановка и старт, затем апгрейд
-#      пакета до new: ни одно принятое сообщение не потеряно, mid не идёт назад.
+#      traffic), и под этим трафиком — systemctl reload без переподключений,
+#      мягкая остановка и старт, затем апгрейд пакета до new: ни одно принятое
+#      сообщение не потеряно, mid не идёт назад.
 #
 # Векторы: vectors/smoke.py sha256 9035f3a8…66b6cd, vectors/binary_mode.py
 # f6eaf934…4d8b98 — копии скриптов стенда оригинала;
@@ -90,7 +91,7 @@ check "сервис включён и запущен установкой (ADR-0
 check "портал default создан установкой со случайным ключом" push \
   'grep -Eq "^key = \"[0-9a-f]{64}\"$" /etc/bsetup-pushd/tenants.d/default.toml'
 ws_host=$(on push 'hostname -I' | awk '{print $1}')
-case "$ws_host" in 127.*|"") fail "WS_HOST стенда — не loopback: «$ws_host»" ;; *) ok "WS_HOST стенда — адрес сети стенда $ws_host" ;; esac
+case "$ws_host" in 127.*|"") fail "WS_HOST стенда — не loopback: «${ws_host}»" ;; *) ok "WS_HOST стенда — адрес сети стенда $ws_host" ;; esac
 # §7, шаг 3: ключ портала — SECURITY_KEY оригинала — в tenants.d/default.toml
 # вместо созданного; копия образца фрагмента — в conf.d, в копии 127.0.0.1
 # слушателей заменён на WS_HOST и WS_HOST дописан в доверенные прокси.
@@ -157,7 +158,7 @@ mobile
 echo "== формы хита PHP: [100+50], [60+60], текстовый путь, channelStats"
 if on client "/opt/bitrix php -key $key"; then ok "формы хита PHP доставлены каждому получателю"; else fail "формы хита PHP"; fi
 
-echo "== трафик pull.js и PHP: мягкая остановка и апгрейд пакета под ним"
+echo "== трафик pull.js и PHP: перечитывание, мягкая остановка и апгрейд пакета под ним"
 traffic
 check "последняя запись «процесс запущен» в журнале — версия $new_version" push \
   "$started | tail -1 | grep -qF '\"version\":\"$new_version\"'"

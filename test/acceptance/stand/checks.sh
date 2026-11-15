@@ -68,8 +68,32 @@ mobile() {
   expect "GET :8894/bitrix/pub/ (TLS)" 403 "$(call GET https://nginx:8894/bitrix/pub/)"
 }
 
-# traffic — клиенты pull.js под публикациями PHP-формой; под ними — мягкая
-# остановка с паузой и стартом, затем апгрейд пакета (try-restart postinst).
+# reload — systemctl reload под трафиком (ADR-0070): портал default получает
+# name, процесс применяет набор без перезапуска. Окно перечитывания
+# отмечается файлом /tmp/traffic.reload в клиенте: пока он есть (и три секунды
+# после), обрыв подписки — дефект, а окна перезапуска нет — недоступность
+# сервера для издателя тоже дефект. Итог окна — в отчёте трафика.
+reload() {
+  local pid before last="journalctl -u bsetup-pushd -o cat --no-pager | grep '\"msg\":\"конфигурация перечитана\"'"
+  pid=$(on push 'systemctl show -p MainPID --value bsetup-pushd')
+  before=$(on push "$last | wc -l")
+  on client 'touch /tmp/traffic.reload'
+  on push "sed -i 's/^id = \"default\"$/&\\nname = \"портал стенда\"/' /etc/bsetup-pushd/tenants.d/default.toml"
+  check "systemctl reload под трафиком" push 'systemctl reload bsetup-pushd'
+  if eventually 10 push "test \"\$($last | wc -l)\" -gt $before && $last | tail -1 | grep -qF '\"changed\":[\"default\"]'"; then
+    ok "процесс применил перечитывание: портал default изменён"
+  else
+    fail "процесс применил перечитывание: портал default изменён"
+  fi
+  check "перечитывание не перезапускало процесс: MainPID прежний" push \
+    "systemctl is-active bsetup-pushd && test \"\$(systemctl show -p MainPID --value bsetup-pushd)\" = '$pid'"
+  sleep 10
+  on client 'rm -f /tmp/traffic.reload'
+}
+
+# traffic — клиенты pull.js под публикациями PHP-формой; под ними —
+# перечитывание без переподключений, мягкая остановка с паузой и стартом,
+# затем апгрейд пакета (try-restart postinst).
 # Окно перезапуска отмечается файлом /tmp/traffic.window в клиенте: только в
 # нём (и три секунды после) недоступность сервера законна; отказ 4xx на хит
 # портала — отказ прогона в любой момент. Окно закрывается не по /readyz:
@@ -107,6 +131,8 @@ traffic() {
   fi
   ok "клиенты pull.js подписаны: LP и WS, текст и binaryMode; домен портала, 8893, 8894 с TLS"
   sleep 20
+  reload
+  sleep 10
 
   t0=$SECONDS
   on client 'touch /tmp/traffic.window'
@@ -134,6 +160,8 @@ traffic() {
   on client 'touch /tmp/traffic.stop'
   eventually 300 client 'test -f /tmp/traffic.code' || fail "трафик не завершился за 5 минут"
   on client 'cat /tmp/traffic.log' || true
+  check "перечитывание под трафиком: доставка шла, ни одна подписка не оборвалась" client \
+    "grep -Eq '^     окно перечитывания: доставлено [1-9][0-9]*, обрывов подписки 0$' /tmp/traffic.log"
   check "трафик: принятое дошло до всех, 0 инверсий, 0 повторов, отказов 4xx и недоступности вне окон нет, SERVER_RESTART каждого перезапуска у каждого WebSocket" client \
     'test "$(cat /tmp/traffic.code)" = 0'
 }

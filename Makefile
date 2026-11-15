@@ -224,7 +224,8 @@ lint/deb: package/deb ## lintian по пакетам VERSION (нужен Docker)
 
 # Жизненный цикл пакета: два пакета архитектуры этой машины — кандидат и
 # выпуск одной версии, чтобы апгрейд заодно доказывал «~» в версии dpkg, — и
-# харнесс под systemd на каждом дистрибутиве.
+# харнесс под systemd на каждом дистрибутиве; пакеты прочих апгрейдов он
+# пересобирает из выпуска сам (docs/development.md §10).
 DEB_TEST_ARCH ?= $(shell go env GOARCH)
 DEB_TEST_OLD  := 0.0.1-rc.1
 DEB_TEST_NEW  := 0.0.1
@@ -242,15 +243,15 @@ test/deb: ## жизненный цикл .deb под systemd без сети н�
 
 # Стенд приёмки выпуска: машина bitrix-env без живого портала — nginx роли
 # push-server, пакет под systemd с фрагментом bitrix-env, издатель PHP-формой и
-# клиенты pull.js; под трафиком — мягкая остановка и апгрейд ACCEPT_OLD →
-# ACCEPT_NEW. Пакеты — Debian 12, архитектура этой машины, из рабочего дерева;
-# кандидат выпуска гоняется теми же скриптами на пакетах его тега
-# (test/acceptance/CHECKLIST.md).
+# клиенты pull.js; под трафиком — перечитывание без обрывов подписки, мягкая
+# остановка и апгрейд ACCEPT_OLD → ACCEPT_NEW. Пакеты — Debian 12, архитектура
+# этой машины, из рабочего дерева; кандидат выпуска гоняется теми же скриптами
+# на пакетах его тега (test/acceptance/CHECKLIST.md).
 ACCEPT_OLD ?= 0.0.1-rc.1
 ACCEPT_NEW ?= 0.0.1
 
 .PHONY: test/acceptance
-test/acceptance: ## стенд bitrix-env: nginx роли, .deb под systemd, PHP-форма, клиенты pull.js, остановка и апгрейд под трафиком (нужен Docker)
+test/acceptance: ## стенд bitrix-env: nginx роли, .deb под systemd, PHP-форма, клиенты pull.js, перечитывание, остановка и апгрейд под трафиком (нужен Docker)
 	@$(MAKE) --no-print-directory package/deb VERSION=$(ACCEPT_OLD) DIST=$(DIST)/acceptance/old ARCHS=$(DEB_TEST_ARCH) DEB_DISTS=bookworm
 	@$(MAKE) --no-print-directory package/deb VERSION=$(ACCEPT_NEW) DIST=$(DIST)/acceptance/new ARCHS=$(DEB_TEST_ARCH) DEB_DISTS=bookworm
 	bash test/acceptance/stand/run.sh \
@@ -288,7 +289,7 @@ package/oci: ## образ linux/amd64 и linux/arm64 одним архивом 
 	  --output type=oci,dest=$(OCI_ARCHIVE),name=$(IMAGE_NAME):$(VERSION),rewrite-timestamp=true .
 
 .PHONY: test/image
-test/image: ## образ $(IMAGE): version, метки, лицензии, /healthz, публикация снаружи, остановка (нужен Docker)
+test/image: ## образ $(IMAGE): version, метки, лицензии, отказ без ключа, ключ переменной, файлом и из таблицы, docker kill -s HUP, пробы, публикация снаружи, остановка (нужен Docker и python3; образ — make package/docker)
 	bash test/acceptance/image.sh $(IMAGE) $(VERSION)
 
 # trivy — образом по digest, только в контейнере; кеш базы уязвимостей — в
