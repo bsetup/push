@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -14,7 +13,8 @@ import (
 // валидатора и ошибку, если конфигурация неработоспособна. Из файловой
 // системы читаются только файлы TLS, названные конфигурацией: нечитаемый
 // сертификат — неработоспособная конфигурация, и узнать об этом обязан уже
-// config (FR-49), а не первый старт serve.
+// config (FR-49), а не первый старт serve. Фрагментов include Parse не
+// читает и такое содержимое отвергает: их читает LoadFS.
 //
 // Порядок наложения слоёв (docs/configuration.md §6): умолчания схемы →
 // умолчания пресета режима → значения файла → переменные окружения. Лимиты
@@ -30,13 +30,18 @@ func Parse(src []byte, getenv func(string) (string, bool)) (Config, []string, er
 
 // assemble — Parse без обнуления результата: при отказе валидатора или
 // значения переменной окружения возвращает и то, что успело собраться.
-// Собранное нужно Load, чтобы предупредить о неизвестных переменных и вместе с
-// отказом. Не собирается ничего только при отказе разбора файла — такой отказ
+// Собранное нужно LoadFS, чтобы предупредить о неизвестных переменных и вместе
+// с отказом. Не собирается ничего только при отказе разбора файла — такой отказ
 // помечен типом unassembled.
 func assemble(src []byte, getenv func(string) (string, bool)) (cfg Config, warnings []string, err error) {
 	cfg, own, err := decode(src)
 	if err != nil {
 		return Config{}, nil, &unassembled{err}
+	}
+	// До assemble include доходит только из Parse: LoadFS вынимает его из
+	// слитого содержимого, прочитав фрагменты.
+	if own.md.IsDefined("include") {
+		return Config{}, nil, &unassembled{errIncludeWithoutFiles}
 	}
 
 	// Слушатели по умолчанию подставляются до окружения: иначе
@@ -64,39 +69,19 @@ func assemble(src []byte, getenv func(string) (string, bool)) (cfg Config, warni
 	return cfg, warnings, err
 }
 
+// errIncludeWithoutFiles — include в содержимом, разобранном без файловой
+// системы: фрагменты читать неоткуда, а молча пропущенный include оставил бы
+// конфигурацию без них.
+var errIncludeWithoutFiles = errors.New(
+	"include: фрагменты читает только загрузка файла конфигурации, а разбор содержимого их не видит")
+
 // unassembled — отказ, при котором конфигурация не собрана вовсе: файл не
-// разобран как TOML или в нём неизвестные ключи.
+// разобран как TOML, в нём неизвестные ключи или include, которого не
+// прочитать.
 type unassembled struct{ err error }
 
 func (u *unassembled) Error() string { return u.err.Error() }
 func (u *unassembled) Unwrap() error { return u.err }
-
-// Load читает файл по пути и разбирает его с окружением процесса. Кроме
-// предупреждений валидатора возвращает и предупреждения о переменных BSPUSH_,
-// которые не соответствуют ни одному ключу: опечатка в имени переменной иначе
-// молча не действовала бы. Они приходят и вместе с отказом: ключ
-// арендатора под опечаткой даёт отказ «ключ подписи пуст», и причина видна
-// только из них.
-// Файл, не разобранный как TOML, своих слушателей и арендаторов не знает —
-// сверять переменные тогда не с чем.
-func Load(path string) (Config, []string, error) {
-	// Путь приходит из флага -config, то есть от оператора, запускающего
-	// демон: прочитать названный им файл — это и есть назначение функции,
-	// ограничивать выбор каталога здесь нечем и незачем.
-	src, err := os.ReadFile(path) //nolint:gosec // G304: путь задаёт оператор через -config
-	if err != nil {
-		return Config{}, nil, fmt.Errorf("чтение конфигурации: %w", err)
-	}
-	cfg, warnings, err := assemble(src, os.LookupEnv)
-	var broken *unassembled
-	if !errors.As(err, &broken) {
-		warnings = append(warnings, unknownEnv(cfg, os.Environ())...)
-	}
-	if err != nil {
-		return Config{}, warnings, err
-	}
-	return cfg, warnings, nil
-}
 
 // applyModePreset подставляет драйверы по режиму — но только тем трём ключам,
 // которые не заданы ни в файле, ни в окружении. Точечно заданный драйвер

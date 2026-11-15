@@ -200,7 +200,7 @@ type Presence interface {
 ```
 cmd/bsetup-pushd/     подкоманды serve | inspect | config | version
 internal/app/         DI-корень: таблицы фабрик драйверов, лайфсайкл, сигналы, graceful shutdown
-internal/config/      TOML + env-override, пресеты режимов, валидация
+internal/config/      TOML основного файла и фрагментов, env-override, пресеты режимов, валидация
 internal/version/     версия из ldflags
 internal/channel/     Ref, разбор CHANNEL_ID, Verifier, пять схем HMAC
 internal/tenant/      арендаторы, KeyResolver, источники (конфиг, БД)

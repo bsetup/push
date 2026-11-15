@@ -1,4 +1,5 @@
-// Package config разбирает конфигурацию bsetup-pushd: TOML-файл, поверх него
+// Package config разбирает конфигурацию bsetup-pushd: основной TOML-файл и
+// фрагменты его include, слитые в одну конфигурацию, поверх них —
 // переопределения из переменных окружения, затем валидация.
 //
 // Схема ключей, умолчания и правила валидации задокументированы в
@@ -31,6 +32,9 @@ func (d *Duration) UnmarshalText(text []byte) error {
 func (d Duration) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
 
 type Config struct {
+	// Include — шаблоны фрагментов основного файла: их читает и сливает с
+	// основным LoadFS (docs/configuration.md, «Файлы конфигурации»).
+	Include       []string      `toml:"include"`
 	Server        Server        `toml:"server"`
 	Listeners     []Listener    `toml:"listener"`
 	Paths         Paths         `toml:"paths"`
@@ -43,6 +47,9 @@ type Config struct {
 	Limits        Limits        `toml:"limits"`
 	Log           Log           `toml:"log"`
 	Observability Observability `toml:"observability"`
+
+	// files — прочитанные файлы в порядке наложения (Files).
+	files []string
 }
 
 type Server struct {

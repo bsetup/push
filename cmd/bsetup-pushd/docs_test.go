@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,6 +18,12 @@ import (
 // конфигурации, а не файл целиком. Такой блок дописывается к
 // минимальной конфигурации и проверяется вместе с ней.
 const fragmentMark = "# фрагмент"
+
+// confDMark — начало первой строки блока ```toml, который показывает фрагмент
+// conf.d целиком: за меткой до пробела — имя файла. Такой блок кладётся в
+// conf.d рядом с минимальным основным файлом, включающим conf.d/*.toml, и
+// проверяется через include — так, как его прочитает сервер (ADR-0068).
+const confDMark = "# conf.d/"
 
 // docBlock — блок ```toml документации и место, где он стоит.
 type docBlock struct {
@@ -65,11 +72,13 @@ func tomlBlocks(t *testing.T) []docBlock {
 // работу как есть: пример §2.2 deployment.md с несуществующими ключами
 // rate_limit_rps и rate_limit_burst отвергался config и вёл к нерабочей
 // установке, а цитаты пресетов с ключом-плейсхолдером — к серверу с
-// общеизвестным ключом. Поэтому каждый блок проходит саму
-// подкоманду config: полный — как есть, фрагмент (первая строка «# фрагмент»)
-// — дописанным к минимальной конфигурации. Значения ключей в блоках нет вовсе:
-// ключи арендаторов приходят переменными, как и задумано у шаблонов без
-// ключа (ADR-0006); пары TLS — самоподписанные, config их загружает (FR-51).
+// общеизвестным ключом. Поэтому каждый блок проходит саму подкоманду config:
+// полный — как есть, фрагмент (первая строка «# фрагмент») — дописанным к
+// минимальной конфигурации, фрагмент conf.d (первая строка
+// «# conf.d/<имя>.toml») — файлом, который включает минимальная конфигурация.
+// Значения ключей в блоках нет вовсе: ключи арендаторов приходят переменными,
+// как и задумано у шаблонов без ключа (ADR-0006); пары TLS — самоподписанные,
+// config их загружает (FR-51).
 func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 	blocks := tomlBlocks(t)
 	require.GreaterOrEqualf(t, len(blocks), 6, "блоков ```toml найдено %d — разбор документов сломался", len(blocks))
@@ -77,8 +86,12 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 	for _, block := range blocks {
 		t.Run(block.where, func(t *testing.T) {
 			src := block.body
-			if strings.HasPrefix(src, fragmentMark) {
+			var configPath string
+			switch {
+			case strings.HasPrefix(src, fragmentMark):
 				src = completeFragment(t, src)
+			case strings.HasPrefix(src, confDMark):
+				configPath = writeConfD(t, src)
 			}
 			var doc struct {
 				Listener []struct {
@@ -115,9 +128,12 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 					t.Setenv(fmt.Sprintf("BSPUSH_LISTENER_%d_TLS_KEY_FILE", i), key)
 				}
 			}
+			if configPath == "" {
+				configPath = writeConfig(t, src)
+			}
 			var out, errOut bytes.Buffer
 
-			code := run([]string{"config", "-config", writeConfig(t, src)}, &out, &errOut)
+			code := run([]string{"config", "-config", configPath}, &out, &errOut)
 
 			assert.Zerof(t, code, "блок %s не проходит config:\n%s\nstderr: %s", block.where, src, errOut.String())
 		})
@@ -145,4 +161,25 @@ func completeFragment(t *testing.T, src string) string {
 		src += "\n[[tenant]]\nid = \"default\"\n"
 	}
 	return src
+}
+
+// writeConfD кладёт блок-фрагмент conf.d в каталог conf.d рядом с минимальной
+// конфигурацией, которая его включает, и возвращает путь основного файла.
+// Арендатор основного файла — default, ключ ему задаёт переменная.
+func writeConfD(t *testing.T, src string) string {
+	t.Helper()
+	first, _, _ := strings.Cut(src, "\n")
+	name, _, _ := strings.Cut(strings.TrimPrefix(first, "# "), " ")
+	matched, err := path.Match("conf.d/*.toml", name)
+	require.Truef(t, err == nil && matched, "метка %q называет не файл conf.d/*.toml", first)
+
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "config.toml")
+	mainSrc := completeFragment(t, "include = [\"conf.d/*.toml\"]\n")
+	require.NoErrorf(t, os.WriteFile(mainPath, []byte(mainSrc), 0o600), "основной файл")
+	require.NoErrorf(t, os.MkdirAll(filepath.Join(dir, "conf.d"), 0o750), "каталог conf.d")
+	fragment := filepath.Join(dir, filepath.FromSlash(name))
+	require.NoErrorf(t, os.WriteFile(fragment, []byte(src), 0o600), "фрагмент %s", name)
+	t.Setenv("BSPUSH_TENANT_DEFAULT_KEY", "ключ-арендатора-default")
+	return mainPath
 }
