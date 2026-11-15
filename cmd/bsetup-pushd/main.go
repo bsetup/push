@@ -2,8 +2,9 @@
 //
 // Подкоманды: serve — запуск сервера, inspect — чтение состояния через порты
 // рантайма, config — разбор и валидация конфигурации без открытия сети,
-// version — версия сборки. Их ровно четыре; управления арендаторами из CLI
-// нет (architecture.md §6). help и -h — подсказка, а не подкоманда.
+// reload — перечитывание конфигурации работающим serve из ExecReload юнита,
+// version — версия сборки. Их ровно пять; управления арендаторами из CLI нет
+// (architecture.md §6). help и -h — подсказка, а не подкоманда.
 package main
 
 import (
@@ -11,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"bsetup-push/internal/app"
 	"bsetup-push/internal/config"
@@ -47,6 +50,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdInspect(args[1:], stdout, stderr)
 	case "serve":
 		return cmdServe(args[1:], stdout, stderr)
+	case "reload":
+		return cmdReload(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "неизвестная подкоманда %q\n", args[0])
 		usage(stderr)
@@ -61,6 +66,8 @@ func usage(w io.Writer) {
   inspect  -config <файл>   показать состояние: канал, историю, присутствие,
                             живые процессы, арендаторов (только чтение)
   config   -config <файл>   разобрать и провалидировать конфигурацию без запуска
+  reload   -config <файл>   проверить конфигурацию и перечитать её работающим
+                            serve: команда ExecReload юнита (systemctl reload)
   version                   показать версию сборки
 
   bsetup-pushd help <подкоманда>   флаги подкоманды
@@ -128,13 +135,37 @@ func printWarnings(w io.Writer, warnings []string) {
 }
 
 // cmdServe — то же, что config, плюс запуск: предупреждения уходят в лог
-// внутри app.Run, сигналы и graceful shutdown — там же.
+// внутри app.Run, сигналы и graceful shutdown — там же. SIGHUP перечитывает
+// тот же файл: окружение — снимок переменных BSPUSH_ на момент старта, а
+// свежее приносит подкоманда reload через RUNTIME_DIRECTORY (FR-57).
+//
+// SIGHUP перехватывается первым делом, до разбора конфигурации: действие по
+// умолчанию у него — завершение, а kill -HUP или docker kill -s HUP может
+// прийти, пока процесс ещё читает файлы (systemctl reload до READY=1 юнита
+// Type=notify systemd сливает с запуском и сигнала не шлёт). Сигнал ждёт в
+// буфере, пока процесс не запустится. После возврата Run сигнал игнорируется,
+// а не возвращается к действию по умолчанию: поздний SIGHUP не обрывает выход.
+// Окружение процесса уходит в Run целиком: из него Run берёт и NOTIFY_SOCKET.
 func cmdServe(args []string, stdout, stderr io.Writer) int {
-	cfg, warnings, code, ok := loadConfig(serveFlags(stderr), args, stdout, stderr)
+	hangups := make(chan os.Signal, 1)
+	signal.Notify(hangups, syscall.SIGHUP)
+	defer signal.Ignore(syscall.SIGHUP)
+
+	fs := serveFlags(stderr)
+	cfg, warnings, code, ok := loadConfig(fs, args, stdout, stderr)
 	if !ok {
 		return code
 	}
-	if err := app.Run(context.Background(), cfg, warnings, stdout); err != nil {
+	file := *fs.config
+	reload := app.Reload{
+		Load: func(getenv func(string) (string, bool), environ []string) (config.Config, []string, error) {
+			return config.LoadEnv(file, getenv, environ)
+		},
+		Environ:    os.Environ(),
+		RuntimeDir: runtimeDir(),
+		Hangups:    hangups,
+	}
+	if err := app.Run(context.Background(), cfg, warnings, stdout, reload); err != nil {
 		fmt.Fprintf(stderr, "serve: %v\n", err)
 		return exitFail
 	}

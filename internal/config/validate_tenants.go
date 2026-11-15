@@ -61,16 +61,6 @@ func CheckTenantID(id string) error {
 }
 
 func (c Config) checkSecurity(add reporter) {
-	switch {
-	case c.Security.Key == "" && len(c.TenantList) == 0:
-		add(
-			"не задан ни security.key, ни один [[tenant]]: работоспособная конфигурация без ключа подписи невозможна (NFR-18, ADR-0006)",
-		)
-	case c.Security.Key != "":
-		if err := CheckSigningKey(c.Security.Key); err != nil {
-			add("security.key: %v (ADR-0006)", err)
-		}
-	}
 	// Диагностический ключ необязателен, но заданный подписывает каналы любого
 	// арендатора (ADR-0028), и правило у него то же, что у ключа подписи:
 	// пробелы — обрезанная подстановка, CHANGE-ME… — плейсхолдер. Сверх
@@ -88,8 +78,9 @@ func (c Config) checkSecurity(add reporter) {
 
 // MinKeyBytes — длина ключа подписи в байтах, ниже которой ключ считается
 // слабым (ADR-0060): у security.test_key — отказ при старте, у ключа портала
-// (security.key, [[tenant]].key) — предупреждение. 32 байта — длина вывода
-// SHA-256 и ключа openssl rand -hex 16; ключ bitrix-env — 128 символов.
+// ([[tenant]].key, sign_key таблицы арендаторов) — предупреждение. 32 байта —
+// длина вывода SHA-256 и ключа openssl rand -hex 16; ключ bitrix-env — 128
+// символов.
 const MinKeyBytes = 32
 
 // IsShortSigningKey — ключ принят правилами ADR-0006, но короче MinKeyBytes:
@@ -101,67 +92,125 @@ func IsShortSigningKey(key string) bool {
 	return CheckSigningKey(key) == nil && len(key) < MinKeyBytes
 }
 
+// tenantRef называет арендатора в сообщении — по id, как его называет
+// оператор и как его адресует окружение (ADR-0066). Порядковый номер в
+// сообщение не идёт: он сдвигается, когда арендатора добавляют или убирают,
+// и указывал бы на соседа. Арендатор без id называется причиной. Арендатор
+// файла арендаторов называется ещё и файлом (FR-56): таких файлов много, и
+// без имени файла его пришлось бы искать по всем.
+func tenantRef(t Tenant) string {
+	ref := "арендатор без id"
+	if t.ID != "" {
+		ref = fmt.Sprintf("арендатор %q", t.ID)
+	}
+	if t.origin.tenantFile {
+		ref += " (" + t.origin.file + ")"
+	}
+	return ref
+}
+
+// tenantFilePrefix — начало сообщения об арендаторе файла арендаторов, у
+// которого нечем назвать самого арендатора: имя файла.
+func tenantFilePrefix(t Tenant) string {
+	if t.origin.tenantFile {
+		return t.origin.file + ": "
+	}
+	return ""
+}
+
+// sameIDOrigins — где объявлены два арендатора с одним id, если хотя бы
+// один — из файла арендаторов: оба файла, основной тоже, или один, если оба
+// в нём. Два арендатора основного файла называются, как всякий арендатор
+// основного файла, только по id; у конфигурации из Parse файлов нет вовсе.
+func sameIDOrigins(first, second Tenant) string {
+	switch a, b := first.Origin(), second.Origin(); {
+	case !first.origin.tenantFile && !second.origin.tenantFile:
+		return ""
+	case a == b:
+		return " в " + a
+	default:
+		return " — в " + a + " и в " + b
+	}
+}
+
 func (c Config) checkTenants(add reporter) {
-	seenID := map[string]bool{}
+	// Арендаторы только явные (ADR-0067): без [[tenant]] при source = "config"
+	// ключа подписи нет ни у кого, и сервер отвечал бы отказом на каждый
+	// запрос. При source ∈ {sql, both} арендаторов даёт таблица — пустое
+	// объединение отвергает реестр при старте.
+	if len(c.TenantList) == 0 && c.Tenants.Source == TenantSourceConfig {
+		add("не задан ни один арендатор: объявите [[tenant]] с id и key в основном файле или в файле " +
+			"арендаторов из [tenants] include (tenants.d/*.toml); key — ключ подписи портала " +
+			"(pull.signature_key), его можно оставить пустым и задать переменной BSPUSH_TENANT_<ID>_KEY " +
+			"(NFR-18, ADR-0067)")
+	}
+
+	seenID := map[string]Tenant{}
 	seenHost := map[string]string{}
 	hostOwner := map[string]string{}
-	seenClientID := map[string]string{}
+	clientOwner := map[string]string{}
 	enabled := 0
-	for i, t := range c.TenantList {
-		where := fmt.Sprintf("tenant[%d]", i)
-		if err := CheckTenantID(t.ID); err != nil {
-			add("%s: id = %q: %v (FR-43)", where, t.ID, err)
+	for _, t := range c.TenantList {
+		ref := tenantRef(t)
+		if t.ID == "" {
+			add("%sу арендатора не задан id — без него арендатора не различить ни в хранилище, ни в окружении (FR-43)",
+				tenantFilePrefix(t))
+		} else if err := CheckTenantID(t.ID); err != nil {
+			add("%s: %v (FR-43)", ref, err)
 		}
-		if t.Key == "" {
-			// Пресет cluster ключей арендаторов не хранит вовсе — их задаёт
-			// окружение (ADR-0006), и отказ называет переменную.
-			add("%s (id = %q): key: ключ подписи пуст — задайте key в файле или переменную %s: "+
-				"без ключа арендатор не сможет проверить ни одной подписи",
-				where, t.ID, envName(fmt.Sprintf("tenant_%d", i), "key"))
-		} else if err := CheckSigningKey(t.Key); err != nil {
-			add("%s (id = %q): key: %v — арендатор не сможет проверить ни одной подписи", where, t.ID, err)
+		switch {
+		case t.KeyFile != "":
+			// Ключ из файла проверил слой key_file (readKeyFiles): его отказ
+			// называет файл, а не key, которого в конфигурации нет.
+		case t.Key == "":
+			// Пресеты ключей арендаторов не хранят вовсе — их задаёт
+			// окружение (ADR-0006), и отказ называет переменные ключа и
+			// файла ключа (ADR-0069). Арендатору без годного id переменных
+			// нет — остаётся файл.
+			where := "задайте key или key_file в файле"
+			if envAddressable(t.ID) {
+				where += " или переменную " + tenantEnvName(t.ID, "key") + " либо " + tenantEnvName(t.ID, "key_file")
+			}
+			add("%s: key: ключ подписи пуст — %s: без ключа арендатор не сможет проверить ни одной подписи", ref, where)
+		default:
+			if err := CheckSigningKey(t.Key); err != nil {
+				add("%s: key: %v — арендатор не сможет проверить ни одной подписи", ref, err)
+			}
 		}
 		if t.Algo != "" && !oneOf(t.Algo, SignAlgos) {
-			add("%s: algo = %q — допустимы %s", where, t.Algo, strings.Join(SignAlgos, ", "))
+			add("%s: algo = %q — допустимы %s", ref, t.Algo, strings.Join(SignAlgos, ", "))
 		}
-		if t.ID != "" && seenID[t.ID] {
-			add("два арендатора с одинаковым id = %q: нарушает изоляцию по tenant_id (FR-43)", t.ID)
+		if first, dup := seenID[t.ID]; t.ID != "" && dup {
+			add("два арендатора с одинаковым id = %q%s: нарушает изоляцию по tenant_id (FR-43)",
+				t.ID, sameIDOrigins(first, t))
+		} else {
+			seenID[t.ID] = t
 		}
-		seenID[t.ID] = true
 		if t.Enabled {
 			enabled++
 		}
 
 		for _, h := range t.Hosts {
 			if strings.TrimSpace(h) == "" {
-				add("%s (id = %q): пустая запись в hosts — ни один запрос под неё не подпадёт", where, t.ID)
+				add("%s: пустая запись в hosts — ни один запрос под неё не подпадёт", ref)
 				continue
 			}
 			// Хост сравнивается так же, как его разрешает реестр, — без учёта
 			// регистра: имена доменов регистронезависимы (FR-41).
 			lower := strings.ToLower(h)
 			if prev, dup := seenHost[lower]; dup {
-				add(
-					"хост %q у арендатора %q и хост %q у %q совпадают без учёта регистра: арендатор запроса не определяется однозначно (FR-41)",
-					h,
-					t.ID,
-					prev,
-					hostOwner[lower],
-				)
+				add("хост %q (%s) и хост %q (%s) совпадают без учёта регистра: арендатор запроса не определяется "+
+					"однозначно (FR-41)", prev, hostOwner[lower], h, ref)
 			}
 			seenHost[lower] = h
-			hostOwner[lower] = t.ID
+			hostOwner[lower] = ref
 		}
 		if t.ClientID != "" {
-			if prev, dup := seenClientID[t.ClientID]; dup {
-				add(
-					"client_id %q объявлен и у арендатора %q, и у %q: арендатор запроса не определяется однозначно (FR-41)",
-					t.ClientID,
-					prev,
-					t.ID,
-				)
+			if prev, dup := clientOwner[t.ClientID]; dup {
+				add("client_id %q объявлен дважды — %s и %s: арендатор запроса не определяется однозначно (FR-41)",
+					t.ClientID, prev, ref)
 			}
-			seenClientID[t.ClientID] = t.ID
+			clientOwner[t.ClientID] = ref
 		}
 	}
 

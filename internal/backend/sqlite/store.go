@@ -91,7 +91,7 @@ func NewStore(ctx context.Context, dsn string, o Options) (*Store, error) {
 		if db, err = Open(ctx, dsn, pool); err != nil {
 			return nil, err
 		}
-		err = prepare(ctx, db, dsn, check)
+		err = prepare(ctx, db, dsn, check, o.Logger)
 	}
 	if err != nil {
 		_ = db.Close()

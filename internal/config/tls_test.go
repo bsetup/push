@@ -43,7 +43,7 @@ func tlsPair(t *testing.T) (certFile, keyFile string) {
 }
 
 func listenerWithTLS(cert, key string) string {
-	return "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"sub\"]\n" +
+	return oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"sub\"]\n" +
 		"[listener.tls]\ncert_file=\"" + cert + "\"\nkey_file=\"" + key + "\"\n"
 }
 

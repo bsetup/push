@@ -1,7 +1,8 @@
 # Враждебная конфигурация: paths.sub, paths.subws и paths.pub совпадают.
 # Ожидание: отказ: пути маршрутов различны.
 # До исправления: принят.
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 dsn = "data/n.db"

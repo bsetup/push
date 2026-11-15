@@ -286,7 +286,7 @@ func mustID(t *testing.T, hexID string) channel.ID {
 func tenantWithLimits(t *testing.T, limits config.Limits) *tenant.Tenant {
 	t.Helper()
 	reg := tenant.NewRegistry(
-		tenant.Default{Key: testKey, Algo: "sha1", Limits: testLimits()},
+		tenant.Default{Algo: "sha1"},
 		tenant.NewConfigSource([]config.Tenant{{ID: "portal-a", Key: testKey, Enabled: true, Limits: limits}}),
 	)
 	require.NoErrorf(t, reg.Reload(t.Context()), "реестр арендаторов обязан загружаться")

@@ -2,6 +2,7 @@ package packaging
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -94,4 +95,36 @@ func nginxSize(t *testing.T, number, unit string) int {
 		n <<= 30
 	}
 	return n
+}
+
+var (
+	upstreamRe = regexp.MustCompile(`(?s)upstream\s+(\S+)\s*\{(.*?)\}`)
+	serverRe   = regexp.MustCompile(`(?m)^\s*server\s+(\S+?)(?:\s+[^;]*)?;`)
+)
+
+// Upstream'ы nginx §5 — по одному серверу, и это ровно слушатели conffile
+// пакета: подписка — его sub, публикация и /bitrix/rest/ — его pub и rest.
+// Типовая установка (NFR-34) — пакет и nginx по §5 без правки ни того, ни
+// другого; восемь портов bitrix-env — фрагмент conf.d и конфиг nginx самой
+// роли (раздел 7).
+func TestDeploymentNginxUpstreamsMatchThePackagedListeners(t *testing.T) {
+	upstreams := map[string][]string{}
+	for _, m := range upstreamRe.FindAllStringSubmatch(nginxBlocks(t)["# http { ... }"], -1) {
+		for _, s := range serverRe.FindAllStringSubmatch(m[2], -1) {
+			upstreams[m[1]] = append(upstreams[m[1]], s[1])
+		}
+	}
+	cfg, _, err := load(layout(readSource(t, conffileSource),
+		map[string]string{"tenants.d/default.toml": defaultTenantFile(testKey)}), nil)
+	require.NoErrorf(t, err, "конфигурация пакета с порталом default")
+	want := map[string][]string{}
+	for _, l := range cfg.Listeners {
+		name := "nodejs_pub"
+		if slices.Contains(l.Routes, "sub") {
+			name = "nodejs_sub"
+		}
+		want[name] = append(want[name], l.Address)
+	}
+
+	assert.Equalf(t, want, upstreams, "upstream'ы §5 — по одному серверу на слушателя conffile пакета")
 }

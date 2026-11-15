@@ -1,7 +1,8 @@
 # Враждебная конфигурация: observability.address без порта.
 # Ожидание: отказ: адрес не разбирается.
 # До исправления: принят.
-[security]
+[[tenant]]
+id="default"
 key="k"
 [store]
 dsn="x"

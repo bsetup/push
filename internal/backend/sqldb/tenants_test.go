@@ -36,7 +36,7 @@ func TestTenantSourceResolvesLikeConfigSource(t *testing.T) {
 
 			limits := config.Limits{MaxPayload: 4096}
 			registry := tenant.NewRegistry(
-				tenant.Default{Key: "ключ-конфига", Algo: "sha1", Limits: limits},
+				tenant.Default{Algo: "sha1"},
 				tenant.NewConfigSource([]config.Tenant{{
 					ID:       "portal-cfg",
 					Name:     "Портал",
@@ -138,8 +138,8 @@ func TestEnsureTenantSchemaIsIdempotent(t *testing.T) {
 }
 
 // Источник обязан отвечать явной ошибкой, а не пустым списком: пустота
-// означала бы «арендаторов нет», и реестр молча подставил бы неявного default
-// вместо арендаторов портала (NFR-13).
+// означала бы «арендаторов нет», и при source = "both" реестр молча остался бы
+// без порталов таблицы (NFR-13).
 func TestTenantSourceFailsLoudlyWithoutTable(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {

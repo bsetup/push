@@ -33,25 +33,26 @@ HTTP-запросом во внутренней сети, доступ разг�
 
 ```bash
 make build
-export BSPUSH_SECURITY_KEY=$(openssl rand -hex 32)   # на портале — тот же pull.signature_key
-export BSPUSH_STORE_DSN=./data/quickstart.db         # пресет хранит базу в /var/lib/bsetup-pushd
+export BSPUSH_TENANT_DEFAULT_KEY=$(openssl rand -hex 32)   # на портале — тот же pull.signature_key
+export BSPUSH_STORE_DSN=./data/quickstart.db               # пресет хранит базу в /var/lib/bsetup-pushd
 ./bin/bsetup-pushd config -config configs/standalone.toml   # проверить конфигурацию
 ./bin/bsetup-pushd serve  -config configs/standalone.toml
 ```
 
-Единственное, что обязательно настроить, — ключ подписи: он должен совпадать с `pull.signature_key`
-в `.settings.php` портала. Без ключа сервер не стартует, а не работает с неверными подписями. Пресет
-слушает подписку на `0.0.0.0:8080`, публикацию — на `127.0.0.1:9010`, `/healthz` и метрики — на
-`127.0.0.1:9090`.
+Единственное, что обязательно настроить, — ключ подписи портала: он должен совпадать с
+`pull.signature_key` в `.settings.php`. Портал в пресете — арендатор `default`, и ключ ему задаёт
+переменная `BSPUSH_TENANT_DEFAULT_KEY`. Без ключа сервер не стартует, а не работает с неверными
+подписями. Пресет слушает подписку на `0.0.0.0:8080`, публикацию — на `127.0.0.1:9010`, `/healthz` и
+метрики — на `127.0.0.1:9090`.
 
-Во втором терминале, с теми же `BSPUSH_SECURITY_KEY` и `BSPUSH_STORE_DSN`, — опубликовать сообщение в
-приватный канал, как это делает PHP-модуль, и забрать его подписчиком, как браузер (канал подписчик
-предъявляет с подписью HMAC):
+Во втором терминале, с теми же `BSPUSH_TENANT_DEFAULT_KEY` и `BSPUSH_STORE_DSN`, — опубликовать
+сообщение в приватный канал, как это делает PHP-модуль, и забрать его подписчиком, как браузер
+(канал подписчик предъявляет с подписью HMAC):
 
 ```bash
 curl -s http://127.0.0.1:9090/healthz
 CHANNEL=0123456789abcdef0123456789abcdef
-SIGNATURE=$(printf '%s' "$CHANNEL" | openssl dgst -sha1 -hmac "$BSPUSH_SECURITY_KEY" | awk '{print $NF}')
+SIGNATURE=$(printf '%s' "$CHANNEL" | openssl dgst -sha1 -hmac "$BSPUSH_TENANT_DEFAULT_KEY" | awk '{print $NF}')
 curl -s -X POST -H 'message-expiry: 3600' --data '{"module_id":"demo","command":"hello","params":{}}' \
   "http://127.0.0.1:9010/bitrix/pub/?CHANNEL_ID=$CHANNEL"
 curl -s "http://127.0.0.1:8080/bitrix/sub/?CHANNEL_ID=$CHANNEL.$SIGNATURE&mid=00000000010000000000000000"
@@ -91,9 +92,15 @@ dpkg -i "bsetup-pushd_${version}_trixie_${arch}.deb"
 тег `latest`). Состав набора и установка бинаря руками, без пакета, — в
 [docs/deployment.md](docs/deployment.md#где-взять-выпуск).
 
-Пакет ставится без доступа в сеть (`dpkg -i`), заводит системного пользователя и каталоги, но
-сервис не включает: сперва задайте ключ подписи в `/etc/bsetup-pushd/config.toml` либо
-`BSPUSH_SECURITY_KEY` в `/etc/default/bsetup-pushd`, затем `systemctl enable --now bsetup-pushd`.
+Пакет ставится без доступа в сеть (`dpkg -i`), заводит системного пользователя и каталоги, создаёт
+портал `default` со случайным ключом в `/etc/bsetup-pushd/tenants.d/default.toml`, включает и
+запускает сервис: подписка — `127.0.0.1:8010`, публикация — `127.0.0.1:9010`, перед ними — nginx
+([docs/deployment.md](docs/deployment.md), раздел 5). Ключ из файла вписывается в настройки модуля
+pull портала (`pull.signature_key`) — либо в файл вписывается ключ портала и делается
+`systemctl reload bsetup-pushd`. Основной файл `/etc/bsetup-pushd/config.toml` не правится: общие
+настройки — фрагменты `conf.d/*.toml`, порталы — файлы `tenants.d/*.toml`. Порты `8010` и `9010`
+заняты — оригинальный push-сервер останавливают до установки ([docs/deployment.md](docs/deployment.md),
+раздел 7).
 
 ## Артефакты поставки
 
@@ -112,7 +119,7 @@ make release          # полный набор выпуска из тега vX.
 
 ## Чем отличается от оригинала
 
-Коротко — установка не требует Node.js и доступа в сеть; один процесс вместо пяти и без внешнего
+Коротко — установка не требует Node.js и доступа в сеть; один процесс вместо восьми и без внешнего
 супервизора; работает вообще без Redis; останавливается мягко, а не обрывая все соединения; чинит
 несколько давних дефектов оригинала (докачка истории у активных каналов, показания «кто онлайн» при
 подписке на несколько каналов, поломка докачки после очистки хранилища); отдаёт метрики Prometheus;

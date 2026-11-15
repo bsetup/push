@@ -45,7 +45,7 @@ import (
 
 func main() {
 	base := flag.String("base", "http://127.0.0.1:8080", "адрес слушателя с маршрутами sub и pub")
-	key := flag.String("key", "dev-only-insecure-key-do-not-deploy", "ключ подписи (security.key)")
+	key := flag.String("key", "dev-only-insecure-key-do-not-deploy", "ключ подписи арендатора (key в [[tenant]])")
 	n := flag.Int("n", 100, "сообщений в запросе (не больше max_messages_per_request)")
 	rounds := flag.Int("rounds", 20, "раундов, каждый на свежем соединении и своём канале")
 	expiry := flag.Uint("expiry", 3600, "expiry сообщений; 0 — эфемерные")

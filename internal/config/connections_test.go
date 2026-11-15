@@ -80,15 +80,16 @@ func TestTenantConnectionLimitsAreRejected(t *testing.T) {
 			_, _, err := Parse([]byte(src), noEnv)
 
 			require.Errorf(t, err, "tenant.limits.%s обязан отвергаться", key)
-			assert.Containsf(t, err.Error(), "tenant[0].limits."+key+": предел соединений задаётся только общей секцией",
+			assert.Containsf(t, err.Error(), `арендатор "a": limits.`+key+": предел соединений задаётся только общей секцией",
 				"отказ обязан называть ключ и причину: %v", err)
 		})
 	}
 
 	_, _, err := Parse([]byte("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"a\"\nkey = \"k\"\n"),
-		env("BSPUSH_TENANT_0_LIMITS_MAX_CONNECTIONS_PER_ADDR", "3"))
+		env("BSPUSH_TENANT_A_LIMITS_MAX_CONNECTIONS_PER_ADDR", "3"))
 	require.Errorf(t, err, "поарендный предел адреса из окружения обязан отвергаться")
-	assert.Containsf(t, err.Error(), "tenant[0].limits.max_connections_per_addr", "отказ обязан называть ключ: %v", err)
+	assert.Containsf(t, err.Error(), `арендатор "a": limits.max_connections_per_addr`,
+		"отказ обязан называть ключ: %v", err)
 
 	cfg, _, err := Parse([]byte("[store]\ndsn = \"x.db\"\n[limits]\nmax_connections = 100\n"+
 		"[[tenant]]\nid = \"a\"\nkey = \"k\"\n"), noEnv)
@@ -142,7 +143,7 @@ func TestConnectionLimitPerAddrWithoutTrustedProxiesIsWarned(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			src := fmt.Sprintf("[security]\nkey = \"k\"\ntrusted_proxies = %s\n[store]\ndsn = \"/tmp/s.db\"\n"+
+			src := fmt.Sprintf(oneTenant+"[security]\ntrusted_proxies = %s\n[store]\ndsn = \"/tmp/s.db\"\n"+
 				"[limits]\nmax_connections_per_addr = %d\n", c.proxies, c.perAddr)
 
 			_, warnings, err := Parse([]byte(src), noEnv)
@@ -161,13 +162,13 @@ func TestConnectionLimitPerAddrWithoutTrustedProxiesIsWarned(t *testing.T) {
 // Поставляемые пресеты предела адреса не включают (ADR-0056) и о нём не
 // предупреждают. Включивший его переменной окружения получает предупреждение
 // там, где доверенных прокси нет (standalone, single, dev), и не получает за
-// доверенным nginx (bitrix-env) и сетью прокси (cluster).
+// сетью прокси (cluster) и за доверенным nginx — у conffile пакета с
+// фрагментом bitrix-env.
 func TestShippedPresetsWarnAboutAddrLimitOnlyWithoutTrustedProxies(t *testing.T) {
 	// Ожидание записано по имени пресета, а не выведено из его trusted_proxies:
 	// иначе тест повторял бы проверку валидатора и не держал обещание выше.
 	// Новый пресет без строки здесь — провал: его ожидание решается явно.
 	warnsWithAddrLimit := map[string]bool{
-		"bitrix-env.toml": false, // доверенный nginx на 127.0.0.1
 		"cluster.toml":    false, // доверенная сеть прокси 10.0.0.0/8
 		"dev.toml":        true,
 		"single.toml":     true,
@@ -181,7 +182,8 @@ func TestShippedPresetsWarnAboutAddrLimitOnlyWithoutTrustedProxies(t *testing.T)
 	}
 	require.ElementsMatchf(t, slices.Collect(maps.Keys(warnsWithAddrLimit)), names,
 		"таблица ожиданий обязана перечислять ровно пресеты configs/*.toml, найдены: %v", names)
-	base := []string{"BSPUSH_SECURITY_KEY", key32, "BSPUSH_TENANT_0_KEY", key32, "BSPUSH_TENANT_1_KEY", key32,
+	base := []string{"BSPUSH_TENANT_DEFAULT_KEY", key32,
+		"BSPUSH_TENANT_PORTAL_A_KEY", key32, "BSPUSH_TENANT_PORTAL_B_KEY", key32,
 		"BSPUSH_LISTENER_0_TLS_CERT_FILE", "", "BSPUSH_LISTENER_0_TLS_KEY_FILE", ""}
 	for _, path := range presets {
 		name := filepath.Base(path)
@@ -201,4 +203,23 @@ func TestShippedPresetsWarnAboutAddrLimitOnlyWithoutTrustedProxies(t *testing.T)
 				name, warnsWithAddrLimit[name], cfg.Security.TrustedProxies, warnings)
 		})
 	}
+
+	// Фрагмент bitrix-env — не пресет: его собирает LoadFS поверх conffile
+	// пакета, и доверенный nginx на 127.0.0.1 приходит из них же.
+	t.Run("conffile пакета с фрагментом bitrix-env", func(t *testing.T) {
+		conffile, err := os.ReadFile(filepath.Join("..", "..", "build", "package", "config", "config.toml"))
+		require.NoErrorf(t, err, "conffile пакета обязан читаться")
+		fragment, err := os.ReadFile(filepath.Join("..", "..", "configs", "conf.d", "bitrix-env.toml"))
+		require.NoErrorf(t, err, "фрагмент bitrix-env обязан читаться")
+		fsys := layout("config.toml", string(conffile), "tenants.d/default.toml", defaultTenant(key32),
+			"conf.d/bitrix-env.toml", string(fragment))
+
+		cfg, warnings, err := LoadFS(fsys, mainFile, env("BSPUSH_LIMITS_MAX_CONNECTIONS_PER_ADDR", "50"), nil)
+
+		require.NoErrorf(t, err, "conffile пакета с фрагментом bitrix-env и пределом адреса собирается")
+		assert.Equalf(t, 50, cfg.Limits.MaxConnectionsPerAddr, "предел адреса включён переменной")
+		assert.Equalf(t, []string{"127.0.0.1/32"}, cfg.Security.TrustedProxies, "nginx этой машины — доверенный прокси")
+		assert.Falsef(t, containsSubstring(warnings, addrLimitBehindProxy),
+			"за доверенным nginx предел адреса не предупреждает, получено: %v", warnings)
+	})
 }

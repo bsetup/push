@@ -28,7 +28,7 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 - **HTTP**: стандартный `net/http`; у `[[listener]]` `WriteTimeout` не задаётся сознательно — он убьёт long-polling (у служебного слушателя он есть: long-polling там не живёт)
 - **WebSocket**: `github.com/coder/websocket` ([ADR-0016](docs/adr/0016-websocket-library.md))
 - **Wire**: `google.golang.org/protobuf`; кодогенерация — `make proto` (buf через `go run`, `protoc` в системе не нужен)
-- **Конфиг**: TOML (`github.com/BurntSushi/toml`) + переопределение через env с префиксом `BSPUSH_`
+- **Конфиг**: TOML (`github.com/BurntSushi/toml`) — основной файл, фрагменты `conf.d` (`include`) и файлы арендаторов `tenants.d` (`[tenants] include`) — + переопределение через env с префиксом `BSPUSH_` (арендатор — по `id`: `BSPUSH_TENANT_<ID>_*`)
 - **Хранилища**: `modernc.org/sqlite`, `github.com/redis/go-redis/v9`, `github.com/go-sql-driver/mysql`, `github.com/jackc/pgx/v5`
 - **Логи**: `log/slog` (text в dev, JSON в проде)
 - **Метрики**: `github.com/prometheus/client_golang`
@@ -49,7 +49,7 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 | `make test` | Тесты с `-race -count=1 -shuffle=on` |
 | `make test/cover` | Тесты + HTML-отчёт покрытия |
 | `make test/backends` | Тесты против живых redis/mysql/postgres, пакеты по одному (нужны DSN в окружении: `TEST_REDIS_DSN` и далее) |
-| `make test/acceptance` | Стенд bitrix-env: nginx роли, `.deb` под systemd, PHP-форма, клиенты pull.js, остановка и апгрейд под трафиком (нужен Docker) |
+| `make test/acceptance` | Стенд bitrix-env: nginx роли, `.deb` под systemd, PHP-форма, клиенты pull.js, перечитывание, остановка и апгрейд под трафиком (нужен Docker) |
 | `make bench/linux` | Linux-замеры в контейнерах: соединения, рассылка, медленные, волна докачки, доставка sqlite/redis |
 | `make test/load` | Нагрузочный сценарий WebSocket (NFR-23); `BSPUSH_LOAD_CONNS`, `BSPUSH_LOAD_TRANSPORT=tcp\|pipe` |
 | `make test/nginx` | nginx из `deployment.md` §5 и конфиг роли bitrix-env перед сервером: `nginx -t`, граница доверия, клиенты (Docker) |
@@ -104,8 +104,8 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 
 ## Архитектурные особенности
 
-- **Единый бинарник** `cmd/bsetup-pushd` — подкоманды `serve | inspect | config | version`; весь DI и
-  лайфсайкл собираются в `internal/app`.
+- **Единый бинарник** `cmd/bsetup-pushd` — подкоманды `serve | inspect | config | reload | version`;
+  весь DI и лайфсайкл собираются в `internal/app`.
 - **Три ортогональных порта** — `Store` (история и выдача `mid`), `Bus` (доставка между инстансами),
   `Presence` (метки присутствия и реестр процессов). Интерфейсы объявлены на стороне потребителя, в
   `internal/push`; реализации в `internal/backend/{memory,sqlite,redis,sqldb}` о потребителе не знают.
@@ -121,8 +121,10 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
   очистки хранилища ([ADR-0002](docs/adr/0002-message-id.md)). Формат снаружи прежний: 26 десятичных
   цифр, 13 байт.
 - **Мультиарендность с самого начала** — арендаторы из конфига и/или БД, изоляция логическая по
-  `tenant_id` в ключах и первичных ключах. Однопортальная установка её не замечает: при отсутствии
-  явных арендаторов создаётся неявный `default` ([ADR-0012](docs/adr/0012-multitenancy.md)).
+  `tenant_id` в ключах и первичных ключах. Арендаторы только явные: ни одного — отказ при старте;
+  единственный арендатор обслуживает любой запрос, и однопортальная установка мультиарендности не
+  замечает ([ADR-0012](docs/adr/0012-multitenancy.md),
+  [ADR-0067](docs/adr/0067-explicit-tenants-only.md)).
 - **Реестр соединений шардирован** по приватному каналу (256 шардов под `RWMutex`); рассылка копирует
   список получателей под `RLock` и пишет вне блокировки.
 - **На арендатора — один конвейер публикаций**: партия подряд идущих групп фиксируется одной

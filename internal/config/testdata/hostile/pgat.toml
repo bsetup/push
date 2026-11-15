@@ -4,7 +4,8 @@
 # скрытой: ExecStartPre зелёный, а юнит уходит в перезапуски.
 # Ожидание: отказ «store.dsn», «не разобрана», без пароля в тексте.
 # До исправления: принят.
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "postgres"

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"bsetup-push/internal/backend/sqlite"
@@ -26,8 +27,9 @@ const (
 )
 
 const (
-	// migrateTimeout — предел миграции вместе с ожиданием блокировки: сосед,
-	// стартующий одновременно, держит её на время своего DDL.
+	// migrateTimeout — предел миграции сетевой СУБД вместе с ожиданием
+	// блокировки: сосед, стартующий одновременно, держит её на время своего
+	// DDL. Миграцию файла SQLite он не ограничивает (см. migrate).
 	migrateTimeout = time.Minute
 
 	// lockPoll — пауза между попытками взять блокировку миграции MySQL.
@@ -49,16 +51,28 @@ type conn interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// migrate приводит схему компонента к последней версии.
-func migrate(ctx context.Context, db *DB, component string, steps [][]string) error {
+// migrate приводит схему компонента к последней версии. log — журнал записи о
+// копии файла SQLite перед миграцией (ADR-0072); у сетевых СУБД копию снимает
+// администратор, и log не нужен.
+func migrate(
+	ctx context.Context,
+	db *DB,
+	component string,
+	steps [][]string,
+	log *slog.Logger,
+) error {
+	if db.d.name == DriverSQLite {
+		// Транзакционный DDL, блокировка файла и копия перед миграцией — у
+		// драйвера sqlite: второго описания миграции SQLite здесь не нужно.
+		// Срок миграции сюда не входит, как и у хранилища и арендаторов на
+		// файле: копия большой базы законно идёт дольше минуты и отказывала бы
+		// на каждом старте, а ожидание блокировки файла ограничивает
+		// busy_timeout соединения.
+		return sqlite.Migrate(ctx, db.DB, component, steps, log)
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, migrateTimeout)
 	defer cancel()
-
-	if db.d.name == DriverSQLite {
-		// Транзакционный DDL и блокировка файла — у драйвера sqlite: второго
-		// описания миграции SQLite здесь не нужно.
-		return sqlite.Migrate(ctx, db.DB, component, steps)
-	}
 
 	want := len(steps)
 	if v, err := readVersion(ctx, db.DB, db.d, component); err == nil {

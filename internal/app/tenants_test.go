@@ -19,7 +19,7 @@ import (
 // При tenants.source = "sql" арендаторы приходят из таблицы, а не
 // из [[tenant]]. Проверяется это снаружи, через запрос: арендатор из таблицы
 // обслуживается, а неизвестный получает 4036 — то есть реестр действительно
-// собран из БД, а не подменён неявным default.
+// собран из БД.
 func TestRunResolvesTenantsFromDatabase(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "tenants.db")
 	db := openTenantsFile(t, dsn)
@@ -38,7 +38,7 @@ func TestRunResolvesTenantsFromDatabase(t *testing.T) {
 	assert.Equalf(t, http.StatusOK, publishAs(t, address, "client-a"),
 		"арендатор из таблицы обязан обслуживаться наравне с арендатором из [[tenant]]")
 	assert.Equalf(t, http.StatusBadRequest, publishAs(t, address, "client-unknown"),
-		"неизвестный clientId обязан давать 4036: реестр собран из таблицы, а не из неявного default")
+		"неизвестный clientId обязан давать 4036: реестр собран из таблицы")
 
 	cancel()
 	require.NoErrorf(t, waitDone(t, done), "остановка процесса обязана завершаться без ошибки")
@@ -115,16 +115,22 @@ func TestRunFailsOnTenantConflictBetweenConfigAndDatabase(t *testing.T) {
 
 // Недоступная база арендаторов — отказ при старте: процесс, обслуживающий
 // запросы без половины арендаторов, отвечал бы им 4036 без объяснений.
+// Источник — "both" с арендатором в файле: проглоченный отказ базы оставил бы
+// объединение непустым, и старт прошёл бы, а не отказал по пустому набору.
 func TestRunFailsOnUnreachableTenantDatabase(t *testing.T) {
 	// Обычный файл на месте каталога делает путь непроходимым: драйвер sqlite
 	// каталог базы создаёт сам, и отсутствующего каталога для отказа мало.
 	blocked := filepath.Join(t.TempDir(), "file")
 	require.NoErrorf(t, os.WriteFile(blocked, []byte("не каталог"), 0o600), "файл на месте каталога записывается")
+	cfg := tenantsRunConfig(t, config.TenantSourceBoth, filepath.Join(blocked, "tenants.db"), "30s")
+	cfg.TenantList = []config.Tenant{{ID: "portal-cfg", Key: "ключ", Enabled: true}}
 
-	err := runWithin(t, tenantsRunConfig(t, config.TenantSourceSQL, filepath.Join(blocked, "tenants.db"), "30s"))
+	err := runWithin(t, cfg)
 
 	require.Errorf(t, err, "недоступная база арендаторов обязана валить старт")
 	assert.Containsf(t, err.Error(), "арендатор", "ошибка обязана называть причину отказа: %v", err)
+	assert.NotContainsf(t, err.Error(), "ни один источник не дал арендатора",
+		"отказ — недоступная база, а не пустой набор арендаторов: %v", err)
 }
 
 // tenantsRunConfig — конфиг с арендаторами из БД и маршрутом публикации:
@@ -137,8 +143,6 @@ func tenantsRunConfig(t *testing.T, source, dsn, reload string) config.Config {
 [server]
 mode = "standalone"
 shutdown_timeout = "5s"
-[security]
-key = "k"
 [store]
 driver = "memory"
 [tenants]
@@ -184,7 +188,7 @@ func openTenantsFile(t *testing.T, dsn string) *sql.DB {
 	db, err := sqlite.Open(t.Context(), dsn, sqlite.Pool{})
 	require.NoErrorf(t, err, "тестовая база арендаторов обязана открываться")
 	t.Cleanup(func() { require.NoErrorf(t, db.Close(), "база закрывается") })
-	require.NoErrorf(t, sqlite.EnsureTenantSchema(t.Context(), db), "схема таблицы арендаторов обязана применяться")
+	require.NoErrorf(t, sqlite.EnsureTenantSchema(t.Context(), db, nil), "схема таблицы арендаторов обязана применяться")
 	return db
 }
 

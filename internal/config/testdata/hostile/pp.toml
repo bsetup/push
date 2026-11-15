@@ -1,7 +1,8 @@
 # Враждебная конфигурация (контроль): pprof включён, список pprof_allow пуст.
 # Ожидание: принят; каждый запрос к pprof — отказ с WARN.
 # До исправления: принят.
-[security]
+[[tenant]]
+id="default"
 key="k"
 [store]
 dsn="data/pp.db"

@@ -9,11 +9,12 @@
 # docs/architecture.md, §3.1.
 #
 # Запуск: bsetup-pushd serve -config single.toml
-# Проверка без запуска на машине с пакетом, когда пресет скопирован на место
-# conffile, — с окружением и пользователем юнита (ключ подписи может жить в
-# /etc/default/bsetup-pushd; docs/deployment.md §8.4):
-# systemd-run --pipe --wait --quiet -p User=bsetup-pushd \
-#   -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
+# У пакета основной файл не правят: ключи этого пресета, которые нужно
+# поменять, пишут фрагментом в /etc/bsetup-pushd/conf.d/, порталы — файлами в
+# tenants.d/ (docs/deployment.md §2.2). Проверка без запуска на машине с
+# пакетом — с окружением и пользователем юнита (docs/deployment.md §8.4):
+# systemd-run --pipe --wait --quiet --collect -p User=bsetup-pushd \
+#   -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 
 [server]
 mode = "single"
@@ -44,19 +45,22 @@ subws = "/bitrix/subws/"
 pub   = "/bitrix/pub/"
 rest  = "/bitrix/rest/"
 
+# Алгоритм подписи арендатора без собственного algo. Ключ подписи — у
+# арендатора ниже.
 [security]
-# Обязателен, если ниже не задано ни одного [[tenant]] — иначе отказ при
-# старте (architecture.md, §9, ADR-0006). Значение обязано совпадать с
-# pull.signature_key в .settings.php портала.
-#
-# Оставлено пустым намеренно: пресет — шаблон, и сервер с ним не стартует,
-# пока ключ не задан здесь либо переменной BSPUSH_SECURITY_KEY.
-key = ""
 algo = "sha1"
 trusted_proxies = []
 test_key = ""
 
-# Явных [[tenant]] нет — создаётся неявный `default` с ключом из [security].
+# Арендатор — портал, который обслуживает сервер. Без него сервер не стартует
+# (ADR-0067); в однопортальной установке он один, и ему достаётся любой запрос.
+#
+# key обязан совпадать с pull.signature_key в .settings.php портала. Оставлен
+# пустым намеренно: пресет — шаблон, и сервер с ним не стартует, пока ключ не
+# задан здесь либо переменной BSPUSH_TENANT_DEFAULT_KEY (ADR-0006).
+[[tenant]]
+id = "default"
+key = ""
 
 [store]
 driver = "sqlite"

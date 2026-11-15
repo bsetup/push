@@ -11,11 +11,12 @@ import (
 // report печатает итог по видам клиентов и возвращает код выхода: ненулевой —
 // если хоть одно принятое не дошло, mid пошёл назад, событие пришло дважды,
 // клиент остановился с ошибкой, публикация получила отказ 4xx или сервер был
-// недоступен вне окна перезапуска, или подписчик WebSocket не увидел
-// SERVER_RESTART каждого перезапуска. Long-polling этого не требует:
-// SERVER_RESTART идёт с expiry = 0 и в историю не пишется, и клиент, который
-// в момент остановки был между опросами, законно его не видит.
-func report(clients []*client, l *ledger, t trafficOptions) int {
+// недоступен вне окна перезапуска, подписчик WebSocket не увидел
+// SERVER_RESTART каждого перезапуска или подписка оборвалась в окне
+// перечитывания. Long-polling SERVER_RESTART не требует: он идёт с
+// expiry = 0 и в историю не пишется, и клиент, который в момент остановки
+// был между опросами, законно его не видит.
+func report(clients []*client, l *ledger, t trafficOptions, reloadWin *window) int {
 	type sum struct{ clients, lost, inverted, dups, restartsMin, restartsMax int }
 	kinds := map[string]*sum{}
 	closes := map[int]int{}
@@ -32,6 +33,7 @@ func report(clients []*client, l *ledger, t trafficOptions) int {
 	l.mu.Unlock()
 
 	failed := false
+	reloadGot, drops := 0, 0
 	for i, c := range clients {
 		c.log.mu.Lock()
 		s := kinds[c.name]
@@ -63,6 +65,12 @@ func report(clients []*client, l *ledger, t trafficOptions) int {
 			fmt.Printf("FAIL клиент %s увидел SERVER_RESTART %d раз из %d перезапусков\n", c.name, c.log.restarts, t.restarts)
 			failed = true
 		}
+		if c.log.drops > 0 {
+			fmt.Printf("FAIL клиент %s: подписка обрывалась в окне перечитывания %d раз\n", c.name, c.log.drops)
+			failed = true
+		}
+		reloadGot += c.log.reloadGot
+		drops += c.log.drops
 		c.log.mu.Unlock()
 	}
 
@@ -94,6 +102,9 @@ func report(clients []*client, l *ledger, t trafficOptions) int {
 	sort.Strings(posts)
 	fmt.Printf("     POST издателей (%d): %s\n", sent, strings.Join(posts, ", "))
 	fmt.Printf("     коды закрытия WebSocket: %v; статусы отказов подписки: %v\n", closes, statuses)
+	if reloadWin.opened() {
+		fmt.Printf("     окно перечитывания: доставлено %d, обрывов подписки %d\n", reloadGot, drops)
+	}
 	for _, f := range fatal[:min(20, len(fatal))] {
 		fmt.Printf("FAIL публикация: %s\n", f)
 	}

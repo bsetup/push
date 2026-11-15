@@ -132,9 +132,9 @@ func newHarness(t testing.TB, routes []string, tune ...func(*tuning)) *harness {
 		f(&o)
 	}
 	if o.Tenants == nil {
-		// Реестр строится после tune и на тех же лимитах, что и ядро: неявный
-		// арендатор наследует секцию [limits] целиком, и собранный заранее
-		// реестр нёс бы лимиты, которых случай не задавал.
+		// Реестр строится после tune и на тех же лимитах, что и ядро:
+		// единственный арендатор наследует секцию [limits] целиком, и
+		// собранный заранее реестр нёс бы лимиты, которых случай не задавал.
 		o.Tenants = testTenants(t, o.Limits)
 	}
 	if o.Core == nil {
@@ -267,11 +267,16 @@ func (h *harness) publishRequest(t *testing.T, hexChannel, body string) push.Pub
 }
 
 // testTenants — реестр арендаторов тем же путём, каким его собирает
-// internal/app: через конфигурацию, а не сборкой структуры руками.
+// internal/app: через конфигурацию, а не сборкой структуры руками. Без
+// tenants — единственный арендатор default с ключом testKey и лимитами limits:
+// однопортальная установка (ADR-0067).
 func testTenants(t testing.TB, limits config.Limits, tenants ...config.Tenant) *tenant.Registry {
 	t.Helper()
+	if len(tenants) == 0 {
+		tenants = []config.Tenant{{ID: "default", Key: testKey, Enabled: true, Limits: limits}}
+	}
 	reg := tenant.FromConfig(config.Config{
-		Security:   config.Security{Key: testKey, Algo: "sha1"},
+		Security:   config.Security{Algo: "sha1"},
 		Limits:     limits,
 		TenantList: tenants,
 	})

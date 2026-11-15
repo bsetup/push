@@ -4,7 +4,8 @@
 [ADR-0028](0028-diagnostic-key-is-a-signing-key.md):
 заданный `security.test_key` короче 32 байт не принимается, а заданный любой длины вызывает
 предупреждение. Правила [ADR-0006](0006-require-signing-key.md) — пустой ключ, пробелы,
-плейсхолдер `CHANGE-ME…` — не меняются.
+плейсхолдер `CHANGE-ME…` — не меняются. Уточнено [ADR-0067](0067-explicit-tenants-only.md)
+2026-11-15: `security.key` нет, ключ портала — `[[tenant]].key` и `sign_key` таблицы арендаторов.
 
 ## Контекст
 

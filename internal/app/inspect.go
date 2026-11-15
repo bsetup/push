@@ -76,11 +76,12 @@ func Inspect(ctx context.Context, cfg config.Config, o InspectOptions) error {
 	// Реестр арендаторов собирается из тех же источников, что и у рантайма:
 	// арендатор, заведённый строкой в таблице БД, обязан быть виден наравне с
 	// записанным в [[tenant]] (FR-50).
-	tenants, closeTenants, err := loadTenants(ctx, cfg, readOnly, logger)
+	set, err := loadTenants(ctx, cfg, readOnly, logger)
 	if err != nil {
 		return err
 	}
-	defer closeTenants()
+	defer set.close()
+	tenants := set.registry
 
 	target, err := o.target(tenants)
 	if err != nil {

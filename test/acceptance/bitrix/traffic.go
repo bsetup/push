@@ -18,6 +18,7 @@ type trafficOptions struct {
 	ready      string
 	stop       string
 	window     string
+	reload     string
 	limit      time.Duration
 	settle     time.Duration
 	restarts   int
@@ -28,6 +29,8 @@ type trafficOptions struct {
 func runTraffic(o options, t trafficOptions) int {
 	key := o.key
 	shared := fmt.Sprintf("%032x", rand.Uint64()) //nolint:gosec // G404: общий канал прогона, не секрет
+	stop := make(chan struct{})
+	reloadWin := watchWindow(t.reload, stop)
 	var clients []*client
 	for _, ws := range []bool{false, true} {
 		for _, binary := range []bool{false, true} {
@@ -37,14 +40,13 @@ func runTraffic(o options, t trafficOptions) int {
 					clients = append(clients, &client{
 						name: kindName(ws, binary, base, o), ws: ws, binary: binary, base: base,
 						channel: signed(key, priv) + "/" + signed(key, shared),
-						log:     newClientLog(), http: httpClient(), stopped: make(chan struct{}),
+						log:     newClientLog(), http: httpClient(), reloadWin: reloadWin, stopped: make(chan struct{}),
 					})
 				}
 			}
 		}
 	}
 	privOf := func(c *client) string { return c.channel[:32] }
-	stop := make(chan struct{})
 	for _, c := range clients {
 		go c.run(stop)
 	}
@@ -62,7 +64,7 @@ func runTraffic(o options, t trafficOptions) int {
 		if attempt == 11 {
 			log.Printf("опорное событие не дошло до всех клиентов за минуту")
 			close(stop)
-			return report(clients, l, t)
+			return report(clients, l, t, reloadWin)
 		}
 	}
 	if err := os.WriteFile(t.ready, []byte("ready\n"), 0o644); err != nil { //nolint:gosec // G306: файл-сигнал стенда
@@ -104,7 +106,7 @@ func runTraffic(o options, t trafficOptions) int {
 		case <-time.After(10 * time.Second):
 		}
 	}
-	return report(clients, l, t)
+	return report(clients, l, t, reloadWin)
 }
 
 // hit — один хит портала одной из форм: [100+50] и [60+60] одним Request,

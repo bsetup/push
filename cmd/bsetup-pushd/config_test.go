@@ -26,7 +26,8 @@ func TestConfigPrintsDriverAddressesWithoutSecrets(t *testing.T) {
 	path := writeConfig(t, `
 [server]
 mode = "single"
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "redis"
@@ -77,7 +78,8 @@ func TestConfigNeitherBindsNorDialsAnything(t *testing.T) {
 	path := writeConfig(t, fmt.Sprintf(`
 [server]
 mode = "cluster"
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "redis"
@@ -123,7 +125,8 @@ func hold(t *testing.T) string {
 func TestConfigPrintsListenerAddresses(t *testing.T) {
 	cert, key := tlsFiles(t)
 	path := writeConfig(t, fmt.Sprintf(`
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "memory"
@@ -150,7 +153,7 @@ address = "127.0.0.1:19090"
 		"адрес слушателя — из окружения, а не из файла: %q", out.String())
 	assert.Containsf(t, out.String(), "observability: 127.0.0.1:19090\n", "служебный слушатель: %q", out.String())
 
-	path = writeConfig(t, "[security]\nkey = \"k\"\n[store]\ndriver = \"memory\"\n[observability]\naddress = \"\"\n")
+	path = writeConfig(t, oneTenant+"[store]\ndriver = \"memory\"\n[observability]\naddress = \"\"\n")
 	out.Reset()
 	require.Zero(t, run([]string{"config", "-config", path}, &out, &errOut))
 	assert.Containsf(

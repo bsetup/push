@@ -31,7 +31,7 @@ func TestModePresetFillsDriversWhenNotSet(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.mode, func(t *testing.T) {
-			src := "[server]\nmode = \"" + c.mode + "\"\n[security]\nkey = \"k\"\n" + c.extra
+			src := "[server]\nmode = \"" + c.mode + "\"\n" + oneTenant + c.extra
 
 			cfg, _, err := Parse([]byte(src), noEnv)
 			require.NoErrorf(t, err, "конфиг режима %s обязан разбираться", c.mode)
@@ -49,7 +49,8 @@ func TestExplicitDriverBeatsModePreset(t *testing.T) {
 	src := `
 [server]
 mode = "single"
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "memory"
@@ -73,8 +74,10 @@ func TestFileValuesOverrideSchemaDefaults(t *testing.T) {
 mode = "standalone"
 read_header_timeout = "9s"
 max_header_bytes = 4096
-[security]
+[[tenant]]
+id = "default"
 key = "k"
+[security]
 algo = "sha256"
 [paths]
 sub = "/x/sub/"
@@ -106,7 +109,7 @@ format = "text"
 // строкой: молча проигнорированный ключ — это настройка, которая не работает,
 // а оператор уверен в обратном.
 func TestUnknownKeyIsRejected(t *testing.T) {
-	src := "[server]\nmode = \"standalone\"\nmodee = \"typo\"\n[security]\nkey = \"k\"\n[store]\ndsn = \"/tmp/s.db\"\n"
+	src := "[server]\nmode = \"standalone\"\nmodee = \"typo\"\n" + oneTenant + "[store]\ndsn = \"/tmp/s.db\"\n"
 
 	_, _, err := Parse([]byte(src), noEnv)
 
@@ -125,36 +128,54 @@ func TestBrokenTOMLIsRejected(t *testing.T) {
 // Доверенный маршрут pub защищён только сетевой изоляцией (NFR-21): ни
 // подписи, ни ключа у публикующего он не спрашивает. Поэтому конфигурация,
 // которую человек получает не думая, — умолчание без [[listener]], пресеты
-// standalone и single (первый же — пакетный conffile) и пресет bitrix-env, —
-// держит pub и rest на loopback, а наружу слушает только sub.
-// rest с ним же: в nginx из deployment.md §5 он проксируется в тот же
-// upstream, что и pub.
+// standalone и single, conffile пакета и он же с фрагментом bitrix-env, —
+// держит pub и rest на loopback. rest с ним же: в nginx из deployment.md §5
+// он проксируется в тот же upstream, что и pub.
 //
-// У пресета bitrix-env наружу не слушает никто: все его слушатели — на WS_HOST
-// оригинала, по умолчанию 127.0.0.1, и браузер приходит к ним через nginx;
-// внутренний адрес задаёт оператор переменными окружения.
+// Наружу подписку открывают умолчание и пресеты — их запускают и без nginx.
+// У пакета наружу не слушает никто: перед ним nginx этой машины, и браузер
+// приходит к слушателям через него; фрагмент bitrix-env — на WS_HOST
+// оригинала, по умолчанию 127.0.0.1, внутренний адрес задаёт оператор в
+// копии фрагмента. Конфигурация образа — своя, build/package/config/docker.toml:
+// всё в ней слушает адреса контейнера, а закрывает публикацию публикация порта
+// на 127.0.0.1 хоста — её держит
+// build/package.TestImageHasItsOwnConfigWithPublicationOpenInsideTheContainer.
 func TestShippedConfigurationsKeepTrustedRoutesOnLoopback(t *testing.T) {
-	sources := map[string][]byte{"умолчание без [[listener]]": nil}
-	for _, name := range []string{"standalone", "single", "bitrix-env"} {
+	vars := []string{"BSPUSH_TENANT_DEFAULT_KEY", "k", "BSPUSH_STORE_DSN", "/tmp/s.db"}
+	type shipped struct {
+		cfg     Config
+		outward bool // подписка слушает не только loopback
+	}
+	sources := map[string]shipped{}
+	parse := func(name string, src []byte, outward bool) {
+		cfg, _, err := Parse(src, env(vars...))
+		require.NoErrorf(t, err, "конфигурация %s обязана разбираться", name)
+		sources[name] = shipped{cfg, outward}
+	}
+	parse("умолчание без [[listener]]", []byte(defaultTenant("")), true)
+	for _, name := range []string{"standalone", "single"} {
 		src, err := os.ReadFile(filepath.Join("..", "..", "configs", name+".toml"))
 		require.NoErrorf(t, err, "пресет %s обязан читаться", name)
-		sources[name] = src
+		parse(name, src, true)
 	}
-	// Conffile пакета — тоже поставляемая конфигурация. У образа
-	// своя, build/package/config/docker.toml: публикация в ней слушает все
-	// адреса контейнера, а закрывает её публикация порта на 127.0.0.1 хоста —
-	// её держит build/package.TestImageHasItsOwnConfigWithPublicationOpenInsideTheContainer.
 	conffile, err := os.ReadFile(filepath.Join("..", "..", "build", "package", "config", "config.toml"))
 	require.NoErrorf(t, err, "conffile пакета обязан читаться")
-	sources["conffile пакета"] = conffile
+	fragment, err := os.ReadFile(filepath.Join("..", "..", "configs", "conf.d", "bitrix-env.toml"))
+	require.NoErrorf(t, err, "фрагмент bitrix-env обязан читаться")
+	for name, files := range map[string][]string{
+		"conffile пакета": {"config.toml", string(conffile), "tenants.d/default.toml", oneTenant},
+		"conffile пакета с фрагментом bitrix-env": {"config.toml", string(conffile), "tenants.d/default.toml", oneTenant,
+			"conf.d/bitrix-env.toml", string(fragment)},
+	} {
+		cfg, _, err := LoadFS(layout(files...), mainFile, env(vars...), nil)
+		require.NoErrorf(t, err, "конфигурация %s обязана собираться", name)
+		sources[name] = shipped{cfg, false}
+	}
 
-	for name, src := range sources {
+	for name, c := range sources {
 		t.Run(name, func(t *testing.T) {
-			cfg, _, err := Parse(src, env("BSPUSH_SECURITY_KEY", "k", "BSPUSH_STORE_DSN", "/tmp/s.db"))
-			require.NoErrorf(t, err, "конфигурация %s обязана разбираться", name)
-
 			var outward bool
-			for _, l := range cfg.Listeners {
+			for _, l := range c.cfg.Listeners {
 				host, _, err := net.SplitHostPort(l.Address)
 				require.NoErrorf(t, err, "адрес слушателя %q", l.Address)
 				loopback := host == "localhost" || net.ParseIP(host).IsLoopback()
@@ -167,16 +188,8 @@ func TestShippedConfigurationsKeepTrustedRoutesOnLoopback(t *testing.T) {
 					outward = true
 				}
 			}
-			if name == "bitrix-env" {
-				assert.Falsef(t, outward, "у bitrix-env все слушатели — на WS_HOST, по умолчанию loopback: %+v", cfg.Listeners)
-				return
-			}
-			assert.Truef(
-				t,
-				outward,
-				"подписка обязана слушать не только loopback: браузеру нужен sub, слушатели: %+v",
-				cfg.Listeners,
-			)
+			assert.Equalf(t, c.outward, outward,
+				"подписка %s слушает наружу: %v — ожидалось %v, слушатели: %+v", name, outward, c.outward, c.cfg.Listeners)
 		})
 	}
 }
@@ -195,7 +208,7 @@ func TestShippedPresetsWarnAboutWideTrustedProxyNetworks(t *testing.T) {
 		require.NoErrorf(t, err, "пресет %s", path)
 		cfg, _, err := Parse(
 			src,
-			env("BSPUSH_SECURITY_KEY", key32, "BSPUSH_TENANT_0_KEY", key32, "BSPUSH_TENANT_1_KEY", key32,
+			env("BSPUSH_TENANT_DEFAULT_KEY", key32, "BSPUSH_TENANT_PORTAL_A_KEY", key32, "BSPUSH_TENANT_PORTAL_B_KEY", key32,
 				"BSPUSH_LISTENER_0_TLS_CERT_FILE", "", "BSPUSH_LISTENER_0_TLS_KEY_FILE", ""),
 		)
 		require.NoErrorf(t, err, "пресет %s разбирается", path)

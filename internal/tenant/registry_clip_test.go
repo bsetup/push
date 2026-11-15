@@ -55,7 +55,7 @@ func TestShortUnknownClientIDIsQuotedWhole(t *testing.T) {
 // All отдаёт копии: хосты у читателя — свой срез. Иначе правка читателя
 // переписала бы хосты действующего арендатора, которого находит Resolve.
 func TestAllReturnsCopiesOfHosts(t *testing.T) {
-	r := NewRegistry(Default{Key: "unused", Algo: "sha1"}, NewConfigSource([]config.Tenant{
+	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
 		{ID: "a", Key: "key-a", Hosts: []string{"a.example.org"}, Enabled: true},
 	}))
 	require.NoErrorf(t, r.Reload(t.Context()), "загрузка валидного списка обязана проходить")

@@ -27,7 +27,7 @@ func TestVersionPrintsBuildVersion(t *testing.T) {
 
 // config на всех трёх поставляемых пресетах завершается без
 // ошибок и печатает выбранный пресет. Шаблоны без ключа проверяются с
-// BSPUSH_SECURITY_KEY — без него они намеренно не проходят (ADR-0006).
+// BSPUSH_TENANT_DEFAULT_KEY — без него они намеренно не проходят (ADR-0006).
 func TestShippedConfigsPassConfigSubcommand(t *testing.T) {
 	cases := []struct {
 		file     string
@@ -36,13 +36,12 @@ func TestShippedConfigsPassConfigSubcommand(t *testing.T) {
 	}{
 		{"standalone.toml", true, "standalone"},
 		{"dev.toml", false, "standalone"},
-		{"bitrix-env.toml", true, "standalone"},
 	}
 
 	for _, c := range cases {
 		t.Run(c.file, func(t *testing.T) {
 			if c.needsKey {
-				t.Setenv("BSPUSH_SECURITY_KEY", "тестовый-ключ")
+				t.Setenv("BSPUSH_TENANT_DEFAULT_KEY", "тестовый-ключ")
 			}
 			var out, errOut bytes.Buffer
 
@@ -79,7 +78,8 @@ func TestClusterWithSqliteStoreIsRejected(t *testing.T) {
 	path := writeConfig(t, `
 [server]
 mode = "cluster"
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "sqlite"
@@ -103,7 +103,8 @@ func TestConfigPrintsWarningsWithoutFailing(t *testing.T) {
 	path := writeConfig(t, `
 [server]
 mode = "standalone"
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "memory"
@@ -161,6 +162,12 @@ func TestServeFailsOnUnreadableConfig(t *testing.T) {
 	assert.Containsf(t, errOut.String(), "serve", "отказ обязан приходить от serve: %q", errOut.String())
 }
 
+// oneTenant — единственный арендатор с коротким ключом: арендаторы только
+// явные (ADR-0067), и конфигурация без [[tenant]] не проходит config. Таблица
+// TOML идёт первой или перед заголовком другой таблицы: ключи после неё
+// достались бы арендатору.
+const oneTenant = "[[tenant]]\nid = \"default\"\nkey = \"k\"\n"
+
 func writeConfig(t *testing.T, src string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.toml")
@@ -171,7 +178,7 @@ func writeConfig(t *testing.T, src string) string {
 // Просьба о подсказке — не ошибка: -h, --help и help завершаются нулём и
 // печатают подсказку в stdout, откуда её читают через less.
 func TestHelpExitsZero(t *testing.T) {
-	path := writeConfig(t, "[security]\nkey = \"k\"\n[store]\ndriver = \"memory\"\n")
+	path := writeConfig(t, oneTenant+"[store]\ndriver = \"memory\"\n")
 	cases := map[string]struct {
 		args []string
 		want string
@@ -183,6 +190,7 @@ func TestHelpExitsZero(t *testing.T) {
 		"config -h":         {[]string{"config", "-h"}, "bsetup-pushd config [флаги]"},
 		"inspect -help":     {[]string{"inspect", "-help"}, "-processes"},
 		"serve --help":      {[]string{"serve", "--help"}, "bsetup-pushd serve [флаги]"},
+		"help reload":       {[]string{"help", "reload"}, "bsetup-pushd reload [флаги]"},
 		"config -config -h": {[]string{"config", "-config", path, "-h"}, "bsetup-pushd config [флаги]"},
 	}
 	for name, c := range cases {
@@ -201,12 +209,12 @@ func TestHelpExitsZero(t *testing.T) {
 // пропустить: «config -config a.toml b.toml» иначе проверял бы только первый
 // файл. Отказ — кодом 2, как у неизвестной подкоманды и флага.
 func TestExtraArgumentsAreRefused(t *testing.T) {
-	path := writeConfig(t, "[security]\nkey = \"k\"\n[store]\ndriver = \"memory\"\n")
+	path := writeConfig(t, oneTenant+"[store]\ndriver = \"memory\"\n")
 	// serve с лишним аргументом, проглоченным молча, запустился бы; хранилище
 	// на месте каталога валит такой запуск сразу, и тест не повисает.
 	broken := writeConfig(
 		t,
-		fmt.Sprintf("[security]\nkey = \"k\"\n[store]\ndsn = %q\n[observability]\naddress = \"\"\n", t.TempDir()),
+		fmt.Sprintf(oneTenant+"[store]\ndsn = %q\n[observability]\naddress = \"\"\n", t.TempDir()),
 	)
 	cases := map[string][]string{
 		"version":      {"version", "лишний"},

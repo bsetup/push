@@ -43,8 +43,8 @@ func TestGlobalLimitFromEnvReachesTenantsWithoutOwnValue(t *testing.T) {
 // Переменная арендатора — слой выше его же значения в файле.
 func TestTenantLimitFromEnvOverridesFile(t *testing.T) {
 	cfg, _, err := Parse([]byte(twoTenants), env(
-		"BSPUSH_TENANT_0_LIMITS_MAX_PAYLOAD", "512",
-		"BSPUSH_TENANT_1_LIMITS_MESSAGE_TTL", "2h",
+		"BSPUSH_TENANT_A_LIMITS_MAX_PAYLOAD", "512",
+		"BSPUSH_TENANT_B_LIMITS_MESSAGE_TTL", "2h",
 	))
 	require.NoError(t, err)
 
@@ -65,15 +65,15 @@ func TestTenantProcessWideTTLsAreRejected(t *testing.T) {
 			_, _, err := Parse([]byte(src), noEnv)
 
 			require.Errorf(t, err, "tenant.limits.%s обязан отвергаться", key)
-			assert.Containsf(t, err.Error(), "tenant[0].limits."+key+": срок задаётся только общей секцией",
+			assert.Containsf(t, err.Error(), `арендатор "a": limits.`+key+": срок задаётся только общей секцией",
 				"отказ обязан называть ключ: %v", err)
 		})
 	}
 
 	_, _, err := Parse([]byte("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"a\"\nkey = \"k\"\n"),
-		env("BSPUSH_TENANT_0_LIMITS_ONLINE_TTL", "60s"))
+		env("BSPUSH_TENANT_A_LIMITS_ONLINE_TTL", "60s"))
 	require.Errorf(t, err, "поарендный online_ttl из окружения обязан отвергаться")
-	assert.Containsf(t, err.Error(), "tenant[0].limits.online_ttl", "отказ обязан называть ключ: %v", err)
+	assert.Containsf(t, err.Error(), `арендатор "a": limits.online_ttl`, "отказ обязан называть ключ: %v", err)
 
 	cfg, _, err := Parse(
 		[]byte("[store]\ndsn = \"x.db\"\n[limits]\nchannel_ttl = \"2h\"\n[[tenant]]\nid = \"a\"\nkey = \"k\"\n"),
@@ -93,7 +93,8 @@ func TestTenantCannotSwitchOffGlobalRateLimiter(t *testing.T) {
 	_, _, err := Parse([]byte(src), noEnv)
 
 	require.Errorf(t, err, "выключение ограничителя одному арендатору обязано отвергаться")
-	assert.Containsf(t, err.Error(), "tenant[0].limits.rate_limit_enabled = false", "отказ обязан называть ключ: %v", err)
+	assert.Containsf(t, err.Error(), `арендатор "a": limits.rate_limit_enabled = false`,
+		"отказ обязан называть ключ: %v", err)
 
 	cfg, _, err := Parse(
 		[]byte("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"a\"\nkey = \"k\"\n[tenant.limits]\nrate_limit_enabled = true\n"),
@@ -113,11 +114,11 @@ func TestInheritedLimitProblemIsReportedOnce(t *testing.T) {
 
 	require.Errorf(t, err, "отрицательные лимиты обязаны отвергаться")
 	assert.Containsf(t, err.Error(), "  - limits.max_payload = -5", "общее нарушение: %v", err)
-	assert.NotContainsf(t, err.Error(), "tenant[0].limits.max_payload", "унаследованное не повторяется: %v", err)
+	assert.NotContainsf(t, err.Error(), `арендатор "a": limits.max_payload`, "унаследованное не повторяется: %v", err)
 	assert.Containsf(
 		t,
 		err.Error(),
-		"tenant[1].limits.max_conn_per_channel = -1",
+		`арендатор "b": limits.max_conn_per_channel = -1`,
 		"собственное нарушение арендатора: %v",
 		err,
 	)
@@ -132,21 +133,21 @@ func TestTenantOwnLimitProblemIsReportedEvenWhenGlobalMatches(t *testing.T) {
 	src := "[store]\ndsn = \"x.db\"\n[limits]\nmax_payload = -5\n" +
 		"[[tenant]]\nid = \"a\"\nkey = \"k\"\n[tenant.limits]\nmax_payload = -5\n[[tenant]]\nid = \"b\"\nkey = \"k2\"\n"
 
-	_, _, err := Parse([]byte(src), env("BSPUSH_TENANT_1_LIMITS_MAX_PAYLOAD", "-5"))
+	_, _, err := Parse([]byte(src), env("BSPUSH_TENANT_B_LIMITS_MAX_PAYLOAD", "-5"))
 
 	require.Errorf(t, err, "отрицательный предел тела обязан отвергаться")
 	assert.Containsf(t, err.Error(), "  - limits.max_payload = -5", "общее нарушение: %v", err)
 	assert.Containsf(
 		t,
 		err.Error(),
-		"tenant[0].limits.max_payload = -5",
+		`арендатор "a": limits.max_payload = -5`,
 		"собственное нарушение арендатора из файла: %v",
 		err,
 	)
 	assert.Containsf(
 		t,
 		err.Error(),
-		"tenant[1].limits.max_payload = -5",
+		`арендатор "b": limits.max_payload = -5`,
 		"собственное нарушение арендатора из окружения: %v",
 		err,
 	)

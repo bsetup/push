@@ -44,7 +44,8 @@ func TestServeStopsWithZeroOnSigterm(t *testing.T) {
 [server]
 mode = "standalone"
 shutdown_timeout = "5s"
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "memory"
@@ -80,29 +81,39 @@ address = "127.0.0.1:0"
 	}
 }
 
-// Пресет bitrix-env с адресом из окружения — WS_HOST
-// оригинала в BSPUSH_LISTENER_<n>_ADDRESS, как в /etc/default/bsetup-pushd, —
-// проходит config и биндится всеми восемью слушателями. Адрес — петля
-// со свободными портами: на машине теста ни внутреннего адреса, ни свободных
-// 8010–9011 может не быть, а проверяется то, что адрес из окружения доходит
-// до каждого слушателя.
-func TestBitrixEnvPresetWithAddressFromEnvironmentBinds(t *testing.T) {
+// Конфигурация пакета с копией фрагмента bitrix-env, где адреса слушателей
+// заменены на WS_HOST, — как велит комментарий фрагмента, — проходит config и
+// биндится всеми восемью слушателями. Адрес — петля со свободными портами: на
+// машине теста ни внутреннего адреса, ни свободных 8010–9011 может не быть, а
+// проверяется то, что адрес копии доходит до каждого слушателя.
+func TestBitrixEnvFragmentCopyWithOwnAddressesBinds(t *testing.T) {
 	isolateEnvironment(t)
 	addresses := freeAddresses(t, 8)
-	t.Setenv("BSPUSH_SECURITY_KEY", "тестовый-ключ-не-короче-32-байт")
 	t.Setenv("BSPUSH_STORE_DSN", filepath.Join(t.TempDir(), "store.db"))
 	t.Setenv("BSPUSH_OBSERVABILITY_ADDRESS", "127.0.0.1:0")
-	for i, a := range addresses {
-		t.Setenv(fmt.Sprintf("BSPUSH_LISTENER_%d_ADDRESS", i), a)
+	var lines []string
+	next := 0
+	for _, line := range strings.Split(string(readRepo(t, "configs", "conf.d", "bitrix-env.toml")), "\n") {
+		if strings.HasPrefix(line, `address = "127.0.0.1:`) {
+			require.Lessf(t, next, len(addresses), "в фрагменте больше восьми слушателей")
+			line = `address = "` + addresses[next] + `"`
+			next++
+		}
+		lines = append(lines, line)
 	}
-	preset := filepath.Join("..", "..", "configs", "bitrix-env.toml")
+	require.Equalf(t, len(addresses), next, "в фрагменте восемь слушателей на 127.0.0.1")
+	fragment := strings.Join(lines, "\n")
+	preset := packagedLayout(t, map[string]string{
+		"conf.d/bitrix-env.toml": fragment,
+		"tenants.d/default.toml": "[[tenant]]\nid = \"default\"\nkey = \"тестовый-ключ-не-короче-32-байт\"\n",
+	})
 
 	var out, errOut bytes.Buffer
 	code := run([]string{"config", "-config", preset}, &out, &errOut)
 	require.Zerof(
 		t,
 		code,
-		"config на пресете bitrix-env с адресами из окружения обязан проходить, stderr: %q",
+		"config на конфигурации пакета с копией фрагмента bitrix-env обязан проходить, stderr: %q",
 		errOut.String(),
 	)
 	assert.Emptyf(t, errOut.String(), "предупреждений нет: адрес не wildcard, переменные известны")
@@ -112,7 +123,7 @@ func TestBitrixEnvPresetWithAddressFromEnvironmentBinds(t *testing.T) {
 			routes = "pub, rest"
 		}
 		assert.Containsf(t, out.String(), fmt.Sprintf("listener[%d]: %s — %s\n", i, a, routes),
-			"адрес listener[%d] — из окружения: %q", i, out.String())
+			"адрес listener[%d] — из копии фрагмента: %q", i, out.String())
 	}
 
 	log, serveErr := &syncBuffer{}, &syncBuffer{}

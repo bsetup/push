@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -49,7 +51,8 @@ const signalConfig = `
 mode = "standalone"
 shutdown_delay = "30s"
 shutdown_timeout = "30s"
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "memory"
@@ -63,13 +66,25 @@ format = "json"
 address = "127.0.0.1:0"
 `
 
-func startServe(t *testing.T) *serveProcess {
+// startServe запускает serve над файлом конфигурации path; env — переменные
+// процесса сверх окружения теста («имя=значение»).
+func startServe(t *testing.T, path string, env ...string) *serveProcess {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperServe$")
-	cmd.Env = append(os.Environ(), helperConfigVar+"="+writeConfig(t, signalConfig))
+	cmd.Env = append(append(os.Environ(), env...), helperConfigVar+"="+path)
 	p := &serveProcess{cmd: cmd, out: &syncBuffer{}, exited: make(chan struct{})}
 	cmd.Stdout, cmd.Stderr = p.out, p.out
-	require.NoErrorf(t, cmd.Start(), "процесс serve обязан запускаться")
+	// Игнорируемый сигнал переживает exec: serve, запущенный тестом в этом же
+	// процессе, оставляет SIGHUP игнорируемым (signal.Ignore на выходе), и
+	// процесс-потомок стартовал бы с ним — проверка «SIGHUP не убил процесс»
+	// ничего бы не доказывала. Перехваченный родителем сигнал fork
+	// возвращает потомку к действию по умолчанию (signal.Reset игнорирования
+	// не снимает).
+	hold := make(chan os.Signal, 1)
+	signal.Notify(hold, syscall.SIGHUP)
+	err := cmd.Start()
+	signal.Stop(hold)
+	require.NoErrorf(t, err, "процесс serve обязан запускаться")
 	go func() {
 		p.err = cmd.Wait()
 		close(p.exited)
@@ -104,23 +119,63 @@ func (p *serveProcess) done() bool {
 	}
 }
 
-// record — значение атрибута key в первой записи журнала с данным msg.
+// record — строковое значение атрибута key в первой записи журнала с данным
+// msg.
 func (p *serveProcess) record(t *testing.T, msg, key string) string {
+	t.Helper()
+	value, _ := p.field(t, msg, key).(string)
+	return value
+}
+
+// field — значение атрибута key в первой записи журнала с данным msg.
+func (p *serveProcess) field(t *testing.T, msg, key string) any {
 	t.Helper()
 	for _, line := range strings.Split(p.out.String(), "\n") {
 		var rec map[string]any
 		if json.Unmarshal([]byte(line), &rec) == nil && rec["msg"] == msg {
-			value, _ := rec[key].(string)
-			return value
+			return rec[key]
 		}
 	}
 	t.Fatalf("в журнале нет записи %q, вывод: %s", msg, p.out.String())
-	return ""
+	return nil
 }
 
 func (p *serveProcess) signal(t *testing.T, sig syscall.Signal) {
 	t.Helper()
 	require.NoErrorf(t, p.cmd.Process.Signal(sig), "отправка сигнала %s", sig)
+}
+
+// beginShutdownWithSubscriber паркует опрос — подписчика, ради которого
+// остановка держит паузу shutdown_delay, — шлёт SIGTERM и ждёт, пока
+// подписчик получит SERVER_RESTART: остановка начата и стоит в паузе.
+func (p *serveProcess) beginShutdownWithSubscriber(t *testing.T) {
+	t.Helper()
+	address := p.record(t, "слушатель поднят", "address")
+	metrics := p.record(t, "служебный слушатель поднят", "address")
+
+	answered := make(chan string, 1)
+	go func() {
+		resp, err := http.Get("http://" + address + "/bitrix/sub/?CHANNEL_ID=" +
+			"aa000000000000000000000000000001.d9b23bd4fd20191425f35ac14f06d9d10e820be6")
+		if err != nil {
+			answered <- ""
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, _ := io.ReadAll(resp.Body)
+		answered <- string(body)
+	}()
+	require.Eventuallyf(t, func() bool {
+		return strings.Contains(metricsBody(metrics), `bsetup_push_connections{transport="longpoll"} 1`)
+	}, 5*time.Second, 10*time.Millisecond, "опрос обязан припарковаться")
+
+	p.signal(t, syscall.SIGTERM)
+	select {
+	case body := <-answered:
+		require.Containsf(t, body, "SERVER_RESTART", "SIGTERM начинает остановку: подписчик предупреждён")
+	case <-time.After(5 * time.Second):
+		t.Fatalf("SIGTERM не начал остановку, вывод: %s", p.out.String())
+	}
 }
 
 // waitExit ждёт завершения процесса не дольше limit.
@@ -138,40 +193,8 @@ func (p *serveProcess) waitExit(t *testing.T, limit time.Duration, what string) 
 // Перехват сигнала не держится до конца Run: иначе второй SIGTERM
 // поглощался бы.
 func TestSecondSigtermEndsShutdown(t *testing.T) {
-	p := startServe(t)
-	address := p.record(t, "слушатель поднят", "address")
-	metrics := p.record(t, "служебный слушатель поднят", "address")
-
-	// Припаркованный опрос — подписчик, ради которого остановка держит паузу.
-	answered := make(chan string, 1)
-	go func() {
-		resp, err := http.Get("http://" + address + "/bitrix/sub/?CHANNEL_ID=" +
-			"aa000000000000000000000000000001.d9b23bd4fd20191425f35ac14f06d9d10e820be6")
-		if err != nil {
-			answered <- ""
-			return
-		}
-		defer func() { _ = resp.Body.Close() }()
-		body, _ := io.ReadAll(resp.Body)
-		answered <- string(body)
-	}()
-	require.Eventuallyf(t, func() bool {
-		resp, err := http.Get("http://" + metrics + "/metrics")
-		if err != nil {
-			return false
-		}
-		defer func() { _ = resp.Body.Close() }()
-		body, _ := io.ReadAll(resp.Body)
-		return strings.Contains(string(body), `bsetup_push_connections{transport="longpoll"} 1`)
-	}, 5*time.Second, 10*time.Millisecond, "опрос обязан припарковаться")
-
-	p.signal(t, syscall.SIGTERM)
-	select {
-	case body := <-answered:
-		require.Containsf(t, body, "SERVER_RESTART", "первый SIGTERM начинает остановку: подписчик предупреждён")
-	case <-time.After(5 * time.Second):
-		t.Fatalf("первый SIGTERM не начал остановку, вывод: %s", p.out.String())
-	}
+	p := startServe(t, writeConfig(t, signalConfig))
+	p.beginShutdownWithSubscriber(t)
 
 	p.signal(t, syscall.SIGTERM)
 	p.waitExit(t, 3*time.Second, "второй SIGTERM в паузе остановки")
@@ -184,28 +207,70 @@ func TestSecondSigtermEndsShutdown(t *testing.T) {
 		"процесс завершён действием SIGTERM по умолчанию, статус: %v", status)
 }
 
-// SIGHUP процесс не завершает: перечитывания конфигурации у него нет, а
-// действие по умолчанию — смерть без мягкой остановки. Сигнал
-// оставляет запись в журнале, процесс продолжает обслуживать, а штатный
-// SIGTERM после него завершает его кодом 0.
-func TestSighupDoesNotStopServe(t *testing.T) {
-	p := startServe(t)
-	metrics := p.record(t, "служебный слушатель поднят", "address")
+// SIGHUP во время мягкой остановки — настоящим сигналом, а не каналом теста —
+// конфигурацию не перечитывает и процесс не убивает: перехват держится до
+// конца остановки, сигнал оставляет запись, а остановка доходит до кода 0.
+func TestSighupDuringShutdownKeepsShutdownGoing(t *testing.T) {
+	p := startServe(t, writeConfig(t, strings.Replace(signalConfig, `shutdown_delay = "30s"`,
+		`shutdown_delay = "2s"`, 1)))
+	p.beginShutdownWithSubscriber(t)
 
 	p.signal(t, syscall.SIGHUP)
-	// Ждём либо записи, либо смерти процесса — и смерть проверяем первой: без
-	// перехвата SIGHUP убивает процесс раньше, чем тот успел бы что-то
-	// записать, и отказ обязан называть причину, а не «нет записи».
-	p.eventually(t, func() bool { return p.done() || strings.Contains(p.out.String(), "SIGHUP игнорируется") },
-		5*time.Second, "SIGHUP обязан оставить запись в журнале")
+
+	p.eventually(t, func() bool {
+		return p.done() || strings.Contains(p.out.String(), "SIGHUP во время остановки: конфигурация не перечитывается")
+	}, 5*time.Second, "SIGHUP во время остановки обязан оставить запись")
+	if p.done() {
+		t.Fatalf("SIGHUP во время остановки завершил процесс: %v, вывод: %s", p.err, p.out.String())
+	}
+	p.waitExit(t, 10*time.Second, "остановка после SIGHUP")
+	require.NoErrorf(t, p.err, "остановка, переждавшая SIGHUP, — код 0, вывод: %s", p.out.String())
+	assert.NotContainsf(t, p.out.String(), "конфигурация перечитана", "во время остановки конфигурация не перечитывается")
+}
+
+// reloadServeMain — serve с арендаторами в tenants.d: SIGHUP перечитывает их.
+const reloadServeMain = `
+[server]
+mode = "standalone"
+shutdown_timeout = "30s"
+[tenants]
+include = ["tenants.d/*.toml"]
+[store]
+driver = "memory"
+[[listener]]
+address = "127.0.0.1:0"
+routes = ["sub"]
+[log]
+level = "info"
+format = "json"
+[observability]
+address = "127.0.0.1:0"
+`
+
+// SIGHUP — kill -HUP — перечитывает файлы конфигурации работающим процессом и
+// применяет арендаторов (FR-57): новый файл tenants.d действует, процесс
+// продолжает работать, а штатный SIGTERM после этого завершает его кодом 0.
+// Без перехвата действие SIGHUP по умолчанию — смерть без мягкой остановки.
+func TestSighupReloadsTenantsInServe(t *testing.T) {
+	root := writeTree(t, "config.toml", reloadServeMain, "tenants.d/default.toml", oneTenant)
+	p := startServe(t, filepath.Join(root, "config.toml"), "RUNTIME_DIRECTORY="+t.TempDir())
+	require.NoErrorf(t, os.WriteFile(filepath.Join(root, "tenants.d", "portal-b.toml"),
+		[]byte("[[tenant]]\nid = \"portal-b\"\nkey = \"k\"\n"), 0o600), "новый файл арендаторов записывается")
+
+	p.signal(t, syscall.SIGHUP)
+
+	// Смерть процесса проверяется первой: без перехвата SIGHUP убивает его
+	// раньше, чем тот успел бы что-то записать, и отказ обязан называть
+	// причину, а не «нет записи».
+	p.eventually(t, func() bool {
+		return p.done() || strings.Contains(p.out.String(), "конфигурация перечитана")
+	},
+		5*time.Second, "SIGHUP обязан перечитать конфигурацию")
 	if p.done() {
 		t.Fatalf("SIGHUP завершил процесс: %v, вывод: %s", p.err, p.out.String())
 	}
-	resp, err := http.Get("http://" + metrics + "/healthz")
-	require.NoErrorf(t, err, "после SIGHUP процесс обязан отвечать")
-	require.NoError(t, resp.Body.Close())
-	assert.Equalf(t, http.StatusOK, resp.StatusCode, "после SIGHUP процесс жив")
-
+	assert.Equalf(t, []any{"portal-b"}, p.field(t, "конфигурация перечитана", "added"),
+		"арендатор нового файла применён, вывод: %s", p.out.String())
 	p.signal(t, syscall.SIGTERM)
 	p.waitExit(t, 10*time.Second, "SIGTERM после SIGHUP")
 	assert.NoErrorf(t, p.err, "штатная остановка после SIGHUP — код 0, вывод: %s", p.out.String())

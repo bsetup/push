@@ -34,12 +34,18 @@ func (failingSource) Load(context.Context) ([]tenant.Tenant, error) {
 func TestTenantReloadFailureIsLoggedAndCounted(t *testing.T) {
 	m := stats.NewMetrics()
 	out := &syncBuffer{}
-	reg := tenant.NewRegistry(tenant.Default{Key: "k", Algo: "sha1"}, failingSource{})
+	reg := tenant.NewRegistry(tenant.Default{Algo: "sha1"}, failingSource{})
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		reloadTenants(ctx, reg, 5*time.Millisecond, m, slog.New(slog.NewJSONHandler(out, nil)))
+		r := &reloader{
+			registry: reg,
+			interval: 5 * time.Millisecond,
+			metrics:  m,
+			log:      slog.New(slog.NewJSONHandler(out, nil)),
+		}
+		r.run(ctx, nil, nil)
 	}()
 	t.Cleanup(func() {
 		cancel()

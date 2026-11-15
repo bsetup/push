@@ -57,7 +57,8 @@ func TestInspectShowsChannelAndHistory(t *testing.T) {
 	path := writeConfig(t, fmt.Sprintf(`
 [server]
 mode = "standalone"
-[security]
+[[tenant]]
+id = "default"
 key = %q
 [store]
 driver = "sqlite"
@@ -115,7 +116,8 @@ func inspectStore(t *testing.T, storeDriver, storeDSN string) string {
 	path := writeConfig(t, fmt.Sprintf(`
 [server]
 mode = "standalone"
-[security]
+[[tenant]]
+id = "default"
 key = %q
 [store]
 %s
@@ -151,7 +153,8 @@ func inspectOn(t *testing.T, presenceDriver, presenceDSN, body string) string {
 	path := writeConfig(t, fmt.Sprintf(`
 [server]
 mode = "standalone"
-[security]
+[[tenant]]
+id = "default"
 key = %q
 [store]
 driver = "sqlite"
@@ -181,7 +184,8 @@ func normalize(out string) string {
 // Пустая командная строка inspect — это опечатка, а не запрос пустого отчёта.
 func TestInspectWithoutTargetFails(t *testing.T) {
 	path := writeConfig(t, `
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "memory"
@@ -203,14 +207,14 @@ func TestInspectWithoutConfigFlagFails(t *testing.T) {
 	assert.Containsf(t, errOut.String(), "-config", "отказ обязан называть недостающий флаг: %q", errOut.String())
 }
 
-// Подкоманд ровно четыре, и подсказка обязана называть все: неназванной
+// Подкоманд ровно пять, и подсказка обязана называть все: неназванной
 // подкомандой не пользуются (docs/architecture.md §6).
-func TestUsageListsAllFourSubcommands(t *testing.T) {
+func TestUsageListsAllSubcommands(t *testing.T) {
 	var out, errOut bytes.Buffer
 
 	run(nil, &out, &errOut)
 
-	for _, name := range []string{"serve", "inspect", "config", "version"} {
+	for _, name := range []string{"serve", "inspect", "config", "reload", "version"} {
 		assert.Containsf(t, errOut.String(), name, "подсказка обязана называть подкоманду %q: %q", name, errOut.String())
 	}
 }

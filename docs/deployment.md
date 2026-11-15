@@ -64,12 +64,12 @@ docker pull ghcr.io/bsetup/push:1.0.0
 работает как `local`, то есть фактически не задействован — все слушатели процесса делят одну память),
 присутствие держит в памяти.
 
-Настраивается: `[[listener]]` — в дефолтной поставке подписка (`sub`) на `0.0.0.0:8080`, а
-публикация и `rest` (`pub`, `rest`) на `127.0.0.1:9010`: доверенный `/pub/`
-наружу не открыт (раздел 5), а nginx той же машины до loopback достаёт; `[security].key`; путь к
-файлу sqlite; при нескольких порталах на
-одном процессе — секции `[[tenant]]`, иначе арендатор один, неявный `default`
-([architecture.md §5](architecture.md)).
+Настраивается: `[[listener]]` — у пакета пара на loopback под nginx той же машины: подписка (`sub`)
+на `127.0.0.1:8010`, публикация и `rest` (`pub`, `rest`) на `127.0.0.1:9010`, доверенный `/pub/`
+наружу не открыт (раздел 5); умолчание без `[[listener]]` и пресет `standalone` слушают подписку на
+`0.0.0.0:8080`; арендатор `[[tenant]]` с ключом подписи портала — в однопортальной установке один,
+`default`, его файл `tenants.d/default.toml` создаёт пакет; путь к файлу sqlite; при нескольких
+порталах на одном процессе — по `[[tenant]]` на портал ([architecture.md §5](architecture.md)).
 
 Достаточно для одного портала на одной машине без внешней инфраструктуры. Планка в 10 000
 одновременных WebSocket-соединений на инстанс (NFR-23) от выбора Store/Bus/Presence не зависит —
@@ -112,7 +112,7 @@ nginx перед процессом не обязателен (слушател�
 видны всем инстансам одинаково.
 
 Настраивается на каждом инстансе: одинаковые `store.dsn`/`bus.dsn`/`presence.dsn`, свой набор
-`[[listener]]` (если процессы на одной машине делят порты по ролям, как в пресете bitrix-env, — порты
+`[[listener]]` (если процессы на одной машине делят порты по ролям, как во фрагменте bitrix-env, — порты
 `sub` 8010–8015 расходятся по процессам, а `pub`+`rest` слушает каждый процесс, но
 публикации идут только на один из них, см. ниже); в nginx — upstream подписки на все инстансы и
 upstream публикации с одним активным сервером.
@@ -162,7 +162,7 @@ Docker на macOS, RTT около 0,4 мс) второй инстанс полу
 инстанс: с одним публикующим инстансом конверт отстаёт только на задержку шины.
 
 Достаточно, когда одного процесса не хватает по нагрузке (выше практического потолка на машину) или
-нужна отказоустойчивость по машинам. Пресет bitrix-env с восемью портами сам по себе кластера не
+нужна отказоустойчивость по машинам. Фрагмент bitrix-env с восемью портами сам по себе кластера не
 требует: восемь портов на одном процессе (сценарий 1.2) — это один инстанс, и nginx вправе
 распределять публикации по обоим его портам `pub` (9010, 9011): конвейер публикаций у процесса один.
 Порты, разнесённые по нескольким процессам (этот сценарий), для nginx уже не одинаковы: подписки
@@ -197,65 +197,119 @@ SQLite — 28 674 и 27 228); на macOS сервер — процесс маш�
 | Путь | Назначение | Владелец | Права |
 |---|---|---|---|
 | `/usr/bin/bsetup-pushd` | статический бинарь | `root:root` | `0755` |
-| `/etc/bsetup-pushd/config.toml` | основной конфиг (содержит `security.key`) | `root:bsetup-pushd` | `0640` |
-| `/usr/share/bsetup-pushd/examples/` | пресеты для копирования (`standalone.toml`, `single.toml`, `cluster.toml`, `bitrix-env.toml`); конфигурация разработки `dev.toml` с общеизвестным ключом в поставку не входит | `root:root` | `0755`, файлы `0644` |
-| `/etc/default/bsetup-pushd` | `EnvironmentFile` — переменные `BSPUSH_*` | `root:bsetup-pushd` | `0640` |
+| `/etc/bsetup-pushd/config.toml` | основной файл — conffile пакета, который не правят: фрагменты `conf.d`, порталы `tenants.d`, пара слушателей, путь к базе | `root:bsetup-pushd` | `0640` |
+| `/etc/bsetup-pushd/conf.d/` | фрагменты `*.toml` администратора — переопределения общих настроек | `root:bsetup-pushd` | `2750` |
+| `/etc/bsetup-pushd/tenants.d/` | файлы порталов `*.toml` — только `[[tenant]]` с ключами подписи | `root:bsetup-pushd` | `2750` |
+| `/etc/bsetup-pushd/tenants.d/default.toml` | портал `default` со случайным ключом — его создаёт установка пакета (§4) | `root:bsetup-pushd` | `0640` |
+| `/usr/share/bsetup-pushd/examples/` | пресеты (`standalone.toml`, `single.toml`, `cluster.toml`) и образцы `conf.d/bitrix-env.toml` и `tenants.d/example.toml` для копирования; конфигурация разработки `dev.toml` с общеизвестным ключом в поставку не входит | `root:root` | `0755`, файлы `0644` |
 | `/var/lib/bsetup-pushd/store.db` | файл sqlite (режимы с `store.driver = "sqlite"`); таблица арендаторов `tenants` — там же, если `tenants.dsn` указывает на этот файл | `bsetup-pushd:bsetup-pushd` | `0640` |
+| `/var/lib/bsetup-pushd/store.db.<компонент>-v<версия>-<время>.bak` | копия базы, снятая перед миграцией схемы ([ADR-0072](adr/0072-sqlite-copy-before-migration.md)); лежит, пока её не удалит администратор (раздел 9) | `bsetup-pushd:bsetup-pushd` | не шире `store.db` |
 | `/var/log/bsetup-pushd/` | файловые логи, только если явно включён файловый sink | `bsetup-pushd:bsetup-pushd` | `0750` |
 
 Системный пользователь и группа называются `bsetup-pushd` — так же, как бинарь, юнит и каталоги: имя
-без конечного «d» встречалось бы в тех же командах рядом с ним и читалось бы как опечатка. Обе
-конфигурации принадлежат `root` и открыты на чтение группе сервиса, потому что несут ключ подписи
-(NFR-22); владельца им проставляет `postinst`, а не архив пакета — дерево `.deb` распаковывается от
-`root:root`, когда группы ещё не существует.
+без конечного «d» встречалось бы в тех же командах рядом с ним и читалось бы как опечатка.
+Конфигурация принадлежит `root` и открыта на чтение только группе сервиса: в `tenants.d` — ключи
+подписи порталов, во фрагментах `conf.d` бывают пароли строк подключения (NFR-22). Владельца и
+права проставляет `postinst`, а не архив пакета — дерево `.deb` распаковывается от `root:root`,
+когда группы ещё нет. Каталоги `conf.d` и `tenants.d` — `2750`: бит setgid отдаёт группе сервиса
+файл, который в них создаёт `root`, и сервис его читает, а `0750` закрывает их содержимое от
+остальных пользователей машины.
+
+Переменные `BSPUSH_*` юнит читает из `/etc/default/bsetup-pushd` (`EnvironmentFile=-`): файл
+необязателен, пакет его не ставит — его заводит администратор, если переменные ему нужны, с
+правами `0640 root:bsetup-pushd`.
 
 По умолчанию логи идут в stdout и уходят в journald (`journalctl -u bsetup-pushd`) — отдельный
 файловый каталог не используется, пока администратор сам не включит файловый sink в конфиге.
 
 ### 2.2. Конфигурация
 
-Пакет ставит короткий `/etc/bsetup-pushd/config.toml` — ключ подписи и путь к базе, всё остальное
-берётся из умолчаний режима `standalone` ([configuration.md](configuration.md) §5):
+Раскладка — как у php-fpm в Debian ([ADR-0068](adr/0068-config-files.md),
+[ADR-0073](adr/0073-package-generates-default-tenant-and-starts.md)): основной файл — как
+`php-fpm.conf`, его не правят; общие настройки переопределяют фрагменты `conf.d/*.toml`, как
+`conf.d/*.ini` PHP; порталы — файлы `tenants.d/*.toml`, как пулы `pool.d`
+([configuration.md](configuration.md), «Файлы конфигурации»). Пакет ставит основной файл:
 
 ```toml
-# /etc/bsetup-pushd/config.toml — конфигурация bsetup-pushd.
+# /etc/bsetup-pushd/config.toml — основной файл конфигурации bsetup-pushd.
 #
-# Файл намеренно короткий: всё, что здесь не названо, берётся из умолчаний
-# режима standalone (docs/configuration.md) — подписка на 0.0.0.0:8080,
-# публикация и rest на 127.0.0.1:9010, история в SQLite. Пресеты
-# целиком — в /usr/share/bsetup-pushd/examples/; для топологии bitrix-env
-# скопируйте сюда bitrix-env.toml. Файл — conffile: апгрейд пакета его не
-# перезаписывает.
+# Не правьте этот файл: он — conffile пакета, и нетронутым апгрейд обновляет
+# его молча. Общие настройки переопределяют фрагменты conf.d/*.toml, порталы —
+# файлы tenants.d/*.toml; tenants.d/default.toml со случайным ключом создала
+# установка пакета. Образцы — /usr/share/bsetup-pushd/examples/conf.d/ и
+# examples/tenants.d/, правила — docs/configuration.md, «Файлы конфигурации».
+# Всё, что здесь не названо, — умолчания режима standalone: история в SQLite,
+# ни Redis, ни СУБД не нужны.
 #
-# Проверка без запуска — с окружением и пользователем юнита (ключ может жить
-# в /etc/default/bsetup-pushd):
-# systemd-run --pipe --wait --quiet -p User=bsetup-pushd \
-#   -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
+# Проверка без запуска — с окружением и пользователем юнита:
+# systemd-run --pipe --wait --quiet --collect -p User=bsetup-pushd \
+#   -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 
+include = ["conf.d/*.toml"]
+
+# Подписка и публикация — на loopback: перед ними nginx этой же машины
+# (docs/deployment.md §5). /bitrix/pub/ доверенный и не спрашивает подписи —
+# закрывает его только сеть (NFR-21).
+[[listener]]
+address = "127.0.0.1:8010"
+routes = ["sub"]
+
+[[listener]]
+address = "127.0.0.1:9010"
+routes = ["pub", "rest"]
+
+# nginx на этой машине — доверенный прокси: адрес клиента сервер берёт из его
+# X-Forwarded-For.
 [security]
-# Ключ подписи портала — pull.signature_key из .settings.php. Пустой — сервер
-# не стартует (ADR-0006). Вместо файла его можно задать переменной
-# BSPUSH_SECURITY_KEY в /etc/default/bsetup-pushd.
-key = ""
+trusted_proxies = ["127.0.0.1/32"]
+
+[tenants]
+include = ["tenants.d/*.toml"]
 
 [store]
 dsn = "/var/lib/bsetup-pushd/store.db"
 ```
 
-Умолчания дают ту же пару слушателей, что пресет `standalone`: подписка (`sub`) на `0.0.0.0:8080`,
-публикация и `rest` (`pub`, `rest`) на `127.0.0.1:9010` — доверенный маршрут наружу не открыт
-(раздел 5, NFR-21). Ключ подписи удобнее держать не в файле, а переменной
-`BSPUSH_SECURITY_KEY` в `/etc/default/bsetup-pushd`: файл остаётся нетронутым conffile, и апгрейд
-пакета вопросов не задаёт (§4.2). Пресеты целиком — в `/usr/share/bsetup-pushd/examples/` и в
-[configuration.md](configuration.md) §1–§4; пресет копируется на место conffile, а не правится рядом.
+Всё, что в нём не названо, — умолчания режима `standalone` ([configuration.md](configuration.md)
+§5): история в SQLite, шина и присутствие — в памяти процесса. Слушатели — на loopback, под nginx
+этой машины: подписка (`sub`) на `127.0.0.1:8010`, публикация и `rest` (`pub`, `rest`) на
+`127.0.0.1:9010` — те же порты, что upstream'ы nginx §5; доверенный маршрут наружу не открыт
+(раздел 5, NFR-21). Нетронутый conffile апгрейд пакета заменяет молча (§4.2), поэтому правки живут
+рядом с ним:
 
-Чаще всего к conffile дописывают слушателей — например, когда PHP-бэкенд портала стоит на другой
-машине и публикует по внутренней сети:
+- **Общие настройки** — фрагмент в `conf.d`, например `/etc/bsetup-pushd/conf.d/50-local.toml`:
+  фрагмент называет только то, что меняет, таблицы сливаются с основным файлом по ключам, а массив
+  — `[[listener]]`, `trusted_proxies` — заменяется целиком. Перезапуск — `systemctl restart
+  bsetup-pushd`.
+- **Порталы** — файлы `tenants.d/*.toml`: в каждом только `[[tenant]]` с явным `id`, имя файла
+  любое. Портал `default` в `tenants.d/default.toml` со случайным ключом создала установка (§4).
+  Новый портал, сменённый ключ или `hosts` вступают в силу по `systemctl reload bsetup-pushd`, без
+  разрыва соединений (раздел 7). Образец — `/usr/share/bsetup-pushd/examples/tenants.d/example.toml`.
+  Единственному порталу достаётся любой запрос, а при двух и более арендатора запроса определяют
+  `hosts` (домен портала) или `client_id` — они нужны каждому, и `default` тоже: без них его запросы
+  получат `4025`, а публикации его портала потеряются. `config` и `reload` о таком арендаторе
+  предупреждают ([configuration.md](configuration.md) §7).
+- **Переменные `BSPUSH_*`** — в `/etc/default/bsetup-pushd` (§2.1), когда значение удобнее держать
+  вне файлов конфигурации.
+
+**Типовая установка** — одна машина Debian: nginx, php-fpm, MariaDB портала и `bsetup-pushd` с
+историей в SQLite (MariaDB хранилищем не поддерживается, §2.4):
+
+1. `apt install ./bsetup-pushd_<версия>_<дистрибутив>_<арх>.deb` — пакет создаёт
+   `tenants.d/default.toml` со случайным ключом, включает и запускает сервис на `127.0.0.1:8010` и
+   `127.0.0.1:9010` (§4).
+2. Ключ из `tenants.d/default.toml` вписывается в настройки модуля pull портала —
+   `pull.signature_key` в `.settings.php` или страница настроек модуля (раздел 6); либо ключ в файле
+   заменяется ключом портала и делается `systemctl reload bsetup-pushd`.
+3. nginx — по разделу 5.
+
+Основной файл при этом не правится ни разу. Чаще всего фрагментом меняют слушателей — например,
+когда PHP-бэкенд портала стоит на другой машине и публикует по внутренней сети:
 
 ```toml
-# фрагмент: слушатели, дописанные к conffile, — PHP-бэкенд на другой машине
+# conf.d/listeners.toml — PHP-бэкенд на другой машине публикует по внутренней сети
 [[listener]]
-address = "0.0.0.0:8080"
+address = "127.0.0.1:8010"
 routes = ["sub"]
 
 # Внутренний адрес хоста, а не 0.0.0.0: маршрут публикации доверенный и снаружи
@@ -265,10 +319,12 @@ address = "10.0.0.11:9010"
 routes = ["pub", "rest"]
 ```
 
-Объявленные слушатели заменяют умолчание целиком, поэтому подписка названа здесь снова. Проверка
-без запуска — `config` с окружением и пользователем юнита (§8.4): `systemd-run --pipe --wait --quiet -p User=bsetup-pushd
--p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml`;
-она печатает итоговые адреса после всех слоёв приоритета.
+Слушатели фрагмента заменяют пару основного файла целиком, поэтому подписка названа здесь снова.
+Проверка без запуска — `config` с окружением и пользователем юнита (§8.4): `systemd-run --pipe --wait --quiet --collect -p User=bsetup-pushd
+-p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml`;
+она печатает прочитанные файлы и итоговые адреса после всех слоёв приоритета. Пресеты целиком —
+в `/usr/share/bsetup-pushd/examples/` и в [configuration.md](configuration.md) §1–§3: справочник
+ключей для фрагмента или конфигурация для `-config` вне пакета.
 
 `/healthz`, `/readyz` и `/metrics` обслуживаются отдельным адресом `[observability]`, а не одним из
 `[[listener]]`: маршруты `sub`/`pub`/`rest` — это внешний контракт, а здоровье и метрики —
@@ -298,7 +354,11 @@ StartLimitIntervalSec=60
 StartLimitBurst=5
 
 [Service]
-Type=simple
+# Процесс сообщает о готовности, когда слушатели обслуживают: systemctl start
+# и перезапуск при апгрейде пакета ждут её. Пока открываются хранилище и база
+# арендаторов (миграции схемы), процесс продлевает срок старта сам, и
+# TimeoutStartSec остаётся умолчанием systemd (docs/deployment.md §2.3, ADR-0071).
+Type=notify
 User=bsetup-pushd
 Group=bsetup-pushd
 SyslogIdentifier=bsetup-pushd
@@ -307,6 +367,10 @@ EnvironmentFile=-/etc/default/bsetup-pushd
 
 ExecStartPre=/usr/bin/bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 ExecStart=/usr/bin/bsetup-pushd serve -config /etc/bsetup-pushd/config.toml
+# systemctl reload: подкоманда проверяет набор файлов со свежим окружением,
+# передаёт его процессу через RuntimeDirectory и шлёт SIGHUP; арендаторы
+# применяются без перезапуска (docs/deployment.md §7, ADR-0070).
+ExecReload=/usr/bin/bsetup-pushd reload -config /etc/bsetup-pushd/config.toml
 
 Restart=always
 RestartSec=2
@@ -321,6 +385,9 @@ StateDirectory=bsetup-pushd
 StateDirectoryMode=0750
 LogsDirectory=bsetup-pushd
 LogsDirectoryMode=0750
+# Каталог передачи окружения от reload: в снимке ключи арендаторов.
+RuntimeDirectory=bsetup-pushd
+RuntimeDirectoryMode=0700
 UMask=0027
 
 # Песочница: файловая система — только чтение, кроме своих каталогов;
@@ -359,21 +426,58 @@ WantedBy=multi-user.target
 и входит в DEB-пакет ровно в этом виде; цитата выше сверяется с ним тестом, поэтому разойтись они не
 могут.
 
-Один бинарник — один процесс — один юнит `Type=simple`: супервизор поверх systemd не нужен, в
-отличие от оригинала, где systemd лишь дёргал bash-скрипт `push-server-multi`, а тот руками разбирал
-`ps -ef` в поисках PID запущенных им же процессов.
+Один бинарник — один процесс — один юнит: супервизор поверх systemd не нужен, в отличие от
+оригинала, где systemd лишь дёргал bash-скрипт `push-server-multi`, а тот руками разбирал `ps -ef` в
+поисках PID запущенных им же процессов.
 `ExecStartPre` прогоняет `config` (FR-49) до старта: неверный конфиг — это отказ юнита с
-понятным логом, а не сервер, упавший на первом запросе.
+понятным логом, а не сервер, упавший на первом запросе. Ту же проверку апгрейд пакета делает новым
+бинарём до перезапуска: отвергнутая конфигурация оставляет работать прежний процесс (§4.2).
+
+**Готовность.** Юнит — `Type=notify` (NFR-31, [ADR-0071](adr/0071-readiness-without-dependency.md)):
+процесс сообщает systemd о готовности, когда его слушатели обслуживают, и `systemctl start`
+возвращается только тогда; процесс, который не поднялся, завершает `systemctl start` ошибкой с
+отсылкой к журналу. Пока процесс открывает хранилище, шину и присутствие и загружает арендаторов —
+здесь идут миграции схемы, — он продлевает срок старта каждые 20 секунд на 30 и называет шаг строкой
+`Status:` в `systemctl status`: «открытие хранилища, шины и присутствия», «загрузка арендаторов». С
+концом шага строка убирается, а срок продлевается ещё раз: остаток старта после долгой миграции
+получает полные 30 секунд.
+Поэтому `TimeoutStartSec` в юните не задан и действует умолчание systemd — 90 секунд: долгая
+миграция его не исчерпает, а процесс, зависший вне этих шагов, systemd остановит в обычный срок.
+Внутри шагов старт ограничивают сроки самих драйверов. Остановку процесс открывает уведомлением —
+юнит `deactivating`, пока идёт мягкая остановка. Уведомления systemd принимает только от главного
+процесса (`NotifyAccess=main` — умолчание `Type=notify`). В Docker сокета уведомлений нет, и процесс
+их не шлёт.
+
+**Перечитывание.** `systemctl reload bsetup-pushd` запускает `ExecReload` — подкоманду `reload`
+(FR-57, [ADR-0070](adr/0070-reload-rereads-files-and-tenant-env.md)). systemd даёт ей свежее
+окружение: заново прочитанный `EnvironmentFile`, а после `systemctl daemon-reload` — и
+`Environment=` дроп-инов. Подкоманда проверяет с ним весь набор файлов, как `config`; при отказе
+`systemctl reload` завершается ошибкой, и процесс работает с прежней конфигурацией. Иначе она
+оставляет снимок своих переменных `BSPUSH_` в `/run/bsetup-pushd/reload.json` (`RuntimeDirectory`,
+каталог `0700`, файл `0600` — в снимке ключи арендаторов) и шлёт `SIGHUP` процессу `$MAINPID`.
+Процесс применяет арендаторов без перезапуска; что применяется и что нет — §7. Пока перечитывание
+идёт, юнит — `reloading`. Дождётся ли его конца `systemctl reload`, решает гонка: подкоманда шлёт
+`SIGHUP` и выходит, и если systemd узнал о начале перечитывания раньше, чем она завершилась, команда
+ждёт его конца, а иначе возвращается сразу. Поэтому итог смотрят не по коду `systemctl reload`, а в
+журнале (§8.2) и в `bsetup_push_config_reloads_total` (§8.1). Отказ
+оставляет строку `Status:` «перечитывание конфигурации отвергнуто, действуют прежние арендаторы;
+причина — в журнале» — без текста отказа: `Status:` видит всякий, кто вызвал `systemctl status`, а
+журнал юнита — только администратор. Следующее применённое перечитывание строку убирает.
+
+`systemctl reload`, вызванный во время старта (юнит `activating`), systemd сливает с запуском:
+команда дожидается готовности и завершается успешно, но `ExecReload` не запускает. Процесс работает
+с файлами в том виде, в каком прочёл их в начале старта, и правку, сделанную во время старта,
+применяет ещё один `systemctl reload`, когда юнит `active`.
 
 `LimitNOFILE=1048576` — с запасом выше планки в 10 000 одновременных WS-соединений (NFR-23): каждое
 соединение — один файловый дескриптор, плюс слушающие сокеты, плюс пул соединений к Redis/СУБД.
 
 **Перезапуски.** `Restart=always` поднимает упавший процесс через две секунды, а
 `StartLimitIntervalSec=60` и `StartLimitBurst=5` останавливают это для конфигурации, которая не
-стартует вовсе: без ключа подписи `ExecStartPre` отказывает, и прежний юнит перезапускался без
-конца — 17 раз за 40 секунд, по три строки журнала в секунду. Пять попыток за
-минуту — и юнит остаётся в `failed`; после исправления конфигурации — `systemctl reset-failed
-bsetup-pushd` и `systemctl start bsetup-pushd`.
+стартует вовсе: без ключа подписи `ExecStartPre` отказывает, и без предела юнит перезапускался бы
+без конца — 17 раз за 40 секунд, по три строки журнала в секунду. Пять попыток за минуту — и юнит
+остаётся в `failed`; после исправления конфигурации — `systemctl reset-failed bsetup-pushd` и
+`systemctl start bsetup-pushd`.
 
 **Остановка.** `TimeoutStopSec=45` покрывает мягкую остановку с умолчаниями (`shutdown_delay` 5 с
 плюс `shutdown_timeout` 30 с и три последних шага по 250 мс, [ADR-0042](adr/0042-bounded-shutdown-and-signals.md))
@@ -454,7 +558,7 @@ Environment=GOMEMLIMIT=1800MiB
 
 **Установка руками, без пакета** — там, где `.deb` не годится (не Debian или своя раскладка).
 Пользователь `bsetup-pushd` — системный, без домашнего каталога и шелла; бинарь — из выпуска (раздел
-«Где взять выпуск»), юнит, conffile, шаблон окружения и пресеты — из исходников того же тега; права —
+«Где взять выпуск»), юнит, основной файл, пресеты и образцы — из исходников того же тега; права —
 те же, что ставит пакет (§2.1). Команды — от root (`sudo` в минимальной системе нет):
 
 ```bash
@@ -470,22 +574,25 @@ getent passwd bsetup-pushd >/dev/null || useradd --system --gid bsetup-pushd --n
   --home-dir /nonexistent --shell /usr/sbin/nologin bsetup-pushd
 install -m 0755 "bsetup-pushd-$version-linux-$arch" /usr/bin/bsetup-pushd
 install -m 0644 src/build/package/systemd/bsetup-pushd.service /etc/systemd/system/bsetup-pushd.service
-install -d -m 0755 /etc/bsetup-pushd /usr/share/bsetup-pushd/examples
+install -d -m 0755 /etc/bsetup-pushd /usr/share/bsetup-pushd/examples/conf.d /usr/share/bsetup-pushd/examples/tenants.d
 install -m 0640 -o root -g bsetup-pushd src/build/package/config/config.toml /etc/bsetup-pushd/config.toml
-install -m 0640 -o root -g bsetup-pushd src/build/package/default/bsetup-pushd /etc/default/bsetup-pushd
-install -m 0644 src/configs/standalone.toml src/configs/single.toml src/configs/cluster.toml \
-  src/configs/bitrix-env.toml /usr/share/bsetup-pushd/examples/
+install -d -m 2750 -o root -g bsetup-pushd /etc/bsetup-pushd/conf.d /etc/bsetup-pushd/tenants.d
+install -m 0644 src/configs/standalone.toml src/configs/single.toml src/configs/cluster.toml /usr/share/bsetup-pushd/examples/
+install -m 0644 src/configs/conf.d/*.toml /usr/share/bsetup-pushd/examples/conf.d/
+install -m 0644 src/configs/tenants.d/*.toml /usr/share/bsetup-pushd/examples/tenants.d/
 install -d -m 0750 -o bsetup-pushd -g bsetup-pushd /var/lib/bsetup-pushd /var/log/bsetup-pushd
 systemctl daemon-reload
 ```
 
-Дальше — как после пакета: ключ подписи — `BSPUSH_SECURITY_KEY=…` в `/etc/default/bsetup-pushd` или
-`security.key` в conffile (§2.2), затем проверка конфигурации с окружением и пользователем юнита
-(§8.4) и запуск:
+Дальше — то, что делает `postinst` пакета (§4): портал `default` в `tenants.d/default.toml` — с
+ключом портала (`pull.signature_key`) или, как у пакета, со случайным, который затем вписывают в
+портал, — проверка конфигурации с окружением и пользователем юнита (§8.4) и запуск:
 
 ```bash
-systemd-run --pipe --wait --quiet -p User=bsetup-pushd \
-  -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
+key=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')   # или pull.signature_key портала
+(umask 027 && printf '[[tenant]]\nid = "default"\nkey = "%s"\n' "$key" >/etc/bsetup-pushd/tenants.d/default.toml)
+systemd-run --pipe --wait --quiet --collect -p User=bsetup-pushd \
+  -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 systemctl enable --now bsetup-pushd
 systemctl status bsetup-pushd
 journalctl -u bsetup-pushd -f
@@ -495,7 +602,7 @@ journalctl -u bsetup-pushd -f
 каталог администратора, второй принадлежит пакетному менеджеру. `useradd` из пакета `passwd`, а не
 `adduser`: в базовой установке Debian 13 пакета `adduser` нет вовсе, а `passwd` имеет `Priority:
 required` и есть в обоих дистрибутивах. Обновление — тот же `install` нового бинаря и `systemctl
-restart bsetup-pushd`; conffile и `/etc/default` при этом не трогаются.
+restart bsetup-pushd`; `conf.d`, `tenants.d` и `/etc/default` при этом не трогаются.
 
 ### 2.4. СУБД и Redis: права, версии, соединения
 
@@ -518,7 +625,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON bspush.* TO 'bspush'@'10.%';
 заведённые миграцией позже, роль получает `ALTER DEFAULT PRIVILEGES` владельца. Пустая схема под
 пользователем без прав на DDL — отказ при старте с этой подсказкой; схема, заведённая более новой
 версией программы, — тоже отказ: откатить её нечем, поэтому откат `bsetup-pushd` на предыдущую
-версию после миграции схемы требует восстановления базы.
+версию после миграции схемы требует восстановления базы из копии, снятой до апгрейда (у файла SQLite
+её снимает сам процесс, раздел 9).
 
 **Версии.** MySQL — 8.0.19 или новее, в том числе Percona Server 8.0: текстовые колонки
 сравниваются по `utf8mb4_0900_bin` (с 8.0.17), а партия публикаций пишет реестр активности каналов с
@@ -557,8 +665,8 @@ Redis стоит внутри того же доверенного периме�
   `+config|get` вернёт проверку, но откроет пользователю чтение всей конфигурации Redis;
 - связь вне хоста и вне изолированной сети — `rediss://`: TLS 1.2 и выше с проверкой сертификата
   сервера; параметр адреса `skip_verify` проверку выключает и не ставится;
-- `dsn` с паролем — секрет: файл конфигурации или `EnvironmentFile` с правами `0640` (§2.1); в
-  выводе `config` и `inspect` и в отказах проверки конфигурации пароль скрыт.
+- `dsn` с паролем — секрет: фрагмент `conf.d` (каталог `2750`) или `EnvironmentFile` с правами
+  `0640` (§2.1); в выводе `config` и `inspect` и в отказах проверки конфигурации пароль скрыт.
 
 **Недоступный сервис при старте** ([ADR-0035](adr/0035-unreachable-service-at-startup.md)). Процесс
 стартует и тогда, когда СУБД или Redis не отвечают: в логе — запись «… недоступно при старте»,
@@ -626,9 +734,9 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs=false \
     -ldflags="-s -w -X bsetup-push/internal/version.Version=${VERSION}" \
     -o /out/bsetup-pushd ./cmd/bsetup-pushd
-# Пустой каталог под данные: в финальном слое нет шелла, а создать его там
-# нечем иначе.
-RUN mkdir -p /out/state
+# Пустые каталоги под данные и фрагменты conf.d: в финальном слое нет шелла,
+# а создать их там нечем иначе.
+RUN mkdir -p /out/state /out/conf.d
 
 # distroless/static, а не scratch: бинарь статический и без cgo, но при
 # подключении к managed Redis и СУБД по TLS нужен набор корневых
@@ -650,6 +758,10 @@ LABEL org.opencontainers.image.title="bsetup-pushd" \
 
 COPY --from=build /out/bsetup-pushd /usr/bin/bsetup-pushd
 COPY build/package/config/docker.toml /etc/bsetup-pushd/config.toml
+# Раскладка пакета: пустой conf.d и арендатор default без ключа в tenants.d —
+# ключ задаёт переменная BSPUSH_TENANT_DEFAULT_KEY или …_KEY_FILE (§3.2).
+COPY --from=build /out/conf.d /etc/bsetup-pushd/conf.d
+COPY build/package/config/docker-default.toml /etc/bsetup-pushd/tenants.d/default.toml
 COPY LICENSE THIRD_PARTY_LICENSES /usr/share/doc/bsetup-pushd/
 
 # Каталог истории для режимов с store.driver = "sqlite". Владелец задаётся
@@ -664,7 +776,7 @@ COPY --from=build --chown=65532:65532 /out/state /var/lib/bsetup-pushd
 # 127.0.0.1:9090. Переменная сильнее файла (docs/configuration.md §6) и
 # называет ключ, а не индекс, поэтому действует и на смонтированный конфиг
 # без сюрпризов; разрешившийся адрес всегда печатает bsetup-pushd config.
-# Слушатель публикации открыт во все адреса контейнера конфигурацией образа
+# Слушатели маршрутов открыты во все адреса контейнера конфигурацией образа
 # (build/package/config/docker.toml), а не переменной: адрес слушателя по
 # индексу переписал бы чужой слушатель смонтированного конфига.
 ENV BSPUSH_OBSERVABILITY_ADDRESS=0.0.0.0:9090
@@ -702,22 +814,45 @@ uid 65532). Доустанавливать внутрь контейнера н�
 выпуск — по архиву каждой платформы; исправленная уязвимость базы — повод поднять digest
 `distroless` в `Dockerfile`.
 
-Три вещи в образе отличаются от установки пакетом, и все — следствие того, что контейнер видят
-снаружи:
+Раскладка конфигурации в образе — та же, что у пакета (§2.2): основной файл с `include` фрагментов
+`conf.d/*.toml` и порталов `tenants.d/*.toml`, пустой `conf.d` и портал `default` в
+`tenants.d/default.toml` — без ключа:
+
+```toml
+# tenants.d/default.toml образа bsetup-pushd — портал контейнера.
+#
+# Ключ подписи — pull.signature_key портала — в образе не хранится: его задаёт
+# переменная BSPUSH_TENANT_DEFAULT_KEY или BSPUSH_TENANT_DEFAULT_KEY_FILE с
+# путём к файлу ключа, например Docker secret /run/secrets/<имя> (ADR-0069).
+# Без них контейнер не стартует (ADR-0006). Больше одного портала —
+# смонтированный каталог tenants.d со своими файлами (docs/deployment.md §3).
+[[tenant]]
+id = "default"
+key = ""
+```
+
+Четыре вещи в образе отличаются от установки пакетом:
 
 - **`BSPUSH_OBSERVABILITY_ADDRESS=0.0.0.0:9090`.** Умолчание конфигурации — `127.0.0.1:9090`, и проба
   `/healthz` из оркестратора до него не дошла бы вовсе. Переменная сильнее файла (раздел 6
   [`configuration.md`](configuration.md)), поэтому переопределение действует и на смонтированный
   конфиг; разрешившийся адрес всегда печатает `bsetup-pushd config`.
-- **Своя конфигурация по умолчанию** — [`build/package/config/docker.toml`](../build/package/config/docker.toml):
-  тот же сервер, что пресет `standalone`, но публикация и `rest` слушают `0.0.0.0:9010` — внутри
-  контейнера `127.0.0.1` это его собственный loopback, и PHP-бэкенд снаружи до него не достал бы.
-  Закрывает маршрут публикация порта: `9010` — только на `127.0.0.1` хоста или во внутреннюю сеть
-  (§3.2, NFR-21). Смонтированный на её место конфиг образ не трогает: адрес слушателя задан файлом,
-  а не переменной `BSPUSH_LISTENER_<n>_ADDRESS`, которая адресует слушатель по индексу и переписала
-  бы чужой (у `cluster.toml` `pub` молча переехал бы с `9000`, у `bitrix-env.toml` пересёкся бы с
-  `9010`). Смонтированному конфигу для работы в контейнере адреса слушателей задаёт сам
-  пользователь — `0.0.0.0` или адрес контейнера.
+- **Свой основной файл** — [`build/package/config/docker.toml`](../build/package/config/docker.toml):
+  режим `standalone`, но подписка слушает `0.0.0.0:8080`, а публикация и `rest` — `0.0.0.0:9010`:
+  внутри контейнера `127.0.0.1` — его собственный loopback, и ни браузер, ни PHP-бэкенд снаружи до
+  него не достали бы. Закрывает маршрут публикация порта: `9010` — только на `127.0.0.1` хоста или
+  во внутреннюю сеть (§3.2, NFR-21). Адреса заданы файлом, а не переменной
+  `BSPUSH_LISTENER_<n>_ADDRESS`, которая адресует слушатель по индексу и переписала бы чужой у
+  смонтированного конфига (у `cluster.toml` `pub` молча переехал бы с `9000`). Слушателей во
+  фрагменте `conf.d` для контейнера задают на `0.0.0.0` или адресе контейнера.
+- **Ключа портала в образе нет**: `tenants.d/default.toml` образа — скелет, ключ задаёт переменная
+  (§3.2) или Docker secret (§3.5). При `BSPUSH_TENANTS_SOURCE=sql` файлы порталов не читаются вовсе
+  ([ADR-0068](adr/0068-config-files.md)), и образ стартует без ключа `default`, но на каждом старте
+  предупреждает, что `tenants.d/default.toml` не действует. Переменной предупреждение не убрать:
+  `[tenants] include` — массив, а не скаляр. Убирает его пустой каталог на месте каталога образа —
+  `--tmpfs /etc/bsetup-pushd/tenants.d` (в compose — `tmpfs:`), — или смонтированный каталог
+  фрагментов, `-v /srv/push/conf.d:/etc/bsetup-pushd/conf.d:ro`, с фрагментом
+  `[tenants] include = []`.
 - **Каталог `/var/lib/bsetup-pushd` приезжает в образе** и принадлежит `65532:65532`. Именованный том
   Docker наследует владельца и права из образа: без этого каталога том создавался бы пустым и
   принадлежал `root`, и драйвер `sqlite` не создал бы в нём файла базы. `VOLUME` не объявлен
@@ -727,11 +862,11 @@ uid 65532). Доустанавливать внутрь контейнера н�
 ### 3.2. Запуск и тома
 
 ```bash
-export BSPUSH_SECURITY_KEY='…'    # pull.signature_key портала
+export BSPUSH_TENANT_DEFAULT_KEY='…'    # pull.signature_key портала
 docker run -d --name bsetup-pushd \
   -p 8080:8080 -p 127.0.0.1:9010:9010 -p 127.0.0.1:9090:9090 \
   -v bsetup-push-data:/var/lib/bsetup-pushd \
-  -e BSPUSH_SECURITY_KEY \
+  -e BSPUSH_TENANT_DEFAULT_KEY \
   --memory 1g -e GOMEMLIMIT=900MiB \
   --stop-timeout 45 \
   bsetup-pushd:local
@@ -745,22 +880,30 @@ docker run -d --name bsetup-pushd \
 `config` и `serve` при этом предупреждают, что `pub` слушает все адреса: внутри контейнера
 это ожидаемо, закрывает маршрут публикация порта.
 
-Ключ подписи — переменной `BSPUSH_SECURITY_KEY` из окружения того, кто запускает (`-e` без значения
-берёт её оттуда): в конфигурации образа `security.key` пуст, и без ключа процесс откажет при старте
+Настраивается контейнер прежде всего окружением. Ключ подписи — переменной
+`BSPUSH_TENANT_DEFAULT_KEY` из окружения того, кто запускает (`-e` без значения берёт её оттуда): у
+портала `default` в `tenants.d/default.toml` образа ключ пуст, и без ключа процесс откажет при старте
 ([ADR-0006](adr/0006-require-signing-key.md)). Значение, вписанное прямо в команду, оседает в
-истории шелла и в `docker inspect`.
+истории шелла и в `docker inspect`. Ключ, которого не должно быть ни в окружении контейнера, ни в
+`docker inspect`, задаёт файл — Docker secret и переменная `BSPUSH_TENANT_DEFAULT_KEY_FILE` (§3.5).
+Прочие настройки — переменные `BSPUSH_*` (§3.4).
 
-Свой конфиг монтируется на место конфигурации образа, только для чтения:
-`-v /etc/bsetup-pushd/config.toml:/etc/bsetup-pushd/config.toml:ro`. Адреса слушателей в нём
-задаёт он сам, и для контейнера это `0.0.0.0` (или адрес контейнера): `127.0.0.1` внутри контейнера
-— его собственный loopback, и публикация с хоста до такого слушателя не дойдёт. Поэтому conffile
-пакета и пресеты `standalone`/`single` (публикация на `127.0.0.1:9010`) в контейнер как есть не
-годятся — годится их копия с исправленными адресами.
+Файлы конфигурации монтируют редко — когда окружения мало: несколько порталов — свой каталог
+порталов, `-v /srv/push/tenants.d:/etc/bsetup-pushd/tenants.d:ro`; общие настройки, которых
+переменной не задать, — фрагменты, `-v /srv/push/conf.d:/etc/bsetup-pushd/conf.d:ro`. Каталог
+порталов на месте каталога образа прячет его `default.toml`: портал `default` тогда — файл каталога,
+если он нужен. Правила файлов те же, что у пакета (§2.2); бинарь не проверяет ни владельца, ни
+права, и каталоги работают при любом UID контейнера. Слушатели во фрагменте для контейнера — на
+`0.0.0.0` (или адресе контейнера): `127.0.0.1` внутри контейнера — его собственный loopback, и
+публикация с хоста до такого слушателя не дойдёт; поэтому conffile пакета и пресеты
+`standalone`/`single` (публикация на `127.0.0.1:9010`) в контейнер как есть не годятся.
 
 Тома: каталог данных `/var/lib/bsetup-pushd` нужен только когда `store.driver = "sqlite"`
 (сценарии standalone/single) — при `store.driver` ∈ `{redis, mysql, postgres}` он не используется,
-том можно не подключать. Каталог сертификатов TLS — только если `[[listener]]` сам терминирует
-HTTPS/WSS, что типично лишь при развёртывании без nginx перед процессом (раздел 1.1).
+том можно не подключать. Копии базы перед миграцией схемы ложатся в тот же том (раздел 9): место под
+него — с запасом на копию базы на каждый апгрейд, после которого её не удалили. Каталог сертификатов
+TLS — только если `[[listener]]` сам терминирует HTTPS/WSS, что типично лишь при развёртывании без
+nginx перед процессом (раздел 1.1).
 
 Память — парой, как и у юнита (§2.3): `--memory` и `GOMEMLIMIT` около 90 % от него; `GOMEMLIMIT` без
 предела контейнера только гоняет сборщик мусора. Остановка — `SIGTERM` (`STOPSIGNAL` образа) и до
@@ -768,8 +911,14 @@ HTTPS/WSS, что типично лишь при развёртывании бе
 `stop_grace_period: 45s` в compose): по умолчанию Docker ждёт 10 секунд и добивает процесс
 `SIGKILL` посреди рассылки `SERVER_RESTART`.
 
+**Перечитывание.** `docker kill -s HUP bsetup-pushd` перечитывает файлы конфигурации и ключи
+`key_file` и применяет арендаторов без перезапуска контейнера (§7). Переменные окружения сигнал не
+меняет: окружение контейнера неизменно до его пересоздания, а подкоманда `reload` — команда
+`ExecReload` юнита systemd — в контейнере не работает: ей нужны `RUNTIME_DIRECTORY` и `MAINPID`,
+которые задаёт systemd. Ключ, который меняют без пересоздания контейнера, задают файлом (§3.5).
+
 `HEALTHCHECK` в образе нет: в `distroless` нет ни шелла, ни `curl`, а подкоманды «проверь себя» у
-бинаря нет — подкоманд ровно четыре (`architecture.md` §6). Пробы `/healthz` и `/readyz` выполняет
+бинаря нет — подкоманд ровно пять (`architecture.md` §6). Пробы `/healthz` и `/readyz` выполняет
 оркестратор снаружи, HTTP-запросом на порт `9090`.
 
 ### 3.3. compose: standalone
@@ -792,7 +941,7 @@ services:
     volumes:
       - push-data:/var/lib/bsetup-pushd
     environment:
-      BSPUSH_SECURITY_KEY: ${BSPUSH_SECURITY_KEY:?задайте ключ подписи портала}
+      BSPUSH_TENANT_DEFAULT_KEY: ${BSPUSH_TENANT_DEFAULT_KEY:?задайте ключ подписи портала}
       GOMEMLIMIT: 900MiB
     mem_limit: 1g
     stop_grace_period: 45s
@@ -816,7 +965,7 @@ services:
       - "127.0.0.1:9010:9010"
       - "127.0.0.1:9090:9090"
     environment:
-      BSPUSH_SECURITY_KEY: ${BSPUSH_SECURITY_KEY:?задайте ключ подписи портала}
+      BSPUSH_TENANT_DEFAULT_KEY: ${BSPUSH_TENANT_DEFAULT_KEY:?задайте ключ подписи портала}
       BSPUSH_SERVER_MODE: single
       BSPUSH_STORE_DRIVER: redis
       BSPUSH_STORE_DSN: redis://redis:6379/0
@@ -849,17 +998,77 @@ volumes:
 старте. Присутствие — в базе `1`, отдельно от ключей истории; номер базы шины ни на что не влияет
 ([configuration.md](configuration.md) §5).
 
-`BSPUSH_*` переопределяют ключи конфигурации образа — любой скалярный ключ TOML переопределим
-переменной окружения с префиксом `BSPUSH_` (путь ключа в верхнем регистре через `_`: `[store].dsn` →
-`BSPUSH_STORE_DSN`, `[security].key` → `BSPUSH_SECURITY_KEY`). Элементы повторяющихся блоков
-`[[listener]]` и `[[tenant]]` переопределяются по индексу, считая от 0 в порядке объявления в файле:
-`BSPUSH_LISTENER_0_ADDRESS`, `BSPUSH_TENANT_1_KEY`. Добавить или убрать элемент массива через
-переменные окружения нельзя — их количество всегда определяет файл.
+`BSPUSH_*` переопределяют ключи конфигурации образа — любой скалярный ключ TOML, кроме `id`
+арендатора, переопределим переменной окружения с префиксом `BSPUSH_` (путь ключа в верхнем регистре
+через `_`: `[store].dsn` → `BSPUSH_STORE_DSN`, `[security].algo` → `BSPUSH_SECURITY_ALGO`). Слушатель
+`[[listener]]` переопределяется по индексу, считая от 0 в порядке объявления в файле
+(`BSPUSH_LISTENER_0_ADDRESS`), арендатор `[[tenant]]` — по `id` в верхнем регистре, где `.` и `-`
+заменены на `_`: ключ арендатора `default` — `BSPUSH_TENANT_DEFAULT_KEY`, `portal-a` —
+`BSPUSH_TENANT_PORTAL_A_KEY` ([configuration.md](configuration.md) §6). Добавить или убрать
+слушателя или арендатора через переменные окружения нельзя — их всегда определяют файлы.
 
 Оба файла проверяет `make test/compose` (`test/compose/run.sh`, job `compose` в CI): блоки
 извлекаются из этого раздела по первой строке, `docker compose config` их принимает, `up` поднимает,
 `/healthz` отвечает, а публикация на `127.0.0.1:9010` доходит до подписчика на `8080` — и из истории,
 и живьём.
+
+### 3.5. Ключ подписи из Docker secrets
+
+Значение `BSPUSH_TENANT_DEFAULT_KEY` видно каждому, кто может выполнить `docker inspect`, и лежит в
+`.env` рядом с файлом compose. Ключ, которого там быть не должно, отдают Docker secret: секрет
+монтируется в контейнер файлом `/run/secrets/<имя>`, а переменная `BSPUSH_TENANT_DEFAULT_KEY_FILE`
+называет арендатору `default` этот файл вместо ключа — в `docker inspect` виден только путь
+(`tenant[].key_file`, [configuration.md](configuration.md) §5, [ADR-0069](adr/0069-key-file.md)).
+Секции `build` в файле нет: образ `bsetup-pushd:local` собирают заранее (`make package/docker`) или
+берут из реестра, подставив его имя в `image`.
+
+```yaml
+# compose.yaml: standalone, ключ подписи — Docker secret
+services:
+  push:
+    image: bsetup-pushd:local
+    ports:
+      - "8080:8080"
+      - "127.0.0.1:9010:9010"
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - push-data:/var/lib/bsetup-pushd
+    secrets:
+      - push-key
+    environment:
+      BSPUSH_TENANT_DEFAULT_KEY_FILE: /run/secrets/push-key
+      GOMEMLIMIT: 900MiB
+    mem_limit: 1g
+    stop_grace_period: 45s
+    restart: unless-stopped
+secrets:
+  push-key:
+    file: ./push-key.txt   # pull.signature_key портала одной строкой
+volumes:
+  push-data:
+```
+
+- **Файл ключа** — ключ портала одной строкой. Один концевой перевод строки (`\n` или `\r\n`)
+  срезается; вторая строка или `\r` — отказ при старте; остальные байты — ключ как есть: пробелы по
+  краям не обрезаются. Путь в переменной — только абсолютный.
+- **Права.** Compose без swarm монтирует файл секрета как есть, с владельцем и правами хоста, а
+  процесс образа работает от uid 65532 и обязан файл прочитать:
+  `sudo chown 65532 push-key.txt && sudo chmod 0400 push-key.txt`. Совет верен для Docker без
+  `userns-remap` и не в режиме rootless: с переназначением пользователей uid 65532 контейнера — другой
+  uid на хосте, и владельцем файла ставят его. Поля `uid`, `gid` и `mode` длинной записи секрета
+  compose вне swarm не применяет — права задаёт только сам файл. Нечитаемый файл — отказ при старте
+  `арендатор "default": key_file = "/run/secrets/push-key": файл не читается: permission denied`;
+  отказ называет путь и причину, но не содержимое файла. В swarm секрет создают
+  `docker secret create` и объявляют `external: true`; читать его процессу swarm даёт по умолчанию.
+- **Одно из двух.** `BSPUSH_TENANT_DEFAULT_KEY` вместе с `BSPUSH_TENANT_DEFAULT_KEY_FILE` — отказ
+  при старте, а не выбор одной из них: у портала `default` образа ключ пуст, и ключ задаёт ровно
+  одна переменная.
+- **Арендатор не `default`** — переменная `BSPUSH_TENANT_<ID>_KEY_FILE` по его `id` (§3.4); файл
+  порталов в смонтированном `tenants.d` может назвать файл ключа и сам — `key_file` в `[[tenant]]`.
+- **Смена ключа без пересоздания** — новый ключ в файл секрета и `docker kill -s HUP` (§3.2):
+  `key_file` читается заново при каждом перечитывании. Compose вне swarm монтирует файл секрета
+  привязкой к самому файлу, поэтому его правят на месте: файл, заменённый переименованием (так
+  сохраняют многие редакторы), в контейнер не доходит — там остаётся прежний.
 
 ## 4. Пакеты DEB для Debian 12 и 13
 
@@ -867,10 +1076,11 @@ volumes:
 |---|---|---|
 | бинарь | `/usr/bin/bsetup-pushd` | сам сервер, статический |
 | юнит | `/usr/lib/systemd/system/bsetup-pushd.service` | из раздела 2.3 |
-| conffile | `/etc/bsetup-pushd/config.toml` | минимальный: только `security.key` (пустой) и путь к базе SQLite, остальное — умолчания режима `standalone`; при апгрейде не перезаписывается |
-| conffile | `/etc/default/bsetup-pushd` | шаблон под `BSPUSH_*` и адреса слушателей пресета bitrix-env, все строки закомментированы |
+| conffile | `/etc/bsetup-pushd/config.toml` | основной файл, который не правят (§2.2): `include` фрагментов `conf.d`, пара слушателей на loopback, доверенный nginx, `[tenants] include` порталов `tenants.d`, путь к базе SQLite; остальное — умолчания режима `standalone`; нетронутый апгрейд заменяет молча |
 | conffile | `/etc/logrotate.d/bsetup-pushd` | только для файлового sink, см. ниже |
-| пресеты | `/usr/share/bsetup-pushd/examples/*.toml` | справочные копии пресетов репозитория, включая `bitrix-env.toml` (FR-46), кроме `dev.toml`: пресет целиком копируется на место conffile |
+| пресеты | `/usr/share/bsetup-pushd/examples/*.toml` | справочные копии пресетов репозитория, кроме `dev.toml` |
+| образцы фрагментов | `/usr/share/bsetup-pushd/examples/conf.d/*.toml` | `bitrix-env.toml` — восемь слушателей оригинала (FR-46); копируется в `/etc/bsetup-pushd/conf.d/` (раздел 7) |
+| образцы порталов | `/usr/share/bsetup-pushd/examples/tenants.d/*.toml` | `example.toml` — портал без ключа; копируется в `/etc/bsetup-pushd/tenants.d/` |
 | подавления lintian | `/usr/share/lintian/overrides/bsetup-pushd` | сознательные замечания `lintian` с причиной у каждого (§4.2) |
 | лицензия | `/usr/share/doc/bsetup-pushd/copyright` | DEP-5: исходники bsetup-pushd — MIT, текст — дословная копия `LICENSE`; отсылка к лицензиям вкомпилированных модулей |
 | сторонние лицензии | `/usr/share/doc/bsetup-pushd/THIRD_PARTY_LICENSES` | тексты лицензий и уведомлений (NOTICE) стандартной библиотеки Go и каждого вкомпилированного модуля, для MPL-2.0 — ссылка на исходный код версии (`make licenses`) |
@@ -892,25 +1102,50 @@ volumes:
 
 | Скрипт | Аргумент dpkg | Действие |
 |---|---|---|
-| `postinst` | `configure` | заводит системную группу и пользователя `bsetup-pushd` (группу — отдельно и только если её нет), ставит группу и права `0640` конфигурациям, которые на месте (удалённый администратором `/etc/default/bsetup-pushd` юниту не нужен, и установка без него проходит), создаёт `/var/lib/bsetup-pushd` и `/var/log/bsetup-pushd`, делает `daemon-reload` и `try-restart`, печатает инструкцию про ключ |
-| `prerm` | `remove` | останавливает сервис и снимает автозапуск, пока файл юнита на месте; на `upgrade` не трогает сервис вовсе |
-| `prerm` | `deconfigure` | останавливает сервис |
-| `postrm` | `remove` | делает `daemon-reload`; данные остаются на месте |
-| `postrm` | `purge` | удаляет `/var/lib/bsetup-pushd` и `/var/log/bsetup-pushd`; conffiles вычищает сам dpkg |
+| `postinst` | `configure` | заводит системную группу и пользователя `bsetup-pushd` (группу — отдельно и только если её нет), ставит основному файлу группу сервиса и права `0640` (удалённый администратором — пропускает), заводит `conf.d` и `tenants.d` — `2750 root:bsetup-pushd`; при первой установке, если в `tenants.d` нет ни одного `*.toml`, пишет портал `default` со случайным ключом; заводит `/var/lib/bsetup-pushd` и `/var/log/bsetup-pushd`; делает `daemon-reload`, включает юнит по правилам `dh_installsystemd`; первая установка и повторная после удаления без вычистки запускают сервис — отказ старта проваливает установку, — апгрейд работающего сервиса проверяет конфигурацию новым бинарём и делает `try-restart`: отказ проверки или перезапуска проваливает настройку (§4.2); им же печатает, работает ли сервис, а если портал создан, — где ключ и что с ним делать |
+| `prerm` | `remove`, `deconfigure` | останавливает сервис; на `upgrade` не трогает его вовсе |
+| `postrm` | `remove` | маскирует юнит — ссылки автозапуска остаются для повторной установки, а по маске `postinst` её узнаёт; данные, фрагменты и порталы остаются на месте |
+| `postrm` | `purge` | удаляет `conf.d` и `tenants.d` с ключами порталов, `/var/lib/bsetup-pushd` и `/var/log/bsetup-pushd`, снимает ссылки, маску и состояние юнита; conffiles вычищает сам dpkg, `/etc/default/bsetup-pushd` администратора не трогает, а файлы, которые администратор положил в `/etc/bsetup-pushd` сам (пару TLS в `tls/`, §8.4), оставляет вместе с каталогом |
 
-Сервис при установке **не включается и не запускается** — [ADR-0031](adr/0031-package-does-not-start-the-service.md).
-Ключ подписи `postinst` не генерирует и никуда не подставляет: ключ задаёт портал — его
-`pull.signature_key`, в топологии bitrix-env это `SECURITY_KEY` из `/etc/sysconfig/push-server-multi`
-(раздел 6), — и случайное значение, молча дописанное поверх пустого `security.key`, тихо создало бы
-работающий, но ни с одним порталом не совпадающий ключ: сервер стартовал бы и отвечал `4010` на каждую
-подписку и `4012` на каждую команду `/bitrix/rest/` без единого сообщения о причине. Вместо этого
-`postinst` печатает в вывод инструкцию: задать `security.key` в `/etc/bsetup-pushd/config.toml`
-вручную либо выставить `BSPUSH_SECURITY_KEY` в `/etc/default/bsetup-pushd`, после чего включить
-сервис самому. Сам конфиг `postinst` не правит — `config.toml` conffile, а Debian Policy §10.7.3
-запрещает maintainer-скриптам его редактировать. Это ровно поведение, которое требует
-[ADR-0006](adr/0006-require-signing-key.md): процесс с пустым `security.key` и без единого
-`[[tenant]]` не стартует, `ExecStartPre` отказывает юнитом с понятным логом ещё до попытки слушать
-порт — забытый ключ обнаруживается сразу, а не первым нерабочим запросом клиента.
+**Сервис работает сразу после установки**
+([ADR-0073](adr/0073-package-generates-default-tenant-and-starts.md), NFR-34). Первая установка
+создаёт портал `default` — `/etc/bsetup-pushd/tenants.d/default.toml` с ключом из 32 случайных байт
+`/dev/urandom` (64 знака hex), `0640 root:bsetup-pushd` — и запускает сервис на паре
+`127.0.0.1:8010` и `127.0.0.1:9010`. Файл пишется, только если в `tenants.d` нет ни одного
+`*.toml`, и существующий не перезаписывается никогда. Вывод установки и комментарий файла говорят,
+что сделать с ключом: вписать его в настройки модуля pull портала (`pull.signature_key` в
+`.settings.php` или страница настроек модуля) либо заменить в файле ключом портала и выполнить
+`systemctl reload bsetup-pushd`. Пустой ключ по-прежнему не стартует
+([ADR-0006](adr/0006-require-signing-key.md)): случайный ключ не молчит — установка называет его
+файл, и до правки портал получает `4010` на подписи, как при любом рассинхроне ключа (раздел 6).
+
+Включение — по правилам `dh_installsystemd`, через `deb-systemd-helper`: первая установка юнит
+включает, апгрейд — только если его не отключал администратор. Запуск — `deb-systemd-invoke start`,
+который уважает `policy-rc.d`: где тот запрещает службы (образы, chroot) или systemd не работает,
+установка проходит, а вывод говорит, почему сервис не запущен и как его запустить. Так же — с
+юнитом, который администратор отключил до удаления пакета: повторная установка его не включает, и
+`deb-systemd-invoke` отключённый юнит не запускает. Сервис, который при
+установке не стартовал, проваливает её: `postinst` печатает отсылку к `journalctl -u bsetup-pushd`
+и частую причину — порты `8010` и `9010` заняты другим push-сервером, обычно оригинальным
+`push-server` bitrix-env, — и пакет остаётся ненастроенным. Его останавливают до установки (раздел
+7); после исправления — `dpkg --configure -a`.
+
+Повторная установка после `dpkg -r` — тоже установка с нуля, хотя dpkg передаёт ей версию прежней
+настройки, как апгрейду: удаление остановило сервис, и `try-restart` апгрейда его бы не поднял.
+`postinst` узнаёт её по маске, которую оставил `postrm remove`
+(`/var/lib/systemd/deb-systemd-helper-masked/bsetup-pushd.service`), и запускает сервис так же, как
+при первой установке, — с тем же отказом и теми же сообщениями. Порталы, пережившие удаление,
+остаются как есть; портал `default` создаётся, только если в `tenants.d` не осталось ни одного
+`*.toml`.
+
+Отказ старта — первой установки или повторной — оставляет метку
+`/var/lib/bsetup-pushd/.postinst-start-pending` (каталог): `postinst` ставит её до попытки, а
+снимает любая удачная настройка. По ней `dpkg --configure -a` после исправления запускает сервис,
+хотя версию прежней настройки получает, как апгрейд, — и перед запуском снимает с юнита состояние
+`failed` (`deb-systemd-invoke reset-failed`): иначе systemd 257 (Debian 13) в первую минуту после
+отказа отверг бы старт как слишком частый. Юнит при этом не маскируется — `systemctl start` после
+освобождения порта работает и сам. Запрет `policy-rc.d` — не отказ: запуск вручную вывод установки
+уже назвал. Вычистка удаляет метку вместе с `/var/lib/bsetup-pushd`.
 
 Учётная запись `bsetup-pushd` при удалении и вычистке не удаляется: за ней могут остаться файлы вне
 каталогов пакета, а освобождённый uid достался бы вместе с ними следующему системному пользователю.
@@ -925,8 +1160,9 @@ volumes:
 # сам journald.
 #
 # copytruncate, а не сигнал в postrotate: сервер не переоткрывает файл лога по
-# сигналу, поэтому безопаснее мириться с секундной гонкой на подрезании, чем
-# заводить обработчик SIGHUP ради пути, который по умолчанию не используется.
+# сигналу — SIGHUP у него перечитывает конфигурацию, — поэтому безопаснее
+# мириться с секундной гонкой на подрезании, чем заводить ради пути, который
+# по умолчанию не используется, отдельный сигнал.
 /var/log/bsetup-pushd/*.log {
     daily
     rotate 14
@@ -938,11 +1174,11 @@ volumes:
 }
 ```
 
-`copytruncate`, а не `postrotate`-сигнал: сервер не переоткрывает файл лога по сигналу — `SIGHUP` он
-игнорирует, оставляя запись в журнале ([ADR-0042](adr/0042-bounded-shutdown-and-signals.md)), —
-поэтому безопаснее считать чужим ротатором и мириться с секундной гонкой на подрезании, чем
-изобретать переоткрытие файла. Дефолтный путь (stdout → journald) от этой гонки свободен вовсе, поэтому он и
-выбран умолчанием.
+`copytruncate`, а не `postrotate`-сигнал: сервер не переоткрывает файл лога по сигналу — `SIGHUP` у
+него перечитывает конфигурацию ([ADR-0070](adr/0070-reload-rereads-files-and-tenant-env.md)), и
+ротатор, пославший его, перечитывал бы её каждую ночь, — поэтому безопаснее мириться с секундной
+гонкой на подрезании, чем изобретать переоткрытие файла. Дефолтный путь (stdout → journald) от этой
+гонки свободен вовсе, поэтому он и выбран умолчанием.
 
 ### 4.1. Сборка пакетов
 
@@ -984,16 +1220,19 @@ RPM для el9 пока не делаем.
 
 ### 4.2. Апгрейд, conffile и lintian
 
-`/etc/bsetup-pushd/config.toml` пакета минимален и между версиями не меняется: в нём названы только
-ключ подписи и путь к базе, а всё остальное — умолчания режима `standalone`, которые приходят с
-бинарём. Неизменность держит тест (`TestConffilesStayTheSameBetweenVersions`) — для всех трёх
-conffile'ов. Поэтому правка администратора — свой ключ, скопированный на место conffile пресет
-`bitrix-env.toml` — апгрейдом не трогается и вопроса dpkg не вызывает: dpkg спрашивает, только
-если conffile изменился и у администратора, и в новом пакете.
+`/etc/bsetup-pushd/config.toml` пакета не правят (§2.2): правки администратора живут во фрагментах
+`conf.d` и в порталах `tenants.d` — каталогах, которые пакет не несёт и апгрейд не трогает, — а
+переменные — в `/etc/default/bsetup-pushd`, которого у пакета нет вовсе. Нетронутый conffile dpkg на
+апгрейде заменяет новым молча, даже если тот изменился, — вопроса нет. Всё, что в conffile не
+названо, — умолчания режима `standalone`, которые приходят с бинарём. dpkg спрашивает, только если
+conffile изменился и у администратора, и в новом пакете; изменение conffile'а в новой версии —
+осознанное решение: его суммы держит тест (`TestConffilesStayTheSameBetweenVersions`), а заметки к
+выпуску его называют.
 
-Если такая версия всё же выйдет (об этом скажут заметки к выпуску), неинтерактивная установка —
-Ansible, unattended-upgrades, скрипт без tty — обязана сказать dpkg, чей файл оставить; иначе
-`dpkg` отказывает с «end of file on stdin at conffile prompt», и пакет остаётся недонастроенным:
+Если администратор всё же правил conffile, а версия его изменила (об этом скажут заметки к
+выпуску), неинтерактивная установка — Ansible, unattended-upgrades, скрипт без tty — обязана
+сказать dpkg, чей файл оставить; иначе `dpkg` отказывает с «end of file on stdin at conffile
+prompt», и пакет остаётся недонастроенным:
 
 ```bash
 DEBIAN_FRONTEND=noninteractive apt-get install -y \
@@ -1003,20 +1242,69 @@ dpkg -i --force-confdef --force-confold bsetup-pushd_<версия>.deb
 ```
 
 Правка администратора остаётся на месте, файл новой версии ложится рядом как
-`config.toml.dpkg-dist` — его сравнивают с действующим вручную.
+`config.toml.dpkg-dist` — его сравнивают с действующим вручную, а правку переносят во фрагмент
+`conf.d` и возвращают conffile пакета: следующий апгрейд снова пройдёт молча.
 
-Запуск и перезапуск идут через `deb-systemd-invoke`, а он слушается `policy-rc.d`: где тот отвечает
-101 (образы, chroot, развёртывание с запретом служб), апгрейд сервис не перезапускает, и новый бинарь
-начинает работу только после `systemctl restart bsetup-pushd`.
+**Перезапуск на апгрейде — после проверки конфигурации новым бинарём**
+([ADR-0074](adr/0074-upgrade-checks-config-before-restart.md), NFR-32). Работающий сервис `postinst`
+перезапускает (`deb-systemd-invoke try-restart`) только после того, как новый бинарь принял
+конфигурацию. Проверка — та же команда, что `ExecStartPre` юнита, с его пользователем и файлом
+окружения:
+
+```bash
+systemd-run --pipe --wait --quiet --collect -p RuntimeMaxSec=90 \
+  -p User=bsetup-pushd -p EnvironmentFile=-/etc/default/bsetup-pushd \
+  /usr/bin/bsetup-pushd config -config /etc/bsetup-pushd/config.toml </dev/null >/dev/null
+```
+
+Перечень файлов и порталов, который печатает `config`, в выводе apt не нужен и подавлен;
+предупреждения и отказ идут в stderr и видны. `--collect` выгружает временный юнит проверки и после
+отказа — иначе он оставался бы в `failed`, и `systemctl is-system-running` отвечал бы `degraded`
+до перезагрузки; журнал проверку сохраняет. Срок проверки — 90 секунд, как `TimeoutStartSec`, в
+котором юнит прогоняет `ExecStartPre`; оборванная по сроку — тоже отказ, а причину `--quiet` тогда
+не печатает: сообщение об отказе об этом говорит. Остановленный сервис апгрейд не трогает и не
+проверяет: конфигурацию проверит `ExecStartPre`, когда его запустят. Исходы:
+
+- **конфигурация отвергнута** — перезапуска нет, работает прежний процесс; вывод apt называет
+  причину и «новая версия bsetup-pushd не принимает конфигурацию», настройка завершается ошибкой, и
+  пакет остаётся недонастроенным (`iF` в `dpkg -l`). Исправить конфигурацию, затем
+  `dpkg --configure -a`: проверка повторится, и сервис перезапустится на новой версии (§9);
+- **перезапуск не удался** — новый процесс не поднялся, сервис не работает; настройка завершается
+  ошибкой с отсылкой к `journalctl -u bsetup-pushd` и `systemctl status bsetup-pushd`. После
+  исправления `dpkg --configure -a` запускает сервис: метка
+  `/var/lib/bsetup-pushd/.postinst-restart-pending`, оставленная отказом, велит повтору снять с
+  юнита `failed` (`deb-systemd-invoke reset-failed`) и запустить его `start`, а не `try-restart`,
+  который остановленный сервис не поднял бы (§9). Юнит, который администратор отключил,
+  `deb-systemd-invoke start` не запускает: повтор тогда проходит и говорит, что сервис не запущен и
+  как его запустить вручную, — отключение уважается;
+- **`policy-rc.d` отвечает 101** (образы, chroot, развёртывание с запретом служб) —
+  `deb-systemd-invoke` перезапуск пропускает, печатая об этом строку, и отвечает `0`; апгрейд
+  проходит, а вывод говорит, что работает прежний процесс и новая версия начнёт работу после
+  `systemctl restart bsetup-pushd`. Конфигурацию проверка смотрит и тут: отвергнутая — та же ошибка
+  настройки, иначе этот перезапуск уронил бы сервис.
+
+Проверка видит не всё, что видит юнит:
+
+- **дроп-ины юнита** ей не передаются: команда проверки собрана из юнита пакета, а не из того, что
+  systemd собрал с дроп-инами. `Environment=`, другой `User=`, ещё один `EnvironmentFile=`,
+  `ExecStart` с другим `-config` — проверка смотрит не ту конфигурацию, что юнит. Отвергнутое
+  юнитом, но принятое проверкой роняет уже перезапуск — видимо, вторым исходом выше;
+- **`LoadCredential=`** — `$CREDENTIALS_DIRECTORY` у проверки нет, и `key_file` оттуда она
+  отвергает ложно: перезапуска нет, причина в выводе — безопасно, но так на каждом апгрейде.
+  Переменные держат в `/etc/default/bsetup-pushd`, настройки — в `conf.d` и `tenants.d`, а ключ —
+  в `key` портала или в `key_file` с файлом, который читает пользователь сервиса;
+- **песочница юнита** — `key_file` в `/home` или `/tmp` проверку проходит, а под `ProtectHome=` и
+  `PrivateTmp=` юнита не читается: отказ перезапуска, видимо.
 
 `lintian` по пакетам чист, кроме трёх сознательных замечаний — они подавлены файлом
 `/usr/share/lintian/overrides/bsetup-pushd` с причиной и указателем на файл у каждого: статический
-бинарь (NFR-27), отсутствие man-страницы (справка — `bsetup-pushd -h`) и права `0640` у
-конфигураций (NFR-22). Запуском и остановкой юнита maintainer-скрипты управляют через
-`deb-systemd-invoke` из `init-system-helpers` — он уважает `policy-rc.d`, а пакет в bookworm и
-trixie `Essential: yes`, зависимость сверх `passwd` не нужна; `systemctl` остаётся для
-`daemon-reload` и для снятия автозапуска при удалении: `deb-systemd-helper` снимает только ссылки,
-которые завёл сам, а юнит включает администратор (ADR-0031). Проверка — `make lint/deb`.
+бинарь (NFR-27), отсутствие man-страницы (справка — `bsetup-pushd -h`) и права `0640` у основного
+файла (NFR-22). Запуском и остановкой юнита maintainer-скрипты управляют через `deb-systemd-invoke`,
+автозапуском — через `deb-systemd-helper` по правилам `dh_installsystemd`; оба из
+`init-system-helpers`, который в bookworm и trixie `Essential: yes`, — зависимость сверх `passwd` не
+нужна. `systemctl` остаётся для `daemon-reload` и для `is-active`, который только спрашивает:
+работает ли сервис после установки и проверять ли на апгрейде конфигурацию перед перезапуском.
+Проверка — `make lint/deb`.
 
 ## 5. Интеграция с nginx
 
@@ -1031,12 +1319,14 @@ trixie `Essential: yes`, зависимость сверх `passwd` не нуж�
 вместо другого. Маршрут публикации защищён исключительно этой сетевой изоляцией; второго рубежа на
 уровне самого приложения нет и не нужно.
 
-Раскладка повторяет шаблоны роли `push-server` bitrix-env: upstream'ы `nodejs_sub` и `nodejs_pub` на
-порты пресета bitrix-env (`nginx-rtc-im_settings.conf.j2`), один набор `location` подписки и
-`/bitrix/rest/` (`im_subscrider.conf`), который подключается и в server-блок портала, и в server-блок
-мобильных портов 8893/8894, и внутренний блок на 8895 с публикацией
-(`nginx-rtc-server.conf.j2`). Установка, где nginx уже настроен ролью bitrix-env, менять его не
-обязана (раздел 7); блоки ниже — для установки с нуля и для сверки.
+Раскладка повторяет шаблоны роли `push-server` bitrix-env: upstream'ы `nodejs_sub` и `nodejs_pub`
+(`nginx-rtc-im_settings.conf.j2`), один набор `location` подписки и `/bitrix/rest/`
+(`im_subscrider.conf`), который подключается и в server-блок портала, и в server-блок мобильных
+портов 8893/8894, и внутренний блок на 8895 с публикацией (`nginx-rtc-server.conf.j2`). Upstream'ы
+— по одному серверу: пара слушателей пакета, `127.0.0.1:8010` и `127.0.0.1:9010` (§2.2), — и пакет
+с этим nginx работает без правки обоих. У nginx, который настроила роль bitrix-env, upstream'ов
+восемь — порты оригинала; ему отвечает образец фрагмента `conf.d/bitrix-env.toml`, и менять такой
+nginx не нужно (раздел 7). Блоки ниже — для установки с нуля и для сверки.
 
 ```nginx
 # http { ... }
@@ -1046,20 +1336,13 @@ map $http_upgrade $connection_upgrade {
 }
 
 upstream nodejs_sub {
-    ip_hash;
     keepalive 1024;
     server 127.0.0.1:8010;
-    server 127.0.0.1:8011;
-    server 127.0.0.1:8012;
-    server 127.0.0.1:8013;
-    server 127.0.0.1:8014;
-    server 127.0.0.1:8015;
 }
 
 upstream nodejs_pub {
     keepalive 1024;
     server 127.0.0.1:9010;
-    server 127.0.0.1:9011;
 }
 ```
 
@@ -1163,10 +1446,11 @@ server {
   nginx, и журнал, метрики и ограничитель частоты (FR-36) считают всех клиентов одним
   (`$proxy_add_x_forwarded_for` дописывает адрес клиента к цепочке, а сервер читает её справа
   налево до первого недоверенного, [ADR-0045](adr/0045-bounded-client-resources.md)). Адрес nginx
-  обязан быть в `security.trusted_proxies` — в пресете bitrix-env это `127.0.0.1/32`; nginx на
-  другом хосте — его адрес туда же. Заголовку от клиента, пришедшего не из доверенной сети, сервер
-  не верит вовсе (NFR-20). К доступу на `/bitrix/pub/` список отношения не имеет: это
-  сети прокси, которым верят в адресе клиента, а не источники, допущенные к публикации.
+  обязан быть в `security.trusted_proxies` — в конфигурации пакета и во фрагменте bitrix-env это
+  `127.0.0.1/32`; nginx на другом хосте — его адрес туда же, фрагментом `conf.d`. Заголовку от
+  клиента, пришедшего не из доверенной сети, сервер не верит вовсе (NFR-20). К доступу на
+  `/bitrix/pub/` список отношения не имеет: это сети прокси, которым верят в адресе клиента, а не
+  источники, допущенные к публикации.
 
   В список входят адреса самих прокси — nginx и балансировщиков, — а не сеть, где они стоят.
   Сервер верит заголовку любого пира из списка, поэтому клиент из доверенной сети (интранет офиса,
@@ -1184,7 +1468,7 @@ server {
 - **8893/8894 повторяют `im_subscrider` bitrix-env.** Порты — для `path_to_mobile_listener` и
   `path_to_mobile_listener_secure` (`http://<домен>:8893/bitrix/sub/`, раздел 6), и за ними тот же
   набор путей, что на домене портала: `/bitrix/sub/`, `/bitrix/subws/`, `/bitrix/rest/`, остальное —
-  `403`. Прежний блок с `location /` и `proxy_pass …/bitrix/subws/` удваивал путь и отвечал на
+  `403`. Блок с `location /` и `proxy_pass …/bitrix/subws/` удваивал бы путь и отвечал бы на
   апгрейд `400`.
 - **`client_max_body_size` больше `limits.max_payload`.** Умолчание nginx — 1 МиБ, ровно
   `max_payload`, и тело сверх предела nginx отвергал первым — своим `413` в HTML без CORS и без записи
@@ -1207,8 +1491,9 @@ server {
 
 Конфиг из этого раздела проверяет `make test/nginx` (`test/nginx/run.sh`, job `nginx` в CI): блоки
 извлекаются из документа по первой строке-комментарию, `nginx -t` их принимает, а запросы pull.js и
-PHP через каждый блок доходят до сервера на пресете bitrix-env; тот же сценарий прогоняется и на
-шаблонах bitrix-env (regex-`location` без пути в `proxy_pass`), где обходы `..` отвергает сам сервер.
+PHP через каждый блок доходят до сервера на конфигурации пакета как есть; тот же сценарий
+прогоняется и на шаблонах bitrix-env (regex-`location` без пути в `proxy_pass`) перед сервером с
+фрагментом bitrix-env, где обходы `..` отвергает сам сервер.
 
 ## 6. Интеграция с PHP-модулем pull
 
@@ -1236,7 +1521,7 @@ PHP через каждый блок доходят до сервера на п�
         'nginx_headers'                    => 'N',
         'push'                             => 'Y',
         'websocket'                        => 'Y',
-        'signature_key'                    => '<значение security.key сервера>',
+        'signature_key'                    => '<ключ арендатора на сервере>',
         'signature_algo'                   => 'sha1',
         'guest'                            => 'N',
     ),
@@ -1245,8 +1530,8 @@ PHP через каждый блок доходят до сервера на п�
 
 | Ключ `.settings.php` | Обязан совпадать с | Последствие рассинхрона |
 |---|---|---|
-| `signature_key` | `[security].key` (или ключ конкретного арендатора из `[[tenant]]`, если порталов несколько) | все подписи невалидны: подписки получают `4010`, команды браузера на `/bitrix/rest/` — `4012` (подпись `CHANNEL_ID` соединения не сошлась, и публичного канала у него не остаётся, `compatibility.md` §3.5) |
-| `signature_algo` | `[security].algo` (по умолчанию `sha1`) | то же — алгоритм подписи расходится |
+| `signature_key` | `[[tenant]].key` арендатора этого портала; у однопортальной установки это `default` в `/etc/bsetup-pushd/tenants.d/default.toml` — его создаёт установка пакета, в Docker — переменная `BSPUSH_TENANT_DEFAULT_KEY` | все подписи невалидны: подписки получают `4010`, команды браузера на `/bitrix/rest/` — `4012` (подпись `CHANNEL_ID` соединения не сошлась, и публичного канала у него не остаётся, `compatibility.md` §3.5) |
+| `signature_algo` | `[[tenant]].algo` арендатора, без него — `[security].algo` (по умолчанию `sha1`) | то же — алгоритм подписи расходится |
 | `nginx_command_per_hit` | `[limits].max_channels_per_request` (по умолчанию `100`) | столько каналов PHP кладёт в `CHANNEL_ID` одного текстового `POST /pub/` (`CPullChannel::Send`, `pull_channel.php:570-592`); больше предела — `4018`, и публикация теряется: ответ `200` уже отдан ([ADR-0021](adr/0021-limits-on-text-publish.md)) |
 | `limit_max_channels_per_request` (опция модуля, `pull/default_option.php`) | `[limits].max_channels_per_request` | столько получателей PHP кладёт в одно сообщение protobuf (`protobuftransport.php:243-262`); больше — `4018` |
 | `limit_max_messages_per_request` | `[limits].max_messages_per_request` (по умолчанию `100`) | столько сообщений PHP кладёт в один `Request` (`protobuftransport.php:304-313`); больше — `4016` |
@@ -1257,19 +1542,29 @@ PHP через каждый блок доходят до сервера на п�
 
 `signature_key` — ровно тот же секрет, что в конфиге сервера: **это единственный общий секрет между
 PHP и `bsetup-pushd`**, разойдясь — портал замолкает целиком, без единого доставленного сообщения.
-При нескольких порталах на одном процессе (`[[tenant]]`) у каждого портала свой ключ, и в
-`.settings.php` именно этого портала должен стоять ключ именно его арендатора:
+Установка пакета создаёт портал `default` со случайным ключом (§4): его вписывают в
+`signature_key` портала — в `.settings.php` или на странице настроек модуля pull, — либо в файл
+вписывают ключ портала и делают `systemctl reload bsetup-pushd`.
+
+При нескольких порталах на одном процессе у каждого свой `[[tenant]]` и свой ключ, и в
+`.settings.php` именно этого портала должен стоять ключ именно его арендатора. Портал — файл в
+`/etc/bsetup-pushd/tenants.d/` (имя любое, образец —
+`/usr/share/bsetup-pushd/examples/tenants.d/example.toml`), добавляется без перезапуска —
+`systemctl reload bsetup-pushd`:
 
 ```toml
-# фрагмент: арендатор портала А в конфигурации процесса
+# tenants.d/portal-a.toml — портал А
 [[tenant]]
 id      = "portal-a"
 hosts   = ["portal-a.example.com"]
-key     = ""      # pull.signature_key портала А — переменной BSPUSH_TENANT_0_KEY, не в файле
+key     = ""      # pull.signature_key портала А — в файле или переменной BSPUSH_TENANT_PORTAL_A_KEY
 algo    = "sha1"
 enabled = true
 # client_id = "..."   # опционально — тогда арендатор определяется по query, а не по Host
 ```
+
+С двумя и более порталами `hosts` или `client_id` нужны каждому, и порталу `default` тоже —
+строкой в его `tenants.d/default.toml`.
 
 Арендатор портала определяется по `clientId` из query, иначе по заголовку `Host` ([architecture.md
 §5](architecture.md)) — при определении по `Host` значение `hosts` тенанта должно включать домен из
@@ -1277,33 +1572,32 @@ enabled = true
 `4036`).
 
 Заголовок `Host` клиента доходит до сервера, только если nginx его передаёт: блоки раздела 5 ставят
-`proxy_set_header Host $host` в каждом `location`, а nginx роли bitrix-env — нет. Его `location
-/bitrix/subws/` задаёт свои `proxy_set_header` без `Host`, и серверные `s1.conf` не наследует, у
-8893/8894 серверных нет вовсе — запрос уходит с умолчанием nginx `Host $proxy_host`, именем upstream
-(`nodejs_sub`), а `/bitrix/sub/` и `/bitrix/rest/` домена портала — с `Host $host:80` из `s1.conf`.
-Несколько порталов по `Host` за nginx роли поэтому не различаются (`4025`) — им нужен nginx раздела 5;
-одного портала (неявный `default`) это не касается вовсе. Вывод — по правилам наследования
-`proxy_set_header`, которые сценарий `bitrix-env` `make test/nginx` подтверждает на `X-Forwarded-For`
-(раздел 7); прогона с двумя арендаторами за nginx роли не было.
+`proxy_set_header Host $host` в каждом `location`, а nginx роли bitrix-env — нет. Его
+`location /bitrix/subws/` задаёт свои `proxy_set_header` без `Host`, и серверные `s1.conf` не
+наследует, у 8893/8894 серверных нет вовсе — запрос уходит с умолчанием nginx `Host $proxy_host`,
+именем upstream (`nodejs_sub`), а `/bitrix/sub/` и `/bitrix/rest/` домена портала — с
+`Host $host:80` из `s1.conf`. Несколько порталов по `Host` за nginx роли поэтому не различаются
+(`4025`) — им нужен nginx раздела 5; одного портала (единственный арендатор `default`) это не
+касается вовсе. Вывод — по правилам наследования `proxy_set_header`, которые сценарий `bitrix-env`
+`make test/nginx` подтверждает на `X-Forwarded-For` (раздел 7); прогона с двумя арендаторами за
+nginx роли не было.
 
 На маршруте `/bitrix/pub/` это работает иначе: `path_to_publish` указывает на внутренний адрес
-слушателя (`http://10.0.0.5:8895/bitrix/pub/` в примере раздела 5), а не на публичный домен портала —
-заголовок `Host` запроса публикации несёт этот внутренний адрес, а не домен ни одного из тенантов, и
-определить арендатора по `Host` на этом маршруте невозможно. При нескольких порталах на одном
+слушателя (`http://10.0.0.5:8895/bitrix/pub/` в примере раздела 5), а не на публичный домен портала
+— заголовок `Host` запроса публикации несёт этот внутренний адрес, а не домен ни одного из тенантов,
+и определить арендатора по `Host` на этом маршруте невозможно. При нескольких порталах на одном
 процессе публикацию поэтому нужно либо снабдить `?clientId=<id арендатора>` в `path_to_publish`
 (тогда арендатор определяется по `client_id` тенанта — он проверяется раньше `Host`, см. выше), либо
-развести порталы по отдельным слушателям: свой `[[listener]]` с `pub` в `routes` на арендатора, каждый
-на своём адресе, без общего `push_pub`. Для одного портала на процессе (неявный `default`) вопрос не
-встаёт — выбирать между несколькими арендаторами не из чего.
+развести порталы по отдельным слушателям: свой `[[listener]]` с `pub` в `routes` на арендатора,
+каждый на своём адресе, без общего upstream `nodejs_pub`. Для одного портала на процессе (арендатор
+`default`) вопрос не встаёт — выбирать между несколькими арендаторами не из чего.
 
 В топологии bitrix-env ключ уже есть: bitrix-env хранит его как `SECURITY_KEY` в
-`/etc/sysconfig/push-server-multi`, подставляет в конфиги процессов Node, пишет в `signature_key`
-`.settings.php` портала и отдаёт Apache переменной окружения `BX_PUSH_SECURITY_KEY` (`SetEnv` в
-`/etc/httpd/bx/conf/00-environment.conf`, на CentOS 6 — строка в `/etc/sysconfig/httpd`). Юниту
-`bsetup-pushd` bitrix-env ничего не выставляет: значение `SECURITY_KEY` переносится в
-`BSPUSH_SECURITY_KEY` в `/etc/default/bsetup-pushd` (раздел 7, шаг 1). `BX_PUSH_SECURITY_KEY` сервер
-не читает ([ADR-0065](adr/0065-signing-key-from-bspush-only.md)), даже если она окажется в его
-окружении. Явное значение в `.settings.php` — путь для установок без bitrix-env.
+`/etc/sysconfig/push-server-multi`, подставляет в конфиги процессов Node и пишет в `signature_key`
+`.settings.php` портала. Юниту `bsetup-pushd` bitrix-env ничего не выставляет: значение
+`SECURITY_KEY` переносится в `key` портала `default` — в `/etc/bsetup-pushd/tenants.d/default.toml`
+вместо созданного установкой (раздел 7, шаг 3). Ключ, созданный установкой, в `.settings.php` —
+путь для установок без bitrix-env.
 
 ## 7. Замена работающего оригинала
 
@@ -1311,42 +1605,46 @@ enabled = true
 на одном Redis» не поддерживается ([ADR-0001](adr/0001-compatibility-boundary.md)) — замена
 выполняется переключением, а не постепенным вытеснением трафика. Порядок ниже — для типовой машины
 bitrix-env: оригинал — восемь процессов `push-server-multi`, перед ними nginx роли `push-server`.
-Шаги 1, 3 и 5 исполняет стенд приёмки — `make test/acceptance` (`test/acceptance/stand/run.sh`):
+Шаги 2, 3 и 5 исполняет стенд приёмки — `make test/acceptance` (`test/acceptance/stand/run.sh`):
 пакет под systemd в Debian 12, `WS_HOST` — адрес машины в сети стенда, а не петля, nginx роли
 bitrix-env с upstream'ами на её hostname, затем клиенты pull.js и издатель в форме модуля `pull`.
 
-1. **Подготовка.** Установить пакет (раздел 4) и положить на место conffile пресет топологии
-   bitrix-env: `cp /usr/share/bsetup-pushd/examples/bitrix-env.toml /etc/bsetup-pushd/config.toml`.
-   В нём восемь слушателей на портах оригинала — шесть `sub` на `8010`–`8015` и два `pub`+`rest` на
-   `9010`–`9011` (`push-server-multi` с `ID_SUB=5`, `ID_PUB=1`), — и nginx bitrix-env
-   доходит до них без единой правки. В `/etc/default/bsetup-pushd` (строки там заготовлены):
-   - ключ подписи — значение `SECURITY_KEY` из `/etc/sysconfig/push-server-multi`, переменной
-     `BSPUSH_SECURITY_KEY`: bitrix-env отдаёт ключ Node и Apache, а не юниту `bsetup-pushd`
-     (раздел 6);
-   - адрес слушателей — `WS_HOST` того же файла. Пресет слушает `127.0.0.1`, умолчание оригинала;
-     если роль bitrix-env переписала `WS_HOST` на внутренний адрес хоста, upstream'ы nginx смотрят
-     туда, и адреса задают `BSPUSH_LISTENER_0_ADDRESS` … `BSPUSH_LISTENER_7_ADDRESS` — `WS_HOST` с
-     портом своего слушателя ([configuration.md](configuration.md) §4).
+1. **Остановка оригинала — до установки.** `systemctl stop push-server` (или `push-server-multi
+   stop`) и следом `systemctl disable push-server` — иначе автозапуск при следующей перезагрузке
+   снова поднимет оригинал на тех же портах. Установка запускает `bsetup-pushd` сразу, на портах
+   `8010` и `9010` оригинала, и при занятых портах сервис не стартует — установка отказывает (§4).
+   Смешанный кластер с оригиналом не поддерживается вовсе.
+2. **Установка.** Пакет (раздел 4) ставится и запускает сервис на паре `127.0.0.1:8010` и
+   `127.0.0.1:9010` с порталом `default` и случайным ключом в
+   `/etc/bsetup-pushd/tenants.d/default.toml`.
+3. **Ключ портала и порты оригинала.**
+   - Ключ — значение `SECURITY_KEY` из `/etc/sysconfig/push-server-multi` — вписывается в `key`
+     файла `/etc/bsetup-pushd/tenants.d/default.toml` вместо созданного: bitrix-env отдаёт ключ
+     Node и Apache, а не юниту `bsetup-pushd` (раздел 6).
+   - Порты оригинала — копия образца фрагмента:
+     `cp /usr/share/bsetup-pushd/examples/conf.d/bitrix-env.toml /etc/bsetup-pushd/conf.d/`. В нём
+     восемь слушателей на портах оригинала — шесть `sub` на `8010`–`8015` и два `pub`+`rest` на
+     `9010`–`9011` (`push-server-multi` с `ID_SUB=5`, `ID_PUB=1`), — и nginx bitrix-env доходит до
+     них без единой правки.
+   - Адрес слушателей — `WS_HOST` того же файла. Фрагмент слушает `127.0.0.1`, умолчание
+     оригинала; если роль bitrix-env переписала `WS_HOST` на внутренний адрес хоста, upstream'ы
+     nginx смотрят туда: в копии `127.0.0.1` в адресах слушателей заменяют на `WS_HOST` и дописывают
+     `"WS_HOST/32"` в `trusted_proxies` ([configuration.md](configuration.md) §4).
+   - Проверка без запуска — с окружением и пользователем юнита (§8.4): `systemd-run --pipe --wait --quiet --collect -p User=bsetup-pushd
+     -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml` — команда печатает
+     прочитанные файлы и итоговые адреса: восемь строк `listener[n]` с `WS_HOST` и портом своего
+     слушателя.
+   - `systemctl restart bsetup-pushd`. Пути и порты совпали с тем, что уже проксирует nginx, —
+     **конфиг nginx и `.settings.php` менять не нужно вовсе**: это главное практическое следствие
+     сохранённого внешнего контракта. Сверять стоит одно — `X-Forwarded-For`: на `/bitrix/subws/` и
+     мобильных 8893/8894 nginx роли передаёт заголовок клиента как есть (ниже, «Адрес клиента за
+     nginx роли выбирает клиент»).
 
-   Пресет bitrix-env — режим `standalone`: история в SQLite, Redis не нужен вовсе. Хранилище на
+   Конфигурация пакета — режим `standalone`: история в SQLite, Redis не нужен вовсе. Хранилище на
    Redis самого bitrix-env не годится: тот настроен с `maxmemory-policy allkeys-lru`
    (`redis.conf.j2` роли), и `store.driver = "redis"` на нём отказывает при старте (§2.4); Redis под
    историю — отдельный экземпляр с `noeviction`. Для `single` и `cluster` на СУБД — права
-   пользователя по §2.4: первый старт — с правами на DDL, дальше достаточно DML. Проверить
-   конфигурацию без запуска — с окружением и пользователем юнита, где теперь живут ключ и `WS_HOST`
-   (§8.4): `systemd-run --pipe --wait --quiet -p User=bsetup-pushd
-   -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml` — команда печатает итоговые адреса
-   слушателей после переменных окружения: восемь строк `listener[n]` с `WS_HOST` и портом своего
-   слушателя.
-2. **Остановка оригинала.** `systemctl stop push-server` (или `push-server-multi stop`) и следом
-   `systemctl disable push-server` — иначе автозапуск при следующей перезагрузке снова поднимет
-   оригинал на тех же портах. Порты заняты оригиналом — параллельный запуск на них невозможен
-   технически, а смешанный кластер и не поддерживается.
-3. **Запуск замены.** `systemctl enable --now bsetup-pushd`. Пути и порты совпали с тем, что уже
-   проксирует nginx, — **конфиг nginx и `.settings.php` менять не нужно вовсе**: это главное
-   практическое следствие сохранённого внешнего контракта. Сверять стоит одно — `X-Forwarded-For`:
-   на `/bitrix/subws/` и мобильных 8893/8894 nginx роли передаёт заголовок клиента как есть (ниже,
-   «Адрес клиента за nginx роли выбирает клиент»).
+   пользователя по §2.4: первый старт — с правами на DDL, дальше достаточно DML.
 4. **Что происходит с историей и курсорами.** Хранилище оригинала не читается и не переносится:
    схема своя. У клиентов, уже открывших вкладку, на руках старый `mid` — 26 цифр, где первые 10 это
    `server:startdate` оригинала (момент первого запуска кластера, дата в прошлом). Новый сервер
@@ -1356,21 +1654,24 @@ bitrix-env с upstream'ами на её hostname, затем клиенты pull
    упадёт с ошибкой. Дальше клиент получает настоящий новый `mid` и продолжает штатно; теряется
    только то, что опубликовано в окне переключения, пока не работал ни один сервер.
 5. **Проверка.** `bsetup-pushd version` — версия сборки. `curl -f http://127.0.0.1:9090/readyz` —
-   хранилище доступно (служебный слушатель пресета — на петле, `WS_HOST` его не касается).
-   `journalctl -u bsetup-pushd -o cat | grep 'процесс запущен'` — одна запись на процесс, а не на
-   слушатель: пресет поднимает один процесс с восемью слушателями, значит после первого запуска
-   запись ровно одна, а не восемь ([ADR-0048](adr/0048-one-process-many-listeners.md)); в ней
-   `version` — версия сборки, `uid` — вида `hostname-pid-суффикс`, а адреса восьми слушателей
-   называют записи «слушатель поднят». `inspect -processes` здесь не поможет: реестр процессов
-   пресета — в памяти процесса, и подкоманда со стороны его не видит (§8.3). В браузере — открыть
-   портал и в DevTools убедиться, что WebSocket поднимается на `wss://…/bitrix/subws/` и держится
-   (ping раз в 120 с); опубликовать тестовое сообщение штатным действием портала и увидеть его
-   доставку. `journalctl -u bsetup-pushd` — нет записей уровня `error`, не растут `4025`/`4036`
-   (рассинхрон `Host`/`clientId` арендаторов) и отклонения протокола v5 (несовместимый модуль pull).
+   хранилище доступно (служебный слушатель — на петле, `WS_HOST` его не касается).
+   `journalctl -u bsetup-pushd _PID=$(systemctl show -p MainPID --value bsetup-pushd) -o cat | grep
+   'процесс запущен'` — одна запись на процесс, а не на слушатель: восемь слушателей фрагмента
+   поднимает один процесс, значит у процесса запись ровно одна, а не восемь
+   ([ADR-0048](adr/0048-one-process-many-listeners.md)). Фильтр `_PID` оставляет записи
+   работающего процесса: без него их две — процесса, запущенного установкой, и запущенного
+   `restart` шага 3. В записи `version` — версия сборки, `uid` — вида `hostname-pid-суффикс`, а
+   адреса восьми слушателей называют записи «слушатель поднят». `inspect -processes` здесь не
+   поможет: реестр процессов режима `standalone` — в памяти процесса, и подкоманда со стороны его не
+   видит (§8.3). В браузере — открыть портал и в DevTools убедиться, что WebSocket поднимается на
+   `wss://…/bitrix/subws/` и держится (ping раз в 120 с); опубликовать тестовое сообщение штатным
+   действием портала и увидеть его доставку. `journalctl -u bsetup-pushd` — нет записей уровня
+   `error`, не растут `4025`/`4036` (рассинхрон `Host`/`clientId` арендаторов) и отклонения
+   протокола v5 (несовместимый модуль pull).
 6. **Откат.** Пакет оригинала не удалять сразу — оставить установленным, но остановленным, на время
    контрольного окна. При проблеме: `systemctl disable --now bsetup-pushd`, `systemctl enable --now
    push-server`. Данные оригинала за время пробы не тронуты: у него свой Redis, и он продолжает с
-   того места, где был остановлен на шаге 2. Потеря при откате — уже у клиентов: их курсор теперь
+   того места, где был остановлен на шаге 1. Потеря при откате — уже у клиентов: их курсор теперь
    `mid` нового сервера, а он численно больше любого `mid` оригинала (первые 10 цифр — текущее время,
    а не дата первого запуска), и докачка оригинала по нему не находит ничего. Живые сообщения
    оригинал рассылает подписке без оглядки на курсор, а клиент переписывает курсор каждым полученным
@@ -1379,10 +1680,22 @@ bitrix-env с upstream'ами на её hostname, затем клиенты pull
 
 Остальное, что отличает эксплуатацию замены, — коротко:
 
-- **`systemctl reload` не поддерживается.** У юнита нет `ExecReload`, а `SIGHUP` процесс игнорирует
-  с записью в журнал ([ADR-0042](adr/0042-bounded-shutdown-and-signals.md)): новая конфигурация
-  вступает в силу перезапуском — `systemctl restart bsetup-pushd`, который рассылает подписчикам
-  `SERVER_RESTART` и закрывает соединения мягко.
+- **`systemctl reload` применяет арендаторов, остальное — перезапуском.** Новый портал — файл в
+  `tenants.d`, сменённый ключ, `hosts`, `enabled = false`, переменная `BSPUSH_TENANT_<ID>_*` в
+  `/etc/default/bsetup-pushd` — вступает в силу по `systemctl reload bsetup-pushd`, без разрыва
+  соединений остальных порталов ([ADR-0070](adr/0070-reload-rereads-files-and-tenant-env.md)).
+  Подкоманда `reload` юнита сначала проверяет набор файлов; при отказе `systemctl reload`
+  завершается ошибкой, а процесс работает дальше с прежним набором. Новые запросы видят новый набор
+  сразу; живая WebSocket-сессия удалённого, выключенного или сменившего ключ арендатора доживает с
+  прежним до переподключения — отключить её сразу может только `systemctl restart`. Арендатор
+  наследует `[limits]` работающего процесса и проверяется против его настроек. Правка вне
+  арендаторов — слушателей, драйверов, `[limits]`, `[security]`, `[log]`, общих переменных `BSPUSH_`,
+  `tenants.source` — перечитыванием не применяется: процесс пишет `warn` «нужен перезапуск» с
+  названиями разделов (§8.2), а смену `tenants.source` отвергает целиком. Такая правка вступает в
+  силу перезапуском — `systemctl restart bsetup-pushd`, который рассылает подписчикам
+  `SERVER_RESTART` и закрывает соединения мягко. `Environment=` дроп-ина юнита `reload` видит после
+  `systemctl daemon-reload`; голый `kill -HUP` перечитывает файлы с окружением, с которым процесс
+  запущен или которое передал последний применённый `reload`.
 - **Остановка не мгновенна.** Мягкая остановка укладывается в `shutdown_delay` + `shutdown_timeout`
   (35 с по умолчанию); у юнита `TimeoutStopSec=45`, в Docker — `--stop-timeout 45` или
   `stop_grace_period: 45s` (§2.3, §3.2).
@@ -1398,7 +1711,7 @@ bitrix-env с upstream'ами на её hostname, затем клиенты pull
   портала его наследуют. Но `location ~* ^/bitrix/subws/` (`im_subscrider.conf`) задаёт свои
   `proxy_set_header` и серверные не наследует, а у 8893/8894 серверных нет вовсе: там nginx передаёт
   серверу заголовок `X-Forwarded-For` клиента как есть. Адрес nginx (`127.0.0.1/32`) — в
-  `security.trusted_proxies` пресета, и сервер берёт адрес из этого заголовка: клиент, приславший
+  `security.trusted_proxies` фрагмента, и сервер берёт адрес из этого заголовка: клиент, приславший
   `X-Forwarded-For: 203.0.113.7`, в журнале, для ограничителя частоты (FR-36) и предела соединений
   адреса ([ADR-0056](adr/0056-connection-limits.md)) — `203.0.113.7`, а
   не приславший ничего — адрес nginx, общий для всех таких клиентов (`make test/nginx`, сценарий
@@ -1454,6 +1767,7 @@ bitrix-env с upstream'ами на её hostname, затем клиенты pull
 | `bsetup_push_request_unparsable_total` | counter, `reason` | запросы, которых не разобрал бы разборщик HTTP Node: `method` — метод вне его списка или не в верхнем регистре, `target` — байт вне видимых ASCII в request-target (оба — голый `400`), `connect` — `CONNECT`, соединение закрыто без ответа (`compatibility.md` §1.2) | рост `method` и `target` — сканер или сломанный клиент: портал, браузер и nginx таких запросов не шлют |
 | `bsetup_push_request_target_rejected_total` | counter | запросы с неканоническим путём (`%`, `\`, `//`, `.`, `..` до `?`), отвергнутые `400` до выбора маршрута ([ADR-0033](adr/0033-canonical-request-target.md)) | любой рост — кто-то перебирает обходы маршрутов через прокси; штатные клиенты таких путей не шлют |
 | `bsetup_push_http_server_errors_total{kind}` | counter | записи журнала ошибок самой `net/http` на любом слушателе, служебном тоже (§8.2, «ошибка HTTP-сервера»): `tls_handshake` — рукопожатие TLS не состоялось (клиент бросил его или пришёл открытым текстом), `panic` — паника обработчика, `accept` — слушатель не принимает соединения, `other` — прочие записи `net/http`. Запись в журнале прореживается, счётчик видит каждую | любой рост `panic` — ошибка программы, нужен стек из журнала; `accept` — кончились файловые дескрипторы (`LimitNOFILE`) или память ядра; устойчивый рост `tls_handshake` — сканер или клиенты, идущие на TLS-слушатель открытым текстом |
+| `bsetup_push_config_reloads_total{result}` | counter | перечитывания конфигурации по `SIGHUP` (`systemctl reload`, `kill -HUP`) по итогу: `applied` — арендаторы свежего набора действуют, `refused` — набор отвергнут (битый файл, битая передача окружения, арендатор не годен действующим настройкам), действует прежний ([ADR-0070](adr/0070-reload-rereads-files-and-tenant-env.md)); причина — запись `error` «перечитывание конфигурации отвергнуто…» (§8.2) | любой рост `refused` — правка не применена, хотя `systemctl reload` мог завершиться успешно: процесс применяет набор после его возврата |
 
 ### 8.2. Логи
 
@@ -1517,13 +1831,28 @@ bitrix-env с upstream'ами на её hostname, затем клиенты pull
 | `сообщение go-redis` | `warn` | собственное сообщение библиотеки Redis (неудавшееся подключение, сброшенное соединение pub/sub) в атрибуте `message`; раньше оно шло в stderr мимо журнала |
 | `ошибка HTTP-сервера` | `error` | запись самой `net/http`, а не обработчика, — текст целиком в атрибуте `message`, слушатель — в `listener`: `http: TLS handshake error …` — клиент бросил рукопожатие или пришёл открытым текстом на TLS-слушатель (сканер, сломанный клиент), `http: panic serving …` — паника обработчика (ошибка программы, со стеком), `http: Accept error …` — слушатель не принимает соединения (кончились дескрипторы); прореживается по слушателю и виду записи, счётчик `http_server_errors_total{kind}` считает каждую. Стек паники обработчика поэтому есть в журнале только у первой паники слушателя в окне прореживания (минута); остальные паники окна видит лишь счётчик `http_server_errors_total{kind="panic"}` и число `suppressed` в следующей записи |
 | `ключ арендатора из таблицы короче допустимого` | `warn` | ключ подписи включённого арендатора из таблицы (`tenants.source` ∈ `{sql, both}`) короче 32 байт ([ADR-0060](adr/0060-signing-key-length.md)): портал работает, но короткий ключ подбирается по подписи канала любого его пользователя; атрибуты `tenant`, `min_bytes`, `reason`, значения ключа нет. Пишется один раз на арендатора и смену ключа, а не на каждое перечитывание таблицы; ключи файла предупреждает валидатор (§8.4) |
+| `арендатор без hosts и client_id недостижим: при нескольких арендаторах его запросы получат 4025` | `warn` | у включённого арендатора нет ни `hosts`, ни `client_id`, а арендаторов в союзе файлов и таблицы больше одного: любой запрос достаётся только единственному арендатору, а при соседях — тому, чей `clientId` или `Host` пришёл, поэтому подписки этого портала получают `4025`, а его публикации теряются. Сосед считается и отключённый. Атрибуты `tenant`, `tenants` (сколько арендаторов в союзе), `reason`. Пишется при загрузке, где арендатор стал недостижим, — один раз, пока он таким остаётся, а не на каждое перечитывание таблицы; о `[[tenant]]` файлов предупреждает и валидатор (§8.4, [configuration.md](configuration.md) §7) |
 | `метки присутствия не обновлены`, `метки присутствия не продлены по pong` | `error` | `Presence` недоступен: `channelStats` неточен, доставка не затронута; счётчик `bsetup_push_driver_errors_total{driver="presence",op="touch"}` |
 | `тело запроса больше предела` | `warn` | отказ `413`; атрибуты `limit`, `bytes` (объявленная длина, если была), `route`, `client`; прореживается по арендатору, счётчик `client_input_rejected_total{reason="body_too_large"}`; для запроса, подписанного `security.test_key`, запись подавляется ([ADR-0028](adr/0028-diagnostic-key-is-a-signing-key.md)) |
 | `тело запроса не дочитано в отведённый срок` | `warn` | отказ `408`: тело не пришло за `server.read_body_timeout` ([ADR-0045](adr/0045-bounded-client-resources.md)); атрибуты `error`, `route`, `client`; прореживается по арендатору, счётчик `client_input_rejected_total{reason="body_timeout"}` |
 | `драйвер недоступен` | `error` | проверка `/readyz` не прошла; порт назван атрибутом `port` |
+| `копия базы снята перед миграцией схемы; она хранится, пока её не удалит администратор` | `info` | старт мигрирует существующую схему файла SQLite и сначала снял копию базы рядом с файлом ([ADR-0072](adr/0072-sqlite-copy-before-migration.md)); атрибуты `component` (`store`, `presence`, `tenants`), `from` и `to` — версии схемы до и после, `path` — файл копии, `bytes` — её размер. Копия — для отката на предыдущую версию (раздел 9); программа её не удаляет |
+| `копия базы перед миграцией схемы не снимается: у базы нет файла` | `info` | база в памяти или временная: копировать нечего, миграция идёт; атрибуты `component`, `from`, `to` |
+| `копия базы удалена: миграция схемы не выполнена, файл базы прежний` | `info` | миграция отказала до фиксации — следом отказ старта с причиной, — транзакция откатилась, и копия этой попытки не нужна: следующий старт снимет свою ([ADR-0072](adr/0072-sqlite-copy-before-migration.md)); атрибуты `component`, `path`. Перезапуски после отказа копий не копят |
+| `копия базы удалена: схему во время копии мигрировал другой процесс` | `info` | второй процесс на том же файле (не поддерживается, §1.1) мигрировал схему, пока снималась копия, и копия могла снять уже новую схему под именем старой; атрибуты `component`, `from`, `now` — версия после копии, `path` |
+| `копия базы не удалена: удалите её вручную` | `error` | копия, которая не годится или не нужна, — неполная после отказа копирования (следом старт отказывает «копия базы перед миграцией схемы … не снята», раздел 10), лишняя после отказа миграции или снятая с чужой версии, — не удалилась; атрибуты `path`, `reason`, `error`. По имени файл не отличим от годной копии |
+| `каталог копии базы не сброшен на диск: файловая система этого не умеет` | `warn` | файловая система каталога базы (FUSE, 9p) отвечает на `fsync` каталога `EINVAL` или `ENOTSUP`; копия снята и сброшена, миграция идёт, но запись о копии в каталоге может не пережить сбой питания; атрибуты `path`, `error` |
 | `доступ к pprof запрещён` | `warn` | адрес пира вне `observability.pprof_allow` — ответ `403` ([ADR-0015](adr/0015-debug-allowlist-cidr.md)); атрибуты `peer`, `path`; прореживается одним ключом на процесс, счётчик `client_input_rejected_total{reason="pprof_forbidden"}` считает каждый отказ |
 | `остановка начата` → `остановка: предупреждение SERVER_RESTART разослано` → `остановка: соединения закрываются` → `остановка завершена` | `info` | последовательность мягкой остановки по `SIGTERM` ([ADR-0007](adr/0007-graceful-shutdown.md)); «остановка завершена» — последняя запись процесса, после неё драйверы уже закрыты ([ADR-0042](adr/0042-bounded-shutdown-and-signals.md)) |
-| `SIGHUP игнорируется: перечитывания конфигурации нет, новая конфигурация — перезапуском` | `warn` | `kill -HUP` или `systemctl reload`: процесс продолжает работать с прежней конфигурацией ([ADR-0042](adr/0042-bounded-shutdown-and-signals.md)) |
+| `конфигурация перечитана` | `info` | `SIGHUP` (`systemctl reload`, `kill -HUP`) применил арендаторов свежего набора файлов ([ADR-0070](adr/0070-reload-rereads-files-and-tenant-env.md)); атрибуты `added`, `removed`, `changed` — `id` добавленных, удалённых и изменённых арендаторов конфигурации (ключей в записи нет), `handoff` — передала ли окружение подкоманда `reload` (`false` — голый `kill -HUP`: окружение прежнее); счётчик `config_reloads_total{result="applied"}` |
+| `изменения вне арендаторов не применены: нужен перезапуск` | `warn` | свежий набор файлов или переданное окружение меняет разделы вне арендаторов — атрибут `sections` (`server`, `listener`, `limits`, `log` и другие); арендаторы применены, а эти разделы вступят в силу только с `systemctl restart`. Запись повторяется на каждом перечитывании, пока процесс не перезапущен |
+| `перечитывание конфигурации отвергнуто: действуют прежние арендаторы` | `error` | `SIGHUP` не применил ничего; атрибут `error` — причина: отказ загрузки (называет файл), битая передача окружения в `/run/bsetup-pushd/reload.json`, арендатор, не годный настройкам работающего процесса, смена `tenants.source`, отказ базы арендаторов; счётчик `config_reloads_total{result="refused"}` |
+| `SIGHUP во время остановки: конфигурация не перечитывается` | `warn` | сигнал пришёл после начала мягкой остановки: процесс уходит и перечитывать для него незачем; остановка продолжается |
+| `передача окружения прошлого запуска не удалена` | `error` | при старте не удалился остаток в `RUNTIME_DIRECTORY` — `reload.json`, забранный упавшим процессом `reload.json.taken` или временный `.reload.json-*` подкоманды `reload`; на его месте, например, каталог; атрибуты `file`, `error`. Пока на месте `reload.json` или `reload.json.taken`, перечитывание о них спотыкается и отказывает; убрать их руками |
+| `перечитывание арендаторов упало с паникой` | `error` | ошибка в загрузке конфигурации или в источнике арендаторов внутри одного перечитывания — по `SIGHUP` или по расписанию таблицы; атрибуты `panic` и `stack`. Перечитывание не применено (`config_reloads_total{result="refused"}` или `driver_errors_total{tenants,reload}`), действует прежний набор, процесс обслуживает дальше |
+| `передача окружения прошлого запуска удалена` | `warn` | при старте в `RUNTIME_DIRECTORY` нашёлся остаток прошлого запуска — `reload.json`, который прошлый процесс не прочёл (окружение, переданное ему, этому процессу никто не передавал), забранный, но не удалённый `reload.json.taken` или временный `.reload.json-*`; атрибут `file`. Если `SIGHUP` пришёл ещё до этой проверки, `reload.json` считается свежим — его могла оставить подкоманда `reload` перед сигналом — и остаётся перечитыванию. Под systemd не встречается — каталог создаётся заново на каждый запуск |
+| `уведомление systemd не отправлено` | `error` | датаграмма в сокет `NOTIFY_SOCKET` не ушла за секунду; атрибуты `socket`, `state` — само уведомление (`READY=1`, `RELOADING=1`, `STOPPING=1`, `EXTEND_TIMEOUT_USEC=…`, строка `STATUS=`), `error`. Процесс обслуживает дальше, но systemd о его состоянии не знает: неотправленный `READY=1` при старте — отказ юнита по `TimeoutStartSec` (§2.3, раздел 10) |
+| `NOTIFY_SOCKET — не сокет Unix: уведомления systemd не отправляются` | `error` | при старте: адрес сокета уведомлений — не путь и не абстрактный сокет (`@…`), например `vsock:` виртуальной машины; атрибут `socket`. systemd не дождётся готовности и остановит старт по сроку |
 | `фоновые циклы не остановились в отведённый таймаут: драйвер не отвечает`, `драйвер не закрылся в отведённый таймаут` | `error` | последний шаг остановки не уложился в свой срок — остаток общего, но не меньше 250 мс от начала шага: драйвер висит, процесс завершается без него; атрибут `port` называет драйвер. Исправные драйверы рядом с зависшим закрываются в свой срок и сюда не попадают (ADR-0042) |
 | `запись процесса не снята из реестра присутствия` | `error` | `Presence` недоступен на остановке: процесс исчезнет из реестра процессов по сроку `online_ttl` + `online_delta`, как после `kill -9`; счётчик `driver_errors_total{driver="presence",op="remove_stats"}` |
 | `публикации не дождались в отведённый таймаут` | `error` | остановка не дождалась очереди в общем сроке `shutdown_delay` + `shutdown_timeout`; атрибут `error` называет чью: «очередь конвейера публикаций арендатора …» — висит хранилище, оставшиеся сообщения потеряны целиком; «очередь шины арендатора …» — висит шина, локально всё записано и разослано, потеряны конверты остальным инстансам |
@@ -1572,7 +1901,7 @@ bsetup-pushd inspect -config /etc/bsetup-pushd/config.toml -tenants
 
 `-processes` — реестр живых процессов: `uid`, `pid`, версия, число каналов и соединений WebSocket и
 long-polling, признак кластера и время последней публикации записи. Реестр в памяти
-(`presence.driver = "memory"`, пресеты `standalone` и `bitrix-env`) живёт в самом процессе сервера,
+(`presence.driver = "memory"`, режим `standalone` пакета и пресета) живёт в самом процессе сервера,
 и `inspect` со стороны его не видит — показывает ноль процессов; там живость процесса показывают
 `/readyz` и запись журнала «процесс запущен». `-tenants` — список арендаторов из всех источников
 сразу, и из `[[tenant]]`, и из таблицы БД; ключ подписи в выдаче скрыт (NFR-22).
@@ -1599,11 +1928,13 @@ $ bsetup-pushd inspect -config /etc/bsetup-pushd/config.toml -tenant default \
 
 ### 8.4. `config`
 
-Подкоманда `config` разбирает конфигурацию, проверяет её и печатает итоговый набор источников
-состояния — то, что разрешилось из всех четырёх слоёв приоритета (`configuration.md` §6), а не то,
-что записано в файле: адрес хранилища правят и переменной окружения. Сети здесь нет вовсе — ни
-биндинга слушателей, ни подключения к драйверам, — поэтому `config` уместен и на машине, с которой
-Redis и СУБД недоступны. Пароль в строке подключения скрыт (NFR-22) во всех трёх её формах — URL,
+Подкоманда `config` разбирает конфигурацию, проверяет её и печатает, из каких файлов она собрана, и
+итоговый набор источников состояния — то, что разрешилось из всех слоёв приоритета
+(`configuration.md` §6), а не то, что записано в основном файле: адрес хранилища правят и фрагментом
+`include`, и переменной окружения.
+Сети здесь нет вовсе — ни биндинга слушателей, ни подключения к драйверам, — поэтому `config`
+уместен и на машине, с которой Redis и СУБД недоступны. Пароль в строке подключения скрыт (NFR-22)
+во всех трёх её формах — URL,
 ключ=значение PostgreSQL (в том числе в кавычках) и нотации go-sql-driver; строка, в которой границу
 пароля определить нельзя (например, URL с неэкранированными `/`, `?`, `#` или `%` в пароле — и
 тогда, когда разбор её принимает, но `@` оказывается в пути, query или фрагменте; у `postgres://` и
@@ -1619,34 +1950,65 @@ Redis и СУБД недоступны. Пароль в строке подкл�
 `ExecStartPre` была бы зелёной, а юнит уходил бы в перезапуски.
 
 ```
-$ systemd-run --pipe --wait --quiet -p User=bsetup-pushd \
-    -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
+$ systemd-run --pipe --wait --quiet --collect -p User=bsetup-pushd \
+    -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 конфигурация корректна
+файлы:
+  /etc/bsetup-pushd/config.toml
+  /etc/bsetup-pushd/conf.d/redis.toml
+  /etc/bsetup-pushd/tenants.d/default.toml
+  /etc/bsetup-pushd/tenants.d/portals.toml
 режим: cluster
 store: redis (dsn: redis://bspush:[скрыто]@10.0.0.10:6379/0)
 bus: redis (dsn: redis://bspush:[скрыто]@10.0.0.10:6379/0)
 presence: redis (dsn: redis://bspush:[скрыто]@10.0.0.10:6379/0)
 арендаторы: config
-listener[0]: 0.0.0.0:8080 — sub
-listener[1]: 10.0.0.11:9010 — pub, rest
+арендатор default: /etc/bsetup-pushd/tenants.d/default.toml
+арендатор portal-b: /etc/bsetup-pushd/tenants.d/portals.toml, ключ из файла /etc/bsetup-pushd/keys/portal-b
+арендатор portal-c: /etc/bsetup-pushd/tenants.d/portals.toml, выключен
+listener[0]: 127.0.0.1:8010 — sub
+listener[1]: 127.0.0.1:9010 — pub, rest
 observability: 127.0.0.1:9090
 ```
 
-На машине с пакетом `config` запускается с окружением и пользователем юнита, как в примере: ключ
-подписи и адреса слушателей документы советуют держать в `/etc/default/bsetup-pushd` (§2.2, §7), а
-голый вызов в оболочке администратора их не видит — отказывает «не задан ни security.key…» и
-печатает слушателей на `127.0.0.1`. `systemd-run -p EnvironmentFile=` читает файл тем же разбором,
-что `EnvironmentFile` юнита, — значение с пробелами или кавычками не ломается, в отличие от
-`. /etc/default/bsetup-pushd` в оболочке; `-p User=bsetup-pushd` читает conffile (`0640
-root:bsetup-pushd`) и пару TLS правами пользователя сервиса, как `ExecStartPre` юнита (§2.3): от root
-проверка прошла бы и там, где сервис файла не прочтёт. Песочницу юнита команда не воспроизводит:
-`ProtectHome` и `PrivateTmp` прячут от сервиса `/home`, `/root` и общий `/tmp`, и пару TLS оттуда
-проверка прочтёт, а сервис — нет. Пару TLS держат в `/etc` (например, `/etc/bsetup-pushd/tls/`, группа
-`bsetup-pushd`).
+На машине с пакетом `config` запускается с окружением и пользователем юнита, как в примере:
+переменные `BSPUSH_*` администратор держит в `/etc/default/bsetup-pushd` (§2.1), а голый вызов в
+оболочке администратора их не видит и проверяет не ту конфигурацию, с которой стартует юнит.
+`systemd-run -p EnvironmentFile=` читает файл тем же разбором, что `EnvironmentFile` юнита, —
+значение с пробелами или кавычками не ломается, в отличие от `. /etc/default/bsetup-pushd` в
+оболочке; `-` перед путём — тот же, что в юните: файл необязателен, пакет его не ставит, и без `-`
+`systemd-run` отказал бы там, где юнит стартует. `-p User=bsetup-pushd` читает основной файл
+(`0640 root:bsetup-pushd`), фрагменты, порталы (каталоги `2750`) и пару TLS правами пользователя
+сервиса, как `ExecStartPre` юнита (§2.3): от root проверка прошла бы и там, где сервис файла не
+прочтёт. Песочницу юнита команда не
+воспроизводит: `ProtectHome` и `PrivateTmp` прячут от сервиса `/home`, `/root` и общий `/tmp`, и
+пару TLS оттуда проверка прочтёт, а сервис — нет. Пару TLS держат в `/etc` (например,
+`/etc/bsetup-pushd/tls/`, группа `bsetup-pushd`).
 
-Следом за источниками печатаются адреса, которые процесс займёт, — каждый слушатель со своими
+`файлы:` — каждый файл конфигурации в порядке чтения: основной, фрагменты `include`, файлы
+арендаторов `[tenants] include` (`configuration.md`, «Файлы конфигурации»). Фрагмент, не подошедший
+под шаблон, — `conf.d/50-log.conf` вместо `.toml` — виден по тому, что его в списке нет, а не только
+по тому, что его настройка не действует.
+
+За источником арендаторов — по строке на арендатора конфигурации в порядке объявления: `id` и файл,
+который его объявил, — какой из файлов править. У арендатора с `key_file` в строке путь файла ключа,
+у выключенного (`enabled = false`) — пометка `выключен`. Ключа подписи в выводе нет ни в каком
+виде — ни записанного в `key`, ни прочитанного из `key_file` (NFR-22). Арендаторов таблицы БД
+(`tenants.source` ∈ `{sql, both}`) `config` не показывает: базу он не открывает. Их вместе с
+арендаторами файлов показывает `inspect -tenants` (§8.3). При `tenants.source = "sql"` строк
+арендаторов нет вовсе: `[[tenant]]` основного файла тогда не действуют — о них предупреждение, — а
+файлы арендаторов не читаются и в `файлы:` не попадают.
+
+Следом за арендаторами печатаются адреса, которые процесс займёт, — каждый слушатель со своими
 маршрутами (`TLS`, если слушатель терминирует его сам) и служебный слушатель, — тоже после всех
 слоёв, в том числе переменных `BSPUSH_LISTENER_<n>_ADDRESS`.
+
+Отказ называет файл, в котором его причина. Ошибка разбора и ключ, недопустимый в этом файле, —
+путём файла в начале сообщения:
+`config: /etc/bsetup-pushd/conf.d/50-log.toml: неизвестные ключи в конфигурации: log.levle`.
+Нарушение у арендатора файла арендаторов — его `id` и файлом:
+`арендатор "portal-b" (/etc/bsetup-pushd/tenants.d/portals.toml): key: ключ подписи пуст…`. Список
+`файлы:` при отказе не печатается: stdout пуст.
 
 Предупреждения валидатора уходят в stderr и кода выхода не меняют; неработоспособная конфигурация
 даёт код 1 и перечень всех найденных проблем сразу. Код 2 — ошибка в самой командной строке:
@@ -1665,18 +2027,89 @@ root:bsetup-pushd`) и пару TLS правами пользователя се
 
 **Пакет.** `apt install ./bsetup-pushd_<версия>_<дистрибутив>_<арх>.deb` (или `dpkg -i`). `prerm`
 на апгрейде сервис не трогает, `postinst` перезапускает его только если он уже работал
-(`deb-systemd-invoke try-restart`): процесс уходит мягко — `SERVER_RESTART` подписчикам, закрытие
-WebSocket кодом `1001`, — и клиенты переподключаются к новому бинарю, докачивая пропущенное по
-`mid`. Где `policy-rc.d` запрещает действия со службами (код 101 — образы и chroot), апгрейд сервис
-не перезапускает, и новый бинарь начнёт работу после `systemctl restart bsetup-pushd` (§4.2).
-Conffile'ы между версиями не меняются, и dpkg вопросов не задаёт; если версия всё же изменит
-conffile, неинтерактивный апгрейд — с `--force-confdef --force-confold` (§4.2).
+(`deb-systemd-invoke try-restart`), и только после того, как новый бинарь принял конфигурацию
+(§4.2, [ADR-0074](adr/0074-upgrade-checks-config-before-restart.md)): процесс уходит мягко —
+`SERVER_RESTART` подписчикам, закрытие WebSocket кодом `1001`, — и клиенты переподключаются к новому
+бинарю, докачивая пропущенное по `mid`. Перезапуск ждёт готовности нового процесса (§2.3): пока тот
+мигрирует схему, апгрейд ждёт. Где `policy-rc.d` запрещает действия со службами (код 101 — образы и
+chroot), апгрейд сервис не перезапускает, и новый бинарь начнёт работу после
+`systemctl restart bsetup-pushd` — об этом говорит вывод апгрейда (§4.2).
+Нетронутый conffile dpkg заменяет молча, а фрагменты `conf.d`, порталы `tenants.d` и
+`/etc/default/bsetup-pushd` апгрейд не трогает; правивший conffile администратор на изменившей его
+версии получит вопрос dpkg — неинтерактивный апгрейд тогда с `--force-confdef --force-confold`
+(§4.2).
+
+**Апгрейд пакета отказал.** apt и dpkg завершаются ошибкой, пакет недонастроен (`iF` в
+`dpkg -l`), unattended-upgrades отмечает ошибку в журнале и письме отчёта. Что с сервисом — говорит
+вывод `postinst`:
+
+- **«новая версия bsetup-pushd не принимает конфигурацию»** — сервис не перезапускался, работает
+  прежний процесс, и порталы обслуживаются. Причина — строками выше в выводе apt, как её печатает
+  `config`. Исправить конфигурацию и проверить её той же командой, что апгрейд (§4.2), затем
+  `dpkg --configure -a`: настройка проверит снова и перезапустит сервис на новой версии. Тянуть с
+  исправлением не стоит: бинарь на диске уже новый, и любой перезапуск прежнего процесса — падение,
+  перезагрузка, `systemctl restart` — упрётся в ту же конфигурацию;
+- **«новая версия bsetup-pushd не запустилась»** — прежний процесс остановлен, новый не поднялся,
+  сервис не работает. Причина — `journalctl -u bsetup-pushd -n 50 --no-pager` и
+  `systemctl status bsetup-pushd`. Исправить причину, затем `dpkg --configure -a`: повтор снимает с
+  юнита `failed` и запускает сервис; отключённый администратором юнит он не запускает и говорит,
+  как запустить его вручную. Если новую версию вернуть в строй нельзя, а она уже мигрировала схему
+  базы SQLite, — откат на прежнюю версию по копии базы, снятой перед миграцией (ниже, «Откат после
+  миграции схемы SQLite»).
 
 **Схема базы.** Версия с новой схемой мигрирует её при первом старте под блокировкой — одновременный
 старт нескольких инстансов заводит её ровно один раз ([ADR-0034](adr/0034-schema-version-and-migrations.md)).
 Миграции нужны права на DDL (§2.4): первый старт новой версии — с адресом владельца схемы. Схема,
 заведённая более новой версией, — отказ при старте «схема базы новее, чем знает программа»: откат
-`bsetup-pushd` после миграции требует восстановления базы из копии, снятой до апгрейда.
+`bsetup-pushd` после миграции требует восстановления базы из копии, снятой до апгрейда. Базу MySQL
+и PostgreSQL копирует до апгрейда администратор их средствами; копию файла SQLite снимает сам
+процесс (ниже).
+
+**Копия файла SQLite.** Перед миграцией существующей схемы файла SQLite — хранилища, присутствия,
+таблицы арендаторов — процесс снимает согласованную копию базы рядом с файлом и пишет в журнал её
+путь и размер (§8.2, [ADR-0072](adr/0072-sqlite-copy-before-migration.md)). Имя копии называет
+компонент, версию схемы до миграции и время UTC: `store.db.store-v1-20261115T093012Z.bak`. Новую
+базу и схему, которая не меняется, процесс не копирует. Копии нужно место рядом с базой — около её
+размера на каждый мигрирующий компонент файла; не снялась копия — нет места, каталог закрыт на
+запись, база испорчена, — миграция не выполняется, и старт отказывает со схемой прежней версии
+(раздел 10). Копия попытки, отказавшей до фиксации миграции, удаляется: перезапуски после отказа
+копий не копят. Каталог базы пакета `/var/lib/bsetup-pushd`
+юнит открывает на запись; база в другом каталоге требует дроп-ина с `ReadWritePaths=` — без него
+отказывает уже копия. Копии лежат, пока их не удалит администратор: убедившись, что новая версия
+работает, удалите их сами; `purge` пакета удаляет `/var/lib/bsetup-pushd` вместе с ними.
+
+**Откат после миграции схемы SQLite** — возврат копии на место базы. Всё, что записано после
+миграции (история сообщений, строки арендаторов в таблице), теряется: клиенты докачают только то,
+что есть в копии. Если в одном файле мигрировали несколько компонентов — хранилище и таблица
+арендаторов в `store.db`, — копий у файла несколько: компоненты мигрируют по очереди (хранилище,
+присутствие, арендаторы), и всё состояние до апгрейда несёт только самая ранняя копия — по времени в
+имени. Проверить копию можно утилитой `sqlite3`: `sqlite3 <копия> 'SELECT * FROM schema_version'`
+— все компоненты в ней обязаны быть прежних версий.
+
+1. Остановить сервис: `systemctl stop bsetup-pushd`.
+2. Вернуть копию на место базы. Журнал WAL мигрированной базы (`-wal`) и файл общей памяти
+   (`-shm`) удаляются: их страницы относятся к мигрированной базе, и наложенные на копию они её
+   испортят. Сначала журнал, затем копия:
+
+   ```bash
+   cd /var/lib/bsetup-pushd
+   rm -f store.db-wal store.db-shm
+   install -o bsetup-pushd -g bsetup-pushd -m 0640 store.db.store-v1-20261115T093012Z.bak store.db
+   ```
+
+   `install`, а не `cp -p`: файл базы обязан принадлежать пользователю сервиса, кем бы ни была
+   снята копия, которую возвращают. Копия остаётся на месте — для повторной попытки. Копии других
+   компонентов (присутствие и таблица арендаторов в своих файлах) возвращаются так же, каждая на
+   место своего файла.
+3. Поставить предыдущую версию: `dpkg -i ./bsetup-pushd_<прежняя версия>_<дистрибутив>_<арх>.deb`
+   — понижение версии dpkg выполняет с предупреждением. Файл возвращён до установки: процесс,
+   запущенный установкой, найдёт схему, которую знает.
+4. `systemctl start bsetup-pushd`, если установка не запустила сервис сама, и проверка после
+   обновления (ниже).
+
+В Docker — то же в томе данных: остановить контейнер, любым контейнером с оболочкой, подключив к
+нему тот же том, удалить `-wal` и `-shm` базы и вернуть копию на её место, затем запустить прежний
+тег образа.
 
 **Docker.** Новый тег образа и `docker compose up -d` пересоздают контейнер; `stop_grace_period: 45s`
 даёт старому процессу остановиться мягко (§3.2). Том данных и смонтированный конфиг переживают
@@ -1695,12 +2128,16 @@ conffile, неинтерактивный апгрейд — с `--force-confdef 
 
 | Признак | Причина | Что делать |
 |---|---|---|
-| Юнит не стартует, в журнале «не задан ни security.key, ни один [[tenant]]» | ключ подписи не задан ни в `config.toml`, ни переменной | `BSPUSH_SECURITY_KEY` в `/etc/default/bsetup-pushd` (§2.2); после пяти неудачных попыток за минуту юнит в `failed` — `systemctl reset-failed bsetup-pushd`, затем `systemctl start` (§2.3) |
-| Юнит не стартует после обновления, в журнале «security.test_key короче 32 байт» | диагностический ключ подписывает каналы всех арендаторов, и короткий с этой версии не принимается ([ADR-0060](adr/0060-signing-key-length.md)) | случайный ключ не короче 32 байт (`openssl rand -hex 16`) или пустой `test_key` — в бою он не нужен; затем `systemctl reset-failed bsetup-pushd` и `systemctl start` (§2.3) |
+| Установка пакета отказывает: «сервис не запустился — установка не завершена», в журнале `address already in use` | порты `8010` и `9010` пакета заняты: на машине работает оригинальный `push-server` bitrix-env или другой сервис ([ADR-0073](adr/0073-package-generates-default-tenant-and-starts.md)) | остановить и отключить занявший порт сервис — `systemctl disable --now push-server` (раздел 7, шаг 1), затем `dpkg --configure -a` |
+| Апгрейд пакета отказывает: «новая версия bsetup-pushd не принимает конфигурацию», пакет `iF` в `dpkg -l` | новый бинарь отверг конфигурацию — новое правило проверки или правка файла, которую работающий процесс ещё не читал; перезапуска не было, работает прежний процесс ([ADR-0074](adr/0074-upgrade-checks-config-before-restart.md)) | причина — строками выше в выводе apt; исправить, затем `dpkg --configure -a` (раздел 9). Ложный отказ на `key_file` из `LoadCredential=` — проверка его не видит: ключ держат в файле, который читает пользователь сервиса (§4.2) |
+| Апгрейд пакета отказывает: «новая версия bsetup-pushd не запустилась», сервис не работает | новый процесс не поднялся после перезапуска: отказ миграции схемы, занятый порт, переменная `Environment=` дроп-ина юнита, которую проверка перед перезапуском не видит (§4.2) | `journalctl -u bsetup-pushd -n 50 --no-pager` и `systemctl status bsetup-pushd`; исправить, затем `dpkg --configure -a` — он снимает с юнита `failed` и запускает сервис. Новая версия мигрировала схему SQLite и вернуть её в строй нельзя — откат по копии базы (раздел 9) |
+| Юнит не стартует, в журнале «арендатор "default" (…/tenants.d/default.toml): key: ключ подписи пуст» | ключ портала стёрт в `tenants.d/default.toml`; в Docker — не задан ни `BSPUSH_TENANT_DEFAULT_KEY`, ни `…_KEY_FILE` | ключ портала — `key` в `/etc/bsetup-pushd/tenants.d/default.toml` (§2.2); после пяти неудачных попыток за минуту юнит в `failed` — `systemctl reset-failed bsetup-pushd`, затем `systemctl start` (§2.3); в Docker — переменная (§3.2) |
+| Юнит не стартует, в журнале «не задан ни один арендатор» или «ни один источник не дал арендатора» | первое — в конфигурации нет `[[tenant]]` при `tenants.source = "config"`; второе — при `sql` или `both` пуста таблица арендаторов, а при `both` ещё и `[[tenant]]` ([ADR-0067](adr/0067-explicit-tenants-only.md)) | при `config` — объявить `[[tenant]]`: у пакета портал — файл `tenants.d/default.toml`, который создаёт установка; удалённый возвращают файлом с `id = "default"` и ключом портала (§2.2), у однопортальных пресетов `[[tenant]]` есть в самом файле; при `sql` — добавить строку в таблицу `tenants`; при `both` — одно из двух; затем `systemctl reset-failed bsetup-pushd` и `systemctl start` (§2.3) |
+| Юнит не стартует, в журнале «security.test_key короче 32 байт» | диагностический ключ подписывает каналы всех арендаторов, и короткий не принимается ([ADR-0060](adr/0060-signing-key-length.md)) | случайный ключ не короче 32 байт (`openssl rand -hex 16`) или пустой `test_key` — в бою он не нужен; затем `systemctl reset-failed bsetup-pushd` и `systemctl start` (§2.3) |
 | Все подписки получают `4010`, команды браузера на `/bitrix/rest/` — `4012` | ключ или алгоритм подписи расходятся с `pull.signature_key`/`signature_algo` портала | сверить ключ (раздел 6); при нескольких порталах — ключ именно этого арендатора |
-| `4036` или `4025` на всё | арендатор не определился по `clientId` или `Host` | `hosts` арендатора включает домен портала; публикация на внутренний адрес — с `?clientId=` (раздел 6) |
+| `4036` или `4025` на всё — или `4025` у одного портала, когда другие работают | арендатор не определился по `clientId` или `Host`. У одного портала — у его арендатора нет ни `hosts`, ни `client_id`, а арендаторов больше одного, например `default` из установки рядом с файлом второго портала: `config` и `reload` предупреждают «арендатор "default" (/etc/bsetup-pushd/tenants.d/default.toml) без hosts и client_id…», процесс — записью `warn` «арендатор без hosts и client_id недостижим…» (§8.2) | `hosts` арендатора включает домен портала; публикация на внутренний адрес — с `?clientId=` (раздел 6); затем `systemctl reload bsetup-pushd` |
 | Портал публикует, подписчики ничего не получают; в журнале сервера `warn` «публикация доверенного маршрута отвергнута» с кодом `4018` или `4016`, растёт `bsetup_push_publish_rejected_total` | пределы модуля `pull` выше серверных: `nginx_command_per_hit` (текстовый хит получает `200` до проверки), `limit_max_channels_per_request`, `limit_max_messages_per_request` (батч protobuf получает `400`, но PHP код ответа не читает) | вернуть их к значению не выше `[limits]` сервера или поднять предел сервера (раздел 6, [configuration.md](configuration.md) §8) |
-| nginx отвечает `502` на `/bitrix/pub/`, `/bitrix/rest/` или подписку | слушатели на `127.0.0.1`, а upstream'ы nginx bitrix-env смотрят на `WS_HOST` | адреса слушателей — `BSPUSH_LISTENER_<n>_ADDRESS` (раздел 7, шаг 1); итоговые адреса печатает `config` с окружением и пользователем юнита (§8.4): `systemd-run --pipe --wait --quiet -p User=bsetup-pushd -p EnvironmentFile=/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml` — голый вызов переменных из `/etc/default` не видит |
+| nginx отвечает `502` на `/bitrix/pub/`, `/bitrix/rest/` или подписку | слушатели не там, куда смотрят upstream'ы nginx: у nginx роли bitrix-env их восемь, на `WS_HOST`, а у пакета без фрагмента — пара на `127.0.0.1` | копия фрагмента `conf.d/bitrix-env.toml` с адресами `WS_HOST` (раздел 7, шаг 3), затем `systemctl restart bsetup-pushd`; итоговые адреса печатает `config` с окружением и пользователем юнита (§8.4): `systemd-run --pipe --wait --quiet --collect -p User=bsetup-pushd -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml` |
 | nginx отвечает `502` на публикации ещё несколько секунд после перезапуска сервиса, хотя `/readyz` уже `200` | upstream, отказавший при остановке, выведен воркером nginx на `fail_timeout` (умолчание — 10 с) | ждать: через `fail_timeout` после последнего отказа nginx снова пропускает; публикации этого окна PHP не повторяет (раздел 7, «После перезапуска nginx ещё до 10 с отвечает `502`») |
 | nginx отвечает `413` в HTML, в журнале сервера ничего | `client_max_body_size` nginx не больше `limits.max_payload` | поднять его на `/bitrix/pub/` и `/bitrix/rest/` с запасом над `max_payload` (раздел 5) |
 | В журнале и метриках все клиенты — с адреса nginx | `X-Forwarded-For` не выставлен или адрес nginx не в `security.trusted_proxies` | `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for` в каждом `location`, адрес nginx — в `trusted_proxies` (раздел 5) |
@@ -1708,14 +2145,22 @@ conffile, неинтерактивный апгрейд — с `--force-confdef 
 | Апгрейд WebSocket через nginx — `400` или соединение не держится | нет `proxy_http_version 1.1` и заголовков `Upgrade`/`Connection`, либо путь апгрейда не равен `paths.subws` (сравнение точное) | блок `/bitrix/subws/` раздела 5; путь в `.settings.php` — `…/bitrix/subws/` |
 | `/readyz` отвечает `503`, в журнале «… недоступно при старте» | хранилище недоступно; процесс работает и подхватит связь сам ([ADR-0035](adr/0035-unreachable-service-at-startup.md)) | восстановить СУБД или Redis; публикации до этого теряются с записью «публикация потеряна: mid не выдан» |
 | Старт отказывает: «схема базы новее, чем знает программа» | откат на предыдущую версию после миграции схемы | восстановить базу из копии до апгрейда или вернуть новую версию (раздел 9) |
+| Старт отказывает: «копия базы перед миграцией схемы … не снята: …; миграция не выполнена» | новая версия мигрирует существующую схему файла SQLite и не смогла снять копию базы рядом с файлом ([ADR-0072](adr/0072-sqlite-copy-before-migration.md)): нет места на диске (копии нужно около размера базы на каждый мигрирующий компонент), каталог базы закрыт на запись — база вне `/var/lib/bsetup-pushd` под песочницей юнита, — база испорчена (`VACUUM INTO` читает её целиком, причина — `database disk image is malformed`) или старт прерван | освободить место — в том числе удалить ненужные копии `*.bak` рядом с базой (§2.1) — или открыть каталог базы на запись дроп-ином юнита с `ReadWritePaths=`; испорченную базу — восстановить из резервной копии или `.recover` утилиты `sqlite3`. Затем `systemctl reset-failed bsetup-pushd` и `systemctl start bsetup-pushd`. Схема не тронута: миграция не начиналась (раздел 9) |
 | Старт отказывает: схема не заведена или устарела, а прав на DDL нет | первый старт или версия с новой схемой под пользователем только с DML | первый старт — с адресом владельца схемы (§2.4) |
 | Хранилище Redis отказывает при старте из-за `maxmemory-policy` | политика `allkeys-*` вытесняет счётчик `mid` (у Redis bitrix-env — `allkeys-lru`) | `noeviction` или `volatile-*`, отдельный экземпляр Redis под историю (§2.4, раздел 7) |
 | SQLite: «database is locked», публикации отказывают через `busy_timeout` | в один файл пишут два процесса — не поддерживается | один процесс на файл; второй инстанс — на сетевом хранилище (§1.1, [configuration.md](configuration.md) §5) |
 | После возврата Redis до 30 секунд не приходят сообщения с других инстансов, затем массово закрываются WebSocket с кодом `1012` | шина переподключается с удваивающейся паузой от 0,5 до 30 секунд и подписывается на следующей попытке; восстановив подписку, инстанс кластера снимает локальные соединения, и клиенты докачивают пропущенное за разрыв ([ADR-0044](adr/0044-bus-resync-closes-local-connections.md)) | ожидаемое поведение; растущая пауза бережёт Redis от шторма переподключений. Метрика `bsetup_push_bus_disconnect_total`, запись «связь с шиной потеряна» |
 | Клиенты на медленной связи часто переподключаются, кадр закрытия `1013` | буфер писателя переполняется: клиент не успевает читать ([ADR-0043](adr/0043-writer-buffer-in-bytes.md)) | ожидаемо, клиент докачивает по `mid`; при крупных сообщениях — `server.max_buffer_bytes` |
+| `systemctl start` или апгрейд пакета долго не возвращаются; `systemctl status` — `activating (start)` со строкой `Status: открытие хранилища, шины и присутствия` или `Status: загрузка арендаторов` | процесс открывает хранилище или базу арендаторов: идёт миграция схемы или СУБД отвечает медленно. Срок старта процесс на этих шагах продлевает сам (§2.3) | ждать; ход и отказы — `journalctl -u bsetup-pushd -f`. Отказ миграции или недоступная база арендаторов завершают старт ошибкой с причиной в журнале |
+| Юнит не стартует: в журнале systemd «start operation timed out» и `Failed with result 'timeout'` | процесс не сообщил о готовности за `TimeoutStartSec` (90 с): завис вне открытия хранилищ и арендаторов, или до systemd не доходят его уведомления — тогда в журнале процесса `error` «уведомление systemd не отправлено» или «NOTIFY_SOCKET — не сокет Unix…» (§8.2) | последняя запись журнала процесса до таймаута называет шаг; при отказе уведомлений — дроп-ины юнита: `RestrictAddressFamilies` без `AF_UNIX` закрывает процессу сокет уведомлений. Старт, честно долгий вне миграций, — дроп-ин с `TimeoutStartSec=` |
 | Юнит не стартует в непривилегированном контейнере LXC (например, Proxmox), `status=226/NAMESPACE` | ключам песочницы юнита (`PrivateTmp`, `PrivateDevices`, `ProtectSystem`, `ProtectHome`, `ProtectKernel*`, `ProtectControlGroups`, `ProtectProc`) нужны пространства имён и монтирования, которых контейнеру не дали. **На Proxmox не проверялось** — вывод по устройству systemd | сначала — вложенность контейнера (у Proxmox — `features: nesting=1`); если её дать нельзя — дроп-ин `/etc/systemd/system/bsetup-pushd.service.d/lxc.conf` с `[Service]` и строками `PrivateTmp=no`, `PrivateDevices=no`, `ProtectSystem=no`, `ProtectHome=no`, `ProtectKernelTunables=no`, `ProtectKernelModules=no`, `ProtectKernelLogs=no`, `ProtectControlGroups=no`, `ProtectProc=default`, `ProtectClock=no`, `ProtectHostname=no`, затем `systemctl daemon-reload`; ключи снимаются по одному, пока юнит не стартует, — песочница слабеет ровно на снятое (§2.3) |
-| `systemctl reload` или `kill -HUP` не применяют новую конфигурацию | перечитывания нет, `SIGHUP` игнорируется с записью в журнал | `systemctl restart bsetup-pushd` (раздел 7) |
-| Контейнер: публикация с хоста на `9010` не доходит, код `000` | смонтирован конфиг, где публикация слушает `127.0.0.1` — loopback контейнера | в конфиге контейнера слушатели — на `0.0.0.0`, наружу порт — на `127.0.0.1` хоста (§3.2) |
+| `systemctl reload` завершается ошибкой, процесс работает | подкоманда `reload` проверила набор файлов со свежим окружением и отвергла его — отказ называет файл и причину, как `config` | `systemctl status bsetup-pushd` или `journalctl -u bsetup-pushd` — текст отказа; исправить и повторить `systemctl reload` |
+| `systemctl reload` прошёл, а правка не действует; растёт `bsetup_push_config_reloads_total{result="refused"}`, `systemctl status` показывает `Status: перечитывание конфигурации отвергнуто…` | процесс отверг набор уже после возврата `reload`: файл изменился между проверкой и `SIGHUP`, отказала база арендаторов или арендатор не годен настройкам работающего процесса — например, `max_payload` выше действующего `server.max_buffer_bytes` или `message_ttl` выше действующего общего | запись `error` «перечитывание конфигурации отвергнуто…» (§8.2) называет причину; правка общих настроек — `systemctl restart bsetup-pushd` |
+| `systemctl reload` во время старта прошёл, а правка не действует; записи «конфигурация перечитана» нет | юнит был `activating`: systemd слил `reload` с запуском и `ExecReload` не запускал, процесс работает с файлами, прочитанными в начале старта (§2.3) | `systemctl reload bsetup-pushd` ещё раз, когда `systemctl is-active bsetup-pushd` отвечает `active` |
+| После `systemctl reload` в журнале `warn` «изменения вне арендаторов не применены: нужен перезапуск» | правка вне арендаторов — слушатели, драйверы, `[limits]`, `[log]`, общая переменная `BSPUSH_` — перечитыванием не применяется (раздел 7) | `systemctl restart bsetup-pushd`, когда разрыв соединений допустим; до него действует прежнее значение |
+| Переменная `BSPUSH_TENANT_<ID>_*` в дроп-ине юнита не действует после `systemctl reload` | systemd дал `reload` прежние `Environment=`: изменённый дроп-ин он читает только после `daemon-reload` | `systemctl daemon-reload`, затем `systemctl reload bsetup-pushd` |
+| `kill -HUP` или `docker kill -s HUP` не применили изменённую переменную окружения | сигнал перечитывает файлы с прежним окружением процесса: новое приносит только `reload` из `ExecReload` (§2.3), а окружение контейнера неизменно до пересоздания (§3.2) | на хосте — `systemctl reload bsetup-pushd`; в контейнере — ключ через `key_file` или пересоздание контейнера |
+| Контейнер: публикация с хоста на `9010` не доходит, код `000` | смонтирован фрагмент или конфиг, где публикация слушает `127.0.0.1` — loopback контейнера | в файлах контейнера слушатели — на `0.0.0.0`, наружу порт — на `127.0.0.1` хоста (§3.2) |
 | Публикации отвергаются, `bsetup_push_publish_total{result="overflow"}` растёт | хранилище медленнее потока публикаций, очередь арендатора полна ([ADR-0039](adr/0039-write-before-broadcast.md)); растёт столько же и `bsetup_push_publish_untrusted_overflow_total`, а в журнале только записи с `trust=недоверенный` — очередь выше половины предела, недоверенные публикации (`/rest/`, WebSocket) отвергаются, а публикации портала ещё принимаются ([ADR-0054](adr/0054-untrusted-queue-quota.md)); `overflow` растёт быстрее `untrusted_overflow` — отвергаются и публикации портала (§8.1) | смотреть задержки `bsetup_push_store_op_duration_seconds`; быстрее хранилище или меньше поток; поток недоверенных публикаций одного клиента сдерживает ограничитель частоты (`limits.rate_limit_*`, [configuration.md](configuration.md) §5) |
 | `bsetup_push_publish_total{result="unknown"}` растёт | хранилище не отвечает в `op_timeout` или теряет ответы ([ADR-0040](adr/0040-batch-commit.md)) | состояние СУБД или Redis; такие сообщения не разосланы никому (§8.1) |
 
@@ -1752,8 +2197,11 @@ conffile, неинтерактивный апгрейд — с `--force-confdef 
   `noeviction` или `volatile-*` (§2.4, [configuration.md §5](configuration.md#store-bus-presence)).
 - **Две установки на одном Redis** разводятся только отдельным инстансом: имя канала шины и префикс
   ключей в конфигурации не задаются — [configuration.md §5](configuration.md#store-bus-presence).
-- **Перечитывания конфигурации нет**: `systemctl reload` и `SIGHUP` её не применяют, нужен
-  перезапуск — раздел 7.
+- **Перечитывание применяет только арендаторов**: `systemctl reload` и `SIGHUP` меняют набор
+  порталов без перезапуска, а слушатели, драйверы, общие `[limits]`, `[security]` и `[log]` — только
+  перезапуском; живая WebSocket-сессия удалённого или сменившего ключ арендатора доживает до
+  переподключения — раздел 7. Переменные окружения приносит только `systemctl reload`: голый
+  `kill -HUP` и Docker их не меняют — §3.2.
 - **Публикации первых ~10 секунд после перезапуска теряются за nginx роли bitrix-env**: upstream
   отвечает `502` до `fail_timeout`, а модуль `pull` не повторяет; у оригинала так же — раздел 7,
   «После перезапуска nginx ещё до 10 с отвечает `502`».
@@ -1763,5 +2211,10 @@ conffile, неинтерактивный апгрейд — с `--force-confdef 
 - **После разрыва с Redis** шина переподключается с паузой до 30 секунд, а восстановив подписку,
   инстанс кластера закрывает локальные WebSocket кодом `1012` — раздел 10,
   [ADR-0044](adr/0044-bus-resync-closes-local-connections.md).
+- **Проверка конфигурации перед перезапуском на апгрейде** не видит дроп-инов юнита
+  (`Environment=`, `User=`, свой `EnvironmentFile=` или `-config`), `LoadCredential=` и песочницы:
+  отвергнутое юнитом, но принятое проверкой роняет уже перезапуск, а `key_file` из
+  `$CREDENTIALS_DIRECTORY` отвергается ложно — §4.2,
+  [ADR-0074](adr/0074-upgrade-checks-config-before-restart.md).
 - **У `inspect` нет таймаута и отмены по сигналу**: на зависшем хранилище команда ждёт, пока её не
   прервут извне (Ctrl-C, `timeout`), — [ADR-0029](adr/0029-inspect-through-runtime-ports.md).

@@ -1,7 +1,8 @@
 # Враждебная конфигурация: отрицательный shutdown_timeout, нулевой read_header_timeout, отрицательный max_header_bytes.
 # Ожидание: отказ: знак и диапазон.
 # До исправления: принят.
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 dsn = "x.db"

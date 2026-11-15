@@ -20,35 +20,35 @@ func TestValidateRejects(t *testing.T) {
 	}{
 		{
 			name: "cluster со sqlite в Store",
-			src:  "[server]\nmode=\"cluster\"\n[security]\nkey=\"k\"\n[store]\ndriver=\"sqlite\"\ndsn=\"/tmp/s.db\"\n[bus]\ndsn=\"redis://h/0\"\n[presence]\ndsn=\"redis://h/0\"\n",
+			src:  "[server]\nmode=\"cluster\"\n" + oneTenant + "[store]\ndriver=\"sqlite\"\ndsn=\"/tmp/s.db\"\n[bus]\ndsn=\"redis://h/0\"\n[presence]\ndsn=\"redis://h/0\"\n",
 			want: "store",
 		},
 		{
 			name: "cluster с локальной шиной",
-			src:  "[server]\nmode=\"cluster\"\n[security]\nkey=\"k\"\n[store]\ndsn=\"redis://h/0\"\n[bus]\ndriver=\"local\"\n[presence]\ndsn=\"redis://h/0\"\n",
+			src:  "[server]\nmode=\"cluster\"\n" + oneTenant + "[store]\ndsn=\"redis://h/0\"\n[bus]\ndriver=\"local\"\n[presence]\ndsn=\"redis://h/0\"\n",
 			want: "bus",
 		},
 		{
 			name: "cluster с presence в памяти",
-			src:  "[server]\nmode=\"cluster\"\n[security]\nkey=\"k\"\n[store]\ndsn=\"redis://h/0\"\n[bus]\ndsn=\"redis://h/0\"\n[presence]\ndriver=\"memory\"\n",
+			src:  "[server]\nmode=\"cluster\"\n" + oneTenant + "[store]\ndsn=\"redis://h/0\"\n[bus]\ndsn=\"redis://h/0\"\n[presence]\ndriver=\"memory\"\n",
 			want: "presence",
 		},
 		{
 			name: "пустой путь маршрута",
-			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[paths]\npub=\"\"\n",
+			src:  oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[paths]\npub=\"\"\n",
 			// Не просто «paths.pub»: пустая строка попадает и под правило о
 			// ведущем слэше, и такой ассершн прошёл бы без проверки пустоты.
 			want: "перехватил бы весь слушатель",
 		},
 		{
 			name: "путь маршрута без ведущего слэша",
-			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[paths]\nrest=\"bitrix/rest/\"\n",
+			src:  oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[paths]\nrest=\"bitrix/rest/\"\n",
 			want: "paths.rest",
 		},
 		{
-			name: "нет ни ключа подписи, ни арендаторов",
+			name: "нет ни одного арендатора",
 			src:  "[store]\ndsn=\"/tmp/s.db\"\n",
-			want: "security.key",
+			want: "не задан ни один арендатор",
 		},
 		{
 			name: "арендатор без ключа",
@@ -72,67 +72,67 @@ func TestValidateRejects(t *testing.T) {
 		},
 		{
 			name: "источник арендаторов sql без dsn",
-			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[tenants]\nsource=\"sql\"\n",
+			src:  oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[tenants]\nsource=\"sql\"\n",
 			want: "tenants.dsn",
 		},
 		{
 			name: "драйвер требует dsn, а его нет",
-			src:  "[security]\nkey=\"k\"\n[store]\ndriver=\"sqlite\"\n",
+			src:  oneTenant + "[store]\ndriver=\"sqlite\"\n",
 			want: "dsn",
 		},
 		{
 			name: "слушатель без маршрутов",
-			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[]\n",
+			src:  oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[]\n",
 			want: "routes",
 		},
 		{
 			name: "неизвестный маршрут у слушателя",
-			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"subs\"]\n",
+			src:  oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"subs\"]\n",
 			want: "subs",
 		},
 		{
 			name: "два слушателя на одном адресе",
-			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"sub\"]\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"pub\"]\n",
+			src:  oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"sub\"]\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"pub\"]\n",
 			want: "127.0.0.1:1",
 		},
 		{
 			name: "TLS задан наполовину",
-			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"sub\"]\n[listener.tls]\ncert_file=\"/c.pem\"\n",
+			src:  oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"sub\"]\n[listener.tls]\ncert_file=\"/c.pem\"\n",
 			want: "key_file",
 		},
 		{
 			name: "адрес метрик совпадает с адресом слушателя",
-			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:9090\"\nroutes=[\"sub\"]\n",
+			src:  oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:9090\"\nroutes=[\"sub\"]\n",
 			want: "observability.address",
 		},
 		{
 			name: "неизвестный режим",
-			src:  "[server]\nmode=\"turbo\"\n[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n",
+			src:  "[server]\nmode=\"turbo\"\n" + oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n",
 			want: "turbo",
 		},
 		{
 			name: "неизвестный драйвер Store",
-			src:  "[security]\nkey=\"k\"\n[store]\ndriver=\"mongo\"\ndsn=\"x\"\n",
+			src:  oneTenant + "[store]\ndriver=\"mongo\"\ndsn=\"x\"\n",
 			want: "mongo",
 		},
 		{
 			name: "неизвестный алгоритм подписи",
-			src:  "[security]\nkey=\"k\"\nalgo=\"md5\"\n[store]\ndsn=\"/tmp/s.db\"\n",
+			src:  oneTenant + "[security]\nalgo=\"md5\"\n[store]\ndsn=\"/tmp/s.db\"\n",
 			want: "md5",
 		},
 		{
 			name: "неизвестный формат лога",
-			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[log]\nformat=\"xml\"\n",
+			src:  oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[log]\nformat=\"xml\"\n",
 			want: "xml",
 		},
 		{
 			name: "битый CIDR в доверенных сетях",
-			src:  "[security]\nkey=\"k\"\ntrusted_proxies=[\"10.0.0.1\"]\n[store]\ndsn=\"/tmp/s.db\"\n",
+			src:  oneTenant + "[security]\ntrusted_proxies=[\"10.0.0.1\"]\n[store]\ndsn=\"/tmp/s.db\"\n",
 			want: "10.0.0.1",
 		},
 		{
 			name: "кластер с присутствием в файле SQLite",
-			src: "[server]\nmode=\"cluster\"\n[security]\nkey=\"k\"\n[store]\ndriver=\"redis\"\ndsn=\"redis://h/0\"\n" +
+			src: "[server]\nmode=\"cluster\"\n" + oneTenant + "[store]\ndriver=\"redis\"\ndsn=\"redis://h/0\"\n" +
 				"[bus]\ndriver=\"redis\"\ndsn=\"redis://h/0\"\n[presence]\ndriver=\"sql\"\ndsn=\"/var/lib/bsetup-pushd/presence.db\"\n",
 			want: "presence.dsn",
 		},
@@ -140,29 +140,29 @@ func TestValidateRejects(t *testing.T) {
 			// Потолок — 16 МиБ: тело выше него не принимает ни одно хранилище
 			// при настройках по умолчанию.
 			name: "max_payload выше 16 МиБ",
-			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_payload=16777217\n",
+			src:  oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_payload=16777217\n",
 			want: "limits.max_payload",
 		},
 		{
 			name: "max_payload арендатора выше 16 МиБ",
 			src:  "[store]\ndsn=\"/tmp/s.db\"\n[[tenant]]\nid=\"a\"\nkey=\"k\"\n[tenant.limits]\nmax_payload=33554432\n",
-			want: "tenant[0].limits.max_payload",
+			want: `арендатор "a": limits.max_payload = 33554432 больше потолка`,
 		},
 		{
 			// Потолок — 1000: CHANNEL_ID подписки такой длины ещё помещается
 			// одним запросом отметки присутствия у SQL-драйверов (ADR-0037).
 			name: "max_channels_per_request выше 1000",
-			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_channels_per_request=1001\n",
+			src:  oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_channels_per_request=1001\n",
 			want: "limits.max_channels_per_request = 1001",
 		},
 		{
 			name: "max_channels_per_request арендатора выше 1000",
 			src:  "[store]\ndsn=\"/tmp/s.db\"\n[[tenant]]\nid=\"a\"\nkey=\"k\"\n[tenant.limits]\nmax_channels_per_request=65536\n",
-			want: "tenant[0].limits.max_channels_per_request",
+			want: `арендатор "a": limits.max_channels_per_request = 65536 больше потолка`,
 		},
 		{
 			name: "битый CIDR в списке доступа к pprof",
-			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[observability]\npprof_allow=[\"localhost\"]\n",
+			src:  oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[observability]\npprof_allow=[\"localhost\"]\n",
 			want: "localhost",
 		},
 	}
@@ -192,7 +192,7 @@ func TestNonPositiveLimitsAreRejected(t *testing.T) {
 
 	for name, line := range cases {
 		t.Run(name, func(t *testing.T) {
-			src := "[store]\ndsn = \"x.db\"\n[security]\nkey = \"k\"\n[limits]\n" + line + "\n"
+			src := "[store]\ndsn = \"x.db\"\n" + oneTenant + "[limits]\n" + line + "\n"
 
 			_, _, err := Parse([]byte(src), noEnv)
 
@@ -207,7 +207,7 @@ func TestMaxPayloadAtCeilingIsAccepted(t *testing.T) {
 	// Буфер писателя не меньше предела тела (ADR-0043): поднятый предел тела
 	// поднимает и его.
 	src := "[server]\nmax_buffer_bytes=16777216\n" +
-		"[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_payload=16777216\n" +
+		oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_payload=16777216\n" +
 		"[[tenant]]\nid=\"a\"\nkey=\"k\"\n[tenant.limits]\nmax_payload=16777216\n"
 
 	cfg, _, err := Parse([]byte(src), noEnv)
@@ -219,7 +219,7 @@ func TestMaxPayloadAtCeilingIsAccepted(t *testing.T) {
 // Потолок числа каналов в списке тоже включительный: ровно 1000 — рабочая
 // конфигурация и для общей секции, и для арендатора (ADR-0037).
 func TestMaxChannelsPerRequestAtCeilingIsAccepted(t *testing.T) {
-	src := "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_channels_per_request=1000\n" +
+	src := oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_channels_per_request=1000\n" +
 		"[[tenant]]\nid=\"a\"\nkey=\"k\"\n[tenant.limits]\nmax_channels_per_request=1000\n"
 
 	cfg, _, err := Parse([]byte(src), noEnv)
@@ -241,13 +241,13 @@ func TestValidateAllowsRepeatedEphemeralPort(t *testing.T) {
 	}{
 		{
 			name: "два слушателя на нулевом порту",
-			src: "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n" +
+			src: oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n" +
 				"[[listener]]\naddress=\"127.0.0.1:0\"\nroutes=[\"sub\"]\n" +
 				"[[listener]]\naddress=\"127.0.0.1:0\"\nroutes=[\"pub\"]\n",
 		},
 		{
 			name: "служебный слушатель на нулевом порту рядом со слушателем",
-			src: "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n" +
+			src: oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n" +
 				"[[listener]]\naddress=\"127.0.0.1:0\"\nroutes=[\"sub\"]\n" +
 				"[observability]\naddress=\"127.0.0.1:0\"\n",
 		},
@@ -278,7 +278,7 @@ func TestValidateAllowsClusterPresenceOnNetworkDatabase(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			src := "[server]\nmode=\"cluster\"\n[security]\nkey=\"k\"\n" +
+			src := "[server]\nmode=\"cluster\"\n" + oneTenant +
 				"[store]\ndriver=\"redis\"\ndsn=\"redis://h/0\"\n[bus]\ndriver=\"redis\"\ndsn=\"redis://h/0\"\n" +
 				"[presence]\ndriver=\"sql\"\ndsn=\"" + c.dsn + "\"\n"
 
@@ -299,28 +299,28 @@ func TestValidateWarns(t *testing.T) {
 	}{
 		{
 			name: "sqlite при внешней шине",
-			src:  "[server]\nmode=\"single\"\n[security]\nkey=\"k\"\n[store]\ndriver=\"sqlite\"\ndsn=\"/tmp/s.db\"\n[bus]\ndsn=\"redis://h/0\"\n[presence]\ndsn=\"redis://h/0\"\n",
+			src:  "[server]\nmode=\"single\"\n" + oneTenant + "[store]\ndriver=\"sqlite\"\ndsn=\"/tmp/s.db\"\n[bus]\ndsn=\"redis://h/0\"\n[presence]\ndsn=\"redis://h/0\"\n",
 			want: "локальной",
 		},
 		{
 			name: "single с памятью в Store",
-			src:  "[server]\nmode=\"single\"\n[security]\nkey=\"k\"\n[store]\ndriver=\"memory\"\n[bus]\ndsn=\"redis://h/0\"\n[presence]\ndsn=\"redis://h/0\"\n",
+			src:  "[server]\nmode=\"single\"\n" + oneTenant + "[store]\ndriver=\"memory\"\n[bus]\ndsn=\"redis://h/0\"\n[presence]\ndsn=\"redis://h/0\"\n",
 			want: "перезапуск",
 		},
 		{
 			name: "single с presence в памяти",
-			src:  "[server]\nmode=\"single\"\n[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[bus]\ndsn=\"redis://h/0\"\n[presence]\ndriver=\"memory\"\n",
+			src:  "[server]\nmode=\"single\"\n" + oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[bus]\ndsn=\"redis://h/0\"\n[presence]\ndriver=\"memory\"\n",
 			want: "presence",
 		},
 		{
 			name: "пороги частоты заданы при выключенном ограничении",
-			src:  "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[limits]\nrate_limit_pub_rps=10\n",
+			src:  oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[limits]\nrate_limit_pub_rps=10\n",
 			want: "rate_limit_enabled",
 		},
 		{
 			name: "диагностический ключ совпадает с боевым",
-			src:  "[security]\nkey=\"" + key32 + "\"\ntest_key=\"" + key32 + "\"\n[store]\ndsn=\"/tmp/s.db\"\n",
-			want: "security.test_key совпадает с security.key",
+			src:  defaultTenant(key32) + "[security]\ntest_key=\"" + key32 + "\"\n[store]\ndsn=\"/tmp/s.db\"\n",
+			want: `арендатор "default": ключ совпадает с security.test_key`,
 		},
 	}
 
@@ -356,7 +356,7 @@ func TestShortTestKeyIsRejected(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			src := "[security]\nkey=\"" + key32 + "-основной\"\ntest_key=\"" + c.testKey + "\"\n[store]\ndsn=\"/tmp/s.db\"\n"
+			src := defaultTenant(key32+"-основной") + "[security]\ntest_key=\"" + c.testKey + "\"\n[store]\ndsn=\"/tmp/s.db\"\n"
 
 			_, _, err := Parse([]byte(src), noEnv)
 
@@ -371,7 +371,7 @@ func TestShortTestKeyIsRejected(t *testing.T) {
 	}
 
 	_, _, err := Parse(
-		[]byte("[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n"),
+		[]byte(oneTenant+"[store]\ndsn=\"/tmp/s.db\"\n"),
 		env("BSPUSH_SECURITY_TEST_KEY", "short"),
 	)
 	require.Errorf(t, err, "короткий test_key из окружения отвергается так же, как из файла")
@@ -386,14 +386,14 @@ func TestShortTestKeyIsRejected(t *testing.T) {
 // поставляемый файл.
 func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
 	cert, key := tlsPair(t)
-	for _, name := range []string{"standalone", "single", "cluster", "bitrix-env", "dev"} {
+	for _, name := range []string{"standalone", "single", "cluster", "dev"} {
 		t.Run(name, func(t *testing.T) {
 			src, err := os.ReadFile("../../configs/" + name + ".toml")
 			require.NoErrorf(t, err, "пресет configs/%s.toml читается", name)
-			vars := []string{"BSPUSH_SECURITY_KEY", "supplied-by-operator"}
+			vars := []string{"BSPUSH_TENANT_DEFAULT_KEY", "supplied-by-operator"}
 			if name == "cluster" {
 				vars = append(vars, "BSPUSH_LISTENER_0_TLS_CERT_FILE", cert, "BSPUSH_LISTENER_0_TLS_KEY_FILE", key,
-					"BSPUSH_TENANT_0_KEY", "portal-a-key", "BSPUSH_TENANT_1_KEY", "portal-b-key")
+					"BSPUSH_TENANT_PORTAL_A_KEY", "portal-a-key", "BSPUSH_TENANT_PORTAL_B_KEY", "portal-b-key")
 			}
 
 			cfg, _, err := Parse(src, env(vars...))
@@ -415,13 +415,14 @@ func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
 
 // Пресет — шаблон, а не готовая к запуску конфигурация: без ключа подписи он
 // обязан отклоняться. Плейсхолдер вместо пустого значения означал бы сервер,
-// поднятый с общеизвестным ключом (ADR-0006). У cluster ключи — у арендаторов,
-// и отказ называет их: прежние «…-please-rotate» поднимали кластер с
+// поднятый с общеизвестным ключом (ADR-0006). Ключ — у арендатора, и отказ
+// называет его и переменную: прежние «…-please-rotate» поднимали кластер с
 // ключами из документации.
 func TestShippedTemplatePresetsRefuseToStartWithoutKey(t *testing.T) {
 	for name, missing := range map[string]string{
-		"standalone": "security.key", "single": "security.key", "bitrix-env": "security.key",
-		"cluster": "tenant[0] (id = \"portal-a\"): key: ключ подписи пуст — задайте key в файле или переменную BSPUSH_TENANT_0_KEY",
+		"standalone": defaultKeyMissing, "single": defaultKeyMissing,
+		"cluster": `арендатор "portal-a": key: ключ подписи пуст — задайте key или key_file в файле или переменную ` +
+			"BSPUSH_TENANT_PORTAL_A_KEY либо BSPUSH_TENANT_PORTAL_A_KEY_FILE",
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := Parse(mustRead(t, "../../configs/"+name+".toml"), noEnv)
@@ -433,43 +434,16 @@ func TestShippedTemplatePresetsRefuseToStartWithoutKey(t *testing.T) {
 	}
 }
 
+// defaultKeyMissing — отказ пресета с единственным арендатором default без
+// ключа: ключ задаёт оператор переменной (ADR-0066, ADR-0067).
+const defaultKeyMissing = `арендатор "default": key: ключ подписи пуст — задайте key или key_file в файле или ` +
+	"переменную BSPUSH_TENANT_DEFAULT_KEY либо BSPUSH_TENANT_DEFAULT_KEY_FILE"
+
 func mustRead(t *testing.T, path string) []byte {
 	t.Helper()
 	src, err := os.ReadFile(path)
 	require.NoErrorf(t, err, "файл %s читается", path)
 	return src
-}
-
-// Пресет bitrix-env встаёт под существующие upstream'ы nginx, поэтому его
-// топология — часть контракта поставки (FR-46): шесть sub-портов 8010–8015 и
-// два pub+rest-порта 9010–9011, как у push-server-multi с ID_SUB=5 и
-// ID_PUB=1, все на одном адресе — WS_HOST оригинала, по умолчанию
-// 127.0.0.1. Порядок слушателей — тоже контракт: по индексу их адреса
-// переопределяет /etc/default/bsetup-pushd.
-func TestBitrixEnvPresetTopology(t *testing.T) {
-	src, err := os.ReadFile("../../configs/bitrix-env.toml")
-	require.NoError(t, err)
-	cfg, _, err := Parse(src, env("BSPUSH_SECURITY_KEY", "supplied-by-operator"))
-	require.NoError(t, err)
-
-	require.Lenf(t, cfg.Listeners, 8, "пресет bitrix-env обязан объявлять восемь слушателей: %+v", cfg.Listeners)
-	want := []struct {
-		address string
-		routes  []string
-	}{
-		{"127.0.0.1:8010", []string{"sub"}},
-		{"127.0.0.1:8011", []string{"sub"}},
-		{"127.0.0.1:8012", []string{"sub"}},
-		{"127.0.0.1:8013", []string{"sub"}},
-		{"127.0.0.1:8014", []string{"sub"}},
-		{"127.0.0.1:8015", []string{"sub"}},
-		{"127.0.0.1:9010", []string{"pub", "rest"}},
-		{"127.0.0.1:9011", []string{"pub", "rest"}},
-	}
-	for i, w := range want {
-		assert.Equalf(t, w.address, cfg.Listeners[i].Address, "адрес listener[%d]", i)
-		assert.Equalf(t, w.routes, cfg.Listeners[i].Routes, "маршруты listener[%d]", i)
-	}
 }
 
 func containsSubstring(items []string, want string) bool {

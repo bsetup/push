@@ -21,9 +21,9 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs=false \
     -ldflags="-s -w -X bsetup-push/internal/version.Version=${VERSION}" \
     -o /out/bsetup-pushd ./cmd/bsetup-pushd
-# Пустой каталог под данные: в финальном слое нет шелла, а создать его там
-# нечем иначе.
-RUN mkdir -p /out/state
+# Пустые каталоги под данные и фрагменты conf.d: в финальном слое нет шелла,
+# а создать их там нечем иначе.
+RUN mkdir -p /out/state /out/conf.d
 
 # distroless/static, а не scratch: бинарь статический и без cgo, но при
 # подключении к managed Redis и СУБД по TLS нужен набор корневых
@@ -45,6 +45,10 @@ LABEL org.opencontainers.image.title="bsetup-pushd" \
 
 COPY --from=build /out/bsetup-pushd /usr/bin/bsetup-pushd
 COPY build/package/config/docker.toml /etc/bsetup-pushd/config.toml
+# Раскладка пакета: пустой conf.d и арендатор default без ключа в tenants.d —
+# ключ задаёт переменная BSPUSH_TENANT_DEFAULT_KEY или …_KEY_FILE (§3.2).
+COPY --from=build /out/conf.d /etc/bsetup-pushd/conf.d
+COPY build/package/config/docker-default.toml /etc/bsetup-pushd/tenants.d/default.toml
 COPY LICENSE THIRD_PARTY_LICENSES /usr/share/doc/bsetup-pushd/
 
 # Каталог истории для режимов с store.driver = "sqlite". Владелец задаётся
@@ -59,7 +63,7 @@ COPY --from=build --chown=65532:65532 /out/state /var/lib/bsetup-pushd
 # 127.0.0.1:9090. Переменная сильнее файла (docs/configuration.md §6) и
 # называет ключ, а не индекс, поэтому действует и на смонтированный конфиг
 # без сюрпризов; разрешившийся адрес всегда печатает bsetup-pushd config.
-# Слушатель публикации открыт во все адреса контейнера конфигурацией образа
+# Слушатели маршрутов открыты во все адреса контейнера конфигурацией образа
 # (build/package/config/docker.toml), а не переменной: адрес слушателя по
 # индексу переписал бы чужой слушатель смонтированного конфига.
 ENV BSPUSH_OBSERVABILITY_ADDRESS=0.0.0.0:9090

@@ -4,9 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io/fs"
-	"os"
-	"path/filepath"
-	"sort"
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/BurntSushi/toml"
@@ -16,97 +15,110 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// conffileSource — исходник /etc/bsetup-pushd/config.toml пакета и образа.
+// conffileSource — исходник /etc/bsetup-pushd/config.toml пакета.
 const conffileSource = "config/config.toml"
 
-func keyEnv(name string) (string, bool) {
-	if name == "BSPUSH_SECURITY_KEY" {
-		return "ключ-теста-conffile", true
-	}
-	return "", false
+// conffileKeys — закрытый список ключей conffile пакета и причина каждого.
+// Conffile не правят (ADR-0073): всё, что в нём названо, администратор меняет
+// фрагментом conf.d, а всё, что не названо, приходит умолчанием режима с
+// бинарём — правка умолчаний в новой версии доходит до установок, а не
+// застывает в файле. Новый ключ — новое решение, а не дописанная строка.
+var conffileKeys = map[string]string{
+	"include": "фрагменты conf.d — место правок администратора (ADR-0068)",
+	"listener.address": "пара на loopback под nginx этой машины; порты — upstream'ы nginx " +
+		"(deployment.md §5), первые порты bitrix-env",
+	"listener.routes":          "sub на 8010, pub и rest на 9010: доверенный pub — отдельно от подписки",
+	"security.trusted_proxies": "nginx этой машины — доверенный прокси: адрес клиента — из его X-Forwarded-For",
+	"tenants.include":          "порталы — файлы tenants.d; default.toml создаёт postinst (ADR-0073)",
+	"store.dsn":                "база — в StateDirectory юнита; умолчание режима — пустой путь",
 }
 
-// Conffile пакета — минимальный: в нём названо только то, чего умолчания
-// знать не могут, — ключ подписи и путь к базе. Всё остальное берётся из
-// умолчаний режима, и правка умолчаний в новой версии доходит до установок,
-// а не застывает в файле, который апгрейд не трогает.
-func TestConffileNamesOnlyWhatDefaultsCannotKnow(t *testing.T) {
-	body, err := os.ReadFile(conffileSource)
-	require.NoErrorf(t, err, "conffile пакета обязан лежать в build/package/%s", conffileSource)
-
+// Conffile называет только ключи закрытого списка — и все из них.
+func TestConffileNamesOnlyKeysWithAReason(t *testing.T) {
 	var doc map[string]any
-	md, err := toml.Decode(string(body), &doc)
+	md, err := toml.Decode(readSource(t, conffileSource), &doc)
 	require.NoErrorf(t, err, "conffile обязан разбираться как TOML")
 
 	var keys []string
 	for _, k := range md.Keys() {
-		if len(k) > 1 { // ключи, а не таблицы
-			keys = append(keys, k.String())
+		if kind := md.Type(k...); kind == "Hash" || kind == "ArrayHash" {
+			continue // таблица, а не ключ
+		}
+		if name := k.String(); !slices.Contains(keys, name) {
+			keys = append(keys, name)
 		}
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 
-	assert.Equalf(t, []string{"security.key", "store.dsn"}, keys,
-		"conffile обязан называть только ключ подписи и путь к базе, остальное — умолчания режима")
+	assert.Equalf(t, slices.Sorted(maps.Keys(conffileKeys)), keys,
+		"conffile называет только ключи закрытого списка, у каждого — причина")
 }
 
-// Минимальный conffile разрешается ровно в ту конфигурацию, что пресет
-// standalone: пакет ставит тот же сервер, что и раньше, а пресет остаётся
+// Типовая установка (NFR-34): conffile с файлом портала, который создаёт
+// postinst, — это режим standalone с парой слушателей на loopback под nginx,
+// фрагментами conf.d и порталами tenants.d. Всё остальное — то же, что у
+// пресета standalone: пакет ставит тот же сервер, а пресет остаётся
 // справочником в examples/.
-func TestConffileResolvesToTheStandalonePreset(t *testing.T) {
-	minimal, err := os.ReadFile(conffileSource)
-	require.NoError(t, err)
-	preset, err := os.ReadFile(filepath.Join("..", "..", "configs", "standalone.toml"))
-	require.NoError(t, err)
+func TestConffileIsStandaloneWithLoopbackPairAndIncludes(t *testing.T) {
+	fsys := layout(readSource(t, conffileSource), map[string]string{"tenants.d/default.toml": defaultTenantFile(testKey)})
 
-	got, warnings, err := config.Parse(minimal, keyEnv)
-	require.NoErrorf(t, err, "conffile с ключом обязан проходить валидацию, предупреждения: %v", warnings)
-	want, _, err := config.Parse(preset, keyEnv)
-	require.NoError(t, err)
-	// `trusted_proxies = []` пресета и отсутствие ключа — одно и то же «нет
-	// доверенных сетей»; различает их только представление пустого списка.
-	for _, c := range []*config.Config{&got, &want} {
-		if len(c.Security.TrustedProxies) == 0 {
-			c.Security.TrustedProxies = nil
-		}
-	}
+	got, warnings, err := load(fsys, nil)
 
-	assert.Equalf(t, want, got, "conffile пакета обязан давать ту же конфигурацию, что пресет standalone")
+	require.NoErrorf(t, err, "conffile с файлом портала обязан проходить валидацию")
+	assert.Emptyf(t, warnings, "типовая установка не предупреждает ни о чём:\n%s", joined(warnings))
+	assert.Equalf(t, []config.Listener{
+		{Address: "127.0.0.1:8010", Routes: []string{config.RouteSub}},
+		{Address: "127.0.0.1:9010", Routes: []string{config.RoutePub, config.RouteRest}},
+	}, got.Listeners, "пара слушателей — на loopback, под nginx этой машины")
+	assert.Equalf(t, []string{"127.0.0.1/32"}, got.Security.TrustedProxies, "nginx этой машины — доверенный прокси")
+	assert.Equalf(t, []string{"conf.d/*.toml"}, got.Include, "фрагменты — conf.d рядом с основным файлом")
+	assert.Equalf(t, []string{"tenants.d/*.toml"}, got.Tenants.Include, "порталы — tenants.d рядом с основным файлом")
+	assert.Equalf(t, map[string]string{"default": etcDir + "/tenants.d/default.toml"}, tenantOrigins(got),
+		"портал default — из файла tenants.d, а не из conffile")
+
+	preset, _, err := config.Parse([]byte(readSample(t, "standalone.toml")),
+		func(name string) (string, bool) {
+			if name == "BSPUSH_TENANT_DEFAULT_KEY" {
+				return testKey, true
+			}
+			return "", false
+		})
+	require.NoErrorf(t, err, "пресет standalone с ключом")
+	want := settingsOf(preset)
+	want.Listeners, want.Security.TrustedProxies = got.Listeners, got.Security.TrustedProxies
+	assert.Equalf(t, want, settingsOf(got),
+		"кроме слушателей и доверенного nginx conffile даёт ту же конфигурацию, что пресет standalone")
 }
 
-// Conffile не меняется между версиями: изменённый в пакете conffile,
-// который администратор тоже правил, — вопрос dpkg на апгрейде, а без tty —
-// отказ установки. Суммы ниже — файлы, поставленные в 1.0.0, а config.toml и
-// default/bsetup-pushd — в редакции ADR-0065; правка любого из них —
-// осознанное решение, и его последствие для апгрейда обязано быть описано в
-// заметках к выпуску (docs/deployment.md §4.2).
+// Conffile не меняется между версиями без решения: изменённый в пакете
+// conffile, который администратор тоже правил, — вопрос dpkg на апгрейде, а
+// без tty — отказ установки (docs/deployment.md §4.2). Conffile не правят —
+// правки живут в conf.d и tenants.d, — и нетронутый dpkg заменяет молча; но
+// правивший всё же найдётся, поэтому правка любого из файлов — осознанное
+// решение, и его последствие для апгрейда описывают заметки к выпуску. Суммы —
+// config.toml в редакции ADR-0074 (--collect в команде проверки), logrotate —
+// ADR-0070.
 func TestConffilesStayTheSameBetweenVersions(t *testing.T) {
 	frozen := map[string]string{
-		conffileSource:           "ccc81626e4b3adee0e41067f6263d5e03f5b519c7247a68660084ebd961afd26",
-		"default/bsetup-pushd":   "5ebad0ca46708411783dc00e99cc989a719bf2e8c214e6c607107d8073a52da3",
-		"logrotate/bsetup-pushd": "c693163f4ee280da98944c79b32d78ba243f2428e923227b9a431a3da89a2b88",
+		conffileSource:           "5142d02171c45bdea1de4d4002ca8ee336cf57664368b3d87fc73558777a4785",
+		"logrotate/bsetup-pushd": "5f1743890859cea6b3cb62da5f2a72761d12351fc2ac8cd7bee6eb5fdef84ad5",
 	}
 
-	for path, want := range frozen {
-		body, err := os.ReadFile(path)
-		require.NoErrorf(t, err, "conffile %s", path)
-		sum := sha256.Sum256(body)
+	for name, want := range frozen {
+		sum := sha256.Sum256([]byte(readSource(t, name)))
 
 		assert.Equalf(t, want, hex.EncodeToString(sum[:]),
-			"conffile %s изменился: у администратора, правившего его, апгрейд спросит, чей файл оставить", path)
+			"conffile %s изменился: у администратора, правившего его, апгрейд спросит, чей файл оставить", name)
 	}
 }
 
-// Пакет ставит именно минимальный conffile и закрывает его от чтения всеми:
-// в нём ключ подписи (NFR-22).
+// Пакет ставит именно этот conffile и открывает его только группе сервиса,
+// как и каталоги conf.d и tenants.d рядом (NFR-22).
 func TestPackageInstallsTheMinimalConffile(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 
-	want, err := os.ReadFile(conffileSource)
-	require.NoError(t, err)
-
-	assert.Equalf(t, string(want), string(readTree(t, dest, installedConfig)),
-		"/etc/bsetup-pushd/config.toml пакета — минимальный conffile, а не копия пресета")
+	assert.Equalf(t, readSource(t, conffileSource), string(readTree(t, dest, installedConfig)),
+		"/etc/bsetup-pushd/config.toml пакета — conffile из build/package/config, а не копия пресета")
 	assert.Equalf(t, fs.FileMode(0o640), modeOf(t, dest, installedConfig),
-		"conffile несёт security.key и не должен читаться всеми")
+		"основной файл открыт только группе сервиса, как каталоги с ключами порталов рядом")
 }

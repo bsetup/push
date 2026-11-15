@@ -14,8 +14,8 @@ import (
 // Ошибки собираются все сразу, а не по первой найденной: оператор, правящий
 // конфиг, должен увидеть полный список проблем за один запуск `config`, а не
 // чинить их по одной.
-// problems — нарушения, найденные раньше валидатора (наследование лимитов
-// арендаторов): они печатаются тем же списком.
+// problems — нарушения, найденные раньше валидатора (слой key_file и
+// наследование лимитов арендаторов): они печатаются тем же списком.
 func (c Config) validate(problems []string) ([]string, error) {
 	add := func(format string, args ...any) {
 		problems = append(problems, fmt.Sprintf(format, args...))
@@ -27,6 +27,7 @@ func (c Config) validate(problems []string) ([]string, error) {
 	c.checkClusterCombination(add)
 	c.checkSecurity(add)
 	c.checkTenants(add)
+	c.checkTenantEnv(add)
 	c.checkDrivers(add)
 	c.checkDSNs(add)
 	c.checkFileDSNs(add)
@@ -34,12 +35,15 @@ func (c Config) validate(problems []string) ([]string, error) {
 	c.checkListeners(add)
 	c.checkNetworks(add)
 
-	warnings := c.collectWarnings()
+	return c.collectWarnings(), refusal(problems)
+}
 
-	if len(problems) > 0 {
-		return warnings, errors.New("конфигурация неработоспособна:\n  - " + strings.Join(problems, "\n  - "))
+// refusal — отказ со всеми нарушениями списком; без нарушений — nil.
+func refusal(problems []string) error {
+	if len(problems) == 0 {
+		return nil
 	}
-	return warnings, nil
+	return errors.New("конфигурация неработоспособна:\n  - " + strings.Join(problems, "\n  - "))
 }
 
 type reporter func(format string, args ...any)

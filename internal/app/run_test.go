@@ -51,7 +51,8 @@ func runConfig(t *testing.T, address string) config.Config {
 [server]
 mode = "standalone"
 shutdown_timeout = "5s"
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "memory"
@@ -72,8 +73,17 @@ address = "127.0.0.1:0"
 func startRun(cfg config.Config, warnings []string, out *syncBuffer) (chan error, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, cfg, warnings, out) }()
+	go func() { done <- Run(ctx, cfg, warnings, out, fixedReload(cfg)) }()
 	return done, cancel
+}
+
+// fixedReload — перечитывание, которое отдаёт ту же конфигурацию: тестам,
+// которые SIGHUP не шлют, свежей конфигурации взять неоткуда, а Run требует
+// загрузчик.
+func fixedReload(cfg config.Config) Reload {
+	return Reload{Load: func(func(string) (string, bool), []string) (config.Config, []string, error) {
+		return cfg, nil, nil
+	}}
 }
 
 func waitStarted(t *testing.T, out *syncBuffer) {
@@ -172,8 +182,8 @@ func TestRunLogsProcessUID(t *testing.T) {
 // Запись «процесс запущен» несёт версию сборки (NFR-30): по журналу видно,
 // какая версия поднялась, — на эту запись опираются проверка после замены
 // оригинала (docs/deployment.md §7, шаг 5) и стенд приёмки после обновления.
-// Реестр процессов её тоже несёт, но у пресета bitrix-env он в памяти и снаружи
-// не виден.
+// Реестр процессов её тоже несёт, но у пакета — и с фрагментом bitrix-env —
+// он в памяти и снаружи не виден.
 func TestRunLogsBuildVersionAtStart(t *testing.T) {
 	out := &syncBuffer{}
 	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), nil, out)
@@ -270,7 +280,7 @@ func runWithin(t *testing.T, cfg config.Config) error {
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, cfg, nil, &syncBuffer{}) }()
+	go func() { done <- Run(ctx, cfg, nil, &syncBuffer{}, fixedReload(cfg)) }()
 
 	select {
 	case err := <-done:

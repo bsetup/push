@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"bsetup-push/internal/config"
@@ -16,17 +18,35 @@ import (
 // ConfigSource отдаёт арендаторов из массива [[tenant]] уже разобранного
 // конфига. Наследование лимитов и умолчание enabled выполняет пакет config
 // при разборе файла — источник переносит записи дословно.
+//
+// Список подменяется целиком (Replace): перечитывание конфигурации по SIGHUP
+// кладёт свежий, а применяет его следующий Registry.Reload (FR-57). Подмена
+// атомарна: Load, идущий одновременно с ней, видит один из двух списков
+// целиком, а не смесь. Нулевое значение — источник без арендаторов.
 type ConfigSource struct {
-	tenants []config.Tenant
+	tenants atomic.Pointer[[]config.Tenant]
 }
 
 func NewConfigSource(tenants []config.Tenant) *ConfigSource {
-	return &ConfigSource{tenants: tenants}
+	s := &ConfigSource{}
+	s.Replace(tenants)
+	return s
+}
+
+// Replace подменяет список арендаторов источника. Срез копируется: вызывающий
+// волен менять свой и дальше, а реестр читает список без блокировки.
+func (s *ConfigSource) Replace(tenants []config.Tenant) {
+	list := slices.Clone(tenants)
+	s.tenants.Store(&list)
 }
 
 func (s *ConfigSource) Load(_ context.Context) ([]Tenant, error) {
-	out := make([]Tenant, 0, len(s.tenants))
-	for _, t := range s.tenants {
+	var tenants []config.Tenant
+	if list := s.tenants.Load(); list != nil {
+		tenants = *list
+	}
+	out := make([]Tenant, 0, len(tenants))
+	for _, t := range tenants {
 		out = append(out, Tenant{
 			ID:       t.ID,
 			Name:     t.Name,
@@ -51,10 +71,11 @@ func (s *ConfigSource) Load(_ context.Context) ([]Tenant, error) {
 // арендатор из [[tenant]] наследует её при разборе конфига.
 //
 // Load отвечает явной ошибкой, а не пустым списком: тихая пустота означала бы
-// «арендаторов нет», и реестр молча подставил бы неявного default вместо
-// арендаторов портала (NFR-13). Чтение ограничено сроком loadTimeout: оно идёт
-// при старте, в inspect и в каждом цикле перезагрузки, и таблица, вставшая за
-// блокировкой, не должна держать ни одно из трёх без срока (NFR-13).
+// «арендаторов нет», и при source = "both" реестр молча остался бы с одними
+// арендаторами конфигурации, без порталов таблицы (NFR-13). Чтение ограничено
+// сроком loadTimeout: оно идёт при старте, в inspect и в каждом цикле
+// перезагрузки, и таблица, вставшая за блокировкой, не должна держать ни одно
+// из трёх без срока (NFR-13).
 //
 // Ключи записей таблицы валидатор конфигурации не видит, поэтому о ключе короче
 // config.MinKeyBytes предупреждает сам источник (ADR-0060): один раз на

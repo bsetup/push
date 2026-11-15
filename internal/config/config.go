@@ -1,5 +1,7 @@
-// Package config разбирает конфигурацию bsetup-pushd: TOML-файл, поверх него
-// переопределения из переменных окружения, затем валидация.
+// Package config разбирает конфигурацию bsetup-pushd: основной TOML-файл и
+// фрагменты его include, слитые в одну конфигурацию, и арендаторов из файлов
+// [tenants] include; поверх них — переопределения из переменных окружения,
+// затем валидация.
 //
 // Схема ключей, умолчания и правила валидации задокументированы в
 // docs/configuration.md — этот пакет обязан ей соответствовать дословно.
@@ -31,6 +33,9 @@ func (d *Duration) UnmarshalText(text []byte) error {
 func (d Duration) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
 
 type Config struct {
+	// Include — шаблоны фрагментов основного файла: их читает и сливает с
+	// основным LoadFS (docs/configuration.md, «Файлы конфигурации»).
+	Include       []string      `toml:"include"`
 	Server        Server        `toml:"server"`
 	Listeners     []Listener    `toml:"listener"`
 	Paths         Paths         `toml:"paths"`
@@ -43,6 +48,9 @@ type Config struct {
 	Limits        Limits        `toml:"limits"`
 	Log           Log           `toml:"log"`
 	Observability Observability `toml:"observability"`
+
+	// files — прочитанные файлы в порядке наложения (Files).
+	files []string
 }
 
 type Server struct {
@@ -82,23 +90,32 @@ type Paths struct {
 	Rest  string `toml:"rest"`
 }
 
+// Security — общие параметры подписи. Ключ подписи у каждого арендатора свой
+// ([[tenant]].key), общего нет: арендаторы только явные (ADR-0067). Algo —
+// алгоритм арендатора без собственного, TestKey — диагностический ключ всех
+// арендаторов (FR-53).
 type Security struct {
-	Key            string   `toml:"key"`
 	Algo           string   `toml:"algo"`
 	TrustedProxies []string `toml:"trusted_proxies"`
 	TestKey        string   `toml:"test_key"`
 }
 
 type Tenants struct {
+	// Include — шаблоны файлов арендаторов: их [[tenant]] LoadFS дописывает
+	// после арендаторов основного файла (FR-56, «Файлы арендаторов»).
+	Include        []string `toml:"include"`
 	Source         string   `toml:"source"`
 	DSN            string   `toml:"dsn"`
 	ReloadInterval Duration `toml:"reload_interval"`
 }
 
+// Tenant — арендатор [[tenant]]. KeyFile — абсолютный путь к файлу ключа
+// (FR-58, ADR-0069): загрузка кладёт ключ из него в Key, путь остаётся здесь.
 type Tenant struct {
 	ID       string   `toml:"id"`
 	Name     string   `toml:"name"`
 	Key      string   `toml:"key"`
+	KeyFile  string   `toml:"key_file"`
 	Algo     string   `toml:"algo"`
 	Hosts    []string `toml:"hosts"`
 	ClientID string   `toml:"client_id"`
@@ -110,6 +127,8 @@ type Tenant struct {
 	// унаследованное нарушение называется один раз — у общей секции, —
 	// а собственное арендатора, даже совпавшее с общим, — у него.
 	ownLimits map[string]bool
+	// origin — файл, объявивший арендатора (Origin).
+	origin origin
 }
 
 // Driver — секция одного порта: драйвер, адрес и границы работы с сервисом

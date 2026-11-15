@@ -85,7 +85,8 @@ func inspectLive(t *testing.T, d liveDrivers, storeDSN, presenceDSN, priv, body 
 	path := writeConfig(t, fmt.Sprintf(`
 [server]
 mode = "single"
-[security]
+[[tenant]]
+id = "default"
 key = %q
 [store]
 driver = %q
@@ -195,7 +196,8 @@ func TestInspectListsProcessesOnLivePresence(t *testing.T) {
 	path := writeConfig(t, fmt.Sprintf(`
 [server]
 mode = "cluster"
-[security]
+[[tenant]]
+id = "default"
 key = %q
 [store]
 driver = "redis"
@@ -241,7 +243,8 @@ func TestInspectKeepsProcessRecordsOnLiveRedis(t *testing.T) {
 	path := writeConfig(t, fmt.Sprintf(`
 [server]
 mode = "cluster"
-[security]
+[[tenant]]
+id = "default"
 key = %q
 [store]
 driver = "redis"

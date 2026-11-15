@@ -191,7 +191,7 @@ func TestRateLimitThresholdsComeFromTenant(t *testing.T) {
 	tight := testLimits()
 	tight.RateLimitPubBurst = 1
 	reg := tenant.NewRegistry(
-		tenant.Default{Key: testKey, Algo: "sha1", Limits: testLimits()},
+		tenant.Default{Algo: "sha1"},
 		tenant.NewConfigSource([]config.Tenant{
 			{ID: "portal-tight", Key: testKey, Enabled: true, Limits: tight},
 		}),
@@ -213,7 +213,7 @@ func TestRateLimitEnabledByTenantAlone(t *testing.T) {
 	own.RateLimitEnabled = true
 	own.RateLimitPubRPS, own.RateLimitPubBurst = 5, 2
 	reg := tenant.NewRegistry(
-		tenant.Default{Key: testKey, Algo: "sha1", Limits: testLimits()},
+		tenant.Default{Algo: "sha1"},
 		tenant.NewConfigSource([]config.Tenant{
 			{ID: "portal-guarded", Key: testKey, Enabled: true, Limits: own},
 		}),
@@ -357,7 +357,7 @@ func TestRateLimitSweepCostDoesNotGrowWithBucketCount(t *testing.T) {
 func twoTenants(t *testing.T) (*tenant.Tenant, *tenant.Tenant) {
 	t.Helper()
 	reg := tenant.NewRegistry(
-		tenant.Default{Key: testKey, Algo: "sha1", Limits: testLimits()},
+		tenant.Default{Algo: "sha1"},
 		tenant.NewConfigSource([]config.Tenant{
 			{ID: "portal-a", Key: testKey, ClientID: "portal-a", Enabled: true},
 			{ID: "portal-b", Key: testKey, ClientID: "portal-b", Enabled: true},

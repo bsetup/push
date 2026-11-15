@@ -9,11 +9,12 @@ import (
 )
 
 // cmdConfig — FR-49: разбор и валидация конфигурации без сети и печать
-// итогового набора: источников состояния и адресов, которые процесс займёт.
-// Печатается то, что разрешилось из всех четырёх слоёв приоритета
+// итогового набора: прочитанных файлов, источников состояния, арендаторов
+// конфигурации и адресов, которые процесс займёт.
+// Печатается то, что разрешилось из всех слоёв приоритета
 // (docs/configuration.md §6), а не то, что записано в файле: адрес хранилища
-// и адрес слушателя правят и переменной окружения, и по файлу узнать, куда
-// пойдёт процесс, тогда нельзя.
+// и адрес слушателя правят и фрагментом, и переменной окружения, и по
+// основному файлу узнать, куда пойдёт процесс, тогда нельзя.
 //
 // Сети здесь нет вовсе — ни биндинга слушателей, ни подключения к драйверам:
 // config запускают на машине, с которой ни СУБД, ни Redis могут быть
@@ -25,9 +26,14 @@ func cmdConfig(args []string, stdout, stderr io.Writer) int {
 	}
 	printWarnings(stderr, warnings)
 
-	fmt.Fprintf(stdout, "конфигурация корректна\nрежим: %s\n", cfg.Server.Mode)
+	fmt.Fprintln(stdout, "конфигурация корректна")
+	printFiles(stdout, cfg.Files())
+	fmt.Fprintf(stdout, "режим: %s\n", cfg.Server.Mode)
 	for _, s := range cfg.ResolvedSources() {
 		printSource(stdout, s)
+	}
+	for _, t := range cfg.ResolvedTenants() {
+		printTenant(stdout, t)
 	}
 	for i, l := range cfg.Listeners {
 		routes := strings.Join(l.Routes, ", ")
@@ -44,10 +50,37 @@ func cmdConfig(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
+// printFiles печатает файлы, из которых собрана конфигурация, в порядке
+// чтения: основной, фрагменты include, файлы арендаторов. Файл, не
+// подошедший под шаблон, — conf.d/50-log.conf вместо .toml — иначе выдавал
+// бы себя лишь тем, что его настройка не действует.
+func printFiles(w io.Writer, files []string) {
+	fmt.Fprintln(w, "файлы:")
+	for _, f := range files {
+		fmt.Fprintf(w, "  %s\n", f)
+	}
+}
+
 func printSource(w io.Writer, s config.ResolvedSource) {
 	if s.DSN == "" {
 		fmt.Fprintf(w, "%s: %s\n", s.Label, s.Name)
 		return
 	}
 	fmt.Fprintf(w, "%s: %s (dsn: %s)\n", s.Label, s.Name, s.DSN)
+}
+
+// printTenant печатает арендатора конфигурации одной строкой: id и файл,
+// объявивший его, — какой из файлов tenants.d править, — и путь key_file,
+// если ключ пришёл из него. Ключа в строке нет: ResolvedTenant его не несёт
+// (NFR-22). Выключенный арендатор помечается: в списке он выглядел бы
+// действующим.
+func printTenant(w io.Writer, t config.ResolvedTenant) {
+	line := fmt.Sprintf("арендатор %s: %s", t.ID, t.Origin)
+	if t.KeyFile != "" {
+		line += ", ключ из файла " + t.KeyFile
+	}
+	if !t.Enabled {
+		line += ", выключен"
+	}
+	fmt.Fprintln(w, line)
 }

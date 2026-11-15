@@ -8,14 +8,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const minimalSrc = "[security]\nkey = \"from-file\"\n[store]\ndsn = \"/tmp/s.db\"\n"
+const minimalSrc = oneTenant + "[store]\ndsn = \"/tmp/s.db\"\n"
 
 func TestEnvNameDerivation(t *testing.T) {
 	assert.Equal(t, "BSPUSH_SERVER_MODE", envName("server", "mode"))
 	assert.Equal(t, "BSPUSH_LIMITS_MAX_PAYLOAD", envName("limits", "max_payload"))
 	assert.Equalf(t, "BSPUSH_LISTENER_0_ADDRESS", envName("listener", "0", "address"),
 		"элемент массива адресуется индексом на месте имени массива")
-	assert.Equal(t, "BSPUSH_TENANT_1_LIMITS_CHANNEL_TTL", envName("tenant", "1", "limits", "channel_ttl"))
 	assert.Equal(t, "BSPUSH_LISTENER_2_TLS_CERT_FILE", envName("listener", "2", "tls", "cert_file"))
 }
 
@@ -44,7 +43,7 @@ func TestEnvOverridesFileValues(t *testing.T) {
 // окружением, как и адрес подключения: хранилище и присутствие бывают на
 // разных СУБД.
 func TestDriverPoolAndTimeoutComeFromFileAndEnv(t *testing.T) {
-	src := "[security]\nkey = \"k\"\n[store]\ndsn = \"/tmp/s.db\"\nop_timeout = \"2s\"\nmax_open_conns = 8\n"
+	src := oneTenant + "[store]\ndsn = \"/tmp/s.db\"\nop_timeout = \"2s\"\nmax_open_conns = 8\n"
 
 	cfg, _, err := Parse([]byte(src), env(
 		"BSPUSH_PRESENCE_OP_TIMEOUT", "750ms",
@@ -93,10 +92,12 @@ func TestEnvDriverBeatsModePreset(t *testing.T) {
 	assert.Equalf(t, DriverRedis, cfg.Bus.Name, "не заданный явно драйвер всё ещё берётся из пресета")
 }
 
-// Элементы [[listener]] и [[tenant]] переопределяются по индексу.
-func TestEnvOverridesArrayElementsByIndex(t *testing.T) {
+// Элементы [[listener]] переопределяются по индексу; арендаторы — по id
+// (tenant_env_test.go).
+func TestEnvOverridesListenersByIndex(t *testing.T) {
 	src := `
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 dsn = "/tmp/s.db"
@@ -121,9 +122,10 @@ routes = ["pub"]
 	assert.Equalf(t, []string{"pub", "rest"}, cfg.Listeners[1].Routes, "список маршрутов из окружения")
 }
 
-// Количество слушателей и арендаторов задаёт только файл: переменная с
-// индексом за границей массива обязана игнорироваться, а не создавать элемент
-// с наполовину заданными полями.
+// Количество слушателей задаёт только файл: переменная с индексом за границей
+// массива обязана игнорироваться, а не создавать элемент с наполовину
+// заданными полями. Арендаторов окружение не создаёт так же
+// (TestTenantEnvDoesNotCreateTenant).
 func TestEnvIndexBeyondArrayIsIgnored(t *testing.T) {
 	src := minimalSrc + "\n[[listener]]\naddress = \"127.0.0.1:1\"\nroutes = [\"sub\"]\n"
 
@@ -132,37 +134,6 @@ func TestEnvIndexBeyondArrayIsIgnored(t *testing.T) {
 
 	require.Lenf(t, cfg.Listeners, 1, "переменная с несуществующим индексом не должна добавлять слушателя")
 	assert.Equal(t, "127.0.0.1:1", cfg.Listeners[0].Address)
-}
-
-// Ключ подписи переопределяется тем же слоем BSPUSH_, что и любой другой ключ.
-// Имя BX_PUSH_SECURITY_KEY, под которым bitrix-env отдаёт ключ Apache, не
-// читается вовсе (ADR-0065): ни поверх файла, ни вместо пустого ключа.
-func TestSecurityKeyPrecedence(t *testing.T) {
-	t.Run("файл, когда переменной нет", func(t *testing.T) {
-		cfg, _, err := Parse([]byte(minimalSrc), noEnv)
-		require.NoError(t, err)
-		assert.Equal(t, "from-file", cfg.Security.Key)
-	})
-
-	t.Run("BSPUSH_SECURITY_KEY перекрывает файл", func(t *testing.T) {
-		cfg, _, err := Parse([]byte(minimalSrc), env("BSPUSH_SECURITY_KEY", "explicit"))
-		require.NoError(t, err)
-		assert.Equalf(t, "explicit", cfg.Security.Key, "переменная окружения сильнее файла")
-	})
-
-	t.Run("BX_PUSH_SECURITY_KEY не перекрывает файл", func(t *testing.T) {
-		cfg, _, err := Parse([]byte(minimalSrc), env("BX_PUSH_SECURITY_KEY", "from-bitrix-env"))
-		require.NoError(t, err)
-		assert.Equalf(t, "from-file", cfg.Security.Key,
-			"старое имя переменной ключа подписи не действует (ADR-0065)")
-	})
-
-	t.Run("BX_PUSH_SECURITY_KEY не заменяет пустой ключ", func(t *testing.T) {
-		_, _, err := Parse([]byte("[store]\ndsn = \"/tmp/s.db\"\n"), env("BX_PUSH_SECURITY_KEY", "from-bitrix-env"))
-		require.Errorf(t, err,
-			"без security.key и BSPUSH_SECURITY_KEY конфигурация отвергается (ADR-0006), старое имя её не спасает")
-		assert.Containsf(t, err.Error(), "NFR-18", "отказ называет причину: %v", err)
-	})
 }
 
 // Нечисловое значение там, где ожидается число, обязано быть ошибкой: молча

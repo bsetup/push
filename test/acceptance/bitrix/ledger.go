@@ -119,6 +119,14 @@ func (w *window) look() bool {
 	return true
 }
 
+// opened — окно открывалось хоть раз: без этого «ни одного обрыва в окне»
+// ничего не доказывает.
+func (w *window) opened() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return !w.seen.IsZero()
+}
+
 func (w *window) active() bool {
 	if w.look() {
 		return true

@@ -14,7 +14,7 @@ import (
 // союз источников — резолюция по clientId и Host на этот вопрос не отвечает,
 // потому что арендатор без обоих признаков ни одним из них не находится.
 func TestAllReturnsEveryTenantOfEverySource(t *testing.T) {
-	r := NewRegistry(Default{Key: "unused", Algo: "sha1"},
+	r := NewRegistry(Default{Algo: "sha1"},
 		NewConfigSource([]config.Tenant{
 			{ID: "из-конфига", Key: "key-a", Enabled: true},
 			{ID: "без-признаков", Key: "key-b", Enabled: true},
@@ -37,7 +37,7 @@ func TestAllReturnsEveryTenantOfEverySource(t *testing.T) {
 // вопроса «почему этот портал получает 4036», и ответ на него — строка со
 // снятым признаком включённости.
 func TestAllKeepsDisabledTenant(t *testing.T) {
-	r := NewRegistry(Default{Key: "unused", Algo: "sha1"}, NewConfigSource([]config.Tenant{
+	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
 		{ID: "живой", Key: "key-a", Enabled: true},
 		{ID: "выключенный", Key: "key-b", Enabled: false},
 	}))
@@ -49,24 +49,26 @@ func TestAllKeepsDisabledTenant(t *testing.T) {
 	assert.Falsef(t, all[0].Enabled, "признак включённости обязан доезжать до выдачи: %+v", all[0])
 }
 
-// Неявный default виден так же, как явные записи: однопортальная установка
-// иначе увидела бы в inspect пустой список там, где арендатор всё-таки есть
-// (FR-42).
-func TestAllShowsImplicitDefault(t *testing.T) {
-	r := NewRegistry(Default{Key: "ключ", Algo: "sha256"})
-	require.NoErrorf(t, r.Reload(t.Context()), "пустой список с ключом обязан давать неявного default")
+// Алгоритм арендатора без собственного algo в списке — общий security.algo,
+// которым реестр и проверяет его подписи: inspect показывает действующий
+// алгоритм, а не пустоту.
+func TestAllShowsInheritedAlgo(t *testing.T) {
+	r := NewRegistry(Default{Algo: "sha256"}, NewConfigSource([]config.Tenant{
+		{ID: "default", Key: "ключ", Enabled: true},
+	}))
+	require.NoErrorf(t, r.Reload(t.Context()), "загрузка единственного арендатора обязана проходить")
 
 	all := r.All()
 
-	require.Lenf(t, all, 1, "неявный арендатор ровно один: %+v", all)
-	assert.Equalf(t, DefaultID, all[0].ID, "идентификатор неявного арендатора")
-	assert.Equalf(t, "sha256", all[0].Algo, "алгоритм неявного арендатора берётся из [security]")
+	require.Lenf(t, all, 1, "арендатор ровно один: %+v", all)
+	assert.Equalf(t, "default", all[0].ID, "идентификатор арендатора — из конфигурации")
+	assert.Equalf(t, "sha256", all[0].Algo, "алгоритм арендатора без своего берётся из [security]")
 }
 
 // До первой загрузки списка нет: All отвечает пустотой, а не паникой на
 // неинициализированном снимке.
 func TestAllOnUnloadedRegistryIsEmpty(t *testing.T) {
-	r := NewRegistry(Default{Key: "ключ", Algo: "sha1"})
+	r := NewRegistry(Default{Algo: "sha1"})
 
 	assert.Emptyf(t, r.All(), "незагруженный реестр обязан отдавать пустой список")
 }

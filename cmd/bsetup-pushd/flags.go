@@ -30,6 +30,7 @@ func newFlagSet(name string, stderr io.Writer, withConfig bool) *flagSet {
 
 func serveFlags(stderr io.Writer) *flagSet   { return newFlagSet("serve", stderr, true) }
 func configFlags(stderr io.Writer) *flagSet  { return newFlagSet("config", stderr, true) }
+func reloadFlags(stderr io.Writer) *flagSet  { return newFlagSet("reload", stderr, true) }
 func versionFlags(stderr io.Writer) *flagSet { return newFlagSet("version", stderr, false) }
 
 // inspectFlags — флаги inspect, разобранные в o.
@@ -52,6 +53,8 @@ func subcommandFlags(name string, stderr io.Writer) *flagSet {
 		return serveFlags(stderr)
 	case "config":
 		return configFlags(stderr)
+	case "reload":
+		return reloadFlags(stderr)
 	case "inspect":
 		return inspectFlags(stderr, &app.InspectOptions{})
 	case "version":

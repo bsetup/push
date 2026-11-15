@@ -1,0 +1,20 @@
+# tenants.d/example.toml — образец файла арендаторов: портал, который
+# обслуживает сервер.
+#
+# Скопируйте его в /etc/bsetup-pushd/tenants.d/ под любым именем на .toml,
+# впишите id и ключ и выполните systemctl reload bsetup-pushd: портал
+# добавляется без перезапуска (docs/deployment.md §7). В файле — только
+# [[tenant]], один или несколько; id у каждого свой во всех файлах.
+#
+# key — pull.signature_key из .settings.php этого портала; пока он пуст, сервер
+# с этим файлом не стартует (ADR-0006). Вместо key — key_file с абсолютным путём
+# к файлу ключа (ADR-0069) или переменная BSPUSH_TENANT_PORTAL_B_KEY: имя — из
+# id, docs/configuration.md §6.
+#
+# При двух и более порталах арендатор запроса определяется по client_id, иначе
+# по Host: hosts или client_id нужны каждому, в том числе default.
+[[tenant]]
+id = "portal-b"
+key = ""
+# hosts = ["portal-b.example.com"]
+# client_id = "portal-b"

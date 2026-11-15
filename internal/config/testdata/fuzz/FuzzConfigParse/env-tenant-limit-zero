@@ -1,4 +1,4 @@
 go test fuzz v1
-string("[security]\nkey = \"k\"\n[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"a\"\nkey = \"k\"\n")
-string("BSPUSH_TENANT_0_LIMITS_MAX_PAYLOAD")
+string("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"a\"\nkey = \"k\"\n")
+string("BSPUSH_TENANT_A_LIMITS_MAX_PAYLOAD")
 string("0")

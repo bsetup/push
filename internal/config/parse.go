@@ -3,7 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
-	"os"
+	"io/fs"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -14,14 +14,17 @@ import (
 // валидатора и ошибку, если конфигурация неработоспособна. Из файловой
 // системы читаются только файлы TLS, названные конфигурацией: нечитаемый
 // сертификат — неработоспособная конфигурация, и узнать об этом обязан уже
-// config (FR-49), а не первый старт serve.
+// config (FR-49), а не первый старт serve. Фрагментов include, файлов
+// арендаторов tenants.include и файлов ключей key_file Parse не читает и
+// такую конфигурацию отвергает: их читает LoadFS.
 //
 // Порядок наложения слоёв (docs/configuration.md §6): умолчания схемы →
-// умолчания пресета режима → значения файла → переменные окружения. Лимиты
-// арендатора собираются последними — из итоговых общих [limits] после
+// умолчания пресета режима → значения файла → переменные окружения; у LoadFS
+// за окружением идёт ещё слой ключей key_file, который Parse отвергает.
+// Лимиты арендатора собираются последними — из итоговых общих [limits] после
 // окружения и собственных ключей арендатора из файла и окружения (FR-44).
 func Parse(src []byte, getenv func(string) (string, bool)) (Config, []string, error) {
-	cfg, warnings, err := assemble(src, getenv)
+	cfg, warnings, err := assemble(src, getenv, nil, nil)
 	if err != nil {
 		return Config{}, warnings, err
 	}
@@ -30,13 +33,34 @@ func Parse(src []byte, getenv func(string) (string, bool)) (Config, []string, er
 
 // assemble — Parse без обнуления результата: при отказе валидатора или
 // значения переменной окружения возвращает и то, что успело собраться.
-// Собранное нужно Load, чтобы предупредить о неизвестных переменных и вместе с
-// отказом. Не собирается ничего только при отказе разбора файла — такой отказ
-// помечен типом unassembled.
-func assemble(src []byte, getenv func(string) (string, bool)) (cfg Config, warnings []string, err error) {
+// Собранное нужно LoadFS, чтобы предупредить о неизвестных переменных и вместе
+// с отказом. Не собирается ничего только при отказе разбора файла — такой отказ
+// помечен типом unassembled. origins[i] — файл i-го [[tenant]] в src:
+// сообщения об арендаторе называют его, поэтому он ставится до окружения и
+// валидации, которые их пишут. fsys — файловая система, из которой читаются
+// ключи key_file; nil — у Parse файлов нет.
+func assemble(
+	src []byte,
+	getenv func(string) (string, bool),
+	origins []origin,
+	fsys fs.FS,
+) (cfg Config, warnings []string, err error) {
 	cfg, own, err := decode(src)
 	if err != nil {
-		return Config{}, nil, &unassembled{err}
+		// src — содержимое одного файла (Parse) или слитое из файлов, где
+		// арендаторов объявляют основной файл и файлы арендаторов.
+		return Config{}, nil, &unassembled{tenantTableHint(src, err)}
+	}
+	// До assemble include и tenants.include доходят только из Parse: LoadFS
+	// вынимает их из слитого содержимого, прочитав файлы.
+	if own.md.IsDefined("include") {
+		return Config{}, nil, &unassembled{errIncludeWithoutFiles}
+	}
+	if own.md.IsDefined("tenants", "include") {
+		return Config{}, nil, &unassembled{errTenantsIncludeWithoutFiles}
+	}
+	for i := range min(len(cfg.TenantList), len(origins)) {
+		cfg.TenantList[i].origin = origins[i]
 	}
 
 	// Слушатели по умолчанию подставляются до окружения: иначе
@@ -46,52 +70,40 @@ func assemble(src []byte, getenv func(string) (string, bool)) (cfg Config, warni
 		cfg.Listeners = defaultListeners()
 	}
 
+	// Арендаторы к этому моменту — те, что объявил файл, с id из файла:
+	// окружение адресует их по id и ни id не меняет, ни арендаторов не
+	// добавляет (ADR-0066), поэтому привязки ниже и проверка совпадений имён
+	// в валидаторе видят один и тот же набор.
 	if envErr := applyEnv(&cfg, getenv); envErr != nil {
 		return cfg, nil, envErr
 	}
 	applyModePreset(&cfg, own.md, getenv)
 
-	problems, envErr := inheritTenantLimits(&cfg, own.limits, getenv)
+	// Ключи key_file читаются после окружения: путь задаёт и переменная
+	// BSPUSH_TENANT_<ID>_KEY_FILE (FR-58).
+	problems := readKeyFiles(&cfg, fsys)
+	inherited, envErr := inheritTenantLimits(&cfg, own.limits, getenv)
 	if envErr != nil {
 		return cfg, nil, envErr
 	}
 
-	warnings, err = cfg.validate(problems)
+	warnings, err = cfg.validate(append(problems, inherited...))
 	return cfg, warnings, err
 }
 
+// errIncludeWithoutFiles — include в содержимом, разобранном без файловой
+// системы: фрагменты читать неоткуда, а молча пропущенный include оставил бы
+// конфигурацию без них.
+var errIncludeWithoutFiles = errors.New(
+	"include: фрагменты читает только загрузка файла конфигурации, а разбор содержимого их не видит")
+
 // unassembled — отказ, при котором конфигурация не собрана вовсе: файл не
-// разобран как TOML или в нём неизвестные ключи.
+// разобран как TOML, в нём неизвестные ключи или include либо
+// tenants.include, которых не прочитать.
 type unassembled struct{ err error }
 
 func (u *unassembled) Error() string { return u.err.Error() }
 func (u *unassembled) Unwrap() error { return u.err }
-
-// Load читает файл по пути и разбирает его с окружением процесса. Кроме
-// предупреждений валидатора возвращает и предупреждения о переменных BSPUSH_,
-// которые не соответствуют ни одному ключу: опечатка в имени переменной иначе
-// молча не действовала бы. Они приходят и вместе с отказом: ключ
-// подписи под опечаткой даёт отказ NFR-18, и причина видна только из них.
-// Файл, не разобранный как TOML, своих индексов слушателей и арендаторов не
-// знает — сверять переменные тогда не с чем.
-func Load(path string) (Config, []string, error) {
-	// Путь приходит из флага -config, то есть от оператора, запускающего
-	// демон: прочитать названный им файл — это и есть назначение функции,
-	// ограничивать выбор каталога здесь нечем и незачем.
-	src, err := os.ReadFile(path) //nolint:gosec // G304: путь задаёт оператор через -config
-	if err != nil {
-		return Config{}, nil, fmt.Errorf("чтение конфигурации: %w", err)
-	}
-	cfg, warnings, err := assemble(src, os.LookupEnv)
-	var broken *unassembled
-	if !errors.As(err, &broken) {
-		warnings = append(warnings, unknownEnv(cfg, os.Environ())...)
-	}
-	if err != nil {
-		return Config{}, warnings, err
-	}
-	return cfg, warnings, nil
-}
 
 // applyModePreset подставляет драйверы по режиму — но только тем трём ключам,
 // которые не заданы ни в файле, ни в окружении. Точечно заданный драйвер
@@ -122,7 +134,8 @@ func applyModePreset(cfg *Config, md toml.MetaData, getenv func(string) (string,
 // ключи лимитов, названные каждым арендатором.
 type fileFacts struct {
 	md toml.MetaData
-	// limits[i] — ключи tenant[i].limits, записанные в файле.
+	// limits[i] — ключи limits i-го [[tenant]] файла: номер — порядок
+	// разбора, наружу он не выходит.
 	limits []map[string]bool
 }
 
@@ -131,14 +144,15 @@ type fileFacts struct {
 // таблиц элементы по индексу не различают (ключ приходит как
 // "tenant.limits.max_payload" без номера), а наследование обязано знать, что
 // именно задал каждый арендатор, — иначе явное значение не отличить от
-// унаследованного (FR-44).
+// унаследованного (FR-44). Отказы разбора проходят parseError: текст
+// разборщика о секретном ключе значения не показывает (NFR-22).
 func decode(src []byte) (Config, fileFacts, error) {
 	cfg := defaults()
 	var first struct {
 		Tenant []struct{} `toml:"tenant"`
 	}
 	if _, err := toml.Decode(string(src), &first); err != nil {
-		return Config{}, fileFacts{}, fmt.Errorf("разбор TOML: %w", err)
+		return Config{}, fileFacts{}, parseError(src, err)
 	}
 	cfg.TenantList = make([]Tenant, len(first.Tenant))
 	for i := range cfg.TenantList {
@@ -147,7 +161,7 @@ func decode(src []byte) (Config, fileFacts, error) {
 
 	md, err := toml.Decode(string(src), &cfg)
 	if err != nil {
-		return Config{}, fileFacts{}, fmt.Errorf("разбор TOML: %w", err)
+		return Config{}, fileFacts{}, parseError(src, err)
 	}
 	if undecoded := md.Undecoded(); len(undecoded) > 0 {
 		return Config{}, fileFacts{}, fmt.Errorf("неизвестные ключи в конфигурации: %s", joinKeys(undecoded))
@@ -159,7 +173,7 @@ func decode(src []byte) (Config, fileFacts, error) {
 		} `toml:"tenant"`
 	}
 	if _, err := toml.Decode(string(src), &named); err != nil {
-		return Config{}, fileFacts{}, fmt.Errorf("разбор TOML: %w", err)
+		return Config{}, fileFacts{}, parseError(src, err)
 	}
 	facts := fileFacts{md: md, limits: make([]map[string]bool, len(cfg.TenantList))}
 	for i := range facts.limits {

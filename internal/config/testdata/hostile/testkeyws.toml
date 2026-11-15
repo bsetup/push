@@ -1,11 +1,13 @@
 # Враждебная конфигурация: диагностический ключ
 # security.test_key из одних пробелов — почти наверняка обрезанная подстановка.
 # Ожидание: отказ «security.test_key», «пробел» — правило то же, что у
-# security.key (config.CheckSigningKey): этим ключом подписываются каналы любого
-# арендатора (ADR-0028).
+# ключа арендатора (config.CheckSigningKey): этим ключом подписываются каналы
+# любого арендатора (ADR-0028).
 # До исправления: принят.
-[security]
+[[tenant]]
+id = "default"
 key = "k"
+[security]
 test_key = "   "
 [store]
 dsn = "data/testkeyws.db"

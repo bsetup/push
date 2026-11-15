@@ -281,7 +281,10 @@ redirect (исходящих HTTP нет), загрузки файлов и zip-
 **Применимо в проекте**
 - Весь граф — в `internal/app` (`app.Run`, `app.Inspect`); `cmd/bsetup-pushd` читает флаги и зовёт
   одну точку входа; реализация порта выбирается таблицей фабрик ([development.md] §4, §8).
-  `driverDeps` из `internal/app` не выходит; окружение читает только `config.Load`.
+  `driverDeps` из `internal/app` не выходит; окружение читает `config.Load`, а кроме него — только
+  `cmd/bsetup-pushd`: снимок `BSPUSH_` для перечитывания и `RUNTIME_DIRECTORY`, `MAINPID` подкоманды
+  `reload` ([ADR-0070]); `NOTIFY_SOCKET` `app.Run` берёт из того же окружения процесса
+  (`Reload.Environ`, [ADR-0071]).
 - Логгер — полем при конструировании с фолбэком `slog.Default()`; `slog.SetDefault` — один раз, в
   `app.Run` (`inspect` его не зовёт).
 - Подмена в тестах — на границе интерфейса (шпионы, наборы `storetest`, `bustest`,
@@ -372,7 +375,7 @@ redirect (исходящих HTTP нет), загрузки файлов и zip-
   копирование вектора. Строка табличного теста остаётся одной строкой.
 - «Экспортировать минимум» → наборы остаются экспортированными и без внешних пользователей: коды
   `protocol.Code*` (таблица контракта), sentinel `push.Err*`, перечни `config` из
-  [configuration.md], `config.RedactDSN`, `hub.ReasonRemoved`, `tenant.DefaultID`.
+  [configuration.md], `config.RedactDSN`, `hub.ReasonRemoved`.
 
 **Не применимо:** параллельные субагенты обзора стиля, ссылки на скиллы вне этого набора.
 
@@ -458,6 +461,8 @@ redirect (исходящих HTTP нет), загрузки файлов и zip-
 [ADR-0059]: adr/0059-commit-script-without-library-retry.md
 [ADR-0062]: adr/0062-legacy-frame-escapes-client-splitters.md
 [ADR-0063]: adr/0063-body-check-copy-on-go-1-27.md
+[ADR-0070]: adr/0070-reload-rereads-files-and-tenant-env.md
+[ADR-0071]: adr/0071-readiness-without-dependency.md
 [architecture.md]: architecture.md
 [compatibility.md]: compatibility.md
 [configuration.md]: configuration.md

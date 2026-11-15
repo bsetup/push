@@ -83,8 +83,9 @@ func testLimits() config.Limits {
 func testTenant(t testing.TB) *tenant.Tenant {
 	t.Helper()
 	reg := tenant.FromConfig(config.Config{
-		Security: config.Security{Key: testKey, Algo: "sha1"},
-		Limits:   testLimits(),
+		Security:   config.Security{Algo: "sha1"},
+		Limits:     testLimits(),
+		TenantList: []config.Tenant{{ID: "default", Key: testKey, Enabled: true, Limits: testLimits()}},
 	})
 	require.NoErrorf(t, reg.Reload(t.Context()), "реестр арендаторов обязан загружаться")
 

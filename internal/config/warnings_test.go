@@ -33,7 +33,7 @@ func TestTrustedRoutesOnWildcardAreWarned(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			src := "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"" + c.address +
+			src := oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"" + c.address +
 				"\"\nroutes=[" + c.routes + "]\n"
 
 			_, warnings, err := Parse([]byte(src), noEnv)
@@ -48,35 +48,23 @@ func TestTrustedRoutesOnWildcardAreWarned(t *testing.T) {
 	}
 }
 
-// security.key при явных [[tenant]] не действует: неявный default не
-// создаётся (FR-45). При source = "sql" ключ становится default, если таблица
-// пуста, — и предупреждать там не о чем.
-func TestUnusedSecurityKeyIsWarned(t *testing.T) {
-	src := "[store]\ndsn=\"x.db\"\n[security]\nkey=\"k\"\n[[tenant]]\nid=\"a\"\nkey=\"k2\"\n"
-	_, warnings, err := Parse([]byte(src), noEnv)
-	require.NoError(t, err)
-	assert.Truef(t, hasWarning(warnings, "security.key не действует"), "предупреждения: %q", warnings)
-
-	_, warnings, err = Parse([]byte(src+"[tenants]\nsource=\"sql\"\ndsn=\"t.db\"\n"), noEnv)
-	require.NoError(t, err)
-	assert.Falsef(t, hasWarning(warnings, "security.key не действует"),
-		"при source = sql [[tenant]] не читаются, а ключ — default пустой таблицы: %q", warnings)
-}
-
-// source = "sql" значит «вместо [[tenant]]»: арендаторы файла не читаются, и
-// молча это происходить не должно.
+// source = "sql" значит «вместо [[tenant]]»: арендаторы основного файла не
+// действуют, и молча это происходить не должно. Загруженный файл
+// предупреждение называет.
 func TestTenantsIgnoredBySQLSourceAreWarned(t *testing.T) {
 	src := "[store]\ndsn=\"x.db\"\n[tenants]\nsource=\"sql\"\ndsn=\"t.db\"\n[[tenant]]\nid=\"a\"\nkey=\"k\"\n"
 
 	_, warnings, err := Parse([]byte(src), noEnv)
 
 	require.NoError(t, err)
-	assert.Truef(
-		t,
-		hasWarning(warnings, `tenants.source = "sql": [[tenant]] из файла не читаются`),
-		"предупреждения: %q",
-		warnings,
-	)
+	assert.Truef(t, hasWarning(warnings, `tenants.source = "sql": [[tenant]] основного файла не действуют`),
+		"предупреждения: %q", warnings)
+
+	_, warnings, err = LoadFS(layout("config.toml", src), mainFile, noEnv, nil)
+
+	require.NoError(t, err)
+	assert.Truef(t, hasWarning(warnings, `tenants.source = "sql": [[tenant]] основного файла `+mainFile+` не действуют`),
+		"предупреждение называет основной файл: %q", warnings)
 }
 
 // Переменная BSPUSH_, не соответствующая ни одному ключу, не действует — и
@@ -84,13 +72,13 @@ func TestTenantsIgnoredBySQLSourceAreWarned(t *testing.T) {
 // слушателя за пределами файла — то же самое: переменная не действует.
 func TestLoadWarnsAboutUnknownEnvironmentVariables(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, os.WriteFile(path, []byte("[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n"+
+	require.NoError(t, os.WriteFile(path, []byte(oneTenant+"[store]\ndsn=\"/tmp/s.db\"\n"+
 		"[[tenant]]\nid=\"a\"\nkey=\"k2\"\n"), 0o600))
 	t.Setenv("BSPUSH_LIMITS_MAX_PAYLAOD", "1")
 	t.Setenv("BSPUSH_LISTENER_5_ADDRESS", "127.0.0.1:1")
 	t.Setenv("BSPUSH_LOG_LEVEL", "debug")
 	t.Setenv("BSPUSH_LISTENER_1_ADDRESS", "127.0.0.1:0")
-	t.Setenv("BSPUSH_TENANT_0_LIMITS_MAX_PAYLOAD", "100")
+	t.Setenv("BSPUSH_TENANT_A_LIMITS_MAX_PAYLOAD", "100")
 
 	cfg, warnings, err := Load(path)
 
@@ -98,25 +86,26 @@ func TestLoadWarnsAboutUnknownEnvironmentVariables(t *testing.T) {
 	assert.Equalf(t, "debug", cfg.Log.Level, "известная переменная действует")
 	assert.Truef(t, hasWarning(warnings, "BSPUSH_LIMITS_MAX_PAYLAOD не соответствует"), "опечатка: %q", warnings)
 	assert.Truef(t, hasWarning(warnings, "BSPUSH_LISTENER_5_ADDRESS не соответствует"), "индекс вне файла: %q", warnings)
-	for _, known := range []string{"BSPUSH_LOG_LEVEL ", "BSPUSH_LISTENER_1_ADDRESS ", "BSPUSH_TENANT_0_LIMITS_MAX_PAYLOAD "} {
+	for _, known := range []string{"BSPUSH_LOG_LEVEL ", "BSPUSH_LISTENER_1_ADDRESS ", "BSPUSH_TENANT_A_LIMITS_MAX_PAYLOAD "} {
 		assert.Falsef(t, hasWarning(warnings, known), "%s — известная переменная: %q", known, warnings)
 	}
 }
 
 // Опечатка в имени переменной — частая причина отказа конфигурации: ключ
-// подписи, записанный как BSPUSH_SECURTY_KEY, не доходит до конфигурации, и
-// старт отказывает по NFR-18. Предупреждение о переменной обязано прийти и
-// вместе с отказом — иначе причина отказа не видна вовсе.
+// арендатора, записанный как BSPUSH_TENANT_DEFALT_KEY, не доходит до
+// конфигурации, и старт отказывает по пустому ключу. Предупреждение о
+// переменной обязано прийти и вместе с отказом — иначе причина отказа не
+// видна вовсе.
 func TestLoadWarnsAboutUnknownEnvironmentVariablesAlongWithRefusal(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, os.WriteFile(path, []byte("[store]\ndsn=\"/tmp/s.db\"\n"), 0o600))
-	t.Setenv("BSPUSH_SECURTY_KEY", "ключ-портала")
+	require.NoError(t, os.WriteFile(path, []byte("[store]\ndsn=\"/tmp/s.db\"\n"+defaultTenant("")), 0o600))
+	t.Setenv("BSPUSH_TENANT_DEFALT_KEY", "ключ-портала")
 
 	_, warnings, err := Load(path)
 
 	require.Errorf(t, err, "без ключа подписи конфигурация отвергается")
-	assert.Containsf(t, err.Error(), "NFR-18", "отказ называет причину: %v", err)
-	assert.Truef(t, hasWarning(warnings, "BSPUSH_SECURTY_KEY не соответствует"),
+	assert.Containsf(t, err.Error(), `арендатор "default": key: ключ подписи пуст`, "отказ называет причину: %v", err)
+	assert.Truef(t, hasWarning(warnings, "BSPUSH_TENANT_DEFALT_KEY не соответствует"),
 		"вместе с отказом приходит предупреждение об опечатке: %q", warnings)
 }
 
@@ -126,7 +115,7 @@ func TestLoadWarnsAboutUnknownEnvironmentVariablesAlongWithRefusal(t *testing.T)
 // разбора.
 func TestLoadDoesNotGuessUnknownVariablesForBrokenFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, os.WriteFile(path, []byte("[security\nkey = \"k\"\n"), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte("[store\ndsn = \"x.db\"\n"), 0o600))
 	t.Setenv("BSPUSH_LISTENER_0_ADDRESS", "127.0.0.1:18080")
 
 	_, warnings, err := Load(path)
@@ -142,14 +131,14 @@ func TestLoadDoesNotGuessUnknownVariablesForBrokenFile(t *testing.T) {
 // на пресете и примере compose §3.4 противоречило бы им. У
 // standalone, где шина — local, Redis назван явно, и предупреждение остаётся.
 func TestRedisBusWarnsOnlyWhereItIsNotTheModeDefault(t *testing.T) {
-	single := "[server]\nmode=\"single\"\n[security]\nkey=\"k\"\n[store]\ndriver=\"redis\"\ndsn=\"redis://h/0\"\n" +
+	single := "[server]\nmode=\"single\"\n" + oneTenant + "[store]\ndriver=\"redis\"\ndsn=\"redis://h/0\"\n" +
 		"[bus]\ndsn=\"redis://h/0\"\n[presence]\ndsn=\"redis://h/1\"\n"
 	_, warnings, err := Parse([]byte(single), noEnv)
 	require.NoErrorf(t, err, "режим single с Redis конфигурация рабочая")
 	assert.Falsef(t, containsSubstring(warnings, "внешняя шина"),
 		"режим single со своей шиной на Redis не предупреждает: %v", warnings)
 
-	standalone := "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[bus]\ndriver=\"redis\"\ndsn=\"redis://h/0\"\n"
+	standalone := oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[bus]\ndriver=\"redis\"\ndsn=\"redis://h/0\"\n"
 	_, warnings, err = Parse([]byte(standalone), noEnv)
 	require.NoErrorf(t, err, "standalone с Redis-шиной — рабочая конфигурация")
 	assert.Truef(t, containsSubstring(warnings, "внешняя шина"),
@@ -159,21 +148,16 @@ func TestRedisBusWarnsOnlyWhereItIsNotTheModeDefault(t *testing.T) {
 // Ключ подписи задаёт портал (pull.signature_key), и отказать ему сервер не
 // вправе — но короткий ключ подбирается быстрее, и эксплуатант узнаёт об этом
 // предупреждением (ADR-0060). Длина — в байтах, граница 32 —
-// включительно. security.key, который не действует при явных [[tenant]], и
-// [[tenant]], которых не читает source = "sql", о длине не предупреждают: о
-// них уже сказано, что они не действуют.
+// включительно. [[tenant]], которых не читает source = "sql", о длине не
+// предупреждают: о них уже сказано, что они не действуют.
 func TestShortSigningKeysAreWarned(t *testing.T) {
 	const short = "0123456789abcdef0123456789abcde" // 31 байт
 	cases := []struct {
 		name, src, want string
 	}{
-		{"security.key в 31 байт", "[security]\nkey=\"" + short + "\"\n", "security.key короче 32 байт"},
-		{"security.key в 32 байта", "[security]\nkey=\"" + key32 + "\"\n", ""},
-		{"ключ арендатора в 31 байт", "[[tenant]]\nid=\"a\"\nkey=\"" + short + "\"\n", `ключ арендатора "a" короче 32 байт`},
+		{"ключ арендатора в 31 байт", "[[tenant]]\nid=\"a\"\nkey=\"" + short + "\"\n", `арендатор "a": ключ короче 32 байт`},
 		{"ключ арендатора в 32 байта", "[[tenant]]\nid=\"a\"\nkey=\"" + key32 + "\"\n", ""},
-		{"недействующий security.key", "[security]\nkey=\"k\"\n[[tenant]]\nid=\"a\"\nkey=\"" + key32 + "\"\n", ""},
-		{"арендатор при source = sql", "[security]\nkey=\"" + key32 + "\"\n[tenants]\nsource=\"sql\"\ndsn=\"t.db\"\n" +
-			"[[tenant]]\nid=\"a\"\nkey=\"k\"\n", ""},
+		{"арендатор при source = sql", "[tenants]\nsource=\"sql\"\ndsn=\"t.db\"\n[[tenant]]\nid=\"a\"\nkey=\"k\"\n", ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -194,7 +178,8 @@ func TestShortSigningKeysAreWarned(t *testing.T) {
 // (ADR-0028), и предупреждение об этом звучит всегда, а не только при
 // совпадении с боевым ключом: в бою его оставляют пустым.
 func TestConfiguredTestKeyIsAlwaysWarned(t *testing.T) {
-	src := "[store]\ndsn=\"/tmp/s.db\"\n[security]\nkey=\"" + key32 + "-основной\"\ntest_key=\"" + key32 + "-стенд\"\n"
+	src := "[store]\ndsn=\"/tmp/s.db\"\n" + defaultTenant(key32+"-основной") +
+		"[security]\ntest_key=\"" + key32 + "-стенд\"\n"
 
 	_, warnings, err := Parse([]byte(src), noEnv)
 
@@ -203,7 +188,7 @@ func TestConfiguredTestKeyIsAlwaysWarned(t *testing.T) {
 		"заданный test_key обязан предупреждать: %q", warnings)
 	assert.Falsef(t, hasWarning(warnings, key32), "предупреждение не цитирует ключ: %q", warnings)
 
-	_, warnings, err = Parse([]byte("[store]\ndsn=\"/tmp/s.db\"\n[security]\nkey=\""+key32+"\"\n"), noEnv)
+	_, warnings, err = Parse([]byte("[store]\ndsn=\"/tmp/s.db\"\n"+defaultTenant(key32)), noEnv)
 	require.NoError(t, err)
 	assert.Falsef(t, hasWarning(warnings, "security.test_key"), "без test_key предупреждать не о чем: %q", warnings)
 }
@@ -211,7 +196,7 @@ func TestConfiguredTestKeyIsAlwaysWarned(t *testing.T) {
 // Включённый профилировщик без служебного слушателя не поднимается — и
 // молчать об этом нельзя. С заданным адресом предупреждать не о чем.
 func TestPprofWithoutServiceListenerIsWarned(t *testing.T) {
-	base := "[store]\ndsn=\"/tmp/s.db\"\n[security]\nkey=\"" + key32 + "\"\n[observability]\npprof_enabled=true\n"
+	base := "[store]\ndsn=\"/tmp/s.db\"\n" + defaultTenant(key32) + "[observability]\npprof_enabled=true\n"
 
 	_, warnings, err := Parse([]byte(base+"address=\"\"\n"), noEnv)
 	require.NoErrorf(t, err, "предупреждение старт не блокирует")
@@ -235,7 +220,7 @@ func TestTrustedProxiesCoveringEveryAddressAreWarned(t *testing.T) {
 		`["127.0.0.1/32"]`:          false,
 	} {
 		t.Run(list, func(t *testing.T) {
-			src := "[store]\ndsn=\"/tmp/s.db\"\n[security]\nkey=\"" + key32 + "\"\ntrusted_proxies=" + list + "\n"
+			src := "[store]\ndsn=\"/tmp/s.db\"\n" + defaultTenant(key32) + "[security]\ntrusted_proxies=" + list + "\n"
 
 			_, warnings, err := Parse([]byte(src), noEnv)
 

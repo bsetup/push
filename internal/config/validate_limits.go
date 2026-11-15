@@ -96,10 +96,10 @@ func (c Config) checkWriterBuffer(add reporter) {
 		add("server.max_buffer_bytes = %d меньше limits.max_payload = %d: сообщения крупнее буфера "+
 			"проходили бы только в пустой буфер, по одному", size, c.Limits.MaxPayload)
 	}
-	for i, t := range c.TenantList {
+	for _, t := range c.TenantList {
 		if t.Limits.MaxPayload > size && t.Limits.MaxPayload != c.Limits.MaxPayload {
-			add("server.max_buffer_bytes = %d меньше tenant[%d].limits.max_payload = %d: сообщения крупнее "+
-				"буфера проходили бы только в пустой буфер, по одному", size, i, t.Limits.MaxPayload)
+			add("%s: limits.max_payload = %d больше server.max_buffer_bytes = %d: сообщения крупнее "+
+				"буфера проходили бы только в пустой буфер, по одному", tenantRef(t), t.Limits.MaxPayload, size)
 		}
 	}
 }
@@ -118,8 +118,8 @@ func (c Config) checkLimits(add reporter) {
 		add("%s", p)
 		inherited[strings.TrimPrefix(p, "limits")] = true
 	}
-	for i, t := range c.TenantList {
-		section := fmt.Sprintf("tenant[%d].limits", i)
+	for _, t := range c.TenantList {
+		section := tenantRef(t) + ": limits"
 		for _, p := range limitProblems(section, t.Limits) {
 			rest := strings.TrimPrefix(p, section)
 			if inherited[rest] && !t.ownLimits[problemKey(rest)] {

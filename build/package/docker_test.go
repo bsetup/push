@@ -15,6 +15,9 @@ const (
 	dockerfilePath = "Dockerfile"
 	// imageConfigSource — конфигурация образа по умолчанию.
 	imageConfigSource = "config/docker.toml"
+	// imageTenantSource — tenants.d/default.toml образа: портал default без
+	// ключа, ключ — переменной.
+	imageTenantSource = "config/docker-default.toml"
 )
 
 // dockerfile — инструкции файла без комментариев и пустых строк, в порядке

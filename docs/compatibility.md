@@ -31,11 +31,12 @@ ADR есть у каждого отклонения, в том числе у н�
 сравниваются по обоим префиксам, WebSocket-апгрейд принимается точно на `paths.subws`.
 
 Пути не зашиты — каждый слушатель конфигурируется списком маршрутов (`sub`, `pub`, `rest`) в
-`[[listener]]` (`architecture.md`, §6). Дефолтный конфиг — два слушателя: `sub` на `0.0.0.0:8080`,
-`pub` и `rest` на `127.0.0.1:9010` — доверенный маршрут наружу не открыт (NFR-21). Пресет
-`bitrix-env` разносит маршруты по восьми слушателям с оригинальными портами и путями — как
-`push-server-multi` с `ID_SUB=5` и `ID_PUB=1`, — все на одном адресе, `WS_HOST` оригинала
-(по умолчанию `127.0.0.1`, иной — переменными `BSPUSH_LISTENER_<n>_ADDRESS`, `configuration.md` §4):
+`[[listener]]` (`architecture.md`, §6). Без `[[listener]]` в конфигурации слушателей два: `sub` на
+`0.0.0.0:8080`, `pub` и `rest` на `127.0.0.1:9010` — доверенный маршрут наружу не открыт (NFR-21);
+у пакета — пара на loopback под nginx, `127.0.0.1:8010` и `127.0.0.1:9010`. Образец фрагмента
+`conf.d/bitrix-env.toml` разносит маршруты по восьми слушателям с оригинальными портами и путями —
+как `push-server-multi` с `ID_SUB=5` и `ID_PUB=1`, — все на одном адресе, `WS_HOST` оригинала (по
+умолчанию `127.0.0.1`, иной вписывают в копию фрагмента, `configuration.md` §4):
 
 | Слушатель | Порт | Маршруты | Путь(и) |
 |---|---|---|---|
@@ -43,8 +44,8 @@ ADR есть у каждого отклонения, в том числе у н�
 | pub-0 | `9010` | `pub`, `rest` | `/bitrix/pub/`, `/bitrix/rest/` |
 | pub-1 | `9011` | `pub`, `rest` | `/bitrix/pub/`, `/bitrix/rest/` |
 
-Адреса и пути модуля `pull` на портале не меняются при переходе на этот пресет — меняется только
-процесс за ними.
+Адреса и пути модуля `pull` на портале с этим фрагментом не меняются — меняется только процесс за
+ними.
 
 ### 1.2. Сопоставление пути
 
@@ -425,6 +426,14 @@ Regex на разбор каждого элемента после `strings.Spli
 hex (дефолтный конфиг даёт 128 hex-символов, боевой — 128 случайных `A-Za-z0-9`, которые как hex и
 не декодируются). Алгоритм по умолчанию `sha1`, задаётся конфигом за арендатора.
 
+У оригинала ключ один на процесс — `security.key` его конфига; bitrix-env хранит его как
+`SECURITY_KEY` в `/etc/sysconfig/push-server-multi`. У `bsetup-pushd` ключ — у арендатора
+(`[[tenant]].key`, у таблицы арендаторов — `sign_key`): однопортальной установке это ключ
+арендатора `default` — у пакета в `tenants.d/default.toml`
+([ADR-0073](adr/0073-package-generates-default-tenant-and-starts.md)), у образа переменная
+`BSPUSH_TENANT_DEFAULT_KEY`. Общего ключа в `[security]` нет
+([ADR-0067](adr/0067-explicit-tenants-only.md)); значение то же — `pull.signature_key` портала.
+
 ```go
 mac := hmac.New(sha1.New, []byte(securityKeyString))   // верно
 // hmac.New(sha1.New, mustDecodeHex(securityKeyString)) — НЕВЕРНО, ломает боевой ключ
@@ -503,8 +512,9 @@ NFR-21) — модель доверия не проверяет исходный
 ### 4.4. Арендатор запроса
 
 Арендатор определяется на каждом запросе: по `clientId` из query, иначе по заголовку `Host`, иначе —
-единственный неявный `default`. Источники арендаторов — секция `[[tenant]]` конфига и/или таблица
-БД; если ни один не задан, `default` получает ключ из `[security]`.
+единственный арендатор. Источники арендаторов — секция `[[tenant]]` конфига и/или таблица БД;
+арендаторы только явные, и без единого арендатора сервер не стартует
+([ADR-0067](adr/0067-explicit-tenants-only.md)).
 
 | Код | Когда | Оригинал | `bsetup-pushd` |
 |---|---|---|---|
@@ -513,7 +523,7 @@ NFR-21) — модель доверия не проверяет исходный
 
 > **Отклонение ([ADR-0012](adr/0012-multitenancy.md)).** Код и текст ответа сохранены дословно —
 > смысл переосмыслен: вместо лицензии облака проверяется наличие арендатора. При единственном
-> арендаторе (явно заданном или неявном `default`) оба кода не возникают вовсе — поведение
+> арендаторе — у однопортальной установки это `default` — оба кода не возникают вовсе: поведение
 > однопортальной установки не отличается от установки без мультиарендности.
 
 ## 5. Коды ошибок
@@ -1016,7 +1026,7 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 | GC индекса канала, TTL не замораживается | [ADR-0008](adr/0008-channel-ttl-and-gc.md) |
 | Presence по всем каналам соединения | [ADR-0009](adr/0009-presence-all-channels.md) |
 | Обработка всех `Request` батча, сумма сообщений по батчу, сумма каналов батча не больше произведения пределов | [ADR-0032](adr/0032-channel-limit-per-list.md) |
-| Отказ при пустом ключе подписи | [ADR-0006](adr/0006-require-signing-key.md) |
+| Отказ при пустом ключе подписи и без единого арендатора | [ADR-0006](adr/0006-require-signing-key.md), [ADR-0067](adr/0067-explicit-tenants-only.md) |
 | Закрытие соединения при переполнении буфера писателя | [ADR-0005](adr/0005-slow-client.md) |
 | `SERVER_RESTART` при остановке (тело — см. §10, не зафиксировано побайтово) | [ADR-0007](adr/0007-graceful-shutdown.md) |
 | Припаркованный long-poll отвечает `200` с `SERVER_RESTART` вместо `304` при остановке | [ADR-0007](adr/0007-graceful-shutdown.md), §10 |
@@ -1051,11 +1061,11 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 | 2 | TTL индекса канала не замораживается, протухшее чистит сборщик мусора | [ADR-0008](adr/0008-channel-ttl-and-gc.md) | §9.1 |
 | 3 | Метка присутствия — по всем каналам соединения, не только по первому | [ADR-0009](adr/0009-presence-all-channels.md) | §8.1 |
 | 4 | Обрабатываются все `Request` батча; `4016` — по сумме сообщений батча, `4018` — по списку, как у оригинала, и по сумме каналов батча сверх произведения пределов | [ADR-0032](adr/0032-channel-limit-per-list.md) | §1.4, §5.2, §9.1 |
-| 5 | Пустой ключ подписи — отказ при старте, не случайный ключ в памяти | [ADR-0006](adr/0006-require-signing-key.md) | §3.2 |
+| 5 | Пустой ключ подписи — отказ при старте, не случайный ключ в памяти; ключ — у арендатора, общего ключа процесса нет, и без единого арендатора — тоже отказ при старте | [ADR-0006](adr/0006-require-signing-key.md), [ADR-0067](adr/0067-explicit-tenants-only.md) | §3.2, §4.4 |
 | 6 | Переполнение буфера писателя закрывает соединение (`1013`) | [ADR-0005](adr/0005-slow-client.md) | §8.2 |
 | 7 | Буфер писателя ограничен в байтах (`server.max_buffer_bytes`); окно коалесцирования отдаётся кадром на половине буфера — за окно приходит несколько кадров; переполнение посреди записи обрывает её, и клиент видит `1006` | [ADR-0043](adr/0043-writer-buffer-in-bytes.md) | §8.2 |
 | 8 | `SERVER_RESTART` перед остановкой (тело не зафиксировано побайтово), закрытие WebSocket кодом `1001` | [ADR-0007](adr/0007-graceful-shutdown.md) | §10 |
-| 9 | Остановка укладывается в `shutdown_delay` + `shutdown_timeout`; второй `SIGTERM` завершает процесс сразу; `SIGHUP` не завершает процесс, а пишется в журнал; слушатель `pub` закрывается после паузы; ответа на закрытие WebSocket сервер ждёт не дольше секунды | [ADR-0042](adr/0042-bounded-shutdown-and-signals.md) | §10 |
+| 9 | Остановка укладывается в `shutdown_delay` + `shutdown_timeout`; второй `SIGTERM` завершает процесс сразу; `SIGHUP` не завершает процесс, а перечитывает конфигурацию и применяет арендаторов, живые сессии доживают до переподключения; слушатель `pub` закрывается после паузы; ответа на закрытие WebSocket сервер ждёт не дольше секунды | [ADR-0042](adr/0042-bounded-shutdown-and-signals.md), [ADR-0070](adr/0070-reload-rereads-files-and-tenant-env.md) | §10 |
 | 10 | `token=`/`jsonRpc=true` отклоняются кодом `4001`, вне диапазона `4010`–`4036` | [ADR-0011](adr/0011-reject-protocol-v5.md) | §5.3 |
 | 11 | Мультиарендность без `/register-client/`; `4025`/`4036` переосмыслены под арендатора | [ADR-0012](adr/0012-multitenancy.md) | §1.3, §4.4 |
 | 12 | `cloudMode`, лицензирование и `/systemctl/` не реализованы; `registration` даёт `4014` от любого источника, а не `4015` от доверенного | [ADR-0051](adr/0051-cloud-features-not-implemented.md), [ADR-0012](adr/0012-multitenancy.md), [ADR-0011](adr/0011-reject-protocol-v5.md) | §1.3, §7.3 |
@@ -1092,13 +1102,14 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 Записи, которые внешнего контракта не меняют: воспроизводят оригинал
 ([ADR-0004](adr/0004-unconfirmed-publish.md), [ADR-0017](adr/0017-legacy-text-raw-body.md)),
 заменены ([ADR-0010](adr/0010-request-batch.md) → ADR-0032,
-[ADR-0026](adr/0026-process-scoped-statistics.md) → ADR-0064) или касаются только устройства,
+[ADR-0026](adr/0026-process-scoped-statistics.md) → ADR-0064,
+[ADR-0031](adr/0031-package-does-not-start-the-service.md) → ADR-0073,
+[ADR-0065](adr/0065-signing-key-from-bspush-only.md) → ADR-0067) или касаются только устройства,
 эксплуатации и поставки — [ADR-0003](adr/0003-three-ports-and-modes.md),
 [ADR-0013](adr/0013-protobuf-as-domain-type.md), [ADR-0014](adr/0014-config-format.md),
 [ADR-0019](adr/0019-process-uid.md), [ADR-0024](adr/0024-bus-envelope-format.md),
 [ADR-0025](adr/0025-expiry-in-shared-stores.md),
 [ADR-0029](adr/0029-inspect-through-runtime-ports.md), [ADR-0030](adr/0030-deb-from-staged-tree.md),
-[ADR-0031](adr/0031-package-does-not-start-the-service.md),
 [ADR-0034](adr/0034-schema-version-and-migrations.md),
 [ADR-0035](adr/0035-unreachable-service-at-startup.md),
 [ADR-0036](adr/0036-sql-gc-without-locking-publishers.md),
@@ -1106,4 +1117,8 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 [ADR-0048](adr/0048-one-process-many-listeners.md), [ADR-0053](adr/0053-bus-publishes-batches.md),
 [ADR-0059](adr/0059-commit-script-without-library-retry.md),
 [ADR-0063](adr/0063-body-check-copy-on-go-1-27.md),
-[ADR-0065](adr/0065-signing-key-from-bspush-only.md).
+[ADR-0066](adr/0066-tenant-addressed-by-id.md), [ADR-0068](adr/0068-config-files.md),
+[ADR-0069](adr/0069-key-file.md), [ADR-0071](adr/0071-readiness-without-dependency.md),
+[ADR-0072](adr/0072-sqlite-copy-before-migration.md),
+[ADR-0073](adr/0073-package-generates-default-tenant-and-starts.md),
+[ADR-0074](adr/0074-upgrade-checks-config-before-restart.md).

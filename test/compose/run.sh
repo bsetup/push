@@ -24,7 +24,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 project=${BSPUSH_COMPOSE_PROJECT:-bspush-compose}
 image="bsetup-pushd:$project"
 work=$(mktemp -d)
-export BSPUSH_SECURITY_KEY="compose-probe-key"
+export BSPUSH_TENANT_DEFAULT_KEY="compose-probe-key"
 active=""
 
 cleanup() {
@@ -58,7 +58,7 @@ for port in 8080 9010 9090; do
   fi
 done
 
-sign() { printf '%s' "$1" | openssl dgst -sha1 -hmac "$BSPUSH_SECURITY_KEY" | awk '{print $NF}'; }
+sign() { printf '%s' "$1" | openssl dgst -sha1 -hmac "$BSPUSH_TENANT_DEFAULT_KEY" | awk '{print $NF}'; }
 
 # scenario <имя> <первая строка блока> <канал> — один файл compose целиком.
 scenario() {
@@ -70,8 +70,8 @@ scenario() {
   "${compose[@]}" config --quiet || fail "[$name] docker compose config отверг файл"
   echo "compose: [$name] docker compose config — файл принят"
   # Без ключа файл отказывает сразу, а не поднимает сервер с пустым ключом.
-  if (unset BSPUSH_SECURITY_KEY; "${compose[@]}" config --quiet >/dev/null 2>&1); then
-    fail "[$name] без BSPUSH_SECURITY_KEY файл принимается — ключ обязан быть задан"
+  if (unset BSPUSH_TENANT_DEFAULT_KEY; "${compose[@]}" config --quiet >/dev/null 2>&1); then
+    fail "[$name] без BSPUSH_TENANT_DEFAULT_KEY файл принимается — ключ обязан быть задан"
   fi
 
   active="$project-$name"

@@ -22,7 +22,7 @@ func TestNonCanonicalRoutePathIsRejected(t *testing.T) {
 		`/bitrix\pub/`,
 	} {
 		t.Run(path, func(t *testing.T) {
-			src := "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[paths]\npub='" + path + "'\n"
+			src := oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[paths]\npub='" + path + "'\n"
 
 			_, _, err := Parse([]byte(src), noEnv)
 
@@ -37,7 +37,7 @@ func TestNonCanonicalRoutePathIsRejected(t *testing.T) {
 func TestCanonicalRoutePathIsAccepted(t *testing.T) {
 	for _, path := range []string{"/bitrix/pub/", "/.well-known/pub/", "/bitrix/pub.v2/", "/bitrix/pub"} {
 		t.Run(path, func(t *testing.T) {
-			src := "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[paths]\npub='" + path + "'\n"
+			src := oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[paths]\npub='" + path + "'\n"
 
 			_, _, err := Parse([]byte(src), noEnv)
 

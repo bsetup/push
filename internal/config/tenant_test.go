@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -67,7 +68,7 @@ max_conn_per_channel = 0
 	_, _, err := Parse([]byte(src), noEnv)
 
 	require.Errorf(t, err, "явный ноль лимита арендатора обязан отвергаться")
-	assert.Containsf(t, err.Error(), "tenant[0].limits.max_conn_per_channel = 0",
+	assert.Containsf(t, err.Error(), `арендатор "a": limits.max_conn_per_channel = 0`,
 		"отказ обязан называть ключ арендатора: %v", err)
 }
 
@@ -161,7 +162,7 @@ func TestTenantIDGrammarAndLength(t *testing.T) {
 	for _, bad := range []string{" a", "a b", "a/b", "a:b", "-a", ".a", strings.Repeat("x", 65), strings.Repeat("я", 191)} {
 		_, _, err := Parse(src(bad), noEnv)
 		require.Errorf(t, err, "id %q обязан отвергаться", bad)
-		assert.Containsf(t, err.Error(), "tenant[0]: id = ", "отказ обязан называть арендатора: %v", err)
+		assert.Containsf(t, err.Error(), "арендатор "+strconv.Quote(bad)+": ", "отказ обязан называть арендатора: %v", err)
 	}
 	for _, good := range []string{"a", "portal-a", "portal_b.2", "Портал", strings.Repeat("я", 64)} {
 		_, _, err := Parse(src(good), noEnv)
@@ -175,17 +176,20 @@ func TestTenantIDGrammarAndLength(t *testing.T) {
 // не трогаются — подпись на стороне PHP их учитывает.
 func TestSigningKeyPlaceholdersAreRejected(t *testing.T) {
 	cases := map[string]struct{ src, want string }{
-		"security.key из пробелов": {
-			"[security]\nkey = \" \\t \"\n",
-			"security.key: ключ подписи состоит из одних пробелов",
+		"ключ из пробелов": {
+			"[[tenant]]\nid = \"default\"\nkey = \" \\t \"\n",
+			`арендатор "default": key: ключ подписи состоит из одних пробелов`,
 		},
-		"security.key — плейсхолдер": {"[security]\nkey = \"CHANGE-ME\"\n", "security.key: ключ подписи — плейсхолдер"},
+		"ключ — плейсхолдер": {
+			"[[tenant]]\nid = \"default\"\nkey = \"CHANGE-ME\"\n",
+			`арендатор "default": key: ключ подписи — плейсхолдер`,
+		},
 		"плейсхолдер в нижнем регистре": {
-			"[security]\nkey = \"change-me-please\"\n",
-			"security.key: ключ подписи — плейсхолдер",
+			"[[tenant]]\nid = \"default\"\nkey = \"change-me-please\"\n",
+			`арендатор "default": key: ключ подписи — плейсхолдер`,
 		},
 		"ключ арендатора — плейсхолдер": {"[[tenant]]\nid = \"a\"\nkey = \"CHANGE-ME-portal-a\"\n",
-			`tenant[0] (id = "a"): key: ключ подписи — плейсхолдер`},
+			`арендатор "a": key: ключ подписи — плейсхолдер`},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -196,9 +200,10 @@ func TestSigningKeyPlaceholdersAreRejected(t *testing.T) {
 		})
 	}
 
-	cfg, _, err := Parse([]byte("[store]\ndsn = \"x.db\"\n[security]\nkey = \" k \"\n"), noEnv)
+	cfg, _, err := Parse([]byte("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"default\"\nkey = \" k \"\n"), noEnv)
 	require.NoErrorf(t, err, "ключ с пробелами по краям — всё ещё ключ")
-	assert.Equalf(t, " k ", cfg.Security.Key, "байты ключа переносятся как есть")
+	require.Lenf(t, cfg.TenantList, 1, "арендатор из файла")
+	assert.Equalf(t, " k ", cfg.TenantList[0].Key, "байты ключа переносятся как есть")
 }
 
 // Хотя бы один арендатор обязан быть включён, когда других источников нет:

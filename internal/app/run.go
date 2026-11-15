@@ -29,7 +29,19 @@ import (
 // ожидание SIGTERM/SIGINT или отмены ctx, затем мягкая остановка — рассылка
 // SERVER_RESTART, пауза shutdown_delay, закрытие WebSocket кодом 1001 и
 // ожидание начатых запросов (FR-47, ADR-0007; порядок шагов — в shutdown.go).
-func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Writer) error {
+// SIGHUP перечитывает конфигурацию и применяет арендаторов (FR-57, reload.go).
+// Под systemd о готовности, перечитывании и остановке процесс сообщает в
+// NOTIFY_SOCKET из reload.Environ (NFR-31, notify.go).
+func Run(
+	ctx context.Context,
+	cfg config.Config,
+	warnings []string,
+	stdout io.Writer,
+	reload Reload,
+) error {
+	if reload.Load == nil {
+		return errNoConfigLoader
+	}
 	logger, closeLog, err := newLogger(cfg.Log, stdout)
 	if err != nil {
 		return err
@@ -44,9 +56,10 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	// логгер явно, пишет туда же, куда и корень процесса.
 	slog.SetDefault(logger)
 
-	// SIGHUP перехватывается раньше всего прочего: действие по умолчанию у
-	// него — завершение без мягкой остановки.
-	defer ignoreHangup(logger)()
+	// SIGHUP перехватывается раньше всего прочего, если его ещё не перехватил
+	// serve: действие по умолчанию у него — завершение без мягкой остановки.
+	hangups, releaseHangups := catchHangups(reload, logger)
+	defer releaseHangups()
 
 	for _, w := range warnings {
 		logger.Warn("предупреждение конфигурации", slog.String("warning", w))
@@ -61,31 +74,20 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	// драйвером, то есть с первой же попытки подключения (NFR-16).
 	metrics := stats.NewMetrics()
 
-	// Драйверы собираются до слушателей: конфигурация с недоступным портом
-	// неработоспособна целиком, и занимать под неё сетевые адреса незачем.
-	// Драйверы и база арендаторов закрываются в конце остановки — в её сроке
-	// и до записи «остановка завершена» (shelf); при отказе старта — сразу.
+	// Драйверы и арендаторы собираются до слушателей: конфигурация с
+	// недоступным портом или без арендаторов неработоспособна целиком, и
+	// занимать под неё сетевые адреса незачем. Закрываются они в конце
+	// остановки — в её сроке и до записи «остановка завершена» (shelf); при
+	// отказе старта — сразу.
 	shelf := &shelf{log: logger}
 	defer shelf.closeWithin(cfg.Server.ShutdownTimeout.Duration())
 
+	notify := newNotifier(getenvOf(reload.Environ), logger)
 	deps := driverDeps{Limits: cfg.Limits, Origin: uid, Metrics: metrics, Logger: logger}
-	st, err := build(ctx, "store", storeFactories, cfg.Store, deps)
+	st, bs, pr, tenants, err := openBackends(ctx, cfg, deps, shelf, notify)
 	if err != nil {
 		return err
 	}
-	shelf.put("store", st.Close)
-
-	bs, err := build(ctx, "bus", busFactories, cfg.Bus, deps)
-	if err != nil {
-		return err
-	}
-	shelf.put("bus", bs.Close)
-
-	pr, err := build(ctx, "presence", presenceFactories, cfg.Presence, deps)
-	if err != nil {
-		return err
-	}
-	shelf.put("presence", pr.Close)
 
 	// Реестр соединений собирается здесь, а не внутри ядра: он нужен обоим —
 	// ядру как реестр, записи процесса как источник числа каналов.
@@ -118,15 +120,9 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		BusTimeout:   cfg.Bus.OpTimeout.Duration(),
 	})
 
-	tenants, closeTenants, err := loadTenants(ctx, cfg, readWrite, logger)
-	if err != nil {
-		return err
-	}
-	shelf.put("tenants", func() error { closeTenants(); return nil })
-
 	tr, err := transport.New(transport.Options{
 		Core:            core,
-		Tenants:         tenants,
+		Tenants:         tenants.registry,
 		Paths:           cfg.Paths,
 		TrustedProxies:  cfg.Security.TrustedProxies,
 		Counters:        counters,
@@ -187,24 +183,28 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Фоновые циклы процесса: приём с шины, сборка мусора и — когда арендаторы
-	// приходят из БД — их перезагрузка. Живут своим контекстом, а не
-	// контекстом сигнала: в паузе остановки подписчики ещё подключены, и
-	// конверты остальных инстансов доходят до них так же, как публикации
-	// этого. Останавливает циклы сама остановка — после ожидания
-	// сессий и публикаций.
+	// Фоновые циклы процесса: приём с шины, сборка мусора, перечитывание
+	// арендаторов. Живут своим контекстом, а не контекстом сигнала: в паузе
+	// остановки подписчики ещё подключены, и конверты остальных инстансов
+	// доходят до них так же, как публикации этого. Останавливает циклы сама
+	// остановка — после ожидания сессий и публикаций; SIGHUP с её начала
+	// (ctx.Done) конфигурацию не перечитывает.
 	background, stopBackground := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopBackground()
 
-	workers := startBackground(background, backgroundDeps{
+	workers, startReloading := startBackground(background, backgroundDeps{
 		cfg:      cfg,
 		core:     core,
 		store:    st,
 		process:  process,
-		tenants:  tenants,
 		metrics:  metrics,
 		observer: observer,
 		logger:   logger,
+		tenants:  tenants,
+		reload:   reload,
+		notify:   notify,
+		hangups:  hangups,
+		stopping: ctx.Done(),
 	})
 
 	// Контекст запросов отменяется на остановке — после паузы shutdown_delay:
@@ -229,6 +229,11 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		slog.String("store", cfg.Store.Name),
 		slog.String("bus", cfg.Bus.Name),
 		slog.String("presence", cfg.Presence.Name))
+	// Готовность — когда слушатели обслуживают, и раньше перечитывания:
+	// SIGHUP старта ждал в буфере перехвата и обрабатывается теперь, и его
+	// RELOADING=1 приходит в systemd после первого READY=1 (ADR-0071).
+	notify.ready("")
+	startReloading()
 
 	var cause error
 	select {
@@ -241,6 +246,7 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	// не хочется ждать shutdown_delay + shutdown_timeout, не обязан звать
 	// SIGKILL.
 	stop()
+	notify.stopping()
 
 	stopper{
 		cfg:          cfg.Server,

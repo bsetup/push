@@ -8,10 +8,11 @@ import (
 )
 
 // envName строит имя переменной окружения из пути ключа: BSPUSH_ плюс сегменты
-// пути в верхнем регистре через подчёркивание. Элемент массива таблиц
-// адресуется индексом на месте имени массива (docs/configuration.md §6).
+// пути в верхнем регистре через подчёркивание. Элемент [[listener]]
+// адресуется индексом на месте имени массива, арендатор — своим id
+// (tenantEnvName, docs/configuration.md §6).
 func envName(path ...string) string {
-	return envPrefix + strings.ToUpper(strings.Join(path, "_"))
+	return EnvPrefix + strings.ToUpper(strings.Join(path, "_"))
 }
 
 // binding связывает переменную окружения с присваиванием в конфигурацию.
@@ -109,7 +110,6 @@ func bindings(c *Config) []binding {
 		{envName("paths", "pub"), str(&c.Paths.Pub)},
 		{envName("paths", "rest"), str(&c.Paths.Rest)},
 
-		{envName("security", "key"), str(&c.Security.Key)},
 		{envName("security", "algo"), str(&c.Security.Algo)},
 		{envName("security", "trusted_proxies"), list(&c.Security.TrustedProxies)},
 		{envName("security", "test_key"), str(&c.Security.TestKey)},
@@ -134,10 +134,10 @@ func bindings(c *Config) []binding {
 		bs = append(bs, lb.binding)
 	}
 
-	// Массивы адресуются индексом; добавить элемент через окружение нельзя —
-	// количество слушателей и арендаторов определяет файл (слушатели по
-	// умолчанию к этому моменту уже подставлены), поэтому перебираются только
-	// уже объявленные элементы.
+	// Добавить элемент массива через окружение нельзя — слушателей и
+	// арендаторов определяет файл (слушатели по умолчанию к этому моменту уже
+	// подставлены), поэтому перебираются только уже объявленные элементы:
+	// слушатели по индексу, арендаторы по id (ADR-0066).
 	for i := range c.Listeners {
 		idx := strconv.Itoa(i)
 		l := &c.Listeners[i]
@@ -150,17 +150,7 @@ func bindings(c *Config) []binding {
 	}
 
 	for i := range c.TenantList {
-		idx := strconv.Itoa(i)
-		tn := &c.TenantList[i]
-		bs = append(bs,
-			binding{envName("tenant", idx, "id"), str(&tn.ID)},
-			binding{envName("tenant", idx, "name"), str(&tn.Name)},
-			binding{envName("tenant", idx, "key"), str(&tn.Key)},
-			binding{envName("tenant", idx, "algo"), str(&tn.Algo)},
-			binding{envName("tenant", idx, "hosts"), list(&tn.Hosts)},
-			binding{envName("tenant", idx, "client_id"), str(&tn.ClientID)},
-			binding{envName("tenant", idx, "enabled"), boolean(&tn.Enabled)},
-		)
+		bs = append(bs, tenantBindings(&c.TenantList[i])...)
 	}
 
 	return bs
@@ -177,8 +167,8 @@ func driverBindings(d *Driver, section string) []binding {
 	}
 }
 
-// limitBindings переиспользуется для общих [limits] и для поарендных
-// tenant[].limits — набор ключей у них один и тот же (FR-44).
+// limitBindings переиспользуется для общих [limits] и для лимитов
+// арендатора (tenantLimitBindings) — набор ключей у них один и тот же (FR-44).
 func limitBindings(l *Limits, prefix ...string) []limitBinding {
 	at := func(key string, set func(string) error) limitBinding {
 		return limitBinding{binding{envName(append(append([]string{}, prefix...), key)...), set}, key}
@@ -202,13 +192,17 @@ func limitBindings(l *Limits, prefix ...string) []limitBinding {
 	}
 }
 
-// envPrefix — префикс переменных окружения конфигурации.
-const envPrefix = "BSPUSH_"
+// EnvPrefix — префикс переменных окружения конфигурации. Экспортирован ради
+// снимка окружения, с которым процесс перечитывает конфигурацию (FR-57):
+// снимок берёт ровно те переменные, которые читает загрузка.
+const EnvPrefix = "BSPUSH_"
 
 // unknownEnv возвращает предупреждения о переменных BSPUSH_, которые не
-// соответствуют ни одному ключу итоговой конфигурации: опечатка в имени или
-// индекс слушателя и арендатора, которого в файле нет. Такая переменная не
-// действует, и без предупреждения оператор был бы уверен в обратном.
+// соответствуют ни одному ключу итоговой конфигурации: опечатка в имени,
+// индекс слушателя или id арендатора, которых в конфигурации нет — ни в
+// основном файле, ни во фрагментах, ни в файлах арендаторов, — либо попытка
+// переопределить сам id арендатора. Такая переменная не действует, и без
+// предупреждения оператор был бы уверен в обратном.
 // Отказом это не сделано: переменные окружения юнита и контейнера общие, и
 // чужая переменная с тем же префиксом не делает конфигурацию
 // неработоспособной.
@@ -217,19 +211,30 @@ func unknownEnv(cfg Config, environ []string) []string {
 	for _, b := range bindings(&cfg) {
 		known[b.name] = true
 	}
+	// idVars — BSPUSH_TENANT_<ID>_ID существующих арендаторов: имя верное, но
+	// id окружением не переопределяется, и общая подсказка «id, которого в
+	// конфигурации нет» сбивала бы с толку.
+	idVars := map[string]bool{}
 	for i := range cfg.TenantList {
-		for _, lb := range limitBindings(&cfg.TenantList[i].Limits, "tenant", strconv.Itoa(i), "limits") {
+		t := &cfg.TenantList[i]
+		for _, lb := range tenantLimitBindings(t) {
 			known[lb.name] = true
+		}
+		if envAddressable(t.ID) {
+			idVars[tenantEnvName(t.ID, "id")] = true
 		}
 	}
 
 	var warnings []string
 	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(name, envPrefix) && !known[name] {
+		if strings.HasPrefix(name, EnvPrefix) && !known[name] {
+			why := "опечатка в имени, индекс [[listener]] или id [[tenant]], которых в конфигурации нет (docs/configuration.md §6)"
+			if idVars[name] {
+				why = "id арендатора окружением не переопределяется — по нему переменные и находят арендатора (ADR-0066)"
+			}
 			warnings = append(warnings, fmt.Sprintf(
-				"переменная окружения %s не соответствует ни одному ключу конфигурации и не действует: "+
-					"опечатка в имени или индекс [[listener]]/[[tenant]], которого в файле нет (docs/configuration.md §6)", name))
+				"переменная окружения %s не соответствует ни одному ключу конфигурации и не действует: %s", name, why))
 		}
 	}
 	sort.Strings(warnings)

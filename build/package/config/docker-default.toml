@@ -1,0 +1,10 @@
+# tenants.d/default.toml образа bsetup-pushd — портал контейнера.
+#
+# Ключ подписи — pull.signature_key портала — в образе не хранится: его задаёт
+# переменная BSPUSH_TENANT_DEFAULT_KEY или BSPUSH_TENANT_DEFAULT_KEY_FILE с
+# путём к файлу ключа, например Docker secret /run/secrets/<имя> (ADR-0069).
+# Без них контейнер не стартует (ADR-0006). Больше одного портала —
+# смонтированный каталог tenants.d со своими файлами (docs/deployment.md §3).
+[[tenant]]
+id = "default"
+key = ""

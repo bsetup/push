@@ -3,7 +3,8 @@
 # До исправления: отказ.
 [server]
 mode="cluster"
-[security]
+[[tenant]]
+id="default"
 key="k"
 [store]
 driver="mysql"

@@ -56,6 +56,7 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 	m.PongSkipped()
 	m.ConnectionRefused(LimitAddr)
 	m.RateLimited("sub")
+	m.ConfigReloaded(ReloadRefused)
 	m.HTTPServerFailed(ServerErrorTLSHandshake)
 
 	body := scrape(t, m)
@@ -98,6 +99,8 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 		`bsetup_push_rate_limited_total{class="pub"} 0`,
 		`bsetup_push_http_server_errors_total{kind="tls_handshake"} 1`,
 		`bsetup_push_http_server_errors_total{kind="panic"} 0`,
+		`bsetup_push_config_reloads_total{result="refused"} 1`,
+		`bsetup_push_config_reloads_total{result="applied"} 0`,
 	} {
 		assert.Containsf(t, body, want, "выдача /metrics обязана содержать серию %q, получено:\n%s", want, body)
 	}
@@ -138,6 +141,8 @@ func TestMetricsDeclareKnownLabelsBeforeFirstEvent(t *testing.T) {
 		`bsetup_push_http_server_errors_total{kind="panic"} 0`,
 		`bsetup_push_http_server_errors_total{kind="accept"} 0`,
 		`bsetup_push_http_server_errors_total{kind="other"} 0`,
+		`bsetup_push_config_reloads_total{result="applied"} 0`,
+		`bsetup_push_config_reloads_total{result="refused"} 0`,
 	} {
 		assert.Containsf(t, body, want, "серия %q обязана существовать до первого события, получено:\n%s", want, body)
 	}
