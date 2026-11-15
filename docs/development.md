@@ -763,7 +763,8 @@ Node (`URLSearchParams`, `parseInt`, что разборщик HTTP приним
 
 Всё, что уезжает на целевую машину, лежит в `build/package/` (§3): юнит systemd, основные файлы
 пакета и образа (`config/`), conffile `logrotate/`, `Dockerfile` и каталог `deb/` с исходниками
-пакета, а в корне — `THIRD_PARTY_LICENSES`; образцы `conf.d` и `tenants.d` — в `configs/`. Предметных Go-пакетов поставка не заводит — зато заводит тесты.
+пакета, а в корне — `THIRD_PARTY_LICENSES`; образцы `conf.d` и `tenants.d` — в `configs/`.
+Предметных Go-пакетов поставка не заводит — зато заводит тесты.
 
 **Дерево пакета собирается без dpkg.** `build/package/deb/build.sh` разделён на подкоманды:
 `stage` раскладывает дерево обычными файловыми операциями (`stage.sh`), `deb` запечатывает его

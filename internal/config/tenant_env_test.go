@@ -160,8 +160,8 @@ func TestTenantWithInvalidIDHasNoEnvVariables(t *testing.T) {
 		"переменная негодного id не действует и обязана получить предупреждение: %q", warnings)
 }
 
-// Переменная с id, которого в файле нет, не действует, и Load предупреждает о
-// ней, как об опечатке: окружение арендатора не заводит.
+// Переменная с id, которого в конфигурации нет, не действует, и Load
+// предупреждает о ней, как об опечатке: окружение арендатора не заводит.
 func TestTenantEnvForUnknownIDIsWarned(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	require.NoError(t, os.WriteFile(path, tenantPair("alpha", "beta"), 0o600))
