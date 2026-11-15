@@ -48,7 +48,8 @@ client_id = "c"
 
 	require.Errorf(t, err, "конфигурация с нарушениями арендаторов обязана отвергаться")
 	for _, want := range []string{
-		`арендатор "beta": key: ключ подписи пуст — задайте key в файле или переменную BSPUSH_TENANT_BETA_KEY`,
+		`арендатор "beta": key: ключ подписи пуст — задайте key или key_file в файле или переменную ` +
+			"BSPUSH_TENANT_BETA_KEY либо BSPUSH_TENANT_BETA_KEY_FILE",
 		`арендатор "beta": algo = "md5"`,
 		`арендатор "beta": пустая запись в hosts`,
 		`арендатор "beta": limits.max_payload = 2097152 больше server.max_buffer_bytes = 1048576`,
@@ -93,7 +94,7 @@ func TestTenantWithoutIDIsRefusedWithReason(t *testing.T) {
 			require.Errorf(t, err, "арендатор без id обязан отвергаться")
 			msg := err.Error()
 			assert.Containsf(t, msg, "у арендатора не задан id", "отказ обязан называть причину: %v", msg)
-			assert.Containsf(t, msg, "арендатор без id: key: ключ подписи пуст — задайте key в файле:",
+			assert.Containsf(t, msg, "арендатор без id: key: ключ подписи пуст — задайте key или key_file в файле:",
 				"ключ арендатора без id задаётся только файлом: %v", msg)
 			assert.Containsf(t, msg, "арендатор без id: limits.max_payload = -1", "нарушение лимита: %v", msg)
 			for _, banned := range []string{"BSPUSH_TENANT_", `арендатор ""`, `id = ""`, "tenant[", "дают одно имя переменной"} {

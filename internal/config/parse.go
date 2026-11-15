@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -13,16 +14,17 @@ import (
 // валидатора и ошибку, если конфигурация неработоспособна. Из файловой
 // системы читаются только файлы TLS, названные конфигурацией: нечитаемый
 // сертификат — неработоспособная конфигурация, и узнать об этом обязан уже
-// config (FR-49), а не первый старт serve. Фрагментов include и файлов
-// арендаторов tenants.include Parse не читает и такое содержимое отвергает:
-// их читает LoadFS.
+// config (FR-49), а не первый старт serve. Фрагментов include, файлов
+// арендаторов tenants.include и файлов ключей key_file Parse не читает и
+// такую конфигурацию отвергает: их читает LoadFS.
 //
 // Порядок наложения слоёв (docs/configuration.md §6): умолчания схемы →
-// умолчания пресета режима → значения файла → переменные окружения. Лимиты
-// арендатора собираются последними — из итоговых общих [limits] после
+// умолчания пресета режима → значения файла → переменные окружения; у LoadFS
+// за окружением идёт ещё слой ключей key_file, который Parse отвергает.
+// Лимиты арендатора собираются последними — из итоговых общих [limits] после
 // окружения и собственных ключей арендатора из файла и окружения (FR-44).
 func Parse(src []byte, getenv func(string) (string, bool)) (Config, []string, error) {
-	cfg, warnings, err := assemble(src, getenv, nil)
+	cfg, warnings, err := assemble(src, getenv, nil, nil)
 	if err != nil {
 		return Config{}, warnings, err
 	}
@@ -35,11 +37,13 @@ func Parse(src []byte, getenv func(string) (string, bool)) (Config, []string, er
 // с отказом. Не собирается ничего только при отказе разбора файла — такой отказ
 // помечен типом unassembled. origins[i] — файл i-го [[tenant]] в src:
 // сообщения об арендаторе называют его, поэтому он ставится до окружения и
-// валидации, которые их пишут.
+// валидации, которые их пишут. fsys — файловая система, из которой читаются
+// ключи key_file; nil — у Parse файлов нет.
 func assemble(
 	src []byte,
 	getenv func(string) (string, bool),
 	origins []origin,
+	fsys fs.FS,
 ) (cfg Config, warnings []string, err error) {
 	cfg, own, err := decode(src)
 	if err != nil {
@@ -75,12 +79,15 @@ func assemble(
 	}
 	applyModePreset(&cfg, own.md, getenv)
 
-	problems, envErr := inheritTenantLimits(&cfg, own.limits, getenv)
+	// Ключи key_file читаются после окружения: путь задаёт и переменная
+	// BSPUSH_TENANT_<ID>_KEY_FILE (FR-58).
+	problems := readKeyFiles(&cfg, fsys)
+	inherited, envErr := inheritTenantLimits(&cfg, own.limits, getenv)
 	if envErr != nil {
 		return cfg, nil, envErr
 	}
 
-	warnings, err = cfg.validate(problems)
+	warnings, err = cfg.validate(append(problems, inherited...))
 	return cfg, warnings, err
 }
 

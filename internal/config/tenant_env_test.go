@@ -154,7 +154,7 @@ func TestTenantWithInvalidIDHasNoEnvVariables(t *testing.T) {
 	_, warnings, err := Load(path)
 
 	require.Errorf(t, err, "арендатор с негодным id обязан отвергаться")
-	assert.Containsf(t, err.Error(), `арендатор "-a": key: ключ подписи пуст — задайте key в файле:`,
+	assert.Containsf(t, err.Error(), `арендатор "-a": key: ключ подписи пуст — задайте key или key_file в файле:`,
 		"BSPUSH_TENANT__A_KEY не задаёт ключ арендатору с негодным id: %v", err)
 	assert.Truef(t, hasWarning(warnings, "переменная окружения BSPUSH_TENANT__A_KEY не соответствует"),
 		"переменная негодного id не действует и обязана получить предупреждение: %q", warnings)

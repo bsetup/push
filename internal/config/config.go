@@ -109,10 +109,13 @@ type Tenants struct {
 	ReloadInterval Duration `toml:"reload_interval"`
 }
 
+// Tenant — арендатор [[tenant]]. KeyFile — абсолютный путь к файлу ключа
+// (FR-58, ADR-0069): загрузка кладёт ключ из него в Key, путь остаётся здесь.
 type Tenant struct {
 	ID       string   `toml:"id"`
 	Name     string   `toml:"name"`
 	Key      string   `toml:"key"`
+	KeyFile  string   `toml:"key_file"`
 	Algo     string   `toml:"algo"`
 	Hosts    []string `toml:"hosts"`
 	ClientID string   `toml:"client_id"`

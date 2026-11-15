@@ -188,8 +188,8 @@ func TestTenantFileErrorsNameTheFile(t *testing.T) {
 			"name delimiter ']'"},
 		"неизвестный ключ": {portal("a") + "kye = \"x\"\n", tenantsDir + "a.toml: неизвестные ключи в конфигурации: tenant.kye"},
 		"тип значения":     {"[[tenant]]\nid = \"a\"\nhosts = \"a.example\"\n", tenantsDir + "a.toml: разбор TOML: toml: line 3 (last key \"tenant.hosts\")"},
-		"пустой ключ": {"[[tenant]]\nid = \"a\"\n", ref + ": key: ключ подписи пуст — задайте key в файле или " +
-			"переменную BSPUSH_TENANT_A_KEY"},
+		"пустой ключ": {"[[tenant]]\nid = \"a\"\n", ref + ": key: ключ подписи пуст — задайте key или key_file в " +
+			"файле или переменную BSPUSH_TENANT_A_KEY либо BSPUSH_TENANT_A_KEY_FILE"},
 		"алгоритм":          {portal("a") + "algo = \"md5\"\n", ref + `: algo = "md5"`},
 		"негодный id":       {"[[tenant]]\nid = \"a b\"\nkey = \"" + key32 + "\"\n", `арендатор "a b" (` + tenantsDir + "a.toml): в id допустимы"},
 		"собственный лимит": {portal("a") + "[tenant.limits]\nmax_payload = -1\n", ref + ": limits.max_payload = -1"},

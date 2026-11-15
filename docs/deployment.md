@@ -752,7 +752,9 @@ docker run -d --name bsetup-pushd \
 Ключ подписи — переменной `BSPUSH_TENANT_DEFAULT_KEY` из окружения того, кто запускает (`-e` без
 значения берёт её оттуда): в конфигурации образа у единственного арендатора `default` ключ пуст, и
 без ключа процесс откажет при старте ([ADR-0006](adr/0006-require-signing-key.md)). Значение,
-вписанное прямо в команду, оседает в истории шелла и в `docker inspect`.
+вписанное прямо в команду, оседает в истории шелла и в `docker inspect`. Ключ, которого не должно
+быть ни в окружении контейнера, ни в `docker inspect`, задаёт файл — Docker secret и переменная
+`BSPUSH_TENANT_DEFAULT_KEY_FILE` (§3.5).
 
 Свой конфиг монтируется на место конфигурации образа, только для чтения:
 `-v /etc/bsetup-pushd/config.toml:/etc/bsetup-pushd/config.toml:ro`. Адреса слушателей в нём
@@ -867,6 +869,60 @@ volumes:
 извлекаются из этого раздела по первой строке, `docker compose config` их принимает, `up` поднимает,
 `/healthz` отвечает, а публикация на `127.0.0.1:9010` доходит до подписчика на `8080` — и из истории,
 и живьём.
+
+### 3.5. Ключ подписи из Docker secrets
+
+Значение `BSPUSH_TENANT_DEFAULT_KEY` видно каждому, кто может выполнить `docker inspect`, и лежит в
+`.env` рядом с файлом compose. Ключ, которого там быть не должно, отдают Docker secret: секрет
+монтируется в контейнер файлом `/run/secrets/<имя>`, а переменная `BSPUSH_TENANT_DEFAULT_KEY_FILE`
+называет арендатору `default` этот файл вместо ключа — в `docker inspect` виден только путь
+(`tenant[].key_file`, [configuration.md](configuration.md) §5, [ADR-0069](adr/0069-key-file.md)).
+Секции `build` в файле нет: образ `bsetup-pushd:local` собирают заранее (`make package/docker`) или
+берут из реестра, подставив его имя в `image`.
+
+```yaml
+# compose.yaml: standalone, ключ подписи — Docker secret
+services:
+  push:
+    image: bsetup-pushd:local
+    ports:
+      - "8080:8080"
+      - "127.0.0.1:9010:9010"
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - push-data:/var/lib/bsetup-pushd
+    secrets:
+      - push-key
+    environment:
+      BSPUSH_TENANT_DEFAULT_KEY_FILE: /run/secrets/push-key
+      GOMEMLIMIT: 900MiB
+    mem_limit: 1g
+    stop_grace_period: 45s
+    restart: unless-stopped
+secrets:
+  push-key:
+    file: ./push-key.txt   # pull.signature_key портала одной строкой
+volumes:
+  push-data:
+```
+
+- **Файл ключа** — ключ портала одной строкой. Один концевой перевод строки (`\n` или `\r\n`)
+  срезается; вторая строка или `\r` — отказ при старте; остальные байты — ключ как есть: пробелы по
+  краям не обрезаются. Путь в переменной — только абсолютный.
+- **Права.** Compose без swarm монтирует файл секрета как есть, с владельцем и правами хоста, а
+  процесс образа работает от uid 65532 и обязан файл прочитать:
+  `sudo chown 65532 push-key.txt && sudo chmod 0400 push-key.txt`. Совет верен для Docker без
+  `userns-remap` и не в режиме rootless: с переназначением пользователей uid 65532 контейнера — другой
+  uid на хосте, и владельцем файла ставят его. Поля `uid`, `gid` и `mode` длинной записи секрета
+  compose вне swarm не применяет — права задаёт только сам файл. Нечитаемый файл — отказ при старте
+  `арендатор "default": key_file = "/run/secrets/push-key": файл не читается: permission denied`;
+  отказ называет путь и причину, но не содержимое файла. В swarm секрет создают
+  `docker secret create` и объявляют `external: true`; читать его процессу swarm даёт по умолчанию.
+- **Одно из двух.** `BSPUSH_TENANT_DEFAULT_KEY` вместе с `BSPUSH_TENANT_DEFAULT_KEY_FILE` — отказ
+  при старте, а не выбор одной из них: у арендатора `default` конфигурации образа ключ пуст, и ключ
+  задаёт ровно одна переменная.
+- **Арендатор не `default`** — переменная `BSPUSH_TENANT_<ID>_KEY_FILE` по его `id` (§3.4); файл
+  арендатора на смонтированном конфиге может назвать файл ключа и сам — `key_file` в `[[tenant]]`.
 
 ## 4. Пакеты DEB для Debian 12 и 13
 

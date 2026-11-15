@@ -9,7 +9,8 @@
 #
 # Ключ подписи портала — переменной BSPUSH_TENANT_DEFAULT_KEY, ключ
 # единственного арендатора default: пустой — сервер не стартует (ADR-0006,
-# ADR-0067).
+# ADR-0067). Ключ из Docker secret — переменной
+# BSPUSH_TENANT_DEFAULT_KEY_FILE=/run/secrets/<имя> (ADR-0069).
 
 [[listener]]
 address = "0.0.0.0:8080"

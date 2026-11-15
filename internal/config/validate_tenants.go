@@ -158,17 +158,24 @@ func (c Config) checkTenants(add reporter) {
 		} else if err := CheckTenantID(t.ID); err != nil {
 			add("%s: %v (FR-43)", ref, err)
 		}
-		if t.Key == "" {
+		switch {
+		case t.KeyFile != "":
+			// Ключ из файла проверил слой key_file (readKeyFiles): его отказ
+			// называет файл, а не key, которого в конфигурации нет.
+		case t.Key == "":
 			// Пресеты ключей арендаторов не хранят вовсе — их задаёт
-			// окружение (ADR-0006), и отказ называет переменную. Арендатору
-			// без годного id переменной нет — остаётся файл.
-			where := "задайте key в файле"
+			// окружение (ADR-0006), и отказ называет переменные ключа и
+			// файла ключа (ADR-0069). Арендатору без годного id переменных
+			// нет — остаётся файл.
+			where := "задайте key или key_file в файле"
 			if envAddressable(t.ID) {
-				where += " или переменную " + tenantEnvName(t.ID, "key")
+				where += " или переменную " + tenantEnvName(t.ID, "key") + " либо " + tenantEnvName(t.ID, "key_file")
 			}
 			add("%s: key: ключ подписи пуст — %s: без ключа арендатор не сможет проверить ни одной подписи", ref, where)
-		} else if err := CheckSigningKey(t.Key); err != nil {
-			add("%s: key: %v — арендатор не сможет проверить ни одной подписи", ref, err)
+		default:
+			if err := CheckSigningKey(t.Key); err != nil {
+				add("%s: key: %v — арендатор не сможет проверить ни одной подписи", ref, err)
+			}
 		}
 		if t.Algo != "" && !oneOf(t.Algo, SignAlgos) {
 			add("%s: algo = %q — допустимы %s", ref, t.Algo, strings.Join(SignAlgos, ", "))

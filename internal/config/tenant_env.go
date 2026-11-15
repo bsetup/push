@@ -40,6 +40,7 @@ func tenantBindings(t *Tenant) []binding {
 	return []binding{
 		at("name", str(&t.Name)),
 		at("key", str(&t.Key)),
+		at("key_file", str(&t.KeyFile)),
 		at("algo", str(&t.Algo)),
 		at("hosts", list(&t.Hosts)),
 		at("client_id", str(&t.ClientID)),

@@ -421,7 +421,8 @@ func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
 func TestShippedTemplatePresetsRefuseToStartWithoutKey(t *testing.T) {
 	for name, missing := range map[string]string{
 		"standalone": defaultKeyMissing, "single": defaultKeyMissing, "bitrix-env": defaultKeyMissing,
-		"cluster": `арендатор "portal-a": key: ключ подписи пуст — задайте key в файле или переменную BSPUSH_TENANT_PORTAL_A_KEY`,
+		"cluster": `арендатор "portal-a": key: ключ подписи пуст — задайте key или key_file в файле или переменную ` +
+			"BSPUSH_TENANT_PORTAL_A_KEY либо BSPUSH_TENANT_PORTAL_A_KEY_FILE",
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := Parse(mustRead(t, "../../configs/"+name+".toml"), noEnv)
@@ -435,8 +436,8 @@ func TestShippedTemplatePresetsRefuseToStartWithoutKey(t *testing.T) {
 
 // defaultKeyMissing — отказ пресета с единственным арендатором default без
 // ключа: ключ задаёт оператор переменной (ADR-0066, ADR-0067).
-const defaultKeyMissing = `арендатор "default": key: ключ подписи пуст — задайте key в файле или переменную ` +
-	"BSPUSH_TENANT_DEFAULT_KEY"
+const defaultKeyMissing = `арендатор "default": key: ключ подписи пуст — задайте key или key_file в файле или ` +
+	"переменную BSPUSH_TENANT_DEFAULT_KEY либо BSPUSH_TENANT_DEFAULT_KEY_FILE"
 
 func mustRead(t *testing.T, path string) []byte {
 	t.Helper()

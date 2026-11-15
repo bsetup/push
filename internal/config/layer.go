@@ -32,7 +32,8 @@ func Load(file string) (Config, []string, error) {
 
 // LoadFS — Load над файловой системой fsys: name и шаблоны include и
 // tenants.include — пути fsys, шаблон с «/» в начале отсчитывается от её
-// корня. getenv — доступ к окружению, environ — его перечень: по нему
+// корня; от него же — абсолютный путь key_file арендатора (FR-58).
+// getenv — доступ к окружению, environ — его перечень: по нему
 // приходят предупреждения о переменных BSPUSH_, которые не соответствуют ни
 // одному ключу, — опечатка в имени переменной иначе молча не действовала бы.
 // Они приходят и вместе с отказом: ключ арендатора под опечаткой даёт отказ
@@ -78,7 +79,7 @@ func (l loader) load(name string, getenv func(string) (string, bool), environ []
 	if err != nil {
 		return Config{}, read.warnings, err
 	}
-	cfg, more, err := assemble(read.src, getenv, read.origins)
+	cfg, more, err := assemble(read.src, getenv, read.origins, l.fsys)
 	warnings := slices.Concat(read.warnings, more)
 	var broken *unassembled
 	if !errors.As(err, &broken) {
