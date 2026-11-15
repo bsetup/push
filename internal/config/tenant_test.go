@@ -176,14 +176,17 @@ func TestTenantIDGrammarAndLength(t *testing.T) {
 // не трогаются — подпись на стороне PHP их учитывает.
 func TestSigningKeyPlaceholdersAreRejected(t *testing.T) {
 	cases := map[string]struct{ src, want string }{
-		"security.key из пробелов": {
-			"[security]\nkey = \" \\t \"\n",
-			"security.key: ключ подписи состоит из одних пробелов",
+		"ключ из пробелов": {
+			"[[tenant]]\nid = \"default\"\nkey = \" \\t \"\n",
+			`арендатор "default": key: ключ подписи состоит из одних пробелов`,
 		},
-		"security.key — плейсхолдер": {"[security]\nkey = \"CHANGE-ME\"\n", "security.key: ключ подписи — плейсхолдер"},
+		"ключ — плейсхолдер": {
+			"[[tenant]]\nid = \"default\"\nkey = \"CHANGE-ME\"\n",
+			`арендатор "default": key: ключ подписи — плейсхолдер`,
+		},
 		"плейсхолдер в нижнем регистре": {
-			"[security]\nkey = \"change-me-please\"\n",
-			"security.key: ключ подписи — плейсхолдер",
+			"[[tenant]]\nid = \"default\"\nkey = \"change-me-please\"\n",
+			`арендатор "default": key: ключ подписи — плейсхолдер`,
 		},
 		"ключ арендатора — плейсхолдер": {"[[tenant]]\nid = \"a\"\nkey = \"CHANGE-ME-portal-a\"\n",
 			`арендатор "a": key: ключ подписи — плейсхолдер`},
@@ -197,9 +200,10 @@ func TestSigningKeyPlaceholdersAreRejected(t *testing.T) {
 		})
 	}
 
-	cfg, _, err := Parse([]byte("[store]\ndsn = \"x.db\"\n[security]\nkey = \" k \"\n"), noEnv)
+	cfg, _, err := Parse([]byte("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"default\"\nkey = \" k \"\n"), noEnv)
 	require.NoErrorf(t, err, "ключ с пробелами по краям — всё ещё ключ")
-	assert.Equalf(t, " k ", cfg.Security.Key, "байты ключа переносятся как есть")
+	require.Lenf(t, cfg.TenantList, 1, "арендатор из файла")
+	assert.Equalf(t, " k ", cfg.TenantList[0].Key, "байты ключа переносятся как есть")
 }
 
 // Хотя бы один арендатор обязан быть включён, когда других источников нет:

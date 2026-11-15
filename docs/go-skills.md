@@ -372,7 +372,7 @@ redirect (исходящих HTTP нет), загрузки файлов и zip-
   копирование вектора. Строка табличного теста остаётся одной строкой.
 - «Экспортировать минимум» → наборы остаются экспортированными и без внешних пользователей: коды
   `protocol.Code*` (таблица контракта), sentinel `push.Err*`, перечни `config` из
-  [configuration.md], `config.RedactDSN`, `hub.ReasonRemoved`, `tenant.DefaultID`.
+  [configuration.md], `config.RedactDSN`, `hub.ReasonRemoved`.
 
 **Не применимо:** параллельные субагенты обзора стиля, ссылки на скиллы вне этого набора.
 

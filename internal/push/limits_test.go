@@ -125,7 +125,7 @@ func TestLimitsComeFromTenant(t *testing.T) {
 	tight := testLimits()
 	tight.MaxMessagesPerRequest = 1
 	reg := tenant.NewRegistry(
-		tenant.Default{Key: testKey, Algo: "sha1", Limits: testLimits()},
+		tenant.Default{Algo: "sha1"},
 		tenant.NewConfigSource([]config.Tenant{
 			{ID: "portal-tight", Key: testKey, Enabled: true, Limits: tight},
 		}),

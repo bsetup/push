@@ -1,7 +1,8 @@
 # Враждебная конфигурация: tenants.reload_interval = 0 при source = sql.
 # Ожидание: отказ: reload_interval > 0.
 # До исправления: config принят, serve паникует в time.NewTicker.
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 dsn = "x.db"

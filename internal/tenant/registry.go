@@ -13,17 +13,12 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// DefaultID — идентификатор неявного арендатора, создаваемого при пустом
-// списке (FR-42).
-const DefaultID = "default"
-
-// Default — параметры неявного арендатора: ключ и алгоритм из [security],
-// общие [limits]. Algo служит и запасным алгоритмом для арендаторов без
-// собственного.
+// Default — общие параметры арендаторов из [security]. Ключа подписи среди
+// них нет: он у каждого арендатора свой, и арендаторы только явные
+// (ADR-0067).
 type Default struct {
-	Key    Secret
-	Algo   string
-	Limits config.Limits
+	// Algo — алгоритм арендатора без собственного.
+	Algo string
 
 	// TestKey — диагностический ключ (FR-53). Общий для всех арендаторов, а не
 	// свой у каждого: им подписывают нагрузочный стенд, и к порталу он
@@ -60,20 +55,18 @@ func NewRegistry(def Default, sources ...Source) *Registry {
 }
 
 // FromConfig собирает реестр из разобранной конфигурации: [[tenant]] как
-// источник, [security] и [limits] — как параметры неявного default.
+// источник, [security] — как общие параметры арендаторов.
 func FromConfig(cfg config.Config) *Registry {
 	return NewRegistry(DefaultFromConfig(cfg), NewConfigSource(cfg.TenantList))
 }
 
-// DefaultFromConfig — параметры неявного арендатора из конфигурации. Отдельно
+// DefaultFromConfig — общие параметры арендаторов из конфигурации. Отдельно
 // от FromConfig потому, что источников у реестра бывает и не один: при
-// tenants.source ∈ {sql, both} набор собирает DI-корень, а умолчание обязано
-// остаться тем же самым.
+// tenants.source ∈ {sql, both} набор собирает DI-корень, а общие параметры
+// обязаны остаться теми же самыми.
 func DefaultFromConfig(cfg config.Config) Default {
 	return Default{
-		Key:     Secret(cfg.Security.Key),
 		Algo:    cfg.Security.Algo,
-		Limits:  cfg.Limits,
 		TestKey: Secret(cfg.Security.TestKey),
 	}
 }
@@ -83,6 +76,8 @@ func DefaultFromConfig(cfg config.Config) Default {
 // валидатор конфига (docs/configuration.md §7) — правила id и ключа берутся из
 // него же, — но применяются к союзу всех источников: конфиг и БД по
 // отдельности могут быть корректны и всё равно конфликтовать между собой.
+// Пустой союз — тоже отказ (ADR-0067): без арендатора нет ни одного ключа
+// подписи, и снимок, отвечающий отказом на каждый запрос, хуже действующего.
 //
 // Параллельные вызовы безопасны (снимок подменяется атомарно), но порядок
 // между ними не определён: действующим остаётся снимок того, кто закончил
@@ -98,12 +93,7 @@ func (r *Registry) Reload(ctx context.Context) error {
 	}
 
 	if len(loaded) == 0 {
-		if r.def.Key.Empty() {
-			return errors.New(
-				"не задан ни один арендатор, а ключ [security] пуст: работоспособной конфигурации без ключа подписи не бывает (ADR-0006, NFR-18)",
-			)
-		}
-		loaded = []Tenant{{ID: DefaultID, Key: r.def.Key, Algo: r.def.Algo, Enabled: true, Limits: r.def.Limits}}
+		return errNoTenants
 	}
 
 	snap, err := r.build(loaded)
@@ -113,6 +103,13 @@ func (r *Registry) Reload(ctx context.Context) error {
 	r.snap.Store(snap)
 	return nil
 }
+
+// errNoTenants — ни один источник не дал арендатора. Выход назван по
+// источникам: при tenants.source = "sql" арендаторы файла не читаются, и
+// совет объявить [[tenant]] там увёл бы не туда.
+var errNoTenants = errors.New("ни один источник не дал арендатора: добавьте строку в таблицу tenants, а при " +
+	"tenants.source = \"config\" или \"both\" — [[tenant]] в конфигурацию; без арендатора нет ключа подписи " +
+	"(NFR-18, ADR-0067)")
 
 // build проверяет союз арендаторов и строит каждому Verifier. Идентификаторы
 // арендаторов, clientId и хосты в ошибках допустимы — секретом является

@@ -68,8 +68,8 @@ bsetup-pushd установлен, но не запущен.
 Сервер не стартует без ключа подписи портала. Задайте его одним из двух
 способов и включите сервис:
 
-  1) security.key в /etc/bsetup-pushd/config.toml
-  2) BSPUSH_SECURITY_KEY в /etc/default/bsetup-pushd
+  1) key арендатора default в /etc/bsetup-pushd/config.toml
+  2) BSPUSH_TENANT_DEFAULT_KEY в /etc/default/bsetup-pushd
 
   проверка без запуска — с окружением и пользователем юнита:
     systemd-run --pipe --wait --quiet -p User=bsetup-pushd \

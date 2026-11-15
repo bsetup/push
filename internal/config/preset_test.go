@@ -31,7 +31,7 @@ func TestModePresetFillsDriversWhenNotSet(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.mode, func(t *testing.T) {
-			src := "[server]\nmode = \"" + c.mode + "\"\n[security]\nkey = \"k\"\n" + c.extra
+			src := "[server]\nmode = \"" + c.mode + "\"\n" + oneTenant + c.extra
 
 			cfg, _, err := Parse([]byte(src), noEnv)
 			require.NoErrorf(t, err, "конфиг режима %s обязан разбираться", c.mode)
@@ -49,7 +49,8 @@ func TestExplicitDriverBeatsModePreset(t *testing.T) {
 	src := `
 [server]
 mode = "single"
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "memory"
@@ -73,8 +74,10 @@ func TestFileValuesOverrideSchemaDefaults(t *testing.T) {
 mode = "standalone"
 read_header_timeout = "9s"
 max_header_bytes = 4096
-[security]
+[[tenant]]
+id = "default"
 key = "k"
+[security]
 algo = "sha256"
 [paths]
 sub = "/x/sub/"
@@ -106,7 +109,7 @@ format = "text"
 // строкой: молча проигнорированный ключ — это настройка, которая не работает,
 // а оператор уверен в обратном.
 func TestUnknownKeyIsRejected(t *testing.T) {
-	src := "[server]\nmode = \"standalone\"\nmodee = \"typo\"\n[security]\nkey = \"k\"\n[store]\ndsn = \"/tmp/s.db\"\n"
+	src := "[server]\nmode = \"standalone\"\nmodee = \"typo\"\n" + oneTenant + "[store]\ndsn = \"/tmp/s.db\"\n"
 
 	_, _, err := Parse([]byte(src), noEnv)
 
@@ -134,7 +137,7 @@ func TestBrokenTOMLIsRejected(t *testing.T) {
 // оригинала, по умолчанию 127.0.0.1, и браузер приходит к ним через nginx;
 // внутренний адрес задаёт оператор переменными окружения.
 func TestShippedConfigurationsKeepTrustedRoutesOnLoopback(t *testing.T) {
-	sources := map[string][]byte{"умолчание без [[listener]]": nil}
+	sources := map[string][]byte{"умолчание без [[listener]]": []byte(defaultTenant(""))}
 	for _, name := range []string{"standalone", "single", "bitrix-env"} {
 		src, err := os.ReadFile(filepath.Join("..", "..", "configs", name+".toml"))
 		require.NoErrorf(t, err, "пресет %s обязан читаться", name)
@@ -150,7 +153,7 @@ func TestShippedConfigurationsKeepTrustedRoutesOnLoopback(t *testing.T) {
 
 	for name, src := range sources {
 		t.Run(name, func(t *testing.T) {
-			cfg, _, err := Parse(src, env("BSPUSH_SECURITY_KEY", "k", "BSPUSH_STORE_DSN", "/tmp/s.db"))
+			cfg, _, err := Parse(src, env("BSPUSH_TENANT_DEFAULT_KEY", "k", "BSPUSH_STORE_DSN", "/tmp/s.db"))
 			require.NoErrorf(t, err, "конфигурация %s обязана разбираться", name)
 
 			var outward bool
@@ -195,7 +198,7 @@ func TestShippedPresetsWarnAboutWideTrustedProxyNetworks(t *testing.T) {
 		require.NoErrorf(t, err, "пресет %s", path)
 		cfg, _, err := Parse(
 			src,
-			env("BSPUSH_SECURITY_KEY", key32, "BSPUSH_TENANT_PORTAL_A_KEY", key32, "BSPUSH_TENANT_PORTAL_B_KEY", key32,
+			env("BSPUSH_TENANT_DEFAULT_KEY", key32, "BSPUSH_TENANT_PORTAL_A_KEY", key32, "BSPUSH_TENANT_PORTAL_B_KEY", key32,
 				"BSPUSH_LISTENER_0_TLS_CERT_FILE", "", "BSPUSH_LISTENER_0_TLS_KEY_FILE", ""),
 		)
 		require.NoErrorf(t, err, "пресет %s разбирается", path)

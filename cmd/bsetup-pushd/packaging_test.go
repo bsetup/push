@@ -36,7 +36,7 @@ func unitCommand(t *testing.T, key string) []string {
 // конфигурацию до запуска (FR-49), и опечатка в подкоманде или флаге
 // превратила бы предполётную проверку в отказ юнита на ровном месте.
 func TestUnitPreflightIsARealSubcommand(t *testing.T) {
-	t.Setenv("BSPUSH_SECURITY_KEY", "тестовый-ключ")
+	t.Setenv("BSPUSH_TENANT_DEFAULT_KEY", "тестовый-ключ")
 
 	args := unitCommand(t, "ExecStartPre")
 	require.Greaterf(t, len(args), 1, "ExecStartPre обязан содержать подкоманду, а не только путь к бинарю")
@@ -54,16 +54,20 @@ func TestUnitPreflightIsARealSubcommand(t *testing.T) {
 		"ExecStartPre обязан именно проверять конфигурацию, вывод: %q", out.String())
 }
 
-// ADR-0006 и ADR-0031: пакет ставит конфиг с пустым security.key и намеренно
-// не запускает сервис. Обещание postinst — «сервер не стартует без ключа» —
-// обязано быть правдой, иначе инструкция вводит в заблуждение.
+// ADR-0006 и ADR-0031: пакет ставит конфиг с арендатором default без ключа и
+// намеренно не запускает сервис. Обещание postinst — «сервер не стартует без
+// ключа» — обязано быть правдой, иначе инструкция вводит в заблуждение. Отказ
+// называет арендатора и переменную, которой ключ задают.
 func TestPackagedConfigRefusesUntilSigningKeyIsSet(t *testing.T) {
+	isolateEnvironment(t)
 	shipped := filepath.Join("..", "..", "build", "package", "config", "config.toml")
 
 	var out, errOut bytes.Buffer
 	code := run([]string{"config", "-config", shipped}, &out, &errOut)
 
 	require.NotZerof(t, code, "конфиг пакета без ключа обязан отвергаться, вывод: %q", out.String())
-	assert.Containsf(t, errOut.String(), "key",
+	assert.Containsf(t, errOut.String(), `арендатор "default": key: ключ подписи пуст`,
 		"отказ обязан назвать ключ подписи причиной, вышло: %q", errOut.String())
+	assert.Containsf(t, errOut.String(), "BSPUSH_TENANT_DEFAULT_KEY",
+		"отказ обязан назвать переменную ключа, вышло: %q", errOut.String())
 }

@@ -49,7 +49,8 @@ const signalConfig = `
 mode = "standalone"
 shutdown_delay = "30s"
 shutdown_timeout = "30s"
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "memory"

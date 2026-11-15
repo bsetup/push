@@ -14,7 +14,7 @@
 # 127.0.0.1:9090, как в пресетах.
 
 E2E_RUNNER=${E2E_RUNNER:?имя контейнера-раннера}
-E2E_KEY=${E2E_KEY:?ключ подписи security.key}
+E2E_KEY=${E2E_KEY:?ключ подписи арендатора — key в [[tenant]]}
 E2E_CHANNEL=${E2E_CHANNEL:-0123456789abcdef0123456789abcdef}
 E2E_SIGNATURE=$(printf %s "$E2E_CHANNEL" | openssl dgst -sha1 -hmac "$E2E_KEY" | sed 's/^.* //')
 

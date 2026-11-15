@@ -19,11 +19,11 @@
 # заготовлены строки). Порядок слушателей ниже — часть этого контракта:
 # 0–5 — sub 8010–8015, 6–7 — pub 9010–9011.
 #
-# Ключ подписи в файле не хранится: его задаёт переменная окружения
-# BSPUSH_SECURITY_KEY в /etc/default/bsetup-pushd — значение SECURITY_KEY из
-# /etc/sysconfig/push-server-multi, оно же pull.value.signature_key из
-# .settings.php (см. docs/configuration.md, §8). Этого достаточно для
-# единственного неявного арендатора `default`.
+# Портал один — арендатор `default` ниже, после [security]. Его ключ подписи
+# в файле не хранится: его задаёт переменная окружения
+# BSPUSH_TENANT_DEFAULT_KEY в /etc/default/bsetup-pushd — значение
+# SECURITY_KEY из /etc/sysconfig/push-server-multi, оно же
+# pull.value.signature_key из .settings.php (см. docs/configuration.md, §8).
 #
 # Запуск: bsetup-pushd serve -config bitrix-env.toml
 
@@ -77,10 +77,13 @@ pub   = "/bitrix/pub/"
 rest  = "/bitrix/rest/"
 
 [security]
-key = "" # см. BSPUSH_SECURITY_KEY выше — конфигурация без него не стартует
 algo = "sha1"
 trusted_proxies = ["127.0.0.1/32"]
 test_key = ""
+
+[[tenant]]
+id = "default"
+key = "" # см. BSPUSH_TENANT_DEFAULT_KEY выше — конфигурация без него не стартует
 
 [store]
 driver = "sqlite"

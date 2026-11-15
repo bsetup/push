@@ -8,6 +8,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// oneTenant — единственный арендатор с коротким ключом: арендаторы только
+// явные (ADR-0067), и конфигурация без [[tenant]] отвергается. Таблица TOML
+// идёт первой или перед заголовком другой таблицы: ключи после неё достались
+// бы арендатору.
+const oneTenant = "[[tenant]]\nid = \"default\"\nkey = \"k\"\n"
+
+// defaultTenant — единственный арендатор default с ключом key: для случаев,
+// где ключ имеет значение — его длина (ADR-0060) или пустота, которую
+// заполняет BSPUSH_TENANT_DEFAULT_KEY.
+func defaultTenant(key string) string {
+	return "[[tenant]]\nid = \"default\"\nkey = \"" + key + "\"\n"
+}
+
 // noEnv — окружение без единой переменной.
 func noEnv(string) (string, bool) { return "", false }
 
@@ -23,14 +36,15 @@ func env(pairs ...string) func(string) (string, bool) {
 	}
 }
 
-// Пустой файл обязан давать рабочую конфигурацию: умолчания задокументированы
-// в docs/configuration.md §5 и являются частью контракта, а не деталью
-// реализации — по ним написаны пресеты и на них ссылается FR-33.
-func TestParseEmptyFileYieldsDocumentedDefaults(t *testing.T) {
-	// Ключ подписи задаётся окружением, а не файлом: конфигурация без ключа
-	// отклоняется намеренно (ADR-0006), и проверять здесь надо умолчания
-	// остальных ключей, а не это правило.
-	cfg, _, err := Parse(nil, env("BSPUSH_SECURITY_KEY", "k", "BSPUSH_STORE_DSN", "/tmp/s.db"))
+// Файл, в котором нет ничего, кроме арендатора, обязан давать рабочую
+// конфигурацию: умолчания задокументированы в docs/configuration.md §5 и
+// являются частью контракта, а не деталью реализации — по ним написаны
+// пресеты и на них ссылается FR-33.
+func TestParseTenantOnlyFileYieldsDocumentedDefaults(t *testing.T) {
+	// Арендатор — единственное, без чего конфигурации нет (ADR-0067), а его
+	// ключ задаётся окружением: проверять здесь надо умолчания остальных
+	// ключей, а не это правило.
+	cfg, _, err := Parse([]byte(defaultTenant("")), env("BSPUSH_TENANT_DEFAULT_KEY", "k", "BSPUSH_STORE_DSN", "/tmp/s.db"))
 	require.NoErrorf(t, err, "конфиг без единого ключа, кроме обязательных, обязан разбираться без ошибки")
 
 	assert.Equalf(t, "standalone", cfg.Server.Mode, "режим по умолчанию")
@@ -84,7 +98,7 @@ func TestParseEmptyFileYieldsDocumentedDefaults(t *testing.T) {
 // подписка наружу и доверенные маршруты на loopback (docs/configuration.md §5,
 // раздел [[listener]]).
 func TestParseWithoutListenersAddsDefaultPair(t *testing.T) {
-	cfg, _, err := Parse(nil, env("BSPUSH_SECURITY_KEY", "k", "BSPUSH_STORE_DSN", "/tmp/s.db"))
+	cfg, _, err := Parse([]byte(defaultTenant("")), env("BSPUSH_TENANT_DEFAULT_KEY", "k", "BSPUSH_STORE_DSN", "/tmp/s.db"))
 	require.NoError(t, err)
 
 	require.Lenf(t, cfg.Listeners, 2, "должны подставиться два слушателя по умолчанию: %+v", cfg.Listeners)

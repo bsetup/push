@@ -28,7 +28,8 @@ func inspectConfig(t *testing.T, src string) config.Config {
 func TestInspectRejectsRequestWithoutTarget(t *testing.T) {
 	var out bytes.Buffer
 	cfg := inspectConfig(t, `
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "memory"
@@ -44,7 +45,8 @@ driver = "memory"
 // курсор без истории и история без канала — это вопросы ни о чём.
 func TestInspectRejectsIncompleteFlagCombinations(t *testing.T) {
 	cfg := inspectConfig(t, `
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "memory"
@@ -163,7 +165,8 @@ func TestInspectReadsChannelOfDatabaseTenant(t *testing.T) {
 	cfg := inspectConfig(t, fmt.Sprintf(`
 [server]
 mode = "standalone"
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "sqlite"
@@ -191,7 +194,8 @@ func TestInspectListsTenantsWithoutOpeningStore(t *testing.T) {
 	cfg := inspectConfig(t, fmt.Sprintf(`
 [server]
 mode = "standalone"
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "sqlite"
@@ -204,12 +208,13 @@ dsn = %q
 	assert.Containsf(t, out.String(), "арендаторы: 1", "список обязан собираться: %q", out.String())
 }
 
-// Неявный default виден наравне с явными записями: однопортальная установка
-// иначе увидела бы пустой список там, где арендатор есть (FR-42).
-func TestInspectListsImplicitDefaultTenant(t *testing.T) {
+// Однопортальная установка видит в списке своего единственного арендатора —
+// default из пресета (FR-42, FR-50).
+func TestInspectListsTheOnlyTenant(t *testing.T) {
 	var out bytes.Buffer
 	cfg := inspectConfig(t, `
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "memory"
@@ -217,8 +222,8 @@ driver = "memory"
 
 	err := Inspect(t.Context(), cfg, InspectOptions{Tenants: true, Out: &out})
 
-	require.NoErrorf(t, err, "список арендаторов обязан отдаваться и на неявном default")
-	assert.Containsf(t, out.String(), "default", "неявный арендатор обязан быть в списке: %q", out.String())
+	require.NoErrorf(t, err, "список арендаторов обязан отдаваться и на единственном арендаторе")
+	assert.Containsf(t, out.String(), "default", "единственный арендатор обязан быть в списке: %q", out.String())
 }
 
 // inspect только читает (ADR-0041): базы SQLite, которой ещё нет, он не
@@ -251,7 +256,7 @@ func TestInspectCreatesNothingWhereDatabaseIsMissing(t *testing.T) {
 				if nested {
 					path = filepath.Join(dir, "новый", "base.db")
 				}
-				cfg := inspectConfig(t, "[security]\nkey = \"k\"\n"+fmt.Sprintf(c.section, path))
+				cfg := inspectConfig(t, "[[tenant]]\nid = \"default\"\nkey = \"k\"\n"+fmt.Sprintf(c.section, path))
 				var out bytes.Buffer
 				opts := c.opts
 				opts.Out = &out

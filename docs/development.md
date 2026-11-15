@@ -946,7 +946,7 @@ Job **nginx** сервисов не объявляет: `test/nginx/run.sh` са
 Job **compose** сервисов не объявляет: `test/compose/run.sh` извлекает файлы compose из раздела 3
 `deployment.md` по их первой строке и для каждого поднимает проект
 `${BSPUSH_COMPOSE_PROJECT:-bspush-compose}-<сценарий>`: `docker compose config` (и отказ без
-`BSPUSH_SECURITY_KEY`), сборка образа из секции `build`, `up --wait`, `/healthz` и `/readyz` на
+`BSPUSH_TENANT_DEFAULT_KEY`), сборка образа из секции `build`, `up --wait`, `/healthz` и `/readyz` на
 `127.0.0.1:9090`, публикация на `127.0.0.1:9010` и её доставка подписчику на `8080` — докачкой по
 курсору и живьём, ожидающему long-poll (его соединение ждётся по метрике `bsetup_push_connections`,
 а не по часам). Проект снимается `down -v` при любом исходе. Образ сценарий собирает под своим тегом

@@ -59,7 +59,7 @@ func (c *counter) lastAt() time.Time {
 
 func main() {
 	base := flag.String("base", "http://127.0.0.1:8080", "адрес слушателя с маршрутами sub и pub")
-	key := flag.String("key", "dev-only-insecure-key-do-not-deploy", "ключ подписи (security.key)")
+	key := flag.String("key", "dev-only-insecure-key-do-not-deploy", "ключ подписи арендатора (key в [[tenant]])")
 	c := flag.Int("c", 50, "параллельных издателей")
 	d := flag.Duration("d", 10*time.Second, "длительность публикации")
 	flag.Parse()

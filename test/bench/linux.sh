@@ -69,7 +69,8 @@ routes = ["pub", "rest"]
 [[listener]]
 address = "0.0.0.0:8081"
 routes = ["sub", "pub"]
-[security]
+[[tenant]]
+id = "default"
 key = "$key"
 [store]
 driver = "$driver"

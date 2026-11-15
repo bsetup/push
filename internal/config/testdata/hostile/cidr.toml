@@ -1,8 +1,10 @@
 # Враждебная конфигурация (контроль): trusted_proxies адресами, а не сетями.
 # Ожидание: отказ «trusted_proxies».
 # До исправления: отказ.
-[security]
+[[tenant]]
+id="default"
 key="k"
+[security]
 trusted_proxies=["10.0.0.1","::1"]
 [store]
 dsn="x"

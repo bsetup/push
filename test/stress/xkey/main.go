@@ -62,7 +62,7 @@ func main() {
 		"",
 		"адрес издателей (по умолчанию -base): кластер — подписчики на одном инстансе, издатели на другом",
 	)
-	flag.StringVar(&c.key, "key", "dev-only-insecure-key-do-not-deploy", "ключ подписи (security.key)")
+	flag.StringVar(&c.key, "key", "dev-only-insecure-key-do-not-deploy", "ключ подписи арендатора (key в [[tenant]])")
 	flag.IntVar(&c.lp, "lp", 8, "клиентов long-polling на A/B")
 	flag.IntVar(&c.ws, "ws", 2, "подписчиков WebSocket на A/B")
 	flag.IntVar(&c.fan, "fan", 0, "немых подписчиков WebSocket только на A (замедляют рассылку)")

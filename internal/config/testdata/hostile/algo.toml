@@ -1,8 +1,10 @@
 # Враждебная конфигурация (контроль): security.algo в верхнем регистре.
 # Ожидание: отказ «security.algo».
 # До исправления: отказ.
-[security]
+[[tenant]]
+id="default"
 key="k"
+[security]
 algo="SHA1"
 [store]
 dsn="x"

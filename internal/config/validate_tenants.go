@@ -61,16 +61,6 @@ func CheckTenantID(id string) error {
 }
 
 func (c Config) checkSecurity(add reporter) {
-	switch {
-	case c.Security.Key == "" && len(c.TenantList) == 0:
-		add(
-			"не задан ни security.key, ни один [[tenant]]: работоспособная конфигурация без ключа подписи невозможна (NFR-18, ADR-0006)",
-		)
-	case c.Security.Key != "":
-		if err := CheckSigningKey(c.Security.Key); err != nil {
-			add("security.key: %v (ADR-0006)", err)
-		}
-	}
 	// Диагностический ключ необязателен, но заданный подписывает каналы любого
 	// арендатора (ADR-0028), и правило у него то же, что у ключа подписи:
 	// пробелы — обрезанная подстановка, CHANGE-ME… — плейсхолдер. Сверх
@@ -88,8 +78,9 @@ func (c Config) checkSecurity(add reporter) {
 
 // MinKeyBytes — длина ключа подписи в байтах, ниже которой ключ считается
 // слабым (ADR-0060): у security.test_key — отказ при старте, у ключа портала
-// (security.key, [[tenant]].key) — предупреждение. 32 байта — длина вывода
-// SHA-256 и ключа openssl rand -hex 16; ключ bitrix-env — 128 символов.
+// ([[tenant]].key, sign_key таблицы арендаторов) — предупреждение. 32 байта —
+// длина вывода SHA-256 и ключа openssl rand -hex 16; ключ bitrix-env — 128
+// символов.
 const MinKeyBytes = 32
 
 // IsShortSigningKey — ключ принят правилами ADR-0006, но короче MinKeyBytes:
@@ -113,6 +104,16 @@ func tenantRef(t Tenant) string {
 }
 
 func (c Config) checkTenants(add reporter) {
+	// Арендаторы только явные (ADR-0067): без [[tenant]] при source = "config"
+	// ключа подписи нет ни у кого, и сервер отвечал бы отказом на каждый
+	// запрос. При source ∈ {sql, both} арендаторов даёт таблица — пустое
+	// объединение отвергает реестр при старте.
+	if len(c.TenantList) == 0 && c.Tenants.Source == TenantSourceConfig {
+		add("не задан ни один арендатор: объявите [[tenant]] с id и key — ключом подписи портала " +
+			"(pull.signature_key); key можно оставить пустым и задать переменной BSPUSH_TENANT_<ID>_KEY " +
+			"(NFR-18, ADR-0067)")
+	}
+
 	seenID := map[string]bool{}
 	seenHost := map[string]string{}
 	hostOwner := map[string]string{}
@@ -126,7 +127,7 @@ func (c Config) checkTenants(add reporter) {
 			add("%s: %v (FR-43)", ref, err)
 		}
 		if t.Key == "" {
-			// Пресет cluster ключей арендаторов не хранит вовсе — их задаёт
+			// Пресеты ключей арендаторов не хранят вовсе — их задаёт
 			// окружение (ADR-0006), и отказ называет переменную. Арендатору
 			// без годного id переменной нет — остаётся файл.
 			where := "задайте key в файле"

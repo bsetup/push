@@ -35,7 +35,8 @@ const vectorKey = "ключ стенда smoke.py"
 const vectorConfig = `
 [server]
 mode = "standalone"
-[security]
+[[tenant]]
+id = "default"
 key = "` + vectorKey + `"
 [store]
 driver = "memory"

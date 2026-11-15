@@ -68,9 +68,8 @@ func tomlBlocks(t *testing.T) []docBlock {
 // общеизвестным ключом. Поэтому каждый блок проходит саму
 // подкоманду config: полный — как есть, фрагмент (первая строка «# фрагмент»)
 // — дописанным к минимальной конфигурации. Значения ключей в блоках нет вовсе:
-// ключ подписи и ключи арендаторов приходят переменными, как и задумано у
-// шаблонов без ключа (ADR-0006); пары TLS — самоподписанные, config их
-// загружает (FR-51).
+// ключи арендаторов приходят переменными, как и задумано у шаблонов без
+// ключа (ADR-0006); пары TLS — самоподписанные, config их загружает (FR-51).
 func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 	blocks := tomlBlocks(t)
 	require.GreaterOrEqualf(t, len(blocks), 6, "блоков ```toml найдено %d — разбор документов сломался", len(blocks))
@@ -82,9 +81,6 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 				src = completeFragment(t, src)
 			}
 			var doc struct {
-				Security struct {
-					Key string `toml:"key"`
-				} `toml:"security"`
 				Listener []struct {
 					TLS map[string]any `toml:"tls"`
 				} `toml:"listener"`
@@ -99,12 +95,6 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 			// Ключ подписи в документе не пишется вовсе: значение, переписанное
 			// из примера, — общеизвестный ключ. Блок берёт его из
 			// окружения, как пресеты (ADR-0006).
-			assert.Emptyf(
-				t,
-				doc.Security.Key,
-				"блок %s показывает значение security.key — ключ задаётся переменной",
-				block.where,
-			)
 			for _, tn := range doc.Tenant {
 				assert.Emptyf(
 					t,
@@ -125,7 +115,6 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 					t.Setenv(fmt.Sprintf("BSPUSH_LISTENER_%d_TLS_KEY_FILE", i), key)
 				}
 			}
-			t.Setenv("BSPUSH_SECURITY_KEY", "ключ-проверки-документации")
 			var out, errOut bytes.Buffer
 
 			code := run([]string{"config", "-config", writeConfig(t, src)}, &out, &errOut)
@@ -137,14 +126,23 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 
 // completeFragment дописывает фрагмент до конфигурации, которую config
 // проверяет целиком: недостаёт ему обычно пути к базе — пресет standalone без
-// него не стартует.
+// него не стартует — и арендатора: без [[tenant]] при источнике арендаторов
+// config нет ни одного ключа подписи (ADR-0067). Ключ арендатора, как и у
+// арендаторов самого блока, приходит переменной.
 func completeFragment(t *testing.T, src string) string {
 	t.Helper()
-	var tables map[string]any
+	var tables struct {
+		Store   map[string]any          `toml:"store"`
+		Tenants struct{ Source string } `toml:"tenants"`
+		Tenant  []map[string]any        `toml:"tenant"`
+	}
 	_, err := toml.Decode(src, &tables)
 	require.NoErrorf(t, err, "фрагмент обязан быть TOML:\n%s", src)
-	if _, ok := tables["store"]; !ok {
+	if tables.Store == nil {
 		src += fmt.Sprintf("\n[store]\ndsn = %q\n", filepath.Join(t.TempDir(), "store.db"))
+	}
+	if len(tables.Tenant) == 0 && (tables.Tenants.Source == "" || tables.Tenants.Source == "config") {
+		src += "\n[[tenant]]\nid = \"default\"\n"
 	}
 	return src
 }

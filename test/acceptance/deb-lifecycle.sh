@@ -112,7 +112,7 @@ check "журнал называет причину — ключ подписи"
 
 echo "== ключ задан, администратор правит conffile; песочница"
 run 'systemctl stop bsetup-pushd; systemctl reset-failed bsetup-pushd'
-run "echo BSPUSH_SECURITY_KEY=$key >> /etc/default/bsetup-pushd"
+run "echo BSPUSH_TENANT_DEFAULT_KEY=$key >> /etc/default/bsetup-pushd"
 run 'echo "# правка администратора" >> /etc/bsetup-pushd/config.toml'
 check "сервис стартует с ключом" 'systemctl start bsetup-pushd'
 check "/healthz отвечает" 'curl -sf -m 2 --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:9090/healthz'

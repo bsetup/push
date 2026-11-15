@@ -37,7 +37,8 @@ func storeConfig(t *testing.T, dbPath string) config.Config {
 	return inspectConfig(t, fmt.Sprintf(`
 [server]
 mode = "standalone"
-[security]
+[[tenant]]
+id = "default"
 key = %q
 [store]
 driver = "sqlite"
@@ -207,7 +208,8 @@ func TestInspectOpensNoListeners(t *testing.T) {
 	cfg := inspectConfig(t, fmt.Sprintf(`
 [server]
 mode = "standalone"
-[security]
+[[tenant]]
+id = "default"
 key = %q
 [store]
 driver = "sqlite"
@@ -242,7 +244,8 @@ func presenceConfig(t *testing.T, dbPath, presencePath string) config.Config {
 	return inspectConfig(t, fmt.Sprintf(`
 [server]
 mode = "standalone"
-[security]
+[[tenant]]
+id = "default"
 key = %q
 [store]
 driver = "sqlite"

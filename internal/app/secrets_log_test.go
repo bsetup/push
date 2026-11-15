@@ -37,8 +37,10 @@ func TestSecretsStayOutOfDebugLog(t *testing.T) {
 [server]
 mode = "single"
 shutdown_timeout = "5s"
-[security]
+[[tenant]]
+id = "default"
 key = "` + key + `"
+[security]
 test_key = "` + testKey + `"
 [store]
 driver = "memory"

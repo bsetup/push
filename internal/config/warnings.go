@@ -55,21 +55,13 @@ func (c Config) collectWarnings() []string {
 		add("observability.pprof_enabled = true при пустом observability.address: профилировщик не поднимется: " +
 			"служебный слушатель не задан")
 	}
-	keyUnused := c.Security.Key != "" && len(c.TenantList) > 0 && c.Tenants.Source != TenantSourceSQL
-	if keyUnused {
-		add("security.key не действует: при явных [[tenant]] неявный арендатор default не создаётся, и запрос без " +
-			"совпавшего clientId или Host получает 4036 (FR-45)")
-	}
 	if c.Tenants.Source == TenantSourceSQL && len(c.TenantList) > 0 {
 		add("tenants.source = \"sql\": [[tenant]] из файла не читаются — арендаторы берутся только из таблицы; " +
 			"файл и таблица вместе — tenants.source = \"both\"")
 	}
-	c.shortSigningKeys(add, keyUnused)
+	c.shortSigningKeys(add)
 	if c.Security.TestKey != "" {
 		add("security.test_key задан: им подписываются каналы всех арендаторов — в бою оставьте его пустым (ADR-0028)")
-		if c.Security.TestKey == c.Security.Key {
-			add("security.test_key совпадает с security.key: диагностический трафик неотличим от боевого")
-		}
 		for _, t := range c.TenantList {
 			if c.Security.TestKey == t.Key {
 				add("%s: ключ совпадает с security.test_key: диагностический трафик неотличим от боевого", tenantRef(t))
@@ -83,17 +75,14 @@ func (c Config) collectWarnings() []string {
 // это не сделано: ключ задаёт портал (pull.signature_key), и сервер, не
 // принявший его, не обслуживал бы портал вовсе (ADR-0060). Ключ, который
 // уже отвергнут (пустой, пробелы, плейсхолдер), и ключ, который не действует
-// (security.key при явных [[tenant]], [[tenant]] при source = "sql"), о длине
-// не предупреждают: о нём уже сказано.
-func (c Config) shortSigningKeys(add reporter, keyUnused bool) {
+// ([[tenant]] при source = "sql"), о длине не предупреждают: о нём уже
+// сказано.
+func (c Config) shortSigningKeys(add reporter) {
 	advice := fmt.Sprintf(
 		"подпись коротким ключом подбирается быстрее — задайте на портале случайный ключ не короче %d байт "+
 			"(ADR-0060)",
 		MinKeyBytes,
 	)
-	if !keyUnused && IsShortSigningKey(c.Security.Key) {
-		add("security.key короче %d байт: %s", MinKeyBytes, advice)
-	}
 	if c.Tenants.Source == TenantSourceSQL {
 		return
 	}

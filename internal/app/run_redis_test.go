@@ -121,7 +121,8 @@ func redisRunConfig(t *testing.T, dsn string) config.Config {
 [server]
 mode = "standalone"
 shutdown_timeout = "5s"
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "memory"

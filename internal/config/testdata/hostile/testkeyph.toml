@@ -2,8 +2,10 @@
 # плейсхолдер CHANGE-ME из шаблона.
 # Ожидание: отказ «security.test_key», «плейсхолдер».
 # До исправления: принят.
-[security]
+[[tenant]]
+id = "default"
 key = "k"
+[security]
 test_key = "CHANGE-ME-test-key"
 [store]
 dsn = "data/testkeyph.db"

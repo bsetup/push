@@ -1,7 +1,8 @@
 # Враждебная конфигурация: отрицательные max_payload и max_messages_per_request.
 # Ожидание: отказ: знак лимита.
 # До исправления: принят, лимит молча выключен.
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 dsn = "x.db"

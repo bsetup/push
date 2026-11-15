@@ -143,7 +143,7 @@ func TestConnectionLimitPerAddrWithoutTrustedProxiesIsWarned(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			src := fmt.Sprintf("[security]\nkey = \"k\"\ntrusted_proxies = %s\n[store]\ndsn = \"/tmp/s.db\"\n"+
+			src := fmt.Sprintf(oneTenant+"[security]\ntrusted_proxies = %s\n[store]\ndsn = \"/tmp/s.db\"\n"+
 				"[limits]\nmax_connections_per_addr = %d\n", c.proxies, c.perAddr)
 
 			_, warnings, err := Parse([]byte(src), noEnv)
@@ -182,7 +182,7 @@ func TestShippedPresetsWarnAboutAddrLimitOnlyWithoutTrustedProxies(t *testing.T)
 	}
 	require.ElementsMatchf(t, slices.Collect(maps.Keys(warnsWithAddrLimit)), names,
 		"таблица ожиданий обязана перечислять ровно пресеты configs/*.toml, найдены: %v", names)
-	base := []string{"BSPUSH_SECURITY_KEY", key32,
+	base := []string{"BSPUSH_TENANT_DEFAULT_KEY", key32,
 		"BSPUSH_TENANT_PORTAL_A_KEY", key32, "BSPUSH_TENANT_PORTAL_B_KEY", key32,
 		"BSPUSH_LISTENER_0_TLS_CERT_FILE", "", "BSPUSH_LISTENER_0_TLS_KEY_FILE", ""}
 	for _, path := range presets {

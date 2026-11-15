@@ -18,9 +18,10 @@ import (
 )
 
 // Фазз-цель: конфигурация, которую принял разбор, обязана быть
-// работоспособной — с ключом подписи (NFR-18), с реестром арендаторов,
-// который загружается, и со слушателями, которые биндятся. Обычный go test
-// прогоняет её на затравках; поиском фаззер занимается make fuzz.
+// работоспособной — с арендатором и его ключом подписи (NFR-18, ADR-0067), с
+// реестром арендаторов, который загружается, и со слушателями, которые
+// биндятся. Обычный go test прогоняет её на затравках; поиском фаззер
+// занимается make fuzz.
 func FuzzConfigParse(f *testing.F) {
 	presets, err := filepath.Glob(filepath.Join("..", "..", "configs", "*.toml"))
 	if err != nil {
@@ -31,12 +32,16 @@ func FuzzConfigParse(f *testing.F) {
 		if err != nil {
 			f.Fatalf("пресет %s: %v", p, err)
 		}
-		f.Add(string(b), "BSPUSH_SECURITY_KEY", "k")
+		f.Add(string(b), "BSPUSH_TENANT_DEFAULT_KEY", "k")
 	}
-	f.Add("[store]\ndsn = \"x.db\"\n[security]\nkey = \"k\"\n", "", "")
-	f.Add("[security]\nkey = \"\"\n", "BSPUSH_SECURITY_KEY", "")
+	f.Add("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"default\"\nkey = \"k\"\n", "", "")
+	f.Add("[[tenant]]\nid = \"default\"\nkey = \"\"\n", "BSPUSH_TENANT_DEFAULT_KEY", "")
+	// Без [[tenant]] арендаторов даёт только таблица: config такое принимает,
+	// а пустую таблицу отвергает реестр при старте (ADR-0067).
+	f.Add("[store]\ndsn = \"x.db\"\n[tenants]\nsource = \"both\"\ndsn = \"t.db\"\n", "BSPUSH_TENANT_DEFAULT_KEY", "k")
+	f.Add("[security]\nkey = \"k\"\n[store]\ndsn = \"x.db\"\n", "", "")
 	f.Add(
-		"[store]\ndsn = \"x.db\"\n[limits]\nmax_payload = -1\n[security]\nkey=\"k\"\n",
+		"[store]\ndsn = \"x.db\"\n[limits]\nmax_payload = -1\n[[tenant]]\nid=\"default\"\nkey=\"k\"\n",
 		"BSPUSH_LIMITS_MAX_MESSAGES_PER_REQUEST",
 		"0",
 	)
@@ -46,11 +51,12 @@ func FuzzConfigParse(f *testing.F) {
 		"[[tenant]]\nid = \"b\"\nkey = \"k\"\nhosts = [\"a.example\"]\n", "", "")
 	// Один адрес под разными записями: config когда-то принимал, а bind
 	// при старте отказывал.
-	f.Add("[security]\nkey = \"k\"\n[store]\ndsn = \"x.db\"\n[observability]\naddress = \"127.0.0.1:19091\"\n"+
+	f.Add("[[tenant]]\nid = \"default\"\nkey = \"k\"\n[store]\ndsn = \"x.db\"\n"+
+		"[observability]\naddress = \"127.0.0.1:19091\"\n"+
 		"[[listener]]\naddress = \"localhost:18081\"\nroutes = [\"sub\"]\n"+
 		"[[listener]]\naddress = \"0.0.0.0:19091\"\nroutes = [\"pub\"]\n", "BSPUSH_LISTENER_1_ADDRESS", "127.0.0.1:18081")
 	f.Add(
-		"[security]\nkey = \"k\"\n[store]\ndsn = \"x.db\"\n[[listener]]\naddress = \"[::1]:18081\"\nroutes = [\"sub\"]\n",
+		"[[tenant]]\nid = \"default\"\nkey = \"k\"\n[store]\ndsn = \"x.db\"\n[[listener]]\naddress = \"[::1]:18081\"\nroutes = [\"sub\"]\n",
 		"BSPUSH_OBSERVABILITY_ADDRESS",
 		"localhost:18081",
 	)
@@ -68,8 +74,11 @@ func FuzzConfigParse(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if cfg.Security.Key == "" && len(cfg.TenantList) == 0 {
-			t.Fatalf("принята конфигурация без ключа подписи и без арендаторов (NFR-18)")
+		if len(cfg.TenantList) == 0 {
+			if cfg.Tenants.Source == config.TenantSourceConfig {
+				t.Fatalf("принята конфигурация без арендаторов и без таблицы арендаторов (NFR-18, ADR-0067)")
+			}
+			return // арендаторов даёт только таблица, а её здесь нет
 		}
 
 		reg := tenant.FromConfig(cfg)

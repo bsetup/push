@@ -9,7 +9,7 @@ import (
 
 // twoListeners — конфигурация с двумя слушателями на названных адресах.
 func twoListeners(a, b string) string {
-	return "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[observability]\naddress=\"\"\n" +
+	return oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[observability]\naddress=\"\"\n" +
 		"[[listener]]\naddress=\"" + a + "\"\nroutes=[\"sub\"]\n" +
 		"[[listener]]\naddress=\"" + b + "\"\nroutes=[\"sub\"]\n"
 }
@@ -91,27 +91,27 @@ func TestListenerAddressGrammar(t *testing.T) {
 // Служебный слушатель — такой же адрес: неразбираемый отвергается, а
 // пустой означает, что служебного слушателя нет вовсе.
 func TestObservabilityAddressIsChecked(t *testing.T) {
-	src := "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[observability]\naddress=\"9090\"\n"
+	src := oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[observability]\naddress=\"9090\"\n"
 
 	_, _, err := Parse([]byte(src), noEnv)
 
 	require.Errorf(t, err, "адрес без хоста и двоеточия обязан отвергаться")
 	assert.Containsf(t, err.Error(), `observability.address = "9090"`, "отказ обязан называть ключ: %v", err)
 
-	_, _, err = Parse([]byte("[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n[observability]\naddress=\"\"\n"), noEnv)
+	_, _, err = Parse([]byte(oneTenant+"[store]\ndsn=\"/tmp/s.db\"\n[observability]\naddress=\"\"\n"), noEnv)
 	require.NoErrorf(t, err, "пустой observability.address — служебного слушателя нет, это не ошибка")
 }
 
 // Маршрут, повторённый в routes одного слушателя, — опечатка; один маршрут
 // на нескольких слушателях — законная топология (пресет bitrix-env).
 func TestRepeatedRouteWithinListenerIsRejected(t *testing.T) {
-	src := "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n" +
+	src := oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n" +
 		"[[listener]]\naddress=\"127.0.0.1:0\"\nroutes=[\"sub\",\"pub\",\"sub\"]\n"
 	_, _, err := Parse([]byte(src), noEnv)
 	require.Errorf(t, err, "повтор маршрута в одном слушателе обязан отвергаться")
 	assert.Containsf(t, err.Error(), `listener[0]: маршрут "sub" повторён`, "отказ обязан называть маршрут: %v", err)
 
-	src = "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n" +
+	src = oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n" +
 		"[[listener]]\naddress=\"127.0.0.1:0\"\nroutes=[\"sub\"]\n[[listener]]\naddress=\"127.0.0.1:0\"\nroutes=[\"sub\"]\n"
 	_, _, err = Parse([]byte(src), noEnv)
 	require.NoErrorf(t, err, "один маршрут на двух слушателях — законная топология")

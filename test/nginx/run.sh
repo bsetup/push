@@ -83,7 +83,7 @@ fi
 
 docker rm -fv "$c" >/dev/null 2>&1 || true
 docker create --name "$c" --network none "$image" sh -c \
-  "BSPUSH_SECURITY_KEY=$key BSPUSH_STORE_DSN=/tmp/store.db /opt/bsetup-pushd serve -config /opt/push.toml >/tmp/push.log 2>&1 & exec sleep 100000" >/dev/null
+  "BSPUSH_TENANT_DEFAULT_KEY=$key BSPUSH_STORE_DSN=/tmp/store.db /opt/bsetup-pushd serve -config /opt/push.toml >/tmp/push.log 2>&1 & exec sleep 100000" >/dev/null
 docker cp "$work/bsetup-pushd" "$c:/opt/bsetup-pushd" >/dev/null
 docker cp "$root/configs/bitrix-env.toml" "$c:/opt/push.toml" >/dev/null
 docker start "$c" >/dev/null

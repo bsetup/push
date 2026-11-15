@@ -36,7 +36,7 @@ func TestHostileConfigurations(t *testing.T) {
 	// Ключи враждебных конфигураций короткие: ключи в файлах testdata не
 	// удлиняются — файлы свидетельствуют о находках, — а короткий ключ портала
 	// — предупреждение (ADR-0060).
-	shortKey := []string{"security.key короче 32 байт"}
+	shortKey := []string{`арендатор "default": ключ короче 32 байт`}
 	cases := map[string]hostileCase{
 		// Контроли: на них разбор вёл себя верно и до исправлений.
 		"algo.toml":           {refuse: []string{`security.algo = "SHA1"`}},
@@ -46,13 +46,13 @@ func TestHostileConfigurations(t *testing.T) {
 		"cidr.toml":           {refuse: []string{"security.trusted_proxies", `"10.0.0.1"`}},
 		"clusterstoreok.toml": {refuse: []string{"bus.dsn"}},
 		"emptylist.toml":      {refuse: []string{"пустой routes"}},
-		"nokey.toml":          {refuse: []string{"NFR-18"}},
+		"nokey.toml":          {refuse: []string{"не задан ни один арендатор", "NFR-18"}},
 		"obsdup.toml":         {refuse: []string{`observability.address = "127.0.0.1:19090"`}},
 		"obswild.toml":        {refuse: []string{"разбор TOML"}},
 		"pp.toml":             {warn: shortKey},
 		"pprof.toml":          {warn: shortKey},
 		"ratewarn.toml":       {warn: shortKey},
-		"tenantsql.toml":      {warn: shortKey},
+		"tenantsql.toml":      {},
 		"typo1.toml":          {refuse: []string{"неизвестные ключи", "listner"}},
 		"typo2.toml":          {refuse: []string{"неизвестные ключи", "max_paylod"}},
 		"leak.toml": {warn: shortKey, check: func(t *testing.T, cfg Config) {
@@ -61,11 +61,10 @@ func TestHostileConfigurations(t *testing.T) {
 			}
 		}},
 		"r.toml": {
-			warn: []string{"security.key не действует", `арендатор "a": ключ короче 32 байт`},
+			warn: []string{`арендатор "a": ключ короче 32 байт`},
 			check: func(t *testing.T, cfg Config) {
 				for _, s := range cfg.ResolvedSources() {
 					assert.NotContainsf(t, s.DSN, "TENANTSECRET", "ключ арендатора в выводе config: %+v", s)
-					assert.NotContainsf(t, s.DSN, "SIGNKEY123", "ключ подписи в выводе config: %+v", s)
 				}
 				assert.Equalf(t, Redacted, cfg.ResolvedSources()[0].DSN,
 					"путь с «@» скрывается целиком: граница пароля в нём неизвестна")
@@ -101,15 +100,9 @@ func TestHostileConfigurations(t *testing.T) {
 		"reload0.toml": {refuse: []string{"tenants.reload_interval = 0s"}},
 		"shut.toml": {refuse: []string{"server.shutdown_timeout = -1s", "server.read_header_timeout = 0s",
 			"server.max_header_bytes = -1"}},
-		"suffix.toml": {refuse: []string{"server.instance_suffix"}},
-		"tendefault.toml": {
-			warn: []string{"security.key не действует", `арендатор "default": ключ короче 32 байт`},
-			check: func(t *testing.T, cfg Config) {
-				require.Lenf(t, cfg.TenantList, 1, "явный арендатор default — обычный арендатор")
-				assert.Equalf(t, "default", cfg.TenantList[0].ID, "id явного арендатора")
-			},
-		},
-		"tenwskey.toml": {refuse: []string{`арендатор "a": key`, "пробел"}},
+		"suffix.toml":     {refuse: []string{"server.instance_suffix"}},
+		"tendefault.toml": {refuse: []string{"неизвестные ключи", "security.key"}},
+		"tenwskey.toml":   {refuse: []string{`арендатор "a": key`, "пробел"}},
 		"tl.toml": {
 			env:  []string{"BSPUSH_LIMITS_MAX_PAYLOAD", "2048", "BSPUSH_LIMITS_MESSAGE_TTL", "1h"},
 			warn: []string{`арендатор "a": ключ короче 32 байт`},
@@ -123,7 +116,7 @@ func TestHostileConfigurations(t *testing.T) {
 		},
 		"tls.toml":  {refuse: []string{"listener[1].tls", "/nonexist.pem"}},
 		"ttl0.toml": {refuse: []string{"limits.online_ttl = 0s", "limits.message_ttl = 0s", "limits.channel_ttl = -5s"}},
-		"ws.toml":   {refuse: []string{"security.key", "пробел"}},
+		"ws.toml":   {refuse: []string{`арендатор "default": key`, "пробел"}},
 		"zero.toml": {refuse: []string{"limits.max_payload = 0", "limits.max_messages_per_request = 0",
 			"limits.max_conn_per_channel = 0"}},
 

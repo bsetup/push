@@ -20,16 +20,16 @@ import (
 const conffileSource = "config/config.toml"
 
 func keyEnv(name string) (string, bool) {
-	if name == "BSPUSH_SECURITY_KEY" {
+	if name == "BSPUSH_TENANT_DEFAULT_KEY" {
 		return "ключ-теста-conffile", true
 	}
 	return "", false
 }
 
 // Conffile пакета — минимальный: в нём названо только то, чего умолчания
-// знать не могут, — ключ подписи и путь к базе. Всё остальное берётся из
-// умолчаний режима, и правка умолчаний в новой версии доходит до установок,
-// а не застывает в файле, который апгрейд не трогает.
+// знать не могут, — арендатор с ключом подписи (ADR-0067) и путь к базе. Всё
+// остальное берётся из умолчаний режима, и правка умолчаний в новой версии
+// доходит до установок, а не застывает в файле, который апгрейд не трогает.
 func TestConffileNamesOnlyWhatDefaultsCannotKnow(t *testing.T) {
 	body, err := os.ReadFile(conffileSource)
 	require.NoErrorf(t, err, "conffile пакета обязан лежать в build/package/%s", conffileSource)
@@ -46,8 +46,8 @@ func TestConffileNamesOnlyWhatDefaultsCannotKnow(t *testing.T) {
 	}
 	sort.Strings(keys)
 
-	assert.Equalf(t, []string{"security.key", "store.dsn"}, keys,
-		"conffile обязан называть только ключ подписи и путь к базе, остальное — умолчания режима")
+	assert.Equalf(t, []string{"store.dsn", "tenant.id", "tenant.key"}, keys,
+		"conffile обязан называть только арендатора с ключом подписи и путь к базе, остальное — умолчания режима")
 }
 
 // Минимальный conffile разрешается ровно в ту конфигурацию, что пресет
@@ -77,13 +77,13 @@ func TestConffileResolvesToTheStandalonePreset(t *testing.T) {
 // Conffile не меняется между версиями: изменённый в пакете conffile,
 // который администратор тоже правил, — вопрос dpkg на апгрейде, а без tty —
 // отказ установки. Суммы ниже — файлы, поставленные в 1.0.0, а config.toml и
-// default/bsetup-pushd — в редакции ADR-0065; правка любого из них —
+// default/bsetup-pushd — в редакции ADR-0067; правка любого из них —
 // осознанное решение, и его последствие для апгрейда обязано быть описано в
 // заметках к выпуску (docs/deployment.md §4.2).
 func TestConffilesStayTheSameBetweenVersions(t *testing.T) {
 	frozen := map[string]string{
-		conffileSource:           "ccc81626e4b3adee0e41067f6263d5e03f5b519c7247a68660084ebd961afd26",
-		"default/bsetup-pushd":   "5ebad0ca46708411783dc00e99cc989a719bf2e8c214e6c607107d8073a52da3",
+		conffileSource:           "72b00bdb66b292c9b2dc6009a77142be1ef0f860584415ceb86b8fbe642887d2",
+		"default/bsetup-pushd":   "8280af33d447f28164acf2c23b147c6883f15e2fa5140870029eb2eea9f8d802",
 		"logrotate/bsetup-pushd": "c693163f4ee280da98944c79b32d78ba243f2428e923227b9a431a3da89a2b88",
 	}
 
@@ -108,5 +108,5 @@ func TestPackageInstallsTheMinimalConffile(t *testing.T) {
 	assert.Equalf(t, string(want), string(readTree(t, dest, installedConfig)),
 		"/etc/bsetup-pushd/config.toml пакета — минимальный conffile, а не копия пресета")
 	assert.Equalf(t, fs.FileMode(0o640), modeOf(t, dest, installedConfig),
-		"conffile несёт security.key и не должен читаться всеми")
+		"conffile несёт ключ арендатора и не должен читаться всеми")
 }

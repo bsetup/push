@@ -26,10 +26,13 @@ pub   = "/bitrix/pub/"
 rest  = "/bitrix/rest/"
 
 [security]
-key = "dev-only-insecure-key-do-not-deploy"
 algo = "sha1"
 trusted_proxies = []
 test_key = "dev-only-insecure-test-key-do-not-deploy"
+
+[[tenant]]
+id = "default"
+key = "dev-only-insecure-key-do-not-deploy"
 
 [store]
 driver = "sqlite"

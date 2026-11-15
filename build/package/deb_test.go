@@ -30,7 +30,7 @@ func TestPackageInstallsBinaryUnitAndConfig(t *testing.T) {
 		"юнит — не исполняемый файл")
 
 	assert.Equalf(t, fs.FileMode(0o640), modeOf(t, dest, installedEnv),
-		"в /etc/default кладут BSPUSH_SECURITY_KEY — тот же режим, что у конфига")
+		"в /etc/default кладут BSPUSH_TENANT_DEFAULT_KEY — тот же режим, что у конфига")
 }
 
 // Всё, на что ссылается юнит, обязано приезжать тем же пакетом: разъехавшийся

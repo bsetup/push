@@ -203,7 +203,8 @@ func TestTenantEnvDoesNotCreateTenant(t *testing.T) {
 	assert.Equalf(t, "alpha", cfg.TenantList[0].ID, "BSPUSH_TENANT_ALPHA_ID не переименовывает арендатора")
 	assert.Equalf(t, "beta", cfg.TenantList[1].ID, "второй арендатор — из файла")
 
-	cfg, _, err = Parse([]byte("[security]\nkey = \"k\"\n[store]\ndsn = \"x.db\"\n"), ghost)
-	require.NoErrorf(t, err, "конфигурация без арендаторов разбирается: %v", err)
-	assert.Emptyf(t, cfg.TenantList, "переменные арендатора без [[tenant]] в файле арендатора не заводят")
+	_, _, err = Parse([]byte("[store]\ndsn = \"x.db\"\n"), ghost)
+	require.Errorf(t, err, "переменные арендатора без [[tenant]] в файле арендатора не заводят — конфигурация "+
+		"без арендаторов отвергается (ADR-0067)")
+	assert.Containsf(t, err.Error(), "не задан ни один арендатор", "отказ называет причину: %v", err)
 }

@@ -44,7 +44,7 @@ func TestClusterPresenceOnNetworkDatabaseInAnyNotation(t *testing.T) {
 		"MySQL через tcp(…)": "push:pw@tcp(my.internal:3306)/push",
 	} {
 		t.Run(name, func(t *testing.T) {
-			src := "[server]\nmode=\"cluster\"\n[security]\nkey=\"k\"\n[store]\ndsn=\"redis://h/0\"\n[bus]\ndsn=\"redis://h/0\"\n" +
+			src := "[server]\nmode=\"cluster\"\n" + oneTenant + "[store]\ndsn=\"redis://h/0\"\n[bus]\ndsn=\"redis://h/0\"\n" +
 				"[presence]\ndriver=\"sql\"\ndsn=\"" + dsn + "\"\n"
 
 			_, _, err := Parse([]byte(src), noEnv)
@@ -69,7 +69,7 @@ func TestPasswordBoundaryRulesIgnoreSchemeCase(t *testing.T) {
 	}
 	for name, section := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := Parse([]byte("[security]\nkey=\"k\"\n"+section), noEnv)
+			_, _, err := Parse([]byte(oneTenant+section), noEnv)
 
 			require.Errorf(t, err, "%s: строка с неизвестной границей пароля обязана отвергаться", name)
 			assert.Containsf(t, err.Error(), "не разобрана", "отказ называет причину: %v", err)
@@ -129,7 +129,7 @@ func TestURLIsNotOpenedAsSQLiteFile(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := Parse([]byte("[security]\nkey=\"k\"\n"+c.src), noEnv)
+			_, _, err := Parse([]byte(oneTenant+c.src), noEnv)
 
 			require.Errorf(t, err, "%s: строка не открывается как путь к файлу", name)
 			assert.Containsf(t, err.Error(), c.key, "отказ называет ключ: %v", err)
@@ -143,7 +143,7 @@ func TestURLIsNotOpenedAsSQLiteFile(t *testing.T) {
 		"/var/lib/bsetup-pushd/user@host:1/s.db",
 		"data/s.db?_pragma=busy_timeout(5000)",
 	} {
-		_, _, err := Parse([]byte("[security]\nkey=\"k\"\n[store]\ndriver=\"sqlite\"\ndsn=\""+path+"\"\n"), noEnv)
+		_, _, err := Parse([]byte(oneTenant+"[store]\ndriver=\"sqlite\"\ndsn=\""+path+"\"\n"), noEnv)
 		assert.NoErrorf(t, err, "%q — путь SQLite, а не строка подключения к СУБД", path)
 	}
 }

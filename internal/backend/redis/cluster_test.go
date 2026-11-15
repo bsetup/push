@@ -177,8 +177,9 @@ func newNode(t *testing.T, o BusOptions, presence *memory.Presence) *node {
 	})
 
 	reg := tenant.FromConfig(config.Config{
-		Security: config.Security{Key: clusterKey, Algo: "sha1"},
-		Limits:   limits,
+		Security:   config.Security{Algo: "sha1"},
+		Limits:     limits,
+		TenantList: []config.Tenant{{ID: "default", Key: clusterKey, Enabled: true, Limits: limits}},
 	})
 	require.NoErrorf(t, reg.Reload(t.Context()), "реестр арендаторов обязан загружаться")
 	tn, err := reg.Resolve(t.Context(), "", "")

@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const rangesBase = "[security]\nkey=\"k\"\n[store]\ndsn=\"/tmp/s.db\"\n"
+const rangesBase = oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n"
 
 // Знак и диапазон каждого числа и каждой длительности, кроме [limits]
 // (их — TestNonPositiveLimitsAreRejected и враждебные конфигурации): ноль и

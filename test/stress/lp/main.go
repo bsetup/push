@@ -58,7 +58,7 @@ type tally struct {
 func main() {
 	var c config
 	flag.StringVar(&c.base, "base", "http://127.0.0.1:8080", "адрес слушателя с маршрутами sub и pub")
-	flag.StringVar(&c.key, "key", "dev-only-insecure-key-do-not-deploy", "ключ подписи (security.key)")
+	flag.StringVar(&c.key, "key", "dev-only-insecure-key-do-not-deploy", "ключ подписи арендатора (key в [[tenant]])")
 	flag.IntVar(&c.pubs, "pubs", 4, "параллельных издателей")
 	flag.IntVar(&c.per, "per", 25, "сообщений на издателя за раунд")
 	flag.IntVar(&c.rounds, "rounds", 10, "раундов, каждый на своём канале")

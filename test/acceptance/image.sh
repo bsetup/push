@@ -73,7 +73,7 @@ fi
 if grep -q '^observability: 0.0.0.0:9090$' <<<"$resolved"; then ok "служебный адрес образа — 0.0.0.0:9090"; else fail "служебный адрес образа"; fi
 
 echo "== работающий контейнер"
-docker run -d --name "$prefix" -e BSPUSH_SECURITY_KEY="$key" \
+docker run -d --name "$prefix" -e BSPUSH_TENANT_DEFAULT_KEY="$key" \
   -p 127.0.0.1::8080 -p 127.0.0.1::9010 -p 127.0.0.1::9090 "$image" >/dev/null
 port() { docker port "$prefix" "$1/tcp" | head -1; }
 obs=$(port 9090) pub=$(port 9010) sub=$(port 8080)

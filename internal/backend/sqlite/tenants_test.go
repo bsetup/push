@@ -25,7 +25,7 @@ func TestTenantSourceResolvesRowInsertedBySQL(t *testing.T) {
 
 	limits := config.Limits{MaxPayload: 4096}
 	registry := tenant.NewRegistry(
-		tenant.Default{Key: "ключ-конфига", Algo: "sha1", Limits: limits},
+		tenant.Default{Algo: "sha1"},
 		tenant.NewSQLSource(db, limits, nil),
 	)
 	require.NoErrorf(t, registry.Reload(t.Context()), "загрузка арендаторов из таблицы обязана пройти")
@@ -67,8 +67,8 @@ func TestEnsureTenantSchemaIsIdempotent(t *testing.T) {
 }
 
 // Источник обязан отвечать явной ошибкой, а не пустым списком: пустота
-// означала бы «арендаторов нет», и реестр молча подставил бы неявного default
-// вместо арендаторов портала (NFR-13).
+// означала бы «арендаторов нет», и при source = "both" реестр молча остался бы
+// без порталов таблицы (NFR-13).
 func TestTenantSourceFailsLoudlyWithoutTable(t *testing.T) {
 	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "empty.db"), Pool{})
 	require.NoErrorf(t, err, "пустая база открывается")

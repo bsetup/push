@@ -44,7 +44,8 @@ func TestServeStopsWithZeroOnSigterm(t *testing.T) {
 [server]
 mode = "standalone"
 shutdown_timeout = "5s"
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "memory"
@@ -89,7 +90,7 @@ address = "127.0.0.1:0"
 func TestBitrixEnvPresetWithAddressFromEnvironmentBinds(t *testing.T) {
 	isolateEnvironment(t)
 	addresses := freeAddresses(t, 8)
-	t.Setenv("BSPUSH_SECURITY_KEY", "тестовый-ключ-не-короче-32-байт")
+	t.Setenv("BSPUSH_TENANT_DEFAULT_KEY", "тестовый-ключ-не-короче-32-байт")
 	t.Setenv("BSPUSH_STORE_DSN", filepath.Join(t.TempDir(), "store.db"))
 	t.Setenv("BSPUSH_OBSERVABILITY_ADDRESS", "127.0.0.1:0")
 	for i, a := range addresses {

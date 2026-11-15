@@ -20,8 +20,8 @@ import (
 )
 
 // bitrixEnvConfig разбирает поставляемый пресет так же, как это сделает
-// `bsetup-pushd serve -config bitrix-env.toml`. Ключ подписи в файле пуст
-// намеренно — его задаёт переменная окружения BSPUSH_SECURITY_KEY
+// `bsetup-pushd serve -config bitrix-env.toml`. Ключ арендатора default в файле
+// пуст намеренно — его задаёт переменная окружения BSPUSH_TENANT_DEFAULT_KEY
 // (docs/configuration.md §6), поэтому окружение здесь подставляется явно, а не
 // читается из процесса.
 func bitrixEnvConfig(t *testing.T) config.Config {
@@ -30,7 +30,7 @@ func bitrixEnvConfig(t *testing.T) config.Config {
 	require.NoErrorf(t, err, "пресет bitrix-env обязан входить в поставку (FR-46)")
 
 	cfg, _, err := config.Parse(src, func(name string) (string, bool) {
-		if name == "BSPUSH_SECURITY_KEY" {
+		if name == "BSPUSH_TENANT_DEFAULT_KEY" {
 			return "ключ подписи портала", true
 		}
 		return "", false
@@ -234,16 +234,27 @@ func TestRunStopsWhileLongPollIsParked(t *testing.T) {
 }
 
 // Пустой ключ подписи и ни одного арендатора — отказ при старте, а не
-// случайный ключ в памяти (ADR-0006, NFR-18). Реестр арендаторов загружается до
-// открытия портов именно ради этого.
+// случайный ключ в памяти (ADR-0006, ADR-0067, NFR-18). Реестр арендаторов
+// загружается до открытия портов именно ради этого: конфигурацию, собранную
+// мимо валидатора, он отвергает так же.
 func TestRunFailsWithoutSigningKey(t *testing.T) {
-	cfg := runConfig(t, "127.0.0.1:0")
-	cfg.Security.Key = ""
+	for name, c := range map[string]struct {
+		tenants []config.Tenant
+		want    string
+	}{
+		"пустой ключ арендатора": {[]config.Tenant{{ID: "default", Enabled: true}}, "ключ подписи пуст"},
+		"ни одного арендатора":   {nil, "ни один источник не дал арендатора"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := runConfig(t, "127.0.0.1:0")
+			cfg.TenantList = c.tenants
 
-	err := runWithin(t, cfg)
+			err := runWithin(t, cfg)
 
-	require.Errorf(t, err, "конфигурация без ключа подписи обязана валить старт")
-	assert.Containsf(t, err.Error(), "ключ", "ошибка обязана называть причину: %v", err)
+			require.Errorf(t, err, "конфигурация без ключа подписи обязана валить старт")
+			assert.Containsf(t, err.Error(), c.want, "ошибка обязана называть причину: %v", err)
+		})
+	}
 }
 
 // parkedChannel — подписанный CHANNEL_ID для ключа «k» из runConfig: подпись

@@ -82,8 +82,11 @@ type Paths struct {
 	Rest  string `toml:"rest"`
 }
 
+// Security — общие параметры подписи. Ключ подписи у каждого арендатора свой
+// ([[tenant]].key), общего нет: арендаторы только явные (ADR-0067). Algo —
+// алгоритм арендатора без собственного, TestKey — диагностический ключ всех
+// арендаторов (FR-53).
 type Security struct {
-	Key            string   `toml:"key"`
 	Algo           string   `toml:"algo"`
 	TrustedProxies []string `toml:"trusted_proxies"`
 	TestKey        string   `toml:"test_key"`

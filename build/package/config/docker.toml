@@ -7,8 +7,9 @@
 # или во внутреннюю сеть (docs/deployment.md §3.2, NFR-21).
 # Смонтированный вместо этого файла конфиг образ не трогает.
 #
-# Ключ подписи — переменной BSPUSH_SECURITY_KEY: пустой — сервер не стартует
-# (ADR-0006).
+# Ключ подписи портала — переменной BSPUSH_TENANT_DEFAULT_KEY, ключ
+# единственного арендатора default: пустой — сервер не стартует (ADR-0006,
+# ADR-0067).
 
 [[listener]]
 address = "0.0.0.0:8080"
@@ -18,7 +19,8 @@ routes = ["sub"]
 address = "0.0.0.0:9010"
 routes = ["pub", "rest"]
 
-[security]
+[[tenant]]
+id = "default"
 key = ""
 
 [store]

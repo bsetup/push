@@ -22,13 +22,13 @@ import (
 func TestConfigPrintsNoPasswordOfAuditForms(t *testing.T) {
 	for _, f := range auditDSN(t) {
 		cases := map[string]string{
-			"store": "[security]\nkey = \"k\"\n[store]\ndriver = \"" + f.driver + "\"\n",
+			"store": oneTenant + "[store]\ndriver = \"" + f.driver + "\"\n",
 			// Режим cluster не принимает присутствие на файле SQLite и
 			// называет в отказе сам адрес — а форма ключ=значение и есть для
 			// валидатора «не сетевой адрес».
-			"presence": "[server]\nmode = \"cluster\"\n[security]\nkey = \"k\"\n[store]\ndriver = \"redis\"\n" +
+			"presence": "[server]\nmode = \"cluster\"\n" + oneTenant + "[store]\ndriver = \"redis\"\n" +
 				"dsn = \"redis://127.0.0.1:1/0\"\n[bus]\ndsn = \"redis://127.0.0.1:1/0\"\n[presence]\ndriver = \"sql\"\n",
-			"арендаторы": "[security]\nkey = \"k\"\n[store]\ndsn = \"/tmp/s.db\"\n[tenants]\nsource = \"sql\"\n",
+			"арендаторы": "[store]\ndsn = \"/tmp/s.db\"\n[tenants]\nsource = \"sql\"\n",
 		}
 		env := map[string]string{
 			"store":      "BSPUSH_STORE_DSN",
@@ -82,7 +82,7 @@ func TestInspectPrintsNoPasswordOfAuditForms(t *testing.T) {
 			t.Setenv("BSPUSH_STORE_DSN", f.dsn)
 			// Срок операции короткий: go-redis повторяет подключение к
 			// недоступному адресу до срока, а ждать его незачем.
-			path := writeConfig(t, "[security]\nkey = \"k\"\n[store]\ndriver = \""+f.driver+"\"\nop_timeout = \"300ms\"\n")
+			path := writeConfig(t, oneTenant+"[store]\ndriver = \""+f.driver+"\"\nop_timeout = \"300ms\"\n")
 			var out, errOut bytes.Buffer
 
 			run([]string{"inspect", "-config", path, "-channel", cliPriv, "-tenant", "default"}, &out, &errOut)
@@ -111,7 +111,8 @@ func TestServePrintsNoPasswordTailOfDSNWithAtInPassword(t *testing.T) {
 			path := writeConfig(t, `
 [server]
 shutdown_timeout = "2s"
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 driver = "`+f.driver+`"
@@ -184,7 +185,7 @@ func TestConfigRefusesDSNThatDriverRefusesToParse(t *testing.T) {
 			t.Setenv("BSPUSH_STORE_DSN", f.dsn)
 			path := writeConfig(
 				t,
-				"[security]\nkey = \"k\"\n[store]\ndriver = \""+f.driver+"\"\n[observability]\naddress = \"127.0.0.1:0\"\n",
+				oneTenant+"[store]\ndriver = \""+f.driver+"\"\n[observability]\naddress = \"127.0.0.1:0\"\n",
 			)
 			var out, errOut bytes.Buffer
 

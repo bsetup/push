@@ -34,7 +34,7 @@ func (failingSource) Load(context.Context) ([]tenant.Tenant, error) {
 func TestTenantReloadFailureIsLoggedAndCounted(t *testing.T) {
 	m := stats.NewMetrics()
 	out := &syncBuffer{}
-	reg := tenant.NewRegistry(tenant.Default{Key: "k", Algo: "sha1"}, failingSource{})
+	reg := tenant.NewRegistry(tenant.Default{Algo: "sha1"}, failingSource{})
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {

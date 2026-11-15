@@ -91,7 +91,7 @@ func installLine(t *testing.T, script, prefix string, want ...string) []string {
 	return nil
 }
 
-// ADR-0006: процесс с пустым security.key не стартует. postinst не
+// ADR-0006: процесс с пустым ключом арендатора не стартует. postinst не
 // придумывает ключ и не правит conffile (Debian Policy §10.7.3) — он
 // печатает, что администратору сделать.
 func TestPostinstNeitherInventsAKeyNorEditsTheConffile(t *testing.T) {
@@ -103,8 +103,10 @@ func TestPostinstNeitherInventsAKeyNorEditsTheConffile(t *testing.T) {
 			"postinst не вправе ни править conffile, ни выдумывать ключ подписи: найдено %q", forbidden)
 	}
 
-	assert.Containsf(t, body, "security.key", "postinst обязан назвать ключ, без которого сервер не стартует")
-	assert.Containsf(t, body, "BSPUSH_SECURITY_KEY", "postinst обязан назвать переменную окружения с ключом")
+	assert.Containsf(t, body, "key арендатора default", "postinst обязан назвать ключ, без которого сервер не стартует")
+	assert.Containsf(t, body, "BSPUSH_TENANT_DEFAULT_KEY", "postinst обязан назвать переменную окружения с ключом")
+	assert.NotContainsf(t, body, "BSPUSH_SECURITY_KEY",
+		"postinst не вправе называть переменную, которую сервер не читает (ADR-0067)")
 	assert.NotContainsf(t, body, "BX_PUSH_SECURITY_KEY",
 		"postinst не вправе называть имя, которое сервер не читает (ADR-0065)")
 }

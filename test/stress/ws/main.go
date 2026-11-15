@@ -34,7 +34,7 @@ import (
 
 func main() {
 	base := flag.String("base", "127.0.0.1:8080", "хост:порт слушателя с маршрутами sub и pub")
-	key := flag.String("key", "dev-only-insecure-key-do-not-deploy", "ключ подписи (security.key)")
+	key := flag.String("key", "dev-only-insecure-key-do-not-deploy", "ключ подписи арендатора (key в [[tenant]])")
 	pubs := flag.Int("pubs", 4, "параллельных издателей")
 	per := flag.Int("per", 250, "сообщений на издателя")
 	flag.Parse()

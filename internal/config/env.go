@@ -110,7 +110,6 @@ func bindings(c *Config) []binding {
 		{envName("paths", "pub"), str(&c.Paths.Pub)},
 		{envName("paths", "rest"), str(&c.Paths.Rest)},
 
-		{envName("security", "key"), str(&c.Security.Key)},
 		{envName("security", "algo"), str(&c.Security.Algo)},
 		{envName("security", "trusted_proxies"), list(&c.Security.TrustedProxies)},
 		{envName("security", "test_key"), str(&c.Security.TestKey)},

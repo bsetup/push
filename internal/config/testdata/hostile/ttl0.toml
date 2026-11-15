@@ -1,7 +1,8 @@
 # Враждебная конфигурация: нулевые online_ttl и message_ttl, отрицательный channel_ttl.
 # Ожидание: отказ: знак и диапазон длительностей.
 # До исправления: принят.
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 dsn = "x.db"

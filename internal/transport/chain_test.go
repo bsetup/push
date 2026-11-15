@@ -454,8 +454,9 @@ func TestPayloadRejectionOfOrdinaryRequestIsLoggedWithTestKeyConfigured(t *testi
 func testTenantsWithTestKey(t *testing.T, limits config.Limits, testKey string) *tenant.Registry {
 	t.Helper()
 	reg := tenant.FromConfig(config.Config{
-		Security: config.Security{Key: testKey + " не он", Algo: "sha1", TestKey: testKey},
-		Limits:   limits,
+		Security:   config.Security{Algo: "sha1", TestKey: testKey},
+		Limits:     limits,
+		TenantList: []config.Tenant{{ID: "default", Key: testKey + " не он", Enabled: true, Limits: limits}},
 	})
 	require.NoErrorf(t, reg.Reload(t.Context()), "реестр арендаторов обязан загружаться")
 	return reg

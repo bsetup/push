@@ -1,7 +1,8 @@
 # Враждебная конфигурация: отрицательный max_payload и rate_limit без rps.
 # Ожидание: отказ: знак лимита.
 # До исправления: принят.
-[security]
+[[tenant]]
+id = "default"
 key = "k"
 [store]
 dsn = "data/n.db"
