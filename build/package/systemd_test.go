@@ -88,8 +88,24 @@ func TestUnitStartsServeWithTheInstalledConfig(t *testing.T) {
 
 	assert.Equalf(t, installedBinary+" serve -config "+installedConfig, u.one(t, "Service", "ExecStart"),
 		"ExecStart обязан запускать установленный пакетом бинарь с установленным пакетом конфигом")
-	assert.Equalf(t, "simple", u.one(t, "Service", "Type"),
-		"один бинарь — один процесс — один юнит Type=simple, супервизор поверх systemd не нужен")
+}
+
+// Type=notify (NFR-31, ADR-0071): процесс сам сообщает systemd о готовности,
+// и systemctl start, перезапуск при апгрейде и postinst видят, поднялся ли
+// процесс, а не только то, что он запущен. Уведомления принимаются только от
+// главного процесса — умолчание NotifyAccess=main: ExecReload и ExecStartPre
+// уведомлять не должны. Срок старта — умолчание systemd: долгие шаги старта
+// процесс продлевает сам (EXTEND_TIMEOUT_USEC), и зависание вне них systemd
+// ловит в обычный срок.
+func TestUnitWaitsForReadinessOfTheProcess(t *testing.T) {
+	u := readUnit(t)
+
+	assert.Equalf(t, "notify", u.one(t, "Service", "Type"),
+		"Type=notify — systemctl start возвращается, когда процесс обслуживает, а не когда он запущен")
+	assert.NotContainsf(t, u["Service"], "NotifyAccess",
+		"NotifyAccess — умолчание main: уведомлять о состоянии сервиса может только сам процесс serve")
+	assert.NotContainsf(t, u["Service"], "TimeoutStartSec",
+		"срок старта — умолчание systemd: долгие шаги процесс продлевает сам, и поднимать его незачем")
 }
 
 // ExecStartPre прогоняет config (FR-49) до старта: неверная конфигурация — это

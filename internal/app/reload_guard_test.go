@@ -37,7 +37,7 @@ func startLoop(t *testing.T, running config.Config, set tenantSet,
 	t.Helper()
 	l := &loopUnderTest{hangups: make(chan os.Signal, 1), metrics: stats.NewMetrics(), out: &syncBuffer{},
 		done: make(chan struct{})}
-	r := newReloader(running, set, Reload{Load: load}, l.metrics, slog.New(slog.NewJSONHandler(l.out, nil)))
+	r := newReloader(running, set, Reload{Load: load}, nil, l.metrics, slog.New(slog.NewJSONHandler(l.out, nil)))
 	var ctx context.Context
 	ctx, l.cancel = context.WithCancel(t.Context())
 	go func() {

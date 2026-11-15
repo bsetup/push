@@ -75,11 +75,15 @@ func TestTenantReloadHangingPastIntervalIsCountedAsFailure(t *testing.T) {
 // снимок не трогает: перечитывание отказывает с записью в журнале, а
 // известные арендаторы обслуживаются дальше — удалённая по ошибке строка не
 // отключает порталы до следующей правки.
+//
+// Период перечитывания — секунда: он же срок одной перезагрузки
+// (reloadWithin), и под нагрузкой -race чтение таблицы не укладывалось в
+// 50 мс — вместо отказа пустой таблицы шли отказы по сроку.
 func TestEmptySQLTenantTableRefusesStartAndKeepsSnapshotOnReload(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "tenants.db")
 	db := openTenantsFile(t, dsn)
 
-	err := runWithin(t, tenantsRunConfig(t, config.TenantSourceSQL, dsn, "50ms"))
+	err := runWithin(t, tenantsRunConfig(t, config.TenantSourceSQL, dsn, "1s"))
 
 	require.Errorf(t, err, "пустая таблица арендаторов обязана валить старт")
 	assert.Containsf(t, err.Error(), "ни один источник не дал арендатора", "отказ называет причину: %v", err)
@@ -87,7 +91,7 @@ func TestEmptySQLTenantTableRefusesStartAndKeepsSnapshotOnReload(t *testing.T) {
 	insertTenantRow(t, db, "portal-a", "client-a")
 	insertTenantRow(t, db, "portal-b", "client-b")
 	out := &syncBuffer{}
-	done, cancel := startRun(tenantsRunConfig(t, config.TenantSourceSQL, dsn, "50ms"), nil, out)
+	done, cancel := startRun(tenantsRunConfig(t, config.TenantSourceSQL, dsn, "1s"), nil, out)
 	defer cancel()
 	waitStarted(t, out)
 	address := listenerAddress(t, out)
@@ -98,7 +102,7 @@ func TestEmptySQLTenantTableRefusesStartAndKeepsSnapshotOnReload(t *testing.T) {
 
 	require.Eventuallyf(t, func() bool {
 		return strings.Contains(out.String(), "ни один источник не дал арендатора")
-	}, 3*time.Second, 20*time.Millisecond,
+	}, 10*time.Second, 20*time.Millisecond,
 		"перечитывание опустевшей таблицы обязано отказывать с записью в журнале, лог: %q", out.String())
 	assert.Equalf(t, http.StatusOK, publishAs(t, address, "client-a"),
 		"после отказа перечитывания арендатор прежнего снимка обслуживается")

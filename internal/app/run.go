@@ -30,6 +30,8 @@ import (
 // SERVER_RESTART, пауза shutdown_delay, закрытие WebSocket кодом 1001 и
 // ожидание начатых запросов (FR-47, ADR-0007; порядок шагов — в shutdown.go).
 // SIGHUP перечитывает конфигурацию и применяет арендаторов (FR-57, reload.go).
+// Под systemd о готовности, перечитывании и остановке процесс сообщает в
+// NOTIFY_SOCKET из reload.Environ (NFR-31, notify.go).
 func Run(
 	ctx context.Context,
 	cfg config.Config,
@@ -72,15 +74,17 @@ func Run(
 	// драйвером, то есть с первой же попытки подключения (NFR-16).
 	metrics := stats.NewMetrics()
 
-	// Драйверы собираются до слушателей: конфигурация с недоступным портом
-	// неработоспособна целиком, и занимать под неё сетевые адреса незачем.
-	// Драйверы и база арендаторов закрываются в конце остановки — в её сроке
-	// и до записи «остановка завершена» (shelf); при отказе старта — сразу.
+	// Драйверы и арендаторы собираются до слушателей: конфигурация с
+	// недоступным портом или без арендаторов неработоспособна целиком, и
+	// занимать под неё сетевые адреса незачем. Закрываются они в конце
+	// остановки — в её сроке и до записи «остановка завершена» (shelf); при
+	// отказе старта — сразу.
 	shelf := &shelf{log: logger}
 	defer shelf.closeWithin(cfg.Server.ShutdownTimeout.Duration())
 
+	notify := newNotifier(getenvOf(reload.Environ), logger)
 	deps := driverDeps{Limits: cfg.Limits, Origin: uid, Metrics: metrics, Logger: logger}
-	st, bs, pr, err := buildDrivers(ctx, cfg, deps, shelf)
+	st, bs, pr, tenants, err := openBackends(ctx, cfg, deps, shelf, notify)
 	if err != nil {
 		return err
 	}
@@ -115,12 +119,6 @@ func Run(
 		StoreTimeout: cfg.Store.OpTimeout.Duration(),
 		BusTimeout:   cfg.Bus.OpTimeout.Duration(),
 	})
-
-	tenants, err := loadTenants(ctx, cfg, readWrite, logger)
-	if err != nil {
-		return err
-	}
-	shelf.put("tenants", func() error { tenants.close(); return nil })
 
 	tr, err := transport.New(transport.Options{
 		Core:            core,
@@ -204,6 +202,7 @@ func Run(
 		logger:   logger,
 		tenants:  tenants,
 		reload:   reload,
+		notify:   notify,
 		hangups:  hangups,
 		stopping: ctx.Done(),
 	})
@@ -230,8 +229,10 @@ func Run(
 		slog.String("store", cfg.Store.Name),
 		slog.String("bus", cfg.Bus.Name),
 		slog.String("presence", cfg.Presence.Name))
-	// Перечитывание — только у запущенного процесса: SIGHUP старта ждал в
-	// буфере перехвата и обрабатывается теперь.
+	// Готовность — когда слушатели обслуживают, и раньше перечитывания:
+	// SIGHUP старта ждал в буфере перехвата и обрабатывается теперь, и его
+	// RELOADING=1 приходит в systemd после первого READY=1 (ADR-0071).
+	notify.ready("")
 	startReloading()
 
 	var cause error
@@ -245,6 +246,7 @@ func Run(
 	// не хочется ждать shutdown_delay + shutdown_timeout, не обязан звать
 	// SIGKILL.
 	stop()
+	notify.stopping()
 
 	stopper{
 		cfg:          cfg.Server,

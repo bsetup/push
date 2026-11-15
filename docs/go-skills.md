@@ -283,7 +283,8 @@ redirect (исходящих HTTP нет), загрузки файлов и zip-
   одну точку входа; реализация порта выбирается таблицей фабрик ([development.md] §4, §8).
   `driverDeps` из `internal/app` не выходит; окружение читает `config.Load`, а кроме него — только
   `cmd/bsetup-pushd`: снимок `BSPUSH_` для перечитывания и `RUNTIME_DIRECTORY`, `MAINPID` подкоманды
-  `reload` ([ADR-0070]).
+  `reload` ([ADR-0070]); `NOTIFY_SOCKET` `app.Run` берёт из того же окружения процесса
+  (`Reload.Environ`, [ADR-0071]).
 - Логгер — полем при конструировании с фолбэком `slog.Default()`; `slog.SetDefault` — один раз, в
   `app.Run` (`inspect` его не зовёт).
 - Подмена в тестах — на границе интерфейса (шпионы, наборы `storetest`, `bustest`,
@@ -461,6 +462,7 @@ redirect (исходящих HTTP нет), загрузки файлов и zip-
 [ADR-0062]: adr/0062-legacy-frame-escapes-client-splitters.md
 [ADR-0063]: adr/0063-body-check-copy-on-go-1-27.md
 [ADR-0070]: adr/0070-reload-rereads-files-and-tenant-env.md
+[ADR-0071]: adr/0071-readiness-without-dependency.md
 [architecture.md]: architecture.md
 [compatibility.md]: compatibility.md
 [configuration.md]: configuration.md

@@ -83,7 +83,7 @@ func TestStaleHandoffIsRemovedAtStart(t *testing.T) {
 		"удаление каждого остатка оставляет запись, журнал: %s", p.out.String())
 }
 
-// systemctl reload сразу за start: передача свежая, и SIGHUP уже ждёт в
+// Подкоманда reload сразу за стартом: передача свежая, и SIGHUP уже ждёт в
 // буфере, когда процесс проверяет остатки. Её не удаляют — её забирает
 // перечитывание, и переданное окружение действует.
 func TestStartupHangupKeepsFreshHandoff(t *testing.T) {

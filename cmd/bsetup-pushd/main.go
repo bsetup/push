@@ -140,10 +140,12 @@ func printWarnings(w io.Writer, warnings []string) {
 // свежее приносит подкоманда reload через RUNTIME_DIRECTORY (FR-57).
 //
 // SIGHUP перехватывается первым делом, до разбора конфигурации: действие по
-// умолчанию у него — завершение, а systemctl reload юнита Type=simple может
-// прийти, пока процесс ещё читает файлы. Сигнал ждёт в буфере, пока процесс не
-// запустится. После возврата Run сигнал игнорируется, а не возвращается к
-// действию по умолчанию: поздний SIGHUP не обрывает выход.
+// умолчанию у него — завершение, а kill -HUP или docker kill -s HUP может
+// прийти, пока процесс ещё читает файлы (systemctl reload до READY=1 юнита
+// Type=notify systemd сливает с запуском и сигнала не шлёт). Сигнал ждёт в
+// буфере, пока процесс не запустится. После возврата Run сигнал игнорируется,
+// а не возвращается к действию по умолчанию: поздний SIGHUP не обрывает выход.
+// Окружение процесса уходит в Run целиком: из него Run берёт и NOTIFY_SOCKET.
 func cmdServe(args []string, stdout, stderr io.Writer) int {
 	hangups := make(chan os.Signal, 1)
 	signal.Notify(hangups, syscall.SIGHUP)

@@ -115,7 +115,10 @@ run 'systemctl stop bsetup-pushd; systemctl reset-failed bsetup-pushd'
 run "echo BSPUSH_TENANT_DEFAULT_KEY=$key >> /etc/default/bsetup-pushd"
 run 'echo "# правка администратора" >> /etc/bsetup-pushd/config.toml'
 check "сервис стартует с ключом" 'systemctl start bsetup-pushd'
-check "/healthz отвечает" 'curl -sf -m 2 --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:9090/healthz'
+# Type=notify (ADR-0071): systemctl start возвращается, когда процесс
+# обслуживает, — проба отвечает сразу, без повторов.
+check "/healthz отвечает сразу за systemctl start" 'curl -sf -m 2 http://127.0.0.1:9090/healthz'
+check "строки Status у готового сервиса нет" 'test -z "$(systemctl show -p StatusText --value bsetup-pushd)"'
 check "/readyz: хранилище SQLite доступно из песочницы" 'curl -sf -m 2 --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:9090/readyz'
 check "/metrics с коллектором процесса" 'curl -sf -m 2 http://127.0.0.1:9090/metrics | grep -q "^process_start_time_seconds "'
 check "публикация на доверенный маршрут" \
@@ -125,6 +128,17 @@ score=$(run 'systemd-analyze security bsetup-pushd --no-pager' 2>/dev/null | sed
 echo "     systemd-analyze security: ${score:-?}"
 check "оценка systemd-analyze security не выше $exposure_max" "test -n '$score' && awk 'BEGIN { exit !($score <= $exposure_max) }'"
 pid=$(run 'systemctl show -p MainPID --value bsetup-pushd')
+
+echo "== перечитывание"
+check "systemctl reload проходит, юнит снова active" 'systemctl reload bsetup-pushd && systemctl is-active bsetup-pushd'
+if eventually 10 'journalctl -u bsetup-pushd --no-pager | grep -q "конфигурация перечитана"' &&
+   eventually 10 'test "$(systemctl show -p ActiveState --value bsetup-pushd)" = active'; then
+  echo "OK   процесс применил перечитывание, юнит вернулся из reloading"
+else
+  echo "FAIL процесс применил перечитывание, юнит вернулся из reloading"
+  failures=$((failures + 1))
+fi
+check "перечитывание не перезапускало процесс" "test \"\$(systemctl show -p MainPID --value bsetup-pushd)\" = \"$pid\""
 
 echo "== апгрейд без tty, conffile в пакете не менялся"
 check "dpkg -i новой версии без флагов проходит" "$noninteractive; dpkg -i /new.deb </dev/null"

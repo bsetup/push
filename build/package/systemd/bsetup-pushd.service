@@ -18,7 +18,11 @@ StartLimitIntervalSec=60
 StartLimitBurst=5
 
 [Service]
-Type=simple
+# Процесс сообщает о готовности, когда слушатели обслуживают: systemctl start
+# и перезапуск при апгрейде пакета ждут её. Пока открываются хранилище и база
+# арендаторов (миграции схемы), процесс продлевает срок старта сам, и
+# TimeoutStartSec остаётся умолчанием systemd (docs/deployment.md §2.3, ADR-0071).
+Type=notify
 User=bsetup-pushd
 Group=bsetup-pushd
 SyslogIdentifier=bsetup-pushd

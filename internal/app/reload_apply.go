@@ -19,24 +19,24 @@ import (
 // Живые сессии отключённого, удалённого или сменившего ключ арендатора
 // доживают с тем арендатором, с которым подключились, — до переподключения;
 // новые запросы видят новый набор сразу.
-func (r *reloader) hangup(ctx context.Context) {
+//
+// applied — набор применён; false — отказ или перечитывание прервала
+// остановка процесса.
+func (r *reloader) hangup(ctx context.Context) (applied bool) {
 	env, handed, err := r.environment()
 	if err != nil {
-		r.refuse(err)
-		return
+		return r.refuse(err)
 	}
 	fresh, warnings, err := r.load(env.lookup, env.list())
 	for _, w := range warnings {
 		r.log.Warn("предупреждение конфигурации", slog.String("warning", w))
 	}
 	if err != nil {
-		r.refuse(err)
-		return
+		return r.refuse(err)
 	}
 	next, err := r.running.WithTenantsOf(fresh)
 	if err != nil {
-		r.refuse(err)
-		return
+		return r.refuse(err)
 	}
 	// Всё, что считается по наборам, считается до применения: после него
 	// остаются только присваивания и записи, и у перечитывания ровно один
@@ -51,10 +51,9 @@ func (r *reloader) hangup(ctx context.Context) {
 		if ctx.Err() != nil {
 			// Перезагрузку реестра прервала остановка процесса: это не отказ
 			// набора, и процессу, который уходит, перечитывать незачем.
-			return
+			return false
 		}
-		r.refuse(err)
-		return
+		return r.refuse(err)
 	}
 	r.env = env
 	// Предупреждение идёт раньше записи об итоге: итог — последняя запись
@@ -68,6 +67,7 @@ func (r *reloader) hangup(ctx context.Context) {
 		slog.Any("added", added),
 		slog.Any("removed", removed),
 		slog.Any("changed", changed))
+	return true
 }
 
 // environment — окружение перечитывания: переданное подкомандой reload, если
@@ -101,9 +101,11 @@ func (r *reloader) apply(ctx context.Context, list []config.Tenant) error {
 	return nil
 }
 
-func (r *reloader) refuse(err error) {
+// refuse записывает отказ перечитывания и отвечает false — набор не применён.
+func (r *reloader) refuse(err error) bool {
 	r.metrics.ConfigReloaded(stats.ReloadRefused)
 	r.log.Error("перечитывание конфигурации отвергнуто: действуют прежние арендаторы", slog.Any("error", err))
+	return false
 }
 
 // tenantChanges — id арендаторов конфигурации, добавленных, удалённых и

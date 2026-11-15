@@ -66,7 +66,7 @@ func TestHangupAndDatabaseReloadShareOneLoop(t *testing.T) {
 		reload := Reload{Load: func(func(string) (string, bool), []string) (config.Config, []string, error) {
 			return fresh, nil, nil
 		}}
-		r := newReloader(running, tenantSet{registry: registry, listed: listed}, reload, stats.NewMetrics(),
+		r := newReloader(running, tenantSet{registry: registry, listed: listed}, reload, nil, stats.NewMetrics(),
 			slog.New(slog.DiscardHandler))
 		hangups := make(chan os.Signal, 1)
 		ctx, cancel := context.WithCancel(t.Context())

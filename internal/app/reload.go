@@ -28,8 +28,9 @@ type Reload struct {
 	// environ — снимком переменных BSPUSH_ процесса. Обязателен.
 	Load func(getenv func(string) (string, bool), environ []string) (config.Config, []string, error)
 
-	// Environ — окружение процесса при старте: из него берётся первый снимок
-	// переменных BSPUSH_.
+	// Environ — окружение процесса при старте: из него берутся первый снимок
+	// переменных BSPUSH_ и NOTIFY_SOCKET — сокет уведомлений systemd
+	// (notify.go).
 	Environ []string
 
 	// RuntimeDir — каталог, где подкоманда reload оставляет свежее окружение
@@ -56,9 +57,10 @@ var errNoConfigLoader = errors.New("перечитывание конфигур�
 // переводит сигнал в игнорируемый: SIGHUP между возвратом Run и выходом
 // процесса иначе завершил бы его действием по умолчанию.
 //
-// SIGHUP, уже ждущий в буфере, — systemctl reload сразу за start — значит,
-// что в каталоге лежит свежая передача, а не остаток: её не удаляют, её
-// заберёт перечитывание.
+// SIGHUP, уже ждущий в буфере, значит, что передача в каталоге может быть
+// свежей — подкоманда reload оставляет её перед сигналом, — а не остатком: её
+// не удаляют, её заберёт перечитывание. Под systemd так не бывает: reload до
+// READY=1 юнита Type=notify systemd сливает с запуском, не запуская ExecReload.
 func catchHangups(r Reload, log *slog.Logger) (<-chan os.Signal, func()) {
 	hangups, release := r.Hangups, func() {}
 	if hangups == nil {
@@ -93,11 +95,20 @@ type reloader struct {
 	// перезагрузки реестра; ноль — таблицы нет.
 	interval time.Duration
 
+	// notify узнаёт о перечитывании по SIGHUP; nil — уведомлять некого.
+	notify  *notifier
 	metrics *stats.Metrics
 	log     *slog.Logger
 }
 
-func newReloader(cfg config.Config, set tenantSet, r Reload, metrics *stats.Metrics, log *slog.Logger) *reloader {
+func newReloader(
+	cfg config.Config,
+	set tenantSet,
+	r Reload,
+	notify *notifier,
+	metrics *stats.Metrics,
+	log *slog.Logger,
+) *reloader {
 	rl := &reloader{
 		running:  cfg,
 		load:     r.Load,
@@ -105,6 +116,7 @@ func newReloader(cfg config.Config, set tenantSet, r Reload, metrics *stats.Metr
 		dir:      r.RuntimeDir,
 		registry: set.registry,
 		listed:   set.listed,
+		notify:   notify,
 		metrics:  metrics,
 		log:      log,
 	}
@@ -138,12 +150,29 @@ func (r *reloader) run(ctx context.Context, stopping <-chan struct{}, hangups <-
 			case <-stopping:
 				r.log.Warn("SIGHUP во время остановки: конфигурация не перечитывается")
 			default:
-				r.guarded(ctx, r.hangup, func() { r.metrics.ConfigReloaded(stats.ReloadRefused) })
+				r.reloadOnHangup(ctx)
 			}
 		case <-tick:
 			r.guarded(ctx, r.poll, func() { r.metrics.DriverFailed(stats.DriverTenants, tenantsOpReload) })
 		}
 	}
+}
+
+// reloadOnHangup — перечитывание по SIGHUP между RELOADING=1 и READY=1:
+// systemd видит юнит reloading, пока оно идёт, а READY=1 уходит при любом
+// итоге, и с паникой тоже, — иначе юнит остался бы reloading до срока. Отказ
+// оставляет строку Status — без текста ошибки (NFR-22); применённое её
+// убирает. Перечитывание таблицы по расписанию systemd не касается.
+func (r *reloader) reloadOnHangup(ctx context.Context) {
+	r.notify.reloading()
+	applied := false
+	r.guarded(ctx, func(ctx context.Context) { applied = r.hangup(ctx) },
+		func() { r.metrics.ConfigReloaded(stats.ReloadRefused) })
+	if applied {
+		r.notify.ready("")
+		return
+	}
+	r.notify.ready(statusReloadRefused)
 }
 
 // guarded исполняет одно перечитывание и переживает его панику — решение о
