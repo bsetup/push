@@ -9,7 +9,7 @@
 # ни Redis, ни СУБД не нужны.
 #
 # Проверка без запуска — с окружением и пользователем юнита:
-# systemd-run --pipe --wait --quiet -p User=bsetup-pushd \
+# systemd-run --pipe --wait --quiet --collect -p User=bsetup-pushd \
 #   -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 
 include = ["conf.d/*.toml"]

@@ -1119,4 +1119,5 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 [ADR-0066](adr/0066-tenant-addressed-by-id.md), [ADR-0068](adr/0068-config-files.md),
 [ADR-0069](adr/0069-key-file.md), [ADR-0071](adr/0071-readiness-without-dependency.md),
 [ADR-0072](adr/0072-sqlite-copy-before-migration.md),
-[ADR-0073](adr/0073-package-generates-default-tenant-and-starts.md).
+[ADR-0073](adr/0073-package-generates-default-tenant-and-starts.md),
+[ADR-0074](adr/0074-upgrade-checks-config-before-restart.md).

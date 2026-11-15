@@ -96,10 +96,11 @@ func TestConffileIsStandaloneWithLoopbackPairAndIncludes(t *testing.T) {
 // правки живут в conf.d и tenants.d, — и нетронутый dpkg заменяет молча; но
 // правивший всё же найдётся, поэтому правка любого из файлов — осознанное
 // решение, и его последствие для апгрейда описывают заметки к выпуску. Суммы —
-// config.toml в редакции ADR-0073, logrotate — ADR-0070.
+// config.toml в редакции ADR-0074 (--collect в команде проверки), logrotate —
+// ADR-0070.
 func TestConffilesStayTheSameBetweenVersions(t *testing.T) {
 	frozen := map[string]string{
-		conffileSource:           "b286c30cc0059c133105be7fa84fc82aed4acff530f11d14922dadc2c40274f7",
+		conffileSource:           "5142d02171c45bdea1de4d4002ca8ee336cf57664368b3d87fc73558777a4785",
 		"logrotate/bsetup-pushd": "5f1743890859cea6b3cb62da5f2a72761d12351fc2ac8cd7bee6eb5fdef84ad5",
 	}
 

@@ -17,6 +17,10 @@ import (
 const (
 	unitEnvironment = "EnvironmentFile=-/etc/default/bsetup-pushd"
 	unitUser        = "User=bsetup-pushd"
+	// checkCollect — временный юнит проверки выгружается и после отказа: без
+	// него отвергнувшая проверка остаётся юнитом в failed, и
+	// systemctl is-system-running отвечает degraded до перезагрузки.
+	checkCollect = "--collect"
 )
 
 // Проверка конфигурации на машине с пакетом идёт с окружением и пользователем
@@ -26,8 +30,9 @@ const (
 // (это показал стенд приёмки). Окружение — с «-»: файла /etc/default пакет не
 // ставит, и без «-» systemd-run отказал бы там, где юнит стартует. Каждое
 // предложение запустить config — в документе развёртывания, тексте postinst и
-// комментарии conffile — обязано нести окружение и пользователя юнита в той
-// же строке или строкой выше. Исключения узкие и названы: ExecStartPre юнита
+// комментарии conffile — обязано нести окружение и пользователя юнита (и
+// --collect) в той же строке, строкой выше или в строках, которые она
+// продолжает обратной косой чертой. Исключения узкие и названы: ExecStartPre юнита
 // получает окружение от systemd сам, а в разделе «Docker» окружение задаёт
 // docker run или compose — /etc/default там нет вовсе.
 func TestConfigCheckInstructionsCarryTheUnitEnvironment(t *testing.T) {
@@ -81,9 +86,10 @@ func TestPresetConfigCheckInstructionsCarryTheUnitEnvironment(t *testing.T) {
 	}
 }
 
-// checkConfigInstructions — каждое «pushd config» текста несёт окружение и
-// пользователя юнита в той же строке или строкой выше; возвращает, сколько
-// таких предложений нашлось.
+// checkConfigInstructions — каждое «pushd config» текста несёт окружение,
+// пользователя юнита и --collect в той же строке, строкой выше или в строках,
+// продолженных обратной косой чертой; возвращает, сколько таких предложений
+// нашлось.
 func checkConfigInstructions(t *testing.T, name, body string) int {
 	t.Helper()
 	lines := strings.Split(body, "\n")
@@ -98,10 +104,13 @@ func checkConfigInstructions(t *testing.T, name, body string) int {
 		}
 		found++
 		context := line
-		if i > 0 {
-			context = lines[i-1] + "\n" + line
+		for j := i - 1; j >= 0; j-- {
+			context = lines[j] + "\n" + context
+			if j == 0 || !strings.HasSuffix(strings.TrimSpace(lines[j-1]), `\`) {
+				break
+			}
 		}
-		for _, want := range []string{unitEnvironment, unitUser} {
+		for _, want := range []string{unitEnvironment, unitUser, checkCollect} {
 			assert.Containsf(t, context, want,
 				"%s:%d предлагает проверить конфигурацию не так, как её проверит юнит (нет %s):\n%s", name, i+1, want, context)
 		}

@@ -91,9 +91,10 @@ func TestMaintainerScriptsAreExecutablePosixShell(t *testing.T) {
 // systemdGuard — проверка живого systemd в условии if.
 const systemdGuard = "[ -d /run/systemd/system ]"
 
-// unguardedSystemdCalls — строки скрипта, которые зовут systemctl или
-// deb-systemd-invoke вне проверки живого systemd: ни в той же строке, ни в
-// ветке then охватывающего if с ней. Ветка else такого if — уже без systemd.
+// unguardedSystemdCalls — строки скрипта, которые зовут systemctl,
+// deb-systemd-invoke или systemd-run вне проверки живого systemd: ни в той же
+// строке, ни в ветке then охватывающего if с ней. Ветка else такого if — уже
+// без systemd.
 func unguardedSystemdCalls(script string) []string {
 	var frames []bool // охраняет ли текущая ветка каждого открытого if
 	var bad []string
@@ -109,7 +110,8 @@ func unguardedSystemdCalls(script string) []string {
 		case trimmed == "fi" || strings.HasPrefix(trimmed, "fi;"):
 			frames = frames[:len(frames)-1]
 		}
-		if !strings.Contains(trimmed, "systemctl") && !strings.Contains(trimmed, "deb-systemd-invoke") {
+		if !strings.Contains(trimmed, "systemctl") && !strings.Contains(trimmed, "deb-systemd-invoke") &&
+			!strings.Contains(trimmed, "systemd-run") {
 			continue
 		}
 		if !strings.Contains(trimmed, systemdGuard) && !slices.Contains(frames, true) {
@@ -120,8 +122,8 @@ func unguardedSystemdCalls(script string) []string {
 }
 
 // В контейнере или chroot systemd нет вовсе, а установка пакета обязана
-// проходить: dpkg -i там делают при сборке образов. systemctl и
-// deb-systemd-invoke зовутся только при живом systemd; deb-systemd-helper —
+// проходить: dpkg -i там делают при сборке образов. systemctl,
+// deb-systemd-invoke и systemd-run зовутся только при живом systemd; deb-systemd-helper —
 // всегда: ссылки автозапуска и своё состояние он ведёт и без него, и сервис
 // образа поднимется на первой загрузке.
 func TestMaintainerScriptsCallSystemctlOnlyWhenSystemdIsRunning(t *testing.T) {
@@ -141,6 +143,8 @@ func TestMaintainerScriptsCallSystemctlOnlyWhenSystemdIsRunning(t *testing.T) {
 	assert.Equalf(t, []string{"systemctl daemon-reload"},
 		unguardedSystemdCalls("if [ -d /run/systemd/system ]; then\n:\nelse\nsystemctl daemon-reload\nfi"),
 		"ветка else проверки живого systemd — без systemd")
+	assert.Equalf(t, []string{"systemd-run --wait true"}, unguardedSystemdCalls("systemd-run --wait true"),
+		"systemd-run без проверки — тоже вне охраны")
 }
 
 func TestMaintainerScriptsRefuseUnknownArgument(t *testing.T) {
@@ -159,8 +163,13 @@ func TestMaintainerScriptsRefuseUnknownArgument(t *testing.T) {
 // init-system-helpers, как dh_installsystemd: первый уважает policy-rc.d,
 // второй уважает отключение администратором, а пакет в bookworm и trixie
 // Essential: yes, и зависимость сверх passwd не нужна. systemctl остаётся для
-// daemon-reload и для is-active — сообщения о том, работает ли сервис после
-// установки.
+// daemon-reload и для is-active. Исключение is-active — потому что он только
+// спрашивает: состояния юнита не меняет, и policy-rc.d, который решает о
+// действиях со службой, его не касается. По нему postinst говорит, работает
+// ли сервис после запуска, — deb-systemd-invoke start отвечает 0 и на запрет
+// policy-rc.d, и на отключённый юнит, — и решает, проверять ли на апгрейде
+// конфигурацию новым бинарём: перед перезапуском проверяется только
+// работающий сервис (ADR-0074).
 func TestMaintainerScriptsStartAndStopThroughDebSystemdInvoke(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 

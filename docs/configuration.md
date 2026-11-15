@@ -173,7 +173,7 @@ level = "warn"
 # поменять, пишут фрагментом в /etc/bsetup-pushd/conf.d/, порталы — файлами в
 # tenants.d/ (docs/deployment.md §2.2). Проверка без запуска на машине с
 # пакетом — с окружением и пользователем юнита (docs/deployment.md §8.4):
-# systemd-run --pipe --wait --quiet -p User=bsetup-pushd \
+# systemd-run --pipe --wait --quiet --collect -p User=bsetup-pushd \
 #   -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 
 [server]
@@ -297,7 +297,7 @@ pprof_enabled = false
 # поменять, пишут фрагментом в /etc/bsetup-pushd/conf.d/, порталы — файлами в
 # tenants.d/ (docs/deployment.md §2.2). Проверка без запуска на машине с
 # пакетом — с окружением и пользователем юнита (docs/deployment.md §8.4):
-# systemd-run --pipe --wait --quiet -p User=bsetup-pushd \
+# systemd-run --pipe --wait --quiet --collect -p User=bsetup-pushd \
 #   -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 
 [server]

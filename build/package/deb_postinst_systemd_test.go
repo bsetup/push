@@ -20,12 +20,12 @@ const maskedState = "/var/lib/systemd/deb-systemd-helper-masked/" + unitName
 // запуска и снимает после успеха; по ней повтор настройки запускает сервис.
 const startPending = stateDir + "/.postinst-start-pending"
 
-// systemdCalls — вызовы systemctl, deb-systemd-helper и deb-systemd-invoke по
-// порядку, без имени подменной команды в начале строки у первых.
+// systemdCalls — вызовы systemctl, deb-systemd-helper, deb-systemd-invoke и
+// systemd-run по порядку.
 func (r maintainerRun) systemdCalls() []string {
 	var got []string
 	for _, line := range strings.Split(r.log, "\n") {
-		for _, name := range []string{"systemctl ", "deb-systemd-helper ", "deb-systemd-invoke "} {
+		for _, name := range []string{"systemctl ", "deb-systemd-helper ", "deb-systemd-invoke ", "systemd-run "} {
 			if strings.HasPrefix(line, name) {
 				got = append(got, line)
 			}
@@ -66,22 +66,21 @@ func TestPostinstEnablesAndStartsOnFirstInstall(t *testing.T) {
 
 		require.NoErrorf(t, r.err, "первая установка без systemd обязана пройти — так собирают образы:\n%s", r.out)
 		assert.Equalf(t, enable, r.systemdCalls(), "без systemd — только ссылки и состояние deb-systemd-helper")
-		assert.Containsf(t, r.out, "не запущен", "postinst говорит, что сервис не запущен:\n%s", r.out)
+		assert.Containsf(t, r.out, "не запущен: systemd не работает", "postinst говорит, почему сервис не запущен:\n%s",
+			r.out)
 		assert.Containsf(t, r.out, "systemctl start bsetup-pushd", "и как его запустить:\n%s", r.out)
 	})
 	t.Run("policy-rc.d запретил старт", func(t *testing.T) {
-		m := newMaintainer(t).live().with("SHIM_ACTIVE_EXIT=3").file(installedConfig, readSource(t, conffileSource))
+		m := newMaintainer(t).live().with("SHIM_ACTIVE_EXIT=3", "SHIM_POLICY_EXIT=101").
+			file(installedConfig, readSource(t, conffileSource))
 
 		r := m.firstInstall()
 
 		require.NoErrorf(t, r.err, "запрет policy-rc.d — не отказ установки:\n%s", r.out)
-		assert.Containsf(
-			t,
-			r.out,
-			"systemctl start bsetup-pushd",
-			"сервис не работает — postinst говорит, как его запустить:\n%s",
-			r.out,
-		)
+		for _, want := range []string{"не запущен: policy-rc.d запретил старт", "systemctl start bsetup-pushd"} {
+			assert.Containsf(t, r.out, want, "сервис не работает — postinst говорит почему и как его запустить:\n%s",
+				r.out)
+		}
 		// deb-systemd-invoke отвечает на запрет 0: запуск вручную вывод уже
 		// назвал, и повтор настройки поднимать сервис не должен.
 		assert.NoDirExistsf(t, m.path(startPending), "запрет policy-rc.d метку незавершённого старта снимает")
@@ -92,7 +91,8 @@ func TestPostinstEnablesAndStartsOnFirstInstall(t *testing.T) {
 // администратором остаётся отключённым (was-enabled → update-state), а
 // перезапуск — try-restart: остановленный сервис апгрейд не поднимает.
 // Включённый — включается заново: так deb-systemd-helper заводит ссылки
-// изменившегося [Install].
+// изменившегося [Install]. Работающий сервис перед перезапуском проверяет
+// конфигурацию новым бинарём (ADR-0074, deb_postinst_upgrade_test.go).
 func TestPostinstRespectsAdminDisableOnUpgrade(t *testing.T) {
 	for name, c := range map[string]struct {
 		wasEnabledExit string
@@ -113,6 +113,8 @@ func TestPostinstRespectsAdminDisableOnUpgrade(t *testing.T) {
 				"deb-systemd-helper unmask " + unitName,
 				"deb-systemd-helper --quiet was-enabled " + unitName,
 				c.want,
+				"systemctl --quiet is-active " + unitName,
+				m.configCheck(t),
 				"deb-systemd-invoke try-restart " + unitName,
 			}, r.systemdCalls(), "апгрейд не включает отключённое и не поднимает остановленное")
 		})
@@ -174,6 +176,21 @@ func TestPostinstStartsTheServiceOnReinstallAfterRemove(t *testing.T) {
 		body, err := os.ReadFile(m.path(defaultTenantPath))
 		require.NoError(t, err)
 		assert.Equalf(t, own, string(body), "портал администратора не тронут")
+	})
+	// Отключённый администратором юнит повторная установка не включает
+	// (was-enabled → update-state), и deb-systemd-invoke start его не
+	// запускает, отвечая 0. Вывод называет эту причину, а не systemd или
+	// policy-rc.d.
+	t.Run("юнит отключён администратором", func(t *testing.T) {
+		m := newMaintainer(t).live().with("SHIM_WAS_ENABLED_EXIT=1", "SHIM_ACTIVE_EXIT=3").
+			file(installedConfig, readSource(t, conffileSource)).file(defaultTenantPath, own).file(maskedState, "")
+
+		r := reinstall(m)
+
+		require.NoErrorf(t, r.err, "отключённый юнит — не отказ установки:\n%s", r.out)
+		assert.Containsf(t, r.out, "не запущен: юнит отключён", "вывод называет причину — отключённый юнит:\n%s", r.out)
+		assert.NotContainsf(t, r.out, "policy-rc.d", "а не запрет policy-rc.d:\n%s", r.out)
+		assert.NotContainsf(t, r.out, "включён,", "и не называет отключённый юнит включённым:\n%s", r.out)
 	})
 	t.Run("порталов не осталось", func(t *testing.T) {
 		m := newMaintainer(t).live().file(installedConfig, readSource(t, conffileSource)).file(maskedState, "")

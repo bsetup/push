@@ -5,10 +5,11 @@
 # установке с нуля — первой или повторной после удаления — создаёт портал
 # default со случайным ключом подписи, если порталов нет, затем включает и
 # запускает сервис по правилам dh_installsystemd (ADR-0073): типовая
-# установка работает сразу. Основной файл config.toml скрипт не
-# правит — он conffile, а Debian Policy §10.7.3 запрещает maintainer-скриптам
-# его редактировать; портал живёт в tenants.d/default.toml — файле
-# администратора, который пакету не принадлежит.
+# установка работает сразу. Апгрейд перезапускает работающий сервис, только
+# если новый бинарь принял конфигурацию (ADR-0074). Основной файл config.toml
+# скрипт не правит — он conffile, а Debian Policy §10.7.3 запрещает
+# maintainer-скриптам его редактировать; портал живёт в tenants.d/default.toml
+# — файле администратора, который пакету не принадлежит.
 #
 # Пути выписаны дословно, а не спрятаны за переменными: скрипт короткий, зато
 # разъехавшийся с юнитом путь виден и в самом файле, и в тесте раскладки.
@@ -66,6 +67,82 @@ EOF
   chmod 0640 "$tmp"
   mv "$tmp" /etc/bsetup-pushd/tenants.d/default.toml
 )
+
+# mark_pending — метка-каталог долга запуска в каталоге данных. Каталог, а не
+# файл: каталог данных принадлежит сервису, и запись > от root прошла бы по
+# подложенной им ссылке, а mkdir ссылок не разыменовывает; есть путь —
+# метка уже стоит.
+mark_pending() {
+  if [ ! -e "$1" ] && [ ! -L "$1" ]; then
+    mkdir "$1"
+  fi
+}
+
+# policy_denies — policy-rc.d запрещает действие $1 со службой: код 101, тот
+# же опрос, что делает deb-systemd-invoke. Тот на запрете пишет строку в
+# stderr и отвечает 0 — по коду запрет не отличить от сделанного действия.
+# deb-systemd-invoke зовёт /usr/sbin/policy-rc.d полным путём (с учётом
+# DPKG_ROOT), а здесь он ищется по PATH: полный путь lintian считает ошибкой
+# (command-with-path-in-maintainer-script), а без каталогов sbin в PATH dpkg
+# скрипт не запускает вовсе. Нет policy-rc.d — код 127, не запрет; 104–106 —
+# тоже не запрет. Вывод самого policy-rc.d не нужен.
+policy_denies() {
+  policy_code=0
+  policy-rc.d bsetup-pushd.service "$1" >/dev/null 2>&1 || policy_code=$?
+  [ "$policy_code" -eq 101 ]
+}
+
+# not_started — сервис после запуска пакетом не работает: почему и как его
+# запустить. deb-systemd-invoke start отвечает 0, и когда запрещает
+# policy-rc.d, и когда юнит отключён — отключённый он не запускает вовсе;
+# отключение администратора уважается, и настройка не проваливается.
+not_started() {
+  if [ ! -d /run/systemd/system ]; then
+    reason='systemd не работает'
+  elif policy_denies start; then
+    reason='policy-rc.d запретил старт'
+  else
+    reason='юнит отключён, а отключённый юнит пакет не запускает'
+  fi
+  cat <<EOF
+bsetup-pushd $1, но не запущен: $reason.
+Запуск вручную — systemctl start bsetup-pushd.
+EOF
+}
+
+# config_rejected — новый бинарь отверг конфигурацию: перезапуска не было.
+config_rejected() {
+  cat <<'EOF'
+
+Новая версия bsetup-pushd не принимает конфигурацию (причина выше) — сервис
+не перезапущен, работает прежний процесс; обновление не завершено.
+
+Исправьте конфигурацию и завершите настройку пакета — dpkg --configure -a:
+проверка повторится, и сервис перезапустится на новой версии. Причины выше
+нет — проверка не уложилась в 90 секунд (RuntimeMaxSec) и оборвана. Проверка
+без перезапуска — та же, что делает обновление:
+  systemd-run --pipe --wait --quiet --collect -p User=bsetup-pushd \
+    -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
+Дроп-ины юнита (Environment=, User=, свой EnvironmentFile=) и LoadCredential=
+проверка не видит (docs/deployment.md §4.2).
+EOF
+}
+
+# restart_failed — новая версия не поднялась: сервис не работает.
+restart_failed() {
+  cat <<'EOF'
+
+Новая версия bsetup-pushd не запустилась — сервис не работает; обновление не
+завершено.
+
+Причина — в журнале: journalctl -u bsetup-pushd -n 50 --no-pager
+и в состоянии юнита: systemctl status bsetup-pushd.
+Исправьте причину и завершите настройку пакета — dpkg --configure -a: она
+запустит сервис. Если новая версия успела мигрировать схему базы SQLite, рядом с базой лежит
+копия до миграции (/var/lib/bsetup-pushd/*.bak): откат на прежнюю версию по
+ней — docs/deployment.md §9.
+EOF
+}
 
 # key_hint — что сделать с ключом созданного портала: и после старта, и после
 # отказа — иначе администратор, чья установка отказала, о файле ключа не узнал
@@ -169,23 +246,40 @@ case "$1" in
     # работающий: try-restart не поднимает сервис, который администратор
     # остановил. deb-systemd-invoke уважает policy-rc.d. Отказ старта — отказ
     # установки (ADR-0073): пакет, «установленный» с неработающим сервисом,
-    # молча оставлял бы портал без push-сервера. Отказ try-restart systemctl
-    # называет сам.
+    # молча оставлял бы портал без push-сервера.
     #
-    # Метка незавершённого старта ставится до попытки и снимается после
-    # успеха: dpkg --configure -a после отказа получает ту же версию прежней
-    # настройки и без метки был бы апгрейдом с try-restart, а юнит не
-    # маскируется — systemctl start администратора работает. Метка — каталог,
-    # а не файл: каталог данных принадлежит сервису, и запись > от root прошла
-    # бы по подложенной им ссылке, а mkdir ссылок не разыменовывает. Запрет
-    # policy-rc.d (deb-systemd-invoke отвечает 0) метку тоже снимает: запуск
-    # вручную вывод установки называет сам.
+    # Метка незавершённого старта ставится до попытки, снимает её только
+    # удачная настройка (в конце): dpkg --configure -a после отказа получает
+    # ту же версию прежней настройки и без метки был бы апгрейдом с
+    # try-restart, а юнит не маскируется — systemctl start администратора
+    # работает. Запрет policy-rc.d и отключённый юнит (deb-systemd-invoke
+    # отвечает 0) — не отказ: запуск вручную вывод называет сам.
+    #
+    # Апгрейд работающего сервиса сначала проверяет конфигурацию новым
+    # бинарём — с пользователем и файлом окружения юнита, как ExecStartPre, —
+    # и только затем перезапускает (ADR-0074): отвергнутая конфигурация
+    # оставляет работать прежний процесс, а не роняет сервис. Вывод config
+    # (файлы и порталы) скрыт, предупреждения и отказ идут в stderr; stdin
+    # закрыт — проверка не читает терминал dpkg; срок — 90 секунд, как
+    # TimeoutStartSec у ExecStartPre; --collect не оставляет отвергнувшую
+    # проверку юнитом в failed (systemctl is-system-running — degraded до
+    # перезагрузки), журнал её сохраняет. Отказ проверки и отказ try-restart —
+    # отказ настройки. Перед try-restart ставится метка перезапуска: после
+    # отказа сервис не работает, и try-restart повтора его не поднял бы —
+    # повтор по метке запускает его start.
+    #
+    # Повтор после отказа — по любой из меток — перед start снимает с юнита
+    # состояние failed и счёт частых стартов (reset-failed): иначе systemd 257
+    # (Debian 13) в первую минуту отвергает start как слишком частый.
+    # reset-failed — тоже через deb-systemd-invoke: он спрашивает
+    # policy-rc.d и передаёт действие systemctl.
     if [ -d /run/systemd/system ]; then
       if [ -n "$fresh" ]; then
-        if [ ! -e /var/lib/bsetup-pushd/.postinst-start-pending ] &&
-           [ ! -L /var/lib/bsetup-pushd/.postinst-start-pending ]; then
-          mkdir /var/lib/bsetup-pushd/.postinst-start-pending
+        if [ -e /var/lib/bsetup-pushd/.postinst-start-pending ] ||
+           [ -L /var/lib/bsetup-pushd/.postinst-start-pending ]; then
+          deb-systemd-invoke reset-failed bsetup-pushd.service
         fi
+        mark_pending /var/lib/bsetup-pushd/.postinst-start-pending
         if ! deb-systemd-invoke start bsetup-pushd.service; then
           if [ -n "$generated" ]; then
             key_hint >&2
@@ -200,18 +294,48 @@ bsetup-pushd установлен, но сервис не запустился �
 (systemctl disable --now push-server), затем завершите настройку пакета —
 dpkg --configure -a. Проверка конфигурации без запуска — с окружением и
 пользователем юнита:
-  systemd-run --pipe --wait --quiet -p User=bsetup-pushd \
+  systemd-run --pipe --wait --quiet --collect -p User=bsetup-pushd \
     -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 EOF
           exit 1
         fi
-        rm -rf /var/lib/bsetup-pushd/.postinst-start-pending
+      elif [ -e /var/lib/bsetup-pushd/.postinst-restart-pending ] ||
+           [ -L /var/lib/bsetup-pushd/.postinst-restart-pending ]; then
+        deb-systemd-invoke reset-failed bsetup-pushd.service
+        if ! deb-systemd-invoke start bsetup-pushd.service; then
+          restart_failed >&2
+          exit 1
+        fi
+        if ! systemctl --quiet is-active bsetup-pushd.service; then
+          not_started обновлён
+        fi
       else
-        deb-systemd-invoke try-restart bsetup-pushd.service || true
+        active=
+        if systemctl --quiet is-active bsetup-pushd.service; then
+          active=yes
+          if ! systemd-run --pipe --wait --quiet --collect -p RuntimeMaxSec=90 \
+               -p User=bsetup-pushd -p EnvironmentFile=-/etc/default/bsetup-pushd \
+               /usr/bin/bsetup-pushd config -config /etc/bsetup-pushd/config.toml </dev/null >/dev/null; then
+            config_rejected >&2
+            exit 1
+          fi
+        fi
+        mark_pending /var/lib/bsetup-pushd/.postinst-restart-pending
+        if ! deb-systemd-invoke try-restart bsetup-pushd.service; then
+          restart_failed >&2
+          exit 1
+        fi
+        if [ -n "$active" ] && policy_denies try-restart; then
+          cat <<'EOF'
+policy-rc.d запретил перезапуск bsetup-pushd: работает прежний процесс, новая
+версия начнёт работу после systemctl restart bsetup-pushd.
+EOF
+        fi
       fi
     fi
 
-    # Сообщение — только установке с нуля: апгрейд молчит.
+    # Сообщение об установке — только установке с нуля: апгрейд говорит
+    # лишь об отказе, о запрете перезапуска и о незапущенном сервисе (выше).
     if [ -n "$fresh" ]; then
       if [ -d /run/systemd/system ] && systemctl --quiet is-active bsetup-pushd.service; then
         cat <<'EOF'
@@ -219,10 +343,7 @@ bsetup-pushd установлен и запущен: подписка — 127.0.
 127.0.0.1:9010; nginx перед ними — docs/deployment.md §5.
 EOF
       else
-        cat <<'EOF'
-bsetup-pushd установлен и включён, но не запущен: systemd не работает или
-policy-rc.d запретил старт. Запуск — systemctl start bsetup-pushd.
-EOF
+        not_started установлен
       fi
       if [ -n "$generated" ]; then
         key_hint
@@ -235,6 +356,13 @@ EOF
 топология bitrix-env — образец /usr/share/bsetup-pushd/examples/conf.d/.
 EOF
     fi
+
+    # Настройка удалась — долгов запуска нет: метки снимаются здесь, а не в
+    # ветке запуска. Без живого systemd (chroot восстановления) ветка не
+    # исполняется, и оставшаяся метка перезапуска заставила бы следующий
+    # настоящий апгрейд пропустить проверку и try-restart. Все отказы выше
+    # завершают скрипт до этой строки.
+    rm -rf /var/lib/bsetup-pushd/.postinst-start-pending /var/lib/bsetup-pushd/.postinst-restart-pending
     ;;
 
   abort-upgrade|abort-remove|abort-deconfigure)

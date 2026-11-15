@@ -1,6 +1,7 @@
 package packaging
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -94,7 +95,8 @@ func installLine(t *testing.T, script, prefix string, want ...string) []string {
 
 // Основной файл postinst не правит: config.toml — conffile, и Debian Policy
 // §10.7.3 запрещает maintainer-скриптам его редактировать; путь к нему
-// встречается только в проверке, что файл на месте, и в его правах. Портал
+// встречается только в проверке, что файл на месте, в его правах и в
+// проверке конфигурации новым бинарём перед перезапуском (ADR-0074). Портал
 // default — файл tenants.d, которого у пакета нет, — postinst пишет сам, и
 // ключ для него берёт из /dev/urandom, а не из openssl, которого в минимальной
 // системе нет (ADR-0073).
@@ -116,8 +118,11 @@ func TestPostinstNeverEditsTheConffileAndTakesTheKeyFromURandom(t *testing.T) {
 			continue
 		}
 		fields := strings.Fields(line)
-		assert.Truef(t, slices.Contains([]string{"chown", "chmod", "if"}, fields[0]),
-			"основной файл postinst только проверяет и открывает сервису: %s", strings.TrimSpace(line))
+		readOnly := slices.Contains([]string{"chown", "chmod", "if"}, fields[0]) ||
+			fields[0] == installedBinary && fields[1] == "config"
+		assert.Truef(t, readOnly, "основной файл postinst только проверяет и открывает сервису: %s", strings.TrimSpace(line))
+		assert.NotRegexpf(t, `>\s*`+regexp.QuoteMeta(installedConfig), line,
+			"вывод в основной файл не перенаправляется: %s", strings.TrimSpace(line))
 	}
 	assert.Containsf(t, body, "od -An -tx1 -N32 /dev/urandom", "ключ портала — 32 байта /dev/urandom")
 	assert.NotContainsf(t, body, "BSPUSH_SECURITY_KEY",

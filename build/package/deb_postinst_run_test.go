@@ -1,9 +1,11 @@
 package packaging
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -24,6 +26,9 @@ type maintainer struct {
 	root string // подменный корень
 	bin  string // каталог подменных команд
 	env  []string
+	// noSbin — PATH скрипта без каталогов sbin: настоящий policy-rc.d
+	// (/usr/sbin) недоступен, как и подменный, если его убрали.
+	noSbin bool
 }
 
 // maintainerRun — исход одного запуска скрипта.
@@ -65,8 +70,10 @@ func newMaintainer(t *testing.T) *maintainer {
 			"case $1 in\n  mask) mkdir -p \"${SHIM_MASKED%/*}\"; : >\"$SHIM_MASKED\" ;;\n" +
 			"  unmask) rm -f \"$SHIM_MASKED\" ;;\nesac\n" +
 			"[ \"$1 $2\" != \"--quiet was-enabled\" ] || exit \"${SHIM_WAS_ENABLED_EXIT:-0}\"\n",
-		"deb-systemd-invoke": logged("deb-systemd-invoke") + "[ \"$1\" != start ] || exit \"${SHIM_START_EXIT:-0}\"\n",
+		"deb-systemd-invoke": logged("deb-systemd-invoke") + "[ \"$1\" != start ] || exit \"${SHIM_START_EXIT:-0}\"\n" +
+			"[ \"$1\" != try-restart ] || exit \"${SHIM_RESTART_EXIT:-0}\"\n",
 	}
+	maps.Copy(shims, upgradeShims())
 	for name, body := range shims {
 		require.NoError(t, os.WriteFile(filepath.Join(m.bin, name), []byte(body), 0o755))
 	}
@@ -96,8 +103,9 @@ func (m *maintainer) live() *maintainer {
 	return m
 }
 
-// with — переменные подменных команд: SHIM_START_EXIT, SHIM_WAS_ENABLED_EXIT,
-// SHIM_ACTIVE_EXIT, SHIM_OD_OUT. Переменная, заданная снова, заменяет прежнюю.
+// with — переменные подменных команд: SHIM_START_EXIT, SHIM_RESTART_EXIT,
+// SHIM_WAS_ENABLED_EXIT, SHIM_ACTIVE_EXIT, SHIM_OD_OUT и переменные
+// upgradeShims. Переменная, заданная снова, заменяет прежнюю.
 func (m *maintainer) with(vars ...string) *maintainer {
 	m.env = append(m.env, vars...)
 	return m
@@ -106,6 +114,14 @@ func (m *maintainer) with(vars ...string) *maintainer {
 // path — путь файла системы на подменном корне.
 func (m *maintainer) path(abs string) string { return filepath.Join(m.root, filepath.FromSlash(abs)) }
 
+// rooted переписывает абсолютные пути текста на подменный корень — так же,
+// как run переписывает скрипт. Один проход: каталог теста сам лежит под /var
+// на macOS, и повторная замена переписала бы уже переписанное.
+func (m *maintainer) rooted(text string) string {
+	return strings.NewReplacer("/etc/", m.root+"/etc/", "/var/", m.root+"/var/", "/run/", m.root+"/run/").
+		Replace(text)
+}
+
 // file кладёт файл на подменный корень.
 func (m *maintainer) file(abs, body string) *maintainer {
 	require.NoError(m.t, os.MkdirAll(filepath.Dir(m.path(abs)), 0o755))
@@ -113,20 +129,23 @@ func (m *maintainer) file(abs, body string) *maintainer {
 	return m
 }
 
-// run исполняет скрипт /DEBIAN/<name> пакета с аргументами dpkg.
+// run исполняет скрипт /DEBIAN/<name> пакета с аргументами dpkg. На stdin
+// скрипта — dpkgStdin, как терминал, который dpkg отдаёт скриптам.
 func (m *maintainer) run(name string, args ...string) maintainerRun {
 	m.t.Helper()
-	// Один проход: каталог теста сам лежит под /var на macOS, и повторная
-	// замена переписала бы уже переписанное.
-	script := strings.NewReplacer("/etc/", m.root+"/etc/", "/var/", m.root+"/var/", "/run/", m.root+"/run/").
-		Replace(string(readTree(m.t, m.dest, "/DEBIAN/"+name)))
+	script := m.rooted(string(readTree(m.t, m.dest, "/DEBIAN/"+name)))
 	scriptPath := filepath.Join(m.t.TempDir(), name)
 	require.NoError(m.t, os.WriteFile(scriptPath, []byte(script), 0o755))
 	logPath := filepath.Join(m.t.TempDir(), "shims.log")
 
+	path := filepath.SplitList(os.Getenv("PATH"))
+	if m.noSbin {
+		path = slices.DeleteFunc(path, func(dir string) bool { return filepath.Base(dir) == "sbin" })
+	}
 	cmd := exec.Command("sh", append([]string{scriptPath}, args...)...)
-	cmd.Env = append(os.Environ(), "PATH="+m.bin+string(os.PathListSeparator)+os.Getenv("PATH"), "SHIM_LOG="+logPath,
-		"SHIM_MASKED="+m.path(maskedState))
+	cmd.Stdin = strings.NewReader(dpkgStdin)
+	cmd.Env = append(os.Environ(), "PATH="+strings.Join(append([]string{m.bin}, path...), string(os.PathListSeparator)),
+		"SHIM_LOG="+logPath, "SHIM_MASKED="+m.path(maskedState))
 	cmd.Env = append(cmd.Env, m.env...)
 	out, err := cmd.CombinedOutput()
 	body, _ := os.ReadFile(logPath)
