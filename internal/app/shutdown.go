@@ -4,10 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"os"
-	"os/signal"
 	"sync"
-	"syscall"
 	"time"
 
 	"bsetup-push/internal/config"
@@ -214,29 +211,4 @@ func later(a, b time.Time) time.Time {
 		return a
 	}
 	return b
-}
-
-// ignoreHangup перехватывает SIGHUP: действие по умолчанию у него —
-// завершение процесса без мягкой остановки, а перечитывания конфигурации у
-// процесса нет вовсе. Сигнал оставляет запись в журнале — по ней видно,
-// что reload ничего не сделал; перезапуск с новой конфигурацией — systemctl
-// restart. Возвращённая функция снимает перехват.
-func ignoreHangup(log *slog.Logger) func() {
-	hup := make(chan os.Signal, 1)
-	signal.Notify(hup, syscall.SIGHUP)
-	done := make(chan struct{})
-	go func() {
-		for {
-			select {
-			case <-hup:
-				log.Warn("SIGHUP игнорируется: перечитывания конфигурации нет, новая конфигурация — перезапуском")
-			case <-done:
-				return
-			}
-		}
-	}()
-	return func() {
-		signal.Stop(hup)
-		close(done)
-	}
 }

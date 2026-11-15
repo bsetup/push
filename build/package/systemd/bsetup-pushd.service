@@ -27,6 +27,10 @@ EnvironmentFile=-/etc/default/bsetup-pushd
 
 ExecStartPre=/usr/bin/bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 ExecStart=/usr/bin/bsetup-pushd serve -config /etc/bsetup-pushd/config.toml
+# systemctl reload: подкоманда проверяет набор файлов со свежим окружением,
+# передаёт его процессу через RuntimeDirectory и шлёт SIGHUP; арендаторы
+# применяются без перезапуска (docs/deployment.md §7, ADR-0070).
+ExecReload=/usr/bin/bsetup-pushd reload -config /etc/bsetup-pushd/config.toml
 
 Restart=always
 RestartSec=2
@@ -41,6 +45,9 @@ StateDirectory=bsetup-pushd
 StateDirectoryMode=0750
 LogsDirectory=bsetup-pushd
 LogsDirectoryMode=0750
+# Каталог передачи окружения от reload: в снимке ключи арендаторов.
+RuntimeDirectory=bsetup-pushd
+RuntimeDirectoryMode=0700
 UMask=0027
 
 # Песочница: файловая система — только чтение, кроме своих каталогов;

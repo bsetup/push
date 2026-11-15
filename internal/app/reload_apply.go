@@ -1,0 +1,141 @@
+package app
+
+import (
+	"context"
+	"log/slog"
+	"slices"
+
+	"bsetup-push/internal/config"
+	"bsetup-push/internal/stats"
+)
+
+// hangup перечитывает конфигурацию по одному SIGHUP: окружение — переданное
+// подкомандой reload или действующий снимок, затем полная загрузка набора
+// файлов, пересадка арендаторов на настройки работающего процесса и подмена
+// списка источника конфигурации с перезагрузкой реестра. Отказ любого шага
+// оставляет всё как было — арендаторов, их список у источника и снимок
+// окружения: записью error и счётчиком, а не молча (NFR-13).
+//
+// Живые сессии отключённого, удалённого или сменившего ключ арендатора
+// доживают с тем арендатором, с которым подключились, — до переподключения;
+// новые запросы видят новый набор сразу.
+func (r *reloader) hangup(ctx context.Context) {
+	env, handed, err := r.environment()
+	if err != nil {
+		r.refuse(err)
+		return
+	}
+	fresh, warnings, err := r.load(env.lookup, env.list())
+	for _, w := range warnings {
+		r.log.Warn("предупреждение конфигурации", slog.String("warning", w))
+	}
+	if err != nil {
+		r.refuse(err)
+		return
+	}
+	next, err := r.running.WithTenantsOf(fresh)
+	if err != nil {
+		r.refuse(err)
+		return
+	}
+	// Всё, что считается по наборам, считается до применения: после него
+	// остаются только присваивания и записи, и у перечитывания ровно один
+	// итог — паника после счётчика applied посчитала бы и отказ.
+	list := next.TenantList
+	if r.listed == nil {
+		list = nil // tenants.source = "sql": арендаторов файла процесс не берёт
+	}
+	added, removed, changed := tenantChanges(r.applied, list)
+	sections := config.RestartRequired(r.running, fresh)
+	if err := r.apply(ctx, list); err != nil {
+		if ctx.Err() != nil {
+			// Перезагрузку реестра прервала остановка процесса: это не отказ
+			// набора, и процессу, который уходит, перечитывать незачем.
+			return
+		}
+		r.refuse(err)
+		return
+	}
+	r.env = env
+	// Предупреждение идёт раньше записи об итоге: итог — последняя запись
+	// перечитывания, и по нему видно, что оно закончилось.
+	if len(sections) > 0 {
+		r.log.Warn("изменения вне арендаторов не применены: нужен перезапуск", slog.Any("sections", sections))
+	}
+	r.metrics.ConfigReloaded(stats.ReloadApplied)
+	r.log.Info("конфигурация перечитана",
+		slog.Bool("handoff", handed),
+		slog.Any("added", added),
+		slog.Any("removed", removed),
+		slog.Any("changed", changed))
+}
+
+// environment — окружение перечитывания: переданное подкомандой reload, если
+// она его оставила (handed), иначе действующий снимок.
+func (r *reloader) environment() (env environment, handed bool, err error) {
+	if r.dir == "" {
+		return r.env, false, nil
+	}
+	env, handed, err = takeHandoff(r.dir)
+	if err != nil || !handed {
+		return r.env, false, err
+	}
+	return env, true, nil
+}
+
+// apply кладёт список арендаторов конфигурации источнику и перезагружает
+// реестр. Отказ реестра возвращает источнику прежний список: иначе отвергнутый
+// набор применило бы следующее перечитывание таблицы; панику реестра так же
+// разбирает guarded. При tenants.source = "sql" арендаторов файла нет —
+// перезагружается только таблица.
+func (r *reloader) apply(ctx context.Context, list []config.Tenant) error {
+	if r.listed == nil {
+		return r.reloadRegistry(ctx)
+	}
+	r.listed.Replace(list)
+	if err := r.reloadRegistry(ctx); err != nil {
+		r.listed.Replace(r.applied)
+		return err
+	}
+	r.applied = list
+	return nil
+}
+
+func (r *reloader) refuse(err error) {
+	r.metrics.ConfigReloaded(stats.ReloadRefused)
+	r.log.Error("перечитывание конфигурации отвергнуто: действуют прежние арендаторы", slog.Any("error", err))
+}
+
+// tenantChanges — id арендаторов конфигурации, добавленных, удалённых и
+// изменённых между списками before и after. Изменён — любым полем, ключом
+// тоже; в запись идут только id, ключ — никогда (NFR-22). Срезы не nil: в
+// журнале пустой список — [], а не null.
+func tenantChanges(before, after []config.Tenant) (added, removed, changed []string) {
+	added, removed, changed = []string{}, []string{}, []string{}
+	old := make(map[string]config.Tenant, len(before))
+	for _, t := range before {
+		old[t.ID] = t
+	}
+	kept := make(map[string]bool, len(after))
+	for _, t := range after {
+		kept[t.ID] = true
+		switch prev, ok := old[t.ID]; {
+		case !ok:
+			added = append(added, t.ID)
+		case !sameTenant(prev, t):
+			changed = append(changed, t.ID)
+		}
+	}
+	for _, t := range before {
+		if !kept[t.ID] {
+			removed = append(removed, t.ID)
+		}
+	}
+	return added, removed, changed
+}
+
+// sameTenant — арендаторы совпадают всем, с чем работает реестр.
+func sameTenant(a, b config.Tenant) bool {
+	return a.Name == b.Name && a.Key == b.Key && a.KeyFile == b.KeyFile && a.Algo == b.Algo &&
+		slices.Equal(a.Hosts, b.Hosts) && a.ClientID == b.ClientID && a.Enabled == b.Enabled && a.Limits == b.Limits
+}

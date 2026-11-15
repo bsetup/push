@@ -60,30 +60,39 @@ func inheritTenantLimits(cfg *Config, own []map[string]bool, getenv func(string)
 		}
 
 		t.ownLimits = named
-
-		ref := tenantRef(*t)
-		for _, w := range processWideLimits {
-			if named[w.key] {
-				problems = append(problems, fmt.Sprintf("%s: limits.%s: %s", ref, w.key, w.why))
-			}
-		}
-		if named["message_ttl"] && t.Limits.MessageTTL > cfg.Limits.MessageTTL {
-			// Ядро обрезает expiry по сроку арендатора, а хранилище держит
-			// историю не дольше общего: больший срок действовал бы у живого
-			// подписчика и не действовал бы у докачки (FR-29).
-			problems = append(problems, fmt.Sprintf(
-				"%s: limits.message_ttl = %s больше общего limits.message_ttl = %s: арендатор может только понизить "+
-					"срок истории — хранилище держит её не дольше общего срока, и больший не действовал бы", ref,
-				t.Limits.MessageTTL, cfg.Limits.MessageTTL))
-		}
-		if named["rate_limit_enabled"] && !t.Limits.RateLimitEnabled && cfg.Limits.RateLimitEnabled {
-			problems = append(problems, fmt.Sprintf(
-				"%s: limits.rate_limit_enabled = false при общем limits.rate_limit_enabled = true не действует: "+
-					"выключить ограничитель одному арендатору нельзя, снять с него ограничение можно порогами "+
-					"rate_limit_*_rps и rate_limit_*_burst", ref))
-		}
+		problems = append(problems, inheritanceProblems(cfg.Limits, *t)...)
 	}
 	return problems, nil
+}
+
+// inheritanceProblems — нарушения правил наследования у арендатора t, чьи
+// лимиты уже собраны поверх общих general. Отдельно от сборки потому, что
+// перечитывание конфигурации пересаживает арендаторов на общие лимиты
+// работающего процесса и проверяет их заново (WithTenantsOf).
+func inheritanceProblems(general Limits, t Tenant) []string {
+	var problems []string
+	ref := tenantRef(t)
+	for _, w := range processWideLimits {
+		if t.ownLimits[w.key] {
+			problems = append(problems, fmt.Sprintf("%s: limits.%s: %s", ref, w.key, w.why))
+		}
+	}
+	if t.ownLimits["message_ttl"] && t.Limits.MessageTTL > general.MessageTTL {
+		// Ядро обрезает expiry по сроку арендатора, а хранилище держит
+		// историю не дольше общего: больший срок действовал бы у живого
+		// подписчика и не действовал бы у докачки (FR-29).
+		problems = append(problems, fmt.Sprintf(
+			"%s: limits.message_ttl = %s больше общего limits.message_ttl = %s: арендатор может только понизить "+
+				"срок истории — хранилище держит её не дольше общего срока, и больший не действовал бы", ref,
+			t.Limits.MessageTTL, general.MessageTTL))
+	}
+	if t.ownLimits["rate_limit_enabled"] && !t.Limits.RateLimitEnabled && general.RateLimitEnabled {
+		problems = append(problems, fmt.Sprintf(
+			"%s: limits.rate_limit_enabled = false при общем limits.rate_limit_enabled = true не действует: "+
+				"выключить ограничитель одному арендатору нельзя, снять с него ограничение можно порогами "+
+				"rate_limit_*_rps и rate_limit_*_burst", ref))
+	}
+	return problems
 }
 
 // overlayLimits возвращает общие лимиты, в которых ключи, названные

@@ -60,3 +60,55 @@ func TestSQLSourceWithoutDatabaseFailsLoudly(t *testing.T) {
 	assert.Nilf(t, tenants, "list при ошибке должен быть пустым")
 	assert.ErrorContainsf(t, err, "tenants.dsn", "отказ обязан указывать на ключ конфигурации: %v", err)
 }
+
+// Перечитывание конфигурации по SIGHUP кладёт источнику свежий список, а
+// применяет его следующий Reload реестра (FR-57): до него реестр обслуживает
+// прежний снимок, после — новый, без пересборки реестра и его источников.
+func TestConfigSourceReplaceIsSeenByNextReload(t *testing.T) {
+	src := NewConfigSource([]config.Tenant{
+		{ID: "a", Key: "key-a", ClientID: "client-a", Enabled: true},
+		{ID: "b", Key: "key-b", ClientID: "client-b", Enabled: true},
+	})
+	registry := NewRegistry(Default{Algo: "sha1"}, src)
+	require.NoErrorf(t, registry.Reload(t.Context()), "первая загрузка обязана проходить")
+	src.Replace([]config.Tenant{
+		{ID: "a", Key: "key-a", ClientID: "client-a", Enabled: true},
+		{ID: "c", Key: "key-c", ClientID: "client-c", Enabled: true},
+	})
+
+	require.NoErrorf(t, registry.Reload(t.Context()), "загрузка подменённого списка обязана проходить")
+
+	got, err := registry.Resolve(t.Context(), "client-c", "")
+	require.NoErrorf(t, err, "арендатор подменённого списка обязан резолвиться после Reload: %v", err)
+	assert.Equalf(t, "c", got.ID, "clientId подменённого списка ведёт к его арендатору")
+	_, err = registry.Resolve(t.Context(), "client-b", "")
+	assert.ErrorIsf(t, err, ErrUnknownTenant, "арендатор, которого нет в подменённом списке, обязан стать неизвестным")
+}
+
+// Replace копирует список: вызывающий волен менять свой срез и дальше, и
+// правка его после подмены не доходит до арендаторов источника — иначе
+// перечитывание, правящее свой список, меняло бы действующий набор мимо
+// проверки.
+func TestConfigSourceReplaceCopiesTheList(t *testing.T) {
+	src := NewConfigSource(nil)
+	list := []config.Tenant{{ID: "a", Key: "key-a", ClientID: "client-a", Enabled: true}}
+	src.Replace(list)
+	list[0].ClientID = "client-changed"
+
+	tenants, err := src.Load(t.Context())
+
+	require.NoErrorf(t, err, "загрузка подменённого списка обязана проходить")
+	require.Lenf(t, tenants, 1, "в источнике один арендатор")
+	assert.Equalf(t, "client-a", tenants[0].ClientID, "правка среза вызывающего после Replace источник не меняет")
+}
+
+// Нулевой источник — источник без арендаторов, а не паника: реестр с ним
+// отвечает отказом «ни один источник не дал арендатора».
+func TestZeroConfigSourceLoadsNoTenants(t *testing.T) {
+	var src ConfigSource
+
+	tenants, err := src.Load(t.Context())
+
+	require.NoErrorf(t, err, "нулевой источник загружается без ошибки")
+	assert.Emptyf(t, tenants, "у нулевого источника арендаторов нет")
+}

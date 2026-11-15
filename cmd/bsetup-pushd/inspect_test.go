@@ -207,14 +207,14 @@ func TestInspectWithoutConfigFlagFails(t *testing.T) {
 	assert.Containsf(t, errOut.String(), "-config", "отказ обязан называть недостающий флаг: %q", errOut.String())
 }
 
-// Подкоманд ровно четыре, и подсказка обязана называть все: неназванной
+// Подкоманд ровно пять, и подсказка обязана называть все: неназванной
 // подкомандой не пользуются (docs/architecture.md §6).
-func TestUsageListsAllFourSubcommands(t *testing.T) {
+func TestUsageListsAllSubcommands(t *testing.T) {
 	var out, errOut bytes.Buffer
 
 	run(nil, &out, &errOut)
 
-	for _, name := range []string{"serve", "inspect", "config", "version"} {
+	for _, name := range []string{"serve", "inspect", "config", "reload", "version"} {
 		assert.Containsf(t, errOut.String(), name, "подсказка обязана называть подкоманду %q: %q", name, errOut.String())
 	}
 }

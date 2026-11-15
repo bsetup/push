@@ -5,12 +5,10 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
-	"time"
 
 	"bsetup-push/internal/backend/sqldb"
 	"bsetup-push/internal/backend/sqlite"
 	"bsetup-push/internal/config"
-	"bsetup-push/internal/stats"
 	"bsetup-push/internal/tenant"
 )
 
@@ -24,32 +22,24 @@ const tenantsOpReload = "reload"
 // Недоступная база арендаторов — тоже отказ при старте: процесс, не знающий
 // половины порталов, отвечал бы им 4036 без объяснений.
 //
-// Второе возвращаемое значение закрывает подключение к базе арендаторов, если
-// оно открывалось: у источника-конфига закрывать нечего, и вызывающему коду
-// незачем про это знать. logger — логгер вызывающего: в него пишут источник
-// из таблицы (предупреждения о ключах) и закрыватель базы, поэтому ему
-// самому логгер не нужен; `inspect` и `serve` передают каждый свой.
-func loadTenants(
-	ctx context.Context,
-	cfg config.Config,
-	access dbAccess,
-	logger *slog.Logger,
-) (*tenant.Registry, func(), error) {
-	var (
-		sources []tenant.Source
-		closeDB = func() {}
-	)
+// logger — логгер вызывающего: в него пишут источник из таблицы
+// (предупреждения о ключах) и закрыватель базы, поэтому ему самому логгер не
+// нужен; `inspect` и `serve` передают каждый свой.
+func loadTenants(ctx context.Context, cfg config.Config, access dbAccess, logger *slog.Logger) (tenantSet, error) {
+	set := tenantSet{close: func() {}}
+	var sources []tenant.Source
 	// source = "sql" означает «вместо [[tenant]]», "both" — «вдобавок к ним»
 	// (docs/configuration.md §5).
 	if cfg.Tenants.Source != config.TenantSourceSQL {
-		sources = append(sources, tenant.NewConfigSource(cfg.TenantList))
+		set.listed = tenant.NewConfigSource(cfg.TenantList)
+		sources = append(sources, set.listed)
 	}
 	if cfg.Tenants.Source != config.TenantSourceConfig {
 		db, err := openTenantDB(ctx, cfg.Tenants.DSN, access)
 		if err != nil {
-			return nil, nil, fmt.Errorf("арендаторы: %w", err)
+			return tenantSet{}, fmt.Errorf("арендаторы: %w", err)
 		}
-		closeDB = func() {
+		set.close = func() {
 			if err := db.Close(); err != nil {
 				logger.Error("закрытие базы арендаторов", slog.Any("error", err))
 			}
@@ -57,12 +47,24 @@ func loadTenants(
 		sources = append(sources, tenant.NewSQLSource(db, cfg.Limits, logger))
 	}
 
-	registry := tenant.NewRegistry(tenant.DefaultFromConfig(cfg), sources...)
-	if err := registry.Reload(ctx); err != nil {
-		closeDB()
-		return nil, nil, fmt.Errorf("арендаторы: %w", err)
+	set.registry = tenant.NewRegistry(tenant.DefaultFromConfig(cfg), sources...)
+	if err := set.registry.Reload(ctx); err != nil {
+		set.close()
+		return tenantSet{}, fmt.Errorf("арендаторы: %w", err)
 	}
-	return registry, closeDB, nil
+	return set, nil
+}
+
+// tenantSet — реестр арендаторов вместе с тем, что нужно перечитыванию и
+// остановке. close закрывает подключение к базе арендаторов, если оно
+// открывалось: у источника-конфига закрывать нечего, и вызывающему коду
+// незачем про это знать.
+type tenantSet struct {
+	registry *tenant.Registry
+	// listed — источник арендаторов конфигурации; nil при tenants.source =
+	// "sql".
+	listed *tenant.ConfigSource
+	close  func()
 }
 
 // dbAccess — как открывается база арендаторов: рантайм заводит таблицу сам,
@@ -108,45 +110,4 @@ func openTenantDB(ctx context.Context, dsn string, access dbAccess) (*sql.DB, er
 		return nil, err
 	}
 	return handle.DB, nil
-}
-
-// reloadTenants перечитывает источники арендаторов раз в
-// tenants.reload_interval: запись правят на работающем процессе, и перезапуск
-// ради нового портала был бы простоем. Отказ загрузки цикл не прекращает и
-// действующий снимок не трогает — база может быть недоступна временно, а
-// таблица — опустошена по ошибке (пустой союз реестр отвергает, ADR-0067), и
-// обслуживать известных арендаторов процесс обязан и в это время.
-func reloadTenants(
-	ctx context.Context,
-	registry *tenant.Registry,
-	interval time.Duration,
-	metrics *stats.Metrics,
-	logger *slog.Logger,
-) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if err := reloadWithin(ctx, registry, interval); err != nil && ctx.Err() == nil {
-				metrics.DriverFailed(stats.DriverTenants, tenantsOpReload)
-				logger.Error("перезагрузка арендаторов не удалась", slog.Any("error", err))
-			}
-		}
-	}
-}
-
-// reloadWithin перечитывает источники не дольше одного периода. Без общего
-// срока чтение таблицы, не получившее ответа (у MySQL — до ReadTimeout пула,
-// 30 с, у PostgreSQL при обрыве сети — без срока), держало бы цикл молча: ни
-// записи, ни счётчика, а правки таблицы не доходили бы до процесса.
-// Перезагрузка, не уложившаяся до следующей по расписанию, ту всё равно
-// пропустила бы — она и есть отказ.
-func reloadWithin(ctx context.Context, registry *tenant.Registry, timeout time.Duration) error {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	return registry.Reload(ctx)
 }

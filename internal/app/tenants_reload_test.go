@@ -46,7 +46,13 @@ func TestTenantReloadHangingPastIntervalIsCountedAsFailure(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			reloadTenants(ctx, registry, time.Minute, metrics, slog.New(slog.NewJSONHandler(out, nil)))
+			r := &reloader{
+				registry: registry,
+				interval: time.Minute,
+				metrics:  metrics,
+				log:      slog.New(slog.NewJSONHandler(out, nil)),
+			}
+			r.run(ctx, nil, nil)
 		}()
 
 		// Часы пузыря — виртуальные: три периода проходят мгновенно.

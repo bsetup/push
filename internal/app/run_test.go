@@ -73,8 +73,17 @@ address = "127.0.0.1:0"
 func startRun(cfg config.Config, warnings []string, out *syncBuffer) (chan error, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, cfg, warnings, out) }()
+	go func() { done <- Run(ctx, cfg, warnings, out, fixedReload(cfg)) }()
 	return done, cancel
+}
+
+// fixedReload — перечитывание, которое отдаёт ту же конфигурацию: тестам,
+// которые SIGHUP не шлют, свежей конфигурации взять неоткуда, а Run требует
+// загрузчик.
+func fixedReload(cfg config.Config) Reload {
+	return Reload{Load: func(func(string) (string, bool), []string) (config.Config, []string, error) {
+		return cfg, nil, nil
+	}}
 }
 
 func waitStarted(t *testing.T, out *syncBuffer) {
@@ -271,7 +280,7 @@ func runWithin(t *testing.T, cfg config.Config) error {
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, cfg, nil, &syncBuffer{}) }()
+	go func() { done <- Run(ctx, cfg, nil, &syncBuffer{}, fixedReload(cfg)) }()
 
 	select {
 	case err := <-done:

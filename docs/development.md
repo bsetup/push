@@ -171,7 +171,7 @@ Makefile через `awk`).
 ## 3. Структура репозитория
 
 ```
-cmd/bsetup-pushd/          точка входа; подкоманды serve | inspect | config | version
+cmd/bsetup-pushd/          точка входа; подкоманды serve | inspect | config | reload | version
                             на стандартном flag с вложенными FlagSet на подкоманду
 internal/
   app/                      DI-корень: сборка графа зависимостей в одной точке, таблицы
@@ -355,7 +355,13 @@ NFR-12 разрешает транспортному слою делать с о
 же таблиц фабрик и тот же реестр арендаторов, но поднимает только читающую часть — шину не открывает
 вовсе, а хранилище и присутствие только по надобности запроса и только на чтение
 ([ADR-0029](adr/0029-inspect-through-runtime-ports.md), [ADR-0041](adr/0041-inspect-opens-stores-read-only.md)). Подкоманда `config` в `internal/app` не
-заходит: она разбирает конфигурацию и печатает её итог, ничего не открывая.
+заходит: она разбирает конфигурацию и печатает её итог, ничего не открывая. Подкоманда `reload` —
+команда `ExecReload` юнита — проверяет конфигурацию, как `config`, и зовёт `app.HandOff`: снимок
+переменных `BSPUSH_` ложится в `RUNTIME_DIRECTORY`, а `SIGHUP` уходит процессу `MAINPID`; формат
+передачи — пишущая и читающая стороны — живёт в одном файле `internal/app/handoff.go`
+([ADR-0070](adr/0070-reload-rereads-files-and-tenant-env.md)). Окружение, кроме `config.Load`, читает
+только `cmd/bsetup-pushd`: снимок `BSPUSH_` для перечитывания (`app.Reload`) и переменные systemd
+`RUNTIME_DIRECTORY` и `MAINPID`.
 
 **Файлы — в пределах ~250 строк** (NFR-03). Переросшие режутся по сущностям, не по слоям: например
 `internal/transport` — не `request.go` + `response.go` на весь пакет, а по маршруту, который
@@ -769,7 +775,7 @@ Docker и сети. Тесты живут в том же каталоге пак
 
 | Тест | Что удерживает |
 |---|---|
-| `systemd_test.go`, `systemd_sandbox_test.go` | пути и подкоманды в `ExecStart`/`ExecStartPre`, непривилегированный пользователь, `ProtectSystem=strict` с `ReadWritePaths`, `LimitNOFILE` выше планки NFR-23, `StartLimit*`, которые успевают сработать, `TimeoutStopSec` против бюджета остановки, `GOMEMLIMIT` только парой с `MemoryMax`, песочница ключ за ключом; ключ юнита без смыслового теста — красный |
+| `systemd_test.go`, `systemd_sandbox_test.go` | пути и подкоманды в `ExecStart`/`ExecStartPre`/`ExecReload`, `RuntimeDirectory` `0700` для передачи окружения, непривилегированный пользователь, `ProtectSystem=strict` с `ReadWritePaths`, `LimitNOFILE` выше планки NFR-23, `StartLimit*`, которые успевают сработать, `TimeoutStopSec` против бюджета остановки, `GOMEMLIMIT` только парой с `MemoryMax`, песочница ключ за ключом; ключ юнита без смыслового теста — красный |
 | `deb_test.go`, `deb_repro_test.go` | состав дерева целиком (лишний файл — красный тест), режимы, версия dpkg из версии продукта, архитектура в `control` и ELF бинаря, единственная зависимость `passwd`, `conffiles` = содержимое `/etc`, `md5sums`, copyright в DEP-5; mtime и дата changelog — `SOURCE_DATE_EPOCH`, независимость от umask, `Installed-Size` по размерам файлов |
 | `conffile_test.go` | conffile минимален (только ключ и путь к базе), разрешается в пресет standalone, три conffile'а заморожены суммами |
 | `deb_scripts_test.go`, `deb_postinst_test.go`, `deb_removal_test.go` | ветки `case` maintainer-скриптов: группа отдельно от пользователя, права и владелец `/var/lib` и `/var/log`, `postinst` не выдумывает ключ и не правит conffile, не включает и не запускает сервис, автозапуск снимает `prerm`, `postrm` чистит данные только на `purge` |

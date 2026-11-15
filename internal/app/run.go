@@ -29,7 +29,17 @@ import (
 // ожидание SIGTERM/SIGINT или отмены ctx, затем мягкая остановка — рассылка
 // SERVER_RESTART, пауза shutdown_delay, закрытие WebSocket кодом 1001 и
 // ожидание начатых запросов (FR-47, ADR-0007; порядок шагов — в shutdown.go).
-func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Writer) error {
+// SIGHUP перечитывает конфигурацию и применяет арендаторов (FR-57, reload.go).
+func Run(
+	ctx context.Context,
+	cfg config.Config,
+	warnings []string,
+	stdout io.Writer,
+	reload Reload,
+) error {
+	if reload.Load == nil {
+		return errNoConfigLoader
+	}
 	logger, closeLog, err := newLogger(cfg.Log, stdout)
 	if err != nil {
 		return err
@@ -44,9 +54,10 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	// логгер явно, пишет туда же, куда и корень процесса.
 	slog.SetDefault(logger)
 
-	// SIGHUP перехватывается раньше всего прочего: действие по умолчанию у
-	// него — завершение без мягкой остановки.
-	defer ignoreHangup(logger)()
+	// SIGHUP перехватывается раньше всего прочего, если его ещё не перехватил
+	// serve: действие по умолчанию у него — завершение без мягкой остановки.
+	hangups, releaseHangups := catchHangups(reload, logger)
+	defer releaseHangups()
 
 	for _, w := range warnings {
 		logger.Warn("предупреждение конфигурации", slog.String("warning", w))
@@ -69,23 +80,10 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	defer shelf.closeWithin(cfg.Server.ShutdownTimeout.Duration())
 
 	deps := driverDeps{Limits: cfg.Limits, Origin: uid, Metrics: metrics, Logger: logger}
-	st, err := build(ctx, "store", storeFactories, cfg.Store, deps)
+	st, bs, pr, err := buildDrivers(ctx, cfg, deps, shelf)
 	if err != nil {
 		return err
 	}
-	shelf.put("store", st.Close)
-
-	bs, err := build(ctx, "bus", busFactories, cfg.Bus, deps)
-	if err != nil {
-		return err
-	}
-	shelf.put("bus", bs.Close)
-
-	pr, err := build(ctx, "presence", presenceFactories, cfg.Presence, deps)
-	if err != nil {
-		return err
-	}
-	shelf.put("presence", pr.Close)
 
 	// Реестр соединений собирается здесь, а не внутри ядра: он нужен обоим —
 	// ядру как реестр, записи процесса как источник числа каналов.
@@ -118,15 +116,15 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		BusTimeout:   cfg.Bus.OpTimeout.Duration(),
 	})
 
-	tenants, closeTenants, err := loadTenants(ctx, cfg, readWrite, logger)
+	tenants, err := loadTenants(ctx, cfg, readWrite, logger)
 	if err != nil {
 		return err
 	}
-	shelf.put("tenants", func() error { closeTenants(); return nil })
+	shelf.put("tenants", func() error { tenants.close(); return nil })
 
 	tr, err := transport.New(transport.Options{
 		Core:            core,
-		Tenants:         tenants,
+		Tenants:         tenants.registry,
 		Paths:           cfg.Paths,
 		TrustedProxies:  cfg.Security.TrustedProxies,
 		Counters:        counters,
@@ -187,24 +185,27 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Фоновые циклы процесса: приём с шины, сборка мусора и — когда арендаторы
-	// приходят из БД — их перезагрузка. Живут своим контекстом, а не
-	// контекстом сигнала: в паузе остановки подписчики ещё подключены, и
-	// конверты остальных инстансов доходят до них так же, как публикации
-	// этого. Останавливает циклы сама остановка — после ожидания
-	// сессий и публикаций.
+	// Фоновые циклы процесса: приём с шины, сборка мусора, перечитывание
+	// арендаторов. Живут своим контекстом, а не контекстом сигнала: в паузе
+	// остановки подписчики ещё подключены, и конверты остальных инстансов
+	// доходят до них так же, как публикации этого. Останавливает циклы сама
+	// остановка — после ожидания сессий и публикаций; SIGHUP с её начала
+	// (ctx.Done) конфигурацию не перечитывает.
 	background, stopBackground := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopBackground()
 
-	workers := startBackground(background, backgroundDeps{
+	workers, startReloading := startBackground(background, backgroundDeps{
 		cfg:      cfg,
 		core:     core,
 		store:    st,
 		process:  process,
-		tenants:  tenants,
 		metrics:  metrics,
 		observer: observer,
 		logger:   logger,
+		tenants:  tenants,
+		reload:   reload,
+		hangups:  hangups,
+		stopping: ctx.Done(),
 	})
 
 	// Контекст запросов отменяется на остановке — после паузы shutdown_delay:
@@ -229,6 +230,9 @@ func Run(ctx context.Context, cfg config.Config, warnings []string, stdout io.Wr
 		slog.String("store", cfg.Store.Name),
 		slog.String("bus", cfg.Bus.Name),
 		slog.String("presence", cfg.Presence.Name))
+	// Перечитывание — только у запущенного процесса: SIGHUP старта ждал в
+	// буфере перехвата и обрабатывается теперь.
+	startReloading()
 
 	var cause error
 	select {

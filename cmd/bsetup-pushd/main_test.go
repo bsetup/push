@@ -191,6 +191,7 @@ func TestHelpExitsZero(t *testing.T) {
 		"config -h":         {[]string{"config", "-h"}, "bsetup-pushd config [флаги]"},
 		"inspect -help":     {[]string{"inspect", "-help"}, "-processes"},
 		"serve --help":      {[]string{"serve", "--help"}, "bsetup-pushd serve [флаги]"},
+		"help reload":       {[]string{"help", "reload"}, "bsetup-pushd reload [флаги]"},
 		"config -config -h": {[]string{"config", "-config", path, "-h"}, "bsetup-pushd config [флаги]"},
 	}
 	for name, c := range cases {

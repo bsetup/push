@@ -19,6 +19,14 @@ import (
 // файлы путями, которые оператор найдёт сам, а относительный шаблон
 // отсчитывается от каталога основного файла, а не от рабочего каталога.
 func Load(file string) (Config, []string, error) {
+	return LoadEnv(file, os.LookupEnv, os.Environ())
+}
+
+// LoadEnv — Load с окружением getenv и его перечнем environ вместо окружения
+// процесса. Им serve перечитывает конфигурацию по SIGHUP: окружение
+// работающего процесса снаружи не меняется, и свежее приходит снимком от
+// подкоманды reload (FR-57, ADR-0070).
+func LoadEnv(file string, getenv func(string) (string, bool), environ []string) (Config, []string, error) {
 	abs, err := filepath.Abs(file)
 	if err != nil {
 		return Config{}, nil, fmt.Errorf("чтение конфигурации: %w", err)
@@ -27,7 +35,7 @@ func Load(file string) (Config, []string, error) {
 	// демон, а фрагменты называет его же файл: прочитать их — это и есть
 	// назначение функции, ограничивать выбор каталога здесь нечем и незачем.
 	disk := loader{fsys: os.DirFS("/"), prefix: "/"}
-	return disk.load(strings.TrimPrefix(filepath.ToSlash(abs), "/"), os.LookupEnv, os.Environ())
+	return disk.load(strings.TrimPrefix(filepath.ToSlash(abs), "/"), getenv, environ)
 }
 
 // LoadFS — Load над файловой системой fsys: name и шаблоны include и

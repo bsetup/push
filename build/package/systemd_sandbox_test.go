@@ -73,10 +73,10 @@ func TestUnitHasNoKeyWithoutATest(t *testing.T) {
 		},
 		"Service": {
 			"Type": true, "User": true, "Group": true, "SyslogIdentifier": true,
-			"EnvironmentFile": true, "ExecStartPre": true, "ExecStart": true,
+			"EnvironmentFile": true, "ExecStartPre": true, "ExecStart": true, "ExecReload": true,
 			"Restart": true, "RestartSec": true, "TimeoutStopSec": true, "LimitNOFILE": true,
 			"StateDirectory": true, "StateDirectoryMode": true, "LogsDirectory": true, "LogsDirectoryMode": true,
-			"ReadWritePaths": true,
+			"RuntimeDirectory": true, "RuntimeDirectoryMode": true, "ReadWritePaths": true,
 		},
 		"Install": {"WantedBy": true},
 	}

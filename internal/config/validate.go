@@ -35,12 +35,15 @@ func (c Config) validate(problems []string) ([]string, error) {
 	c.checkListeners(add)
 	c.checkNetworks(add)
 
-	warnings := c.collectWarnings()
+	return c.collectWarnings(), refusal(problems)
+}
 
-	if len(problems) > 0 {
-		return warnings, errors.New("конфигурация неработоспособна:\n  - " + strings.Join(problems, "\n  - "))
+// refusal — отказ со всеми нарушениями списком; без нарушений — nil.
+func refusal(problems []string) error {
+	if len(problems) == 0 {
+		return nil
 	}
-	return warnings, nil
+	return errors.New("конфигурация неработоспособна:\n  - " + strings.Join(problems, "\n  - "))
 }
 
 type reporter func(format string, args ...any)

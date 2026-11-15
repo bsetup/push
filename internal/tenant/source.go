@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"bsetup-push/internal/config"
@@ -16,17 +18,35 @@ import (
 // ConfigSource отдаёт арендаторов из массива [[tenant]] уже разобранного
 // конфига. Наследование лимитов и умолчание enabled выполняет пакет config
 // при разборе файла — источник переносит записи дословно.
+//
+// Список подменяется целиком (Replace): перечитывание конфигурации по SIGHUP
+// кладёт свежий, а применяет его следующий Registry.Reload (FR-57). Подмена
+// атомарна: Load, идущий одновременно с ней, видит один из двух списков
+// целиком, а не смесь. Нулевое значение — источник без арендаторов.
 type ConfigSource struct {
-	tenants []config.Tenant
+	tenants atomic.Pointer[[]config.Tenant]
 }
 
 func NewConfigSource(tenants []config.Tenant) *ConfigSource {
-	return &ConfigSource{tenants: tenants}
+	s := &ConfigSource{}
+	s.Replace(tenants)
+	return s
+}
+
+// Replace подменяет список арендаторов источника. Срез копируется: вызывающий
+// волен менять свой и дальше, а реестр читает список без блокировки.
+func (s *ConfigSource) Replace(tenants []config.Tenant) {
+	list := slices.Clone(tenants)
+	s.tenants.Store(&list)
 }
 
 func (s *ConfigSource) Load(_ context.Context) ([]Tenant, error) {
-	out := make([]Tenant, 0, len(s.tenants))
-	for _, t := range s.tenants {
+	var tenants []config.Tenant
+	if list := s.tenants.Load(); list != nil {
+		tenants = *list
+	}
+	out := make([]Tenant, 0, len(tenants))
+	for _, t := range tenants {
 		out = append(out, Tenant{
 			ID:       t.ID,
 			Name:     t.Name,

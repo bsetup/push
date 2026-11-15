@@ -185,6 +185,35 @@ func sqlStore(driver string) factory[store] {
 	}
 }
 
+// buildDrivers собирает драйверы трёх портов по таблицам фабрик и кладёт
+// каждый на полку shelf: при отказе старта собранные закрываются сразу, а в
+// остановке — в её сроке, до записи «остановка завершена».
+func buildDrivers(
+	ctx context.Context,
+	cfg config.Config,
+	deps driverDeps,
+	shelf *shelf,
+) (store, bus, presence, error) {
+	st, err := build(ctx, "store", storeFactories, cfg.Store, deps)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	shelf.put("store", st.Close)
+
+	bs, err := build(ctx, "bus", busFactories, cfg.Bus, deps)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	shelf.put("bus", bs.Close)
+
+	pr, err := build(ctx, "presence", presenceFactories, cfg.Presence, deps)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	shelf.put("presence", pr.Close)
+	return st, bs, pr, nil
+}
+
 // build выбирает драйвер по имени из конфигурации. Имя, прошедшее валидацию,
 // но не имеющее реализации, — это отказ при старте, а не молчаливая работа без
 // порта: такая конфигурация неработоспособна, и узнать об этом эксплуатант

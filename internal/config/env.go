@@ -12,7 +12,7 @@ import (
 // адресуется индексом на месте имени массива, арендатор — своим id
 // (tenantEnvName, docs/configuration.md §6).
 func envName(path ...string) string {
-	return envPrefix + strings.ToUpper(strings.Join(path, "_"))
+	return EnvPrefix + strings.ToUpper(strings.Join(path, "_"))
 }
 
 // binding связывает переменную окружения с присваиванием в конфигурацию.
@@ -192,8 +192,10 @@ func limitBindings(l *Limits, prefix ...string) []limitBinding {
 	}
 }
 
-// envPrefix — префикс переменных окружения конфигурации.
-const envPrefix = "BSPUSH_"
+// EnvPrefix — префикс переменных окружения конфигурации. Экспортирован ради
+// снимка окружения, с которым процесс перечитывает конфигурацию (FR-57):
+// снимок берёт ровно те переменные, которые читает загрузка.
+const EnvPrefix = "BSPUSH_"
 
 // unknownEnv возвращает предупреждения о переменных BSPUSH_, которые не
 // соответствуют ни одному ключу итоговой конфигурации: опечатка в имени,
@@ -225,7 +227,7 @@ func unknownEnv(cfg Config, environ []string) []string {
 	var warnings []string
 	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(name, envPrefix) && !known[name] {
+		if strings.HasPrefix(name, EnvPrefix) && !known[name] {
 			why := "опечатка в имени, индекс [[listener]] или id [[tenant]], которых в файле нет (docs/configuration.md §6)"
 			if idVars[name] {
 				why = "id арендатора окружением не переопределяется — по нему переменные и находят арендатора (ADR-0066)"

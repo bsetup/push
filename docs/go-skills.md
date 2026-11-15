@@ -281,7 +281,9 @@ redirect (исходящих HTTP нет), загрузки файлов и zip-
 **Применимо в проекте**
 - Весь граф — в `internal/app` (`app.Run`, `app.Inspect`); `cmd/bsetup-pushd` читает флаги и зовёт
   одну точку входа; реализация порта выбирается таблицей фабрик ([development.md] §4, §8).
-  `driverDeps` из `internal/app` не выходит; окружение читает только `config.Load`.
+  `driverDeps` из `internal/app` не выходит; окружение читает `config.Load`, а кроме него — только
+  `cmd/bsetup-pushd`: снимок `BSPUSH_` для перечитывания и `RUNTIME_DIRECTORY`, `MAINPID` подкоманды
+  `reload` ([ADR-0070]).
 - Логгер — полем при конструировании с фолбэком `slog.Default()`; `slog.SetDefault` — один раз, в
   `app.Run` (`inspect` его не зовёт).
 - Подмена в тестах — на границе интерфейса (шпионы, наборы `storetest`, `bustest`,
@@ -458,6 +460,7 @@ redirect (исходящих HTTP нет), загрузки файлов и zip-
 [ADR-0059]: adr/0059-commit-script-without-library-retry.md
 [ADR-0062]: adr/0062-legacy-frame-escapes-client-splitters.md
 [ADR-0063]: adr/0063-body-check-copy-on-go-1-27.md
+[ADR-0070]: adr/0070-reload-rereads-files-and-tenant-env.md
 [architecture.md]: architecture.md
 [compatibility.md]: compatibility.md
 [configuration.md]: configuration.md

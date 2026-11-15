@@ -103,6 +103,21 @@ func TestUnitChecksTheSameConfigBeforeStart(t *testing.T) {
 		"ExecStartPre обязан проверять ровно тот файл, который потом читает ExecStart")
 }
 
+// systemctl reload перечитывает конфигурацию (FR-57, ADR-0070): ExecReload —
+// подкоманда reload с тем же файлом, что у ExecStart, а каталог, через
+// который она передаёт процессу свежее окружение, — RuntimeDirectory,
+// закрытый от всех, кроме пользователя сервиса: в снимке ключи арендаторов.
+func TestUnitReloadRunsReloadCommand(t *testing.T) {
+	u := readUnit(t)
+
+	assert.Equalf(t, installedBinary+" reload -config "+installedConfig, u.one(t, "Service", "ExecReload"),
+		"ExecReload обязан перечитывать ровно тот файл, который читает ExecStart")
+	assert.Equalf(t, serviceUser, u.one(t, "Service", "RuntimeDirectory"),
+		"RuntimeDirectory даёт reload и serve общий каталог передачи окружения — /run/%s", serviceUser)
+	assert.Equalf(t, "0700", u.one(t, "Service", "RuntimeDirectoryMode"),
+		"каталог передачи окружения не читается никем, кроме пользователя сервиса")
+}
+
 func TestUnitRunsAsTheUnprivilegedPackageUser(t *testing.T) {
 	u := readUnit(t)
 
