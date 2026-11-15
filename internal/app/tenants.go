@@ -23,8 +23,9 @@ const tenantsOpReload = "reload"
 // половины порталов, отвечал бы им 4036 без объяснений.
 //
 // logger — логгер вызывающего: в него пишут источник из таблицы
-// (предупреждения о ключах) и закрыватель базы, поэтому ему самому логгер не
-// нужен; `inspect` и `serve` передают каждый свой.
+// (предупреждения о ключах), реестр (недостижимый арендатор) и закрыватель
+// базы, поэтому ему самому логгер не нужен; `inspect` и `serve` передают
+// каждый свой.
 func loadTenants(ctx context.Context, cfg config.Config, access dbAccess, logger *slog.Logger) (tenantSet, error) {
 	set := tenantSet{close: func() {}}
 	var sources []tenant.Source
@@ -47,7 +48,9 @@ func loadTenants(ctx context.Context, cfg config.Config, access dbAccess, logger
 		sources = append(sources, tenant.NewSQLSource(db, cfg.Limits, logger))
 	}
 
-	set.registry = tenant.NewRegistry(tenant.DefaultFromConfig(cfg), sources...)
+	def := tenant.DefaultFromConfig(cfg)
+	def.Logger = logger
+	set.registry = tenant.NewRegistry(def, sources...)
 	if err := set.registry.Reload(ctx); err != nil {
 		set.close()
 		return tenantSet{}, fmt.Errorf("арендаторы: %w", err)

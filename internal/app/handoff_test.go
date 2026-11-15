@@ -1,6 +1,8 @@
 package app
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,5 +88,51 @@ func write(body string) func(t *testing.T, path string) {
 	return func(t *testing.T, path string) {
 		t.Helper()
 		require.NoErrorf(t, os.WriteFile(path, []byte(body), 0o600), "файл передачи записывается")
+	}
+}
+
+// Сигнал не дошёл, и снимок удаляется: иначе его подхватил бы следующий
+// SIGHUP, посланный не подкомандой reload. Удаление, которое не вышло, не
+// глотается — отказ называет и сигнал, и оставшийся файл: удалить его
+// оператору придётся самому. Файл, которого уже нет, отказом не считается.
+func TestHandOffReportsHandoffLeftAfterFailedSignal(t *testing.T) {
+	errSignal := errors.New("процесса нет")
+	cases := map[string]struct {
+		// replace — что делает с файлом передачи «сигнал» до отказа.
+		replace func(t *testing.T, path string)
+		left    bool
+	}{
+		"файл удалён": {replace: func(*testing.T, string) {}},
+		"файла уже нет": {replace: func(t *testing.T, path string) {
+			require.NoErrorf(t, os.Remove(path), "файл передачи убран")
+		}},
+		// Непустой каталог на месте файла не удаляется и от root: так
+		// отказ удаления воспроизводится без прав.
+		"удалить не вышло": {replace: func(t *testing.T, path string) {
+			require.NoErrorf(t, os.Remove(path), "файл передачи убран")
+			require.NoErrorf(t, os.MkdirAll(filepath.Join(path, "inside"), 0o700), "непустой каталог на месте файла")
+		}, left: true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, handoffFile)
+
+			err := HandOff(dir, []string{"BSPUSH_TENANT_A_KEY=k"}, func() error {
+				c.replace(t, path)
+				return errSignal
+			})
+
+			require.ErrorIsf(t, err, errSignal, "%s: отказ называет недошедший сигнал: %v", name, err)
+			if !c.left {
+				assert.NotContainsf(t, err.Error(), "не удалена", "%s: удалять нечего, отказ — только сигнал: %v", name, err)
+				assert.NoFileExistsf(t, path, "%s: снимок не остаётся", name)
+				return
+			}
+			var removal *fs.PathError
+			require.ErrorAsf(t, err, &removal, "%s: отказ несёт причину удаления: %v", name, err)
+			assert.Equalf(t, path, removal.Path, "%s: причина — удаление файла передачи: %v", name, err)
+			assert.Containsf(t, err.Error(), "передача окружения не удалена", "%s: и называет её: %v", name, err)
+		})
 	}
 }

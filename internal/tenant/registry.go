@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"unicode/utf8"
 
@@ -13,9 +15,9 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Default — общие параметры арендаторов из [security]. Ключа подписи среди
-// них нет: он у каждого арендатора свой, и арендаторы только явные
-// (ADR-0067).
+// Default — с чем строится реестр: общие параметры арендаторов из [security]
+// и журнал. Ключа подписи среди них нет: он у каждого арендатора свой, и
+// арендаторы только явные (ADR-0067).
 type Default struct {
 	// Algo — алгоритм арендатора без собственного.
 	Algo string
@@ -24,6 +26,10 @@ type Default struct {
 	// свой у каждого: им подписывают нагрузочный стенд, и к порталу он
 	// отношения не имеет (docs/configuration.md §5).
 	TestKey Secret
+
+	// Logger — журнал реестра: предупреждения о союзе арендаторов, которые
+	// видны только ему (unreachable.go). nil — slog.Default().
+	Logger *slog.Logger
 }
 
 // snapshot — неизменяемый результат одной загрузки; single заполнен, когда
@@ -48,10 +54,21 @@ type Registry struct {
 	def     Default
 	sources []Source
 	snap    atomic.Pointer[snapshot]
+	log     *slog.Logger
+
+	// mu охраняет unreachable — id недостижимых арендаторов, о которых уже
+	// предупреждено (unreachable.go): Reload зовут цикл перезагрузки, старт и
+	// тесты.
+	mu          sync.Mutex
+	unreachable map[string]bool
 }
 
 func NewRegistry(def Default, sources ...Source) *Registry {
-	return &Registry{def: def, sources: sources}
+	log := def.Logger
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Registry{def: def, sources: sources, log: log}
 }
 
 // FromConfig собирает реестр из разобранной конфигурации: [[tenant]] как
@@ -102,6 +119,7 @@ func (r *Registry) Reload(ctx context.Context) error {
 		return err
 	}
 	r.snap.Store(snap)
+	r.warnUnreachable(ctx, snap)
 	return nil
 }
 

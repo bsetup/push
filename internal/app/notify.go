@@ -110,6 +110,8 @@ func getenvOf(environ []string) func(string) string {
 func (n *notifier) ready(status string) { n.send("READY=1\nSTATUS=" + status) }
 
 // reloading сообщает о начале перечитывания: юнит — reloading до READY=1.
+// Без MONOTONIC_USEC: его требует только Type=notify-reload, а юнит —
+// Type=notify (ADR-0071, пункт 7).
 func (n *notifier) reloading() { n.send("RELOADING=1\nSTATUS=" + statusReloading) }
 
 // stopping сообщает о начале остановки. Последнее уведомление процесса.

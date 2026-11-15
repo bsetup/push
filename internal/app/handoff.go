@@ -75,7 +75,9 @@ func (e environment) list() []string {
 // атомарно — временным файлом в том же каталоге и переименованием, — так что
 // процесс не прочтёт его наполовину, и с правами 0600: в снимке ключи
 // арендаторов. Не дошедший сигнал файла не оставляет: иначе его подхватил бы
-// следующий SIGHUP, посланный не подкомандой reload.
+// следующий SIGHUP, посланный не подкомандой reload. Файл, который удалить не
+// вышло, — вторая ошибка рядом с ошибкой сигнала: reload называет оба, и
+// оператор знает, что удалить его надо самому.
 func HandOff(dir string, environ []string, signal func() error) error {
 	body, err := json.Marshal(snapshotEnv(environ))
 	if err != nil {
@@ -86,7 +88,9 @@ func HandOff(dir string, environ []string, signal func() error) error {
 		return fmt.Errorf("передача окружения %s: %w", path, err)
 	}
 	if err := signal(); err != nil {
-		_ = os.Remove(path)
+		if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+			return errors.Join(err, fmt.Errorf("передача окружения не удалена — её возьмёт следующий SIGHUP: %w", rmErr))
+		}
 		return err
 	}
 	return nil

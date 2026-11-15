@@ -66,6 +66,7 @@ func (c Config) collectWarnings() []string {
 			"таблицы; файл и таблица вместе — tenants.source = \"both\"", main)
 	}
 	c.shortSigningKeys(add)
+	c.unreachableTenants(add)
 	if c.Security.TestKey != "" {
 		add("security.test_key задан: им подписываются каналы всех арендаторов — в бою оставьте его пустым (ADR-0028)")
 		for _, t := range c.TenantList {
@@ -95,6 +96,28 @@ func (c Config) shortSigningKeys(add reporter) {
 	for _, t := range c.TenantList {
 		if IsShortSigningKey(t.Key) {
 			add("%s: ключ короче %d байт: %s", tenantRef(t), MinKeyBytes, advice)
+		}
+	}
+}
+
+// unreachableTenants предупреждает о включённом арендаторе без hosts и
+// client_id, когда арендаторов больше одного: любой запрос реестр отдаёт
+// только единственному арендатору (FR-42), а при соседях находит его лишь по
+// clientId или Host (FR-41) — каждый запрос к такому получает 4025, и
+// публикации его портала теряются. Соседом считается и отключённый арендатор:
+// единственным реестр называет арендатора всего списка, а не включённого.
+// Отказом это не сделано: недостижимый арендатор не мешает остальным, а отказ
+// старта или перечитывания из-за него оставил бы без сервера все порталы.
+// При source = "sql" арендаторы файла не действуют; союз с таблицей при
+// "both" видит только реестр — он предупреждает о том же при загрузке.
+func (c Config) unreachableTenants(add reporter) {
+	if c.Tenants.Source == TenantSourceSQL || len(c.TenantList) < 2 {
+		return
+	}
+	for _, t := range c.TenantList {
+		if t.Enabled && len(t.Hosts) == 0 && t.ClientID == "" {
+			add("%s без hosts и client_id: при нескольких арендаторах запросы к нему получат 4025 — задайте hosts "+
+				"(домен портала) или client_id (FR-41)", tenantRef(t))
 		}
 	}
 }
