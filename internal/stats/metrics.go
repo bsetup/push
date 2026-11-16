@@ -50,6 +50,7 @@ type Metrics struct {
 	tenantReject      *prometheus.CounterVec
 	protocolV5        prometheus.Counter
 	targetReject      prometheus.Counter
+	prefixUnknown     prometheus.Counter
 	unparsable        *prometheus.CounterVec
 	websocketErrs     *prometheus.CounterVec
 	pubRefused        *prometheus.CounterVec
@@ -131,6 +132,10 @@ func NewMetrics() *Metrics {
 			Name: "bsetup_push_request_target_rejected_total",
 			Help: "Запросы, отвергнутые за неканонический request-target (ADR-0033).",
 		}),
+		prefixUnknown: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "bsetup_push_tenant_prefix_unknown_total",
+			Help: "Запросы с префиксом пути, похожим на id арендатора, которого нет, при остатке-маршруте: 404 (ADR-0078).",
+		}),
 		unparsable: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "bsetup_push_request_unparsable_total",
 			Help: "Запросы, которых не разобрал бы разборщик HTTP Node: метод, request-target, CONNECT.",
@@ -173,7 +178,7 @@ func NewMetrics() *Metrics {
 	m.registry.MustRegister(
 		m.connections, m.published, m.untrustedOverflow, m.publishQueue, m.busQueue, m.catchUpTrim, m.delivered, m.storeOp,
 		m.overflow, m.busBreaks, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
-		m.targetReject, m.unparsable, m.websocketErrs, m.pubRefused, m.inputReject, m.evicted, m.pongSkipped,
+		m.targetReject, m.prefixUnknown, m.unparsable, m.websocketErrs, m.pubRefused, m.inputReject, m.evicted, m.pongSkipped,
 		m.connRefused, m.rateLimited, m.serverErrors, m.configReloads,
 		// Горутины, память и файловые дескрипторы процесса. Свой реестр их не
 		// отдаёт, пока коллекторы не заведены явно, а держателю десяти тысяч
@@ -207,6 +212,7 @@ func (m *Metrics) declareKnownLabels() {
 	m.busBreaks.Add(0)
 	m.protocolV5.Add(0)
 	m.targetReject.Add(0)
+	m.prefixUnknown.Add(0)
 	for _, reason := range []string{UnparsableMethod, UnparsableTarget, UnparsableConnect} {
 		m.unparsable.WithLabelValues(reason)
 	}

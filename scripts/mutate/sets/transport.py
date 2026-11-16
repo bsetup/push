@@ -100,3 +100,22 @@ add('X60-arrived-after-resync', [[X+'connection.go', '	if reason.Code() != 0 || 
 add('X61-arrived-overflow-dropped', [[X+'connection.go', '	if reason.Code() != 0 || reason == hub.ReasonResync {', '	if reason != hub.ReasonActive {']])
 add('X62-arrived-eviction-gives-message', [[X+'connection.go', '	if reason.Code() != 0 || reason == hub.ReasonResync {', '	if reason == hub.ReasonResync {']])
 add('X63-shutdown-drops-arrived', [[X+'handler_sub_timeout.go', '		if done, err := s.answerArrived(w, rq, conn); done {\n			return err\n		}\n		last = id\n	case rq', '		last = id\n	case rq']])
+
+# Префикс арендатора /<id>/ (FR-65, ADR-0078): срез после каноничности, только
+# сегмента с «/» за ним и только известного id с учётом регистра; учёт
+# неизвестного префикса — постоянным ключом, только id-подобного сегмента при
+# остатке-маршруте; запись отказа — с исходным путём.
+add('X64-strip-before-canonical', [[X+'router.go', '\tboundBody(w, r, rt.bodyTimeout)\n', '\tboundBody(w, r, rt.bodyTimeout)\n\tr = rt.strip(r)\n'], [X+'router.go', '\tr = rt.strip(r)\n\tif rt.upgradeHandler', '\tif rt.upgradeHandler']])
+add('X65-strip-without-trailing-slash', [[X+'prefix.go', '\tif !ok {\n\t\treturn "", "", false\n\t}\n\treturn segment, target[1+len(segment):], true', '\treturn segment, target[1+len(segment):], true']])
+# Срез любого сегмента ломает все маршруты, и полный прогон пакета ждёт
+# тайм-аута; отбор — тесты и фазз префикса, которые его убивают сразу.
+add('X66-strip-without-known', [[X+'prefix.go', '\tif !ok || !rt.known(segment) {', '\tif !ok {']], run='Prefix|Canonical')
+add('X67-strip-case-insensitive', [[X+'prefix.go', '\tif !ok || !rt.known(segment) {', '\tif !ok || !rt.known(segment) && !rt.known(strings.ToLower(segment)) {']])
+add('X68-unknown-prefix-key-with-segment', [[X+'prefix.go', '"prefix-unknown",', '"prefix-unknown/"+segment,']])
+add('X69-prefix-not-in-selector', [[X+'chain.go', '\t\t\tPrefix:   tenantPrefix(r),\n', '']])
+add('X70-unknown-prefix-not-counted', [[X+'prefix.go', '\ts.metrics.TenantPrefixUnknown()\n', '']])
+add('X71-unknown-prefix-any-segment', [[X+'prefix.go', 'ok && config.CheckTenantID(segment) == nil && routed(', 'ok && (config.CheckTenantID(segment) == nil || segment != "") && routed(']])
+add('X72-unknown-prefix-after-known-strip', [[X+'prefix.go', '\tif tenantPrefix(r) != "" {\n\t\treturn\n\t}\n', '']])
+add('X73-refusal-path-without-prefix', [[X+'prefix.go', '\tif segment := tenantPrefix(r); segment != "" {\n\t\tpath = "/" + segment + path\n\t}\n', '']])
+add('X74-unknown-upgrade-by-prefix', [[X+'router.go', '{ return rawPath(r) == rt.upgradePath }', '{ return strings.HasPrefix(rawPath(r), rt.upgradePath) }']])
+add('X75-refusal-path-not-clipped', [[X+'prefix.go', '\tif len(path) > maxLoggedPath {', '\tif false {']])

@@ -132,8 +132,10 @@
     `closeWithin` в `app/serve.go`; [ADR-0007], [ADR-0042]);
   - записи `logrepeat` фоновых компонентов (`push`, `hub`, `app/errorlog.go`): событие конвейера
     или реестра, а не запроса, и обработчики `slog` проекта контекст не читают.
-- «В значениях — только метаданные» → в контексте только логгер с `request_id`
-  ([development.md] §4); других значений нет и не нужно.
+- «В значениях — только метаданные» → в контексте запроса — логгер с `request_id`
+  ([development.md] §4) и то, что роутер разобрал один раз: подпротокол апгрейда
+  (`transport/ws_accept.go`) и `id` срезанного префикса арендатора (`transport/prefix.go`,
+  [ADR-0078]); зависимостей и данных ядра в нём нет.
 
 **Не применимо:** OpenTelemetry и трейсинг между сервисами, исходящие HTTP-клиенты.
 
@@ -463,6 +465,7 @@ redirect (исходящих HTTP нет), загрузки файлов и zip-
 [ADR-0063]: adr/0063-body-check-copy-on-go-1-27.md
 [ADR-0070]: adr/0070-reload-rereads-files-and-tenant-env.md
 [ADR-0071]: adr/0071-readiness-without-dependency.md
+[ADR-0078]: adr/0078-tenant-path-prefix.md
 [architecture.md]: architecture.md
 [compatibility.md]: compatibility.md
 [configuration.md]: configuration.md

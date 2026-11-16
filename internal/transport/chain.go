@@ -125,6 +125,7 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 		// него идут проверки длины тела и протокола v5.
 		var tenantErr error
 		rq.tenant, tenantErr = s.tenants.Resolve(ctx, tenant.Selector{
+			Prefix:   tenantPrefix(r),
 			ClientID: rq.query.Get(paramClientID),
 			Host:     r.Host,
 		})

@@ -63,6 +63,12 @@ type Metrics interface {
 	// request-target (ADR-0033).
 	TargetRejected()
 
+	// TenantPrefixUnknown считает запрос с префиксом пути, похожим на id
+	// арендатора, которого нет в снимке, при остатке, нашедшем бы маршрут
+	// (ADR-0078): ответ ему — прежний 404, и опечатка в адресе портала иначе
+	// молчала бы.
+	TenantPrefixUnknown()
+
 	// RequestUnparsable считает запрос, которого не разобрал бы Node, с
 	// причиной: UnparsableMethod, UnparsableTarget или UnparsableConnect.
 	RequestUnparsable(reason string)
@@ -103,6 +109,7 @@ func (nopMetrics) ConnectionClosed(string)        {}
 func (nopMetrics) TenantRejected(int)             {}
 func (nopMetrics) ProtocolV5Rejected()            {}
 func (nopMetrics) TargetRejected()                {}
+func (nopMetrics) TenantPrefixUnknown()           {}
 func (nopMetrics) RequestUnparsable(string)       {}
 func (nopMetrics) WebSocketFailed(string)         {}
 func (nopMetrics) PublicationRefused(string, int) {}

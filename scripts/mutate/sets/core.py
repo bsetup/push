@@ -100,3 +100,7 @@ add('T11-prefix-falls-back', 'tenant', [[T+'resolve.go', '	case sel.Prefix != ""
 add('T12-prefix-ignores-clientid', 'tenant', [[T+'resolve.go', '	case clientID != "" && clientID != t.ClientID:\n		return nil, fmt.Errorf("%w: clientId %q не принадлежит арендатору префикса %q",', '	case false:\n		return nil, fmt.Errorf("%w: clientId %q не принадлежит арендатору префикса %q",']])
 add('T13-no-prefix-check-in-build', 'tenant', [[T+'registry.go', '		if err := config.CheckPrefixID(t.ID, r.def.Paths); err != nil {', '		if err := error(nil); err != nil {']])
 add('T14-known-skips-disabled', 'tenant', [[T+'registry.go', '		snap.byID[t.ID] = t\n', '		if t.Enabled {\n			snap.byID[t.ID] = t\n		}\n']])
+# Логин при префиксе — только если в союзе есть basic; признак logins
+# считает и отключённого basic-арендатора (ADR-0075, п. 5; ADR-0078).
+add('T15-prefix-checks-login-without-basic', 'tenant', [[T+'resolve.go', 'return snap.byPrefix(sel.Prefix, sel.ClientID, login)', 'return snap.byPrefix(sel.Prefix, sel.ClientID, sel.User)']])
+add('T16-logins-skip-disabled', 'tenant', [[T+'publish_rules.go', '		if t.PublishAuth == config.PublishAuthBasic {', '		if t.PublishAuth == config.PublishAuthBasic && t.Enabled {']])

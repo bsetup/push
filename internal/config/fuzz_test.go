@@ -80,15 +80,15 @@ func FuzzConfigParse(f *testing.F) {
 			}
 			return // арендаторов даёт только таблица, а её здесь нет
 		}
-		if cfg.Tenants.Source == config.TenantSourceSQL {
-			// [[tenant]] при sql не действуют: процесс их не загружает, и
-			// правила защиты публикации валидатор к ним не применяет.
-			return
-		}
-
-		reg := tenant.FromConfig(cfg)
-		if err := reg.Reload(context.Background()); err != nil {
-			t.Fatalf("config принял конфигурацию, а реестр арендаторов её отверг: %v", err)
+		// [[tenant]] при sql не действуют: процесс их не загружает, и правила
+		// защиты публикации валидатор к ним не применяет, — свойство «config
+		// принял, реестр принял» к ним неприложимо. Слушатели от источника
+		// арендаторов не зависят и проверяются при любом.
+		if cfg.Tenants.Source != config.TenantSourceSQL {
+			reg := tenant.FromConfig(cfg)
+			if err := reg.Reload(context.Background()); err != nil {
+				t.Fatalf("config принял конфигурацию, а реестр арендаторов её отверг: %v", err)
+			}
 		}
 
 		bindListeners(t, cfg, ipv6)

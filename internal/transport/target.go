@@ -42,15 +42,11 @@ func nonCanonical(r *http.Request) string {
 func (s *Server) refuseTarget(w http.ResponseWriter, r *http.Request, reason string) {
 	s.metrics.TargetRejected()
 
-	path := rawPath(r)
-	if len(path) > maxLoggedPath {
-		path = path[:maxLoggedPath]
-	}
 	// Сканер перебирает обходы потоком: журнал получает одну запись на окно,
 	// метрика выше — каждый отказ (тот же механизм, что у протокола v5).
 	ctx := withRequestID(r.Context(), s.log, newRequestID())
 	s.repeats.Log(ctx, Logger(ctx), slog.LevelWarn, "target", "неканонический путь запроса отклонён",
-		slog.String("method", r.Method), slog.String("path", path), slog.String("reason", reason),
+		slog.String("method", r.Method), slog.String("path", loggedPath(r)), slog.String("reason", reason),
 		slog.String("client", clientText(clientAddr(r, s.trusted))))
 
 	if isWebSocketUpgrade(r) {
@@ -67,13 +63,9 @@ func (s *Server) refuseTarget(w http.ResponseWriter, r *http.Request, reason str
 func (s *Server) refuseHandshake(w http.ResponseWriter, r *http.Request, status int, text string) {
 	s.metrics.WebSocketFailed(wsOpUpgrade)
 
-	path := rawPath(r)
-	if len(path) > maxLoggedPath {
-		path = path[:maxLoggedPath]
-	}
 	ctx := withRequestID(r.Context(), s.log, newRequestID())
 	s.repeats.Log(ctx, Logger(ctx), slog.LevelWarn, "handshake", "апгрейд WebSocket отклонён",
-		slog.String("method", r.Method), slog.String("path", path), slog.String("reason", text),
+		slog.String("method", r.Method), slog.String("path", loggedPath(r)), slog.String("reason", text),
 		slog.String("client", clientText(clientAddr(r, s.trusted))))
 
 	writeHandshakeRefusal(w, status, text)

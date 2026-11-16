@@ -28,6 +28,21 @@ type metricsSpy struct {
 	pongs      int
 	slots      []string
 	rate       []string
+	prefixes   int
+}
+
+func (m *metricsSpy) TenantPrefixUnknown() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.prefixes++
+}
+
+// unknownPrefixes — сколько запросов пришло с неизвестным префиксом пути при
+// остатке-маршруте (ADR-0078).
+func (m *metricsSpy) unknownPrefixes() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.prefixes
 }
 
 func (m *metricsSpy) RateLimited(class string) {

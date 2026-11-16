@@ -157,6 +157,34 @@ func TestResolveIgnoresLoginWithoutBasicTenant(t *testing.T) {
 		{name: "логин не мешает clientId", sel: Selector{User: "nobody", ClientID: "client-b"}, wantID: "b"},
 		{name: "логин не мешает Host", sel: Selector{User: "b", Host: "a.example.org"}, wantID: "a"},
 		{name: "логин сам арендатора не называет — 4025", sel: Selector{User: "a"}, wantErr: ErrTenantRequired},
+		{name: "префикс при чужом логине", sel: Selector{Prefix: "a", User: "nobody"}, wantID: "a"},
+	})
+}
+
+// Логин — селектор, если в союзе есть basic-арендатор, и отключённый тоже
+// (ADR-0075, п. 5): признак считает союз, как правило явного объявления, и
+// отключение арендатора не меняет того, как находят соседей. Здесь basic —
+// только отключённый: неизвестный логин всё равно 4036, а не «логина нет» с
+// откатом на clientId соседа.
+func TestResolveCountsDisabledBasicTenantForLogins(t *testing.T) {
+	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
+		{ID: "a", Key: "key-a", ClientID: "client-a", Enabled: true, PublishAuth: network},
+		{ID: "b", Key: "key-b", ClientID: "client-b", Enabled: true, PublishAuth: network},
+		{
+			ID: "off", Key: "key-off", ClientID: "client-off", Enabled: false,
+			PublishAuth: config.PublishAuthBasic, PublishSecret: secretOff,
+		},
+	}))
+	require.NoErrorf(t, r.Reload(t.Context()), "союз с отключённым basic-арендатором загружается")
+
+	checkResolve(t, r, []resolveCase{
+		{
+			name:    "неизвестный логин и clientId соседа — 4036",
+			sel:     Selector{User: "x", ClientID: "client-b"},
+			wantErr: ErrUnknownTenant,
+		},
+		{name: "логин network-арендатора", sel: Selector{User: "b", ClientID: "client-b"}, wantID: "b"},
+		{name: "логин отключённого — 4036", sel: Selector{User: "off"}, wantErr: ErrUnknownTenant},
 	})
 }
 

@@ -48,6 +48,7 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 	m.TenantRejected(4036)
 	m.ProtocolV5Rejected()
 	m.TargetRejected()
+	m.TenantPrefixUnknown()
 	m.RequestUnparsable(UnparsableConnect)
 	m.WebSocketFailed("upgrade")
 	m.PublicationRefused("portal-a", 4016)
@@ -85,6 +86,7 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 		`bsetup_push_tenant_rejected_total{code="4036"} 1`,
 		`bsetup_push_protocol_v5_rejected_total 1`,
 		`bsetup_push_request_target_rejected_total 1`,
+		`bsetup_push_tenant_prefix_unknown_total 1`,
 		`bsetup_push_request_unparsable_total{reason="connect"} 1`,
 		`bsetup_push_request_unparsable_total{reason="method"} 0`,
 		`bsetup_push_websocket_errors_total{op="upgrade"} 1`,
@@ -119,6 +121,7 @@ func TestMetricsDeclareKnownLabelsBeforeFirstEvent(t *testing.T) {
 		`bsetup_push_bus_disconnect_total 0`,
 		`bsetup_push_protocol_v5_rejected_total 0`,
 		`bsetup_push_request_target_rejected_total 0`,
+		`bsetup_push_tenant_prefix_unknown_total 0`,
 		`bsetup_push_request_unparsable_total{reason="method"} 0`,
 		`bsetup_push_request_unparsable_total{reason="target"} 0`,
 		`bsetup_push_request_unparsable_total{reason="connect"} 0`,

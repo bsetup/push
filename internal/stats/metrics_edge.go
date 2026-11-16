@@ -88,6 +88,10 @@ func (m *Metrics) ProtocolV5Rejected() { m.protocolV5.Inc() }
 // request-target (ADR-0033).
 func (m *Metrics) TargetRejected() { m.targetReject.Inc() }
 
+// TenantPrefixUnknown считает запросы с префиксом пути, похожим на id
+// арендатора, которого нет в снимке, при остатке-маршруте (ADR-0078).
+func (m *Metrics) TenantPrefixUnknown() { m.prefixUnknown.Inc() }
+
 // RequestUnparsable считает запросы, отвергнутые сторожем разборщика: их Node
 // не принял бы вовсе (docs/compatibility.md §1.2).
 func (m *Metrics) RequestUnparsable(reason string) { m.unparsable.WithLabelValues(reason).Inc() }
