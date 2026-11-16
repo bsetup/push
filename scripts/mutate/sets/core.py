@@ -80,7 +80,23 @@ add('H11-empty-queue-keeps-head', 'hub', [[H+'conn.go', '		c.queue = c.queue[:0]
 add('H12-queue-not-compacted', 'hub', [[H+'conn.go', '	case c.head >= len(c.queue)-c.head:', '	case false:']])
 add('H13-burst-array-not-shrunk', 'hub', [[H+'conn.go', 'if cap(c.queue) > retainedQueue && 4*len(rest) < cap(c.queue) {', 'if false {']])
 T = 'internal/tenant/'
-add('T01-host-case-sensitive', 'tenant', [[T+'registry.go', 'if t := snap.byHost[strings.ToLower(host)]; t != nil {', 'if t := snap.byHost[host]; t != nil {']])
+# strings.Clone — тот же Host без приведения регистра; импорт strings остаётся в ходу.
+add('T01-host-case-sensitive', 'tenant', [[T+'resolve.go', 'if t := snap.byHost[strings.ToLower(sel.Host)]; t != nil {', 'if t := snap.byHost[strings.Clone(sel.Host)]; t != nil {']])
 add('T02-testkey-not-propagated', 'tenant', [[T+'registry.go', 't.verifier = v.WithTestKey(r.def.TestKey.Bytes())', 't.verifier = v']])
-add('T03-disabled-clientid-resolves', 'tenant', [[T+'registry.go', 'if t := snap.byClientID[clientID]; t != nil && t.Enabled {', 'if t := snap.byClientID[clientID]; t != nil {']])
-add('T04-unknown-clientid-falls-to-host', 'tenant', [[T+'registry.go', '			return t, nil\n		}\n		return nil, fmt.Errorf(\n			"%w: clientId %q не принадлежит ни одному включённому арендатору",\n			ErrUnknownTenant,\n			clipClientID(clientID),\n		)\n	}', '			return t, nil\n		}\n	}']])
+add('T03-disabled-clientid-resolves', 'tenant', [[T+'resolve.go', 'if t := snap.byClientID[sel.ClientID]; t != nil && t.Enabled {', 'if t := snap.byClientID[sel.ClientID]; t != nil {']])
+add('T04-unknown-clientid-falls-to-host', 'tenant', [[T+'resolve.go', '			return t, nil\n		}\n		return nil, fmt.Errorf(\n			"%w: clientId %q не принадлежит ни одному включённому арендатору",\n			ErrUnknownTenant,\n			clipClientID(sel.ClientID),\n		)\n	}', '			return t, nil\n		}\n	}']])
+# Правила защиты публикации — по союзу источников, с отключёнными, с границей
+# «два и более» (FR-62); проверку выбирает способ найденного (ADR-0075).
+add('T05-publish-rules-on-last-source-only', 'tenant', [[T+'publish_rules.go', 'string(r.def.TestKey), publishRules(loaded))', 'string(r.def.TestKey), publishRules(loaded[len(loaded)-1:]))']])
+add('T06-publish-rules-skip-disabled', 'tenant', [[T+'publish_rules.go', '	for _, t := range loaded {\n		out = append(out, config.Tenant{', '	for _, t := range loaded {\n		if !t.Enabled {\n			continue\n		}\n		out = append(out, config.Tenant{']])
+add('T07-declaration-from-three-tenants', 'tenant', [['internal/config/validate_publish.go', 'case t.PublishAuth == "" && len(tenants) > 1:', 'case t.PublishAuth == "" && len(tenants) > 2:']])
+add('T08-publisher-checked-by-presented-login', 'tenant', [[T+'publish.go', 'func AuthorizePublisher(t *Tenant, c Credentials) error {\n	switch t.PublishAuth {', 'func AuthorizePublisher(t *Tenant, c Credentials) error {\n	if c.User == "" {\n		return nil\n	}\n	switch t.PublishAuth {']])
+# Порядок селекторов: логин раньше единственного и без отката (4036 раньше
+# 4026), облачный clientId и при одном арендаторе, префикс без отката и со
+# сверкой clientId (ADR-0075, ADR-0076, ADR-0078).
+add('T09-unknown-login-falls-through', 'tenant', [[T+'resolve.go', '	case login != "":\n		return snap.byLogin(login, sel.ClientID)', '	case login != "" && snap.byID[login] != nil:\n		return snap.byLogin(login, sel.ClientID)']])
+add('T10-cloud-single-ignores-clientid', 'tenant', [[T+'resolve.go', 'if t := snap.single; t != nil && (sel.ClientID == "" || !snap.cloud) {', 'if t := snap.single; t != nil {']])
+add('T11-prefix-falls-back', 'tenant', [[T+'resolve.go', '	case sel.Prefix != "":\n		return snap.byPrefix(', '	case sel.Prefix != "" && snap.byID[sel.Prefix] != nil:\n		return snap.byPrefix(']])
+add('T12-prefix-ignores-clientid', 'tenant', [[T+'resolve.go', '	case clientID != "" && clientID != t.ClientID:\n		return nil, fmt.Errorf("%w: clientId %q не принадлежит арендатору префикса %q",', '	case false:\n		return nil, fmt.Errorf("%w: clientId %q не принадлежит арендатору префикса %q",']])
+add('T13-no-prefix-check-in-build', 'tenant', [[T+'registry.go', '		if err := config.CheckPrefixID(t.ID, r.def.Paths); err != nil {', '		if err := error(nil); err != nil {']])
+add('T14-known-skips-disabled', 'tenant', [[T+'registry.go', '		snap.byID[t.ID] = t\n', '		if t.Enabled {\n			snap.byID[t.ID] = t\n		}\n']])

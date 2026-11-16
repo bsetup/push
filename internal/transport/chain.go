@@ -124,7 +124,10 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 		// лимиты действуют (FR-43, FR-44). Отказ резолюции отложен: раньше
 		// него идут проверки длины тела и протокола v5.
 		var tenantErr error
-		rq.tenant, tenantErr = s.tenants.Resolve(ctx, rq.query.Get(paramClientID), r.Host)
+		rq.tenant, tenantErr = s.tenants.Resolve(ctx, tenant.Selector{
+			ClientID: rq.query.Get(paramClientID),
+			Host:     r.Host,
+		})
 
 		if !s.checkPayload(w, rq) {
 			return

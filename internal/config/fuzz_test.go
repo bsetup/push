@@ -80,6 +80,11 @@ func FuzzConfigParse(f *testing.F) {
 			}
 			return // арендаторов даёт только таблица, а её здесь нет
 		}
+		if cfg.Tenants.Source == config.TenantSourceSQL {
+			// [[tenant]] при sql не действуют: процесс их не загружает, и
+			// правила защиты публикации валидатор к ним не применяет.
+			return
+		}
 
 		reg := tenant.FromConfig(cfg)
 		if err := reg.Reload(context.Background()); err != nil {

@@ -97,7 +97,7 @@ func (s *conflictSource) Load(context.Context) ([]tenant.Tenant, error) {
 	if s.conflict.Load() {
 		clientID = "client-b"
 	}
-	return []tenant.Tenant{{ID: "portal-db", Key: "k", ClientID: clientID, Enabled: true}}, nil
+	return []tenant.Tenant{{ID: "portal-db", Key: "k", ClientID: clientID, Enabled: true, PublishAuth: "network"}}, nil
 }
 
 // Набор, который реестр отверг (clientId арендатора файла занят строкой
@@ -171,7 +171,7 @@ func (s *panicSource) Load(context.Context) ([]tenant.Tenant, error) {
 	if s.panics.Load() {
 		panic("источник арендаторов споткнулся")
 	}
-	return []tenant.Tenant{{ID: "portal-db", Key: "k", Enabled: true}}, nil
+	return []tenant.Tenant{{ID: "portal-db", Key: "k", Enabled: true, PublishAuth: "network"}}, nil
 }
 
 // Паника посреди перезагрузки реестра — после того, как источнику положен

@@ -290,7 +290,7 @@ func tenantWithLimits(t *testing.T, limits config.Limits) *tenant.Tenant {
 		tenant.NewConfigSource([]config.Tenant{{ID: "portal-a", Key: testKey, Enabled: true, Limits: limits}}),
 	)
 	require.NoErrorf(t, reg.Reload(t.Context()), "реестр арендаторов обязан загружаться")
-	tn, err := reg.Resolve(t.Context(), "", "")
+	tn, err := reg.Resolve(t.Context(), tenant.Selector{})
 	require.NoErrorf(t, err, "единственный арендатор обязан резолвиться")
 	return tn
 }

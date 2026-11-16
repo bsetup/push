@@ -182,6 +182,12 @@ func printTenants(w io.Writer, list []tenant.Tenant) {
 		// Ключ печатается через сам tenant.Secret: его редакция — свойство
 		// типа, а не вежливость вызывающего кода (NFR-22).
 		fmt.Fprintf(w, "    ключ: %s\n", t.Key)
+		// Защита публикации — только способом: секрет не печатается даже
+		// скрытым, как и в выводе config (NFR-22, ADR-0075). В облачном
+		// режиме способа нет — публикацию проверяет подпись (ADR-0076).
+		if t.PublishAuth != "" {
+			fmt.Fprintf(w, "    публикация: %s\n", t.PublishAuth)
+		}
 		fmt.Fprintf(w, "    включён: %s\n", yesNo(t.Enabled))
 	}
 }

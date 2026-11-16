@@ -188,15 +188,18 @@ refused "прежний ключ файла отвергнут — 4010" "$prefi
 docker rm -fv "$prefix-secret" >/dev/null
 
 echo "== арендаторы из таблицы: BSPUSH_TENANTS_SOURCE=sql без ключа файла"
-# Таблицу заводит python3 хоста; процесс приводит её к схеме сам (CREATE
-# TABLE IF NOT EXISTS) — файл ему нужен на запись. Файл портала образа при
-# sql не читается, и его пустой ключ старту не мешает.
+# Таблицу заводит python3 хоста — по схеме docs/configuration.md, все девять
+# колонок: таблицу без колонок защиты публикации процесс не дополняет, а
+# отвергает (ADR-0034). Версию схемы процесс записывает сам — файл ему нужен
+# на запись. Файл портала образа при sql не читается, и его пустой ключ
+# старту не мешает.
 if python3 -I - "$work/tenants.db" "$sql_key" <<'PY'
 import sqlite3, sys
 db = sqlite3.connect(sys.argv[1])
 db.execute("CREATE TABLE tenants (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL DEFAULT '',"
            " sign_key TEXT NOT NULL, algo TEXT NOT NULL DEFAULT '', hosts TEXT NOT NULL DEFAULT '',"
-           " client_id TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1)")
+           " client_id TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1,"
+           " publish_auth TEXT NOT NULL DEFAULT '', publish_secret TEXT NOT NULL DEFAULT '')")
 db.execute("INSERT INTO tenants (id, sign_key) VALUES ('portal', ?)", (sys.argv[2],))
 db.commit()
 db.close()

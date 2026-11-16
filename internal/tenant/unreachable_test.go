@@ -13,7 +13,7 @@ import (
 
 // hostRow — строка таблицы арендаторов с hosts и ключом полной длины.
 func hostRow(id, hosts string) []driver.Value {
-	return []driver.Value{id, "", regKey, "", hosts, "", true}
+	return []driver.Value{id, "", regKey, "", hosts, "", true, network, ""}
 }
 
 // Союз источников видит только реестр: default конфигурации без hosts в
@@ -28,7 +28,7 @@ func TestRegistryWarnsAboutTenantUnreachableInUnionOfSources(t *testing.T) {
 	table.set(hostRow("portal-b", "b.example"))
 	var rec recorder
 	r := NewRegistry(Default{Algo: "sha1", Logger: rec.logger()},
-		NewConfigSource([]config.Tenant{{ID: "default", Key: regKey, Enabled: true}}),
+		NewConfigSource([]config.Tenant{{ID: "default", Key: regKey, Enabled: true, PublishAuth: network}}),
 		NewSQLSource(table.open(t), config.Limits{}, rec.logger()))
 	reload := func() int {
 		t.Helper()
@@ -42,7 +42,7 @@ func TestRegistryWarnsAboutTenantUnreachableInUnionOfSources(t *testing.T) {
 	assert.Equalf(t, "default", record["tenant"], "запись называет арендатора: %v", record)
 	assert.Containsf(t, record["msg"], "4025", "запись называет код, который получат запросы: %v", record)
 	assert.NotContainsf(t, rec.buf.String(), regKey, "ключа в записи нет (NFR-22)")
-	_, err := r.Resolve(ctx, "", "default.example")
+	_, err := r.Resolve(ctx, Selector{Host: "default.example"})
 	require.ErrorIsf(t, err, ErrTenantRequired, "предупреждение не ложное: запрос к default получает 4025")
 
 	for range 3 {
@@ -61,12 +61,12 @@ func TestRegistryDoesNotWarnAboutReachableOrDisabledTenants(t *testing.T) {
 	cases := map[string][]config.Tenant{
 		"единственный без hosts": {{ID: "default", Key: regKey, Enabled: true}},
 		"отключённый без hosts": {
-			{ID: "on", Key: regKey, Hosts: []string{"on.example"}, Enabled: true},
-			{ID: "off", Key: regKey, Enabled: false},
+			{ID: "on", Key: regKey, Hosts: []string{"on.example"}, Enabled: true, PublishAuth: network},
+			{ID: "off", Key: regKey, Enabled: false, PublishAuth: network},
 		},
 		"только client_id": {
-			{ID: "a", Key: regKey, ClientID: "a", Enabled: true},
-			{ID: "b", Key: regKey, Hosts: []string{"b.example"}, Enabled: true},
+			{ID: "a", Key: regKey, ClientID: "a", Enabled: true, PublishAuth: network},
+			{ID: "b", Key: regKey, Hosts: []string{"b.example"}, Enabled: true, PublishAuth: network},
 		},
 	}
 	for name, tenants := range cases {

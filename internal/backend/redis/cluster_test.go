@@ -182,7 +182,7 @@ func newNode(t *testing.T, o BusOptions, presence *memory.Presence) *node {
 		TenantList: []config.Tenant{{ID: "default", Key: clusterKey, Enabled: true, Limits: limits}},
 	})
 	require.NoErrorf(t, reg.Reload(t.Context()), "реестр арендаторов обязан загружаться")
-	tn, err := reg.Resolve(t.Context(), "", "")
+	tn, err := reg.Resolve(t.Context(), tenant.Selector{})
 	require.NoErrorf(t, err, "единственный арендатор обязан резолвиться")
 
 	return &node{core: core, tenant: tn}

@@ -33,7 +33,7 @@ func (s *overlapSource) Load(context.Context) ([]tenant.Tenant, error) {
 	defer s.inflight.Add(-1)
 	// Часы пузыря synctest — виртуальные: чтение длится, не задерживая тест.
 	time.Sleep(10 * time.Millisecond)
-	return []tenant.Tenant{{ID: "portal-db", Key: "k", Enabled: true}}, nil
+	return []tenant.Tenant{{ID: "portal-db", Key: "k", Enabled: true, PublishAuth: "network"}}, nil
 }
 
 // bothConfig — конфигурация с арендаторами файла и таблицы (source = "both"),

@@ -48,14 +48,16 @@ func (s *ConfigSource) Load(_ context.Context) ([]Tenant, error) {
 	out := make([]Tenant, 0, len(tenants))
 	for _, t := range tenants {
 		out = append(out, Tenant{
-			ID:       t.ID,
-			Name:     t.Name,
-			Key:      Secret(t.Key),
-			Algo:     t.Algo,
-			Hosts:    append([]string(nil), t.Hosts...),
-			ClientID: t.ClientID,
-			Enabled:  t.Enabled,
-			Limits:   t.Limits,
+			ID:            t.ID,
+			Name:          t.Name,
+			Key:           Secret(t.Key),
+			Algo:          t.Algo,
+			Hosts:         append([]string(nil), t.Hosts...),
+			ClientID:      t.ClientID,
+			Enabled:       t.Enabled,
+			Limits:        t.Limits,
+			PublishAuth:   t.PublishAuth,
+			PublishSecret: Secret(t.PublishSecret),
 		})
 	}
 	return out, nil
@@ -109,11 +111,12 @@ func NewSQLSource(db *sql.DB, limits config.Limits, log *slog.Logger) *SQLSource
 	return &SQLSource{db: db, limits: limits, log: log}
 }
 
-// tenantsQuery — единственный запрос источника. Порядок по идентификатору
-// делает загрузку воспроизводимой: реестр отвергает союз арендаторов по
-// первому конфликту, и без порядка сообщение об ошибке зависело бы от того,
-// как СУБД вернула строки.
-const tenantsQuery = `SELECT id, name, sign_key, algo, hosts, client_id, enabled FROM tenants ORDER BY id`
+// tenantsQuery — запрос источника. Порядок по идентификатору делает загрузку
+// воспроизводимой: реестр отвергает союз арендаторов по первому конфликту, и
+// без порядка сообщение об ошибке зависело бы от того, как СУБД вернула
+// строки.
+const tenantsQuery = `SELECT id, name, sign_key, algo, hosts, client_id, enabled, publish_auth, publish_secret ` +
+	`FROM tenants ORDER BY id`
 
 var errNoTenantDatabase = errors.New(
 	"источнику арендаторов из БД не передано подключение: проверьте tenants.dsn")
@@ -128,6 +131,9 @@ func (s *SQLSource) Load(ctx context.Context) ([]Tenant, error) {
 
 	rows, err := s.db.QueryContext(ctx, tenantsQuery)
 	if err != nil {
+		if s.predatesPublishAuth(ctx) {
+			return nil, errTableBeforePublishAuth
+		}
 		return nil, fmt.Errorf("чтение таблицы арендаторов: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
@@ -135,17 +141,21 @@ func (s *SQLSource) Load(ctx context.Context) ([]Tenant, error) {
 	var out []Tenant
 	for rows.Next() {
 		var (
-			t   Tenant
-			key string
+			t      Tenant
+			key    string
+			secret string
 			// hosts — список через запятую: отдельная таблица связей ради
 			// поля, которое читается целиком и правится руками, усложнила бы
 			// и схему, и ручную правку записи оператором.
 			hosts string
 		)
-		if err := rows.Scan(&t.ID, &t.Name, &key, &t.Algo, &hosts, &t.ClientID, &t.Enabled); err != nil {
+		if err := rows.Scan(
+			&t.ID, &t.Name, &key, &t.Algo, &hosts, &t.ClientID, &t.Enabled, &t.PublishAuth, &secret,
+		); err != nil {
 			return nil, fmt.Errorf("чтение таблицы арендаторов: %w", err)
 		}
 		t.Key = Secret(key)
+		t.PublishSecret = Secret(secret)
 		t.Hosts = splitHosts(hosts)
 		t.Limits = s.limits
 		out = append(out, t)

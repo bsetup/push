@@ -197,7 +197,7 @@ func TestRateLimitThresholdsComeFromTenant(t *testing.T) {
 		}),
 	)
 	require.NoErrorf(t, reg.Reload(t.Context()), "реестр арендаторов обязан загружаться")
-	tn, err := reg.Resolve(t.Context(), "", "")
+	tn, err := reg.Resolve(t.Context(), tenant.Selector{})
 	require.NoErrorf(t, err, "единственный арендатор обязан резолвиться")
 
 	core := newCore(t, Options{Limits: rateLimits(5, 4, 5, 4), Now: newRateClock().Now})
@@ -219,7 +219,7 @@ func TestRateLimitEnabledByTenantAlone(t *testing.T) {
 		}),
 	)
 	require.NoErrorf(t, reg.Reload(t.Context()), "реестр арендаторов обязан загружаться")
-	tn, err := reg.Resolve(t.Context(), "", "")
+	tn, err := reg.Resolve(t.Context(), tenant.Selector{})
 	require.NoErrorf(t, err, "единственный арендатор обязан резолвиться")
 
 	core := newCore(t, Options{Limits: testLimits(), Now: newRateClock().Now})
@@ -359,15 +359,15 @@ func twoTenants(t *testing.T) (*tenant.Tenant, *tenant.Tenant) {
 	reg := tenant.NewRegistry(
 		tenant.Default{Algo: "sha1"},
 		tenant.NewConfigSource([]config.Tenant{
-			{ID: "portal-a", Key: testKey, ClientID: "portal-a", Enabled: true},
-			{ID: "portal-b", Key: testKey, ClientID: "portal-b", Enabled: true},
+			{ID: "portal-a", Key: testKey, ClientID: "portal-a", Enabled: true, PublishAuth: config.PublishAuthNetwork},
+			{ID: "portal-b", Key: testKey, ClientID: "portal-b", Enabled: true, PublishAuth: config.PublishAuthNetwork},
 		}),
 	)
 	require.NoErrorf(t, reg.Reload(t.Context()), "реестр арендаторов обязан загружаться")
 
-	first, err := reg.Resolve(t.Context(), "portal-a", "")
+	first, err := reg.Resolve(t.Context(), tenant.Selector{ClientID: "portal-a"})
 	require.NoErrorf(t, err, "арендатор portal-a обязан резолвиться")
-	second, err := reg.Resolve(t.Context(), "portal-b", "")
+	second, err := reg.Resolve(t.Context(), tenant.Selector{ClientID: "portal-b"})
 	require.NoErrorf(t, err, "арендатор portal-b обязан резолвиться")
 	return first, second
 }

@@ -9,16 +9,27 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"unicode/utf8"
 
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/config"
 )
 
-// Default — с чем строится реестр: общие параметры арендаторов из [security]
-// и журнал. Ключа подписи среди них нет: он у каждого арендатора свой, и
-// арендаторы только явные (ADR-0067).
+// Default — с чем строится реестр: режим процесса, пути маршрутов, общие
+// параметры арендаторов из [security] и журнал. Ключа подписи среди них нет:
+// он у каждого арендатора свой, и арендаторы только явные (ADR-0067).
 type Default struct {
+	// CloudMode — server.cloud_mode: облачный режим процесса (ADR-0076). Он
+	// выбирает правила защиты публикации, которыми реестр проверяет союз
+	// источников, и делает предъявленный clientId обязательным к совпадению
+	// и при единственном арендаторе.
+	CloudMode bool
+
+	// Paths — пути маршрутов работающего процесса: id арендатора не должен
+	// совпадать с их началом, иначе префикс /<id>/ не отличить от маршрута
+	// (ADR-0078). Нулевое значение — проверяется только резерв путей
+	// оригинала.
+	Paths config.Paths
+
 	// Algo — алгоритм арендатора без собственного.
 	Algo string
 
@@ -33,12 +44,28 @@ type Default struct {
 }
 
 // snapshot — неизменяемый результат одной загрузки; single заполнен, когда
-// арендатор ровно один: тогда он резолвится при любых признаках запроса и
-// коды 4025/4036 не возникают вовсе (docs/compatibility.md §4.4).
+// арендатор ровно один: тогда без префикса и логина он резолвится при любых
+// признаках запроса (docs/compatibility.md §4.4) — кроме облачного режима, где
+// предъявленный clientId обязан совпасть (ADR-0076).
 type snapshot struct {
 	single     *Tenant
 	byClientID map[string]*Tenant
 	byHost     map[string]*Tenant
+
+	// byID — все арендаторы по id, отключённые тоже: префикс пути называет
+	// отключённого так же, как включённого, и получает 4036, а не 404
+	// (ADR-0078).
+	byID map[string]*Tenant
+
+	// cloud — облачный режим процесса (Default.CloudMode).
+	cloud bool
+
+	// logins — в союзе есть basic-арендатор, отключённый тоже: только тогда
+	// логин Basic — селектор арендатора (ADR-0075, п. 5). Иначе его не
+	// учитывают вовсе, и однопортальная установка за nginx с auth_basic не
+	// меняется. В облачном режиме basic-арендаторов не бывает (правила режима
+	// в build) — и Authorization там не учитывается.
+	logins bool
 
 	// list — весь союз источников в порядке идентификатора. Резолюция им не
 	// пользуется вовсе: он нужен перечислению (FR-50), а по картам признаков
@@ -47,9 +74,10 @@ type snapshot struct {
 	list []Tenant
 }
 
-// Registry — снимок арендаторов из всех источников с резолюцией по clientId и
-// Host. Реализует KeyResolver. Resolve работает по атомарно подменяемому
-// снимку: фоновая перезагрузка не останавливает обслуживание запросов.
+// Registry — снимок арендаторов из всех источников с резолюцией по признакам
+// запроса (resolve.go). Реализует KeyResolver. Resolve работает по атомарно
+// подменяемому снимку: фоновая перезагрузка не останавливает обслуживание
+// запросов.
 type Registry struct {
 	def     Default
 	sources []Source
@@ -77,22 +105,26 @@ func FromConfig(cfg config.Config) *Registry {
 	return NewRegistry(DefaultFromConfig(cfg), NewConfigSource(cfg.TenantList))
 }
 
-// DefaultFromConfig — общие параметры арендаторов из конфигурации. Отдельно
-// от FromConfig потому, что источников у реестра бывает и не один: при
-// tenants.source ∈ {sql, both} набор собирает DI-корень, а общие параметры
-// обязаны остаться теми же самыми.
+// DefaultFromConfig — режим, пути и общие параметры арендаторов из
+// конфигурации. Отдельно от FromConfig потому, что источников у реестра
+// бывает и не один: при tenants.source ∈ {sql, both} набор собирает DI-корень,
+// а общие параметры обязаны остаться теми же самыми. Пути — итоговые: в
+// облачном режиме config уже подставил корневые умолчания.
 func DefaultFromConfig(cfg config.Config) Default {
 	return Default{
-		Algo:    cfg.Security.Algo,
-		TestKey: Secret(cfg.Security.TestKey),
+		CloudMode: cfg.Server.CloudMode,
+		Paths:     cfg.Paths,
+		Algo:      cfg.Security.Algo,
+		TestKey:   Secret(cfg.Security.TestKey),
 	}
 }
 
 // Reload перечитывает все источники и атомарно подменяет снимок; при любой
 // ошибке прежний снимок остаётся действующим. Правила отбраковки повторяют
-// валидатор конфига (docs/configuration.md §7) — правила id и ключа берутся из
-// него же, — но применяются к союзу всех источников: конфиг и БД по
-// отдельности могут быть корректны и всё равно конфликтовать между собой.
+// валидатор конфига (docs/configuration.md §7) — правила id, ключа, префикса
+// пути и защиты публикации берутся из него же, — но применяются к союзу всех
+// источников: конфиг и БД по отдельности могут быть корректны и всё равно
+// конфликтовать между собой (FR-62).
 // Пустой союз — тоже отказ (ADR-0067): без арендатора нет ни одного ключа
 // подписи, и снимок, отвечающий отказом на каждый запрос, хуже действующего.
 //
@@ -131,11 +163,15 @@ var errNoTenants = errors.New("ни один источник не дал аре
 	"из [tenants] include (tenants.d); без арендатора нет ключа подписи (NFR-18, ADR-0067)")
 
 // build проверяет союз арендаторов и строит каждому Verifier. Идентификаторы
-// арендаторов, clientId и хосты в ошибках допустимы — секретом является
-// только ключ (NFR-22).
+// арендаторов, clientId и хосты в ошибках допустимы — секретами являются
+// только ключ и секрет публикации (NFR-22).
 func (r *Registry) build(loaded []Tenant) (*snapshot, error) {
-	snap := &snapshot{byClientID: map[string]*Tenant{}, byHost: map[string]*Tenant{}}
-	seen := map[string]bool{}
+	snap := &snapshot{
+		byClientID: map[string]*Tenant{},
+		byHost:     map[string]*Tenant{},
+		byID:       map[string]*Tenant{},
+		cloud:      r.def.CloudMode,
+	}
 
 	for i := range loaded {
 		t := &loaded[i]
@@ -147,10 +183,15 @@ func (r *Registry) build(loaded []Tenant) (*snapshot, error) {
 		if err := config.CheckTenantID(t.ID); err != nil {
 			return nil, fmt.Errorf("арендатор %q: %w (FR-43)", t.ID, err)
 		}
-		if seen[t.ID] {
+		// Строки таблицы валидатор не видит: путь вида /<id>/… не должен
+		// совпасть с маршрутом и при арендаторе из БД (ADR-0078).
+		if err := config.CheckPrefixID(t.ID, r.def.Paths); err != nil {
+			return nil, fmt.Errorf("арендатор %q: %w", t.ID, err)
+		}
+		if snap.byID[t.ID] != nil {
 			return nil, fmt.Errorf("арендатор %q объявлен дважды: нарушает изоляцию по tenant_id (FR-43)", t.ID)
 		}
-		seen[t.ID] = true
+		snap.byID[t.ID] = t
 		// Текст отказа ключа не цитирует: секретом является только он (NFR-22).
 		if err := config.CheckSigningKey(string(t.Key)); err != nil {
 			return nil, fmt.Errorf("арендатор %q: %w (ADR-0006)", t.ID, err)
@@ -185,6 +226,10 @@ func (r *Registry) build(loaded []Tenant) (*snapshot, error) {
 		}
 	}
 
+	if err := r.checkPublishAuth(loaded, snap); err != nil {
+		return nil, err
+	}
+
 	if len(loaded) == 1 {
 		snap.single = &loaded[0]
 	}
@@ -212,67 +257,4 @@ func (r *Registry) All() []Tenant {
 		all[i].Hosts = slices.Clone(all[i].Hosts)
 	}
 	return all
-}
-
-// Resolve определяет арендатора запроса: clientId из query, иначе заголовок
-// Host (без учёта регистра — имена доменов регистронезависимы), иначе —
-// единственный арендатор (FR-41, FR-42). Предъявленный, но неизвестный или
-// отключённый идентификатор — ErrUnknownTenant (4036); отсутствие признаков
-// при нескольких арендаторах — ErrTenantRequired (4025). Неизвестный clientId
-// не откатывается на Host: предъявленный признак либо сработал, либо отказ.
-//
-// Арендатор принадлежит действующему снимку и общий для всех запросов: читать
-// его можно, менять — нет. Текст отказа цитирует clientId не длиннее
-// maxQuotedClientID байт: идентификатор присылает клиент, и запись об отказе
-// иначе росла бы с запросом до max_header_bytes.
-func (r *Registry) Resolve(_ context.Context, clientID, host string) (*Tenant, error) {
-	snap := r.snap.Load()
-	if snap == nil {
-		return nil, errors.New("реестр арендаторов не загружен: Reload не вызывался или не проходил")
-	}
-
-	if t := snap.single; t != nil {
-		if !t.Enabled {
-			return nil, fmt.Errorf("%w: единственный арендатор %q отключён", ErrUnknownTenant, t.ID)
-		}
-		return t, nil
-	}
-	if clientID != "" {
-		if t := snap.byClientID[clientID]; t != nil && t.Enabled {
-			return t, nil
-		}
-		return nil, fmt.Errorf(
-			"%w: clientId %q не принадлежит ни одному включённому арендатору",
-			ErrUnknownTenant,
-			clipClientID(clientID),
-		)
-	}
-	if host != "" {
-		if t := snap.byHost[strings.ToLower(host)]; t != nil {
-			if !t.Enabled {
-				return nil, fmt.Errorf("%w: арендатор хоста %q отключён", ErrUnknownTenant, host)
-			}
-			return t, nil
-		}
-	}
-	return nil, ErrTenantRequired
-}
-
-// maxQuotedClientID — сколько байт clientId попадает в текст отказа 4036.
-// Тот же предел, что у пути запроса в записях транспорта (maxLoggedPath).
-const maxQuotedClientID = 256
-
-// clipClientID обрезает идентификатор до maxQuotedClientID байт по границе
-// руны: оборванный посреди символа хвост печатался бы мусорным `\xd0`. Усечённое
-// значение помечено многоточием, чтобы читавший запись не принял его за
-// настоящий идентификатор.
-func clipClientID(id string) string {
-	if len(id) <= maxQuotedClientID {
-		return id
-	}
-	cut := maxQuotedClientID
-	for cut > 0 && !utf8.RuneStart(id[cut]) {
-		cut--
-	}
-	return id[:cut] + "…"
 }

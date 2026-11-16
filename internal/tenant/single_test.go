@@ -42,7 +42,7 @@ key = ""
 		{"", "unknown.example.org"},
 		{"чужой-clientId", "unknown.example.org"},
 	} {
-		got, err := r.Resolve(t.Context(), probe[0], probe[1])
+		got, err := r.Resolve(t.Context(), Selector{ClientID: probe[0], Host: probe[1]})
 
 		require.NoErrorf(t, err, "clientID=%q host=%q: единственный арендатор обязан резолвиться всегда", probe[0], probe[1])
 		assert.Equalf(t, "default", got.ID, "разрешиться обязан единственный арендатор")
