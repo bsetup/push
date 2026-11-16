@@ -21,6 +21,7 @@ const (
 	paramBinaryMode = "binaryMode"
 	paramToken      = "token"
 	paramJSONRPC    = "jsonRpc"
+	paramSignature  = "signature"
 )
 
 // binaryMode сообщает, что запрос идёт в режиме protobuf. Сравнение строгое:
@@ -61,6 +62,11 @@ type request struct {
 	// binary — режим protobuf (binaryMode), решённый по query один раз.
 	binary bool
 
+	// signature — значение query-параметра signature, первое из повторов, как
+	// у URLSearchParams.get: подпись публикации облачного режима (ADR-0076),
+	// взятая обвязкой один раз. В обычном режиме параметр не значит ничего.
+	signature string
+
 	tenant *tenant.Tenant
 	client netip.Addr
 	log    *slog.Logger
@@ -96,8 +102,10 @@ type handlerFunc func(w http.ResponseWriter, rq *request) error
 //  4. размер тела — 413 до входа в разбор (FR-20, docs/compatibility.md §5.1);
 //  5. признаки протокола v5 — до передачи в ядро (FR-48, ADR-0011);
 //  6. отложенный отказ резолюции арендатора — 4025/4036 (FR-45);
-//  7. частота запросов — 4029 (FR-36, ADR-0018);
-//  8. обработчик.
+//  7. право публиковать доверенного маршрута — 4026 (FR-59, ADR-0075): до
+//     частоты, чтобы чужие попытки не тратили корзину арендатора;
+//  8. частота запросов — 4029 (FR-36, ADR-0018);
+//  9. обработчик.
 func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := withRequestID(r.Context(), s.log, newRequestID())
@@ -116,18 +124,22 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 
 		q := searchParams(r)
 		rq := &request{
-			http: r, route: sp.name, query: q, binary: binaryMode(q),
+			http: r, route: sp.name, query: q, binary: binaryMode(q), signature: q.Get(paramSignature),
 			client: clientAddr(r, s.trusted), log: Logger(ctx), trust: sp.trust,
 		}
 
 		// Арендатор нужен каждому маршруту: его ключ проверяет подписи, его
 		// лимиты действуют (FR-43, FR-44). Отказ резолюции отложен: раньше
-		// него идут проверки длины тела и протокола v5.
+		// него идут проверки длины тела и протокола v5. Логин Basic —
+		// селектор только доверенного маршрута (ADR-0075, п. 5); пароль
+		// остаётся здесь и в запрос не попадает.
+		creds := credentials(r, sp.trust)
 		var tenantErr error
 		rq.tenant, tenantErr = s.tenants.Resolve(ctx, tenant.Selector{
 			Prefix:   tenantPrefix(r),
 			ClientID: rq.query.Get(paramClientID),
 			Host:     r.Host,
+			User:     creds.User,
 		})
 
 		if !s.checkPayload(w, rq) {
@@ -142,8 +154,12 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 			// рассинхроне Host/clientId портала (FR-45, NFR-16).
 			if code, ok := protocol.CodeOf(tenantErr); ok {
 				s.metrics.TenantRejected(int(code))
+				s.loginRefused(rq, creds, code, tenantErr)
 			}
 			writeCode(w, failCode(rq.log, tenantErr))
+			return
+		}
+		if s.refusePublisher(w, rq, sp, creds) {
 			return
 		}
 		if sp.limited {

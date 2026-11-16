@@ -1,13 +1,12 @@
 package app
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"bsetup-push/internal/config"
 )
 
 // Способ защиты публикации — поле арендатора, с которым работает реестр
@@ -25,26 +24,33 @@ func TestHangupReportsPublishAuthChange(t *testing.T) {
 }
 
 // Секрет публикации и путь его файла — тоже поля арендатора: смена любого из
-// них — изменение, а значение в список не попадает, только id (NFR-22).
-// basic до шага 5 плана отвергает валидатор, и перечитыванием такую смену
-// не провести — список изменений сверяется напрямую.
-func TestTenantChangesSeePublishFields(t *testing.T) {
+// них, как и смена способа, — изменение, а значение в список и в журнал не
+// попадает, только id (NFR-22).
+func TestHangupReportsPublishSecretChange(t *testing.T) {
 	const secret = "publish-secret-of-portal-a.0123456789"
-	before := config.Tenant{ID: "a", Key: "k", PublishAuth: config.PublishAuthBasic, PublishSecret: secret}
-	for name, edit := range map[string]func(*config.Tenant){
-		"способ":             func(t *config.Tenant) { t.PublishAuth = config.PublishAuthNetwork },
-		"секрет":             func(t *config.Tenant) { t.PublishSecret = secret + "-new" },
-		"путь файла секрета": func(t *config.Tenant) { t.PublishSecretFile = "/run/secrets/a" },
+	basic := func(extra string) string {
+		return strings.Replace(portalFile("a"), "publish_auth = \"network\"\n", "publish_auth = \"basic\"\n"+extra, 1)
+	}
+	for name, edit := range map[string]func(p *reloadable) string{
+		"способ": func(*reloadable) string { return portalFile("a") },
+		"секрет": func(*reloadable) string {
+			return basic("publish_secret = \"" + secret + "-new\"\n")
+		},
+		"путь файла секрета": func(p *reloadable) string {
+			p.write("secrets/a", secret+"\n")
+			return basic("publish_secret_file = \"" + filepath.ToSlash(filepath.Join(p.root, "secrets", "a")) + "\"\n")
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			after := before
-			edit(&after)
+			p := startReloadable(t, nil, "config.toml", reloadMain,
+				"tenants.d/a.toml", basic("publish_secret = \""+secret+"\"\n"), "tenants.d/b.toml", portalFile("b"))
+			p.write("tenants.d/a.toml", edit(p))
 
-			added, removed, changed := tenantChanges([]config.Tenant{before}, []config.Tenant{after})
+			rec := p.hangup()
 
-			assert.Emptyf(t, added, "добавленных нет: %v", added)
-			assert.Emptyf(t, removed, "удалённых нет: %v", removed)
-			assert.Equalf(t, []string{"a"}, changed, "смена поля «%s» — изменение арендатора", name)
+			require.Equalf(t, reloadApplied, rec["msg"], "перечитывание обязано примениться: %v", rec)
+			assert.Equalf(t, []string{"a"}, stringsOf(rec["changed"]), "смена поля «%s» — изменение арендатора", name)
+			assert.NotContainsf(t, p.out.String(), secret, "секрета в журнале нет")
 		})
 	}
 }

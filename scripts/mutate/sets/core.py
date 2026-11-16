@@ -59,6 +59,7 @@ add('R05-legacy-id-is-created', 'protocol', [[R+'legacy.go', 'strconv.AppendUint
 add('R06-4029-is-400', 'protocol', [[R+'codes.go', '	case CodeTooManyConnections:\n		return http.StatusTooManyRequests\n', '']])
 # Тело легаси-кадра экранируется (ADR-0062).
 add('R07-legacy-escapes-off', 'protocol', [[R+'legacy_escape.go', '	if !escapes && !hasLineBreak(body) {', '	if true {']])
+add('R08-publish-unauthorized-without-code', 'protocol', [[R+'codes.go', '\t{tenant.ErrPublishUnauthorized, CodeWrongRequestSignature},\n', '']])
 H = 'internal/hub/'
 add('H01-broadcast-break', 'hub', [[H+'broadcast.go', '		if !ok {\n			continue\n		}', '		if !ok {\n			break\n		}']])
 add('H02-evict-private-only-too', 'hub', [[H+'membership.go', 'if len(b.publics) > 0 && maxPerChannel > 0 && len(list) > maxPerChannel {', 'if maxPerChannel > 0 && len(list) > maxPerChannel {']])

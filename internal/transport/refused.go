@@ -9,6 +9,7 @@ import (
 	"bsetup-push/internal/config"
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/push"
+	"bsetup-push/internal/tenant"
 )
 
 // publicationRefused пишет и считает публикацию доверенного маршрута pub,
@@ -22,12 +23,17 @@ import (
 // арендатору и коду (internal/logrepeat), метрика не прореживается.
 //
 // Отказ исполнения (ErrNotExecuted) сюда не относится — его пишет ядро; отказ
-// без кода (413, 408, 500) — общая точка отображения. Недоверенные маршруты
-// остаются на debug: их отказы — ошибки клиентов браузера, а не потери портала.
-// Возвращает, записан ли отказ.
+// без кода (413, 408, 500) — общая точка отображения; отказ защиты публикации
+// (4026) уже записан и посчитан своим следом (publishAuthRefused), и второй
+// записи об одном отказе нет. Недоверенные маршруты остаются на debug: их
+// отказы — ошибки клиентов браузера, а не потери портала. Возвращает, записан
+// ли отказ.
 func (s *Server) publicationRefused(rq *request, err error) bool {
 	if errors.Is(err, push.ErrNotExecuted) {
 		return false
+	}
+	if errors.Is(err, tenant.ErrPublishUnauthorized) {
+		return true
 	}
 	code, ok := protocol.CodeOf(err)
 	if !ok {

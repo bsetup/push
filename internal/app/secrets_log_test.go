@@ -44,6 +44,8 @@ shutdown_timeout = "5s"
 [[tenant]]
 id = "default"
 key = "` + key + `"
+publish_auth = "basic"
+publish_secret = "` + publishSecret + `"
 [security]
 test_key = "` + testKey + `"
 [store]
@@ -65,10 +67,6 @@ address = "127.0.0.1:0"
 `
 	cfg, _, err := config.Parse([]byte(src), func(string) (string, bool) { return "", false })
 	require.NoErrorf(t, err, "конфигурация случая обязана быть валидной")
-	// basic до шага 5 плана валидатор отвергает как нереализованный: секрет
-	// публикации ставится в собранную конфигурацию напрямую.
-	cfg.TenantList[0].PublishAuth = config.PublishAuthBasic
-	cfg.TenantList[0].PublishSecret = publishSecret
 	basic := func(password string) string {
 		return "Basic " + base64.StdEncoding.EncodeToString([]byte("default:"+password))
 	}
@@ -141,6 +139,8 @@ address = "127.0.0.1:0"
 	require.Containsf(t, log, `"level":"DEBUG"`, "журнал случая обязан быть на уровне debug")
 	require.Containsf(t, log, `"code":4020`, "отказ 4020 обязан дойти до журнала, иначе случай ничего не проверяет")
 	require.Containsf(t, log, `"code":4021`, "отказ 4021 обязан дойти до журнала, иначе случай ничего не проверяет")
+	require.Containsf(t, log, `"reason":"wrong_password"`,
+		"отказ 4026 неверному паролю обязан дойти до журнала, иначе случай ничего не проверяет")
 	goodBasic := strings.TrimPrefix(basic(publishSecret), "Basic ")
 	wrongBasic := strings.TrimPrefix(basic(wrongPassword), "Basic ")
 	for name, secret := range map[string]string{

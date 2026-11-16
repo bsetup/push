@@ -7,38 +7,45 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Временный заслон до шагов 5–6 плана: схема знает basic и облачный режим,
-// а сервер их ещё не исполняет — конфигурация с ними отвергается при старте
-// и при перечитывании, а не поднимает сервер, молча пропускающий публикацию
-// без проверки. Тест снимается вместе с заслоном.
-func TestUnimplementedPublishModesAreRefused(t *testing.T) {
-	const basicTenant = "[[tenant]]\nid = \"default\"\nkey = \"" + key32 + "\"\npublish_auth = \"basic\"\n" +
-		"publish_secret = \"" + secretA + "\"\n[store]\ndsn = \"/tmp/s.db\"\n"
+// cloudGateRefusal — отказ временного заслона облачного режима целиком:
+// единственное нарушение конфигурации, которую он отвергает.
+const cloudGateRefusal = "конфигурация неработоспособна:\n  - server.cloud_mode = true: облачный режим ещё не " +
+	"реализован — сервер не проверял бы подпись публикации (ADR-0076)"
+
+// Временный заслон облачного режима: схема его знает, а сервер подпись
+// публикации ещё не проверяет — конфигурация отвергается при старте, а не
+// поднимает сервер, молча пропускающий публикацию без проверки. Тест
+// снимается вместе с заслоном.
+func TestCloudModeIsRefusedUntilImplemented(t *testing.T) {
 	for name, c := range map[string]struct {
 		src  string
 		vars []string
-		want string
 	}{
-		"облачный режим файлом":     {cloudMain, nil, "server.cloud_mode = true: облачный режим ещё не реализован"},
-		"облачный режим переменной": {minimalSrc, []string{"BSPUSH_SERVER_CLOUD_MODE", "true"}, "server.cloud_mode = true: облачный режим ещё не реализован"},
-		"basic": {basicTenant, nil, `арендатор "default": publish_auth = "basic" ещё не реализован`},
+		"файлом":     {cloudMain, nil},
+		"переменной": {minimalSrc, []string{"BSPUSH_SERVER_CLOUD_MODE", "true"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := Parse([]byte(c.src), env(c.vars...))
 
-			require.Errorf(t, err, "%s: конфигурация обязана отвергаться до шагов 5–6", name)
-			assert.Containsf(t, err.Error(), c.want, "отказ называет нереализованное: %v", err)
-			assert.NotContainsf(t, err.Error(), secretA, "отказ не цитирует секрет: %v", err)
+			require.Errorf(t, err, "облачный режим %s обязан отвергаться", name)
+			assert.Containsf(t, err.Error(), "server.cloud_mode = true: облачный режим ещё не реализован",
+				"отказ называет нереализованное: %v", err)
 		})
 	}
+}
 
+// basic исполняется — проверку пароля делает транспорт (ADR-0075), — и
+// конфигурация с ним принимается при старте и при перечитывании.
+func TestBasicTenantIsAcceptedAtStartAndReload(t *testing.T) {
+	basicPortal := undeclaredPortal("a") + "publish_auth = \"basic\"\npublish_secret = \"" + secretA + "\"\n"
+
+	fresh := loaded(t, "config.toml", tenantsMain, "tenants.d/a.toml", basicPortal)
 	running := loaded(t, "config.toml", tenantsMain, "tenants.d/a.toml", portal("a"))
-	fresh := loaded(t, "config.toml", tenantsMain, "tenants.d/a.toml", portal("a"))
-	fresh.TenantList[0].PublishAuth = PublishAuthBasic
-	fresh.TenantList[0].PublishSecret = secretA
 
-	_, err := running.WithTenantsOf(fresh)
+	next, err := running.WithTenantsOf(fresh)
 
-	require.Errorf(t, err, "перечитывание с basic-арендатором обязано отвергаться до шага 5")
-	assert.Containsf(t, err.Error(), `publish_auth = "basic" ещё не реализован`, "отказ перечитывания: %v", err)
+	require.NoErrorf(t, err, "перечитывание с basic-арендатором обязано приниматься: %v", err)
+	require.Lenf(t, next.TenantList, 1, "арендатор перечитан")
+	assert.Equalf(t, PublishAuthBasic, next.TenantList[0].PublishAuth, "способ защиты — basic")
+	assert.Equalf(t, secretA, next.TenantList[0].PublishSecret, "секрет публикации перечитан")
 }

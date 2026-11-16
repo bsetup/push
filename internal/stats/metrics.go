@@ -54,6 +54,7 @@ type Metrics struct {
 	unparsable        *prometheus.CounterVec
 	websocketErrs     *prometheus.CounterVec
 	pubRefused        *prometheus.CounterVec
+	pubAuthRefused    *prometheus.CounterVec
 	inputReject       *prometheus.CounterVec
 	evicted           prometheus.Counter
 	pongSkipped       prometheus.Counter
@@ -148,6 +149,11 @@ func NewMetrics() *Metrics {
 			Name: "bsetup_push_publish_rejected_total",
 			Help: "Публикации доверенного маршрута pub, отвергнутые прикладным кодом, по арендатору и коду.",
 		}, []string{"tenant", "code"}),
+		pubAuthRefused: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "bsetup_push_publish_auth_refused_total",
+			Help: "Публикации маршрута pub, не доказавшие права публиковать в найденного арендатора (4026), " +
+				"по арендатору и причине (ADR-0075).",
+		}, []string{"tenant", "reason"}),
 		inputReject: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "bsetup_push_client_input_rejected_total",
 			Help: "Вход клиента, отвергнутый с прореженной записью в журнале, по причине.",
@@ -178,8 +184,8 @@ func NewMetrics() *Metrics {
 	m.registry.MustRegister(
 		m.connections, m.published, m.untrustedOverflow, m.publishQueue, m.busQueue, m.catchUpTrim, m.delivered, m.storeOp,
 		m.overflow, m.busBreaks, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
-		m.targetReject, m.prefixUnknown, m.unparsable, m.websocketErrs, m.pubRefused, m.inputReject, m.evicted, m.pongSkipped,
-		m.connRefused, m.rateLimited, m.serverErrors, m.configReloads,
+		m.targetReject, m.prefixUnknown, m.unparsable, m.websocketErrs, m.pubRefused, m.pubAuthRefused, m.inputReject,
+		m.evicted, m.pongSkipped, m.connRefused, m.rateLimited, m.serverErrors, m.configReloads,
 		// Горутины, память и файловые дескрипторы процесса. Свой реестр их не
 		// отдаёт, пока коллекторы не заведены явно, а держателю десяти тысяч
 		// соединений (NFR-23) они нужнее прикладных счётчиков.

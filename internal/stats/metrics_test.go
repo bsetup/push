@@ -52,6 +52,7 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 	m.RequestUnparsable(UnparsableConnect)
 	m.WebSocketFailed("upgrade")
 	m.PublicationRefused("portal-a", 4016)
+	m.PublishAuthRefused("portal-a", "wrong_password")
 	m.ClientInputRejected(InputCursor)
 	m.ConnectionEvicted()
 	m.PongSkipped()
@@ -91,6 +92,7 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 		`bsetup_push_request_unparsable_total{reason="method"} 0`,
 		`bsetup_push_websocket_errors_total{op="upgrade"} 1`,
 		`bsetup_push_publish_rejected_total{code="4016",tenant="portal-a"} 1`,
+		`bsetup_push_publish_auth_refused_total{reason="wrong_password",tenant="portal-a"} 1`,
 		`bsetup_push_client_input_rejected_total{reason="cursor"} 1`,
 		`bsetup_push_client_input_rejected_total{reason="text_frame"} 0`,
 		`bsetup_push_connections_evicted_total 1`,

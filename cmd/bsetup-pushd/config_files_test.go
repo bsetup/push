@@ -97,9 +97,10 @@ func TestConfigPrintsTenantOrigins(t *testing.T) {
 
 // FR-49: способ защиты публикации печатается итоговым — у единственного
 // арендатора без поля это network, — а у basic-арендатора с файлом секрета —
-// и путь файла; самого секрета ResolvedTenant не несёт (NFR-22). Арендатор
-// без способа — облачного режима — строки о публикации не получает:
-// публикацию там проверяет подпись (ADR-0076).
+// и путь файла; самого секрета в выводе нет (NFR-22). Арендатор без способа —
+// облачного режима — строки о публикации не получает: публикацию там
+// проверяет подпись (ADR-0076); облачный режим пока закрыт заслоном
+// конфигурации, и его строка сверяется напрямую.
 func TestConfigPrintsPublishAuthAndSecretFile(t *testing.T) {
 	isolateEnvironment(t)
 	root := writeTree(t, "config.toml", includeBoth, "tenants.d/default.toml", oneTenant)
@@ -111,28 +112,26 @@ func TestConfigPrintsPublishAuthAndSecretFile(t *testing.T) {
 	assert.Containsf(t, out.String(), "арендатор default: "+filepath.Join(root, "tenants.d", "default.toml")+
 		", публикация network\n", "единственный арендатор без поля — network: %q", out.String())
 
-	for name, c := range map[string]struct {
-		tenant config.ResolvedTenant
-		want   string
-	}{
-		"basic с файлом секрета": {
-			config.ResolvedTenant{ID: "portal-b", Origin: "/etc/portals.toml", PublishAuth: config.PublishAuthBasic,
-				PublishSecretFile: "/run/secrets/portal-b", Enabled: true},
-			"арендатор portal-b: /etc/portals.toml, публикация basic, секрет из файла /run/secrets/portal-b\n",
-		},
-		"облачный": {
-			config.ResolvedTenant{ID: "portal-c", Origin: "/etc/portals.toml", Enabled: true},
-			"арендатор portal-c: /etc/portals.toml\n",
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var line bytes.Buffer
+	const secret = "publish-secret-of-portal-b.0123456789"
+	secretFile := filepath.Join(t.TempDir(), "portal-b")
+	require.NoErrorf(t, os.WriteFile(secretFile, []byte(secret+"\n"), 0o600), "файл секрета")
+	root = writeTree(t, "config.toml", includeBoth, "tenants.d/portal-b.toml",
+		"[[tenant]]\nid = \"portal-b\"\nkey = \"k\"\npublish_auth = \"basic\"\n"+
+			"publish_secret_file = \""+filepath.ToSlash(secretFile)+"\"\n")
+	out.Reset()
+	errOut.Reset()
 
-			printTenant(&line, c.tenant)
+	code = run([]string{"config", "-config", filepath.Join(root, "config.toml")}, &out, &errOut)
 
-			assert.Equalf(t, c.want, line.String(), "строка арендатора %s", name)
-		})
-	}
+	require.Zerof(t, code, "config с basic-арендатором обязан проходить, stderr: %q", errOut.String())
+	assert.Containsf(t, out.String(), "арендатор portal-b: "+filepath.Join(root, "tenants.d", "portal-b.toml")+
+		", публикация basic, секрет из файла "+secretFile+"\n", "строка basic-арендатора: %q", out.String())
+	assert.NotContainsf(t, out.String()+errOut.String(), secret,
+		"секрет публикации не должен появляться в выводе (NFR-22), stdout: %q", out.String())
+
+	var line bytes.Buffer
+	printTenant(&line, config.ResolvedTenant{ID: "portal-c", Origin: "/etc/portals.toml", Enabled: true})
+	assert.Equalf(t, "арендатор portal-c: /etc/portals.toml\n", line.String(), "строка облачного арендатора")
 }
 
 // При tenants.source = "sql" арендаторов даёт только таблица: [[tenant]]

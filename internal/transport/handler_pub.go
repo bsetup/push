@@ -19,8 +19,9 @@ import (
 const headerMessageExpiry = "Message-Expiry"
 
 // handlePublish — маршрут публикации: POST /pub/ в текстовом режиме
-// (docs/compatibility.md §1.4). Маршрут доверенный (FR-08), защищён
-// исключительно сетевой изоляцией (NFR-21).
+// (docs/compatibility.md §1.4). Маршрут доверенный (FR-08); право
+// публиковать в арендатора проверила обвязка до обработчика — способом защиты
+// самого арендатора: сетью или паролем Basic (FR-59, ADR-0075).
 func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 	if rq.binary {
 		// Тело в этом режиме — protobuf RequestBatch: получатели, срок жизни и

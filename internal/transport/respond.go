@@ -65,9 +65,7 @@ func writeTextBytes(w http.ResponseWriter, status int, body []byte) {
 		// G705 видит путь от запроса к телу, и он есть по устройству:
 		// сообщения, опубликованные порталом, сервер отдаёт подписчику
 		// байт в байт (compatibility.md), в text/plain, без HTML.
-		// Экранирование сломало бы контракт, а не закрыло XSS. Срабатывание
-		// появилось со сменой подписи KeyResolver.Resolve на Selector —
-		// эвристика taint-анализа gosec, а не новый поток данных.
+		// Экранирование сломало бы контракт, а не закрыло XSS.
 		_, _ = w.Write(body) //nolint:gosec // G705: тело — кадры протокола text/plain для pull.js, см. выше
 	}
 }

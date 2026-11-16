@@ -209,8 +209,10 @@
 - Ограничение частоты по умолчанию выключено ([ADR-0018]); `test_key` действует для всех
   арендаторов ([ADR-0028]); вытеснение соединений владельцем подписи пары канала воспроизведено
   намеренно ([compatibility.md] §9.1).
-- `/pub/` без аутентификации: маршрут закрывает сеть — слушатели публикации и служебный по
-  умолчанию на loopback, подписки — публичен по назначению (NFR-21). `WriteTimeout` у
+- `/pub/` арендатора `network` без аутентификации: его закрывает сеть — слушатели публикации и
+  служебный по умолчанию на loopback, подписки — публичен по назначению (NFR-21). Арендатор `basic`
+  требует пароль Basic, сравнение — SHA-256 обоих значений и `subtle.ConstantTimeCompare`
+  ([ADR-0075]); `Authorization` читается только на доверенном маршруте. `WriteTimeout` у
   `[[listener]]` не задаётся — он убил бы long-polling.
 - Поле `text` легаси-кадра — тело как есть, значением, а не JSON-строкой ([ADR-0017]); замены в нём
   — только решётка маркера, U+2028/U+2029 и LF/CR, без которых кадр режет клиент ([ADR-0062]).
@@ -465,6 +467,7 @@ redirect (исходящих HTTP нет), загрузки файлов и zip-
 [ADR-0063]: adr/0063-body-check-copy-on-go-1-27.md
 [ADR-0070]: adr/0070-reload-rereads-files-and-tenant-env.md
 [ADR-0071]: adr/0071-readiness-without-dependency.md
+[ADR-0075]: adr/0075-publish-auth-per-tenant.md
 [ADR-0078]: adr/0078-tenant-path-prefix.md
 [architecture.md]: architecture.md
 [compatibility.md]: compatibility.md

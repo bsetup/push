@@ -29,6 +29,7 @@ type metricsSpy struct {
 	slots      []string
 	rate       []string
 	prefixes   int
+	auth       []authRefusal
 }
 
 func (m *metricsSpy) TenantPrefixUnknown() {

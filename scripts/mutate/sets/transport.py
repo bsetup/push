@@ -119,3 +119,17 @@ add('X72-unknown-prefix-after-known-strip', [[X+'prefix.go', '\tif tenantPrefix(
 add('X73-refusal-path-without-prefix', [[X+'prefix.go', '\tif segment := tenantPrefix(r); segment != "" {\n\t\tpath = "/" + segment + path\n\t}\n', '']])
 add('X74-unknown-upgrade-by-prefix', [[X+'router.go', '{ return rawPath(r) == rt.upgradePath }', '{ return strings.HasPrefix(rawPath(r), rt.upgradePath) }']])
 add('X75-refusal-path-not-clipped', [[X+'prefix.go', '\tif len(path) > maxLoggedPath {', '\tif false {']])
+
+# Защита публикации обычного режима (FR-59, FR-60, ADR-0075): проверка права —
+# до ограничителя частоты, на каждой форме маршрута pub, GET тоже; Basic —
+# только на доверенном маршруте, логин — селектор; отказ 4026 записывается и
+# считается одним следом, 4036 с логином — записью по маршруту.
+add('X76-publish-auth-after-ratelimit', [[X+'chain.go', '\t\tif s.refusePublisher(w, rq, sp, creds) {\n\t\t\treturn\n\t\t}\n\t\tif sp.limited {', '\t\tif sp.limited {'], [X+'chain.go', '\t\tif err := h(w, rq); err != nil {', '\t\tif s.refusePublisher(w, rq, sp, creds) {\n\t\t\treturn\n\t\t}\n\t\tif err := h(w, rq); err != nil {']])
+add('X77-publish-auth-skips-get', [[X+'publish_auth.go', '\tif sp.trust != push.Trusted {\n\t\treturn false\n\t}', '\tif sp.trust != push.Trusted || rq.http.Method == http.MethodGet {\n\t\treturn false\n\t}']])
+add('X78-basic-read-on-untrusted', [[X+'publish_auth.go', '\tif trust != push.Trusted {\n\t\treturn tenant.Credentials{}\n\t}\n', '']])
+add('X79-login-not-in-selector', [[X+'chain.go', '\t\t\tUser:     creds.User,\n', '']])
+add('X80-auth-refusal-counted-as-publication', [[X+'refused.go', '\tif errors.Is(err, tenant.ErrPublishUnauthorized) {', '\tif false && errors.Is(err, tenant.ErrPublishUnauthorized) {']])
+add('X81-login-refusal-not-warned', [[X+'chain.go', '\t\t\t\ts.loginRefused(rq, creds, code, tenantErr)\n', '']])
+add('X82-publish-auth-key-without-reason', [[X+'publish_auth.go', '"publish-auth/"+id+"/"+reason', '"publish-auth/"+id']])
+add('X83-login-refusal-without-login', [[X+'publish_auth.go', '\tif c.User == "" || code != protocol.CodeWrongClientID {', '\tif code != protocol.CodeWrongClientID {']])
+add('X84-auth-refusal-not-counted', [[X+'publish_auth.go', '\ts.metrics.PublishAuthRefused(id, reason)\n', '']])

@@ -26,15 +26,6 @@ func withPublishSecret(fsys fstest.MapFS, data string) fstest.MapFS {
 	return fsys
 }
 
-// assembled — конфигурация основного файла src над fsys вместе с отказом её
-// проверки. До шагов 5–6 basic и облачный режим отвергает заслон «не
-// реализовано», и Parse и LoadFS такую конфигурацию не отдают вовсе; собранное
-// отдаёт assemble.
-func assembled(src string, fsys fs.FS, vars ...string) (Config, error) {
-	cfg, _, err := assemble([]byte(src), env(vars...), nil, fsys)
-	return cfg, err
-}
-
 // Секрет публикации задают значением, файлом или переменными — по правилам
 // чтения key_file (ADR-0075, ADR-0069): файл читается при загрузке, после
 // окружения, срезается один концевой перевод строки, путь остаётся в
@@ -52,20 +43,18 @@ func TestPublishSecretComesFromFileAndEnv(t *testing.T) {
 		"значение из переменной": {basicMain(""), "", []string{"BSPUSH_TENANT_DEFAULT_PUBLISH_SECRET", secretA}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			fsys := fstest.MapFS{}
+			fsys := layout("config.toml", c.src)
 			if c.file != "" {
 				fsys = withPublishSecret(fsys, c.file)
 			}
 
-			cfg, err := assembled(c.src, fsys, c.vars...)
+			cfg, _, err := LoadFS(fsys, mainFile, env(c.vars...), environ(c.vars...))
 
-			require.Lenf(t, cfg.TenantList, 1, "арендатор собран: %v", err)
+			require.NoErrorf(t, err, "секрет принят без отказа: %v", err)
+			require.Lenf(t, cfg.TenantList, 1, "арендатор собран")
 			assert.Equalf(t, secretA, cfg.TenantList[0].PublishSecret, "секрет публикации — без перевода строки")
 			if c.file != "" {
 				assert.Equalf(t, publishSecretPath, cfg.TenantList[0].PublishSecretFile, "путь файла остаётся")
-			}
-			if err != nil {
-				assert.NotContainsf(t, err.Error(), "publish_secret", "секрет принят без отказа о нём: %v", err)
 			}
 		})
 	}

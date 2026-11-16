@@ -18,10 +18,12 @@ type Code int
 // 4027 и 4028 в оригинале не определены — это дыры в нумерации, и собственные
 // коды их не занимают намеренно (ADR-0011).
 //
-// Часть кодов недостижима в текущей версии: 4022, 4024, 4026 и 4032–4035
+// Часть кодов недостижима в текущей версии: 4022, 4024 и 4032–4035
 // обслуживали маршруты /register-client/ и /systemctl/, которых у нас нет
 // (docs/compatibility.md §1.3). Они объявлены, потому что таблица кодов — это
 // справочник контракта целиком, а не список того, что сегодня возвращается.
+// 4026 у оригинала отвечал на /systemctl/ и в cloudMode, у нас — отказ защиты
+// публикации арендатора на /pub/ (ADR-0075).
 const (
 	CodeWrongChannelID            Code = 4010
 	CodeCouldNotGetLastMessages   Code = 4011
@@ -150,6 +152,7 @@ var errorCodes = []struct {
 	{channel.ErrWrongChannelID, CodeWrongChannelID},
 	{tenant.ErrTenantRequired, CodeClientIDRequired},
 	{tenant.ErrUnknownTenant, CodeWrongClientID},
+	{tenant.ErrPublishUnauthorized, CodeWrongRequestSignature},
 }
 
 // Coded — ошибка, знающая собственный код. Нужна там, куда таблица errorCodes

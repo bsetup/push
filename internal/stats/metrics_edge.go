@@ -103,6 +103,14 @@ func (m *Metrics) PublicationRefused(tenant string, code int) {
 	m.pubRefused.WithLabelValues(tenant, strconv.Itoa(code)).Inc()
 }
 
+// PublishAuthRefused считает публикации маршрута pub, не доказавшие права
+// публиковать в найденного арендатора (4026): портал код ответа не читает, и
+// потерянную публикацию видно только здесь и в журнале (ADR-0075). Причина —
+// значение tenant.RefusalReason, набор закрыт.
+func (m *Metrics) PublishAuthRefused(tenant, reason string) {
+	m.pubAuthRefused.WithLabelValues(tenant, reason).Inc()
+}
+
 // ClientInputRejected считает вход клиента, отвергнутый с прореженной записью
 // в журнале: запись — одна на окно, а событие — каждое (NFR-13, NFR-14).
 func (m *Metrics) ClientInputRejected(reason string) { m.inputReject.WithLabelValues(reason).Inc() }

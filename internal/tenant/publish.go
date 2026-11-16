@@ -33,7 +33,7 @@ const (
 // PublishRefusal — отказ 4026 с причиной. Оборачивает ErrPublishUnauthorized:
 // код отказа находит errors.Is по сентинелу, причину — один errors.As.
 //
-//nolint:errname // отказ клиенту с кодом 4026, а не сбой: имя — по смыслу, как у сентинелов протокола
+//nolint:errname // имя закреплено ADR-0075, п. 12: это отказ клиенту с кодом 4026 и причиной, а не сбой сервера
 type PublishRefusal struct {
 	Reason RefusalReason
 }
