@@ -3,7 +3,11 @@
 **Статус:** принято, 2026-11-15 (решение заказчика). Заменяет
 [ADR-0065](0065-signing-key-from-bspush-only.md), уточняет [ADR-0006](0006-require-signing-key.md) и
 [ADR-0028](0028-diagnostic-key-is-a-signing-key.md), снимает неявного арендатора `default` из
-[ADR-0012](0012-multitenancy.md).
+[ADR-0012](0012-multitenancy.md). Уточнено [ADR-0075](0075-publish-auth-per-tenant.md) и
+[ADR-0076](0076-pull-shared-mode-without-registration.md) 2026-11-16: единственный арендатор
+обслуживает не любой запрос — неизвестный Basic-логин у единственного `basic`-арендатора и чужой
+`clientId` у облачного дают `4036`; дополнено [ADR-0078](0078-tenant-path-prefix.md) 2026-11-16:
+префикс пути проверяется раньше ветки единственного арендатора.
 
 ## Контекст
 
