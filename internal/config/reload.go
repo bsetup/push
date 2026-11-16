@@ -49,13 +49,15 @@ func (c Config) WithTenantsOf(fresh Config) (Config, error) {
 }
 
 // validateTenants — проверки валидатора, которые зависят от арендаторов:
-// идентификаторы, ключи, хосты и clientId, имена переменных окружения, лимиты
-// арендатора и его max_payload против буфера писателя. Остальные правила
+// идентификаторы и их префиксы против путей работающего процесса, ключи,
+// хосты и clientId, правила режима публикации, имена переменных окружения,
+// лимиты арендатора и его max_payload против буфера писателя. Остальные правила
 // действующая конфигурация прошла при старте, а файлы, которые читают они
 // (сертификаты TLS), к арендаторам отношения не имеют.
 func (c Config) validateTenants(problems []string) error {
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 	c.checkTenants(add)
+	c.checkUnimplemented(add)
 	c.checkTenantEnv(add)
 	c.checkWriterBuffer(add)
 	c.checkLimits(add)

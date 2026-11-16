@@ -11,8 +11,9 @@ import (
 const noHostsWarning = "без hosts и client_id: при нескольких арендаторах запросы к нему получат 4025"
 
 // defaultWithoutHosts — tenants.d/default.toml, каким его создаёт установка
-// пакета: ключ есть, hosts и client_id нет.
-const defaultWithoutHosts = "[[tenant]]\nid = \"default\"\nkey = \"" + key32 + "\"\n"
+// пакета: ключ есть, hosts и client_id нет, — со способом защиты публикации:
+// рядом с соседом он объявляется у каждого (FR-62).
+const defaultWithoutHosts = "[[tenant]]\nid = \"default\"\nkey = \"" + key32 + "\"\npublish_auth = \"network\"\n"
 
 // Единственному арендатору реестр отдаёт любой запрос (FR-42), а при соседях
 // находит арендатора только по clientId или Host (FR-41): default без hosts
@@ -39,8 +40,8 @@ func TestTenantWithoutHostsAmongSeveralIsWarned(t *testing.T) {
 		})
 	}
 
-	src := "[store]\ndsn = \"/tmp/s.db\"\n[[tenant]]\nid = \"a\"\nkey = \"" + key32 + "\"\n" +
-		"[[tenant]]\nid = \"b\"\nkey = \"" + key32 + "\"\nclient_id = \"b\"\n"
+	src := "[store]\ndsn = \"/tmp/s.db\"\n[[tenant]]\nid = \"a\"\nkey = \"" + key32 + "\"\npublish_auth = \"network\"\n" +
+		"[[tenant]]\nid = \"b\"\nkey = \"" + key32 + "\"\nclient_id = \"b\"\npublish_auth = \"network\"\n"
 
 	_, warnings, err := Parse([]byte(src), noEnv)
 
@@ -72,7 +73,7 @@ func TestNoHostsWarningFollowsEffectiveTenants(t *testing.T) {
 	}{
 		"отключённый без hosts": {
 			src: "[store]\ndsn = \"/tmp/s.db\"\n" + portal("on") +
-				"[[tenant]]\nid = \"off\"\nkey = \"" + key32 + "\"\nenabled = false\n",
+				"[[tenant]]\nid = \"off\"\nkey = \"" + key32 + "\"\nenabled = false\npublish_auth = \"network\"\n",
 			getenv: noEnv,
 		},
 		"hosts из окружения": {

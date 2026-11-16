@@ -49,9 +49,10 @@ address = "127.0.0.1:0"
 `
 
 // portalFile — файл арендаторов с арендатором id: ключ «k» (им подписан
-// parkedChannel), clientId — client-<id>.
+// parkedChannel), clientId — client-<id>, публикацию защищает сеть: порталов
+// в наборах несколько, и способ объявлен у каждого (FR-62).
 func portalFile(id string) string {
-	return "[[tenant]]\nid = \"" + id + "\"\nkey = \"k\"\nclient_id = \"client-" + id + "\"\n"
+	return "[[tenant]]\nid = \"" + id + "\"\nkey = \"k\"\nclient_id = \"client-" + id + "\"\npublish_auth = \"network\"\n"
 }
 
 // Записи журнала об итоге перечитывания.

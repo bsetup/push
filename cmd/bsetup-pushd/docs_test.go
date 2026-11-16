@@ -82,9 +82,10 @@ func tomlBlocks(t *testing.T) []docBlock {
 // минимальной конфигурации, фрагмент conf.d (первая строка
 // «# conf.d/<имя>.toml») и файл арендаторов («# tenants.d/<имя>.toml») —
 // файлом, который включает минимальная конфигурация.
-// Значения ключей в блоках нет вовсе: ключи арендаторов приходят переменными,
-// как и задумано у шаблонов без ключа (ADR-0006); пары TLS — самоподписанные,
-// config их загружает (FR-51).
+// Значения ключей и секретов публикации в блоках нет вовсе: ключи
+// арендаторов и секреты basic-арендаторов приходят переменными, как и
+// задумано у шаблонов без ключа (ADR-0006, ADR-0075); пары TLS —
+// самоподписанные, config их загружает (FR-51).
 func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 	blocks := tomlBlocks(t)
 	require.GreaterOrEqualf(t, len(blocks), 6, "блоков ```toml найдено %d — разбор документов сломался", len(blocks))
@@ -109,8 +110,11 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 					TLS map[string]any `toml:"tls"`
 				} `toml:"listener"`
 				Tenant []struct {
-					ID  string `toml:"id"`
-					Key string `toml:"key"`
+					ID                string `toml:"id"`
+					Key               string `toml:"key"`
+					PublishAuth       string `toml:"publish_auth"`
+					PublishSecret     string `toml:"publish_secret"`
+					PublishSecretFile string `toml:"publish_secret_file"`
 				} `toml:"tenant"`
 			}
 			_, err := toml.Decode(src, &doc)
@@ -127,10 +131,29 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 					block.where,
 					tn.ID,
 				)
+				// Секрет публикации — пароль Basic в адресе портала: значение,
+				// переписанное из примера, открыло бы публикацию любому, кто
+				// читал документ (ADR-0075).
+				assert.Emptyf(t, tn.PublishSecret,
+					"блок %s показывает значение секрета публикации арендатора %q — секрет задаётся переменной "+
+						"или файлом", block.where, tn.ID)
 				// Имя переменной — id в верхнем регистре, «.» и «-» — «_»
 				// (ADR-0066); тест строит его сам, как оператор по документу.
 				name := strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(tn.ID))
 				t.Setenv("BSPUSH_TENANT_"+name+"_KEY", "ключ-арендатора-"+tn.ID)
+				// Секрет basic-арендатора приходит переменной — из допустимых
+				// знаков, не короче 32 байт и свой у каждого, — а путь файла
+				// секрета из блока переменная заменяет файлом теста: файла,
+				// названного документом, на машине теста нет.
+				secret := "publish-secret-of-" + name + "-0123456789abcdef"
+				switch {
+				case tn.PublishSecretFile != "":
+					file := filepath.Join(t.TempDir(), "publish-secret")
+					require.NoErrorf(t, os.WriteFile(file, []byte(secret+"\n"), 0o600), "файл секрета %s", tn.ID)
+					t.Setenv("BSPUSH_TENANT_"+name+"_PUBLISH_SECRET_FILE", file)
+				case tn.PublishAuth == "basic":
+					t.Setenv("BSPUSH_TENANT_"+name+"_PUBLISH_SECRET", secret)
+				}
 			}
 			for i, l := range doc.Listener {
 				if l.TLS != nil {

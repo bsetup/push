@@ -27,6 +27,7 @@ func (c Config) validate(problems []string) ([]string, error) {
 	c.checkClusterCombination(add)
 	c.checkSecurity(add)
 	c.checkTenants(add)
+	c.checkUnimplemented(add)
 	c.checkTenantEnv(add)
 	c.checkDrivers(add)
 	c.checkDSNs(add)

@@ -49,9 +49,9 @@ func tenantsDSN(t Tenants) string {
 }
 
 // ResolvedTenant — арендатор конфигурации в том виде, в каком его печатает
-// подкоманда config: id, файл, объявивший его, и файл ключа. Самого ключа в
-// типе нет: напечатать его через ResolvedTenant нельзя (NFR-22), а путь
-// key_file — не секрет.
+// подкоманда config: id, файл, объявивший его, файл ключа и способ защиты
+// публикации с файлом секрета. Ни ключа, ни секрета публикации в типе нет:
+// напечатать их через ResolvedTenant нельзя (NFR-22), а пути — не секрет.
 type ResolvedTenant struct {
 	ID string
 	// Origin — файл, объявивший арендатора (Tenant.Origin): по нему находят,
@@ -60,7 +60,15 @@ type ResolvedTenant struct {
 	// KeyFile — путь key_file, из которого пришёл ключ (FR-58); пуст, если
 	// ключ задан key или переменной BSPUSH_TENANT_<ID>_KEY.
 	KeyFile string
-	Enabled bool
+	// PublishAuth — итоговый способ защиты публикации обычного режима:
+	// network или basic, у единственного арендатора без поля — network
+	// (ADR-0075). В облачном режиме пуст: публикацию проверяет подпись
+	// (ADR-0076).
+	PublishAuth string
+	// PublishSecretFile — путь publish_secret_file, из которого пришёл секрет
+	// публикации; пуст, если секрет задан значением или его нет.
+	PublishSecretFile string
+	Enabled           bool
 }
 
 // ResolvedTenants — арендаторы, которых процесс возьмёт из конфигурации, в
@@ -75,7 +83,23 @@ func (c Config) ResolvedTenants() []ResolvedTenant {
 	}
 	list := make([]ResolvedTenant, 0, len(c.TenantList))
 	for _, t := range c.TenantList {
-		list = append(list, ResolvedTenant{ID: t.ID, Origin: t.Origin(), KeyFile: t.KeyFile, Enabled: t.Enabled})
+		list = append(list, ResolvedTenant{
+			ID: t.ID, Origin: t.Origin(), KeyFile: t.KeyFile, Enabled: t.Enabled,
+			PublishAuth: c.publishAuthOf(t), PublishSecretFile: t.PublishSecretFile,
+		})
 	}
 	return list
+}
+
+// publishAuthOf — итоговый способ защиты публикации арендатора t: в облачном
+// режиме способа нет, необъявленный у единственного арендатора — network.
+// Конфигурация прошла валидатор, и необъявленный при соседях сюда не доходит.
+func (c Config) publishAuthOf(t Tenant) string {
+	switch {
+	case c.Server.CloudMode:
+		return ""
+	case t.PublishAuth == "":
+		return PublishAuthNetwork
+	}
+	return t.PublishAuth
 }

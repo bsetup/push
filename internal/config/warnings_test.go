@@ -72,8 +72,8 @@ func TestTenantsIgnoredBySQLSourceAreWarned(t *testing.T) {
 // слушателя за пределами файла — то же самое: переменная не действует.
 func TestLoadWarnsAboutUnknownEnvironmentVariables(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, os.WriteFile(path, []byte(oneTenant+"[store]\ndsn=\"/tmp/s.db\"\n"+
-		"[[tenant]]\nid=\"a\"\nkey=\"k2\"\n"), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte(oneTenant+"publish_auth=\"network\"\n[store]\ndsn=\"/tmp/s.db\"\n"+
+		"[[tenant]]\nid=\"a\"\nkey=\"k2\"\npublish_auth=\"network\"\n"), 0o600))
 	t.Setenv("BSPUSH_LIMITS_MAX_PAYLAOD", "1")
 	t.Setenv("BSPUSH_LISTENER_5_ADDRESS", "127.0.0.1:1")
 	t.Setenv("BSPUSH_LOG_LEVEL", "debug")

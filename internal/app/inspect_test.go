@@ -112,10 +112,12 @@ key = "секрет-а"
 client_id = "клиент-а"
 hosts = ["a.example.org"]
 enabled = true
+publish_auth = "network"
 [[tenant]]
 id = "portal-b"
 key = "секрет-б"
 enabled = false
+publish_auth = "network"
 `)
 
 	err := Inspect(t.Context(), cfg, InspectOptions{Tenants: true, Out: &out})

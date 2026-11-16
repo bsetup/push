@@ -207,8 +207,8 @@ func TestMaxPayloadAtCeilingIsAccepted(t *testing.T) {
 	// Буфер писателя не меньше предела тела (ADR-0043): поднятый предел тела
 	// поднимает и его.
 	src := "[server]\nmax_buffer_bytes=16777216\n" +
-		oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_payload=16777216\n" +
-		"[[tenant]]\nid=\"a\"\nkey=\"k\"\n[tenant.limits]\nmax_payload=16777216\n"
+		oneTenant + "publish_auth=\"network\"\n[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_payload=16777216\n" +
+		"[[tenant]]\nid=\"a\"\nkey=\"k\"\npublish_auth=\"network\"\n[tenant.limits]\nmax_payload=16777216\n"
 
 	cfg, _, err := Parse([]byte(src), noEnv)
 
@@ -219,8 +219,8 @@ func TestMaxPayloadAtCeilingIsAccepted(t *testing.T) {
 // Потолок числа каналов в списке тоже включительный: ровно 1000 — рабочая
 // конфигурация и для общей секции, и для арендатора (ADR-0037).
 func TestMaxChannelsPerRequestAtCeilingIsAccepted(t *testing.T) {
-	src := oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_channels_per_request=1000\n" +
-		"[[tenant]]\nid=\"a\"\nkey=\"k\"\n[tenant.limits]\nmax_channels_per_request=1000\n"
+	src := oneTenant + "publish_auth=\"network\"\n[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_channels_per_request=1000\n" +
+		"[[tenant]]\nid=\"a\"\nkey=\"k\"\npublish_auth=\"network\"\n[tenant.limits]\nmax_channels_per_request=1000\n"
 
 	cfg, _, err := Parse([]byte(src), noEnv)
 

@@ -37,14 +37,15 @@ func (s *overlapSource) Load(context.Context) ([]tenant.Tenant, error) {
 }
 
 // bothConfig — конфигурация с арендаторами файла и таблицы (source = "both"),
-// перечитывающая таблицу раз в 15 мс; арендаторы — ids.
+// перечитывающая таблицу раз в 15 мс; арендаторы — ids, способ защиты
+// публикации объявлен у каждого (FR-62).
 func bothConfig(t *testing.T, ids ...string) config.Config {
 	t.Helper()
 	var src strings.Builder
 	src.WriteString("[tenants]\nsource = \"both\"\ndsn = \"/tmp/tenants.db\"\nreload_interval = \"15ms\"\n" +
 		"[store]\ndriver = \"memory\"\n")
 	for _, id := range ids {
-		src.WriteString("[[tenant]]\nid = \"" + id + "\"\nkey = \"k\"\n")
+		src.WriteString("[[tenant]]\nid = \"" + id + "\"\nkey = \"k\"\npublish_auth = \"network\"\n")
 	}
 	cfg, _, err := config.Parse([]byte(src.String()), func(string) (string, bool) { return "", false })
 	require.NoErrorf(t, err, "тестовая конфигурация обязана разбираться: %v", err)

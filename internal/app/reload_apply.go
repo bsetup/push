@@ -136,8 +136,10 @@ func tenantChanges(before, after []config.Tenant) (added, removed, changed []str
 	return added, removed, changed
 }
 
-// sameTenant — арендаторы совпадают всем, с чем работает реестр.
+// sameTenant — арендаторы совпадают всем, с чем работает реестр: и
+// способом защиты публикации с секретом и путём его файла (ADR-0075).
 func sameTenant(a, b config.Tenant) bool {
 	return a.Name == b.Name && a.Key == b.Key && a.KeyFile == b.KeyFile && a.Algo == b.Algo &&
-		slices.Equal(a.Hosts, b.Hosts) && a.ClientID == b.ClientID && a.Enabled == b.Enabled && a.Limits == b.Limits
+		slices.Equal(a.Hosts, b.Hosts) && a.ClientID == b.ClientID && a.Enabled == b.Enabled && a.Limits == b.Limits &&
+		a.PublishAuth == b.PublishAuth && a.PublishSecret == b.PublishSecret && a.PublishSecretFile == b.PublishSecretFile
 }

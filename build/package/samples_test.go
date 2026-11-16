@@ -81,7 +81,9 @@ func TestBitrixEnvFragmentWithWSHostIsAcceptedWithoutWarnings(t *testing.T) {
 // поднимает: ключа в образце нет, и пустой ключ — отказ, называющий портал,
 // его файл и переменную ключа (ADR-0006). Значение, переписанное из образца,
 // было бы общеизвестным ключом. С ключом — переменной, как в отказе, —
-// портал рядом с default проходит.
+// портал рядом с default тоже не проходит: второй портал требует способа
+// защиты публикации у обоих, и у default, созданного установкой, тоже
+// (FR-62). Со способом у обоих — переменными — проходит.
 func TestExampleTenantFileIsRefusedUntilKeyIsSet(t *testing.T) {
 	files := map[string]string{
 		"tenants.d/default.toml":  defaultTenantFile(testKey),
@@ -96,12 +98,23 @@ func TestExampleTenantFileIsRefusedUntilKeyIsSet(t *testing.T) {
 		"отказ называет портал образца и его файл: %v", err)
 	assert.Containsf(t, err.Error(), "BSPUSH_TENANT_PORTAL_B_KEY", "отказ называет переменную ключа: %v", err)
 
-	cfg, _, err := load(
-		layout(readSource(t, conffileSource), files),
-		map[string]string{"BSPUSH_TENANT_PORTAL_B_KEY": testKey},
-	)
+	keyed := map[string]string{"BSPUSH_TENANT_PORTAL_B_KEY": testKey}
+	_, _, err = load(layout(readSource(t, conffileSource), files), keyed)
 
-	require.NoErrorf(t, err, "портал образца с ключом проходит")
+	require.Errorf(t, err, "второй портал без способа защиты публикации обязан отказывать")
+	for _, file := range []string{"default.toml", "portal-b.toml"} {
+		id := strings.TrimSuffix(file, ".toml")
+		assert.Containsf(t, err.Error(),
+			`арендатор "`+id+`" (`+etcDir+`/tenants.d/`+file+`): publish_auth не объявлен`,
+			"отказ называет каждый портал без способа и его файл: %v", err)
+	}
+	assert.NotContainsf(t, err.Error(), "ключ подписи пуст", "ключ задан переменной: %v", err)
+
+	keyed["BSPUSH_TENANT_DEFAULT_PUBLISH_AUTH"] = "network"
+	keyed["BSPUSH_TENANT_PORTAL_B_PUBLISH_AUTH"] = "network"
+	cfg, _, err := load(layout(readSource(t, conffileSource), files), keyed)
+
+	require.NoErrorf(t, err, "портал образца с ключом и способом у обоих проходит")
 	assert.Equalf(t, map[string]string{
 		"default": etcDir + "/tenants.d/default.toml", "portal-b": etcDir + "/tenants.d/portal-b.toml",
 	}, tenantOrigins(cfg), "два портала из двух файлов tenants.d")

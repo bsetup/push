@@ -23,11 +23,12 @@ import (
 // пропустил бы.
 
 // secretFields — ключи схемы, значение которых — секрет или содержит его:
-// ключ подписи арендатора, диагностический ключ и строки подключения с
-// паролем. key_file — путь, но на его место по ошибке вписывают сам ключ:
+// ключ подписи арендатора, секрет публикации (пароль Basic, ADR-0075),
+// диагностический ключ и строки подключения с паролем. key_file и
+// publish_secret_file — пути, но на их место по ошибке вписывают сам секрет:
 // ключ подписи портала у tenant[].key_file, содержимое PEM у
-// listener[].tls.key_file.
-var secretFields = []string{"key", "key_file", "test_key", "dsn"}
+// listener[].tls.key_file, пароль у tenant[].publish_secret_file.
+var secretFields = []string{"key", "key_file", "publish_secret", "publish_secret_file", "test_key", "dsn"}
 
 // plainFields — имена ключей и таблиц схемы, кроме секретных: теги toml
 // Config. Отказ о значении такого ключа текст разборщика сохраняет. Набор
@@ -37,7 +38,9 @@ var plainFields = schemaFields(reflect.TypeFor[Config]())
 
 // secretAssignment — присваивание секретному ключу на строке файла: отказ на
 // такой строке цитирует её, какой бы ключ разборщик ни назвал последним.
-var secretAssignment = regexp.MustCompile(`(?:^|[\s{,.])["']?(key_file|key|test_key|dsn)["']?\s*=`)
+// Длинные имена — первыми: в отказе называется ключ строки целиком.
+var secretAssignment = regexp.MustCompile(
+	`(?:^|[\s{,.])["']?(publish_secret_file|publish_secret|key_file|key|test_key|dsn)["']?\s*=`)
 
 // parseError оборачивает отказ разбора TOML файла src. Текст разборщика
 // остаётся, только если отказ — о значении известного несекретного ключа (или

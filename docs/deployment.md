@@ -288,7 +288,9 @@ dsn = "/var/lib/bsetup-pushd/store.db"
   Единственному порталу достаётся любой запрос, а при двух и более арендатора запроса определяют
   `hosts` (домен портала) или `client_id` — они нужны каждому, и `default` тоже: без них его запросы
   получат `4025`, а публикации его портала потеряются. `config` и `reload` о таком арендаторе
-  предупреждают ([configuration.md](configuration.md) §7).
+  предупреждают ([configuration.md](configuration.md) §7). Тогда же у каждого, и у `default`,
+  объявляется способ защиты публикации `publish_auth` — `network` или `basic`: без него `config` и
+  `reload` отказывают (FR-62, [configuration.md](configuration.md) §5).
 - **Переменные `BSPUSH_*`** — в `/etc/default/bsetup-pushd` (§2.1), когда значение удобнее держать
   вне файлов конфигурации.
 
@@ -826,9 +828,16 @@ uid 65532). Доустанавливать внутрь контейнера н�
 # путём к файлу ключа, например Docker secret /run/secrets/<имя> (ADR-0069).
 # Без них контейнер не стартует (ADR-0006). Больше одного портала —
 # смонтированный каталог tenants.d со своими файлами (docs/deployment.md §3).
+#
+# Единственному порталу способ защиты публикации не нужен: публикацию
+# защищает сеть — порт pub публикуется на 127.0.0.1 хоста. Если рядом с ним
+# смонтирован файл второго портала, способ объявляется у каждого (FR-62,
+# ADR-0075), у этого — переменной BSPUSH_TENANT_DEFAULT_PUBLISH_AUTH=network
+# или строкой ниже в своей копии файла.
 [[tenant]]
 id = "default"
 key = ""
+# publish_auth = "network"
 ```
 
 Четыре вещи в образе отличаются от установки пакетом:
@@ -1963,9 +1972,9 @@ store: redis (dsn: redis://bspush:[скрыто]@10.0.0.10:6379/0)
 bus: redis (dsn: redis://bspush:[скрыто]@10.0.0.10:6379/0)
 presence: redis (dsn: redis://bspush:[скрыто]@10.0.0.10:6379/0)
 арендаторы: config
-арендатор default: /etc/bsetup-pushd/tenants.d/default.toml
-арендатор portal-b: /etc/bsetup-pushd/tenants.d/portals.toml, ключ из файла /etc/bsetup-pushd/keys/portal-b
-арендатор portal-c: /etc/bsetup-pushd/tenants.d/portals.toml, выключен
+арендатор default: /etc/bsetup-pushd/tenants.d/default.toml, публикация network
+арендатор portal-b: /etc/bsetup-pushd/tenants.d/portals.toml, ключ из файла /etc/bsetup-pushd/keys/portal-b, публикация basic, секрет из файла /etc/bsetup-pushd/keys/portal-b.publish
+арендатор portal-c: /etc/bsetup-pushd/tenants.d/portals.toml, публикация network, выключен
 listener[0]: 127.0.0.1:8010 — sub
 listener[1]: 127.0.0.1:9010 — pub, rest
 observability: 127.0.0.1:9090
@@ -1992,8 +2001,10 @@ observability: 127.0.0.1:9090
 
 За источником арендаторов — по строке на арендатора конфигурации в порядке объявления: `id` и файл,
 который его объявил, — какой из файлов править. У арендатора с `key_file` в строке путь файла ключа,
-у выключенного (`enabled = false`) — пометка `выключен`. Ключа подписи в выводе нет ни в каком
-виде — ни записанного в `key`, ни прочитанного из `key_file` (NFR-22). Арендаторов таблицы БД
+затем способ защиты публикации — итоговый: у единственного арендатора без `publish_auth` это
+`network`, — у `basic` с `publish_secret_file` — путь файла секрета, у выключенного
+(`enabled = false`) — пометка `выключен`. Ни ключа подписи, ни секрета публикации в выводе нет ни в
+каком виде — ни записанных значением, ни прочитанных из файла (NFR-22). Арендаторов таблицы БД
 (`tenants.source` ∈ `{sql, both}`) `config` не показывает: базу он не открывает. Их вместе с
 арендаторами файлов показывает `inspect -tenants` (§8.3). При `tenants.source = "sql"` строк
 арендаторов нет вовсе: `[[tenant]]` основного файла тогда не действуют — о них предупреждение, — а

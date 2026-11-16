@@ -96,6 +96,7 @@ func applyEnv(cfg *Config, getenv func(string) (string, bool)) error {
 func bindings(c *Config) []binding {
 	bs := []binding{
 		{envName("server", "mode"), str(&c.Server.Mode)},
+		{envName("server", "cloud_mode"), boolean(&c.Server.CloudMode)},
 		{envName("server", "instance_suffix"), str(&c.Server.InstanceSuffix)},
 		{envName("server", "read_header_timeout"), duration(&c.Server.ReadHeaderTimeout)},
 		{envName("server", "read_body_timeout"), duration(&c.Server.ReadBodyTimeout)},

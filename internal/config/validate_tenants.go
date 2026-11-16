@@ -157,10 +157,12 @@ func (c Config) checkTenants(add reporter) {
 				tenantFilePrefix(t))
 		} else if err := CheckTenantID(t.ID); err != nil {
 			add("%s: %v (FR-43)", ref, err)
+		} else if err := CheckPrefixID(t.ID, c.Paths); err != nil {
+			add("%s: %v", ref, err)
 		}
 		switch {
 		case t.KeyFile != "":
-			// Ключ из файла проверил слой key_file (readKeyFiles): его отказ
+			// Ключ из файла проверил слой файлов (readSecretFiles): его отказ
 			// называет файл, а не key, которого в конфигурации нет.
 		case t.Key == "":
 			// Пресеты ключей арендаторов не хранят вовсе — их задаёт
@@ -211,6 +213,15 @@ func (c Config) checkTenants(add reporter) {
 					t.ClientID, prev, ref)
 			}
 			clientOwner[t.ClientID] = ref
+		}
+	}
+
+	// Правила режима публикации считают весь набор, отключённых тоже. При
+	// source = "sql" арендаторы файла не действуют — союз с таблицей
+	// проверяет реестр (ADR-0075).
+	if c.Tenants.Source != TenantSourceSQL {
+		for _, p := range publishProblems(c.Server.CloudMode, c.Security.TestKey, c.TenantList) {
+			add("%s", p)
 		}
 	}
 

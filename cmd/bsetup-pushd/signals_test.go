@@ -252,10 +252,14 @@ address = "127.0.0.1:0"
 // продолжает работать, а штатный SIGTERM после этого завершает его кодом 0.
 // Без перехвата действие SIGHUP по умолчанию — смерть без мягкой остановки.
 func TestSighupReloadsTenantsInServe(t *testing.T) {
-	root := writeTree(t, "config.toml", reloadServeMain, "tenants.d/default.toml", oneTenant)
+	// Способ защиты публикации — у обоих: второй портал без него — отказ
+	// перечитывания (FR-62).
+	root := writeTree(t, "config.toml", reloadServeMain,
+		"tenants.d/default.toml", oneTenant+"publish_auth = \"network\"\n")
 	p := startServe(t, filepath.Join(root, "config.toml"), "RUNTIME_DIRECTORY="+t.TempDir())
 	require.NoErrorf(t, os.WriteFile(filepath.Join(root, "tenants.d", "portal-b.toml"),
-		[]byte("[[tenant]]\nid = \"portal-b\"\nkey = \"k\"\n"), 0o600), "новый файл арендаторов записывается")
+		[]byte("[[tenant]]\nid = \"portal-b\"\nkey = \"k\"\npublish_auth = \"network\"\n"), 0o600),
+		"новый файл арендаторов записывается")
 
 	p.signal(t, syscall.SIGHUP)
 
