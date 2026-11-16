@@ -74,6 +74,12 @@ type Tenant struct {
 	PublishSecret Secret
 
 	verifier *channel.Verifier
+
+	// publisher — проверяющий подписи публикации облачного арендатора
+	// (ADR-0076, п. 6): ключ и алгоритм арендатора без диагностического
+	// ключа — security.test_key подпись публикации не проходит. Задан только
+	// в облачном режиме: обычному арендатору публикацию защищает PublishAuth.
+	publisher *channel.Verifier
 }
 
 // Verifier — проверяющий подписи этого арендатора; создаётся реестром при

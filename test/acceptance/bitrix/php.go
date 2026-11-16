@@ -5,8 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha1" //nolint:gosec // G505: HMAC-SHA1 — алгоритм подписи протокола Bitrix (FR-04)
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -108,8 +107,15 @@ type php struct {
 	client *http.Client
 }
 
+// newPHP — HttpClient модуля: проверку сертификата он выключает при каждой
+// публикации — disableSslVerification() (pull_channel.php:678,
+// protobuftransport.php:44, :143), — и облачный портал публикует по TLS
+// и на самоподписанный сертификат.
 func newPHP(o options) *php {
-	return &php{o: o, client: &http.Client{Timeout: 10 * time.Second}}
+	tr := &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // G402: так публикует модуль pull, см. выше
+	}
+	return &php{o: o, client: &http.Client{Timeout: 10 * time.Second, Transport: tr}}
 }
 
 // requests — ProtobufTransport::convertMessages и createRequests: событие
@@ -166,13 +172,12 @@ func requests(events []event) []*pb.Request {
 func (p *php) sendProtobuf(events []event) ([]outcome, []*pb.Request, error) {
 	reqs := requests(events)
 	accepted := make([]outcome, len(reqs))
-	target := p.o.publish + "?binaryMode=true&hostname=" + url.QueryEscape(p.o.hostname)
 	for i, r := range reqs {
 		raw, err := proto.Marshal(&pb.RequestBatch{Requests: []*pb.Request{r}})
 		if err != nil {
 			return nil, nil, err
 		}
-		status, _, err := p.post(target, raw, nil)
+		status, _, err := p.post(p.o.publishTarget(p.binaryParams(), raw), raw, nil)
 		accepted[i] = outcome{status: status, err: err}
 	}
 	return accepted, reqs, nil
@@ -190,7 +195,7 @@ func (p *php) sendText(e event) ([][]string, []outcome) {
 	accepted := make([]outcome, len(groups))
 	header := http.Header{"Message-Expiry": {strconv.FormatUint(uint64(e.expiry), 10)}}
 	for i, g := range groups {
-		target := p.o.publish + "?CHANNEL_ID=" + url.QueryEscape(strings.Join(g, "/"))
+		target := p.o.publishTarget("CHANNEL_ID="+url.QueryEscape(strings.Join(g, "/")), []byte(e.body()))
 		status, _, err := p.post(target, []byte(e.body()), header)
 		accepted[i] = outcome{status: status, err: err}
 	}
@@ -206,12 +211,11 @@ func (p *php) online(channels []string) (map[string]bool, error) {
 		list = append(list, &pb.ChannelId{Id: id, IsPrivate: true})
 	}
 	out := map[string]bool{}
-	target := p.o.publish + "?binaryMode=true&hostname=" + url.QueryEscape(p.o.hostname)
 	for i := 0; i < len(list); i += maxChannelsPerRequest - 1 {
 		part := list[i:min(i+maxChannelsPerRequest-1, len(list))]
 		raw, _ := proto.Marshal(&pb.RequestBatch{Requests: []*pb.Request{{
 			Command: &pb.Request_ChannelStats{ChannelStats: &pb.ChannelStatsRequest{Channels: part}}}}})
-		status, body, err := p.post(target, raw, nil)
+		status, body, err := p.post(p.o.publishTarget(p.binaryParams(), raw), raw, nil)
 		if err != nil || status != http.StatusOK {
 			return nil, fmt.Errorf("channelStats: статус %d, %v: %q", status, err, body)
 		}
@@ -226,6 +230,11 @@ func (p *php) online(channels []string) (map[string]bool, error) {
 		}
 	}
 	return out, nil
+}
+
+// binaryParams — параметры бинарной публикации ProtobufTransport.
+func (p *php) binaryParams() string {
+	return "binaryMode=true&hostname=" + url.QueryEscape(p.o.hostname)
 }
 
 func (p *php) post(target string, body []byte, header http.Header) (int, []byte, error) {
@@ -243,13 +252,6 @@ func (p *php) post(target string, body []byte, header http.Header) (int, []byte,
 	defer func() { _ = res.Body.Close() }()
 	raw, err := io.ReadAll(res.Body)
 	return res.StatusCode, raw, err
-}
-
-// signed — CHANNEL_ID подписки: «приватный.подпись» (HMAC-SHA1 ключа портала).
-func signed(key, ch string) string {
-	mac := hmac.New(sha1.New, []byte(key))
-	mac.Write([]byte(ch))
-	return ch + "." + hex.EncodeToString(mac.Sum(nil))
 }
 
 // receiversOf — приватные идентификаторы получателей сообщений Request.

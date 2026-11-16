@@ -136,6 +136,47 @@ func TestLoginRefusalIsWarnedOncePerRoute(t *testing.T) {
 	assert.Equalf(t, bodyWrongClientID, body(t, quiet.do(sub)), "подписка с неизвестным clientId — 4036")
 	assert.Zerof(t, quiet.logs.count(msgLoginRefused), "4036 без логина доверенного маршрута записи не даёт, лог: %v",
 		quiet.logs.all())
+
+	// Без basic-арендатора логин не селектор: 4036 по неизвестному clientId
+	// вызвал не он, и записи о логине нет — у однопортальной установки за
+	// nginx с auth_basic тоже.
+	networkOnly := newFullHarness(t, func(o *tuning) {
+		o.Tenants = testTenants(t, o.Limits,
+			config.Tenant{ID: "portal-a", Key: testKey, ClientID: "a", Enabled: true, PublishAuth: config.PublishAuthNetwork},
+			config.Tenant{ID: "portal-n", Key: testKey, ClientID: "n", Enabled: true, PublishAuth: config.PublishAuthNetwork},
+		)
+	})
+	refusedPublication(t, networkOnly, "clientId=zzz", basicAuth("nginx-user", "nginx-password"), bodyWrongClientID)
+	assert.Zerof(t, networkOnly.logs.count(msgLoginRefused), "логин, который реестр не учёл, отказа не вызывал, лог: %v",
+		networkOnly.logs.all())
+}
+
+// 4036 публикации с clientId облачного режима — запись warn, прореженная по
+// маршруту (ADR-0076, п. 6): портал публикует хешем лицензии, и расхождение с
+// client_id арендатора иначе теряло бы публикации молча. Подписка с тем же
+// clientId — недоверенный маршрут — записи не даёт: её отказ видит браузер.
+func TestCloudClientIDRefusalIsWarnedOncePerRoute(t *testing.T) {
+	h := newFullHarness(t, cloudProcess(t, cloudPortals))
+	unknown := "1" + cloudClientA[1:]
+
+	require.Equalf(t, bodyWrongClientID, body(t, h.do(cloudText(t, "", unknown, sigCheckerA))),
+		"неизвестный clientId публикации — 4036")
+	prefixed := cloudText(t, "/portal-a", cloudClientB, sigCheckerA)
+	require.Equalf(t, bodyWrongClientID, body(t, h.do(prefixed)), "clientId не арендатора префикса — 4036")
+
+	rec, ok := h.logs.find(msgCloudClientIDRefused)
+	require.Truef(t, ok, "4036 облачного clientId обязан оставить запись, лог: %v", h.logs.all())
+	assert.Equalf(t, "WARN", rec["level"], "запись видна на уровне журнала по умолчанию")
+	assert.Equalf(t, config.RoutePub, rec["route"], "запись называет маршрут")
+	assert.EqualValuesf(t, 4036, rec["code"], "запись называет код")
+	assert.Equalf(t, 1, h.logs.count(msgCloudClientIDRefused), "записи прореживаются по маршруту, лог: %v", h.logs.all())
+	assert.Zerof(t, h.logs.count(msgLoginRefused), "облачный отказ не пишется отказом логина")
+
+	quiet := newFullHarness(t, cloudProcess(t, cloudPortals))
+	sub := get(t, "/subws/?CHANNEL_ID="+chanPrivate+"."+sigChannelA+"&clientId="+unknown)
+	assert.Equalf(t, bodyWrongClientID, body(t, quiet.do(sub)), "подписка с неизвестным clientId — 4036")
+	assert.Zerof(t, quiet.logs.count(msgCloudClientIDRefused), "недоверенный маршрут записи не даёт, лог: %v",
+		quiet.logs.all())
 }
 
 // Отказы защиты стоят до ограничителя частоты (ADR-0075, п. 11) и корзину не
@@ -162,21 +203,68 @@ func TestPublishAuthRefusalSparesRateLimitBucket(t *testing.T) {
 	assert.Equalf(t, []string{"pub"}, spy.rateLimits(), "корзину выбрала только публикация самого A")
 }
 
-// Отказ защиты пишет и считает свой след; запись и счётчик отвергнутых
-// публикаций его не повторяют (ADR-0075, п. 12) — и тот, что зовёт обработчик
-// публикации после разбора тела.
-func TestPublicationRefusedLeavesAuthRefusalToItsOwnTrace(t *testing.T) {
+// Отказ защиты, который вернул обработчик, — подпись тела — publicationRefused
+// отдаёт своему следу (ADR-0075, п. 12): одна запись warn и одна единица
+// счётчика защиты с причиной; запись и счётчик отвергнутых публикаций его не
+// повторяют. Сентинел 4026 без причины — расхождение проверки с моделью — не
+// теряется на debug: запись error.
+func TestPublicationRefusedHandsAuthRefusalToItsOwnTrace(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, basicTenants(t), withMetrics(spy))
 	rq := &request{
 		http: post(t, publishTarget(chanPrivate, "clientId=a"), `{"n":1}`), route: config.RoutePub,
 		tenant: h.tenantOf(t, "a", ""), log: h.server.log,
 	}
-	refusal := fmt.Errorf("тело: %w", tenant.PublishRefusal{Reason: tenant.ReasonWrongPassword})
+	refusal := fmt.Errorf("тело: %w", tenant.PublishRefusal{Reason: tenant.ReasonWrongSignature})
 
 	recorded := h.server.publicationRefused(rq, refusal)
 
-	assert.Truef(t, recorded, "отказ защиты уже записан своим следом: второй записи об ошибке публикации не нужно")
+	assert.Truef(t, recorded, "отказ защиты записан своим следом: второй записи об ошибке публикации не нужно")
+	assert.Equalf(t, []authRefusal{{"portal-a", "wrong_signature"}}, spy.publishAuthRefusals(),
+		"отказ защиты считается один раз — счётчиком защиты с причиной")
+	assert.Equalf(t, 1, h.logs.count(msgPublishAuthRefused), "одна запись об отказе защиты, лог: %v", h.logs.all())
 	assert.Emptyf(t, spy.publicationRefusals(), "счётчик отвергнутых публикаций отказ защиты не считает")
 	assert.Zerof(t, h.logs.count("публикация доверенного маршрута отвергнута"), "второй записи нет, лог: %v", h.logs.all())
+
+	bare := fmt.Errorf("тело: %w", tenant.ErrPublishUnauthorized)
+
+	assert.Truef(t, h.server.publicationRefused(rq, bare), "сентинел без причины — тоже отказ защиты")
+	rec, ok := h.logs.find(msgPublishAuthUnnamed)
+	require.Truef(t, ok, "сентинел без причины не теряется на debug, лог: %v", h.logs.all())
+	assert.Equalf(t, "ERROR", rec["level"], "расхождение проверки с моделью — запись error")
+	assert.Lenf(t, spy.publishAuthRefusals(), 1, "метка причины — только из закрытого набора: без причины не считается")
+}
+
+// Неверный HMAC тела облачного режима приходит из обработчика после чтения
+// тела — текстового и protobuf, — и след у него ровно один: единица счётчика
+// защиты с причиной wrong_signature и одна запись warn; ни счётчика
+// отвергнутых публикаций, ни записи error общей точки.
+func TestBodySignatureRefusalIsTracedOnce(t *testing.T) {
+	for name, form := range map[string]func(t *testing.T) *http.Request{
+		"текст": func(t *testing.T) *http.Request {
+			return cloudText(t, "", cloudClientA, sigCheckerB[:40])
+		},
+		"protobuf": func(t *testing.T) *http.Request {
+			return cloudProto(t, "", cloudClientA, sigCheckerA, protoPublishA)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spy := &metricsSpy{}
+			h := newFullHarness(t, cloudProcess(t, cloudPortals), withMetrics(spy))
+
+			resp := h.do(form(t))
+
+			require.Equalf(t, bodyWrongSignature, body(t, resp), "неверная подпись тела — 4026")
+			assert.Equalf(t, []authRefusal{{"portal-a", "wrong_signature"}}, spy.publishAuthRefusals(),
+				"одна единица счётчика защиты")
+			assert.Equalf(t, 1, h.logs.count(msgPublishAuthRefused), "одна запись warn, лог: %v", h.logs.all())
+			assert.Emptyf(t, spy.publicationRefusals(), "счётчик отвергнутых публикаций отказ подписи не считает")
+			assert.Zerof(t, h.logs.count("запрос не обслужен"), "общая точка не пишет отказ ошибкой, лог: %v",
+				h.logs.all())
+			rec, _ := h.logs.find(msgPublishAuthRefused)
+			for _, value := range []string{cloudClientA, sigCheckerA, sigCheckerB[:40]} {
+				assert.NotContainsf(t, fmt.Sprint(rec), value, "запись не называет ни clientId, ни подписи: %v", rec)
+			}
+		})
+	}
 }

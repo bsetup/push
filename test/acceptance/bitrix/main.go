@@ -25,6 +25,12 @@
 //	                 появится файл -stop; итог — потери, инверсии, повторы, а в
 //	                 окне перечитывания (-reload) — доставки и обрывы подписки
 //
+// Облачный режим модуля (-cloud <clientId> -server https://хост[:порт]):
+// публикация с clientId и подписью signature= алгоритмом -algo, подписчики —
+// напрямую к TLS-слушателю bsetup-pushd на корневой /subws/; -prefix <id> —
+// префикс пути /<id>/ (shared_server_address = <хост>/<id>), в обычном режиме
+// — перед путями path_to_* (cloud.go).
+//
 // Собирается с тегом harness (make build/harness) под linux и запускается в
 // контейнере-клиенте стенда (test/acceptance/stand/run.sh).
 package main
@@ -49,6 +55,17 @@ type options struct {
 	publish  string
 	hostname string
 	expiry   uint32
+
+	// algo — pull.signature_algo: подписи каналов и публикации.
+	algo string
+	// clientID — облачный режим: хеш лицензии портала (getPublicLicenseCode);
+	// пусто — обычный режим.
+	clientID string
+	// server — облачный режим: TLS-слушатель bsetup-pushd, https://хост[:порт]
+	// — shared_server_address без префикса.
+	server string
+	// prefix — id арендатора префиксом пути /<id>/.
+	prefix string
 }
 
 func (o *options) register(fs *flag.FlagSet) {
@@ -58,6 +75,10 @@ func (o *options) register(fs *flag.FlagSet) {
 	fs.StringVar(&o.secure, "secure", "https://nginx:8894", "мобильный порт с TLS (сертификат самоподписан)")
 	fs.StringVar(&o.publish, "publish", "http://nginx:8895/bitrix/pub/", "path_to_publish модуля pull")
 	fs.StringVar(&o.hostname, "hostname", "portal.bitrix.test", "Config::getHostname() портала — параметр hostname")
+	fs.StringVar(&o.algo, "algo", "sha1", "pull.signature_algo: алгоритм подписей каналов и публикации")
+	fs.StringVar(&o.clientID, "cloud", "", "облачный режим: clientId портала — хеш лицензии (32 hex)")
+	fs.StringVar(&o.server, "server", "", "облачный режим: TLS-слушатель bsetup-pushd, https://хост[:порт]")
+	fs.StringVar(&o.prefix, "prefix", "", "id арендатора: префикс пути /<id>/ (shared_server_address = <хост>/<id>)")
 	fs.Func("expiry", "expiry событий, секунды (умолчание 86400)", func(v string) error {
 		n, err := strconv.ParseUint(v, 10, 32)
 		o.expiry = uint32(n)
@@ -127,7 +148,7 @@ func main() {
 }
 
 func need(o options) {
-	if o.key == "" {
-		log.Fatal("нужен -key: ключ подписи портала")
+	if err := o.check(); err != nil {
+		log.Fatal(err)
 	}
 }

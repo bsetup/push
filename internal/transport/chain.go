@@ -102,10 +102,13 @@ type handlerFunc func(w http.ResponseWriter, rq *request) error
 //  4. размер тела — 413 до входа в разбор (FR-20, docs/compatibility.md §5.1);
 //  5. признаки протокола v5 — до передачи в ядро (FR-48, ADR-0011);
 //  6. отложенный отказ резолюции арендатора — 4025/4036 (FR-45);
-//  7. право публиковать доверенного маршрута — 4026 (FR-59, ADR-0075): до
-//     частоты, чтобы чужие попытки не тратили корзину арендатора;
+//  7. право публиковать доверенного маршрута — 4026 (FR-59, ADR-0075,
+//     ADR-0076): пароль Basic, наличие и формат подписи, у GET — подпись
+//     CHANNEL_ID; до частоты, чтобы чужие попытки не тратили корзину
+//     арендатора;
 //  8. частота запросов — 4029 (FR-36, ADR-0018);
-//  9. обработчик.
+//  9. обработчик; подпись тела облачного режима он сверяет после чтения тела
+//     и до разбора — неверный HMAC верного формата корзину уже потратил.
 func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := withRequestID(r.Context(), s.log, newRequestID())
@@ -133,7 +136,7 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 		// него идут проверки длины тела и протокола v5. Логин Basic —
 		// селектор только доверенного маршрута (ADR-0075, п. 5); пароль
 		// остаётся здесь и в запрос не попадает.
-		creds := credentials(r, sp.trust)
+		creds := credentials(rq)
 		var tenantErr error
 		rq.tenant, tenantErr = s.tenants.Resolve(ctx, tenant.Selector{
 			Prefix:   tenantPrefix(r),
@@ -154,7 +157,7 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 			// рассинхроне Host/clientId портала (FR-45, NFR-16).
 			if code, ok := protocol.CodeOf(tenantErr); ok {
 				s.metrics.TenantRejected(int(code))
-				s.loginRefused(rq, creds, code, tenantErr)
+				s.selectorRefused(rq, code, tenantErr)
 			}
 			writeCode(w, failCode(rq.log, tenantErr))
 			return

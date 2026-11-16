@@ -9,8 +9,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"bsetup-push/internal/config"
 )
 
 // writeTree раскладывает файлы конфигурации в свежем каталоге: пары «путь
@@ -99,8 +97,7 @@ func TestConfigPrintsTenantOrigins(t *testing.T) {
 // арендатора без поля это network, — а у basic-арендатора с файлом секрета —
 // и путь файла; самого секрета в выводе нет (NFR-22). Арендатор без способа —
 // облачного режима — строки о публикации не получает: публикацию там
-// проверяет подпись (ADR-0076); облачный режим пока закрыт заслоном
-// конфигурации, и его строка сверяется напрямую.
+// проверяет подпись (ADR-0076).
 func TestConfigPrintsPublishAuthAndSecretFile(t *testing.T) {
 	isolateEnvironment(t)
 	root := writeTree(t, "config.toml", includeBoth, "tenants.d/default.toml", oneTenant)
@@ -129,9 +126,18 @@ func TestConfigPrintsPublishAuthAndSecretFile(t *testing.T) {
 	assert.NotContainsf(t, out.String()+errOut.String(), secret,
 		"секрет публикации не должен появляться в выводе (NFR-22), stdout: %q", out.String())
 
-	var line bytes.Buffer
-	printTenant(&line, config.ResolvedTenant{ID: "portal-c", Origin: "/etc/portals.toml", Enabled: true})
-	assert.Equalf(t, "арендатор portal-c: /etc/portals.toml\n", line.String(), "строка облачного арендатора")
+	root = writeTree(t, "config.toml", includeBoth+"[server]\ncloud_mode = true\n", "tenants.d/portal-c.toml",
+		"[[tenant]]\nid = \"portal-c\"\nkey = \"cloud-key-of-portal-c.0123456789abcdef\"\n"+
+			"client_id = \"6f1ed002ab5595859014ebf0951522d9\"\n")
+	out.Reset()
+	errOut.Reset()
+
+	code = run([]string{"config", "-config", filepath.Join(root, "config.toml")}, &out, &errOut)
+
+	require.Zerof(t, code, "config облачного режима обязан проходить, stderr: %q", errOut.String())
+	assert.Containsf(t, out.String(), "арендатор portal-c: "+filepath.Join(root, "tenants.d", "portal-c.toml")+"\n",
+		"строка облачного арендатора — без способа публикации: %q", out.String())
+	assert.NotContainsf(t, out.String(), "cloud-key-of-portal-c", "ключ подписи не появляется в выводе (NFR-22)")
 }
 
 // При tenants.source = "sql" арендаторов даёт только таблица: [[tenant]]

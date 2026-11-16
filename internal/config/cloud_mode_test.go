@@ -12,14 +12,6 @@ import (
 const cloudMain = "[server]\ncloud_mode = true\n[store]\ndsn = \"/tmp/s.db\"\n" +
 	"[[tenant]]\nid = \"default\"\nkey = \"" + key32 + "\"\nclient_id = \"" + cloudClientA + "\"\n"
 
-// assembled — конфигурация основного файла src вместе с отказом её проверки:
-// облачный режим отвергает временный заслон (cloudGateRefusal), и Parse такую
-// конфигурацию не отдаёт вовсе; собранное отдаёт assemble.
-func assembled(src string, vars ...string) (Config, error) {
-	cfg, _, err := assemble([]byte(src), env(vars...), nil, nil)
-	return cfg, err
-}
-
 // rootPaths — пути облачного режима по умолчанию: адреса портал строит от
 // корня — https://<shared_server_address>/pub/ (ADR-0076).
 var rootPaths = Paths{Sub: "/sub/", SubWS: "/subws/", Pub: "/pub/", Rest: "/rest/"}
@@ -61,9 +53,9 @@ func TestCloudModeDefaultsPathsToRoot(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			cfg, err := assembled(c.src, c.vars...)
+			cfg, _, err := Parse([]byte(c.src), env(c.vars...))
 
-			require.EqualErrorf(t, err, cloudGateRefusal, "отказ — только заслон облачного режима")
+			require.NoErrorf(t, err, "облачная конфигурация принимается: %v", err)
 			assert.Truef(t, cfg.Server.CloudMode, "облачный режим включён")
 			assert.Equalf(t, c.want, cfg.Paths, "пути облачного режима")
 		})
@@ -83,8 +75,8 @@ func TestCloudModeChangeRequiresRestart(t *testing.T) {
 		noEnv,
 	)
 	require.NoErrorf(t, err, "обычный режим разбирается: %v", err)
-	fresh, err := assembled(cloudMain)
-	require.EqualErrorf(t, err, cloudGateRefusal, "отказ — только заслон облачного режима")
+	fresh, _, err := Parse([]byte(cloudMain), noEnv)
+	require.NoErrorf(t, err, "облачная конфигурация принимается: %v", err)
 	require.Truef(t, fresh.Server.CloudMode, "свежая конфигурация — облачная")
 
 	assert.Equalf(t, []string{"server", "paths"}, RestartRequired(running, fresh),

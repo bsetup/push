@@ -57,7 +57,6 @@ func (c Config) WithTenantsOf(fresh Config) (Config, error) {
 func (c Config) validateTenants(problems []string) error {
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 	c.checkTenants(add)
-	c.checkUnimplemented(add)
 	c.checkTenantEnv(add)
 	c.checkWriterBuffer(add)
 	c.checkLimits(add)

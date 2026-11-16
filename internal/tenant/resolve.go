@@ -30,6 +30,22 @@ type Selector struct {
 
 var errNotLoaded = errors.New("реестр арендаторов не загружен: Reload не вызывался или не проходил")
 
+// Пометки отказа ErrUnknownTenant — что его вызвало. Код у отказа тот же, 4036,
+// и текст тот же: пометка оборачивает сам сентинел. По ней транспорт пишет
+// запись о потерянной публикации доверенного маршрута (ADR-0075, п. 12;
+// ADR-0076, п. 6) — только когда отказ вызвал признак, которым портал
+// публикует, а не всякий раз, как запрос его предъявил: логин, который реестр
+// не учёл, и clientId обычного режима отказа сами не вызывали.
+var (
+	// ErrRefusedByLogin — логин Basic, учтённый реестром, не назвал
+	// включённого арендатора или назвал не того, кого clientId или префикс.
+	ErrRefusedByLogin = fmt.Errorf("%w", ErrUnknownTenant)
+
+	// ErrRefusedByCloudClientID — clientId облачного режима не назвал
+	// включённого арендатора или назвал не того, кого префикс.
+	ErrRefusedByCloudClientID = fmt.Errorf("%w", ErrUnknownTenant)
+)
+
 // Resolve определяет арендатора запроса по признакам sel (ADR-0012,
 // ADR-0075, ADR-0076, ADR-0078):
 //
@@ -86,7 +102,7 @@ func (r *Registry) Resolve(_ context.Context, sel Selector) (*Tenant, error) {
 		}
 		return nil, fmt.Errorf(
 			"%w: clientId %q не принадлежит ни одному включённому арендатору",
-			ErrUnknownTenant,
+			snap.clientIDRefusal(),
 			clipClientID(sel.ClientID),
 		)
 	}
@@ -115,11 +131,21 @@ func (s *snapshot) byPrefix(id, clientID, login string) (*Tenant, error) {
 		return nil, fmt.Errorf("%w: арендатор префикса %q отключён", ErrUnknownTenant, id)
 	case clientID != "" && clientID != t.ClientID:
 		return nil, fmt.Errorf("%w: clientId %q не принадлежит арендатору префикса %q",
-			ErrUnknownTenant, clipClientID(clientID), id)
+			s.clientIDRefusal(), clipClientID(clientID), id)
 	case login != "" && login != t.ID:
-		return nil, fmt.Errorf("%w: логин Basic не равен id арендатора префикса %q", ErrUnknownTenant, id)
+		return nil, fmt.Errorf("%w: логин Basic не равен id арендатора префикса %q", ErrRefusedByLogin, id)
 	}
 	return t, nil
+}
+
+// clientIDRefusal — отказ по clientId: в облачном режиме он помечен — clientId
+// там хеш лицензии, которым портал публикует, и расхождение теряет публикации;
+// в обычном clientId свободной формы, и отказ без пометки.
+func (s *snapshot) clientIDRefusal() error {
+	if s.cloud {
+		return ErrRefusedByCloudClientID
+	}
+	return ErrUnknownTenant
 }
 
 // byLogin — арендатор логина Basic. Логин называет арендатора наравне с
@@ -128,10 +154,10 @@ func (s *snapshot) byLogin(login, clientID string) (*Tenant, error) {
 	t := s.byID[login]
 	switch {
 	case t == nil || !t.Enabled:
-		return nil, fmt.Errorf("%w: логин Basic не называет ни одного включённого арендатора", ErrUnknownTenant)
+		return nil, fmt.Errorf("%w: логин Basic не называет ни одного включённого арендатора", ErrRefusedByLogin)
 	case clientID != "" && clientID != t.ClientID:
 		return nil, fmt.Errorf("%w: clientId %q не принадлежит арендатору %q, названному логином Basic",
-			ErrUnknownTenant, clipClientID(clientID), t.ID)
+			ErrRefusedByLogin, clipClientID(clientID), t.ID)
 	}
 	return t, nil
 }

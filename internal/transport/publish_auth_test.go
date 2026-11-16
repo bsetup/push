@@ -265,22 +265,29 @@ func TestSingleBasicTenantRefusesForeignLogin(t *testing.T) {
 			ID: "portal-a", Key: testKey, Enabled: true, PublishAuth: config.PublishAuthBasic, PublishSecret: secretA,
 		})
 	}
-	for _, c := range []struct{ auth, want string }{
-		{basicAuth("portal-x", secretA), bodyWrongClientID},
-		{"", bodyWrongSignature},
-		{basicAuth("portal-a", secretB), bodyWrongSignature},
-		{basicAuth("portal-a", secretA), ""},
+	for _, c := range []struct {
+		auth, want string
+		status     int
+	}{
+		{basicAuth("portal-x", secretA), bodyWrongClientID, http.StatusBadRequest},
+		{"", bodyWrongSignature, http.StatusBadRequest},
+		{basicAuth("portal-a", secretB), bodyWrongSignature, http.StatusBadRequest},
+		{basicAuth("portal-a", secretA), "", http.StatusOK},
 	} {
 		t.Run(fmt.Sprintf("Authorization %q", c.auth), func(t *testing.T) {
 			h := newFullHarness(t, single)
 			r := post(t, publishTarget(chanPrivate), `{"n":1}`)
+			r.Header.Set("Message-Expiry", "3600")
 			if c.auth != "" {
 				r.Header.Set("Authorization", c.auth)
 			}
 
 			resp := h.do(r)
 
-			assert.Equalf(t, c.want, body(t, resp), "ответ единственного basic-арендатора")
+			assert.Equalf(t, c.status, resp.StatusCode, "статус ответа единственного basic-арендатора")
+			assert.Equalf(t, c.want, body(t, resp), "тело ответа единственного basic-арендатора")
+			assert.Equalf(t, c.status == http.StatusOK, h.stored(t, ""),
+				"публикация записана, только если принята: пустое тело отличает 200 от 500 лишь вместе со статусом")
 		})
 	}
 }

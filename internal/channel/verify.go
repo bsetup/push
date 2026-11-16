@@ -17,6 +17,10 @@ type Verifier struct {
 	algo func() hash.Hash
 	key  []byte
 
+	// size — длина дайджеста алгоритма в байтах: подпись публикации записана
+	// ровно двумя hex-знаками на байт (schemes.go).
+	size int
+
 	// test — диагностический ключ (FR-53, security.test_key). Принимается
 	// наравне с ключом арендатора, но подписанный им запрос помечается
 	// диагностическим: для него подавляется журналирование отказа по размеру
@@ -39,7 +43,7 @@ func NewVerifier(algo string, key []byte) (*Verifier, error) {
 	if !ok {
 		return nil, fmt.Errorf("неизвестный алгоритм подписи %q", algo)
 	}
-	return &Verifier{algo: newHash, key: append([]byte(nil), key...)}, nil
+	return &Verifier{algo: newHash, key: append([]byte(nil), key...), size: newHash().Size()}, nil
 }
 
 // WithTestKey возвращает проверяющего с диагностическим ключом. Копией, а не
@@ -50,7 +54,7 @@ func (v *Verifier) WithTestKey(key []byte) *Verifier {
 	if len(key) == 0 {
 		return v
 	}
-	return &Verifier{algo: v.algo, key: v.key, test: append([]byte(nil), key...)}
+	return &Verifier{algo: v.algo, key: v.key, size: v.size, test: append([]byte(nil), key...)}
 }
 
 func (v *Verifier) digest(data []byte) []byte {

@@ -11,6 +11,7 @@ import (
 	"bsetup-push/internal/config"
 	"bsetup-push/internal/protocol/pb"
 	"bsetup-push/internal/push"
+	"bsetup-push/internal/tenant"
 )
 
 // headerMessageExpiry — TTL публикуемого сообщения в секундах. Заголовок, а не
@@ -21,7 +22,9 @@ const headerMessageExpiry = "Message-Expiry"
 // handlePublish — маршрут публикации: POST /pub/ в текстовом режиме
 // (docs/compatibility.md §1.4). Маршрут доверенный (FR-08); право
 // публиковать в арендатора проверила обвязка до обработчика — способом защиты
-// самого арендатора: сетью или паролем Basic (FR-59, ADR-0075).
+// самого арендатора: сетью, паролем Basic или подписью (FR-59, ADR-0075,
+// ADR-0076). Подпись тела облачного режима сверяется здесь, когда тело
+// прочитано, — до подтверждения приёма: отказ 4026 ещё виден в ответе.
 func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 	if rq.binary {
 		// Тело в этом режиме — protobuf RequestBatch: получатели, срок жизни и
@@ -41,6 +44,12 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 	if err != nil {
 		// Тело переросло предел уже при чтении: отказ транспортный и уезжает в
 		// общую точку отображения (FR-20).
+		return err
+	}
+	// Подпись — над сырыми байтами тела, пустого тоже (схема №4, ADR-0076,
+	// п. 6); у обычного арендатора тело не подписано, и проверять нечего.
+	if err := tenant.VerifyPublication(rq.tenant, rq.signature, body); err != nil {
+		s.publicationRefused(rq, err)
 		return err
 	}
 

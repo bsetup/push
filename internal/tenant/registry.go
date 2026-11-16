@@ -207,6 +207,12 @@ func (r *Registry) build(loaded []Tenant) (*snapshot, error) {
 		// Диагностический ключ достаётся каждому арендатору: он общий и живёт
 		// в [security], а не в записи портала (FR-53).
 		t.verifier = v.WithTestKey(r.def.TestKey.Bytes())
+		// Подпись публикации облачного арендатора сверяет тот же ключ без
+		// диагностического: общий test_key открывал бы публикацию в любого
+		// облачного арендатора (ADR-0076, п. 6).
+		if r.def.CloudMode {
+			t.publisher = v
+		}
 
 		if t.ClientID != "" {
 			if prev := snap.byClientID[t.ClientID]; prev != nil {

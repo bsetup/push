@@ -18,6 +18,12 @@ add('C07-empty-testkey-is-a-key', 'channel', [[C+'verify.go', '	if len(v.test) =
 add('C08-public-receiver-unprefixed', 'channel', [[C+'schemes.go', '[]byte("public:"+hex.EncodeToString(id))', '[]byte(hex.EncodeToString(id))']])
 add('C09-diagnostic-nil-match-panics', 'channel', [[C+'parse.go', 'if m == nil || m[3] == "" {', 'if m == nil && m[3] == "" {']])
 add('C10-sig-from-testkey-only-when-main-fails-removed', 'channel', [[C+'verify.go', '	if hmac.Equal(v.digest(data), want) {\n		return true\n	}', '']])
+# Подпись публикации облачного режима (ADR-0076, п. 6): строгий формат —
+# строчные hex-цифры ровно длины дайджеста, — и без security.test_key.
+add('C11-publication-sig-upper-case-accepted', 'channel', [[C+'schemes.go', "(c < '0' || c > '9') && (c < 'a' || c > 'f')", "(c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F')"]])
+add('C12-publication-sig-length-unchecked', 'channel', [[C+'schemes.go', '	if len(sigHex) != 2*v.size {', '	if len(sigHex)%2 != 0 {']])
+add('C13-publication-sig-accepts-test-key', 'channel', [[C+'schemes.go', '	return hmac.Equal(v.digest(data), want)\n}', '	return hmac.Equal(v.digest(data), want) || v.testValid(data, want)\n}']])
+add('C14-publication-sig-rejects-f', 'channel', [[C+'schemes.go', "(c < 'a' || c > 'f')", "(c < 'a' || c >= 'f')"]])
 P = 'internal/push/'
 add('P01-untrusted-private-allowed', 'push', [[P+'validate.go', '			if item.GetIsPrivate() {\n				return nil, fmt.Errorf("%w: элемент %d списка каналов", ErrPrivateChannelNotAllowed, i+1)\n			}\n', '']])
 add('P02-stats-channels-not-counted', 'push', [[P+'validate.go', '			channels += len(refs)\n', '']])
@@ -85,7 +91,7 @@ T = 'internal/tenant/'
 add('T01-host-case-sensitive', 'tenant', [[T+'resolve.go', 'if t := snap.byHost[strings.ToLower(sel.Host)]; t != nil {', 'if t := snap.byHost[strings.Clone(sel.Host)]; t != nil {']])
 add('T02-testkey-not-propagated', 'tenant', [[T+'registry.go', 't.verifier = v.WithTestKey(r.def.TestKey.Bytes())', 't.verifier = v']])
 add('T03-disabled-clientid-resolves', 'tenant', [[T+'resolve.go', 'if t := snap.byClientID[sel.ClientID]; t != nil && t.Enabled {', 'if t := snap.byClientID[sel.ClientID]; t != nil {']])
-add('T04-unknown-clientid-falls-to-host', 'tenant', [[T+'resolve.go', '			return t, nil\n		}\n		return nil, fmt.Errorf(\n			"%w: clientId %q не принадлежит ни одному включённому арендатору",\n			ErrUnknownTenant,\n			clipClientID(sel.ClientID),\n		)\n	}', '			return t, nil\n		}\n	}']])
+add('T04-unknown-clientid-falls-to-host', 'tenant', [[T+'resolve.go', '			return t, nil\n		}\n		return nil, fmt.Errorf(\n			"%w: clientId %q не принадлежит ни одному включённому арендатору",\n			snap.clientIDRefusal(),\n			clipClientID(sel.ClientID),\n		)\n	}', '			return t, nil\n		}\n	}']])
 # Правила защиты публикации — по союзу источников, с отключёнными, с границей
 # «два и более» (FR-62); проверку выбирает способ найденного (ADR-0075).
 add('T05-publish-rules-on-last-source-only', 'tenant', [[T+'publish_rules.go', 'string(r.def.TestKey), publishRules(loaded))', 'string(r.def.TestKey), publishRules(loaded[len(loaded)-1:]))']])
@@ -105,3 +111,11 @@ add('T14-known-skips-disabled', 'tenant', [[T+'registry.go', '		snap.byID[t.ID] 
 # считает и отключённого basic-арендатора (ADR-0075, п. 5; ADR-0078).
 add('T15-prefix-checks-login-without-basic', 'tenant', [[T+'resolve.go', 'return snap.byPrefix(sel.Prefix, sel.ClientID, login)', 'return snap.byPrefix(sel.Prefix, sel.ClientID, sel.User)']])
 add('T16-logins-skip-disabled', 'tenant', [[T+'publish_rules.go', '		if t.PublishAuth == config.PublishAuthBasic {', '		if t.PublishAuth == config.PublishAuthBasic && t.Enabled {']])
+# Облачный арендатор (ADR-0076, п. 6): подпись обязательна, у GET сверяется
+# схема №5 до тела, тело — VerifyPublication; отказы 4036 помечены причиной.
+add('T17-cloud-signature-absence-not-named', 'tenant', [[T+'publish.go', '	case c.Signature == "":\n		return PublishRefusal{Reason: ReasonNoSignature}\n', '']])
+add('T18-get-query-signature-not-verified', 'tenant', [[T+'publish.go', '	case c.Query && !t.publisher.VerifyQuery(c.ChannelID, c.Signature):', '	case false:']])
+add('T19-cloud-tenant-without-publisher', 'tenant', [[T+'registry.go', '		if r.def.CloudMode {\n			t.publisher = v\n		}\n', '']])
+add('T20-body-signature-skipped', 'tenant', [[T+'publish.go', '	if !t.publisher.VerifyBody(body, signature) {', '	if false {']])
+add('T21-login-refusal-unmarked', 'tenant', [[T+'resolve.go', '"%w: логин Basic не называет ни одного включённого арендатора", ErrRefusedByLogin)', '"%w: логин Basic не называет ни одного включённого арендатора", ErrUnknownTenant)']])
+add('T22-cloud-clientid-refusal-unmarked', 'tenant', [[T+'resolve.go', '	if s.cloud {\n		return ErrRefusedByCloudClientID\n	}', '	if false {\n		return ErrRefusedByCloudClientID\n	}']])
