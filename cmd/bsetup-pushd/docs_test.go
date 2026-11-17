@@ -112,6 +112,7 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 				Tenant []struct {
 					ID                string `toml:"id"`
 					Key               string `toml:"key"`
+					KeyFile           string `toml:"key_file"`
 					PublishAuth       string `toml:"publish_auth"`
 					PublishSecret     string `toml:"publish_secret"`
 					PublishSecretFile string `toml:"publish_secret_file"`
@@ -140,7 +141,18 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 				// Имя переменной — id в верхнем регистре, «.» и «-» — «_»
 				// (ADR-0066); тест строит его сам, как оператор по документу.
 				name := strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(tn.ID))
-				t.Setenv("BSPUSH_TENANT_"+name+"_KEY", "ключ-арендатора-"+tn.ID)
+				// Ключ из файла (key_file) блок называет путём, которого на машине
+				// теста нет, и значения у блока нет: путь заменяет переменная
+				// _KEY_FILE с файлом теста, а значение и файл вместе — отказ,
+				// поэтому переменной _KEY у такого арендатора не будет.
+				key := "ключ-арендатора-" + tn.ID
+				if tn.KeyFile != "" {
+					file := filepath.Join(t.TempDir(), "sign-key")
+					require.NoErrorf(t, os.WriteFile(file, []byte(key+"\n"), 0o600), "файл ключа %s", tn.ID)
+					t.Setenv("BSPUSH_TENANT_"+name+"_KEY_FILE", file)
+				} else {
+					t.Setenv("BSPUSH_TENANT_"+name+"_KEY", key)
+				}
 				// Секрет basic-арендатора приходит переменной — из допустимых
 				// знаков, не короче 32 байт и свой у каждого, — а путь файла
 				// секрета из блока переменная заменяет файлом теста: файла,
@@ -201,6 +213,21 @@ func writeConfD(t *testing.T, src string) string {
 	t.Helper()
 	mainSrc := completeFragment(t, "include = [\"conf.d/*.toml\"]\n")
 	t.Setenv("BSPUSH_TENANT_DEFAULT_KEY", "ключ-арендатора-default")
+	var frag struct {
+		Server struct {
+			CloudMode bool `toml:"cloud_mode"`
+		} `toml:"server"`
+	}
+	_, err := toml.Decode(src, &frag)
+	require.NoErrorf(t, err, "фрагмент обязан быть TOML:\n%s", src)
+	if frag.Server.CloudMode {
+		// Облачный режим без client_id у арендатора не стартует (ADR-0076), а
+		// default основного файла — тот, что создаёт установка пакета, —
+		// client_id не имеет: в облачном режиме его заменяют порталом с
+		// хешем лицензии. Тест даёт ему любой хеш из 32 знаков, не DEMO.
+		mainSrc = strings.Replace(mainSrc, `id = "default"`,
+			"id = \"default\"\nclient_id = \"0123456789abcdef0123456789abcdef\"", 1)
+	}
 	return writeIncluded(t, src, "conf.d", mainSrc)
 }
 

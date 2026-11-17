@@ -271,7 +271,7 @@ pprof_enabled = false
 ```
 
 Арендатор `default` — единственный портал установки: ему достаётся любой запрос, с любыми `clientId`
-и `Host` (FR-42). Без арендатора сервер не стартует ([ADR-0067](adr/0067-explicit-tenants-only.md)),
+и `Host` (FR-42), кроме названного чужим признаком — незнакомого префикса пути (`404`). Без арендатора сервер не стартует ([ADR-0067](adr/0067-explicit-tenants-only.md)),
 без его ключа — тоже ([ADR-0006](adr/0006-require-signing-key.md)): ключ задаёт `key` в файле или
 переменная `BSPUSH_TENANT_DEFAULT_KEY` (имя — из `id` арендатора, §6).
 
@@ -558,7 +558,9 @@ pprof_enabled = false
 отказ при старте ([ADR-0006](adr/0006-require-signing-key.md)): значение, переписанное из примера,
 было бы общеизвестным ключом.
 
-Единственному арендатору достаётся любой запрос (FR-42); при двух и более арендатор запроса
+Единственному арендатору достаётся любой запрос (FR-42) — кроме запроса с незнакомым префиксом
+пути (`404`), неизвестным Basic-логином при `basic`-арендаторе и чужим `clientId` в облачном режиме
+(оба — `4036`); при двух и более арендатор запроса
 определяется по `clientId`, иначе по `Host`: неизвестный `clientId` получает `4036`, запрос без
 `clientId` с незнакомым `Host` — `4025` (FR-45). Браузер в обычном режиме `clientId` не предъявляет —
 его называют `Host` или префикс пути `/<id>/` (FR-65). Поэтому второй портал рядом с однопортальным
@@ -875,8 +877,8 @@ MySQL — `VARCHAR(255)`.
 при `tenants.source = "config"` без единого `[[tenant]]` сервер не стартует, а при источнике из БД
 пустое объединение файла и таблицы — отказ при старте, на перечитывании — отказ перечитывания, и
 действующий набор остаётся ([ADR-0067](adr/0067-explicit-tenants-only.md)). Единственному
-арендатору достаётся любой запрос (FR-42) — однопортальной установке хватает `id = "default"` и
-ключа портала. При двух и более арендаторах в обычном режиме (`server.cloud_mode = false`) `hosts`
+арендатору достаётся любой запрос (FR-42) с теми же исключениями, что в §3, —
+однопортальной установке хватает `id = "default"` и ключа портала. При двух и более арендаторах в обычном режиме (`server.cloud_mode = false`) `hosts`
 нужны каждому: браузер называет арендатора только `Host` или префиксом пути `/<id>/`, и без них его
 подписки получают `4025` (предупреждение — §7, FR-64); публикацию портала называют `client_id`,
 логин Basic или префикс. Способ защиты публикации `publish_auth` объявлен у каждого, иначе отказ при
@@ -1363,8 +1365,14 @@ SQLite он не передаётся: `1` — проверять файл лю�
 `.settings.php` конкретного портала), тогда как один процесс `bsetup-pushd` обслуживает несколько
 таких инсталляций (`architecture.md`, §5). Соответствие поэтому не «ключ в ключ на весь конфиг», а
 «ключ `.settings.php` одного портала — атрибуты одного элемента `[[tenant]]`»: каждый портал хранит
-свой `signature_key`, который переносится в `[[tenant]].key` с `hosts`, содержащим `Host` этого
-портала. Перенос ручной — импорт конфигурации оригинала не делается.
+свой `signature_key`, который переносится в `[[tenant]].key` (или файл `key_file`) с `hosts`,
+содержащим `Host` этого портала, либо с префиксом `/<id>/` в адресах `path_to_*`. Перенос ручной —
+импорт конфигурации оригинала не делается.
+
+Блок `pull` в `.settings.php` — только умолчания модуля: значения, сохранённые формой настроек pull
+(они лежат в базе портала), их перекрывают, и правку файла, которая не действует, ищут сначала там
+(`pull/classes/general/pull_options.php:568-588`, pull 26.100). Облачный режим настраивается только
+опциями в базе (ниже).
 
 | `pull.value.*` в `.settings.php` | Пример значения | Ключ `bsetup-pushd` | Комментарий |
 |---|---|---|---|
@@ -1372,9 +1380,10 @@ SQLite он не передаётся: `1` — проверять файл лю�
 | `signature_algo` | `'sha1'` | `[[tenant]].algo` (или `security.algo`) | умолчания совпадают (`sha1`) |
 | `path_to_listener` | `'http://portal.example.com/bitrix/sub/'` | `paths.sub` + адрес `[[listener]]` с `sub` в `routes` | `.settings.php` хранит полный URL (схема + хост + путь); `paths.*` у `bsetup-pushd` — только путь, хост и схему даёт nginx или адрес слушателя |
 | `path_to_websocket` / `path_to_websocket_secure` | `'ws://portal.example.com/bitrix/subws/'` / `'wss://...'` | `paths.subws` + адрес `[[listener]]` с `sub` в `routes` | тот же слушатель, что и `path_to_listener` — маршрут `sub` регистрирует оба пути разом (§5); `_secure` отличается только схемой, TLS даёт `[[listener]].tls` |
-| `path_to_publish` | `'http://portal.example.com/bitrix/pub/'` | `paths.pub` + адрес `[[listener]]` с `pub` в `routes` | доверенный маршрут публикации, вызывается PHP-бэкендом (FR-08) |
+| `path_to_publish` | `'http://portal.example.com/bitrix/pub/'`; у `basic`-арендатора — `'http://portal-a:<секрет>@127.0.0.1:890/bitrix/pub/'` | `paths.pub` + адрес `[[listener]]` с `pub` в `routes`; `[[tenant]].publish_auth`, `publish_secret_file` | доверенный маршрут публикации, вызывается PHP-бэкендом (FR-08). Логин `userinfo` — `id` арендатора, пароль — `publish_secret`: PHP-клиент Битрикса шлёт `Authorization: Basic` сам (`deployment.md` §12.2); `?clientId=<client_id>` называет арендатора и права публиковать не даёт |
 | `path_to_publish_web` / `path_to_publish_web_secure` | `'http://portal.example.com/bitrix/rest/'` / `'https://...'` | `paths.rest` + адрес `[[listener]]` с `rest` в `routes` | REST-маршрут, обращённый к браузеру, недоверенный (FR-08) |
 | `path_to_mobile_listener` / `path_to_mobile_listener_secure` | `'http://portal.example.com:8893/bitrix/sub/'` / `'https://portal.example.com:8894/bitrix/sub/'` | `paths.sub` + порты 8893/8894 nginx (`deployment.md` §5) | отдельного маршрута нет и не нужно: за портами 8893/8894 nginx — те же пути подписки, что на домене портала (`im_subscrider.conf` bitrix-env). Модуль `pull` в конфиг клиента этот адрес не отдаёт — его читает только проверка сайта (`site_checker.php:1930`), спрашивающая доступность порта снаружи. Уведомления на телефон идут не через push-сервер, а через облачный сервис Bitrix (`cloud-messaging.bitrix24.com`, `pull/default_option.php`) |
+| любой `path_to_*` с префиксом `/<id>/` | `'https://push.example.ru/portal-a/bitrix/sub/'` | `[[tenant]].id` | сервер срезает первый сегмент пути, если он — `id` арендатора, и называет им арендатора на всех маршрутах в обоих режимах (FR-65, [ADR-0078](adr/0078-tenant-path-prefix.md)). В обычном режиме это работает при прямом подключении к слушателю или за nginx со своим `location` на `/<id>/…`: `location /bitrix/…` роли bitrix-env префикса не пропустит |
 | `nginx_version` | `'4'` | — нет отдельного ключа, но подтверждает совместимость | несмотря на имя, это версия ПРОТОКОЛА модуля `pull`, а не версия nginx; `bsetup-pushd` реализует протокол v4, поэтому ожидаемое здесь значение — `'4'` |
 | `nginx` | `'Y'` / `'N'` | — нет соответствия | флаг «Bitrix управляет конфигом nginx автоматически»; для топологии bitrix-env (`proxy_pass` на порты 8010–9011) этот механизм не используется |
 | `nginx_command_per_hit` | `'100'` | `limits.max_channels_per_request` | сколько каналов PHP кладёт в `CHANNEL_ID` одного текстового `POST /pub/` — список получателей события режется на группы по этому числу (`CPullChannel::Send`, `pull_channel.php:570-592`); больше предела — `4018` ([ADR-0021](adr/0021-limits-on-text-publish.md)) |
@@ -1398,11 +1407,24 @@ Node-сервер, и `bsetup-pushd` работают как отдельный 
 этот ключ `.settings.php` читает только сам PHP-модуль, `bsetup-pushd` его не использует и аналога не
 заводит.
 
-`register-client` (динамическая регистрация арендатора, часть `cloudMode`) не реализуется — настройки
-облачной регистрации в `.settings.php` роли не играют. `[[tenant]].client_id` в `bsetup-pushd` — не то
-же самое: это статическое значение, которое оператор прописывает заранее для порталов, передающих
-`?clientId=...` в запросах; для типовой инсталляции (один портал — один арендатор) он не нужен вовсе,
-арендатор определяется по заголовку `Host`.
+**Облачный режим** (`server.cloud_mode = true`, `pull.server_mode = shared`) настраивается не
+`.settings.php`, а опциями модуля в базе портала — их выставляют методами модуля, без регистрации
+(`deployment.md` §12.7, [ADR-0076](adr/0076-pull-shared-mode-without-registration.md)):
+
+| Опция модуля pull | Метод | Ключ `bsetup-pushd` | Комментарий |
+|---|---|---|---|
+| `server_mode` | `CPullOptions::SetQueueServerMode(CPullOptions::SERVER_MODE_SHARED)` | `server.cloud_mode = true` | режим один на процесс; смена — перезапуск |
+| `shared_server_address` | `SharedServer\Config::setServerAddress('push.example.ru/portal-a')` | адрес слушателя и `[[tenant]].id` | `хост[:порт]/<id>` без схемы, завершающего `/`, `?` и `#`: модуль склеивает адреса строкой (`pull/lib/sharedserver/config.php:60-100`) |
+| `shared_server_key` | `SharedServer\Config::setSignatureKey('<ключ>')` | `[[tenant]].key` / `key_file` | не короче 32 байт и свой у каждого арендатора; им подписаны и каналы, и публикация |
+| `signature_algo` | `Option::set('pull', 'signature_algo', 'sha256')` | `[[tenant]].algo` | значение из `sha1` … `sha512`, равное `algo` арендатора: схемы №4 и №5 подписи публикации — тем же алгоритмом |
+| `registered_on_shared_server` | `SharedServer\Config::setRegistered(true)` | — | признак «зарегистрирован»; без него форма настроек пытается зарегистрироваться на `/register-client/`, которого нет |
+| `clientId` портала | `SharedServer\Client::getPublicLicenseCode()` — `md5('BITRIX' . ключ лицензии . 'LICENCE')` | `[[tenant]].client_id` | обязателен, 32 знака `0-9a-f`; хеш DEMO `9300e3d70f5eb313b91e90b11fe0bdea` отвергается |
+
+Регистрация (`/register-client/`, `/hostname`, `/servers`) и сервер лицензий не реализуются: настройки
+облачной регистрации в `.settings.php` роли не играют. `[[tenant]].client_id` — в обычном режиме
+статическое значение свободной формы, которое оператор прописывает заранее для порталов, передающих
+`?clientId=...` в запросах (для типовой инсталляции, один портал — один арендатор, он не нужен
+вовсе); в облачном режиме — хеш лицензии портала, обязательный и проверяемый.
 
 `security.test_key` соответствия в `.settings.php` не имеет — это диагностический ключ самого
 `bsetup-pushd`, аналог `debug.testConnectionKey` оригинала (см. §5, `[security]`): запрос или
