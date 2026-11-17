@@ -28,10 +28,11 @@ type backgroundDeps struct {
 	observer *observability
 	logger   *slog.Logger
 
-	// Перечитывание арендаторов: реестр с источниками, как его перечитывать
-	// по SIGHUP, кому о нём сообщать, сами сигналы и признак начатой
-	// остановки.
+	// Перечитывание по SIGHUP: реестр арендаторов с источниками, держатели
+	// пар TLS слушателей, как перечитывать конфигурацию, кому о нём сообщать,
+	// сами сигналы и признак начатой остановки.
 	tenants  tenantSet
+	certs    *listenerCerts
 	reload   Reload
 	notify   *notifier
 	hangups  <-chan os.Signal
@@ -69,7 +70,7 @@ func startBackground(ctx context.Context, d backgroundDeps) (*sync.WaitGroup, fu
 	run(func() {
 		publishStats(ctx, d.process, d.cfg.Limits.OnlineTTL.Duration(), d.logger, d.core.RefreshPeers)
 	})
-	reloader := newReloader(d.cfg, d.tenants, d.reload, d.notify, d.metrics, d.logger)
+	reloader := newReloader(d.cfg, d.tenants, d.certs, d.reload, d.notify, d.metrics, d.logger)
 	return &workers, func() { run(func() { reloader.run(ctx, d.stopping, d.hangups) }) }
 }
 

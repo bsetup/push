@@ -15,6 +15,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// network — явный способ защиты публикации: при двух и более арендаторах
+// обычного режима он объявляется у каждого (FR-62).
+const network = config.PublishAuthNetwork
+
 // Ключ и векторы — со стенда оригинала, те же, что в internal/channel.
 const (
 	regKey     = "labkey0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000labkey"
@@ -25,9 +29,12 @@ const (
 func multiTenantRegistry(t *testing.T) *Registry {
 	t.Helper()
 	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
-		{ID: "a", Key: "key-a", ClientID: "client-a", Hosts: []string{"a.example.org"}, Enabled: true},
-		{ID: "b", Key: "key-b", ClientID: "client-b", Hosts: []string{"b.example.org"}, Enabled: true},
-		{ID: "off", Key: "key-off", ClientID: "client-off", Hosts: []string{"off.example.org"}, Enabled: false},
+		{ID: "a", Key: "key-a", ClientID: "client-a", Hosts: []string{"a.example.org"}, Enabled: true, PublishAuth: network},
+		{ID: "b", Key: "key-b", ClientID: "client-b", Hosts: []string{"b.example.org"}, Enabled: true, PublishAuth: network},
+		{
+			ID: "off", Key: "key-off", ClientID: "client-off", Hosts: []string{"off.example.org"}, Enabled: false,
+			PublishAuth: network,
+		},
 	}))
 	require.NoErrorf(t, r.Reload(t.Context()), "загрузка валидного списка обязана проходить")
 	return r
@@ -66,7 +73,7 @@ func TestResolveByClientIDAndHost(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := r.Resolve(ctx, tc.clientID, tc.host)
+			got, err := r.Resolve(ctx, Selector{ClientID: tc.clientID, Host: tc.host})
 			if tc.wantErr != nil {
 				assert.ErrorIsf(t, err, tc.wantErr, "clientID=%q host=%q", tc.clientID, tc.host)
 				return
@@ -93,7 +100,7 @@ func TestResolveSingleTenantIgnoresIdentifiers(t *testing.T) {
 		{"", "unknown.example.org"},
 		{"чужой-clientId", "unknown.example.org"},
 	} {
-		got, err := r.Resolve(t.Context(), probe[0], probe[1])
+		got, err := r.Resolve(t.Context(), Selector{ClientID: probe[0], Host: probe[1]})
 		require.NoErrorf(t, err, "clientID=%q host=%q: единственный арендатор обязан резолвиться всегда", probe[0], probe[1])
 		assert.Equalf(t, "solo", got.ID, "разрешиться обязан единственный арендатор")
 	}
@@ -107,7 +114,7 @@ func TestResolveSingleDisabledTenantFails(t *testing.T) {
 	}))
 	require.NoError(t, r.Reload(t.Context()))
 
-	_, err := r.Resolve(t.Context(), "", "")
+	_, err := r.Resolve(t.Context(), Selector{})
 	assert.ErrorIsf(t, err, ErrUnknownTenant, "отключённый единственный арендатор не обслуживается")
 }
 
@@ -124,7 +131,7 @@ func TestReloadFailsWithoutTenants(t *testing.T) {
 	assert.Containsf(t, err.Error(), "ни один источник не дал арендатора", "отказ называет причину: %v", err)
 	assert.Containsf(t, err.Error(), "в основной файл конфигурации или в файл арендаторов из [tenants] include "+
 		"(tenants.d)", "отказ называет оба места, где объявляют арендатора: %v", err)
-	_, err = r.Resolve(t.Context(), "", "")
+	_, err = r.Resolve(t.Context(), Selector{})
 	require.Errorf(t, err, "после неудачной загрузки резолвить нечего")
 
 	table := &fakeTable{}
@@ -136,7 +143,7 @@ func TestReloadFailsWithoutTenants(t *testing.T) {
 	err = r.Reload(t.Context())
 
 	require.Errorf(t, err, "опустевшая таблица обязана отвергаться и при перечитывании")
-	got, err := r.Resolve(t.Context(), "", "")
+	got, err := r.Resolve(t.Context(), Selector{})
 	require.NoErrorf(t, err, "действующий снимок остаётся после отказа перечитывания")
 	assert.Equalf(t, "portal", got.ID, "обслуживается арендатор прежнего снимка")
 }
@@ -145,16 +152,16 @@ func TestReloadFailsWithoutTenants(t *testing.T) {
 // — свой, при пустом algo наследуется общий security.algo.
 func TestReloadBuildsVerifiersWithAlgoFallback(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
-		{ID: "inherit", Key: regKey, Enabled: true},
-		{ID: "own", Key: regKey, Algo: "sha256", ClientID: "client-own", Enabled: true},
+		{ID: "inherit", Key: regKey, Enabled: true, PublishAuth: network},
+		{ID: "own", Key: regKey, Algo: "sha256", ClientID: "client-own", Enabled: true, PublishAuth: network},
 	}))
 	require.NoError(t, r.Reload(t.Context()))
 
-	inherited, err := r.Resolve(t.Context(), "", "")
+	inherited, err := r.Resolve(t.Context(), Selector{})
 	require.ErrorIsf(t, err, ErrTenantRequired, "двое арендаторов без признаков не резолвятся")
 	_ = inherited
 
-	got, err := r.Resolve(t.Context(), "client-own", "")
+	got, err := r.Resolve(t.Context(), Selector{ClientID: "client-own"})
 	require.NoError(t, err)
 	assert.Equalf(t, "sha256", got.Algo, "свой алгоритм арендатора сохраняется")
 
@@ -168,16 +175,20 @@ func TestReloadBuildsVerifiersWithAlgoFallback(t *testing.T) {
 func TestReloadRejectsBrokenUnion(t *testing.T) {
 	cases := map[string][]Source{
 		"дубль id между источниками": {
-			NewConfigSource([]config.Tenant{{ID: "x", Key: "k1", Enabled: true}}),
-			NewConfigSource([]config.Tenant{{ID: "x", Key: "k2", Enabled: true}}),
+			NewConfigSource([]config.Tenant{{ID: "x", Key: "k1", Enabled: true, PublishAuth: network}}),
+			NewConfigSource([]config.Tenant{{ID: "x", Key: "k2", Enabled: true, PublishAuth: network}}),
 		},
 		"дубль client_id между источниками": {
-			NewConfigSource([]config.Tenant{{ID: "x", Key: "k1", ClientID: "c", Enabled: true}}),
-			NewConfigSource([]config.Tenant{{ID: "y", Key: "k2", ClientID: "c", Enabled: true}}),
+			NewConfigSource([]config.Tenant{{ID: "x", Key: "k1", ClientID: "c", Enabled: true, PublishAuth: network}}),
+			NewConfigSource([]config.Tenant{{ID: "y", Key: "k2", ClientID: "c", Enabled: true, PublishAuth: network}}),
 		},
 		"пересечение hosts между источниками": {
-			NewConfigSource([]config.Tenant{{ID: "x", Key: "k1", Hosts: []string{"h.example.org"}, Enabled: true}}),
-			NewConfigSource([]config.Tenant{{ID: "y", Key: "k2", Hosts: []string{"H.example.org"}, Enabled: true}}),
+			NewConfigSource([]config.Tenant{
+				{ID: "x", Key: "k1", Hosts: []string{"h.example.org"}, Enabled: true, PublishAuth: network},
+			}),
+			NewConfigSource([]config.Tenant{
+				{ID: "y", Key: "k2", Hosts: []string{"H.example.org"}, Enabled: true, PublishAuth: network},
+			}),
 		},
 		"пустой id": {
 			NewConfigSource([]config.Tenant{{Key: "k1", Enabled: true}}),
@@ -234,7 +245,7 @@ func TestReloadErrorsDoNotLeakKeys(t *testing.T) {
 // Резолюция до первой загрузки — явная ошибка, а не паника и не пустой ответ.
 func TestResolveBeforeReloadFails(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"})
-	_, err := r.Resolve(t.Context(), "", "")
+	_, err := r.Resolve(t.Context(), Selector{})
 	assert.Errorf(t, err, "нельзя резолвить по незагруженному реестру")
 }
 
@@ -262,7 +273,7 @@ key = "` + regKey + `"
 	r := FromConfig(cfg)
 	require.NoError(t, r.Reload(t.Context()))
 
-	got, err := r.Resolve(t.Context(), "", "")
+	got, err := r.Resolve(t.Context(), Selector{})
 	require.NoError(t, err)
 	assert.Equalf(t, "portal", got.ID, "резолвится арендатор из [[tenant]]")
 
@@ -298,7 +309,7 @@ func TestResolveDuringReloadIsRaceFree(t *testing.T) {
 		}
 	}()
 	for range 200 {
-		_, err := r.Resolve(t.Context(), "", "")
+		_, err := r.Resolve(t.Context(), Selector{})
 		require.NoError(t, err)
 	}
 	close(stop)
@@ -318,14 +329,14 @@ func TestDiagnosticKeyReachesEveryTenantVerifier(t *testing.T) {
 	reg := FromConfig(config.Config{
 		Security: config.Security{Algo: "sha1", TestKey: diagKey},
 		TenantList: []config.Tenant{
-			{ID: "portal-a", Key: "ключ портала A", ClientID: "a", Enabled: true},
-			{ID: "portal-b", Key: "ключ портала B", ClientID: "b", Enabled: true},
+			{ID: "portal-a", Key: "ключ портала A", ClientID: "a", Enabled: true, PublishAuth: network},
+			{ID: "portal-b", Key: "ключ портала B", ClientID: "b", Enabled: true, PublishAuth: network},
 		},
 	})
 	require.NoErrorf(t, reg.Reload(t.Context()), "реестр обязан загружаться")
 
 	for _, clientID := range []string{"a", "b"} {
-		tn, err := reg.Resolve(t.Context(), clientID, "")
+		tn, err := reg.Resolve(t.Context(), Selector{ClientID: clientID})
 		require.NoErrorf(t, err, "арендатор %q обязан резолвиться", clientID)
 
 		signed := diagChannel(t, diagKey)
@@ -345,7 +356,7 @@ func TestDiagnosticKeyAbsentWhenNotConfigured(t *testing.T) {
 	})
 	require.NoErrorf(t, reg.Reload(t.Context()), "реестр обязан загружаться")
 
-	tn, err := reg.Resolve(t.Context(), "", "")
+	tn, err := reg.Resolve(t.Context(), Selector{})
 	require.NoErrorf(t, err, "единственный арендатор обязан резолвиться")
 
 	_, err = tn.Verifier().ParseChannelID(diagChannel(t, diagKey), true)

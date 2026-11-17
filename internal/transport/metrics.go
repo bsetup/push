@@ -63,6 +63,12 @@ type Metrics interface {
 	// request-target (ADR-0033).
 	TargetRejected()
 
+	// TenantPrefixUnknown считает запрос с префиксом пути, похожим на id
+	// арендатора, которого нет в снимке, при остатке, нашедшем бы маршрут
+	// (ADR-0078): ответ ему — прежний 404, и опечатка в адресе портала иначе
+	// молчала бы.
+	TenantPrefixUnknown()
+
 	// RequestUnparsable считает запрос, которого не разобрал бы Node, с
 	// причиной: UnparsableMethod, UnparsableTarget или UnparsableConnect.
 	RequestUnparsable(reason string)
@@ -74,6 +80,11 @@ type Metrics interface {
 	// отвергнутую прикладным кодом (4010, 4013–4021): у портала это потеря
 	// сообщения, о которой PHP не узнает (NFR-13).
 	PublicationRefused(tenant string, code int)
+
+	// PublishAuthRefused считает публикацию маршрута pub, не доказавшую права
+	// публиковать в найденного арендатора (4026), по арендатору и причине —
+	// значению tenant.RefusalReason (ADR-0075).
+	PublishAuthRefused(tenant, reason string)
 
 	// ClientInputRejected считает вход клиента, отвергнутый с прореженной
 	// записью в журнале, по причине — одному из значений Input*.
@@ -98,15 +109,17 @@ type Metrics interface {
 // разыменование nil на каждом соединении стоило бы дороже пустого вызова.
 type nopMetrics struct{}
 
-func (nopMetrics) ConnectionOpened(string)        {}
-func (nopMetrics) ConnectionClosed(string)        {}
-func (nopMetrics) TenantRejected(int)             {}
-func (nopMetrics) ProtocolV5Rejected()            {}
-func (nopMetrics) TargetRejected()                {}
-func (nopMetrics) RequestUnparsable(string)       {}
-func (nopMetrics) WebSocketFailed(string)         {}
-func (nopMetrics) PublicationRefused(string, int) {}
-func (nopMetrics) ClientInputRejected(string)     {}
-func (nopMetrics) PongSkipped()                   {}
-func (nopMetrics) ConnectionRefused(string)       {}
-func (nopMetrics) RateLimited(string)             {}
+func (nopMetrics) ConnectionOpened(string)           {}
+func (nopMetrics) ConnectionClosed(string)           {}
+func (nopMetrics) TenantRejected(int)                {}
+func (nopMetrics) ProtocolV5Rejected()               {}
+func (nopMetrics) TargetRejected()                   {}
+func (nopMetrics) TenantPrefixUnknown()              {}
+func (nopMetrics) RequestUnparsable(string)          {}
+func (nopMetrics) WebSocketFailed(string)            {}
+func (nopMetrics) PublicationRefused(string, int)    {}
+func (nopMetrics) PublishAuthRefused(string, string) {}
+func (nopMetrics) ClientInputRejected(string)        {}
+func (nopMetrics) PongSkipped()                      {}
+func (nopMetrics) ConnectionRefused(string)          {}
+func (nopMetrics) RateLimited(string)                {}

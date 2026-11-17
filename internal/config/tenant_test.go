@@ -27,12 +27,14 @@ channel_ttl = "12h"
 [[tenant]]
 id = "a"
 key = "k1"
+publish_auth = "network"
 [tenant.limits]
 max_conn_per_channel = 7
 
 [[tenant]]
 id = "b"
 key = "k2"
+publish_auth = "network"
 `
 	cfg, _, err := Parse([]byte(src), noEnv)
 	require.NoError(t, err)
@@ -80,10 +82,12 @@ dsn = "/tmp/s.db"
 [[tenant]]
 id = "a"
 key = "k1"
+publish_auth = "network"
 [[tenant]]
 id = "b"
 key = "k2"
 enabled = false
+publish_auth = "network"
 `
 	cfg, _, err := Parse([]byte(src), noEnv)
 	require.NoError(t, err)
@@ -210,7 +214,8 @@ func TestSigningKeyPlaceholdersAreRejected(t *testing.T) {
 // иначе каждый запрос получал бы 4036. Таблица БД может добавить
 // включённых, поэтому при source = "both" отказа нет.
 func TestAllDisabledTenantsAreRejectedOnlyWithoutDatabase(t *testing.T) {
-	tenants := "[[tenant]]\nid = \"a\"\nkey = \"k\"\nenabled = false\n[[tenant]]\nid = \"b\"\nkey = \"k2\"\nenabled = false\n"
+	tenants := "[[tenant]]\nid = \"a\"\nkey = \"k\"\nenabled = false\npublish_auth = \"network\"\n" +
+		"[[tenant]]\nid = \"b\"\nkey = \"k2\"\nenabled = false\npublish_auth = \"network\"\n"
 
 	_, _, err := Parse([]byte("[store]\ndsn = \"x.db\"\n"+tenants), noEnv)
 	require.Errorf(t, err, "одни выключенные арендаторы при source = config обязаны отвергаться")

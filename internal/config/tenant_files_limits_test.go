@@ -11,7 +11,7 @@ import (
 // limitsMain — основной файл с общими [limits] и своим арендатором: на нём
 // видно, что собственный лимит арендатора файла никому больше не достаётся.
 const limitsMain = tenantsMain + "[limits]\nmax_payload = 4096\nmessage_ttl = \"2h\"\n" + "[[tenant]]\nid = \"main\"\nkey = \"" +
-	key32 + "\"\nhosts = [\"main.example\"]\n"
+	key32 + "\"\nhosts = [\"main.example\"]\npublish_auth = \"network\"\n"
 
 // Лимиты арендатора файла наследуются по тем же правилам (FR-44): итоговые
 // общие [limits] и поверх — его собственные ключи. Собственные ключи каждого
@@ -63,9 +63,10 @@ func TestTenantFileLimitViolationsNameTheFile(t *testing.T) {
 func TestTenantFileKeepsEveryValueForm(t *testing.T) {
 	mainTenant := portal("main") + "[tenant.limits]\nmax_messages_per_request = 9\n"
 	fileA := "[[tenant]]\nid = 'portal-a'\nkey = \"" + key32 + "\"\nname = '''Портал\n\"А\"'''\nhosts = []\n" +
-		"limits = { max_payload = 0x400, message_ttl = '1h' }\n"
+		"publish_auth = 'network'\nlimits = { max_payload = 0x400, message_ttl = '1h' }\n"
 	fileB := "[[tenant]]\nid = \"portal-b\"\nkey = '''" + key32 + "'''\nenabled = false\n" +
-		"client_id = \"c\\\\d\\t\"\nhosts = ['b.example']\n[tenant.limits]\nrate_limit_sub_rps = 0o17\n"
+		"client_id = \"c\\\\d\\t\"\nhosts = ['b.example']\npublish_auth = \"\"\"network\"\"\"\n" +
+		"[tenant.limits]\nrate_limit_sub_rps = 0o17\n"
 	want, _, err := Parse([]byte(valueForms+mainTenant+fileA+fileB), noEnv)
 	require.NoErrorf(t, err, "формы значений одним файлом разбираются: %v", err)
 	fsys := layout(

@@ -48,15 +48,19 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 	m.TenantRejected(4036)
 	m.ProtocolV5Rejected()
 	m.TargetRejected()
+	m.TenantPrefixUnknown()
 	m.RequestUnparsable(UnparsableConnect)
 	m.WebSocketFailed("upgrade")
 	m.PublicationRefused("portal-a", 4016)
+	m.PublishAuthRefused("portal-a", "wrong_password")
 	m.ClientInputRejected(InputCursor)
 	m.ConnectionEvicted()
 	m.PongSkipped()
 	m.ConnectionRefused(LimitAddr)
 	m.RateLimited("sub")
 	m.ConfigReloaded(ReloadRefused)
+	m.TLSReloaded(ReloadRefused)
+	m.TLSCertNotAfter("0.0.0.0:443", time.Unix(1800000000, 0))
 	m.HTTPServerFailed(ServerErrorTLSHandshake)
 
 	body := scrape(t, m)
@@ -85,10 +89,12 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 		`bsetup_push_tenant_rejected_total{code="4036"} 1`,
 		`bsetup_push_protocol_v5_rejected_total 1`,
 		`bsetup_push_request_target_rejected_total 1`,
+		`bsetup_push_tenant_prefix_unknown_total 1`,
 		`bsetup_push_request_unparsable_total{reason="connect"} 1`,
 		`bsetup_push_request_unparsable_total{reason="method"} 0`,
 		`bsetup_push_websocket_errors_total{op="upgrade"} 1`,
 		`bsetup_push_publish_rejected_total{code="4016",tenant="portal-a"} 1`,
+		`bsetup_push_publish_auth_refused_total{reason="wrong_password",tenant="portal-a"} 1`,
 		`bsetup_push_client_input_rejected_total{reason="cursor"} 1`,
 		`bsetup_push_client_input_rejected_total{reason="text_frame"} 0`,
 		`bsetup_push_connections_evicted_total 1`,
@@ -101,6 +107,9 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 		`bsetup_push_http_server_errors_total{kind="panic"} 0`,
 		`bsetup_push_config_reloads_total{result="refused"} 1`,
 		`bsetup_push_config_reloads_total{result="applied"} 0`,
+		`bsetup_push_tls_reloads_total{result="refused"} 1`,
+		`bsetup_push_tls_reloads_total{result="applied"} 0`,
+		`bsetup_push_tls_cert_not_after_seconds{listener="0.0.0.0:443"} 1.8e+09`,
 	} {
 		assert.Containsf(t, body, want, "выдача /metrics обязана содержать серию %q, получено:\n%s", want, body)
 	}
@@ -119,6 +128,7 @@ func TestMetricsDeclareKnownLabelsBeforeFirstEvent(t *testing.T) {
 		`bsetup_push_bus_disconnect_total 0`,
 		`bsetup_push_protocol_v5_rejected_total 0`,
 		`bsetup_push_request_target_rejected_total 0`,
+		`bsetup_push_tenant_prefix_unknown_total 0`,
 		`bsetup_push_request_unparsable_total{reason="method"} 0`,
 		`bsetup_push_request_unparsable_total{reason="target"} 0`,
 		`bsetup_push_request_unparsable_total{reason="connect"} 0`,
@@ -143,6 +153,8 @@ func TestMetricsDeclareKnownLabelsBeforeFirstEvent(t *testing.T) {
 		`bsetup_push_http_server_errors_total{kind="other"} 0`,
 		`bsetup_push_config_reloads_total{result="applied"} 0`,
 		`bsetup_push_config_reloads_total{result="refused"} 0`,
+		`bsetup_push_tls_reloads_total{result="applied"} 0`,
+		`bsetup_push_tls_reloads_total{result="refused"} 0`,
 	} {
 		assert.Containsf(t, body, want, "серия %q обязана существовать до первого события, получено:\n%s", want, body)
 	}

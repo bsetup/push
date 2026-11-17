@@ -23,10 +23,30 @@ func Load(file string) (Config, []string, error) {
 }
 
 // LoadEnv — Load с окружением getenv и его перечнем environ вместо окружения
-// процесса. Им serve перечитывает конфигурацию по SIGHUP: окружение
-// работающего процесса снаружи не меняется, и свежее приходит снимком от
-// подкоманды reload (FR-57, ADR-0070).
+// процесса: окружение работающего процесса снаружи не меняется, и свежее
+// приходит снимком от подкоманды reload (FR-57, ADR-0070).
 func LoadEnv(file string, getenv func(string) (string, bool), environ []string) (Config, []string, error) {
+	return loadDisk(file, getenv, environ, checkPairs)
+}
+
+// ReloadEnv — LoadEnv, которым serve перечитывает конфигурацию по SIGHUP:
+// правила те же, кроме загрузки пар TLS слушателей. Пару перечитывает сам
+// слушатель по пути, с которым процесс запущен, и со своим итогом (FR-63,
+// ADR-0077): битая пара — не отказ арендаторам, а путь пары меняет только
+// перезапуск. Половина пары — по-прежнему отказ: это правка файла
+// конфигурации, а не содержимое пары. Подкоманды config и reload и старт
+// serve пару загружают (Load): битую пару reload отвергает до сигнала.
+func ReloadEnv(file string, getenv func(string) (string, bool), environ []string) (Config, []string, error) {
+	return loadDisk(file, getenv, environ, leavePairs)
+}
+
+// loadDisk — загрузка файла file с диска с проверкой пар TLS pairs.
+func loadDisk(
+	file string,
+	getenv func(string) (string, bool),
+	environ []string,
+	pairs pairCheck,
+) (Config, []string, error) {
 	abs, err := filepath.Abs(file)
 	if err != nil {
 		return Config{}, nil, fmt.Errorf("чтение конфигурации: %w", err)
@@ -34,7 +54,7 @@ func LoadEnv(file string, getenv func(string) (string, bool), environ []string) 
 	// Путь приходит из флага -config, то есть от оператора, запускающего
 	// демон, а фрагменты называет его же файл: прочитать их — это и есть
 	// назначение функции, ограничивать выбор каталога здесь нечем и незачем.
-	disk := loader{fsys: os.DirFS("/"), prefix: "/"}
+	disk := loader{fsys: os.DirFS("/"), prefix: "/", pairs: pairs}
 	return disk.load(strings.TrimPrefix(filepath.ToSlash(abs), "/"), getenv, environ)
 }
 
@@ -60,10 +80,12 @@ func LoadFS(fsys fs.FS, name string, getenv func(string) (string, bool), environ
 func (c Config) Files() []string { return slices.Clone(c.files) }
 
 // loader читает файлы одной конфигурации из fsys. prefix приписывается к пути
-// fsys в сообщениях: у Load это «/», и путь в сообщении — настоящий.
+// fsys в сообщениях: у Load это «/», и путь в сообщении — настоящий. pairs —
+// загружать ли пары TLS слушателей; нулевое значение — загружать.
 type loader struct {
 	fsys   fs.FS
 	prefix string
+	pairs  pairCheck
 }
 
 // merged — конфигурация, слитая из файлов, до окружения и валидации.
@@ -87,7 +109,7 @@ func (l loader) load(name string, getenv func(string) (string, bool), environ []
 	if err != nil {
 		return Config{}, read.warnings, err
 	}
-	cfg, more, err := assemble(read.src, getenv, read.origins, l.fsys)
+	cfg, more, err := assemble(read.src, getenv, read.origins, l.fsys, l.pairs)
 	warnings := slices.Concat(read.warnings, more)
 	var broken *unassembled
 	if !errors.As(err, &broken) {

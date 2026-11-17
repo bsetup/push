@@ -50,9 +50,11 @@ type Metrics struct {
 	tenantReject      *prometheus.CounterVec
 	protocolV5        prometheus.Counter
 	targetReject      prometheus.Counter
+	prefixUnknown     prometheus.Counter
 	unparsable        *prometheus.CounterVec
 	websocketErrs     *prometheus.CounterVec
 	pubRefused        *prometheus.CounterVec
+	pubAuthRefused    *prometheus.CounterVec
 	inputReject       *prometheus.CounterVec
 	evicted           prometheus.Counter
 	pongSkipped       prometheus.Counter
@@ -60,6 +62,8 @@ type Metrics struct {
 	rateLimited       *prometheus.CounterVec
 	serverErrors      *prometheus.CounterVec
 	configReloads     *prometheus.CounterVec
+	tlsReloads        *prometheus.CounterVec
+	tlsNotAfter       *prometheus.GaugeVec
 }
 
 // NewMetrics собирает реестр процесса. Реестр собственный, а не
@@ -131,6 +135,10 @@ func NewMetrics() *Metrics {
 			Name: "bsetup_push_request_target_rejected_total",
 			Help: "Запросы, отвергнутые за неканонический request-target (ADR-0033).",
 		}),
+		prefixUnknown: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "bsetup_push_tenant_prefix_unknown_total",
+			Help: "Запросы с префиксом пути, похожим на id арендатора, которого нет, при остатке-маршруте: 404 (ADR-0078).",
+		}),
 		unparsable: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "bsetup_push_request_unparsable_total",
 			Help: "Запросы, которых не разобрал бы разборщик HTTP Node: метод, request-target, CONNECT.",
@@ -143,6 +151,11 @@ func NewMetrics() *Metrics {
 			Name: "bsetup_push_publish_rejected_total",
 			Help: "Публикации доверенного маршрута pub, отвергнутые прикладным кодом, по арендатору и коду.",
 		}, []string{"tenant", "code"}),
+		pubAuthRefused: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "bsetup_push_publish_auth_refused_total",
+			Help: "Публикации маршрута pub, не доказавшие права публиковать в найденного арендатора (4026), " +
+				"по арендатору и причине (ADR-0075).",
+		}, []string{"tenant", "reason"}),
 		inputReject: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "bsetup_push_client_input_rejected_total",
 			Help: "Вход клиента, отвергнутый с прореженной записью в журнале, по причине.",
@@ -168,13 +181,16 @@ func NewMetrics() *Metrics {
 			Help: "Записи журнала ошибок HTTP-сервера net/http по виду: TLS-рукопожатие, паника обработчика, приём соединения, прочие.",
 		}, []string{"kind"}),
 		configReloads: newConfigReloads(),
+		tlsReloads:    newTLSReloads(),
+		tlsNotAfter:   newTLSNotAfter(),
 	}
 
 	m.registry.MustRegister(
 		m.connections, m.published, m.untrustedOverflow, m.publishQueue, m.busQueue, m.catchUpTrim, m.delivered, m.storeOp,
 		m.overflow, m.busBreaks, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
-		m.targetReject, m.unparsable, m.websocketErrs, m.pubRefused, m.inputReject, m.evicted, m.pongSkipped,
-		m.connRefused, m.rateLimited, m.serverErrors, m.configReloads,
+		m.targetReject, m.prefixUnknown, m.unparsable, m.websocketErrs, m.pubRefused, m.pubAuthRefused, m.inputReject,
+		m.evicted, m.pongSkipped, m.connRefused, m.rateLimited, m.serverErrors, m.configReloads, m.tlsReloads,
+		m.tlsNotAfter,
 		// Горутины, память и файловые дескрипторы процесса. Свой реестр их не
 		// отдаёт, пока коллекторы не заведены явно, а держателю десяти тысяч
 		// соединений (NFR-23) они нужнее прикладных счётчиков.
@@ -207,6 +223,7 @@ func (m *Metrics) declareKnownLabels() {
 	m.busBreaks.Add(0)
 	m.protocolV5.Add(0)
 	m.targetReject.Add(0)
+	m.prefixUnknown.Add(0)
 	for _, reason := range []string{UnparsableMethod, UnparsableTarget, UnparsableConnect} {
 		m.unparsable.WithLabelValues(reason)
 	}
@@ -228,6 +245,7 @@ func (m *Metrics) declareKnownLabels() {
 	}
 	for _, result := range []string{ReloadApplied, ReloadRefused} {
 		m.configReloads.WithLabelValues(result)
+		m.tlsReloads.WithLabelValues(result)
 	}
 }
 

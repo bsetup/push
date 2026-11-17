@@ -39,11 +39,29 @@ const (
 	statusOpeningPorts   = "открытие хранилища, шины и присутствия"
 	statusLoadingTenants = "загрузка арендаторов"
 	statusReloading      = "перечитывание конфигурации"
-	statusReloadRefused  = "перечитывание конфигурации отвергнуто, действуют прежние арендаторы; причина — в журнале"
+	statusTenantsRefused = "перечитывание конфигурации отвергнуто, действуют прежние арендаторы"
+	statusPairsRefused   = "пара TLS не перечитана, действует прежняя"
+	statusSeeJournal     = "причина — в журнале"
 
 	// stoppingState — уведомление об остановке: после него прочие не шлются.
 	stoppingState = "STOPPING=1\nSTATUS=остановка"
 )
+
+// status — строка Status после SIGHUP: что не перечитано — арендаторы, пары
+// TLS или то и другое; пусто — отвергнутого нет.
+func (o hangupOutcome) status() string {
+	var refused []string
+	if !o.tenantsApplied {
+		refused = append(refused, statusTenantsRefused)
+	}
+	if o.pairsRefused {
+		refused = append(refused, statusPairsRefused)
+	}
+	if len(refused) == 0 {
+		return ""
+	}
+	return strings.Join(append(refused, statusSeeJournal), "; ")
+}
 
 // notifier — клиент sd_notify процесса. nil и notifier без сокета ничего не
 // шлют: так их получают тесты и всё, что запущено не под systemd.

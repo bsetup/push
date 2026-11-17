@@ -215,3 +215,23 @@ func metricsBody(address string) string {
 	body, _ := io.ReadAll(resp.Body)
 	return string(body)
 }
+
+// Битую пару TLS reload отвергает до сигнала, как config: хук certbot видит
+// отказ кодом systemctl reload, а работающий процесс сигнала не получает и
+// продолжает с прежней парой (ADR-0077).
+func TestReloadCommandRefusesBrokenPairWithoutSignalling(t *testing.T) {
+	dir := unitEnvironment(t, "4242")
+	cert, key := tlsFiles(t)
+	path := writeConfig(t, oneTenant+"[store]\ndriver = \"memory\"\n[[listener]]\naddress = \"127.0.0.1:0\"\n"+
+		"routes = [\"sub\"]\n[listener.tls]\ncert_file = \""+cert+"\"\nkey_file = \""+key+"\"\n")
+	require.NoError(t, os.WriteFile(cert, []byte("не PEM"), 0o600))
+	spy := &killSpy{}
+	var out, errOut bytes.Buffer
+
+	code := reloadWith([]string{"-config", path}, &out, &errOut, spy.kill)
+
+	require.Equalf(t, exitFail, code, "битая пара обязана отвергаться, stderr: %q", errOut.String())
+	assert.Emptyf(t, spy.calls, "отказ проверки сигнала не посылает")
+	assert.NoFileExistsf(t, filepath.Join(dir, "reload.json"), "отказ проверки окружения не передаёт")
+	assert.Containsf(t, errOut.String(), "listener[0].tls", "отказ называет слушателя: %q", errOut.String())
+}

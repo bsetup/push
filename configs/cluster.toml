@@ -77,6 +77,11 @@ algo = "sha256"
 hosts = ["portal-a.example.com"]
 client_id = ""
 enabled = true
+# Способ защиты публикации: при двух и более арендаторах объявляется у каждого
+# (FR-62). network — публикацию защищает сеть: внутренний слушатель закрыт
+# файрволом. Порталам, которые друг другу не доверяют, — basic: портал
+# публикует с логином id и паролем из publish_secret_file (ADR-0075).
+publish_auth = "network"
 
 [tenant.limits]
 max_conn_per_channel = 200
@@ -89,6 +94,7 @@ algo = "sha1"
 hosts = ["portal-b.example.com"]
 client_id = "portal-b"
 enabled = true
+publish_auth = "network"
 
 [store]
 driver = "postgres"

@@ -16,11 +16,13 @@ max_payload = 4096
 [[tenant]]
 id = "a"
 key = "k1"
+publish_auth = "network"
 [tenant.limits]
 max_payload = 1024
 [[tenant]]
 id = "b"
 key = "k2"
+publish_auth = "network"
 `
 
 // Общий лимит из окружения доходит до арендатора, который этот ключ не задал,

@@ -16,10 +16,10 @@ import (
 func TestAllReturnsEveryTenantOfEverySource(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"},
 		NewConfigSource([]config.Tenant{
-			{ID: "из-конфига", Key: "key-a", Enabled: true},
-			{ID: "без-признаков", Key: "key-b", Enabled: true},
+			{ID: "из-конфига", Key: "key-a", Enabled: true, PublishAuth: network},
+			{ID: "без-признаков", Key: "key-b", Enabled: true, PublishAuth: network},
 		}),
-		staticSource{{ID: "из-базы", Key: "key-c", Enabled: true}},
+		staticSource{{ID: "из-базы", Key: "key-c", Enabled: true, PublishAuth: network}},
 	)
 	require.NoErrorf(t, r.Reload(t.Context()), "загрузка валидного списка обязана проходить")
 
@@ -38,8 +38,8 @@ func TestAllReturnsEveryTenantOfEverySource(t *testing.T) {
 // снятым признаком включённости.
 func TestAllKeepsDisabledTenant(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
-		{ID: "живой", Key: "key-a", Enabled: true},
-		{ID: "выключенный", Key: "key-b", Enabled: false},
+		{ID: "живой", Key: "key-a", Enabled: true, PublishAuth: network},
+		{ID: "выключенный", Key: "key-b", Enabled: false, PublishAuth: network},
 	}))
 	require.NoErrorf(t, r.Reload(t.Context()), "загрузка валидного списка обязана проходить")
 

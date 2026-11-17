@@ -252,10 +252,14 @@ address = "127.0.0.1:0"
 // продолжает работать, а штатный SIGTERM после этого завершает его кодом 0.
 // Без перехвата действие SIGHUP по умолчанию — смерть без мягкой остановки.
 func TestSighupReloadsTenantsInServe(t *testing.T) {
-	root := writeTree(t, "config.toml", reloadServeMain, "tenants.d/default.toml", oneTenant)
+	// Способ защиты публикации — у обоих: второй портал без него — отказ
+	// перечитывания (FR-62).
+	root := writeTree(t, "config.toml", reloadServeMain,
+		"tenants.d/default.toml", oneTenant+"publish_auth = \"network\"\n")
 	p := startServe(t, filepath.Join(root, "config.toml"), "RUNTIME_DIRECTORY="+t.TempDir())
 	require.NoErrorf(t, os.WriteFile(filepath.Join(root, "tenants.d", "portal-b.toml"),
-		[]byte("[[tenant]]\nid = \"portal-b\"\nkey = \"k\"\n"), 0o600), "новый файл арендаторов записывается")
+		[]byte("[[tenant]]\nid = \"portal-b\"\nkey = \"k\"\npublish_auth = \"network\"\n"), 0o600),
+		"новый файл арендаторов записывается")
 
 	p.signal(t, syscall.SIGHUP)
 
@@ -274,4 +278,30 @@ func TestSighupReloadsTenantsInServe(t *testing.T) {
 	p.signal(t, syscall.SIGTERM)
 	p.waitExit(t, 10*time.Second, "SIGTERM после SIGHUP")
 	assert.NoErrorf(t, p.err, "штатная остановка после SIGHUP — код 0, вывод: %s", p.out.String())
+}
+
+// kill -HUP serve перечитывает пару TLS отдельно от арендаторов (FR-63,
+// ADR-0077): битая пара — свой отказ, а арендатор нового файла применяется.
+// Перечитывание, проверяющее пару вместе с набором, отвергло бы его целиком.
+func TestSighupInServeKeepsBrokenPairAndAppliesTenants(t *testing.T) {
+	cert, key := tlsFiles(t)
+	main := strings.Replace(reloadServeMain, "routes = [\"sub\"]\n",
+		"routes = [\"sub\"]\n[listener.tls]\ncert_file = \""+cert+"\"\nkey_file = \""+key+"\"\n", 1)
+	root := writeTree(t, "config.toml", main, "tenants.d/default.toml", oneTenant+"publish_auth = \"network\"\n")
+	p := startServe(t, filepath.Join(root, "config.toml"), "RUNTIME_DIRECTORY="+t.TempDir())
+	require.NoError(t, os.WriteFile(cert, []byte("не PEM"), 0o600))
+	require.NoErrorf(t, os.WriteFile(filepath.Join(root, "tenants.d", "portal-b.toml"),
+		[]byte("[[tenant]]\nid = \"portal-b\"\nkey = \"k\"\npublish_auth = \"network\"\n"), 0o600),
+		"новый файл арендаторов записывается")
+
+	p.signal(t, syscall.SIGHUP)
+
+	p.eventually(t, func() bool {
+		return strings.Contains(p.out.String(), "конфигурация перечитана") ||
+			strings.Contains(p.out.String(), "перечитывание конфигурации отвергнуто")
+	}, 5*time.Second, "SIGHUP обязан закончиться записью об итоге")
+	assert.Equalf(t, []any{"portal-b"}, p.field(t, "конфигурация перечитана", "added"),
+		"битая пара не отвергает арендаторов, вывод: %s", p.out.String())
+	assert.Equalf(t, cert, p.record(t, "пара TLS не перечитана: действует прежняя", "cert_file"),
+		"отказ пары — своя запись, вывод: %s", p.out.String())
 }

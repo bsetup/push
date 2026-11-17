@@ -6,6 +6,7 @@ package packaging
 
 import (
 	"bufio"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -65,10 +66,17 @@ func readUnit(t *testing.T) unit {
 	f, err := os.Open(unitFilePath)
 	require.NoErrorf(t, err, "юнит systemd обязан лежать в %s — его ставит DEB-пакет", unitFilePath)
 	t.Cleanup(func() { _ = f.Close() })
+	return parseUnit(t, f)
+}
+
+// parseUnit разбирает текст юнита или дроп-ина: секции, пары ключ=значение,
+// комментарии пропускаются.
+func parseUnit(t *testing.T, r io.Reader) unit {
+	t.Helper()
 
 	parsed := unit{}
 	section := ""
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		switch {

@@ -59,19 +59,22 @@ func TestConfigPrintsFilesRead(t *testing.T) {
 }
 
 // FR-49: строка арендатора называет файл, который его объявил, а у арендатора
-// с key_file — ещё и путь файла ключа; выключенный помечен. Ключа нет ни в
-// одной строке вывода — ни записанного в key, ни прочитанного из файла
-// (NFR-22).
+// с key_file — ещё и путь файла ключа; затем способ защиты публикации
+// (ADR-0075); выключенный помечен. Ключа нет ни в одной строке вывода — ни
+// записанного в key, ни прочитанного из файла (NFR-22).
 func TestConfigPrintsTenantOrigins(t *testing.T) {
 	isolateEnvironment(t)
 	keyFile := filepath.Join(t.TempDir(), "portal-b")
 	require.NoErrorf(t, os.WriteFile(keyFile, []byte("секрет-из-файла-портала-б\n"), 0o600), "файл ключа")
 	root := writeTree(t,
 		"config.toml", includeBoth+
-			"[[tenant]]\nid = \"portal-a\"\nkey = \"секрет-основного-файла\"\nhosts = [\"a.example.com\"]\n",
+			"[[tenant]]\nid = \"portal-a\"\nkey = \"секрет-основного-файла\"\nhosts = [\"a.example.com\"]\n"+
+			"publish_auth = \"network\"\n",
 		"tenants.d/portals.toml",
 		"[[tenant]]\nid = \"portal-b\"\nkey_file = \""+filepath.ToSlash(keyFile)+"\"\nhosts = [\"b.example.com\"]\n"+
-			"[[tenant]]\nid = \"portal-c\"\nkey = \"секрет-выключенного\"\nhosts = [\"c.example.com\"]\nenabled = false\n",
+			"publish_auth = \"network\"\n"+
+			"[[tenant]]\nid = \"portal-c\"\nkey = \"секрет-выключенного\"\nhosts = [\"c.example.com\"]\nenabled = false\n"+
+			"publish_auth = \"network\"\n",
 	)
 	var out, errOut bytes.Buffer
 
@@ -80,14 +83,61 @@ func TestConfigPrintsTenantOrigins(t *testing.T) {
 	require.Zerof(t, code, "config обязан проходить, stderr: %q", errOut.String())
 	portals := filepath.Join(root, "tenants.d", "portals.toml")
 	want := "арендаторы: config\n" +
-		"арендатор portal-a: " + filepath.Join(root, "config.toml") + "\n" +
-		"арендатор portal-b: " + portals + ", ключ из файла " + keyFile + "\n" +
-		"арендатор portal-c: " + portals + ", выключен\n" +
+		"арендатор portal-a: " + filepath.Join(root, "config.toml") + ", публикация network\n" +
+		"арендатор portal-b: " + portals + ", ключ из файла " + keyFile + ", публикация network\n" +
+		"арендатор portal-c: " + portals + ", публикация network, выключен\n" +
 		"listener[0]: "
 	assert.Containsf(t, out.String(), want,
 		"арендаторы обязаны печататься с файлом, после источника и до слушателей: %q", out.String())
 	assert.NotContainsf(t, out.String()+errOut.String(), "секрет-",
 		"ключ подписи не должен появляться в выводе (NFR-22), stdout: %q, stderr: %q", out.String(), errOut.String())
+}
+
+// FR-49: способ защиты публикации печатается итоговым — у единственного
+// арендатора без поля это network, — а у basic-арендатора с файлом секрета —
+// и путь файла; самого секрета в выводе нет (NFR-22). Арендатор без способа —
+// облачного режима — строки о публикации не получает: публикацию там
+// проверяет подпись (ADR-0076).
+func TestConfigPrintsPublishAuthAndSecretFile(t *testing.T) {
+	isolateEnvironment(t)
+	root := writeTree(t, "config.toml", includeBoth, "tenants.d/default.toml", oneTenant)
+	var out, errOut bytes.Buffer
+
+	code := run([]string{"config", "-config", filepath.Join(root, "config.toml")}, &out, &errOut)
+
+	require.Zerof(t, code, "config обязан проходить, stderr: %q", errOut.String())
+	assert.Containsf(t, out.String(), "арендатор default: "+filepath.Join(root, "tenants.d", "default.toml")+
+		", публикация network\n", "единственный арендатор без поля — network: %q", out.String())
+
+	const secret = "publish-secret-of-portal-b.0123456789"
+	secretFile := filepath.Join(t.TempDir(), "portal-b")
+	require.NoErrorf(t, os.WriteFile(secretFile, []byte(secret+"\n"), 0o600), "файл секрета")
+	root = writeTree(t, "config.toml", includeBoth, "tenants.d/portal-b.toml",
+		"[[tenant]]\nid = \"portal-b\"\nkey = \"k\"\npublish_auth = \"basic\"\n"+
+			"publish_secret_file = \""+filepath.ToSlash(secretFile)+"\"\n")
+	out.Reset()
+	errOut.Reset()
+
+	code = run([]string{"config", "-config", filepath.Join(root, "config.toml")}, &out, &errOut)
+
+	require.Zerof(t, code, "config с basic-арендатором обязан проходить, stderr: %q", errOut.String())
+	assert.Containsf(t, out.String(), "арендатор portal-b: "+filepath.Join(root, "tenants.d", "portal-b.toml")+
+		", публикация basic, секрет из файла "+secretFile+"\n", "строка basic-арендатора: %q", out.String())
+	assert.NotContainsf(t, out.String()+errOut.String(), secret,
+		"секрет публикации не должен появляться в выводе (NFR-22), stdout: %q", out.String())
+
+	root = writeTree(t, "config.toml", includeBoth+"[server]\ncloud_mode = true\n", "tenants.d/portal-c.toml",
+		"[[tenant]]\nid = \"portal-c\"\nkey = \"cloud-key-of-portal-c.0123456789abcdef\"\n"+
+			"client_id = \"6f1ed002ab5595859014ebf0951522d9\"\n")
+	out.Reset()
+	errOut.Reset()
+
+	code = run([]string{"config", "-config", filepath.Join(root, "config.toml")}, &out, &errOut)
+
+	require.Zerof(t, code, "config облачного режима обязан проходить, stderr: %q", errOut.String())
+	assert.Containsf(t, out.String(), "арендатор portal-c: "+filepath.Join(root, "tenants.d", "portal-c.toml")+"\n",
+		"строка облачного арендатора — без способа публикации: %q", out.String())
+	assert.NotContainsf(t, out.String(), "cloud-key-of-portal-c", "ключ подписи не появляется в выводе (NFR-22)")
 }
 
 // При tenants.source = "sql" арендаторов даёт только таблица: [[tenant]]

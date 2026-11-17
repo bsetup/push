@@ -1,8 +1,9 @@
 // Package tenant — модель арендатора и разрешение арендатора запроса
 // (ADR-0012): один процесс обслуживает несколько порталов, арендатор
-// определяется по clientId из query, иначе по заголовку Host, иначе —
-// единственный (FR-41, FR-42). Ключ проверки подписи скрыт за интерфейсом
-// KeyResolver (NFR-11).
+// определяется по префиксу пути /<id>/, логину Basic публикации, clientId из
+// query, заголовку Host, иначе — единственный (FR-41, FR-42, ADR-0075,
+// ADR-0078). Ключ проверки подписи скрыт за интерфейсом KeyResolver (NFR-11),
+// право публиковать проверяет AuthorizePublisher (ADR-0075).
 package tenant
 
 import (
@@ -15,8 +16,9 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// ErrUnknownTenant — предъявленный clientId или Host не принадлежит ни одному
-// включённому арендатору. Протокольный код — 4036 («Wrong Client Id.»);
+// ErrUnknownTenant — предъявленный признак — префикс пути, логин Basic,
+// clientId или Host — не принадлежит ни одному включённому арендатору или
+// признаки называют разных. Протокольный код — 4036 («Wrong Client Id.»);
 // отображение живёт одной таблицей в internal/protocol (protocol.CodeOf).
 var ErrUnknownTenant = errors.New("арендатор не найден")
 
@@ -25,13 +27,14 @@ var ErrUnknownTenant = errors.New("арендатор не найден")
 // 4025 («Client Id is required.»).
 var ErrTenantRequired = errors.New("арендатора не определить: нужен clientId")
 
-// Secret — ключ подписи. Тип существует ради NFR-22: во всех текстовых
-// представлениях значение скрыто, настоящие байты отдаёт только Bytes.
+// Secret — секрет арендатора: ключ подписи или секрет публикации. Тип
+// существует ради NFR-22: во всех текстовых представлениях значение скрыто,
+// настоящие байты отдаёт только Bytes.
 type Secret string
 
 const redacted = "[скрыто]"
 
-// Bytes — байты строки ключа как есть, без hex-декодирования (FR-04).
+// Bytes — байты строки секрета как есть, без hex-декодирования (FR-04).
 func (s Secret) Bytes() []byte { return []byte(s) }
 
 func (s Secret) Empty() bool { return s == "" }
@@ -62,7 +65,21 @@ type Tenant struct {
 	Enabled  bool
 	Limits   config.Limits
 
+	// PublishAuth — способ защиты публикации обычного режима: network или
+	// basic (ADR-0075). Источник отдаёт его как объявлен, пустым — если не
+	// объявлен; реестр подставляет network единственному арендатору без поля.
+	// В облачном режиме пуст: публикацию проверяет подпись (ADR-0076).
+	PublishAuth string
+	// PublishSecret — секрет публикации basic-арендатора: пароль Basic.
+	PublishSecret Secret
+
 	verifier *channel.Verifier
+
+	// publisher — проверяющий подписи публикации облачного арендатора
+	// (ADR-0076, п. 6): ключ и алгоритм арендатора без диагностического
+	// ключа — security.test_key подпись публикации не проходит. Задан только
+	// в облачном режиме: обычному арендатору публикацию защищает PublishAuth.
+	publisher *channel.Verifier
 }
 
 // Verifier — проверяющий подписи этого арендатора; создаётся реестром при
@@ -78,6 +95,9 @@ type Source interface {
 
 // KeyResolver — разрешение арендатора запроса и, через него, ключа проверки
 // подписи (NFR-11): источник ключа — конфиг или БД — скрыт за этой границей.
+// Known отвечает маршрутизатору, называет ли сегмент пути арендатора, —
+// включённого или отключённого (ADR-0078).
 type KeyResolver interface {
-	Resolve(ctx context.Context, clientID, host string) (*Tenant, error)
+	Resolve(ctx context.Context, sel Selector) (*Tenant, error)
+	Known(id string) bool
 }

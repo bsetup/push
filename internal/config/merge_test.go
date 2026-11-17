@@ -123,12 +123,15 @@ func FuzzLoadFSAgreesWithParse(f *testing.F) {
 		if errors.Is(wantErr, errIncludeWithoutFiles) || errors.Is(wantErr, errTenantsIncludeWithoutFiles) {
 			return // include и tenants.include читает только загрузка: сравнивать не с чем
 		}
-		// key_file тоже читает только загрузка: Parse его отвергает всегда, а
-		// загрузка принимает, если файл найдётся в fsys, — здесь это сам
-		// основной файл. Отказ Parse о key_file — строка списка валидатора, а не
-		// обёрнутая ошибка, поэтому он узнаётся по тексту.
-		if wantErr != nil && strings.Contains(wantErr.Error(), errKeyFileWithoutFiles.Error()) {
-			return
+		// key_file и publish_secret_file тоже читает только загрузка: Parse их
+		// отвергает всегда, а загрузка принимает, если файл найдётся в fsys, —
+		// здесь это сам основной файл. Отказ Parse о файле секрета — строка
+		// списка валидатора, а не обёрнутая ошибка, поэтому он узнаётся по
+		// тексту.
+		for _, kind := range secretKinds {
+			if wantErr != nil && strings.Contains(wantErr.Error(), kind.errWithoutFiles().Error()) {
+				return
+			}
 		}
 		got, _, gotErr := LoadFS(fstest.MapFS{mainFile: {Data: []byte(src)}}, mainFile, presetEnv(), nil)
 		if (wantErr == nil) != (gotErr == nil) {

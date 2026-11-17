@@ -23,7 +23,7 @@ func runPHP(o options) int {
 	for i := range chans {
 		chans[i] = fmt.Sprintf("%032x", rand.Uint64()) //nolint:gosec // G404: канал проверки, не секрет
 		subs[i] = &client{
-			name: fmt.Sprintf("ws%d", i), ws: true, base: o.portal, channel: signed(o.key, chans[i]),
+			name: fmt.Sprintf("ws%d", i), ws: true, base: o.subscriberBases()[0], channel: o.signed(chans[i]), o: o,
 			log: newClientLog(), http: httpClient(), stopped: make(chan struct{}),
 		}
 		go subs[i].run(stop)

@@ -11,11 +11,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// tenantPair — два арендатора в порядке файла; id подставляет тест.
+// tenantPair — два арендатора в порядке файла, со способом защиты публикации
+// у каждого (FR-62); id подставляет тест.
 func tenantPair(first, second string) []byte {
 	return []byte("[store]\ndsn = \"x.db\"\n" +
 		"[[tenant]]\nid = \"" + first + "\"\nkey = \"key-of-" + first + "\"\nhosts = [\"" + first + ".example\"]\n" +
-		"[[tenant]]\nid = \"" + second + "\"\nkey = \"key-of-" + second + "\"\nhosts = [\"" + second + ".example\"]\n")
+		"publish_auth = \"network\"\n" +
+		"[[tenant]]\nid = \"" + second + "\"\nkey = \"key-of-" + second + "\"\nhosts = [\"" + second + ".example\"]\n" +
+		"publish_auth = \"network\"\n")
 }
 
 // tenantByID — арендатор итоговой конфигурации по id.

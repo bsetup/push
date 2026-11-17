@@ -2,9 +2,11 @@ package packaging
 
 import (
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // unitSandbox — песочница юнита (без неё systemd-analyze security оценивал
@@ -13,7 +15,9 @@ import (
 // systemd — test/acceptance/deb-lifecycle.sh: сервис стартует, отвечает
 // /healthz, /readyz и /metrics, пишет базу SQLite.
 var unitSandbox = map[string]string{
-	// Привилегий нет и взять их неоткуда: порты > 1024, setuid-бинарей нет.
+	// Привилегий нет и взять их неоткуда: порты по умолчанию — от 1024,
+	// setuid-бинарей нет; порт ниже 1024 открывает дроп-ин администратора
+	// (NFR-36, TestPrivilegedPortsDropInGrantsOnlyBindService).
 	"NoNewPrivileges":       "yes",
 	"CapabilityBoundingSet": "",
 	"RestrictSUIDSGID":      "yes",
@@ -94,6 +98,34 @@ func TestUnitHasNoKeyWithoutATest(t *testing.T) {
 	}
 	sort.Strings(untested)
 	assert.Emptyf(t, untested, "ключи юнита без смыслового теста: %v", untested)
+}
+
+// privilegedPortsDropIn — первая строка блока дроп-ина CAP_NET_BIND_SERVICE в
+// docs/deployment.md §2.3: по ней блок находят этот тест и
+// test/acceptance/deb-lifecycle.sh, который его исполняет.
+const privilegedPortsDropIn = "# /etc/systemd/system/bsetup-pushd.service.d/privileged-ports.conf"
+
+// NFR-36: порт ниже 1024 — дроп-ином администратора, а не расширением юнита.
+// В юните права нет: CapabilityBoundingSet= пуст, AmbientCapabilities= не
+// задан, — а дроп-ин документа даёт ровно CAP_NET_BIND_SERVICE и ничего
+// больше: его копируют на машину как есть, и лишнее право ушло бы туда же.
+func TestPrivilegedPortsDropInGrantsOnlyBindService(t *testing.T) {
+	var block string
+	for _, b := range fencedBlocks(deploymentDoc(t)) {
+		if strings.HasPrefix(b, privilegedPortsDropIn+"\n") {
+			block = b
+		}
+	}
+	require.NotEmptyf(t, block, "в docs/deployment.md §2.3 нет блока дроп-ина «%s»", privilegedPortsDropIn)
+
+	assert.Equalf(t,
+		unit{"Service": {"AmbientCapabilities": {"CAP_NET_BIND_SERVICE"}, "CapabilityBoundingSet": {"CAP_NET_BIND_SERVICE"}}},
+		parseUnit(t, strings.NewReader(block)),
+		"дроп-ин даёт одно право — открыть порт ниже 1024 — и обе строки нужны: без ограничивающего набора "+
+			"пустой CapabilityBoundingSet= юнита не пустил бы и его")
+	u := readUnit(t)
+	assert.Equalf(t, []string{""}, u["Service"]["CapabilityBoundingSet"], "в юните пакета набор прав пуст")
+	assert.NotContainsf(t, u["Service"], "AmbientCapabilities", "юнит пакета права не даёт — его даёт дроп-ин")
 }
 
 func TestUnitIdentifiesItselfInTheJournal(t *testing.T) {

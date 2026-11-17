@@ -37,7 +37,7 @@ func startLoop(t *testing.T, running config.Config, set tenantSet,
 	t.Helper()
 	l := &loopUnderTest{hangups: make(chan os.Signal, 1), metrics: stats.NewMetrics(), out: &syncBuffer{},
 		done: make(chan struct{})}
-	r := newReloader(running, set, Reload{Load: load}, nil, l.metrics, slog.New(slog.NewJSONHandler(l.out, nil)))
+	r := newReloader(running, set, nil, Reload{Load: load}, nil, l.metrics, slog.New(slog.NewJSONHandler(l.out, nil)))
 	var ctx context.Context
 	ctx, l.cancel = context.WithCancel(t.Context())
 	go func() {
@@ -97,7 +97,7 @@ func (s *conflictSource) Load(context.Context) ([]tenant.Tenant, error) {
 	if s.conflict.Load() {
 		clientID = "client-b"
 	}
-	return []tenant.Tenant{{ID: "portal-db", Key: "k", ClientID: clientID, Enabled: true}}, nil
+	return []tenant.Tenant{{ID: "portal-db", Key: "k", ClientID: clientID, Enabled: true, PublishAuth: "network"}}, nil
 }
 
 // Набор, который реестр отверг (clientId арендатора файла занят строкой
@@ -171,7 +171,7 @@ func (s *panicSource) Load(context.Context) ([]tenant.Tenant, error) {
 	if s.panics.Load() {
 		panic("источник арендаторов споткнулся")
 	}
-	return []tenant.Tenant{{ID: "portal-db", Key: "k", Enabled: true}}, nil
+	return []tenant.Tenant{{ID: "portal-db", Key: "k", Enabled: true, PublishAuth: "network"}}, nil
 }
 
 // Паника посреди перезагрузки реестра — после того, как источнику положен

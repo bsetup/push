@@ -27,7 +27,7 @@ func TestConfigSourceCarriesTenantsVerbatim(t *testing.T) {
 			Enabled:  true,
 			Limits:   limits,
 		},
-		{ID: "portal-b", Key: "key-b", Enabled: false},
+		{ID: "portal-b", Key: "key-b", Enabled: false, PublishAuth: config.PublishAuthBasic, PublishSecret: secretA},
 	})
 
 	tenants, err := src.Load(t.Context())
@@ -44,9 +44,13 @@ func TestConfigSourceCarriesTenantsVerbatim(t *testing.T) {
 	assert.Truef(t, a.Enabled, "признак включённости переносится как есть")
 	assert.Equalf(t, limits, a.Limits, "лимиты переносятся как есть — наследование уже сделал config")
 
+	assert.Emptyf(t, a.PublishAuth, "необъявленный способ остаётся пустым — итоговый проставит реестр")
+
 	b := tenants[1]
 	assert.Falsef(t, b.Enabled, "выключенный арендатор остаётся выключенным")
 	assert.Emptyf(t, b.Algo, "не заданный алгоритм остаётся пустым — его дорешит реестр")
+	assert.Equalf(t, config.PublishAuthBasic, b.PublishAuth, "способ защиты публикации переносится как есть")
+	assert.Equalf(t, []byte(secretA), b.PublishSecret.Bytes(), "секрет публикации становится Secret байтами строки")
 }
 
 // Источник из БД без подключения обязан отвечать явной ошибкой, а не пустым
@@ -66,22 +70,22 @@ func TestSQLSourceWithoutDatabaseFailsLoudly(t *testing.T) {
 // прежний снимок, после — новый, без пересборки реестра и его источников.
 func TestConfigSourceReplaceIsSeenByNextReload(t *testing.T) {
 	src := NewConfigSource([]config.Tenant{
-		{ID: "a", Key: "key-a", ClientID: "client-a", Enabled: true},
-		{ID: "b", Key: "key-b", ClientID: "client-b", Enabled: true},
+		{ID: "a", Key: "key-a", ClientID: "client-a", Enabled: true, PublishAuth: network},
+		{ID: "b", Key: "key-b", ClientID: "client-b", Enabled: true, PublishAuth: network},
 	})
 	registry := NewRegistry(Default{Algo: "sha1"}, src)
 	require.NoErrorf(t, registry.Reload(t.Context()), "первая загрузка обязана проходить")
 	src.Replace([]config.Tenant{
-		{ID: "a", Key: "key-a", ClientID: "client-a", Enabled: true},
-		{ID: "c", Key: "key-c", ClientID: "client-c", Enabled: true},
+		{ID: "a", Key: "key-a", ClientID: "client-a", Enabled: true, PublishAuth: network},
+		{ID: "c", Key: "key-c", ClientID: "client-c", Enabled: true, PublishAuth: network},
 	})
 
 	require.NoErrorf(t, registry.Reload(t.Context()), "загрузка подменённого списка обязана проходить")
 
-	got, err := registry.Resolve(t.Context(), "client-c", "")
+	got, err := registry.Resolve(t.Context(), Selector{ClientID: "client-c"})
 	require.NoErrorf(t, err, "арендатор подменённого списка обязан резолвиться после Reload: %v", err)
 	assert.Equalf(t, "c", got.ID, "clientId подменённого списка ведёт к его арендатору")
-	_, err = registry.Resolve(t.Context(), "client-b", "")
+	_, err = registry.Resolve(t.Context(), Selector{ClientID: "client-b"})
 	assert.ErrorIsf(t, err, ErrUnknownTenant, "арендатор, которого нет в подменённом списке, обязан стать неизвестным")
 }
 

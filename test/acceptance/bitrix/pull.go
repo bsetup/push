@@ -16,10 +16,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"google.golang.org/protobuf/proto"
-
-	"bsetup-push/internal/protocol"
-	"bsetup-push/internal/protocol/pb"
 )
 
 // revision — REVISION клиента (client/src/consts.js:1), последний параметр URL.
@@ -29,41 +25,6 @@ const revision = "19"
 // (transport/longpolling.js:176).
 const expiresMagic = "Thu, 01 Jan 1973 11:11:01 GMT"
 
-// incoming — событие после кодека: mid и тело (text).
-type incoming struct {
-	mid  string
-	text string
-}
-
-// decode — LegacyCodec или ProtobufCodec клиента: события ответа или кадра.
-func decode(raw []byte, binary bool) ([]incoming, error) {
-	var out []incoming
-	if !binary {
-		frames, err := protocol.DecodeLegacy(string(raw))
-		if err != nil {
-			return nil, err
-		}
-		for _, f := range frames {
-			out = append(out, incoming{mid: f.MID.String(), text: f.Text})
-		}
-		return out, nil
-	}
-	var batch pb.ResponseBatch
-	if err := proto.Unmarshal(raw, &batch); err != nil {
-		return nil, err
-	}
-	for _, r := range batch.GetResponses() {
-		for _, m := range r.GetOutgoingMessages().GetMessages() {
-			id, err := protocol.MessageIDFromBytes(m.GetId())
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, incoming{mid: id.String(), text: m.GetBody()})
-		}
-	}
-	return out, nil
-}
-
 // client — Connector pull.js с одним транспортом: session.mid, повторы по
 // последним десяти mid, задержки переподключения.
 type client struct {
@@ -72,6 +33,7 @@ type client struct {
 	binary  bool
 	base    string // http(s)://хост[:порт] — путь добавляется по транспорту
 	channel string // CHANNEL_ID: приватный и общий, каждый с подписью, через «/»
+	o       options
 	log     *clientLog
 
 	http      *http.Client
@@ -83,15 +45,20 @@ type client struct {
 }
 
 // path — getConnectionPathByType (connector.js:409-463): CHANNEL_ID, binaryMode,
-// mid, revision — в этом порядке, encodeURIComponent каждого значения.
+// clientId облачного режима, mid, revision — в этом порядке,
+// encodeURIComponent каждого значения; путь — с префиксом /<id>/, если он
+// задан.
 func (c *client) path() string {
-	base := c.base + "/bitrix/sub/"
+	base := c.o.prefixed(c.base + c.o.subscriptionPath(c.ws))
 	if c.ws {
-		base = "ws" + strings.TrimPrefix(c.base, "http") + "/bitrix/subws/"
+		base = "ws" + strings.TrimPrefix(base, "http")
 	}
 	q := "CHANNEL_ID=" + url.QueryEscape(c.channel)
 	if c.binary {
 		q += "&binaryMode=true"
+	}
+	if c.o.cloud() {
+		q += "&clientId=" + c.o.clientID
 	}
 	if c.mid != "" {
 		q += "&mid=" + c.mid

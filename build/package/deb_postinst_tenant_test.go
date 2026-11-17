@@ -155,3 +155,29 @@ func TestPostinstRefusesAGeneratedKeyThatIsNotSixtyFourHex(t *testing.T) {
 		})
 	}
 }
+
+// Совет второму порталу в поставке — шапка tenants.d/default.toml, вывод
+// установки и образец tenants.d/example.toml — посылает браузер к hosts или
+// префиксу пути, а client_id называет только публикацией: браузер обычного
+// режима clientId не предъявляет (FR-64). Совет «hosts или client_id» увёл бы
+// администратора к конфигурации, где подписки портала получают 4025.
+func TestTenantAdviceSendsBrowsersToHostsNotClientID(t *testing.T) {
+	m := newMaintainer(t).file(installedConfig, readSource(t, conffileSource))
+	r := m.firstInstall()
+	require.NoErrorf(t, r.err, "первая установка обязана пройти:\n%s", r.out)
+	header, err := os.ReadFile(m.path(defaultTenantPath))
+	require.NoError(t, err)
+
+	for name, text := range map[string]string{
+		"шапка default.toml":   string(header),
+		"вывод установки":      r.out,
+		"образец example.toml": readSample(t, "tenants.d/example.toml"),
+	} {
+		flat := strings.Join(strings.Fields(strings.ReplaceAll(text, "#", " ")), " ")
+		assert.NotRegexpf(t, `hosts( \(домен портала\))? или client_id`, flat,
+			"%s: client_id браузер не предъявляет — совет «hosts или client_id» ложен:\n%s", name, text)
+		assert.Containsf(t, flat, "префикс", "%s: совет называет префикс пути /<id>/:\n%s", name, text)
+		assert.Containsf(t, flat, "client_id называет только публикацию", "%s: client_id — для публикации:\n%s", name, text)
+		assert.Containsf(t, flat, "path_to_publish", "%s: где задаётся clientId публикации:\n%s", name, text)
+	}
+}

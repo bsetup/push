@@ -229,6 +229,7 @@ var (
 func (s *Server) Handler(routes []string) (http.Handler, error) {
 	rt := &router{
 		refuse: s.refuseTarget, unparsable: s.refuseUnparsable, handshake: s.refuseHandshake,
+		known: s.tenants.Known, unknownPrefix: s.reportUnknownPrefix,
 		bodyTimeout: s.bodyTimeout,
 	}
 	for _, name := range routes {

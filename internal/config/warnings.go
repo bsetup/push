@@ -49,7 +49,6 @@ func (c Config) collectWarnings() []string {
 			"приходят с его адреса, и предел адреса становится пределом всего портала — впишите адрес прокси в "+
 			"security.trusted_proxies; на прямом слушателе без прокси предупреждение можно не учитывать (ADR-0056)", n)
 	}
-	c.trustedRoutesOnWildcard(add)
 	c.trustEveryForwardedFor(add)
 	if c.Observability.PprofEnabled && c.Observability.Address == "" {
 		add("observability.pprof_enabled = true при пустом observability.address: профилировщик не поднимется: " +
@@ -67,6 +66,7 @@ func (c Config) collectWarnings() []string {
 	}
 	c.shortSigningKeys(add)
 	c.unreachableTenants(add)
+	c.exposureWarnings(add)
 	if c.Security.TestKey != "" {
 		add("security.test_key задан: им подписываются каналы всех арендаторов — в бою оставьте его пустым (ADR-0028)")
 		for _, t := range c.TenantList {
@@ -100,45 +100,18 @@ func (c Config) shortSigningKeys(add reporter) {
 	}
 }
 
-// unreachableTenants предупреждает о включённом арендаторе без hosts и
-// client_id, когда арендаторов больше одного: любой запрос реестр отдаёт
-// только единственному арендатору (FR-42), а при соседях находит его лишь по
-// clientId или Host (FR-41) — каждый запрос к такому получает 4025, и
-// публикации его портала теряются. Соседом считается и отключённый арендатор:
-// единственным реестр называет арендатора всего списка, а не включённого.
-// Отказом это не сделано: недостижимый арендатор не мешает остальным, а отказ
-// старта или перечитывания из-за него оставил бы без сервера все порталы.
-// При source = "sql" арендаторы файла не действуют; союз с таблицей при
-// "both" видит только реестр — он предупреждает о том же при загрузке.
+// unreachableTenants предупреждает о достижимости арендаторов файлов по
+// правилам FR-64 (ReachWarnings): арендатор без hosts среди нескольких
+// обычных, не-латинский id без hosts, network рядом с basic. При source =
+// "sql" арендаторы файла не действуют; союз с таблицей при "both" видит
+// только реестр — он предупреждает о том же при загрузке.
 func (c Config) unreachableTenants(add reporter) {
-	if c.Tenants.Source == TenantSourceSQL || len(c.TenantList) < 2 {
+	if c.Tenants.Source == TenantSourceSQL {
 		return
 	}
-	for _, t := range c.TenantList {
-		if t.Enabled && len(t.Hosts) == 0 && t.ClientID == "" {
-			add("%s без hosts и client_id: при нескольких арендаторах запросы к нему получат 4025 — задайте hosts "+
-				"(домен портала) или client_id (FR-41)", tenantRef(t))
-		}
-	}
-}
-
-// trustedRoutesOnWildcard предупреждает о доверенных маршрутах на адресе,
-// открытом всем сетям: pub не спрашивает подписи, и защищает его только
-// сетевая изоляция (NFR-21). Отказом это не сделано: в контейнере и в
-// топологии bitrix-env с WS_HOST слушать шире loopback законно, если сеть
-// закрыта снаружи (docs/deployment.md §3.2).
-func (c Config) trustedRoutesOnWildcard(add func(format string, args ...any)) {
-	for i, l := range c.Listeners {
-		ep, err := parseEndpoint(l.Address)
-		if err != nil || !ep.wildcard {
-			continue
-		}
-		for _, r := range l.Routes {
-			if r == RoutePub {
-				add("listener[%d]: маршрут %s на %s открыт всем сетям — доверенный pub защищён только сетевой "+
-					"изоляцией, закройте порт снаружи или слушайте внутренний адрес (NFR-21)", i, r, l.Address)
-			}
-		}
+	for _, w := range ReachWarnings(c.Server.CloudMode, c.TenantList) {
+		t := c.TenantList[w.Index]
+		add("%s %s — %s", tenantRef(t), w.Issue.Summary(), w.Issue.Advice(t.ID))
 	}
 }
 

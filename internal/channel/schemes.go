@@ -18,17 +18,54 @@ func (v *Verifier) VerifyPublicReceiver(id, sig []byte) bool {
 	return hmac.Equal(v.digest([]byte("public:"+hex.EncodeToString(id))), sig)
 }
 
-// VerifyBody — схема №4: тело запроса как есть, подпись — hex-строка из
-// query. Потребителя нет (cloudMode не реализован, docs/compatibility.md
-// §3.3), но реализованы обязаны быть все пять схем (FR-05). Регулярку
-// ^[a-f0-9]{40}$ оригинала здесь не воспроизводим: она жила у потребителя, а
-// не в проверке подписи, — несогласованность документирована в §3.2.
+// Схемы №4 и №5 подписывают публикацию облачного режима (ADR-0076, п. 6) и
+// проверяются строже подписей каналов: подпись записана так, как её пишет
+// hash_hmac модуля pull, — строчными hex-цифрами ровно длины дайджеста
+// алгоритма арендатора, — и сверяется только с ключом арендатора.
+// Диагностический ключ (FR-53), который проходит подписи каналов, подпись
+// публикации не проходит: он открывал бы публикацию в любого облачного
+// арендатора. Оригинал принимает здесь только ^[a-f0-9]{40}$, то есть sha1
+// (connection.js:59-64); у нас длину задаёт алгоритм арендатора
+// (docs/compatibility.md §3.2).
+
+// VerifyBody — схема №4: сырые байты тела запроса как есть, пустое тело тоже;
+// подпись — значение query-параметра signature.
 func (v *Verifier) VerifyBody(body []byte, sigHex string) bool {
-	return v.validHex(body, sigHex)
+	return v.strictHex(body, sigHex)
 }
 
-// VerifyQuery — схема №5: значение query-параметра CHANNEL_ID целиком, как
-// строка, до разбора на элементы. Потребителя нет, как и у схемы №4.
+// VerifyQuery — схема №5: раскодированное значение query-параметра CHANNEL_ID
+// целиком, как строка, до разбора на элементы; отсутствующий параметр —
+// пустая строка.
 func (v *Verifier) VerifyQuery(channelID, sigHex string) bool {
-	return v.validHex([]byte(channelID), sigHex)
+	return v.strictHex([]byte(channelID), sigHex)
+}
+
+// SignatureWellFormed отвечает, записана ли подпись публикации так, как её
+// пишет hash_hmac: строчные hex-цифры, два знака на байт дайджеста. Формат
+// проверяется отдельно от самой подписи: неверный формат — отказ до чтения
+// тела (ADR-0075, п. 9).
+func (v *Verifier) SignatureWellFormed(sigHex string) bool {
+	if len(sigHex) != 2*v.size {
+		return false
+	}
+	for i := range len(sigHex) {
+		if c := sigHex[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// strictHex сверяет подпись публикации с HMAC ключа арендатора за постоянное
+// время (NFR-19). Диагностический ключ не проверяется вовсе.
+func (v *Verifier) strictHex(data []byte, sigHex string) bool {
+	if !v.SignatureWellFormed(sigHex) {
+		return false
+	}
+	want, err := hex.DecodeString(sigHex)
+	if err != nil {
+		return false
+	}
+	return hmac.Equal(v.digest(data), want)
 }

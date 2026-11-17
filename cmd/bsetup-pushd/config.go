@@ -70,14 +70,22 @@ func printSource(w io.Writer, s config.ResolvedSource) {
 }
 
 // printTenant печатает арендатора конфигурации одной строкой: id и файл,
-// объявивший его, — какой из файлов tenants.d править, — и путь key_file,
-// если ключ пришёл из него. Ключа в строке нет: ResolvedTenant его не несёт
-// (NFR-22). Выключенный арендатор помечается: в списке он выглядел бы
-// действующим.
+// объявивший его, — какой из файлов tenants.d править, — путь key_file,
+// если ключ пришёл из него, и способ защиты публикации с путём файла
+// секрета (ADR-0075). Ни ключа, ни секрета в строке нет: ResolvedTenant их
+// не несёт (NFR-22). Арендатор облачного режима способа не имеет —
+// публикацию проверяет подпись (ADR-0076). Выключенный арендатор
+// помечается: в списке он выглядел бы действующим.
 func printTenant(w io.Writer, t config.ResolvedTenant) {
 	line := fmt.Sprintf("арендатор %s: %s", t.ID, t.Origin)
 	if t.KeyFile != "" {
 		line += ", ключ из файла " + t.KeyFile
+	}
+	if t.PublishAuth != "" {
+		line += ", публикация " + t.PublishAuth
+	}
+	if t.PublishSecretFile != "" {
+		line += ", секрет из файла " + t.PublishSecretFile
 	}
 	if !t.Enabled {
 		line += ", выключен"

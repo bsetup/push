@@ -45,6 +45,9 @@ func tenantBindings(t *Tenant) []binding {
 		at("hosts", list(&t.Hosts)),
 		at("client_id", str(&t.ClientID)),
 		at("enabled", boolean(&t.Enabled)),
+		at("publish_auth", str(&t.PublishAuth)),
+		at("publish_secret", str(&t.PublishSecret)),
+		at("publish_secret_file", str(&t.PublishSecretFile)),
 	}
 }
 

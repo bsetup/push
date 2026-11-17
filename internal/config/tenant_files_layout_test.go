@@ -21,7 +21,8 @@ func TestTenantEnvAddressesFileTenantByID(t *testing.T) {
 		"BSPUSH_TENANT_PORTAL_C_KEY", key32,
 	}
 	fsys := layout("config.toml", tenantsMain,
-		"tenants.d/portals.toml", "[[tenant]]\nid = \"portal-a\"\nkey = \"\"\nhosts = [\"a.example\"]\n"+portal("portal-b"))
+		"tenants.d/portals.toml", "[[tenant]]\nid = \"portal-a\"\nkey = \"\"\nhosts = [\"a.example\"]\n"+
+			"publish_auth = \"network\"\n"+portal("portal-b"))
 
 	cfg, warnings, err := LoadFS(fsys, mainFile, env(vars...), environ(vars...))
 
@@ -72,7 +73,8 @@ func TestTenantIncludeCanBeOverriddenByFragment(t *testing.T) {
 
 // overridableMain — основной файл с include фрагментов, tenants.include и
 // своим арендатором.
-const overridableMain = includeConfD + tenantsMain + "[[tenant]]\nid = \"main\"\nkey = \"" + key32 + "\"\n"
+const overridableMain = includeConfD + tenantsMain + "[[tenant]]\nid = \"main\"\nkey = \"" + key32 + "\"\n" +
+	"publish_auth = \"network\"\n"
 
 // Отказ шаблона tenants.include называет файл, который задал действующее
 // значение, — фрагмент, если он переопределил основной, — а путь отсчитан от

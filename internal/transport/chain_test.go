@@ -30,13 +30,20 @@ func routeProbes() []struct{ Route, Path, Method string } {
 }
 
 // twoTenants — два арендатора, различимые по clientId и Host. При двух и более
-// арендаторах коды 4025 и 4036 становятся достижимы (docs/compatibility.md §4.4).
+// арендаторах коды 4025 и 4036 становятся достижимы (docs/compatibility.md §4.4),
+// а способ защиты публикации объявлен у каждого (FR-62).
 func twoTenants(t *testing.T) func(*tuning) {
 	t.Helper()
 	return func(o *tuning) {
 		o.Tenants = testTenants(t, o.Limits,
-			config.Tenant{ID: "portal-a", Key: testKey, ClientID: "a", Hosts: []string{"a.example"}, Enabled: true},
-			config.Tenant{ID: "portal-b", Key: testKey, ClientID: "b", Hosts: []string{"b.example"}, Enabled: true},
+			config.Tenant{
+				ID: "portal-a", Key: testKey, ClientID: "a", Hosts: []string{"a.example"}, Enabled: true,
+				PublishAuth: config.PublishAuthNetwork,
+			},
+			config.Tenant{
+				ID: "portal-b", Key: testKey, ClientID: "b", Hosts: []string{"b.example"}, Enabled: true,
+				PublishAuth: config.PublishAuthNetwork,
+			},
 		)
 	}
 }

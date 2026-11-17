@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"bsetup-push/internal/channel"
+	"bsetup-push/internal/config"
 	"bsetup-push/internal/tenant"
 
 	"github.com/stretchr/testify/assert"
@@ -23,6 +24,11 @@ func TestCodeOfClosesSentinelErrorsOnNumericCodes(t *testing.T) {
 		{name: "неверный CHANNEL_ID — 4010", err: channel.ErrWrongChannelID, want: CodeWrongChannelID},
 		{name: "арендатор не определён — 4025", err: tenant.ErrTenantRequired, want: CodeClientIDRequired},
 		{name: "арендатор не найден — 4036", err: tenant.ErrUnknownTenant, want: CodeWrongClientID},
+		{name: "публикация не доказала права — 4026", err: tenant.ErrPublishUnauthorized, want: CodeWrongRequestSignature},
+		{
+			name: "отказ защиты публикации с причиной — 4026",
+			err:  tenant.PublishRefusal{Reason: tenant.ReasonWrongPassword}, want: CodeWrongRequestSignature,
+		},
 	}
 
 	for _, tt := range tests {
@@ -113,4 +119,11 @@ func TestCodeOfOnErrorsFromRealCallPaths(t *testing.T) {
 	got, ok := CodeOf(err)
 	require.Truef(t, ok, "ошибка разбора CHANNEL_ID обязана нести протокольный код: %v", err)
 	assert.Equalf(t, CodeWrongChannelID, got, "разбор CHANNEL_ID отказывает кодом 4010")
+
+	basic := &tenant.Tenant{ID: "portal-a", PublishAuth: config.PublishAuthBasic, PublishSecret: "секрет публикации"}
+	err = tenant.AuthorizePublisher(basic, tenant.Credentials{User: "portal-a", Password: "чужой пароль"})
+	require.Errorf(t, err, "чужой пароль basic-арендатора обязан отвергаться")
+	got, ok = CodeOf(err)
+	require.Truef(t, ok, "отказ защиты публикации обязан нести протокольный код: %v", err)
+	assert.Equalf(t, CodeWrongRequestSignature, got, "отказ защиты публикации — 4026 (ADR-0075)")
 }

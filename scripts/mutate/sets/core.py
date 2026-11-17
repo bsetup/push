@@ -1,4 +1,4 @@
-"""Мутанты ядра: channel, push, protocol, hub, tenant (gremlins и ручные точки).
+"""Мутанты ядра: channel, push, protocol, hub, tenant, config, app (gremlins и ручные точки).
 Каждый — подмена в рабочем коде, которую обязан поймать хотя бы один тест
 пакета pkg; выживший мутант — дыра в тестах."""
 MUTANTS = []
@@ -18,6 +18,12 @@ add('C07-empty-testkey-is-a-key', 'channel', [[C+'verify.go', '	if len(v.test) =
 add('C08-public-receiver-unprefixed', 'channel', [[C+'schemes.go', '[]byte("public:"+hex.EncodeToString(id))', '[]byte(hex.EncodeToString(id))']])
 add('C09-diagnostic-nil-match-panics', 'channel', [[C+'parse.go', 'if m == nil || m[3] == "" {', 'if m == nil && m[3] == "" {']])
 add('C10-sig-from-testkey-only-when-main-fails-removed', 'channel', [[C+'verify.go', '	if hmac.Equal(v.digest(data), want) {\n		return true\n	}', '']])
+# Подпись публикации облачного режима (ADR-0076, п. 6): строгий формат —
+# строчные hex-цифры ровно длины дайджеста, — и без security.test_key.
+add('C11-publication-sig-upper-case-accepted', 'channel', [[C+'schemes.go', "(c < '0' || c > '9') && (c < 'a' || c > 'f')", "(c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F')"]])
+add('C12-publication-sig-length-unchecked', 'channel', [[C+'schemes.go', '	if len(sigHex) != 2*v.size {', '	if len(sigHex)%2 != 0 {']])
+add('C13-publication-sig-accepts-test-key', 'channel', [[C+'schemes.go', '	return hmac.Equal(v.digest(data), want)\n}', '	return hmac.Equal(v.digest(data), want) || v.testValid(data, want)\n}']])
+add('C14-publication-sig-rejects-f', 'channel', [[C+'schemes.go', "(c < 'a' || c > 'f')", "(c < 'a' || c >= 'f')"]])
 P = 'internal/push/'
 add('P01-untrusted-private-allowed', 'push', [[P+'validate.go', '			if item.GetIsPrivate() {\n				return nil, fmt.Errorf("%w: элемент %d списка каналов", ErrPrivateChannelNotAllowed, i+1)\n			}\n', '']])
 add('P02-stats-channels-not-counted', 'push', [[P+'validate.go', '			channels += len(refs)\n', '']])
@@ -59,6 +65,7 @@ add('R05-legacy-id-is-created', 'protocol', [[R+'legacy.go', 'strconv.AppendUint
 add('R06-4029-is-400', 'protocol', [[R+'codes.go', '	case CodeTooManyConnections:\n		return http.StatusTooManyRequests\n', '']])
 # Тело легаси-кадра экранируется (ADR-0062).
 add('R07-legacy-escapes-off', 'protocol', [[R+'legacy_escape.go', '	if !escapes && !hasLineBreak(body) {', '	if true {']])
+add('R08-publish-unauthorized-without-code', 'protocol', [[R+'codes.go', '\t{tenant.ErrPublishUnauthorized, CodeWrongRequestSignature},\n', '']])
 H = 'internal/hub/'
 add('H01-broadcast-break', 'hub', [[H+'broadcast.go', '		if !ok {\n			continue\n		}', '		if !ok {\n			break\n		}']])
 add('H02-evict-private-only-too', 'hub', [[H+'membership.go', 'if len(b.publics) > 0 && maxPerChannel > 0 && len(list) > maxPerChannel {', 'if maxPerChannel > 0 && len(list) > maxPerChannel {']])
@@ -80,7 +87,107 @@ add('H11-empty-queue-keeps-head', 'hub', [[H+'conn.go', '		c.queue = c.queue[:0]
 add('H12-queue-not-compacted', 'hub', [[H+'conn.go', '	case c.head >= len(c.queue)-c.head:', '	case false:']])
 add('H13-burst-array-not-shrunk', 'hub', [[H+'conn.go', 'if cap(c.queue) > retainedQueue && 4*len(rest) < cap(c.queue) {', 'if false {']])
 T = 'internal/tenant/'
-add('T01-host-case-sensitive', 'tenant', [[T+'registry.go', 'if t := snap.byHost[strings.ToLower(host)]; t != nil {', 'if t := snap.byHost[host]; t != nil {']])
+# strings.Clone — тот же Host без приведения регистра; импорт strings остаётся в ходу.
+add('T01-host-case-sensitive', 'tenant', [[T+'resolve.go', 'if t := snap.byHost[strings.ToLower(sel.Host)]; t != nil {', 'if t := snap.byHost[strings.Clone(sel.Host)]; t != nil {']])
 add('T02-testkey-not-propagated', 'tenant', [[T+'registry.go', 't.verifier = v.WithTestKey(r.def.TestKey.Bytes())', 't.verifier = v']])
-add('T03-disabled-clientid-resolves', 'tenant', [[T+'registry.go', 'if t := snap.byClientID[clientID]; t != nil && t.Enabled {', 'if t := snap.byClientID[clientID]; t != nil {']])
-add('T04-unknown-clientid-falls-to-host', 'tenant', [[T+'registry.go', '			return t, nil\n		}\n		return nil, fmt.Errorf(\n			"%w: clientId %q не принадлежит ни одному включённому арендатору",\n			ErrUnknownTenant,\n			clipClientID(clientID),\n		)\n	}', '			return t, nil\n		}\n	}']])
+add('T03-disabled-clientid-resolves', 'tenant', [[T+'resolve.go', 'if t := snap.byClientID[sel.ClientID]; t != nil && t.Enabled {', 'if t := snap.byClientID[sel.ClientID]; t != nil {']])
+add('T04-unknown-clientid-falls-to-host', 'tenant', [[T+'resolve.go', '			return t, nil\n		}\n		return nil, fmt.Errorf(\n			"%w: clientId %q не принадлежит ни одному включённому арендатору",\n			snap.clientIDRefusal(),\n			clipClientID(sel.ClientID),\n		)\n	}', '			return t, nil\n		}\n	}']])
+# Правила защиты публикации — по союзу источников, с отключёнными, с границей
+# «два и более» (FR-62); проверку выбирает способ найденного (ADR-0075).
+add('T05-publish-rules-on-last-source-only', 'tenant', [[T+'publish_rules.go', 'string(r.def.TestKey), publishRules(loaded))', 'string(r.def.TestKey), publishRules(loaded[len(loaded)-1:]))']])
+add('T06-publish-rules-skip-disabled', 'tenant', [[T+'publish_rules.go', '	for _, t := range loaded {\n		out = append(out, config.Tenant{', '	for _, t := range loaded {\n		if !t.Enabled {\n			continue\n		}\n		out = append(out, config.Tenant{']])
+add('T07-declaration-from-three-tenants', 'tenant', [['internal/config/validate_publish.go', 'case t.PublishAuth == "" && len(tenants) > 1:', 'case t.PublishAuth == "" && len(tenants) > 2:']])
+add('T08-publisher-checked-by-presented-login', 'tenant', [[T+'publish.go', '	switch t.PublishAuth {\n	case config.PublishAuthNetwork:', '	if c.User == "" {\n		return nil\n	}\n	switch t.PublishAuth {\n	case config.PublishAuthNetwork:']])
+# Порядок селекторов: логин раньше единственного и без отката (4036 раньше
+# 4026), облачный clientId и при одном арендаторе, префикс без отката и со
+# сверкой clientId (ADR-0075, ADR-0076, ADR-0078).
+add('T09-unknown-login-falls-through', 'tenant', [[T+'resolve.go', '	case login != "":\n		return snap.byLogin(login, sel.ClientID)', '	case login != "" && snap.byID[login] != nil:\n		return snap.byLogin(login, sel.ClientID)']])
+add('T10-cloud-single-ignores-clientid', 'tenant', [[T+'resolve.go', 'if t := snap.single; t != nil && (sel.ClientID == "" || !snap.cloud) {', 'if t := snap.single; t != nil {']])
+add('T11-prefix-falls-back', 'tenant', [[T+'resolve.go', '	case sel.Prefix != "":\n		return snap.byPrefix(', '	case sel.Prefix != "" && snap.byID[sel.Prefix] != nil:\n		return snap.byPrefix(']])
+add('T12-prefix-ignores-clientid', 'tenant', [[T+'resolve.go', '	case clientID != "" && clientID != t.ClientID:\n		return nil, fmt.Errorf("%w: clientId %q не принадлежит арендатору префикса %q",', '	case false:\n		return nil, fmt.Errorf("%w: clientId %q не принадлежит арендатору префикса %q",']])
+add('T13-no-prefix-check-in-build', 'tenant', [[T+'registry.go', '		if err := config.CheckPrefixID(t.ID, r.def.Paths); err != nil {', '		if err := error(nil); err != nil {']])
+add('T14-known-skips-disabled', 'tenant', [[T+'registry.go', '		snap.byID[t.ID] = t\n', '		if t.Enabled {\n			snap.byID[t.ID] = t\n		}\n']])
+# Логин при префиксе — только если в союзе есть basic; признак logins
+# считает и отключённого basic-арендатора (ADR-0075, п. 5; ADR-0078).
+add('T15-prefix-checks-login-without-basic', 'tenant', [[T+'resolve.go', 'return snap.byPrefix(sel.Prefix, sel.ClientID, login)', 'return snap.byPrefix(sel.Prefix, sel.ClientID, sel.User)']])
+add('T16-logins-skip-disabled', 'tenant', [[T+'publish_rules.go', '		if t.PublishAuth == config.PublishAuthBasic {', '		if t.PublishAuth == config.PublishAuthBasic && t.Enabled {']])
+# Облачный арендатор (ADR-0076, п. 6): подпись обязательна, у GET сверяется
+# схема №5 до тела, тело — VerifyPublication; отказы 4036 помечены причиной.
+add('T17-cloud-signature-absence-not-named', 'tenant', [[T+'publish.go', '	case c.Signature == "":\n		return PublishRefusal{Reason: ReasonNoSignature}\n', '']])
+add('T18-get-query-signature-not-verified', 'tenant', [[T+'publish.go', '	case c.SignsChannelID && !t.publisher.VerifyQuery(c.ChannelID, c.Signature):', '	case false:']])
+add('T19-cloud-tenant-without-publisher', 'tenant', [[T+'registry.go', '		if r.def.CloudMode {\n			t.publisher = v\n		}\n', '']])
+add('T20-body-signature-skipped', 'tenant', [[T+'publish.go', '	if !t.publisher.VerifyBody(body, signature) {', '	if false {']])
+add('T21-login-refusal-unmarked', 'tenant', [[T+'resolve.go', '"%w: логин Basic не называет ни одного включённого арендатора", ErrRefusedByLogin)', '"%w: логин Basic не называет ни одного включённого арендатора", ErrUnknownTenant)']])
+add('T22-cloud-clientid-refusal-unmarked', 'tenant', [[T+'resolve.go', '	if s.cloud {\n		return ErrRefusedByCloudClientID\n	}', '	if false {\n		return ErrRefusedByCloudClientID\n	}']])
+# Предупреждения о достижимости арендатора (FR-64): реестр помнит запись по
+# арендатору и причине, правила — те же, что у валидатора, по союзу снимка.
+add('T23-reach-memory-by-tenant-only', 'tenant', [[T+'unreachable.go', '		key := t.ID + "/" + string(w.Issue)', '		key := t.ID']])
+add('T24-reach-memory-not-kept', 'tenant', [[T+'unreachable.go', '	r.warned = now\n', '']])
+add('T25-reach-cloud-mode-lost', 'tenant', [[T+'unreachable.go', 'config.ReachWarnings(snap.cloud, reachRules(snap.list))', 'config.ReachWarnings(false, reachRules(snap.list))']])
+add('T26-reach-rules-without-hosts', 'tenant', [[T+'unreachable.go', 'config.Tenant{ID: t.ID, Hosts: t.Hosts, Enabled: t.Enabled, PublishAuth: t.PublishAuth}', 'config.Tenant{ID: t.ID, Enabled: t.Enabled, PublishAuth: t.PublishAuth}']])
+add('T27-reach-rules-without-publish-auth', 'tenant', [[T+'unreachable.go', 'config.Tenant{ID: t.ID, Hosts: t.Hosts, Enabled: t.Enabled, PublishAuth: t.PublishAuth}', 'config.Tenant{ID: t.ID, Hosts: t.Hosts, Enabled: t.Enabled}']])
+# Облачного арендатора проверяет подпись раньше выбора по способу (защита в
+# глубину, ADR-0076, п. 6).
+add('T28-cloud-signature-after-mode', 'tenant', [[T+'publish.go', '	if t.publisher != nil {\n		return checkSignature(t, c)\n	}\n	switch t.PublishAuth {', '	switch t.PublishAuth {'], [T+'publish.go', '	}\n	return fmt.Errorf("арендатор %q: способ защиты публикации', '	}\n	if t.publisher != nil {\n		return checkSignature(t, c)\n	}\n	return fmt.Errorf("арендатор %q: способ защиты публикации']])
+W = 'internal/config/'
+# Достижимость арендатора среди нескольких обычных (FR-64): без hosts — только
+# префикс, client_id браузеру не помогает; не-латинский id без hosts —
+# недостижим; network рядом с basic; облачных и единственного не касается;
+# отключённые не предупреждают.
+add('W01-reach-without-hosts-silent', 'config', [[W+'reach.go', '		if len(t.Hosts) == 0 {', '		if false {']])
+add('W02-reach-client-id-suffices', 'config', [[W+'reach.go', '		if len(t.Hosts) == 0 {', '		if len(t.Hosts) == 0 && t.ClientID == "" {']])
+add('W03-reach-non-latin-as-prefix', 'config', [[W+'reach.go', '			if !prefixIDGrammar.MatchString(t.ID) {', '			if false {']])
+add('W04-reach-mix-ignored', 'config', [[W+'reach.go', '		if basic && t.PublishAuth == PublishAuthNetwork {', '		if false && basic {']])
+add('W05-reach-mix-without-basic', 'config', [[W+'reach.go', '	basic := slices.ContainsFunc(tenants, func(t Tenant) bool { return t.PublishAuth == PublishAuthBasic })', '	basic := slices.ContainsFunc(tenants, func(Tenant) bool { return true })']])
+add('W06-reach-warns-disabled', 'config', [[W+'reach.go', '		if !t.Enabled {\n			continue\n		}\n', '']])
+add('W07-reach-in-cloud-mode', 'config', [[W+'reach.go', '	if cloudMode || len(tenants) < 2 {', '	if len(tenants) < 2 {']])
+add('W08-reach-single-tenant', 'config', [[W+'reach.go', '	if cloudMode || len(tenants) < 2 {', '	if cloudMode || len(tenants) < 1 {']])
+# Предупреждения открытости (NFR-35).
+add('W09-tls-sub-addr-limit-ignored', 'config', [[W+'warnings_exposure.go', '	if c.Limits.MaxConnectionsPerAddr == 0 {', '	if false {']])
+add('W10-tls-sub-rate-threshold-ignored', 'config', [[W+'warnings_exposure.go', '	if !c.Limits.RateLimitEnabled || c.Limits.RateLimitSubRPS <= 0 {', '	if !c.Limits.RateLimitEnabled {']])
+add('W11-tls-sub-without-tls', 'config', [[W+'warnings_exposure.go', '		if !slices.Contains(l.Routes, RouteSub) || l.TLS.CertFile == "" || l.TLS.KeyFile == "" {\n			continue\n		}\n		add("listener[%d]: sub на', '		if !slices.Contains(l.Routes, RouteSub) {\n			continue\n		}\n		add("listener[%d]: sub на']])
+add('W12-pub-rate-threshold-ignored', 'config', [[W+'warnings_exposure.go', '	if c.Limits.RateLimitEnabled && c.Limits.RateLimitPubRPS > 0 {', '	if c.Limits.RateLimitEnabled {']])
+add('W13-pub-off-loopback-only-wildcard', 'config', [[W+'warnings_exposure.go', '		if ep, err := parseEndpoint(l.Address); err != nil || ep.loopback() {', '		if ep, err := parseEndpoint(l.Address); err != nil || !ep.wildcard {']])
+add('W14-loopback-only-127-0-0-1', 'config', [[W+'address.go', '		if ip, err := netip.ParseAddr(h); err != nil || !ip.IsLoopback() {', '		if ip, err := netip.ParseAddr(h); err != nil || ip != netip.MustParseAddr("127.0.0.1") {']])
+add('W15-wildcard-pub-in-cloud-mode', 'config', [[W+'warnings_exposure.go', '	if c.Server.CloudMode {\n		return ""\n	}\n', '']])
+add('W16-wildcard-pub-disabled-network', 'config', [[W+'warnings_exposure.go', '			if t.Enabled && network {', '			if network {']])
+add('W17-wildcard-pub-basic-as-network', 'config', [[W+'warnings_exposure.go', '			network := t.PublishAuth == PublishAuthNetwork || t.PublishAuth == "" && len(c.TenantList) == 1', '			network := true']])
+add('W18-wildcard-pub-table-ignored', 'config', [[W+'warnings_exposure.go', '	if c.Tenants.Source != TenantSourceConfig {', '	if false {']])
+add('W19-loopback-port-one-basic', 'config', [[W+'warnings_exposure.go', '	if c.basicTenants() < 2 {\n		return\n	}\n	for i, l := range c.Listeners {', '	if c.basicTenants() < 1 {\n		return\n	}\n	for i, l := range c.Listeners {']])
+add('W20-loopback-port-boundary', 'config', [[W+'warnings_exposure.go', '		if err != nil || !ep.loopback() || ep.port < 1024 {', '		if err != nil || !ep.loopback() || ep.port <= 1024 {']])
+add('W21-basic-count-skips-disabled', 'config', [[W+'warnings_exposure.go', '		if t.PublishAuth == PublishAuthBasic {\n			n++', '		if t.PublishAuth == PublishAuthBasic && t.Enabled {\n			n++']])
+add('W22-pprof-v6-loopback-ignored', 'config', [[W+'warnings_exposure.go', 'p.Overlaps(loopback4) || p.Contains(netip.IPv6Loopback())', 'p.Overlaps(loopback4)']])
+add('W23-pprof-allow-ignored', 'config', [[W+'warnings_exposure.go', 'if p = p.Masked(); p.Overlaps(loopback4) || p.Contains(netip.IPv6Loopback()) {', 'if p = p.Masked(); p.IsValid() || p.Overlaps(loopback4) {']])
+add('W24-cert-host-port-not-stripped', 'config', [[W+'warnings_exposure.go', 'leaf.VerifyHostname(hostOnly(h)) != nil', 'leaf.VerifyHostname(h) != nil']])
+add('W25-cert-hosts-in-normal-mode', 'config', [[W+'warnings_exposure.go', '	if !c.Server.CloudMode || c.Tenants.Source == TenantSourceSQL {\n		return\n	}\n	for i, l := range c.Listeners {', '	if c.Tenants.Source == TenantSourceSQL {\n		return\n	}\n	for i, l := range c.Listeners {']])
+add('W26-cloud-paths-in-normal-mode', 'config', [[W+'warnings_exposure.go', '	if !c.Server.CloudMode {\n		return\n	}\n	for _, p := range', '	for _, p := range']])
+# Файл секрета публикации, которому режим не даёт поля, не читается: отказ
+# один — правила режима (ADR-0075).
+add('W27-forbidden-secret-file-read-in-cloud', 'config', [[W+'key_file.go', '			return cloudMode || t.PublishAuth != PublishAuthBasic', '			return t.PublishAuth != PublishAuthBasic']])
+add('W28-forbidden-secret-file-read', 'config', [[W+'key_file.go', '			return cloudMode || t.PublishAuth != PublishAuthBasic', '			return cloudMode']])
+# Перечитывание пары TLS слушателя по SIGHUP (FR-63, ADR-0077): пара — при
+# любом итоге арендаторов и раньше записи о нём, отказ пары не отвергает
+# арендаторов («отказ — целиком» только для арендаторов); загрузчик
+# перечитывания пару не проверяет, а загрузчик config и reload — проверяет;
+# держатель отдаёт пару и клиенту без SNI, ALPN — только http/1.1. Отбор —
+# тесты пары: полный прогон internal/app дольше двух минут.
+A = 'internal/app/'
+TLS_TESTS = 'TLS|Pair'
+add('L01-pair-refusal-refuses-tenants', 'app', [[A+'reload_apply.go', '\tout := hangupOutcome{pairsRefused: !r.certs.reload(listeners)}\n\tif err != nil {', '\tout := hangupOutcome{pairsRefused: !r.certs.reload(listeners)}\n\tif err == nil && out.pairsRefused {\n\t\terr = context.Canceled\n\t}\n\tif err != nil {']], run=TLS_TESTS)
+add('L02-pair-after-tenants', 'app', [[A+'reload_apply.go', '\tout := hangupOutcome{pairsRefused: !r.certs.reload(listeners)}\n\tif err != nil {\n\t\tr.refuse(err)\n\t\treturn out\n\t}\n\tout.tenantsApplied = r.applyTenants(ctx, fresh, env, handed)\n', '\tout := hangupOutcome{}\n\tif err != nil {\n\t\tr.refuse(err)\n\t\treturn out\n\t}\n\tout.tenantsApplied = r.applyTenants(ctx, fresh, env, handed)\n\tout.pairsRefused = !r.certs.reload(listeners)\n']], run=TLS_TESTS)
+add('L03-moved-never', 'app', [[A+'tlscert.go', '\treturn i >= len(fresh) || fresh[i].Address != h.address || fresh[i].TLS != h.paths', '\treturn false']], run=TLS_TESTS)
+add('L04-moved-by-address-only', 'app', [[A+'tlscert.go', '\treturn i >= len(fresh) || fresh[i].Address != h.address || fresh[i].TLS != h.paths', '\treturn i >= len(fresh) || fresh[i].Address != h.address']], run=TLS_TESTS)
+add('L05-moved-without-fresh-set', 'app', [[A+'tlscert.go', '\tif fresh == nil {\n\t\treturn false\n\t}\n\treturn i >= len(fresh)', '\treturn i >= len(fresh)']], run=TLS_TESTS)
+add('L06-unchanged-pair-reported-changed', 'app', [[A+'tlscert.go', '\tchanged := !slices.EqualFunc(h.current.Load().Certificate, pair.Certificate, bytes.Equal)', '\tchanged := !slices.EqualFunc(h.current.Load().Certificate, pair.Certificate, bytes.Equal) || true']], run=TLS_TESTS)
+add('L07-pair-not-swapped', 'app', [[A+'tlscert.go', '\tif changed {\n\t\th.current.Store(pair)\n\t}\n', '']], run=TLS_TESTS)
+add('L08-certificates-list-for-clients-without-sni', 'app', [[A+'tlscert.go', '\t\tGetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return h.current.Load(), nil },', '\t\tCertificates:   []tls.Certificate{*h.current.Load()},\n\t\tGetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return h.current.Load(), nil },']], run=TLS_TESTS)
+add('L09-h2-negotiated', 'app', [[A+'tlscert.go', '\t\tNextProtos: []string{"http/1.1"},', '\t\tNextProtos: []string{"h2", "http/1.1"},']], run=TLS_TESTS)
+add('L10-not-after-kept-after-swap', 'app', [[A+'tlscert.go', '\tc.metrics.TLSCertNotAfter(h.address, pair.Leaf.NotAfter)\n\tc.log.Info(', '\tc.log.Info(']], run=TLS_TESTS)
+add('L11-refused-pair-not-counted', 'app', [[A+'tlscert.go', '\t\tc.metrics.TLSReloaded(stats.ReloadRefused)\n', '']], run=TLS_TESTS)
+add('L12-not-after-missing-at-start', 'app', [[A+'tlscert.go', '\t\tmetrics.TLSCertNotAfter(lc.Address, pair.Leaf.NotAfter)\n', '']], run=TLS_TESTS)
+add('L13-status-omits-pair', 'app', [[A+'notify.go', '\tif o.pairsRefused {\n\t\trefused = append(refused, statusPairsRefused)\n\t}\n', '']], run=TLS_TESTS)
+add('L14-reload-loader-checks-pairs', 'config', [[W+'parse.go', '\tif pairs == checkPairs {', '\tif true {']])
+add('L15-load-skips-pairs', 'config', [[W+'layer.go', '\treturn loadDisk(file, getenv, environ, checkPairs)', '\treturn loadDisk(file, getenv, environ, leavePairs)']])
+add('L16-pair-from-fifo-read', 'config', [[W+'tls_pair.go', 'err == nil && !info.Mode().IsRegular()', 'err == nil && info.IsDir()']], run='NonRegular')
+add('L17-hint-on-any-port', 'app', [[A+'listen_hint.go', 'n <= 0 || n >= 1024', 'n <= 0']], run='PrivilegedPort')
+add('L18-hint-on-any-refusal', 'app', [[A+'listen_hint.go', '\tif !errors.Is(err, syscall.EACCES) {', '\tif errors.Is(err, syscall.Errno(0)) {']], run='PrivilegedPort')

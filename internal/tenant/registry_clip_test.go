@@ -17,7 +17,7 @@ import (
 func TestUnknownClientIDIsQuotedBoundedInRefusal(t *testing.T) {
 	r := multiTenantRegistry(t)
 
-	_, short := r.Resolve(t.Context(), "x", "")
+	_, short := r.Resolve(t.Context(), Selector{ClientID: "x"})
 	require.ErrorIsf(t, short, ErrUnknownTenant, "неизвестный clientId — 4036")
 	fixed := len(short.Error()) - len("x")
 
@@ -30,7 +30,7 @@ func TestUnknownClientIDIsQuotedBoundedInRefusal(t *testing.T) {
 		"предел внутри четырёхбайтовой": strings.Repeat("a", maxQuotedClientID-2) + "😀" + strings.Repeat("b", 100),
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := r.Resolve(t.Context(), clientID, "")
+			_, err := r.Resolve(t.Context(), Selector{ClientID: clientID})
 
 			require.ErrorIsf(t, err, ErrUnknownTenant, "неизвестный clientId — по-прежнему 4036")
 			// Многоточие усечения — три байта.
@@ -45,7 +45,7 @@ func TestUnknownClientIDIsQuotedBoundedInRefusal(t *testing.T) {
 // Короткий clientId цитируется целиком и без пометки усечения: оператор ищет
 // по записи именно то, что прислали.
 func TestShortUnknownClientIDIsQuotedWhole(t *testing.T) {
-	_, err := multiTenantRegistry(t).Resolve(t.Context(), "нет-такого", "")
+	_, err := multiTenantRegistry(t).Resolve(t.Context(), Selector{ClientID: "нет-такого"})
 
 	require.ErrorIsf(t, err, ErrUnknownTenant, "неизвестный clientId — 4036")
 	require.ErrorContainsf(t, err, `"нет-такого"`, "идентификатор в пределе цитируется целиком: %v", err)
@@ -66,7 +66,7 @@ func TestAllReturnsCopiesOfHosts(t *testing.T) {
 
 	again := r.All()
 	assert.Equalf(t, []string{"a.example.org"}, again[0].Hosts, "правка копии не доходит до реестра")
-	got, err := r.Resolve(t.Context(), "", "")
+	got, err := r.Resolve(t.Context(), Selector{})
 	require.NoErrorf(t, err, "единственный арендатор резолвится")
 	assert.Equalf(t, []string{"a.example.org"}, got.Hosts, "действующий арендатор не затронут правкой копии")
 }

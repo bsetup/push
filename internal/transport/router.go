@@ -2,6 +2,7 @@ package transport
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -40,6 +41,13 @@ type router struct {
 	// bodyTimeout — server.read_body_timeout: срок чтения тела ставится
 	// всякому запросу с телом до ответа (boundBody).
 	bodyTimeout time.Duration
+
+	// known отвечает, называет ли сегмент пути арендатора действующего
+	// снимка (tenant.KeyResolver.Known): по нему срезается префикс /<id>/
+	// (prefix.go). unknownPrefix сообщает о сегменте, похожем на id, которого
+	// в снимке нет, при остатке, нашедшем бы маршрут (ADR-0078).
+	known         func(id string) bool
+	unknownPrefix func(r *http.Request, segment string)
 }
 
 // add регистрирует префиксную запись для перечисленных методов. Метод входит в
@@ -77,9 +85,14 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rt.refuse(w, r, reason)
 		return
 	}
+	// Префикс арендатора срезается после проверки каноничности — она идёт по
+	// полному пути — и до апгрейда и маршрутов: дальше запрос виден таким же,
+	// как без префикса (ADR-0078).
+	r = rt.strip(r)
 	if rt.upgradeHandler != nil && nodeUpgrade(r) {
 		status, text, subprotocol := handshakeVerdict(r, rt.upgradePath)
 		if status != 0 {
+			rt.missed(r, rt.upgrades)
 			rt.handshake(w, r, status, text)
 			return
 		}
@@ -94,7 +107,17 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Маршрут не найден — 404 с тем же Content-Type и тем же разрешающим
 	// заголовком CORS, что и у обслуженных запросов (§1.2).
+	rt.missed(r, rt.routes)
 	writeText(w, http.StatusNotFound, "")
+}
+
+// upgrades — принял бы апгрейд путь WebSocket: сравнение точное, как у
+// сторожа рукопожатия.
+func (rt *router) upgrades(r *http.Request) bool { return rawPath(r) == rt.upgradePath }
+
+// routes — нашёл бы запрос префиксную запись.
+func (rt *router) routes(r *http.Request) bool {
+	return slices.ContainsFunc(rt.entries, func(e entry) bool { return e.matches(r) })
 }
 
 func (e entry) matches(r *http.Request) bool {

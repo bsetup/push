@@ -14,8 +14,15 @@ const tenantsMain = "[store]\ndsn = \"/tmp/s.db\"\n[tenants]\ninclude = [\"tenan
 // tenantsDir — каталог файлов арендаторов в тестовых файловых системах.
 const tenantsDir = etcDir + "tenants.d/"
 
-// portal — [[tenant]] с id, ключом полной длины и хостом <id>.example.
+// portal — [[tenant]] с id, ключом полной длины, хостом <id>.example и
+// publish_auth = "network": наборы тестов собирают из них несколько
+// арендаторов, а при двух и более способ объявлен у каждого (FR-62).
 func portal(id string) string {
+	return undeclaredPortal(id) + "publish_auth = \"network\"\n"
+}
+
+// undeclaredPortal — portal без publish_auth.
+func undeclaredPortal(id string) string {
 	return "[[tenant]]\nid = \"" + id + "\"\nkey = \"" + key32 + "\"\nhosts = [\"" + id + ".example\"]\n"
 }
 
@@ -223,7 +230,7 @@ func TestTenantFileWarningsNameTheFile(t *testing.T) {
 func TestTenantFileEnabledDefaultsToTrue(t *testing.T) {
 	fsys := layout("config.toml", tenantsMain+portal("main"),
 		"tenants.d/a.toml", portal("on")+portal("off")+"enabled = false\n",
-		"tenants.d/b.toml", "tenant = [{ id = \"inline\", key = \""+key32+"\" }]\n",
+		"tenants.d/b.toml", "tenant = [{ id = \"inline\", key = \""+key32+"\", publish_auth = \"network\" }]\n",
 	)
 
 	cfg, _, err := LoadFS(fsys, mainFile, noEnv, nil)

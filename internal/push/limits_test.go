@@ -131,7 +131,7 @@ func TestLimitsComeFromTenant(t *testing.T) {
 		}),
 	)
 	require.NoErrorf(t, reg.Reload(t.Context()), "реестр арендаторов обязан загружаться")
-	tn, err := reg.Resolve(t.Context(), "", "")
+	tn, err := reg.Resolve(t.Context(), tenant.Selector{})
 	require.NoErrorf(t, err, "единственный арендатор обязан резолвиться")
 
 	core := newCore(t, Options{})

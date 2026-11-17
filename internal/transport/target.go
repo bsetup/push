@@ -3,6 +3,7 @@ package transport
 import (
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"bsetup-push/internal/config"
 )
@@ -11,6 +12,35 @@ import (
 // присылает клиент, и сканер, перебирающий обходы, иначе писал бы в журнал
 // столько, сколько позволяет max_header_bytes.
 const maxLoggedPath = 256
+
+// withoutUserinfo — путь запроса без userinfo для записи об отказе (NFR-22).
+// Absolute-form и authority-form («http://portal-a:<секрет>@127.0.0.1:890/…»)
+// несут в userinfo Basic-секрет: такой запрос отвергается до маршрута, но путь
+// в записи об отказе повторил бы секрет. Userinfo ищется только в авторитете —
+// от начала (после «://», если до него нет ни «:», ни «/», ни «@», — это схема,
+// она остаётся) до первого «/», — и срезается до последнего «@» в нём, как
+// делит авторитет url.Parse; «@» в пути после авторитета — часть пути. В
+// логине (id арендатора) и секрете публикации «/» не бывает, так что
+// настоящий секрет авторитет не покидает. У пути с «/» в начале (origin-form)
+// userinfo не бывает, и он остаётся как есть.
+func withoutUserinfo(path string) string {
+	if strings.HasPrefix(path, "/") {
+		return path
+	}
+	scheme, rest := "", path
+	if before, after, ok := strings.Cut(path, "://"); ok && !strings.ContainsAny(before, ":/@") {
+		scheme, rest = before+"://", after
+	}
+	authority, tail := rest, ""
+	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+		authority, tail = rest[:slash], rest[slash:]
+	}
+	at := strings.LastIndexByte(authority, '@')
+	if at < 0 {
+		return path
+	}
+	return scheme + authority[at+1:] + tail
+}
 
 // nonCanonical возвращает причину, по которой request-target не принимается,
 // или пустую строку. Проверяется только часть до первого «?»: в query законно
@@ -42,15 +72,11 @@ func nonCanonical(r *http.Request) string {
 func (s *Server) refuseTarget(w http.ResponseWriter, r *http.Request, reason string) {
 	s.metrics.TargetRejected()
 
-	path := rawPath(r)
-	if len(path) > maxLoggedPath {
-		path = path[:maxLoggedPath]
-	}
 	// Сканер перебирает обходы потоком: журнал получает одну запись на окно,
 	// метрика выше — каждый отказ (тот же механизм, что у протокола v5).
 	ctx := withRequestID(r.Context(), s.log, newRequestID())
 	s.repeats.Log(ctx, Logger(ctx), slog.LevelWarn, "target", "неканонический путь запроса отклонён",
-		slog.String("method", r.Method), slog.String("path", path), slog.String("reason", reason),
+		slog.String("method", r.Method), slog.String("path", loggedPath(r)), slog.String("reason", reason),
 		slog.String("client", clientText(clientAddr(r, s.trusted))))
 
 	if isWebSocketUpgrade(r) {
@@ -67,13 +93,9 @@ func (s *Server) refuseTarget(w http.ResponseWriter, r *http.Request, reason str
 func (s *Server) refuseHandshake(w http.ResponseWriter, r *http.Request, status int, text string) {
 	s.metrics.WebSocketFailed(wsOpUpgrade)
 
-	path := rawPath(r)
-	if len(path) > maxLoggedPath {
-		path = path[:maxLoggedPath]
-	}
 	ctx := withRequestID(r.Context(), s.log, newRequestID())
 	s.repeats.Log(ctx, Logger(ctx), slog.LevelWarn, "handshake", "апгрейд WebSocket отклонён",
-		slog.String("method", r.Method), slog.String("path", path), slog.String("reason", text),
+		slog.String("method", r.Method), slog.String("path", loggedPath(r)), slog.String("reason", text),
 		slog.String("client", clientText(clientAddr(r, s.trusted))))
 
 	writeHandshakeRefusal(w, status, text)

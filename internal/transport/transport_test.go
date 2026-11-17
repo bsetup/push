@@ -195,7 +195,7 @@ func (h *harness) do(r *http.Request) *http.Response {
 // tenantOf резолвит арендатора так же, как это делает транспорт.
 func (h *harness) tenantOf(t *testing.T, clientID, host string) *tenant.Tenant {
 	t.Helper()
-	tn, err := h.tenants.Resolve(t.Context(), clientID, host)
+	tn, err := h.tenants.Resolve(t.Context(), tenant.Selector{ClientID: clientID, Host: host})
 	require.NoErrorf(t, err, "арендатор обязан резолвиться по clientId %q и хосту %q", clientID, host)
 	return tn
 }

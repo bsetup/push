@@ -159,6 +159,20 @@ func TestParseErrorOfOtherSecretsDoesNotShowTheValue(t *testing.T) {
 			`ключ "listener.tls.key_file"`},
 		"хвост после key_file": {"[[tenant]]\nid = \"a\"\nkey_file = \"/run/secrets/a\" tailsecret\n", "tailsecret",
 			`ключ "key_file"`},
+		// Секрет публикации и путь к нему (ADR-0075) — те же секреты: пароль
+		// Basic, а на месте пути — он сам.
+		"tenant.publish_secret": {"[[tenant]]\nid = \"a\"\npublish_secret = barepublishsecret\n", "barepublishsecret",
+			`ключ "tenant.publish_secret"`},
+		"tenant.publish_secret_file": {"[[tenant]]\nid = \"a\"\npublish_secret_file = barepublishfile\n",
+			"barepublishfile", `ключ "tenant.publish_secret_file"`},
+		"publish_secret во встроенной таблице": {"tenant = [{ id = \"a\", publish_secret = inlinepublish }]\n",
+			"inlinepublish", `ключ "tenant.publish_secret"`},
+		"хвост после publish_secret": {"[[tenant]]\nid = \"a\"\npublish_secret = \"s\" tailpublishsecret\n",
+			"tailpublishsecret", `ключ "publish_secret"`},
+		"хвост после publish_secret_file": {
+			"[[tenant]]\nid = \"a\"\npublish_secret_file = \"/run/secrets/p\" tailpublishfile\n", "tailpublishfile",
+			`ключ "publish_secret_file"`,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := Parse([]byte(c.src), noEnv)

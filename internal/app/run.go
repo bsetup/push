@@ -155,7 +155,11 @@ func Run(
 		return err
 	}
 
-	listeners, err := listen(ctx, cfg.Listeners)
+	certs, err := loadListenerCerts(cfg.Listeners, metrics, logger)
+	if err != nil {
+		return err
+	}
+	listeners, err := listen(ctx, cfg.Listeners, certs)
 	if err != nil {
 		return err
 	}
@@ -201,6 +205,7 @@ func Run(
 		observer: observer,
 		logger:   logger,
 		tenants:  tenants,
+		certs:    certs,
 		reload:   reload,
 		notify:   notify,
 		hangups:  hangups,

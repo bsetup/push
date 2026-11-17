@@ -15,39 +15,6 @@ func hasWarning(warnings []string, want string) bool {
 	return slices.ContainsFunc(warnings, func(w string) bool { return strings.Contains(w, want) })
 }
 
-// Доверенный pub на адресе, открытом всем сетям, — предупреждение, а не
-// отказ: в контейнере и в топологии bitrix-env слушать шире loopback законно,
-// если сеть закрыта снаружи (NFR-21). sub и rest — недоверенные, предупреждать
-// о них нечего.
-func TestTrustedRoutesOnWildcardAreWarned(t *testing.T) {
-	cases := map[string]struct {
-		address, routes string
-		want            string
-	}{
-		"pub на 0.0.0.0":  {"0.0.0.0:9010", `"pub"`, "listener[0]: маршрут pub на 0.0.0.0:9010 открыт всем сетям"},
-		"pub на [::]":     {"[::]:9010", `"rest","pub"`, "listener[0]: маршрут pub на [::]:9010 открыт всем сетям"},
-		"pub без хоста":   {":9010", `"pub"`, "маршрут pub на :9010 открыт всем сетям"},
-		"sub и rest":      {"0.0.0.0:8080", `"sub","rest"`, ""},
-		"pub на loopback": {"127.0.0.1:9010", `"pub","rest"`, ""},
-		"pub на адресе":   {"10.0.0.5:9010", `"pub","rest"`, ""},
-	}
-	for name, c := range cases {
-		t.Run(name, func(t *testing.T) {
-			src := oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"" + c.address +
-				"\"\nroutes=[" + c.routes + "]\n"
-
-			_, warnings, err := Parse([]byte(src), noEnv)
-
-			require.NoErrorf(t, err, "предупреждение старт не блокирует")
-			if c.want == "" {
-				assert.Falsef(t, hasWarning(warnings, "открыт всем сетям"), "%s: предупреждать не о чем: %q", name, warnings)
-				return
-			}
-			assert.Truef(t, hasWarning(warnings, c.want), "ожидалось предупреждение %q, получено: %q", c.want, warnings)
-		})
-	}
-}
-
 // source = "sql" значит «вместо [[tenant]]»: арендаторы основного файла не
 // действуют, и молча это происходить не должно. Загруженный файл
 // предупреждение называет.
@@ -72,8 +39,8 @@ func TestTenantsIgnoredBySQLSourceAreWarned(t *testing.T) {
 // слушателя за пределами файла — то же самое: переменная не действует.
 func TestLoadWarnsAboutUnknownEnvironmentVariables(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, os.WriteFile(path, []byte(oneTenant+"[store]\ndsn=\"/tmp/s.db\"\n"+
-		"[[tenant]]\nid=\"a\"\nkey=\"k2\"\n"), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte(oneTenant+"publish_auth=\"network\"\n[store]\ndsn=\"/tmp/s.db\"\n"+
+		"[[tenant]]\nid=\"a\"\nkey=\"k2\"\npublish_auth=\"network\"\n"), 0o600))
 	t.Setenv("BSPUSH_LIMITS_MAX_PAYLAOD", "1")
 	t.Setenv("BSPUSH_LISTENER_5_ADDRESS", "127.0.0.1:1")
 	t.Setenv("BSPUSH_LOG_LEVEL", "debug")

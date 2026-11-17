@@ -192,11 +192,14 @@ func openTenantsFile(t *testing.T, dsn string) *sql.DB {
 	return db
 }
 
+// insertTenantRow — строка таблицы с явным publish_auth = network: при двух и
+// более арендаторах союза способ объявлен у каждого (FR-62).
 func insertTenantRow(t *testing.T, db *sql.DB, id, clientID string) {
 	t.Helper()
 
 	_, err := db.ExecContext(t.Context(),
-		`INSERT INTO tenants (id, name, sign_key, algo, hosts, client_id, enabled) VALUES (?, '', 'ключ', '', '', ?, 1)`,
+		`INSERT INTO tenants (id, name, sign_key, algo, hosts, client_id, enabled, publish_auth) `+
+			`VALUES (?, '', 'ключ', '', '', ?, 1, 'network')`,
 		id, clientID)
 	require.NoErrorf(t, err, "вставка арендатора %q обязана пройти", id)
 }

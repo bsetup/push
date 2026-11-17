@@ -88,6 +88,10 @@ func (m *Metrics) ProtocolV5Rejected() { m.protocolV5.Inc() }
 // request-target (ADR-0033).
 func (m *Metrics) TargetRejected() { m.targetReject.Inc() }
 
+// TenantPrefixUnknown считает запросы с префиксом пути, похожим на id
+// арендатора, которого нет в снимке, при остатке-маршруте (ADR-0078).
+func (m *Metrics) TenantPrefixUnknown() { m.prefixUnknown.Inc() }
+
 // RequestUnparsable считает запросы, отвергнутые сторожем разборщика: их Node
 // не принял бы вовсе (docs/compatibility.md §1.2).
 func (m *Metrics) RequestUnparsable(reason string) { m.unparsable.WithLabelValues(reason).Inc() }
@@ -97,6 +101,14 @@ func (m *Metrics) RequestUnparsable(reason string) { m.unparsable.WithLabelValue
 // только здесь и в журнале (NFR-13).
 func (m *Metrics) PublicationRefused(tenant string, code int) {
 	m.pubRefused.WithLabelValues(tenant, strconv.Itoa(code)).Inc()
+}
+
+// PublishAuthRefused считает публикации маршрута pub, не доказавшие права
+// публиковать в найденного арендатора (4026): портал код ответа не читает, и
+// потерянную публикацию видно только здесь и в журнале (ADR-0075). Причина —
+// значение tenant.RefusalReason, набор закрыт.
+func (m *Metrics) PublishAuthRefused(tenant, reason string) {
+	m.pubAuthRefused.WithLabelValues(tenant, reason).Inc()
 }
 
 // ClientInputRejected считает вход клиента, отвергнутый с прореженной записью

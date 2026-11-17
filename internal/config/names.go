@@ -26,6 +26,12 @@ const (
 	DriverSQL      = "sql"
 )
 
+// Способы защиты публикации арендатора обычного режима (ADR-0075).
+const (
+	PublishAuthNetwork = "network"
+	PublishAuthBasic   = "basic"
+)
+
 const (
 	TenantSourceConfig = "config"
 	TenantSourceSQL    = "sql"
@@ -41,6 +47,7 @@ var (
 	BusDrivers      = []string{DriverLocal, DriverRedis}
 	PresenceDrivers = []string{DriverMemory, DriverRedis, DriverSQL}
 	TenantSources   = []string{TenantSourceConfig, TenantSourceSQL, TenantSourceBoth}
+	PublishAuths    = []string{PublishAuthNetwork, PublishAuthBasic}
 	LogLevels       = []string{"debug", "info", "warn", "error"}
 	LogFormats      = []string{"text", "json"}
 	SignAlgos       = []string{"sha1", "sha256", "sha384", "sha512"}
@@ -71,3 +78,8 @@ func oneOf(v string, allowed []string) bool {
 	}
 	return false
 }
+
+// cloudPaths — пути маршрутов по умолчанию облачного режима (ADR-0076):
+// портал склеивает адреса строкой от корня — https://<shared_server_address>/pub/.
+// Подставляются, как пресет режима, только ключам, не заданным явно.
+var cloudPaths = Paths{Sub: "/sub/", SubWS: "/subws/", Pub: "/pub/", Rest: "/rest/"}

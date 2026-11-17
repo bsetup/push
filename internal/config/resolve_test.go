@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -65,4 +66,29 @@ func TestResolvedSourcesKeepOrder(t *testing.T) {
 	}
 	assert.Equalf(t, []string{"store", "bus", "presence", "арендаторы"}, labels, "подписи источников")
 	assert.Equalf(t, []string{DriverSQLite, DriverLocal, DriverMemory, TenantSourceConfig}, names, "имена источников")
+}
+
+// FR-49: арендатор в выводе config называет итоговый способ защиты
+// публикации — у единственного арендатора без поля это network — и путь
+// файла секрета, но не сам секрет: в типе его нет (NFR-22). В облачном режиме
+// способа у арендатора нет — публикацию проверяет подпись (ADR-0076).
+func TestResolvedTenantsNamePublishAuthWithoutSecret(t *testing.T) {
+	sole := Config{Tenants: Tenants{Source: TenantSourceConfig}, TenantList: []Tenant{{ID: "default", Enabled: true}}}
+	assert.Equalf(t, PublishAuthNetwork, sole.ResolvedTenants()[0].PublishAuth,
+		"единственный арендатор без поля — network")
+
+	pair := Config{Tenants: Tenants{Source: TenantSourceConfig}, TenantList: []Tenant{
+		{ID: "a", PublishAuth: PublishAuthNetwork, Enabled: true},
+		{ID: "b", PublishAuth: PublishAuthBasic, PublishSecret: secretB, PublishSecretFile: "/run/secrets/b", Enabled: true},
+	}}
+	resolved := pair.ResolvedTenants()
+	require.Lenf(t, resolved, 2, "оба арендатора: %+v", resolved)
+	assert.Equalf(t, PublishAuthNetwork, resolved[0].PublishAuth, "способ арендатора a")
+	assert.Equalf(t, PublishAuthBasic, resolved[1].PublishAuth, "способ арендатора b")
+	assert.Equalf(t, "/run/secrets/b", resolved[1].PublishSecretFile, "путь файла секрета арендатора b")
+	assert.NotContainsf(t, fmt.Sprintf("%+v", resolved), secretB, "секрета публикации в выводе нет: %+v", resolved)
+
+	shared := Config{Server: Server{CloudMode: true}, Tenants: Tenants{Source: TenantSourceConfig},
+		TenantList: []Tenant{{ID: "a", ClientID: cloudClientA, Enabled: true}}}
+	assert.Emptyf(t, shared.ResolvedTenants()[0].PublishAuth, "в облачном режиме способа у арендатора нет")
 }

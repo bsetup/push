@@ -100,3 +100,62 @@ add('X60-arrived-after-resync', [[X+'connection.go', '	if reason.Code() != 0 || 
 add('X61-arrived-overflow-dropped', [[X+'connection.go', '	if reason.Code() != 0 || reason == hub.ReasonResync {', '	if reason != hub.ReasonActive {']])
 add('X62-arrived-eviction-gives-message', [[X+'connection.go', '	if reason.Code() != 0 || reason == hub.ReasonResync {', '	if reason == hub.ReasonResync {']])
 add('X63-shutdown-drops-arrived', [[X+'handler_sub_timeout.go', '		if done, err := s.answerArrived(w, rq, conn); done {\n			return err\n		}\n		last = id\n	case rq', '		last = id\n	case rq']])
+
+# Префикс арендатора /<id>/ (FR-65, ADR-0078): срез после каноничности, только
+# сегмента с «/» за ним и только известного id с учётом регистра; учёт
+# неизвестного префикса — постоянным ключом, только id-подобного сегмента при
+# остатке-маршруте; запись отказа — с исходным путём.
+add('X64-strip-before-canonical', [[X+'router.go', '\tboundBody(w, r, rt.bodyTimeout)\n', '\tboundBody(w, r, rt.bodyTimeout)\n\tr = rt.strip(r)\n'], [X+'router.go', '\tr = rt.strip(r)\n\tif rt.upgradeHandler', '\tif rt.upgradeHandler']])
+add('X65-strip-without-trailing-slash', [[X+'prefix.go', '\tif !ok {\n\t\treturn "", "", false\n\t}\n\treturn segment, target[1+len(segment):], true', '\treturn segment, target[1+len(segment):], true']])
+# Срез любого сегмента ломает все маршруты, и полный прогон пакета ждёт
+# тайм-аута; отбор — тесты и фазз префикса, которые его убивают сразу.
+add('X66-strip-without-known', [[X+'prefix.go', '\tif !ok || !rt.known(segment) {', '\tif !ok {']], run='Prefix|Canonical')
+add('X67-strip-case-insensitive', [[X+'prefix.go', '\tif !ok || !rt.known(segment) {', '\tif !ok || !rt.known(segment) && !rt.known(strings.ToLower(segment)) {']])
+add('X68-unknown-prefix-key-with-segment', [[X+'prefix.go', '"prefix-unknown",', '"prefix-unknown/"+segment,']])
+add('X69-prefix-not-in-selector', [[X+'chain.go', '\t\t\tPrefix:   tenantPrefix(r),\n', '']])
+add('X70-unknown-prefix-not-counted', [[X+'prefix.go', '\ts.metrics.TenantPrefixUnknown()\n', '']])
+add('X71-unknown-prefix-any-segment', [[X+'prefix.go', 'ok && config.CheckTenantID(segment) == nil && routed(', 'ok && (config.CheckTenantID(segment) == nil || segment != "") && routed(']])
+add('X72-unknown-prefix-after-known-strip', [[X+'prefix.go', '\tif tenantPrefix(r) != "" {\n\t\treturn\n\t}\n', '']])
+add('X73-refusal-path-without-prefix', [[X+'prefix.go', '\tif segment := tenantPrefix(r); segment != "" {\n\t\tpath = "/" + segment + path\n\t}\n', '']])
+add('X74-unknown-upgrade-by-prefix', [[X+'router.go', '{ return rawPath(r) == rt.upgradePath }', '{ return strings.HasPrefix(rawPath(r), rt.upgradePath) }']])
+add('X75-refusal-path-not-clipped', [[X+'prefix.go', '\tif len(path) > maxLoggedPath {', '\tif false {']])
+
+# Защита публикации обычного режима (FR-59, FR-60, ADR-0075): проверка права —
+# до ограничителя частоты, на каждой форме маршрута pub, GET тоже; Basic —
+# только на доверенном маршруте, логин — селектор; отказ 4026 записывается и
+# считается одним следом, отказ арендатора доверенного маршрута — записью по маршруту.
+add('X76-publish-auth-after-ratelimit', [[X+'chain.go', '\t\tif s.refusePublisher(w, rq, sp, creds) {\n\t\t\treturn\n\t\t}\n\t\tif sp.limited {', '\t\tif sp.limited {'], [X+'chain.go', '\t\tif err := h(w, rq); err != nil {', '\t\tif s.refusePublisher(w, rq, sp, creds) {\n\t\t\treturn\n\t\t}\n\t\tif err := h(w, rq); err != nil {']])
+add('X77-publish-auth-skips-get', [[X+'publish_auth.go', '\tif sp.trust != push.Trusted {\n\t\treturn false\n\t}', '\tif sp.trust != push.Trusted || rq.http.Method == http.MethodGet {\n\t\treturn false\n\t}']])
+add('X78-basic-read-on-untrusted', [[X+'publish_auth.go', '\tif rq.trust != push.Trusted {\n\t\treturn tenant.Credentials{}\n\t}\n', '']])
+add('X79-login-not-in-selector', [[X+'chain.go', '\t\t\tUser:     creds.User,\n', '']])
+add('X80-auth-refusal-counted-as-publication', [[X+'refused.go', '\tif errors.Is(err, tenant.ErrPublishUnauthorized) {', '\tif false && errors.Is(err, tenant.ErrPublishUnauthorized) {']])
+add('X81-login-refusal-not-warned', [[X+'chain.go', '\t\t\t\ts.tenantRefused(rq, code, tenantErr)\n', '']])
+add('X82-publish-auth-key-without-reason', [[X+'publish_auth.go', '"publish-auth/"+id+"/"+reason', '"publish-auth/"+id']])
+add('X83-login-refusal-without-cause', [[X+'publish_auth.go', '\t\treturn causeCloudClientID\n\t}\n\treturn ""\n}', '\t\treturn causeCloudClientID\n\t}\n\treturn causeLogin\n}']])
+add('X84-auth-refusal-not-counted', [[X+'publish_auth.go', '\ts.metrics.PublishAuthRefused(id, reason)\n', '']])
+
+# Подпись публикации облачного режима (FR-61, ADR-0076): подпись тела — после
+# чтения тела и до подтверждения приёма или разбора кадра; у GET подписан
+# CHANNEL_ID; причина 4036 облачного clientId названа, запись — только на
+# доверенном маршруте; 4026 без причины не теряется.
+add('X85-body-signature-after-ack', [[X+'handler_pub.go', '\tif err := tenant.VerifyPublication(rq.tenant, rq.signature, body); err != nil {\n\t\ts.publicationRefused(rq, err)\n\t\treturn err\n\t}\n', ''], [X+'handler_pub.go', '\tackReceipt(w, rq.log)\n', '\tackReceipt(w, rq.log)\n\tif err := tenant.VerifyPublication(rq.tenant, rq.signature, body); err != nil {\n\t\ts.publicationRefused(rq, err)\n\t\treturn err\n\t}\n']])
+add('X86-frame-signature-skipped', [[X+'handler_rest.go', '\tif rq.trust == push.Trusted {\n\t\tif err = tenant.VerifyPublication(', '\tif false {\n\t\tif err = tenant.VerifyPublication(']])
+add('X87-frame-signature-after-decode', [[X+'handler_rest.go', '\tif rq.trust == push.Trusted {\n\t\tif err = tenant.VerifyPublication(rq.tenant, rq.signature, body); err != nil {\n\t\t\treturn err\n\t\t}\n\t}\n', ''], [X+'handler_rest.go', '\t\treturn fmt.Errorf("%w: %v", push.ErrWrongRequestData, err)\n\t}\n', '\t\treturn fmt.Errorf("%w: %v", push.ErrWrongRequestData, err)\n\t}\n\tif rq.trust == push.Trusted {\n\t\tif err = tenant.VerifyPublication(rq.tenant, rq.signature, body); err != nil {\n\t\t\treturn err\n\t\t}\n\t}\n']])
+add('X88-get-signs-body', [[X+'publish_auth.go', '\t\tc.SignsChannelID, c.ChannelID = true, rq.query.Get(paramChannelID)', '\t\tc.ChannelID = rq.query.Get(paramChannelID)']])
+add('X89-cloud-clientid-cause-unnamed', [[X+'publish_auth.go', '\tcase errors.Is(err, tenant.ErrRefusedByCloudClientID):', '\tcase false:']])
+add('X90-selector-refusal-warned-on-untrusted', [[X+'publish_auth.go', '\tif rq.trust != push.Trusted || !tenantRefusal(err) {', '\tif !tenantRefusal(err) {']])
+add('X91-unnamed-auth-refusal-silent', [[X+'publish_auth.go', '\t\tif errors.Is(err, tenant.ErrPublishUnauthorized) {\n\t\t\trq.log.Error(', '\t\tif false {\n\t\t\trq.log.Error(']])
+add('X92-body-refusal-traced-twice', [[X+'refused.go', '\t\ts.publishAuthRefused(rq, err)\n\t\treturn true\n', '\t\ts.publishAuthRefused(rq, err)\n\t\ts.publishAuthRefused(rq, err)\n\t\treturn true\n']])
+# Любой отказ арендатора доверенного маршрута, 4036 и 4025, — запись,
+# прореженная по маршруту, с причиной 4036 по пометке реестра; подписка записи
+# не даёт.
+add('X93-tenant-refusal-only-when-marked', [[X+'publish_auth.go', '\tif rq.trust != push.Trusted || !tenantRefusal(err) {', '\tif rq.trust != push.Trusted || refusalCause(err) == "" {']])
+add('X94-tenant-refusal-key-per-error', [[X+'publish_auth.go', '"publish-tenant/"+rq.route', '"publish-tenant/"+err.Error()']])
+add('X95-login-cause-unnamed', [[X+'publish_auth.go', '\tcase errors.Is(err, tenant.ErrRefusedByLogin):', '\tcase false:']])
+add('X96-tenant-refusal-skips-4025', [[X+'publish_auth.go', 'errors.Is(err, tenant.ErrUnknownTenant) || errors.Is(err, tenant.ErrTenantRequired)', 'errors.Is(err, tenant.ErrUnknownTenant)']])
+# Путь записи об отказе — без userinfo: absolute-form и authority-form несут в
+# нём Basic-секрет (NFR-22).
+add('X97-refusal-path-with-userinfo', [[X+'prefix.go', '\tpath := withoutUserinfo(rawPath(r))', '\tpath := rawPath(r)']])
+# Userinfo ищется только в авторитете: «@» в пути после него — часть пути, и
+# запись сохраняет хост и путь.
+add('X98-userinfo-searched-past-authority', [[X+'target.go', '\t\tauthority, tail = rest[:slash], rest[slash:]\n', '']])

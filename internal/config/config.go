@@ -54,7 +54,12 @@ type Config struct {
 }
 
 type Server struct {
-	Mode              string   `toml:"mode"`
+	Mode string `toml:"mode"`
+	// CloudMode — облачный режим модуля pull (ADR-0076): все арендаторы
+	// процесса облачные, публикацию каждого проверяет подпись signature=, а
+	// пути по умолчанию — от корня (cloudPaths). Выключен — все обычные
+	// (ADR-0075).
+	CloudMode         bool     `toml:"cloud_mode"`
 	InstanceSuffix    string   `toml:"instance_suffix"`
 	ReadHeaderTimeout Duration `toml:"read_header_timeout"`
 	// ReadBodyTimeout — срок чтения тела запроса: тело, которое
@@ -111,16 +116,23 @@ type Tenants struct {
 
 // Tenant — арендатор [[tenant]]. KeyFile — абсолютный путь к файлу ключа
 // (FR-58, ADR-0069): загрузка кладёт ключ из него в Key, путь остаётся здесь.
+// PublishAuth — способ защиты публикации обычного режима (ADR-0075): пусто —
+// не объявлен, что допустимо только у единственного арендатора и значит
+// network. PublishSecret — пароль Basic, PublishSecretFile — путь к файлу с
+// ним: загрузка кладёт секрет из файла в PublishSecret, как ключ из KeyFile.
 type Tenant struct {
-	ID       string   `toml:"id"`
-	Name     string   `toml:"name"`
-	Key      string   `toml:"key"`
-	KeyFile  string   `toml:"key_file"`
-	Algo     string   `toml:"algo"`
-	Hosts    []string `toml:"hosts"`
-	ClientID string   `toml:"client_id"`
-	Enabled  bool     `toml:"enabled"`
-	Limits   Limits   `toml:"limits"`
+	ID                string   `toml:"id"`
+	Name              string   `toml:"name"`
+	Key               string   `toml:"key"`
+	KeyFile           string   `toml:"key_file"`
+	Algo              string   `toml:"algo"`
+	Hosts             []string `toml:"hosts"`
+	ClientID          string   `toml:"client_id"`
+	Enabled           bool     `toml:"enabled"`
+	PublishAuth       string   `toml:"publish_auth"`
+	PublishSecret     string   `toml:"publish_secret"`
+	PublishSecretFile string   `toml:"publish_secret_file"`
+	Limits            Limits   `toml:"limits"`
 
 	// ownLimits — ключи лимитов, заданные самим арендатором в файле или
 	// окружением; остальные унаследованы от [limits]. Нужны валидатору:

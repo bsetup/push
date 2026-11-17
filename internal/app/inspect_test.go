@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -112,10 +113,12 @@ key = "секрет-а"
 client_id = "клиент-а"
 hosts = ["a.example.org"]
 enabled = true
+publish_auth = "network"
 [[tenant]]
 id = "portal-b"
 key = "секрет-б"
 enabled = false
+publish_auth = "network"
 `)
 
 	err := Inspect(t.Context(), cfg, InspectOptions{Tenants: true, Out: &out})
@@ -144,6 +147,7 @@ dsn = %q
 id = "из-конфига"
 key = "ключ-конфига"
 enabled = true
+publish_auth = "network"
 `, tenantsPath))
 
 	err := Inspect(t.Context(), cfg, InspectOptions{Tenants: true, Out: &out})
@@ -152,6 +156,39 @@ enabled = true
 	assert.Containsf(t, out.String(), "арендаторы: 2", "оба источника обязаны быть в списке: %q", out.String())
 	assert.Containsf(t, out.String(), "id: из-базы", "арендатор из таблицы БД: %q", out.String())
 	assert.Containsf(t, out.String(), "id: из-конфига", "арендатор из конфига: %q", out.String())
+}
+
+// Список арендаторов называет способ защиты публикации, но не секрет — ни
+// значением, ни скрытым (NFR-22, ADR-0075): секрет строки таблицы, как и
+// секрет файла, в вывод не попадает. Единственный без поля в файле был бы
+// network; здесь арендаторов двое, и способ объявлен у каждого.
+func TestInspectShowsPublishAuthWithoutSecret(t *testing.T) {
+	const secret = "publish-secret-0123456789abcdef0123456789"
+	tenantsPath := filepath.Join(t.TempDir(), "tenants.db")
+	_, err := openTenantsFile(t, tenantsPath).ExecContext(t.Context(),
+		`INSERT INTO tenants (id, sign_key, publish_auth, publish_secret) VALUES ('portal-db', 'ключ', 'basic', ?)`, secret)
+	require.NoErrorf(t, err, "строка basic-арендатора вставляется")
+	var out bytes.Buffer
+	cfg := inspectConfig(t, fmt.Sprintf(`
+[store]
+driver = "memory"
+[tenants]
+source = "both"
+dsn = %q
+[[tenant]]
+id = "из-конфига"
+key = "ключ-конфига"
+publish_auth = "network"
+`, tenantsPath))
+
+	err = Inspect(t.Context(), cfg, InspectOptions{Tenants: true, Out: &out})
+
+	require.NoErrorf(t, err, "список арендаторов обязан собираться: %q", out.String())
+	assert.Containsf(t, out.String(), "    публикация: basic\n", "способ строки таблицы: %q", out.String())
+	assert.Containsf(t, out.String(), "    публикация: network\n", "способ арендатора файла: %q", out.String())
+	assert.NotContainsf(t, out.String(), secret, "секрет публикации в выводе (NFR-22): %q", out.String())
+	assert.Equalf(t, 2, strings.Count(out.String(), config.Redacted),
+		"скрытыми печатаются только два ключа подписи, секрет — никак: %q", out.String())
 }
 
 // Тот же арендатор из таблицы БД годится и как -tenant: показывать его в
@@ -168,6 +205,7 @@ mode = "standalone"
 [[tenant]]
 id = "default"
 key = "k"
+publish_auth = "network"
 [store]
 driver = "sqlite"
 dsn = %q

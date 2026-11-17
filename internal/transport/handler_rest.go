@@ -11,6 +11,7 @@ import (
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
 	"bsetup-push/internal/push"
+	"bsetup-push/internal/tenant"
 )
 
 // handleCommands — приём команд protobuf: маршрут /rest/ целиком и /pub/ в
@@ -24,7 +25,9 @@ import (
 // недоверенного клиента незачем читать ради отказа (ADR-0045).
 // Объявленная длина сверх предела по-прежнему даёт 413 раньше — её проверяет
 // обвязка, — а тело без объявленной длины у соединения без публичного канала
-// теперь получает 4012, не будучи прочитанным.
+// теперь получает 4012, не будучи прочитанным. У /pub/ облачного режима между
+// чтением тела и разбором — подпись кадра (4026), как у оригинала в cloudMode
+// (routing.js:97).
 func (s *Server) handleCommands(w http.ResponseWriter, rq *request) error {
 	sender, err := s.senderOf(rq)
 	if err != nil {
@@ -36,6 +39,14 @@ func (s *Server) handleCommands(w http.ResponseWriter, rq *request) error {
 		// Тело переросло предел или не дочитано в срок: отказ транспортный и
 		// уезжает в общую точку отображения (FR-20).
 		return err
+	}
+	// Публикация /pub/ облачного режима подписана над сырыми байтами кадра —
+	// сверка до разбора (ADR-0076, п. 6). /rest/ и кадры WebSocket тела не
+	// подписывают: их проверяют подписи каналов.
+	if rq.trust == push.Trusted {
+		if err = tenant.VerifyPublication(rq.tenant, rq.signature, body); err != nil {
+			return err
+		}
 	}
 
 	batch := &pb.RequestBatch{}

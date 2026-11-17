@@ -202,28 +202,33 @@ var sqlitePresenceSchema = []string{
 // колонку: её правят руками, и вид у неё во всех диалектах обязан быть один.
 // Ключ подписи назван sign_key потому, что key — зарезервированное слово в
 // MySQL; enabled — целое, а не булево, чтобы вставка руками писалась одинаково
-// на всех трёх диалектах.
+// на всех трёх диалектах. Колонки защиты публикации (ADR-0075) — правкой
+// первого шага, как и всё до тега 1.0.0 (ADR-0034).
 var mysqlTenantSchema = []string{
 	`CREATE TABLE IF NOT EXISTS tenants (
-		id        VARCHAR(190)  NOT NULL,
-		name      VARCHAR(255)  NOT NULL DEFAULT '',
-		sign_key  VARCHAR(255)  NOT NULL,
-		algo      VARCHAR(32)   NOT NULL DEFAULT '',
-		hosts     VARCHAR(1000) NOT NULL DEFAULT '',
-		client_id VARCHAR(190)  NOT NULL DEFAULT '',
-		enabled   TINYINT       NOT NULL DEFAULT 1,
+		id             VARCHAR(190)  NOT NULL,
+		name           VARCHAR(255)  NOT NULL DEFAULT '',
+		sign_key       VARCHAR(255)  NOT NULL,
+		algo           VARCHAR(32)   NOT NULL DEFAULT '',
+		hosts          VARCHAR(1000) NOT NULL DEFAULT '',
+		client_id      VARCHAR(190)  NOT NULL DEFAULT '',
+		enabled        TINYINT       NOT NULL DEFAULT 1,
+		publish_auth   VARCHAR(255)  NOT NULL DEFAULT '',
+		publish_secret VARCHAR(255)  NOT NULL DEFAULT '',
 		PRIMARY KEY (id)
 	)` + mysqlTable,
 }
 
 var postgresTenantSchema = []string{
 	`CREATE TABLE IF NOT EXISTS tenants (
-		id        TEXT     NOT NULL PRIMARY KEY,
-		name      TEXT     NOT NULL DEFAULT '',
-		sign_key  TEXT     NOT NULL,
-		algo      TEXT     NOT NULL DEFAULT '',
-		hosts     TEXT     NOT NULL DEFAULT '',
-		client_id TEXT     NOT NULL DEFAULT '',
-		enabled   SMALLINT NOT NULL DEFAULT 1
+		id             TEXT     NOT NULL PRIMARY KEY,
+		name           TEXT     NOT NULL DEFAULT '',
+		sign_key       TEXT     NOT NULL,
+		algo           TEXT     NOT NULL DEFAULT '',
+		hosts          TEXT     NOT NULL DEFAULT '',
+		client_id      TEXT     NOT NULL DEFAULT '',
+		enabled        SMALLINT NOT NULL DEFAULT 1,
+		publish_auth   TEXT     NOT NULL DEFAULT '',
+		publish_secret TEXT     NOT NULL DEFAULT ''
 	)`,
 }

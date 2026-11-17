@@ -2,7 +2,10 @@
 
 **Статус:** принято, 2026-11-15 (решение заказчика). Дополняет [ADR-0066](0066-tenant-addressed-by-id.md)
 — переменная арендатора `BSPUSH_TENANT_<ID>_KEY_FILE` — и [ADR-0068](0068-config-files.md) — слой
-`key_file` после окружения.
+`key_file` после окружения. Дополнено [ADR-0075](0075-publish-auth-per-tenant.md) 2026-11-16:
+секрет публикации `basic` задаётся и файлом — `publish_secret_file`,
+`BSPUSH_TENANT_<ID>_PUBLISH_SECRET_FILE` — по тем же правилам чтения, со своими правилами значения
+и текстами отказа.
 
 ## Контекст
 

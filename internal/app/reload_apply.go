@@ -10,11 +10,54 @@ import (
 )
 
 // hangup перечитывает конфигурацию по одному SIGHUP: окружение — переданное
-// подкомандой reload или действующий снимок, затем полная загрузка набора
-// файлов, пересадка арендаторов на настройки работающего процесса и подмена
-// списка источника конфигурации с перезагрузкой реестра. Отказ любого шага
-// оставляет всё как было — арендаторов, их список у источника и снимок
-// окружения: записью error и счётчиком, а не молча (NFR-13).
+// подкомандой reload или действующий снимок, затем загрузка набора файлов,
+// пары TLS слушателей и арендаторы (applyTenants).
+//
+// Пары TLS перечитываются при любом итоге набора — отказ арендаторов или
+// таблицы замену сертификата не блокирует, а отказ пары не отвергает
+// арендаторов (FR-63, ADR-0077), — и раньше записи об итоге арендаторов: она
+// остаётся последней записью перечитывания.
+func (r *reloader) hangup(ctx context.Context) hangupOutcome {
+	fresh, env, handed, err := r.fresh()
+	var listeners []config.Listener // nil — набор не собран: путь пары сверять не с чем
+	if err == nil {
+		listeners = fresh.Listeners
+	}
+	out := hangupOutcome{pairsRefused: !r.certs.reload(listeners)}
+	if err != nil {
+		r.refuse(err)
+		return out
+	}
+	out.tenantsApplied = r.applyTenants(ctx, fresh, env, handed)
+	return out
+}
+
+// hangupOutcome — итог одного SIGHUP. Нулевое значение — арендаторы не
+// применены, пары не отвергнуты: таков итог паники посреди перечитывания.
+type hangupOutcome struct {
+	tenantsApplied bool
+	pairsRefused   bool
+}
+
+// fresh собирает свежий набор файлов с окружением перечитывания; env и
+// handed — это окружение и передала ли его подкоманда reload.
+func (r *reloader) fresh() (cfg config.Config, env environment, handed bool, err error) {
+	env, handed, err = r.environment()
+	if err != nil {
+		return config.Config{}, env, false, err
+	}
+	cfg, warnings, err := r.load(env.lookup, env.list())
+	for _, w := range warnings {
+		r.log.Warn("предупреждение конфигурации", slog.String("warning", w))
+	}
+	return cfg, env, handed, err
+}
+
+// applyTenants применяет арендаторов свежего набора fresh: пересадка на
+// настройки работающего процесса и подмена списка источника конфигурации с
+// перезагрузкой реестра. Отказ любого шага оставляет всё как было —
+// арендаторов, их список у источника и снимок окружения: записью error и
+// счётчиком, а не молча (NFR-13).
 //
 // Живые сессии отключённого, удалённого или сменившего ключ арендатора
 // доживают с тем арендатором, с которым подключились, — до переподключения;
@@ -22,18 +65,7 @@ import (
 //
 // applied — набор применён; false — отказ или перечитывание прервала
 // остановка процесса.
-func (r *reloader) hangup(ctx context.Context) (applied bool) {
-	env, handed, err := r.environment()
-	if err != nil {
-		return r.refuse(err)
-	}
-	fresh, warnings, err := r.load(env.lookup, env.list())
-	for _, w := range warnings {
-		r.log.Warn("предупреждение конфигурации", slog.String("warning", w))
-	}
-	if err != nil {
-		return r.refuse(err)
-	}
+func (r *reloader) applyTenants(ctx context.Context, fresh config.Config, env environment, handed bool) (applied bool) {
 	next, err := r.running.WithTenantsOf(fresh)
 	if err != nil {
 		return r.refuse(err)
@@ -102,9 +134,11 @@ func (r *reloader) apply(ctx context.Context, list []config.Tenant) error {
 }
 
 // refuse записывает отказ перечитывания и отвечает false — набор не применён.
+// Пары TLS отказ не касается: их итог — своя запись.
 func (r *reloader) refuse(err error) bool {
 	r.metrics.ConfigReloaded(stats.ReloadRefused)
-	r.log.Error("перечитывание конфигурации отвергнуто: действуют прежние арендаторы", slog.Any("error", err))
+	r.log.Error("перечитывание конфигурации отвергнуто: действуют прежние арендаторы; пары TLS перечитываются отдельно",
+		slog.Any("error", err))
 	return false
 }
 
@@ -136,8 +170,10 @@ func tenantChanges(before, after []config.Tenant) (added, removed, changed []str
 	return added, removed, changed
 }
 
-// sameTenant — арендаторы совпадают всем, с чем работает реестр.
+// sameTenant — арендаторы совпадают всем, с чем работает реестр: и
+// способом защиты публикации с секретом и путём его файла (ADR-0075).
 func sameTenant(a, b config.Tenant) bool {
 	return a.Name == b.Name && a.Key == b.Key && a.KeyFile == b.KeyFile && a.Algo == b.Algo &&
-		slices.Equal(a.Hosts, b.Hosts) && a.ClientID == b.ClientID && a.Enabled == b.Enabled && a.Limits == b.Limits
+		slices.Equal(a.Hosts, b.Hosts) && a.ClientID == b.ClientID && a.Enabled == b.Enabled && a.Limits == b.Limits &&
+		a.PublishAuth == b.PublishAuth && a.PublishSecret == b.PublishSecret && a.PublishSecretFile == b.PublishSecretFile
 }

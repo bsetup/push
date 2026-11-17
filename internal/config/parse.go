@@ -19,12 +19,14 @@ import (
 // такую конфигурацию отвергает: их читает LoadFS.
 //
 // Порядок наложения слоёв (docs/configuration.md §6): умолчания схемы →
-// умолчания пресета режима → значения файла → переменные окружения; у LoadFS
-// за окружением идёт ещё слой ключей key_file, который Parse отвергает.
+// умолчания пресета режима (драйверы server.mode, пути server.cloud_mode) →
+// значения файла → переменные окружения; у LoadFS за окружением идёт ещё
+// слой файлов секретов key_file и publish_secret_file, который Parse
+// отвергает.
 // Лимиты арендатора собираются последними — из итоговых общих [limits] после
 // окружения и собственных ключей арендатора из файла и окружения (FR-44).
 func Parse(src []byte, getenv func(string) (string, bool)) (Config, []string, error) {
-	cfg, warnings, err := assemble(src, getenv, nil, nil)
+	cfg, warnings, err := assemble(src, getenv, nil, nil, checkPairs)
 	if err != nil {
 		return Config{}, warnings, err
 	}
@@ -38,12 +40,14 @@ func Parse(src []byte, getenv func(string) (string, bool)) (Config, []string, er
 // помечен типом unassembled. origins[i] — файл i-го [[tenant]] в src:
 // сообщения об арендаторе называют его, поэтому он ставится до окружения и
 // валидации, которые их пишут. fsys — файловая система, из которой читаются
-// ключи key_file; nil — у Parse файлов нет.
+// ключи key_file; nil — у Parse файлов нет. pairs — загружать ли пары TLS
+// слушателей.
 func assemble(
 	src []byte,
 	getenv func(string) (string, bool),
 	origins []origin,
 	fsys fs.FS,
+	pairs pairCheck,
 ) (cfg Config, warnings []string, err error) {
 	cfg, own, err := decode(src)
 	if err != nil {
@@ -78,10 +82,15 @@ func assemble(
 		return cfg, nil, envErr
 	}
 	applyModePreset(&cfg, own.md, getenv)
+	applyCloudPaths(&cfg, own.md, getenv)
 
-	// Ключи key_file читаются после окружения: путь задаёт и переменная
-	// BSPUSH_TENANT_<ID>_KEY_FILE (FR-58).
-	problems := readKeyFiles(&cfg, fsys)
+	// Файлы секретов и пары TLS читаются после окружения: путь задают и
+	// переменные BSPUSH_TENANT_<ID>_KEY_FILE, …_PUBLISH_SECRET_FILE (FR-58,
+	// ADR-0075) и BSPUSH_LISTENER_<n>_TLS_*.
+	problems := readSecretFiles(&cfg, fsys)
+	if pairs == checkPairs {
+		problems = append(problems, pairProblems(cfg.Listeners)...)
+	}
 	inherited, envErr := inheritTenantLimits(&cfg, own.limits, getenv)
 	if envErr != nil {
 		return cfg, nil, envErr
@@ -130,6 +139,28 @@ func applyModePreset(cfg *Config, md toml.MetaData, getenv func(string) (string,
 	set(&cfg.Presence.Name, "presence", preset.Presence)
 }
 
+// applyCloudPaths подставляет пути облачного режима (cloudPaths) — по
+// образцу пресета режима: только ключам [paths], не заданным ни в файле, ни
+// в окружении. Явный путь — за nginx, переписывающим пути, — сильнее режима.
+func applyCloudPaths(cfg *Config, md toml.MetaData, getenv func(string) (string, bool)) {
+	if !cfg.Server.CloudMode {
+		return
+	}
+	set := func(dst *string, key, value string) {
+		if md.IsDefined("paths", key) {
+			return
+		}
+		if _, fromEnv := getenv(envName("paths", key)); fromEnv {
+			return
+		}
+		*dst = value
+	}
+	set(&cfg.Paths.Sub, "sub", cloudPaths.Sub)
+	set(&cfg.Paths.SubWS, "subws", cloudPaths.SubWS)
+	set(&cfg.Paths.Pub, "pub", cloudPaths.Pub)
+	set(&cfg.Paths.Rest, "rest", cloudPaths.Rest)
+}
+
 // fileFacts — то, что разбор файла знает помимо значений: метаданные TOML и
 // ключи лимитов, названные каждым арендатором.
 type fileFacts struct {
@@ -156,6 +187,9 @@ func decode(src []byte) (Config, fileFacts, error) {
 	}
 	cfg.TenantList = make([]Tenant, len(first.Tenant))
 	for i := range cfg.TenantList {
+		// publish_auth умолчания здесь нет: пустое значение — «не объявлен»,
+		// и правило объявления при двух и более арендаторах обязано его
+		// отличать от network (ADR-0075).
 		cfg.TenantList[i] = Tenant{Enabled: true}
 	}
 

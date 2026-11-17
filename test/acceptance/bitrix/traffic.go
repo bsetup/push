@@ -27,20 +27,19 @@ type trafficOptions struct {
 // runTraffic — клиенты всех видов под непрерывными хитами PHP, пока не
 // появится файл stop; затем ожидание доставки и итог.
 func runTraffic(o options, t trafficOptions) int {
-	key := o.key
 	shared := fmt.Sprintf("%032x", rand.Uint64()) //nolint:gosec // G404: общий канал прогона, не секрет
 	stop := make(chan struct{})
 	reloadWin := watchWindow(t.reload, stop)
 	var clients []*client
 	for _, ws := range []bool{false, true} {
 		for _, binary := range []bool{false, true} {
-			for _, base := range []string{o.portal, o.mobile, o.secure} {
+			for _, base := range o.subscriberBases() {
 				for range t.perKind {
 					priv := fmt.Sprintf("%032x", rand.Uint64()) //nolint:gosec // G404: канал клиента, не секрет
 					clients = append(clients, &client{
 						name: kindName(ws, binary, base, o), ws: ws, binary: binary, base: base,
-						channel: signed(key, priv) + "/" + signed(key, shared),
-						log:     newClientLog(), http: httpClient(), reloadWin: reloadWin, stopped: make(chan struct{}),
+						channel: o.signed(priv) + "/" + o.signed(shared), o: o,
+						log: newClientLog(), http: httpClient(), reloadWin: reloadWin, stopped: make(chan struct{}),
 					})
 				}
 			}
@@ -217,6 +216,8 @@ func kindName(ws, binary bool, base string, o options) string {
 		name += "-text"
 	}
 	switch base {
+	case o.server:
+		return name + "-tls"
 	case o.portal:
 		return name + "-portal"
 	case o.mobile:
