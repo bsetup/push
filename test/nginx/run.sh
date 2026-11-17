@@ -16,7 +16,12 @@
 #                8893/8894 и внутренний 8895 доходят до сервера; обходы «..»
 #                nginx нормализует сам (путь в proxy_pass) и публикацией они не
 #                становятся; X-Forwarded-For несёт адрес клиента; тело сверх
-#                max_payload отвергает сервер, а не nginx.
+#                max_payload отвергает сервер, а не nginx. Портал default —
+#                basic: PHP публикует на 8895 с логином и паролем (curl -u), без
+#                них и с чужими — отказ сервера 4026 и 4036. Рядом с блоками
+#                документа — свой server на 8896: nginx, который не передаёт
+#                Host, дописывает префикс /default/ в proxy_pass (ADR-0078,
+#                п. 8), и запрос доходит до арендатора префикса.
 #   bitrix-env — конфиг, который ставит роль push-server bitrix-env
 #                (test/nginx/bitrix-env*.conf), перед конфигурацией пакета с
 #                фрагментом configs/conf.d/bitrix-env.toml в conf.d — восемь
@@ -39,6 +44,7 @@ image=${BSPUSH_NGINX_IMAGE:-nginx:1.26-alpine}
 c="$prefix-edge"
 work=$(mktemp -d)
 key="nginx-probe-key"
+secret="nginx-probe-publish-secret-0123456789"
 
 cleanup() {
   docker rm -fv "$c" >/dev/null 2>&1 || true
@@ -69,10 +75,26 @@ internal=$(block '# внутренний server-блок: только сеть 
 grep -q 'listen 8895;' <<<"$internal" || fail "внутренний блок §5 не слушает :8895 — подменять нечего"
 
 wrap() { printf 'worker_processes 1;\nerror_log /dev/stderr warn;\npid /tmp/nginx.pid;\nevents { worker_connections 256; }\nhttp {\naccess_log off;\n%s\n}\n' "$1"; }
+# Префикс арендатора в proxy_pass (ADR-0078, п. 8): location без Host
+# портала, nginx сам заменяет путь location путём с /default/ впереди.
+prefixed='# nginx без Host портала: префикс арендатора /default/ дописывает proxy_pass
+server {
+    listen 8896;
+    location /bitrix/sub/ {
+        proxy_pass http://127.0.0.1:8010/default/bitrix/sub/;
+    }
+    location /bitrix/subws/ {
+        proxy_pass http://127.0.0.1:8010/default/bitrix/subws/;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+}'
 wrap "$http_block
 $portal
 $mobile
-$internal" >"$work/docs.conf"
+$internal
+$prefixed" >"$work/docs.conf"
 printf '%s' "$subscrider" >"$work/docs-im_subscrider.conf"
 wrap "include /etc/nginx/bitrix-env.conf;" >"$work/bitrix-env-main.conf"
 
@@ -87,10 +109,12 @@ else
 fi
 
 # Раскладка пакета: ключ портала — в tenants.d/default.toml, как его пишет
-# postinst; база — в /tmp, каталога /var/lib/bsetup-pushd в образе nginx нет.
+# postinst, и способ защиты публикации basic с секретом (ADR-0075); база — в
+# /tmp, каталога /var/lib/bsetup-pushd в образе nginx нет.
 mkdir -p "$work/push/conf.d" "$work/push/tenants.d"
 cp "$root/build/package/config/config.toml" "$work/push/config.toml"
-printf '[[tenant]]\nid = "default"\nkey = "%s"\n' "$key" >"$work/push/tenants.d/default.toml"
+printf '[[tenant]]\nid = "default"\nkey = "%s"\npublish_auth = "basic"\npublish_secret = "%s"\n' "$key" "$secret" \
+  >"$work/push/tenants.d/default.toml"
 
 docker rm -fv "$c" >/dev/null 2>&1 || true
 docker create --name "$c" --network none "$image" sleep 100000 >/dev/null

@@ -188,3 +188,6 @@ add('L12-not-after-missing-at-start', 'app', [[A+'tlscert.go', '\t\tmetrics.TLSC
 add('L13-status-omits-pair', 'app', [[A+'notify.go', '\tif o.pairsRefused {\n\t\trefused = append(refused, statusPairsRefused)\n\t}\n', '']], run=TLS_TESTS)
 add('L14-reload-loader-checks-pairs', 'config', [[W+'parse.go', '\tif pairs == checkPairs {', '\tif true {']])
 add('L15-load-skips-pairs', 'config', [[W+'layer.go', '\treturn loadDisk(file, getenv, environ, checkPairs)', '\treturn loadDisk(file, getenv, environ, leavePairs)']])
+add('L16-pair-from-fifo-read', 'config', [[W+'tls_pair.go', 'err == nil && !info.Mode().IsRegular()', 'err == nil && info.IsDir()']], run='NonRegular')
+add('L17-hint-on-any-port', 'app', [[A+'listen_hint.go', 'n <= 0 || n >= 1024', 'n <= 0']], run='PrivilegedPort')
+add('L18-hint-on-any-refusal', 'app', [[A+'listen_hint.go', '\tif !errors.Is(err, syscall.EACCES) {', '\tif errors.Is(err, syscall.Errno(0)) {']], run='PrivilegedPort')

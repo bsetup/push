@@ -22,7 +22,14 @@ vX.Y.Z-rc.N`, там `make package/deb`): стенд и харнессы — и�
 2. **Живые драйверы.** `scripts/ci-local.sh backends` (`make test/backends` на временных Redis 7,
    Redis с `allkeys-lru`, MySQL 8.4, PostgreSQL 16). Ожидается: зелёный.
 3. **Все job'ы CI.** `scripts/ci-local.sh` — `audit`, `nginx`, `compose`, `backends`, `deb`, `image`,
-   `acceptance`. Ожидается: «все job'ы зелёные».
+   `acceptance`. Ожидается: «все job'ы зелёные». В их числе (`docs/development.md` §10): `deb` —
+   второй портал без `publish_auth` отвергают `reload` и `dpkg -i`, порталы `basic` изолированы
+   (`4036`, `4026`, логин против чужого `Host`), `443` без дроп-ина не стартует, с дроп-ином
+   `deployment.md` §2.3 — стартует, пара TLS меняется `systemctl reload` и хуком certbot из
+   документа при прежнем `MainPID`, удержанный long-polling по TLS доставляет; `image` — слушатель
+   TLS с парой каталогом и `docker kill -s HUP`, `basic` с секретом из файла, облачный процесс с
+   префиксом `/default/`; `nginx` — публикация `basic` на 8895 и префикс `/default/` в
+   `proxy_pass`.
 4. **Мутанты.** `make mutate MUTANTS=core`, `transport`, `sabotage`. Ожидается: убиты все.
 5. **Фаззинг.** `make fuzz` (`FUZZTIME=30s` на цель). Ожидается: ни одной находки ни по одной цели.
 6. **Уязвимости.** `make vuln`. Ожидается: «No vulnerabilities found».

@@ -1,7 +1,6 @@
 package config
 
 import (
-	"crypto/tls"
 	"crypto/x509"
 	"fmt"
 	"net"
@@ -217,16 +216,14 @@ func (c Config) certificateMissesHosts(add reporter) {
 	}
 }
 
-// leafOf — сертификат пары TLS, которым слушатель отвечает.
+// leafOf — сертификат пары TLS, которым слушатель отвечает: Leaf LoadPair
+// заполнен всегда.
 func leafOf(t TLS) (*x509.Certificate, error) {
-	pair, err := tls.LoadX509KeyPair(t.CertFile, t.KeyFile)
+	pair, err := LoadPair(t)
 	if err != nil {
 		return nil, err
 	}
-	if pair.Leaf != nil {
-		return pair.Leaf, nil
-	}
-	return x509.ParseCertificate(pair.Certificate[0])
+	return pair.Leaf, nil
 }
 
 // hostOnly — имя из записи hosts без порта: Host запроса несёт порт, если он

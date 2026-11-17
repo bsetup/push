@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"log"
 	"net/url"
 	"strings"
 )
@@ -49,14 +50,16 @@ func (o options) signed(ch string) string { return ch + "." + o.sign([]byte(ch))
 func (o options) cloud() bool { return o.clientID != "" }
 
 // prefixed вставляет префикс /<id> перед путём адреса: портал с
-// shared_server_address = <хост>/<id> или path_to_* с префиксом.
+// shared_server_address = <хост>/<id> или path_to_* с префиксом. Адрес, который
+// не разбирается, — отказ прогона: без префикса запрос ушёл бы не тому
+// арендатору, и прогон проверял бы не то, что заявлено.
 func (o options) prefixed(raw string) string {
 	if o.prefix == "" {
 		return raw
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return raw
+		log.Fatalf("адрес %q не разбирается, префикс /%s к нему не добавить: %v", raw, o.prefix, err)
 	}
 	u.Path = "/" + o.prefix + u.Path
 	return u.String()

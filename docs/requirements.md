@@ -345,6 +345,11 @@
   арендатора, не покрытое сертификатом TLS-слушателя `sub`; облачный режим с путём `[paths]` не от
   корня ([configuration.md](configuration.md) §7, [ADR-0075](adr/0075-publish-auth-per-tenant.md),
   [ADR-0077](adr/0077-direct-tls-listener.md)).
+- **NFR-36** Порт ниже 1024 не расширяет юнит пакета: в юните `CapabilityBoundingSet=` пуст и
+  `AmbientCapabilities=` не задан, а право `CAP_NET_BIND_SERVICE` даёт дроп-ин администратора из двух
+  строк — блок в [deployment.md](deployment.md) §2.3, который исполняет приёмка. Отказ открыть такой
+  порт за нехваткой права (`EACCES`) называет дроп-ин. Порог `systemd-analyze security` 2,5 остаётся
+  регрессионным для юнита без дроп-ина ([ADR-0077](adr/0077-direct-tls-listener.md)).
 
 ### 2.5. Производительность и ресурсы
 

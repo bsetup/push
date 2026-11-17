@@ -174,14 +174,15 @@ func listenObservability(ctx context.Context, address string) (net.Listener, err
 	}
 	ln, err := new(net.ListenConfig).Listen(ctx, "tcp", address)
 	if err != nil {
-		return nil, fmt.Errorf("служебный слушатель %s: %w", address, err)
+		return nil, fmt.Errorf("служебный слушатель %s: %w", address, privilegedPortHint(address, err))
 	}
 	return ln, nil
 }
 
 // listen поднимает все адреса из [[listener]] до начала обслуживания: если
 // хоть один занят, процесс отказывает сразу и целиком, а не работает с частью
-// слушателей («явный отказ вместо неработающей конфигурации»). Пары TLS к
+// слушателей («явный отказ вместо неработающей конфигурации»); порт ниже 1024
+// без права — с подсказкой дроп-ина (privilegedPortHint). Пары TLS к
 // этому моменту прочитаны (loadListenerCerts): слушатель с TLS обслуживает
 // рукопожатия парой своего держателя. ctx ограничивает разрешение адреса, а не
 // жизнь слушателя (net.ListenConfig.Listen).
@@ -194,7 +195,7 @@ func listen(ctx context.Context, cfgs []config.Listener, certs *listenerCerts) (
 			for _, opened := range listeners {
 				_ = opened.Close()
 			}
-			return nil, fmt.Errorf("слушатель %s: %w", lc.Address, err)
+			return nil, fmt.Errorf("слушатель %s: %w", lc.Address, privilegedPortHint(lc.Address, err))
 		}
 		if tlsConfig := certs.config(i); tlsConfig != nil {
 			ln = tls.NewListener(ln, tlsConfig)

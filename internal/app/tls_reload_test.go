@@ -5,10 +5,13 @@ import (
 	"crypto/x509"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -207,11 +210,38 @@ func TestHangupWithMovedTLSPairWarnsAndAppliesTenants(t *testing.T) {
 	require.Lenf(t, moved, 1, "смена пути — предупреждение, журнал: %s", p.out.String())
 	assert.Equalf(t, "WARN", moved[0]["level"], "смена пути — запись warn: %v", moved[0])
 	assert.Emptyf(t, p.records(pairRefused), "смена пути — не отказ пары: %s", p.out.String())
-	assert.Containsf(t, stringsOf(p.records(restartRequired)[0]["sections"]), "listener",
+	restart := p.records(restartRequired)
+	require.Lenf(t, restart, 1, "смена слушателя — запись «нужен перезапуск», журнал: %s", p.out.String())
+	assert.Containsf(t, stringsOf(restart[0]["sections"]), "listener",
 		"слушатель назван среди разделов, которым нужен перезапуск")
 	assert.Equalf(t, a.serial, p.serial(tlsHost, rootsOf(t, a, b)), "действует пара, прочитанная при старте")
 	assert.Containsf(t, p.metric(), `bsetup_push_tls_reloads_total{result="refused"} 1`,
 		"новая пара не действует — перечитывание пары не состоялось")
+}
+
+// FIFO на месте сертификата — отказ пары, а не чтение без срока: открытие
+// канала на чтение ждало бы писателя, и горутина перечитывания повисла бы
+// вместе со всеми следующими SIGHUP. Действует прежняя пара.
+func TestHangupWithPairReplacedByFIFOKeepsIt(t *testing.T) {
+	a := issuePair(t, 1)
+	p := newTLSReloadable(t, nil, a, "tenants.d/a.toml", portalFile("a"))
+	p.start()
+	cert := p.path("tls/cert.pem")
+	p.remove("tls/cert.pem")
+	require.NoErrorf(t, syscall.Mkfifo(cert, 0o600), "FIFO на месте сертификата")
+	t.Cleanup(func() { // будит горутину перечитывания, если она всё же открыла канал
+		if f, err := os.OpenFile(cert, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			_ = f.Close()
+		}
+	})
+
+	rec := p.hangup()
+
+	require.Equalf(t, reloadApplied, rec["msg"], "пара не отвергает арендаторов: %v", rec)
+	refused := p.records(pairRefused)
+	require.Lenf(t, refused, 1, "FIFO — отказ пары, журнал: %s", p.out.String())
+	assert.Containsf(t, refused[0]["error"], "не обычный файл", "отказ называет причину: %v", refused[0])
+	assert.Equalf(t, a.serial, p.serial(tlsHost, rootsOf(t, a)), "действует прежняя пара")
 }
 
 // Сменился путь пары, а прежний файл на месте: перечитывается пара по
@@ -233,7 +263,8 @@ func TestHangupWithMovedTLSPairRereadsOldPath(t *testing.T) {
 
 // Рукопожатия идут, пока горутина перечитывания подменяет пару: указатель на
 // пару атомарный, и под -race ни рукопожатие, ни подмена гонки не видят;
-// каждое рукопожатие проходит и получает одну из пар целиком.
+// каждое рукопожатие проходит и получает одну из пар целиком, а каждую
+// подмену видит хотя бы одно рукопожатие после неё.
 func TestTLSPairSwapRacesHandshakes(t *testing.T) {
 	a, b := issuePair(t, 1), issuePair(t, 2)
 	roots := rootsOf(t, a, b)
@@ -243,6 +274,7 @@ func TestTLSPairSwapRacesHandshakes(t *testing.T) {
 
 	ctx, stop := context.WithCancel(t.Context())
 	var shakers sync.WaitGroup
+	var sawA, sawB atomic.Int64
 	seen := make([]map[string]int, 4)
 	failed := make([]error, len(seen))
 	for i := range seen {
@@ -256,18 +288,28 @@ func TestTLSPairSwapRacesHandshakes(t *testing.T) {
 					}
 					return
 				}
-				seen[i][serialOf(state.PeerCertificates[0])]++
+				serial := serialOf(state.PeerCertificates[0])
+				seen[i][serial]++
+				switch serial {
+				case a.serial:
+					sawA.Add(1)
+				case b.serial:
+					sawB.Add(1)
+				}
 			}
 		})
 	}
 	const swaps = 6
 	for i := range swaps {
-		next := b
+		next, saw := b, &sawB
 		if i%2 == 1 {
-			next = a
+			next, saw = a, &sawA
 		}
+		before := saw.Load()
 		p.writePair(next)
 		p.hangup()
+		require.Eventuallyf(t, func() bool { return saw.Load() > before }, 3*time.Second, time.Millisecond,
+			"подмену %d видит рукопожатие после неё: пара %s", i, next.serial)
 	}
 	stop()
 	shakers.Wait()
@@ -283,6 +325,7 @@ func TestTLSPairSwapRacesHandshakes(t *testing.T) {
 		}
 	}
 	assert.Positivef(t, total, "рукопожатия шли во время подмены")
+	assert.Positivef(t, sawB.Load(), "новую пару %s видели рукопожатия", b.serial)
 	assert.Containsf(t, p.metric(), fmt.Sprintf(`bsetup_push_tls_reloads_total{result="applied"} %d`, swaps),
 		"каждая подмена считается")
 }

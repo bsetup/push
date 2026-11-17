@@ -153,15 +153,16 @@ func (h *listenerCert) moved(i int, fresh []config.Listener) bool {
 	return i >= len(fresh) || fresh[i].Address != h.address || fresh[i].TLS != h.paths
 }
 
-// loadPair читает пару paths. Листовой сертификат в Leaf crypto/tls заполняет
-// всегда (GODEBUG x509keypairleaf, который это выключал, удалён в Go 1.27):
-// срок и серийный номер берутся из него.
+// loadPair читает пару paths правилами проверки конфигурации
+// (config.LoadPair): не обычный файл — отказ, а не чтение без срока, которое
+// повесило бы горутину перечитывания. Срок и серийный номер берутся из Leaf —
+// он заполнен всегда.
 func loadPair(paths config.TLS) (*tls.Certificate, error) {
-	pair, err := tls.LoadX509KeyPair(paths.CertFile, paths.KeyFile)
+	pair, err := config.LoadPair(paths)
 	if err != nil {
 		return nil, fmt.Errorf("сертификат %s: %w", paths.CertFile, err)
 	}
-	return &pair, nil
+	return pair, nil
 }
 
 // serialText — серийный номер так, как его печатает openssl x509 -serial:

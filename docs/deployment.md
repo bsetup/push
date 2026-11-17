@@ -556,10 +556,50 @@ Environment=GOMEMLIMIT=1800MiB
 `max_connections` × 48 КиБ, а лишние подписки получат `429` вместо памяти процесса
 ([ADR-0056](adr/0056-connection-limits.md)).
 
-Все порты по умолчанию непривилегированные (`>1024`), `CAP_NET_BIND_SERVICE` не нужен, `AmbientCapabilities`
-в юните не задаются. Слушатель на порту ниже 1024 при пустом `CapabilityBoundingSet=` не поднимется
-вовсе: такому порту нужен дроп-ин с `AmbientCapabilities=CAP_NET_BIND_SERVICE` и тем же значением в
-`CapabilityBoundingSet`, либо порт выше 1024 за nginx.
+**Порты ниже 1024.** Все порты по умолчанию непривилегированные (от 1024), и юнит привилегий не
+имеет: `CapabilityBoundingSet=` пуст, `AmbientCapabilities=` не задан (NFR-36). Слушатель на порту
+ниже 1024 — `443` прямого TLS или порты loopback изолированных порталов
+([ADR-0077](adr/0077-direct-tls-listener.md)) — без права не поднимется: процесс отказывает при
+старте, и отказ в журнале называет дроп-ин. Право даёт дроп-ин из двух строк — `systemctl edit
+bsetup-pushd` или файлом:
+
+```ini
+# /etc/systemd/system/bsetup-pushd.service.d/privileged-ports.conf
+[Service]
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+```
+
+Затем `systemctl daemon-reload` и `systemctl restart bsetup-pushd`. Пустой `CapabilityBoundingSet=`
+юнита и значение дроп-ина складываются: процесс получает одно это право, `NoNewPrivileges` и
+остальная песочница остаются. Пакет дроп-ин не ставит, и порог `systemd-analyze security` (§4.2)
+проверяется на юните без него. Блок выше исполняет `make test/deb`: без дроп-ина старт на `443`
+отказывает, с ним проходит. Другой путь — порт от 1024 за nginx.
+
+**Пара TLS слушателя** — в `/etc/bsetup-pushd/tls/`: каталог `0750 root:bsetup-pushd`, файлы
+`0640 root:bsetup-pushd`. Сервис читает их правами группы; из `/home` и `/tmp` песочница их ему не
+покажет (§8.4), а `purge` пакета каталог с файлами администратора оставляет (§4). Пара заменяется
+атомарно — копией во временное имя рядом и `mv`, — и `systemctl reload bsetup-pushd` перечитывает её
+без перезапуска: новые рукопожатия получают новую пару, открытые соединения живут (FR-63,
+[ADR-0077](adr/0077-direct-tls-listener.md)). Для certbot то же делает хук развёртывания —
+исполняемый файл, привязанный к сертификату push (`certbot certonly … --deploy-hook
+/usr/local/sbin/bsetup-pushd-tls`); certbot передаёт ему каталог сертификата в `RENEWED_LINEAGE`:
+
+```bash
+#!/bin/sh
+# /usr/local/sbin/bsetup-pushd-tls — хук certbot: новая пара TLS в /etc/bsetup-pushd/tls/
+set -eu
+dir=/etc/bsetup-pushd/tls
+install -d -m 0750 -o root -g bsetup-pushd "$dir"
+install -m 0640 -o root -g bsetup-pushd "$RENEWED_LINEAGE/fullchain.pem" "$dir/.fullchain.pem.new"
+install -m 0640 -o root -g bsetup-pushd "$RENEWED_LINEAGE/privkey.pem" "$dir/.privkey.pem.new"
+mv -f "$dir/.privkey.pem.new" "$dir/privkey.pem"
+mv -f "$dir/.fullchain.pem.new" "$dir/fullchain.pem"
+systemctl reload bsetup-pushd
+```
+
+Этот блок тоже исполняет `make test/deb`: после хука слушатель отдаёт новый сертификат при прежнем
+`MainPID`.
 
 **Установка руками, без пакета** — там, где `.deb` не годится (не Debian или своя раскладка).
 Пользователь `bsetup-pushd` — системный, без домашнего каталога и шелла; бинарь — из выпуска (раздел

@@ -1,7 +1,6 @@
 package config
 
 import (
-	"crypto/tls"
 	"fmt"
 	"strings"
 )
@@ -88,14 +87,15 @@ const (
 )
 
 // pairProblems — слушатели, у которых заданная целиком пара TLS не
-// загружается: файла нет, он не читается или сертификат не от этого ключа.
+// загружается: файла нет, он не обычный, не читается или сертификат не от
+// этого ключа.
 func pairProblems(listeners []Listener) []string {
 	var problems []string
 	for i, l := range listeners {
 		if l.TLS.CertFile == "" || l.TLS.KeyFile == "" {
 			continue
 		}
-		if _, err := tls.LoadX509KeyPair(l.TLS.CertFile, l.TLS.KeyFile); err != nil {
+		if _, err := LoadPair(l.TLS); err != nil {
 			problems = append(problems, fmt.Sprintf("listener[%d].tls: пара сертификат и ключ не загружается: %v", i, err))
 		}
 	}

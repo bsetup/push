@@ -4,8 +4,11 @@
 # раскладка conf.d и tenants.d; без ключа портала контейнер не стартует, с
 # ключом переменной и из смонтированного файла (Docker secret) — стартует,
 # docker kill -s HUP перечитывает файл ключа без перезапуска, арендаторы из
-# таблицы SQLite обходятся без ключа файла; пробы работающего контейнера,
-# публикация снаружи и мягкая остановка.
+# таблицы SQLite обходятся без ключа файла; слушатель TLS с парой каталогом —
+# docker kill -s HUP меняет пару без перезапуска — и публикация basic с
+# секретом из файла; облачный процесс — подписка и подписанная публикация
+# через префикс /<id>/; пробы работающего контейнера, публикация снаружи и
+# мягкая остановка.
 #
 #   test/acceptance/image.sh bsetup-pushd:local 1.0.0-rc.1
 #
@@ -21,6 +24,8 @@ version=${2:?ожидаемая версия}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 prefix="${BSPUSH_CI_PREFIX:-bspush-acceptance}-image"
 key=imagekeyimagekeyimagekey0123456789
+publish_secret=imagepublishsecretimagepublish0123456789
+cloud_key=imagecloudkeyimagecloudkeyimagecloud0123456789
 file_key=imagefilekeyimagefilekey0123456789
 file_key2=imagefilekeyrotatedimagefilekey0123456789
 sql_key=imagesqlkeyimagesqlkeyimagesql0123456789
@@ -31,7 +36,8 @@ failures=0
 # Уборка ставится до первого каталога: оборванный между mktemp прогон не
 # оставляет ни временного каталога, ни каталога секрета в .cache/.
 cleanup() {
-  docker rm -fv "$prefix" "$prefix-files" "$prefix-nokey" "$prefix-secret" "$prefix-sql" >/dev/null 2>&1 || true
+  docker rm -fv "$prefix" "$prefix-files" "$prefix-nokey" "$prefix-secret" "$prefix-sql" "$prefix-tls" "$prefix-cloud" \
+    >/dev/null 2>&1 || true
   rm -rf ${work:+"$work"} ${secrets:+"$secrets"}
 }
 trap cleanup EXIT
@@ -58,18 +64,26 @@ port() { docker port "$1" "$2/tcp" | head -1; }
 probe() { curl -sf -m 2 --retry 20 --retry-delay 1 --retry-all-errors "$@" >/dev/null; }
 sign() { printf %s "$2" | openssl dgst -sha1 -hmac "$1" | awk '{print $NF}'; }
 
-# delivered <описание> <контейнер> <ключ> — с хоста: публикация на 9010
-# контейнера доходит до подписки на 8080 с подписью ключом, из истории по
-# курсору. Ответ читается целиком, а не в grep -q: под pipefail ранний выход
-# grep оборвал бы curl.
+# suburl <контейнер> — адрес подписки контейнера: TLS на 8443, если он
+# опубликован (самоподписанная пара — curl -k), иначе HTTP на 8080.
+suburl() {
+  if docker port "$1" 8443/tcp >/dev/null 2>&1; then echo "https://$(port "$1" 8443)"; else echo "http://$(port "$1" 8080)"; fi
+}
+
+# delivered <описание> <контейнер> <ключ> [логин:пароль] — с хоста:
+# публикация на 9010 контейнера доходит до подписки с подписью ключом, из
+# истории по курсору; логин Basic предъявляет только публикация (FR-60).
+# Ответ читается целиком, а не в grep -q: под pipefail ранний выход grep
+# оборвал бы curl.
 probes=0
 delivered() {
-  local what=$1 c=$2 k=$3 out=""
+  local what=$1 c=$2 k=$3 out="" auth=()
+  [ -z "${4:-}" ] || auth=(-u "$4")
   probes=$((probes + 1))
-  if curl -sf -m 2 -X POST -H 'message-expiry: 3600' \
+  if curl -sf -m 2 "${auth[@]+"${auth[@]}"}" -X POST -H 'message-expiry: 3600' \
        --data-binary "{\"module_id\":\"probe\",\"command\":\"probe-$probes\",\"params\":{}}" \
        "http://$(port "$c" 9010)/bitrix/pub/?CHANNEL_ID=$channel" >/dev/null; then
-    out=$(curl -s -m 5 "http://$(port "$c" 8080)/bitrix/sub/?CHANNEL_ID=$channel.$(sign "$k" "$channel")&mid=00000000010000000000000000&revision=19" || true)
+    out=$(curl -sk -m 5 "$(suburl "$c")/bitrix/sub/?CHANNEL_ID=$channel.$(sign "$k" "$channel")&mid=00000000010000000000000000&revision=19" || true)
   fi
   if grep -q "\"command\":\"probe-$probes\"" <<<"$out"; then ok "$what"; else fail "$what: «${out:0:120}»"; fi
 }
@@ -80,6 +94,26 @@ refused() {
   local what=$1 out
   out=$(curl -s -m 5 -w ' %{http_code}' "http://$(port "$2" 8080)/bitrix/sub/?CHANNEL_ID=$channel.$(sign "$3" "$channel")&revision=19" || true)
   if [[ $out == 4010* && $out == *" 400" ]]; then ok "$what"; else fail "$what: «${out}»"; fi
+}
+
+# answered <описание> <код> <ответ curl -w ' %{http_code}'> — отказ сервера:
+# 400 и прикладной код в начале тела (4026 — нет верного пароля или подписи).
+answered() {
+  if [[ $3 == "$2: "* && $3 == *" 400" ]]; then ok "$1"; else fail "$1: «$3»"; fi
+}
+
+# served <порт хоста> — серийный номер сертификата, который слушатель TLS
+# отдаёт новому рукопожатию; файл пары — того же openssl хоста.
+served() { openssl s_client -connect "$1" -servername localhost </dev/null 2>/dev/null | openssl x509 -noout -serial 2>/dev/null || true; }
+serves() { [ "$(served "$1")" = "$2" ]; }
+serial_of() { openssl x509 -noout -serial -in "$1"; }
+# issue <каталог> — самоподписанная пара на localhost во временных именах
+# каталога и mv: подмена атомарна, процесс видит прежнюю пару или новую.
+issue() {
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+    -keyout "$1/.privkey.pem.new" -out "$1/.fullchain.pem.new" >/dev/null 2>&1 &&
+    chmod 0644 "$1/.privkey.pem.new" "$1/.fullchain.pem.new" &&
+    mv -f "$1/.privkey.pem.new" "$1/privkey.pem" && mv -f "$1/.fullchain.pem.new" "$1/fullchain.pem"
 }
 
 exited() { [ "$(docker inspect -f '{{.State.Running}}' "$1")" = false ]; }
@@ -162,6 +196,14 @@ else
   fail "pub смонтированного cluster.toml переехал:"; printf '%s\n' "$resolved"
 fi
 if grep -q '^observability: 0.0.0.0:9090$' <<<"$resolved"; then ok "служебный адрес образа — 0.0.0.0:9090"; else fail "служебный адрес образа"; fi
+# Два арендатора пресета объявляют способ защиты публикации — без него
+# конфигурацию отвергла бы проверка (FR-62).
+if grep -q '^арендатор portal-a: .*публикация network$' <<<"$resolved" &&
+   grep -q '^арендатор portal-b: .*публикация network$' <<<"$resolved"; then
+  ok "оба арендатора cluster.toml объявляют publish_auth = network"
+else
+  fail "оба арендатора cluster.toml объявляют publish_auth:"; printf '%s\n' "$resolved"
+fi
 
 echo "== ключ портала из смонтированного файла (BSPUSH_TENANT_DEFAULT_KEY_FILE, ADR-0069)"
 # Секрет — каталог, смонтированный только на чтение, как /run/secrets у
@@ -186,6 +228,82 @@ expect "контейнер не перезапускался" \
 delivered "новый ключ файла подписывает" "$prefix-secret" "$file_key2"
 refused "прежний ключ файла отвергнут — 4010" "$prefix-secret" "$file_key"
 docker rm -fv "$prefix-secret" >/dev/null
+
+echo "== слушатель TLS 8443 с парой каталогом: docker kill -s HUP меняет пару (FR-63); basic с секретом из файла (FR-60)"
+# Пара — каталог, смонтированный только на чтение: файл, смонтированный
+# поодиночке, атомарную замену (mv) внутри контейнера не увидел бы. Слушатель
+# подписки переезжает на 8443 с TLS переменными BSPUSH_LISTENER_0_*; секрет
+# публикации — файл каталога секретов, как ключ выше.
+tlsdir="$secrets/tls"
+mkdir -p "$tlsdir" && chmod 0755 "$tlsdir"
+printf '%s\n' "$publish_secret" >"$secrets/default-publish"
+chmod 0644 "$secrets/default-publish"
+if issue "$tlsdir" && docker run -d --name "$prefix-tls" -e BSPUSH_TENANT_DEFAULT_KEY="$key" \
+     -e BSPUSH_TENANT_DEFAULT_PUBLISH_AUTH=basic -e BSPUSH_TENANT_DEFAULT_PUBLISH_SECRET_FILE=/run/secrets/default-publish \
+     -e BSPUSH_LISTENER_0_ADDRESS=0.0.0.0:8443 -e BSPUSH_LISTENER_0_TLS_CERT_FILE=/etc/bsetup-pushd/tls/fullchain.pem \
+     -e BSPUSH_LISTENER_0_TLS_KEY_FILE=/etc/bsetup-pushd/tls/privkey.pem \
+     -v "$secrets:/run/secrets:ro" -v "$tlsdir:/etc/bsetup-pushd/tls:ro" \
+     -p 127.0.0.1::8443 -p 127.0.0.1::9010 -p 127.0.0.1::9090 "$image" >/dev/null; then
+  attempt "/readyz: контейнер со слушателем TLS стартовал" probe "http://$(port "$prefix-tls" 9090)/readyz"
+  serial_a=$(serial_of "$tlsdir/fullchain.pem")
+  expect "8443 отдаёт пару каталога" "$(served "$(port "$prefix-tls" 8443)")" "$serial_a"
+  delivered "публикация логином default с паролем из файла доходит до подписки по TLS" "$prefix-tls" "$key" "default:$publish_secret"
+  answered "публикация без пароля — 4026" 4026 \
+    "$(curl -s -m 2 -w ' %{http_code}' -X POST --data-binary '{}' "http://$(port "$prefix-tls" 9010)/bitrix/pub/?CHANNEL_ID=$channel" || true)"
+  answered "публикация с чужим паролем — 4026" 4026 \
+    "$(curl -s -m 2 -w ' %{http_code}' -u "default:$file_key" -X POST --data-binary '{}' "http://$(port "$prefix-tls" 9010)/bitrix/pub/?CHANNEL_ID=$channel" || true)"
+  started=$(docker inspect -f '{{.State.StartedAt}}' "$prefix-tls" || true)
+  issue "$tlsdir" || fail "новая пара не выписана"
+  serial_b=$(serial_of "$tlsdir/fullchain.pem")
+  docker kill -s HUP "$prefix-tls" >/dev/null || fail "docker kill -s HUP"
+  if [ "$serial_a" != "$serial_b" ] && eventually 10 serves "$(port "$prefix-tls" 8443)" "$serial_b"; then
+    ok "после HUP 8443 отдаёт новую пару"
+  else
+    fail "после HUP 8443 отдаёт новую пару: «$(served "$(port "$prefix-tls" 8443)")», ожидалось «$serial_b»"
+  fi
+  expect "контейнер не перезапускался" \
+    "$(docker inspect -f '{{.State.Running}} {{.State.StartedAt}} {{.RestartCount}}' "$prefix-tls" || true)" "true $started 0"
+  if docker logs "$prefix-tls" 2>&1 | grep -q '"msg":"пара TLS перечитана".*"changed":true'; then
+    ok "журнал: «пара TLS перечитана», пара сменилась"
+  else
+    fail "журнал: «пара TLS перечитана», пара сменилась"
+  fi
+  delivered "после подмены пары публикация доходит" "$prefix-tls" "$key" "default:$publish_secret"
+else
+  fail "контейнер со слушателем TLS не запущен"
+fi
+docker rm -fv "$prefix-tls" >/dev/null 2>&1 || true
+
+echo "== облачный режим: подписка и подписанная публикация через префикс /default/ (FR-61, FR-65)"
+# clientId облачного портала — getPublicHashKey(): md5('BITRIX'.ключ
+# лицензии.'LICENCE'). Пути облачного режима — от корня: портал строит их из
+# shared_server_address = <хост>/default строкой (ADR-0076, ADR-0078).
+# Публикация подписана ключом тела (схема 4) и несёт clientId первым
+# параметром, как Config::getPublishUrl.
+client_id=$(printf %s "BITRIXimage-licence-keyLICENCE" | openssl dgst -md5 | awk '{print $NF}')
+if docker run -d --name "$prefix-cloud" -e BSPUSH_SERVER_CLOUD_MODE=true -e BSPUSH_TENANT_DEFAULT_KEY="$cloud_key" \
+     -e BSPUSH_TENANT_DEFAULT_CLIENT_ID="$client_id" \
+     -p 127.0.0.1::8080 -p 127.0.0.1::9010 -p 127.0.0.1::9090 "$image" >/dev/null; then
+  attempt "/readyz: облачный контейнер стартовал" probe "http://$(port "$prefix-cloud" 9090)/readyz"
+  cloud_pub="http://$(port "$prefix-cloud" 9010)/default/pub/?clientId=$client_id&CHANNEL_ID=$channel"
+  body='{"module_id":"probe","command":"cloud-probe","params":{}}'
+  code=$(curl -s -o /dev/null -m 2 -w '%{http_code}' -X POST -H 'message-expiry: 3600' --data-binary "$body" \
+    "$cloud_pub&signature=$(sign "$cloud_key" "$body")" || true)
+  expect "подписанная публикация /default/pub/ — 200" "$code" "200"
+  out=$(curl -s -m 5 "http://$(port "$prefix-cloud" 8080)/default/subws/?CHANNEL_ID=$channel.$(sign "$cloud_key" "$channel")&clientId=$client_id&mid=00000000010000000000000000&revision=19" || true)
+  if grep -q '"command":"cloud-probe"' <<<"$out"; then
+    ok "подписка long-polling /default/subws/ с clientId получает публикацию"
+  else
+    fail "подписка long-polling /default/subws/ с clientId получает публикацию: «${out:0:120}»"
+  fi
+  answered "неподписанная публикация — 4026" 4026 \
+    "$(curl -s -m 2 -w ' %{http_code}' -X POST --data-binary "$body" "$cloud_pub" || true)"
+  answered "подпись чужим ключом — 4026" 4026 \
+    "$(curl -s -m 2 -w ' %{http_code}' -X POST --data-binary "$body" "$cloud_pub&signature=$(sign "$key" "$body")" || true)"
+else
+  fail "облачный контейнер не запущен"
+fi
+docker rm -fv "$prefix-cloud" >/dev/null 2>&1 || true
 
 echo "== арендаторы из таблицы: BSPUSH_TENANTS_SOURCE=sql без ключа файла"
 # Таблицу заводит python3 хоста — по схеме docs/configuration.md, все девять
