@@ -62,10 +62,10 @@ func tenantPrefix(r *http.Request) string {
 }
 
 // loggedPath — путь запроса для записи об отказе: исходный, вместе со срезанным
-// префиксом — по остатку эксплуатант не нашёл бы запрос в журнале прокси, — и
-// не длиннее maxLoggedPath байт.
+// префиксом — по остатку эксплуатант не нашёл бы запрос в журнале прокси, —
+// без userinfo (withoutUserinfo) и не длиннее maxLoggedPath байт.
 func loggedPath(r *http.Request) string {
-	path := rawPath(r)
+	path := withoutUserinfo(rawPath(r))
 	if segment := tenantPrefix(r); segment != "" {
 		path = "/" + segment + path
 	}

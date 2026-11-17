@@ -3,6 +3,7 @@ package transport
 import (
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"bsetup-push/internal/config"
 )
@@ -11,6 +12,24 @@ import (
 // присылает клиент, и сканер, перебирающий обходы, иначе писал бы в журнал
 // столько, сколько позволяет max_header_bytes.
 const maxLoggedPath = 256
+
+// withoutUserinfo — путь запроса без userinfo для записи об отказе (NFR-22).
+// Absolute-form и authority-form («http://portal-a:<секрет>@127.0.0.1:890/…»)
+// несут в userinfo Basic-секрет: такой запрос отвергается до маршрута, но путь
+// в записи об отказе повторил бы секрет. Срезается всё до последнего «@» — так
+// делит авторитет и url.Parse, — а схема остаётся, если до «://» нет ни «:»,
+// ни «/», ни «@». У пути с «/» в начале (origin-form) userinfo не бывает, и он
+// остаётся как есть.
+func withoutUserinfo(path string) string {
+	at := strings.LastIndexByte(path, '@')
+	if at < 0 || strings.HasPrefix(path, "/") {
+		return path
+	}
+	if scheme, _, ok := strings.Cut(path[:at], "://"); ok && !strings.ContainsAny(scheme, ":/@") {
+		return scheme + "://" + path[at+1:]
+	}
+	return path[at+1:]
+}
 
 // nonCanonical возвращает причину, по которой request-target не принимается,
 // или пустую строку. Проверяется только часть до первого «?»: в query законно

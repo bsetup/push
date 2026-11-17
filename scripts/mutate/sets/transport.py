@@ -153,3 +153,6 @@ add('X93-tenant-refusal-only-when-marked', [[X+'publish_auth.go', '\tif rq.trust
 add('X94-tenant-refusal-key-per-error', [[X+'publish_auth.go', '"publish-tenant/"+rq.route', '"publish-tenant/"+err.Error()']])
 add('X95-login-cause-unnamed', [[X+'publish_auth.go', '\tcase errors.Is(err, tenant.ErrRefusedByLogin):', '\tcase false:']])
 add('X96-tenant-refusal-skips-4025', [[X+'publish_auth.go', 'errors.Is(err, tenant.ErrUnknownTenant) || errors.Is(err, tenant.ErrTenantRequired)', 'errors.Is(err, tenant.ErrUnknownTenant)']])
+# Путь записи об отказе — без userinfo: absolute-form и authority-form несут в
+# нём Basic-секрет (NFR-22).
+add('X97-refusal-path-with-userinfo', [[X+'prefix.go', '\tpath := withoutUserinfo(rawPath(r))', '\tpath := rawPath(r)']])

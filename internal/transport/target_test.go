@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -167,6 +168,49 @@ func TestNonCanonicalTargetRefusalsAreThinnedInLogButEachIsCounted(t *testing.T)
 	assert.Equalf(t, 1, h.logs.count("неканонический путь запроса отклонён"),
 		"%d отказов подряд обязаны дать одну запись в журнале, лог: %v", requests, h.logs.all())
 	assert.Equalf(t, requests, spy.targets(), "метрика обязана считать каждый отказ")
+}
+
+// Request-target в absolute-form или authority-form несёт в userinfo
+// Basic-секрет — «http://portal-a:<секрет>@127.0.0.1:890/…» шлёт клиент,
+// который ходит к серверу как к прокси. Такой запрос отвергается до маршрута, и
+// отказ записывается, но путь в записи — без userinfo: секрет не попадает в
+// журнал ни в записи неканонического пути, ни в записи разборщика (NFR-22).
+// Проверяется на живом слушателе: request-target разбирает сам net/http.
+func TestRefusalRecordsOmitUserinfoOfTarget(t *testing.T) {
+	const (
+		targetRefused = "неканонический путь запроса отклонён"
+		parserRefused = "запрос отклонён: разборщик Node его не принял бы"
+	)
+	userinfo := "portal-a:" + secretA + "@"
+	cases := []struct {
+		name, line, msg, path, answer string
+	}{
+		{"absolute-form", "POST http://" + userinfo + "127.0.0.1:890/bitrix/pub/?CHANNEL_ID=x",
+			targetRefused, "http://127.0.0.1:890/bitrix/pub/", "HTTP/1.1 400 "},
+		{"authority-form", "POST " + userinfo + "127.0.0.1:890/bitrix/pub/",
+			targetRefused, "127.0.0.1:890/bitrix/pub/", "HTTP/1.1 400 "},
+		{"строчный метод", "post http://" + userinfo + "127.0.0.1:890/bitrix/pub/",
+			parserRefused, "http://127.0.0.1:890/bitrix/pub/", "HTTP/1.1 400 "},
+		{"CONNECT", "CONNECT " + userinfo + "127.0.0.1:890", parserRefused, "127.0.0.1:890", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newFullHarness(t)
+			conn := rawConn(t, h.handler)
+			_, err := io.WriteString(conn, c.line+" HTTP/1.1\r\nHost: 127.0.0.1:890\r\n"+
+				"Connection: close\r\nContent-Length: 0\r\n\r\n")
+			require.NoErrorf(t, err, "запрос %q уходит", c.line)
+			raw, err := io.ReadAll(conn)
+			require.NoErrorf(t, err, "соединение закрывается сервером после отказа")
+			require.Truef(t, strings.HasPrefix(string(raw), c.answer) && (c.answer != "" || len(raw) == 0),
+				"на %q ответ начинается с %q: %q", c.line, c.answer, raw)
+
+			rec, found := h.logs.find(c.msg)
+			require.Truef(t, found, "отказ обязан оставлять запись %q, лог: %v", c.msg, h.logs.all())
+			assert.Equalf(t, c.path, rec["path"], "запись называет путь без userinfo: %v", rec)
+			assert.NotContainsf(t, fmt.Sprint(h.logs.all()), secretA, "Basic-секрет не попадает в журнал (NFR-22)")
+		})
+	}
 }
 
 func (m *metricsSpy) targets() int {
