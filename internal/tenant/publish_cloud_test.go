@@ -135,7 +135,7 @@ func TestAuthorizePublisherChecksSignatureOfCloudTenant(t *testing.T) {
 
 // query — предъявление GET /pub/: подписан CHANNEL_ID, а не тело.
 func query(signature, channelID string) Credentials {
-	return Credentials{Signature: signature, Query: true, ChannelID: channelID}
+	return Credentials{Signature: signature, SignsChannelID: true, ChannelID: channelID}
 }
 
 // HMAC тела — после чтения тела, у текстового и бинарного POST, у пустого тела
@@ -209,6 +209,23 @@ func TestVerifyPublicationIgnoresSignatureInNormalMode(t *testing.T) {
 	}
 	found, err := r.Resolve(t.Context(), Selector{ClientID: "client-b"})
 	require.NoErrorf(t, err, "network-арендатор находится")
-	assert.NoErrorf(t, AuthorizePublisher(found, Credentials{Signature: "мусор", Query: true}),
+	assert.NoErrorf(t, AuthorizePublisher(found, Credentials{Signature: "мусор", SignsChannelID: true}),
 		"network-арендатор подписи не требует и мусорной не отвергает")
+}
+
+// Облачного арендатора проверяет подпись, что бы ни стояло в способе защиты
+// (защита в глубину): реестр способа облачному не ставит, но арендатор,
+// получивший его по ошибке модели, не должен проходить без подписи — проверка
+// издателя идёт раньше выбора по способу.
+func TestAuthorizePublisherChecksCloudSignatureBeforeMode(t *testing.T) {
+	a, _ := cloudUnion(t)
+	for _, mode := range []string{config.PublishAuthNetwork, config.PublishAuthBasic, "unknown"} {
+		misplaced := *a
+		misplaced.PublishAuth = mode
+
+		err := AuthorizePublisher(&misplaced, Credentials{User: "a", Password: "пароль"})
+
+		assert.Equalf(t, ReasonNoSignature, refusalReason(t, err),
+			"облачный арендатор со способом %q проверяется подписью: %v", mode, err)
+	}
 }

@@ -17,10 +17,16 @@ import (
 
 // Записи об отказах защиты публикации.
 const (
-	msgPublishAuthRefused   = "публикация отвергнута: право публиковать в арендатора не доказано"
-	msgPublishAuthUnnamed   = "отказ защиты публикации без причины: проверка разошлась с моделью"
-	msgLoginRefused         = "публикация с логином Basic отвергнута: арендатор не определён"
-	msgCloudClientIDRefused = "публикация с clientId облачного режима отвергнута: арендатор не определён"
+	msgPublishAuthRefused = "публикация отвергнута: право публиковать в арендатора не доказано"
+	msgPublishAuthUnnamed = "отказ защиты публикации без причины: проверка разошлась с моделью"
+	msgTenantRefused      = "публикация отвергнута: арендатор не определён"
+)
+
+// Причины 4036 публикации — значения атрибута cause записи msgTenantRefused:
+// признак, которым портал публикует, по пометке реестра.
+const (
+	causeLogin         = "login"
+	causeCloudClientID = "cloud_client_id"
 )
 
 // credentials — что публикация предъявила (ADR-0075, п. 5; ADR-0076, п. 6).
@@ -37,7 +43,7 @@ func credentials(rq *request) tenant.Credentials {
 	}
 	c := tenant.Credentials{Signature: rq.signature}
 	if rq.http.Method == http.MethodGet {
-		c.Query, c.ChannelID = true, rq.query.Get(paramChannelID)
+		c.SignsChannelID, c.ChannelID = true, rq.query.Get(paramChannelID)
 	}
 	if user, password, ok := rq.http.BasicAuth(); ok {
 		c.User, c.Password = user, tenant.Secret(password)
@@ -93,31 +99,38 @@ func (s *Server) publishAuthRefused(rq *request, err error) {
 		slog.String("client", clientText(rq.client)), slog.Any("error", err))
 }
 
-// selectorRefused — запись об отказе 4036 публикации доверенного маршрута,
-// который вызвал признак, которым портал публикует (ADR-0075, п. 12; ADR-0076,
-// п. 6): логин Basic, учтённый реестром, или clientId облачного режима не
-// назвали включённого арендатора или разошлись с другим признаком. Портал
-// кода ответа не читает, и опечатка в логине path_to_publish или в client_id
-// без записи теряла бы публикации молча. Что вызвало отказ, отвечает пометка
-// реестра, а не то, что запрос предъявил: логин, который реестр не учёл,
-// отказа не вызывал. Счётчик отказов резолюции считает и этот отказ; запись
-// одна на окно по маршруту и признаку. Текст отказа резолюции логина не
-// цитирует — только id арендатора из конфигурации и clientId, обрезанный
-// реестром.
+// selectorRefused — запись об отказе 4036 публикации доверенного маршрута
+// (ADR-0075, п. 12; ADR-0076, п. 6): портал кода ответа не читает, и
+// опечатка в логине или префиксе path_to_publish, в client_id или отключённый
+// арендатор без записи теряли бы публикации молча. Запись — о любом 4036
+// доверенного маршрута, одна на окно по маршруту; отказ подписки видит
+// браузер, и о нём записи нет. Что вызвало отказ, отвечает пометка реестра —
+// атрибут cause (refusalCause), — а не то, что запрос предъявил: логин,
+// который реестр не учёл, отказа не вызывал. Счётчик отказов резолюции
+// считает и этот отказ. Текст отказа резолюции логина не цитирует — только id
+// арендатора из конфигурации и clientId, обрезанный реестром.
 func (s *Server) selectorRefused(rq *request, code protocol.Code, err error) {
-	if rq.trust != push.Trusted {
+	if rq.trust != push.Trusted || !errors.Is(err, tenant.ErrUnknownTenant) {
 		return
 	}
-	var key, msg string
+	attrs := []slog.Attr{slog.String("route", rq.route), slog.Int("code", int(code))}
+	if cause := refusalCause(err); cause != "" {
+		attrs = append(attrs, slog.String("cause", cause))
+	}
+	attrs = append(attrs, slog.String("client", clientText(rq.client)), slog.Any("error", err))
+	s.repeats.Log(rq.http.Context(), rq.log, slog.LevelWarn, "publish-tenant/"+rq.route, msgTenantRefused, attrs...)
+}
+
+// refusalCause — признак, вызвавший 4036, по пометке реестра: логин Basic,
+// учтённый реестром, или clientId облачного режима. Пусто — отказ без пометки:
+// clientId обычного режима, отключённый арендатор префикса или хоста; что
+// именно, называет текст отказа.
+func refusalCause(err error) string {
 	switch {
 	case errors.Is(err, tenant.ErrRefusedByLogin):
-		key, msg = "publish-login/", msgLoginRefused
+		return causeLogin
 	case errors.Is(err, tenant.ErrRefusedByCloudClientID):
-		key, msg = "publish-client-id/", msgCloudClientIDRefused
-	default:
-		return
+		return causeCloudClientID
 	}
-	s.repeats.Log(rq.http.Context(), rq.log, slog.LevelWarn, key+rq.route, msg,
-		slog.String("route", rq.route), slog.Int("code", int(code)),
-		slog.String("client", clientText(rq.client)), slog.Any("error", err))
+	return ""
 }

@@ -84,11 +84,11 @@ type Registry struct {
 	snap    atomic.Pointer[snapshot]
 	log     *slog.Logger
 
-	// mu охраняет unreachable — id недостижимых арендаторов, о которых уже
-	// предупреждено (unreachable.go): Reload зовут цикл перезагрузки, старт и
-	// тесты.
-	mu          sync.Mutex
-	unreachable map[string]bool
+	// mu охраняет warned — ключи «арендатор/причина» предупреждений о
+	// достижимости, которые уже записаны (unreachable.go): Reload зовут цикл
+	// перезагрузки, старт и тесты.
+	mu     sync.Mutex
+	warned map[string]bool
 }
 
 func NewRegistry(def Default, sources ...Source) *Registry {
@@ -151,7 +151,7 @@ func (r *Registry) Reload(ctx context.Context) error {
 		return err
 	}
 	r.snap.Store(snap)
-	r.warnUnreachable(ctx, snap)
+	r.warnReach(ctx, snap)
 	return nil
 }
 

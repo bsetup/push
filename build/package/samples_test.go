@@ -49,11 +49,13 @@ func TestBitrixEnvFragmentGivesEightListenersIncludingThePackagedPair(t *testing
 
 // Фрагмент говорит, что делать, если роль bitrix-env переписала WS_HOST:
 // заменить адреса слушателей в копии и дописать WS_HOST в доверенные прокси.
-// Копия с внутренним адресом проходит валидацию без предупреждений — адрес не
-// wildcard, а nginx с этого адреса — доверенный прокси.
-func TestBitrixEnvFragmentWithWSHostIsAcceptedWithoutWarnings(t *testing.T) {
+// Копия с внутренним адресом проходит валидацию, и предупреждает она только о
+// публикации вне loopback без ограничителя частоты (NFR-35) — по
+// предупреждению на слушатель pub; адрес не wildcard, а nginx с этого адреса —
+// доверенный прокси. О предупреждении фрагмент говорит сам.
+func TestBitrixEnvFragmentWithWSHostWarnsOnlyAboutPublicationRate(t *testing.T) {
 	fragment := readSample(t, "conf.d/bitrix-env.toml")
-	for _, want := range []string{"WS_HOST", "trusted_proxies", "WS_HOST/32"} {
+	for _, want := range []string{"WS_HOST", "trusted_proxies", "WS_HOST/32", "rate_limit_pub_rps"} {
 		assert.Containsf(t, fragment, want, "комментарий фрагмента называет %q", want)
 	}
 	edited := strings.ReplaceAll(fragment, `address = "127.0.0.1:`, `address = "10.0.0.5:`)
@@ -70,7 +72,11 @@ func TestBitrixEnvFragmentWithWSHostIsAcceptedWithoutWarnings(t *testing.T) {
 	}), nil)
 
 	require.NoErrorf(t, err, "копия фрагмента с WS_HOST обязана проходить валидацию")
-	assert.Emptyf(t, warnings, "внутренний адрес — не wildcard, предупреждений нет:\n%s", joined(warnings))
+	require.Lenf(t, warnings, 2, "по предупреждению на слушатель pub:\n%s", joined(warnings))
+	for i, address := range []string{"10.0.0.5:9010", "10.0.0.5:9011"} {
+		assert.Containsf(t, warnings[i], "pub на "+address+" не на loopback при выключенном ограничителе частоты",
+			"внутренний адрес pub без частоты публикации:\n%s", joined(warnings))
+	}
 	for _, l := range cfg.Listeners {
 		assert.Truef(t, strings.HasPrefix(l.Address, "10.0.0.5:"), "слушатель %s — на WS_HOST", l.Address)
 	}
@@ -84,7 +90,7 @@ func TestBitrixEnvFragmentWithWSHostIsAcceptedWithoutWarnings(t *testing.T) {
 // портал рядом с default тоже не проходит: второй портал требует способа
 // защиты публикации у обоих, и у default, созданного установкой, тоже
 // (FR-62). Со способом у обоих — переменными — проходит.
-func TestExampleTenantFileIsRefusedUntilKeyIsSet(t *testing.T) {
+func TestExampleTenantFileIsRefusedUntilKeyAndPublishAuthAreSet(t *testing.T) {
 	files := map[string]string{
 		"tenants.d/default.toml":  defaultTenantFile(testKey),
 		"tenants.d/portal-b.toml": readSample(t, "tenants.d/example.toml"),

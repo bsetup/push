@@ -108,3 +108,18 @@ func (a endpoint) conflicts(b endpoint) bool {
 	}
 	return false
 }
+
+// loopback отвечает, занимает ли адрес только петлевые адреса: 127.0.0.0/8,
+// ::1 и localhost. Wildcard и имя хоста петлевыми не считаются: wildcard
+// открыт всем сетям, а имя без DNS не разрешить (FR-49).
+func (a endpoint) loopback() bool {
+	if a.wildcard || len(a.hosts) == 0 {
+		return false
+	}
+	for _, h := range a.hosts {
+		if ip, err := netip.ParseAddr(h); err != nil || !ip.IsLoopback() {
+			return false
+		}
+	}
+	return true
+}

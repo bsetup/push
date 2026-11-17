@@ -28,9 +28,12 @@ var (
 	publishSecretGrammar = regexp.MustCompile(`^[A-Za-z0-9._~-]*$`)
 	// basicIDGrammar — id basic-арендатора: он же логин Basic в адресе.
 	basicIDGrammar = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-	// cloudIDGrammar — id облачного арендатора: префикс пути в
-	// shared_server_address, который портал склеивает строкой.
-	cloudIDGrammar = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	// prefixIDGrammar — id, которым браузер назовёт арендатора в пути как
+	// есть: id не из латинских букв приходит закодированным процентами и
+	// префиксом /<id>/ не служит (ADR-0078). Облачному арендатору он
+	// обязателен — id входит в shared_server_address, который портал
+	// склеивает строкой (ADR-0076); обычному — повод предупредить (FR-64).
+	prefixIDGrammar = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	// cloudClientIDGrammar — clientId облачного портала: md5 лицензии.
 	cloudClientIDGrammar = regexp.MustCompile(`^[a-f0-9]{32}$`)
 )
@@ -177,7 +180,7 @@ func checkCloudTenants(add reporter, tenants []Tenant) {
 			add("%s: %s в облачном режиме не задаётся — публикацию проверяет подпись, секрета публикации нет "+
 				"(ADR-0076)", ref, field)
 		}
-		if CheckTenantID(t.ID) == nil && !cloudIDGrammar.MatchString(t.ID) {
+		if CheckTenantID(t.ID) == nil && !prefixIDGrammar.MatchString(t.ID) {
 			add("%s: в облачном режиме id — префикс пути shared_server_address: допустимы латинские буквы, цифры, "+
 				"«.», «_» и «-», первым — буква или цифра (ADR-0076, ADR-0078)", ref)
 		}

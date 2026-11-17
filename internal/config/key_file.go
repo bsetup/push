@@ -38,6 +38,10 @@ type secretKind struct {
 	harm, adr string
 	// slot — значение и путь у арендатора.
 	slot func(t *Tenant) (value, file *string)
+	// forbidden — секрет арендатору t в режиме cloudMode не положен: файл не
+	// читается, а отказ о самом поле даёт правило режима (CheckPublishAuth) —
+	// один, с настоящей причиной. nil — положен всегда.
+	forbidden func(cloudMode bool, t Tenant) bool
 }
 
 var (
@@ -52,6 +56,9 @@ var (
 		what: "секрет публикации", absent: "секрета", short: "секрет", file: "файл секрета",
 		check: CheckPublishSecret, adr: "ADR-0075",
 		slot: func(t *Tenant) (value, file *string) { return &t.PublishSecret, &t.PublishSecretFile },
+		forbidden: func(cloudMode bool, t Tenant) bool {
+			return cloudMode || t.PublishAuth != PublishAuthBasic
+		},
 	}
 	secretKinds = []secretKind{signingKeyKind, publishSecretKind}
 )
@@ -81,14 +88,15 @@ func (k secretKind) errRelative() error {
 // загрузки, путь отсчитывается от её корня; nil — разбор без файлов (Parse).
 // Значение из файла проверяется здесь же, правилами своего секрета, а
 // валидатор его пропускает: отказ называет файл, а не ключ значения, которого
-// в конфигурации нет.
+// в конфигурации нет. Секрет, который арендатору в режиме процесса не положен
+// (forbidden), не читается: отказ о нём один — правила режима.
 func readSecretFiles(cfg *Config, fsys fs.FS) []string {
 	var problems []string
 	for i := range cfg.TenantList {
 		t := &cfg.TenantList[i]
 		for _, kind := range secretKinds {
 			value, file := kind.slot(t)
-			if *file == "" {
+			if *file == "" || kind.forbidden != nil && kind.forbidden(cfg.Server.CloudMode, *t) {
 				continue
 			}
 			secret, err := kind.fromFile(*t, *value, *file, fsys)

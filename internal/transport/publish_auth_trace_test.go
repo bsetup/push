@@ -94,7 +94,7 @@ func TestPublishAuthRecordsCarryNoCredentials(t *testing.T) {
 	refusedPublication(t, h, "", swapped, bodyWrongClientID)
 
 	require.Equalf(t, 1, h.logs.count(msgPublishAuthRefused), "отказ 4026 записан, лог: %v", h.logs.all())
-	require.Equalf(t, 1, h.logs.count(msgLoginRefused), "отказ 4036 с логином записан, лог: %v", h.logs.all())
+	require.Equalf(t, 1, h.logs.count(msgTenantRefused), "отказ 4036 с логином записан, лог: %v", h.logs.all())
 	log := fmt.Sprint(h.logs.all())
 	for name, secret := range map[string]string{
 		"секрет portal-a": secretA, "секрет portal-b": secretB,
@@ -107,9 +107,9 @@ func TestPublishAuthRecordsCarryNoCredentials(t *testing.T) {
 	assert.NotContainsf(t, fmt.Sprint(rec), clientID, "запись 4026 не называет clientId: %v", rec)
 }
 
-// 4036 публикации с логином Basic — запись warn, прореженная по маршруту:
-// опечатка в логине path_to_publish иначе теряла бы публикации молча. 4036
-// без логина и логин на недоверенном маршруте этой записи не дают.
+// 4036 публикации с логином Basic — запись warn, прореженная по маршруту, с
+// причиной в атрибуте cause: опечатка в логине path_to_publish иначе теряла
+// бы публикации молча. Логин на недоверенном маршруте записи не даёт.
 func TestLoginRefusalIsWarnedOncePerRoute(t *testing.T) {
 	h := newFullHarness(t, basicTenants(t))
 
@@ -120,26 +120,26 @@ func TestLoginRefusalIsWarnedOncePerRoute(t *testing.T) {
 	prefixed.Header.Set("Authorization", basicAuth("portal-b", secretB))
 	require.Equalf(t, bodyWrongClientID, body(t, h.do(prefixed)), "логин не равен id арендатора префикса — 4036")
 
-	rec, ok := h.logs.find(msgLoginRefused)
+	rec, ok := h.logs.find(msgTenantRefused)
 	require.Truef(t, ok, "4036 с логином обязан оставить запись, лог: %v", h.logs.all())
 	assert.Equalf(t, "WARN", rec["level"], "запись видна на уровне журнала по умолчанию")
 	assert.Equalf(t, config.RoutePub, rec["route"], "запись называет маршрут")
 	assert.EqualValuesf(t, 4036, rec["code"], "запись называет код")
+	assert.Equalf(t, causeLogin, rec["cause"], "причина отказа — логин Basic: %v", rec)
 	assert.Equalf(t, "203.0.113.7", rec["client"], "запись называет адрес клиента")
 	assert.NotContainsf(t, fmt.Sprint(rec), "portal-x", "предъявленный логин не цитируется: %v", rec)
-	assert.Equalf(t, 1, h.logs.count(msgLoginRefused), "записи прореживаются по маршруту, лог: %v", h.logs.all())
+	assert.Equalf(t, 1, h.logs.count(msgTenantRefused), "записи прореживаются по маршруту, лог: %v", h.logs.all())
 
 	quiet := newFullHarness(t, basicTenants(t))
-	refusedPublication(t, quiet, "clientId=zzz", "", bodyWrongClientID)
 	sub := get(t, subscribeTarget(t, chanPrivate, "clientId=zzz"))
 	sub.Header.Set("Authorization", basicAuth("portal-a", secretA))
 	assert.Equalf(t, bodyWrongClientID, body(t, quiet.do(sub)), "подписка с неизвестным clientId — 4036")
-	assert.Zerof(t, quiet.logs.count(msgLoginRefused), "4036 без логина доверенного маршрута записи не даёт, лог: %v",
+	assert.Zerof(t, quiet.logs.count(msgTenantRefused), "отказ подписки видит браузер — записи нет, лог: %v",
 		quiet.logs.all())
 
 	// Без basic-арендатора логин не селектор: 4036 по неизвестному clientId
-	// вызвал не он, и записи о логине нет — у однопортальной установки за
-	// nginx с auth_basic тоже.
+	// вызвал не он — запись есть, но причиной логин не назван, и у
+	// однопортальной установки за nginx с auth_basic тоже.
 	networkOnly := newFullHarness(t, func(o *tuning) {
 		o.Tenants = testTenants(t, o.Limits,
 			config.Tenant{ID: "portal-a", Key: testKey, ClientID: "a", Enabled: true, PublishAuth: config.PublishAuthNetwork},
@@ -147,14 +147,44 @@ func TestLoginRefusalIsWarnedOncePerRoute(t *testing.T) {
 		)
 	})
 	refusedPublication(t, networkOnly, "clientId=zzz", basicAuth("nginx-user", "nginx-password"), bodyWrongClientID)
-	assert.Zerof(t, networkOnly.logs.count(msgLoginRefused), "логин, который реестр не учёл, отказа не вызывал, лог: %v",
-		networkOnly.logs.all())
+	rec, ok = networkOnly.logs.find(msgTenantRefused)
+	require.Truef(t, ok, "4036 публикации записан и без логина, лог: %v", networkOnly.logs.all())
+	assert.Nilf(t, rec["cause"], "логин, который реестр не учёл, отказа не вызывал: %v", rec)
+}
+
+// Любой 4036 публикации доверенного маршрута — запись warn, прореженная по
+// маршруту: портал кода ответа не читает, и неизвестный clientId, отключённый
+// арендатор префикса или хоста иначе теряли бы публикации молча. Причина
+// без пометки реестра атрибутом не называется — её несёт текст отказа.
+func TestEveryTenantRefusalOfPublicationIsWarned(t *testing.T) {
+	h := newFullHarness(t, basicTenants(t))
+
+	refusedPublication(t, h, "clientId=zzz", "", bodyWrongClientID)
+	rec, ok := h.logs.find(msgTenantRefused)
+	require.Truef(t, ok, "4036 по неизвестному clientId обязан оставить запись, лог: %v", h.logs.all())
+	assert.Equalf(t, config.RoutePub, rec["route"], "запись называет маршрут")
+	assert.EqualValuesf(t, 4036, rec["code"], "запись называет код")
+	assert.Nilf(t, rec["cause"], "отказ без пометки реестра причины в атрибуте не несёт: %v", rec)
+	assert.Containsf(t, rec["error"], "zzz", "текст отказа называет clientId: %v", rec)
+
+	disabled := post(t, "/portal-off"+publishTarget(chanPrivate), `{"n":1}`)
+	disabled.Header.Set("Authorization", basicAuth("portal-off", secretOff))
+	require.Equalf(t, bodyWrongClientID, body(t, h.do(disabled)), "отключённый арендатор префикса — 4036")
+	assert.Equalf(t, 1, h.logs.count(msgTenantRefused), "записи прореживаются по маршруту, лог: %v", h.logs.all())
+
+	// 4025 — запрос не предъявил признака вовсе, и отказа признака нет: его
+	// считает tenant_rejected_total{code="4025"}, записи об отказе 4036 нет.
+	unnamed := newFullHarness(t, basicTenants(t))
+	refusedPublication(t, unnamed, "", "", "4025: Client Id is required.")
+	assert.Zerof(t, unnamed.logs.count(msgTenantRefused), "4025 записью об отказе 4036 не пишется, лог: %v",
+		unnamed.logs.all())
 }
 
 // 4036 публикации с clientId облачного режима — запись warn, прореженная по
-// маршруту (ADR-0076, п. 6): портал публикует хешем лицензии, и расхождение с
-// client_id арендатора иначе теряло бы публикации молча. Подписка с тем же
-// clientId — недоверенный маршрут — записи не даёт: её отказ видит браузер.
+// маршруту (ADR-0076, п. 6), с причиной cloud_client_id: портал публикует
+// хешем лицензии, и расхождение с client_id арендатора иначе теряло бы
+// публикации молча. Подписка с тем же clientId — недоверенный маршрут —
+// записи не даёт: её отказ видит браузер.
 func TestCloudClientIDRefusalIsWarnedOncePerRoute(t *testing.T) {
 	h := newFullHarness(t, cloudProcess(t, cloudPortals))
 	unknown := "1" + cloudClientA[1:]
@@ -164,18 +194,18 @@ func TestCloudClientIDRefusalIsWarnedOncePerRoute(t *testing.T) {
 	prefixed := cloudText(t, "/portal-a", cloudClientB, sigCheckerA)
 	require.Equalf(t, bodyWrongClientID, body(t, h.do(prefixed)), "clientId не арендатора префикса — 4036")
 
-	rec, ok := h.logs.find(msgCloudClientIDRefused)
+	rec, ok := h.logs.find(msgTenantRefused)
 	require.Truef(t, ok, "4036 облачного clientId обязан оставить запись, лог: %v", h.logs.all())
 	assert.Equalf(t, "WARN", rec["level"], "запись видна на уровне журнала по умолчанию")
 	assert.Equalf(t, config.RoutePub, rec["route"], "запись называет маршрут")
 	assert.EqualValuesf(t, 4036, rec["code"], "запись называет код")
-	assert.Equalf(t, 1, h.logs.count(msgCloudClientIDRefused), "записи прореживаются по маршруту, лог: %v", h.logs.all())
-	assert.Zerof(t, h.logs.count(msgLoginRefused), "облачный отказ не пишется отказом логина")
+	assert.Equalf(t, causeCloudClientID, rec["cause"], "причина отказа — облачный clientId: %v", rec)
+	assert.Equalf(t, 1, h.logs.count(msgTenantRefused), "записи прореживаются по маршруту, лог: %v", h.logs.all())
 
 	quiet := newFullHarness(t, cloudProcess(t, cloudPortals))
 	sub := get(t, "/subws/?CHANNEL_ID="+chanPrivate+"."+sigChannelA+"&clientId="+unknown)
 	assert.Equalf(t, bodyWrongClientID, body(t, quiet.do(sub)), "подписка с неизвестным clientId — 4036")
-	assert.Zerof(t, quiet.logs.count(msgCloudClientIDRefused), "недоверенный маршрут записи не даёт, лог: %v",
+	assert.Zerof(t, quiet.logs.count(msgTenantRefused), "недоверенный маршрут записи не даёт, лог: %v",
 		quiet.logs.all())
 }
 

@@ -89,13 +89,13 @@ type Credentials struct {
 	// у URLSearchParams.get. Пусто — подписи нет.
 	Signature string
 
-	// Query — подписано не тело, а CHANNEL_ID: так подписывается GET /pub/
-	// (схема №5), и подпись сверяется до ограничителя частоты целиком.
-	// ChannelID — подписанное значение: CHANNEL_ID раскодированный, до разбора
-	// на каналы; отсутствующий параметр — пустая строка. Подпись тела POST
-	// (схема №4) сверяет VerifyPublication, когда тело прочитано.
-	Query     bool
-	ChannelID string
+	// SignsChannelID — подписано не тело, а CHANNEL_ID: так подписывается
+	// GET /pub/ (схема №5), и подпись сверяется до ограничителя частоты
+	// целиком. ChannelID — подписанное значение: CHANNEL_ID раскодированный,
+	// до разбора на каналы; отсутствующий параметр — пустая строка. Подпись
+	// тела POST (схема №4) сверяет VerifyPublication, когда тело прочитано.
+	SignsChannelID bool
+	ChannelID      string
 }
 
 // AuthorizePublisher проверяет право публикации в арендатора t, которого
@@ -108,20 +108,21 @@ type Credentials struct {
 // Логин здесь не сверяется: при basic-арендаторе в союзе он селектор, и
 // Resolve уже нашёл по нему t или отказал 4036 (ADR-0075, п. 6).
 //
-// Способ, которого функция не знает, — отказ без кода протокола, а не
-// пропуск: реестр проставляет способ каждому арендатору обычного режима и
-// проверяющего подписи публикации — каждому облачному, и незнакомый значит,
-// что проверка разошлась с моделью.
+// Облачный арендатор проверяется подписью раньше выбора по способу — защита
+// в глубину: способа у него не бывает, но и попавший по ошибке модели не
+// пропустит публикацию без подписи. Способ, которого функция не знает, —
+// отказ без кода протокола, а не пропуск: реестр проставляет способ каждому
+// арендатору обычного режима и проверяющего подписи публикации — каждому
+// облачному, и незнакомый значит, что проверка разошлась с моделью.
 func AuthorizePublisher(t *Tenant, c Credentials) error {
+	if t.publisher != nil {
+		return checkSignature(t, c)
+	}
 	switch t.PublishAuth {
 	case config.PublishAuthNetwork:
 		return nil
 	case config.PublishAuthBasic:
 		return checkPassword(t, c)
-	case "":
-		if t.publisher != nil {
-			return checkSignature(t, c)
-		}
 	}
 	return fmt.Errorf("арендатор %q: способ защиты публикации %q проверке не известен", t.ID, t.PublishAuth)
 }
@@ -151,7 +152,7 @@ func checkSignature(t *Tenant, c Credentials) error {
 		return PublishRefusal{Reason: ReasonNoSignature}
 	case !t.publisher.SignatureWellFormed(c.Signature):
 		return PublishRefusal{Reason: ReasonMalformedSignature}
-	case c.Query && !t.publisher.VerifyQuery(c.ChannelID, c.Signature):
+	case c.SignsChannelID && !t.publisher.VerifyQuery(c.ChannelID, c.Signature):
 		return PublishRefusal{Reason: ReasonWrongSignature}
 	}
 	return nil
