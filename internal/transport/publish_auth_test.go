@@ -28,8 +28,9 @@ const (
 	secretB   = "publish-secret-of-portal-b.0123456789"
 	secretOff = "publish-secret-of-portal-off.01234567"
 
-	bodyWrongSignature = "4026: Wrong request signature."
-	bodyWrongClientID  = "4036: Wrong Client Id."
+	bodyWrongSignature   = "4026: Wrong request signature."
+	bodyWrongClientID    = "4036: Wrong Client Id."
+	bodyClientIDRequired = "4025: Client Id is required."
 )
 
 // basicTenants — арендаторы защиты публикации: portal-a и portal-b — basic со

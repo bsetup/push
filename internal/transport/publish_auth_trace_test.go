@@ -152,9 +152,10 @@ func TestLoginRefusalIsWarnedOncePerRoute(t *testing.T) {
 	assert.Nilf(t, rec["cause"], "логин, который реестр не учёл, отказа не вызывал: %v", rec)
 }
 
-// Любой 4036 публикации доверенного маршрута — запись warn, прореженная по
-// маршруту: портал кода ответа не читает, и неизвестный clientId, отключённый
-// арендатор префикса или хоста иначе теряли бы публикации молча. Причина
+// Любой отказ арендатора публикации доверенного маршрута — 4036 и 4025 —
+// запись warn, прореженная по маршруту: портал кода ответа не читает, и
+// неизвестный clientId, отключённый арендатор префикса или хоста, второй
+// портал без признака на 127.0.0.1 иначе теряли бы публикации молча. Причина
 // без пометки реестра атрибутом не называется — её несёт текст отказа.
 func TestEveryTenantRefusalOfPublicationIsWarned(t *testing.T) {
 	h := newFullHarness(t, basicTenants(t))
@@ -170,14 +171,25 @@ func TestEveryTenantRefusalOfPublicationIsWarned(t *testing.T) {
 	disabled := post(t, "/portal-off"+publishTarget(chanPrivate), `{"n":1}`)
 	disabled.Header.Set("Authorization", basicAuth("portal-off", secretOff))
 	require.Equalf(t, bodyWrongClientID, body(t, h.do(disabled)), "отключённый арендатор префикса — 4036")
-	assert.Equalf(t, 1, h.logs.count(msgTenantRefused), "записи прореживаются по маршруту, лог: %v", h.logs.all())
+	refusedPublication(t, h, "", "", bodyClientIDRequired)
+	assert.Equalf(t, 1, h.logs.count(msgTenantRefused),
+		"4036 и 4025 прореживаются одним ключом маршрута, лог: %v", h.logs.all())
 
-	// 4025 — запрос не предъявил признака вовсе, и отказа признака нет: его
-	// считает tenant_rejected_total{code="4025"}, записи об отказе 4036 нет.
+	// 4025 — запрос не предъявил признака вовсе: второй портал без clientId,
+	// логина и префикса публикует на общий адрес. Запись та же, с кодом 4025.
 	unnamed := newFullHarness(t, basicTenants(t))
-	refusedPublication(t, unnamed, "", "", "4025: Client Id is required.")
-	assert.Zerof(t, unnamed.logs.count(msgTenantRefused), "4025 записью об отказе 4036 не пишется, лог: %v",
-		unnamed.logs.all())
+	refusedPublication(t, unnamed, "", "", bodyClientIDRequired)
+	rec, ok = unnamed.logs.find(msgTenantRefused)
+	require.Truef(t, ok, "4025 публикации обязан оставить запись, лог: %v", unnamed.logs.all())
+	assert.EqualValuesf(t, 4025, rec["code"], "запись называет код 4025")
+	assert.Equalf(t, config.RoutePub, rec["route"], "запись называет маршрут")
+	assert.Nilf(t, rec["cause"], "у 4025 пометки реестра нет: %v", rec)
+
+	sub := get(t, subscribeTarget(t, chanPrivate, ""))
+	quiet := newFullHarness(t, basicTenants(t))
+	require.Equalf(t, bodyClientIDRequired, body(t, quiet.do(sub)), "подписка без признака — 4025")
+	assert.Zerof(t, quiet.logs.count(msgTenantRefused), "отказ подписки видит браузер — записи нет, лог: %v",
+		quiet.logs.all())
 }
 
 // 4036 публикации с clientId облачного режима — запись warn, прореженная по

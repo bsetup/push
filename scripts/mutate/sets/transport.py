@@ -123,13 +123,13 @@ add('X75-refusal-path-not-clipped', [[X+'prefix.go', '\tif len(path) > maxLogged
 # Защита публикации обычного режима (FR-59, FR-60, ADR-0075): проверка права —
 # до ограничителя частоты, на каждой форме маршрута pub, GET тоже; Basic —
 # только на доверенном маршруте, логин — селектор; отказ 4026 записывается и
-# считается одним следом, 4036 доверенного маршрута — записью по маршруту.
+# считается одним следом, отказ арендатора доверенного маршрута — записью по маршруту.
 add('X76-publish-auth-after-ratelimit', [[X+'chain.go', '\t\tif s.refusePublisher(w, rq, sp, creds) {\n\t\t\treturn\n\t\t}\n\t\tif sp.limited {', '\t\tif sp.limited {'], [X+'chain.go', '\t\tif err := h(w, rq); err != nil {', '\t\tif s.refusePublisher(w, rq, sp, creds) {\n\t\t\treturn\n\t\t}\n\t\tif err := h(w, rq); err != nil {']])
 add('X77-publish-auth-skips-get', [[X+'publish_auth.go', '\tif sp.trust != push.Trusted {\n\t\treturn false\n\t}', '\tif sp.trust != push.Trusted || rq.http.Method == http.MethodGet {\n\t\treturn false\n\t}']])
 add('X78-basic-read-on-untrusted', [[X+'publish_auth.go', '\tif rq.trust != push.Trusted {\n\t\treturn tenant.Credentials{}\n\t}\n', '']])
 add('X79-login-not-in-selector', [[X+'chain.go', '\t\t\tUser:     creds.User,\n', '']])
 add('X80-auth-refusal-counted-as-publication', [[X+'refused.go', '\tif errors.Is(err, tenant.ErrPublishUnauthorized) {', '\tif false && errors.Is(err, tenant.ErrPublishUnauthorized) {']])
-add('X81-login-refusal-not-warned', [[X+'chain.go', '\t\t\t\ts.selectorRefused(rq, code, tenantErr)\n', '']])
+add('X81-login-refusal-not-warned', [[X+'chain.go', '\t\t\t\ts.tenantRefused(rq, code, tenantErr)\n', '']])
 add('X82-publish-auth-key-without-reason', [[X+'publish_auth.go', '"publish-auth/"+id+"/"+reason', '"publish-auth/"+id']])
 add('X83-login-refusal-without-cause', [[X+'publish_auth.go', '\t\treturn causeCloudClientID\n\t}\n\treturn ""\n}', '\t\treturn causeCloudClientID\n\t}\n\treturn causeLogin\n}']])
 add('X84-auth-refusal-not-counted', [[X+'publish_auth.go', '\ts.metrics.PublishAuthRefused(id, reason)\n', '']])
@@ -143,12 +143,13 @@ add('X86-frame-signature-skipped', [[X+'handler_rest.go', '\tif rq.trust == push
 add('X87-frame-signature-after-decode', [[X+'handler_rest.go', '\tif rq.trust == push.Trusted {\n\t\tif err = tenant.VerifyPublication(rq.tenant, rq.signature, body); err != nil {\n\t\t\treturn err\n\t\t}\n\t}\n', ''], [X+'handler_rest.go', '\t\treturn fmt.Errorf("%w: %v", push.ErrWrongRequestData, err)\n\t}\n', '\t\treturn fmt.Errorf("%w: %v", push.ErrWrongRequestData, err)\n\t}\n\tif rq.trust == push.Trusted {\n\t\tif err = tenant.VerifyPublication(rq.tenant, rq.signature, body); err != nil {\n\t\t\treturn err\n\t\t}\n\t}\n']])
 add('X88-get-signs-body', [[X+'publish_auth.go', '\t\tc.SignsChannelID, c.ChannelID = true, rq.query.Get(paramChannelID)', '\t\tc.ChannelID = rq.query.Get(paramChannelID)']])
 add('X89-cloud-clientid-cause-unnamed', [[X+'publish_auth.go', '\tcase errors.Is(err, tenant.ErrRefusedByCloudClientID):', '\tcase false:']])
-add('X90-selector-refusal-warned-on-untrusted', [[X+'publish_auth.go', '\tif rq.trust != push.Trusted || !errors.Is(err, tenant.ErrUnknownTenant) {', '\tif !errors.Is(err, tenant.ErrUnknownTenant) {']])
+add('X90-selector-refusal-warned-on-untrusted', [[X+'publish_auth.go', '\tif rq.trust != push.Trusted || !tenantRefusal(err) {', '\tif !tenantRefusal(err) {']])
 add('X91-unnamed-auth-refusal-silent', [[X+'publish_auth.go', '\t\tif errors.Is(err, tenant.ErrPublishUnauthorized) {\n\t\t\trq.log.Error(', '\t\tif false {\n\t\t\trq.log.Error(']])
 add('X92-body-refusal-traced-twice', [[X+'refused.go', '\t\ts.publishAuthRefused(rq, err)\n\t\treturn true\n', '\t\ts.publishAuthRefused(rq, err)\n\t\ts.publishAuthRefused(rq, err)\n\t\treturn true\n']])
-# Любой 4036 доверенного маршрута — запись, прореженная по маршруту, с
-# причиной по пометке реестра; 4025 и подписка записи не дают.
-add('X93-tenant-refusal-only-when-marked', [[X+'publish_auth.go', '\tif rq.trust != push.Trusted || !errors.Is(err, tenant.ErrUnknownTenant) {', '\tif rq.trust != push.Trusted || refusalCause(err) == "" {']])
+# Любой отказ арендатора доверенного маршрута, 4036 и 4025, — запись,
+# прореженная по маршруту, с причиной 4036 по пометке реестра; подписка записи
+# не даёт.
+add('X93-tenant-refusal-only-when-marked', [[X+'publish_auth.go', '\tif rq.trust != push.Trusted || !tenantRefusal(err) {', '\tif rq.trust != push.Trusted || refusalCause(err) == "" {']])
 add('X94-tenant-refusal-key-per-error', [[X+'publish_auth.go', '"publish-tenant/"+rq.route', '"publish-tenant/"+err.Error()']])
 add('X95-login-cause-unnamed', [[X+'publish_auth.go', '\tcase errors.Is(err, tenant.ErrRefusedByLogin):', '\tcase false:']])
-add('X96-tenant-refusal-on-4025', [[X+'publish_auth.go', '\tif rq.trust != push.Trusted || !errors.Is(err, tenant.ErrUnknownTenant) {', '\tif rq.trust != push.Trusted {']])
+add('X96-tenant-refusal-skips-4025', [[X+'publish_auth.go', 'errors.Is(err, tenant.ErrUnknownTenant) || errors.Is(err, tenant.ErrTenantRequired)', 'errors.Is(err, tenant.ErrUnknownTenant)']])

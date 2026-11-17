@@ -239,8 +239,9 @@ echo "     systemd-analyze security: ${score:-?}"
 check "оценка systemd-analyze security не выше $exposure_max" "test -n '$score' && awk 'BEGIN { exit !($score <= $exposure_max) }'"
 
 echo "== перечитывание: новый портал в tenants.d без перезапуска (FR-57)"
-# При двух порталах арендатора запроса определяют hosts или client_id —
-# у каждого, и у default: его Host — адреса проб 127.0.0.1:8010 и :9010.
+# При двух порталах браузер находит портал по hosts — они у каждого, и у
+# default: его Host — адреса проб 127.0.0.1:8010 и :9010; client_id
+# portal-b называет его публикацию.
 pid=$(mainpid) before=$(reloads)
 step "default получил hosts" "echo 'hosts = [\"127.0.0.1:8010\", \"127.0.0.1:9010\"]' >> /etc/bsetup-pushd/tenants.d/default.toml"
 step "tenants.d/portal-b.toml с hosts и client_id" \

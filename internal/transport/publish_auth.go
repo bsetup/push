@@ -22,8 +22,8 @@ const (
 	msgTenantRefused      = "публикация отвергнута: арендатор не определён"
 )
 
-// Причины 4036 публикации — значения атрибута cause записи msgTenantRefused:
-// признак, которым портал публикует, по пометке реестра.
+// Причины отказа арендатора публикации — значения атрибута cause записи
+// msgTenantRefused: признак, которым портал публикует, по пометке реестра.
 const (
 	causeLogin         = "login"
 	causeCloudClientID = "cloud_client_id"
@@ -99,18 +99,19 @@ func (s *Server) publishAuthRefused(rq *request, err error) {
 		slog.String("client", clientText(rq.client)), slog.Any("error", err))
 }
 
-// selectorRefused — запись об отказе 4036 публикации доверенного маршрута
-// (ADR-0075, п. 12; ADR-0076, п. 6): портал кода ответа не читает, и
-// опечатка в логине или префиксе path_to_publish, в client_id или отключённый
-// арендатор без записи теряли бы публикации молча. Запись — о любом 4036
-// доверенного маршрута, одна на окно по маршруту; отказ подписки видит
-// браузер, и о нём записи нет. Что вызвало отказ, отвечает пометка реестра —
-// атрибут cause (refusalCause), — а не то, что запрос предъявил: логин,
-// который реестр не учёл, отказа не вызывал. Счётчик отказов резолюции
-// считает и этот отказ. Текст отказа резолюции логина не цитирует — только id
-// арендатора из конфигурации и clientId, обрезанный реестром.
-func (s *Server) selectorRefused(rq *request, code protocol.Code, err error) {
-	if rq.trust != push.Trusted || !errors.Is(err, tenant.ErrUnknownTenant) {
+// tenantRefused — запись об отказе арендатора публикации доверенного маршрута,
+// 4036 и 4025 (ADR-0075, п. 12; ADR-0076, п. 6): портал кода ответа не
+// читает, и опечатка в логине или префиксе path_to_publish, в client_id,
+// отключённый арендатор или второй портал без признака на общем адресе без
+// записи теряли бы публикации молча. Запись — одна на окно по маршруту; отказ
+// подписки видит браузер, и о нём записи нет. Что вызвало 4036, отвечает
+// пометка реестра — атрибут cause (refusalCause), — а не то, что запрос
+// предъявил: логин, который реестр не учёл, отказа не вызывал. Счётчик
+// отказов резолюции считает и этот отказ. Текст отказа резолюции логина не
+// цитирует — только id арендатора из конфигурации и clientId, обрезанный
+// реестром.
+func (s *Server) tenantRefused(rq *request, code protocol.Code, err error) {
+	if rq.trust != push.Trusted || !tenantRefusal(err) {
 		return
 	}
 	attrs := []slog.Attr{slog.String("route", rq.route), slog.Int("code", int(code))}
@@ -121,10 +122,15 @@ func (s *Server) selectorRefused(rq *request, code protocol.Code, err error) {
 	s.repeats.Log(rq.http.Context(), rq.log, slog.LevelWarn, "publish-tenant/"+rq.route, msgTenantRefused, attrs...)
 }
 
+// tenantRefusal — отказ резолюции арендатора: 4036 или 4025.
+func tenantRefusal(err error) bool {
+	return errors.Is(err, tenant.ErrUnknownTenant) || errors.Is(err, tenant.ErrTenantRequired)
+}
+
 // refusalCause — признак, вызвавший 4036, по пометке реестра: логин Basic,
 // учтённый реестром, или clientId облачного режима. Пусто — отказ без пометки:
-// clientId обычного режима, отключённый арендатор префикса или хоста; что
-// именно, называет текст отказа.
+// clientId обычного режима, отключённый арендатор префикса или хоста, и 4025;
+// что именно, называет текст отказа.
 func refusalCause(err error) string {
 	switch {
 	case errors.Is(err, tenant.ErrRefusedByLogin):

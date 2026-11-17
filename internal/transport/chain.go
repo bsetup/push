@@ -157,7 +157,7 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 			// рассинхроне Host/clientId портала (FR-45, NFR-16).
 			if code, ok := protocol.CodeOf(tenantErr); ok {
 				s.metrics.TenantRejected(int(code))
-				s.selectorRefused(rq, code, tenantErr)
+				s.tenantRefused(rq, code, tenantErr)
 			}
 			writeCode(w, failCode(rq.log, tenantErr))
 			return
