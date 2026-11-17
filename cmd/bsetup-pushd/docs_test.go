@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -81,7 +82,9 @@ func tomlBlocks(t *testing.T) []docBlock {
 // полный — как есть, фрагмент (первая строка «# фрагмент») — дописанным к
 // минимальной конфигурации, фрагмент conf.d (первая строка
 // «# conf.d/<имя>.toml») и файл арендаторов («# tenants.d/<имя>.toml») —
-// файлом, который включает минимальная конфигурация.
+// файлом, который включает минимальная конфигурация. Файл облачного
+// арендатора (слово «облачный» в первой строке или client_id из 32 знаков
+// 0-9a-f) проходит config в облачном режиме.
 // Значения ключей и секретов публикации в блоках нет вовсе: ключи
 // арендаторов и секреты basic-арендаторов приходят переменными, как и
 // задумано у шаблонов без ключа (ADR-0006, ADR-0075); пары TLS —
@@ -235,12 +238,35 @@ func writeConfD(t *testing.T, src string) string {
 // минимальной конфигурацией, которая его включает, и возвращает путь
 // основного файла. Своих арендаторов у основного файла нет: конфигурация
 // проходит config только с арендаторами блока, а их ключи задают переменные.
+// Блок облачного арендатора — в первой строке слово «облачный» или у арендатора
+// client_id из 32 знаков 0-9a-f — проходит config в облачном режиме: правила
+// облачного арендатора (ключ не короче 32 байт, client_id не DEMO, id для
+// префикса пути, без publish_auth) в обычном режиме не действуют, и без этого
+// блок проверялся бы не теми правилами, по которым его прочтёт процесс.
 func writeTenantsD(t *testing.T, src string) string {
 	t.Helper()
+	var frag struct {
+		Tenant []struct {
+			ClientID string `toml:"client_id"`
+		} `toml:"tenant"`
+	}
+	_, err := toml.Decode(src, &frag)
+	require.NoErrorf(t, err, "блок арендаторов обязан быть TOML:\n%s", src)
+	first, _, _ := strings.Cut(src, "\n")
+	cloud := strings.Contains(first, "облачный")
+	for _, tn := range frag.Tenant {
+		cloud = cloud || cloudClientIDRe.MatchString(tn.ClientID)
+	}
 	mainSrc := fmt.Sprintf("[store]\ndsn = %q\n[tenants]\ninclude = [\"tenants.d/*.toml\"]\n",
 		filepath.Join(t.TempDir(), "store.db"))
+	if cloud {
+		mainSrc = "[server]\ncloud_mode = true\n" + mainSrc
+	}
 	return writeIncluded(t, src, "tenants.d", mainSrc)
 }
+
+// cloudClientIDRe — client_id облачного арендатора: хеш лицензии портала.
+var cloudClientIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // writeWithTenantFile — основной файл, который берёт порталы из файлов
 // [tenants] include и своих [[tenant]] не объявляет, как conffile пакета:

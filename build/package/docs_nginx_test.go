@@ -14,26 +14,40 @@ import (
 // nginxBlocks — блоки ```nginx раздела 5 deployment.md по первой строке.
 func nginxBlocks(t *testing.T) map[string]string {
 	t.Helper()
+	blocks := nginxBlocksBetween(t, "## 5. Интеграция с nginx", "## 6. Интеграция с PHP-модулем pull")
+	require.GreaterOrEqualf(t, len(blocks), 5, "блоков nginx в §5 найдено %d", len(blocks))
+	return blocks
+}
+
+// nginxBlocksBetween — блоки ```nginx между заголовками from и to (to пуст —
+// до конца документа) по первой строке; повтор первой строки — ошибка
+// документа: тест различает блоки только по ней.
+func nginxBlocksBetween(t *testing.T, from, to string) map[string]string {
+	t.Helper()
 	doc := deploymentDoc(t)
-	from := strings.Index(doc, "## 5. Интеграция с nginx")
-	to := strings.Index(doc, "## 6. Интеграция с PHP-модулем pull")
-	require.Truef(t, from > 0 && to > from, "в deployment.md нет разделов 5 и 6")
+	start := strings.Index(doc, from)
+	require.Positivef(t, start, "в deployment.md нет заголовка %q", from)
+	end := len(doc)
+	if to != "" {
+		end = strings.Index(doc, to)
+		require.Greaterf(t, end, start, "в deployment.md нет заголовка %q после %q", to, from)
+	}
 
 	blocks := map[string]string{}
 	var current []string
 	inside := false
-	for _, line := range strings.Split(doc[from:to], "\n") {
+	for _, line := range strings.Split(doc[start:end], "\n") {
 		switch {
 		case line == "```nginx":
 			inside, current = true, nil
 		case inside && line == "```":
+			require.NotContainsf(t, blocks, current[0], "первая строка блока nginx повторяется: %q", current[0])
 			blocks[current[0]] = strings.Join(current, "\n")
 			inside = false
 		case inside:
 			current = append(current, line)
 		}
 	}
-	require.GreaterOrEqualf(t, len(blocks), 5, "блоков nginx в §5 найдено %d", len(blocks))
 	return blocks
 }
 
