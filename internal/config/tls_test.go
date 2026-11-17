@@ -72,3 +72,30 @@ func TestListenerTLSPairIsLoadedByValidator(t *testing.T) {
 		})
 	}
 }
+
+// Перечитывание работающим процессом пару слушателя не загружает: её
+// перечитывает сам слушатель, своим итогом, и битая пара не отвергает
+// арендаторов (FR-63, ADR-0077). Подкоманды config и reload и старт serve
+// загружают её по-прежнему: отказ виден хуку certbot кодом reload. Половина
+// пары — правка файла конфигурации, а не содержимое пары, и отвергается и
+// перечитыванием.
+func TestReloadEnvLeavesPairToListener(t *testing.T) {
+	cert, key := tlsPair(t)
+	file := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(file, []byte(listenerWithTLS(cert, key)), 0o600))
+	require.NoError(t, os.WriteFile(cert, []byte("не PEM"), 0o600))
+
+	_, _, err := LoadEnv(file, noEnv, nil)
+	require.Errorf(t, err, "загрузка config, reload и старта обязана отвергать битую пару")
+	assert.Containsf(t, err.Error(), "listener[0].tls", "отказ называет слушателя: %v", err)
+
+	_, _, err = ReloadEnv(file, noEnv, nil)
+	require.NoErrorf(t, err, "перечитывание оставляет пару слушателю: %v", err)
+
+	half := oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[[listener]]\naddress=\"127.0.0.1:1\"\nroutes=[\"sub\"]\n" +
+		"[listener.tls]\ncert_file=\"" + cert + "\"\n"
+	require.NoError(t, os.WriteFile(file, []byte(half), 0o600))
+	_, _, err = ReloadEnv(file, noEnv, nil)
+	require.Errorf(t, err, "половина пары отвергается и перечитыванием")
+	assert.Containsf(t, err.Error(), "tls.cert_file без tls.key_file", "отказ называет половину пары: %v", err)
+}

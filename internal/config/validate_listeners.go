@@ -63,18 +63,41 @@ func (c Config) checkListeners(add reporter) {
 	}
 }
 
-// checkTLS проверяет пару файлов TLS: обе половины и то, что пара
-// загружается. Нечитаемый сертификат иначе обнаружился бы только при старте
-// serve (FR-51).
+// checkTLS проверяет, что у пары файлов TLS заданы обе половины. Загружается
+// ли пара, проверяет pairProblems: это содержимое файлов, а не правка
+// конфигурации.
 func checkTLS(add reporter, where string, t TLS) {
 	switch {
 	case t.CertFile != "" && t.KeyFile == "":
 		add("%s: задан tls.cert_file без tls.key_file — TLS требует оба файла", where)
 	case t.KeyFile != "" && t.CertFile == "":
 		add("%s: задан tls.key_file без tls.cert_file — TLS требует оба файла", where)
-	case t.CertFile != "":
-		if _, err := tls.LoadX509KeyPair(t.CertFile, t.KeyFile); err != nil {
-			add("%s.tls: пара сертификат и ключ не загружается: %v", where, err)
+	}
+}
+
+// pairCheck — загружать ли при сборке пары TLS слушателей.
+type pairCheck int
+
+const (
+	// checkPairs — загружать: нечитаемый сертификат иначе обнаружился бы
+	// только при старте serve (FR-51). Нулевое значение.
+	checkPairs pairCheck = iota
+	// leavePairs — не загружать: пару работающего процесса перечитывает сам
+	// слушатель (ReloadEnv, FR-63).
+	leavePairs
+)
+
+// pairProblems — слушатели, у которых заданная целиком пара TLS не
+// загружается: файла нет, он не читается или сертификат не от этого ключа.
+func pairProblems(listeners []Listener) []string {
+	var problems []string
+	for i, l := range listeners {
+		if l.TLS.CertFile == "" || l.TLS.KeyFile == "" {
+			continue
+		}
+		if _, err := tls.LoadX509KeyPair(l.TLS.CertFile, l.TLS.KeyFile); err != nil {
+			problems = append(problems, fmt.Sprintf("listener[%d].tls: пара сертификат и ключ не загружается: %v", i, err))
 		}
 	}
+	return problems
 }

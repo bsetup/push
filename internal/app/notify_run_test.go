@@ -22,6 +22,10 @@ const (
 	readyCleared   = "READY=1\nSTATUS="
 	reloadingState = "RELOADING=1\nSTATUS=перечитывание конфигурации"
 	refusedStatus  = "перечитывание конфигурации отвергнуто, действуют прежние арендаторы; причина — в журнале"
+
+	pairRefusedStatus = "пара TLS не перечитана, действует прежняя; причина — в журнале"
+	bothRefusedStatus = "перечитывание конфигурации отвергнуто, действуют прежние арендаторы; " +
+		"пара TLS не перечитана, действует прежняя; причина — в журнале"
 )
 
 // notifiedReloadable — процесс с сокетом уведомлений sink в окружении и одним
@@ -172,4 +176,40 @@ func TestPanickedReloadStillNotifiesReady(t *testing.T) {
 	awaitNotified(t, sink, "READY=1", 2)
 	assert.Equalf(t, []string{reloadingState, "READY=1\nSTATUS=" + refusedStatus}, sink.messages()[before:],
 		"паника перечитывания — тот же отказ для systemd")
+}
+
+// Строка Status называет и пару TLS: отказ пары systemctl status показывает
+// своим текстом, отказ пары и арендаторов — обоими (ADR-0071, ADR-0077).
+func TestReloadStatusNamesRefusedTLSPair(t *testing.T) {
+	cases := []struct {
+		name    string
+		files   []string
+		outcome string
+		status  string
+	}{
+		{"битая пара", []string{"tls/cert.pem", "не PEM"}, reloadApplied, pairRefusedStatus},
+		{"битая пара и битый файл арендаторов",
+			[]string{"tls/cert.pem", "не PEM", "tenants.d/a.toml", "[[tenant]\n"}, reloadRefused, bothRefusedStatus},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sink := newNotifySink(t)
+			p := newTLSReloadable(t, []string{"NOTIFY_SOCKET=" + sink.addr}, issuePair(t, 1),
+				"tenants.d/a.toml", portalFile("a"))
+			p.start()
+			awaitNotified(t, sink, "READY=1", 1) // готовность старта — до отсчёта
+			p.write(c.files...)
+			before := len(sink.messages())
+
+			rec := p.hangup()
+
+			require.Equalf(t, c.outcome, rec["msg"], "итог перечитывания арендаторов: %v", rec)
+			// Путь пары прежний и тогда, когда набор не собрался: отказ — error, а
+			// не «нужен перезапуск».
+			assert.Lenf(t, p.records(pairRefused), 1, "битая пара — запись error, журнал: %s", p.out.String())
+			awaitNotified(t, sink, "READY=1", 2)
+			assert.Equalf(t, []string{reloadingState, "READY=1\nSTATUS=" + c.status}, sink.messages()[before:],
+				"Status называет то, что не перечитано")
+		})
+	}
 }

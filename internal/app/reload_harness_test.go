@@ -58,7 +58,7 @@ func portalFile(id string) string {
 // Записи журнала об итоге перечитывания.
 const (
 	reloadApplied   = "конфигурация перечитана"
-	reloadRefused   = "перечитывание конфигурации отвергнуто: действуют прежние арендаторы"
+	reloadRefused   = "перечитывание конфигурации отвергнуто: действуют прежние арендаторы; пары TLS перечитываются отдельно"
 	restartRequired = "изменения вне арендаторов не применены: нужен перезапуск"
 )
 
@@ -102,20 +102,30 @@ func startReloadable(t *testing.T, vars []string, files ...string) *reloadable {
 	return p
 }
 
-// load — загрузчик serve: тот же файл, окружение — снимок.
+// load — загрузчик перечитывания serve: тот же файл, окружение — снимок,
+// пару TLS перечитывает слушатель (config.ReloadEnv).
 func (p *reloadable) load(getenv func(string) (string, bool), environ []string) (config.Config, []string, error) {
+	return p.loadWith(config.ReloadEnv, getenv, environ)
+}
+
+// loadWith загружает файл загрузчиком loader, считая загрузки.
+func (p *reloadable) loadWith(
+	loader func(string, func(string) (string, bool), []string) (config.Config, []string, error),
+	getenv func(string) (string, bool),
+	environ []string,
+) (config.Config, []string, error) {
 	if n := p.loads.Add(1); p.onLoad != nil {
 		p.onLoad(n)
 	}
-	return config.LoadEnv(filepath.Join(p.root, "config.toml"), getenv, environ)
+	return loader(filepath.Join(p.root, "config.toml"), getenv, environ)
 }
 
-// start загружает конфигурацию со снимком vars, как serve при старте, и
-// запускает Run; ждёт записи «процесс запущен».
+// start загружает конфигурацию со снимком vars, как serve при старте, — с
+// проверкой пар TLS, — и запускает Run; ждёт записи «процесс запущен».
 func (p *reloadable) start() {
 	p.t.Helper()
 	env := snapshotEnv(p.vars)
-	cfg, warnings, err := p.load(env.lookup, env.list())
+	cfg, warnings, err := p.loadWith(config.LoadEnv, env.lookup, env.list())
 	require.NoErrorf(p.t, err, "тестовая конфигурация обязана загружаться: %v", err)
 	ctx, cancel := context.WithCancel(context.Background())
 	p.done, p.cancel = make(chan error, 1), cancel

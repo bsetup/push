@@ -35,8 +35,10 @@ func boundBody(w http.ResponseWriter, r *http.Request, timeout time.Duration) {
 	if r.ContentLength == 0 {
 		return
 	}
-	// Срока не ставит только ответ без соединения (рекордер тестов, HTTP/2,
-	// которого слушатель не включает): тогда тело читается без срока.
+	// Срока не ставит только ответ без соединения — рекордер тестов: тогда
+	// тело читается без срока. HTTP/2 слушатель не согласует (ADR-0077): в нём
+	// срок действовал бы на поток, а не на соединение, и 408 с
+	// Connection: close (ADR-0045) был бы иным.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(timeout))
 }
 

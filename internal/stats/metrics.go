@@ -62,6 +62,8 @@ type Metrics struct {
 	rateLimited       *prometheus.CounterVec
 	serverErrors      *prometheus.CounterVec
 	configReloads     *prometheus.CounterVec
+	tlsReloads        *prometheus.CounterVec
+	tlsNotAfter       *prometheus.GaugeVec
 }
 
 // NewMetrics собирает реестр процесса. Реестр собственный, а не
@@ -179,13 +181,16 @@ func NewMetrics() *Metrics {
 			Help: "Записи журнала ошибок HTTP-сервера net/http по виду: TLS-рукопожатие, паника обработчика, приём соединения, прочие.",
 		}, []string{"kind"}),
 		configReloads: newConfigReloads(),
+		tlsReloads:    newTLSReloads(),
+		tlsNotAfter:   newTLSNotAfter(),
 	}
 
 	m.registry.MustRegister(
 		m.connections, m.published, m.untrustedOverflow, m.publishQueue, m.busQueue, m.catchUpTrim, m.delivered, m.storeOp,
 		m.overflow, m.busBreaks, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
 		m.targetReject, m.prefixUnknown, m.unparsable, m.websocketErrs, m.pubRefused, m.pubAuthRefused, m.inputReject,
-		m.evicted, m.pongSkipped, m.connRefused, m.rateLimited, m.serverErrors, m.configReloads,
+		m.evicted, m.pongSkipped, m.connRefused, m.rateLimited, m.serverErrors, m.configReloads, m.tlsReloads,
+		m.tlsNotAfter,
 		// Горутины, память и файловые дескрипторы процесса. Свой реестр их не
 		// отдаёт, пока коллекторы не заведены явно, а держателю десяти тысяч
 		// соединений (NFR-23) они нужнее прикладных счётчиков.
@@ -240,6 +245,7 @@ func (m *Metrics) declareKnownLabels() {
 	}
 	for _, result := range []string{ReloadApplied, ReloadRefused} {
 		m.configReloads.WithLabelValues(result)
+		m.tlsReloads.WithLabelValues(result)
 	}
 }
 

@@ -1,4 +1,4 @@
-"""Мутанты ядра: channel, push, protocol, hub, tenant, config (gremlins и ручные точки).
+"""Мутанты ядра: channel, push, protocol, hub, tenant, config, app (gremlins и ручные точки).
 Каждый — подмена в рабочем коде, которую обязан поймать хотя бы один тест
 пакета pkg; выживший мутант — дыра в тестах."""
 MUTANTS = []
@@ -165,3 +165,26 @@ add('W26-cloud-paths-in-normal-mode', 'config', [[W+'warnings_exposure.go', '	if
 # один — правила режима (ADR-0075).
 add('W27-forbidden-secret-file-read-in-cloud', 'config', [[W+'key_file.go', '			return cloudMode || t.PublishAuth != PublishAuthBasic', '			return t.PublishAuth != PublishAuthBasic']])
 add('W28-forbidden-secret-file-read', 'config', [[W+'key_file.go', '			return cloudMode || t.PublishAuth != PublishAuthBasic', '			return cloudMode']])
+# Перечитывание пары TLS слушателя по SIGHUP (FR-63, ADR-0077): пара — при
+# любом итоге арендаторов и раньше записи о нём, отказ пары не отвергает
+# арендаторов («отказ — целиком» только для арендаторов); загрузчик
+# перечитывания пару не проверяет, а загрузчик config и reload — проверяет;
+# держатель отдаёт пару и клиенту без SNI, ALPN — только http/1.1. Отбор —
+# тесты пары: полный прогон internal/app дольше двух минут.
+A = 'internal/app/'
+TLS_TESTS = 'TLS|Pair'
+add('L01-pair-refusal-refuses-tenants', 'app', [[A+'reload_apply.go', '\tout := hangupOutcome{pairsRefused: !r.certs.reload(listeners)}\n\tif err != nil {', '\tout := hangupOutcome{pairsRefused: !r.certs.reload(listeners)}\n\tif err == nil && out.pairsRefused {\n\t\terr = context.Canceled\n\t}\n\tif err != nil {']], run=TLS_TESTS)
+add('L02-pair-after-tenants', 'app', [[A+'reload_apply.go', '\tout := hangupOutcome{pairsRefused: !r.certs.reload(listeners)}\n\tif err != nil {\n\t\tr.refuse(err)\n\t\treturn out\n\t}\n\tout.tenantsApplied = r.applyTenants(ctx, fresh, env, handed)\n', '\tout := hangupOutcome{}\n\tif err != nil {\n\t\tr.refuse(err)\n\t\treturn out\n\t}\n\tout.tenantsApplied = r.applyTenants(ctx, fresh, env, handed)\n\tout.pairsRefused = !r.certs.reload(listeners)\n']], run=TLS_TESTS)
+add('L03-moved-never', 'app', [[A+'tlscert.go', '\treturn i >= len(fresh) || fresh[i].Address != h.address || fresh[i].TLS != h.paths', '\treturn false']], run=TLS_TESTS)
+add('L04-moved-by-address-only', 'app', [[A+'tlscert.go', '\treturn i >= len(fresh) || fresh[i].Address != h.address || fresh[i].TLS != h.paths', '\treturn i >= len(fresh) || fresh[i].Address != h.address']], run=TLS_TESTS)
+add('L05-moved-without-fresh-set', 'app', [[A+'tlscert.go', '\tif fresh == nil {\n\t\treturn false\n\t}\n\treturn i >= len(fresh)', '\treturn i >= len(fresh)']], run=TLS_TESTS)
+add('L06-unchanged-pair-reported-changed', 'app', [[A+'tlscert.go', '\tchanged := !slices.EqualFunc(h.current.Load().Certificate, pair.Certificate, bytes.Equal)', '\tchanged := !slices.EqualFunc(h.current.Load().Certificate, pair.Certificate, bytes.Equal) || true']], run=TLS_TESTS)
+add('L07-pair-not-swapped', 'app', [[A+'tlscert.go', '\tif changed {\n\t\th.current.Store(pair)\n\t}\n', '']], run=TLS_TESTS)
+add('L08-certificates-list-for-clients-without-sni', 'app', [[A+'tlscert.go', '\t\tGetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return h.current.Load(), nil },', '\t\tCertificates:   []tls.Certificate{*h.current.Load()},\n\t\tGetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return h.current.Load(), nil },']], run=TLS_TESTS)
+add('L09-h2-negotiated', 'app', [[A+'tlscert.go', '\t\tNextProtos: []string{"http/1.1"},', '\t\tNextProtos: []string{"h2", "http/1.1"},']], run=TLS_TESTS)
+add('L10-not-after-kept-after-swap', 'app', [[A+'tlscert.go', '\tc.metrics.TLSCertNotAfter(h.address, pair.Leaf.NotAfter)\n\tc.log.Info(', '\tc.log.Info(']], run=TLS_TESTS)
+add('L11-refused-pair-not-counted', 'app', [[A+'tlscert.go', '\t\tc.metrics.TLSReloaded(stats.ReloadRefused)\n', '']], run=TLS_TESTS)
+add('L12-not-after-missing-at-start', 'app', [[A+'tlscert.go', '\t\tmetrics.TLSCertNotAfter(lc.Address, pair.Leaf.NotAfter)\n', '']], run=TLS_TESTS)
+add('L13-status-omits-pair', 'app', [[A+'notify.go', '\tif o.pairsRefused {\n\t\trefused = append(refused, statusPairsRefused)\n\t}\n', '']], run=TLS_TESTS)
+add('L14-reload-loader-checks-pairs', 'config', [[W+'parse.go', '\tif pairs == checkPairs {', '\tif true {']])
+add('L15-load-skips-pairs', 'config', [[W+'layer.go', '\treturn loadDisk(file, getenv, environ, checkPairs)', '\treturn loadDisk(file, getenv, environ, leavePairs)']])

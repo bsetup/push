@@ -17,10 +17,11 @@ import (
 )
 
 // Перечитывание арендаторов работающим процессом: по SIGHUP — конфигурации
-// целиком (FR-57, ADR-0070), по расписанию — таблицы арендаторов. Оба ведёт
-// одна горутина (reloader.run): Registry.Reload не идёт параллельно сам с
-// собой, а чтение таблицы видит тот список арендаторов конфигурации, который
-// положило последнее перечитывание.
+// целиком (FR-57, ADR-0070) и, независимо от неё, пар TLS слушателей (FR-63,
+// ADR-0077), по расписанию — таблицы арендаторов. Всё ведёт одна горутина
+// (reloader.run): Registry.Reload не идёт параллельно сам с собой, а чтение
+// таблицы видит тот список арендаторов конфигурации, который положило
+// последнее перечитывание.
 
 // Reload — как serve перечитывает конфигурацию по SIGHUP.
 type Reload struct {
@@ -91,6 +92,10 @@ type reloader struct {
 	listed  *tenant.ConfigSource
 	applied []config.Tenant
 
+	// certs — держатели пар TLS слушателей; SIGHUP перечитывает их при
+	// любом итоге арендаторов.
+	certs *listenerCerts
+
 	// interval — период перечитывания таблицы арендаторов и срок одной
 	// перезагрузки реестра; ноль — таблицы нет.
 	interval time.Duration
@@ -104,6 +109,7 @@ type reloader struct {
 func newReloader(
 	cfg config.Config,
 	set tenantSet,
+	certs *listenerCerts,
 	r Reload,
 	notify *notifier,
 	metrics *stats.Metrics,
@@ -116,6 +122,7 @@ func newReloader(
 		dir:      r.RuntimeDir,
 		registry: set.registry,
 		listed:   set.listed,
+		certs:    certs,
 		notify:   notify,
 		metrics:  metrics,
 		log:      log,
@@ -161,18 +168,15 @@ func (r *reloader) run(ctx context.Context, stopping <-chan struct{}, hangups <-
 // reloadOnHangup — перечитывание по SIGHUP между RELOADING=1 и READY=1:
 // systemd видит юнит reloading, пока оно идёт, а READY=1 уходит при любом
 // итоге, и с паникой тоже, — иначе юнит остался бы reloading до срока. Отказ
-// оставляет строку Status — без текста ошибки (NFR-22); применённое её
-// убирает. Перечитывание таблицы по расписанию systemd не касается.
+// арендаторов или пары TLS оставляет строку Status — без текста ошибки
+// (NFR-22); перечитывание без отказов её убирает. Перечитывание таблицы по
+// расписанию systemd не касается.
 func (r *reloader) reloadOnHangup(ctx context.Context) {
 	r.notify.reloading()
-	applied := false
-	r.guarded(ctx, func(ctx context.Context) { applied = r.hangup(ctx) },
+	var out hangupOutcome
+	r.guarded(ctx, func(ctx context.Context) { out = r.hangup(ctx) },
 		func() { r.metrics.ConfigReloaded(stats.ReloadRefused) })
-	if applied {
-		r.notify.ready("")
-		return
-	}
-	r.notify.ready(statusReloadRefused)
+	r.notify.ready(out.status())
 }
 
 // guarded исполняет одно перечитывание и переживает его панику — решение о

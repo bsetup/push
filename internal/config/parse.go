@@ -26,7 +26,7 @@ import (
 // Лимиты арендатора собираются последними — из итоговых общих [limits] после
 // окружения и собственных ключей арендатора из файла и окружения (FR-44).
 func Parse(src []byte, getenv func(string) (string, bool)) (Config, []string, error) {
-	cfg, warnings, err := assemble(src, getenv, nil, nil)
+	cfg, warnings, err := assemble(src, getenv, nil, nil, checkPairs)
 	if err != nil {
 		return Config{}, warnings, err
 	}
@@ -40,12 +40,14 @@ func Parse(src []byte, getenv func(string) (string, bool)) (Config, []string, er
 // помечен типом unassembled. origins[i] — файл i-го [[tenant]] в src:
 // сообщения об арендаторе называют его, поэтому он ставится до окружения и
 // валидации, которые их пишут. fsys — файловая система, из которой читаются
-// ключи key_file; nil — у Parse файлов нет.
+// ключи key_file; nil — у Parse файлов нет. pairs — загружать ли пары TLS
+// слушателей.
 func assemble(
 	src []byte,
 	getenv func(string) (string, bool),
 	origins []origin,
 	fsys fs.FS,
+	pairs pairCheck,
 ) (cfg Config, warnings []string, err error) {
 	cfg, own, err := decode(src)
 	if err != nil {
@@ -82,9 +84,13 @@ func assemble(
 	applyModePreset(&cfg, own.md, getenv)
 	applyCloudPaths(&cfg, own.md, getenv)
 
-	// Файлы секретов читаются после окружения: путь задают и переменные
-	// BSPUSH_TENANT_<ID>_KEY_FILE и …_PUBLISH_SECRET_FILE (FR-58, ADR-0075).
+	// Файлы секретов и пары TLS читаются после окружения: путь задают и
+	// переменные BSPUSH_TENANT_<ID>_KEY_FILE, …_PUBLISH_SECRET_FILE (FR-58,
+	// ADR-0075) и BSPUSH_LISTENER_<n>_TLS_*.
 	problems := readSecretFiles(&cfg, fsys)
+	if pairs == checkPairs {
+		problems = append(problems, pairProblems(cfg.Listeners)...)
+	}
 	inherited, envErr := inheritTenantLimits(&cfg, own.limits, getenv)
 	if envErr != nil {
 		return cfg, nil, envErr

@@ -137,7 +137,9 @@ func printWarnings(w io.Writer, warnings []string) {
 // cmdServe — то же, что config, плюс запуск: предупреждения уходят в лог
 // внутри app.Run, сигналы и graceful shutdown — там же. SIGHUP перечитывает
 // тот же файл: окружение — снимок переменных BSPUSH_ на момент старта, а
-// свежее приносит подкоманда reload через RUNTIME_DIRECTORY (FR-57).
+// свежее приносит подкоманда reload через RUNTIME_DIRECTORY (FR-57). Пару TLS
+// перечитывает сам слушатель, своим итогом, и загрузчик перечитывания её не
+// проверяет (config.ReloadEnv, FR-63).
 //
 // SIGHUP перехватывается первым делом, до разбора конфигурации: действие по
 // умолчанию у него — завершение, а kill -HUP или docker kill -s HUP может
@@ -159,7 +161,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	file := *fs.config
 	reload := app.Reload{
 		Load: func(getenv func(string) (string, bool), environ []string) (config.Config, []string, error) {
-			return config.LoadEnv(file, getenv, environ)
+			return config.ReloadEnv(file, getenv, environ)
 		},
 		Environ:    os.Environ(),
 		RuntimeDir: runtimeDir(),

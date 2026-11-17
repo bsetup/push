@@ -59,6 +59,8 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 	m.ConnectionRefused(LimitAddr)
 	m.RateLimited("sub")
 	m.ConfigReloaded(ReloadRefused)
+	m.TLSReloaded(ReloadRefused)
+	m.TLSCertNotAfter("0.0.0.0:443", time.Unix(1800000000, 0))
 	m.HTTPServerFailed(ServerErrorTLSHandshake)
 
 	body := scrape(t, m)
@@ -105,6 +107,9 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 		`bsetup_push_http_server_errors_total{kind="panic"} 0`,
 		`bsetup_push_config_reloads_total{result="refused"} 1`,
 		`bsetup_push_config_reloads_total{result="applied"} 0`,
+		`bsetup_push_tls_reloads_total{result="refused"} 1`,
+		`bsetup_push_tls_reloads_total{result="applied"} 0`,
+		`bsetup_push_tls_cert_not_after_seconds{listener="0.0.0.0:443"} 1.8e+09`,
 	} {
 		assert.Containsf(t, body, want, "выдача /metrics обязана содержать серию %q, получено:\n%s", want, body)
 	}
@@ -148,6 +153,8 @@ func TestMetricsDeclareKnownLabelsBeforeFirstEvent(t *testing.T) {
 		`bsetup_push_http_server_errors_total{kind="other"} 0`,
 		`bsetup_push_config_reloads_total{result="applied"} 0`,
 		`bsetup_push_config_reloads_total{result="refused"} 0`,
+		`bsetup_push_tls_reloads_total{result="applied"} 0`,
+		`bsetup_push_tls_reloads_total{result="refused"} 0`,
 	} {
 		assert.Containsf(t, body, want, "серия %q обязана существовать до первого события, получено:\n%s", want, body)
 	}
