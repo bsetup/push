@@ -16,19 +16,30 @@ const maxLoggedPath = 256
 // withoutUserinfo — путь запроса без userinfo для записи об отказе (NFR-22).
 // Absolute-form и authority-form («http://portal-a:<секрет>@127.0.0.1:890/…»)
 // несут в userinfo Basic-секрет: такой запрос отвергается до маршрута, но путь
-// в записи об отказе повторил бы секрет. Срезается всё до последнего «@» — так
-// делит авторитет и url.Parse, — а схема остаётся, если до «://» нет ни «:»,
-// ни «/», ни «@». У пути с «/» в начале (origin-form) userinfo не бывает, и он
-// остаётся как есть.
+// в записи об отказе повторил бы секрет. Userinfo ищется только в авторитете —
+// от начала (после «://», если до него нет ни «:», ни «/», ни «@», — это схема,
+// она остаётся) до первого «/», — и срезается до последнего «@» в нём, как
+// делит авторитет url.Parse; «@» в пути после авторитета — часть пути. В
+// логине (id арендатора) и секрете публикации «/» не бывает, так что
+// настоящий секрет авторитет не покидает. У пути с «/» в начале (origin-form)
+// userinfo не бывает, и он остаётся как есть.
 func withoutUserinfo(path string) string {
-	at := strings.LastIndexByte(path, '@')
-	if at < 0 || strings.HasPrefix(path, "/") {
+	if strings.HasPrefix(path, "/") {
 		return path
 	}
-	if scheme, _, ok := strings.Cut(path[:at], "://"); ok && !strings.ContainsAny(scheme, ":/@") {
-		return scheme + "://" + path[at+1:]
+	scheme, rest := "", path
+	if before, after, ok := strings.Cut(path, "://"); ok && !strings.ContainsAny(before, ":/@") {
+		scheme, rest = before+"://", after
 	}
-	return path[at+1:]
+	authority, tail := rest, ""
+	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+		authority, tail = rest[:slash], rest[slash:]
+	}
+	at := strings.LastIndexByte(authority, '@')
+	if at < 0 {
+		return path
+	}
+	return scheme + authority[at+1:] + tail
 }
 
 // nonCanonical возвращает причину, по которой request-target не принимается,

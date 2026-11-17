@@ -192,6 +192,13 @@ func TestRefusalRecordsOmitUserinfoOfTarget(t *testing.T) {
 		{"строчный метод", "post http://" + userinfo + "127.0.0.1:890/bitrix/pub/",
 			parserRefused, "http://127.0.0.1:890/bitrix/pub/", "HTTP/1.1 400 "},
 		{"CONNECT", "CONNECT " + userinfo + "127.0.0.1:890", parserRefused, "127.0.0.1:890", ""},
+		// «@» после авторитета — часть пути, не конец userinfo: путь и хост
+		// остаются в записи.
+		{"@ в пути", "POST http://127.0.0.1:890/p@x", targetRefused, "http://127.0.0.1:890/p@x", "HTTP/1.1 400 "},
+		{"userinfo и @ в пути", "POST http://" + userinfo + "127.0.0.1:890/p@x",
+			targetRefused, "http://127.0.0.1:890/p@x", "HTTP/1.1 400 "},
+		{"authority-form и @ в пути", "POST " + userinfo + "127.0.0.1:890/p@x",
+			targetRefused, "127.0.0.1:890/p@x", "HTTP/1.1 400 "},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

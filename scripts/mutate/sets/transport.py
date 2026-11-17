@@ -156,3 +156,6 @@ add('X96-tenant-refusal-skips-4025', [[X+'publish_auth.go', 'errors.Is(err, tena
 # Путь записи об отказе — без userinfo: absolute-form и authority-form несут в
 # нём Basic-секрет (NFR-22).
 add('X97-refusal-path-with-userinfo', [[X+'prefix.go', '\tpath := withoutUserinfo(rawPath(r))', '\tpath := rawPath(r)']])
+# Userinfo ищется только в авторитете: «@» в пути после него — часть пути, и
+# запись сохраняет хост и путь.
+add('X98-userinfo-searched-past-authority', [[X+'target.go', '\t\tauthority, tail = rest[:slash], rest[slash:]\n', '']])
