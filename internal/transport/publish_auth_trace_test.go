@@ -168,9 +168,15 @@ func TestEveryTenantRefusalOfPublicationIsWarned(t *testing.T) {
 	assert.Nilf(t, rec["cause"], "отказ без пометки реестра причины в атрибуте не несёт: %v", rec)
 	assert.Containsf(t, rec["error"], "zzz", "текст отказа называет clientId: %v", rec)
 
+	disabledHarness := newFullHarness(t, basicTenants(t))
 	disabled := post(t, "/portal-off"+publishTarget(chanPrivate), `{"n":1}`)
 	disabled.Header.Set("Authorization", basicAuth("portal-off", secretOff))
-	require.Equalf(t, bodyWrongClientID, body(t, h.do(disabled)), "отключённый арендатор префикса — 4036")
+	require.Equalf(t, bodyWrongClientID, body(t, disabledHarness.do(disabled)), "отключённый арендатор префикса — 4036")
+	rec, ok = disabledHarness.logs.find(msgTenantRefused)
+	require.Truef(t, ok, "4036 отключённого арендатора обязан оставить запись, лог: %v", disabledHarness.logs.all())
+	assert.EqualValuesf(t, 4036, rec["code"], "запись отключённого арендатора называет код")
+	assert.Nilf(t, rec["cause"], "у отключённого арендатора пометки реестра нет: %v", rec)
+
 	refusedPublication(t, h, "", "", bodyClientIDRequired)
 	assert.Equalf(t, 1, h.logs.count(msgTenantRefused),
 		"4036 и 4025 прореживаются одним ключом маршрута, лог: %v", h.logs.all())

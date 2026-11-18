@@ -17,23 +17,23 @@ import (
 // таблицы замену сертификата не блокирует, а отказ пары не отвергает
 // арендаторов (FR-63, ADR-0077), — и раньше записи об итоге арендаторов: она
 // остаётся последней записью перечитывания.
-func (r *reloader) hangup(ctx context.Context) hangupOutcome {
+func (r *reloader) hangup(ctx context.Context, out *hangupOutcome) {
 	fresh, env, handed, err := r.fresh()
 	var listeners []config.Listener // nil — набор не собран: путь пары сверять не с чем
 	if err == nil {
 		listeners = fresh.Listeners
 	}
-	out := hangupOutcome{pairsRefused: !r.certs.reload(listeners)}
+	out.pairsRefused = !r.certs.reload(listeners)
 	if err != nil {
 		r.refuse(err)
-		return out
+		return
 	}
 	out.tenantsApplied = r.applyTenants(ctx, fresh, env, handed)
-	return out
 }
 
 // hangupOutcome — итог одного SIGHUP. Нулевое значение — арендаторы не
-// применены, пары не отвергнуты: таков итог паники посреди перечитывания.
+// применены, пары не отвергнуты. hangup заполняет переданный итог по месту:
+// паника applyTenants не стирает уже записанный отказ пары TLS.
 type hangupOutcome struct {
 	tenantsApplied bool
 	pairsRefused   bool

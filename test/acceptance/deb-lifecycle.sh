@@ -375,7 +375,7 @@ done
 serial_a=$(run 'openssl x509 -noout -serial -in /root/pki/a/fullchain.pem' 2>/dev/null || true)
 serial_b=$(run 'openssl x509 -noout -serial -in /root/pki/b/fullchain.pem' 2>/dev/null || true)
 serial_c=$(run 'openssl x509 -noout -serial -in /root/pki/c/fullchain.pem' 2>/dev/null || true)
-# put <пара> — пара в tls/ атомарно: install во временные имена рядом и mv.
+# put <пара> — каждый файл в tls/ атомарно: install во временные имена рядом и mv; reload — после обоих.
 put() {
   step "пара $1 положена в tls/: временные имена и mv" \
     "install -m 0640 -o root -g bsetup-pushd /root/pki/$1/fullchain.pem $tls/.fullchain.pem.new &&

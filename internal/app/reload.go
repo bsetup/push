@@ -174,7 +174,7 @@ func (r *reloader) run(ctx context.Context, stopping <-chan struct{}, hangups <-
 func (r *reloader) reloadOnHangup(ctx context.Context) {
 	r.notify.reloading()
 	var out hangupOutcome
-	r.guarded(ctx, func(ctx context.Context) { out = r.hangup(ctx) },
+	r.guarded(ctx, func(ctx context.Context) { r.hangup(ctx, &out) },
 		func() { r.metrics.ConfigReloaded(stats.ReloadRefused) })
 	r.notify.ready(out.status())
 }

@@ -143,7 +143,7 @@ add('X86-frame-signature-skipped', [[X+'handler_rest.go', '\tif rq.trust == push
 add('X87-frame-signature-after-decode', [[X+'handler_rest.go', '\tif rq.trust == push.Trusted {\n\t\tif err = tenant.VerifyPublication(rq.tenant, rq.signature, body); err != nil {\n\t\t\treturn err\n\t\t}\n\t}\n', ''], [X+'handler_rest.go', '\t\treturn fmt.Errorf("%w: %v", push.ErrWrongRequestData, err)\n\t}\n', '\t\treturn fmt.Errorf("%w: %v", push.ErrWrongRequestData, err)\n\t}\n\tif rq.trust == push.Trusted {\n\t\tif err = tenant.VerifyPublication(rq.tenant, rq.signature, body); err != nil {\n\t\t\treturn err\n\t\t}\n\t}\n']])
 add('X88-get-signs-body', [[X+'publish_auth.go', '\t\tc.SignsChannelID, c.ChannelID = true, rq.query.Get(paramChannelID)', '\t\tc.ChannelID = rq.query.Get(paramChannelID)']])
 add('X89-cloud-clientid-cause-unnamed', [[X+'publish_auth.go', '\tcase errors.Is(err, tenant.ErrRefusedByCloudClientID):', '\tcase false:']])
-add('X90-selector-refusal-warned-on-untrusted', [[X+'publish_auth.go', '\tif rq.trust != push.Trusted || !tenantRefusal(err) {', '\tif !tenantRefusal(err) {']])
+add('X90-tenant-refusal-warned-on-untrusted', [[X+'publish_auth.go', '\tif rq.trust != push.Trusted || !tenantRefusal(err) {', '\tif !tenantRefusal(err) {']])
 add('X91-unnamed-auth-refusal-silent', [[X+'publish_auth.go', '\t\tif errors.Is(err, tenant.ErrPublishUnauthorized) {\n\t\t\trq.log.Error(', '\t\tif false {\n\t\t\trq.log.Error(']])
 add('X92-body-refusal-traced-twice', [[X+'refused.go', '\t\ts.publishAuthRefused(rq, err)\n\t\treturn true\n', '\t\ts.publishAuthRefused(rq, err)\n\t\ts.publishAuthRefused(rq, err)\n\t\treturn true\n']])
 # Любой отказ арендатора доверенного маршрута, 4036 и 4025, — запись,
