@@ -160,7 +160,7 @@ func (h *listenerCert) moved(i int, fresh []config.Listener) bool {
 func loadPair(paths config.TLS) (*tls.Certificate, error) {
 	pair, err := config.LoadPair(paths)
 	if err != nil {
-		return nil, fmt.Errorf("сертификат %s: %w", paths.CertFile, err)
+		return nil, fmt.Errorf("пара TLS %s и %s: %w", paths.CertFile, paths.KeyFile, err)
 	}
 	return pair, nil
 }

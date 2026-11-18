@@ -174,6 +174,39 @@ func (s *panicSource) Load(context.Context) ([]tenant.Tenant, error) {
 	return []tenant.Tenant{{ID: "portal-db", Key: "k", Enabled: true, PublishAuth: "network"}}, nil
 }
 
+// Паника применения арендаторов не стирает отказ пары TLS, случившийся раньше
+// в том же SIGHUP: systemd обязан показать оба отказа (ADR-0077).
+func TestPanickedTenantApplyKeepsRefusedTLSPairInStatus(t *testing.T) {
+	running := bothConfig(t, "portal-a")
+	listed := tenant.NewConfigSource(running.TenantList)
+	db := &panicSource{}
+	db.panics.Store(true)
+	registry := tenant.NewRegistry(tenant.DefaultFromConfig(running), listed, db)
+	certFile, keyFile, _ := selfSignedCert(t)
+	running.Listeners = []config.Listener{{Address: "127.0.0.1:0", TLS: config.TLS{CertFile: certFile, KeyFile: keyFile}}}
+	metrics := stats.NewMetrics()
+	log := slog.New(slog.NewJSONHandler(&syncBuffer{}, nil))
+	certs, err := loadListenerCerts(running.Listeners, metrics, log)
+	require.NoErrorf(t, err, "действующая пара TLS обязана загрузиться: %v", err)
+	require.NoErrorf(t, os.WriteFile(certFile, []byte("не PEM"), 0o600),
+		"подмена сертификата на нечитаемый")
+
+	var states []string
+	notify := &notifier{socket: "@test", log: log, post: func(state string) error {
+		states = append(states, state)
+		return nil
+	}}
+	r := newReloader(running, tenantSet{registry: registry, listed: listed}, certs,
+		Reload{Load: func(func(string) (string, bool), []string) (config.Config, []string, error) {
+			return running, nil, nil
+		}}, notify, metrics, log)
+
+	r.reloadOnHangup(t.Context())
+
+	assert.Equalf(t, []string{reloadingState, "READY=1\nSTATUS=" + bothRefusedStatus}, states,
+		"паника арендаторов сохраняет в Status и их отказ, и уже случившийся отказ пары TLS")
+}
+
 // Паника посреди перезагрузки реестра — после того, как источнику положен
 // свежий список, — возвращает источнику прежний: иначе следующее
 // перечитывание таблицы применило бы набор, перечитывание которого отказало.

@@ -108,7 +108,7 @@ served() { openssl s_client -connect "$1" -servername localhost </dev/null 2>/de
 serves() { [ "$(served "$1")" = "$2" ]; }
 serial_of() { openssl x509 -noout -serial -in "$1"; }
 # issue <каталог> — самоподписанная пара на localhost во временных именах
-# каталога и mv: подмена атомарна, процесс видит прежнюю пару или новую.
+# каталога и mv: каждый файл подменяется атомарно, а HUP посылают после обоих mv.
 issue() {
   openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
     -keyout "$1/.privkey.pem.new" -out "$1/.fullchain.pem.new" >/dev/null 2>&1 &&
@@ -238,7 +238,9 @@ tlsdir="$secrets/tls"
 mkdir -p "$tlsdir" && chmod 0755 "$tlsdir"
 printf '%s\n' "$publish_secret" >"$secrets/default-publish"
 chmod 0644 "$secrets/default-publish"
-if issue "$tlsdir" && docker run -d --name "$prefix-tls" -e BSPUSH_TENANT_DEFAULT_KEY="$key" \
+if ! issue "$tlsdir"; then
+  fail "начальная пара TLS не выписана"
+elif docker run -d --name "$prefix-tls" -e BSPUSH_TENANT_DEFAULT_KEY="$key" \
      -e BSPUSH_TENANT_DEFAULT_PUBLISH_AUTH=basic -e BSPUSH_TENANT_DEFAULT_PUBLISH_SECRET_FILE=/run/secrets/default-publish \
      -e BSPUSH_LISTENER_0_ADDRESS=0.0.0.0:8443 -e BSPUSH_LISTENER_0_TLS_CERT_FILE=/etc/bsetup-pushd/tls/fullchain.pem \
      -e BSPUSH_LISTENER_0_TLS_KEY_FILE=/etc/bsetup-pushd/tls/privkey.pem \

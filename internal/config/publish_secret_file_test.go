@@ -151,34 +151,37 @@ func TestPublishSecretFileRulesFollowKeyFile(t *testing.T) {
 // может и не быть, — и второго отказа о нём нет.
 func TestPublishSecretFileOfTenantWithoutBasicIsRefusedOnce(t *testing.T) {
 	file := "publish_secret_file = \"" + publishSecretPath + "\"\n"
+	normalGuard := `арендатор "default": publish_secret_file задан без publish_auth = "basic" — секрет публикации проверяется только у basic-арендатора (ADR-0075)`
+	cloudAuthGuard := `арендатор "default": publish_auth в облачном режиме не задаётся — публикацию каждого арендатора проверяет подпись signature= (ADR-0076)`
+	cloudFileGuard := `арендатор "default": publish_secret_file в облачном режиме не задаётся — публикацию проверяет подпись, секрета публикации нет (ADR-0076)`
 	for name, c := range map[string]struct {
 		src  string
-		want string
+		want []string
 	}{
 		"network": {
 			src:  "[store]\ndsn = \"/tmp/s.db\"\n" + defaultTenant(key32) + "publish_auth = \"network\"\n" + file,
-			want: `арендатор "default": publish_secret_file задан без publish_auth = "basic"`,
+			want: []string{normalGuard},
 		},
 		"способ не объявлен": {
 			src:  "[store]\ndsn = \"/tmp/s.db\"\n" + defaultTenant(key32) + file,
-			want: `арендатор "default": publish_secret_file задан без publish_auth = "basic"`,
+			want: []string{normalGuard},
 		},
 		"облачный режим": {
 			src:  cloudMain + file,
-			want: `арендатор "default": publish_secret_file в облачном режиме не задаётся`,
+			want: []string{cloudFileGuard},
 		},
 		"облачный режим и basic": {
 			src:  cloudMain + "publish_auth = \"basic\"\n" + file,
-			want: `арендатор "default": publish_secret_file в облачном режиме не задаётся`,
+			want: []string{cloudAuthGuard, cloudFileGuard},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := LoadFS(layout("config.toml", c.src), mainFile, noEnv, nil)
 
 			require.Errorf(t, err, "%s: секрет без basic обязан отвергаться", name)
-			assert.Containsf(t, err.Error(), c.want, "%s: отказ называет настоящую причину: %v", name, err)
-			assert.Equalf(t, 1, strings.Count(err.Error(), "publish_secret_file"),
-				"%s: о файле секрета — один отказ, файла нет, и он не читался: %v", name, err)
+			assert.EqualErrorf(t, err,
+				"конфигурация неработоспособна:\n  - "+strings.Join(c.want, "\n  - "),
+				"%s: ровно ожидаемые отказы; файл не читается и не порождает второй отказ: %v", name, err)
 		})
 	}
 }

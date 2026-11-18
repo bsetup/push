@@ -113,6 +113,19 @@ func TestRunFailsOnUnreadableCertificate(t *testing.T) {
 	assert.Containsf(t, err.Error(), "нет-такого.pem", "ошибка обязана называть файл: %v", err)
 }
 
+// Отказ чтения пары называет оба её файла: причина может относиться к ключу,
+// и контекст одного сертификата обманывал бы администратора.
+func TestLoadPairRefusalNamesWholePair(t *testing.T) {
+	certFile, _, _ := selfSignedCert(t)
+	keyFile := filepath.Join(t.TempDir(), "missing.key")
+
+	_, err := loadPair(config.TLS{CertFile: certFile, KeyFile: keyFile})
+
+	require.ErrorIsf(t, err, os.ErrNotExist, "отказ сохраняет причину отсутствующего ключа: %v", err)
+	assert.Containsf(t, err.Error(), "пара TLS "+certFile+" и "+keyFile+":",
+		"отказ называет оба файла пары: %v", err)
+}
+
 // selfSignedCert выписывает сертификат на 127.0.0.1 и кладёт его парой файлов,
 // как это сделал бы эксплуатант. Пул корней возвращается вместе с ними: клиент
 // теста проверяет цепочку по-настоящему, а не отключает проверку — иначе тест
