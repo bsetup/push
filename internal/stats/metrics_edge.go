@@ -42,8 +42,8 @@ const (
 	LimitAddr    = "addr"
 )
 
-// Значения метки driver: три порта и источник арендаторов. Последний портом не
-// является, но отказывает так же молча, как и они (NFR-13).
+// Значения метки driver: три порта и источник арендаторов. Источник не порт,
+// но отказывает так же молча, как порты (NFR-13).
 const (
 	DriverStore    = "store"
 	DriverBus      = "bus"
@@ -75,7 +75,7 @@ func (m *Metrics) DriverFailed(driver, op string) {
 	m.driverErrors.WithLabelValues(driver, op).Inc()
 }
 
-// TenantRejected считает отказы резолюции арендатора — 4025 и 4036 (FR-45).
+// TenantRejected считает отказы определения арендатора — 4025 и 4036 (FR-45).
 func (m *Metrics) TenantRejected(code int) {
 	m.tenantReject.WithLabelValues(strconv.Itoa(code)).Inc()
 }
@@ -92,55 +92,55 @@ func (m *Metrics) TargetRejected() { m.targetReject.Inc() }
 // арендатора, которого нет в снимке, при остатке-маршруте (ADR-0078).
 func (m *Metrics) TenantPrefixUnknown() { m.prefixUnknown.Inc() }
 
-// RequestUnparsable считает запросы, отвергнутые сторожем разборщика: их Node
-// не принял бы вовсе (docs/compatibility.md §1.2).
+// RequestUnparsable считает запросы, отвергнутые сторожем разборщика: Node их
+// не принял бы (docs/compatibility.md §1.2).
 func (m *Metrics) RequestUnparsable(reason string) { m.unparsable.WithLabelValues(reason).Inc() }
 
 // PublicationRefused считает публикации доверенного маршрута pub, отвергнутые
-// прикладным кодом: PHP код ответа не читает, и потеря сообщения портала видна
-// только здесь и в журнале (NFR-13).
+// прикладным кодом. Портал код ответа не читает (publicationRefused в
+// internal/transport, ADR-0004), и потеря видна только здесь и в журнале.
 func (m *Metrics) PublicationRefused(tenant string, code int) {
 	m.pubRefused.WithLabelValues(tenant, strconv.Itoa(code)).Inc()
 }
 
 // PublishAuthRefused считает публикации маршрута pub, не доказавшие права
-// публиковать в найденного арендатора (4026): портал код ответа не читает, и
-// потерянную публикацию видно только здесь и в журнале (ADR-0075). Причина —
-// значение tenant.RefusalReason, набор закрыт.
+// публиковать в найденного арендатора (4026, ADR-0075). Портал код ответа не
+// читает (см. PublicationRefused). Причина — значение tenant.RefusalReason,
+// набор закрыт.
 func (m *Metrics) PublishAuthRefused(tenant, reason string) {
 	m.pubAuthRefused.WithLabelValues(tenant, reason).Inc()
 }
 
 // ClientInputRejected считает вход клиента, отвергнутый с прореженной записью
-// в журнале: запись — одна на окно, а событие — каждое (NFR-13, NFR-14).
+// в журнале (logrepeat): счётчик видит каждое событие.
 func (m *Metrics) ClientInputRejected(reason string) { m.inputReject.WithLabelValues(reason).Inc() }
 
 // ConnectionEvicted считает соединения, вытесненные лимитом
-// max_conn_per_channel (FR-35): запись об этом прореживается по арендатору.
+// max_conn_per_channel (FR-35); запись об этом прореживается по арендатору.
 func (m *Metrics) ConnectionEvicted() { m.evicted.Inc() }
 
 // PongSkipped считает незапрошенные pong WebSocket, не продлившие метки
-// присутствия: пришли раньше срока продления (ADR-0055).
+// присутствия: пришли до срока продления (ADR-0055).
 func (m *Metrics) PongSkipped() { m.pongSkipped.Inc() }
 
 // ConnectionRefused считает подписки, отвергнутые пределом соединений
-// процесса или адреса клиента (ADR-0056): запись об этом прореживается по
-// пределу, а счётчик видит каждый отказ.
+// процесса или адреса клиента (ADR-0056); запись об этом прореживается по
+// пределу.
 func (m *Metrics) ConnectionRefused(limit string) { m.connRefused.WithLabelValues(limit).Inc() }
 
 // RateLimited считает запросы и кадры команд WebSocket, отвергнутые
-// ограничителем частоты, по классу маршрута — строке push.RateClass: запись об
-// этом прореживается, а счётчик видит каждый отказ (ADR-0018, ADR-0058).
+// ограничителем частоты, по классу маршрута — строке push.RateClass
+// (ADR-0018, ADR-0058); запись об этом прореживается.
 func (m *Metrics) RateLimited(class string) { m.rateLimited.WithLabelValues(class).Inc() }
 
 // WebSocketFailed считает отказы WebSocket-соединения по операциям: апгрейд,
-// запись кадра, отправка кадра закрытия, сборка ответа.
+// запись кадра, отправка кадра закрытия, сборка ответа, слишком большой кадр.
 func (m *Metrics) WebSocketFailed(op string) { m.websocketErrs.WithLabelValues(op).Inc() }
 
-// Значения метки kind у bsetup_push_http_server_errors_total: запись журнала
-// ошибок самой net/http, а не обработчика, — оборванное или чужое
-// TLS-рукопожатие (сканер, клиент открытым текстом), паника обработчика, отказ
-// приёма соединения (кончились дескрипторы) и прочие.
+// Значения метки kind у bsetup_push_http_server_errors_total: вид записи
+// журнала ошибок net/http. Это оборванное или чужое TLS-рукопожатие (сканер,
+// клиент открытым текстом), паника обработчика, отказ приёма соединения
+// (кончились дескрипторы) и прочие.
 const (
 	ServerErrorTLSHandshake = "tls_handshake"
 	ServerErrorPanic        = "panic"
@@ -149,5 +149,5 @@ const (
 )
 
 // HTTPServerFailed считает записи журнала ошибок HTTP-сервера (ErrorLog
-// net/http) по виду: запись прореживается, а счётчик видит каждую.
+// net/http) по виду; запись в журнал прореживается (logrepeat).
 func (m *Metrics) HTTPServerFailed(kind string) { m.serverErrors.WithLabelValues(kind).Inc() }

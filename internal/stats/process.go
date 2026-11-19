@@ -9,20 +9,20 @@ import (
 )
 
 // Операции порта присутствия в метке op у счётчика отказов драйверов: их
-// зовёт эта половина пакета, метки каналов и чтение реестра — ядро.
+// зовёт эта половина пакета, метки каналов и чтение реестра процессов — ядро.
 const (
 	presenceOpPublishStats = "publish_stats"
 	presenceOpRemoveStats  = "remove_stats"
 )
 
-// errNoPresence — у процесса не задан реестр присутствия (ProcessOptions.Presence):
+// errNoPresence — у процесса не задан порт присутствия (ProcessOptions.Presence):
 // публиковать и снимать запись некуда.
 var errNoPresence = errors.New("реестр присутствия не подключён")
 
 // Presence — та часть порта присутствия, что нужна статистике: опубликовать
-// свою запись и снять её. Интерфейс объявлен здесь, у потребителя, и от
-// полного push.Presence отличается сознательно — метки каналов и чтение
-// реестра статистике не нужны вовсе (NFR-08).
+// свою запись и снять её. Интерфейс объявлен здесь, у потребителя
+// (docs/development.md §4), и содержит только эти два метода: метки каналов и
+// чтение реестра процессов статистике не нужны.
 type Presence interface {
 	PublishStats(ctx context.Context, s push.ProcessStats) error
 	RemoveStats(ctx context.Context, uid string) error
@@ -42,18 +42,18 @@ type ProcessOptions struct {
 
 	Counters *Counters
 	// Channels — число каналов с локальными подписчиками (hub.Channels).
-	// Функцией, а не значением: реестр соединений меняется каждую секунду.
+	// Функцией: число каналов меняется между снимками.
 	Channels func() int
 	Presence Presence
 
-	// Metrics — метрики процесса. Здесь это конкретный тип, а не интерфейс, в
-	// отличие от прочих потребителей: они бы замкнули импорт в цикл, а метрики
-	// живут в этом же пакете.
+	// Metrics — метрики процесса, конкретным типом: Process живёт в одном
+	// пакете с Metrics, а остальные потребители объявляют свои узкие
+	// интерфейсы (docs/development.md §4).
 	Metrics *Metrics
 }
 
 // Process — запись одного процесса: её сборка, публикация в реестре
-// присутствия и снятие оттуда (FR-40).
+// процессов и снятие оттуда (FR-40).
 type Process struct {
 	uid         string
 	pid         int
@@ -101,7 +101,7 @@ func (p *Process) Snapshot() push.ProcessStats {
 	}
 }
 
-// Publish кладёт текущий снимок в реестр присутствия. Вызывается циклом
+// Publish кладёт текущий снимок в реестр процессов. Вызывается циклом
 // процесса: сам по себе пакет ничего не публикует.
 func (p *Process) Publish(ctx context.Context) error {
 	if p.presence == nil {
@@ -114,9 +114,8 @@ func (p *Process) Publish(ctx context.Context) error {
 	return nil
 }
 
-// Remove снимает запись процесса из реестра присутствия — на штатной
-// остановке, чтобы процесс ушёл из реестра сразу, а не через
-// online_ttl + online_delta.
+// Remove снимает запись процесса из реестра процессов на штатной остановке,
+// чтобы процесс ушёл из реестра сразу, а не через online_ttl + online_delta.
 func (p *Process) Remove(ctx context.Context) error {
 	if p.presence == nil {
 		return errNoPresence
@@ -128,9 +127,9 @@ func (p *Process) Remove(ctx context.Context) error {
 	return nil
 }
 
-// failed считает отказ реестра присутствия. Метрик может не быть вовсе:
-// собирать запись процесса умеет и пакет без наблюдаемости, а проверка на nil
-// дешевле пустой реализации там, где вызовов два.
+// failed считает отказ порта присутствия. Metrics может быть nil: запись
+// процесса собирается и без метрик, а проверка на nil проще пустой реализации
+// там, где вызовов два.
 func (p *Process) failed(op string) {
 	if p.metrics != nil {
 		p.metrics.DriverFailed(DriverPresence, op)
