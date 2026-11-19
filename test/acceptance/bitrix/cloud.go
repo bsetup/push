@@ -17,15 +17,16 @@ import (
 )
 
 // Адреса и подписи портала: обычный режим, облачный (ADR-0076) и префикс пути
-// /<id>/ (ADR-0078). Облачный портал склеивает адреса строкой из
-// shared_server_address: https://<адрес>/pub/, wss://<адрес>/subws/,
-// https://<адрес>/rest/, и long-polling браузера идёт на тот же /subws/
-// (sharedserver/config.php:14-102). Публикация несёт clientId — хеш лицензии,
-// первым параметром (Config::getPublishUrl, config.php:197-216), — и
-// signature= над сырыми байтами тела алгоритмом signature_algo
-// (protobuftransport.php:38-42, pull_channel.php:671-676). Это воспроизведение
-// формы запроса по исходникам модуля (pull 26.100), а не доказательство
-// совместимости с PHP: живого портала у приёмки нет.
+// /<id>/ (ADR-0078). Облачный портал склеивает адреса из shared_server_address:
+// https://<адрес>/pub/, wss://<адрес>/subws/, https://<адрес>/rest/;
+// long-polling браузера идёт на тот же /subws/
+// (pull 26.100, lib/sharedserver/config.php:13-102). Публикация несёт clientId
+// (хеш лицензии) первым параметром (Config::getPublishUrl,
+// lib/config.php:197-216) и signature= над сырыми байтами тела алгоритмом
+// signature_algo (lib/protobuftransport.php:38-42,
+// classes/general/pull_channel.php:671-676). Живого портала у приёмки нет,
+// поэтому файл воспроизводит форму запроса по исходникам модуля и совместимости
+// с PHP не доказывает.
 
 // algos — допустимые pull.signature_algo: те же, что у algo арендатора.
 var algos = map[string]func() hash.Hash{
@@ -51,8 +52,8 @@ func (o options) cloud() bool { return o.clientID != "" }
 
 // prefixed вставляет префикс /<id> перед путём адреса: портал с
 // shared_server_address = <хост>/<id> или path_to_* с префиксом. Адрес, который
-// не разбирается, — отказ прогона: без префикса запрос ушёл бы не тому
-// арендатору, и прогон проверял бы не то, что заявлено.
+// не разбирается, останавливает прогон: без префикса запрос ушёл бы не тому
+// арендатору.
 func (o options) prefixed(raw string) string {
 	if o.prefix == "" {
 		return raw
@@ -96,8 +97,9 @@ func (o options) subscriberBases() []string {
 	return []string{o.portal, o.mobile, o.secure}
 }
 
-// subscriptionPath — путь подписки по транспорту (connector.js:409-463):
-// облачный портал и long-polling, и WebSocket ведёт на /subws/.
+// subscriptionPath — путь подписки по транспорту
+// (install/js/pull/connector/src/connector.js:372-383): облачный портал ведёт
+// на /subws/ и long-polling, и WebSocket.
 func (o options) subscriptionPath(ws bool) string {
 	switch {
 	case o.cloud():

@@ -103,7 +103,8 @@ func (p *poller) run(published <-chan struct{}, quiet func() bool) {
 		select {
 		case a = <-got:
 		case <-published:
-			// После конца публикаций сорок секунд 304 ждать незачем.
+			// После конца публикаций ответа 304 (до transport.defaultPollTimeout)
+			// ждать незачем.
 			select {
 			case a = <-got:
 			case <-time.After(2 * time.Second):

@@ -2,24 +2,28 @@
 
 // Command bitrix — клиенты стенда приёмки (test/acceptance/stand):
 // издатель в форме PHP-модуля pull и подписчики по правилам pull.js. Живого
-// портала у приёмки нет (решение заказчика), поэтому обе стороны повторяют
-// код модуля дословно по смыслу, со ссылками на его строки:
+// портала у приёмки нет, поэтому обе стороны повторяют код модуля по смыслу,
+// со ссылками на его строки (pull 26.100):
 //
-//   - публикация — ProtobufTransport::sendMessages (protobuftransport.php):
-//     получатели события режутся по limit_max_channels_per_request, все
-//     сообщения хита идут в один Request, Request — в свой RequestBatch и свой
-//     POST на path_to_publish с binaryMode=true&hostname=…; текстовый путь —
-//     CPullChannel::Send (pull_channel.php:556-617): каналы — по
+//   - публикация — ProtobufTransport::sendMessages
+//     (lib/protobuftransport.php:18): получатели события режутся по
+//     limit_max_channels_per_request, все сообщения хита идут в один Request,
+//     Request — в свой RequestBatch и свой POST на path_to_publish с
+//     binaryMode=true&hostname=…; текстовый путь — CPullChannel::Send
+//     (classes/general/pull_channel.php:556-617): каналы — по
 //     nginx_command_per_hit на POST, CHANNEL_ID через «/», Message-Expiry;
-//   - подписка — Connector pull.js (connector.js, transport/longpolling.js):
-//     курсор session.mid — mid последнего события, на 304 — Last-Message-Id,
-//     повторы по последним десяти mid, SERVER_RESTART — переподключение через
-//     15 секунд, обрыв — по таблице задержек getConnectionAttemptDelay.
+//   - подписка — Connector pull.js (install/js/pull/connector/src/connector.js,
+//     install/js/pull/connector/src/transport/longpolling.js): курсор
+//     session.mid — mid последнего события, на 304 — Last-Message-Id, повторы
+//     по последним десяти mid, SERVER_RESTART — переподключение через 15
+//     секунд (install/js/pull/connector/src/connector.js:365), обрыв — по
+//     таблице задержек getConnectionAttemptDelay.
 //
 // Подкоманды:
 //
 //	bitrix php     — формы хита PHP: [100+50] и [60+60] одним Request, текстовый
-//	                 путь по 100 каналов, channelStats; доставка каждому получателю
+//	                 путь по nginx_command_per_hit каналов, channelStats; доставка
+//	                 каждому получателю
 //	bitrix traffic — клиенты LP и WS (текст и binaryMode, порт портала, 8893,
 //	                 8894 с TLS) под непрерывными публикациями PHP-формой, пока не
 //	                 появится файл -stop; итог — потери, инверсии, повторы, а в

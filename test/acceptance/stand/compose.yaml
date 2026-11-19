@@ -5,8 +5,8 @@
 #   push   — debian:12 под systemd: пакет .deb ставится и обновляется dpkg, сервис
 #            заводится по docs/deployment.md §7 с фрагментом bitrix-env;
 #   nginx  — конфиг роли push-server bitrix-env (test/nginx/bitrix-env*.conf) с
-#            upstream'ами на hostname push-сервера, который разрешается в адрес
-#            сети стенда, а не в loopback, — как rtc_upstream роли
+#            upstream'ами на hostname push-сервера; он разрешается в адрес сети
+#            стенда, а не в loopback, как rtc_upstream роли
 #            (hostname|default(inventory_hostname));
 #   client — портал: издатель PHP-формы, клиенты pull.js и векторы smoke.py,
 #            binary_mode.py под именами стенда оригинала (nginx, push-sub).

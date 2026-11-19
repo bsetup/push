@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// sample — память и горутины процесса сервера по его /metrics: коллекторы
+// sample — память и горутины процесса по его /metrics: коллекторы
 // процесса и рантайма Go (internal/stats).
 type sample struct {
 	rss, heap, stack, goroutines float64
@@ -119,7 +119,7 @@ func (p *peak) end() sample {
 func mib(v float64) string { return fmt.Sprintf("%.1f МиБ", v/(1<<20)) }
 func kib(v float64) string { return fmt.Sprintf("%.1f КиБ", v/1024) }
 
-// waitFor ждёт, пока метрика сервера не станет нужной.
+// waitFor ждёт, пока метрика процесса не станет нужной.
 func waitFor(url string, what string, ok func(sample) bool, within time.Duration) sample {
 	until := time.Now().Add(within)
 	for {
