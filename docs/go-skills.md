@@ -96,8 +96,8 @@
 - `//nolint:gosec // G115` «секунды `mid` помещаются в `uint32` до 2106 года» — решение схемы
   (`fixed32 created`, [ADR-0013]), а не дефект.
 - `return nil, nil` как «значения нет» — норма, где это записано в doc-комментарии: `cursorOf` в
-  `transport` (курсор, курсора нет, курсор не по грамматике), `listenObservability` и `listenerTLS`
-  в `app`. Линтер `nilnil` не включён.
+  `transport` (курсор, курсора нет, курсор не по грамматике) и `listenObservability` в `app`.
+  Линтер `nilnil` не включён.
 - `float64` через `==` в `wsVersionAccepted` (`transport/handshake.go`) — контракт: оригинал
   сравнивает версию строгим равенством числа JS ([compatibility.md] §1.2).
 
@@ -364,7 +364,9 @@ redirect (исходящих HTTP нет), загрузки файлов и zip-
 - Строка кода — до 120 знаков: `golines` (`max-len: 120`, табуляция — один знак) держит
   `make lint`; комментарии он не переносит — их правят словами.
 - `reflect` — только где без него никак (`config/inherit.go`). Отступление от правила — с
-  комментарием-причиной по-русски; комментарий объясняет «почему», а не «что» (NFR-06).
+  комментарием-причиной по-русски.
+- Комментарий объясняет «почему», а не «что» (NFR-06); критерии — [development.md] §4,
+  «[Комментарии в коде]».
 
 **Переопределено проектом**
 - gofumpt и wsl → форматтеры `gofmt`, `goimports`, `golines`; дерево ради правила не
@@ -476,3 +478,4 @@ redirect (исходящих HTTP нет), загрузки файлов и zip-
 [deployment.md]: deployment.md
 [development.md]: development.md
 [differences.md]: differences.md
+[Комментарии в коде]: development.md#комментарии-в-коде
