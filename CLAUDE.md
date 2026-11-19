@@ -1,6 +1,7 @@
 # CLAUDE.md
 
-Краткая навигация по проекту для будущих сессий Claude Code.
+Навигация по проекту и правила работы для агентов. Здесь только устройство и правила: прогресс,
+планы и результаты замеров сюда не пишутся.
 
 ## Проект
 
@@ -22,85 +23,135 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 байта) и [`docs/deployment.md`](docs/deployment.md) (устройство целевой среды); их источник — исходники
 `bx-push-server` 3.1.0 и опыты на стенде с ним.
 
-## Стек
+## Правила работы
 
-- **Go** 1.27, патч закреплён: `toolchain go1.27.4` в `go.mod` и `GOTOOLCHAIN` в Makefile; сборка `CGO_ENABLED=0`, статический бинарь
-- **HTTP**: стандартный `net/http`; у `[[listener]]` `WriteTimeout` не задаётся сознательно — он убьёт long-polling (у служебного слушателя он есть: long-polling там не живёт)
-- **WebSocket**: `github.com/coder/websocket` ([ADR-0016](docs/adr/0016-websocket-library.md))
-- **Wire**: `google.golang.org/protobuf`; кодогенерация — `make proto` (buf через `go run`, `protoc` в системе не нужен)
-- **Конфиг**: TOML (`github.com/BurntSushi/toml`) — основной файл, фрагменты `conf.d` (`include`) и файлы арендаторов `tenants.d` (`[tenants] include`) — + переопределение через env с префиксом `BSPUSH_` (арендатор — по `id`: `BSPUSH_TENANT_<ID>_*`)
-- **Хранилища**: `modernc.org/sqlite`, `github.com/redis/go-redis/v9`, `github.com/go-sql-driver/mysql`, `github.com/jackc/pgx/v5`
-- **Логи**: `log/slog` (text в dev, JSON в проде)
-- **Метрики**: `github.com/prometheus/client_golang`
-- **Тесты**: `testing` + `github.com/stretchr/testify`
+Правило читается так: когда делаешь это — сделай то и проверь командой. Причины и приёмы тестов —
+[`docs/development.md`, «Как здесь работают»](docs/development.md#как-здесь-работают).
 
-Обоснование каждой зависимости и отвергнутые альтернативы — в
-[`docs/dependencies.md`](docs/dependencies.md). Новая строка в `go.mod` без записи туда же не
-добавляется.
+**До правки**
+
+- Работа идёт в отдельной ветке от `main` (`git switch -c <имя-через-дефис>`). Push, теги,
+  публикация и слияние в `main` — только по явной просьбе заказчика; слияние — `git merge --no-ff`.
+- Замечание со ссылкой `файл:строка` относится к коммиту, на котором оно записано: найти этот
+  коммит и прочитать `git show <коммит>:<файл>`. К нынешнему тексту номер строки не прикладывается.
+  Дефект уже исправлен — пункт закрыт, это идёт в отчёт; похожее слово рядом не «исправляется».
+- Находка против `docs/compatibility.md`, ADR или этого файла не правится молча: остановиться и
+  вынести её с вариантами на решение заказчика; решение оформляется ADR.
+
+**Правка кода**
+
+- Сначала тест, потом правка. Тест воспроизводит именно описанный дефект, а не соседний случай,
+  работавший и раньше; до правки он запущен и красный по нужной причине:
+  `go test -race -count=1 -run '<Тест>' ./internal/<пакет>/`.
+- Дефект чинится в общей точке: `git grep -n '<функция или текст отказа>'` показывает все пути, где
+  он виден (процесс и подкоманды `config`/`reload` часто идут разными путями); закрываются все.
+- Перед правкой строки рабочего кода — `grep -nF '<фрагмент>' scripts/mutate/sets/*.py`: мутанты
+  цитируют код дословно. Цитата переносится тем же коммитом, затем `make mutate/check`.
+- Исправленный дефект рабочего кода закрепляется мутантом в `scripts/mutate/sets/` (набор и буква
+  id — как у соседних мутантов того же пакета): `make mutate MUTANTS=<набор> IDS=<id>` → `KILLED`.
+- Перед новой проверкой — поиск существующей (`git grep -n 'func Test.*<слово>'`): закрытое тестом
+  не дублируется. Имена и сигнатуры — как у соседних функций; попутных переименований нет.
+- Сгенерированный `internal/protocol/pb/*.pb.go` руками не правится — только `make proto`; находка
+  фаззинга в `testdata/fuzz/<цель>/` после исправления остаётся в репозитории.
+
+**Сквозная правка: правило, ключ, код отказа, состав цели, имя теста**
+
+Одно правило записано в 5–15 местах, и согласованность копий не проверяет ничто. До правки:
+
+1. Выписать маркеры правила: номер FR/NFR, номер ADR, ключ конфигурации, код `40xx`, имя теста,
+   две-три основы слов формулировки (`единственн`, `префикс`).
+2. По каждому маркеру — `git grep -nI -e '<маркер>'` по всему дереву, не только по `docs/`.
+3. Пройти все найденные места: каждое правится либо попадает в отчёт как «не затронуто» с причиной.
+4. Проверить места, где правило бывает без маркера: этот файл; текст требования в
+   `docs/requirements.md` и его строка в `docs/traceability.md`; у ADR — пункт решения, строка
+   «Статус» и строка индекса [`docs/adr/README.md`](docs/adr/README.md); сводка §12
+   `docs/compatibility.md`; комментарии Go; `configs/`, `build/package/` (и `deb/postinst`),
+   `test/acceptance/CHECKLIST.md`; комментарии наборов мутантов.
+
+**Документы и ADR**
+
+- Документация — часть изменения: поведение и документ правятся одним коммитом. Написанное о
+  покрытии тестами сверяется с тем, что тест действительно утверждает.
+- Новое или изменённое требование — текст в `docs/requirements.md` и строка `docs/traceability.md`
+  (тест с пакетом: `internal/app.TestX`); переименованный или удалённый тест — та же строка;
+  `make trace`. Новый ключ конфигурации — в §5 `docs/configuration.md`.
+- ADR, уже влитый в `main` (`git log --oneline main -- <файл>` непуст): меняются только строка
+  «Статус» (дата, ссылка на правящую запись, суть) и раздел «Поправки» в конце; та же пометка — в
+  строке индекса. Пересмотр решения — новая запись: файл `docs/adr/NNNN-имя.md` по шаблону индекса,
+  строка индекса и строка сводки §12 `docs/compatibility.md` либо список под сводкой.
+- Вёрстка — как у соседних абзацев того же файла: документы — около 100 знаков в строке,
+  комментарии Go — около 80, тело коммита — около 72 (знаки, не байты); таблицы и блоки кода не
+  переносятся. Строки длиннее 100:
+  `python3 -I -c 'import sys;[print(n,len(s)-1) for n,s in enumerate(open(sys.argv[1]),1) if len(s)>101]' <файл>`
+- Форма записи (ссылка на исходник, цитата, термин) берётся из того же документа, а не из
+  соседнего: у каждого документа своё соглашение, выравнивание по чужому образцу — ошибка.
+- Факт в доводе (состав пакета, наличие утилиты, поведение оригинала) проверяется командой или
+  источником; непроверенное так и названо.
+- В файлы репозитория не попадают локальные пути машины, имена сторонних каталогов и репозиториев,
+  состояние работ; исходники Битрикс цитируются версией модуля и `файл:строка`. Файлы планов,
+  журналы изменений и новые файлы инструкций агентам не создаются.
+
+**Готовность и коммит**
+
+- Готово — это зелёный `make audit`, цели из таблицы ниже по тому, что задето, и отчёт: какие
+  команды запущены, с каким исходом и что не проверено. Без запуска — не готово.
+- Docker — только через цели make. Свои контейнеры убираются сразу (`docker rm -fv`); число
+  `docker volume ls -qf dangling=true` после работы не больше, чем до; чужое не трогается.
+- Сообщение коммита — по образцу `git log -5 main`: по-русски, без префиксов `feat:`/`fix:`;
+  заголовок «Область: суть» до ~72 знаков без точки; пустая строка; тело — что и почему, с именами
+  тестов и мутантов, независимые правки — списком `- `; абзац `Проверено: <команды и исход>`;
+  пустая строка; трейлер `Co-Authored-By:` агента. У слияния — содержательный заголовок и тело
+  «Слияние ветки <имя>: …», а не «Merge branch».
+- План из нескольких шагов: шаг исполняет отдельный субагент, дифф шага (не выводы исполнителя)
+  читает отдельный рецензент, правки по рецензии — тому же исполнителю. Стиль и имена — модель
+  слабее; `protocol`, `config`, конвейер публикаций и рецензия — сильнее. Исполнителю на слабой
+  модели — без heredoc в shell и без своих контейнеров Docker.
 
 ## Команды
 
-Всё через Makefile — актуальная версия в [`Makefile`](./Makefile):
+Всё через [`Makefile`](./Makefile); все цели с подробностями —
+[`docs/development.md` §2](docs/development.md#2-цели-makefile). Ниже — что запускать при правке.
 
-| Цель | Действие |
-|------|----------|
-| `make build` | Собрать `bin/bsetup-pushd` (статически, `CGO_ENABLED=0`) |
-| `make run` | Локальный запуск на `configs/dev.toml` |
-| `make test` | Тесты с `-race -count=1 -shuffle=on` |
-| `make test/cover` | Тесты + HTML-отчёт покрытия |
-| `make test/backends` | Тесты против живых redis/mysql/postgres, пакеты по одному (нужны DSN в окружении: `TEST_REDIS_DSN` и далее) |
-| `make test/acceptance` | Стенд bitrix-env: nginx роли, `.deb` под systemd, PHP-форма, клиенты pull.js, перечитывание, остановка и апгрейд под трафиком (нужен Docker) |
-| `make bench/linux` | Linux-замеры в контейнерах: соединения, рассылка, медленные, волна докачки, доставка sqlite/redis |
-| `make test/load` | Нагрузочный сценарий WebSocket (NFR-23); `BSPUSH_LOAD_CONNS`, `BSPUSH_LOAD_TRANSPORT=tcp\|pipe` |
-| `make test/nginx` | nginx из `deployment.md` §5 и конфиг роли bitrix-env перед сервером: `nginx -t`, граница доверия, клиенты (Docker) |
-| `make vet` | `go vet ./...` |
-| `make lint` | `golangci-lint run ./...` |
-| `make tidy` | `go mod tidy -v` |
-| `make audit` | `vet` + `lint` + `test` + `filesize` + `trace` + `links` + `mutate/check` + `tidy -diff` — обязательно перед коммитом |
-| `make links` | Ссылки документации без сети: файлы, якоря, домены внешних адресов |
-| `make test/quickstart` | Быстрый старт README как написан (порты 8080, 9010, 9090) |
-| `make test/compose` | compose из `deployment.md` §3: `config`, `up`, `/healthz`, публикация и доставка (Docker) |
-| `make trace` | Трассируемость: строка `docs/traceability.md` на каждый FR/NFR, названные тесты есть в `go test -list` |
-| `make fuzz` | Поиск по каждой фазз-цели `FUZZTIME` (умолчание `30s`); находка — в `testdata/fuzz` пакета |
-| `make vuln` | `govulncheck` (нужна сеть, в `audit` не входит; ночной прогон CI) |
-| `make mutate` | Мутационная проверка: `MUTANTS=core\|transport\|sabotage`, `IDS="C06 R01"`; `make mutate/check` (в `audit`) — подмены всех наборов применимы к коду |
-| `make build/harness` | Собрать харнессы `test/` (тег `harness`) |
-| `make lint/workflows` | `actionlint` по `.github/workflows` |
-| `make ci-local` | Повторить job'ы CI на временных контейнерах (`scripts/ci-local.sh`) |
-| `make proto` | Сгенерировать Go-код из `api/proto` |
-| `make licenses` | Пересобрать `THIRD_PARTY_LICENSES` (go-licenses; после любого изменения `go.mod`) |
-| `make release` | Выпуск из тега `vX.Y.Z[-пре]` на чистом дереве (`RELEASE_TAG`, если тегов несколько): `dist/release/<версия>/` |
-| `make test/deb` | Жизненный цикл `.deb` под systemd без сети на Debian 12 и 13 |
-| `make lint/deb` | `lintian` по пакетам, замечание сверх подавленных — отказ |
-| `make test/image` | Проверка образа запуском: версия, метки, лицензии, пробы, остановка |
-| `make scan/image`, `make scan/oci` | trivy по образу и по каждой платформе архива OCI |
-| `make scan/base`, `make scan/oci/base` | trivy по пакетам базы образа без порога по степени (ночной прогон, выпуск) |
-| `make sbom`, `make test/sbom` | SBOM CycloneDX без хешей генератора; два прогона с разными `GOMODCACHE` совпадают |
-| `make build/linux` | Кросс-собрать статические бинари `linux/amd64` и `linux/arm64` в `dist/` |
-| `make package/deb` | Пакеты `.deb` для Debian 12 и 13, обе архитектуры (версия — `VERSION`) |
-| `make package/docker` | Docker-образ `bsetup-pushd:local` платформы этой машины |
-| `make package/oci` | Образ `linux/amd64,arm64` архивом OCI в `dist/` |
+| Когда | Цель | Что нужно знать |
+|---|---|---|
+| перед каждым коммитом | `make audit` | `vet` + `lint` + `test` + `filesize` + `trace` + `links` + `mutate/check` + `go mod tidy -diff`; нужна сеть: `lint` качает схему конфига |
+| цикл правки | `make test` | `go test -race -count=1 -shuffle=on ./...`; тесты за тегом `backends` не идут |
+| части `audit` по отдельности | `make vet`, `lint`, `filesize`, `trace`, `links`, `mutate/check` | `lint` — сеть, строка кода до 120 знаков; `filesize` — файл рабочего кода до 300 строк; `links` — ссылки и якоря всех `.md` |
+| исправлен дефект | `make mutate MUTANTS=core\|transport\|sabotage IDS="C06 R01"` | `IDS` — префиксы id; `LIVED` — дыра в тестах, `NOT APPLIED` — цитата устарела |
+| `internal/backend/*`, проводка драйверов | `make test/backends` | живые redis/mysql/postgres по `TEST_*_DSN`; с сервисами в контейнерах — `scripts/ci-local.sh backends` (Docker) |
+| `test/` (тег `harness`) | `make build/harness` | харнессы компилируются |
+| `api/proto` | `make proto` | buf через `go run`, `protoc` не нужен |
+| `go.mod` | `make tidy`, `make licenses` | `licenses` — нужна сеть; запись в `docs/dependencies.md` — тем же коммитом |
+| быстрый старт `README.md` | `make test/quickstart` | свободные порты 8080, 9010, 9090 |
+| nginx и compose в `deployment.md` | `make test/nginx`, `make test/compose` | Docker |
+| `build/package/deb`, юнит systemd | `make test/deb`, `make lint/deb` | Docker |
+| поведение, видимое `pull.js` и PHP; перечитывание, остановка, апгрейд под трафиком | `make test/acceptance` | Docker; стенд bitrix-env с nginx роли |
+| Dockerfile, образ | `make package/docker`, затем `make test/image` | Docker и `python3` |
+| `.github/workflows` | `make lint/workflows`, `make ci-local` | `actionlint`; job'ы CI на временных контейнерах (Docker) |
 
-## Стиль кода
+Локальный запуск — `make run` (`configs/dev.toml`), сборка — `make build` (`bin/bsetup-pushd`).
 
-При проектировании и написании кода ориентироваться на:
+## Стек и стиль
 
-- [Go Language Specification](https://go.dev/ref/spec)
-- [Effective Go](https://go.dev/doc/effective_go)
-- [Standard Go Project Layout (RU)](https://raw.githubusercontent.com/golang-standards/project-layout/refs/heads/master/README_ru.md)
-- Alex Edwards — книги **«Let's Go»** и **«Let's Go Further»**
-- [Alex Edwards Articles › tutorial](https://www.alexedwards.net/blog?tag=tutorial)
-
-## Стиль тестов
-
-При проектировании и написании тестов ориентироваться на Yegor Bugayenko — **«Angry Tests»**
-([манифест принципов](https://raw.githubusercontent.com/yegor256/at/refs/heads/master/README.md)):
-информативные `*f`-сообщения в ассершнах, `require.Eventually` вместо `time.Sleep`, тесты через
-публичный API пакета.
-
-Тестовые векторы (подписи, `mid`, кадры, заголовки) вынимаются из скриптов `smoke.py` и
-`binary_mode.py` стенда оригинала в табличные тесты и golden-файлы. Живой стенд с Node-эталоном не
-поднимаем.
+- **Go** 1.27, патч закреплён: `toolchain go1.27.4` в `go.mod` и `GOTOOLCHAIN` в Makefile; сборка
+  `CGO_ENABLED=0`, статический бинарь.
+- **HTTP** — стандартный `net/http`; у `[[listener]]` `WriteTimeout` не задаётся сознательно — он
+  убьёт long-polling (у служебного слушателя он есть: long-polling там не живёт).
+- **Библиотеки**: `coder/websocket` ([ADR-0016](docs/adr/0016-websocket-library.md)),
+  `google.golang.org/protobuf`, `BurntSushi/toml`, `modernc.org/sqlite`, `redis/go-redis/v9`,
+  `go-sql-driver/mysql`, `jackc/pgx/v5`, `prometheus/client_golang`, `log/slog` (text в dev, JSON в
+  проде), `testing` + `stretchr/testify`. Обоснование каждой — в
+  [`docs/dependencies.md`](docs/dependencies.md); новая строка `go.mod` — только с записью там.
+- **Конфиг**: TOML — основной файл, фрагменты `conf.d` (`include`), файлы арендаторов `tenants.d`
+  (`[tenants] include`), переопределение через env с префиксом `BSPUSH_` (арендатор — по `id`:
+  `BSPUSH_TENANT_<ID>_*`).
+- **Стиль кода** — Go Language Specification, Effective Go, Standard Go Project Layout, книги Alex
+  Edwards «Let's Go» и «Let's Go Further»; ссылки —
+  [`docs/development.md` §9](docs/development.md#9-источники-стиля).
+- **Стиль тестов** — Yegor Bugayenko, «Angry Tests»: информативные `*f`-сообщения в ассершнах,
+  `require.Eventually` вместо `time.Sleep`, тесты через публичный API пакета. Тестовые векторы
+  (подписи, `mid`, кадры, заголовки) вынимаются из скриптов `smoke.py` и `binary_mode.py` стенда
+  оригинала в табличные тесты и golden-файлы. Живой стенд с Node-эталоном не поднимаем.
 
 ## Архитектурные особенности
 
@@ -110,9 +161,9 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
   `Presence` (метки присутствия и реестр процессов). Интерфейсы объявлены на стороне потребителя, в
   `internal/push`; реализации в `internal/backend/{memory,sqlite,redis,sqldb}` о потребителе не знают.
   Режим в конфиге лишь подставляет умолчания драйверов ([ADR-0003](docs/adr/0003-three-ports-and-modes.md)).
-- **`internal/` плоский по слоям** — без `service/`, `repository/`, `handler/`. Единственная
-  допустимая вложенность — семейство взаимозаменяемых реализаций одного интерфейса под
-  `internal/backend/`, по образцу драйверов `database/sql`.
+- **`internal/` плоский по слоям** — без `service/`, `repository/`, `handler/`. Вложенность
+  допустима для семейства взаимозаменяемых реализаций одного интерфейса под `internal/backend/`, по
+  образцу драйверов `database/sql`, и для сгенерированного `internal/protocol/pb/`.
 - **Доменный тип сообщения — сгенерированный protobuf-тип.** Формат провода и есть контракт; это
   убирает слой конверсий и целый класс ошибок вроде «`created` уехал из `fixed32` в `varint`»
   ([ADR-0013](docs/adr/0013-protobuf-as-domain-type.md)).
@@ -162,10 +213,8 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 - **Ни одного молчаливого отказа.** Там, где оригинал глотал ошибку, у нас лог уровня `error` или
   счётчик метрики, а лучше и то и другое. Там, где отказ неустраним, — явный отказ при старте вместо
   неработающей конфигурации.
-- **Файлы уровня пакета держим компактными** (~250 строк); переросшие режутся по сущностям и
-  протоколам, а не по слоям.
-- **Не вводим новые зависимости без причины.** `go.mod` целенаправленно минимальный; обоснование —
-  в `docs/dependencies.md`.
+- **Файлы уровня пакета держим компактными** — около 250 строк, длиннее 300 — отказ `make filesize`;
+  переросшие режутся по сущностям и протоколам, а не по слоям.
 - **Не «улучшаем» молча.** Поведение оригинала, выглядящее багом, либо воспроизводится, либо меняется
   через ADR. Список того, что воспроизводится намеренно, — в `docs/architecture.md` и
   `docs/differences.md`.
@@ -176,8 +225,8 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 `~/.claude/skill-library/cc-skills-golang@d68d80a/golang-<name>/SKILL.md`. Плагин не ставится,
 скиллы не подгружаются автоматически. При правке пакета читаются общие правила и секция нужного
 скилла из [`docs/go-skills.md`](docs/go-skills.md) — проектного чек-листа с переопределениями;
-оригинал SKILL.md открывается лишь при сомнении в пункте. Режим — Review,
-последовательно: Orchestration/Audit mode скиллов, fan-out субагентов и ultrathink не применяются.
+оригинал SKILL.md открывается лишь при сомнении в пункте. Режим — Review, последовательно:
+Orchestration/Audit mode скиллов, их fan-out субагентов и ultrathink не применяются.
 
 | Пакет | Скиллы в режиме Review |
 |---|---|
@@ -186,9 +235,6 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 | `backend/*` | database, data-structures, safety |
 | `app`, `cmd`, `config`, `tenant`, `stats`, `logrepeat` | dependency-injection, structs-interfaces, design-patterns, context |
 | везде | code-style, naming; lint держит `.golangci.yml` (`make lint`) |
-
-Находка против `docs/compatibility.md`, ADR или этого файла не правится молча — она выносится на
-решение заказчика и оформляется ADR.
 
 ## Документация
 

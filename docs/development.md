@@ -268,9 +268,9 @@ go.mod                       module bsetup-push, go 1.27.0, toolchain go1.27.4
 — `hostile/`, враждебные конфигурации: у каждой — ожидаемый отказ или предупреждение
 (`TestHostileConfigurations`).
 
-`internal/` плоский по слоям — без `service/`, `repository/`, `handler/`. Единственная допустимая
-вложенность — семейство взаимозаменяемых реализаций одного интерфейса под общей крышей, как у
-`internal/backend/`, по образцу драйверов `database/sql`.
+`internal/` плоский по слоям — без `service/`, `repository/`, `handler/`. Вложенность допустима для
+семейства взаимозаменяемых реализаций одного интерфейса под общей крышей, как у `internal/backend/`,
+по образцу драйверов `database/sql`, и для сгенерированного кода `internal/protocol/pb/`.
 
 Таблица драйверов из architecture.md §3 не 1-в-1 с каталогами `internal/backend/`: имя драйвера в
 конфиге (`store.driver`, `bus.driver`, `presence.driver`) — это ключ таблицы фабрик в `internal/app`,
