@@ -18,7 +18,7 @@ import (
 
 // defaultPollTimeout — сколько long-polling ждёт первое сообщение. Значение
 // принадлежит внешнему контракту (FR-13, docs/compatibility.md §1.5) и ключа
-// конфигурации не имеет: клиент модуля pull рассчитывает ровно на него.
+// конфигурации не имеет: клиент модуля pull рассчитывает на него.
 const defaultPollTimeout = 40 * time.Second
 
 // defaultPingInterval — период ping на WebSocket-соединении. Значение
@@ -27,11 +27,9 @@ const defaultPollTimeout = 40 * time.Second
 // менять этот срок означало бы менять срок обнаружения мёртвого клиента.
 const defaultPingInterval = 120 * time.Second
 
-// defaultWSWriteTimeout — предел одной записи в WebSocket-соединение. Ключа
-// конфигурации у него нет: значение задаёт не эксплуатант, а тот же компромисс,
-// что и у размера буфера писателя (ADR-0005), — сколько сервер готов ждать
-// клиента, переставшего читать. Клиент, набивший окно TCP, иначе держал бы
-// писателя, буфер и сессию бесконечно, и переполнение буфера этот случай не
+// defaultWSWriteTimeout — предел одной записи в WebSocket-соединение; ключа
+// конфигурации у него нет. Клиент, набивший окно TCP, иначе держал бы
+// писателя, буфер и сессию бесконечно, а переполнение буфера этот случай не
 // ловит: очередь пуста, потому что сообщение уже забрал писатель.
 const defaultWSWriteTimeout = 10 * time.Second
 
@@ -46,7 +44,7 @@ const defaultCloseGrace = time.Second
 const defaultReadBodyTimeout = 30 * time.Second
 
 // lastIDGrace — срок чтения последнего идентификатора канала, когда контекст
-// запроса уже отменён (остановка процесса). Короткий намеренно: ответ и так
+// запроса уже отменён (остановка процесса). Срок короткий: ответ и так
 // отдаётся вдогонку, и растягивать остановку ради заголовка незачем.
 const lastIDGrace = time.Second
 
@@ -70,27 +68,27 @@ type Options struct {
 
 	Logger *slog.Logger
 
-	// PollTimeout вынесен полем ради тестов — по той же причине, что
-	// hub.Options.Buffer и push.Options.Now: сорок секунд ожидания на каждый
-	// случай означали бы часовой прогон пакета. Ноль означает боевое значение.
+	// PollTimeout вынесен полем ради тестов, как push.Options.Now: ожидание в
+	// defaultPollTimeout на каждый случай растянуло бы прогон пакета. Ноль
+	// означает defaultPollTimeout.
 	PollTimeout time.Duration
 
-	// PingInterval вынесен полем по той же причине: проверять heartbeat на
-	// боевых двух минутах означало бы прогон пакета длиной в четыре. Ноль
-	// означает боевое значение.
+	// PingInterval вынесен полем по той же причине: проверка heartbeat на
+	// defaultPingInterval растянула бы прогон. Ноль означает
+	// defaultPingInterval.
 	PingInterval time.Duration
 
-	// WSWriteTimeout вынесен полем по той же причине: ждать боевые десять секунд
-	// на каждое утверждение о зависшей записи означало бы минуты прогона. Ноль
-	// означает боевое значение.
+	// WSWriteTimeout вынесен полем по той же причине: ожидание
+	// defaultWSWriteTimeout на каждое утверждение о зависшей записи растянуло
+	// бы прогон. Ноль означает defaultWSWriteTimeout.
 	WSWriteTimeout time.Duration
 
-	// CloseGrace вынесен полем по той же причине. Ноль означает боевое
-	// значение.
+	// CloseGrace вынесен полем по той же причине. Ноль означает
+	// defaultCloseGrace.
 	CloseGrace time.Duration
 
 	// ReadBodyTimeout — server.read_body_timeout: срок чтения тела запроса.
-	// Ноль означает умолчание конфигурации — 30 секунд.
+	// Ноль означает defaultReadBodyTimeout.
 	ReadBodyTimeout time.Duration
 
 	// MaxConnections и MaxConnectionsPerAddr — limits.max_connections и
@@ -119,15 +117,15 @@ type Server struct {
 	closeGrace     time.Duration
 	bodyTimeout    time.Duration
 
-	// pongRenewal — срок продления меток незапрошенным pong (ADR-0055); поле,
-	// а не константа, — шов теста, как и acceptPause.
+	// pongRenewal — срок продления меток незапрошенным pong (ADR-0055), по
+	// умолчанию defaultPongRenewal. Шов теста, как acceptPause.
 	pongRenewal time.Duration
 
 	// slots — места соединений подписки (ADR-0056).
 	slots *slots
 
 	// sessions — живые WebSocket-сессии процесса. Считаются отдельно от
-	// запросов: http.Server.Shutdown перехваченного соединения не видит вовсе
+	// запросов: http.Server.Shutdown перехваченного соединения не видит
 	// (ADR-0007).
 	sessions *sessions
 
@@ -135,16 +133,15 @@ type Server struct {
 	// апгрейдом. В работе nil, и проверка на nil — вся его цена.
 	acceptPause func()
 
-	// repeats прореживает записи об отказах, которые приходят потоком:
-	// протокол v5 и неканонический путь (logrepeat). Метрики считают каждый.
+	// repeats прореживает записи об отказах, которые приходят потоком
+	// (logrepeat). Метрики считают каждый отказ.
 	repeats *logrepeat.Repeats
 }
 
 func New(o Options) (*Server, error) {
-	// Ядро и реестр арендаторов — обязательные зависимости: без них первый же
-	// запрос упёрся бы в разыменование nil в горутине обработчика, то есть в
-	// оборванное соединение без единого внятного сообщения. Отказ при сборке
-	// честнее (NFR-13).
+	// Ядро и реестр арендаторов обязательны: без них первый запрос упёрся бы в
+	// разыменование nil в горутине обработчика, то есть в оборванное
+	// соединение без внятного сообщения. Отказ при сборке честнее (NFR-13).
 	if o.Core == nil {
 		return nil, errors.New("транспорт без ядра неработоспособен")
 	}

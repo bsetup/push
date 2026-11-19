@@ -77,9 +77,9 @@ func unhex(c byte) byte {
 // nodeString — тело запроса строкой так же, как его получает оригинал:
 // requestBody.toString() (routing.js:123) декодирует UTF-8 и заменяет каждую
 // максимальную неполную последовательность на U+FFFD (алгоритм декодера
-// WHATWG). Байты не в UTF-8 как есть превращали сообщение в «ядовитое»:
-// protobuf не кодирует такую строку, и хранилища на sqlite и redis его не
-// записывали. strings.ToValidUTF8 сводит в один U+FFFD весь
+// WHATWG). Байты не в UTF-8, оставленные как есть, превратили бы сообщение в
+// «ядовитое»: protobuf не кодирует такую строку, и хранилища на sqlite и
+// redis его не записали бы. strings.ToValidUTF8 сводит в один U+FFFD весь
 // подряд идущий мусор и с оригиналом расходится: «\xc0\xaf» у Node — два
 // U+FFFD.
 func nodeString(b []byte) string {
@@ -95,7 +95,7 @@ func nodeString(b []byte) string {
 			b = b[size:]
 			continue
 		}
-		// Честно записанный U+FFFD сюда тоже попадает и выходит собой же:
+		// U+FFFD, записанный в теле, сюда тоже попадает и выходит собой же:
 		// его три байта — целая последовательность.
 		out.WriteRune(utf8.RuneError)
 		b = b[maximalSubpart(b):]
