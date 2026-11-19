@@ -22,8 +22,9 @@ import (
 // hangingSource — источник арендаторов, чьё чтение ждёт до отмены контекста.
 // Так ведёт себя таблица, не отвечающая на запрос: SELECT за ALTER TABLE
 // (метаданные MySQL) или после обрыва сети. Сроки драйверов этого не
-// ограничивают единым пределом: ReadTimeout пула MySQL — 30 с, а у PostgreSQL
-// срока чтения у pgx нет (lock_timeout обрывает только ожидание блокировки).
+// ограничивают единым пределом: ReadTimeout пула MySQL — наибольший из
+// sqldb.ioTimeout и срока операции, а у PostgreSQL срока чтения у pgx нет
+// (lock_timeout обрывает только ожидание блокировки).
 type hangingSource struct{ loads atomic.Int32 }
 
 func (s *hangingSource) Load(ctx context.Context) ([]tenant.Tenant, error) {
@@ -33,9 +34,8 @@ func (s *hangingSource) Load(ctx context.Context) ([]tenant.Tenant, error) {
 }
 
 // Перезагрузка, не уложившаяся до следующей по расписанию, — отказ с записью
-// и счётчиком, а не цикл, молча вставший до снятия блокировки: пока он стоял,
-// правка таблицы не доходила до процесса, и ни журнал, ни метрика об этом не
-// говорили (NFR-13).
+// и счётчиком, а не цикл, молча вставший до снятия блокировки: пока он стоит,
+// правка таблицы до процесса не доходит (NFR-13).
 func TestTenantReloadHangingPastIntervalIsCountedAsFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		src := &hangingSource{}
@@ -73,12 +73,12 @@ func TestTenantReloadHangingPastIntervalIsCountedAsFailure(t *testing.T) {
 // tenants.source = "sql" — отказ при старте, а не процесс, отвечающий 4036 на
 // каждый запрос. Таблица, опустевшая на работающем процессе, действующий
 // снимок не трогает: перечитывание отказывает с записью в журнале, а
-// известные арендаторы обслуживаются дальше — удалённая по ошибке строка не
+// известные арендаторы обслуживаются дальше, и удалённая по ошибке строка не
 // отключает порталы до следующей правки.
 //
 // Период перечитывания — секунда: он же срок одной перезагрузки
-// (reloadWithin), и под нагрузкой -race чтение таблицы не укладывалось в
-// 50 мс — вместо отказа пустой таблицы шли отказы по сроку.
+// (reloadWithin), и под -race чтение таблицы не укладывается в короткий
+// период, так что вместо отказа пустой таблицы шли бы отказы по сроку.
 func TestEmptySQLTenantTableRefusesStartAndKeepsSnapshotOnReload(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "tenants.db")
 	db := openTenantsFile(t, dsn)

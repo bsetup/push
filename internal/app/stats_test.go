@@ -17,9 +17,9 @@ import (
 )
 
 // processConfig — процесс с одним слушателем маршрута pub. Реестр процессов
-// задаётся строкой подключения: inspect читает его снаружи процесса, а два
-// процесса случая обязаны видеть друг друга, и для этого реестр нужен общий, а
-// не память каждого. Пустая строка — реестр в памяти процесса.
+// задаётся строкой подключения presenceDSN: inspect читает его снаружи
+// процесса, а два процесса случая видят друг друга только через общий реестр.
+// Пустая строка — реестр в памяти процесса.
 func processConfig(t *testing.T, presenceDSN string) config.Config {
 	t.Helper()
 	presence := `driver = "memory"`
@@ -51,9 +51,9 @@ address = "127.0.0.1:0"
 	return cfg
 }
 
-// registryRecords читает реестр процессов так же, как inspect -processes, —
-// снаружи процесса, тем же драйвером присутствия, — и разбирает вывод на
-// записи: поле записи — строка «ключ: значение», запись начинается с uid.
+// registryRecords читает реестр процессов как inspect -processes, снаружи
+// процесса и тем же драйвером присутствия, и разбирает вывод на записи: поле
+// записи — строка «ключ: значение», запись начинается с uid.
 func registryRecords(t *testing.T, cfg config.Config) []map[string]string {
 	t.Helper()
 	var out bytes.Buffer
@@ -86,8 +86,8 @@ func uidPrefix(t *testing.T) string {
 
 // Запущенный процесс виден в реестре процессов сразу, а не через период
 // публикации: первая запись уходит в реестр до открытия портов (FR-40,
-// cluster.js:88). Запись несёт версию сборки — в смешанном парке иначе не
-// узнать, кто из процессов какой (NFR-30).
+// cluster.js:88). Запись несёт версию сборки: в смешанном парке иначе не
+// узнать, какая версия у какого процесса (NFR-30).
 func TestProcessRegistryShowsThisProcess(t *testing.T) {
 	cfg := processConfig(t, filepath.Join(t.TempDir(), "presence.db"))
 	out := &syncBuffer{}
@@ -129,8 +129,9 @@ func TestProcessRegistryHasOneRecordPerProcessAcrossListeners(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// Два процесса с общим реестром присутствия видят друг друга: в реестре две
-// записи с разными uid, и каждая несёт версию своей сборки (FR-40, NFR-30).
+// Два процесса с общим присутствием видят друг друга в реестре процессов: в
+// нём две записи с разными uid, и каждая несёт версию своей сборки (FR-40,
+// NFR-30).
 func TestProcessRegistryShowsEveryProcessOfSharedPresence(t *testing.T) {
 	cfg := processConfig(t, filepath.Join(t.TempDir(), "presence.db"))
 
@@ -156,7 +157,7 @@ func TestProcessRegistryShowsEveryProcessOfSharedPresence(t *testing.T) {
 }
 
 // Присутствие каналов на живом процессе: канал, на котором никто не висит, в
-// выдачу не попадает вовсе (FR-52).
+// выдачу не попадает (FR-52).
 func TestChannelStatsOnLiveListener(t *testing.T) {
 	out := &syncBuffer{}
 	done, cancel := startRun(processConfig(t, ""), nil, out)

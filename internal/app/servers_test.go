@@ -23,8 +23,8 @@ import (
 // Служебный слушатель стоит перед сетью тем же http.Server, что и [[listener]]:
 // без IdleTimeout соединение, оставленное открытым после ответа, держалось бы
 // без срока, без MaxHeaderBytes заголовки принимались бы до мегабайта.
-// Пределы — те же ключи [server], WriteTimeout — свой: long-polling здесь не
-// живёт.
+// Пределы берутся из тех же ключей [server]; у WriteTimeout своё значение:
+// long-polling на служебном слушателе не живёт.
 func TestObservabilityServerCarriesServerLimits(t *testing.T) {
 	errorLog := log.New(io.Discard, "", 0)
 	srv := newObservabilityServer(config.Server{
@@ -59,8 +59,8 @@ func TestRunServiceListenerEnforcesServerLimits(t *testing.T) {
 	waitStarted(t, out)
 	address := observabilityAddress(t, out)
 
-	// net/http принимает сверх предела ещё до 4 КиБ запаса буфера: заголовок
-	// в 16 КиБ заведомо за ним.
+	// net/http принимает сверх предела ещё запас буфера (headerReadSlop):
+	// заголовок в 16 КиБ заведомо за ним.
 	rq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+pathHealthz, nil)
 	require.NoErrorf(t, err, "запрос обязан собираться")
 	rq.Header.Set("X-Padding", strings.Repeat("a", 16<<10))
@@ -91,9 +91,9 @@ func TestRunServiceListenerEnforcesServerLimits(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// Сканер, бросающий TLS-рукопожатие, даёт net/http по записи уровня error на
-// каждое соединение. Поток таких записей прореживается — одна на окно
-// слушателя, — а счётчик видит каждое (NFR-13, NFR-14).
+// Сканер, бросающий TLS-рукопожатие, даёт net/http запись error на каждое
+// соединение; журнал прореживается (logrepeat), счётчик видит каждое
+// (NFR-13, NFR-14).
 func TestTLSHandshakeFloodIsThinnedButCounted(t *testing.T) {
 	certFile, keyFile, _ := selfSignedCert(t)
 	cfg := runConfig(t, "127.0.0.1:0")
@@ -177,9 +177,9 @@ func TestServerErrorHeadDropsClientAddress(t *testing.T) {
 }
 
 // Отказ pprof постороннему адресу — запись в журнале (ADR-0015), но не по
-// записи на запрос: служебный адрес в образе слушает 0.0.0.0, и поток запросов
-// к профилировщику иначе выбирал бы предел journald. Первая запись окна
-// проходит, счётчик видит каждый отказ.
+// записи на запрос (logrepeat): служебный адрес в образе слушает 0.0.0.0, и
+// поток запросов к профилировщику иначе выбирал бы предел journald. Первая
+// запись окна проходит, счётчик видит каждый отказ.
 func TestPprofDenialFloodIsThinnedButCounted(t *testing.T) {
 	out := &syncBuffer{}
 	m := stats.NewMetrics()

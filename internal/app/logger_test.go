@@ -99,8 +99,8 @@ func TestLogFileDuplicatesStream(t *testing.T) {
 	assert.Containsf(t, buf.String(), "в обе стороны", "stdout обязан получить ту же запись")
 }
 
-// Неоткрываемый log.file — отказ при старте, а не сервер, молча пишущий
-// только в stdout («ни одного молчаливого отказа»).
+// Неоткрываемый log.file — отказ при старте: процесс не пишет молча только в
+// stdout (NFR-13).
 func TestUnopenableLogFileFailsFast(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "нет-такого-каталога", "pushd.log")
 

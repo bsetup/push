@@ -44,8 +44,8 @@ func awaitNotified(t *testing.T, sink *notifySink, prefix string, n int) {
 }
 
 // READY=1 — обещание systemd, что процесс обслуживает: по нему возвращаются
-// systemctl start и перезапуск при апгрейде пакета. Поэтому он уходит после
-// записи «процесс запущен», когда слушатели уже обслуживают, и не раньше.
+// systemctl start и перезапуск при апгрейде пакета. Он уходит после записи
+// «процесс запущен», когда слушатели обслуживают (ADR-0071, п. 4).
 func TestRunNotifiesReadyOnlyAfterListenersAccept(t *testing.T) {
 	sink := newNotifySink(t)
 	p := notifiedReloadable(t, sink)
@@ -82,9 +82,9 @@ func TestRunExtendsStartTimeoutWhileOpeningBackends(t *testing.T) {
 	}, sink.messages(), "до готовности — продление срока на каждом долгом шаге старта")
 }
 
-// SIGHUP, пришедший во время старта, ждёт его конца (ADR-0070), и его
-// RELOADING=1 приходит в systemd после первого READY=1: юнит, ещё не
-// готовый, не уходит в reloading.
+// SIGHUP, пришедший во время старта, ждёт его конца (ADR-0070, п. 9), и его
+// RELOADING=1 приходит в systemd после первого READY=1 (ADR-0071, п. 4): юнит,
+// ещё не готовый, не уходит в reloading.
 func TestRunNotifiesReadyBeforeFirstReload(t *testing.T) {
 	sink := newNotifySink(t)
 	p := notifiedReloadable(t, sink)
@@ -99,9 +99,10 @@ func TestRunNotifiesReadyBeforeFirstReload(t *testing.T) {
 		"готовность старта — раньше перечитывания по SIGHUP старта")
 }
 
-// STOPPING=1 уходит в начале остановки — до записи «остановка начата» и
-// рассылки SERVER_RESTART: юнит deactivating, пока процесс выдерживает паузу
-// и ждёт начатые запросы. После него процесс systemd больше ничего не шлёт.
+// STOPPING=1 уходит в начале остановки, до записи «остановка начата» и
+// рассылки SERVER_RESTART (ADR-0071, п. 6): юнит deactivating, пока процесс
+// выдерживает паузу и ждёт начатые запросы. После него процесс не шлёт systemd
+// уведомлений: STOPPING=1 — последнее.
 func TestRunNotifiesStoppingAtShutdownStart(t *testing.T) {
 	sink := newNotifySink(t)
 	p := notifiedReloadable(t, sink)
@@ -120,9 +121,10 @@ func TestRunNotifiesStoppingAtShutdownStart(t *testing.T) {
 	assert.Equalf(t, "STOPPING=1\nSTATUS=остановка", got[len(got)-1], "STOPPING=1 — последнее уведомление: %q", got)
 }
 
-// Перечитывание по SIGHUP обрамляют RELOADING=1 и READY=1 при любом итоге.
-// Отказ оставляет строку Status, видную в systemctl status всякому, — поэтому
-// без текста отказа и ключей (NFR-22); применённое её убирает.
+// Перечитывание по SIGHUP обрамляют RELOADING=1 и READY=1 при любом итоге
+// (ADR-0071, п. 5). Отказ оставляет строку Status, которую видит всякий, кто
+// вызвал systemctl status, поэтому в ней нет текста отказа и ключей (NFR-22);
+// применённое перечитывание строку убирает.
 func TestReloadNotifiesReloadingThenReady(t *testing.T) {
 	const secret = "ключ-портала-c-не-для-status"
 	cases := []struct {
@@ -156,9 +158,9 @@ func TestReloadNotifiesReloadingThenReady(t *testing.T) {
 	}
 }
 
-// Паника перечитывания — отказ, а не падение (ADR-0070), и READY=1 уходит и
-// после неё: иначе юнит оставался бы reloading, пока systemd не оборвёт его
-// по сроку.
+// Паника перечитывания — отказ, а не падение (ADR-0070, п. 10), и READY=1
+// уходит и после неё: иначе юнит оставался бы reloading, пока systemd не
+// оборвёт его по сроку.
 func TestPanickedReloadStillNotifiesReady(t *testing.T) {
 	sink := newNotifySink(t)
 	p := notifiedReloadable(t, sink)
@@ -204,8 +206,8 @@ func TestReloadStatusNamesRefusedTLSPair(t *testing.T) {
 			rec := p.hangup()
 
 			require.Equalf(t, c.outcome, rec["msg"], "итог перечитывания арендаторов: %v", rec)
-			// Путь пары прежний и тогда, когда набор не собрался: отказ — error, а
-			// не «нужен перезапуск».
+			// Путь пары не менялся, хотя набор не собрался: отказ пары — error,
+			// а не «нужен перезапуск».
 			assert.Lenf(t, p.records(pairRefused), 1, "битая пара — запись error, журнал: %s", p.out.String())
 			awaitNotified(t, sink, "READY=1", 2)
 			assert.Equalf(t, []string{reloadingState, "READY=1\nSTATUS=" + c.status}, sink.messages()[before:],

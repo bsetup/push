@@ -17,9 +17,9 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// NFR-09: множества совпадают целиком, и расхождение в любую сторону —
-// дефект. Имя, допустимое в конфиге без фабрики, даёт отказ при старте вместо
-// работающей конфигурации; фабрика без имени в конфиге недостижима вовсе.
+// NFR-09: имена таблицы фабрик и допустимые значения конфига совпадают
+// целиком, расхождение в любую сторону — дефект. Имя в конфиге без фабрики
+// даёт отказ при старте, фабрика без имени в конфиге недостижима.
 func TestFactoryTablesMatchConfigDriverNames(t *testing.T) {
 	ports := []struct {
 		port    string
@@ -38,11 +38,10 @@ func TestFactoryTablesMatchConfigDriverNames(t *testing.T) {
 	}
 }
 
-// Драйверы Store, которым не нужен внешний сервис. Обе записи обязаны
-// собираться из того, что даёт конфигурация, и работать: таблица фабрик —
-// единственный путь от имени драйвера в конфиге к его реализации. Остальные
-// три (redis, mysql, postgres) проверяются тем же способом на живых сервисах —
-// за тегом backends.
+// Драйверы Store без внешнего сервиса (memory, sqlite) собираются таблицей
+// фабрик из того, что даёт конфигурация, и работают. Остальные три — redis,
+// mysql, postgres — проверяет TestStoreFactoriesWithLiveServices за тегом
+// backends.
 func TestStoreFactoriesBuildWorkingDrivers(t *testing.T) {
 	deps := driverDeps{
 		Limits: config.Limits{
@@ -65,9 +64,7 @@ func TestStoreFactoriesBuildWorkingDrivers(t *testing.T) {
 			require.NoErrorf(t, err, "фабрика драйвера %q обязана собрать хранилище", name)
 			t.Cleanup(func() { require.NoErrorf(t, st.Close(), "закрытие драйвера %q", name) })
 
-			// Горизонты из [limits] обязаны доезжать до драйвера: потолок
-			// expiry — их видимое следствие (FR-29), и проверить проводку
-			// можно только через поведение собранного хранилища.
+			// Проводку горизонтов из [limits] видно по потолку expiry (FR-29).
 			ref := channel.Ref{Private: mustChannelID(t, "aa000000000000000000000000000001")}
 			ids, err := st.Commit(t.Context(), "portal-a", []push.Draft{{
 				Message: &pb.OutgoingMessage{Body: "двое суток", Expiry: uint32(2 * 24 * 3600)},
@@ -89,9 +86,8 @@ func TestStoreFactoriesBuildWorkingDrivers(t *testing.T) {
 	}
 }
 
-// Фабрики memory и local таблиц Bus и Presence. Проверяется не только
-// сборка, но и проводка настроек: срок жизни метки берётся из [limits], и
-// увидеть это можно лишь по тому, что метка действительно протухает.
+// Фабрики memory (Presence) и local (Bus). Тест проверяет сборку и проводку
+// настроек: срок метки берётся из [limits], что видно по протуханию метки.
 func TestBusAndPresenceFactoriesBuildWorkingDrivers(t *testing.T) {
 	deps := driverDeps{
 		Limits: config.Limits{
@@ -138,10 +134,10 @@ func TestBusAndPresenceFactoriesBuildWorkingDrivers(t *testing.T) {
 	})
 }
 
-// Драйвер redis в таблицах Bus и Presence. Сборка живого Redis не требует:
-// соединение открывается лениво, потому что недоступная шина — это
-// деградация, а не неработоспособная конфигурация (docs/architecture.md §9). Работоспособность собранных драйверов проверяется
-// на живом инстансе — internal/backend/redis за тегом backends.
+// Драйвер redis в таблицах Bus и Presence собирается без живого Redis:
+// соединение открывается лениво, потому что недоступный сервис порта при
+// старте — деградация, а не отказ (ADR-0035). Работу собранных драйверов
+// проверяют тесты internal/backend/redis за тегом backends.
 func TestRedisFactoriesBuildDriversWithoutConnection(t *testing.T) {
 	deps := driverDeps{
 		Limits: config.Limits{
@@ -202,10 +198,9 @@ func driverNames[V any](factories map[string]V) []string {
 	return names
 }
 
-// Срок операции из [store] доезжает до драйвера: без этого ключ был бы
-// записан в конфигурации и не действовал. Видно это по отказу выдачи mid при
-// чужой блокировке файла sqlite — он приходит за op_timeout, а не за пять
-// секунд умолчания.
+// Срок store.op_timeout доезжает до драйвера: при чужой блокировке файла
+// sqlite отказ выдачи mid приходит за op_timeout, а не за умолчание драйвера
+// (defaultOpTimeout в internal/backend/sqlite).
 func TestStoreFactoryPassesOpTimeoutToDriver(t *testing.T) {
 	const opTimeout = 300 * time.Millisecond
 	path := filepath.Join(t.TempDir(), "store.db")

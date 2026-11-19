@@ -28,9 +28,8 @@ func (failingSource) Load(context.Context) ([]tenant.Tenant, error) {
 	return nil, errors.New("база арендаторов недоступна")
 }
 
-// Отказ перезагрузки арендаторов не останавливает цикл и не трогает
-// действующий снимок, но виден: запись error и счётчик отказов драйвера
-// tenants/reload.
+// Отказ перезагрузки арендаторов виден: запись error и счётчик отказов драйвера
+// tenants/reload (NFR-13).
 func TestTenantReloadFailureIsLoggedAndCounted(t *testing.T) {
 	m := stats.NewMetrics()
 	out := &syncBuffer{}
@@ -93,9 +92,9 @@ func TestBusDisconnectIsLoggedAndCounted(t *testing.T) {
 	assert.Containsf(t, out.String(), "связь с шиной потеряна", "разрыв шины обязан оставить запись")
 }
 
-// Каждый шаг остановки, не уложившийся в срок или отказавший, оставляет
-// запись error, а сама остановка доходит до конца: сессии, публикации,
-// фоновые циклы, снятие записи процесса, закрытие драйвера.
+// Каждый шаг остановки, не уложившийся в срок или отказавший (сессии,
+// публикации, фоновые циклы, снятие записи процесса, закрытие драйвера),
+// оставляет запись error, а остановка доходит до конца (см. stopper.run).
 func TestStopperLogsEveryUnfinishedStep(t *testing.T) {
 	out := &syncBuffer{}
 	stuck := make(chan struct{})

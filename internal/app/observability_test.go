@@ -59,9 +59,9 @@ func ask(t *testing.T, h http.Handler, target string) *httptest.ResponseRecorder
 	return rec
 }
 
-// /healthz отвечает, пока процесс жив, и о драйверах не спрашивает вовсе:
-// перезапускать процесс из-за недоступной СУБД — это терять живые подписки
-// вдобавок к недоступной истории (NFR-17).
+// /healthz отвечает 200, пока процесс жив, и при недоступном хранилище:
+// перезапуск из-за недоступной СУБД стоил бы живых подписок вдобавок к
+// недоступной истории (NFR-17, ADR-0027).
 func TestHealthzAnswersWhileProcessIsAliveEvenWithoutStore(t *testing.T) {
 	h, _ := newObservabilityHarness(t, config.Observability{}, ports{
 		store:    &stubProbe{err: errors.New("хранилище недоступно")},
@@ -92,9 +92,10 @@ func TestReadyzFollowsStoreAvailability(t *testing.T) {
 	assert.Equalf(t, http.StatusOK, up.Code, "восстановившееся хранилище обязано вернуть готовность")
 }
 
-// Недоступные шина и присутствие готовности не отменяют: процесс продолжает
-// обслуживать своих подписчиков, и вывод его из ротации только отнял бы у них
-// последний работающий узел (ADR-0027). Видно это метрикой, а не готовностью.
+// Недоступные шина и присутствие готовности не отменяют (ADR-0027): узел
+// продолжает обслуживать своих подписчиков, а шина и присутствие у всех узлов
+// общие, и увод из ротации сразу всех остановил бы доставку целиком. Отказ
+// виден метрикой bsetup_push_driver_up.
 func TestReadyzKeepsNodeWithBrokenBusAndPresence(t *testing.T) {
 	h, _ := newObservabilityHarness(t, config.Observability{}, ports{
 		store:    &stubProbe{},
@@ -239,8 +240,8 @@ func TestPprofServesOnlyAllowedNetworks(t *testing.T) {
 }
 
 // Заголовок X-Forwarded-For доступа к pprof не даёт: список сверяется с
-// фактическим пиром соединения. Иначе любой, кто достучался до служебного
-// адреса, назначал бы себе разрешённый адрес сам (ADR-0015).
+// адресом пира соединения. Иначе любой, кто достучался до служебного адреса,
+// назначал бы себе разрешённый адрес сам (ADR-0015).
 func TestPprofIgnoresForwardedHeaders(t *testing.T) {
 	h, _ := newObservabilityHarness(t, config.Observability{
 		PprofEnabled: true,
@@ -276,7 +277,7 @@ func TestPprofServesProfilesUnderPrefix(t *testing.T) {
 }
 
 // Неразбираемая сеть в списке — отказ сборки, а не молча пропущенная запись:
-// пропущенная запись означала бы pprof, открытый без ограничения (ADR-0015).
+// небезопасная конфигурация не запускается молча (ADR-0015).
 func TestObservabilityRefusesUnparsableAllowlist(t *testing.T) {
 	m := stats.NewMetrics()
 
@@ -311,10 +312,9 @@ func TestRunServesObservabilityEndpoints(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// Метрики подключены к настоящему процессу, а не только к своему пакету:
-// публикация на живом слушателе обязана быть видна в /metrics. Проверка
-// сквозная намеренно — забытая проводка в internal/app иначе выглядела бы как
-// исправная метрика с вечным нулём.
+// Публикация на живом слушателе видна в /metrics процесса. Проверка сквозная:
+// забытая проводка в internal/app выглядела бы как исправная метрика с вечным
+// нулём.
 func TestMetricsReflectRealTraffic(t *testing.T) {
 	cfg := runConfig(t, "127.0.0.1:0")
 	cfg.Listeners[0].Routes = []string{config.RouteSub, config.RoutePub}
