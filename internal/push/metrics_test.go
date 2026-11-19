@@ -238,8 +238,8 @@ func TestBusFailureIsCounted(t *testing.T) {
 	assert.Containsf(t, failures, "bus/publish", "отказ публикации на шину обязан считаться, получено %v", failures)
 }
 
-// Отказы присутствия подписку и ответ не валят, поэтому в логе они и оставались
-// единственным следом: счётчик — второй след (NFR-13).
+// Отказы присутствия подписку и ответ не валят, поэтому единственным следом
+// был бы журнал: счётчик — второй след (NFR-13).
 func TestPresenceFailuresAreCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	presence := newFakePresence()

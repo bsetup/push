@@ -38,8 +38,7 @@ func (c *Core) courierQueue(tenantID string) []Envelope {
 
 // Опустевшая очередь конвейера не держит массив, выросший под всплеск:
 // подсрез q[n:] держал бы его целиком у арендатора, который больше не
-// публикует, до конца жизни процесса. Вынутые элементы обнулены и
-// раньше; держался сам массив.
+// публикует, до конца жизни процесса.
 func TestIdleLineReleasesQueueArrayGrownByBurst(t *testing.T) {
 	store := newGatedNext(t)
 	core := newCore(t, Options{Store: store})
@@ -63,8 +62,8 @@ func TestIdleLineReleasesQueueArrayGrownByBurst(t *testing.T) {
 	assert.Nilf(t, core.lineQueue(tenantID), "опустевшая очередь конвейера не держит массив всплеска")
 }
 
-// То же у отправителя в шину: под висящей шиной его очередь растёт до десяти
-// тысяч конвертов — около 0,7 МиБ массива на арендатора.
+// То же у отправителя в шину: под висящей шиной его очередь растёт до
+// defaultBusQueueMessages конвертов.
 func TestIdleCourierReleasesQueueArrayGrownByBurst(t *testing.T) {
 	bus := newStuckBus(t)
 	core := newCore(t, Options{Bus: bus})
@@ -102,11 +101,10 @@ func (panickyTouch) Touch(context.Context, string, []channel.Ref) error {
 	panic("отметка присутствия сломана")
 }
 
-// Паника драйвера в подписке доходит до net/http, как и раньше, но не
-// оставляет за собой ни соединения в реестре — транспорт его не получил и
-// снять не может, а оно занимало бы место канала (max_conn_per_channel) и
-// копило рассылку, — ни горутины сборщика живого, ждущей остановки вечно.
-// Пузырь synctest дожидается всех своих горутин: оставшаяся — отказ теста.
+// Паника драйвера в подписке доходит до вызывающего и не оставляет за собой ни
+// соединения в реестре, ни горутины сборщика живого (см. Subscribe и
+// catchUp). Пузырь synctest дожидается всех своих горутин: оставшаяся — отказ
+// теста.
 func TestDriverPanicInSubscribeLeavesNoConnectionOrCollector(t *testing.T) {
 	cases := []struct {
 		name   string

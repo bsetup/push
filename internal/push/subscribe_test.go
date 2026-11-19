@@ -35,8 +35,8 @@ func TestSubscribeReturnsBacklogAfterCursor(t *testing.T) {
 	assert.Equalf(t, refs, store.sinceRefs(), "история читается по каналам подписки")
 }
 
-// Без курсора история не читается вовсе: клиент подписывается «с нуля», и
-// лишний запрос к хранилищу на каждом подключении был бы платой ни за что.
+// Без курсора история не читается: клиент подписывается «с нуля», и запрос к
+// хранилищу на каждом подключении был бы лишним.
 func TestSubscribeWithoutCursorDoesNotReadHistory(t *testing.T) {
 	store := newFakeStore()
 	store.since = []*pb.OutgoingMessage{{Body: "не должно прийти"}}
@@ -52,8 +52,8 @@ func TestSubscribeWithoutCursorDoesNotReadHistory(t *testing.T) {
 	assert.Nilf(t, store.sinceRefs(), "без курсора хранилище не опрашивается вовсе")
 }
 
-// Пустая выборка по курсору — не повод закрывать подписку: соединение остаётся
-// живым и получает следующее сообщение (FR-14, docs/architecture.md §7.2).
+// Пустая выборка по курсору подписку не закрывает: соединение остаётся живым и
+// получает следующее сообщение (FR-14, docs/architecture.md §7.2).
 func TestSubscribeWithEmptyBacklogStaysLive(t *testing.T) {
 	core := newCore(t, Options{})
 	tn := testTenant(t)
@@ -95,7 +95,7 @@ func TestSubscribeRejectsEmptyChannelList(t *testing.T) {
 	assert.Equalf(t, protocol.CodeWrongChannelID, codeOf(t, err), "подписка без каналов обязана давать 4010")
 }
 
-// Метка присутствия ставится по всем каналам соединения, а не по первому
+// Метка присутствия ставится одной отметкой по всем каналам соединения
 // (ADR-0009, FR-39).
 func TestSubscribeTouchesEveryChannel(t *testing.T) {
 	presence := newFakePresence()

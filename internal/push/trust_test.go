@@ -13,9 +13,8 @@ import (
 
 // Доверие — свойство маршрута, а не сети (FR-08): /pub/ доверенный, /rest/ и
 // кадры WebSocket — нет. Недоверенному доступны только incomingMessages и
-// channelStats (FR-09); registration и serverStats не доступны никому —
-// обработчиков этих команд у нас нет вовсе (docs/compatibility.md §7.3,
-// ADR-0064).
+// channelStats (FR-09); registration и serverStats не доступны никому:
+// обработчиков этих команд нет (docs/compatibility.md §7.3, ADR-0064).
 func TestCommandsAllowedBySourceTrust(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -111,10 +110,9 @@ func TestUntrustedSourceMustSignEveryPublicReceiver(t *testing.T) {
 	}
 }
 
-// Подпись и запрет приватного канала проверяются у каждого получателя, а не
-// только у первого: подписанный первым получатель не открывает путь
-// неподписанному или приватному следом. Мутант «проверять только
-// первого» выживал, потому что тесты выше держат по одному получателю.
+// Подпись и запрет приватного канала проверяются у каждого получателя:
+// подписанный первым получатель не открывает путь неподписанному или
+// приватному следом. Тест убивает мутанта S02-untrusted-sig-first-only-push.
 func TestUntrustedSourceChecksEveryReceiverNotOnlyFirst(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -145,8 +143,8 @@ func TestUntrustedSourceChecksEveryReceiverNotOnlyFirst(t *testing.T) {
 	}
 }
 
-// Доверенному подписи получателей не нужны — проверяется только длина
-// идентификатора в 16 байт (FR-11).
+// Доверенному подписи получателей не нужны: проверяется только длина
+// идентификатора, 16 байт (FR-11).
 func TestTrustedSourceNeedsNoReceiverSignature(t *testing.T) {
 	core := newCore(t, Options{})
 	b := batch(incoming(message("тело", 60,
@@ -159,7 +157,8 @@ func TestTrustedSourceNeedsNoReceiverSignature(t *testing.T) {
 	require.NoErrorf(t, err, "доверенному источнику подписи получателей не нужны")
 }
 
-// Идентификатор канала у доверенного — ровно 16 байт, иначе 4019 (FR-11).
+// Идентификатор канала у доверенного должен быть длиной 16 байт, иначе 4019
+// (FR-11).
 // У недоверенного длина проверяется после приватности и подписи, как у
 // оригинала (TestUntrustedChecksPrivacyAndSignatureBeforeIDLength).
 func TestChannelIDMustBeSixteenBytes(t *testing.T) {

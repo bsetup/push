@@ -32,9 +32,9 @@ func TestMaxPayloadPrefersTenantValue(t *testing.T) {
 }
 
 // Лимиты (FR-34, ADR-0032): сообщения считаются суммой по RequestBatch, а
-// каналы — на каждый список отдельно, как у оригинала (application.js:407-433):
-// получатели одного IncomingMessage и каналы одного channelStats. Сумма
-// получателей по батчу ограничена произведением двух пределов — без этого
+// каналы на каждый список отдельно (получатели одного IncomingMessage, каналы
+// одного channelStats), как у оригинала (application.js:429-436). Сумма
+// получателей по батчу ограничена произведением двух пределов: без него
 // отправитель раздувал бы батч дроблением channelStats на множество Request.
 func TestBatchLimitsAreCountedOverWholeBatch(t *testing.T) {
 	tests := []struct {
@@ -186,12 +186,14 @@ func TestMessageWithoutReceiversIsRejected(t *testing.T) {
 }
 
 // PHP-модуль pull кладёт все события хита в один Request: событие режется на
-// сообщения по max_channels получателей, и до ста сообщений идут одним
-// IncomingMessagesRequest (protobuftransport.php:243-313). Оригинал проверяет
-// лимит каналов на каждое сообщение (application.js:407-414), поэтому хит
-// [100+50] или [60+60] получателей им принимается. С лимитом суммой по батчу
-// такой хит получал бы 4018, а PHP ответа не читает, и события хита терялись
-// бы молча.
+// сообщения по опции модуля limit_max_channels_per_request получателей, и до
+// limit_max_messages_per_request сообщений идут одним IncomingMessagesRequest
+// (pull 26.100, default_option.php:39-40, lib/protobuftransport.php:243-313).
+// Оригинал проверяет лимит каналов
+// на каждое сообщение (application.js:407-414), поэтому хит [100+50] или
+// [60+60] получателей им принимается. С лимитом суммой по батчу такой хит
+// получал бы 4018, а PHP ответа не читает, и события хита терялись бы молча
+// (ADR-0032).
 func TestPHPHitWithManyReceiversInOneRequestIsAccepted(t *testing.T) {
 	tests := map[string][]int{
 		"событие на 150 получателей: [100+50]": {100, 50},
@@ -217,9 +219,9 @@ func TestPHPHitWithManyReceiversInOneRequestIsAccepted(t *testing.T) {
 // Сумма получателей и каналов по батчу ограничена произведением двух пределов
 // (ADR-0032): сообщений в батче не больше max_messages_per_request, и у каждого
 // не больше max_channels_per_request получателей, а channelStats сообщением не
-// считается — без общего предела батч из тысячи channelStats по сто каналов
-// прошёл бы целиком. Пределы здесь арендатора: два сообщения по три
-// получателя — ровно шесть, седьмой канал любой команды — отказ.
+// считается, поэтому без общего предела батч из тысячи channelStats по сто
+// каналов прошёл бы целиком. Пределы здесь арендатора: два сообщения по три
+// получателя дают ровно шесть, седьмой канал любой команды отвергается.
 func TestBatchChannelTotalIsBoundedByProductOfLimits(t *testing.T) {
 	own := testLimits()
 	own.MaxMessagesPerRequest = 2
@@ -267,9 +269,9 @@ func TestBatchChannelTotalIsBoundedByProductOfLimits(t *testing.T) {
 	}
 }
 
-// Произведение пределов, не умещающееся в int, не превращается в отказ всему:
-// валидатор диапазонов у пределов сверху нет, а переполнение дало бы
-// отрицательную границу и 4018 на первом же получателе.
+// Произведение пределов, не умещающееся в int, не отказывает всем публикациям:
+// валидатор конфигурации ограничивает пределы только снизу, а переполнение
+// дало бы отрицательную границу и 4018 на первом получателе.
 func TestBatchChannelTotalSurvivesHugeLimits(t *testing.T) {
 	own := testLimits()
 	own.MaxMessagesPerRequest = math.MaxInt/2 + 1
@@ -283,8 +285,8 @@ func TestBatchChannelTotalSurvivesHugeLimits(t *testing.T) {
 }
 
 // Лимит каналов на запрос — поарендный (FR-44): собственное значение
-// арендатора сильнее общего. Мутант «лимит каналов арендатора
-// игнорируется» выживал — тест на поарендный лимит держал только размер тела.
+// арендатора сильнее общего. Тест убивает мутанта
+// P03-tenant-channels-limit-ignored.
 func TestTenantChannelLimitApplies(t *testing.T) {
 	own := testLimits()
 	own.MaxChannelsPerRequest = 1
@@ -298,8 +300,8 @@ func TestTenantChannelLimitApplies(t *testing.T) {
 }
 
 // Потолок expiry — тоже поарендный (FR-29, FR-44): сообщение арендатора с
-// message_ttl в минуту уходит подписчику с expiry не больше минуты. Мутант
-// «потолок арендатора игнорируется» выживал.
+// message_ttl в минуту уходит подписчику с expiry не больше минуты. Только этот
+// тест убивает мутанта P04-tenant-ttl-ignored.
 func TestTenantMessageTTLCapsExpiry(t *testing.T) {
 	own := testLimits()
 	own.MessageTTL = config.Duration(time.Minute)

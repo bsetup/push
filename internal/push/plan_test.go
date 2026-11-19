@@ -13,9 +13,9 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Проверка батча отделена от исполнения и ни одного драйвера не касается:
-// именно на это опирается транспорт, отдавая ACK приёма до публикации
-// (ADR-0004, docs/compatibility.md §1.4).
+// Проверка батча отделена от исполнения и ни одного драйвера не касается: на
+// этом строится ACK приёма до публикации (ADR-0004, docs/compatibility.md
+// §1.4).
 func TestPrepareChecksBatchWithoutTouchingDrivers(t *testing.T) {
 	store := newFakeStore()
 	h := hub.New(hub.Options{})
@@ -38,7 +38,8 @@ func TestPrepareChecksBatchWithoutTouchingDrivers(t *testing.T) {
 // отвергнутом, ни у доверенного, ни у недоверенного источника: отказ обязан
 // случиться до первой записи, а ACK приёма — до публикации (ADR-0004). Шпион
 // считает обращения, а не их последствия: пустая партия Commit и чтение
-// присутствия следов в хранилище не оставляют (саботаж S01).
+// присутствия следов в хранилище не оставляют. Тест убивает мутанта
+// S01-prepare-touches-store.
 func TestPrepareTouchesNoPort(t *testing.T) {
 	tests := map[string]struct {
 		trust Trust
@@ -147,7 +148,7 @@ func TestPrepareRejectsBeforeExecution(t *testing.T) {
 
 // Отсутствие публичного канала соединения проверяется раньше пустого батча:
 // оригинал отвечает 4012 ещё до разбора тела, и приёмочный вектор шлёт на
-// /rest/ неразбираемое тело, ожидая именно 4012 (docs/compatibility.md §5.2).
+// /rest/ неразбираемое тело, ожидая 4012 (docs/compatibility.md §5.2).
 func TestMissingPublicChannelOutranksEmptyBatch(t *testing.T) {
 	core := newCore(t, Options{})
 

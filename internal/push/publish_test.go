@@ -91,9 +91,9 @@ func TestPublishBroadcastsOnlyAfterCommitCompletes(t *testing.T) {
 	assert.Equalf(t, "тело", receive(t, conn).GetBody(), "после записи сообщение уходит подписчику")
 }
 
-// expiry ограничивается сверху message_ttl (FR-29) — и в том, что уходит
-// живым подписчикам, и в том, что ложится в хранилище: выдача обязана
-// совпадать с тем, что хранилище на самом деле удержит.
+// expiry ограничивается сверху message_ttl (FR-29) и в том, что уходит живым
+// подписчикам, и в том, что ложится в хранилище: выдача совпадает с тем, что
+// хранилище удержит.
 func TestPublishClampsExpiryToMessageTTL(t *testing.T) {
 	store := newFakeStore()
 	h := hub.New(hub.Options{})
@@ -188,7 +188,7 @@ func TestChannelStatsAnswersOfflineWhenPresenceFails(t *testing.T) {
 }
 
 // shortPresence — драйвер присутствия, ответивший короче запроса: так ведёт
-// себя сломанный или чужой драйвер, а не исправный.
+// себя сломанный или чужой драйвер.
 type shortPresence struct{ *fakePresence }
 
 func (shortPresence) Online(context.Context, string, []channel.Ref) ([]bool, error) {
@@ -196,8 +196,8 @@ func (shortPresence) Online(context.Context, string, []channel.Ref) ([]bool, err
 }
 
 // Ответ Presence короче списка каналов не роняет запрос, а читается как
-// «никто не онлайн» — так же, как отказ драйвера. Защита от
-// короткого ответа не была покрыта, и мутант без неё доходил до паники.
+// «никто не онлайн» — так же, как отказ драйвера. Только этот тест убивает
+// мутанта P08-presence-short-answer-panics.
 func TestShortPresenceAnswerReadsAsOffline(t *testing.T) {
 	core := newCore(t, Options{Presence: shortPresence{newFakePresence()}})
 

@@ -114,9 +114,9 @@ func TestRemoveStopsDelivery(t *testing.T) {
 	assert.Equalf(t, ReasonRemoved, c.Reason(), "снятие с учёта — штатная причина выбытия")
 }
 
-// Запись карты трансляции не переживает последнего подписчика канала. Иначе
-// публикация на псевдоним доходила бы до соединения, которое этот псевдоним не
-// заявляло, — а карта росла бы неограниченно.
+// Запись карты трансляции не переживает последнего подписчика канала:
+// публикация на такой псевдоним не доходит до соединения, которое его не
+// заявляло, хотя приватный канал у них общий.
 func TestTranslationDoesNotOutliveItsSubscriber(t *testing.T) {
 	h := New(Options{})
 	declared := h.Add(tenantA, []channel.Ref{pairRef(t, privA, pubA)}, noLimit)
@@ -131,9 +131,9 @@ func TestTranslationDoesNotOutliveItsSubscriber(t *testing.T) {
 	assertNothing(t, plain)
 }
 
-// Число каналов с локальными подписчиками — то, что уходит в запись процесса
-// полем channels, и одновременно единственный внешний способ увидеть, что
-// реестр не копит осиротевшие записи снятых соединений.
+// Число каналов с локальными подписчиками уходит в запись процесса полем
+// channels и показывает, что реестр не копит осиротевшие записи снятых
+// соединений.
 func TestChannelsCountsOnlyLiveSubscriptions(t *testing.T) {
 	h := New(Options{})
 	require.Zerof(t, h.Channels(), "пустой реестр не знает ни одного канала")
@@ -182,8 +182,8 @@ func message(body string) *pb.OutgoingMessage { return &pb.OutgoingMessage{Body:
 
 func body(i int) string { return fmt.Sprintf("сообщение %d", i) }
 
-// next достаёт очередное сообщение соединения. Ожидание с таймаутом, а не
-// time.Sleep: доставка асинхронна по природе, но обязана быть быстрой.
+// next достаёт очередное сообщение соединения и проваливает тест, если
+// соединение закрылось или за две секунды ничего не пришло.
 func next(t *testing.T, c *Conn) *pb.OutgoingMessage {
 	t.Helper()
 	deadline := time.After(2 * time.Second)
@@ -213,10 +213,9 @@ func assertNothing(t *testing.T, c *Conn) {
 		"соединение получило чужое сообщение")
 }
 
-// Рассылка всем соединениям арендатора нужна остановке (ADR-0007) и считает
-// именно соединения: подписчик трёх каналов обязан получить команду один раз, а
-// не по копии на канал. Обычной рассылке дедупликация не нужна и там её нет
-// намеренно (docs/compatibility.md §1.5), здесь — обязательна.
+// BroadcastTenant нужна остановке (ADR-0007) и считает соединения:
+// подписчик нескольких каналов получает команду один раз. У Broadcast
+// дедупликации нет, как у оригинала (docs/compatibility.md §1.5).
 func TestBroadcastTenantReachesEveryConnectionOnce(t *testing.T) {
 	h := New(Options{})
 	many := h.Add(tenantA, []channel.Ref{privateRef(t, privA), pairRef(t, privB, pubB)}, noLimit)
@@ -233,11 +232,11 @@ func TestBroadcastTenantReachesEveryConnectionOnce(t *testing.T) {
 }
 
 // Сообщение одного арендатора не уходит соединениям другого, даже на том же
-// идентификаторе канала: mid у арендаторов независимы (ADR-0002), и чужой
+// идентификаторе канала: mid арендаторов независимы (ADR-0002), и чужой
 // курсор сбил бы докачку (FR-43). Каналы обоих арендаторов лежат в одном шарде
-// (общий старший байт), и чужой ключ в шарде не останавливает обход своих:
-// при восьми своих и восьми чужих ключах порядок обхода карты не спрячет
-// обрыв на первом чужом.
+// (общий старший байт), и чужой ключ не останавливает обход своих: при восьми
+// своих и восьми чужих ключах порядок обхода карты не спрячет обрыв на первом
+// чужом.
 func TestBroadcastTenantSkipsOtherTenants(t *testing.T) {
 	h := New(Options{})
 	var own, foreign []*Conn
@@ -273,10 +272,10 @@ func TestTenantsListsTenantsWithConnections(t *testing.T) {
 	assert.Equalf(t, []string{tenantB}, h.Tenants(), "арендатор без соединений из списка выбывает")
 }
 
-// Каналы соединения отдаются копией: срез уходит в порты —
-// Presence.Touch на каждом pong и Store.LastID на таймауте long-polling, — и
-// драйвер, переставивший или переписавший полученный срез, не должен менять
-// каналы, по которым соединение продлевает присутствие дальше.
+// Refs отдаёт копию каналов соединения: срез уходит в порты (Presence.Touch на
+// каждом pong, Store.LastID на таймауте long-polling), и драйвер, переставивший
+// или переписавший срез, не меняет каналы, по которым соединение продлевает
+// присутствие.
 func TestRefsHandsOutCopyOfSubscription(t *testing.T) {
 	h := New(Options{})
 	c := h.Add(tenantA, []channel.Ref{pairRef(t, privA, pubA), privateRef(t, privB)}, noLimit)

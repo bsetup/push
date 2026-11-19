@@ -55,9 +55,9 @@ func TestBroadcastShutdownTakesMessageIDFromStore(t *testing.T) {
 	assert.Emptyf(t, store.appends(), "эфемерная команда в хранилище не пишется (FR-28)")
 }
 
-// Недоступное хранилище не выдаст mid — и команда такому арендатору не уходит
-// вовсе. Отправить её с выдуманным идентификатором было бы хуже, чем не
-// отправить: клиент запомнил бы его курсором сессии (NFR-13).
+// Недоступное хранилище не выдаст mid, и команда такому арендатору не уходит:
+// с выдуманным идентификатором клиент запомнил бы его курсором сессии
+// (NFR-13).
 func TestBroadcastShutdownSkipsTenantWithoutMessageID(t *testing.T) {
 	h := hub.New(hub.Options{})
 	store := newFakeStore()
@@ -77,7 +77,7 @@ func TestBroadcastShutdownSkipsTenantWithoutMessageID(t *testing.T) {
 // SERVER_RESTART идёт конвейером арендатора (ADR-0039): его mid больше всех
 // разосланных, и подписчик получает его после всего, что получило mid раньше.
 // Клиент продолжит докачку с mid предупреждения, и сообщение с меньшим mid,
-// разосланное после предупреждения, он не докачал бы уже никогда.
+// разосланное после предупреждения, он не докачал бы.
 func TestBroadcastShutdownMidIsGreaterThanEveryBroadcast(t *testing.T) {
 	store := newGatedNext(t)
 	h := hub.New(hub.Options{})
