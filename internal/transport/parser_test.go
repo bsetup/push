@@ -16,7 +16,7 @@ import (
 
 // rawReply — ответ живого слушателя на запрос, отправленный байтами как есть:
 // net/http-клиент не пошлёт ни строчный метод, ни байт вне ASCII в пути, а
-// разборщик сервера обязан увидеть именно их.
+// разборщик сервера должен увидеть их.
 type rawReply struct {
 	resp *http.Response
 	body string
@@ -58,7 +58,7 @@ func exchange(t *testing.T, h http.Handler, request string) rawReply {
 	return rawReply{resp: resp, body: string(raw), conn: conn}
 }
 
-// Запрос, которого оригинал не получил бы вовсе, отвергается до роутера тем же
+// Запрос, который разборщик Node не принимает, отвергается до роутера тем же
 // ответом, что у разборщика HTTP Node (llhttp): 400 без тела и без CORS, с
 // закрытием соединения (_http_server.js, badRequestResponse). Метод Node знает
 // только из своего списка и только в верхнем регистре, а в request-target
@@ -102,9 +102,9 @@ func TestKnownMethodWithoutRouteGetsNotFound(t *testing.T) {
 	}
 }
 
-// Отказ разборщика не молчит (NFR-13): запись в журнале с причиной — одна на
-// окно, сканер шлёт такие запросы потоком, — и счётчик на каждый отказ с
-// причиной: метод, request-target или CONNECT.
+// Отказ разборщика не молчит (NFR-13): запись в журнале с причиной одна на
+// окно, потому что сканер шлёт такие запросы потоком (logrepeat); счётчик
+// считает каждый отказ с причиной: метод, request-target или CONNECT.
 func TestUnparsableRequestIsLoggedAndCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))
@@ -128,10 +128,10 @@ func TestUnparsableRequestIsLoggedAndCounted(t *testing.T) {
 		spy.unparsableReasons(), "каждый отказ разборщика считается метрикой со своей причиной")
 }
 
-// CONNECT Node передаёт событию connect, а без его обработчика просто рвёт
-// соединение — без ответа, в любой форме request-target (_http_server.js,
-// onParserExecuteCommon; сверено с Node 22). net/http отдал бы его роутеру:
-// путь — 404, authority-form — 400 неканонического пути.
+// CONNECT Node передаёт событию connect, а без его обработчика рвёт
+// соединение без ответа, в любой форме request-target (_http_server.js,
+// onParserExecuteCommon; сверено с Node 22). net/http отдал бы CONNECT
+// роутеру: путь дал бы 404, authority-form — 400 неканонического пути.
 func TestConnectIsClosedWithoutAnswer(t *testing.T) {
 	h := newFullHarness(t)
 

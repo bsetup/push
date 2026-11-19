@@ -11,9 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// metricsSpy — метрики глазами транспорта. Своя реализация, а не
-// internal/stats: транспорту важно, о чём он сообщает, а как метрика устроена
-// внутри — проверяется там, где она живёт.
+// metricsSpy — метрики глазами транспорта: проверяется, о чём транспорт
+// сообщает. Устройство метрики проверяется в internal/stats.
 type metricsSpy struct {
 	mu         sync.Mutex
 	opened     []string
@@ -195,7 +194,7 @@ func withMetrics(spy *metricsSpy) func(*tuning) {
 }
 
 // Соединения различаются по транспорту: резкое падение одного графика при
-// целом втором — это обрыв на стороне nginx, а не общий сбой (NFR-16).
+// целом втором означает обрыв на стороне nginx, а не общий сбой (NFR-16).
 func TestConnectionsAreReportedByTransport(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))
@@ -208,8 +207,8 @@ func TestConnectionsAreReportedByTransport(t *testing.T) {
 	assert.Equalf(t, []string{TransportPolling}, closed, "завершённый опрос обязан сниматься с учёта")
 }
 
-// Отказ резолюции арендатора считается по коду: 4025 и 4036 означают разное —
-// portal не прислал clientId и portal прислал неизвестный (FR-45).
+// Отказ резолюции арендатора считается по коду (FR-45): 4036 — неизвестный
+// арендатор, 4025 — не определён обязательный идентификатор.
 func TestTenantRejectionsAreCountedByCode(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, twoTenants(t), withMetrics(spy))
@@ -225,7 +224,7 @@ func TestTenantRejectionsAreCountedByCode(t *testing.T) {
 }
 
 // Запрос с признаками протокола v5 отвергается и считается: рост этого счётчика
-// означает устаревший модуль pull на портале, а не атаку (ADR-0011).
+// означает, что портал настроен на v5, а развёрнут v4 (ADR-0011).
 func TestProtocolV5RejectionIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))
@@ -237,8 +236,7 @@ func TestProtocolV5RejectionIsCounted(t *testing.T) {
 	assert.Equalf(t, 1, v5, "отклонённый запрос протокола v5 обязан попадать в счётчик")
 }
 
-// Обычный запрос арендатора и протокола v5 не касается: счётчики обязаны
-// молчать, пока нечего считать.
+// Обслуженный запрос не попадает в счётчики отказа арендатора и протокола v5.
 func TestServedRequestCountsNoRejection(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))
@@ -251,12 +249,11 @@ func TestServedRequestCountsNoRejection(t *testing.T) {
 	assert.Zerof(t, v5, "обслуженный запрос в отказы протокола v5 попадать не должен")
 }
 
-// Несостоявшийся апгрейд виден счётчиком, а не только записью в логе. Счётчик
-// нужен потому, что на этой стадии клиенту ответила библиотека, а маршрут ошибку
-// наверх не отдаёт вовсе (NFR-13, NFR-16). Всё, что отверг бы ws, отвергает
-// сторож рукопожатия раньше библиотеки, а версию 8 и HTTP/1.0
-// библиотека принимает, — отказать ей остаётся в перехвате
-// соединения: ответ, который перехватить нельзя.
+// Несостоявшийся апгрейд виден счётчиком, а не только записью в журнале: на
+// этой стадии клиенту ответила библиотека, и маршрут ошибку наверх не отдаёт
+// (NFR-13, NFR-16). Сторож рукопожатия отвергает до библиотеки всё, что
+// отверг бы ws, поэтому остаётся отказ перехвата соединения: рекордер
+// перехват не поддерживает.
 func TestFailedWebSocketUpgradeIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))
@@ -277,7 +274,7 @@ func TestFailedWebSocketUpgradeIsCounted(t *testing.T) {
 }
 
 // Живое WebSocket-соединение считается тем же счётчиком, что и опрос, но под
-// своим транспортом — и снимается с учёта на закрытии.
+// своим транспортом, и снимается с учёта на закрытии.
 func TestWebSocketConnectionIsReportedByTransport(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newWSHarness(t, withMetrics(spy))

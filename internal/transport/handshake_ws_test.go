@@ -28,15 +28,14 @@ func handshakeWith(target string, lines ...string) string {
 	return req.String()
 }
 
-// Остаток паритета рукопожатия: прошедший проверки
-// метода, протокола, ключа, версии и пути апгрейд ws.Server.handleUpgrade
-// принимает с любой записью версии, которую Number() JS читает как 8 или 13, —
-// библиотека WebSocket сама знает только «13» и отвечала 400, а на апгрейд по
-// HTTP/1.0 — 426, который ws тоже принимает. Подпротокол ws
-// разбирает своей грамматикой (subprotocol.js): неразборный — 400 «Invalid
+// Апгрейд, прошедший проверки метода, протокола, ключа, версии и пути,
+// ws.Server.handleUpgrade принимает с любой записью версии, которую Number()
+// JS читает как 8 или 13, и по HTTP/1.0. Библиотека WebSocket сама знает
+// только «13» и HTTP/1.1 (см. acceptable). Подпротокол ws разбирает
+// своей грамматикой (subprotocol.js): неразборный даёт 400 «Invalid
 // Sec-WebSocket-Protocol header» после проверки пути, разборный — 101 с первым
 // предложенным подпротоколом в ответе (completeUpgrade без handleProtocols).
-// Векторы сняты с Node 22 и ws 8.18.3 — версией из package-lock.json
+// Векторы сняты с Node 22 и ws 8.18.3, версией из package-lock.json
 // оригинала.
 func TestHandshakeAcceptsVersionsAndSubprotocolsLikeWS(t *testing.T) {
 	h := newFullHarness(t)
@@ -93,10 +92,10 @@ func TestHandshakeAcceptsVersionsAndSubprotocolsLikeWS(t *testing.T) {
 	}
 }
 
-// Рукопожатие, которое ws принял бы, обязано давать рабочую сессию, а не только
-// строку 101: на версии 8 и после апгрейда по HTTP/1.0 клиентский ping получает
-// pong с той же полезной нагрузкой (RFC 6455 §5.5.2) — кадры у версий 8 и 13
-// одни, и библиотека ведёт сессию так же, как на «13» и HTTP/1.1.
+// Рукопожатие, которое ws принял бы, даёт рабочую сессию, а не только строку
+// 101: на версии 8 и после апгрейда по HTTP/1.0 клиентский ping получает pong
+// с той же нагрузкой (RFC 6455 §5.5.2). Кадры версий 8 и 13 одни, и библиотека
+// ведёт сессию так же, как на «13» и HTTP/1.1.
 func TestUpgradedSessionWorksOnVersion8AndHTTP10(t *testing.T) {
 	h := newFullHarness(t)
 	path := "/bitrix/subws/?CHANNEL_ID=" + channelID(t, chanPrivate)

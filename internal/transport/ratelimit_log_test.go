@@ -13,10 +13,10 @@ import (
 )
 
 // Отказ ограничителя частоты виден эксплуатанту: метрика
-// bsetup_push_rate_limited_total{class} — каждый отказ, журнал — warn одной
-// записью на окно по арендатору и классу маршрута. Раньше на маршрутах
-// браузера отказ оставлял только debug-запись общей точки отображения, и
-// включивший rate_limit_* не узнавал, срабатывает ли порог.
+// bsetup_push_rate_limited_total{class} считает каждый отказ, а журнал
+// получает одну запись warn на окно по арендатору и классу маршрута
+// (logrepeat). Эксплуатант, включивший rate_limit_*, видит, срабатывает ли
+// порог.
 
 const rateLimitedMsg = "запрос отклонён ограничителем частоты"
 
@@ -28,7 +28,8 @@ func rateRefused(t *testing.T, h *harness) {
 	require.NoError(t, resp.Body.Close())
 }
 
-// Поток отказов маршрута браузера — одна запись на окно, метрика — каждый.
+// Поток отказов маршрута браузера: одна запись на окно, метрика считает
+// каждый.
 func TestRateLimitRefusalsAreThinnedButEachIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, frozenRateLimit(1), withMetrics(spy))
@@ -55,7 +56,7 @@ func TestRateLimitRefusalsAreThinnedButEachIsCounted(t *testing.T) {
 	})
 }
 
-// Отказ публикации портала пишет и считает publicationRefused — с кодом и
+// Отказ публикации портала пишет и считает publicationRefused, с кодом и
 // своим счётчиком; запись ограничителя его не дублирует, а метрика
 // ограничителя считает и его.
 func TestRateLimitedPortalPublicationIsLoggedOnce(t *testing.T) {
@@ -82,7 +83,7 @@ func TestRateLimitedPortalPublicationIsLoggedOnce(t *testing.T) {
 }
 
 // Кадр команды WebSocket сверх корзины закрывает соединение (ADR-0058) мимо
-// обвязки запроса — и считается и пишется так же.
+// обвязки запроса, и отказ считается и пишется так же, как у запроса.
 func TestRateLimitedWebSocketFrameIsCountedAndLogged(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newWSHarness(t, frozenRateLimit(1), withMetrics(spy))
