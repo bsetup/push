@@ -62,7 +62,7 @@ func Ref(t testing.TB, i int) channel.Ref {
 }
 
 // RandomRef — приватный канал со случайным идентификатором: развести данные
-// прогонов на общем инстансе СУБД, где префикс задать нечем.
+// прогонов на общем сервере СУБД, где префикс задать нечем.
 func RandomRef(t testing.TB) channel.Ref {
 	t.Helper()
 	b := make([]byte, 16)

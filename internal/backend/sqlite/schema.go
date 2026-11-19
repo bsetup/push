@@ -10,9 +10,8 @@ const (
 // (ADR-0034). До тега 1.0.0 шаг один: версия 1 — схема на теге.
 var storeSteps = [][]string{storeSchema}
 
-// storeSchema — схема порта Store. Раскладка своя, а не перенесённая из Redis
-// (docs/architecture.md §2.2): совместимость с оригиналом по хранилищу
-// сознательно не поддерживается (ADR-0001).
+// storeSchema — схема порта Store. Раскладка своя (docs/architecture.md §2.2,
+// ADR-0001): совместимости с хранилищем оригинала нет.
 //
 // Три таблицы отвечают трём сущностям оригинала: counters — атомарной выдаче
 // mid (server:messagecounter плюс защита от перевода часов, ADR-0002),
@@ -43,10 +42,10 @@ var storeSchema = []string{
 	// тел сборщиком мусора; без него проход GC читал бы таблицу целиком.
 	`CREATE INDEX IF NOT EXISTS messages_expires_at ON messages (expires_at)`,
 
-	// public отделяет публичное пространство идентификаторов от приватного:
-	// одни и те же 16 байт в них — разные ключи, как channel:messages: и
-	// pubchannel:messages: в оригинале. Порядок колонок первичного ключа задан
-	// под запрос докачки: равенство по трём первым, диапазон по mid.
+	// public отделяет публичное пространство индекса от приватного: один и
+	// тот же channel.ID даёт в них разные ключи (push.Store). Порядок колонок
+	// первичного ключа задан под запрос докачки: равенство по трём первым,
+	// диапазон по mid.
 	`CREATE TABLE IF NOT EXISTS channel_index (
 		tenant  TEXT    NOT NULL,
 		public  INTEGER NOT NULL,

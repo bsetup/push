@@ -30,9 +30,9 @@ func testCommitEphemeral(t *testing.T, newStore Factory) {
 	assert.Truef(t, last.IsZero(), "эфемерное сообщение не сдвигает последний mid канала: получено %s", last)
 }
 
-// FR-29: expiry ограничивается сверху storage.message_ttl. Ограниченное
-// значение и хранится, и возвращается — выдача обязана совпадать с тем, что
-// хранилище на самом деле удержит.
+// FR-29: expiry ограничивается сверху limits.message_ttl. Ограниченное
+// значение и хранится, и возвращается: выдача совпадает с тем, что хранилище
+// удержит на деле.
 func testCommitClampsExpiry(t *testing.T, newStore Factory) {
 	clk := newClock()
 	opts := clk.options()
