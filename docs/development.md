@@ -139,9 +139,10 @@ Makefile через `awk`).
 | `make lint` | `golangci-lint config verify`, затем `golangci-lint run ./...` через `go run`, конфиг `.golangci.yml`; нужна сеть: `config verify` при каждом запуске скачивает схему конфига с `golangci-lint.run` (локальной схемы v2.5 в модуле инструмента нет) |
 | `make tidy` | `go mod tidy -v` |
 | `make filesize` | `go run ./scripts/filesize` — проверка NFR-03 (§4): файл рабочего кода не длиннее 300 строк |
+| `make docwidth` | `go run ./scripts/docwidth` — новые строки Markdown не длиннее 100 знаков: строки, добавленные или переписанные от точки ответвления от `main` (`git merge-base`, иначе `origin/main`, иначе только незакоммиченные — с записью об этом; база — `DOCWIDTH_BASE`), вместе с новыми файлами; таблицы, блоки кода, заголовки и строки без пробела (длинная ссылка, путь) не проверяются. Старые длинные строки отказа не дают. В CI с неглубоким клоном (`fetch-depth` по умолчанию) ни `main`, ни точки ответвления нет, и проверка сводится к незакоммиченным строкам, то есть ни к чему: ширину проверяет `make audit` автора до коммита |
 | `make trace` | `go run ./scripts/trace` — у каждого FR и NFR из `requirements.md` есть строка таблицы трассируемости в [`traceability.md`](traceability.md), у строки — тест или иная проверка, и каждый названный тест существует по `go test -tags backends,load -list` (§5) |
 | `make links` | `go run ./scripts/links` — ссылки документации без сети: у относительной ссылки есть файл или каталог, у ссылки с якорем — заголовок с таким якорем (как его строит GitHub), внешний адрес — URL http(s) на домен из списка в скрипте; блоки кода не проверяются (§5) |
-| `make audit` | `vet` → `lint` → `test` → `filesize` → `trace` → `links` → `mutate/check`, затем `go mod tidy -diff`; обязательное условие любого коммита (NFR-01); через `lint` нужен доступ к `golangci-lint.run` (схема конфига — см. строку `make lint`) |
+| `make audit` | `vet` → `lint` → `test` → `filesize` → `docwidth` → `trace` → `links` → `mutate/check`, затем `go mod tidy -diff`; обязательное условие любого коммита (NFR-01); через `lint` нужен доступ к `golangci-lint.run` (схема конфига — см. строку `make lint`) |
 | `make vuln` | `govulncheck ./...` через `go run` — известные уязвимости в достижимом коде, включая стандартную библиотеку закреплённого тулчейна; нужна сеть (база vuln.go.dev), поэтому в `audit` не входит и идёт ночным прогоном CI; в отличие от неё `make lint` и `make audit` сети нуждаются всегда — `config verify` ходит на `golangci-lint.run` |
 | `make licenses` | `go install` закреплённого `go-licenses` в `bin/tools`, затем `go run ./scripts/licenses` — пересобрать `THIRD_PARTY_LICENSES` для `linux/amd64` и `linux/arm64`: лицензии, уведомления рядом с ними, ссылка на исходники MPL-2.0, лицензия стандартной библиотеки Go; лицензия вне разрешённых `dependencies.md` §7 — отказ. Нужна сеть; обязательна после любого изменения `go.mod` — иначе краснеет `TestThirdPartyLicensesCoverEveryModuleOfTheBuild` (§10) |
 | `make lint/workflows` | `actionlint` через `go run` по `.github/workflows/` (§11) |
@@ -232,6 +233,7 @@ docs/                        architecture.md, requirements.md, compatibility.md,
                              go-skills.md, adr/
 scripts/
   filesize/                  проверка NFR-03 (make filesize, входит в audit)
+  docwidth/                  ширина новых строк Markdown (make docwidth, входит в audit)
   trace/                     трассируемость требований: docs/traceability.md и go test -list (make trace)
   links/                     ссылки документации без сети (make links)
   mutate/                    прогонщик мутантов и наборы sets/{core,transport,sabotage}.py
@@ -268,9 +270,9 @@ go.mod                       module bsetup-push, go 1.27.0, toolchain go1.27.4
 — `hostile/`, враждебные конфигурации: у каждой — ожидаемый отказ или предупреждение
 (`TestHostileConfigurations`).
 
-`internal/` плоский по слоям — без `service/`, `repository/`, `handler/`. Единственная допустимая
-вложенность — семейство взаимозаменяемых реализаций одного интерфейса под общей крышей, как у
-`internal/backend/`, по образцу драйверов `database/sql`.
+`internal/` плоский по слоям — без `service/`, `repository/`, `handler/`. Вложенность допустима для
+семейства взаимозаменяемых реализаций одного интерфейса под общей крышей, как у `internal/backend/`,
+по образцу драйверов `database/sql`, и для сгенерированного кода `internal/protocol/pb/`.
 
 Таблица драйверов из architecture.md §3 не 1-в-1 с каталогами `internal/backend/`: имя драйвера в
 конфиге (`store.driver`, `bus.driver`, `presence.driver`) — это ключ таблицы фабрик в `internal/app`,
@@ -1017,3 +1019,26 @@ Job'ы **deb** и **image** сервисов тоже не объявляют: �
 хранилищем образов containerd экспортирует OCI нескольких платформ и штатным builder'ом. Образы
 стендов (`bspush-systemd:debian12`, `bspush-systemd:debian13`, `bspush-lintian:debian13`)
 собираются заново при каждом прогоне — из кеша, если `Dockerfile` не менялся.
+
+## 12. Ветки и коммиты
+
+Работа идёт в своей ветке от `main`; в `main` она попадает слиянием `git merge --no-ff`, локально и
+по просьбе заказчика. Push, теги и публикация — только по его явному разрешению.
+
+**Сообщение коммита** — по-русски, без префиксов `feat:` и `fix:`, по образцу `git log -5 main`:
+
+- заголовок — фраза без точки, до ~72 знаков; чаще «Область: суть» (`Сертификат: перечитывание пары
+  TLS по SIGHUP`), при нужде со ссылкой в конце (`… (ADR-0071, NFR-31)`); меток планов и реестров
+  («шаг N», номеров находок) в нём нет;
+- после пустой строки — тело, перенесённое по ~72 знака: что изменено и почему, с номерами ADR и
+  FR, именами тестов и мутантов; независимые правки — списком `- ` с отступом продолжения в два
+  пробела;
+- последний абзац тела — `Проверено: <команды и исход>`: что запущено и чем кончилось
+  (`Проверено: make audit; make mutate MUTANTS=core IDS=L19 — убит.`); не запущенное так и названо;
+- после пустой строки — трейлер `Co-Authored-By: Claude <модель> <noreply@anthropic.com>` агента,
+  который писал изменение.
+
+**Слияние** — содержательный заголовок о том, что даёт ветка, а не «Merge branch …» (`Защита
+публикации, облачный режим без регистрации, префикс пути, прямой TLS`); тело — один-три абзаца,
+начиная со «Слияние ветки <имя>: …», с перечнем вошедшего, абзацем `Проверено: …` и тем же
+трейлером.

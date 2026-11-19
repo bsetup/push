@@ -20,7 +20,7 @@ vX.Y.Z-rc.N`, там `make package/deb`): стенд и харнессы — и�
 ## А. Код кандидата
 
 1. **Гейт перед коммитом.** `make audit`. Ожидается: зелёный — `vet`, `lint`, тесты с `-race`,
-   `filesize`, `trace`, `links`, `mutate/check`, `go mod tidy -diff`.
+   `filesize`, `docwidth`, `trace`, `links`, `mutate/check`, `go mod tidy -diff`.
 2. **Живые драйверы.** `scripts/ci-local.sh backends` (`make test/backends` на временных Redis 7,
    Redis с `allkeys-lru`, MySQL 8.4, PostgreSQL 16). Ожидается: зелёный.
 3. **Все job'ы CI.** `scripts/ci-local.sh` — `audit`, `nginx`, `compose`, `backends`, `deb`, `image`,

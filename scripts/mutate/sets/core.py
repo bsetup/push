@@ -191,3 +191,6 @@ add('L15-load-skips-pairs', 'config', [[W+'layer.go', '\treturn loadDisk(file, g
 add('L16-pair-from-fifo-read', 'config', [[W+'tls_pair.go', 'err == nil && !info.Mode().IsRegular()', 'err == nil && info.IsDir()']], run='NonRegular')
 add('L17-hint-on-any-port', 'app', [[A+'listen_hint.go', 'n <= 0 || n >= 1024', 'n <= 0']], run='PrivilegedPort')
 add('L18-hint-on-any-refusal', 'app', [[A+'listen_hint.go', '\tif !errors.Is(err, syscall.EACCES) {', '\tif errors.Is(err, syscall.Errno(0)) {']], run='PrivilegedPort')
+# Отказ пары, который файлов не называет (разбор, сертификат не от ключа), —
+# с обоими путями: его видит хук certbot кодом reload.
+add('L19-pair-refusal-names-no-files', 'config', [[W+'tls_pair.go', '\t\treturn nil, fmt.Errorf("сертификат %s, ключ %s: %w", t.CertFile, t.KeyFile, err)', '\t\treturn nil, err']], run='TLSPairIsLoaded')

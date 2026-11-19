@@ -50,7 +50,9 @@ func listenerWithTLS(cert, key string) string {
 // Пара файлов TLS проверяется уже разбором: нечитаемый сертификат иначе
 // обнаружился бы только при старте serve, с наполовину поднятыми слушателями.
 // Проверка загружает пару целиком, а не только открывает файлы:
-// сертификат от другого ключа тоже не работает.
+// сертификат от другого ключа тоже не работает. Отказ называет файлы — этот
+// текст видит хук certbot кодом reload: отсутствующий файл — сам отказ чтения,
+// сертификат не от ключа — оба файла.
 func TestListenerTLSPairIsLoadedByValidator(t *testing.T) {
 	cert, key := tlsPair(t)
 	otherCert, _ := tlsPair(t)
@@ -58,17 +60,24 @@ func TestListenerTLSPairIsLoadedByValidator(t *testing.T) {
 	_, _, err := Parse([]byte(listenerWithTLS(cert, key)), noEnv)
 	require.NoErrorf(t, err, "загружаемая пара обязана приниматься")
 
-	cases := map[string][2]string{
-		"нет файла сертификата":       {filepath.Join(t.TempDir(), "нет.pem"), key},
-		"нет файла ключа":             {cert, filepath.Join(t.TempDir(), "нет.key")},
-		"сертификат от другого ключа": {otherCert, key},
+	noCert, noKey := filepath.Join(t.TempDir(), "нет.pem"), filepath.Join(t.TempDir(), "нет.key")
+	cases := map[string]struct {
+		cert, key string
+		named     []string // файлы, которые отказ обязан назвать
+	}{
+		"нет файла сертификата":       {noCert, key, []string{noCert}},
+		"нет файла ключа":             {cert, noKey, []string{noKey}},
+		"сертификат от другого ключа": {otherCert, key, []string{otherCert, key}},
 	}
-	for name, pair := range cases {
+	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := Parse([]byte(listenerWithTLS(pair[0], pair[1])), noEnv)
+			_, _, err := Parse([]byte(listenerWithTLS(c.cert, c.key)), noEnv)
 
 			require.Errorf(t, err, "%s: пара обязана отвергаться", name)
 			assert.Containsf(t, err.Error(), "listener[0].tls", "отказ обязан называть слушателя: %v", err)
+			for _, file := range c.named {
+				assert.Containsf(t, err.Error(), file, "%s: отказ называет файл пары %s: %v", name, file, err)
+			}
 		})
 	}
 }

@@ -51,7 +51,7 @@ func loadListenerCerts(cfgs []config.Listener, metrics *stats.Metrics, log *slog
 		if lc.TLS.CertFile == "" || lc.TLS.KeyFile == "" {
 			continue
 		}
-		pair, err := loadPair(lc.TLS)
+		pair, err := config.LoadPair(lc.TLS)
 		if err != nil {
 			return nil, fmt.Errorf("слушатель %s: %w", lc.Address, err)
 		}
@@ -111,7 +111,7 @@ func (c *listenerCerts) reload(fresh []config.Listener) bool {
 // применяет только он. Прочитанная пара — запись info с номером, сроком и
 // признаком подмены; неизменную держатель не подменяет.
 func (c *listenerCerts) reloadOne(h *listenerCert, moved bool) bool {
-	pair, err := loadPair(h.paths)
+	pair, err := config.LoadPair(h.paths)
 	if err != nil {
 		c.metrics.TLSReloaded(stats.ReloadRefused)
 		attrs := []any{
@@ -151,18 +151,6 @@ func (h *listenerCert) moved(i int, fresh []config.Listener) bool {
 		return false
 	}
 	return i >= len(fresh) || fresh[i].Address != h.address || fresh[i].TLS != h.paths
-}
-
-// loadPair читает пару paths правилами проверки конфигурации
-// (config.LoadPair): не обычный файл — отказ, а не чтение без срока, которое
-// повесило бы горутину перечитывания. Срок и серийный номер берутся из Leaf —
-// он заполнен всегда.
-func loadPair(paths config.TLS) (*tls.Certificate, error) {
-	pair, err := config.LoadPair(paths)
-	if err != nil {
-		return nil, fmt.Errorf("пара TLS %s и %s: %w", paths.CertFile, paths.KeyFile, err)
-	}
-	return pair, nil
 }
 
 // serialText — серийный номер так, как его печатает openssl x509 -serial:
