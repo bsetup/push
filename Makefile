@@ -19,22 +19,23 @@ export SOURCE_DATE_EPOCH
 
 # Тулчейн Go закреплён на одном патче для всего, что запускает make: audit,
 # сборка, линтер и govulncheck идут на той же версии, что записана в go.mod
-# директивой toolchain. Без этого локальный Go другого патча молча
-# перехватывал бы сборку. golangci-lint собирается этим же тулчейном и обязан
-# знать формат данных экспорта его стандартной библиотеки: версия линтера идёт
-# за тулчейном (v2.5.0 формата go1.27 не знал и не работал вовсе).
+# директивой toolchain. Иначе локальный Go другого патча перехватывал бы
+# сборку. golangci-lint собирается этим же тулчейном и должен знать формат
+# данных экспорта его стандартной библиотеки: версия линтера идёт за
+# тулчейном (docs/dependencies.md §5).
 GOTOOLCHAIN ?= go1.27.4
 export GOTOOLCHAIN
 
 # Поставка. Версию пакета из VERSION выводит build/package/deb/build.sh
-# (пререлиз — «~», ревизия с кодовым именем дистрибутива), он же остаётся
-# единственным местом, где она считается.
+# (пререлиз — «~», ревизия с кодовым именем дистрибутива); это единственное
+# место, где она считается.
 DEB_SCRIPT  := build/package/deb/build.sh
 DEB_DISTS   ?= bookworm trixie
 ARCHS       ?= amd64 arm64
 IMAGE       ?= bsetup-pushd:local
 
-# Фаззинг: срок поиска на одну цель; ночной прогон CI берёт 60s.
+# Фаззинг: срок поиска на одну цель; ночной прогон CI задаёт свой
+# (.github/workflows/nightly.yml).
 FUZZTIME ?= 30s
 
 LDFLAGS = -s -w -X bsetup-push/internal/version.Version=$(VERSION)
@@ -86,7 +87,7 @@ test/cover: ## тесты + HTML-отчёт покрытия
 	go test -race -coverprofile=cover.out ./...
 	go tool cover -html=cover.out
 
-# Пакеты идут параллельно, как и в make test: схему на общей базе заводит
+# Пакеты идут параллельно, как в make test: схему на общей базе заводит
 # миграция под блокировкой (ADR-0034), а пространства данных тестов
 # различаются меткой прогона.
 .PHONY: test/backends
@@ -111,7 +112,7 @@ test/load: ## нагрузка WebSocket (NFR-23) и медленные клие
 	go test -count=1 -tags load -timeout 30m -run TestSlowClientsKeepMemoryBounded -v ./internal/transport/
 
 # Linux-замеры приёмки выпуска: живой процесс и нагрузка в контейнерах одной
-# сети — цена соединения по метрикам сервера, рассылка, медленные клиенты,
+# сети — цена соединения по метрикам процесса, рассылка, медленные клиенты,
 # волна переподключений с докачкой, доставка на sqlite и redis, make test/load.
 .PHONY: bench/linux
 bench/linux: ## Linux-замеры в контейнерах: 10 000 WS и LP, рассылка, медленные клиенты, волна докачки, доставка sqlite/redis (нужен Docker)
@@ -162,9 +163,9 @@ licenses: ## пересобрать THIRD_PARTY_LICENSES go-licenses (нужна
 # SBOM выпуска — по платформе, без серийного номера и метки времени, и без
 # хешей самого генератора (scripts/sbom normalize): тот собран go install под
 # ОС сборщика с путями его кеша модулей, и SBOM одного тега на двух машинах
-# расходился ровно в них (ADR-0047, поправка). Без -licenses: определение
-# лицензий генератором эвристическое и у трёх модулей неверное; лицензии
-# выпуска — THIRD_PARTY_LICENSES.
+# расходился только в них (ADR-0047, поправка). Без -licenses: генератор
+# определяет лицензии эвристически и у части модулей ошибается (ADR-0047);
+# лицензии выпуска — THIRD_PARTY_LICENSES.
 .PHONY: sbom
 sbom: ## SBOM CycloneDX бинарей linux/amd64 и linux/arm64 в dist/ (cyclonedx-gomod; нужна сеть при установке)
 	GOBIN=$(TOOLS) go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@$(CYCLONEDX_VERSION)
@@ -226,10 +227,10 @@ DEB_FILES = $(foreach d,$(DEB_DISTS),$(foreach a,$(ARCHS),$(DIST)/bsetup-pushd_$
 lint/deb: package/deb ## lintian по пакетам VERSION (нужен Docker): замечание сверх подавленных — отказ
 	bash test/acceptance/lintian.sh $(DEB_FILES)
 
-# Жизненный цикл пакета: два пакета архитектуры этой машины — кандидат и
-# выпуск одной версии, чтобы апгрейд заодно доказывал «~» в версии dpkg, — и
-# харнесс под systemd на каждом дистрибутиве; пакеты прочих апгрейдов он
-# пересобирает из выпуска сам (docs/development.md §10).
+# Жизненный цикл пакета: два пакета архитектуры этой машины, кандидат и
+# выпуск одной версии (апгрейд заодно доказывает «~» в версии dpkg), и
+# харнесс под systemd на каждом дистрибутиве. Пакеты прочих апгрейдов
+# харнесс пересобирает из выпуска сам (docs/development.md §10).
 DEB_TEST_ARCH ?= $(shell go env GOARCH)
 DEB_TEST_OLD  := 0.0.1-rc.1
 DEB_TEST_NEW  := 0.0.1
@@ -276,8 +277,8 @@ DOCKER_BUILD   = docker buildx build -f build/package/Dockerfile --provenance=fa
 	--build-arg VERSION=$(VERSION) --build-arg REVISION=$(REVISION) --build-arg CREATED=$(CREATED) \
 	--build-arg SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)
 
-# Пакеты выпуска — те самые файлы dist/release/<версия>/, что уходят в GitHub
-# Release, а не пересобранные (job release, release.yml).
+# lint/release проверяет файлы dist/release/<версия>/, которые уходят в GitHub
+# Release (job release, release.yml); lint/deb пересобирает пакеты.
 .PHONY: lint/release
 lint/release: ## lintian по пакетам выпуска dist/release/$(VERSION)/ (нужен Docker)
 	bash test/acceptance/lintian.sh $(wildcard $(DIST)/release/$(VERSION)/*.deb)
@@ -303,8 +304,8 @@ TRIVY_IMAGE := aquasec/trivy:0.76.0@sha256:2416d1f74045b57274df1a340eee6b510cacd
 TRIVY_CACHE ?= .cache/trivy
 TRIVY_SCAN  = --no-progress --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
 # Пакеты базы образа — без порога по степени: у исправления Debian Security
-# Advisory степень бывает UNKNOWN — DSA-6572-1 (отозванные корни
-# ca-certificates) порог HIGH,CRITICAL не видел. Любая исправленная
+# Advisory степень бывает UNKNOWN, и порог HIGH,CRITICAL её не видит
+# (пример: DSA-6572-1, отозванные корни ca-certificates). Любая исправленная
 # уязвимость пакета базы — повод поднять digest distroless.
 # Уязвимости Go в бинаре здесь не смотрятся: их с достижимостью судит
 # govulncheck (make vuln), а без порога trivy красил бы прогон и
@@ -321,8 +322,8 @@ endef
 # trivy_oci <флаги> — архив выпуска по платформе: из макета OCI с
 # несколькими платформами trivy берёт первую и --platform не слушает
 # (scripts/oci). Макет — в своём каталоге на каждый прогон: Docker Desktop
-# отдавал контейнеру пустой вид каталога, удалённого и созданного заново по
-# тому же пути сразу после предыдущего скана (scan/oci, затем scan/oci/base).
+# может отдать контейнеру пустой вид каталога, удалённого и созданного заново
+# по тому же пути сразу после предыдущего скана (scan/oci, затем scan/oci/base).
 define trivy_oci
 	@mkdir -p $(TRIVY_CACHE) .cache/scan
 	@set -e; for arch in $(ARCHS); do \

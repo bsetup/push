@@ -788,9 +788,9 @@ ALTER ROLE bspush SET lock_timeout = '4s';  -- на пятую часть кор
 # (linux/amd64 и linux/arm64 одним архивом OCI, воспроизводимо).
 
 # Сборка идёт на платформе сборочной машины и кросс-компилирует под целевую:
-# эмуляции не нужно ни для одной архитектуры манифеста. Базы — по
+# эмуляции не нужно ни для одной архитектуры манифеста. Базы закреплены по
 # digest, тулчейн — тот же патч, что toolchain в go.mod, флаги — те же, что у
-# make build/linux, поэтому бинарь образа совпадает с бинарём выпуска байт в
+# make build/linux. Поэтому бинарь образа совпадает с бинарём выпуска байт в
 # байт (ADR-0047).
 FROM --platform=$BUILDPLATFORM golang:1.27.4@sha256:5e8afd493a7124a8586e134d9b532731161d4b9becf9dee5a5956b107426f93d AS build
 ENV GOTOOLCHAIN=local
@@ -804,10 +804,10 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs
     -ldflags="-s -w -X bsetup-push/internal/version.Version=${VERSION}" \
     -o /out/bsetup-pushd ./cmd/bsetup-pushd
 # Пустые каталоги под данные и фрагменты conf.d: в финальном слое нет шелла,
-# а создать их там нечем иначе.
+# и создать их там нечем.
 RUN mkdir -p /out/state /out/conf.d
 
-# distroless/static, а не scratch: бинарь статический и без cgo, но при
+# distroless/static вместо scratch: бинарь статический и без cgo, но при
 # подключении к managed Redis и СУБД по TLS нужен набор корневых
 # сертификатов — distroless/static его несёт, оставаясь без шелла и без
 # пакетного менеджера. Тег nonroot запускает процесс от uid 65532.
@@ -828,7 +828,8 @@ LABEL org.opencontainers.image.title="bsetup-pushd" \
 COPY --from=build /out/bsetup-pushd /usr/bin/bsetup-pushd
 COPY build/package/config/docker.toml /etc/bsetup-pushd/config.toml
 # Раскладка пакета: пустой conf.d и арендатор default без ключа в tenants.d —
-# ключ задаёт переменная BSPUSH_TENANT_DEFAULT_KEY или …_KEY_FILE (§3.2).
+# ключ задаёт переменная BSPUSH_TENANT_DEFAULT_KEY или …_KEY_FILE
+# (docs/deployment.md §3.2).
 COPY --from=build /out/conf.d /etc/bsetup-pushd/conf.d
 COPY build/package/config/docker-default.toml /etc/bsetup-pushd/tenants.d/default.toml
 COPY LICENSE THIRD_PARTY_LICENSES /usr/share/doc/bsetup-pushd/
@@ -840,20 +841,22 @@ COPY LICENSE THIRD_PARTY_LICENSES /usr/share/doc/bsetup-pushd/
 # на каждый docker run без -v остаётся висеть после docker rm.
 COPY --from=build --chown=65532:65532 /out/state /var/lib/bsetup-pushd
 
-# Служебный слушатель в контейнере обязан слушать не loopback: /healthz и
-# /readyz спрашивает оркестратор снаружи, а умолчание конфигурации —
-# 127.0.0.1:9090. Переменная сильнее файла (docs/configuration.md §6) и
-# называет ключ, а не индекс, поэтому действует и на смонтированный конфиг
-# без сюрпризов; разрешившийся адрес всегда печатает bsetup-pushd config.
-# Слушатели маршрутов открыты во все адреса контейнера конфигурацией образа
-# (build/package/config/docker.toml), а не переменной: адрес слушателя по
-# индексу переписал бы чужой слушатель смонтированного конфига.
+# Служебный слушатель в контейнере слушает не loopback: /healthz и /readyz
+# спрашивает оркестратор снаружи, а умолчание observability.address — loopback.
+# Переменная сильнее файла (docs/configuration.md §6) и не зависит от состава
+# файла, поэтому действует и на смонтированный конфиг; итоговый адрес
+# печатает bsetup-pushd config.
+# Слушатели маршрутов открывает на все адреса контейнера конфигурация образа
+# (build/package/config/docker.toml): переменная с индексом переписала бы чужой
+# слушатель смонтированного конфига.
 ENV BSPUSH_OBSERVABILITY_ADDRESS=0.0.0.0:9090
 
 EXPOSE 8080 9010 9090
 
-# Мягкая остановка — SIGTERM, как у юнита (ADR-0007); ей нужно до
-# shutdown_delay + shutdown_timeout, поэтому docker stop -t 45 (§3.2).
+# Мягкая остановка — SIGTERM, как у юнита (ADR-0007). Ей нужны
+# shutdown_delay + shutdown_timeout, а три последних шага вправе выйти за этот
+# срок до 250 мс каждый (ADR-0042); поэтому docker stop -t 45
+# (docs/deployment.md §3.2).
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/usr/bin/bsetup-pushd"]
 CMD ["serve", "-config", "/etc/bsetup-pushd/config.toml"]
