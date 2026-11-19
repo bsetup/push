@@ -11,10 +11,10 @@ import (
 	"bsetup-push/internal/logrepeat"
 )
 
-// Кадр клиента сверх max_payload закрывает соединение кодом 1009, и клиент с
-// подписью своего канала повторяет это по кругу — переподключение и кадр.
-// Журнал получает одну запись на окно по арендатору, метрика — каждый отказ:
-// без прореживания каждое соединение стоило строки warn.
+// Клиент с подписью своего канала повторяет по кругу переподключение и кадр
+// сверх max_payload, и каждое соединение закрывается кодом 1009. Журнал
+// получает одну запись на окно logrepeat.DefaultWindow по арендатору, метрика
+// считает каждый отказ (NFR-13).
 func TestOversizedClientFramesAreThinnedButEachIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newWSHarness(t, withMetrics(spy), func(o *tuning) { o.Limits.MaxPayload = 1024 })

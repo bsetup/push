@@ -39,10 +39,10 @@ func clientTarget(t *testing.T, query ...string) string {
 	return subscribeTargetWS(channelPair(t, chanPrivate, chanPublic), query...)
 }
 
-// Публикация кадром WebSocket приёмом не подтверждается вовсе: close(200)
-// оригинала стоит под условием type === "httprequest" (application.js:376-379),
-// а отправитель проставляется сервером — CLIENT с публичным каналом соединения
-// (FR-12).
+// Публикация кадром WebSocket подтверждения приёма не получает: close(200)
+// оригинала стоит под условием type === "httprequest"
+// (application.js:378-381). Отправитель проставляется сервером: CLIENT с
+// публичным каналом соединения (FR-12).
 func TestWebSocketPublishesWithoutAcknowledgement(t *testing.T) {
 	h := newWSHarness(t)
 	c := h.mustDial(t, clientTarget(t, "binaryMode=true"))
@@ -63,8 +63,9 @@ func TestWebSocketPublishesWithoutAcknowledgement(t *testing.T) {
 		"Sender.id — публичный канал самого соединения, а не значение из запроса")
 }
 
-// Команда с ответом отвечает кадром ResponseBatch через того же писателя, что и
-// доставка: у оригинала getChannelStats зовёт connection.send (application.js:563-569).
+// Команда с ответом отвечает кадром ResponseBatch через того же писателя, что
+// и доставка: у оригинала getChannelStats зовёт connection.send
+// (application.js:563-569).
 func TestWebSocketAnswersChannelStats(t *testing.T) {
 	h := newWSHarness(t)
 	c := h.mustDial(t, clientTarget(t, "binaryMode=true"))
@@ -79,8 +80,8 @@ func TestWebSocketAnswersChannelStats(t *testing.T) {
 }
 
 // Отказ разбора или модели доверия закрывает соединение прикладным кодом:
-// processClientRequest оригинала на каждой ветке зовёт connection.close(код)
-// (application.js:301-357, docs/compatibility.md §5.2).
+// processClientRequest оригинала на каждой ветке отказа зовёт
+// connection.close(код) (application.js:301-357, docs/compatibility.md §5.2).
 func TestWebSocketClosesOnRejectedCommand(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -105,8 +106,10 @@ func TestWebSocketClosesOnRejectedCommand(t *testing.T) {
 			code:  protocol.CodeInvalidChannelSignature,
 		},
 		{
-			// Подпись у недоверенного проверяется раньше длины
-			// идентификатора, как у оригинала (application.js:441-470).
+			// Подпись считается по байтам поля как есть и проверяется
+			// раньше длины идентификатора: 4021 стоит перед 4019
+			// (docs/compatibility.md §5.2; оригинал длину у недоверенного
+			// не проверяет, application.js:441-466).
 			name:  "идентификатор канала не 16 байт без подписи",
 			batch: incomingBatch(outgoing(`{"n":1}`, 3600, &pb.Receiver{Id: []byte{1, 2, 3}})),
 			code:  protocol.CodeInvalidChannelSignature,
@@ -126,8 +129,9 @@ func TestWebSocketClosesOnRejectedCommand(t *testing.T) {
 	}
 }
 
-// Неразбираемый кадр — 4013: то же, что даёт getRequestFromBuffer оригинала на
-// исключении декодера (application.js:511-534).
+// Кадр, который не разбирается как RequestBatch, закрывает соединение кодом
+// 4013: на исключении декодера getRequestFromBuffer оригинала отдаёт null, и
+// processClientRequest закрывает с 4013 (application.js:317-326, 511-534).
 func TestWebSocketClosesOnUndecodableFrame(t *testing.T) {
 	h := newWSHarness(t)
 	c := h.mustDial(t, clientTarget(t, "binaryMode=true"))
@@ -138,9 +142,9 @@ func TestWebSocketClosesOnUndecodableFrame(t *testing.T) {
 	expectClose(t, c, protocol.CodeWrongRequestData)
 }
 
-// Соединение без публичной части публиковать не может: 4012, и этот отказ
-// проверяется на каждом кадре, а не при апгрейде — подписке публичный канал не
-// нужен (application.js:304-318, docs/compatibility.md §4.3).
+// Соединение без публичной части на кадр публикации получает 4012. Отказ
+// проверяется на каждом кадре, потому что подписке публичный канал не нужен
+// (application.js:304-318, docs/compatibility.md §5.2).
 func TestWebSocketRequiresPublicChannelToPublish(t *testing.T) {
 	h := newWSHarness(t)
 	c := h.mustDial(t, wsTarget(t, chanPrivate, "binaryMode=true"))
@@ -151,9 +155,9 @@ func TestWebSocketRequiresPublicChannelToPublish(t *testing.T) {
 	expectClose(t, c, protocol.CodePublicChannelIDRequired)
 }
 
-// Публичный канал соединения проверяется раньше разбора кадра: у оригинала
-// 4012 стоит до RequestBatch.decode (application.js:304-327), и неразбираемый
-// кадр соединения без публичной части закрывается 4012, а не 4013.
+// Неразбираемый кадр соединения без публичной части закрывается кодом 4012:
+// публичный канал проверяется до разбора кадра, как у оригинала, где 4012
+// стоит до RequestBatch.decode (application.js:304-327).
 func TestWebSocketPublicChannelOutranksFrameDecoding(t *testing.T) {
 	h := newWSHarness(t)
 	c := h.mustDial(t, wsTarget(t, chanPrivate, "binaryMode=true"))
@@ -164,9 +168,9 @@ func TestWebSocketPublicChannelOutranksFrameDecoding(t *testing.T) {
 	expectClose(t, c, protocol.CodePublicChannelIDRequired)
 }
 
-// Вне binaryMode кадры клиента не обрабатываются вовсе: обработчик "message"
-// оригинал подключает только в бинарном режиме (websocket.js:23-26). Соединение
-// при этом остаётся живым и продолжает доставлять.
+// Вне binaryMode кадры клиента не обрабатываются: обработчик "message"
+// оригинал подключает только в бинарном режиме (websocket.js:23-26).
+// Соединение остаётся живым и продолжает доставлять.
 func TestWebSocketIgnoresClientFramesInTextMode(t *testing.T) {
 	h := newWSHarness(t)
 	c := h.mustDial(t, wsTarget(t, chanPrivate))
@@ -176,17 +180,18 @@ func TestWebSocketIgnoresClientFramesInTextMode(t *testing.T) {
 	h.publishFast(t, chanPrivate, `{"n":1}`)
 
 	require.NotEmptyf(t, wsFrames(t, c), "соединение обязано остаться живым и доставлять")
-	// Читатель и писатель — разные горутины, поэтому запись в журнале
-	// дожидаются, а не проверяют вслед за кадром.
+	// Запись пишет читатель, кадр доставляет писатель: горутины разные, и
+	// запись может появиться позже кадра, поэтому её ждут.
 	require.Eventuallyf(t, func() bool {
 		_, ok := h.logs.find("кадр клиента вне binaryMode не обрабатывается")
 		return ok
 	}, wsWait, time.Millisecond, "молчаливо выброшенных кадров быть не должно (NFR-13): %v", h.logs.all())
 }
 
-// Отказ сервера уходит кодом закрытия 1000: значения ниже 1000 в кадре закрытия
-// недопустимы и поднимаются (FR-18). Текстовой причины у такого закрытия нет —
-// её нет и у getStatusText оригинала при пустом reason (FR-25).
+// Отказ сервера без кода протокола (500) уходит кодом закрытия 1000: значения
+// ниже 1000 в кадре закрытия недопустимы и поднимаются (FR-18). Текст причины
+// берётся от поднятого кода (websocket.js:52-58), и у 1000 его нет — как у
+// getStatusText оригинала при пустом reason (connection.js:293-296, FR-25).
 func TestWebSocketRaisesServerFailureToNormalClosure(t *testing.T) {
 	h := newWSHarness(t, func(o *tuning) {
 		o.Store = &brokenStore{Store: memory.NewStore(memory.StoreOptions{})}
