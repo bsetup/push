@@ -134,6 +134,10 @@ tidy: ## привести go.mod в актуальный вид
 filesize: ## проверить NFR-03: файл рабочего кода не длиннее 300 строк
 	go run ./scripts/filesize
 
+.PHONY: docwidth
+docwidth: ## новые строки Markdown (от ответвления от main) не длиннее 100 знаков вне таблиц и блоков кода
+	go run ./scripts/docwidth
+
 .PHONY: trace
 trace: ## сверить трассируемость требований: строка docs/traceability.md на каждый FR/NFR, тесты существуют
 	go run ./scripts/trace
@@ -143,7 +147,7 @@ links: ## проверить ссылки документации без сет
 	go run ./scripts/links
 
 .PHONY: audit
-audit: vet lint test filesize trace links mutate/check ## vet + lint + test + filesize + trace + links + mutate/check (перед коммитом)
+audit: vet lint test filesize docwidth trace links mutate/check ## vet + lint + test + filesize + docwidth + trace + links + mutate/check + go mod tidy -diff (перед коммитом)
 	go mod tidy -diff
 
 .PHONY: vuln
