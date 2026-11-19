@@ -11,11 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Разобранный query не живёт дольше, чем нужен: подписка берёт из него
-// CHANNEL_ID и курсор и отпускает его до ожидания — опрос ждёт до 40 секунд,
-// WebSocket живёт часами, а разобранный query из уникальных пар весит больше
-// десяти длин своей строки. Удерживается только сама
-// строка запроса — её держит net/http.
+// Подписка берёт из разобранного query CHANNEL_ID и курсор и отпускает его до
+// ожидания (причина — takeSubscription); удерживается только строка запроса,
+// которую держит net/http.
 
 // retainSize — длина query случаев удержания.
 const retainSize = 512 << 10
@@ -29,7 +27,8 @@ func heapInUse() uint64 {
 	return m.HeapAlloc
 }
 
-// WebSocket-сессия с длинным query не держит его разобранным.
+// WebSocket-сессия с длинным query не держит его разобранным: живая куча после
+// апгрейда выросла меньше чем на 4×retainSize.
 func TestWebSocketSessionDoesNotRetainParsedQuery(t *testing.T) {
 	h := newWSHarness(t)
 	target := wsTarget(t, chanPrivate, largeQuery(retainSize))
@@ -45,7 +44,8 @@ func TestWebSocketSessionDoesNotRetainParsedQuery(t *testing.T) {
 	require.NoError(t, c.Close(websocket.StatusNormalClosure, ""))
 }
 
-// Опрос long-polling, ждущий сообщения, не держит query разобранным.
+// Опрос long-polling, ждущий сообщения, не держит query разобранным: куча
+// выросла меньше чем на 4×retainSize.
 func TestParkedPollDoesNotRetainParsedQuery(t *testing.T) {
 	h := newFullHarness(t, longPoll)
 	ctx, leave := context.WithCancel(t.Context())

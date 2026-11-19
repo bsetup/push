@@ -15,16 +15,16 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// restTarget — путь недоверенного маршрута команд. CHANNEL_ID здесь не список
-// получателей, а представление самого соединения: из его публичной части
-// сервер берёт Sender.id (FR-12, docs/compatibility.md §4.3).
+// restTarget — путь недоверенного маршрута команд. CHANNEL_ID здесь, в отличие
+// от /pub/, представляет само соединение: из его публичной части сервер берёт
+// Sender.id (FR-12, docs/compatibility.md §4.3).
 func restTarget(channelID string, query ...string) string {
 	return strings.Join(append([]string{"/bitrix/rest/?CHANNEL_ID=" + channelID}, query...), "&")
 }
 
-// postProto — запрос с телом-кадром protobuf. Content-Type выставляется
-// нарочно: он не выбирает режим ни на одном маршруте (FR-21), и запросы с ним
-// обязаны вести себя так же, как без него.
+// postProto — запрос с телом-кадром protobuf и Content-Type:
+// application/octet-stream, который не выбирает режим ни на одном маршруте
+// (FR-21).
 func postProto(t *testing.T, target string, batch *pb.RequestBatch) *http.Request {
 	t.Helper()
 	raw, err := protocol.EncodeFrame(batch)
@@ -80,7 +80,7 @@ func outgoing(body string, expiry uint32, rcpt ...*pb.Receiver) *pb.IncomingMess
 
 // --- /rest/: формат ---
 
-// Маршрут бинарен всегда, независимо от query: оригинал выставляет binaryMode
+// Ответ /rest/ бинарен при любом query: оригинал выставляет binaryMode
 // принудительно (docs/compatibility.md §1.1, §2.1).
 func TestRestIsBinaryRegardlessOfQuery(t *testing.T) {
 	for _, query := range []string{"", "binaryMode=false", "binaryMode=True"} {
@@ -123,9 +123,9 @@ func TestRestAnswersChannelStatsInRequestedOrder(t *testing.T) {
 
 // --- /rest/: модель доверия ---
 
-// Публикация недоверенного источника доходит до подписчика публичного канала, а
-// отправителем сервер проставляет CLIENT с публичным каналом соединения —
-// независимо от того, что источник написал в запросе (FR-12).
+// Публикация недоверенного источника доходит до подписчика публичного канала,
+// и отправитель в ней — CLIENT с публичным каналом соединения, что бы источник
+// ни написал в запросе (FR-12).
 func TestRestStampsClientSenderIgnoringRequest(t *testing.T) {
 	h := newFullHarness(t)
 	done := h.subscriberRaw(t, channelPair(t, chanOther, chanPublic), "binaryMode=true")
@@ -148,7 +148,8 @@ func TestRestStampsClientSenderIgnoringRequest(t *testing.T) {
 
 // Недоверенному источнику доступны только incomingMessages и channelStats, он
 // не может адресовать приватный канал и обязан подписать каждый публичный
-// (FR-09, FR-10). Отказ уходит текстом даже на бинарном маршруте (§5.1).
+// (FR-09, FR-10). Отказ уходит текстом даже на бинарном маршруте
+// (docs/compatibility.md §5.1).
 func TestRestAppliesTrustModel(t *testing.T) {
 	tests := map[string]struct {
 		batch *pb.RequestBatch
@@ -175,8 +176,9 @@ func TestRestAppliesTrustModel(t *testing.T) {
 			want:  protocol.CodeNoChannelsFound,
 		},
 		// Подписанный первым получатель не открывает путь следующим: модель
-		// доверия проверяет каждого (мутант S02 — и на этом
-		// маршруте, а не только в тестах ядра).
+		// доверия проверяет каждого. Тест убивает мутанта
+		// S02-untrusted-sig-first-only-transport: проверка на маршруте, а не
+		// только в ядре.
 		"неподписанный получатель после подписанного": {
 			batch: incomingBatch(
 				outgoing(`{"n":1}`, 60, publicReceiver(t, chanPublic), &pb.Receiver{Id: idBytes(t, chanOther)}),
@@ -204,10 +206,10 @@ func TestRestAppliesTrustModel(t *testing.T) {
 	}
 }
 
-// Без публичного канала соединения недоверенный источник не может ничего:
-// подставить в Sender.id нечего (4012). Сюда же приходит и всякая беда с
-// CHANNEL_ID — разобранного публичного канала в итоге всё равно нет
-// (docs/compatibility.md §3.5).
+// Без публичного канала соединения недоверенный источник получает 4012:
+// подставить в Sender.id нечего. К тому же отказу ведут все ошибки CHANNEL_ID
+// (параметра нет, подпись не сошлась, значение не по грамматике): публичного
+// канала не остаётся (docs/compatibility.md §3.5).
 func TestRestRequiresPublicChannelOfConnection(t *testing.T) {
 	tests := map[string]string{
 		"параметра нет":             "",
@@ -234,8 +236,8 @@ func TestRestRequiresPublicChannelOfConnection(t *testing.T) {
 	}
 }
 
-// Публичный канал соединения проверяется раньше гейта команд: у оригинала эта
-// проверка стоит до разбора тела вовсе (docs/compatibility.md §5.2).
+// Публичный канал соединения проверяется до гейта команд: у оригинала проверка
+// стоит до разбора запроса (application.js:306-315, docs/compatibility.md §5.2).
 func TestRestPublicChannelCheckOutranksCommandGate(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -245,8 +247,7 @@ func TestRestPublicChannelCheckOutranksCommandGate(t *testing.T) {
 		"4012 отвечает раньше 4014: отсутствие публичного канала проверяется до команды")
 }
 
-// Тело, не разбираемое как RequestBatch, даёт 4013. Проверка идёт после
-// публичного канала соединения, но до всего остального.
+// Тело, не разбираемое как RequestBatch, даёт 4013.
 func TestRestRejectsUndecodableBody(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -258,8 +259,8 @@ func TestRestRejectsUndecodableBody(t *testing.T) {
 		"неразбираемое тело даёт 4013")
 }
 
-// Пустое тело — это пустой RequestBatch: proto3 не отличает пустое сообщение от
-// отсутствующего, и отказ приходит тем же 4013, что у оригинала.
+// Пустое тело — пустой RequestBatch (DecodeFrame), и батч без единой команды
+// отвечает 4013, как у оригинала.
 func TestRestRejectsEmptyBody(t *testing.T) {
 	h := newFullHarness(t)
 

@@ -84,11 +84,9 @@ func TestPayloadOverLimitAnswers413BeforeHandler(t *testing.T) {
 	assert.NotEmptyf(t, rec["request_id"], "request_id обязан быть и на отбраковке до разбора (NFR-15)")
 }
 
-// 413 и 4001 транспортные и отвечают раньше прикладных кодов арендатора: тело
-// сверх предела и признак протокола v5 отбраковываются даже тогда, когда
-// арендатор запроса не определяется вовсе. Порядок объявлен в обвязке явно, и
-// проверять его надо именно в паре — по отдельности каждая ветка проходит и при
-// обратном порядке.
+// 413 и 4001 отвечают раньше 4025 и 4036: тело сверх предела и признак
+// протокола v5 отбраковываются и тогда, когда арендатор запроса не
+// определяется или неизвестен (порядок — route в chain.go).
 func TestTransportRejectionsOutrankTenantFailure(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -130,10 +128,10 @@ func TestTransportRejectionsOutrankTenantFailure(t *testing.T) {
 	}
 }
 
-// Транспортные отказы упорядочены между собой так, как объявлено в обвязке:
-// размер тела (413) раньше признака протокола v5 (4001), а v5 раньше
-// ограничителя частоты (4029). Каждая пара проверяется запросом, виноватым в
-// обоих сразу: по отдельности ветка проходит и при обратном порядке.
+// Размер тела (413) отвечает раньше признака протокола v5 (4001), а v5 раньше
+// ограничителя частоты (4029). Каждая пара проверяется запросом, нарушающим оба
+// правила сразу: проверка запросом с одним нарушением прошла бы и при обратном
+// порядке.
 func TestTransportRejectionsAreOrdered(t *testing.T) {
 	t.Run("413 раньше 4001", func(t *testing.T) {
 		h := newFullHarness(t, func(o *tuning) { o.Limits.MaxPayload = 64 })
@@ -156,8 +154,8 @@ func TestTransportRejectionsAreOrdered(t *testing.T) {
 	})
 }
 
-// Предел размера тела — поарендный (FR-44): арендатор со своим max_payload
-// действует, даже когда общий предел на порядок больше.
+// Предел размера тела — поарендный (FR-44): у арендатора со своим max_payload
+// действует он, а не общий предел.
 func TestPayloadLimitIsPerTenant(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) {
 		o.Tenants = testTenants(t, o.Limits, config.Tenant{
@@ -173,10 +171,9 @@ func TestPayloadLimitIsPerTenant(t *testing.T) {
 		"собственный max_payload арендатора обязан действовать, а не игнорироваться молча")
 }
 
-// Отображение ошибки MaxBytesReader в 413 идёт по типу, а не по тексту: строка
-// с тем же содержимым отказом размера не является. На живом теле тот же путь
-// проверяет TestPublishRejectsOversizedChunkedBody — здесь проверяется сама
-// точка выхода.
+// Ошибка MaxBytesReader отображается в 413 по типу *http.MaxBytesError: другая
+// ошибка с тем же текстом 413 не даёт. На живом теле тот же путь проверяет
+// TestPublishRejectsOversizedChunkedBody, здесь — сама failRequest.
 func TestFailMapsMaxBytesErrorTo413(t *testing.T) {
 	h := newFullHarness(t)
 	r := post(t, "/bitrix/rest/", "")
@@ -227,9 +224,9 @@ func TestProtocolV5MarkersRejectedOnEveryRoute(t *testing.T) {
 	}
 }
 
-// Портал с включённым протоколом v5 шлёт такие запросы потоком, и запись на
-// каждый заливала бы журнал: он получает одну запись на окно
-// прореживания, а метрика считает каждый отказ (NFR-13).
+// Портал с включённым протоколом v5 шлёт такие запросы потоком: подряд идущие
+// отказы дают одну запись в журнале (logrepeat), а метрика считает каждый
+// (NFR-13).
 func TestProtocolV5RejectionsAreThinnedInLogButEachIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))
@@ -247,16 +244,16 @@ func TestProtocolV5RejectionsAreThinnedInLogButEachIsCounted(t *testing.T) {
 	assert.Equalf(t, requests, v5, "метрика обязана считать каждый отказ, а не прореженные")
 }
 
-// Значение, отличное от «true», признаком v5 не является: разбор строгий, как и
-// у binaryMode (docs/compatibility.md §2.1).
+// jsonRpc со значением, отличным от «true», и пустой token не признаки v5:
+// jsonRpc сравнивается строго, как binaryMode (docs/compatibility.md §2.1).
 func TestProtocolV5MarkersAreCompiledStrictly(t *testing.T) {
 	h := newFullHarness(t)
 
 	for _, query := range []string{"jsonRpc=false", "jsonRpc=1", "jsonRpc=True", "token="} {
 		t.Run(query, func(t *testing.T) {
 			// Запрос во всём остальном исправен: без CHANNEL_ID статистика
-			// каналов ответила бы 4017, и отказ признака v5 стал бы неотличим
-			// от отказа пустого списка (§1.4).
+			// каналов ответила бы 4017, тоже HTTP 400 (§1.4), и проверка «не
+			// 400» не отличила бы его от отказа по признаку v5.
 			resp := h.do(get(t, "/bitrix/pub/?CHANNEL_ID="+chanPrivate+"&"+query))
 			defer func() { require.NoErrorf(t, resp.Body.Close(), "тело ответа закрывается") }()
 
@@ -301,8 +298,7 @@ func TestClientAddressIgnoresChainFromUntrustedPeer(t *testing.T) {
 
 // --- идентификатор запроса (NFR-15) ---
 
-// Каждая запись лога, относящаяся к запросу, несёт request_id, и у разных
-// запросов он разный.
+// Запись лога о запросе несёт request_id, и у двух запросов он разный.
 func TestRequestIDStampsRecordsOfRequest(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -399,9 +395,8 @@ func TestRateLimitIsOffByDefault(t *testing.T) {
 
 // --- безусловность preflight (FR-19) ---
 
-// CORS-preflight отвечает раньше резолюции арендатора и ограничителя частоты:
-// провалившийся preflight закрывает браузеру и сам запрос, поэтому ни 4025, ни
-// 4029 на нём появиться не могут.
+// CORS-preflight отвечает 200 раньше определения арендатора и ограничителя
+// частоты (route): ни 4025, ни 4029 на нём не появляются.
 func TestPreflightAnswersBeforeTenantAndRateLimit(t *testing.T) {
 	h := newFullHarness(t, twoTenants(t), rateLimited())
 
@@ -416,10 +411,9 @@ func TestPreflightAnswersBeforeTenantAndRateLimit(t *testing.T) {
 	assert.Emptyf(t, body(t, resp), "тело preflight пустое")
 }
 
-// FR-53: соединение, подписанное диагностическим ключом, помечается тестовым, и
-// отказ по размеру тела для него не журналируется. Это воспроизведение
-// testConnectionKey оригинала: нагрузочный стенд не должен засорять лог, а
-// сам отказ остаётся отказом — 413 приходит и ему.
+// FR-53: CHANNEL_ID, подписанный диагностическим ключом (ADR-0028), помечает
+// соединение тестовым, и отказ по размеру тела для него не журналируется. Сам
+// отказ остаётся: такой запрос тоже получает 413.
 func TestPayloadRejectionOfDiagnosticRequestIsNotLogged(t *testing.T) {
 	const diagKey = "диагностический ключ стенда"
 	h := newFullHarness(t, func(o *tuning) {
@@ -439,8 +433,8 @@ func TestPayloadRejectionOfDiagnosticRequestIsNotLogged(t *testing.T) {
 	assert.Falsef(t, logged, "для диагностического запроса запись в лог обязана подавляться, лог: %v", h.logs.all())
 }
 
-// Тот же отказ у обычного клиента журналируется: подавление действует только по
-// предъявленному диагностическому ключу, а не по одному его наличию в конфиге.
+// Тот же отказ у обычного клиента журналируется, даже когда security.test_key
+// задан: подавление действует только при подписи CHANNEL_ID этим ключом.
 func TestPayloadRejectionOfOrdinaryRequestIsLoggedWithTestKeyConfigured(t *testing.T) {
 	const diagKey = "диагностический ключ стенда"
 	h := newFullHarness(t, func(o *tuning) {

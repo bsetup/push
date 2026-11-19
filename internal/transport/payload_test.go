@@ -18,9 +18,8 @@ import (
 )
 
 // countingListener считает, сколько байт сервер прочитал из соединения к
-// моменту, когда начал отвечать. Так видно, дочитал ли он тело, — со стороны
-// клиента это различимо только обрывом записи, а он зависит от размеров
-// буферов ядра.
+// началу ответа. Дочитал ли он тело, со стороны клиента видно только по обрыву
+// записи, а тот зависит от размеров буферов ядра.
 type countingListener struct {
 	net.Listener
 	mu    sync.Mutex
@@ -99,13 +98,9 @@ func postOversized(
 	return resp, cl, len(head)
 }
 
-// Тело сверх max_payload отвергается 413 не раньше, чем прочитан limit+1 байт
-// тела, — как у оригинала, который копит тело до превышения предела и лишь
-// тогда отвечает и рвёт соединение (routing.js:302-318). Ответ по одной
-// объявленной длине клиент, пишущий тело целиком до чтения ответа, получал
-// обрывом записи вместо 413 (вектор smoke.py №8). Читать больше
-// limit+1 байт незачем: решение уже принято, а тело в гигабайт не должно
-// стоить гигабайта чтения.
+// Тело сверх max_payload получает 413 после чтения limit+1 байта тела: сервер
+// читает не меньше limit+1 байт и не всё тело, соединение закрывается
+// (checkPayload, вектор smoke.py №8).
 func TestOversizedBodyIsReadUpToLimitBeforeRefusal(t *testing.T) {
 	const limit = 64 << 10
 	h := newFullHarness(t, func(o *tuning) { o.Limits.MaxPayload = limit })
@@ -146,8 +141,8 @@ func TestDeclaredOversizeOutranksMissingPublicChannel(t *testing.T) {
 	assert.GreaterOrEqualf(t, cl.readBeforeAnswer(t), int64(head+limit+1), "413 — после limit+1 байт тела")
 }
 
-// Тело ровно в предел принимается: граница — «больше max_payload», а не «не
-// меньше» (FR-20, routing.js:306).
+// Тело длиной ровно max_payload принимается: 413 даёт тело больше предела
+// (FR-20, routing.js:298).
 func TestBodyOfExactlyLimitIsAccepted(t *testing.T) {
 	const limit = 1024
 	h := newFullHarness(t, func(o *tuning) { o.Limits.MaxPayload = limit })
