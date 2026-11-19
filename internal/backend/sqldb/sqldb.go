@@ -2,7 +2,7 @@
 // через github.com/go-sql-driver/mysql, PostgreSQL через pgx/v5/stdlib
 // (docs/development.md §3). Имя драйвера в конфигурации — это ключ таблицы
 // фабрик, а не имя пакета: mysql и postgres живут здесь вдвоём, различаясь
-// диалектом SQL, а не кодом.
+// диалектом SQL.
 //
 // Порт Store обслуживают только MySQL и PostgreSQL: хранилище на файле SQLite
 // — это отдельный драйвер store.driver = "sqlite" (internal/backend/sqlite),
@@ -20,18 +20,19 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Имена диалектов. Совпадают со значениями store.driver в конфигурации, но
-// объявлены здесь: драйвер о пакете config не знает (NFR-08), а совпадение
-// множеств держит тест инварианта NFR-09 в internal/app.
+// Имена диалектов — значения store.driver в конфигурации: фабрика передаёт имя
+// в StoreOptions.Driver как есть, а dialectByName узнаёт его по этим
+// константам. Для mysql и postgres совпадение проверяет
+// TestStoreFactoriesWithLiveServices (internal/app, тег backends).
 const (
 	DriverMySQL    = "mysql"
 	DriverPostgres = "postgres"
 	DriverSQLite   = "sqlite"
 )
 
-// DB — подключение вместе с диалектом. Диалект нужен всем запросам, а
-// database/sql его не хранит: одно и то же *sql.DB отвечает и на "?" MySQL, и
-// на "$1" PostgreSQL — но только своим.
+// DB — подключение вместе с диалектом. database/sql диалекта не знает, а
+// запрос обязан быть записан на диалекте своей СУБД: "?" у MySQL, "$1" у
+// PostgreSQL.
 type DB struct {
 	*sql.DB
 
@@ -39,20 +40,20 @@ type DB struct {
 	pool Pool
 }
 
-// op ограничивает одну операцию порта сроком store.op_timeout (или
-// presence.op_timeout): зависшая СУБД обязана давать отказ, а не держать
-// горутину издателя без срока.
+// op ограничивает одну операцию порта сроком store.op_timeout (у присутствия
+// presence.op_timeout): без срока зависшая СУБД держала бы горутину издателя
+// бесконечно.
 func (db *DB) op(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, db.pool.OpTimeout)
 }
 
-// Dialect определяет диалект по строке подключения (docs/configuration.md §5):
-// postgres:// и postgresql:// — PostgreSQL, mysql:// или вид
-// user:pass@tcp(...) и user:pass@unix(...) — MySQL, иначе — путь к файлу
-// SQLite; схема — в любом регистре. Нужен там, где имя драйвера в
-// конфигурации одно на все диалекты: presence.driver = "sql" и tenants.dsn.
-// Правило живёт в config.SQLDialect: валидатор отвечает по нему же, файл ли
-// это, и вторая копия правила разошлась бы с первой.
+// Dialect определяет диалект по строке подключения (docs/configuration.md §5).
+// Схемы postgres:// и postgresql:// дают PostgreSQL, mysql:// и вид
+// user:pass@tcp(...) или user:pass@unix(...) — MySQL, остальное считается
+// путём к файлу SQLite; схема читается в любом регистре. Нужен там, где имя
+// драйвера в конфигурации одно на все диалекты: presence.driver = "sql" и
+// tenants.dsn. Правило живёт в config.SQLDialect: валидатор проверяет по нему
+// же, файл ли это, и вторая копия правила разошлась бы с первой.
 func Dialect(dsn string) string {
 	switch config.SQLDialect(dsn) {
 	case config.DriverPostgres:
@@ -71,7 +72,7 @@ func Dialect(dsn string) string {
 // собираются без проверки связи (gate.go, ADR-0035). Границы пула — pool;
 // нулевые поля означают умолчания.
 //
-// Строка подключения в текст ошибки не попадает ни разу: в ней пароль (NFR-22).
+// Строка подключения в текст ошибки не попадает: в ней пароль (NFR-22).
 func Open(ctx context.Context, driver, dsn string, pool Pool) (*DB, error) {
 	db, err := openPool(ctx, driver, dsn, pool)
 	if err != nil {
@@ -89,9 +90,9 @@ func Open(ctx context.Context, driver, dsn string, pool Pool) (*DB, error) {
 	return db, nil
 }
 
-// openPool собирает пул без проверки связи: строка подключения разбирается
-// здесь, и её ошибки — отказ немедленно, а связь проверит подготовка драйвера
-// (gate) — при сборке и потом, пока она не удастся.
+// openPool собирает пул без проверки связи. Строка подключения разбирается
+// здесь, и её ошибки — отказ сразу. Связь проверяет подготовка драйвера (gate):
+// при сборке и далее, пока проверка не удастся.
 func openPool(ctx context.Context, driver, dsn string, pool Pool) (*DB, error) {
 	d, err := dialectByName(driver)
 	if err != nil {

@@ -1,7 +1,7 @@
 // Package redis — драйверы портов Store, Bus и Presence поверх Redis. Пакет
 // называется так же, как библиотека github.com/redis/go-redis/v9, поэтому она
 // импортируется под именем goredis: имя каталога задано раскладкой
-// backend-драйверов (docs/development.md §3), а не удобством импорта.
+// backend-драйверов (docs/development.md §3).
 package redis
 
 import (
@@ -18,14 +18,14 @@ import (
 
 // defaultKeyPrefix — общее пространство имён ключей и каналов pub/sub. Номер
 // базы из DSN изолирует ключи, но не публикации: SUBSCRIBE и PUBLISH в Redis
-// не привязаны к базе вовсе, и две установки на одном инстансе разъезжаются
+// не привязаны к базе, и две установки на одном сервере Redis разъезжаются
 // только префиксом.
 const defaultKeyPrefix = "bspush"
 
 const (
-	// Умолчания границ работы с Redis — те же, что у ключей op_timeout и
-	// max_open_conns. Ноль и отрицательное значение означают «не задано»:
-	// нулевой срок отказывал бы каждой операции.
+	// defaultOpTimeout и defaultMaxOpenConns — умолчания ключей op_timeout и
+	// max_open_conns секций порта, как в sqldb/connect.go. Ноль и отрицательное
+	// значение означают «не задано»: нулевой срок отказывал бы каждой операции.
 	defaultOpTimeout    = 5 * time.Second
 	defaultMaxOpenConns = 32
 
@@ -51,22 +51,23 @@ func newPool(opTimeout time.Duration, maxOpenConns int) pool {
 }
 
 // op ограничивает одну операцию порта сроком op_timeout. Замёрзший Redis без
-// него держал бы её ReadTimeout и три повтора — около десяти секунд.
+// него держал бы операцию до ReadTimeout на каждую попытку, а повторов у
+// go-redis по умолчанию три.
 func (p pool) op(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, p.opTimeout)
 }
 
 // newClient открывает клиента по строке подключения. Соединение не
-// проверяется: недоступный Redis — это деградация, а не неработоспособная
-// конфигурация (docs/architecture.md §9), и валить из-за него старт процесса
-// нельзя. Неразбираемый адрес — наоборот, отказ прямо здесь.
+// проверяется: недоступный Redis — деградация, а не неработоспособная
+// конфигурация (docs/architecture.md §9), и старт процесса из-за него не
+// падает. Адрес, который не разбирается, — отказ сразу.
 //
 // Размер пула задаёт max_open_conns, а не pool_size из адреса: у ключа
 // конфигурации всегда есть значение, и второе место для одной настройки
 // разъезжалось бы с первым. Сроки чтения и записи из адреса (read_timeout,
 // write_timeout) остаются в силе; без них срок чтения — не короче op_timeout
-// (умолчание go-redis — пять секунд), а записи go-redis берёт равным ему.
-// Срок всей операции, с повторами, ограничивает контекст.
+// (умолчание go-redis — defaultReadTimeout), а записи go-redis берёт равным
+// ему. Срок всей операции, с повторами, ограничивает контекст.
 func newClient(dsn string, p pool) (*goredis.Client, error) {
 	useProcessLog()
 	// «@» вне учётных данных — пароль, начатый «/», «?» или «#» (или цифрами
@@ -80,9 +81,9 @@ func newClient(dsn string, p pool) (*goredis.Client, error) {
 	if err != nil {
 		// Отказ url.Parse цитирует строку целиком, а его Err — её фрагмент
 		// (`invalid URL escape "%zz"` — два символа пароля): ни то ни другое в
-		// текст не попадает (NFR-22). Остальные отказы go-redis
-		// называют схему, путь, номер базы или имя параметра; пароль в них
-		// попадал только через «@» вне учётных данных, отсечённый выше.
+		// текст не попадает (NFR-22). Остальные отказы go-redis называют
+		// схему, путь, номер базы или имя параметра; пароль в них попадал
+		// только через «@» вне учётных данных, отсечённый выше.
 		var unparsed *url.Error
 		if errors.As(err, &unparsed) {
 			return nil, errUnparsedDSN
@@ -97,9 +98,10 @@ func newClient(dsn string, p pool) (*goredis.Client, error) {
 	opt.PoolSize = p.maxOpenConns
 	opt.MaxActiveConns = p.maxOpenConns
 	opt.PipelinePoolSize = -1
-	// Срок чтения короче op_timeout обрывал бы ответ раньше срока операции, а
-	// скрипт партии go-redis не повторяет (ADR-0059): исход unknown при живом,
-	// но медленном Redis. Ноль — в адресе срока нет.
+	// Срок чтения короче op_timeout обрывал бы ответ до срока операции, а
+	// скрипт партии go-redis не повторяет (ADR-0059): исход партии
+	// (push.ErrUncertain) был бы неизвестен при живом, но медленном Redis.
+	// Ноль — в адресе срока нет.
 	if opt.ReadTimeout == 0 {
 		opt.ReadTimeout = max(defaultReadTimeout, p.opTimeout)
 	}
