@@ -121,11 +121,11 @@ func unguardedSystemdCalls(script string) []string {
 	return bad
 }
 
-// В контейнере или chroot systemd нет вовсе, а установка пакета обязана
-// проходить: dpkg -i там делают при сборке образов. systemctl,
-// deb-systemd-invoke и systemd-run зовутся только при живом systemd; deb-systemd-helper —
-// всегда: ссылки автозапуска и своё состояние он ведёт и без него, и сервис
-// образа поднимется на первой загрузке.
+// В контейнере или chroot systemd нет, а установка пакета проходит: dpkg -i
+// там делают при сборке образов. systemctl, deb-systemd-invoke и systemd-run
+// зовутся только при живом systemd; deb-systemd-helper зовётся всегда:
+// ссылки автозапуска и своё состояние он ведёт и без systemd, и сервис образа
+// поднимется на первой загрузке.
 func TestMaintainerScriptsCallSystemctlOnlyWhenSystemdIsRunning(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 
@@ -159,17 +159,16 @@ func TestMaintainerScriptsRefuseUnknownArgument(t *testing.T) {
 }
 
 // Запуском и остановкой юнита maintainer-скрипты управляют через
-// deb-systemd-invoke, а автозапуском — через deb-systemd-helper, оба из
-// init-system-helpers, как dh_installsystemd: первый уважает policy-rc.d,
-// второй уважает отключение администратором, а пакет в bookworm и trixie
-// Essential: yes, и зависимость сверх passwd не нужна. systemctl остаётся для
-// daemon-reload и для is-active. Исключение is-active — потому что он только
-// спрашивает: состояния юнита не меняет, и policy-rc.d, который решает о
-// действиях со службой, его не касается. По нему postinst говорит, работает
-// ли сервис после запуска, — deb-systemd-invoke start отвечает 0 и на запрет
-// policy-rc.d, и на отключённый юнит, — и решает, проверять ли на апгрейде
-// конфигурацию новым бинарём: перед перезапуском проверяется только
-// работающий сервис (ADR-0074).
+// deb-systemd-invoke, автозапуском через deb-systemd-helper, как
+// dh_installsystemd: первый уважает policy-rc.d, второй отключение
+// администратором. Оба из init-system-helpers, пакета Essential: yes в
+// bookworm и trixie, поэтому зависимость сверх passwd не нужна. systemctl
+// остаётся для daemon-reload и is-active. is-active только спрашивает: он не
+// меняет состояния юнита, и policy-rc.d, который решает о действиях со
+// службой, его не касается. По нему postinst узнаёт, работает ли сервис после
+// запуска (deb-systemd-invoke start отвечает 0 и на запрет policy-rc.d, и на
+// отключённый юнит), и решает, проверять ли на апгрейде конфигурацию новым
+// бинарём: перед перезапуском проверяется только работающий сервис (ADR-0074).
 func TestMaintainerScriptsStartAndStopThroughDebSystemdInvoke(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 
@@ -192,8 +191,9 @@ func TestMaintainerScriptsStartAndStopThroughDebSystemdInvoke(t *testing.T) {
 
 // lintian ищет systemctl в начале команды по всему тексту скрипта, включая
 // инструкцию администратору в heredoc; подавлять тег ради текста значило бы
-// спрятать и будущий настоящий вызов. Ни одна строка скрипта не начинается с
-// systemctl, кроме daemon-reload, — правило lintian 2.122 дословно.
+// спрятать и будущий настоящий вызов. Тест повторяет правило lintian 2.122
+// дословно: ни одна строка скрипта не начинается с systemctl, кроме
+// daemon-reload.
 func TestNoScriptLineLooksLikeASystemctlCallToLintian(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 	lintianRule := regexp.MustCompile(`^(?:.+;)?\s*systemctl\b`)

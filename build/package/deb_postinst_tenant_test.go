@@ -14,8 +14,8 @@ import (
 // hexKey — ключ, который пишет postinst: 32 байта в 64 знаках hex.
 var hexKey = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// generatedKey — key портала default из файла, который создал postinst,
-// собранного вместе с conffile пакета так, как его соберёт сервер.
+// generatedKey — key портала default из файла, который создал postinst.
+// Конфигурация собирается вместе с conffile пакета так, как её соберёт сервер.
 func generatedKey(t *testing.T, m *maintainer) string {
 	t.Helper()
 	cfg, warnings, err := load(os.DirFS(m.root), nil)
@@ -35,7 +35,7 @@ func generatedKey(t *testing.T, m *maintainer) string {
 // создаёт tenants.d/default.toml с порталом default и случайным ключом —
 // файл 0640 root:bsetup-pushd, записанный во временный рядом и
 // переименованный, без временных остатков. Апгрейд файл портала не создаёт:
-// портал на апгрейде — забота администратора, а не пакета.
+// порталы на апгрейде ведёт администратор.
 func TestPostinstGeneratesDefaultTenantOnlyOnFirstInstall(t *testing.T) {
 	m := newMaintainer(t).file(installedConfig, readSource(t, conffileSource))
 
@@ -72,12 +72,11 @@ func TestPostinstGeneratesDefaultTenantOnlyOnFirstInstall(t *testing.T) {
 	assert.Emptyf(t, r.out, "апгрейд молчит:\n%s", r.out)
 }
 
-// Существующий файл портала не перезаписывается никогда, а любой файл
-// tenants.d/*.toml значит, что порталы уже есть, — даже при первой установке
-// (каталог заполнил администратор или осталась прежняя установка). Скрытый
-// файл и файл не на .toml порталом не считаются: их не читает и сервер.
-// О случайном ключе установка говорит, только если создала его сама: файл
-// администратора случайным она не называет.
+// Существующий файл портала не перезаписывается никогда. Любой файл
+// tenants.d/*.toml означает, что порталы уже есть, даже при первой установке
+// (каталог заполнил администратор или остался от предыдущей установки).
+// Скрытый файл и файл не на .toml порталом не считаются: их не читает и сервер.
+// О случайном ключе установка говорит, только если создала его сама.
 func TestPostinstDoesNotOverwriteExistingTenantFiles(t *testing.T) {
 	const own = "[[tenant]]\nid = \"default\"\nkey = \"ключ-портала-который-вписал-администратор\"\n"
 	for name, c := range map[string]struct {
@@ -134,9 +133,9 @@ func TestGeneratedKeyIs64HexFromURandom(t *testing.T) {
 	assert.Lenf(t, keys, 2, "две установки — два разных ключа: %v", keys)
 }
 
-// Ключ, которого od не отдал целиком, — отказ установки, а не портал с ключом
-// короче 32 байт или пустым: такой ключ проще подобрать, а пустой сервер
-// отвергнет при старте. Ни файла портала, ни временного файла не остаётся.
+// Ключ, которого od не отдал целиком, проваливает установку: ключ короче 32
+// байт проще подобрать, а пустой сервер отвергнет при старте. Ни файла портала,
+// ни временного файла не остаётся.
 func TestPostinstRefusesAGeneratedKeyThatIsNotSixtyFourHex(t *testing.T) {
 	for name, out := range map[string]string{
 		"короче 64 знаков": "00 11 22 33",

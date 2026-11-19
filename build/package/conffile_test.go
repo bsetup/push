@@ -54,11 +54,10 @@ func TestConffileNamesOnlyKeysWithAReason(t *testing.T) {
 		"conffile называет только ключи закрытого списка, у каждого — причина")
 }
 
-// Типовая установка (NFR-34): conffile с файлом портала, который создаёт
-// postinst, — это режим standalone с парой слушателей на loopback под nginx,
-// фрагментами conf.d и порталами tenants.d. Всё остальное — то же, что у
-// пресета standalone: пакет ставит тот же сервер, а пресет остаётся
-// справочником в examples/.
+// Типовая установка (NFR-34): conffile вместе с файлом портала, который создаёт
+// postinst, даёт режим standalone с парой слушателей на loopback под nginx,
+// фрагментами conf.d и порталами tenants.d. Остальное совпадает с пресетом
+// standalone, потому что пакет ставит тот же процесс.
 func TestConffileIsStandaloneWithLoopbackPairAndIncludes(t *testing.T) {
 	fsys := layout(readSource(t, conffileSource), map[string]string{"tenants.d/default.toml": defaultTenantFile(testKey)})
 
@@ -90,14 +89,14 @@ func TestConffileIsStandaloneWithLoopbackPairAndIncludes(t *testing.T) {
 		"кроме слушателей и доверенного nginx conffile даёт ту же конфигурацию, что пресет standalone")
 }
 
-// Conffile не меняется между версиями без решения: изменённый в пакете
-// conffile, который администратор тоже правил, — вопрос dpkg на апгрейде, а
-// без tty — отказ установки (docs/deployment.md §4.2). Conffile не правят —
-// правки живут в conf.d и tenants.d, — и нетронутый dpkg заменяет молча; но
-// правивший всё же найдётся, поэтому правка любого из файлов — осознанное
-// решение, и его последствие для апгрейда описывают заметки к выпуску. Суммы —
-// config.toml в редакции ADR-0074 (--collect в команде проверки), logrotate —
-// ADR-0070.
+// Conffile не меняется между версиями без решения. Его не правят (правки
+// живут в conf.d и tenants.d), поэтому нетронутый conffile dpkg на апгрейде
+// заменяет молча. Но правивший всё же найдётся: изменённый в пакете conffile,
+// который администратор тоже правил, даёт вопрос dpkg на апгрейде, а без tty
+// отказ установки (docs/deployment.md §4.2). Поэтому правка любого из файлов
+// требует решения, а её последствие для апгрейда описывают заметки к выпуску.
+// Суммы: config.toml в редакции ADR-0074 (--collect в команде проверки),
+// logrotate — ADR-0070.
 func TestConffilesStayTheSameBetweenVersions(t *testing.T) {
 	frozen := map[string]string{
 		conffileSource:           "5142d02171c45bdea1de4d4002ca8ee336cf57664368b3d87fc73558777a4785",
@@ -112,8 +111,8 @@ func TestConffilesStayTheSameBetweenVersions(t *testing.T) {
 	}
 }
 
-// Пакет ставит именно этот conffile и открывает его только группе сервиса,
-// как и каталоги conf.d и tenants.d рядом (NFR-22).
+// Пакет ставит этот conffile и открывает его только группе сервиса, как и
+// каталоги conf.d и tenants.d рядом (docs/deployment.md §2.1).
 func TestPackageInstallsTheMinimalConffile(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 

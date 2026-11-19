@@ -105,8 +105,8 @@ func TestMissingRequirementIsReported(t *testing.T) {
 		"каждое требование без строки названо")
 }
 
-// Без раздела таблицы сверять нечего — отказ, а не тишина, даже если строки
-// требований стоят в документе под другим заголовком.
+// Документ без раздела таблицы даёт ошибку, которая называет раздел и документ,
+// даже если строки требований стоят под другим заголовком.
 func TestMissingSectionIsAnError(t *testing.T) {
 	fsys := fstest.MapFS{
 		requirementsPath: {Data: []byte(requirements)},
@@ -122,7 +122,7 @@ func TestMissingSectionIsAnError(t *testing.T) {
 }
 
 // Вывод go test -list раскладывается по пакетам: имена — пакету, чья строка
-// итога идёт следом; строки итогов именами не являются.
+// итога идёт следом; сами строки итогов в имена не попадают.
 func TestParseListGroupsNamesByPackage(t *testing.T) {
 	out := "TestFirst\nFuzzSecond\nok  \tbsetup-push/internal/a\t0.1s\n?   \tbsetup-push/internal/c\t[no test files]\n" +
 		"ExampleThird\nTestFirst\nok  \tbsetup-push/cmd/b\t0.2s\n"

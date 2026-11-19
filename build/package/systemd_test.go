@@ -42,8 +42,8 @@ const (
 
 // unit — разобранный юнит: секция → ключ → значения в порядке объявления.
 // Значения складываются в срез, потому что systemd разрешает повторять ключ
-// (ExecStartPre, Environment), и потеря второго вхождения спрятала бы ровно
-// ту ошибку, ради которой этот разбор написан.
+// (ExecStartPre, Environment), и потеря второго вхождения спрятала бы ошибку,
+// ради которой разбор написан.
 type unit map[string]map[string][]string
 
 func (u unit) values(t *testing.T, section, key string) []string {
@@ -134,10 +134,10 @@ func TestUnitChecksTheSameConfigBeforeStart(t *testing.T) {
 		"ExecStartPre обязан проверять ровно тот файл, который потом читает ExecStart")
 }
 
-// systemctl reload перечитывает конфигурацию (FR-57, ADR-0070): ExecReload —
-// подкоманда reload с тем же файлом, что у ExecStart, а каталог, через
-// который она передаёт процессу свежее окружение, — RuntimeDirectory,
-// закрытый от всех, кроме пользователя сервиса: в снимке ключи арендаторов.
+// systemctl reload перечитывает конфигурацию (FR-57, ADR-0070): ExecReload
+// запускает подкоманду reload с тем же файлом, что у ExecStart. Свежее
+// окружение она передаёт процессу через RuntimeDirectory, закрытый от всех,
+// кроме пользователя сервиса: в снимке лежат ключи арендаторов.
 func TestUnitReloadRunsReloadCommand(t *testing.T) {
 	u := readUnit(t)
 
@@ -175,16 +175,16 @@ func TestUnitConfinesWritesToStateAndLogDirectories(t *testing.T) {
 
 	// StateDirectory/LogsDirectory заводят те же каталоги с нужными правами и
 	// владельцем: без них ReadWritePaths ссылается на несуществующий путь, и
-	// юнит не стартует вовсе.
+	// юнит не стартует.
 	assert.Equalf(t, filepath.Base(stateDir), u.one(t, "Service", "StateDirectory"),
 		"StateDirectory обязан заводить каталог %s", stateDir)
 	assert.Equalf(t, filepath.Base(logDir), u.one(t, "Service", "LogsDirectory"),
 		"LogsDirectory обязан заводить каталог %s", logDir)
 }
 
-// EnvironmentFile с ведущим «-»: /etc/default/bsetup-pushd пакет не ставит —
-// его заводит администратор, если переменные BSPUSH_* ему нужны, — и без
-// файла юнит обязан стартовать.
+// EnvironmentFile с ведущим «-»: /etc/default/bsetup-pushd пакет не ставит,
+// файл заводит администратор, если ему нужны переменные BSPUSH_*, и без файла
+// юнит стартует.
 func TestUnitReadsEnvironmentFileWithoutRequiringIt(t *testing.T) {
 	u := readUnit(t)
 
@@ -204,11 +204,10 @@ func TestUnitRaisesFileDescriptorLimitAboveTenThousandConnections(t *testing.T) 
 		"LimitNOFILE=%d не оставляет запаса над планкой NFR-23 в 10 000 соединений", limit)
 }
 
-// GOMEMLIMIT — только в паре с MemoryMax. Мягкий предел без жёсткого
+// GOMEMLIMIT задаётся только в паре с MemoryMax. Мягкий предел без жёсткого
 // не защищает от OOM, а под нагрузкой выше него сборщик мусора работает
-// непрерывно: прежние 450MiB в юните — около 10 тысяч WebSocket при планке
-// NFR-23 в десять. Пара задаётся дроп-ином по памяти машины
-// (docs/deployment.md §2.3); в пакетном юните нет ни того, ни другого.
+// непрерывно. Пара задаётся дроп-ином по памяти машины (docs/deployment.md
+// §2.3); в пакетном юните нет ни того, ни другого.
 func TestUnitPairsGOMEMLIMITWithMemoryMax(t *testing.T) {
 	u := readUnit(t)
 
@@ -231,9 +230,9 @@ func TestUnitPairsGOMEMLIMITWithMemoryMax(t *testing.T) {
 	assert.Emptyf(t, limit, "размер памяти зависит от машины — пару задаёт дроп-ин администратора, а не пакет")
 }
 
-// Без ключа ExecStartPre отказывает, и Restart=always повторял старт
-// без конца — 17 раз за 40 с: умолчание systemd (5 запусков за 10 с) при
-// RestartSec=2 не срабатывает никогда. Предел обязан успевать сработать:
+// Без ключа ExecStartPre отказывает, и Restart=always повторял бы старт без
+// конца: умолчание systemd (5 запусков за 10 с) при паузе RestartSec юнита не
+// срабатывает никогда. Поэтому предел задан явно и успевает сработать:
 // StartLimitBurst перезапусков с паузой RestartSec укладываются в
 // StartLimitIntervalSec.
 func TestUnitStopsRestartingAConfigurationThatCannotStart(t *testing.T) {
@@ -250,10 +249,10 @@ func TestUnitStopsRestartingAConfigurationThatCannotStart(t *testing.T) {
 	assert.Equalf(t, 5, burst, "StartLimitBurst=5")
 }
 
-// Срок остановки задан явно и покрывает весь бюджет мягкой остановки
-// конфигурации пакета — shutdown_delay + shutdown_timeout и три последних
-// шага по 250 мс (ADR-0042), — иначе systemd добивает процесс SIGKILL посреди
-// рассылки SERVER_RESTART и ожидания запросов.
+// TimeoutStopSec задан явно и покрывает весь бюджет мягкой остановки
+// конфигурации пакета: server.shutdown_delay, server.shutdown_timeout и три
+// последних шага по 250 мс (ADR-0042). Иначе systemd добил бы процесс SIGKILL
+// посреди рассылки SERVER_RESTART и ожидания запросов.
 func TestUnitStopTimeoutCoversTheShutdownBudget(t *testing.T) {
 	u := readUnit(t)
 	fsys := layout(readSource(t, conffileSource), map[string]string{"tenants.d/default.toml": defaultTenantFile(testKey)})

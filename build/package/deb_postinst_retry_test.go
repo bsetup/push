@@ -9,12 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Отказ перезапуска — отказ настройки, а не тихий успех: сервис после него не
-// работает. Сообщение называет журнал и состояние юнита, повтор и копию базы
-// SQLite для отката. Метка перезапуска остаётся: dpkg --configure -a получает
-// ту же версию прежней настройки, а try-restart не поднял бы остановленный
-// сервис, — повтор по метке запускает его start, без проверки: она та же,
-// что ExecStartPre.
+// Отказ перезапуска проваливает настройку: сервис после него не работает.
+// Сообщение называет журнал и состояние юнита, повтор и копию базы SQLite для
+// отката. Метка перезапуска остаётся: dpkg --configure -a передаёт ту же
+// предыдущую версию, а try-restart остановленный сервис не поднял бы, поэтому
+// повтор по метке запускает его start без проверки конфигурации (её делает
+// ExecStartPre).
 func TestPostinstFailsVisiblyWhenRestartFails(t *testing.T) {
 	m := newMaintainer(t).live().with("SHIM_RESTART_EXIT=1").file(installedConfig, readSource(t, conffileSource))
 
@@ -49,11 +49,11 @@ func TestPostinstFailsVisiblyWhenRestartFails(t *testing.T) {
 		r.systemdCalls())
 }
 
-// Повтор после отказа — старта или перезапуска — снимает с юнита состояние
-// failed прямо перед start: systemd 257 (Debian 13) иначе отвергает start в
-// первую минуту после отказа как слишком частый, и dpkg --configure -a после
-// исправления падал бы снова. Снимает через deb-systemd-invoke — он
-// спрашивает policy-rc.d. Первому старту снимать нечего.
+// Повтор после отказа старта или перезапуска снимает с юнита состояние failed
+// прямо перед start (через deb-systemd-invoke, он спрашивает policy-rc.d):
+// systemd 257 (Debian 13) иначе отвергает start в первую минуту после отказа
+// как слишком частый, и dpkg --configure -a после исправления падал бы снова.
+// Первому старту снимать нечего.
 func TestPostinstRetryResetsFailedStateBeforeStart(t *testing.T) {
 	for name, c := range map[string]struct {
 		prepare func(*maintainer)
@@ -94,10 +94,11 @@ func TestPostinstRetryResetsFailedStateBeforeStart(t *testing.T) {
 }
 
 // deb-systemd-invoke start не запускает отключённый юнит и отвечает 0, как и
-// на запрет policy-rc.d. Повтор после отказа перезапуска у сервиса, который
-// администратор отключил, тогда завершался бы успехом, а сервис лежал бы
-// молча. Настройка не проваливается — отключение уважается, — но говорит,
-// почему сервис не работает и как его запустить; метка снята.
+// на запрет policy-rc.d. Без особой обработки повтор после отказа перезапуска
+// у сервиса, который администратор отключил, завершался бы успехом, а сервис
+// лежал бы молча. Настройка не проваливается: отключение уважается. Она
+// выводит причину, по которой сервис не работает, и команду запуска; метка
+// снята.
 func TestPostinstRetryOnDisabledUnitDoesNotFail(t *testing.T) {
 	for name, c := range map[string]struct {
 		policy string
@@ -151,9 +152,9 @@ func TestPostinstClearsMarksOnEverySuccessfulConfigure(t *testing.T) {
 	}
 }
 
-// Каталог данных принадлежит сервису, и метку на его месте может подложить
-// ссылкой он сам. Ссылка — даже висячая — считается меткой, по ней ничего не
-// создаётся, а снимается сама ссылка, а не то, куда она указывает.
+// Каталог данных принадлежит сервису, и ссылку вместо метки может подложить он
+// сам. Ссылка, даже висячая, считается меткой: настройка снимает саму ссылку и
+// ничего не создаёт по её цели.
 func TestPostinstPendingMarksDoNotFollowSymlinks(t *testing.T) {
 	for name, c := range map[string]struct {
 		mark string

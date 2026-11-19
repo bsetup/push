@@ -44,8 +44,8 @@ func TestFileOverLimitIsReported(t *testing.T) {
 	assert.Containsf(t, problems[0], "6 строк", "отчёт обязан называть длину файла: %q", problems[0])
 }
 
-// Тесты и сгенерированный код под NFR-03 не подпадают: табличный тест режется
-// не по сущностям, а сгенерированный файл не правится руками вовсе.
+// Тесты, сгенерированный код, testdata, скрытые каталоги и не-Go файлы под
+// NFR-03 не подпадают: проверка не сообщает о них ничего.
 func TestTestsAndGeneratedCodeAreNotChecked(t *testing.T) {
 	fsys := fstest.MapFS{
 		"internal/a/a_test.go":               lines(testLimit + 10),
@@ -95,9 +95,8 @@ func TestExceptionWithoutReasonIsReported(t *testing.T) {
 	assert.Containsf(t, problems[0], "не называет причины", "отчёт обязан назвать, чего не хватает: %q", problems[0])
 }
 
-// Список исключений только убывает: запись о файле, который уже вернулся в
-// предел или исчез, — тоже ошибка, иначе список копил бы мёртвые строки, а
-// разрезанный файл мог бы снова расти, не замеченный никем.
+// Запись о файле, который вернулся в предел или исчез, попадает в отчёт: отчёт
+// называет файл и напоминает причину записи.
 func TestStaleExceptionIsReported(t *testing.T) {
 	fsys := fstest.MapFS{"internal/a/a.go": lines(testLimit)}
 

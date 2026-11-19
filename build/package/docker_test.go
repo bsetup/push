@@ -77,10 +77,10 @@ func TestDockerfileBuildsTheSameStaticBinaryAsMake(t *testing.T) {
 		"тулчейн образа — закреплённый, а не скачанный по директиве go.mod посреди сборки")
 }
 
-// buildx linux/amd64 на машине arm64 падал «exec format error» —
-// сборочный слой запускался под целевой платформой. Сборка идёт под
-// платформой сборочной машины и кросс-компилирует под целевую: эмуляции не
-// нужно ни для одной архитектуры манифеста.
+// Сборочный слой идёт на платформе сборочной машины ($BUILDPLATFORM) и
+// кросс-компилирует под целевую: запуск под целевой платформой дал бы «exec
+// format error» у buildx linux/amd64 на машине arm64. Эмуляции не нужно ни для
+// одной архитектуры манифеста.
 func TestDockerfileCrossCompilesOnTheBuildPlatform(t *testing.T) {
 	all := dockerfile(t)
 
@@ -140,10 +140,10 @@ func TestDockerfileLabelsTheImage(t *testing.T) {
 	}
 }
 
-// Образ останавливается тем же SIGTERM, что и юнит, — мягкая остановка с
-// SERVER_RESTART (ADR-0007). VOLUME не объявлен сознательно: анонимный том
-// на каждый docker run без -v остаётся висеть после docker rm, а каталог
-// данных нужен только store.driver = "sqlite" — том подключают явно (§3.2).
+// Образ останавливается тем же SIGTERM, что и юнит: мягкая остановка с
+// SERVER_RESTART (ADR-0007). VOLUME не объявлен: анонимный том на каждый
+// docker run без -v остаётся висеть после docker rm, а каталог данных нужен
+// только store.driver = "sqlite", и том подключают явно (deployment.md §3.2).
 func TestDockerfileStopsWithSIGTERMAndDeclaresNoVolume(t *testing.T) {
 	stage := finalStage(t)
 

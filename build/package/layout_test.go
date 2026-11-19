@@ -19,15 +19,16 @@ import (
 )
 
 // etcDir — каталог конфигурации пакета и образа в файловой системе теста:
-// раскладка та же, что на машине, — основной файл, conf.d и tenants.d рядом
-// с ним, — без «/» в начале, как пути fs.FS.
+// основной файл, conf.d и tenants.d рядом с ним, как на машине. Путь без «/» в
+// начале, как у fs.FS.
 const etcDir = "etc/bsetup-pushd"
 
 // mainConfig — основной файл раскладки, путь для config.LoadFS.
 const mainConfig = etcDir + "/config.toml"
 
-// testKey — ключ подписи портала в тестах раскладки: не короче 32 байт, и
-// предупреждения о коротком ключе (ADR-0060) не мешают проверять остальные.
+// testKey — ключ подписи портала в тестах раскладки: не короче
+// config.MinKeyBytes, и предупреждения о коротком ключе (ADR-0060) не мешают
+// проверять остальные.
 const testKey = "ключ-подписи-портала-для-тестов-раскладки"
 
 // readSource — поставляемый файл по пути от build/package.
@@ -143,9 +144,7 @@ func exported[T any](v T) T {
 
 // Сравнение раскладки с пресетом не теряет настроек молча: новое
 // экспортированное поле config.Config, которого нет ни в settings, ни в
-// notCompared, — провал, пока кто-то не решит, сравнивать ли его. Так
-// tenants.reload_interval выпадал из сравнения, пока settings собирали из
-// полей Tenants по одному.
+// notCompared, — провал, пока кто-то не решит, сравнивать ли его.
 func TestSettingsCoverEveryConfigField(t *testing.T) {
 	compared := map[string]bool{}
 	for f := range reflect.TypeFor[settings]().Fields() {

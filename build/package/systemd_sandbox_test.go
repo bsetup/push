@@ -9,11 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// unitSandbox — песочница юнита (без неё systemd-analyze security оценивал
-// юнит в 8,3 EXPOSED). Значение — то, что юнит обязан задать; причина
-// — почему процессу это не мешает. Что проверяется прогоном под настоящим
-// systemd — test/acceptance/deb-lifecycle.sh: сервис стартует, отвечает
-// /healthz, /readyz и /metrics, пишет базу SQLite.
+// unitSandbox — песочница юнита: ключ и значение, которое юнит задаёт.
+// Причины, по которым процессу это не мешает, стоят в комментариях над
+// группами. Прогон под настоящим systemd (сервис стартует, отвечает /healthz,
+// /readyz и /metrics, пишет базу SQLite) — test/acceptance/deb-lifecycle.sh.
 var unitSandbox = map[string]string{
 	// Привилегий нет и взять их неоткуда: порты по умолчанию — от 1024,
 	// setuid-бинарей нет; порт ниже 1024 открывает дроп-ин администратора
@@ -27,9 +26,9 @@ var unitSandbox = map[string]string{
 	"PrivateTmp":     "yes",
 	"PrivateDevices": "yes",
 	"UMask":          "0027", // база и журналы — 0640, как в таблице deployment.md §2.1
-	// Ядро и чужие процессы не видны и не трогаются. ProcSubset=pid не задан
-	// сознательно: коллектор процесса Prometheus читает /proc/stat (время
-	// загрузки для process_start_time_seconds), и /metrics отвечал бы 500.
+	// Ядро и чужие процессы не видны и не трогаются. ProcSubset=pid не задан:
+	// коллектор процесса Prometheus читает /proc/stat (время загрузки для
+	// process_start_time_seconds), и /metrics отвечал бы 500.
 	"ProtectKernelTunables": "yes",
 	"ProtectKernelModules":  "yes",
 	"ProtectKernelLogs":     "yes",
@@ -105,10 +104,11 @@ func TestUnitHasNoKeyWithoutATest(t *testing.T) {
 // test/acceptance/deb-lifecycle.sh, который его исполняет.
 const privilegedPortsDropIn = "# /etc/systemd/system/bsetup-pushd.service.d/privileged-ports.conf"
 
-// NFR-36: порт ниже 1024 — дроп-ином администратора, а не расширением юнита.
-// В юните права нет: CapabilityBoundingSet= пуст, AmbientCapabilities= не
-// задан, — а дроп-ин документа даёт ровно CAP_NET_BIND_SERVICE и ничего
-// больше: его копируют на машину как есть, и лишнее право ушло бы туда же.
+// NFR-36: порт ниже 1024 открывает дроп-ин администратора, юнит не
+// расширяется. В юните права нет: CapabilityBoundingSet= пуст,
+// AmbientCapabilities= не задан. Дроп-ин документа даёт только
+// CAP_NET_BIND_SERVICE: его копируют на машину как есть, и лишнее право ушло бы
+// туда же.
 func TestPrivilegedPortsDropInGrantsOnlyBindService(t *testing.T) {
 	var block string
 	for _, b := range fencedBlocks(deploymentDoc(t)) {

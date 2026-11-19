@@ -11,11 +11,12 @@ import (
 )
 
 // Фрагмент bitrix-env, скопированный в conf.d рядом с conffile пакета, даёт
-// топологию портов оригинала (FR-46): шесть sub на 8010–8015 — upstream
-// nodejs_sub nginx bitrix-env — и два pub+rest на 9010–9011 — nodejs_pub, все
-// на WS_HOST оригинала, по умолчанию 127.0.0.1. Пара conffile — 8010 и 9010 —
-// в их числе: слушатели фрагмента заменяют её целиком, и порты, на которые
-// смотрит nginx §5, остаются. Всё прочее — то же, что у пакета без фрагмента.
+// топологию портов оригинала (FR-46): шесть sub на 8010–8015 (upstream
+// nodejs_sub nginx bitrix-env) и два pub+rest на 9010–9011 (nodejs_pub), все
+// на WS_HOST оригинала, по умолчанию 127.0.0.1. Пара conffile (8010 и 9010)
+// входит в эти порты: слушатели фрагмента заменяют её целиком, и порты, на
+// которые смотрит nginx §5, остаются. Остальное совпадает с пакетом без
+// фрагмента.
 func TestBitrixEnvFragmentGivesEightListenersIncludingThePackagedPair(t *testing.T) {
 	tenant := map[string]string{"tenants.d/default.toml": defaultTenantFile(testKey)}
 	packaged, _, err := load(layout(readSource(t, conffileSource), tenant), nil)
@@ -49,10 +50,10 @@ func TestBitrixEnvFragmentGivesEightListenersIncludingThePackagedPair(t *testing
 
 // Фрагмент говорит, что делать, если роль bitrix-env переписала WS_HOST:
 // заменить адреса слушателей в копии и дописать WS_HOST в доверенные прокси.
-// Копия с внутренним адресом проходит валидацию, и предупреждает она только о
-// публикации вне loopback без ограничителя частоты (NFR-35) — по
-// предупреждению на слушатель pub; адрес не wildcard, а nginx с этого адреса —
-// доверенный прокси. О предупреждении фрагмент говорит сам.
+// Копия с внутренним адресом проходит валидацию, и та предупреждает только о
+// публикации вне loopback без ограничителя частоты (NFR-35), по предупреждению
+// на слушатель pub: адрес не wildcard, а nginx с этого адреса доверенный
+// прокси. О предупреждении фрагмент говорит сам.
 func TestBitrixEnvFragmentWithWSHostWarnsOnlyAboutPublicationRate(t *testing.T) {
 	fragment := readSample(t, "conf.d/bitrix-env.toml")
 	for _, want := range []string{"WS_HOST", "trusted_proxies", "WS_HOST/32", "rate_limit_pub_rps"} {
@@ -84,12 +85,12 @@ func TestBitrixEnvFragmentWithWSHostWarnsOnlyAboutPublicationRate(t *testing.T) 
 }
 
 // Образец файла порталов, скопированный в tenants.d как есть, сервер не
-// поднимает: ключа в образце нет, и пустой ключ — отказ, называющий портал,
-// его файл и переменную ключа (ADR-0006). Значение, переписанное из образца,
-// было бы общеизвестным ключом. С ключом — переменной, как в отказе, —
-// портал рядом с default тоже не проходит: второй портал требует способа
-// защиты публикации у обоих, и у default, созданного установкой, тоже
-// (FR-62). Со способом у обоих — переменными — проходит.
+// поднимает: ключа в образце нет, и пустой ключ даёт отказ, называющий портал,
+// его файл и переменную ключа (ADR-0006). Ключ, переписанный из образца, был
+// бы общеизвестным. Если ключ задан переменной, портал рядом с default тоже не
+// проходит: второй портал требует способа защиты публикации у обоих, в том
+// числе у default, созданного установкой (FR-62). Когда способ задан у обоих
+// переменными, портал проходит.
 func TestExampleTenantFileIsRefusedUntilKeyAndPublishAuthAreSet(t *testing.T) {
 	files := map[string]string{
 		"tenants.d/default.toml":  defaultTenantFile(testKey),

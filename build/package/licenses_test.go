@@ -69,10 +69,9 @@ func buildModules(t *testing.T, goarch string) map[string]string {
 	return modules
 }
 
-// В поставку уходит текст лицензии каждого модуля,
-// вкомпилированного в бинарь. Проверка — против настоящей сборки: модуль,
-// добавленный или обновлённый без make licenses, краснеет здесь, а не в
-// претензии правообладателя.
+// В поставку уходит текст лицензии каждого модуля, вкомпилированного в
+// бинарь. Проверка идёт против настоящей сборки: модуль, добавленный или
+// обновлённый без make licenses, краснеет здесь.
 func TestThirdPartyLicensesCoverEveryModuleOfTheBuild(t *testing.T) {
 	entries := licenseEntries(t)
 
@@ -136,9 +135,9 @@ func TestThirdPartyLicensesCarryTheGoStandardLibrary(t *testing.T) {
 
 // Каждая запись несёт текст лицензии, а модуль под MPL-2.0 — ссылку на
 // исходный код вкомпилированной версии (MPL-2.0 §3.2). Ссылка строится тем же
-// правилом, что у генератора (scripts/licenses): путь модуля — не библиотеки,
-// которая бывает его подкаталогом, — с экранированием заглавных букв зеркала
-// модулей Go («!» и строчная).
+// правилом, что у генератора (scripts/licenses): по пути модуля, а не
+// библиотеки, которая бывает его подкаталогом, с экранированием заглавных букв
+// зеркала модулей Go («!» и строчная).
 func TestThirdPartyLicensesCarryTextsAndSourceForMPL(t *testing.T) {
 	modules := buildModules(t, "amd64")
 	for module, version := range buildModules(t, "arm64") {
