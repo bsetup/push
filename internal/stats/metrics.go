@@ -124,7 +124,7 @@ func NewMetrics() *Metrics {
 		}, []string{"driver", "op"}),
 		tenantReject: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "bsetup_push_tenant_rejected_total",
-			Help: "Отказы резолюции арендатора по коду.",
+			Help: "Отказы определения арендатора по коду.",
 		}, []string{"code"}),
 		protocolV5: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "bsetup_push_protocol_v5_rejected_total",

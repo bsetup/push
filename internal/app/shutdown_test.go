@@ -416,7 +416,7 @@ func TestRunStopsWithinTimeoutsDespiteHangingStore(t *testing.T) {
 	}
 	assert.Equalf(t, []any{"store"}, ports,
 		"в срок не закрывается только зависшее хранилище, исправные порты закрыты, лог: %s", log)
-	assert.Emptyf(t, logRecords(t, log, "запись процесса не снята из реестра присутствия"),
+	assert.Emptyf(t, logRecords(t, log, "запись процесса не снята из реестра процессов"),
 		"запись процесса обязана сниматься и после зависшего фонового цикла, лог: %s", log)
 }
 
