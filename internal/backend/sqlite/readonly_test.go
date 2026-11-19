@@ -36,10 +36,10 @@ func listing(t *testing.T, dir string) []string {
 	return names
 }
 
-// Хранилище, открытое на чтение, базы не заводит: файла нет — отказ, и ни
-// файла, ни каталога после него нет. inspect, запущенный от root до
-// первого старта сервиса, иначе оставлял бы принадлежащую root базу, которую
-// сервис потом не открыл бы.
+// Хранилище на чтение базу не заводит: если файла нет, открытие отказывает и
+// не создаёт ни файла, ни каталога. Подкоманда inspect от root до первого
+// старта сервиса иначе оставила бы базу, принадлежащую root, и процесс serve
+// не смог бы её открыть.
 func TestReadOnlyStoreRefusesMissingFileAndCreatesNothing(t *testing.T) {
 	root := t.TempDir()
 	for name, dsn := range map[string]string{
@@ -58,10 +58,10 @@ func TestReadOnlyStoreRefusesMissingFileAndCreatesNothing(t *testing.T) {
 	}
 }
 
-// Базу, заведённую сервером и закрытую им, хранилище на чтение читает, не
-// оставляя рядом ни журнала WAL, ни файла общей памяти: их создал бы
-// читатель режима WAL, и после запуска от root сервис не смог бы их открыть.
-// Запись через такое хранилище невозможна.
+// Базу, заведённую процессом serve и закрытую им, хранилище на чтение читает,
+// не оставляя рядом ни журнала WAL, ни файла общей памяти: их создал бы
+// читатель режима WAL, и после запуска от root процесс serve не смог бы их
+// открыть. Запись через такое хранилище невозможна.
 func TestReadOnlyStoreReadsWithoutLeavingFiles(t *testing.T) {
 	dir := t.TempDir()
 	dsn := filepath.Join(dir, "store.db")
@@ -86,10 +86,10 @@ func TestReadOnlyStoreReadsWithoutLeavingFiles(t *testing.T) {
 	assert.Equalf(t, before, listing(t, dir), "чтение не оставляет рядом с базой новых файлов")
 }
 
-// Пока сервер держит базу открытой, читатель видит записанное им — в том
+// Пока процесс serve держит базу открытой, читатель видит записанное им, в том
 // числе ещё не перенесённое из журнала WAL в файл базы и записанное уже после
-// того, как читатель открылся: живую базу он читает через журнал сервера, а не
-// как неизменяемую. Записать через читателя нельзя и здесь.
+// того, как читатель открылся: живую базу он читает через журнал WAL, а не как
+// неизменяемую. Записать через читателя нельзя и здесь.
 func TestReadOnlyStoreSeesWritesOfLiveServer(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "store.db")
 	ref := channel.Ref{Private: mustChannelID(t, testChannel)}
@@ -115,9 +115,9 @@ func TestReadOnlyStoreSeesWritesOfLiveServer(t *testing.T) {
 	assert.Errorf(t, writeErr, "запись через хранилище на чтение невозможна и при живом сервере")
 }
 
-// Хранилище на чтение схему не мигрирует: файл без схемы — отказ с
-// объяснением, а не таблицы, заведённые подкомандой, которая обещает только
-// читать.
+// Хранилище на чтение схему не заводит: файл без схемы получает отказ с
+// объяснением, а подкоманда inspect, обещающая только читать, не оставляет в
+// нём таблиц.
 func TestReadOnlyStoreRefusesFileWithoutSchema(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "empty.db")
 	require.NoError(t, os.WriteFile(dsn, nil, 0o600))
@@ -131,8 +131,8 @@ func TestReadOnlyStoreRefusesFileWithoutSchema(t *testing.T) {
 	assert.Zerof(t, info.Size(), "файл без схемы остаётся нетронутым")
 }
 
-// Схема старше программы — отказ: открытие на чтение её не мигрирует, это
-// делает serve.
+// Схему старше программы хранилище на чтение отвергает и не мигрирует:
+// миграцию исполняет процесс serve.
 func TestReadOnlyStoreRefusesOlderSchema(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "store.db")
 	writer, err := NewStore(t.Context(), dsn, fixedOptions())
@@ -149,8 +149,8 @@ func TestReadOnlyStoreRefusesOlderSchema(t *testing.T) {
 
 // Неизменяемым открывается только база WAL без файла общей памяти: у базы с
 // журналом отката (оператор вправе задать journal_mode(DELETE)) файла общей
-// памяти нет и при живом сервере, и неизменяемый читатель не увидел бы
-// записанного сервером после открытия.
+// памяти нет и при живом процессе serve, и неизменяемый читатель не увидел бы
+// записанного им после открытия.
 func TestReadOnlyStoreOnRollbackJournalSeesWritesOfLiveServer(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
 	ref := channel.Ref{Private: mustChannelID(t, testChannel)}

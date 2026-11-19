@@ -17,15 +17,13 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Замёрзший Redis — TCP жив, ответа нет (docker pause, перегруженный сервер) —
-// не держит операцию порта дольше её срока. Без срока go-redis ждал ответа
-// ReadTimeout и повторял команду ещё трижды: публикация на шину шла около
-// десяти секунд, и столько же стояла горутина издателя, а с
-// конвейером арендатора — и весь арендатор.
+// Замёрзший сервер Redis (TCP жив, ответа нет) не держит операцию порта дольше
+// op_timeout (см. pool.op): она отказывает, а партия Store.Commit — неизвестным
+// исходом push.ErrUncertain.
 func TestOperationsOnFrozenRedisFailWithinOpTimeout(t *testing.T) {
 	const opTimeout = 300 * time.Millisecond
-	// Запас на планировщик и -race: проверяется порядок величины — доли
-	// секунды вместо десяти секунд, — а не точность таймера.
+	// Запас на планировщик и -race: граница отделяет доли секунды от
+	// ожидания ReadTimeout с повторами, а не проверяет точность таймера.
 	const limit = opTimeout + 700*time.Millisecond
 
 	dsn := requireDSN(t)
@@ -58,8 +56,8 @@ func TestOperationsOnFrozenRedisFailWithinOpTimeout(t *testing.T) {
 		"Store.Commit": func(ctx context.Context) error {
 			_, err := st.Commit(ctx, "portal-a", []push.Draft{commitDraft("в заморозку", refs...)})
 			if err != nil && !errors.Is(err, push.ErrUncertain) {
-				// Скрипт ушёл, ответа нет: фиксация могла и пройти, и
-				// повторять такую партию ядро не вправе (ADR-0040).
+				// Скрипт ушёл, ответа нет: фиксация могла пройти, и ядро
+				// такую партию не повторяет (ADR-0040).
 				return fmt.Errorf("отказ партии на замёрзшем Redis обязан быть неизвестным исходом: %w", err)
 			}
 			return err
@@ -97,11 +95,10 @@ func TestOperationsOnFrozenRedisFailWithinOpTimeout(t *testing.T) {
 }
 
 // Пул соединений ограничен max_open_conns: операции сверх предела ждут
-// свободного соединения в пределах своего срока, а не открывают новые. Без
-// предела go-redis держал бы до десяти соединений на ядро, а конвейеры брали
-// бы ещё десять из своего пула сверх предела. Соединения считает
-// посредник: пока Redis заморожен и ни одна операция ещё не вышла по сроку,
-// каждое принятое соединение открыто — закрыть его нечем.
+// свободного соединения в пределах своего срока и новых не открывают (см.
+// newClient). Соединения считает посредник: пока сервер Redis заморожен и ни
+// одна операция не вышла по сроку, каждое принятое соединение остаётся
+// открытым.
 func TestPoolStaysWithinMaxOpenConns(t *testing.T) {
 	const (
 		maxConns  = 4

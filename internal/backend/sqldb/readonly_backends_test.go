@@ -14,7 +14,7 @@ import (
 
 // Подключение на чтение (inspect, ADR-0041) на живой СУБД схему не заводит:
 // пустая база — отказ «схема не заведена», и таблиц после него в ней нет.
-// Заведённую сервером схему оно читает.
+// Схему, заведённую процессом serve, оно читает.
 func TestReadOnlyDoesNotMigrateLiveDatabase(t *testing.T) {
 	for name, fresh := range liveDialects() {
 		t.Run(name, func(t *testing.T) {

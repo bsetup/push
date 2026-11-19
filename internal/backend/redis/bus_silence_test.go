@@ -12,12 +12,10 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Связь, замёрзшая после подписки, — TCP жив, а ответов нет: маршрут исчез
-// без FIN, docker pause, сервер стоит, — обнаруживается пингом: пинг без
-// ответа в срок операции шины — разрыв. Без учёта ответа цикл приёма пинговал
-// бы снова и снова, пинги копились бы в буфере сокета, и подписка молчала бы
-// до таймаутов TCP — минуты без межинстансной доставки и без отметки разрыва
-// в потоке, по которой ядро потом снимает соединения для докачки (ADR-0044).
+// Связь, замёрзшая после подписки (TCP жив, ответов нет), обнаруживается
+// пингом: пинг без ответа за OpTimeout даёт отметку Broken, по которой ядро
+// снимает соединения для докачки (см. Bus.receive, ADR-0044). Разрыв доходит и
+// до обратного вызова OnDisconnect.
 func TestBusBreaksSubscriptionThatStopsAnswering(t *testing.T) {
 	px := newProxy(t, requireDSN(t))
 	breaks := &busBreaks{}
@@ -34,9 +32,8 @@ func TestBusBreaksSubscriptionThatStopsAnswering(t *testing.T) {
 }
 
 // Подтверждение подписки ждётся не дольше срока операции шины: соединение
-// установлено, а ответа на SUBSCRIBE нет. Первая попытка идёт внутри
-// Subscribe, и без срока приём с шины стоял бы на ней до таймаутов TCP, не
-// отметив разрыва: межинстансной доставки нет, а ядро о том не знает.
+// установлено, а ответа на SUBSCRIBE нет. Subscribe возвращается, и в потоке
+// стоит отметка Broken (см. Bus.open).
 func TestBusSubscribeDoesNotWaitForConfirmationForever(t *testing.T) {
 	px := newProxy(t, requireDSN(t))
 	b := newSilenceBus(t, px, &busBreaks{})
@@ -58,8 +55,8 @@ func TestBusSubscribeDoesNotWaitForConfirmationForever(t *testing.T) {
 	assert.Truef(t, env.Broken, "неподтверждённая подписка обязана дать отметку разрыва: %+v", env)
 }
 
-// newSilenceBus — шина через посредника с короткими сроками: тишина и ответ
-// на пинг меряются десятками миллисекунд.
+// newSilenceBus — шина через посредника с короткими сроками тишины (ReadIdle)
+// и операции (OpTimeout).
 func newSilenceBus(t *testing.T, px *proxy, breaks *busBreaks) *Bus {
 	t.Helper()
 	b, err := NewBus(BusOptions{
@@ -77,8 +74,8 @@ func newSilenceBus(t *testing.T, px *proxy, breaks *busBreaks) *Bus {
 	return b
 }
 
-// awaitEnvelope ждёт элемент потока: за пять секунд укладываются сотни сроков
-// тишины теста.
+// awaitEnvelope ждёт элемент потока до пяти секунд: это сто сроков ReadIdle
+// из newSilenceBus.
 func awaitEnvelope(t *testing.T, stream <-chan push.Envelope, what string) push.Envelope {
 	t.Helper()
 	select {
@@ -91,13 +88,10 @@ func awaitEnvelope(t *testing.T, stream <-chan push.Envelope, what string) push.
 	}
 }
 
-// Подписка на Redis, который принимает TCP, но не отвечает, укладывается в
-// срок операции шины целиком — с подключением и рукопожатием, а не только с
-// ожиданием подтверждения. Контекст подписки срока не несёт, и без своего
-// срока go-redis ждал бы рукопожатия по сроку чтения соединения, а
-// подключения — до пяти попыток по пять секунд: первая попытка — внутри
-// Subscribe, каждое переподключение — в цикле приёма, всё это время без
-// отметки разрыва в потоке.
+// Подписка на сервер Redis, который принимает TCP, но не отвечает, целиком
+// укладывается в срок операции шины, с подключением и рукопожатием (см.
+// Bus.open): Subscribe возвращается за две секунды, а в потоке стоит отметка
+// Broken.
 func TestBusSubscribeToFrozenRedisReturnsWithinOpTimeout(t *testing.T) {
 	px := newProxy(t, requireDSN(t))
 	b := newSilenceBus(t, px, &busBreaks{})

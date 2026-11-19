@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Схема, заведённая более новой версией программы, — отказ при старте, а не
-// работа поверх таблиц, которых программа не знает (ADR-0034).
+// Схема, заведённая более новой версией программы, даёт отказ при старте
+// (ADR-0034): работать поверх таблиц, которых программа не знает, нельзя.
 func TestNewerSchemaIsRefusedAtStartup(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
 	st, err := NewStore(t.Context(), path, Options{})
@@ -28,10 +28,11 @@ func TestNewerSchemaIsRefusedAtStartup(t *testing.T) {
 }
 
 // Шаги миграции, уже записанные в schema_version, не исполняются снова: версия
-// — это число применённых шагов, а не подсказка (ADR-0034). Видно это по
-// таблице, убранной руками: при совпавшей версии её никто не заводит заново.
-// Что совпавшая версия не требует и прав на DDL, проверяют драйверы MySQL и
-// PostgreSQL — у файла SQLite прав на DDL отдельно от записи нет.
+// — число применённых шагов (ADR-0034). Видно это по таблице, убранной руками:
+// при совпавшей версии её никто не заводит заново. Что совпавшая версия не
+// требует и прав на DDL, проверяют MySQL и PostgreSQL
+// (sqldb.TestStoreStartsWithDMLOnlyUserOnMigratedSchema): у файла SQLite права
+// на DDL отдельно от записи нет.
 func TestRecordedStepsAreNotReapplied(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
 	st, err := NewStore(t.Context(), path, Options{})

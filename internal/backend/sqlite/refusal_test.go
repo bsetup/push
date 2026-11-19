@@ -13,10 +13,10 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Отказ хранилища называет арендатора, а не канал: ядро кладёт текст отказа в
+// Отказ хранилища называет арендатора, но не канал: ядро пишет текст отказа в
 // журнал на уровне error, а знание идентификатора приватного канала равно
-// праву читать канал (channel/parse.go; образец —
-// TestReadRefusalsDoNotNameChannel у sqldb).
+// праву читать канал (см. channel/parse.go; тот же тест у sqldb —
+// TestReadRefusalsDoNotNameChannel).
 func TestRefusalsDoNotNameChannel(t *testing.T) {
 	private := mustChannelID(t, "aa0000000000000000000000000000a1")
 	public := mustChannelID(t, "bb0000000000000000000000000000b2")

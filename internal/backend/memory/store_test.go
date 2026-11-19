@@ -15,8 +15,7 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Контрактный набор порта Store, единый для всех драйверов (NFR-10): драйвер
-// не переписывает проверки, а подставляет фабрику.
+// Драйвер проходит общий контрактный набор порта Store (NFR-10).
 func TestStoreSatisfiesPortContract(t *testing.T) {
 	storetest.Run(t, func(t *testing.T, o storetest.Options) storetest.Store {
 		st := NewStore(StoreOptions{Now: o.Now, MessageTTL: o.MessageTTL, ChannelTTL: o.ChannelTTL})
@@ -25,9 +24,9 @@ func TestStoreSatisfiesPortContract(t *testing.T) {
 	})
 }
 
-// Умолчания драйвера проверяются снаружи, через видимое поведение: часы по
-// умолчанию — часы процесса, горизонт сообщений — сутки (FR-33). Нулевые
-// Options приходят из конфигурации, где ключ просто не задан.
+// Нулевые StoreOptions дают часы процесса и горизонт сообщений в сутки
+// (message_ttl, FR-33; см. defaultTTL). Тест проверяет их по видимому
+// поведению: времени в mid и срезанному expiry.
 func TestNewStoreDefaultsToProcessClockAndDayHorizon(t *testing.T) {
 	st := NewStore(StoreOptions{})
 	ref := channel.Ref{Private: mustChannelID(t, "aa000000000000000000000000000001")}
@@ -47,13 +46,11 @@ func TestNewStoreDefaultsToProcessClockAndDayHorizon(t *testing.T) {
 		"горизонт по умолчанию — сутки (FR-33), и expiry обязан быть срезан до него")
 }
 
-// Тот же отказ, что у sqlite: счётчик арендатора упёрся в 16 цифр, и Commit
-// отвечает ошибкой, а не испорченным mid (ADR-0020); партия, не помещающаяся
-// в остаток, не фиксируется вовсе, а меньшая проходит (ADR-0040). Дойти до
-// предела вызовами нельзя — до него 10¹⁶ публикаций, а внешнего пути
-// выставить счётчик у драйвера в памяти нет вовсе, поэтому тест выставляет
-// состояние арендатора напрямую. Это единственное место, где проверка
-// обходится без публичного API.
+// Счётчик арендатора упёрся в 16 цифр: Commit отвечает ошибкой вместо
+// испорченного mid (ADR-0020). Партия, не помещающаяся в остаток, не
+// фиксируется, а меньшая проходит (ADR-0040). До предела 10¹⁶ публикаций, а
+// счётчик у драйвера в памяти снаружи не выставить, поэтому тест задаёт
+// состояние арендатора напрямую.
 func TestCommitRefusesExhaustedTenantCounter(t *testing.T) {
 	st := NewStore(StoreOptions{})
 	td := st.tenantLocked("portal-a")
@@ -80,8 +77,8 @@ func mustChannelID(t *testing.T, hexID string) channel.ID {
 	return id
 }
 
-// Драйверы в памяти доступны всегда: недоступным такой порт не бывает вовсе,
-// и /readyz обязан говорить именно это, а не «проверить нечем» (NFR-17).
+// Драйверы в памяти доступны всегда: Ping хранилища, шины и присутствия
+// возвращает nil, и /readyz (NFR-17) видит в них доступные порты.
 func TestMemoryDriversReportThemselvesAvailable(t *testing.T) {
 	require.NoErrorf(t, NewStore(StoreOptions{}).Ping(t.Context()), "хранилище в памяти доступно всегда")
 	require.NoErrorf(t, NewBus().Ping(t.Context()), "шина в памяти доступна всегда")
@@ -89,10 +86,9 @@ func TestMemoryDriversReportThemselvesAvailable(t *testing.T) {
 }
 
 // Запись о недекодируемом сообщении докачки идёт вне замка хранилища: тот же
-// замок держит публикации, и обработчик журнала — чужой код — не должен
-// задерживать их на время вывода, а декодирование тел — на время докачки
-// волны переподключений. Порча тела выставляется напрямую:
-// через публичный API испортить сохранённое сообщение нечем.
+// замок держит публикации, а обработчик журнала — чужой код. Испорченное
+// сообщение пропускается, целое отдаётся. Порчу тела тест выставляет
+// напрямую: через публичный API сохранённое сообщение не испортить.
 func TestSinceDecodesAndLogsOutsideStoreLock(t *testing.T) {
 	h := &lockProbe{}
 	st := NewStore(StoreOptions{Logger: slog.New(h)})

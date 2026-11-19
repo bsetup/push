@@ -12,10 +12,10 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Арендатор, добавленный в таблицу напрямую SQL-запросом,
-// резолвится наравне с арендатором из [[tenant]] конфига (FR-41). Схему
-// таблицы держит драйвер — DDL диалектно-зависим; запрос к ней живёт в
-// internal/tenant и одинаков для sqlite, MySQL и PostgreSQL.
+// Арендатор, добавленный в таблицу SQL-запросом, резолвится так же, как
+// арендатор из [[tenant]] конфига (FR-41). Схему таблицы держит драйвер,
+// потому что DDL зависит от диалекта; запрос к таблице одинаков для sqlite,
+// MySQL и PostgreSQL и живёт в internal/tenant.
 func TestTenantSourceResolvesRowInsertedBySQL(t *testing.T) {
 	db := openTenantDB(t)
 
@@ -66,9 +66,9 @@ func TestEnsureTenantSchemaIsIdempotent(t *testing.T) {
 	assert.Equalf(t, 1, count, "повторное применение схемы не должно трогать строки")
 }
 
-// Источник обязан отвечать явной ошибкой, а не пустым списком: пустота
-// означала бы «арендаторов нет», и при source = "both" реестр молча остался бы
-// без порталов таблицы (NFR-13).
+// Источник отвечает явной ошибкой, а не пустым списком: пустота означала бы
+// «арендаторов нет», и при tenants.source = "both" реестр молча остался бы без
+// порталов таблицы (NFR-13).
 func TestTenantSourceFailsLoudlyWithoutTable(t *testing.T) {
 	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "empty.db"), Pool{})
 	require.NoErrorf(t, err, "пустая база открывается")
@@ -112,8 +112,8 @@ var legacyTenantSchema = []string{
 }
 
 // Таблицу, заведённую сборкой до 1.0.0, схема не дополняет: версия та же, и
-// миграции нет (ADR-0034). Чтение — явный отказ с причиной и выходом и на
-// запуске, и в inspect, а не «no such column» драйвера.
+// миграции нет (ADR-0034). Чтение даёт явный отказ с причиной и выходом и на
+// запуске, и в inspect вместо «no such column» драйвера.
 func TestTenantTableOfOlderBuildIsRefusedExplicitly(t *testing.T) {
 	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "tenants.db"), Pool{})
 	require.NoErrorf(t, err, "база открывается")
