@@ -13,16 +13,15 @@ import (
 )
 
 // cmdReload — FR-57: команда ExecReload юнита, то есть systemctl reload.
-// Окружение работающего serve снаружи не меняется, а systemd запускает
-// ExecReload со свежим: заново прочитанным EnvironmentFile, после
-// daemon-reload — и с Environment= дроп-инов. Поэтому подкоманда:
+// Окружение работающего serve снаружи не меняется, а ExecReload systemd
+// запускает со свежим (ADR-0070), поэтому подкоманда:
 //
 //  1. проверяет весь набор файлов со своим окружением, как config; отказ —
 //     ненулевой код без сигнала: systemctl reload показывает ошибку, а
-//     процесс работает с прежней конфигурацией;
+//     процесс работает с действующей конфигурацией;
 //  2. оставляет снимок своих переменных BSPUSH_ в
-//     $RUNTIME_DIRECTORY/reload.json;
-//  3. шлёт SIGHUP процессу $MAINPID — сама, без /bin/kill и оболочки.
+//     $RUNTIME_DIRECTORY/reload.json (app.HandOff);
+//  3. шлёт SIGHUP процессу $MAINPID сама, без /bin/kill и оболочки.
 //
 // Итог перечитывания пишет в журнал уже serve: подкоманда возвращается
 // раньше, чем процесс применит набор.
@@ -74,9 +73,9 @@ func mainPID() (int, error) {
 }
 
 // runtimeDir — каталог передачи окружения: RUNTIME_DIRECTORY юнита. Каталогов
-// RuntimeDirectory= в юните может быть несколько — systemd перечисляет их через
-// «:», — и передача идёт через первый; serve и reload читают одну переменную и
-// выбирают одинаково.
+// RuntimeDirectory= в юните может быть несколько, systemd перечисляет их через
+// «:»; передача идёт через первый, и serve с reload выбирают его одинаково,
+// читая одну переменную.
 func runtimeDir() string {
 	dir, _, _ := strings.Cut(os.Getenv("RUNTIME_DIRECTORY"), ":")
 	return dir

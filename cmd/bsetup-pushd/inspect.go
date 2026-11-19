@@ -10,9 +10,9 @@ import (
 )
 
 // cmdInspect — FR-50: показать состояние установки по её же конфигурации.
-// Читает теми же портами, что и рантайм (ADR-0029), сервером не становится и
-// ничего не изменяет — подкоманд, правящих арендатора или историю, у
-// bsetup-pushd нет вовсе (docs/architecture.md §6).
+// Читает теми же портами, что и рантайм (ADR-0029), слушателей не открывает и
+// ничего не изменяет: подкоманд, правящих арендатора или историю, у
+// bsetup-pushd нет (docs/architecture.md §6).
 func cmdInspect(args []string, stdout, stderr io.Writer) int {
 	o := app.InspectOptions{Out: stdout}
 	cfg, warnings, code, ok := loadConfig(inspectFlags(stderr, &o), args, stdout, stderr)

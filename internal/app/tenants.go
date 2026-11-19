@@ -13,7 +13,8 @@ import (
 )
 
 // tenantsOpReload — имя перезагрузки арендаторов в счётчике отказов драйверов.
-// Портом источник арендаторов не является, но отказывает так же молча (NFR-13).
+// Источник арендаторов не порт, но отказывает так же, и молчать об этом нельзя
+// (NFR-13).
 const tenantsOpReload = "reload"
 
 // loadTenants собирает реестр арендаторов и загружает его до открытия портов:
@@ -22,10 +23,9 @@ const tenantsOpReload = "reload"
 // Недоступная база арендаторов — тоже отказ при старте: процесс, не знающий
 // половины порталов, отвечал бы им 4036 без объяснений.
 //
-// logger — логгер вызывающего: в него пишут источник из таблицы
-// (предупреждения о ключах), реестр (достижимость арендаторов, FR-64) и закрыватель
-// базы, поэтому ему самому логгер не нужен; `inspect` и `serve` передают
-// каждый свой.
+// logger — логгер вызывающего, inspect и serve передают каждый свой: в него
+// пишут источник из таблицы (предупреждения о ключах), реестр (достижимость
+// арендаторов, FR-64) и закрытие базы.
 func loadTenants(ctx context.Context, cfg config.Config, access dbAccess, logger *slog.Logger) (tenantSet, error) {
 	set := tenantSet{close: func() {}}
 	var sources []tenant.Source
@@ -82,8 +82,8 @@ const (
 // openTenantDB открывает базу арендаторов и приводит таблицу к схеме — или, на
 // чтение, только сверяет её версию. Путь к файлу обслуживает драйвер sqlite,
 // сетевые адреса — sqldb: DDL диалектно зависим и принадлежит драйверу, а
-// запрос к таблице у всех общий (docs/configuration.md §5). В logger пишется
-// копия файла SQLite перед миграцией схемы (ADR-0072).
+// запрос к таблице у всех общий (docs/configuration.md §5). Запись о копии
+// файла SQLite перед миграцией схемы (ADR-0072) идёт в logger.
 func openTenantDB(ctx context.Context, dsn string, access dbAccess, logger *slog.Logger) (*sql.DB, error) {
 	if sqldb.Dialect(dsn) == sqldb.DriverSQLite {
 		open := sqlite.Open
