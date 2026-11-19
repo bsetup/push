@@ -50,8 +50,8 @@ func unitEnvironment(t *testing.T, pid string) string {
 }
 
 // Битый набор файлов reload отвергает до сигнала: systemctl reload
-// показывает ошибку, а serve продолжает работать с прежней конфигурацией и
-// ничего не узнаёт.
+// показывает ошибку, а serve продолжает работать с действующей конфигурацией
+// и ничего не узнаёт.
 func TestReloadCommandRefusesBrokenConfigWithoutSignalling(t *testing.T) {
 	dir := unitEnvironment(t, "4242")
 	path := writeConfig(t, "[[tenant]\nid = \"default\"\n")
@@ -116,7 +116,7 @@ func TestReloadCommandRefusesBadUnitEnvironmentWithoutSignalling(t *testing.T) {
 	}
 }
 
-// Сигнал не дошёл — процесса MAINPID уже нет, — и снимок не остаётся: его
+// Если сигнал не дошёл (процесса MAINPID уже нет), снимок не остаётся: его
 // подхватил бы следующий SIGHUP, посланный не подкомандой reload.
 func TestReloadCommandRemovesHandoffWhenSignalFails(t *testing.T) {
 	dir := unitEnvironment(t, "4242")
@@ -133,10 +133,10 @@ func TestReloadCommandRemovesHandoffWhenSignalFails(t *testing.T) {
 	assert.Emptyf(t, entries, "после недошедшего сигнала в каталоге передачи ничего нет: %v", entries)
 }
 
-// Снимок окружения — переменные BSPUSH_ и только они — ложится в
-// reload.json с правами 0600 (в нём ключи арендаторов) атомарно: прежний файл
-// заменён целиком, временного рядом не осталось. Сигнал — SIGHUP процессу
-// MAINPID.
+// Снимок окружения (переменные BSPUSH_ и только они) ложится в reload.json с
+// правами 0600, потому что в нём ключи арендаторов. Запись атомарна: старый
+// файл заменён целиком, временного рядом не осталось. Сигнал — SIGHUP
+// процессу MAINPID.
 func TestReloadCommandWritesPrivateHandoffAtomically(t *testing.T) {
 	dir := unitEnvironment(t, "4242")
 	require.NoErrorf(t, os.WriteFile(filepath.Join(dir, "reload.json"), []byte(`{"BSPUSH_OLD":"x"}`), 0o600),
@@ -165,8 +165,9 @@ func TestReloadCommandWritesPrivateHandoffAtomically(t *testing.T) {
 }
 
 // systemctl reload под настоящим сигналом: serve запущен с одним ключом
-// арендатора, reload со свежим окружением передаёт ему другой — и подписка,
+// арендатора, reload со свежим окружением передаёт другой, и подписка,
 // подписанная новым ключом, принимается работающим процессом без перезапуска.
+// Журнал serve и вывод reload нового ключа не содержат (NFR-22).
 func TestReloadCommandHandsNewTenantKeyToRunningServe(t *testing.T) {
 	runtime := unitEnvironment(t, "")
 	root := writeTree(t, "config.toml", reloadServeMain, "tenants.d/default.toml", "[[tenant]]\nid = \"default\"\n")
@@ -218,7 +219,7 @@ func metricsBody(address string) string {
 
 // Битую пару TLS reload отвергает до сигнала, как config: хук certbot видит
 // отказ кодом systemctl reload, а работающий процесс сигнала не получает и
-// продолжает с прежней парой (ADR-0077).
+// продолжает с действующей парой (ADR-0077).
 func TestReloadCommandRefusesBrokenPairWithoutSignalling(t *testing.T) {
 	dir := unitEnvironment(t, "4242")
 	cert, key := tlsFiles(t)

@@ -14,19 +14,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Подкоманда config зовётся из ExecStartPre юнита, и всё, что она печатает, —
-// в обоих потоках, — systemd уносит в journald на каждом старте. Ни одна форма
-// строки подключения из internal/config/testdata/hostile/dsn.txt не выходит
-// оттуда с паролем ни на одном из трёх путей, где config её показывает: адрес
-// Store, адрес присутствия в отказе валидатора и адрес базы арендаторов
-// (NFR-22).
+// Подкоманда config зовётся из ExecStartPre юнита, и всё напечатанное в обоих
+// потоках systemd уносит в journald на каждом старте. Ни одна форма строки
+// подключения из internal/config/testdata/hostile/dsn.txt не выходит оттуда с
+// паролем ни на одном из трёх путей, где config её показывает: адрес Store,
+// адрес присутствия в отказе валидатора и адрес базы арендаторов (NFR-22).
 func TestConfigPrintsNoPasswordOfAuditForms(t *testing.T) {
 	for i, f := range auditDSN(t) {
 		cases := map[string]string{
 			"store": oneTenant + "[store]\ndriver = \"" + f.driver + "\"\n",
 			// Режим cluster не принимает присутствие на файле SQLite и
-			// называет в отказе сам адрес — а форма ключ=значение и есть для
-			// валидатора «не сетевой адрес».
+			// называет в отказе сам адрес; форму ключ=значение валидатор тоже
+			// считает файлом SQLite (config.SQLDialect).
 			"presence": "[server]\nmode = \"cluster\"\n" + oneTenant + "[store]\ndriver = \"redis\"\n" +
 				"dsn = \"redis://127.0.0.1:1/0\"\n[bus]\ndsn = \"redis://127.0.0.1:1/0\"\n[presence]\ndriver = \"sql\"\n",
 			"арендаторы": "[store]\ndsn = \"/tmp/s.db\"\n[tenants]\nsource = \"sql\"\n",
@@ -74,10 +73,9 @@ func auditDSN(t *testing.T) []auditForm {
 	return out
 }
 
-// inspect печатает отказ драйвера в stderr — оператор зовёт его на живой
-// установке, и вывод уходит в терминал и в историю оболочки. Ни одна форма
-// строки подключения из набора враждебных строк не выходит оттуда с паролем
-// (NFR-22).
+// inspect печатает отказ драйвера в stderr, а оператор зовёт его на живой
+// установке. Ни одна форма строки подключения из набора враждебных строк не
+// выходит оттуда с паролем (NFR-22).
 func TestInspectPrintsNoPasswordOfAuditForms(t *testing.T) {
 	isolateEnvironment(t)
 	for _, f := range auditDSN(t) {
@@ -97,12 +95,12 @@ func TestInspectPrintsNoPasswordOfAuditForms(t *testing.T) {
 	}
 }
 
-// serve пишет отказ драйвера в журнал — в journald на каждом старте юнита.
-// Строка PostgreSQL с «@» в учётных данных доходила туда хвостом пароля:
-// pgx режет учётные данные по первому «@», и хвост становился именем хоста
-// в отказе подключения. Тот же вид строки у
-// mysql:// и redis:// утечки не давал — их разборщики режут по последнему
-// «@», — и проверяется рядом.
+// serve пишет отказ драйвера в журнал, то есть в journald на каждом старте
+// юнита. Тест проверяет, что хвост пароля из строки с «@» туда не попадает:
+// pgx режет учётные данные PostgreSQL по первому «@», и хвост оказался бы
+// именем хоста в отказе подключения. Строки того же вида у mysql:// и redis://
+// хвоста не дают, потому что их разборщики режут по последнему «@»; они
+// проверяются рядом.
 func TestServePrintsNoPasswordTailOfDSNWithAtInPassword(t *testing.T) {
 	isolateEnvironment(t)
 	for _, f := range auditDSN(t) {

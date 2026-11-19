@@ -23,7 +23,8 @@ import (
 // TestHelperServe.
 
 // helperConfigVar — переменная, по которой тестовый бинарь становится serve.
-// Не BSPUSH_: такую serve счёл бы опечаткой в ключе конфигурации.
+// Имя без префикса BSPUSH_: переменную с ним serve счёл бы опечаткой в ключе
+// конфигурации.
 const helperConfigVar = "PUSHD_TEST_HELPER_SERVE_CONFIG"
 
 // TestHelperServe — не тест, а процесс serve для тестов сигналов: без
@@ -45,7 +46,7 @@ type serveProcess struct {
 }
 
 // signalConfig — serve с долгой остановкой: подписчик держит паузу
-// shutdown_delay, и без второго сигнала процесс жил бы ещё полминуты.
+// shutdown_delay (30s), и без второго сигнала остановка заняла бы её целиком.
 const signalConfig = `
 [server]
 mode = "standalone"
@@ -75,8 +76,9 @@ func startServe(t *testing.T, path string, env ...string) *serveProcess {
 	p := &serveProcess{cmd: cmd, out: &syncBuffer{}, exited: make(chan struct{})}
 	cmd.Stdout, cmd.Stderr = p.out, p.out
 	// Игнорируемый сигнал переживает exec: serve, запущенный тестом в этом же
-	// процессе, оставляет SIGHUP игнорируемым (signal.Ignore на выходе), и
-	// процесс-потомок стартовал бы с ним — проверка «SIGHUP не убил процесс»
+	// процессе, оставляет SIGHUP игнорируемым (signal.Ignore в cmdServe;
+	// причина — у app.catchHangups), и процесс-потомок стартовал бы с ним:
+	// проверка «SIGHUP не убил процесс»
 	// ничего бы не доказывала. Перехваченный родителем сигнал fork
 	// возвращает потомку к действию по умолчанию (signal.Reset игнорирования
 	// не снимает).
@@ -119,15 +121,15 @@ func (p *serveProcess) done() bool {
 	}
 }
 
-// record — строковое значение атрибута key в первой записи журнала с данным
-// msg.
+// record — строковое значение атрибута key в первой записи журнала с
+// сообщением msg.
 func (p *serveProcess) record(t *testing.T, msg, key string) string {
 	t.Helper()
 	value, _ := p.field(t, msg, key).(string)
 	return value
 }
 
-// field — значение атрибута key в первой записи журнала с данным msg.
+// field — значение атрибута key в первой записи журнала с сообщением msg.
 func (p *serveProcess) field(t *testing.T, msg, key string) any {
 	t.Helper()
 	for _, line := range strings.Split(p.out.String(), "\n") {
@@ -145,9 +147,9 @@ func (p *serveProcess) signal(t *testing.T, sig syscall.Signal) {
 	require.NoErrorf(t, p.cmd.Process.Signal(sig), "отправка сигнала %s", sig)
 }
 
-// beginShutdownWithSubscriber паркует опрос — подписчика, ради которого
-// остановка держит паузу shutdown_delay, — шлёт SIGTERM и ждёт, пока
-// подписчик получит SERVER_RESTART: остановка начата и стоит в паузе.
+// beginShutdownWithSubscriber паркует long-polling-подписчика, ради которого
+// остановка держит паузу shutdown_delay, шлёт SIGTERM и ждёт, пока подписчик
+// получит SERVER_RESTART: остановка начата и стоит в паузе.
 func (p *serveProcess) beginShutdownWithSubscriber(t *testing.T) {
 	t.Helper()
 	address := p.record(t, "слушатель поднят", "address")
@@ -190,8 +192,8 @@ func (p *serveProcess) waitExit(t *testing.T, limit time.Duration, what string) 
 
 // Второй SIGTERM во время остановки завершает процесс сразу: оператор, которому
 // не хочется ждать shutdown_delay + shutdown_timeout, не обязан звать SIGKILL.
-// Перехват сигнала не держится до конца Run: иначе второй SIGTERM
-// поглощался бы.
+// Перехват сигнала не держится до конца Run: иначе второй SIGTERM поглощался
+// бы (ADR-0042).
 func TestSecondSigtermEndsShutdown(t *testing.T) {
 	p := startServe(t, writeConfig(t, signalConfig))
 	p.beginShutdownWithSubscriber(t)
@@ -207,9 +209,9 @@ func TestSecondSigtermEndsShutdown(t *testing.T) {
 		"процесс завершён действием SIGTERM по умолчанию, статус: %v", status)
 }
 
-// SIGHUP во время мягкой остановки — настоящим сигналом, а не каналом теста —
-// конфигурацию не перечитывает и процесс не убивает: перехват держится до
-// конца остановки, сигнал оставляет запись, а остановка доходит до кода 0.
+// Настоящий SIGHUP во время мягкой остановки конфигурацию не перечитывает и
+// процесс не убивает: перехват держится до конца остановки (ADR-0070 п. 9, см.
+// app.catchHangups), сигнал оставляет запись, а остановка доходит до кода 0.
 func TestSighupDuringShutdownKeepsShutdownGoing(t *testing.T) {
 	p := startServe(t, writeConfig(t, strings.Replace(signalConfig, `shutdown_delay = "30s"`,
 		`shutdown_delay = "2s"`, 1)))
@@ -247,10 +249,11 @@ format = "json"
 address = "127.0.0.1:0"
 `
 
-// SIGHUP — kill -HUP — перечитывает файлы конфигурации работающим процессом и
-// применяет арендаторов (FR-57): новый файл tenants.d действует, процесс
+// kill -HUP заставляет работающий процесс перечитать файлы конфигурации и
+// применить арендаторов (FR-57): новый файл tenants.d действует, процесс
 // продолжает работать, а штатный SIGTERM после этого завершает его кодом 0.
-// Без перехвата действие SIGHUP по умолчанию — смерть без мягкой остановки.
+// Действие SIGHUP по умолчанию — смерть без мягкой остановки
+// (app.catchHangups).
 func TestSighupReloadsTenantsInServe(t *testing.T) {
 	// Способ защиты публикации — у обоих: второй портал без него — отказ
 	// перечитывания (FR-62).
@@ -263,9 +266,9 @@ func TestSighupReloadsTenantsInServe(t *testing.T) {
 
 	p.signal(t, syscall.SIGHUP)
 
-	// Смерть процесса проверяется первой: без перехвата SIGHUP убивает его
-	// раньше, чем тот успел бы что-то записать, и отказ обязан называть
-	// причину, а не «нет записи».
+	// Смерть процесса проверяется первой: без перехвата SIGHUP убивает его до
+	// записи в журнал, и тогда отказ называет причину смерти, а не «нет
+	// записи».
 	p.eventually(t, func() bool {
 		return p.done() || strings.Contains(p.out.String(), "конфигурация перечитана")
 	},
@@ -280,9 +283,9 @@ func TestSighupReloadsTenantsInServe(t *testing.T) {
 	assert.NoErrorf(t, p.err, "штатная остановка после SIGHUP — код 0, вывод: %s", p.out.String())
 }
 
-// kill -HUP serve перечитывает пару TLS отдельно от арендаторов (FR-63,
-// ADR-0077): битая пара — свой отказ, а арендатор нового файла применяется.
-// Перечитывание, проверяющее пару вместе с набором, отвергло бы его целиком.
+// SIGHUP перечитывает пару TLS отдельно от арендаторов (FR-63, ADR-0077):
+// битая пара даёт свою запись об отказе, а арендатор нового файла применяется.
+// Загрузчик, проверяющий пару вместе с набором, отверг бы весь набор.
 func TestSighupInServeKeepsBrokenPairAndAppliesTenants(t *testing.T) {
 	cert, key := tlsFiles(t)
 	main := strings.Replace(reloadServeMain, "routes = [\"sub\"]\n",

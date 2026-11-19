@@ -14,8 +14,8 @@ import (
 )
 
 // NFR-30: подкоманда version печатает версию сборки. Подстановку значения из
-// -ldflags проверяет прогон собранного бинаря — внутри
-// go test версия всегда фолбэк "dev".
+// -ldflags проверяет прогон собранного бинаря (scripts/release.sh,
+// test/acceptance/image.sh): внутри go test версия — запасное значение "dev".
 func TestVersionPrintsBuildVersion(t *testing.T) {
 	var out, errOut bytes.Buffer
 
@@ -25,9 +25,9 @@ func TestVersionPrintsBuildVersion(t *testing.T) {
 	assert.Equalf(t, version.String()+"\n", out.String(), "version обязан печатать ровно версию сборки")
 }
 
-// config на всех трёх поставляемых пресетах завершается без
-// ошибок и печатает выбранный пресет. Шаблоны без ключа проверяются с
-// BSPUSH_TENANT_DEFAULT_KEY — без него они намеренно не проходят (ADR-0006).
+// config на поставляемых standalone.toml и dev.toml завершается без ошибок и
+// печатает режим standalone. Шаблон без ключа проверяется с
+// BSPUSH_TENANT_DEFAULT_KEY: без него он не проходит (ADR-0006).
 func TestShippedConfigsPassConfigSubcommand(t *testing.T) {
 	cases := []struct {
 		file     string
@@ -59,8 +59,8 @@ func TestShippedConfigsPassConfigSubcommand(t *testing.T) {
 	}
 }
 
-// config печатает итоговый набор драйверов — то, что фактически разрешилось
-// из четырёх слоёв приоритета, а не то, что записано в файле (FR-49).
+// config на configs/dev.toml печатает итоговые драйверы store, bus и presence
+// (FR-49).
 func TestConfigPrintsResolvedDrivers(t *testing.T) {
 	var out, errOut bytes.Buffer
 
@@ -72,8 +72,8 @@ func TestConfigPrintsResolvedDrivers(t *testing.T) {
 	assert.Containsf(t, out.String(), "presence: memory", "итоговый драйвер presence, вывод: %q", out.String())
 }
 
-// mode = "cluster" со store.driver = "sqlite" отклоняется с
-// понятной ошибкой — история осталась бы локальной у каждого узла.
+// mode = "cluster" со store.driver = "sqlite" отклоняется, потому что история
+// осталась бы локальной у каждого процесса; ошибка называет режим и драйвер.
 func TestClusterWithSqliteStoreIsRejected(t *testing.T) {
 	path := writeConfig(t, `
 [server]
@@ -205,9 +205,9 @@ func TestHelpExitsZero(t *testing.T) {
 	}
 }
 
-// Лишний позиционный аргумент — опечатка, а не то, что можно молча
-// пропустить: «config -config a.toml b.toml» иначе проверял бы только первый
-// файл. Отказ — кодом 2, как у неизвестной подкоманды и флага.
+// Лишний позиционный аргумент — опечатка: «config -config a.toml b.toml» при
+// молчаливом пропуске проверял бы только первый файл. Отказ — кодом 2, как у
+// неизвестной подкоманды и флага.
 func TestExtraArgumentsAreRefused(t *testing.T) {
 	path := writeConfig(t, oneTenant+"[store]\ndriver = \"memory\"\n")
 	// serve с лишним аргументом, проглоченным молча, запустился бы; хранилище

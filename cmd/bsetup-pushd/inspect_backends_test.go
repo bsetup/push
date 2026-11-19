@@ -26,14 +26,8 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// На живых драйверах один и тот же вопрос об одном и том же
-// состоянии даёт один и тот же ответ на sqlite, redis, MySQL и PostgreSQL
-// (FR-50). Эталон — файловая пара драйверов, с ним и сравниваются остальные.
-//
-// Данные разведены по случайному каналу на каждый прогон: инстанс СУБД у
-// прогона один, пакеты тестов Go идут параллельно, а ключа под префикс в
-// конфигурации нет.
-
+// liveDrivers — пара драйверов хранилища и присутствия; env называет
+// переменную со строкой подключения живого сервера.
 type liveDrivers struct {
 	name           string
 	env            string
@@ -41,6 +35,13 @@ type liveDrivers struct {
 	presenceDriver string
 }
 
+// На sqlite, redis, MySQL и PostgreSQL один и тот же вопрос об одном и том же
+// состоянии даёт один и тот же ответ inspect (FR-50). Эталон — файловая пара
+// драйверов sqlite, с ним сравниваются остальные.
+//
+// Данные разведены по случайному каналу на каждый прогон: сервер СУБД у
+// прогона один, пакеты тестов Go идут параллельно, а префикса ключей в
+// конфигурации нет.
 func TestInspectAnswersIdenticallyOnLiveDrivers(t *testing.T) {
 	priv := randomChannelID(t)
 	body := `{"module_id":"pull","command":"одно и то же"}`
@@ -71,7 +72,7 @@ func TestInspectAnswersIdenticallyOnLiveDrivers(t *testing.T) {
 	}
 }
 
-// inspectLive наполняет хранилище и реестр присутствия названного драйвера и
+// inspectLive наполняет хранилище и присутствие названных драйверов и
 // возвращает вывод inspect по этому состоянию.
 func inspectLive(t *testing.T, d liveDrivers, storeDSN, presenceDSN, priv, body string) string {
 	t.Helper()
@@ -145,7 +146,7 @@ func seedLiveStore(t *testing.T, driver, dsn string, rcpt []channel.Ref, body st
 	require.NoErrorf(t, err, "запись сообщения на %s", driver)
 }
 
-// presenceWriter — реестр присутствия глазами наполнения.
+// presenceWriter — присутствие глазами наполнения.
 type presenceWriter interface {
 	Touch(ctx context.Context, tenant string, rcpt []channel.Ref) error
 	Close() error
@@ -184,9 +185,9 @@ func randomChannelID(t *testing.T) string {
 	return hex.EncodeToString(raw[:])
 }
 
-// FR-50: список живых процессов читается с локальной машины и на живом
-// драйвере. Сравнивать его пословно с эталоном нельзя — реестр общий, и в нём
-// видны процессы соседних тестов, — поэтому проверяется форма раздела.
+// FR-50: inspect -processes на живом Redis печатает раздел процессов.
+// Сравнивать его пословно с эталоном нельзя: реестр процессов общий, и в нём
+// видны процессы соседних тестов. Поэтому тест проверяет наличие раздела.
 func TestInspectListsProcessesOnLivePresence(t *testing.T) {
 	dsn := os.Getenv("TEST_REDIS_DSN")
 	if dsn == "" {
