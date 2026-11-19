@@ -1,8 +1,8 @@
 package config
 
 // Допустимые значения перечислимых ключей. Это единственный источник правды по
-// именам драйверов: таблица фабрик в internal/app обязана иметь ровно эти
-// ключи, и совпадение проверяется отдельным тестом (NFR-09).
+// именам драйверов: таблица фабрик в internal/app обязана иметь те же ключи;
+// совпадение проверяет app.TestFactoryTablesMatchConfigDriverNames (NFR-09).
 
 const (
 	ModeStandalone = "standalone"
@@ -61,9 +61,8 @@ var driversRequiringDSN = map[string]map[string]bool{
 	"presence": {DriverRedis: true, DriverSQL: true},
 }
 
-// modePresets — умолчания драйверов по режиму (слой 2 приоритета,
-// docs/configuration.md §6). Применяются только к тем трём ключам, которые не
-// заданы в файле явно.
+// modePresets — умолчания драйверов по режиму (порядок слоёв — в Parse);
+// подставляет их applyModePreset.
 var modePresets = map[string]struct{ Store, Bus, Presence string }{
 	ModeStandalone: {Store: DriverSQLite, Bus: DriverLocal, Presence: DriverMemory},
 	ModeSingle:     {Store: DriverSQLite, Bus: DriverRedis, Presence: DriverRedis},
@@ -81,5 +80,5 @@ func oneOf(v string, allowed []string) bool {
 
 // cloudPaths — пути маршрутов по умолчанию облачного режима (ADR-0076):
 // портал склеивает адреса строкой от корня — https://<shared_server_address>/pub/.
-// Подставляются, как пресет режима, только ключам, не заданным явно.
+// Подставляет их applyCloudPaths.
 var cloudPaths = Paths{Sub: "/sub/", SubWS: "/subws/", Pub: "/pub/", Rest: "/rest/"}
