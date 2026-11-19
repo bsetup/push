@@ -985,9 +985,9 @@ nginx перед процессом (раздел 1.1).
 
 Память — парой, как и у юнита (§2.3): `--memory` и `GOMEMLIMIT` около 90 % от него; `GOMEMLIMIT` без
 предела контейнера только гоняет сборщик мусора. Остановка — `SIGTERM` (`STOPSIGNAL` образа) и до
-`shutdown_delay` + `shutdown_timeout`, поэтому `--stop-timeout 45` (или `docker stop -t 45`,
-`stop_grace_period: 45s` в compose): по умолчанию Docker ждёт 10 секунд и добивает процесс
-`SIGKILL` посреди рассылки `SERVER_RESTART`.
+`shutdown_delay` + `shutdown_timeout` плюс три последних шага по 250 мс, поэтому `--stop-timeout 45`
+(или `docker stop -t 45`, `stop_grace_period: 45s` в compose): по умолчанию Docker ждёт 10 секунд и
+добивает процесс `SIGKILL` посреди рассылки `SERVER_RESTART`.
 
 **Перечитывание.** `docker kill -s HUP bsetup-pushd` перечитывает файлы конфигурации и ключи
 `key_file` и применяет арендаторов без перезапуска контейнера (§7). Переменные окружения сигнал не
@@ -1803,8 +1803,8 @@ bitrix-env с upstream'ами на её hostname, затем клиенты pull
   `systemctl daemon-reload`; голый `kill -HUP` перечитывает файлы с окружением, с которым процесс
   запущен или которое передал последний применённый `reload`.
 - **Остановка не мгновенна.** Мягкая остановка укладывается в `shutdown_delay` + `shutdown_timeout`
-  (35 с по умолчанию); у юнита `TimeoutStopSec=45`, в Docker — `--stop-timeout 45` или
-  `stop_grace_period: 45s` (§2.3, §3.2).
+  (35 с по умолчанию) плюс три последних шага по 250 мс; у юнита `TimeoutStopSec=45`, в Docker —
+  `--stop-timeout 45` или `stop_grace_period: 45s` (§2.3, §3.2).
 - **После перезапуска nginx ещё до 10 с отвечает `502`.** Upstream, отказавший в соединении, пока
   процесс стоял, воркер nginx не трогает `fail_timeout` — у upstream'ов роли bitrix-env это умолчание
   nginx, 10 с при `max_fails=1`, — а `zone` у них нет, и состояние у каждого воркера своё: один уже

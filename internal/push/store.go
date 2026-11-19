@@ -1,8 +1,9 @@
 // Package push — ядро push-сервера: публикация, подписка, модель доверия и
-// лимиты. Здесь же объявлены консьюмерские интерфейсы портов: драйверы живут в
-// internal/backend/* и об этом пакете не знают, а удовлетворяют интерфейсам
-// структурно (docs/architecture.md §3, NFR-08): Store — здесь, Bus и
-// Presence — в bus.go и presence.go.
+// лимиты. Здесь же объявлены консьюмерские интерфейсы портов: Store — здесь,
+// Bus и Presence — в bus.go и presence.go. Драйверы internal/backend/*
+// удовлетворяют им структурно и импортируют этот пакет только ради типов
+// данных (Draft, Envelope, ProcessStats) и sentinel-ошибок (ErrUncertain):
+// логики ядра они не знают (docs/architecture.md §3, NFR-08).
 package push
 
 import (
