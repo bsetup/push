@@ -14,7 +14,7 @@ import (
 )
 
 // Эталон снят с живого стенда (docs/compatibility.md §6.2): публикация
-// {"module_id":"im",…} с message-expiry: 3600 даёт подписчику ровно эту строку.
+// {"module_id":"im",…} с message-expiry: 3600 даёт подписчику эту строку.
 // Момент отдачи — 1785874990039 мс: время даёт поле time, последние три цифры
 // миллисекунд — поле tag.
 const (
@@ -28,9 +28,8 @@ func fixedClock(ms int64) func() time.Time {
 	return func() time.Time { return time.UnixMilli(ms) }
 }
 
-// steppingClock отдаёт каждый следующий вызов на шаг позже: оригинал читает
-// часы внутри цикла, на каждое сообщение отдельно, — кодек обязан вести себя
-// так же, иначе tag и time у пачки сообщений склеятся в одно значение.
+// steppingClock отдаёт каждый следующий вызов на шаг позже: по нему видно,
+// что кодек читает часы на каждое сообщение, как оригинал (LegacyEncoder.Now).
 func steppingClock(startMS, stepMS int64) func() time.Time {
 	calls := int64(0)
 	return func() time.Time {
@@ -60,11 +59,11 @@ func TestEncodeLegacyMatchesStandCaptureByteForByte(t *testing.T) {
 	assert.Truef(t, strings.HasSuffix(got, "#!NGINXNME!#"), "кадр заканчивается закрывающим маркером")
 }
 
-// Те же утверждения, что проверяет smoke.py стенда оригинала (шаг 5 скрипта,
-// 22/22 на живом эталоне), но на нашем кодировщике: обрамление, внутренность
-// как валидный JSON, набор полей, mid из 26 десятичных цифр, channel — литерал
-// «-». Это приёмочная проверка стенда, снятая с оригинала и направленная на
-// порт (docs/compatibility.md §11).
+// Те же утверждения, что проверяет smoke.py стенда оригинала (шаг 5 скрипта),
+// но на нашем кодировщике: обрамление, внутренность как валидный JSON, набор
+// полей, mid из 26 десятичных цифр, channel — литерал «-». Это приёмочная
+// проверка стенда, снятая с оригинала и направленная на порт
+// (docs/compatibility.md §11).
 func TestEncodeLegacySatisfiesSmokeScriptAssertions(t *testing.T) {
 	enc := LegacyEncoder{Now: fixedClock(labDelivery)}
 
@@ -120,8 +119,8 @@ func TestEncodeLegacyOfNothingIsEmpty(t *testing.T) {
 
 // FR-23, ADR-0017: text подставляется сырым. Экранирование превратило бы
 // подготовленный вызывающей стороной JSON в строку с JSON внутри и сломало бы
-// клиента, который ожидает значение, а не строку. Замены ADR-0062 — маркер,
-// перевод строки, U+2028/U+2029 — проверяет legacy_escape_test.go; прочее
+// клиента, который ожидает значение, а не строку. Замены ADR-0062 (маркер,
+// перевод строки, U+2028/U+2029) проверяет legacy_escape_test.go; прочее
 // тело, в том числе решётка и тире не у маркера, не меняется ни на байт.
 func TestEncodeLegacyInsertsBodyRaw(t *testing.T) {
 	id, err := ParseMessageID(labMID)
@@ -153,9 +152,9 @@ func TestEncodeLegacyInsertsBodyRaw(t *testing.T) {
 	}
 }
 
-// FR-23: тело, не разбираемое как JSON, доставляется всё равно. Проверка тела
-// — с записью в журнал — делается при публикации, один раз на сообщение, а не
-// кодировщиком на каждого подписчика: кодировщик тело не разбирает.
+// FR-23: тело, не разбираемое как JSON, доставляется всё равно: кодировщик
+// тело не разбирает, проверка с записью в журнал делается при публикации
+// (ValidLegacyBody).
 func TestEncodeLegacyDeliversBodyThatIsNotJSON(t *testing.T) {
 	id, err := ParseMessageID(labMID)
 	require.NoError(t, err)
@@ -218,11 +217,8 @@ func TestEncodeLegacyTagAndTimeComeFromDeliveryMoment(t *testing.T) {
 	})
 }
 
-// Докачка — кадр из сотни сообщений на каждого переподключившегося клиента,
-// и волна в десять тысяч переподключений после перезапуска кодирует их
-// одновременно (стенд Linux-замеров, make bench/linux). Кадр обязан собираться одним
-// выделением памяти точного размера: рост среза удвоением и копии string ↔
-// []byte утраивали память волны.
+// Поток докачки из сотни сообщений собирается одним выделением памяти точного
+// размера (почему — EncodeBytes).
 func TestEncodeBytesAllocatesTheStreamOnce(t *testing.T) {
 	msgs := make([]LegacyMessage, 100)
 	for i := range msgs {

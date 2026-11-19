@@ -30,8 +30,8 @@ var protoFiles = map[string]protoreflect.FileDescriptor{
 }
 
 // protoScalarKinds — соответствие скалярных типов схемы и видов поля в
-// дескрипторе. Различие fixed32 и uint32 здесь принципиально: на проводе это
-// разные wire type, и подмена не видна в тесте Go ↔ Go.
+// дескрипторе. Различие fixed32 и uint32 здесь важно: на проводе это разные
+// wire type, и подмена не видна в тесте Go ↔ Go.
 var protoScalarKinds = map[string]protoreflect.Kind{
 	"bool":    protoreflect.BoolKind,
 	"bytes":   protoreflect.BytesKind,
@@ -127,9 +127,8 @@ func assertMessageMatches(t *testing.T, file string, m protoMessage, md protoref
 	}
 }
 
-// Отдельная проверка того самого места, где «очевидная» правка тихо ломает
-// совместимость: created — fixed32 с номером 4, а не uint32
-// (docs/compatibility.md §7.1, api/proto/README.md).
+// created — fixed32 с номером 4, а не uint32: «очевидная» правка на uint32
+// тихо ломает совместимость (docs/compatibility.md §7.1, api/proto/README.md).
 func TestOutgoingMessageCreatedIsFixed32(t *testing.T) {
 	md := (&pb.OutgoingMessage{}).ProtoReflect().Descriptor()
 
@@ -146,9 +145,9 @@ func TestOutgoingMessageCreatedIsFixed32(t *testing.T) {
 		"соседнее поле expiry — обычный uint32: fixed32 у created выбран избирательно, а не по недосмотру")
 }
 
-// Схема — внешний контракт, а не наш файл: она не приводится к стилю. Тест
-// закрепляет то, что отличает её от «причёсанной» версии, — сохранённый
-// php_namespace оригинала и отсутствие package (api/proto/README.md, buf.yaml).
+// Схема — внешний контракт, а не наш файл, и к стилю она не приводится. Тест
+// закрепляет её отличия от «причёсанной» версии: php_namespace оригинала и
+// отсутствие package (api/proto/README.md, buf.yaml).
 func TestProtoSchemaKeepsOriginalShape(t *testing.T) {
 	for file := range protoFiles {
 		t.Run(file, func(t *testing.T) {

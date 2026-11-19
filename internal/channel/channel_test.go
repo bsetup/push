@@ -8,10 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Канал — 16 сырых байт; в URL и логах он живёт как 32 hex-символа строго в
-// нижнем регистре (docs/compatibility.md §3.1). ParseID и Hex обязаны быть
-// взаимно обратными, а всё, что не является 32 hex-символами нижнего
-// регистра, — отвергаться, не нормализуясь.
+// Канал в URL и логах — 32 hex-символа строго в нижнем регистре
+// (docs/compatibility.md §3.1). ParseID и Hex взаимно обратны, а всё прочее
+// ParseID отвергает, не нормализуя.
 func TestParseIDRoundTrip(t *testing.T) {
 	const raw = "53579c023fc34a1fe22cb57a74ef5ae7"
 
@@ -37,9 +36,8 @@ func TestParseIDRejectsMalformed(t *testing.T) {
 	}
 }
 
-// В protobuf канал приходит сырыми байтами, а не hex-записью, и единственная
-// проверка формата у оригинала — «Buffer длиной ровно 16»
-// (docs/compatibility.md §4.2, код 4019).
+// В protobuf канал приходит сырыми байтами, а не hex-записью
+// (docs/compatibility.md §4.2): байты ID.Bytes разбираются в тот же ID.
 func TestIDFromBytes(t *testing.T) {
 	id, err := ParseID("53579c023fc34a1fe22cb57a74ef5ae7")
 	require.NoErrorf(t, err, "образец обязан разбираться")
@@ -62,7 +60,7 @@ func TestIDFromBytesRejectsWrongLength(t *testing.T) {
 // Нулевой идентификатор канала — это «части нет», а не канал из тридцати двух
 // нулей: получатель публикации, адресованный публичным идентификатором,
 // приходит в хранилище как Ref без приватной части (Receiver.isPrivate = false
-// оригинала). Настоящих каналов с нулевым идентификатором не бывает — они
+// оригинала). Настоящих каналов с нулевым идентификатором не бывает: они
 // порождаются как md5.
 func TestIDIsZeroTellsMissingPartFromRealChannel(t *testing.T) {
 	existing, err := ParseID("0123456789abcdef0123456789abcdef")

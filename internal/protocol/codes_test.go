@@ -10,9 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Унаследованный диапазон кодов оригинала. Тест обязан пройти по нему целиком,
-// не выбирая удобные значения: текст и HTTP-статус проверяются для каждого
-// кода 4010–4036.
+// Унаследованный диапазон кодов оригинала. Тесты проходят его целиком, не
+// выбирая удобные значения: текст и HTTP-статус проверяются у каждого кода.
 const (
 	firstInheritedCode = 4010
 	lastInheritedCode  = 4036
@@ -52,7 +51,7 @@ var inheritedCodes = map[Code]string{
 	4036: "Wrong Client Id.",
 }
 
-// Именованные константы обязаны иметь ровно те числа, которые видит клиент:
+// Именованные константы обязаны иметь те числа, которые видит клиент:
 // число уходит и HTTP-статусом, и кодом закрытия WebSocket, и в тело ответа.
 func TestCodeConstantsHaveInheritedNumbers(t *testing.T) {
 	named := map[Code]string{
@@ -194,9 +193,8 @@ func TestCloseCodeRaisesValuesBelowThousand(t *testing.T) {
 	}
 }
 
-// ADR-0011: код отклонения протокола v5 намеренно выбран вне унаследованного
-// диапазона, чтобы не столкнуться с 4023/4027/4028, если Bitrix однажды их
-// займёт.
+// ADR-0011: код отклонения протокола v5 лежит вне унаследованного диапазона и
+// не занимает ни одного номера таблицы оригинала, дыр 4023/4027/4028 тоже.
 func TestProtocolV5CodeIsOutsideInheritedRange(t *testing.T) {
 	assert.Equalf(t, 4001, int(CodeProtocolV5NotSupported), "код отклонения протокола v5 — 4001")
 	assert.Equalf(t, "Protocol v5 is not supported.", CodeProtocolV5NotSupported.Text(),

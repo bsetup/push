@@ -14,8 +14,8 @@ import (
 
 // clientSplitRe — регулярка легаси-кодека pull.js
 // (/#!NGINXNMS!#(.*?)#!NGINXNME!#/gm, connector/src/codec/legacy.js) на RE2.
-// Точка JavaScript не совпадает с терминаторами строки — LF, CR, U+2028 и
-// U+2029, — поэтому здесь она — класс символов без них.
+// Точка JavaScript не совпадает с терминаторами строки (LF, CR, U+2028 и
+// U+2029), поэтому здесь она — класс символов без них.
 var clientSplitRe = regexp.MustCompile(`#!NGINXNMS!#[^\n\r\x{2028}\x{2029}]*?#!NGINXNME!#`)
 
 // clientSplit режет поток так, как его режет браузерный клиент: совпадение
@@ -55,9 +55,9 @@ func clientText(piece string) (any, error) {
 	return decodeJSON(string(frame.Text))
 }
 
-// legacySplitCases — тела, которые регулярка клиента теряла до экранирования,
-// и тела без особых байтов; same — кадр обязан остаться
-// побайтно прежним. Они же — затравки FuzzLegacyFrameSurvivesClientSplit.
+// legacySplitCases — тела, которые без замен регулярка клиента режет или
+// теряет, и тела без особых байтов; same — тело подставляется побайтово. Они
+// же — затравки FuzzLegacyFrameSurvivesClientSplit.
 var legacySplitCases = []struct {
 	name string
 	body string
@@ -72,11 +72,9 @@ var legacySplitCases = []struct {
 	{name: "кириллица, тире и решётка не у маркера", body: `{"text":"тире — и хештег #!NGINX #1"}`, same: true},
 }
 
-// ADR-0062: клиент режет поток регуляркой, а не разбором JSON.
-// Маркер внутри строки тела резал кадр на два, а перевод строки и U+2028/U+2029,
-// через которые точка JavaScript не проходит, прятали кадр от регулярки
-// целиком. Кадр обязан дойти до клиента ровно одним куском, поле text — тем же
-// значением, что тело, а кадр тела без особых байтов — остаться прежним.
+// ADR-0062: кадр с маркером, переводом строки или U+2028/U+2029 в теле
+// регулярка клиента находит одним куском, и поле text в нём — то же значение,
+// что тело. Тело без особых байтов подставляется побайтово.
 func TestLegacyFrameSurvivesClientSplit(t *testing.T) {
 	id, err := ParseMessageID(labMID)
 	require.NoErrorf(t, err, "mid эталона обязан разбираться")
@@ -145,9 +143,9 @@ func TestLegacyEscapesExactBytes(t *testing.T) {
 }
 
 // ADR-0062, «Решение»: тело не JSON (только у доверенного /pub/) замены могут
-// сделать JSON. Сырой LF внутри строки и обратная косая перед маркером или
-// разделителем строк раньше теряли кадр целиком, теперь он доходит — но с
-// изменённым значением. Тест закрепляет это следствие, а не обещание значения.
+// сделать JSON. С сырым LF внутри строки или обратной косой перед маркером
+// либо разделителем строк кадр доходит до клиента с изменённым значением.
+// Тест закрепляет это следствие, а не обещание значения.
 func TestLegacyEscapesMakeSomeBodiesThatAreNotJSONParse(t *testing.T) {
 	id, err := ParseMessageID(labMID)
 	require.NoErrorf(t, err, "mid эталона обязан разбираться")
@@ -192,7 +190,7 @@ func benchBody(b *testing.B, item, sep string) string {
 
 // BenchmarkEncodeBytes — цена кадра с телом в 1 КиБ: без особых байтов (быстрый
 // путь — проверка и одно копирование) и с ними (копирование кусками между
-// заменами). Цифры до и после экранирования — в ADR-0062.
+// заменами). Замеры — в ADR-0062, «Последствия».
 func BenchmarkEncodeBytes(b *testing.B) {
 	id, err := ParseMessageID(labMID)
 	if err != nil {
