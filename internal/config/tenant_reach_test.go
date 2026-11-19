@@ -19,17 +19,17 @@ const (
 )
 
 // defaultWithoutHosts — tenants.d/default.toml, каким его создаёт установка
-// пакета: ключ есть, hosts и client_id нет, — со способом защиты публикации:
-// рядом с соседом он объявляется у каждого (FR-62).
+// пакета: ключ есть, hosts и client_id нет. publish_auth объявлен, потому что
+// рядом с соседом способ объявляется у каждого (FR-62).
 const defaultWithoutHosts = "[[tenant]]\nid = \"default\"\nkey = \"" + key32 + "\"\npublish_auth = \"network\"\n"
 
 // Единственному арендатору реестр отдаёт любой запрос (FR-42), а при соседях
 // браузер находит арендатора только по Host или по префиксу пути /<id>/
 // (FR-41, FR-65): clientId в обычном режиме называет публикацию портала, а не
 // подписку браузера. default без hosts рядом с файлом второго портала
-// получает 4025 на каждую подписку без префикса — и client_id этого не
-// меняет (FR-64). Сосед считается и отключённый — единственного реестр
-// выбирает из всего списка.
+// получает 4025 на каждую подписку без префикса, и client_id этого не меняет
+// (FR-64). Сосед считается и отключённый: единственного реестр выбирает из
+// всего списка.
 func TestTenantWithoutHostsAmongSeveralIsWarned(t *testing.T) {
 	cases := map[string]string{
 		"сосед включён":  portal("portal-b"),
@@ -65,8 +65,8 @@ func TestTenantWithoutHostsAmongSeveralIsWarned(t *testing.T) {
 
 // id не из латинских букв в пути приходит закодированным процентами, и
 // префиксом /<id>/ браузер арендатора не назовёт (ADR-0078): без hosts такой
-// арендатор среди нескольких недостижим для браузера вовсе. С hosts —
-// достижим, предупреждать не о чем.
+// арендатор среди нескольких недостижим для браузера. С hosts он достижим,
+// предупреждать не о чем.
 func TestNonLatinTenantWithoutHostsIsUnreachableForBrowsers(t *testing.T) {
 	cases := map[string]struct {
 		hosts string
@@ -91,11 +91,11 @@ func TestNonLatinTenantWithoutHostsIsUnreachableForBrowsers(t *testing.T) {
 	}
 }
 
-// Рядом с basic-арендаторами network-арендатор — тот, в которого соседние
-// порталы публикуют без пароля: предупреждение называет каждого включённого
-// network-арендатора, по одному на арендатора. Basic-арендатор, отключённый
-// тоже, говорит, что порталы разделены. Одни network или одни basic
-// предупреждения не дают; отключённого network публикация не достигает (4036).
+// Рядом с basic-арендаторами в network-арендатора публикуют соседние порталы
+// без пароля: предупреждение называет каждого включённого network-арендатора,
+// по одному на арендатора. Отключённый basic-арендатор тоже считается: порталы
+// на машине остаются разделены. Одни network или одни basic предупреждения не
+// дают; отключённого network публикация не достигает (4036).
 func TestNetworkTenantAmongBasicIsWarned(t *testing.T) {
 	basicPortal := func(id, secret string) string {
 		return undeclaredPortal(id) + "publish_auth = \"basic\"\npublish_secret = \"" + secret + "\"\n"
@@ -166,7 +166,7 @@ func TestSingleTenantWithoutHostsIsNotWarned(t *testing.T) {
 }
 
 // Предупреждение строится по действующим арендаторам итоговой конфигурации.
-// Отключённый не обслуживается вовсе (4036), и признаки ему не нужны; hosts,
+// Отключённый не обслуживается (4036), и признаки ему не нужны; hosts,
 // заданные окружением, валидатор видит; при tenants.source = "sql" арендаторы
 // основного файла не действуют, и о них сказано другое предупреждение.
 func TestNoHostsWarningFollowsEffectiveTenants(t *testing.T) {

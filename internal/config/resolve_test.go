@@ -8,9 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// FR-49: итоговый набор — это то, откуда процесс будет читать и куда писать.
-// Драйвер, строкой подключения не пользующийся, отдаёт её пустой: адрес,
-// оставшийся в файле от прошлой конфигурации, иначе читался бы как
+// Итоговый набор (FR-49) — то, откуда процесс будет читать и куда писать.
+// Драйвер, не пользующийся строкой подключения, отдаёт её пустой: адрес,
+// оставшийся в файле без драйвера, которому он нужен, иначе читался бы как
 // действующий.
 func TestResolvedSourcesDropUnusedDSN(t *testing.T) {
 	cfg := Config{
@@ -68,10 +68,10 @@ func TestResolvedSourcesKeepOrder(t *testing.T) {
 	assert.Equalf(t, []string{DriverSQLite, DriverLocal, DriverMemory, TenantSourceConfig}, names, "имена источников")
 }
 
-// FR-49: арендатор в выводе config называет итоговый способ защиты
-// публикации — у единственного арендатора без поля это network — и путь
-// файла секрета, но не сам секрет: в типе его нет (NFR-22). В облачном режиме
-// способа у арендатора нет — публикацию проверяет подпись (ADR-0076).
+// Арендатор в выводе config (FR-49) называет итоговый способ защиты
+// публикации (у единственного арендатора без поля это network) и путь файла
+// секрета, но не сам секрет: в типе его нет (NFR-22). В облачном режиме
+// способа у арендатора нет: публикацию проверяет подпись (ADR-0076).
 func TestResolvedTenantsNamePublishAuthWithoutSecret(t *testing.T) {
 	sole := Config{Tenants: Tenants{Source: TenantSourceConfig}, TenantList: []Tenant{{ID: "default", Enabled: true}}}
 	assert.Equalf(t, PublishAuthNetwork, sole.ResolvedTenants()[0].PublishAuth,

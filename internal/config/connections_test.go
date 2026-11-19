@@ -17,9 +17,8 @@ import (
 // значение одно на процесс.
 
 // Без ключей в файле предела нет ни на процесс, ни на адрес: у оригинала его
-// не было, и включение защиты в момент миграции меняло бы принимаемый трафик
-// без решения эксплуатанта — тот же довод, что у ограничителя частоты
-// (ADR-0018).
+// не было, и включение защиты при миграции меняло бы принимаемый трафик без
+// решения эксплуатанта. Тот же довод у ограничителя частоты (ADR-0018).
 func TestConnectionLimitsAreOffByDefault(t *testing.T) {
 	cfg, _, err := Parse([]byte(minimalSrc), noEnv)
 	require.NoErrorf(t, err, "минимальный конфиг обязан разбираться: %v", err)
@@ -47,9 +46,8 @@ func TestConnectionLimitsComeFromFileAndEnv(t *testing.T) {
 	assert.Equalf(t, 70, cfg.Limits.MaxConnectionsPerAddr, "BSPUSH_LIMITS_MAX_CONNECTIONS_PER_ADDR перекрывает файл")
 }
 
-// Отрицательный предел — опечатка, а не «без предела»: без предела — это ноль.
-// Отказ при старте называет ключ и значение (ADR-0035: явный отказ вместо
-// неработающей конфигурации).
+// Отрицательный предел отвергается как опечатка: «без предела» записывается
+// нулём. Отказ при старте называет ключ и значение.
 func TestNegativeConnectionLimitsAreRejected(t *testing.T) {
 	cases := map[string]struct{ src, want string }{
 		"max_connections < 0":          {"[limits]\nmax_connections = -1\n", "limits.max_connections = -1"},
@@ -69,9 +67,9 @@ func TestNegativeConnectionLimitsAreRejected(t *testing.T) {
 	assert.Containsf(t, err.Error(), "limits.max_connections = -5", "отказ обязан называть ключ и значение: %v", err)
 }
 
-// Места считаются на процесс и на адрес, а не на арендатора: поарендное
-// значение принималось бы и не действовало, поэтому оно отвергается — и из
-// файла, и из окружения, как поарендные сроки.
+// Места считаются на процесс и на адрес клиента. Поарендное значение
+// принималось бы и не действовало, поэтому оно отвергается из файла и из
+// окружения, как поарендные сроки.
 func TestTenantConnectionLimitsAreRejected(t *testing.T) {
 	for _, key := range []string{"max_connections", "max_connections_per_addr"} {
 		t.Run("файл "+key, func(t *testing.T) {
@@ -97,9 +95,9 @@ func TestTenantConnectionLimitsAreRejected(t *testing.T) {
 	assert.Equalf(t, 100, cfg.TenantList[0].Limits.MaxConnections, "общий предел наследуется как есть")
 }
 
-// Предел адреса не меньше предела процесса не действует: один адрес и так не
+// Предел адреса, не меньший предела процесса, не действует: один адрес не
 // займёт больше мест, чем есть у процесса. Конфигурация рабочая, но почти
-// наверняка не та, что задумана, — предупреждение, а не отказ.
+// наверняка не та, что задумана, поэтому это предупреждение, а не отказ.
 func TestConnectionLimitPerAddrNotBelowProcessIsWarned(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -126,10 +124,10 @@ func TestConnectionLimitPerAddrNotBelowProcessIsWarned(t *testing.T) {
 // доверенных прокси.
 const addrLimitBehindProxy = "при пустом security.trusted_proxies"
 
-// Предел адреса при пустом security.trusted_proxies: за обратным прокси адрес
-// у всех клиентов один — адрес прокси, и предел адреса становится пределом
-// всего портала (ADR-0056, «Последствия»). Отказом это не сделано: на прямом
-// слушателе без прокси доверенные сети не нужны.
+// Предел адреса при пустом security.trusted_proxies даёт предупреждение: за
+// обратным прокси у всех клиентов один адрес, адрес прокси, и предел адреса
+// становится пределом всего портала (ADR-0056, «Последствия»). Отказа нет: на
+// прямом слушателе без прокси доверенные сети не нужны.
 func TestConnectionLimitPerAddrWithoutTrustedProxiesIsWarned(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -159,11 +157,11 @@ func TestConnectionLimitPerAddrWithoutTrustedProxiesIsWarned(t *testing.T) {
 	}
 }
 
-// Поставляемые пресеты предела адреса не включают (ADR-0056) и о нём не
+// Поставляемые пресеты предел адреса не включают (ADR-0056) и о нём не
 // предупреждают. Включивший его переменной окружения получает предупреждение
 // там, где доверенных прокси нет (standalone, single, dev), и не получает за
-// сетью прокси (cluster) и за доверенным nginx — у conffile пакета с
-// фрагментом bitrix-env.
+// сетью прокси (cluster) и за доверенным nginx (conffile пакета с фрагментом
+// bitrix-env).
 func TestShippedPresetsWarnAboutAddrLimitOnlyWithoutTrustedProxies(t *testing.T) {
 	// Ожидание записано по имени пресета, а не выведено из его trusted_proxies:
 	// иначе тест повторял бы проверку валидатора и не держал обещание выше.

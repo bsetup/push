@@ -30,11 +30,10 @@ func TestDSNSchemeIgnoresCase(t *testing.T) {
 	}
 }
 
-// Диалект presence.driver = "sql" и tenants.dsn узнаётся по схеме в любом
-// регистре, а MySQL — и по сокету go-sql-driver (…@unix(…)): адрес сетевой
-// СУБД в режиме cluster — разделяемое состояние, а не файл узла. Раньше
-// валидатор сравнивал схему с учётом регистра и не знал @unix( — и отказывал,
-// называя такой адрес «путём к файлу».
+// В режиме cluster presence.driver = "sql" принимает адрес сетевой СУБД в
+// любой записи: схема в любом регистре, а MySQL ещё и через сокет
+// go-sql-driver (…@unix(…)) или tcp(…). Такой адрес — разделяемое состояние,
+// а не файл SQLite узла.
 func TestClusterPresenceOnNetworkDatabaseInAnyNotation(t *testing.T) {
 	for name, dsn := range map[string]string{
 		"схема с заглавной":  "Postgres://push:pw@pg.internal/push",
@@ -56,9 +55,7 @@ func TestClusterPresenceOnNetworkDatabaseInAnyNotation(t *testing.T) {
 
 // Правила границы пароля действуют на схему в любом регистре: драйвер
 // приводит её к строчной и отдаёт разборщику, у которого граница пароля в
-// такой строке не та, что видит url.Parse (NFR-22). Раньше Postgres:// и
-// MySQL:// эти правила обходили, а RedactDSN печатал адрес хоста, которого
-// pgx не увидел бы.
+// такой строке не та, что видит url.Parse (NFR-22). Правила — в dsn.go.
 func TestPasswordBoundaryRulesIgnoreSchemeCase(t *testing.T) {
 	cases := map[string]string{
 		"два «@» у Postgres://":    "[store]\ndriver=\"postgres\"\ndsn=\"Postgres://u:s3cret@x@h/db\"\n",
@@ -80,11 +77,12 @@ func TestPasswordBoundaryRulesIgnoreSchemeCase(t *testing.T) {
 		"строка PostgreSQL с двумя «@» скрывается целиком и при заглавной схеме")
 }
 
-// Строка подключения к СУБД там, где её открыл бы драйвер SQLite, — отказ при
-// старте: иначе SQLite молча открывал бы её как путь к файлу, и строка вместе
-// с паролем становилась бы каталогами и файлом на диске. Формы: адрес со
-// схемой, ключ=значение libpq, нотация go-sql-driver и учётные данные «пользователь:пароль@» в начале. URI самого SQLite (file:)
-// и путь с «@» в имени каталога законны.
+// Строка подключения к СУБД там, где её открыл бы драйвер SQLite, отвергается
+// при старте: SQLite молча открыл бы её как путь к файлу, и строка вместе с
+// паролем стала бы каталогами и файлом на диске. Отказ называет форму строки:
+// адрес со схемой, ключ=значение libpq, нотация go-sql-driver или учётные
+// данные «пользователь:пароль@» в начале. URI самого SQLite (file:) и путь с
+// «@» в имени каталога принимаются.
 func TestURLIsNotOpenedAsSQLiteFile(t *testing.T) {
 	const single = "[server]\nmode=\"single\"\n[store]\ndsn=\"/tmp/s.db\"\n[bus]\ndsn=\"redis://h/0\"\n"
 	cases := map[string]struct{ src, key, form string }{

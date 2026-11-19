@@ -8,8 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Секреты публикации случаев: из допустимых знаков, не короче 32 байт и
-// разные — правила обоих режимов проверяются по одному.
+// Секреты публикации случаев: из допустимых знаков, не короче
+// minPublishSecretBytes и разные, чтобы правила обоих режимов проверялись по
+// одному.
 const (
 	secretA = "publish-secret-of-portal-a.0123456789~abc"
 	secretB = "publish-secret-of-portal-b.0123456789~abc"
@@ -64,12 +65,12 @@ func checkPublishCases(t *testing.T, cloudMode bool, cases []publishCase) {
 	}
 }
 
-// Обычный режим (ADR-0075): publish_auth — network или basic; один арендатор
-// без поля — network, при двух и более способ объявлен у каждого, и
-// отключённые считаются тоже (FR-62). Секрет — только у basic и там
-// обязателен: из [A-Za-z0-9._~-], не короче 32 байт, не равен ни одному ключу
-// подписи, test_key и чужому секрету; id basic-арендатора — логин, латиницей.
-// client_id — свободной формы, как прежде.
+// Обычный режим (ADR-0075): publish_auth — network или basic. Один арендатор
+// без поля получает network, при двух и более способ объявлен у каждого,
+// отключённые считаются тоже (FR-62). Секрет есть только у basic и там
+// обязателен: из [A-Za-z0-9._~-], не короче minPublishSecretBytes, не равен
+// ни одному ключу подписи, test_key и чужому секрету. id basic-арендатора —
+// логин, латиницей. client_id — свободной формы.
 func TestCheckPublishAuthNormalMode(t *testing.T) {
 	undeclared := func(id string) Tenant { return with(network(id), func(t *Tenant) { t.PublishAuth = "" }) }
 	checkPublishCases(t, false, []publishCase{
@@ -192,10 +193,10 @@ func cloud(id, clientID string) Tenant {
 }
 
 // Облачный режим (ADR-0076): публикацию каждого арендатора проверяет подпись,
-// поэтому publish_auth и секрет запрещены; client_id обязателен — хеш
-// лицензии, нижний hex из 32 знаков, не хеш ключа DEMO; ключ подписи не
-// короче 32 байт и не совпадает с ключом соседа, отключённого тоже; id —
-// латиницей: он префикс пути shared_server_address (ADR-0078).
+// поэтому publish_auth и секрет запрещены. client_id обязателен: хеш
+// лицензии, нижний hex из 32 знаков, не хеш ключа DEMO. Ключ подписи не
+// короче MinKeyBytes и не совпадает с ключом соседа, отключённого тоже. id
+// пишется латиницей: он префикс пути shared_server_address (ADR-0078).
 func TestCheckPublishAuthCloudMode(t *testing.T) {
 	checkPublishCases(t, true, []publishCase{
 		{
@@ -279,7 +280,7 @@ func TestCheckPublishAuthCloudMode(t *testing.T) {
 	})
 }
 
-// Отказ называет все нарушения набора, а не первое: оператор, правящий
+// Отказ называет все нарушения набора, а не первое: эксплуатант, правящий
 // конфигурацию, видит их за один запуск config.
 func TestCheckPublishAuthNamesEveryProblem(t *testing.T) {
 	err := CheckPublishAuth(false, "", []Tenant{

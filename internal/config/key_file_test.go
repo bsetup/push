@@ -58,10 +58,10 @@ func TestKeyFileFromEnvFillsEmptyFileKey(t *testing.T) {
 	assert.Equalf(t, key32, tenantByID(t, cfg, "default").Key, "ключ — из файла, названного переменной")
 }
 
-// key и key_file вместе — отказ, откуда бы ни пришло каждое: правило
-// старшинства между ними решало бы молча, какой ключ действует, а неверный
-// ключ — это 4010 на каждую подпись портала. Отказ называет арендатора и оба
-// выхода: правку файла или окружения и пустую переменную.
+// key и key_file вместе отвергаются, откуда бы ни пришло каждое: правило
+// старшинства решало бы молча, какой ключ действует, а неверный ключ даёт 4010
+// на каждую подпись портала. Отказ называет арендатора и оба выхода: правку
+// файла или окружения и пустую переменную.
 func TestKeyFileAndKeyTogetherAreRefused(t *testing.T) {
 	for name, c := range map[string]struct {
 		main string
@@ -124,8 +124,9 @@ func TestKeyFileTrailingNewlineIsTrimmed(t *testing.T) {
 	}
 }
 
-// Предел файла ключа — 64 КиБ включительно: файл ровно такого размера —
-// ключ, на байт больше — отказ (TestUnreadableOrEmptyKeyFileIsRefusedWithoutContent).
+// Предел файла ключа, maxKeyFileBytes, включительно: файл такого размера
+// принимается как ключ, на байт больший отвергается
+// (TestUnreadableOrEmptyKeyFileIsRefusedWithoutContent).
 func TestKeyFileOfExactly64KiBIsAccepted(t *testing.T) {
 	key := strings.Repeat("k", maxKeyFileBytes)
 	fsys := withSecret(layout("config.toml", keyFileMain(secretPath)), key)
@@ -136,8 +137,8 @@ func TestKeyFileOfExactly64KiBIsAccepted(t *testing.T) {
 	assert.Lenf(t, tenantByID(t, cfg, "default").Key, maxKeyFileBytes, "ключ прочитан целиком")
 }
 
-// Короткий ключ из файла предупреждается, как ключ из key (ADR-0060), — и ни
-// отказ, ни предупреждение содержимого файла не цитируют (NFR-22).
+// Короткий ключ из файла вызывает предупреждение, как ключ из key (ADR-0060), и
+// предупреждение содержимого файла не цитирует (NFR-22).
 func TestKeyFileContentNeverAppearsInMessages(t *testing.T) {
 	const secret = "short-secret-in-file"
 	fsys := withSecret(layout("config.toml", keyFileMain(secretPath)), secret+"\n")

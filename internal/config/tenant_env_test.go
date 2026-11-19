@@ -103,10 +103,10 @@ func TestTenantEnvMapsDotsAndDashesToUnderscore(t *testing.T) {
 // clashMark — общая часть отказа о совпавшем имени переменной.
 const clashMark = "дают одно имя переменной"
 
-// Два арендатора, у которых совпало имя хотя бы одной переменной, — отказ:
-// переменная задала бы значение обоим. Отказ называет оба id и переменную —
-// ключ подписи, если совпал и он, — и называет пару один раз, сколько бы
-// имён у неё ни совпало.
+// Два арендатора, у которых совпало имя хотя бы одной переменной, отвергаются:
+// переменная задала бы значение обоим. Отказ называет оба id и переменную
+// (ключ подписи, если совпал и он) и называет пару один раз, сколько бы имён
+// у неё ни совпало.
 func TestTenantEnvNameCollisionIsRefused(t *testing.T) {
 	cases := []struct{ first, second, variable string }{
 		{"portal-a", "portal_a", "BSPUSH_TENANT_PORTAL_A_KEY"},
@@ -134,7 +134,7 @@ func TestTenantEnvNameCollisionIsRefused(t *testing.T) {
 
 // Совпадение имён проверяется только у арендаторов, которых окружение
 // адресует: одинаковые id — свой отказ, а у негодных id (-a и _a дали бы
-// BSPUSH_TENANT__A_*) переменных нет вовсе.
+// BSPUSH_TENANT__A_*) переменных нет.
 func TestTenantEnvCollisionIgnoresDuplicateAndInvalidIDs(t *testing.T) {
 	_, _, err := Parse(tenantPair("a", "a"), noEnv)
 	require.Errorf(t, err, "одинаковые id обязаны отвергаться")
@@ -190,8 +190,8 @@ func TestTenantEnvForUnknownIDIsWarned(t *testing.T) {
 }
 
 // Окружение не создаёт арендатора: переменные несуществующего id не
-// прибавляют элемента [[tenant]], а id существующего не меняют — по нему
-// переменная арендатора и находит.
+// прибавляют элемента [[tenant]], а id существующего не меняют, потому что по
+// нему переменная арендатора и находит.
 func TestTenantEnvDoesNotCreateTenant(t *testing.T) {
 	ghost := env(
 		"BSPUSH_TENANT_GHOST_KEY", "key-of-ghost",

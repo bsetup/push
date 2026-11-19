@@ -77,7 +77,7 @@ const overridableMain = includeConfD + tenantsMain + "[[tenant]]\nid = \"main\"\
 	"publish_auth = \"network\"\n"
 
 // Отказ шаблона tenants.include называет файл, который задал действующее
-// значение, — фрагмент, если он переопределил основной, — а путь отсчитан от
+// значение (фрагмент, если он переопределил основной), а путь отсчитан от
 // каталога основного файла.
 func TestTenantsIncludeErrorNamesTheFileThatSetIt(t *testing.T) {
 	fsys := layout("config.toml", overridableMain, "conf.d/50-tenants.toml", "[tenants]\ninclude = [\"portals.toml\"]\n")
@@ -90,8 +90,8 @@ func TestTenantsIncludeErrorNamesTheFileThatSetIt(t *testing.T) {
 }
 
 // Фрагмент файлом арендаторов не бывает: файл, найденный и include, и
-// tenants.include, — отказ, а не непонятная причина у непустого файла и не
-// двойная строка в Files у пустого.
+// tenants.include, отвергается. Отказ называет файл и оба ключа и для пустого
+// файла, и для файла с общей настройкой.
 func TestFileIncludedAsFragmentAndTenantFileIsRefused(t *testing.T) {
 	for name, file := range map[string]string{"пустой": "", "с общей настройкой": "[log]\nlevel = \"warn\"\n"} {
 		t.Run(name, func(t *testing.T) {
@@ -132,8 +132,9 @@ func TestMissingTenantDirectoryIsWarnedAlongWithNoTenantsRefusal(t *testing.T) {
 }
 
 // Отказ «ни одного арендатора» называет оба места, где арендатора
-// объявляют: основной файл и файлы арендаторов. Пустой tenants.d — так он
-// выглядит у образа без смонтированных порталов — именно этот случай.
+// объявляют: основной файл и файлы арендаторов. Пустой tenants.d, каким он
+// бывает у образа без смонтированных порталов, даёт этот отказ; README.md и
+// .draft.toml в нём файлами арендаторов не считаются.
 func TestNoTenantsRefusalMentionsTenantFiles(t *testing.T) {
 	fsys := fstest.MapFS{
 		mainFile:                         {Data: []byte(tenantsMain)},
@@ -174,8 +175,8 @@ func TestTenantsIncludePatternsFollowIncludeRules(t *testing.T) {
 }
 
 // Parse разбирает содержимое без файловой системы, и файлов арендаторов ему
-// читать неоткуда: tenants.include отвергается, а не пропускается молча —
-// пропущенный файл оставил бы конфигурацию без его порталов.
+// читать неоткуда: tenants.include отвергается, а не пропускается молча,
+// потому что пропущенный файл оставил бы конфигурацию без его порталов.
 func TestParseRefusesTenantsInclude(t *testing.T) {
 	for name, include := range map[string]string{"шаблон": `["tenants.d/*.toml"]`, "пустой список": "[]"} {
 		t.Run(name, func(t *testing.T) {

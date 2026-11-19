@@ -75,8 +75,8 @@ func TestEnvParsesScalarLists(t *testing.T) {
 		"список из одного элемента тоже разбирается")
 }
 
-// Драйвер, заданный окружением, обязан выигрывать у пресета режима — иначе
-// переопределение через окружение работало бы не для всех ключей одинаково.
+// Драйвер, заданный окружением, сильнее пресета режима: иначе переопределение
+// через окружение работало бы не для всех ключей одинаково.
 func TestEnvDriverBeatsModePreset(t *testing.T) {
 	cfg, _, err := Parse([]byte(minimalSrc), env(
 		"BSPUSH_SERVER_MODE", "cluster",
@@ -123,9 +123,8 @@ routes = ["pub"]
 }
 
 // Количество слушателей задаёт только файл: переменная с индексом за границей
-// массива обязана игнорироваться, а не создавать элемент с наполовину
-// заданными полями. Арендаторов окружение не создаёт так же
-// (TestTenantEnvDoesNotCreateTenant).
+// массива игнорируется, а не создаёт элемент с наполовину заданными полями.
+// Арендаторов окружение не создаёт так же (TestTenantEnvDoesNotCreateTenant).
 func TestEnvIndexBeyondArrayIsIgnored(t *testing.T) {
 	src := minimalSrc + "\n[[listener]]\naddress = \"127.0.0.1:1\"\nroutes = [\"sub\"]\n"
 
@@ -136,7 +135,7 @@ func TestEnvIndexBeyondArrayIsIgnored(t *testing.T) {
 	assert.Equal(t, "127.0.0.1:1", cfg.Listeners[0].Address)
 }
 
-// Нечисловое значение там, где ожидается число, обязано быть ошибкой: молча
+// Нечисловое значение там, где ожидается число, отвергается: молча
 // подставленный ноль означал бы, например, нулевой лимит размера тела.
 func TestEnvRejectsMalformedValue(t *testing.T) {
 	_, _, err := Parse([]byte(minimalSrc), env("BSPUSH_LIMITS_MAX_PAYLOAD", "много"))
@@ -153,9 +152,8 @@ func TestEnvRejectsMalformedDuration(t *testing.T) {
 	assert.Containsf(t, err.Error(), "BSPUSH_LIMITS_ONLINE_TTL", "ошибка обязана называть переменную: %v", err)
 }
 
-// Слушатели по умолчанию подставляются до окружения: BSPUSH_LISTENER_<n>_*
-// действует и на конфигурацию без [[listener]] в файле. Когда умолчание
-// подставлялось после окружения, переменная молча пропадала.
+// Слушатели по умолчанию подставляются до окружения, поэтому
+// BSPUSH_LISTENER_<n>_* действует и на конфигурацию без [[listener]] в файле.
 func TestEnvOverridesDefaultListeners(t *testing.T) {
 	cfg, _, err := Parse([]byte(minimalSrc), env(
 		"BSPUSH_LISTENER_0_ADDRESS", "127.0.0.1:18080",

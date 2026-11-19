@@ -9,10 +9,11 @@ import (
 
 const rangesBase = oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n"
 
-// Знак и диапазон каждого числа и каждой длительности, кроме [limits]
-// (их — TestNonPositiveLimitsAreRejected и враждебные конфигурации): ноль и
-// отрицательное значение не означают «без предела», а молча подменялись
-// умолчанием или выключали проверку.
+// Знак и диапазон каждого числа и каждой длительности, кроме пределов [limits],
+// которые закрывают TestNonPositiveLimitsAreRejected и враждебные
+// конфигурации: ноль и отрицательное значение отвергаются, потому что «без
+// предела» они не означают, а без проверки молча подменялись бы умолчанием
+// или выключали бы предел.
 func TestServerDriverAndTenantSourceRangesAreChecked(t *testing.T) {
 	cases := map[string]struct{ src, want string }{
 		"idle_timeout = 0s":           {"[server]\nidle_timeout=\"0s\"\n", "server.idle_timeout = 0s"},
@@ -50,9 +51,10 @@ func TestServerDriverAndTenantSourceRangesAreChecked(t *testing.T) {
 	}
 }
 
-// Границы включительные там, где ноль осмыслен: пауза остановки в ноль —
-// «без паузы», нулевой порог частоты — умолчание ограничителя, а
-// reload_interval при source = "config" не читается вовсе.
+// Границы включительные там, где ноль осмыслен: пауза остановки в ноль
+// означает «без паузы», нулевой порог частоты — умолчание ограничителя, а
+// reload_interval при source = "config" не читается. Срок в одну секунду —
+// нижняя допустимая граница.
 func TestMeaningfulZeroesAreAccepted(t *testing.T) {
 	for name, src := range map[string]string{
 		"shutdown_delay = 0s":             "[server]\nshutdown_delay=\"0s\"\n",
@@ -100,8 +102,8 @@ func TestInstanceSuffixGrammar(t *testing.T) {
 
 // Буфер писателя не меньше предела тела — общего и каждого арендатора: в
 // меньший буфер сообщение предельного размера не помещалось бы рядом ни с
-// одним другим, и соединение закрывалось бы переполнением на ровном месте
-// (ADR-0043). Потолок ловит опечатку лишним нулём.
+// одним другим, и соединение закрывалось бы переполнением буфера (ADR-0043).
+// Потолок ловит опечатку лишним нулём.
 func TestWriterBufferIsCheckedAgainstPayload(t *testing.T) {
 	cases := map[string]struct{ src, want string }{
 		"меньше limits.max_payload": {"[server]\nmax_buffer_bytes=1000\n[limits]\nmax_payload=2000\n",

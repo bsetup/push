@@ -10,14 +10,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// secretMarker — содержимое файлов ключа в отказах: его не цитирует ни один
-// отказ (NFR-22).
+// secretMarker — содержимое файлов ключа, которое ни один отказ не
+// цитирует (NFR-22).
 const secretMarker = "secret-marker-of-key-file"
 
 // Файл ключа, которого нет, который не прочитать как ключ или в котором
-// ключа нет, — отказ при загрузке, а не арендатор, отвечающий 4010 на каждую
-// подпись. Отказ называет арендатора, путь и причину, содержимого файла не
-// цитирует (NFR-22) и не повторяется вторым отказом «ключ подписи пуст».
+// ключа нет, отвергается при загрузке, иначе арендатор отвечал бы 4010 на
+// каждую подпись. Отказ называет арендатора, путь и причину, содержимого
+// файла не цитирует (NFR-22) и не повторяется вторым отказом «ключ подписи
+// пуст».
 func TestUnreadableOrEmptyKeyFileIsRefusedWithoutContent(t *testing.T) {
 	secret := strings.TrimPrefix(secretPath, "/")
 	for name, c := range map[string]struct {
@@ -55,8 +56,8 @@ func TestUnreadableOrEmptyKeyFileIsRefusedWithoutContent(t *testing.T) {
 }
 
 // Ключ подписи пишется одной строкой: перевод строки или \r, оставшийся после
-// среза одного концевого \n или \r\n, — отказ. Вторая строка или \r от
-// редактора дали бы ключ, не совпадающий с ключом портала, — 4010 на каждую
+// среза одного концевого \n или \r\n, отвергается. Вторая строка или \r от
+// редактора дали бы ключ, не совпадающий с ключом портала, и 4010 на каждую
 // подпись. Отказ содержимого не цитирует.
 func TestMultilineKeyFileIsRefused(t *testing.T) {
 	for name, data := range map[string]string{
@@ -89,9 +90,8 @@ func TestRootKeyFileIsRefusedAsDirectory(t *testing.T) {
 		"отказ называет путь и причину: %v", err)
 }
 
-// [[tenant]] основного файла проверяется и при tenants.source = "sql", хотя
-// не действует, — пустой key отвергается и тогда; так же читается и его
-// key_file, и файла, которого нет, — отказ.
+// [[tenant]] основного файла не действует при tenants.source = "sql", но его
+// key_file читается: файл, которого нет, даёт отказ.
 func TestKeyFileOfMainTenantIsReadUnderSQLSource(t *testing.T) {
 	main := "[store]\ndsn = \"/tmp/s.db\"\n[tenants]\nsource = \"sql\"\ndsn = \"/tmp/t.db\"\n" +
 		"[[tenant]]\nid = \"default\"\nkey_file = \"" + secretPath + "\"\n"
@@ -103,9 +103,9 @@ func TestKeyFileOfMainTenantIsReadUnderSQLSource(t *testing.T) {
 		"отказ называет арендатора и путь: %v", err)
 }
 
-// Ключ из файла подчиняется правилам ключа подписи, как ключ из key: из
-// одних пробелов — обрезанная подстановка, CHANGE-ME… — плейсхолдер шаблона
-// (ADR-0006). Отказ называет файл, а не key, и ключа не цитирует.
+// Ключ из файла подчиняется тем же правилам, что ключ из key: ключ из одних
+// пробелов отвергается как обрезанная подстановка, CHANGE-ME… как плейсхолдер
+// шаблона (ADR-0006). Отказ называет файл ключа и ключа не цитирует.
 func TestKeyFileKeyFollowsSigningKeyRules(t *testing.T) {
 	for name, c := range map[string]struct{ data, want string }{
 		"пробелы":     {"   \n", "ключ подписи состоит из одних пробелов"},
@@ -124,10 +124,10 @@ func TestKeyFileKeyFollowsSigningKeyRules(t *testing.T) {
 	}
 }
 
-// Относительный путь key_file — отказ: его было бы не от чего отсчитывать —
-// от основного файла, от файла арендаторов или от рабочего каталога, если
-// путь задан переменной. Файл есть в обоих местах, и отказ — не из-за его
-// отсутствия.
+// Относительный путь key_file отвергается: его было бы не от чего отсчитывать
+// (от основного файла, от файла арендаторов или от рабочего каталога, если
+// путь задан переменной). Файл лежит и рядом с основным файлом, и в корне,
+// поэтому отказ вызван самим путём.
 func TestRelativeKeyFileIsRefused(t *testing.T) {
 	fsys := layout("config.toml", keyFileMain("secrets/push"), "secrets/push", key32)
 	fsys["secrets/push"] = &fstest.MapFile{Data: []byte(key32)}
@@ -139,10 +139,10 @@ func TestRelativeKeyFileIsRefused(t *testing.T) {
 		"отказ называет арендатора и причину: %v", err)
 }
 
-// Не абсолютный key_file — часто сам ключ: переменная …_KEY_FILE, заданная
-// вместо …_KEY, или ключ, вписанный в key_file файла. Отказ значения не
-// показывает ни в тексте, ни в предупреждениях: из ExecStartPre он ушёл бы в
-// journald (NFR-22).
+// Не абсолютный key_file часто оказывается самим ключом: переменная
+// …_KEY_FILE вместо …_KEY или ключ, вписанный в key_file файла. Отказ
+// значения не показывает ни в тексте, ни в предупреждениях: из ExecStartPre
+// оно ушло бы в journald (NFR-22).
 func TestRelativeKeyFileValueIsNotShown(t *testing.T) {
 	const value = secretMarker + "-0123456789abcdef"
 	for name, c := range map[string]struct {
@@ -169,9 +169,9 @@ func TestRelativeKeyFileValueIsNotShown(t *testing.T) {
 }
 
 // Parse разбирает содержимое без файловой системы, и ключ из файла ему
-// читать неоткуда: key_file отвергается — и из содержимого, и из окружения, —
-// а не превращается в отказ «ключ подписи пуст» по причине, которой в
-// конфигурации нет.
+// читать неоткуда: key_file отвергается и в содержимом, и в окружении, а не
+// превращается в отказ «ключ подписи пуст» по причине, которой в конфигурации
+// нет.
 func TestParseRefusesKeyFile(t *testing.T) {
 	for name, c := range map[string]struct {
 		src  string

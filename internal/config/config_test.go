@@ -9,13 +9,13 @@ import (
 )
 
 // oneTenant — единственный арендатор с коротким ключом: арендаторы только
-// явные (ADR-0067), и конфигурация без [[tenant]] отвергается. Таблица TOML
-// идёт первой или перед заголовком другой таблицы: ключи после неё достались
-// бы арендатору.
+// явные (ADR-0067), и конфигурация без [[tenant]] отвергается. Строку ставят
+// в начало конфигурации или перед заголовком другой таблицы: ключи после
+// [[tenant]] достались бы арендатору.
 const oneTenant = "[[tenant]]\nid = \"default\"\nkey = \"k\"\n"
 
-// defaultTenant — единственный арендатор default с ключом key: для случаев,
-// где ключ имеет значение — его длина (ADR-0060) или пустота, которую
+// defaultTenant — единственный арендатор default с ключом key для случаев,
+// где важно значение ключа: его длина (ADR-0060) или пустота, которую
 // заполняет BSPUSH_TENANT_DEFAULT_KEY.
 func defaultTenant(key string) string {
 	return "[[tenant]]\nid = \"default\"\nkey = \"" + key + "\"\n"
@@ -36,23 +36,21 @@ func env(pairs ...string) func(string) (string, bool) {
 	}
 }
 
-// Файл, в котором нет ничего, кроме арендатора, обязан давать рабочую
-// конфигурацию: умолчания задокументированы в docs/configuration.md §5 и
-// являются частью контракта, а не деталью реализации — по ним написаны
+// Файл с одним арендатором даёт рабочую конфигурацию с умолчаниями из
+// docs/configuration.md §5. Умолчания входят в контракт: по ним написаны
 // пресеты и на них ссылается FR-33.
 func TestParseTenantOnlyFileYieldsDocumentedDefaults(t *testing.T) {
-	// Арендатор — единственное, без чего конфигурации нет (ADR-0067), а его
-	// ключ задаётся окружением: проверять здесь надо умолчания остальных
-	// ключей, а не это правило.
+	// Арендатор обязателен (ADR-0067), его ключ задаёт окружение: тест
+	// проверяет умолчания остальных ключей.
 	cfg, _, err := Parse([]byte(defaultTenant("")), env("BSPUSH_TENANT_DEFAULT_KEY", "k", "BSPUSH_STORE_DSN", "/tmp/s.db"))
 	require.NoErrorf(t, err, "конфиг без единого ключа, кроме обязательных, обязан разбираться без ошибки")
 
 	assert.Equalf(t, "standalone", cfg.Server.Mode, "режим по умолчанию")
 	assert.Equalf(t, 5*time.Second, cfg.Server.ReadHeaderTimeout.Duration(), "server.read_header_timeout")
 	assert.Equalf(t, 120*time.Second, cfg.Server.IdleTimeout.Duration(), "server.idle_timeout")
-	// 64 КиБ — вчетверо больше умолчания Node (16 КиБ), но в 16 раз меньше
-	// прежнего мегабайта: цена разбора CHANNEL_ID, query и подпротоколов до
-	// проверки подписи растёт с длиной (ADR-0061).
+	// server.max_header_bytes ограничивает цену разбора CHANNEL_ID, query и
+	// подпротоколов до проверки подписи, а она растёт с длиной; у Node предел
+	// 16 КиБ (ADR-0061).
 	assert.Equalf(t, 64<<10, cfg.Server.MaxHeaderBytes, "server.max_header_bytes")
 	assert.Equalf(t, 5*time.Second, cfg.Server.ShutdownDelay.Duration(), "server.shutdown_delay")
 	assert.Equalf(t, 30*time.Second, cfg.Server.ShutdownTimeout.Duration(), "server.shutdown_timeout")
@@ -94,9 +92,8 @@ func TestParseTenantOnlyFileYieldsDocumentedDefaults(t *testing.T) {
 	}
 }
 
-// Отсутствие [[listener]] в файле — не ошибка: подставляются два слушателя —
-// подписка наружу и доверенные маршруты на loopback (docs/configuration.md §5,
-// раздел [[listener]]).
+// Без [[listener]] подставляются два слушателя: подписка наружу и доверенные
+// маршруты на loopback (docs/configuration.md §5, раздел [[listener]]).
 func TestParseWithoutListenersAddsDefaultPair(t *testing.T) {
 	cfg, _, err := Parse([]byte(defaultTenant("")), env("BSPUSH_TENANT_DEFAULT_KEY", "k", "BSPUSH_STORE_DSN", "/tmp/s.db"))
 	require.NoError(t, err)
