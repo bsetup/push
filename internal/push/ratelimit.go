@@ -12,15 +12,16 @@ import (
 )
 
 // RateClass — класс маршрута для ограничителя частоты. Классов два, и пороги у
-// них раздельные не случайно: /pub/ принимает доверенный внутренний трафик
-// PHP-модуля, а /sub/, /subws/ и /rest/ обращены к браузеру — уместные частоты
-// у них разные (ADR-0018, docs/configuration.md §5).
+// них раздельные: /pub/ принимает доверенный внутренний трафик PHP-модуля, а
+// /sub/, /subws/ и /rest/ обращены к браузеру, и уместные частоты у них разные
+// (ADR-0018, docs/configuration.md §5).
 type RateClass int
 
 const (
 	// RatePub — маршрут публикации (paths.pub).
 	RatePub RateClass = iota
-	// RateSub — маршруты, обращённые к браузеру (paths.sub, paths.subws, paths.rest).
+	// RateSub — маршруты, обращённые к браузеру (paths.sub, paths.subws,
+	// paths.rest).
 	RateSub
 )
 
@@ -48,7 +49,7 @@ type rateKey struct {
 }
 
 // bucket — token bucket одного ключа. Токены дробные: восполнение считается
-// от прошедшего времени, а не тикером, — иначе на каждую пару (арендатор,
+// от прошедшего времени, а не тикером, иначе на каждую пару (арендатор,
 // адрес) приходилась бы горутина.
 type bucket struct {
 	tokens float64
@@ -65,7 +66,7 @@ type limiter struct {
 	now func() time.Time
 
 	// sweepAt вынесен полем ради тестов: проверять уборку на боевом пороге
-	// означало бы заводить тысячу корзин ради одного утверждения.
+	// означало бы заводить defaultSweepAt корзин ради одного утверждения.
 	sweepAt int
 
 	mu      sync.Mutex
@@ -91,7 +92,7 @@ func newLimiter(now func() time.Time) *limiter {
 
 // allow списывает токен ключа k и сообщает, пропущен ли запрос. Порог rps в
 // ноль означает «не задано», а не «ноль запросов в секунду»: класс с незаданным
-// порогом не ограничивается вовсе.
+// порогом не ограничивается.
 func (l *limiter) allow(k rateKey, rps, burst int) bool {
 	if rps <= 0 {
 		return true
@@ -125,7 +126,6 @@ func (l *limiter) allow(k rateKey, rps, burst int) bool {
 		b.tokens--
 	}
 	b.at = now
-	// Секунд до края — ровно недостающие токены, делённые на скорость.
 	b.fullAt = now.Add(time.Duration((float64(burst) - b.tokens) / float64(rps) * float64(time.Second)))
 	return allowed
 }

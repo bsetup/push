@@ -38,8 +38,8 @@ func (c *Core) runGuarded(tenantID string, part []*group) {
 	c.runPart(tenantID, part)
 }
 
-// runPart исполняет партию. Без mid сообщение бесполезно клиенту — им он
-// продолжит докачку, — а выдумать его в обход хранилища нельзя (ADR-0002).
+// runPart исполняет партию. Сообщение без mid не рассылается: mid клиент
+// берёт курсором докачки, а выдумать его в обход хранилища нельзя (ADR-0002).
 func (c *Core) runPart(tenantID string, part []*group) {
 	var items []item
 	for _, g := range part {
@@ -55,8 +55,7 @@ func (c *Core) runPart(tenantID string, part []*group) {
 			c.deliver(tenantID, it, ids[i])
 		}
 	case errors.Is(err, ErrUncertain):
-		// Повтор выдал бы тем же сообщениям новые mid, и в истории они
-		// оказались бы дважды; разослать нечем — mid неизвестны.
+		// Повторять нельзя (ErrUncertain), а разослать нечем: mid неизвестны.
 		c.unknown(tenantID, items, err)
 	case len(items) == 1:
 		c.lose(tenantID, items, err)
@@ -70,8 +69,8 @@ func (c *Core) runPart(tenantID string, part []*group) {
 // Срок ставит ядро, не полагаясь на драйвер: конвейер один на арендатора, и
 // зависшая операция остановила бы все его публикации. Отказ по сроку — исход
 // неизвестен: фиксация могла пройти, а ответ потеряться. Паника драйвера —
-// тоже: раньше её ловил net/http в горутине обработчика, а горутина конвейера
-// одна на арендатора, и упавшая без перехвата роняла бы процесс.
+// тоже неизвестный исход: recover здесь делает её ErrUncertain, и партия
+// уходит в unknown, а не в общий отказ runGuarded.
 func (c *Core) commit(tenantID string, items []item, limit time.Duration) (ids []protocol.MessageID, err error) {
 	ctx, cancel := opContext(limit)
 	defer cancel()
@@ -131,8 +130,7 @@ func (c *Core) deliver(tenantID string, it item, id protocol.MessageID) {
 // разосланы никому.
 func (c *Core) lose(tenantID string, items []item, err error) {
 	if n := c.report(tenantID, items, err, PublishError); n > 0 {
-		// Недоступное хранилище теряет каждую публикацию: журнал получает одну
-		// запись на окно, метрика publish_total — каждое сообщение.
+		// Недоступное хранилище теряет каждую публикацию (logrepeat).
 		c.repeats.Log(context.Background(), c.log, slog.LevelError, "lose/"+tenantID,
 			"публикация потеряна: mid не выдан",
 			slog.String("tenant", tenantID), slog.Int("messages", n), slog.Any("error", err))
@@ -155,9 +153,9 @@ func (c *Core) unknown(tenantID string, items []item, err error) {
 }
 
 // report отдаёт отказ группам, считает исход публикаций и возвращает их число.
-// SERVER_RESTART публикацией не считается: без mid команду отправлять нечем —
-// клиент запомнил бы выдуманное значение курсором сессии (ADR-0002), — и
-// молчать о нём нельзя (NFR-13).
+// SERVER_RESTART публикацией не считается, но молчать о нём нельзя (NFR-13):
+// без mid команду отправлять нечем, клиент запомнил бы выдуманное значение
+// курсором сессии (ADR-0002).
 func (c *Core) report(tenantID string, items []item, err error, result string) int {
 	n := 0
 	for _, it := range items {
@@ -173,17 +171,17 @@ func (c *Core) report(tenantID string, items []item, err error, result string) i
 	return n
 }
 
-// refuse сообщает о группе источника trust, отвергнутой очередью: до выдачи
-// mid, как и отказ хранилища, — и так же молчать о ней нельзя (NFR-13). Окно
-// прореживания у источников своё: поток отказов браузерам по квоте
-// недоверенных (ADR-0054) иначе прятал бы в том же окне отказ публикации
-// портала, а её единственный след — эта запись: ответ портал не разбирает
-// (ADR-0004).
+// refuse сообщает о группе источника trust, отвергнутой очередью до выдачи
+// mid; молчать о ней нельзя (NFR-13). Окно прореживания у источников своё:
+// поток отказов браузерам по квоте недоверенных (ADR-0054) иначе прятал бы в
+// том же окне отказ публикации портала, а её единственный след — эта запись
+// (портал код ответа не читает — см. publicationRefused, ADR-0004).
 //
 // Отказ недоверенному — всегда отказ квоты: его порог — половина предела
 // (queueRoom), и очередь, отвергнувшая его, выше половины, полна она или
-// нет. Его считает ещё и свой счётчик, а publish_total{overflow} по-прежнему
-// видит все отказы: разность серий — отказы порталу.
+// нет. Его считает ещё и свой счётчик (UntrustedOverflow), а
+// bsetup_push_publish_total{result="overflow"} видит все отказы: разность
+// серий — отказы порталу.
 func (c *Core) refuse(tenantID string, trust Trust, g *group, err error) {
 	for range g.drafts {
 		c.metrics.Published(tenantID, PublishOverflow)

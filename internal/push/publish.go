@@ -27,19 +27,18 @@ type PublishRequest struct {
 	// транспорт: ядро одинаково работает с обоими форматами.
 	Batch *pb.RequestBatch
 
-	// Sender — публичный канал соединения недоверенного источника: сервер
-	// подставит его в Sender.id (FR-12). Доверенному не нужен.
+	// Sender — публичный канал соединения недоверенного источника: ядро
+	// подставит его в поле Sender.id сообщения (senderOf, FR-12). Доверенному
+	// не нужен.
 	Sender channel.ID
 }
 
-// Publish исполняет батч и возвращает ответы тех команд, у которых они есть.
-// Публикация сообщений ответа не имеет: издатель узнаёт об успехе только по
-// коду HTTP, а об отказе записи — никак (ADR-0004).
+// Publish исполняет батч и возвращает ответы тех команд, у которых они есть;
+// у публикации сообщений ответа нет (Plan.HasAnswer, ADR-0004).
 //
-// Форма для тех вызывающих, которым порядок «проверили — ответили — исполнили»
-// не нужен: текстовая публикация отвечает ещё до разбора тела. Бинарным
-// маршрутам и кадрам WebSocket нужны обе фазы по отдельности — Prepare и
-// Plan.Run.
+// Это Prepare и Plan.Run одним вызовом, для того, кому сам план не нужен:
+// его зовёт GET /pub/ (channelStats). Маршрутам публикации план нужен
+// (Plan.HasAnswer, Plan.NotJSON), и они зовут обе фазы по отдельности.
 func (c *Core) Publish(ctx context.Context, req PublishRequest) (*pb.ResponseBatch, error) {
 	plan, err := c.Prepare(req)
 	if err != nil {
@@ -55,7 +54,8 @@ func (c *Core) Publish(ctx context.Context, req PublishRequest) (*pb.ResponseBat
 // (ADR-0040); остальное проверено до входа.
 //
 // Ожидание отменяется контекстом вызывающего, исполнение — нет: группа уже в
-// очереди и исполнится без него.
+// очереди и исполнится без него. Иначе клиент, ушедший сразу за кадром,
+// отменял бы собственное сообщение, а ответить ему всё равно нечем.
 func (c *Core) execute(ctx context.Context, req PublishRequest, cmds []command) (*pb.ResponseBatch, error) {
 	var g *group
 	if drafts := c.draftsOf(req, cmds); len(drafts) > 0 {
@@ -135,7 +135,7 @@ func (c *Core) channelStats(ctx context.Context, req PublishRequest, cmd command
 	}}
 }
 
-// senderOf — отправитель, проставленный сервером. Значение из запроса
+// senderOf — поле Sender сообщения. Его ставит ядро, значение из запроса
 // игнорируется всегда (FR-12).
 func senderOf(req PublishRequest) *pb.Sender {
 	if req.Trust == Trusted {
@@ -152,8 +152,8 @@ func clampExpiry(expiry, ceiling uint32) uint32 {
 	return expiry
 }
 
-// createdSeconds — время создания из mid. Старшие десять цифр идентификатора —
-// это секунды, и других часов у сообщения быть не должно (ADR-0002).
+// createdSeconds — время создания из mid. Старшие 10 цифр mid — секунды, и
+// других часов у сообщения быть не должно (ADR-0002).
 func createdSeconds(id protocol.MessageID) uint32 {
 	return uint32(id.Created().Unix()) //nolint:gosec // секунды помещаются в uint32 до 2106 года, как и fixed32 схемы
 }
