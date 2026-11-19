@@ -10,7 +10,7 @@ import (
 )
 
 // Колонки защиты публикации читаются из таблицы как есть: способ — строкой,
-// секрет — Secret; итоговый способ проставляет реестр, а не источник.
+// секрет — Secret; итоговый способ проставляет реестр.
 func TestSQLSourceReadsPublishColumns(t *testing.T) {
 	table := &fakeTable{}
 	table.set(

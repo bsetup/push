@@ -43,7 +43,7 @@ func TestUnknownClientIDIsQuotedBoundedInRefusal(t *testing.T) {
 }
 
 // Короткий clientId цитируется целиком и без пометки усечения: оператор ищет
-// по записи именно то, что прислали.
+// по записи то, что прислали.
 func TestShortUnknownClientIDIsQuotedWhole(t *testing.T) {
 	_, err := multiTenantRegistry(t).Resolve(t.Context(), Selector{ClientID: "нет-такого"})
 

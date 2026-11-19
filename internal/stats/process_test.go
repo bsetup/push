@@ -12,8 +12,8 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// fakePresence — реестр процессов, каким его видит статистика: то, что ей
-// отдали, она и публикует, а что велели снять — снимает.
+// fakePresence — реестр процессов, каким его видит статистика: запоминает
+// опубликованные записи и uid снятых.
 type fakePresence struct {
 	published []push.ProcessStats
 	removed   []string
@@ -33,7 +33,8 @@ func (p *fakePresence) PublishStats(_ context.Context, s push.ProcessStats) erro
 	if p.publishErr != nil {
 		return p.publishErr
 	}
-	// Время записи проставляет драйвер — им же он потом судит о её смерти.
+	// Время записи проставляет драйвер: по нему же он судит, жива ли запись
+	// (ADR-0025).
 	s.At = time.UnixMilli(1785961400123)
 	p.published = append(p.published, s)
 	return nil
@@ -79,8 +80,8 @@ func TestSnapshotCollectsProcessCountersAndChannels(t *testing.T) {
 	require.Equalf(t, 1, got.Pollings, "живые опросы обязаны попадать в запись")
 }
 
-// Публикация кладёт в реестр присутствия ровно текущий снимок: по нему
-// остальные процессы и увидят этот (FR-40).
+// Публикация кладёт в реестр процессов текущий снимок: по нему остальные
+// процессы видят этот (FR-40).
 func TestPublishStoresSnapshot(t *testing.T) {
 	pr := &fakePresence{}
 	p := testProcess(t, pr, func(o *ProcessOptions) { o.Channels = func() int { return 3 } })
@@ -91,8 +92,8 @@ func TestPublishStoresSnapshot(t *testing.T) {
 	require.Equalf(t, 3, pr.published[0].Channels, "запись обязана нести число каналов на момент публикации")
 }
 
-// Отказ реестра — отказ публикации: молчать о нём нельзя (NFR-13), а решать,
-// что с ним делать, — дело вызывающего цикла.
+// Отказ реестра процессов — ошибка Publish: молчать о нём нельзя (NFR-13), а что
+// с ним делать, решает вызывающий цикл.
 func TestPublishReportsPresenceFailure(t *testing.T) {
 	pr := &fakePresence{publishErr: errors.New("реестр недоступен")}
 	p := testProcess(t, pr)
@@ -100,9 +101,9 @@ func TestPublishReportsPresenceFailure(t *testing.T) {
 	require.Errorf(t, p.Publish(t.Context()), "отказ реестра обязан доезжать до вызывающего")
 }
 
-// Отказ реестра присутствия на записи процесса не должен быть виден только
-// логом цикла публикации. Счётчик нужен: по нему видно, что кластер
-// разъехался, и тогда, когда журнал никто не читает (NFR-13, NFR-16).
+// Отказ порта присутствия при публикации записи процесса считается метрикой:
+// по счётчику видно, что кластер разъехался, когда журнал цикла публикации
+// никто не читает (NFR-13, NFR-16).
 func TestPresenceFailuresOfProcessRecordAreCounted(t *testing.T) {
 	m := NewMetrics()
 	pr := &fakePresence{publishErr: errors.New("присутствие недоступно")}
@@ -115,9 +116,8 @@ func TestPresenceFailuresOfProcessRecordAreCounted(t *testing.T) {
 		"неудачная публикация записи процесса обязана считаться, получено:\n%s", body)
 }
 
-// Штатная остановка снимает запись своего процесса — по своему uid, — а отказ
-// снятия доходит до вызывающего и считается, как и прочие отказы реестра
-// процессов (NFR-13).
+// Remove снимает запись своего процесса по его uid; отказ снятия возвращается
+// вызывающему и считается, как прочие отказы реестра процессов (NFR-13).
 func TestProcessRemovesOwnRecord(t *testing.T) {
 	m := NewMetrics()
 	pr := &fakePresence{}

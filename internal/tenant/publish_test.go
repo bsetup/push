@@ -13,7 +13,7 @@ import (
 
 // Право публиковать проверяет способ найденного арендатора (ADR-0075, п. 7):
 // network учётных данных не требует, basic — пароль, равный секрету
-// публикации; иначе PublishRefusal с причиной, обёрнутый вокруг
+// публикации; иначе — PublishRefusal с причиной, оборачивающий
 // ErrPublishUnauthorized (4026).
 func TestAuthorizePublisherFollowsTenantMode(t *testing.T) {
 	basic := &Tenant{ID: "a", PublishAuth: config.PublishAuthBasic, PublishSecret: Secret(secretA)}
@@ -67,9 +67,11 @@ func TestAuthorizePublisherFollowsTenantMode(t *testing.T) {
 	}
 }
 
-// Найденный без логина basic-арендатор — по clientId или Host соседа —
-// требует пароль: B, назвавший A, получает 4026, если A — basic (ADR-0075,
-// п. 7). Резолюция и проверка — одним путём, как в обвязке.
+// Basic-арендатор, найденный без логина по clientId или Host, требует пароль:
+// портал B, назвавший A, получает 4026, если A — basic (ADR-0075, п. 7).
+// Определение арендатора и проверка идут одним путём, как в транспорте.
+// Единственный арендатор без поля — network, и однопортальная установка за
+// nginx с auth_basic публикует без пароля (ADR-0075, п. 2 и 5).
 func TestAuthorizePublisherAppliesModeOfResolvedTenant(t *testing.T) {
 	r := basicUnion(t)
 	for _, sel := range []Selector{{ClientID: "client-a"}, {Host: "a.example.org"}} {
@@ -92,9 +94,9 @@ func TestAuthorizePublisherAppliesModeOfResolvedTenant(t *testing.T) {
 		"однопортальная установка за nginx с auth_basic публикует, как прежде")
 }
 
-// Способ, которого проверка не знает, — отказ, а не пропуск, и не 4026:
-// реестр проставляет способ каждому арендатору обычного режима, и незнакомый
-// значит, что проверка разошлась с моделью.
+// Способ, которого проверка не знает, публикацию не пропускает и кода 4026 не
+// даёт: реестр проставляет способ каждому арендатору обычного режима, и
+// незнакомый значит, что проверка разошлась с моделью.
 func TestAuthorizePublisherRefusesUnknownMode(t *testing.T) {
 	for _, mode := range []string{"", "Basic", "none"} {
 		err := AuthorizePublisher(&Tenant{ID: "x", PublishAuth: mode}, Credentials{User: "x", Password: "p"})

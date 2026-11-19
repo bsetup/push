@@ -72,8 +72,8 @@ func TestRegistryCountsDisabledTenantsForPublishAuth(t *testing.T) {
 	assert.Containsf(t, err.Error(), `арендатор "off"`, "отказ называет отключённого: %v", err)
 }
 
-// Перезагрузка таблицы с нарушением правил режима — отказ, и действует
-// прежний снимок (ADR-0075, п. 3): портал, обслуживавшийся до правки строки,
+// Перезагрузка таблицы с нарушением правил режима отвергается, и действующий
+// снимок остаётся (ADR-0075, п. 3): портал, обслуживавшийся до правки строки,
 // обслуживается и после.
 func TestTableReloadBreakingPublishRulesKeepsSnapshot(t *testing.T) {
 	table := &fakeTable{}
@@ -147,8 +147,8 @@ func TestRegistryChecksPublishSecretsOfTable(t *testing.T) {
 }
 
 // Единственный арендатор без поля — network (ADR-0075, п. 2): реестр
-// проставляет итоговый способ, и inspect с проверкой видят его, а не пустоту.
-// В облачном режиме способа нет вовсе (ADR-0076).
+// проставляет итоговый способ, и его видят inspect и проверка публикации. В
+// облачном режиме способа нет (ADR-0076).
 func TestRegistrySetsEffectivePublishAuth(t *testing.T) {
 	single := NewRegistry(
 		Default{Algo: "sha1"},
@@ -164,9 +164,9 @@ func TestRegistrySetsEffectivePublishAuth(t *testing.T) {
 	assert.Emptyf(t, cloud.All()[0].PublishAuth, "у облачного арендатора способа нет: публикацию проверяет подпись")
 }
 
-// Облачный режим проверяет союз своими правилами (ADR-0076): способа и
-// секрета у облачного арендатора нет, clientId — хеш лицензии, не DEMO, ключ
-// не короче 32 байт.
+// Облачный режим проверяет союз своими правилами (ADR-0076): способа
+// публикации у облачного арендатора нет, clientId — хеш лицензии, не DEMO,
+// ключ не короче config.MinKeyBytes и свой у каждого, id — из латиницы.
 func TestRegistryAppliesCloudRulesToUnion(t *testing.T) {
 	good := config.Tenant{ID: "a", Key: cloudKey("a"), ClientID: strings.Repeat("a", 32), Enabled: true}
 	cases := map[string]struct {
