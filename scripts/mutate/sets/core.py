@@ -70,7 +70,7 @@ H = 'internal/hub/'
 add('H01-broadcast-break', 'hub', [[H+'broadcast.go', '		if !ok {\n			continue\n		}', '		if !ok {\n			break\n		}']])
 add('H02-evict-private-only-too', 'hub', [[H+'membership.go', 'if len(b.publics) > 0 && maxPerChannel > 0 && len(list) > maxPerChannel {', 'if maxPerChannel > 0 && len(list) > maxPerChannel {']])
 add('H03-no-tenant-in-keys', 'hub', [[H+'membership.go', 'k := key{tenant: c.tenant, id: b.private}\n	list := sh.conns[k]\n	list = append(list, c)', 'k := key{id: b.private}\n	list := sh.conns[k]\n	list = append(list, c)'], [H+'broadcast.go', 'sh.conns[key{tenant: tenant, id: id}]', 'sh.conns[key{id: id}]']])
-add('H04-alias-no-tenant', 'hub', [[H+'alias.go', 'sh.alias[key{tenant: tenant, id: public}] = private', 'sh.alias[key{id: public}] = private'], [H+'broadcast.go', 'sh.alias[key{tenant: tenant, id: ref.Public}]', 'sh.alias[key{id: ref.Public}]']])
+add('H04-alias-no-tenant', 'hub', [[H+'alias.go', 'sh.alias[key{tenant: tenant, id: public}] = private', 'sh.alias[key{id: public}] = private'], [H+'broadcast.go', 'sh.alias[key{tenant: tenant, id: ref.Public}]', 'sh.alias[key{id: ref.Public}]'], [H+'alias.go', '\tk := key{tenant: tenant, id: public}', '\tk := key{id: public}']])
 add('H05-allbreak-dup', 'hub', [[H+'broadcast.go', '			if _, dup := seen[c]; dup {\n				continue', '			if _, dup := seen[c]; dup {\n				break']])
 add('H06-tenant-filter-break', 'hub', [[H+'broadcast.go', '			if k.tenant != tenant {\n				continue', '			if k.tenant != tenant {\n				break']])
 add('H07-alias-counter-ignored', 'hub', [[H+'alias.go', '	if n := sh.declared[r]; n > 1 {', '	if n := sh.declared[r]; n > 1 && false {']])
@@ -83,6 +83,7 @@ add('H11-empty-queue-keeps-head', 'hub', [[H+'conn.go', '		c.queue = c.queue[:0]
 # Массив очереди ограничен длиной очереди.
 add('H12-queue-not-compacted', 'hub', [[H+'conn.go', '	case c.head >= len(c.queue)-c.head:', '	case false:']])
 add('H13-burst-array-not-shrunk', 'hub', [[H+'conn.go', 'if cap(c.queue) > retainedQueue && 4*len(rest) < cap(c.queue) {', 'if false {']])
+add('H14-alias-counter-no-tenant', 'hub', [[H+'alias.go', 'sh.declared[aliasRef{tenant: tenant, public: public, private: private}]++', 'sh.declared[aliasRef{public: public, private: private}]++'], [H+'alias.go', 'r := aliasRef{tenant: tenant, public: public, private: private}', 'r := aliasRef{public: public, private: private}']])
 T = 'internal/tenant/'
 # strings.Clone — тот же Host без приведения регистра; импорт strings остаётся в ходу.
 add('T01-host-case-sensitive', 'tenant', [[T+'resolve.go', 'if t := snap.byHost[strings.ToLower(sel.Host)]; t != nil {', 'if t := snap.byHost[strings.Clone(sel.Host)]; t != nil {']])
