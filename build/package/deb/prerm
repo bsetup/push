@@ -12,7 +12,7 @@ set -e
 
 case "$1" in
   remove|deconfigure)
-    # systemd трогается только живой: в контейнере и chroot его нет.
+    # systemd трогается, только если он работает: в контейнере и chroot его нет.
     # Остановку ведёт deb-systemd-invoke из init-system-helpers — он уважает
     # policy-rc.d, а пакет в bookworm и trixie Essential: yes. Отказ остановки
     # systemctl называет сам; снятие пакета им не блокируется, как и у

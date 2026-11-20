@@ -8,7 +8,7 @@
 #
 # Настраивается контейнер переменными BSPUSH_* (docs/configuration.md §6).
 # Портал — арендатор default из tenants.d/default.toml образа; его ключ —
-# переменная BSPUSH_TENANT_DEFAULT_KEY или, ключ из Docker secret,
+# переменная BSPUSH_TENANT_DEFAULT_KEY или, для Docker secret,
 # BSPUSH_TENANT_DEFAULT_KEY_FILE=/run/secrets/<имя> (ADR-0069). Смонтированные
 # каталоги conf.d и tenants.d — по тем же правилам, что у пакета.
 

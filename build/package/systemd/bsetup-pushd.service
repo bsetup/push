@@ -13,7 +13,7 @@ Documentation=file:///usr/share/doc/bsetup-pushd/copyright
 After=network-online.target
 Wants=network-online.target
 # Конфигурация, которая не стартует (нет ключа подписи), не перезапускается
-# без конца: пять попыток за минуту — и юнит остаётся в failed.
+# без конца: исчерпав попытки, юнит остаётся в failed.
 StartLimitIntervalSec=60
 StartLimitBurst=5
 
@@ -38,9 +38,11 @@ ExecReload=/usr/bin/bsetup-pushd reload -config /etc/bsetup-pushd/config.toml
 
 Restart=always
 RestartSec=2
-# Мягкая остановка укладывается в shutdown_delay + shutdown_timeout (5 с +
-# 30 с по умолчанию, ADR-0042); срок с запасом, чтобы SIGKILL не пришёл
-# посреди рассылки SERVER_RESTART. Подняли shutdown_* — поднимите и его.
+# Мягкая остановка занимает до server.shutdown_delay + server.shutdown_timeout
+# (5 с + 30 с по умолчанию), и три последних её шага вправе выйти за этот срок
+# до 250 мс каждый (ADR-0042). Срок с запасом, чтобы SIGKILL не пришёл посреди
+# рассылки SERVER_RESTART и ожидания запросов. Подняли shutdown_* — поднимите
+# и его.
 TimeoutStopSec=45
 
 LimitNOFILE=1048576

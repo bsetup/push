@@ -1,6 +1,6 @@
 # stage.sh — раскладка дерева DEB-пакета bsetup-pushd (ADR-0030). Не
 # запускается сам: его подключает build.sh, и stage_tree пользуется
-# переменными, которые тот вычислил, — pkg, root, binary, version, debversion,
+# переменными, которые тот вычислил: pkg, root, binary, version, debversion,
 # dist, arch, maintainer и sde (момент сборки).
 # shellcheck shell=bash
 
@@ -63,9 +63,9 @@ stage_tree() {
   } > "$tree/usr/share/doc/bsetup-pushd/copyright"
   chmod 0644 "$tree/usr/share/doc/bsetup-pushd/copyright"
 
-  # Тексты лицензий всего, что вкомпилировано в бинарь, — файл,
-  # собранный make licenses. Не сжат, как и copyright: это юридические
-  # уведомления, и в образе без gzip их тоже читают как есть.
+  # THIRD_PARTY_LICENSES — тексты лицензий всего, что вкомпилировано в
+  # бинарь; его собирает make licenses. Не сжат, как и copyright: это
+  # юридические уведомления, и в образе без gzip их тоже читают как есть.
   install_file "$root/THIRD_PARTY_LICENSES"         /usr/share/doc/bsetup-pushd/THIRD_PARTY_LICENSES 0644
 
   {
@@ -78,9 +78,9 @@ stage_tree() {
   chmod 0644 "$tree/usr/share/doc/bsetup-pushd/changelog.Debian.gz"
 
   # Installed-Size считается до появления DEBIAN: служебные файлы в занятое
-  # пакетом место не входят (Debian Policy §5.6.20). Считается так же, как у
-  # dpkg-gencontrol, — килобайты размера файла с округлением вверх и единица на
-  # каталог, — а не `du`: занятые блоки зависят от файловой системы.
+  # пакетом место не входят (Debian Policy §5.6.20). Счёт — как у
+  # dpkg-gencontrol: килобайты размера файла с округлением вверх и единица на
+  # каталог. `du` не годится: занятые блоки зависят от файловой системы.
   # Перечень — во временный файл, а не подстановкой процесса: её код выхода
   # bash не проверяет и под set -euo pipefail, и отказавший find дал бы
   # Installed-Size из того, что успело прочитаться.

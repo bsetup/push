@@ -60,7 +60,7 @@ message_ttl = "24h"
 channel_ttl = "24h"
 online_ttl = "120s"
 # Итоговый срок жизни метки присутствия = online_ttl + online_delta = 130s:
-# запас нужен потому, что метка обновляется по pong с периодом ровно online_ttl.
+# запас нужен, чтобы метка не истекала к очередному продлению по pong (FR-33).
 online_delta = "10s"
 rate_limit_enabled = false
 rate_limit_pub_rps = 0
