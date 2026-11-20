@@ -410,6 +410,59 @@ func TestCatchUpOfEvictedConnectionFailsWithTooManyConnections(t *testing.T) {
 	assert.Equalf(t, []string{CatchUpEvicted}, spy.truncations(), "отказ вытесненной подписке считается")
 }
 
+// Соединение, снятое восстановлением шины, пока подписка читала историю,
+// докачки не получает: ни выборки, ни живого, собранного из его очереди
+// (hub.ReasonResync, ADR-0044). Клиент переподключится со своим курсором, и
+// отданным считается только курсор. Пустую докачку считает счётчик обрезок,
+// а своей записи журнала у неё нет: о снятии пишет восстановление шины.
+func TestCatchUpOfResyncedConnectionGivesNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		gate func(*historyStore) (<-chan struct{}, func())
+	}{
+		// B разослан после выборки и собран из очереди соединения.
+		{"B после выборки", (*historyStore).gateSince},
+		// B прочитан выборкой и собран из очереди. Выборка снятому
+		// соединению не отдаётся: в ней бывает конец партии, начало которой
+		// лежит только в собранном (ADR-0044).
+		{"B в выборке", (*historyStore).gateRead},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &historyStore{}
+			spy := &metricsSpy{}
+			sink := &logSink{}
+			r := &deliveryRig{
+				core:  newCore(t, Options{Store: st, Metrics: spy, Logger: sink.logger()}),
+				store: st,
+				refs:  deliveryRefs(t),
+			}
+			r.publish(t, `"A"`)
+			cursor := r.lastStored(t)
+
+			held, release := tc.gate(st)
+			t.Cleanup(release)
+			done := r.subscribeAsync(t, cursor)
+			<-held
+			r.publish(t, `"B"`)
+			require.Equalf(t, 1, r.core.Hub().Resync(),
+				"подписка, читающая историю, обязана сняться восстановлением шины")
+			release()
+			got := <-done
+			require.NoErrorf(t, got.err,
+				"снятая восстановлением шины подписка не отказывает: клиент получит свой курсор")
+			t.Cleanup(func() { r.core.Unsubscribe(got.sub.Conn) })
+
+			assert.Emptyf(t, backlogBodies(got.sub),
+				"соединение снято восстановлением шины — B в докачку не идёт ни из выборки, ни из собранного")
+			assert.Equalf(t, []string{CatchUpResync}, spy.truncations(), "пустая докачка снятой подписке считается")
+			assert.Truef(t, got.sub.Seen(&pb.OutgoingMessage{Id: cursor.Bytes()}),
+				"сообщение курсора у клиента уже есть")
+			assert.NotContainsf(t, sink.String(), "докачка обрезана",
+				"у снятой восстановлением шины подписки своей записи нет")
+		})
+	}
+}
+
 // Обрезка на настоящем конвейере: за время чтения истории проходит 1005
 // публикаций, выборка видит их все (читает после задвижки), сбор упирается в
 // catchUpLimit. Докачка — ровно catchUpLimit сообщений, а докачка вместе с

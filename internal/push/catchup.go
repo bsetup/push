@@ -63,7 +63,8 @@ func (c *Core) catchUp(
 	}
 
 	reason := incomplete(sub.Conn, more)
-	if reason == CatchUpEvicted {
+	switch reason {
+	case CatchUpEvicted:
 		// Соединение вытеснено лимитом канала и снято с учёта: докачку ему
 		// не отдать, и вместо неё клиент получает тот же 4029, что при
 		// вытеснении после подписки (FR-35, ADR-0039).
@@ -71,6 +72,18 @@ func (c *Core) catchUp(
 		c.log.Warn("подписка вытеснена лимитом канала, пока читала историю",
 			slog.String("tenant", tenantID), slog.String("cursor", cursor.String()))
 		return fmt.Errorf("%w: арендатор %q, курсор %s", ErrEvicted, tenantID, cursor)
+	case CatchUpResync:
+		// Собранное лежало в очереди соединения, снятого восстановлением
+		// шины, а такое не отдаётся (hub.ReasonResync, ADR-0044). Выборка
+		// без собранного перешагнула бы его: конец партии бывает в выборке,
+		// а её начало — только в собранном (см. выше). Докачка пуста, и
+		// отданное — только курсор: опрос ответит 304 с ним, WebSocket
+		// закроется кодом 1012, и клиент докачает всё по своему курсору.
+		// Запись журнала одна на все снятые соединения, и пишет её
+		// восстановление шины (Core.resync).
+		c.metrics.CatchUpTruncated(reason)
+		sub.Backlog, sub.seen = merge(nil, nil, cursor)
+		return nil
 	}
 
 	sub.Backlog, sub.seen = merge(msgs, early, cursor)
@@ -87,15 +100,18 @@ func (c *Core) catchUp(
 
 // incomplete называет причину, по которой живое собрано не целиком, или "".
 // Предел списка сам по себе не причина: ровно catchUpLimit сообщений
-// собраны целиком, причина — только оставшееся за ним в буфере. Остальные
-// значения Reason (активно, снято, пересинхронизация) живое не обрывают, и
-// решает предел списка.
+// собраны целиком, причина — только оставшееся за ним в буфере. Снятие
+// восстановлением шины — причина при любом собранном: конверты за разрыв
+// соединению не пришли (ADR-0044). Остальные значения Reason (активно,
+// снято) живое не обрывают, и решает предел списка.
 func incomplete(conn *hub.Conn, more bool) string {
 	switch conn.Reason() { //nolint:exhaustive // прочие причины живое не обрывают, решает предел списка
 	case hub.ReasonEvicted:
 		return CatchUpEvicted
 	case hub.ReasonOverflow:
 		return CatchUpOverflow
+	case hub.ReasonResync:
+		return CatchUpResync
 	}
 	if more {
 		return CatchUpLimit

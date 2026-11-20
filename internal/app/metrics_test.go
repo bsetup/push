@@ -50,6 +50,7 @@ func TestMetricLabelValuesAgreeAcrossPackages(t *testing.T) {
 		{stats.CatchUpLimit, push.CatchUpLimit},
 		{stats.CatchUpOverflow, push.CatchUpOverflow},
 		{stats.CatchUpEvicted, push.CatchUpEvicted},
+		{stats.CatchUpResync, push.CatchUpResync},
 	} {
 		assert.Equalf(t, pair.inStats, pair.inPush,
 			"метка %q обязана совпадать в stats и push", pair.inStats)

@@ -56,6 +56,9 @@ add('P24-lastid-drops-read-on-wait-failure', 'push', [[P+'subscribe.go', '		retu
 # Отказ квоты недоверенных считает свой счётчик, и только его.
 add('P25-untrusted-overflow-not-counted', 'push', [[P+'issue.go', '		if trust == Untrusted {\n			c.metrics.UntrustedOverflow(tenantID)\n		}\n', '']])
 add('P26-untrusted-overflow-counts-portal', 'push', [[P+'issue.go', '		if trust == Untrusted {\n			c.metrics.UntrustedOverflow(tenantID)', '		if true {\n			c.metrics.UntrustedOverflow(tenantID)']])
+# Подписка, снятая восстановлением шины за чтение истории, докачки не отдаёт.
+add('P27-catchup-resync-hands-out-collected', 'push', [[P+'catchup.go', '	case hub.ReasonResync:\n		return CatchUpResync\n', '']])
+add('P28-catchup-resync-hands-out-history', 'push', [[P+'catchup.go', '		sub.Backlog, sub.seen = merge(nil, nil, cursor)', '		sub.Backlog, sub.seen = merge(msgs, nil, cursor)']])
 R = 'internal/protocol/'
 add('R01-mid-high-nibble-9', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 >= 9 || c&0x0f > 9 {']])
 add('R02-mid-nibble-and', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 > 9 && c&0x0f > 9 {']])

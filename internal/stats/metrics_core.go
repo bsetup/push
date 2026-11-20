@@ -29,11 +29,13 @@ const (
 
 // Значения метки reason у bsetup_push_catchup_truncated_total — почему живое
 // за время чтения истории собрано не целиком (ADR-0039): предел списка,
-// переполнение буфера соединения, вытеснение лимитом канала.
+// переполнение буфера соединения, вытеснение лимитом канала, снятие
+// восстановлением шины (ADR-0044).
 const (
 	CatchUpLimit    = "limit"
 	CatchUpOverflow = "overflow"
 	CatchUpEvicted  = "evicted"
+	CatchUpResync   = "resync"
 )
 
 // Published считает сообщение арендатора по исходу в конвейере — одному из
@@ -71,8 +73,9 @@ func (m *Metrics) BusQueue(tenant string, envelopes int) {
 }
 
 // CatchUpTruncated считает докачку, у которой живое за время чтения истории
-// собрано не целиком: подписка ответила обрезанной докачкой или, при
-// вытеснении (CatchUpEvicted), отказом 4029.
+// собрано не целиком: подписка ответила обрезанной докачкой, при вытеснении
+// (CatchUpEvicted) — отказом 4029, а при снятии восстановлением шины
+// (CatchUpResync) — пустой докачкой.
 func (m *Metrics) CatchUpTruncated(reason string) {
 	m.catchUpTrim.WithLabelValues(reason).Inc()
 }
