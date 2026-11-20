@@ -149,6 +149,14 @@ func TestDefaultPollTimeoutIsFortySeconds(t *testing.T) {
 		"таймаут long-polling без курсора зашит контрактом и настройки не имеет")
 }
 
+// Нижняя граница limits.online_ttl в config — ожидание long-polling
+// (ADR-0079): метку опроса продлевает только подписка. Валидатор не видит
+// defaultPollTimeout, и разъезд значений этот тест называет прямо.
+func TestMinOnlineTTLIsPollTimeout(t *testing.T) {
+	assert.Equalf(t, defaultPollTimeout, config.MinOnlineTTL,
+		"граница online_ttl обязана совпадать с ожиданием long-polling: иначе метка опроса истекает посреди него")
+}
+
 // Без курсора и без сообщений соединение висит до таймаута и отвечает 304 с
 // пустым телом, литеральным Expires и пустым Last-Message-Id: истории у канала
 // нет (FR-13).

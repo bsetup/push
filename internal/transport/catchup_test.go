@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -16,7 +18,8 @@ import (
 // Файл проверяет глазами транспортов правило I2 (ADR-0039): подписка встаёт
 // в реестр раньше чтения истории. Живой поток может принести то, что уже
 // ушло докачкой, и клиент получает это один раз; долгое чтение истории не
-// стоит соединению буфера писателя.
+// стоит соединению буфера писателя; собранное за чтение соединению, снятому
+// восстановлением шины, не отдаётся (ADR-0044).
 
 // readBodies читает кадры легаси-потока, пока не наберётся want тел или не
 // придёт тело last.
@@ -199,4 +202,65 @@ func TestLongPollTimeoutWithoutCursorDoesNotSkipPartitionSeenByLastID(t *testing
 	default:
 		t.Fatalf("опрос обязан ответить 200 или 304, получено %d", resp.StatusCode)
 	}
+}
+
+// Опрос, снятый восстановлением шины, пока читал историю, отвечает как
+// припаркованный: 304 с курсором клиента. Живое, собранное за чтение, лежало
+// в очереди снятого соединения и не отдаётся: курсор его mid перешагнул бы
+// конверты, потерянные за разрыв (ADR-0044).
+func TestLongPollResyncedDuringHistoryReadAnswersWithCursor(t *testing.T) {
+	var st *hookStore
+	h := newFullHarness(t, func(o *tuning) {
+		o.PollTimeout = time.Minute
+		st = newHookStore(o.Limits)
+		o.Store = st
+		o.Core = newCore(o)
+	})
+	seed := h.publish(t, chanPrivate, `"seed"`, 3600)
+
+	held, release := st.gateSince()
+	t.Cleanup(release)
+	done := make(chan *http.Response, 1)
+	target := subscribeTarget(t, chanPrivate, "mid="+seed.String())
+	go func() { done <- h.do(get(t, target)) }()
+	<-held
+	h.publishFast(t, chanPrivate, `"за чтение истории"`)
+	require.Equalf(t, 1, h.core.Hub().Resync(), "опрос, читающий историю, обязан сняться восстановлением шины")
+	release()
+
+	select {
+	case resp := <-done:
+		got := body(t, resp)
+		assert.Equalf(t, http.StatusNotModified, resp.StatusCode,
+			"опрос отвечает как по таймауту, не отдавая собранного за чтение (тело %q)", got)
+		assert.Equalf(t, seed.String(), resp.Header.Get("Last-Message-Id"),
+			"курсор — переданный клиентом: следующий опрос докачает всё после него")
+	case <-time.After(wsWait):
+		t.Fatal("опрос обязан ответить сразу после восстановления шины, не дожидаясь таймаута")
+	}
+}
+
+// WebSocket, снятый восстановлением шины, пока подписка читала историю,
+// закрывается кодом 1012 без кадра докачки: живое, собранное за чтение,
+// лежало в очереди снятого соединения (ADR-0044).
+func TestWebSocketResyncedDuringHistoryReadClosesWithoutBacklog(t *testing.T) {
+	var st *hookStore
+	h := newWSHarness(t, func(o *tuning) {
+		st = newHookStore(o.Limits)
+		o.Store = st
+		o.Core = newCore(o)
+	})
+	seed := h.publish(t, chanPrivate, `"seed"`, 3600)
+
+	held, release := st.gateSince()
+	t.Cleanup(release)
+	c := h.mustDial(t, wsTarget(t, chanPrivate, "mid="+seed.String()))
+	<-held
+	h.publishFast(t, chanPrivate, `"за чтение истории"`)
+	require.Equalf(t, 1, h.core.Hub().Resync(), "подписка, читающая историю, обязана сняться восстановлением шины")
+	release()
+
+	_, data, err := read(t, c)
+	assert.Equalf(t, websocket.StatusServiceRestart, websocket.CloseStatus(err),
+		"соединение закрывается кодом 1012, не отдавая собранного за чтение (%q): %v", data, err)
 }

@@ -95,7 +95,7 @@ func NewMetrics() *Metrics {
 		}, []string{"tenant"}),
 		catchUpTrim: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "bsetup_push_catchup_truncated_total",
-			Help: "Докачки, у которых живое за время чтения истории собрано не целиком, по причине (ADR-0039).",
+			Help: "Докачки, у которых живое за время чтения истории собрано не целиком, по причине (ADR-0039, ADR-0044).",
 		}, []string{"reason"}),
 		delivered: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "bsetup_push_delivered_total",
@@ -215,7 +215,7 @@ func (m *Metrics) declareKnownLabels() {
 	for _, driver := range []string{DriverStore, DriverBus, DriverPresence} {
 		m.driverUp.WithLabelValues(driver)
 	}
-	for _, reason := range []string{CatchUpLimit, CatchUpOverflow, CatchUpEvicted} {
+	for _, reason := range []string{CatchUpLimit, CatchUpOverflow, CatchUpEvicted, CatchUpResync} {
 		m.catchUpTrim.WithLabelValues(reason)
 	}
 	m.overflow.Add(0)

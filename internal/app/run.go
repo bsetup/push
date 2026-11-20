@@ -131,6 +131,7 @@ func Run(
 
 		MaxConnections:        cfg.Limits.MaxConnections,
 		MaxConnectionsPerAddr: cfg.Limits.MaxConnectionsPerAddr,
+		OnlineTTL:             cfg.Limits.OnlineTTL.Duration(),
 	})
 	if err != nil {
 		return err

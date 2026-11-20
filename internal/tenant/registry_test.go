@@ -148,9 +148,9 @@ func TestReloadFailsWithoutTenants(t *testing.T) {
 	assert.Equalf(t, "portal", got.ID, "обслуживается арендатор прежнего снимка")
 }
 
-// Реестр строит Verifier каждому арендатору с его алгоритмом: у арендатора
-// sha256 подпись sha1 не сходится. Наследование общего security.algo проверяет
-// TestAllShowsInheritedAlgo.
+// Реестр строит Verifier каждому арендатору с его алгоритмом: арендатор без
+// своего algo наследует его из [security], и его sha1-подпись сходится; у
+// арендатора со своим sha256 подпись sha1 не сходится.
 func TestReloadBuildsVerifiersWithAlgoFallback(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
 		{ID: "inherit", Key: regKey, Enabled: true, PublishAuth: network},
@@ -158,9 +158,11 @@ func TestReloadBuildsVerifiersWithAlgoFallback(t *testing.T) {
 	}))
 	require.NoError(t, r.Reload(t.Context()))
 
-	inherited, err := r.Resolve(t.Context(), Selector{})
-	require.ErrorIsf(t, err, ErrTenantRequired, "двое арендаторов без признаков не резолвятся")
-	_ = inherited
+	inherited, err := r.Resolve(t.Context(), Selector{Prefix: "inherit"})
+	require.NoErrorf(t, err, "арендатор без своего алгоритма обязан резолвиться по префиксу")
+	assert.Equalf(t, "sha1", inherited.Algo, "арендатор без своего алгоритма наследует его из [security]")
+	_, err = inherited.Verifier().ParseChannelID(regPriv+"."+regSigPriv, true)
+	require.NoErrorf(t, err, "sha1-подпись обязана сходиться у арендатора с унаследованным sha1")
 
 	got, err := r.Resolve(t.Context(), Selector{ClientID: "client-own"})
 	require.NoError(t, err)

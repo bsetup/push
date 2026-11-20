@@ -56,6 +56,9 @@ add('P24-lastid-drops-read-on-wait-failure', 'push', [[P+'subscribe.go', '		retu
 # Отказ квоты недоверенных считает свой счётчик, и только его.
 add('P25-untrusted-overflow-not-counted', 'push', [[P+'issue.go', '		if trust == Untrusted {\n			c.metrics.UntrustedOverflow(tenantID)\n		}\n', '']])
 add('P26-untrusted-overflow-counts-portal', 'push', [[P+'issue.go', '		if trust == Untrusted {\n			c.metrics.UntrustedOverflow(tenantID)', '		if true {\n			c.metrics.UntrustedOverflow(tenantID)']])
+# Подписка, снятая восстановлением шины за чтение истории, докачки не отдаёт.
+add('P27-catchup-resync-hands-out-collected', 'push', [[P+'catchup.go', '	case hub.ReasonResync:\n		return CatchUpResync\n', '']])
+add('P28-catchup-resync-hands-out-history', 'push', [[P+'catchup.go', '		sub.Backlog, sub.seen = merge(nil, nil, cursor)', '		sub.Backlog, sub.seen = merge(msgs, nil, cursor)']])
 R = 'internal/protocol/'
 add('R01-mid-high-nibble-9', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 >= 9 || c&0x0f > 9 {']])
 add('R02-mid-nibble-and', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 > 9 && c&0x0f > 9 {']])
@@ -70,7 +73,7 @@ H = 'internal/hub/'
 add('H01-broadcast-break', 'hub', [[H+'broadcast.go', '		if !ok {\n			continue\n		}', '		if !ok {\n			break\n		}']])
 add('H02-evict-private-only-too', 'hub', [[H+'membership.go', 'if len(b.publics) > 0 && maxPerChannel > 0 && len(list) > maxPerChannel {', 'if maxPerChannel > 0 && len(list) > maxPerChannel {']])
 add('H03-no-tenant-in-keys', 'hub', [[H+'membership.go', 'k := key{tenant: c.tenant, id: b.private}\n	list := sh.conns[k]\n	list = append(list, c)', 'k := key{id: b.private}\n	list := sh.conns[k]\n	list = append(list, c)'], [H+'broadcast.go', 'sh.conns[key{tenant: tenant, id: id}]', 'sh.conns[key{id: id}]']])
-add('H04-alias-no-tenant', 'hub', [[H+'alias.go', 'sh.alias[key{tenant: tenant, id: public}] = private', 'sh.alias[key{id: public}] = private'], [H+'broadcast.go', 'sh.alias[key{tenant: tenant, id: ref.Public}]', 'sh.alias[key{id: ref.Public}]']])
+add('H04-alias-no-tenant', 'hub', [[H+'alias.go', 'sh.alias[key{tenant: tenant, id: public}] = private', 'sh.alias[key{id: public}] = private'], [H+'broadcast.go', 'sh.alias[key{tenant: tenant, id: ref.Public}]', 'sh.alias[key{id: ref.Public}]'], [H+'alias.go', '\tk := key{tenant: tenant, id: public}', '\tk := key{id: public}']])
 add('H05-allbreak-dup', 'hub', [[H+'broadcast.go', '			if _, dup := seen[c]; dup {\n				continue', '			if _, dup := seen[c]; dup {\n				break']])
 add('H06-tenant-filter-break', 'hub', [[H+'broadcast.go', '			if k.tenant != tenant {\n				continue', '			if k.tenant != tenant {\n				break']])
 add('H07-alias-counter-ignored', 'hub', [[H+'alias.go', '	if n := sh.declared[r]; n > 1 {', '	if n := sh.declared[r]; n > 1 && false {']])
@@ -83,6 +86,7 @@ add('H11-empty-queue-keeps-head', 'hub', [[H+'conn.go', '		c.queue = c.queue[:0]
 # Массив очереди ограничен длиной очереди.
 add('H12-queue-not-compacted', 'hub', [[H+'conn.go', '	case c.head >= len(c.queue)-c.head:', '	case false:']])
 add('H13-burst-array-not-shrunk', 'hub', [[H+'conn.go', 'if cap(c.queue) > retainedQueue && 4*len(rest) < cap(c.queue) {', 'if false {']])
+add('H14-alias-counter-no-tenant', 'hub', [[H+'alias.go', 'sh.declared[aliasRef{tenant: tenant, public: public, private: private}]++', 'sh.declared[aliasRef{public: public, private: private}]++'], [H+'alias.go', 'r := aliasRef{tenant: tenant, public: public, private: private}', 'r := aliasRef{public: public, private: private}']])
 T = 'internal/tenant/'
 # strings.Clone — тот же Host без приведения регистра; импорт strings остаётся в ходу.
 add('T01-host-case-sensitive', 'tenant', [[T+'resolve.go', 'if t := snap.byHost[strings.ToLower(sel.Host)]; t != nil {', 'if t := snap.byHost[strings.Clone(sel.Host)]; t != nil {']])
@@ -162,6 +166,9 @@ add('W26-cloud-paths-in-normal-mode', 'config', [[W+'warnings_exposure.go', '	if
 # один — правила режима (ADR-0075).
 add('W27-forbidden-secret-file-read-in-cloud', 'config', [[W+'key_file.go', '			return cloudMode || t.PublishAuth != PublishAuthBasic', '			return t.PublishAuth != PublishAuthBasic']])
 add('W28-forbidden-secret-file-read', 'config', [[W+'key_file.go', '			return cloudMode || t.PublishAuth != PublishAuthBasic', '			return cloudMode']])
+# Нижняя граница limits.online_ttl — ожидание long-polling, а не секунда
+# (ADR-0079).
+add('W29-online-ttl-floor-one-second', 'config', [[W+'validate_limits.go', '\tif l.OnlineTTL < Duration(MinOnlineTTL) {', '\tif l.OnlineTTL < Duration(time.Second) {']])
 # Перечитывание пары TLS слушателя по SIGHUP (FR-63, ADR-0077): пара
 # перечитывается при любом итоге арендаторов и раньше записи о нём; отказ
 # пары арендаторов не отвергает («отказ — целиком» только для арендаторов).
@@ -191,3 +198,5 @@ add('L18-hint-on-any-refusal', 'app', [[A+'listen_hint.go', '\tif !errors.Is(err
 # Отказ пары, не называющий файлов (разбор, сертификат не от ключа), получает
 # оба пути: его видит хук certbot по коду reload.
 add('L19-pair-refusal-names-no-files', 'config', [[W+'tls_pair.go', '\t\treturn nil, fmt.Errorf("сертификат %s, ключ %s: %w", t.CertFile, t.KeyFile, err)', '\t\treturn nil, err']], run='TLSPairIsLoaded')
+# limits.online_ttl доходит до транспорта: период ping следует ему (ADR-0079).
+add('L20-ping-ignores-online-ttl', 'app', [[A+'run.go', '\t\tOnlineTTL:             cfg.Limits.OnlineTTL.Duration(),\n', '']], run='PingsWebSocket')

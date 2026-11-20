@@ -14,17 +14,58 @@ import (
 // Публичный идентификатор транслируется в приватный по карте псевдонимов
 // реестра (docs/architecture.md §7.2). Здесь — её граничные случаи.
 
-// Псевдоним живёт в пространстве арендатора, как и само соединение (FR-43):
-// публичный идентификатор арендатора A в рассылке арендатора B не
-// разрешается.
+// Рассылка арендатора B по публичному идентификатору арендатора A до
+// соединения A не доходит (FR-43). Доставку отсекает и ключ списка
+// соединений канала: арендатор входит и в него. Изоляцию самой карты
+// псевдонимов проверяет TestSamePublicIDOfTwoTenantsLeadsToOwnChannels.
 func TestPublicAliasIsTenantScoped(t *testing.T) {
 	h := New(Options{})
 	c := h.Add(tenantA, []channel.Ref{pairRef(t, privA, pubA)}, noLimit)
 
 	sent := h.Broadcast(tenantB, []channel.Ref{publicRef(t, pubA)}, message("чужой арендатор"))
 
-	assert.Zerof(t, sent, "псевдоним арендатора A не должен разрешаться в рассылке арендатора B")
+	assert.Zerof(t, sent, "рассылка арендатора B по идентификатору арендатора A не должна дойти до его соединения")
 	assertNothing(t, c)
+}
+
+// Один публичный идентификатор у двух арендаторов ведёт каждому в его
+// приватный канал: арендатор входит в ключ карты псевдонимов. Ключ списка
+// соединений этот случай не прикрывает: без арендатора в ключе карты запись B
+// затирает запись A. Только этот тест убивает мутанта H04-alias-no-tenant.
+func TestSamePublicIDOfTwoTenantsLeadsToOwnChannels(t *testing.T) {
+	h := New(Options{})
+	a := h.Add(tenantA, []channel.Ref{pairRef(t, privA, pubA)}, noLimit)
+	b := h.Add(tenantB, []channel.Ref{pairRef(t, privB, pubA)}, noLimit)
+
+	sent := h.Broadcast(tenantA, []channel.Ref{publicRef(t, pubA)}, message("арендатору A"))
+	require.Equalf(t, 1, sent, "рассылка арендатора A по общему публичному идентификатору обязана найти одно соединение")
+	assert.Equalf(t, "арендатору A", next(t, a).GetBody(), "сообщение обязано дойти до соединения арендатора A")
+	assertNothing(t, b)
+
+	sent = h.Broadcast(tenantB, []channel.Ref{publicRef(t, pubA)}, message("арендатору B"))
+	require.Equalf(t, 1, sent, "рассылка арендатора B по общему публичному идентификатору обязана найти одно соединение")
+	assert.Equalf(t, "арендатору B", next(t, b).GetBody(), "сообщение обязано дойти до соединения арендатора B")
+	assertNothing(t, a)
+}
+
+// Объявления псевдонима считаются по арендатору: одна пара приватного и
+// публичного идентификаторов у двух арендаторов — два счётчика. Снятие обоих
+// соединений уносит псевдонимы обоих, и новое соединение арендатора A на том
+// же приватном канале без публичного публикаций на публичный не получает.
+// Только этот тест убивает мутанта H14-alias-counter-no-tenant.
+func TestAliasDeclarationsAreCountedPerTenant(t *testing.T) {
+	h := New(Options{})
+	ref := pairRef(t, privA, pubA)
+	a := h.Add(tenantA, []channel.Ref{ref}, noLimit)
+	b := h.Add(tenantB, []channel.Ref{ref}, noLimit)
+
+	h.Remove(a)
+	h.Remove(b)
+
+	plain := h.Add(tenantA, []channel.Ref{privateRef(t, privA)}, noLimit)
+	assert.Zerof(t, h.Broadcast(tenantA, []channel.Ref{publicRef(t, pubA)}, message("по снятому псевдониму")),
+		"псевдоним арендатора A, все объявления которого сняты, не должен находить получателя")
+	assertNothing(t, plain)
 }
 
 // Получатель, псевдонима которого в реестре нет, рассылку не обрывает:

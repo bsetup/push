@@ -70,9 +70,9 @@ func testTouchOverlappingElements(t *testing.T, newPresence Factory) {
 	}
 }
 
-// Срок жизни метки — online_ttl + online_delta, а не online_ttl: надбавка
-// нужна потому, что метка обновляется по pong с периодом ровно online_ttl и
-// без запаса истекала бы точно между обновлениями (FR-33).
+// Срок жизни метки — online_ttl + online_delta, а не online_ttl: метка
+// обновляется по pong с периодом до online_ttl (ADR-0079) и без запаса на
+// задержку продления истекала бы на границе периода (FR-33).
 func testMarkLifetime(t *testing.T, newPresence Factory) {
 	c := newClock()
 	p := newPresence(t, c.options())

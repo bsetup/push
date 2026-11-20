@@ -31,6 +31,14 @@ const maxPayloadCeiling = 16 << 20
 // контрактного набора Presence: драйвер обязан принимать список такой длины.
 const MaxChannelsPerListCeiling = 1000
 
+// MinOnlineTTL — нижняя граница limits.online_ttl: ожидание long-polling
+// (FR-13). Метку присутствия опроса продлевает только подписка, и срок короче
+// ожидания гасил бы метку посреди опроса. Граница держит и частоту ping:
+// период следует online_ttl и короче границы не бывает (ADR-0079).
+// Экспортирована ради теста транспорта, который сверяет её с ожиданием опроса:
+// config не может импортировать transport.
+const MinOnlineTTL = 40 * time.Second
+
 // maxBufferCeiling — потолок server.max_buffer_bytes: гигабайт на одно
 // соединение. Предел ловит опечатку лишним нулём — тысяча медленных клиентов с
 // таким буфером уже съедает терабайт.
@@ -142,6 +150,7 @@ func problemKey(rest string) string {
 // limitProblems проверяет один набор лимитов. Сроки, считаемые в протоколе
 // целыми секундами, — не меньше секунды: срок в полсекунды превратился бы в
 // ноль секунд, а потолок expiry в ноль секунд не ограничивал бы ничего.
+// online_ttl — не меньше MinOnlineTTL.
 func limitProblems(section string, l Limits) []string {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
@@ -182,7 +191,10 @@ func limitProblems(section string, l Limits) []string {
 	}
 	atLeastSecond(add, key("message_ttl"), l.MessageTTL)
 	atLeastSecond(add, key("channel_ttl"), l.ChannelTTL)
-	atLeastSecond(add, key("online_ttl"), l.OnlineTTL)
+	if l.OnlineTTL < Duration(MinOnlineTTL) {
+		add("%s = %s: срок не меньше %s, ожидания long-polling — иначе метка присутствия истекала бы "+
+			"посреди опроса (ADR-0079)", key("online_ttl"), l.OnlineTTL, MinOnlineTTL)
+	}
 	// Ноль онлайн-добавки драйверы присутствия подменяли бы своим
 	// defaultOnlineDelta.
 	positive(add, key("online_delta"), l.OnlineDelta)

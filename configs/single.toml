@@ -91,6 +91,8 @@ max_connections = 0
 max_connections_per_addr = 0
 message_ttl = "24h"
 channel_ttl = "24h"
+# Не короче 40s — ожидания long-polling; ping идёт раз в online_ttl, но не
+# реже раза в 120s (ADR-0079).
 online_ttl = "120s"
 online_delta = "10s"
 rate_limit_enabled = false
