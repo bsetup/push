@@ -32,10 +32,10 @@ func imageLayout(t *testing.T) fstest.MapFS {
 // подписки и публикации на всех адресах контейнера. Конфигурация пакета с
 // loopback не годится: внутри контейнера это его собственный loopback, и
 // подписка с публикацией снаружи были бы недоступны. Публикацию закрывает
-// публикация порта на 127.0.0.1 хоста (deployment.md §3.2, NFR-21). Адрес
-// слушателя по индексу через ENV образ не задаёт: переменная действовала бы и
-// на смонтированный конфиг пользователя, и pub в cluster.toml молча переезжал
-// бы с 9000.
+// публикация порта на 127.0.0.1 хоста (docs/deployment.md §3.2, NFR-21).
+// Адрес слушателя по индексу через ENV образ не задаёт: переменная
+// действовала бы и на смонтированный конфиг пользователя, и pub в
+// cluster.toml молча переезжал бы с 9000.
 func TestImageHasItsOwnConfigWithPublicationOpenInsideTheContainer(t *testing.T) {
 	for _, instruction := range dockerfile(t) {
 		assert.Falsef(t, strings.HasPrefix(instruction, "ENV BSPUSH_LISTENER_"),

@@ -47,9 +47,8 @@ func TestChannelInfosKeepOnlyPrivateAndOnline(t *testing.T) {
 }
 
 // Фильтр пропускает неподходящий канал и идёт дальше, а не останавливается на
-// нём: онлайн-канал после офлайн обязан попасть в ответ. Мутант R04
-// («break вместо continue») ловит только этот тест: в остальных подходящий
-// канал стоит первым.
+// нём: онлайн-канал после офлайн обязан попасть в ответ. Только этот тест
+// убивает мутанта R04-infos-break.
 func TestChannelInfosFilterDoesNotStopAtFirstSkip(t *testing.T) {
 	got := EncodeChannelInfos([]*pb.ChannelStats{
 		statsOf(t, privTwo, true, false),

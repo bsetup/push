@@ -60,8 +60,9 @@ driver = "memory"
 		{"история без канала", InspectOptions{Tenant: "default", History: true}, "-channel"},
 		{"присутствие без канала", InspectOptions{Tenant: "default", Presence: true}, "-channel"},
 		// Ожидаемый фрагмент — с двоеточием: подсказка «список — inspect
-		// -tenants» из отказа резолюции содержит «-tenant» подстрокой, и
-		// проверка на неё прошла бы при снятом требовании флага.
+		// -tenants» из отказа определения арендатора содержит «-tenant»
+		// подстрокой, и проверка на неё прошла бы при снятом требовании
+		// флага.
 		{"канал без арендатора", InspectOptions{Channel: "x"}, "требует -tenant:"},
 	}
 

@@ -92,8 +92,7 @@ func TestRunServiceListenerEnforcesServerLimits(t *testing.T) {
 }
 
 // Сканер, бросающий TLS-рукопожатие, даёт net/http запись error на каждое
-// соединение; журнал прореживается (logrepeat), счётчик видит каждое
-// (NFR-13, NFR-14).
+// соединение; журнал прореживается (logrepeat), счётчик видит каждое (NFR-13).
 func TestTLSHandshakeFloodIsThinnedButCounted(t *testing.T) {
 	certFile, keyFile, _ := selfSignedCert(t)
 	cfg := runConfig(t, "127.0.0.1:0")

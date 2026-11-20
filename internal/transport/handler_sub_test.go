@@ -392,7 +392,7 @@ func TestLastMessageIDIsMaximumNotLastInOrder(t *testing.T) {
 			// Режим ответа решает обвязка (route) и кладёт в request.binary.
 			// Запрос, собранный здесь вручную, несёт тот же признак, иначе
 			// подслучай binaryMode=true проверял бы текстовую ветку и пропустил
-			// мутант X19.
+			// бы мутанта X19-lastid-by-order.
 			q := searchParams(r)
 			rq := &request{http: r, query: q, binary: binaryMode(q), log: discardLogger()}
 			err := h.server.writeMessages(rec, rq,

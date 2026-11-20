@@ -51,7 +51,7 @@ type Metrics interface {
 	ConnectionOpened(transport string)
 	ConnectionClosed(transport string)
 
-	// TenantRejected считает отказ резолюции арендатора по коду — 4025 или
+	// TenantRejected считает отказ определения арендатора по коду — 4025 или
 	// 4036 (FR-45).
 	TenantRejected(code int)
 

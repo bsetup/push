@@ -109,9 +109,9 @@ func (s *Server) publishAuthRefused(rq *request, err error) {
 // маршруту; отказ подписки видит браузер, и о нём записи нет. Что вызвало
 // 4036, отвечает пометка реестра, атрибут cause (refusalCause), а не то, что
 // запрос предъявил: логин, который реестр не учёл, отказа не вызывал. Счётчик
-// отказов резолюции считает и этот отказ. Текст отказа резолюции логина не
-// цитирует, только id арендатора из конфигурации и clientId, обрезанный
-// реестром.
+// отказов определения арендатора считает и этот отказ. Текст такого отказа
+// логина не цитирует, только id арендатора из конфигурации и clientId,
+// обрезанный реестром.
 func (s *Server) tenantRefused(rq *request, code protocol.Code, err error) {
 	if rq.trust != push.Trusted || !tenantRefusal(err) {
 		return
@@ -124,7 +124,7 @@ func (s *Server) tenantRefused(rq *request, code protocol.Code, err error) {
 	s.repeats.Log(rq.http.Context(), rq.log, slog.LevelWarn, "publish-tenant/"+rq.route, msgTenantRefused, attrs...)
 }
 
-// tenantRefusal — отказ резолюции арендатора: 4036 или 4025.
+// tenantRefusal — отказ определения арендатора: 4036 или 4025.
 func tenantRefusal(err error) bool {
 	return errors.Is(err, tenant.ErrUnknownTenant) || errors.Is(err, tenant.ErrTenantRequired)
 }

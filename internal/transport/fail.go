@@ -48,7 +48,7 @@ func (s *Server) failRequest(w http.ResponseWriter, rq *request, err error) {
 // считает каждый отказ, журнал получает одну запись warn на окно по причине и
 // арендатору. Отказ по объявленной длине клиенту ничего не стоит (заголовок
 // Content-Length и закрытое соединение), и строка на запрос выбирала бы предел
-// journald на маршруте, открытом наружу (NFR-14). Диагностический запрос
+// journald на маршруте, открытом наружу (NFR-13). Диагностический запрос
 // отказ по размеру в журнал не пишет (FR-53): у оригинала обе ветки 413 —
 // один processBody с одной проверкой testKey (routing.js:302-318).
 func (s *Server) bodyRefused(rq *request, reason, msg string, attrs ...slog.Attr) {

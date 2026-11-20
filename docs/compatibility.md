@@ -92,8 +92,8 @@ WebSocket-апгрейд — исключение: путь сравнивает
 Апгрейд мимо пути WebSocket не уходит в long-polling, хотя обычный `GET` на тот же путь им
 обслуживается. На слушателе с маршрутом `sub` любой запрос, который Node считает апгрейдом (есть
 заголовок `Upgrade` и токен `upgrade` в `Connection`, в любом месте списка), оригинал отдаёт
-`ws.Server.handleUpgrade` (`server.js:72-98`), и тот отказывает сырым ответом `abortHandshake` всему,
-кроме `GET` с `Upgrade: websocket`, верными ключом и версией ровно на свой путь
+`ws.Server.handleUpgrade` (`server.js:72-90`), и тот отказывает сырым ответом `abortHandshake`
+всему, кроме `GET` с `Upgrade: websocket`, верными ключом и версией ровно на свой путь
 (`websocket-server.js:241-268`), в таком порядке: не `GET` — `405` с телом `Invalid HTTP method`;
 протокол не `websocket` — `400` `Invalid Upgrade header` (регистр `ws` снимает только у латиницы, а
 повторы заголовка `Upgrade` Node склеивает через «, », и `websocket, websocket` — уже не

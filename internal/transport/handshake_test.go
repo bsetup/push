@@ -20,7 +20,7 @@ func upgradeRequest(method, target, upgrade, connection string) string {
 
 // На слушателе с маршрутом sub любой запрос, который Node считает апгрейдом
 // (есть Upgrade и «upgrade» среди токенов Connection), оригинал отдаёт
-// ws.Server.handleUpgrade (server.js:72-98), и тот отказывает сырым ответом
+// ws.Server.handleUpgrade (server.js:72-90), и тот отказывает сырым ответом
 // abortHandshake всему, кроме GET с Upgrade: websocket на свой путь
 // (websocket-server.js:241-268): «400 Bad Request» мимо пути, 405 «Invalid
 // HTTP method» на чужой метод, 400 «Invalid Upgrade header» на чужой протокол.

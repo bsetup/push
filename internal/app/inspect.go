@@ -161,8 +161,8 @@ func (o InspectOptions) target(tenants *tenant.Registry) (inspectTarget, error) 
 	return target, nil
 }
 
-// findTenant ищет арендатора по идентификатору. Резолюция рантайма
-// (KeyResolver) отвечает на вопрос запроса, чей это clientId или Host, а
+// findTenant ищет арендатора по идентификатору. Определение арендатора
+// запроса (KeyResolver) отвечает на вопрос, чей это clientId или Host, а
 // эксплуатант называет арендатора прямо.
 func findTenant(reg *tenant.Registry, id string) (*tenant.Tenant, error) {
 	all := reg.All()

@@ -40,8 +40,8 @@ type Metrics interface {
 	ConnectionEvicted()
 }
 
-// nopMetrics — метрики, которых нет: реестр собирается и без них, а
-// разыменование nil на каждой доставке стоило бы дороже пустого вызова.
+// nopMetrics — метрики, которых нет: реестр собирается и без них, а вызов
+// через nil-интерфейс паниковал бы.
 type nopMetrics struct{}
 
 func (nopMetrics) WriterOverflow()    {}

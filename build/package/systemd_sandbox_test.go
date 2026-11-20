@@ -25,7 +25,7 @@ var unitSandbox = map[string]string{
 	"ProtectHome":    "yes",
 	"PrivateTmp":     "yes",
 	"PrivateDevices": "yes",
-	"UMask":          "0027", // база и журналы — 0640, как в таблице deployment.md §2.1
+	"UMask":          "0027", // база и журналы — 0640, как в таблице docs/deployment.md §2.1
 	// Ядро и чужие процессы не видны и не трогаются. ProcSubset=pid не задан:
 	// коллектор процесса Prometheus читает /proc/stat (время загрузки для
 	// process_start_time_seconds), и /metrics отвечал бы 500.

@@ -59,7 +59,7 @@ func (o *observability) allowOnly(allow transport.Allowlist, next http.Handler) 
 			// дампов процесса с постороннего адреса — событие для журнала.
 			// Служебный адрес в образе слушает 0.0.0.0, и запись на каждый
 			// запрос выбирала бы предел journald, поэтому запись идёт через
-			// logrepeat, а счётчик видит каждый отказ (NFR-14).
+			// logrepeat, а счётчик видит каждый отказ.
 			o.metrics.ClientInputRejected(stats.InputPprofForbidden)
 			o.repeats.Log(r.Context(), o.log, slog.LevelWarn, "pprof", "доступ к pprof запрещён",
 				slog.String("peer", r.RemoteAddr), slog.String("path", r.URL.Path))

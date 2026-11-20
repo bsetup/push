@@ -143,7 +143,8 @@ func TestDockerfileLabelsTheImage(t *testing.T) {
 // Образ останавливается тем же SIGTERM, что и юнит: мягкая остановка с
 // SERVER_RESTART (ADR-0007). VOLUME не объявлен: анонимный том на каждый
 // docker run без -v остаётся висеть после docker rm, а каталог данных нужен
-// только store.driver = "sqlite", и том подключают явно (deployment.md §3.2).
+// только store.driver = "sqlite", и том подключают явно
+// (docs/deployment.md §3.2).
 func TestDockerfileStopsWithSIGTERMAndDeclaresNoVolume(t *testing.T) {
 	stage := finalStage(t)
 

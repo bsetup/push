@@ -208,7 +208,7 @@ func (s *Server) held(transport string, h handlerFunc) handlerFunc {
 }
 
 // slotRefused сообщает об отказе в месте: метрика считает каждый отказ, журнал
-// получает одну запись на окно по пределу (NFR-13, NFR-14). Ключ прореживания —
+// получает одну запись на окно по пределу (NFR-13). Ключ прореживания —
 // сам предел, а не адрес: адресов сколько угодно, а запись сообщает о пределе.
 func (s *Server) slotRefused(rq *request, transport string, refused *slotError) {
 	s.metrics.ConnectionRefused(refused.limit)

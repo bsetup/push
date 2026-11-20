@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// nginxBlocks — блоки ```nginx раздела 5 deployment.md по первой строке.
+// nginxBlocks — блоки ```nginx docs/deployment.md §5 по первой строке.
 func nginxBlocks(t *testing.T) map[string]string {
 	t.Helper()
 	blocks := nginxBlocksBetween(t, "## 5. Интеграция с nginx", "## 6. Интеграция с PHP-модулем pull")

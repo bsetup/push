@@ -29,8 +29,7 @@ func TestPublicAliasIsTenantScoped(t *testing.T) {
 
 // Получатель, псевдонима которого в реестре нет, рассылку не обрывает:
 // остальные получатели того же сообщения его получают. Только этот тест
-// убивает мутанта H01-broadcast-break («break» вместо «continue» на
-// неразрешённом псевдониме).
+// убивает мутанта H01-broadcast-break.
 func TestUnresolvedReceiverDoesNotStopBroadcast(t *testing.T) {
 	h := New(Options{})
 	c := h.Add(tenantA, []channel.Ref{privateRef(t, privA)}, noLimit)

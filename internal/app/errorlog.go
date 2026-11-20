@@ -17,7 +17,7 @@ import (
 // рукопожатие или постучавший в TLS-слушатель открытым текстом, даёт запись
 // уровня error, и поток топил бы настоящие отказы и выбирал предел journald.
 // Поэтому записи прореживаются (logrepeat), а каждую считает
-// bsetup_push_http_server_errors_total (NFR-13, NFR-14).
+// bsetup_push_http_server_errors_total (NFR-13).
 
 // serverErrorHeadWords — сколько первых слов записи net/http называют её вид.
 // У всех записей сервера net/http они постоянны («http: TLS handshake …»,

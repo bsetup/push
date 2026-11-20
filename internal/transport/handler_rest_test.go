@@ -177,8 +177,7 @@ func TestRestAppliesTrustModel(t *testing.T) {
 		},
 		// Подписанный первым получатель не открывает путь следующим: модель
 		// доверия проверяет каждого. Тест убивает мутанта
-		// S02-untrusted-sig-first-only-transport: проверка на маршруте, а не
-		// только в ядре.
+		// S02-untrusted-sig-first-only-transport.
 		"неподписанный получатель после подписанного": {
 			batch: incomingBatch(
 				outgoing(`{"n":1}`, 60, publicReceiver(t, chanPublic), &pb.Receiver{Id: idBytes(t, chanOther)}),

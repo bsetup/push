@@ -9,7 +9,7 @@ import (
 
 // Сторож апгрейда WebSocket на слушателе с маршрутом sub: у оригинала любой
 // запрос, который Node считает апгрейдом, уходит ws.Server.handleUpgrade
-// (server.js:72-98), и тот отказывает сырым ответом abortHandshake всему, что
+// (server.js:72-90), и тот отказывает сырым ответом abortHandshake всему, что
 // не прошло его проверок (docs/compatibility.md §1.2).
 
 // nodeUpgrade — считает ли запрос апгрейдом разборщик Node (llhttp): заголовок

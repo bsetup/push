@@ -24,8 +24,8 @@ var externalHosts = []string{
 	"go.dev",                    // спецификация Go, Effective Go
 	"pkg.go.dev",                // документация модулей
 	"github.com",                // репозиторий проекта и зависимостей
-	"raw.githubusercontent.com", // тексты руководств стиля (CLAUDE.md, development.md)
-	"www.alexedwards.net",       // статьи Alex Edwards (development.md §9)
+	"raw.githubusercontent.com", // тексты руководств стиля (CLAUDE.md, docs/development.md)
+	"www.alexedwards.net",       // статьи Alex Edwards (docs/development.md §9)
 	"datatracker.ietf.org",      // RFC
 }
 

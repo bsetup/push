@@ -65,7 +65,7 @@ func (s *resyncStand) registry(uids ...string) {
 	}
 }
 
-// failPresence ломает реестр присутствия: каждое его чтение отказывает.
+// failPresence ломает порт присутствия: каждое его чтение отказывает.
 func (s *resyncStand) failPresence(err error) {
 	s.presence.mu.Lock()
 	defer s.presence.mu.Unlock()

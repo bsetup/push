@@ -47,7 +47,7 @@
 | FR-26 | `internal/protocol.TestParseMessageIDDecodesTwentySixDigitsToThirteenBytes`, `internal/protocol.TestLegacyIDIsNumericValueOfLastSixteenDigits` | — |
 | FR-27 | `internal/protocol.TestCompareOrdersMessageIDsChronologically`, `internal/protocol.TestMessageIDOrderIsChronological`, `internal/protocol.FuzzParseMessageID` | — |
 | FR-28 | `internal/push.TestPublishSkipsStorageForEphemeralMessage`, `internal/transport.TestPublishReadsMessageExpiryHeader` | — |
-| FR-29 | `internal/push.TestPublishClampsExpiryToMessageTTL`, `internal/transport.TestPublishReadsMessageExpiryHeader`, `internal/transport.FuzzParseExpiryVsJS` | — |
+| FR-29 | `internal/push.TestPublishClampsExpiryToMessageTTL`, `internal/push.TestTenantMessageTTLCapsExpiry`, `internal/push.TestZeroMessageTTLLeavesExpiryUncapped`, `internal/transport.FuzzParseExpiryVsJS` | — |
 | FR-30 | `internal/backend/memory.TestStoreSatisfiesPortContract`, `internal/backend/sqlite.TestStoreSatisfiesPortContract` (случай «Since отсекает историю по 100 на ключ и 200 суммарно») | — |
 | FR-31 | `internal/backend/memory.TestStoreSatisfiesPortContract`, `internal/backend/sqlite.TestStoreSatisfiesPortContract` (случай «GC чистит протухшее, не трогая активный канал»), `internal/backend/sqldb.TestCollectGarbageKeepsChannelRevivedBeforeDrop` | — |
 | FR-32 | `internal/backend/memory.TestStoreSatisfiesPortContract`, `internal/backend/sqlite.TestStoreSatisfiesPortContract` (случаи «Commit переживает перевод часов назад и очистку», «Commit после очистки в ту же секунду не даёт меньшего mid») | — |
