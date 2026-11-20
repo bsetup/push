@@ -166,8 +166,8 @@ func publishAuthCases() []authCase {
 // обработчика: 4026 — нет пароля или он неверен, 4036 — логин не называет
 // включённого арендатора или расходится с clientId. Ничего не публикуется и не
 // отдаётся; отказ 4026 считается один раз с арендатором и причиной, 4036 с
-// логином — счётчиком отказов резолюции, и ни один не уходит в счётчик
-// отвергнутых публикаций.
+// логином — счётчиком отказов определения арендатора, и ни один не уходит в
+// счётчик отвергнутых публикаций.
 func TestPublishAuthGuardsEveryFormOfPublication(t *testing.T) {
 	for _, form := range publicationForms() {
 		for _, c := range publishAuthCases() {
@@ -191,11 +191,11 @@ func TestPublishAuthGuardsEveryFormOfPublication(t *testing.T) {
 				assert.Emptyf(t, spy.publicationRefusals(), "отказ защиты не попадает в счётчик отвергнутых публикаций")
 				rejected, _ := spy.rejections()
 				if c.reason == "" {
-					assert.Equalf(t, []int{4036}, rejected, "4036 считает счётчик отказов резолюции")
+					assert.Equalf(t, []int{4036}, rejected, "4036 считает счётчик отказов определения арендатора")
 					assert.Emptyf(t, spy.publishAuthRefusals(), "4036 — не отказ защиты: %v", spy.publishAuthRefusals())
 					return
 				}
-				assert.Emptyf(t, rejected, "арендатор найден — отказа резолюции нет: %v", rejected)
+				assert.Emptyf(t, rejected, "арендатор найден — отказа определения арендатора нет: %v", rejected)
 				assert.Equalf(t, []authRefusal{{"portal-a", string(c.reason)}}, spy.publishAuthRefusals(),
 					"отказ 4026 считается один раз — с найденным арендатором и причиной")
 				assert.Equalf(t, 1, h.logs.count(msgPublishAuthRefused), "одна запись об отказе, лог: %v", h.logs.all())

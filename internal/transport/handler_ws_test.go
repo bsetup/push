@@ -326,7 +326,7 @@ func TestWebSocketCoalescesMessagesInWindow(t *testing.T) {
 // (FR-17, docs/compatibility.md §8.2, websocket.js:46), ключа конфигурации нет.
 func TestBatchWindowIsFourHundredMilliseconds(t *testing.T) {
 	assert.Equalf(t, 400*time.Millisecond, defaultBatchWindow,
-		"окно коалесцирования исходящих — 400 мс, как у оригинала (websocket.js:44)")
+		"окно коалесцирования исходящих — 400 мс, как у оригинала (websocket.js:46)")
 }
 
 // Соединение снимается с учёта, когда клиент ушёл: реестр не должен копить

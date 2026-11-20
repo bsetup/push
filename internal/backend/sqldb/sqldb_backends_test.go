@@ -46,7 +46,7 @@ func requireEnv(t *testing.T, name string) string {
 	t.Helper()
 	dsn := os.Getenv(name)
 	if dsn == "" {
-		t.Skipf("%s не задан: тест драйвера sqldb требует живого инстанса", name)
+		t.Skipf("%s не задан: тест драйвера sqldb требует живого сервера СУБД", name)
 	}
 	return dsn
 }

@@ -207,7 +207,7 @@ func TestConnectionsAreReportedByTransport(t *testing.T) {
 	assert.Equalf(t, []string{TransportPolling}, closed, "завершённый опрос обязан сниматься с учёта")
 }
 
-// Отказ резолюции арендатора считается по коду (FR-45): 4036 — неизвестный
+// Отказ определения арендатора считается по коду (FR-45): 4036 — неизвестный
 // арендатор, 4025 — не определён обязательный идентификатор.
 func TestTenantRejectionsAreCountedByCode(t *testing.T) {
 	spy := &metricsSpy{}
@@ -220,7 +220,7 @@ func TestTenantRejectionsAreCountedByCode(t *testing.T) {
 
 	rejected, _ := spy.rejections()
 	assert.Equalf(t, []int{4036, 4025}, rejected,
-		"оба отказа резолюции обязаны считаться под своими кодами, получено %v", rejected)
+		"оба отказа определения арендатора обязаны считаться под своими кодами, получено %v", rejected)
 }
 
 // Запрос с признаками протокола v5 отвергается и считается: рост этого счётчика

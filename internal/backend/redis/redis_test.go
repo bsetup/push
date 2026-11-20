@@ -27,7 +27,7 @@ func requireDSN(t *testing.T) string {
 	t.Helper()
 	dsn := os.Getenv(dsnEnv)
 	if dsn == "" {
-		t.Skipf("%s не задан: тест драйвера redis требует живого инстанса", dsnEnv)
+		t.Skipf("%s не задан: тест драйвера redis требует живого сервера Redis", dsnEnv)
 	}
 	return dsn
 }

@@ -318,7 +318,7 @@ func TestResolveDuringReloadIsRaceFree(t *testing.T) {
 	wg.Wait()
 	select {
 	case err := <-reloadErrs:
-		require.NoErrorf(t, err, "перезагрузка во время резолюции обязана проходить")
+		require.NoErrorf(t, err, "перезагрузка во время определения арендатора обязана проходить")
 	default:
 	}
 }
