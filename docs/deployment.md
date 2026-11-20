@@ -1451,7 +1451,7 @@ location ^~ /bitrix/subws/ {
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_max_temp_file_size 0;
-    proxy_read_timeout 43800s;   # долгоживущий WS; сервер сам пингует раз в 120 с
+    proxy_read_timeout 43800s;   # долгоживущий WS; сервер сам пингует не реже раза в 120 с
     proxy_send_timeout 43800s;
 }
 
@@ -1775,9 +1775,9 @@ bitrix-env с upstream'ами на её hostname, затем клиенты pull
    адреса восьми слушателей называют записи «слушатель поднят». `inspect -processes` здесь не
    поможет: реестр процессов режима `standalone` — в памяти процесса, и подкоманда со стороны его не
    видит (§8.3). В браузере — открыть портал и в DevTools убедиться, что WebSocket поднимается на
-   `wss://…/bitrix/subws/` и держится (ping раз в 120 с); опубликовать тестовое сообщение штатным
-   действием портала и увидеть его доставку. `journalctl -u bsetup-pushd` — нет записей уровня
-   `error`, не растут `4025`/`4036` (рассинхрон `Host`/`clientId` арендаторов) и отклонения
+   `wss://…/bitrix/subws/` и держится (ping не реже раза в 120 с); опубликовать тестовое сообщение
+   штатным действием портала и увидеть его доставку. `journalctl -u bsetup-pushd` — нет записей
+   уровня `error`, не растут `4025`/`4036` (рассинхрон `Host`/`clientId` арендаторов) и отклонения
    протокола v5 (несовместимый модуль pull).
 6. **Откат.** Пакет оригинала не удалять сразу — оставить установленным, но остановленным, на время
    контрольного окна. При проблеме: `systemctl disable --now bsetup-pushd`, `systemctl enable --now

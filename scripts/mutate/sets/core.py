@@ -163,6 +163,9 @@ add('W26-cloud-paths-in-normal-mode', 'config', [[W+'warnings_exposure.go', '	if
 # один — правила режима (ADR-0075).
 add('W27-forbidden-secret-file-read-in-cloud', 'config', [[W+'key_file.go', '			return cloudMode || t.PublishAuth != PublishAuthBasic', '			return t.PublishAuth != PublishAuthBasic']])
 add('W28-forbidden-secret-file-read', 'config', [[W+'key_file.go', '			return cloudMode || t.PublishAuth != PublishAuthBasic', '			return cloudMode']])
+# Нижняя граница limits.online_ttl — ожидание long-polling, а не секунда
+# (ADR-0079).
+add('W29-online-ttl-floor-one-second', 'config', [[W+'validate_limits.go', '\tif l.OnlineTTL < Duration(MinOnlineTTL) {', '\tif l.OnlineTTL < Duration(time.Second) {']])
 # Перечитывание пары TLS слушателя по SIGHUP (FR-63, ADR-0077): пара
 # перечитывается при любом итоге арендаторов и раньше записи о нём; отказ
 # пары арендаторов не отвергает («отказ — целиком» только для арендаторов).
@@ -192,3 +195,5 @@ add('L18-hint-on-any-refusal', 'app', [[A+'listen_hint.go', '\tif !errors.Is(err
 # Отказ пары, не называющий файлов (разбор, сертификат не от ключа), получает
 # оба пути: его видит хук certbot по коду reload.
 add('L19-pair-refusal-names-no-files', 'config', [[W+'tls_pair.go', '\t\treturn nil, fmt.Errorf("сертификат %s, ключ %s: %w", t.CertFile, t.KeyFile, err)', '\t\treturn nil, err']], run='TLSPairIsLoaded')
+# limits.online_ttl доходит до транспорта: период ping следует ему (ADR-0079).
+add('L20-ping-ignores-online-ttl', 'app', [[A+'run.go', '\t\tOnlineTTL:             cfg.Limits.OnlineTTL.Duration(),\n', '']], run='PingsWebSocket')

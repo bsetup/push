@@ -21,10 +21,13 @@ import (
 // конфигурации не имеет: клиент модуля pull рассчитывает на него.
 const defaultPollTimeout = 40 * time.Second
 
-// defaultPingInterval — период ping на WebSocket-соединении. Значение
-// принадлежит внешнему контракту (FR-16, docs/compatibility.md §8.1) и ключа
-// конфигурации не имеет: отсутствие pong к следующему ping рвёт соединение, и
-// менять этот срок означало бы менять срок обнаружения мёртвого клиента.
+// defaultPingInterval — период ping на WebSocket-соединении, как у оригинала
+// (FR-16, docs/compatibility.md §8.1, websocket.js:19); своего ключа
+// конфигурации у периода нет. Отсутствие pong к следующему ping рвёт
+// соединение, поэтому период задаёт и срок обнаружения мёртвого клиента.
+// Более короткий limits.online_ttl сокращает период до себя: метку присутствия
+// продлевает pong на ping, и реже online_ttl метка живого клиента истекала бы
+// между продлениями (ADR-0079).
 const defaultPingInterval = 120 * time.Second
 
 // defaultWSWriteTimeout — предел одной записи в WebSocket-соединение; ключа
@@ -75,7 +78,7 @@ type Options struct {
 
 	// PingInterval вынесен полем по той же причине: проверка heartbeat на
 	// defaultPingInterval растянула бы прогон. Ноль означает
-	// defaultPingInterval.
+	// defaultPingInterval, сокращённый до OnlineTTL.
 	PingInterval time.Duration
 
 	// WSWriteTimeout вынесен полем по той же причине: ожидание
@@ -98,6 +101,11 @@ type Options struct {
 	// арендатора, и ядро соединения до подписки не видит.
 	MaxConnections        int
 	MaxConnectionsPerAddr int
+
+	// OnlineTTL — limits.online_ttl: метку присутствия продлевает pong на
+	// ping, поэтому ping идёт не реже раза в OnlineTTL (defaultPingInterval,
+	// ADR-0079). Ноль — без поправки на срок.
+	OnlineTTL time.Duration
 }
 
 // Server — собранный транспорт процесса. Обработчик слушателя выдаётся
@@ -186,6 +194,9 @@ func New(o Options) (*Server, error) {
 	}
 	if s.pingInterval <= 0 {
 		s.pingInterval = defaultPingInterval
+		if o.OnlineTTL > 0 {
+			s.pingInterval = min(defaultPingInterval, o.OnlineTTL)
+		}
 	}
 	if s.wsWriteTimeout <= 0 {
 		s.wsWriteTimeout = defaultWSWriteTimeout

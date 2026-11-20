@@ -2,6 +2,7 @@ package config
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -54,13 +55,13 @@ func TestServerDriverAndTenantSourceRangesAreChecked(t *testing.T) {
 // Границы включительные там, где ноль осмыслен: пауза остановки в ноль
 // означает «без паузы», нулевой порог частоты — умолчание ограничителя, а
 // reload_interval при source = "config" не читается. Срок в одну секунду —
-// нижняя допустимая граница.
+// нижняя допустимая граница message_ttl и channel_ttl.
 func TestMeaningfulZeroesAreAccepted(t *testing.T) {
 	for name, src := range map[string]string{
 		"shutdown_delay = 0s":             "[server]\nshutdown_delay=\"0s\"\n",
 		"rate_limit_pub_rps = 0":          "[limits]\nrate_limit_enabled=true\nrate_limit_pub_rps=0\n",
 		"reload_interval = 0s при config": "[tenants]\nreload_interval=\"0s\"\n",
-		"сроки ровно в секунду":           "[limits]\nmessage_ttl=\"1s\"\nchannel_ttl=\"1s\"\nonline_ttl=\"1s\"\n",
+		"сроки ровно в секунду":           "[limits]\nmessage_ttl=\"1s\"\nchannel_ttl=\"1s\"\n",
 		"max_channels_per_request = 1":    "[limits]\nmax_channels_per_request=1\n",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -69,6 +70,23 @@ func TestMeaningfulZeroesAreAccepted(t *testing.T) {
 			require.NoErrorf(t, err, "%s обязан приниматься: %v", name, err)
 		})
 	}
+}
+
+// limits.online_ttl не короче ожидания long-polling (ADR-0079): метку опроса
+// продлевает только подписка, и при сроке короче ожидания метка живого клиента
+// истекала бы посреди опроса. Отказ называет ключ, значение и причину; сама
+// граница допустима.
+func TestOnlineTTLShorterThanPollWaitIsRejected(t *testing.T) {
+	_, _, err := Parse([]byte(rangesBase+"[limits]\nonline_ttl=\"39s\"\n"), noEnv)
+
+	require.Errorf(t, err, "online_ttl короче ожидания long-polling обязан отвергаться")
+	assert.Containsf(t, err.Error(), "limits.online_ttl = 39s", "отказ обязан называть ключ и значение: %v", err)
+	assert.Containsf(t, err.Error(), "ожидания long-polling", "отказ обязан называть причину: %v", err)
+
+	cfg, _, err := Parse([]byte(rangesBase+"[limits]\nonline_ttl=\"40s\"\n"), noEnv)
+
+	require.NoErrorf(t, err, "online_ttl, равный ожиданию long-polling, обязан приниматься: %v", err)
+	assert.Equalf(t, 40*time.Second, cfg.Limits.OnlineTTL.Duration(), "limits.online_ttl")
 }
 
 // Пути маршрутов различны попарно: два ключа с одним путём делают маршруты

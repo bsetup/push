@@ -151,3 +151,5 @@ add('X97-refusal-path-with-userinfo', [[X+'prefix.go', '\tpath := withoutUserinf
 # Userinfo ищется только в авторитете: «@» в пути после него — часть пути, и
 # запись сохраняет хост и путь.
 add('X98-userinfo-searched-past-authority', [[X+'target.go', '\t\tauthority, tail = rest[:slash], rest[slash:]\n', '']])
+# Период ping — меньшее из defaultPingInterval и online_ttl (ADR-0079).
+add('X99-ping-ignores-online-ttl', [[X+'transport.go', 'min(defaultPingInterval, o.OnlineTTL)', 'defaultPingInterval']])

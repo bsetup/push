@@ -56,11 +56,12 @@ Presence), пустой `dsn` останавливает старт (см. §7).
 
 Часть значений, которые в оригинале настраиваемы, у `bsetup-pushd` — фиксированные константы внешнего
 контракта (`architecture.md`, §2.1) и в конфиг сознательно не выведены: таймаут long-polling без
-курсора — 40 секунд; интервал WebSocket-ping — 120 секунд; окно коалесцирования исходящих
-WebSocket-сообщений — 400 мс; пол для кодов закрытия WebSocket — 1000; докачка возвращает не более 100
-сообщений на канал и не более 200 суммарно (FR-30); `WriteTimeout` у `http.Server`
-не задаётся никогда — фиксированное значение убило бы long-polling (`architecture.md`, §8). Если
-значение здесь не встречается — значит, оно одно из этих, и переменной под него нет.
+курсора — 40 секунд; интервал WebSocket-ping — 120 секунд, короче — только вслед за
+`limits.online_ttl` (сноска ² в §5); окно коалесцирования исходящих WebSocket-сообщений — 400 мс;
+пол для кодов закрытия WebSocket — 1000; докачка возвращает не более 100 сообщений на канал и не
+более 200 суммарно (FR-30); `WriteTimeout` у `http.Server` не задаётся никогда — фиксированное
+значение убило бы long-polling (`architecture.md`, §8). Если значение здесь не встречается —
+значит, оно одно из этих, и переменной под него нет.
 
 ### Файлы конфигурации
 
@@ -251,6 +252,8 @@ max_connections = 0
 max_connections_per_addr = 0
 message_ttl = "24h"
 channel_ttl = "24h"
+# Не короче 40s — ожидания long-polling; ping идёт раз в online_ttl, но не
+# реже раза в 120s (ADR-0079).
 online_ttl = "120s"
 # Итоговый срок жизни метки присутствия = online_ttl + online_delta = 130s:
 # запас нужен, чтобы метка не истекала к очередному продлению по pong (FR-33).
@@ -381,6 +384,8 @@ max_connections = 0
 max_connections_per_addr = 0
 message_ttl = "24h"
 channel_ttl = "24h"
+# Не короче 40s — ожидания long-polling; ping идёт раз в online_ttl, но не
+# реже раза в 120s (ADR-0079).
 online_ttl = "120s"
 online_delta = "10s"
 rate_limit_enabled = false
@@ -541,6 +546,8 @@ max_connections = 0
 max_connections_per_addr = 0
 message_ttl = "24h"
 channel_ttl = "24h"
+# Не короче 40s — ожидания long-polling; ping идёт раз в online_ttl, но не
+# реже раза в 120s (ADR-0079).
 online_ttl = "120s"
 # Итоговый срок жизни метки присутствия = online_ttl + online_delta = 130s:
 # запас нужен, чтобы метка не истекала к очередному продлению по pong (FR-33).
@@ -1090,7 +1097,7 @@ SQLite он не передаётся: `1` — проверять файл лю�
 | `limits.max_connections_per_addr` | целое | `0` | `BSPUSH_LIMITS_MAX_CONNECTIONS_PER_ADDR` | мест на адрес клиента — тот же адрес, что у ограничителя частоты: из `X-Forwarded-For` доверенного прокси (`security.trusted_proxies`), иначе адрес соединения; IPv4 — адрес целиком, IPv6 — его сеть `/64` ([ADR-0058](adr/0058-websocket-frames-under-rate-limit.md), «Ключ клиента»); `0` — без предела. За прокси без `trusted_proxies` адрес у всех клиентов один — адрес прокси, и предел адреса становится пределом всего портала: о пределе адреса при пустом `trusted_proxies` валидатор предупреждает (§7); за NAT его делят все пользователи сети, у IPv6 — все хосты одной подсети `/64`. Не меньше `max_connections` — предупреждение: такой предел не действует (`ADR-0056`) |
 | `limits.message_ttl` | duration | `"24h"` | `BSPUSH_LIMITS_MESSAGE_TTL` | верхняя граница `expiry` сообщения (FR-29)¹ |
 | `limits.channel_ttl` | duration | `"24h"` | `BSPUSH_LIMITS_CHANNEL_TTL` | TTL индекса канала в Store; продлевается активностью, переписка не обрывает историю целиком (`ADR-0008`) — горизонт, который вычищает фоновый сборщик мусора, отдельно задаёт `message_ttl` |
-| `limits.online_ttl` | duration | `"120s"` | `BSPUSH_LIMITS_ONLINE_TTL` | TTL метки присутствия в Presence²; итоговый TTL записи — сумма с `online_delta` |
+| `limits.online_ttl` | duration | `"120s"` | `BSPUSH_LIMITS_ONLINE_TTL` | TTL метки присутствия в Presence²; итоговый TTL записи — сумма с `online_delta`. Не меньше `"40s"` — ожидания long-polling: меньшее значение — отказ при старте. Короче 120 секунд — сокращает до себя период WebSocket-ping ([ADR-0079](adr/0079-ping-follows-online-ttl.md)) |
 | `limits.online_delta` | duration | `"10s"` | `BSPUSH_LIMITS_ONLINE_DELTA` | добавка к `online_ttl`: итоговый TTL метки присутствия = `online_ttl + online_delta` = 130 секунд при умолчаниях, как в оригинале² |
 | `limits.rate_limit_enabled` | булево | `false` | `BSPUSH_LIMITS_RATE_LIMIT_ENABLED` | включает ограничение частоты запросов на маршрутах публикации и подписки (FR-36, `ADR-0018`); запросом считается и кадр команды открытого WebSocket ([ADR-0058](adr/0058-websocket-frames-under-rate-limit.md)). Корзина — на пару (арендатор, адрес клиента); адрес — тот же, что у `max_connections_per_addr`: IPv4 целиком, IPv6 — сеть `/64` (ADR-0058, «Ключ клиента»). Отказы видны метрикой `bsetup_push_rate_limited_total{class}` и прореженной записью `warn` (`deployment.md` §8) |
 | `limits.rate_limit_pub_rps` | целое | `0` | `BSPUSH_LIMITS_RATE_LIMIT_PUB_RPS` | устойчивая скорость, запросов/с на пару (арендатор, адрес клиента) для маршрута публикации (`paths.pub`, доверенный, внутренний); без эффекта при `rate_limit_enabled = false` |
@@ -1103,9 +1110,12 @@ SQLite он не передаётся: `1` — проверять файл лю�
 же — горизонт сборщика мусора истории ([ADR-0008](adr/0008-channel-ttl-and-gc.md), где ключ назван
 прежним именем `storage.message_ttl`).
 
-² Не путать с фиксированным интервалом WebSocket-ping (тоже 120 секунд, но не настраивается — см.
-«Общие соглашения» выше): `online_ttl` — параметр записи в Presence, а не сам итоговый TTL; `ping` —
-протокольная механика транспорта, не связанная с TTL записи присутствия вовсе.
+² `online_ttl` — параметр записи в Presence, а не сам итоговый TTL. Метку продлевают pong на
+WebSocket-ping и подписка, в том числе каждый опрос long-polling. Поэтому интервал ping — 120 секунд
+(см. «Общие соглашения» выше), а при `online_ttl` короче — `online_ttl`: реже ping метка живого
+клиента истекала бы между продлениями. По той же причине `online_ttl` не меньше 40 секунд, ожидания
+long-polling: метку опроса продлевает только подписка
+([ADR-0079](adr/0079-ping-follows-online-ttl.md)).
 
 Этой же парой задан период публикации записи процесса в реестре процессов: собственного ключа у
 него нет, процесс публикует себя раз в `online_ttl`, а запись живёт `online_ttl + online_delta`, и
@@ -1325,7 +1335,8 @@ SQLite он не передаётся: `1` — проверять файл лю�
 | два ключа `[paths]` с одним значением | маршруты стали бы неразличимы для роутера |
 | ноль или отрицательное значение `limits.max_payload`, `max_messages_per_request`, `max_channels_per_request`, `max_conn_per_channel` — общих или арендатора | ноль не означает «без предела»: нулевой `max_payload` выключал предел тела, остальные отвергали бы каждый запрос |
 | отрицательный `limits.max_connections` или `limits.max_connections_per_addr` | без предела означает `0`, отрицательное значение — опечатка ([ADR-0056](adr/0056-connection-limits.md)) |
-| `message_ttl`, `channel_ttl`, `online_ttl` меньше секунды; `online_delta` не больше нуля; отрицательный порог `rate_limit_*` | срок в протоколе считается целыми секундами, и потолок в ноль секунд не ограничивал бы ничего; нулевую добавку драйверы присутствия подменяли бы умолчанием. Ноль порога частоты — умолчание ограничителя |
+| `message_ttl`, `channel_ttl` меньше секунды; `online_delta` не больше нуля; отрицательный порог `rate_limit_*` | срок в протоколе считается целыми секундами, и потолок в ноль секунд не ограничивал бы ничего; нулевую добавку драйверы присутствия подменяли бы умолчанием. Ноль порога частоты — умолчание ограничителя |
+| `limits.online_ttl` меньше 40 секунд | метку присутствия опроса продлевает только подписка, а опрос ждёт до 40 секунд: метка живого клиента истекала бы посреди ожидания ([ADR-0079](adr/0079-ping-follows-online-ttl.md)) |
 | не больше нуля: `server.read_header_timeout`, `server.read_body_timeout`, `server.idle_timeout`, `server.shutdown_timeout`, `server.max_header_bytes`, `server.max_buffer_bytes`, `*.op_timeout`, `*.max_open_conns`; отрицательный `server.shutdown_delay` | нулевой срок у `net/http` значит «без срока», у драйвера — подмену умолчанием: записанное число молча не действовало бы |
 | `server.instance_suffix` не из латинских букв, цифр, `.`, `_`, `-` либо длиннее 32 символов | суффикс входит в uid процесса — в запись журнала, ключи Redis и строку таблицы процессов (ADR-0019) |
 | значение вне списка допустимых у `server.mode`, `store.driver`, `bus.driver`, `presence.driver`, `security.algo`, `log.level`, `log.format`, `tenants.source` | опечатка в перечислимом ключе; допустимые значения перечислены в §5 |

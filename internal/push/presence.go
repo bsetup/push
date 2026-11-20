@@ -19,9 +19,10 @@ import (
 type Presence interface {
 	// Touch ставит или продлевает метки присутствия по всем каналам
 	// соединения, а не только по первому, как оригинал (ADR-0009, FR-39).
-	// Срок жизни метки — online_ttl + online_delta: надбавка нужна потому, что
-	// метка обновляется по pong с периодом ровно online_ttl и без запаса
-	// истекала бы точно между обновлениями (FR-33).
+	// Срок жизни метки — online_ttl + online_delta (FR-33). Продлевают её
+	// подписка, в том числе каждый опрос long-polling, и pong на ping, период
+	// которого не длиннее online_ttl (transport.defaultPingInterval,
+	// ADR-0079). Надбавка online_delta — запас на задержку продления.
 	Touch(ctx context.Context, tenant string, rcpt []channel.Ref) error
 
 	// Online отвечает по каждому запрошенному каналу в том же порядке, в каком

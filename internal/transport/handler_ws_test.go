@@ -500,11 +500,32 @@ func drain(t *testing.T, c *websocket.Conn) {
 	}()
 }
 
-// Период ping равен 120 секундам: значение — часть внешнего контракта (FR-16,
-// docs/compatibility.md §8.1, websocket.js:19), ключа конфигурации нет.
+// Период ping равен 120 секундам, как у оригинала (FR-16,
+// docs/compatibility.md §8.1, websocket.js:19); своего ключа конфигурации нет,
+// сокращает его только limits.online_ttl (TestPingIntervalFollowsOnlineTTL).
 func TestPingIntervalIsTwoMinutes(t *testing.T) {
 	assert.Equalf(t, 120*time.Second, defaultPingInterval,
 		"ping уходит раз в 120 секунд, как у оригинала (websocket.js:19)")
+}
+
+// Период ping — меньшее из defaultPingInterval и limits.online_ttl (FR-16,
+// ADR-0079): метку присутствия продлевает pong на ping, и при online_ttl короче
+// периода метка живого клиента истекала бы между продлениями. Длинный
+// online_ttl ping не урежает, без срока присутствия период — умолчание.
+func TestPingIntervalFollowsOnlineTTL(t *testing.T) {
+	cases := map[string]struct{ onlineTTL, want time.Duration }{
+		"online_ttl короче двух минут":  {50 * time.Second, 50 * time.Second},
+		"online_ttl длиннее двух минут": {300 * time.Second, 120 * time.Second},
+		"online_ttl не задан":           {0, 120 * time.Second},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, allRoutes(), func(o *tuning) { o.OnlineTTL = c.onlineTTL })
+
+			assert.Equalf(t, c.want, h.server.pingInterval,
+				"при online_ttl = %s ping обязан идти раз в %s", c.onlineTTL, c.want)
+		})
+	}
 }
 
 // Отсутствие pong к моменту следующего ping рвёт соединение (FR-16). Обрыв
