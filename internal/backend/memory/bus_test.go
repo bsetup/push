@@ -10,9 +10,9 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Локальная шина никому не доставляет — и это не заглушка на будущее, а
-// рабочий драйвер пресета standalone: инстанс один, собственным соединениям
-// сообщение уже разослал hub, а других инстансов нет.
+// Локальная шина не возвращает конверт даже собственному подписчику:
+// соединениям процесса сообщение уже разослал hub, а других процессов в
+// пресете standalone нет.
 func TestLocalBusPublishReachesNobody(t *testing.T) {
 	b := NewBus()
 	stream, err := b.Subscribe(t.Context())
@@ -29,7 +29,7 @@ func TestLocalBusPublishReachesNobody(t *testing.T) {
 }
 
 // Поток конвертов закрывается вместе с контекстом: цикл приёма в ядре
-// завершается по закрытию канала, а не по отдельному сигналу.
+// завершается по закрытию канала.
 func TestLocalBusStreamClosesWithContext(t *testing.T) {
 	b := NewBus()
 	ctx, cancel := context.WithCancel(t.Context())

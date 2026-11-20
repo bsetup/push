@@ -49,7 +49,7 @@ func newNotifySink(t *testing.T) *notifySink {
 }
 
 // socketDir — короткий временный каталог под сокет: путь сокета Unix на macOS
-// — не длиннее 104 байт, а каталог t.TempDir() с именем теста его превышает.
+// не длиннее 104 байт, а t.TempDir() с именем теста его превышает.
 func socketDir(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "ntf") //nolint:usetesting // t.TempDir() длиннее предела пути сокета macOS
@@ -59,10 +59,10 @@ func socketDir(t *testing.T) string {
 }
 
 // messages — датаграммы, дошедшие до сокета к этому вызову, по порядку.
-// Отправленная раньше вызова уже лежит в очереди сокета: отправка в сокет Unix
-// кладёт её туда до возврата, — и читается без ожидания. Срок чтения — один на
-// вызов: продление по таймеру шлёт чаще, и срок на каждую датаграмму не
-// истекал бы никогда.
+// Отправка в сокет Unix кладёт датаграмму в очередь до возврата, поэтому
+// отправленное до вызова читается без ожидания. Срок чтения один на вызов:
+// продление по таймеру шлёт чаще, и срок на каждую датаграмму не истекал бы
+// никогда.
 func (s *notifySink) messages() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -147,8 +147,8 @@ func TestNotifyReachesAbstractSocket(t *testing.T) {
 		"уведомление обязано дойти до абстрактного сокета %s", sink.addr)
 }
 
-// Отказ отправки процесс не останавливает, но и не молчит: запись error
-// называет сокет и само уведомление.
+// Отказ отправки процесс не останавливает и не молчит (NFR-31, NFR-13): запись
+// error называет сокет и само уведомление.
 func TestNotifyFailureIsLogged(t *testing.T) {
 	out := &syncBuffer{}
 	gone := filepath.Join(socketDir(t), "gone")
@@ -243,7 +243,7 @@ func TestExtendWhileReturnsAfterItsLastExtension(t *testing.T) {
 	})
 }
 
-// Сокет каждого уведомления закрывается сразу: продление раз в 20 секунд на
+// Сокет каждого уведомления закрывается сразу: продление раз в extendEvery на
 // долгой миграции иначе копило бы дескрипторы до сборки мусора.
 func TestNotifyClosesItsSocketAfterEachSend(t *testing.T) {
 	sink := newNotifySink(t)
@@ -271,9 +271,9 @@ func openFiles(t *testing.T) int {
 	return len(fds)
 }
 
-// NOTIFY_SOCKET не сокета Unix (vsock: виртуальной машины) этот клиент не
-// обслуживает. systemd тогда не дождётся READY=1 и оборвёт старт по сроку —
-// причина обязана быть в журнале с первой секунды.
+// Адрес NOTIFY_SOCKET вне сокетов Unix (`vsock:` виртуальной машины) клиент
+// уведомлений не обслуживает. systemd тогда не дождётся READY=1 и
+// оборвёт старт по сроку, поэтому причина попадает в журнал с первой секунды.
 func TestNotifySocketThatIsNotUnixIsLogged(t *testing.T) {
 	out := &syncBuffer{}
 

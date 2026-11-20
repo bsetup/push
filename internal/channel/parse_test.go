@@ -11,10 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Векторы сняты со стенда оригинала (конфиг подписчика и smoke.py —
-// 22/22 на живом bx-push-server 3.1.0). Ключ —
-// байты строки конфига как есть, без hex-декодирования (FR-04): буква «l»
-// в нём не случайна — hex-декодирование такого ключа невозможно в принципе.
+// Векторы сняты со стенда bx-push-server 3.1.0 (конфиг подписчика и smoke.py).
+// Ключ — байты строки конфига как есть, без hex-декодирования (FR-04): буква
+// «l» в нём делает hex-декодирование невозможным.
 const (
 	labKey  = "labkey0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000labkey"
 	labPriv = "53579c023fc34a1fe22cb57a74ef5ae7" // md5("felix-1"), как в smoke.py
@@ -38,8 +37,8 @@ func labVerifier(t *testing.T) *Verifier {
 // нормализуется (FR-02); ошибка любого элемента отбрасывает весь список —
 // частичного успеха нет (FR-03, код 4010); подпись пары private:public
 // обязательна всегда, даже на доверенном маршруте (FR-06); подпись приватного
-// канала без пары на доверенном маршруте не проверяется вовсе — даже если
-// прислана (поведение оригинала воспроизводится, а не чинится).
+// канала без пары на доверенном маршруте не проверяется, даже если прислана
+// (поведение оригинала воспроизводится, а не чинится).
 func TestParseChannelID(t *testing.T) {
 	valid := []struct {
 		name   string
@@ -132,9 +131,8 @@ func TestParseChannelIDKeepsOrder(t *testing.T) {
 	assert.Equalf(t, other, refs[1].Private.Hex(), "второй канал списка")
 }
 
-// testKeySig — подпись схемы №1 диагностическим ключом (FR-53): HMAC-SHA1 от
-// ASCII-записи идентификатора канала на ключе testKey. Считается тестом
-// независимо от Verifier — иначе он проверял бы реализацию самой собой.
+// testKeySig — HMAC-SHA1 от data на ключе key, посчитанный мимо Verifier:
+// иначе тест проверял бы реализацию самой собой.
 func testKeySig(t *testing.T, key, data string) string {
 	t.Helper()
 	mac := hmac.New(sha1.New, []byte(key))
@@ -142,10 +140,9 @@ func testKeySig(t *testing.T, key, data string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// Диагностический ключ принимается наравне с ключом арендатора (FR-53,
-// docs/configuration.md §5): подписанный им CHANNEL_ID проходит проверку, а
-// сам факт такой подписи виден отдельно — по нему подавляется журналирование
-// отказа по размеру тела.
+// CHANNEL_ID, подписанный диагностическим ключом, проходит проверку наравне с
+// подписью ключом арендатора, и запрос помечается диагностическим (FR-53,
+// docs/configuration.md §5).
 func TestDiagnosticKeyIsAcceptedAlongsideTenantKey(t *testing.T) {
 	const diagKey = "диагностический ключ стенда"
 	v := labVerifier(t).WithTestKey([]byte(diagKey))
@@ -171,8 +168,9 @@ func TestTenantSignatureIsNotDiagnostic(t *testing.T) {
 	assert.Falsef(t, v.Diagnostic(signed), "боевая подпись диагностической не является")
 }
 
-// Без заданного диагностического ключа он не принимается вовсе: пустой
-// security.test_key означает выключенный механизм, а не ключ из пустой строки.
+// Без security.test_key подпись диагностическим ключом не проходит и запрос
+// не помечается: пустой ключ означает выключенный механизм, а не ключ из
+// пустой строки.
 func TestDiagnosticKeyDisabledWhenNotConfigured(t *testing.T) {
 	const diagKey = "диагностический ключ стенда"
 	v := labVerifier(t)
@@ -215,8 +213,8 @@ func TestEmptyKeySignatureIsNeverAccepted(t *testing.T) {
 }
 
 // Включённый диагностический ключ добавляет одну верную подпись, а не
-// открывает любые: чужая подпись по-прежнему отвергается. Подмена «test_key
-// задан — подпись верна» обязана быть поймана.
+// открывает любые: чужая подпись отвергается, как и без него. Подмена
+// «test_key задан — подпись верна» обязана быть поймана.
 func TestForeignSignatureIsRejectedWithTestKeyConfigured(t *testing.T) {
 	v := labVerifier(t).WithTestKey([]byte("диагностический ключ стенда"))
 

@@ -212,11 +212,11 @@ SQLite — 28 674 и 27 228); на macOS сервер — процесс маш�
 Системный пользователь и группа называются `bsetup-pushd` — так же, как бинарь, юнит и каталоги: имя
 без конечного «d» встречалось бы в тех же командах рядом с ним и читалось бы как опечатка.
 Конфигурация принадлежит `root` и открыта на чтение только группе сервиса: в `tenants.d` — ключи
-подписи порталов, во фрагментах `conf.d` бывают пароли строк подключения (NFR-22). Владельца и
-права проставляет `postinst`, а не архив пакета — дерево `.deb` распаковывается от `root:root`,
-когда группы ещё нет. Каталоги `conf.d` и `tenants.d` — `2750`: бит setgid отдаёт группе сервиса
-файл, который в них создаёт `root`, и сервис его читает, а `0750` закрывает их содержимое от
-остальных пользователей машины.
+подписи порталов, во фрагментах `conf.d` бывают пароли строк подключения. Владельца и права
+проставляет `postinst`, а не архив пакета — дерево `.deb` распаковывается от `root:root`, когда
+группы ещё нет. Каталоги `conf.d` и `tenants.d` — `2750`: бит setgid отдаёт группе сервиса файл,
+который в них создаёт `root`, и сервис его читает, а `0750` закрывает их содержимое от остальных
+пользователей машины ([ADR-0073](adr/0073-package-generates-default-tenant-and-starts.md)).
 
 Переменные `BSPUSH_*` юнит читает из `/etc/default/bsetup-pushd` (`EnvironmentFile=-`): файл
 необязателен, пакет его не ставит — его заводит администратор, если переменные ему нужны, с
@@ -357,7 +357,7 @@ Documentation=file:///usr/share/doc/bsetup-pushd/copyright
 After=network-online.target
 Wants=network-online.target
 # Конфигурация, которая не стартует (нет ключа подписи), не перезапускается
-# без конца: пять попыток за минуту — и юнит остаётся в failed.
+# без конца: исчерпав попытки, юнит остаётся в failed.
 StartLimitIntervalSec=60
 StartLimitBurst=5
 
@@ -382,9 +382,11 @@ ExecReload=/usr/bin/bsetup-pushd reload -config /etc/bsetup-pushd/config.toml
 
 Restart=always
 RestartSec=2
-# Мягкая остановка укладывается в shutdown_delay + shutdown_timeout (5 с +
-# 30 с по умолчанию, ADR-0042); срок с запасом, чтобы SIGKILL не пришёл
-# посреди рассылки SERVER_RESTART. Подняли shutdown_* — поднимите и его.
+# Мягкая остановка занимает до server.shutdown_delay + server.shutdown_timeout
+# (5 с + 30 с по умолчанию), и три последних её шага вправе выйти за этот срок
+# до 250 мс каждый (ADR-0042). Срок с запасом, чтобы SIGKILL не пришёл посреди
+# рассылки SERVER_RESTART и ожидания запросов. Подняли shutdown_* — поднимите
+# и его.
 TimeoutStopSec=45
 
 LimitNOFILE=1048576
@@ -788,9 +790,9 @@ ALTER ROLE bspush SET lock_timeout = '4s';  -- на пятую часть кор
 # (linux/amd64 и linux/arm64 одним архивом OCI, воспроизводимо).
 
 # Сборка идёт на платформе сборочной машины и кросс-компилирует под целевую:
-# эмуляции не нужно ни для одной архитектуры манифеста. Базы — по
+# эмуляции не нужно ни для одной архитектуры манифеста. Базы закреплены по
 # digest, тулчейн — тот же патч, что toolchain в go.mod, флаги — те же, что у
-# make build/linux, поэтому бинарь образа совпадает с бинарём выпуска байт в
+# make build/linux. Поэтому бинарь образа совпадает с бинарём выпуска байт в
 # байт (ADR-0047).
 FROM --platform=$BUILDPLATFORM golang:1.27.4@sha256:5e8afd493a7124a8586e134d9b532731161d4b9becf9dee5a5956b107426f93d AS build
 ENV GOTOOLCHAIN=local
@@ -804,10 +806,10 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs
     -ldflags="-s -w -X bsetup-push/internal/version.Version=${VERSION}" \
     -o /out/bsetup-pushd ./cmd/bsetup-pushd
 # Пустые каталоги под данные и фрагменты conf.d: в финальном слое нет шелла,
-# а создать их там нечем иначе.
+# и создать их там нечем.
 RUN mkdir -p /out/state /out/conf.d
 
-# distroless/static, а не scratch: бинарь статический и без cgo, но при
+# distroless/static вместо scratch: бинарь статический и без cgo, но при
 # подключении к managed Redis и СУБД по TLS нужен набор корневых
 # сертификатов — distroless/static его несёт, оставаясь без шелла и без
 # пакетного менеджера. Тег nonroot запускает процесс от uid 65532.
@@ -828,7 +830,8 @@ LABEL org.opencontainers.image.title="bsetup-pushd" \
 COPY --from=build /out/bsetup-pushd /usr/bin/bsetup-pushd
 COPY build/package/config/docker.toml /etc/bsetup-pushd/config.toml
 # Раскладка пакета: пустой conf.d и арендатор default без ключа в tenants.d —
-# ключ задаёт переменная BSPUSH_TENANT_DEFAULT_KEY или …_KEY_FILE (§3.2).
+# ключ задаёт переменная BSPUSH_TENANT_DEFAULT_KEY или …_KEY_FILE
+# (docs/deployment.md §3.2).
 COPY --from=build /out/conf.d /etc/bsetup-pushd/conf.d
 COPY build/package/config/docker-default.toml /etc/bsetup-pushd/tenants.d/default.toml
 COPY LICENSE THIRD_PARTY_LICENSES /usr/share/doc/bsetup-pushd/
@@ -840,20 +843,22 @@ COPY LICENSE THIRD_PARTY_LICENSES /usr/share/doc/bsetup-pushd/
 # на каждый docker run без -v остаётся висеть после docker rm.
 COPY --from=build --chown=65532:65532 /out/state /var/lib/bsetup-pushd
 
-# Служебный слушатель в контейнере обязан слушать не loopback: /healthz и
-# /readyz спрашивает оркестратор снаружи, а умолчание конфигурации —
-# 127.0.0.1:9090. Переменная сильнее файла (docs/configuration.md §6) и
-# называет ключ, а не индекс, поэтому действует и на смонтированный конфиг
-# без сюрпризов; разрешившийся адрес всегда печатает bsetup-pushd config.
-# Слушатели маршрутов открыты во все адреса контейнера конфигурацией образа
-# (build/package/config/docker.toml), а не переменной: адрес слушателя по
-# индексу переписал бы чужой слушатель смонтированного конфига.
+# Служебный слушатель в контейнере слушает не loopback: /healthz и /readyz
+# спрашивает оркестратор снаружи, а умолчание observability.address — loopback.
+# Переменная сильнее файла (docs/configuration.md §6) и не зависит от состава
+# файла, поэтому действует и на смонтированный конфиг; итоговый адрес
+# печатает bsetup-pushd config.
+# Слушатели маршрутов открывает на все адреса контейнера конфигурация образа
+# (build/package/config/docker.toml): переменная с индексом переписала бы чужой
+# слушатель смонтированного конфига.
 ENV BSPUSH_OBSERVABILITY_ADDRESS=0.0.0.0:9090
 
 EXPOSE 8080 9010 9090
 
-# Мягкая остановка — SIGTERM, как у юнита (ADR-0007); ей нужно до
-# shutdown_delay + shutdown_timeout, поэтому docker stop -t 45 (§3.2).
+# Мягкая остановка — SIGTERM, как у юнита (ADR-0007). Ей нужны
+# shutdown_delay + shutdown_timeout, а три последних шага вправе выйти за этот
+# срок до 250 мс каждый (ADR-0042); поэтому docker stop -t 45
+# (docs/deployment.md §3.2).
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/usr/bin/bsetup-pushd"]
 CMD ["serve", "-config", "/etc/bsetup-pushd/config.toml"]
@@ -985,9 +990,9 @@ nginx перед процессом (раздел 1.1).
 
 Память — парой, как и у юнита (§2.3): `--memory` и `GOMEMLIMIT` около 90 % от него; `GOMEMLIMIT` без
 предела контейнера только гоняет сборщик мусора. Остановка — `SIGTERM` (`STOPSIGNAL` образа) и до
-`shutdown_delay` + `shutdown_timeout`, поэтому `--stop-timeout 45` (или `docker stop -t 45`,
-`stop_grace_period: 45s` в compose): по умолчанию Docker ждёт 10 секунд и добивает процесс
-`SIGKILL` посреди рассылки `SERVER_RESTART`.
+`shutdown_delay` + `shutdown_timeout` плюс три последних шага по 250 мс, поэтому `--stop-timeout 45`
+(или `docker stop -t 45`, `stop_grace_period: 45s` в compose): по умолчанию Docker ждёт 10 секунд и
+добивает процесс `SIGKILL` посреди рассылки `SERVER_RESTART`.
 
 **Перечитывание.** `docker kill -s HUP bsetup-pushd` перечитывает файлы конфигурации и ключи
 `key_file` и применяет арендаторов без перезапуска контейнера (§7). Переменные окружения сигнал не
@@ -1252,7 +1257,7 @@ volumes:
 }
 ```
 
-`copytruncate`, а не `postrotate`-сигнал: сервер не переоткрывает файл лога по сигналу — `SIGHUP` у
+`copytruncate`, а не `postrotate`-сигнал: процесс не переоткрывает файл лога по сигналу — `SIGHUP` у
 него перечитывает конфигурацию ([ADR-0070](adr/0070-reload-rereads-files-and-tenant-env.md)), и
 ротатор, пославший его, перечитывал бы её каждую ночь, — поэтому безопаснее мириться с секундной
 гонкой на подрезании, чем изобретать переоткрытие файла. Дефолтный путь (stdout → journald) от этой
@@ -1384,7 +1389,7 @@ systemd-run --pipe --wait --quiet --collect -p RuntimeMaxSec=90 \
 `lintian` по пакетам чист, кроме трёх сознательных замечаний — они подавлены файлом
 `/usr/share/lintian/overrides/bsetup-pushd` с причиной и указателем на файл у каждого: статический
 бинарь (NFR-27), отсутствие man-страницы (справка — `bsetup-pushd -h`) и права `0640` у основного
-файла (NFR-22). Запуском и остановкой юнита maintainer-скрипты управляют через `deb-systemd-invoke`,
+файла (§2.1). Запуском и остановкой юнита maintainer-скрипты управляют через `deb-systemd-invoke`,
 автозапуском — через `deb-systemd-helper` по правилам `dh_installsystemd`; оба из
 `init-system-helpers`, который в bookworm и trixie `Essential: yes`, — зависимость сверх `passwd` не
 нужна. `systemctl` остаётся для `daemon-reload` и для `is-active`, который только спрашивает:
@@ -1803,8 +1808,8 @@ bitrix-env с upstream'ами на её hostname, затем клиенты pull
   `systemctl daemon-reload`; голый `kill -HUP` перечитывает файлы с окружением, с которым процесс
   запущен или которое передал последний применённый `reload`.
 - **Остановка не мгновенна.** Мягкая остановка укладывается в `shutdown_delay` + `shutdown_timeout`
-  (35 с по умолчанию); у юнита `TimeoutStopSec=45`, в Docker — `--stop-timeout 45` или
-  `stop_grace_period: 45s` (§2.3, §3.2).
+  (35 с по умолчанию) плюс три последних шага по 250 мс; у юнита `TimeoutStopSec=45`, в Docker —
+  `--stop-timeout 45` или `stop_grace_period: 45s` (§2.3, §3.2).
 - **После перезапуска nginx ещё до 10 с отвечает `502`.** Upstream, отказавший в соединении, пока
   процесс стоял, воркер nginx не трогает `fail_timeout` — у upstream'ов роли bitrix-env это умолчание
   nginx, 10 с при `max_fails=1`, — а `zone` у них нет, и состояние у каждого воркера своё: один уже
@@ -1975,7 +1980,7 @@ bitrix-env с upstream'ами на её hostname, затем клиенты pull
 | `уведомление systemd не отправлено` | `error` | датаграмма в сокет `NOTIFY_SOCKET` не ушла за секунду; атрибуты `socket`, `state` — само уведомление (`READY=1`, `RELOADING=1`, `STOPPING=1`, `EXTEND_TIMEOUT_USEC=…`, строка `STATUS=`), `error`. Процесс обслуживает дальше, но systemd о его состоянии не знает: неотправленный `READY=1` при старте — отказ юнита по `TimeoutStartSec` (§2.3, раздел 10) |
 | `NOTIFY_SOCKET — не сокет Unix: уведомления systemd не отправляются` | `error` | при старте: адрес сокета уведомлений — не путь и не абстрактный сокет (`@…`), например `vsock:` виртуальной машины; атрибут `socket`. systemd не дождётся готовности и остановит старт по сроку |
 | `фоновые циклы не остановились в отведённый таймаут: драйвер не отвечает`, `драйвер не закрылся в отведённый таймаут` | `error` | последний шаг остановки не уложился в свой срок — остаток общего, но не меньше 250 мс от начала шага: драйвер висит, процесс завершается без него; атрибут `port` называет драйвер. Исправные драйверы рядом с зависшим закрываются в свой срок и сюда не попадают (ADR-0042) |
-| `запись процесса не снята из реестра присутствия` | `error` | `Presence` недоступен на остановке: процесс исчезнет из реестра процессов по сроку `online_ttl` + `online_delta`, как после `kill -9`; счётчик `driver_errors_total{driver="presence",op="remove_stats"}` |
+| `запись процесса не снята из реестра процессов` | `error` | `Presence` недоступен на остановке: процесс исчезнет из реестра процессов по сроку `online_ttl` + `online_delta`, как после `kill -9`; счётчик `driver_errors_total{driver="presence",op="remove_stats"}` |
 | `публикации не дождались в отведённый таймаут` | `error` | остановка не дождалась очереди в общем сроке `shutdown_delay` + `shutdown_timeout`; атрибут `error` называет чью: «очередь конвейера публикаций арендатора …» — висит хранилище, оставшиеся сообщения потеряны целиком; «очередь шины арендатора …» — висит шина, локально всё записано и разослано, потеряны конверты остальным инстансам |
 
 ### 8.3. `inspect`
@@ -1984,8 +1989,8 @@ bitrix-env с upstream'ами на её hostname, затем клиенты pull
 которыми пользуется сам сервер, — и работает одинаково независимо от того, чем сейчас
 сконфигурированы драйверы: sqlite-файл, Redis или СУБД (FR-50,
 [ADR-0029](adr/0029-inspect-through-runtime-ports.md)). Знать внутреннюю схему хранилища не нужно.
-Изменять данные подкоманда не умеет, сетевых портов не открывает и в реестр присутствия себя не
-записывает: в реестре процессов от запуска `inspect` ничего не появляется. Базы она открывает только на
+Изменять данные подкоманда не умеет, сетевых портов не открывает и в реестр процессов себя не
+записывает: от запуска `inspect` в нём ничего не появляется. Базы она открывает только на
 чтение ([ADR-0041](adr/0041-inspect-opens-stores-read-only.md)): файла SQLite, которого ещё нет,
 не создаёт — отказывает с объяснением, что базу заводит `serve`, — схему не мигрирует, а лишь
 сверяет её версию, и рядом с файлом ни журнала, ни файла общей памяти не оставляет. Поэтому её можно

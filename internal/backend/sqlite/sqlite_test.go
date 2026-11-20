@@ -27,10 +27,10 @@ func fixedOptions() Options {
 	return Options{Now: func() time.Time { return testClock }}
 }
 
-// Отличие от драйвера в памяти, ради которого sqlite и существует: и история,
-// и счётчик арендатора переживают перезапуск процесса. Счётчик, начавшийся бы
-// заново, выдал бы mid меньше уже выданных клиентам курсоров — ровно поломка
-// оригинала, от которой избавляет ADR-0002.
+// И история, и счётчик арендатора переживают перезапуск процесса: ради этого
+// sqlite отличается от драйвера memory. Счётчик, начавшийся бы заново, выдал
+// бы mid меньше курсоров, уже выданных клиентам, — поломка оригинала, от
+// которой избавляет ADR-0002.
 func TestStoreKeepsHistoryAndCounterAcrossReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
 	ref := channel.Ref{Private: mustChannelID(t, testChannel)}
@@ -56,11 +56,11 @@ func TestStoreKeepsHistoryAndCounterAcrossReopen(t *testing.T) {
 	assert.Equalf(t, "до перезапуска", got[0].GetBody(), "тело сообщения обязано вернуться дословно")
 }
 
-// Счётчик арендатора упёрся в 16 цифр. Испорченный mid сломал бы докачку у всех клиентов
-// арендатора разом, поэтому Commit отказывает явно и называет вышедшее за
-// разряд значение (NFR-13), а партия, не помещающаяся в остаток, не
-// фиксируется вовсе (ADR-0040). Дойти до предела вызовами нельзя — до него
-// 10¹⁶ публикаций, поэтому счётчик выставляется прямо в таблице.
+// Счётчик арендатора, упёршийся в предел шестнадцати цифр, даёт явный отказ
+// вместо испорченного mid, который сломал бы докачку у всех клиентов
+// арендатора (ADR-0020, NFR-13): Commit называет вышедшее за разряд значение.
+// Партия, не помещающаяся в остаток, не фиксируется (ADR-0040). До предела
+// 10¹⁶ публикаций, поэтому тест выставляет счётчик прямо в таблице.
 func TestCommitRefusesExhaustedTenantCounter(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
 	st, err := NewStore(t.Context(), path, fixedOptions())
@@ -90,8 +90,7 @@ func TestCommitRefusesExhaustedTenantCounter(t *testing.T) {
 }
 
 // Каталог базы создаётся при открытии: в пресете standalone база заводится при
-// первом запуске, и отказ «нет такого каталога» был бы единственным
-// препятствием к работе из коробки.
+// первом запуске, и отказ «нет такого каталога» мешал бы работе из коробки.
 func TestOpenCreatesDirectoryForDatabaseFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "var", "lib", "store.db")
 
@@ -102,11 +101,11 @@ func TestOpenCreatesDirectoryForDatabaseFile(t *testing.T) {
 	assert.FileExistsf(t, path, "файл базы обязан появиться по указанному пути")
 }
 
-// Пустая строка подключения — отказ при открытии, а не база во временном
-// файле неизвестно где: «явный отказ вместо неработающей конфигурации».
+// Пустая строка подключения даёт отказ при открытии, а не базу во временном
+// файле неизвестно где: явный отказ лучше неработающей конфигурации.
 //
-// Отказ — до открытия: пробельный путь не становится файлом с таким именем в
-// рабочем каталоге.
+// Отказ приходит до открытия: пробельный путь не становится файлом с таким
+// именем в рабочем каталоге.
 func TestOpenRejectsEmptyDSN(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -151,7 +150,7 @@ func draft(body string, rcpt ...channel.Ref) push.Draft {
 // Чужая запись, держащая файл, не задерживает операцию дольше
 // store.op_timeout. Отмену контекста драйвер замечает только после
 // busy_timeout — ожидание блокировки файла идёт внутри SQLite, — поэтому
-// busy_timeout по умолчанию равен сроку операции, а не пяти секундам.
+// busy_timeout по умолчанию равен сроку операции (см. withDefaults).
 func TestForeignWriteLockFailsWithinOpTimeout(t *testing.T) {
 	const opTimeout = 300 * time.Millisecond
 	path := filepath.Join(t.TempDir(), "store.db")
@@ -177,7 +176,7 @@ func TestForeignWriteLockFailsWithinOpTimeout(t *testing.T) {
 		"отказ обязан прийти за op_timeout = %s, а не за пять секунд busy_timeout: пришёл за %s", opTimeout, elapsed)
 }
 
-// Предел пула и его умолчание доезжают до database/sql: нулевой предел
+// Предел пула и его умолчание доходят до database/sql: нулевой предел
 // database/sql понимает как «без предела».
 func TestStorePoolIsBounded(t *testing.T) {
 	for want, set := range map[int]int{4: 4, 32: 0} {
@@ -189,8 +188,8 @@ func TestStorePoolIsBounded(t *testing.T) {
 	}
 }
 
-// Журнал WAL после контрольной точки обрезается до 64 МиБ, а не остаётся
-// таким, каким его раздуло пиковой нагрузкой; заданное оператором значение
+// Журнал WAL после контрольной точки обрезается до предела, и пиковая нагрузка
+// не оставляет его раздутым (см. defaultPragmas); заданное оператором значение
 // не переопределяется.
 func TestJournalSizeIsLimitedByDefault(t *testing.T) {
 	for dsn, want := range map[string]int64{
@@ -207,8 +206,9 @@ func TestJournalSizeIsLimitedByDefault(t *testing.T) {
 	}
 }
 
-// Флаг проверки целостности — наш, а не драйвера SQLite: неразборчивое
-// значение — отказ, а не молча выбранное умолчание.
+// Флаг _quick_check разбирает наш код, а не драйвер SQLite (см.
+// quickCheckParam): неразборчивое значение даёт отказ, а не молча выбранное
+// умолчание.
 func TestQuickCheckFlagRejectsUnknownValue(t *testing.T) {
 	_, err := NewStore(t.Context(), filepath.Join(t.TempDir(), "store.db")+"?_quick_check=maybe", Options{})
 

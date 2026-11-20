@@ -16,7 +16,7 @@ import (
 )
 
 // Сообщение, опубликованное на одном инстансе, доходит до подписчика на
-// другом — это и есть смысл порта (FR-37).
+// другом (FR-37); конверт несёт uid издателя (FR-38) и арендатора (FR-43).
 func testEnvelopeReachesOther(t *testing.T, newBus Factory) {
 	a := newBus(t, Options{Origin: originA})
 	b := newBus(t, Options{Origin: originB})
@@ -59,9 +59,8 @@ func testRecipientsSurvive(t *testing.T, newBus Factory) {
 }
 
 // Сообщение переживает круг поле в поле: конверт несёт его целиком, чтобы
-// приёмник рассылал, не заглядывая в хранилище (docs/architecture.md §7.2).
-// Сравнивается выжимка, а не сам protobuf-тип: у него внутри служебное
-// состояние, и равенство структур на нём не проверяют.
+// приёмник рассылал, не заглядывая в хранилище (ADR-0024). Сравнивается
+// выжимка (msgDigest), а не сам protobuf-тип.
 func testMessageSurvives(t *testing.T, newBus Factory) {
 	a := newBus(t, Options{Origin: originA})
 	b := newBus(t, Options{Origin: originB})
@@ -79,8 +78,8 @@ func testMessageSurvives(t *testing.T, newBus Factory) {
 // Инстанс не доставляет самому себе сообщение, пришедшее с шины, но
 // опубликованное им же (FR-38): своим соединениям он разослал его при
 // публикации, и второй раз оно ушло бы тем же сокетам. Проверка идёт после
-// того, как конверт увидел сосед, — иначе молчание издателя доказывало бы
-// лишь то, что доставка ещё не состоялась.
+// того, как конверт увидел сосед: иначе молчание издателя доказывало бы лишь
+// то, что доставка ещё не состоялась.
 func testOwnEnvelopeDropped(t *testing.T, newBus Factory) {
 	a := newBus(t, Options{Origin: originA})
 	b := newBus(t, Options{Origin: originB})

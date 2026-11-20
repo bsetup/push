@@ -14,19 +14,18 @@ import (
 
 // Пути облачного процесса по умолчанию — от корня, как их строит портал:
 // https://<shared_server_address>/pub/, wss://…/subws/, https://…/rest/
-// (ADR-0076, п. 4); с префиксом /<id>/ — тот же набор под ним (ADR-0078).
-// Подписка браузера и в WebSocket, и в long-polling идёт на /subws/: адрес
-// long-polling облачного портала — тоже /subws/ (sharedserver/config.php:14,
-// getLongPollingUrl).
+// (ADR-0076, п. 4); с префиксом /<id>/ тот же набор лежит под ним (ADR-0078).
+// Подписка браузера идёт на /subws/ и в WebSocket, и в long-polling (pull
+// 26.100, lib/sharedserver/config.php:14, getLongPollingUrl).
 
 // cloudSubscription — CHANNEL_ID приватного канала portal-a с подписью
 // схемы №1 ключом portal-a (sigChannelA) и clientId портала.
 const cloudSubscription = "?CHANNEL_ID=" + chanPrivate + "." + sigChannelA + "&clientId=" + cloudClientA
 
-// По умолчанию: апгрейд на /subws/ — 101, мимо точного пути (/subws/x, путь
-// long-polling /sub/) — отказ рукопожатия; GET /subws/ без апгрейда —
+// Апгрейд на /subws/ даёт 101; апгрейд мимо точного пути (/subws/x, путь
+// long-polling /sub/) — отказ рукопожатия. GET /subws/ без апгрейда —
 // long-polling, OPTIONS — preflight; пути /bitrix/… облачному процессу не
-// принадлежат.
+// принадлежат и дают 404.
 func TestCloudPathsStartAtRoot(t *testing.T) {
 	ws := newWSHarness(t, cloudProcess(t, cloudPortals))
 	_, resp, err := ws.dial(t, "/subws/"+cloudSubscription, nil)
@@ -54,9 +53,9 @@ func TestCloudPathsStartAtRoot(t *testing.T) {
 	}
 }
 
-// С префиксом shared_server_address = <хост>/portal-a: подписка WebSocket
-// /portal-a/subws/?clientId=… — 101 и получает подписанную публикацию
-// /portal-a/pub/?clientId=…&signature=…, отправленную по тому же префиксу.
+// При shared_server_address = <хост>/portal-a подписка WebSocket на
+// /portal-a/subws/?clientId=… даёт 101 и получает подписанную публикацию
+// /portal-a/pub/?clientId=…&signature=….
 func TestCloudPrefixCarriesSubscriptionAndPublication(t *testing.T) {
 	h := newWSHarness(t, cloudProcess(t, cloudPortals))
 
@@ -73,8 +72,8 @@ func TestCloudPrefixCarriesSubscriptionAndPublication(t *testing.T) {
 	assert.Equalf(t, checkerBody, got[0].Text, "тело доходит тем же, каким пришло")
 }
 
-// Long-polling по префиксу — на тот же /portal-a/subws/, с clientId портала:
-// ответ по таймауту.
+// Long-polling по префиксу идёт на тот же /portal-a/subws/ с clientId портала
+// и отвечает по таймауту.
 func TestCloudPrefixLongPolling(t *testing.T) {
 	h := newFullHarness(t, cloudProcess(t, cloudPortals))
 
@@ -93,11 +92,12 @@ const (
 	sigPublicA = "74d81daf04319f83e2bfca7b6cdf16eefa70f5f5"
 )
 
-// Браузерный /rest/ облачного портала идёт без clientId (connector.js:465-484)
-// и находит арендатора по префиксу — и раньше Host: Host portal-b.example называет
+// Браузерный /rest/ облачного портала идёт без clientId
+// (install/js/pull/connector/src/connector.js:465-484) и находит арендатора
+// по префиксу раньше Host (ADR-0076, п. 5): Host portal-b.example называет
 // portal-b, но префикс portal-a побеждает, и подписи portal-a сходятся. Без
-// префикса тот же запрос достаётся portal-b, его ключ подписи пары не
-// принимает — 4012, как у любой беды с CHANNEL_ID на /rest/.
+// префикса запрос достаётся portal-b, подпись пары его ключом не сходится, и
+// ответ — 4012.
 func TestCloudBrowserRestFindsTenantByPrefix(t *testing.T) {
 	h := newFullHarness(t, cloudProcess(t, cloudPortals))
 	sig, err := hex.DecodeString(sigPublicA)

@@ -20,8 +20,9 @@ import (
 
 // Конвейер арендатора (ADR-0039): порядок, предел очереди, сроки операций и
 // исполнение без ожидающего. Порядок «запись, затем рассылка» проверяют
-// TestPublishBroadcastsOnlyAfterCommitCompletes и тесты двух окон потери
-// в delivery_test.go; партии и их исходы (ADR-0040) — partition_test.go.
+// TestPublishBroadcastsOnlyAfterCommitCompletes и тесты потерь в
+// delivery_test.go; партии и их исходы (ADR-0040) — partition_test.go,
+// partition_catchup_test.go и тест повтора в delivery_test.go.
 
 // logSink — журнал теста: записи ядра читаются из горутины теста.
 type logSink struct {
@@ -124,19 +125,17 @@ func runAsync(ctx context.Context, core *Core, req PublishRequest) <-chan error 
 	return done
 }
 
-// Очередь арендатора ограничена числом сообщений: при хранилище медленнее
-// потока публикаций память иначе росла бы без предела, а придержать издателя
-// нечем — подтверждение уходит до исполнения (ADR-0004). Отказ — до выдачи
-// mid, с записью в журнале и метрикой (ADR-0039).
+// Очередь арендатора ограничена числом сообщений (defaultQueueMessages,
+// ADR-0039): отказ случается до выдачи mid, с записью в журнале и метрикой.
 func TestQueueIsBoundedByMessageCount(t *testing.T) {
 	store := newGatedNext(t)
 	spy := &metricsSpy{}
 	sink := &logSink{}
 	core := newCore(t, Options{Store: store, Metrics: spy, Logger: sink.logger()})
 
-	// Умолчание — десять тысяч сообщений (ADR-0039): сто батчей по сто,
-	// первый стоит в конвейере на выдаче mid. Число выписано здесь, а не взято
-	// из кода: уедет умолчание — тест обязан сказать об этом прямо.
+	// Умолчание defaultQueueMessages — десять тысяч сообщений: сто батчей по
+	// сто, первый стоит в конвейере на выдаче mid. Число выписано здесь, чтобы
+	// смена умолчания была видна.
 	const limit = 10_000
 	var waits []<-chan error
 	waits = append(waits, runAsync(context.Background(), core, publishBatch(t, 100, 1)))
@@ -162,8 +161,9 @@ func TestQueueIsBoundedByMessageCount(t *testing.T) {
 	spy.waitQueued(t, testTenant(t).ID, 0)
 }
 
-// Очередь ограничена и байтами тел: десять тысяч сообщений по мегабайту — это
-// десять гигабайт, и предел по числу от этого не спас бы.
+// Очередь ограничена и байтами тел: defaultQueueMessages сообщений по
+// max_payload занимали бы гигабайты, и предел по числу от этого не спасает.
+// Поэтому есть предел в байтах, defaultQueueBytes.
 func TestQueueIsBoundedByBytes(t *testing.T) {
 	store := newGatedNext(t)
 	spy := &metricsSpy{}
@@ -195,8 +195,8 @@ func TestQueueAdmitsOversizedBatchWhenEmpty(t *testing.T) {
 
 // Зависшее хранилище отказывает за срок операции, и конвейер не встаёт
 // навсегда: следующая публикация того же арендатора тоже получает ответ за
-// срок, а не ждёт вечно за первой (ADR-0039). Срок вышел — исход
-// неизвестен: фиксация могла и пройти (ADR-0040).
+// срок (ADR-0039). Срок вышел — исход неизвестен: фиксация могла и пройти
+// (ADR-0040).
 func TestHangingStoreFailsWithinOpTimeout(t *testing.T) {
 	const opTimeout = 50 * time.Millisecond
 	spy := &metricsSpy{}
@@ -232,10 +232,9 @@ func (b ctxBus) Publish(ctx context.Context, envs ...Envelope) error {
 	return b.fakeBus.Publish(ctx, envs...)
 }
 
-// Ожидающий, ушедший раньше исполнения, исполнение не отменяет: сообщение уже
-// в очереди, и клиент, закрывший соединение сразу за кадром, иначе отменял бы
-// собственное сообщение. Шина при этом не видит отменённого контекста — на нём
-// локальная шина отвечала ложным ERROR.
+// Ожидающий, ушедший до исполнения, исполнение не отменяет (Core.execute,
+// ADR-0039): сообщение уже в очереди. Шина не получает отменённого контекста
+// ожидающего: на нём локальная шина отказала бы ложным ERROR.
 func TestCanceledWaiterDoesNotCancelPublication(t *testing.T) {
 	store := newGatedNext(t)
 	bus := ctxBus{newFakeBus()}
@@ -334,10 +333,10 @@ func (s *panickyStore) Commit(ctx context.Context, tn string, drafts []Draft) ([
 }
 
 // Паника драйвера в конвейере не роняет процесс и не клинит арендатора:
-// группа получает отказ, о панике — запись error со стеком, а следующая
-// публикация того же арендатора проходит. Раньше такую панику ловил net/http
-// в горутине обработчика; горутина конвейера ловит её сама. Паника внутри
-// фиксации — исход неизвестен: партия могла и записаться (ADR-0040).
+// горутина конвейера ловит её сама, группа получает отказ, о панике остаётся
+// запись error со стеком, а следующая публикация того же арендатора проходит.
+// Паника внутри фиксации — исход неизвестен: партия могла и записаться
+// (ADR-0040).
 func TestPanickingStoreDoesNotStopLine(t *testing.T) {
 	spy := &metricsSpy{}
 	sink := &logSink{}

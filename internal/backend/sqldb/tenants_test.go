@@ -18,14 +18,13 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Арендатор, добавленный строкой в таблицу MySQL или
-// PostgreSQL, резолвится идентично арендатору из [[tenant]] конфига (FR-41).
-// Проверяется это одним и тем же тестом на обоих диалектах и на обоих
-// источниках сразу: реестр собирается из конфига и таблицы вместе, а
-// сравниваются поля разрешённых записей, а не сам факт разрешения.
+// Арендатор, добавленный строкой в таблицу MySQL или PostgreSQL, резолвится так
+// же, как арендатор из [[tenant]] конфига (FR-41): реестр арендаторов
+// собирается из конфига и таблицы вместе, а тест сравнивает поля разрешённых
+// записей, не только факт разрешения.
 //
-// Схему таблицы держит драйвер — DDL диалектно-зависим; запрос к ней живёт в
-// internal/tenant и одинаков для sqlite, MySQL и PostgreSQL.
+// Схему таблицы держит драйвер, потому что DDL зависит от диалекта; запрос к
+// таблице одинаков для sqlite, MySQL и PostgreSQL и живёт в internal/tenant.
 func TestTenantSourceResolvesLikeConfigSource(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -79,11 +78,11 @@ func TestTenantSourceResolvesLikeConfigSource(t *testing.T) {
 	}
 }
 
-// Идентификаторы арендаторов в таблице сравниваются по байтам: Portal и
-// portal, café и cafe — разные арендаторы, и у каждого своя запись, свой ключ и
-// своя история: изоляция держится и через SQL-источник арендаторов. У MySQL
-// колонка id с utf8mb4_0900_ai_ci сравнивалась бы без учёта регистра и
-// диакритики, и вторая запись упиралась бы в первичный ключ первой.
+// Идентификаторы арендаторов в таблице сравниваются по байтам: Portal и portal,
+// café и cafe — разные арендаторы со своей записью, ключом и историей, и
+// изоляция держится через SQL-источник. Колонка id у MySQL с utf8mb4_0900_ai_ci
+// сравнивалась бы без учёта регистра и диакритики, и вторая запись упиралась бы
+// в первичный ключ первой (см. mysqlTable).
 func TestTenantsDifferingByCaseAreDistinctInTenantTable(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -138,9 +137,9 @@ func TestEnsureTenantSchemaIsIdempotent(t *testing.T) {
 	}
 }
 
-// Источник обязан отвечать явной ошибкой, а не пустым списком: пустота
-// означала бы «арендаторов нет», и при source = "both" реестр молча остался бы
-// без порталов таблицы (NFR-13).
+// Источник отвечает явной ошибкой, а не пустым списком: пустота означала бы
+// «арендаторов нет», и при tenants.source = "both" реестр молча остался бы без
+// порталов таблицы (NFR-13).
 func TestTenantSourceFailsLoudlyWithoutTable(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {

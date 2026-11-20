@@ -19,10 +19,9 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Три записи таблицы фабрик Store требуют живого сервиса. Проверяется не
-// только сборка, но и проводка настроек: горизонты из [limits] обязаны
-// доезжать до драйвера, а увидеть это можно лишь по тому, что потолок expiry
-// действительно срезан (FR-29).
+// Три записи таблицы фабрик Store требуют живого сервиса. Тест проверяет
+// сборку и проводку настроек: горизонты из [limits] доезжают до драйвера, что
+// видно по срезанному потолку expiry (FR-29).
 func TestStoreFactoriesWithLiveServices(t *testing.T) {
 	deps := driverDeps{
 		Limits: config.Limits{
@@ -66,10 +65,9 @@ func TestStoreFactoriesWithLiveServices(t *testing.T) {
 	}
 }
 
-// Драйвер присутствия sql — одна запись таблицы на все SQL-диалекты: какой
-// именно, видно из строки подключения. Проводка проверяется тем же способом,
-// что у memory и redis: срок метки берётся из [limits], и увидеть это можно
-// лишь по тому, что метка действительно протухает.
+// Драйвер присутствия sql — одна запись таблицы на все SQL-диалекты: диалект
+// выбирает строка подключения. Срок метки берётся из [limits], что видно по
+// протуханию метки, как у memory в TestBusAndPresenceFactoriesBuildWorkingDrivers.
 func TestPresenceFactoryWithLiveSQL(t *testing.T) {
 	deps := driverDeps{
 		Limits: config.Limits{

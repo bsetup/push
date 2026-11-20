@@ -14,9 +14,8 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// inspectConfig разбирает исходник тестового конфига теми же правилами, что и
-// файл на диске: inspect читает состояние по конфигурации целиком, и собирать
-// её структурой в обход умолчаний значило бы проверять не то, что запускают.
+// inspectConfig разбирает исходник теми же правилами, что файл на диске:
+// структура, собранная в обход умолчаний, проверяла бы не то, что запускают.
 func inspectConfig(t *testing.T, src string) config.Config {
 	t.Helper()
 	cfg, _, err := config.Parse([]byte(src), func(string) (string, bool) { return "", false })
@@ -24,8 +23,8 @@ func inspectConfig(t *testing.T, src string) config.Config {
 	return cfg
 }
 
-// Запуск без единого вопроса — это опечатка в командной строке, а не запрос
-// пустого отчёта: молча напечатанная пустота выглядела бы как «состояния нет».
+// Запуск без -channel, -processes и -tenants — отказ без отчёта: молча
+// напечатанная пустота выглядела бы как «состояния нет».
 func TestInspectRejectsRequestWithoutTarget(t *testing.T) {
 	var out bytes.Buffer
 	cfg := inspectConfig(t, `
@@ -42,8 +41,8 @@ driver = "memory"
 	assert.Emptyf(t, out.String(), "отказ не должен печатать отчёт: %q", out.String())
 }
 
-// Флаги, не работающие сами по себе, отвергаются с называнием недостающего:
-// курсор без истории и история без канала — это вопросы ни о чём.
+// Флаги, не работающие сами по себе, отвергаются с названием недостающего:
+// курсор без истории, история и присутствие без канала, канал без арендатора.
 func TestInspectRejectsIncompleteFlagCombinations(t *testing.T) {
 	cfg := inspectConfig(t, `
 [[tenant]]
@@ -61,8 +60,9 @@ driver = "memory"
 		{"история без канала", InspectOptions{Tenant: "default", History: true}, "-channel"},
 		{"присутствие без канала", InspectOptions{Tenant: "default", Presence: true}, "-channel"},
 		// Ожидаемый фрагмент — с двоеточием: подсказка «список — inspect
-		// -tenants» из отказа резолюции содержит «-tenant» подстрокой, и
-		// проверка на неё прошла бы при снятом требовании флага.
+		// -tenants» из отказа определения арендатора содержит «-tenant»
+		// подстрокой, и проверка на неё прошла бы при снятом требовании
+		// флага.
 		{"канал без арендатора", InspectOptions{Channel: "x"}, "требует -tenant:"},
 	}
 
@@ -79,8 +79,8 @@ driver = "memory"
 	}
 }
 
-// Опечатка в идентификаторе арендатора обязана быть отказом, а не пустой
-// историей: пустой ответ на живом канале прочитали бы как потерю данных.
+// Неизвестный арендатор — отказ с его названием: пустая история на живом
+// канале читалась бы как потеря данных.
 func TestInspectRejectsUnknownTenant(t *testing.T) {
 	var out bytes.Buffer
 	cfg := inspectConfig(t, `
@@ -130,9 +130,8 @@ publish_auth = "network"
 	assert.NotContainsf(t, out.String(), "секрет-", "ключ подписи не должен появляться в выводе (NFR-22)")
 }
 
-// Арендатор, заведённый строкой прямо в таблице БД, виден
-// наравне с записанным в [[tenant]] — источники у inspect те же, что у
-// рантайма (FR-50).
+// Арендатор, заведённый строкой в таблице БД, виден наравне с записанным в
+// [[tenant]]: источники у inspect те же, что у рантайма (FR-50).
 func TestInspectShowsTenantFromDatabaseTable(t *testing.T) {
 	tenantsPath := filepath.Join(t.TempDir(), "tenants.db")
 	insertTenantRow(t, openTenantsFile(t, tenantsPath), "из-базы", "клиент-из-базы")
@@ -160,8 +159,8 @@ publish_auth = "network"
 
 // Список арендаторов называет способ защиты публикации, но не секрет — ни
 // значением, ни скрытым (NFR-22, ADR-0075): секрет строки таблицы, как и
-// секрет файла, в вывод не попадает. Единственный без поля в файле был бы
-// network; здесь арендаторов двое, и способ объявлен у каждого.
+// секрет файла, в вывод не попадает. Арендаторов двое: при двух и более способ
+// объявляется у каждого (FR-62).
 func TestInspectShowsPublishAuthWithoutSecret(t *testing.T) {
 	const secret = "publish-secret-0123456789abcdef0123456789"
 	tenantsPath := filepath.Join(t.TempDir(), "tenants.db")
@@ -191,8 +190,8 @@ publish_auth = "network"
 		"скрытыми печатаются только два ключа подписи, секрет — никак: %q", out.String())
 }
 
-// Тот же арендатор из таблицы БД годится и как -tenant: показывать его в
-// списке, но не давать прочитать его канал значило бы показывать половину.
+// Арендатор из таблицы БД годится и как -tenant: inspect читает его канал так
+// же, как канал арендатора файла.
 func TestInspectReadsChannelOfDatabaseTenant(t *testing.T) {
 	dir := t.TempDir()
 	dbPath, tenantsPath := filepath.Join(dir, "push.db"), filepath.Join(dir, "tenants.db")
@@ -222,9 +221,8 @@ dsn = %q
 	assert.Containsf(t, out.String(), "  mid: "+ids[0].String(), "история арендатора из базы: %q", out.String())
 }
 
-// Список арендаторов читается и там, где хранилище недоступно: диагностика
-// нужнее всего именно в этот момент, и требовать ради неё живого Store значило
-// бы отнять её тогда, когда она нужна.
+// Список арендаторов читается и при недоступном хранилище: диагностика нужна
+// тогда, когда Store не отвечает.
 func TestInspectListsTenantsWithoutOpeningStore(t *testing.T) {
 	var out bytes.Buffer
 	// Адрес хранилища — каталог: открыть его как базу нельзя, и открытие
@@ -246,8 +244,7 @@ dsn = %q
 	assert.Containsf(t, out.String(), "арендаторы: 1", "список обязан собираться: %q", out.String())
 }
 
-// Однопортальная установка видит в списке своего единственного арендатора —
-// default из пресета (FR-42, FR-50).
+// Единственный арендатор установки виден в списке (FR-42, FR-50).
 func TestInspectListsTheOnlyTenant(t *testing.T) {
 	var out bytes.Buffer
 	cfg := inspectConfig(t, `

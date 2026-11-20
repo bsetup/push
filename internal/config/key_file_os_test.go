@@ -9,8 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Load читает key_file с диска по абсолютному пути — тому, каким его
-// монтирует Docker, — в каком бы каталоге ни лежал основной файл.
+// Load читает key_file с диска по абсолютному пути, каким его монтирует
+// Docker, в каком бы каталоге ни лежал основной файл.
 func TestLoadReadsKeyFileFromDisk(t *testing.T) {
 	root := t.TempDir()
 	secret := filepath.Join(root, "run", "secrets", "push")
@@ -25,7 +25,7 @@ func TestLoadReadsKeyFileFromDisk(t *testing.T) {
 	assert.Equalf(t, key32, tenantByID(t, cfg, "default").Key, "ключ — содержимое файла без перевода строки")
 }
 
-// Файл ключа, который процесс не может прочитать, — отказ при загрузке с
+// Файл ключа, который процесс не может прочитать, отвергается при загрузке с
 // причиной от файловой системы: в контейнере с произвольным UID это первое,
 // что проверяют.
 func TestUnreadableKeyFileIsRefused(t *testing.T) {
@@ -47,9 +47,9 @@ func TestUnreadableKeyFileIsRefused(t *testing.T) {
 		`": файл не читается: permission denied`, "отказ называет путь и причину: %v", err)
 }
 
-// Отказ файловой системы при Stat называет путь один раз — так, как его
-// записали в key_file, — и причину без пути fsys: путь под обычным файлом
-// даёт «not a directory», а не «stat run/…: not a directory».
+// Отказ файловой системы при Stat называет путь один раз, так, как его
+// записали в key_file, и причину без пути fsys: путь под обычным файлом даёт
+// «not a directory», а не «stat run/…: not a directory».
 func TestKeyFileStatErrorNamesPathOnce(t *testing.T) {
 	root := t.TempDir()
 	secret := filepath.ToSlash(filepath.Join(root, "run", "secrets", "push", "key"))

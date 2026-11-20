@@ -10,9 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// scrape снимает метрики тем же путём, каким их снимет Prometheus: через
-// обработчик, который процесс вешает на /metrics. Проверять внутреннее
-// состояние коллекторов бессмысленно — контрактом является именно выдача.
+// scrape снимает метрики так же, как Prometheus: через обработчик, который
+// процесс вешает на /metrics. Контракт — выдача /metrics; внутреннее состояние
+// коллекторов тест не читает.
 func scrape(t *testing.T, m *Metrics) string {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -21,10 +21,10 @@ func scrape(t *testing.T, m *Metrics) string {
 	return rec.Body.String()
 }
 
-// NFR-16 перечисляет категории, которые обязаны экспортироваться: соединения по
-// транспортам, публикации и доставки, задержки операций хранилища, переполнения
-// буферов писателей, разрывы шины, отказы драйверов. К ним добавлены отказы, у
-// которых иначе был бы только лог (NFR-13).
+// Выдача /metrics несёт категории NFR-16 (соединения по транспортам, публикации
+// и доставки, задержки операций хранилища, переполнения буферов писателей,
+// разрывы шины, отказы драйверов) и серии отказов, у которых иначе был бы
+// только лог (NFR-13).
 func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 	m := NewMetrics()
 
@@ -72,8 +72,8 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 		`bsetup_push_publish_total{result="error",tenant="portal-a"} 1`,
 		`bsetup_push_publish_total{result="overflow",tenant="portal-a"} 1`,
 		`bsetup_push_publish_total{result="unknown",tenant="portal-a"} 1`,
-		// Отказ квоты недоверенных ядро считает обеими сериями:
-		// overflow выше — от Published, эта — своя и overflow не трогает.
+		// Отказ квоты недоверенных ядро считает двумя сериями (ADR-0054): overflow
+		// выше — от Published, эта — от UntrustedOverflow и overflow не меняет.
 		`bsetup_push_publish_untrusted_overflow_total{tenant="portal-a"} 1`,
 		`bsetup_push_delivered_total{tenant="portal-a"} 3`,
 		`bsetup_push_publish_queue_messages{tenant="portal-a"} 7`,
@@ -116,8 +116,8 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 }
 
 // Серия, появляющаяся только после первого события, ломает тревоги: rate() по
-// отсутствующей серии не считается вовсе, и «ни одной ошибки» неотличимо от «нет
-// такого сервера». Метки, известные заранее, заводятся при сборке нулями.
+// отсутствующей серии не считается, и «ошибок не было» неотличимо от «серии
+// нет». Метки, известные заранее, заводятся при сборке нулями.
 func TestMetricsDeclareKnownLabelsBeforeFirstEvent(t *testing.T) {
 	body := scrape(t, NewMetrics())
 
@@ -160,8 +160,8 @@ func TestMetricsDeclareKnownLabelsBeforeFirstEvent(t *testing.T) {
 	}
 }
 
-// driver_up — состояние, а не счётчик: значение обязано отражать последнюю
-// проверку, иначе восстановившийся драйвер остался бы «недоступным» навсегда.
+// driver_up отражает последнюю проверку: восстановившийся драйвер снова
+// считается доступным.
 func TestMetricsDriverUpFollowsLastProbe(t *testing.T) {
 	m := NewMetrics()
 
@@ -172,8 +172,8 @@ func TestMetricsDriverUpFollowsLastProbe(t *testing.T) {
 		"восстановившийся драйвер обязан снова считаться доступным")
 }
 
-// Живые соединения — тоже состояние: закрытие обязано уменьшать значение, иначе
-// метрика показывала бы число подключений за всё время работы процесса.
+// Закрытие соединения уменьшает connections: метрика показывает живые
+// соединения, а не число подключений за всё время работы процесса.
 func TestMetricsConnectionsFallOnClose(t *testing.T) {
 	m := NewMetrics()
 
@@ -185,9 +185,9 @@ func TestMetricsConnectionsFallOnClose(t *testing.T) {
 		"закрытое соединение обязано уходить из счёта живых")
 }
 
-// Метрики процесса — горутины и память — снимаются тем же обходом: держателю
-// десяти тысяч соединений (NFR-23) они нужнее прикладных счётчиков, а
-// собственный реестр их не отдаёт, пока коллекторы не заведены явно.
+// Выдача несёт метрики процесса, горутины и память: держателю десяти тысяч
+// соединений (NFR-23) они нужнее прикладных счётчиков, а собственный реестр
+// Prometheus их не отдаёт, пока коллекторы не заведены явно.
 func TestMetricsExposeRuntimeCollectors(t *testing.T) {
 	body := scrape(t, NewMetrics())
 

@@ -18,7 +18,8 @@ import (
 // арендаторов tenants.include и файлов ключей key_file Parse не читает и
 // такую конфигурацию отвергает: их читает LoadFS.
 //
-// Порядок наложения слоёв (docs/configuration.md §6): умолчания схемы →
+// Порядок наложения слоёв (docs/configuration.md, «Файлы конфигурации»,
+// «Порядок слоёв»): умолчания схемы →
 // умолчания пресета режима (драйверы server.mode, пути server.cloud_mode) →
 // значения файла → переменные окружения; у LoadFS за окружением идёт ещё
 // слой файлов секретов key_file и publish_secret_file, который Parse
@@ -106,7 +107,7 @@ func assemble(
 var errIncludeWithoutFiles = errors.New(
 	"include: фрагменты читает только загрузка файла конфигурации, а разбор содержимого их не видит")
 
-// unassembled — отказ, при котором конфигурация не собрана вовсе: файл не
+// unassembled — отказ, при котором конфигурация не собрана: файл не
 // разобран как TOML, в нём неизвестные ключи или include либо
 // tenants.include, которых не прочитать.
 type unassembled struct{ err error }
@@ -114,7 +115,7 @@ type unassembled struct{ err error }
 func (u *unassembled) Error() string { return u.err.Error() }
 func (u *unassembled) Unwrap() error { return u.err }
 
-// applyModePreset подставляет драйверы по режиму — но только тем трём ключам,
+// applyModePreset подставляет драйверы по режиму только тем трём ключам,
 // которые не заданы ни в файле, ни в окружении. Точечно заданный драйвер
 // всегда сильнее пресета (docs/configuration.md §7).
 func applyModePreset(cfg *Config, md toml.MetaData, getenv func(string) (string, bool)) {
@@ -139,9 +140,10 @@ func applyModePreset(cfg *Config, md toml.MetaData, getenv func(string) (string,
 	set(&cfg.Presence.Name, "presence", preset.Presence)
 }
 
-// applyCloudPaths подставляет пути облачного режима (cloudPaths) — по
-// образцу пресета режима: только ключам [paths], не заданным ни в файле, ни
-// в окружении. Явный путь — за nginx, переписывающим пути, — сильнее режима.
+// applyCloudPaths подставляет пути облачного режима (cloudPaths) по образцу
+// пресета режима: только ключам [paths], не заданным ни в файле, ни в
+// окружении. Явный путь сильнее режима: его задают за nginx, переписывающим
+// пути.
 func applyCloudPaths(cfg *Config, md toml.MetaData, getenv func(string) (string, bool)) {
 	if !cfg.Server.CloudMode {
 		return
@@ -174,7 +176,7 @@ type fileFacts struct {
 // арендатором, узнаются вторым разбором в карты: метаданные TOML для массива
 // таблиц элементы по индексу не различают (ключ приходит как
 // "tenant.limits.max_payload" без номера), а наследование обязано знать, что
-// именно задал каждый арендатор, — иначе явное значение не отличить от
+// задал каждый арендатор: иначе явное значение не отличить от
 // унаследованного (FR-44). Отказы разбора проходят parseError: текст
 // разборщика о секретном ключе значения не показывает (NFR-22).
 func decode(src []byte) (Config, fileFacts, error) {

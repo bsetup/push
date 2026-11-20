@@ -105,7 +105,7 @@ func (m *maintainer) live() *maintainer {
 
 // with — переменные подменных команд: SHIM_START_EXIT, SHIM_RESTART_EXIT,
 // SHIM_WAS_ENABLED_EXIT, SHIM_ACTIVE_EXIT, SHIM_OD_OUT и переменные
-// upgradeShims. Переменная, заданная снова, заменяет прежнюю.
+// upgradeShims. Переменная, заданная снова, заменяет заданную раньше.
 func (m *maintainer) with(vars ...string) *maintainer {
 	m.env = append(m.env, vars...)
 	return m
@@ -152,8 +152,8 @@ func (m *maintainer) run(name string, args ...string) maintainerRun {
 	return maintainerRun{log: string(body), out: string(out), err: err}
 }
 
-// firstInstall — postinst configure первой установки: версии прежней
-// настройки нет, dpkg передаёт пустую строку.
+// firstInstall — postinst configure первой установки: предыдущей версии нет,
+// dpkg передаёт пустую строку.
 func (m *maintainer) firstInstall() maintainerRun { return m.run("postinst", "configure", "") }
 
 // upgrade — postinst configure апгрейда с версии 0.0.1.
@@ -170,9 +170,9 @@ func (r maintainerRun) calls(name string) []string {
 	return got
 }
 
-// Основной файл на месте — отдан группе сервиса с правами 0640: дерево
-// пакета распаковывается от root:root, и без этого процесс юнита не прочитал
-// бы собственную конфигурацию.
+// Основной файл отдаётся группе сервиса с правами 0640: дерево пакета
+// распаковывается от root:root, и без этого процесс юнита не прочитал бы
+// собственную конфигурацию.
 func TestPostinstOpensTheConfigToTheService(t *testing.T) {
 	m := newMaintainer(t).file(installedConfig, readSource(t, conffileSource))
 
@@ -185,10 +185,10 @@ func TestPostinstOpensTheConfigToTheService(t *testing.T) {
 }
 
 // Удалённый администратором conffile dpkg при апгрейде не восстанавливает
-// (без --force-confmiss). postinst падал на chown отсутствующего файла, пакет
-// оставался «iF», apt отказывал на любой операции, а try-restart нового
-// бинаря не выполнялся. Отсутствующий файл postinst пропускает, остальное
-// делает как обычно.
+// (без --force-confmiss). Отсутствующий файл postinst пропускает, остальное
+// делает как обычно: иначе chown отсутствующего файла провалил бы настройку,
+// пакет остался бы «iF», apt отказывал бы на любой операции, а try-restart
+// нового бинаря не выполнялся.
 func TestPostinstSurvivesAMissingConfiguration(t *testing.T) {
 	m := newMaintainer(t)
 
@@ -204,10 +204,10 @@ func TestPostinstSurvivesAMissingConfiguration(t *testing.T) {
 	assert.Containsf(t, r.log, "install -d -o "+serviceUser, "каталоги данных заводятся и без конфигурации:\n%s", r.log)
 }
 
-// conf.d и tenants.d заводятся при каждой настройке: 2750 root:bsetup-pushd.
-// Бит setgid отдаёт группе сервиса файлы, которые в них создаёт root, — иначе
-// портал, положенный администратором, сервис не прочитал бы, — а 0750
-// закрывает ключи порталов от остальных пользователей машины.
+// conf.d и tenants.d заводятся при каждой настройке: 2750 root:bsetup-pushd
+// (ADR-0073, п. 2). Бит setgid отдаёт группе сервиса файлы, которые в них
+// создаёт root: иначе портал, положенный администратором, сервис не прочитал
+// бы. Права 0750 закрывают ключи порталов от остальных пользователей машины.
 func TestPostinstCreatesSetgidConfDirs(t *testing.T) {
 	for name, run := range map[string]func(*maintainer) maintainerRun{
 		"первая установка": (*maintainer).firstInstall,

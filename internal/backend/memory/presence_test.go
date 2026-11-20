@@ -17,8 +17,7 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Контрактный набор порта Presence, единый для всех драйверов (NFR-10):
-// драйвер не переписывает проверки, а подставляет фабрику.
+// Драйвер проходит общий контрактный набор порта Presence (NFR-10).
 func TestPresenceSatisfiesPortContract(t *testing.T) {
 	presencetest.Run(t, func(t *testing.T, o presencetest.Options) push.Presence {
 		p := NewPresence(PresenceOptions{Now: o.Now, OnlineTTL: o.OnlineTTL, OnlineDelta: o.OnlineDelta})
@@ -27,8 +26,8 @@ func TestPresenceSatisfiesPortContract(t *testing.T) {
 	})
 }
 
-// Умолчания драйвера — умолчания FR-33: пустые опции обязаны давать 120 + 10
-// секунд, а не «ноль», который протухал бы метку в тот же миг.
+// Пустые PresenceOptions дают умолчания online_ttl и online_delta (FR-33), и
+// метка остаётся живой: нулевой срок протухал бы её в тот же миг.
 func TestPresenceDefaultsToDocumentedLifetime(t *testing.T) {
 	p := NewPresence(PresenceOptions{})
 	t.Cleanup(func() { _ = p.Close() })
@@ -44,10 +43,10 @@ func TestPresenceDefaultsToDocumentedLifetime(t *testing.T) {
 	assert.Equalf(t, []bool{true}, got, "метка на умолчаниях обязана быть живой, а не мгновенно протухшей")
 }
 
-// Срок метки на умолчаниях — ровно 130 секунд, online_ttl + online_delta
-// (FR-33): жива на 129-й секунде, мертва на 131-й. Контрактный набор проверяет
-// то же на значениях, которые передаёт сам; здесь — что их сумма и есть
-// умолчание драйвера.
+// Срок метки на умолчаниях — online_ttl + online_delta (FR-33): жива на
+// 129-й секунде, мертва на 131-й. Контрактный набор проверяет срок на
+// значениях, которые передаёт сам, а этот тест — что умолчания драйвера дают
+// ту же сумму.
 func TestPresenceDefaultLifetimeIsHundredThirtySeconds(t *testing.T) {
 	at := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
 	var mu sync.Mutex
@@ -103,12 +102,9 @@ func privateRef(t *testing.T, n int) []channel.Ref {
 	return []channel.Ref{{Private: id}}
 }
 
-// Метки с вышедшим сроком вычищаются: ставит их только Touch, а читатель
-// протухшую просто не считает живой, и без вычистки карта росла бы на каждый
-// канал, когда-либо виденный процессом, до его перезапуска, а присутствие в
-// памяти стоит в пресете standalone.
-// Размер карты наружу не виден, поэтому тест читает её напрямую: другого пути
-// отличить вычищенную метку от протухшей нет.
+// Touch вычищает метки с вышедшим сроком (см. sweepLocked). Размер карты
+// наружу не виден, поэтому тест читает её напрямую: иначе вычищенную метку не
+// отличить от протухшей.
 func TestPresenceSweepsExpiredMarks(t *testing.T) {
 	clock := &manualClock{at: time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)}
 	p := NewPresence(PresenceOptions{Now: clock.now})
@@ -141,9 +137,9 @@ func TestPresenceSweepsExpiredMarks(t *testing.T) {
 	assert.Equalf(t, []bool{false}, gone, "вычищенная метка — не в сети")
 }
 
-// slog.Handler, проверяющий в каждой записи, свободна ли блокировка
-// присутствия: запись под блокировкой держала бы Touch и Online на время
-// вывода журнала — чужого кода.
+// lockProbe — slog.Handler, который в каждой записи проверяет, свободна ли
+// блокировка драйвера: запись под блокировкой держала бы остальные вызовы на
+// время вывода журнала, то есть чужого кода.
 type lockProbe struct {
 	probe func() bool // true — блокировка свободна
 	held  atomic.Int64

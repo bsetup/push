@@ -67,7 +67,7 @@ func dialer(rcvbuf int) *net.Dialer {
 }
 
 // openWS — апгрейд вручную: клиент библиотеки держал бы на соединение свой
-// http.Transport и пару буферов, и цена клиента мешала бы замеру сервера.
+// http.Transport и пару буферов, и цена клиента мешала бы замеру процесса.
 func openWS(d *net.Dialer, base, channelID, cursor string) (net.Conn, *bufio.Reader, error) {
 	u, err := url.Parse(base)
 	if err != nil {
@@ -101,9 +101,9 @@ func openWS(d *net.Dialer, base, channelID, cursor string) (net.Conn, *bufio.Rea
 	return c, r, nil
 }
 
-// readFrame читает кадр сервера (без маски) и возвращает его тело; кадры
-// управления (ping) возвращаются с opcode — клиент сценария на них не
-// отвечает, срок ping у сервера — 120 с, дольше сценарий не длится.
+// readFrame читает кадр процесса (без маски) и возвращает его тело; кадры
+// управления (ping) возвращаются с opcode. Клиент сценария на них не отвечает:
+// период ping процесса (transport.defaultPingInterval) дольше сценария.
 func readFrame(r *bufio.Reader) (byte, []byte, error) {
 	var head [2]byte
 	if _, err := io.ReadFull(r, head[:]); err != nil {

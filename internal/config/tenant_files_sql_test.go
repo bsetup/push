@@ -8,7 +8,8 @@ import (
 )
 
 // sqlMain — основной файл с файлами арендаторов и источником арендаторов
-// source, без своих арендаторов; source пуст — ключа source в файле нет.
+// source, без своих арендаторов; пустой source означает, что ключа source в
+// файле нет.
 func sqlMain(source string) string {
 	src := "[store]\ndsn = \"/tmp/s.db\"\n[tenants]\ninclude = [\"tenants.d/*.toml\"]\ndsn = \"/tmp/t.db\"\n"
 	if source != "" {
@@ -25,9 +26,9 @@ var sqlTenantFiles = []string{
 }
 
 // При tenants.source = "sql" арендаторов даёт только таблица, и файлы
-// арендаторов не разбираются вовсе: иначе файл с пустым ключом, который пакет
-// кладёт в каждую установку, отказывал бы старту ради арендатора, который не
-// действует. Источник из окружения — так его задают в Docker — действует так
+// арендаторов не разбираются: иначе файл с пустым ключом, который пакет кладёт
+// в каждую установку, отказывал бы старту ради арендатора, который не
+// действует. Источник из окружения, так его задают в Docker, действует так
 // же. О найденных файлах приходит одно предупреждение с их именами и выходом.
 func TestTenantFilesAreNotReadUnderSQLSource(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -53,7 +54,7 @@ func TestTenantFilesAreNotReadUnderSQLSource(t *testing.T) {
 	}
 }
 
-// [tenants] include = [] во фрагменте выключает файлы арендаторов — и
+// [tenants] include = [] во фрагменте выключает файлы арендаторов и
 // предупреждение о них при source = "sql".
 func TestEmptyTenantsIncludeSilencesSQLSourceWarning(t *testing.T) {
 	fsys := layout(append([]string{
@@ -68,7 +69,7 @@ func TestEmptyTenantsIncludeSilencesSQLSourceWarning(t *testing.T) {
 }
 
 // Отказы шаблонов tenants.include действуют и при source = "sql": файл,
-// названный буквально, ждут, какой бы ни был источник.
+// названный буквально, обязателен при любом источнике.
 func TestTenantsIncludePatternErrorsApplyUnderSQLSource(t *testing.T) {
 	main := "[store]\ndsn = \"/tmp/s.db\"\n[tenants]\ninclude = [\"portals.toml\"]\nsource = \"sql\"\ndsn = \"/tmp/t.db\"\n"
 

@@ -33,7 +33,7 @@ func TestChannelInfosRepeatContractShape(t *testing.T) {
 }
 
 // В выборку попадают только каналы, которые одновременно приватные и онлайн;
-// остальные из массива исчезают вовсе, а не приходят с признаком «не в сети»
+// остальных в массиве нет, признака «не в сети» ответ не несёт
 // (connection.js:385-398, FR-52).
 func TestChannelInfosKeepOnlyPrivateAndOnline(t *testing.T) {
 	got := EncodeChannelInfos([]*pb.ChannelStats{
@@ -47,9 +47,8 @@ func TestChannelInfosKeepOnlyPrivateAndOnline(t *testing.T) {
 }
 
 // Фильтр пропускает неподходящий канал и идёт дальше, а не останавливается на
-// нём: онлайн-канал после офлайн обязан попасть в ответ. Мутант
-// «break вместо continue» выживал: в тестах выше подходящий канал стоит
-// первым.
+// нём: онлайн-канал после офлайн обязан попасть в ответ. Только этот тест
+// убивает мутанта R04-infos-break.
 func TestChannelInfosFilterDoesNotStopAtFirstSkip(t *testing.T) {
 	got := EncodeChannelInfos([]*pb.ChannelStats{
 		statsOf(t, privTwo, true, false),
@@ -81,10 +80,8 @@ func TestChannelInfosEmptyIsEmptyArray(t *testing.T) {
 		"пустая выборка обязана быть пустым массивом, а не null")
 }
 
-// Ответ GET /pub/ собирается одним выделением: до ста каналов на запрос
-// (max_channels_per_request), и рост буфера удвоением с отдельной строкой hex
-// на каждый канал давал на сотне каналов тринадцать выделений и вчетверо
-// больше памяти, чем сам ответ.
+// Ответ GET /pub/ о сотне каналов собирается одним выделением памяти: буфер
+// заводится сразу на весь ответ и не растёт удвоением.
 func TestChannelInfosAllocateTheBodyOnce(t *testing.T) {
 	channels := make([]*pb.ChannelStats, 100)
 	for i := range channels {

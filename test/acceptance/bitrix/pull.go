@@ -18,11 +18,12 @@ import (
 	"github.com/coder/websocket"
 )
 
-// revision — REVISION клиента (client/src/consts.js:1), последний параметр URL.
+// revision — REVISION клиента (pull 26.100,
+// install/js/pull/client/src/consts.js:1), последний параметр URL.
 const revision = "19"
 
 // expiresMagic — Expires ответа 304, при котором pull.js читает Last-Message-Id
-// (transport/longpolling.js:176).
+// (install/js/pull/connector/src/transport/longpolling.js:175-182).
 const expiresMagic = "Thu, 01 Jan 1973 11:11:01 GMT"
 
 // client — Connector pull.js с одним транспортом: session.mid, повторы по
@@ -44,10 +45,11 @@ type client struct {
 	stopped   chan struct{}
 }
 
-// path — getConnectionPathByType (connector.js:409-463): CHANNEL_ID, binaryMode,
-// clientId облачного режима, mid, revision — в этом порядке,
-// encodeURIComponent каждого значения; путь — с префиксом /<id>/, если он
-// задан.
+// path — getConnectionPathByType
+// (install/js/pull/connector/src/connector.js:409-463): параметры CHANNEL_ID,
+// binaryMode, clientId облачного режима, mid, revision идут в этом порядке,
+// значение каждого кодируется encodeURIComponent. Путь получает префикс /<id>/,
+// если он задан.
 func (c *client) path() string {
 	base := c.o.prefixed(c.base + c.o.subscriptionPath(c.ws))
 	if c.ws {
@@ -66,7 +68,8 @@ func (c *client) path() string {
 	return base + "?" + q + "&revision=" + revision
 }
 
-// delay — getConnectionAttemptDelay (connector.js:508-529) с джиттером 20 %.
+// delay — getConnectionAttemptDelay
+// (install/js/pull/connector/src/connector.js:508-529) с джиттером 20 %.
 func delay(attempt int) time.Duration {
 	s := 60.0
 	switch {
@@ -83,10 +86,11 @@ func delay(attempt int) time.Duration {
 	return time.Duration(s * float64(time.Second))
 }
 
-// handle — handleIncomingEvents (connector.js:762-796): курсор — mid каждого
+// handle — handleIncomingEvents
+// (install/js/pull/connector/src/connector.js:763-800): курсор — mid каждого
 // события, команды модуля pull — внутренние. Повторы pull.js отбрасывает по
-// последним десяти mid (checkDuplicate); здесь учёт ведётся до этого
-// отбрасывания: повтор — дефект сервера, даже если клиент его скрыл бы.
+// последним десяти mid (checkDuplicate), а здесь учёт ведётся до отбрасывания:
+// повтор — дефект процесса, даже если клиент его скрыл бы.
 func (c *client) handle(events []incoming) {
 	if len(events) == 0 {
 		c.mid = ""
@@ -131,8 +135,8 @@ func (c *client) run(stop <-chan struct{}) {
 			c.log.fatal(err)
 			return
 		}
-		// Соединение кончилось не по остановке клиента: в окне перечитывания
-		// это обрыв — перечитывание соединений не трогает (ADR-0070).
+		// Соединение кончилось не по остановке клиента. В окне перечитывания это
+		// обрыв, потому что перечитывание соединений не трогает (ADR-0070).
 		select {
 		case <-stop:
 		default:
@@ -242,14 +246,17 @@ func (c *client) websocket(stop <-chan struct{}) (bool, error) {
 		}
 		c.handle(events)
 		if c.restart {
-			_ = conn.Close(3002, "server was restarted") // CloseReasons.SERVER_RESTARTED (consts.js:33)
+			// CloseReasons.SERVER_RESTARTED
+			// (install/js/pull/client/src/consts.js:33).
+			_ = conn.Close(3002, "server was restarted")
 			return true, nil
 		}
 	}
 }
 
 // httpClient — XMLHttpRequest браузера: таймаут запроса 60 с
-// (LONG_POLLING_TIMEOUT), самоподписанный сертификат 8894 принимается.
+// (LONG_POLLING_TIMEOUT, install/js/pull/connector/src/transport/longpolling.js:8),
+// самоподписанный сертификат 8894 принимается.
 func httpClient() *http.Client {
 	tr := &http.Transport{
 		// Стенд: сертификат nginx самоподписан.

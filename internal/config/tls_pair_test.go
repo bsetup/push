@@ -42,8 +42,8 @@ func within(t *testing.T, what string, check func() error) error {
 	}
 }
 
-// Файл пары, который не обычный файл, — отказ проверки, а не чтение: FIFO на
-// месте сертификата или ключа повесил бы подкоманды config и reload и
+// Файл пары, который не обычный файл, отвергается проверкой без чтения: FIFO
+// на месте сертификата или ключа повесил бы подкоманды config и reload и
 // ExecStartPre, а каталог отказывал бы невнятно.
 func TestPairFromNonRegularFileIsRefusedWithoutWaiting(t *testing.T) {
 	cert, key := tlsPair(t)
@@ -68,9 +68,9 @@ func TestPairFromNonRegularFileIsRefusedWithoutWaiting(t *testing.T) {
 }
 
 // Перечитывание пару не загружает (ReloadEnv), но предупреждение о хосте
-// облачного арендатора, не покрытом сертификатом (NFR-35), читает её — и
+// облачного арендатора, не покрытом сертификатом (NFR-35), читает её файл и
 // тоже не ждёт FIFO: перечитывание работающего процесса не виснет, а
-// непрочитанная пара не даёт предупреждения.
+// непрочитанная пара предупреждения не даёт.
 func TestCertificateWarningSkipsNonRegularPairWithoutWaiting(t *testing.T) {
 	_, key := tlsPair(t)
 	src := cloudMain + "[[tenant]]\nid = \"b\"\nkey = \"" + key32 + "-b\"\nclient_id = \"" + cloudClientB + "\"\n" +

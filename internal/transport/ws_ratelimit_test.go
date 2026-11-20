@@ -36,8 +36,8 @@ func ownStats(t *testing.T) *pb.RequestBatch {
 // Кадр команды по открытому WebSocket — тот же запрос, что POST /rest/, и
 // ограничитель считает его наравне с ним: апгрейд берёт из корзины один
 // запрос, каждый кадр команды — ещё один, а кадр сверх корзины закрывает
-// соединение кодом 4029 (ADR-0058). Без этого включённый лимит обходился
-// одним соединением: кадров по нему — сколько угодно.
+// соединение кодом 4029 (ADR-0058). Иначе включённый лимит обходился бы
+// одним соединением.
 func TestWebSocketCommandFramesCountAgainstRateLimit(t *testing.T) {
 	const burst = 3
 	h := newWSHarness(t, frozenRateLimit(burst))
@@ -76,8 +76,8 @@ func TestWebSocketCommandFramesShareBucketWithRest(t *testing.T) {
 	expectClose(t, c, protocol.CodeTooManyConnections)
 }
 
-// Ограничитель выключен по умолчанию (ADR-0018): кадры команд по-прежнему не
-// считаются ничем.
+// Пока ограничитель выключен (умолчание limits.rate_limit_enabled, ADR-0018),
+// кадры команд им не считаются: каждый из четырёх кадров получает ответ.
 func TestWebSocketCommandFramesAreNotLimitedByDefault(t *testing.T) {
 	h := newWSHarness(t)
 	c := h.mustDial(t, clientTarget(t, "binaryMode=true"))

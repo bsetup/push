@@ -10,9 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// uid обязан начинаться с hostname и pid: по ним оператор в выводе
-// inspect -processes опознаёт хост и процесс без расшифровки случайной строки
-// (ADR-0019).
+// uid начинается с hostname и pid: по ним оператор в выводе inspect -processes
+// опознаёт хост и процесс без расшифровки случайной строки (ADR-0019).
 func TestProcessUIDStartsWithHostnameAndPid(t *testing.T) {
 	host, err := os.Hostname()
 	require.NoErrorf(t, err, "os.Hostname обязан работать в тестовом окружении")
@@ -24,8 +23,8 @@ func TestProcessUIDStartsWithHostnameAndPid(t *testing.T) {
 	assert.Truef(t, strings.HasPrefix(uid, prefix), "uid %q обязан начинаться с %q", uid, prefix)
 }
 
-// Случайный суффикс — 4 байта в hex: он разбирает вырожденный случай
-// переиспользования pid после быстрого рестарта (ADR-0019).
+// Случайный суффикс — 4 байта в hex: он различает процессы при
+// переиспользовании pid после быстрого рестарта (ADR-0019).
 func TestProcessUIDEndsWithRandomHexSuffix(t *testing.T) {
 	uid, err := newProcessUID("")
 	require.NoError(t, err)

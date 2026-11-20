@@ -17,10 +17,10 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Докачку волны переподключений Since читает на каждого клиента разом: тело
-// обязано копироваться не больше двух раз — буфер драйвера и строка
-// декодированного сообщения. Срез database/sql под map до декодирования был
-// третьей копией.
+// Тело при докачке копируется не больше двух раз: буфер драйвера и строка
+// декодированного сообщения (см. Store.bodies). После волны переподключений
+// Since читает докачку на каждого клиента разом, и третья копия умножилась бы
+// на их число.
 func TestSinceCopiesEachBodyAtMostTwice(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -45,7 +45,7 @@ func TestSinceCopiesEachBodyAtMostTwice(t *testing.T) {
 			require.Equalf(t, 100, read(), "докачка с начала истории — все сто сообщений")
 
 			// Наименьшее из пяти чтений: выделения чужих горутин процесса (пулы,
-			// циклы уборки соседних тестов) только добавляют, а не отнимают.
+			// циклы уборки соседних тестов) только добавляются к результату.
 			perRead := 0.0
 			for range 5 {
 				var before, after runtime.MemStats
@@ -61,8 +61,8 @@ func TestSinceCopiesEachBodyAtMostTwice(t *testing.T) {
 			payload := float64(100 * len(body))
 			t.Logf("%s: Since ста тел — выделено %.0f КиБ на чтение, %.2f объёма тел", driver, perRead/1024, perRead/payload)
 			// Под -race sync.Pool отбрасывает часть возвращённого, и пулы буферов
-			// pgx выделяют заново ещё около 0,7 объёма тел: 2,9–3,1 против 4,1–4,2
-			// без исправления (без -race — 2,3 против 3,4).
+			// pgx выделяют заново ещё около 0,7 объёма тел, поэтому предел под
+			// -race выше на единицу.
 			limit := 2.5
 			if raceDetector {
 				limit = 3.5

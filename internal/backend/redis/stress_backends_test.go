@@ -61,11 +61,10 @@ func TestPartitionsOfTwoClientsAreVisibleAsWhole(t *testing.T) {
 }
 
 // Очистка ключа счётчика в ту же секунду, что и последняя выдача, не даёт mid
-// меньше уже выданного (FR-32): свежий счётчик заводится не с единицы в
-// текущей секунде, а на секунду вперёд. Счётчик, сам
-// заведённый в ту же секунду, что и очистка, от неё не защищает, поэтому
-// каждый раунд сначала ждёт, пока часы сервера обгонят его первую секунду
-// (ADR-0040).
+// меньше выданного (FR-32, см. push.Store.Commit): свежий счётчик заводится на
+// секунду вперёд. Счётчик, заведённый в ту же секунду, что и очистка, от неё
+// не защищает, поэтому каждый раунд сначала ждёт, пока часы сервера обгонят
+// его первую секунду (ADR-0040).
 func TestWipeInSameSecondNeverIssuesSmallerID(t *testing.T) {
 	st := openStress(t, StoreOptions{})
 	raw := rawClient(t)
@@ -86,8 +85,8 @@ func TestWipeInSameSecondNeverIssuesSmallerID(t *testing.T) {
 	}
 }
 
-// Сброс кеша скриптов на сервере (SCRIPT FLUSH, перезапуск Redis) не ломает
-// партии: драйвер обязан загрузить скрипт заново, а не отказывать.
+// Сброс кеша скриптов на сервере (SCRIPT FLUSH, перезапуск Redis) партии не
+// ломает: драйвер загружает скрипт заново.
 func TestCommitSurvivesScriptFlush(t *testing.T) {
 	st := openStress(t, StoreOptions{})
 	_, err := storestress.Publish(t.Context(), st, "portal", "m", 0)
@@ -99,11 +98,10 @@ func TestCommitSurvivesScriptFlush(t *testing.T) {
 	assert.NoErrorf(t, err, "партия после SCRIPT FLUSH обязана проходить")
 }
 
-// Redis с политикой вытеснения allkeys-* выбрасывает ключ счётчика под
-// давлением памяти, и mid начинают выдаваться заново с единицы — меньше уже
-// разосланных (FR-32). Такой Redis обязан отвергаться при старте. Нужен
-// отдельный инстанс:
-// политику на общем тестовом Redis переключать нельзя, соседние пакеты
+// Сервер Redis с политикой вытеснения allkeys-* выбрасывает ключ счётчика под
+// давлением памяти, и mid выдаются заново с единицы, меньше уже разосланных
+// (FR-32), поэтому такой сервер отвергается при старте. Нужен отдельный
+// сервер: политику на общем тестовом сервере не переключить, соседние пакеты
 // работают с ним одновременно.
 func TestStoreRefusesEvictingMaxmemoryPolicy(t *testing.T) {
 	dsn := os.Getenv("TEST_REDIS_LRU_DSN")
@@ -189,10 +187,10 @@ func TestCollectGarbageRaceKeepsFreshMessages(t *testing.T) {
 }
 
 // Запись, попавшая между выборкой молчащих индексов каналов и их удалением,
-// не уносится вместе с индексом: удаление перепроверяет время последней записи
-// в реестре и делает это атомарно, одним скриптом: выборка (ZRANGE) и
-// удаление (DEL) двумя командами уносили бы свежее сообщение. Здесь гонка
-// поставлена точкой остановки, а не нагрузкой.
+// не уносится вместе с индексом: удаление одним скриптом перепроверяет время
+// последней записи в реестре (см. dropSilentScript). Гонку ставит точка
+// остановки gcPause, в отличие от нагрузки в
+// TestCollectGarbageRaceKeepsFreshMessages.
 func TestCollectGarbageRechecksActivityBeforeDropping(t *testing.T) {
 	t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	clock := storestress.NewClock(t0)
@@ -234,7 +232,7 @@ func TestCollectGarbageRechecksActivityBeforeDropping(t *testing.T) {
 	assert.Emptyf(t, left, "индекс канала, так и молчавшего дольше channel_ttl, обязан уйти целиком")
 }
 
-// Многобайтное тело в мегабайт — как есть: Redis хранит байты, а не строки.
+// Многобайтное тело в мегабайт возвращается без изменений: Redis хранит байты.
 func TestMultibyteBodyRoundTrips(t *testing.T) {
 	st := openStress(t, StoreOptions{})
 	body := strings.Repeat("😀", (1<<20)/4)
@@ -254,8 +252,8 @@ func TestMultibyteBodyRoundTrips(t *testing.T) {
 	)
 }
 
-// Сборщик мусора на крупной истории удаляет ровно протухшую половину, а
-// активный канал сохраняет свежую (ADR-0008).
+// Сборщик мусора на крупной истории удаляет протухшую половину, а у активного
+// канала сохраняет свежую (ADR-0008).
 func TestCollectGarbageOnLargeHistory(t *testing.T) {
 	const n, channels = 20_000, 1_000
 	t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)

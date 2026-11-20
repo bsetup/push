@@ -18,8 +18,8 @@ add('C07-empty-testkey-is-a-key', 'channel', [[C+'verify.go', '	if len(v.test) =
 add('C08-public-receiver-unprefixed', 'channel', [[C+'schemes.go', '[]byte("public:"+hex.EncodeToString(id))', '[]byte(hex.EncodeToString(id))']])
 add('C09-diagnostic-nil-match-panics', 'channel', [[C+'parse.go', 'if m == nil || m[3] == "" {', 'if m == nil && m[3] == "" {']])
 add('C10-sig-from-testkey-only-when-main-fails-removed', 'channel', [[C+'verify.go', '	if hmac.Equal(v.digest(data), want) {\n		return true\n	}', '']])
-# Подпись публикации облачного режима (ADR-0076, п. 6): строгий формат —
-# строчные hex-цифры ровно длины дайджеста, — и без security.test_key.
+# Подпись публикации облачного режима (ADR-0076, п. 6): строчные hex-цифры
+# длины дайджеста; ключ security.test_key она не принимает.
 add('C11-publication-sig-upper-case-accepted', 'channel', [[C+'schemes.go', "(c < '0' || c > '9') && (c < 'a' || c > 'f')", "(c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F')"]])
 add('C12-publication-sig-length-unchecked', 'channel', [[C+'schemes.go', '	if len(sigHex) != 2*v.size {', '	if len(sigHex)%2 != 0 {']])
 add('C13-publication-sig-accepts-test-key', 'channel', [[C+'schemes.go', '	return hmac.Equal(v.digest(data), want)\n}', '	return hmac.Equal(v.digest(data), want) || v.testValid(data, want)\n}']])
@@ -78,10 +78,7 @@ add('H08-undeclare-without-membership', 'hub', [[H+'membership.go', '	if i < 0 |
 add('H09-membership-per-element', 'hub', [[H+'alias.go', '		i, seen := at[ref.Private]\n', '		i, seen := at[ref.Private]\n		seen = false\n']])
 # Очередь соединения — срез с сигналом, только в байтах.
 add('H10-take-does-not-resignal', 'hub', [[H+'conn.go', '\t\tc.compact()\n\t}\n\tc.signal()\n\treturn o', '\t\tc.compact()\n\t}\n\treturn o']])
-# H11 раньше снимал отпускание массива у опустевшей
-# очереди; с compact эта ветка мертва — массив сжимается по ходу вычитывания и к
-# последнему сообщению не больше retainedQueue, — и ветка удалена. Мутант
-# перенацелен на соседнее решение: опустевшая очередь сбрасывает позицию чтения.
+# H11: опустевшая очередь сбрасывает позицию чтения.
 add('H11-empty-queue-keeps-head', 'hub', [[H+'conn.go', '		c.queue = c.queue[:0]\n		c.head = 0\n		return o', '		c.queue = c.queue[:0]\n		return o']])
 # Массив очереди ограничен длиной очереди.
 add('H12-queue-not-compacted', 'hub', [[H+'conn.go', '	case c.head >= len(c.queue)-c.head:', '	case false:']])
@@ -165,12 +162,12 @@ add('W26-cloud-paths-in-normal-mode', 'config', [[W+'warnings_exposure.go', '	if
 # один — правила режима (ADR-0075).
 add('W27-forbidden-secret-file-read-in-cloud', 'config', [[W+'key_file.go', '			return cloudMode || t.PublishAuth != PublishAuthBasic', '			return t.PublishAuth != PublishAuthBasic']])
 add('W28-forbidden-secret-file-read', 'config', [[W+'key_file.go', '			return cloudMode || t.PublishAuth != PublishAuthBasic', '			return cloudMode']])
-# Перечитывание пары TLS слушателя по SIGHUP (FR-63, ADR-0077): пара — при
-# любом итоге арендаторов и раньше записи о нём, отказ пары не отвергает
-# арендаторов («отказ — целиком» только для арендаторов); загрузчик
-# перечитывания пару не проверяет, а загрузчик config и reload — проверяет;
-# держатель отдаёт пару и клиенту без SNI, ALPN — только http/1.1. Отбор —
-# тесты пары: полный прогон internal/app дольше двух минут.
+# Перечитывание пары TLS слушателя по SIGHUP (FR-63, ADR-0077): пара
+# перечитывается при любом итоге арендаторов и раньше записи о нём; отказ
+# пары арендаторов не отвергает («отказ — целиком» только для арендаторов).
+# Загрузчик перечитывания пару не проверяет, загрузчик config и reload —
+# проверяет. Держатель отдаёт пару и клиенту без SNI; ALPN — только
+# http/1.1. Отбор — тесты TLS_TESTS: полный прогон internal/app долог.
 A = 'internal/app/'
 TLS_TESTS = 'TLS|Pair'
 add('L01-pair-refusal-refuses-tenants', 'app', [[A+'reload_apply.go', '\tout.pairsRefused = !r.certs.reload(listeners)\n\tif err != nil {', '\tout.pairsRefused = !r.certs.reload(listeners)\n\tif err == nil && out.pairsRefused {\n\t\terr = context.Canceled\n\t}\n\tif err != nil {']], run=TLS_TESTS)
@@ -191,6 +188,6 @@ add('L15-load-skips-pairs', 'config', [[W+'layer.go', '\treturn loadDisk(file, g
 add('L16-pair-from-fifo-read', 'config', [[W+'tls_pair.go', 'err == nil && !info.Mode().IsRegular()', 'err == nil && info.IsDir()']], run='NonRegular')
 add('L17-hint-on-any-port', 'app', [[A+'listen_hint.go', 'n <= 0 || n >= 1024', 'n <= 0']], run='PrivilegedPort')
 add('L18-hint-on-any-refusal', 'app', [[A+'listen_hint.go', '\tif !errors.Is(err, syscall.EACCES) {', '\tif errors.Is(err, syscall.Errno(0)) {']], run='PrivilegedPort')
-# Отказ пары, который файлов не называет (разбор, сертификат не от ключа), —
-# с обоими путями: его видит хук certbot кодом reload.
+# Отказ пары, не называющий файлов (разбор, сертификат не от ключа), получает
+# оба пути: его видит хук certbot по коду reload.
 add('L19-pair-refusal-names-no-files', 'config', [[W+'tls_pair.go', '\t\treturn nil, fmt.Errorf("сертификат %s, ключ %s: %w", t.CertFile, t.KeyFile, err)', '\t\treturn nil, err']], run='TLSPairIsLoaded')

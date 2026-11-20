@@ -10,11 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Соединение пула пересоздаётся и тогда, когда ни разу не простаивает:
-// предел простоя (connMaxIdleTime) занятое соединение не трогает, и после
-// переключения СУБД по DNS — старый сервер жив, но только на чтение —
-// процесс под нагрузкой держался бы за старый сервер до перезапуска. Время —
-// фиктивное (testing/synctest): операция раз в минуту два часа подряд.
+// Соединение пула пересоздаётся по сроку жизни (connMaxLifetime) и тогда, когда
+// ни разу не простаивает: предел простоя (connMaxIdleTime) занятое соединение
+// не трогает. Время фиктивное (testing/synctest): операция раз в минуту два
+// часа подряд.
 func TestPoolRecyclesConnectionThatNeverIdles(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "presence.db")
 	synctest.Test(t, func(t *testing.T) {

@@ -1,7 +1,8 @@
 # ADR-0042. Остановка в одном сроке: сигналы, порядок слушателей, запись процесса
 
 **Статус:** принято, 2026-10-20; уточняет [ADR-0007](0007-graceful-shutdown.md); пункт 2 заменён
-[ADR-0070](0070-reload-rereads-files-and-tenant-env.md) 2026-11-15
+[ADR-0070](0070-reload-rereads-files-and-tenant-env.md) 2026-11-15; поправка 2026-11-20 — три
+последних шага вправе выйти за общий срок, см. «Поправки»
 
 ## Контекст
 
@@ -94,3 +95,12 @@ ADR-0007 задал содержание мягкой остановки — `SE
 не остановка; опрос и WebSocket остаются на контексте запроса. Тесты —
 `internal/transport.TestChannelStatsInFlightAtShutdownAnswersPresence`,
 `TestRestAnswerInFlightAtShutdownAnswersFrame`, `TestRestAnswerStopsWaitingWhenClientLeaves`.
+
+**2026-11-20, выход за общий срок.** Первая фраза «Последствий» — «Остановка укладывается в
+`shutdown_delay` + `shutdown_timeout` и с зависшим хранилищем» — сказана без оговорки п. 3: три
+последних шага — остановка фоновых циклов, снятие записи процесса, закрытие драйверов — получают
+каждый не меньше 250 мс от своего начала, и при исчерпанном общем сроке остановка выходит за него
+не больше чем на три раза по 250 мс (`closeFloor`, `stopper.finish` и `stepContext` в
+`internal/app/shutdown.go`). Тест `internal/app.TestRunStopsWithinTimeoutsDespiteHangingStore`
+проверяет срок с запасом — `shutdown_delay` + `shutdown_timeout` и секунда, — а не точную границу.
+Решение не меняется.

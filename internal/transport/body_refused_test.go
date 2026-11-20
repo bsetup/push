@@ -13,10 +13,8 @@ import (
 	"bsetup-push/internal/logrepeat"
 )
 
-// Отказ по телу запроса — 413 и 408 — виден счётчиком на каждый и одной
-// записью warn на окно. Отказ по объявленной длине клиенту ничего не
-// стоит: заголовок Content-Length сверх max_payload и закрытое соединение, — и
-// без прореживания маршрут, открытый наружу, писал строку журнала на запрос.
+// Отказы по телу запроса, 413 и 408, проходят через bodyRefused: метрика
+// считает каждый, журнал получает одну запись warn на окно.
 
 // stalledBody — тело, чтение которого кончается сроком, как у клиента, не
 // дославшего тело за read_body_timeout.
@@ -24,8 +22,8 @@ type stalledBody struct{}
 
 func (stalledBody) Read([]byte) (int, error) { return 0, os.ErrDeadlineExceeded }
 
-// Поток отказов 413 — по объявленной длине и при чтении тела без неё — одна
-// запись на окно, метрика — каждый.
+// Отказы 413 по объявленной длине и при чтении тела без неё дают одну запись
+// на окно, метрика считает каждый.
 func TestOversizedBodyRefusalsAreThinnedButEachIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy), func(o *tuning) { o.Limits.MaxPayload = 64 })
@@ -56,7 +54,7 @@ func TestOversizedBodyRefusalsAreThinnedButEachIsCounted(t *testing.T) {
 	})
 }
 
-// Поток отказов 408 — так же.
+// Отказы 408 дают одну запись на окно, метрика считает каждый.
 func TestStalledBodyRefusalsAreThinnedButEachIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))

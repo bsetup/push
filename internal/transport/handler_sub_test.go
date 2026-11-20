@@ -32,8 +32,8 @@ func body(t *testing.T, resp *http.Response) string {
 	return string(raw)
 }
 
-// frames разбирает легаси-поток ответа: ассершны сравнивают выжимку — тела и
-// идентификаторы, — а не байты целиком.
+// frames разбирает легаси-поток ответа в кадры: ассершны сравнивают тела и
+// идентификаторы, а не байты целиком.
 func frames(t *testing.T, resp *http.Response) []protocol.LegacyFrame {
 	t.Helper()
 	got, err := protocol.DecodeLegacy(body(t, resp))
@@ -141,9 +141,9 @@ func TestOptionsPreflightWorksOnSubOnlyListener(t *testing.T) {
 
 // --- long-polling ---
 
-// Таймаут ожидания принадлежит внешнему контракту и равен ровно сорока
-// секундам (FR-13, docs/compatibility.md §1.5). Тесты гоняют его укороченным —
-// саму величину проверяет это утверждение.
+// Таймаут ожидания defaultPollTimeout принадлежит внешнему контракту и равен
+// сорока секундам (FR-13, docs/compatibility.md §1.5). Остальные тесты гоняют
+// его укороченным (testPoll), саму величину проверяет этот.
 func TestDefaultPollTimeoutIsFortySeconds(t *testing.T) {
 	assert.Equalf(t, 40*time.Second, defaultPollTimeout,
 		"таймаут long-polling без курсора зашит контрактом и настройки не имеет")
@@ -174,7 +174,7 @@ func TestSubscribeTimesOutWith304(t *testing.T) {
 }
 
 // По таймауту без курсора заголовок несёт реальный последний идентификатор
-// канала (FR-13): именно с него клиент продолжит докачку следующим запросом.
+// канала (FR-13): с него клиент продолжит докачку следующим запросом.
 func TestSubscribeTimeoutCarriesRealLastMessageID(t *testing.T) {
 	h := newFullHarness(t)
 	last := h.publish(t, chanPrivate, `{"n":1}`, 60)
@@ -212,15 +212,15 @@ func TestSubscribeWithCursorReturnsBacklogWithoutCursorMessage(t *testing.T) {
 		"докачка возвращает только то, что строго позже курсора, и несколько сообщений идут одним ответом")
 }
 
-// Пустая выборка по курсору — не повод отвечать немедленно: соединение висит
-// как обычный long-poll и по таймауту возвращает переданный курсор, не
-// обращаясь к хранилищу (FR-14).
+// Пустая выборка по курсору не закрывает ожидание: соединение висит как
+// обычный long-poll и по таймауту возвращает переданный курсор, не обращаясь
+// к хранилищу (FR-14, docs/compatibility.md §1.5, п. 2).
 func TestSubscribeWithEmptyBacklogWaitsAndEchoesCursor(t *testing.T) {
 	h := newFullHarness(t)
 	h.publish(t, chanPrivate, `{"n":1}`, 60)
 	// Курсор заведомо больше любого выданного: докачка пуста, а реальный
-	// последний идентификатор канала с ним не совпадает — значит по значению
-	// заголовка видно, ходили в хранилище или нет.
+	// последний идентификатор канала с ним не совпадает, поэтому по значению
+	// заголовка видно, ходили ли в хранилище.
 	future, err := protocol.NewMessageID(time.Now().Add(time.Hour), 1)
 	require.NoErrorf(t, err, "курсор из будущего обязан собираться")
 
@@ -261,10 +261,9 @@ func TestSubscribeAnswersFirstLiveMessage(t *testing.T) {
 	assert.Equalf(t, mid.String(), got[0].MID.String(), "mid кадра совпадает с заголовком")
 }
 
-// Отказ маршрута подписки тоже несёт Access-Control-Expose-Headers: контракт
-// задаёт заголовок на ответы sub без оговорок (docs/compatibility.md §2.3), а
-// без него клиентский JS не увидит курсора и на успешных ответах — заголовок
-// ставится один раз на весь маршрут.
+// Отказ маршрута подписки несёт Access-Control-Expose-Headers: контракт
+// задаёт заголовок на ответы sub без оговорок (docs/compatibility.md §2.3), и
+// обвязка маршрута ставит его на все ответы, успешные и отказные.
 func TestSubscribeErrorCarriesExposeHeaders(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -276,10 +275,10 @@ func TestSubscribeErrorCarriesExposeHeaders(t *testing.T) {
 	require.NoError(t, resp.Body.Close())
 }
 
-// Остановка процесса доходит до припаркованного опроса отменой контекста, но
-// ответ 304 при этом реально уезжает клиенту — и обязан нести настоящий курсор.
-// Пустой заголовок заставил бы клиента переподключиться «с нуля» и потерять всё,
-// что опубликовано до его возвращения (FR-13).
+// Остановка процесса отменяет контекст припаркованного опроса с причиной
+// ErrShutdown, но ответ 304 доезжает до клиента и несёт настоящий курсор (см.
+// writeTimeout). С пустым заголовком клиент переподключился бы «с нуля» и
+// потерял всё, что опубликовано до его возвращения (FR-13).
 func TestSubscribeOnCancelledContextStillCarriesLastMessageID(t *testing.T) {
 	h := newFullHarness(t)
 	last := h.publish(t, chanPrivate, `{"n":1}`, 60)
@@ -317,10 +316,10 @@ func (s *lastIDCounter) count() int {
 	return s.calls
 }
 
-// Клиент, бросивший припаркованный опрос, — не остановка процесса: отвечать
-// ему некому, курсор читать незачем, и запись «на остановке» в журнале лгала
-// бы о причине. Такой обрыв не идёт в хранилище за последним mid и при его
-// отказе не пишет предупреждения об остановке.
+// Клиент, бросивший припаркованный опрос, не остановка процесса: отвечать ему
+// некому, курсор читать незачем. Обрыв не идёт в хранилище за последним mid
+// и не пишет записей об остановке, иначе запись «на остановке» называла бы
+// ложную причину.
 func TestClientLeavingLongPollIsNotTakenForShutdown(t *testing.T) {
 	store := &lastIDCounter{Store: memory.NewStore(memory.StoreOptions{})}
 	h := newFullHarness(t, func(o *tuning) {
@@ -340,7 +339,7 @@ func TestClientLeavingLongPollIsNotTakenForShutdown(t *testing.T) {
 }
 
 // Завершившийся запрос снимает соединение с учёта: иначе реестр рос бы на
-// каждом опросе клиента, а их у long-polling по одному на сорок секунд.
+// каждом опросе клиента, а на тихом канале опрос идёт раз в defaultPollTimeout.
 func TestSubscribeUnsubscribesWhenRequestEnds(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -375,13 +374,10 @@ func TestSubscribeRejectsWrongChannelID(t *testing.T) {
 	}
 }
 
-// Last-Message-Id — наибольший mid ответа, а не последний по порядку
-// следования. Идентификатор выдаётся до рассылки, поэтому порядок буфера
-// соединения может разойтись с порядком mid, а курсор обязан быть верхней
-// границей отданного: иначе следующий запрос докачает уже полученное.
-// Естественным путём неупорядоченный список сюда сегодня не приходит — Since
-// отдаёт по возрастанию, а живая доставка не более одного сообщения, — поэтому
-// правило проверяется прямым вызовом.
+// Last-Message-Id — наибольший mid ответа, а не mid последнего элемента (см.
+// lastMessageID). Since отдаёт по возрастанию, а живая доставка — одно
+// сообщение, поэтому неупорядоченный список естественным путём не приходит, и
+// правило проверяется прямым вызовом writeMessages.
 func TestLastMessageIDIsMaximumNotLastInOrder(t *testing.T) {
 	h := newFullHarness(t)
 	older, err := protocol.NewMessageID(time.Unix(1786000000, 0), 1)
@@ -393,9 +389,10 @@ func TestLastMessageIDIsMaximumNotLastInOrder(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			r := get(t, target)
-			// Режим ответа решает обвязка (route) и кладёт в request.binary; запрос,
-			// собранный здесь вручную, обязан нести тот же признак, иначе подслучай
-			// binaryMode=true молча проверяет текстовую ветку (мутант X19).
+			// Режим ответа решает обвязка (route) и кладёт в request.binary.
+			// Запрос, собранный здесь вручную, несёт тот же признак, иначе
+			// подслучай binaryMode=true проверял бы текстовую ветку и пропустил
+			// бы мутанта X19-lastid-by-order.
 			q := searchParams(r)
 			rq := &request{http: r, query: q, binary: binaryMode(q), log: discardLogger()}
 			err := h.server.writeMessages(rec, rq,
@@ -411,9 +408,9 @@ func TestLastMessageIDIsMaximumNotLastInOrder(t *testing.T) {
 	}
 }
 
-// Значение mid, не прошедшее регулярку оригинала, — это отсутствие курсора, а
-// не ошибка запроса: оригинал кладёт null и обслуживает запрос как обычный
-// long-poll «нового клиента» (docs/compatibility.md §2.1).
+// Значение mid, не прошедшее регулярку оригинала, считается отсутствием
+// курсора: оригинал кладёт null и обслуживает запрос как обычный long-poll
+// «нового клиента» (docs/compatibility.md §2.1).
 func TestSubscribeTreatsInvalidCursorAsAbsent(t *testing.T) {
 	h := newFullHarness(t)
 	last := h.publish(t, chanPrivate, `{"n":1}`, 60)
@@ -457,9 +454,9 @@ func TestSubscribeAnswersBinaryBatch(t *testing.T) {
 	assert.Lenf(t, msgs[0].GetId(), 13, "идентификатор сообщения — 13 сырых байт, не hex-строка")
 }
 
-// Докачка нескольких сообщений — один Response со всеми сообщениями, а не
-// Response на сообщение: на одном сообщении эти две формы неразличимы, и
-// вектор стенда закрепляет именно первую.
+// Докачка нескольких сообщений идёт одним Response со всеми сообщениями, как
+// собирает её оригинал (application.js:150-158), а не Response на сообщение.
+// С одним сообщением эти формы неразличимы, поэтому докачка здесь из двух.
 func TestBinaryCatchUpPacksEveryMessageInOneResponse(t *testing.T) {
 	h := newFullHarness(t)
 	cursor := h.publish(t, chanPrivate, `{"n":0}`, 3600)
@@ -488,8 +485,9 @@ func TestSubscribeTimeoutIsIndependentOfMode(t *testing.T) {
 	assert.Equalf(t, expiresLiteral, resp.Header.Get("Expires"), "литерал Expires не зависит от режима")
 }
 
-// Режим включает только строгое binaryMode=true: любое другое значение — это
-// отсутствие параметра, а не «похоже на истину» (docs/compatibility.md §2.1).
+// Режим включает только строгое binaryMode=true: любое другое значение (True,
+// TRUE, 1, false, пустое) равно отсутствию параметра (docs/compatibility.md
+// §2.1).
 func TestSubscribeBinaryModeIsStrictlyTrue(t *testing.T) {
 	for _, value := range []string{"True", "TRUE", "1", "false", ""} {
 		t.Run("binaryMode="+value, func(t *testing.T) {
@@ -524,10 +522,10 @@ type wireField struct {
 	num   uint64
 }
 
-// wireFields разбирает одно сообщение protobuf вручную. Это единственный
-// доступный нам оракул номеров тегов и wire type: разбор через сгенерированный
-// pb сверял бы схему саму с собой, и подмена fixed32 на uint32 у поля created
-// прошла бы незамеченной (docs/compatibility.md §7.1, ADR-0013).
+// wireFields разбирает одно сообщение protobuf вручную: номера тегов и wire
+// type берутся из байт провода. Разбор через сгенерированный pb сверял бы
+// схему саму с собой, и подмена fixed32 на varint у поля created прошла бы
+// незамеченной (docs/compatibility.md §7.1, ADR-0013).
 func wireFields(t *testing.T, raw []byte) map[protowire.Number]wireField {
 	t.Helper()
 	out := map[protowire.Number]wireField{}
@@ -556,10 +554,10 @@ func wireFields(t *testing.T, raw []byte) map[protowire.Number]wireField {
 	return out
 }
 
-// Вектор стенда (binary_mode.py, 12/12):
-// подписка binaryMode=true на пару private:public, публикация текстом на /pub/
-// с message-expiry: 600. Сценарий и утверждения повторены дословно, а ответ
-// разбирается по байтам провода (docs/compatibility.md §11.1).
+// Вектор стенда (binary_mode.py): подписка binaryMode=true на пару
+// private:public, публикация текстом на /pub/ с message-expiry: 600. Сценарий
+// и утверждения повторены дословно, а ответ разбирается по байтам провода
+// (docs/compatibility.md §11.1).
 func TestBinaryResponseMatchesLabVector(t *testing.T) {
 	const probe = `{"module_id":"main","command":"binary_probe"}`
 	h := newFullHarness(t)

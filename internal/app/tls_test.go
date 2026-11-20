@@ -25,8 +25,8 @@ import (
 )
 
 // Слушатель с заданным сертификатом принимает HTTPS (FR-51): в bitrix-env TLS
-// терминирует nginx, но узел, принимающий клиентов напрямую, обязан уметь это
-// сам.
+// терминирует nginx, но процесс, принимающий клиентов напрямую, терминирует
+// его сам.
 func TestRunServesHTTPSOnListenerWithTLS(t *testing.T) {
 	certFile, keyFile, pool := selfSignedCert(t)
 
@@ -70,8 +70,9 @@ func TestRunServesPlainHTTPWithoutTLS(t *testing.T) {
 	defer cancel()
 	waitStarted(t, out)
 
-	// Подписка без CHANNEL_ID отвечает 4010 немедленно: тесту нужен признак
-	// «маршрут обслуживается по HTTP», а не припаркованный на сорок секунд опрос.
+	// Подписка без CHANNEL_ID отвечает 4010 сразу, без парковки опроса на срок
+	// transport.defaultPollTimeout: ответа достаточно как признака, что маршрут
+	// обслуживается по HTTP.
 	address, _ := logRecord(t, out.String(), "слушатель поднят")["address"].(string)
 	assert.Equalf(t, http.StatusBadRequest, probe(t, http.MethodGet, "http://"+address+"/bitrix/sub/"),
 		"слушатель без сертификата обязан обслуживать обычный HTTP")

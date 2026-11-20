@@ -15,9 +15,9 @@ type flagSet struct {
 	config *string
 }
 
-// newFlagSet заводит набор флагов подкоманды. Подсказку печатает не пакет
-// flag, а parseFlags: на -h она уходит в stdout с нулевым кодом, на ошибку —
-// в stderr.
+// newFlagSet заводит набор флагов подкоманды. Подсказку печатает parseFlags, и
+// Usage пакета flag пуст: на -h подсказка уходит в stdout с нулевым кодом, на
+// ошибку — в stderr.
 func newFlagSet(name string, stderr io.Writer, withConfig bool) *flagSet {
 	fs := &flagSet{FlagSet: flag.NewFlagSet(name, flag.ContinueOnError)}
 	fs.SetOutput(stderr)
@@ -63,8 +63,8 @@ func subcommandFlags(name string, stderr io.Writer) *flagSet {
 	return nil
 }
 
-// parseFlags разбирает флаги подкоманды. ok = false — продолжать нельзя, и
-// code — код выхода: -h — подсказка в stdout и ноль, неизвестный флаг и
+// parseFlags разбирает флаги подкоманды. При ok = false продолжать нельзя, а
+// code — код выхода: на -h подсказка в stdout и ноль, на неизвестный флаг и
 // лишний позиционный аргумент — ошибка командной строки. Лишний аргумент не
 // пропускается молча: «config -config a.toml b.toml» иначе проверял бы один
 // первый файл.

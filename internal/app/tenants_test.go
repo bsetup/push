@@ -16,10 +16,9 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// При tenants.source = "sql" арендаторы приходят из таблицы, а не
-// из [[tenant]]. Проверяется это снаружи, через запрос: арендатор из таблицы
-// обслуживается, а неизвестный получает 4036 — то есть реестр действительно
-// собран из БД.
+// При tenants.source = "sql" арендаторы приходят из таблицы. Тест проверяет
+// это запросом: арендатор из таблицы обслуживается, неизвестный получает 4036,
+// то есть реестр арендаторов собран из БД.
 func TestRunResolvesTenantsFromDatabase(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "tenants.db")
 	db := openTenantsFile(t, dsn)
@@ -44,9 +43,9 @@ func TestRunResolvesTenantsFromDatabase(t *testing.T) {
 	require.NoErrorf(t, waitDone(t, done), "остановка процесса обязана завершаться без ошибки")
 }
 
-// Запись арендатора правят на работающем процессе — цикл tenants.reload_interval
-// обязан её подхватить. Без цикла новый портал ждал бы перезапуска процесса, а
-// до него получал бы 4036 на каждый запрос.
+// Запись арендатора, добавленная на работающем процессе, подхватывается циклом
+// по tenants.reload_interval: без него новый портал получал бы 4036 на каждый
+// запрос до перезапуска процесса.
 func TestRunReloadsTenantsFromDatabase(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "tenants.db")
 	db := openTenantsFile(t, dsn)
@@ -98,8 +97,8 @@ func TestRunIgnoresConfigTenantsWhenSourceIsSQL(t *testing.T) {
 }
 
 // tenants.source = "both" складывает оба источника: конфликт между ними —
-// отказ при старте, а не молчаливое предпочтение одного из них. Проверяется
-// именно союз: конфиг и таблица по отдельности корректны.
+// отказ при старте, а не молчаливое предпочтение одного из них. Тест проверяет
+// союз источников: конфиг и таблица по отдельности корректны.
 func TestRunFailsOnTenantConflictBetweenConfigAndDatabase(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "tenants.db")
 	insertTenantRow(t, openTenantsFile(t, dsn), "portal-a", "client-a")

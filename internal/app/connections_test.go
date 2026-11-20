@@ -16,8 +16,8 @@ import (
 
 // limits.max_connections доходит от конфигурации до транспорта (ADR-0056):
 // WebSocket занимает единственное место процесса, и опрос того же процесса
-// получает 4029 → HTTP 429 сразу, а не паркуется на сорок секунд; отказ
-// считает метрика процесса.
+// получает 4029 → HTTP 429 сразу, не дожидаясь срока long-polling
+// (transport.defaultPollTimeout); отказ считает метрика процесса.
 func TestRunAppliesConnectionLimitFromConfig(t *testing.T) {
 	cfg := runConfig(t, "127.0.0.1:0")
 	cfg.Limits.MaxConnections = 1

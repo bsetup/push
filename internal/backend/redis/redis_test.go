@@ -1,10 +1,9 @@
 //go:build backends
 
-// Тесты драйвера redis идут за тегом сборки backends и требуют живого Redis:
-// адрес — в TEST_REDIS_DSN, отдельном пространстве имён от BSPUSH_* (это адрес
-// тестового инстанса, а не переопределение конфигурации). Двойной барьер —
-// тег и переменная — описан в docs/development.md §5: обычный цикл разработки
-// не требует ни сети, ни живых сервисов вовсе.
+// Тесты драйвера redis идут за тегом сборки backends и требуют живого сервера
+// Redis: адрес — в TEST_REDIS_DSN, отдельном от BSPUSH_* (это адрес тестового
+// сервера, а не переопределение конфигурации). Тег и переменная вместе держат
+// обычный цикл разработки без сети и живых сервисов (docs/development.md §5).
 package redis
 
 import (
@@ -22,13 +21,13 @@ import (
 // dsnEnv — переменная с адресом тестового Redis (docs/development.md §5).
 const dsnEnv = "TEST_REDIS_DSN"
 
-// requireDSN отдаёт адрес тестового инстанса или пропускает тест: make
+// requireDSN отдаёт адрес тестового сервера или пропускает тест: make
 // test/backends гоняют и тогда, когда под рукой не все сервисы сразу.
 func requireDSN(t *testing.T) string {
 	t.Helper()
 	dsn := os.Getenv(dsnEnv)
 	if dsn == "" {
-		t.Skipf("%s не задан: тест драйвера redis требует живого инстанса", dsnEnv)
+		t.Skipf("%s не задан: тест драйвера redis требует живого сервера Redis", dsnEnv)
 	}
 	return dsn
 }
@@ -54,10 +53,10 @@ func rawClient(t *testing.T) *goredis.Client {
 }
 
 // dropKeys удаляет ключи теста. KEYS уместен там, где ключей единицы и это не
-// боевой путь: в драйвере поиск по образцу не используется вовсе.
+// боевой путь: драйвер поиск по образцу не использует.
 //
-// Контекст здесь свой, а не t.Context(): убирают за собой на t.Cleanup, а
-// контекст теста к этому моменту уже отменён.
+// Контекст здесь context.Background(): на t.Cleanup контекст теста уже
+// отменён.
 func dropKeys(t *testing.T, prefix string) {
 	t.Helper()
 	ctx := context.Background()
@@ -71,7 +70,7 @@ func dropKeys(t *testing.T, prefix string) {
 }
 
 // logBuffer собирает записи лога драйвера: отказ, о котором знает только лог,
-// проверяется именно им (NFR-13).
+// проверяется по нему (NFR-13).
 type logBuffer struct {
 	mu      sync.Mutex
 	records []map[string]any
@@ -104,8 +103,9 @@ func (b *logBuffer) has(msg string) bool {
 	return false
 }
 
-// Доступность порта спрашивается у живого сервера: /readyz, отвечающий из
-// драйвера, был бы зелёным и при выключенном Redis (NFR-17).
+// Ping драйверов спрашивает сервер Redis: ответ без спроса был бы зелёным и
+// при выключенном сервере (NFR-17). Живой сервер даёт доступные порты, а
+// закрытый клиент — ошибку.
 func TestDriversReportAvailabilityOfLiveServer(t *testing.T) {
 	dsn := requireDSN(t)
 

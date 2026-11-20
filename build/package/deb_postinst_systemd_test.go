@@ -38,8 +38,8 @@ func (r maintainerRun) systemdCalls() []string {
 // dh_installsystemd (ADR-0073): маска снимается, was-enabled без файла
 // состояния отвечает «включён», и юнит включается; запуск — start через
 // deb-systemd-invoke, который уважает policy-rc.d. Без живого systemd (образ,
-// chroot) ссылки и состояние всё равно заводятся — сервис поднимется на первой
-// загрузке, — а systemctl и deb-systemd-invoke не зовутся вовсе.
+// chroot) ссылки и состояние всё равно заводятся, и сервис поднимется на первой
+// загрузке; systemctl и deb-systemd-invoke не зовутся.
 func TestPostinstEnablesAndStartsOnFirstInstall(t *testing.T) {
 	enable := []string{
 		"deb-systemd-helper unmask " + unitName,
@@ -121,11 +121,11 @@ func TestPostinstRespectsAdminDisableOnUpgrade(t *testing.T) {
 	}
 }
 
-// Отказ старта при первой установке — отказ postinst (ADR-0073): пакет,
-// «установленный» с неработающим сервисом, молча оставлял бы портал без
-// push-сервера. Сообщение называет журнал, частую причину — порты оригинала
-// — и как завершить установку, а ещё файл созданного ключа: повторная
-// настройка его уже не создаёт и о нём не скажет.
+// Отказ старта при первой установке проваливает postinst (ADR-0073): пакет,
+// «установленный» с неработающим сервисом, молча оставил бы портал без
+// push-сервера. Сообщение называет журнал, частую причину (порты оригинала),
+// способ завершить установку и файл созданного ключа: повторная настройка
+// ключ уже не создаёт и о нём не скажет.
 func TestPostinstFailsVisiblyWhenFirstStartFails(t *testing.T) {
 	m := newMaintainer(t).live().with("SHIM_START_EXIT=1").file(installedConfig, readSource(t, conffileSource))
 
@@ -143,13 +143,13 @@ func TestPostinstFailsVisiblyWhenFirstStartFails(t *testing.T) {
 	assert.NoFileExistsf(t, m.path(maskedState), "юнит не маскирован — systemctl start администратора работает")
 }
 
-// Повторная установка после dpkg -r — установка с нуля, хотя dpkg передаёт
-// ей версию прежней настройки, как апгрейду: снятие пакета остановило
-// сервис, и try-restart апгрейда его не поднял бы — юнит включён, а не
-// работает, и установка молчит. По маске, которую оставил postrm remove,
-// postinst запускает сервис, как при первой установке, — с теми же
-// сообщениями и тем же отказом. Портал, переживший удаление, остаётся как
-// есть; создаётся он, только если порталов не осталось.
+// Повторная установка после dpkg -r — установка с нуля, хотя dpkg передаёт ей
+// предыдущую версию, как апгрейду. Снятие пакета остановило сервис, и
+// try-restart апгрейда его не поднял бы: юнит включён, не работает, а
+// установка молчит. По маске, которую оставил postrm remove, postinst
+// запускает сервис, как при первой установке, с теми же сообщениями и тем же
+// отказом. Портал, переживший удаление, остаётся как есть; новый создаётся,
+// только если порталов не осталось.
 func TestPostinstStartsTheServiceOnReinstallAfterRemove(t *testing.T) {
 	const own = "[[tenant]]\nid = \"default\"\nkey = \"ключ-портала-который-вписал-администратор\"\n"
 	reinstall := func(m *maintainer) maintainerRun { return m.upgrade() }
@@ -201,12 +201,12 @@ func TestPostinstStartsTheServiceOnReinstallAfterRemove(t *testing.T) {
 		assert.Regexpf(t, hexKey, generatedKey(t, m), "без порталов повторная установка создаёт default, как первая")
 		assert.Containsf(t, r.out, defaultTenantPath, "и называет файл ключа:\n%s", r.out)
 	})
-	// Сообщение об отказе велит завершить настройку dpkg --configure -a, а
-	// dpkg передаёт ей ту же версию прежней настройки: маску уже снял unmask,
-	// и без метки незавершённого старта повтор был бы апгрейдом с try-restart
-	// — сервис не поднялся бы, и настройка прошла бы молча. Метка остаётся, а
-	// юнит не маскирован: администратор, освободивший порт, может запустить
-	// сервис и сам.
+	// Сообщение об отказе велит завершить настройку командой
+	// dpkg --configure -a, а dpkg передаёт ей ту же предыдущую версию. Маску
+	// уже снял unmask, и без метки незавершённого старта повтор был бы
+	// апгрейдом с try-restart: сервис не поднялся бы, а настройка прошла бы
+	// молча. Метка остаётся, юнит не маскирован: администратор, освободивший
+	// порт, может запустить сервис и сам.
 	t.Run("сервис не стартует, затем dpkg --configure -a", func(t *testing.T) {
 		m := newMaintainer(t).live().with("SHIM_START_EXIT=1").file(installedConfig, readSource(t, conffileSource)).
 			file(defaultTenantPath, own).file(maskedState, "")

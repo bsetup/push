@@ -16,17 +16,17 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Облачный режим (FR-61, ADR-0076): портал называет себя clientId — хешем
-// лицензии — и подписывает публикацию параметром signature= ключом и
-// алгоритмом арендатора. Векторы посчитаны вне Go: php на машине разработки
-// нет, openssl считает тот же hash_hmac; команда — у каждой константы.
+// Облачный режим (FR-61, ADR-0076): портал называет себя clientId, хешем
+// лицензии, и подписывает публикацию параметром signature= ключом и
+// алгоритмом арендатора. Векторы посчитаны openssl (тот же hash_hmac, что у
+// PHP); команда — у каждой константы.
 const (
 	cloudKeyA    = "cloud-key-of-portal-a.0123456789abcdef"
 	cloudClientA = "6f1ed002ab5595859014ebf0951522d9"
 	cloudClientB = "0b4e7a0e5fe84ad35fb5f95b9ceeac79"
 
-	// checkerBody — тело «Проверки системы»: md5 случайного числа
-	// (site_checker.php:1477), CHANNEL_ID — канал без подписи.
+	// checkerBody — тело «Проверки системы»: md5 случайного числа (main 26.1000,
+	// classes/general/site_checker.php:1477); CHANNEL_ID — канал без подписи.
 	checkerBody = "5d41402abc4b2a76b9719d911017c592"
 
 	// printf %s 5d41402abc4b2a76b9719d911017c592 | openssl dgst -sha1 -hmac cloud-key-of-portal-a.0123456789abcdef
@@ -80,10 +80,9 @@ client_id = "` + cloudClientB + `"
 hosts = ["portal-b.example"]
 `
 
-// cloudProcess — облачный процесс тем же путём, каким его собирает сервер:
-// конфигурацию разбирает config.Parse, и пути — корневые по умолчанию, —
-// лимиты и арендаторы транспорт получает из неё. src дописывается после
-// [server] и [store].
+// cloudProcess собирает облачный процесс тем же путём, что сервер: пути
+// (корневые по умолчанию), лимиты и арендаторов транспорт получает из
+// config.Parse. src дописывается после [server] и [store].
 func cloudProcess(t testing.TB, src string) func(*tuning) {
 	t.Helper()
 	cfg, _, err := config.Parse([]byte("[server]\ncloud_mode = true\n[store]\ndriver = \"memory\"\n"+src),
@@ -98,8 +97,8 @@ func cloudProcess(t testing.TB, src string) func(*tuning) {
 }
 
 // cloudText — текстовая публикация, как её шлёт CPullChannel::Send облачного
-// портала: clientId, CHANNEL_ID без подписи канала, затем signature
-// (Config::getPublishUrl, pull_channel.php:671-676).
+// портала: clientId, CHANNEL_ID без подписи канала, затем signature (pull
+// 26.100, classes/general/pull_channel.php:671-676).
 func cloudText(t *testing.T, prefix, clientID, signature string) *http.Request {
 	t.Helper()
 	r := post(t, prefix+"/pub/?clientId="+clientID+"&CHANNEL_ID="+chanPrivate+"&signature="+signature, checkerBody)
@@ -108,8 +107,8 @@ func cloudText(t *testing.T, prefix, clientID, signature string) *http.Request {
 }
 
 // cloudProto — бинарная публикация ProtobufTransport облачного портала:
-// clientId, binaryMode, hostname, затем signature (protobuftransport.php:28-42).
-// frame — кадр hex-записью.
+// clientId, binaryMode, hostname, затем signature
+// (lib/protobuftransport.php:28-42). frame — кадр hex-записью.
 func cloudProto(t *testing.T, prefix, clientID, signature, frame string) *http.Request {
 	t.Helper()
 	raw, err := hex.DecodeString(frame)
@@ -124,9 +123,10 @@ func cloudStats(t *testing.T, clientID, channelID, signature string) *http.Reque
 	return get(t, "/pub/?clientId="+clientID+"&CHANNEL_ID="+channelID+"&signature="+signature)
 }
 
-// Текстовый POST «Проверки системы» (site_checker.php:1586 → CPullChannel::Send):
-// CHANNEL_ID без подписи канала, md5 в теле, подпись тела алгоритмом
-// арендатора — 200 и запись в историю своего арендатора, у соседа пусто.
+// Текстовый POST «Проверки системы» (classes/general/site_checker.php:1586 →
+// CPullChannel::Send)
+// с CHANNEL_ID без подписи канала, md5 в теле и подписью тела алгоритмом
+// арендатора даёт 200 и запись в историю своего арендатора; у соседа пусто.
 func TestCloudTextPublicationLikeSiteChecker(t *testing.T) {
 	for _, c := range []struct{ name, clientID, signature, other string }{
 		{"sha1", cloudClientA, sigCheckerA, cloudClientB},
@@ -171,9 +171,10 @@ func TestCloudProtobufPublicationAndChannelStats(t *testing.T) {
 }
 
 // Схема №5 подписывает раскодированный CHANNEL_ID до разбора на каналы:
-// подпись над «a/b:c» проходит защиту (и дальше — 4017, канала такого нет),
-// подпись над записью «a%2Fb%3Ac» — 4026; отсутствующий CHANNEL_ID подписан
-// пустой строкой; настоящий канал — ответ присутствия.
+// подпись над «a/b:c» проходит защиту и даёт 4017 (такого канала нет), подпись
+// над записью «a%2Fb%3Ac» и подпись канала ключом соседа дают 4026, подпись
+// канала портала — ответ присутствия. Отсутствующий CHANNEL_ID подписан пустой
+// строкой.
 func TestCloudChannelStatsSignsDecodedChannelID(t *testing.T) {
 	h := newFullHarness(t, cloudProcess(t, cloudPortals))
 	for _, c := range []struct {
@@ -246,10 +247,10 @@ func cloudRefusals(f cloudForm) []cloudRefusal {
 	}
 }
 
-// Каждая форма публикации без верной подписи получает 4026: ничего не
-// публикуется и не отдаётся; отказ считается один раз — с арендатором и
-// причиной, — одной записью, и не попадает в счётчик отвергнутых публикаций.
-// Формат — до тела, HMAC тела — после чтения тела, у GET схема №5 — до тела.
+// Каждая форма публикации без верной подписи получает 4026 (ADR-0076, п. 6):
+// ничего не публикуется и не отдаётся; отказ считается один раз с арендатором
+// и причиной, пишется одной записью и не попадает в счётчик отвергнутых
+// публикаций. Верная подпись проходит.
 func TestCloudPublicationRefusesWrongSignature(t *testing.T) {
 	withTestKey := cloudPortals + "[security]\ntest_key = \"test-key-of-load-stand.0123456789abcdef\"\n"
 	for name, form := range cloudForms() {
@@ -292,8 +293,8 @@ func TestCloudPublicationTakesFirstSignature(t *testing.T) {
 }
 
 // Authorization в облачном режиме не учитывается (ADR-0076, п. 5): ни как
-// селектор, ни как доказательство — посторонний Basic не мешает подписанной
-// публикации, а без подписи не заменяет её.
+// селектор, ни как доказательство. Посторонний Basic не мешает подписанной
+// публикации и не заменяет подпись.
 func TestCloudPublicationIgnoresAuthorization(t *testing.T) {
 	h := newFullHarness(t, cloudProcess(t, cloudPortals))
 
@@ -308,8 +309,8 @@ func TestCloudPublicationIgnoresAuthorization(t *testing.T) {
 }
 
 // Предъявленный clientId обязан совпасть и при единственном облачном
-// арендаторе — 4036, как у оригинала, где лицензия обязательна; публикация
-// без clientId обслуживается единственным.
+// арендаторе (ADR-0076, п. 5): чужой даёт 4036 на публикации и подписке;
+// публикацию без clientId обслуживает единственный арендатор.
 func TestCloudSingleTenantRefusesForeignClientID(t *testing.T) {
 	single := "[[tenant]]\nid = \"portal-a\"\nkey = \"" + cloudKeyA + "\"\nclient_id = \"" + cloudClientA + "\"\n"
 	h := newFullHarness(t, cloudProcess(t, single))
@@ -325,9 +326,8 @@ func TestCloudSingleTenantRefusesForeignClientID(t *testing.T) {
 	assert.Truef(t, h.stored(t, ""), "публикация записана единственному арендатору")
 }
 
-// Подпись тела сверяется до подтверждения приёма и у пустого тела: пустое
-// тело с подписью пустой строки принимается (публиковать нечего), с чужой —
-// 4026, а не 200.
+// Подпись сверяется и у пустого тела (ADR-0076, п. 6): с подписью пустой
+// строки оно принимается (публиковать нечего), с чужой даёт 4026, а не 200.
 func TestCloudEmptyBodyIsSignedToo(t *testing.T) {
 	h := newFullHarness(t, cloudProcess(t, cloudPortals))
 
@@ -338,8 +338,7 @@ func TestCloudEmptyBodyIsSignedToo(t *testing.T) {
 	assert.Equalf(t, bodyWrongSignature, body(t, refused), "пустое тело с подписью непустого — 4026")
 }
 
-// brokenFrame — кадр, который protobuf не разбирает: поле 1 объявляет 255
-// байт, а их нет.
+// brokenFrame — кадр, который protobuf не разбирает: длина поля 1 оборвана.
 //
 //	printf %s 0aff | xxd -r -p | openssl dgst -sha1 -hmac cloud-key-of-portal-a.0123456789abcdef
 const (
@@ -349,7 +348,7 @@ const (
 )
 
 // Подпись кадра сверяется до разбора (ADR-0076, п. 6): неразбираемый кадр с
-// неверной подписью — 4026, а не 4013; с верной — 4013 разбора.
+// неверной подписью даёт 4026, а не 4013; с верной подписью — 4013.
 func TestCloudBodySignatureIsCheckedBeforeDecoding(t *testing.T) {
 	h := newFullHarness(t, cloudProcess(t, cloudPortals))
 
@@ -360,11 +359,10 @@ func TestCloudBodySignatureIsCheckedBeforeDecoding(t *testing.T) {
 	assert.Equalf(t, bodyWrongRequest, body(t, signed), "подписанный неразбираемый кадр — 4013 разбора")
 }
 
-// Отказы до ограничителя частоты — подписи нет, не тот формат — корзину пары
-// (арендатор, источник) не тратят; неверный HMAC верного формата приходит
-// после чтения тела, после 4029, и корзину тратит (ADR-0075, п. 11) —
-// остаточный риск: за общим источником чужие неверные подписи выбирают корзину
-// портала.
+// Отказы до ограничителя частоты (подписи нет, формат не тот) корзину пары
+// (арендатор, источник) не тратят. Неверный HMAC верного формата приходит
+// после чтения тела, после 4029, и корзину тратит (ADR-0075, п. 11): за общим
+// источником чужие неверные подписи выбирают корзину портала.
 func TestCloudWrongBodySignatureSpendsBucket(t *testing.T) {
 	at := time.Unix(1785874935, 0)
 	limited := cloudPortals + "[limits]\nrate_limit_enabled = true\nrate_limit_pub_rps = 1\nrate_limit_pub_burst = 1\n"

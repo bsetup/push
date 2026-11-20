@@ -12,8 +12,8 @@ import (
 
 // Источник-конфиг переносит арендаторов из разобранного [[tenant]] дословно:
 // ключ становится Secret, остальные поля — как есть. Наследование лимитов и
-// умолчание enabled=true уже выполнены пакетом config при разборе файла —
-// источник ничего не досочиняет.
+// умолчание enabled = true выполнил пакет config при разборе файла, источник
+// ничего не добавляет.
 func TestConfigSourceCarriesTenantsVerbatim(t *testing.T) {
 	limits := config.Limits{MaxPayload: 42, ChannelTTL: config.Duration(time.Hour)}
 	src := NewConfigSource([]config.Tenant{
@@ -55,9 +55,9 @@ func TestConfigSourceCarriesTenantsVerbatim(t *testing.T) {
 
 // Источник из БД без подключения обязан отвечать явной ошибкой, а не пустым
 // списком: пустота означала бы «арендаторов нет», и при source = "both"
-// реестр молча остался бы без порталов таблицы (NFR-13). Рабочая загрузка
-// проверяется на живой базе в internal/backend/sqlite — там же, где заводится
-// схема таблицы.
+// реестр молча остался бы без порталов таблицы (NFR-13). Рабочую загрузку на
+// живой базе проверяют internal/backend/sqlite и sqldb, где заводится схема
+// таблицы.
 func TestSQLSourceWithoutDatabaseFailsLoudly(t *testing.T) {
 	tenants, err := NewSQLSource(nil, config.Limits{}, nil).Load(t.Context())
 	require.Errorf(t, err, "источник без подключения обязан вернуть ошибку, а не молчаливую пустоту")
@@ -65,9 +65,10 @@ func TestSQLSourceWithoutDatabaseFailsLoudly(t *testing.T) {
 	assert.ErrorContainsf(t, err, "tenants.dsn", "отказ обязан указывать на ключ конфигурации: %v", err)
 }
 
-// Перечитывание конфигурации по SIGHUP кладёт источнику свежий список, а
-// применяет его следующий Reload реестра (FR-57): до него реестр обслуживает
-// прежний снимок, после — новый, без пересборки реестра и его источников.
+// Replace кладёт источнику свежий список (так его передаёт перечитывание
+// конфигурации по SIGHUP), а применяет его следующий Reload реестра (FR-57):
+// арендатор нового списка находится, исчезнувший — нет, реестр и его источники
+// не пересобираются.
 func TestConfigSourceReplaceIsSeenByNextReload(t *testing.T) {
 	src := NewConfigSource([]config.Tenant{
 		{ID: "a", Key: "key-a", ClientID: "client-a", Enabled: true, PublishAuth: network},
@@ -106,8 +107,8 @@ func TestConfigSourceReplaceCopiesTheList(t *testing.T) {
 	assert.Equalf(t, "client-a", tenants[0].ClientID, "правка среза вызывающего после Replace источник не меняет")
 }
 
-// Нулевой источник — источник без арендаторов, а не паника: реестр с ним
-// отвечает отказом «ни один источник не дал арендатора».
+// Нулевое значение ConfigSource — источник без арендаторов: Load отдаёт пустой
+// список без ошибки.
 func TestZeroConfigSourceLoadsNoTenants(t *testing.T) {
 	var src ConfigSource
 

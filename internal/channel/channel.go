@@ -10,9 +10,8 @@ import (
 
 // ErrWrongChannelID — список каналов пуст, не разобрался по грамматике или
 // хотя бы одна обязательная подпись не сошлась. Частичного успеха нет: ошибка
-// любого элемента отбрасывает весь список (FR-03). Протокольный код — 4010
-// («Wrong Channel Id.»); отображение живёт одной таблицей в internal/protocol
-// (protocol.CodeOf), этот пакет о ней не знает.
+// любого элемента отбрасывает весь список (FR-03). Код — 4010
+// («Wrong Channel Id.»), отображение — protocol.CodeOf.
 var ErrWrongChannelID = errors.New("неверный CHANNEL_ID")
 
 // ID — канал: 16 сырых байт. В URL и логах живёт как 32 hex-символа строго в
@@ -42,9 +41,8 @@ func isLowerHex(s string) bool {
 	return true
 }
 
-// IDFromBytes принимает канал в том виде, в каком он приходит в protobuf, —
-// сырыми байтами. Единственная проверка формата у оригинала здесь та же, что и
-// у нас: длина ровно 16 байт, никаких требований к содержимому
+// IDFromBytes принимает канал в виде protobuf: сырые байты. Как и у
+// оригинала, проверяется только длина, содержимое любое
 // (docs/compatibility.md §4.2; несовпадение — код 4019).
 func IDFromBytes(b []byte) (ID, error) {
 	var id ID
@@ -58,8 +56,8 @@ func IDFromBytes(b []byte) (ID, error) {
 // Hex возвращает каноническую 32-символьную запись канала.
 func (id ID) Hex() string { return hex.EncodeToString(id[:]) }
 
-// Bytes — канал на проводе: копия, потому что protobuf-сообщение живёт дольше
-// вызова и не должно получить ссылку на чужой массив.
+// Bytes — канал на проводе: новый срез на каждый вызов, им владеет
+// protobuf-сообщение, в которое он уходит.
 func (id ID) Bytes() []byte { return append([]byte(nil), id[:]...) }
 
 func (id ID) String() string { return id.Hex() }
@@ -75,9 +73,8 @@ func (id ID) IsZero() bool { return id == ID{} }
 //
 // Тот же тип адресует получателя публикации, у которого частей ровно одна
 // (Receiver.isPrivate оригинала): приватный получатель — Ref с одним Private,
-// публичный — Ref с Public и HasPublic при нулевом Private. Хранилище ведёт
-// два независимых пространства индекса, приватное и публичное, и потому
-// адресует ровно то, что несёт Ref (docs/architecture.md §3).
+// публичный — Ref с Public и HasPublic при нулевом Private. Хранилище
+// адресует индекс тем, что несёт Ref (два пространства индекса — push.Store).
 type Ref struct {
 	Private   ID
 	Public    ID

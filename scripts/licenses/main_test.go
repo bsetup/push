@@ -61,7 +61,7 @@ func TestRenderCarriesLicenseTextOfEveryLibraryAndTheStandardLibrary(t *testing.
 }
 
 // MPL-2.0 §3.2: распространяющий исполняемую форму сообщает, где взять
-// исходный код. Ссылка — архив модуля той самой версии в зеркале модулей Go;
+// исходный код. Ссылка — архив модуля указанной версии в зеркале модулей Go;
 // путь модуля в нём экранируется (заглавная буква — «!» и строчная).
 func TestRenderPointsMPLModulesToTheirSourceArchive(t *testing.T) {
 	libs := []library{{Name: "github.com/Go-SQL/mysql", Module: "github.com/Go-SQL/mysql", Version: "v1.10.1",
@@ -82,8 +82,8 @@ func TestRenderPointsMPLModulesToTheirSourceArchive(t *testing.T) {
 	)
 }
 
-// Apache-2.0 §4(d): уведомления NOTICE распространяются вместе с работой;
-// лицензии встроенного в модуль чужого кода (musl в modernc.org/libc) — тоже.
+// Apache-2.0 §4(d): файл NOTICE, найденный рядом с лицензией, попадает в
+// вывод после неё под заголовком «--- NOTICE ---».
 func TestRenderAppendsNoticesFoundNextToTheLicense(t *testing.T) {
 	libs := []library{
 		{
@@ -113,8 +113,8 @@ func TestRenderAppendsNoticesFoundNextToTheLicense(t *testing.T) {
 	)
 }
 
-// docs/dependencies.md §7: GPL, AGPL и нераспознанная лицензия — отказ, а не
-// запись в файл: поставка с такой зависимостью нарушила бы правило проекта.
+// docs/dependencies.md §7: GPL, AGPL и нераспознанная лицензия дают отказ
+// «не входит в разрешённые».
 func TestRenderRefusesLicenseOutsideTheAllowedList(t *testing.T) {
 	for _, license := range []string{"GPL-3.0", "AGPL-3.0", "Unknown"} {
 		t.Run(license, func(t *testing.T) {

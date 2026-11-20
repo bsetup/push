@@ -14,12 +14,11 @@ import (
 
 // releaseRepo — временный репозиторий git с рабочими копиями Makefile,
 // scripts/release.sh и скрипта сборки пакета (из него берётся версия dpkg),
-// закоммиченными одним коммитом. Клон настоящего
-// репозитория здесь не годится: он взял бы закоммиченные файлы, а не те, что
-// сейчас правятся, и тест проверял бы вчерашний Makefile. Глобальная
-// конфигурация git отрезана (HOME — пустой каталог): глобальный excludesfile
-// или подпись коммитов разработчика меняли бы то, что считается грязным
-// деревом.
+// закоммиченными одним коммитом. Клон настоящего репозитория не годится: он
+// взял бы закоммиченные файлы, а не те, что сейчас правятся, и тест проверял
+// бы старый Makefile. Глобальная конфигурация git отрезана (HOME — пустой
+// каталог): глобальный excludesfile или подпись коммитов разработчика меняли
+// бы то, что считается грязным деревом.
 func releaseRepo(t *testing.T) string {
 	t.Helper()
 
@@ -89,8 +88,8 @@ func releaseVersion(t *testing.T, dir string, env ...string) (string, error) {
 
 // Отказ проверяется входом make release, а не только скриптом: цель, начавшая
 // сборку раньше проверки, оставила бы в dist/ артефакты без версии.
-// И кодом выхода, и текстом: «упало где-то в сборке» — не то же, что «отказано
-// с объяснением».
+// Проверяются и код выхода, и текст: отказ с объяснением отличается от падения
+// где-то в сборке.
 func TestReleaseRefusesWithoutVersionTag(t *testing.T) {
 	dir := releaseRepo(t)
 
@@ -173,8 +172,8 @@ func TestReleaseRefusesMalformedOrAmbiguousTag(t *testing.T) {
 }
 
 // Пререлиз с цифры (v1.0.0-1) даёт версию dpkg 1.0.0-1-1~bookworm1, а она
-// старше выпуска 1.0.0-1~bookworm1: апгрейд с выпуска на «кандидата» прошёл
-// бы как обновление. Пререлиз обязан начинаться с буквы — rc, beta, alpha.
+// выше выпуска 1.0.0-1~bookworm1: апгрейд с выпуска на «кандидата» прошёл бы
+// как обновление. Пререлиз начинается с буквы: rc, beta, alpha.
 func TestReleaseRefusesPrereleaseStartingWithADigit(t *testing.T) {
 	dir := releaseRepo(t)
 	git(t, dir, "tag", "v1.0.0-1")
@@ -187,8 +186,8 @@ func TestReleaseRefusesPrereleaseStartingWithADigit(t *testing.T) {
 }
 
 // Кандидату ставят тег v1.0.0-rc.1, а после приёмки без правок — v1.0.0 на тот
-// же коммит. Тег выпуска тогда выбирается явно — RELEASE_TAG (в CI —
-// GITHUB_REF_NAME), и он обязан стоять на HEAD.
+// же коммит. Тег выпуска тогда выбирается явно через RELEASE_TAG (в CI
+// GITHUB_REF_NAME) и стоит на HEAD.
 func TestReleaseTagIsChosenExplicitlyAmongSeveral(t *testing.T) {
 	dir := releaseRepo(t)
 	git(t, dir, "tag", "-a", "v1.0.0-rc.1", "-m", "кандидат")
@@ -218,8 +217,8 @@ func TestReleaseRefusesChosenTagNotOnHead(t *testing.T) {
 
 // В связанном рабочем дереве (git worktree) .git — файл, и cyclonedx-gomod,
 // читающий репозиторий сам (go-git), отказывает «git: object not found» уже
-// после сборки бинарей и пакетов (это показала приёмка). Отказ — до сборки и с
-// ссылкой на то, где собирать выпуск.
+// после сборки бинарей и пакетов. Поэтому make release отказывает до сборки и
+// указывает, где собирать выпуск.
 func TestReleaseRefusesLinkedWorktree(t *testing.T) {
 	dir := releaseRepo(t)
 	git(t, dir, "tag", "v1.0.0-rc.1")

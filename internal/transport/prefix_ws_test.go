@@ -56,8 +56,8 @@ func TestPrefixUpgradeIsExactOnRemainder(t *testing.T) {
 	}
 }
 
-// Запись об отказе рукопожатия называет исходный путь — с префиксом, который
-// роутер срезал: по остатку эксплуатант не нашёл бы запрос в журнале nginx.
+// Запись об отказе рукопожатия называет исходный путь вместе со срезанным
+// префиксом (loggedPath, ADR-0078, п. 3).
 func TestPrefixUpgradeRefusalRecordsOriginalPath(t *testing.T) {
 	h := newFullHarness(t, prefixTenants(t))
 
@@ -69,8 +69,8 @@ func TestPrefixUpgradeRefusalRecordsOriginalPath(t *testing.T) {
 	assert.Equalf(t, "/portal-a/bitrix/subws/x", rec["path"], "запись называет путь с префиксом: %v", rec)
 }
 
-// Путь присылает клиент, и запись об отказе обрезает его до maxLoggedPath байт
-// — восстановленный вместе с префиксом тоже.
+// Запись об отказе обрезает путь клиента до maxLoggedPath байт, и восстановленный
+// вместе с префиксом тоже.
 func TestPrefixUpgradeRefusalClipsLongPath(t *testing.T) {
 	h := newFullHarness(t, prefixTenants(t))
 	target := "/portal-a/bitrix/subws/" + strings.Repeat("x", 2*maxLoggedPath)

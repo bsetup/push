@@ -32,8 +32,8 @@ const (
 // длиной не отличить.
 const refSize = 2*len(channel.ID{}) + 1
 
-// encodeEnvelope собирает конверт для отправки на шину. Отказ возможен ровно
-// один — тело сообщения, не являющееся корректным UTF-8: поле body схемы
+// encodeEnvelope собирает конверт для отправки на шину. Отказ возможен только
+// в одном случае: тело сообщения — некорректный UTF-8. Поле body схемы
 // объявлено как string, а тело публикации приходит сырыми байтами запроса.
 func encodeEnvelope(env push.Envelope) ([]byte, error) {
 	body, err := proto.Marshal(env.Message)

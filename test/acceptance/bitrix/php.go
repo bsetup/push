@@ -22,7 +22,7 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Значения по умолчанию модуля pull (default_option.php:27, 38-40).
+// Значения по умолчанию модуля pull (pull 26.100, default_option.php:27, 38-40).
 const (
 	maxChannelsPerRequest = 100     // limit_max_channels_per_request
 	maxMessagesPerRequest = 100     // limit_max_messages_per_request
@@ -68,7 +68,8 @@ func newEvent(channels []string, id string, expiry uint32) event {
 		Params:   eventParams{ID: id},
 	})
 	if err != nil {
-		// Типы тела — строки и числа, кодирование не отказывает; отказ означал бы ошибку в самом харнессе.
+		// Типы тела — строки и числа, кодирование не отказывает; отказ означал бы
+		// ошибку в самом харнессе.
 		panic("тело события hit не кодируется: " + err.Error())
 	}
 	return event{channels: channels, id: id, expiry: expiry, text: string(b)}
@@ -84,8 +85,8 @@ type outcome struct {
 
 func (o outcome) ok() bool { return o.err == nil && o.status == http.StatusOK }
 
-// refused — сервер ответил отказом 4xx: на верный хит портала его не бывает
-// никогда, ни в покое, ни при перезапуске.
+// refused — процесс ответил отказом 4xx: на верный хит портала его не бывает
+// ни в покое, ни при перезапуске.
 func (o outcome) refused() bool {
 	return o.err == nil && o.status >= http.StatusBadRequest && o.status < http.StatusInternalServerError
 }
@@ -107,9 +108,9 @@ type php struct {
 	client *http.Client
 }
 
-// newPHP — HttpClient модуля: проверку сертификата он выключает при каждой
-// публикации — disableSslVerification() (pull_channel.php:678,
-// protobuftransport.php:44, :143), — и облачный портал публикует по TLS
+// newPHP — HttpClient модуля. Модуль выключает проверку сертификата при каждой
+// публикации (disableSslVerification(), classes/general/pull_channel.php:678,
+// lib/protobuftransport.php:44, :143), поэтому облачный портал публикует по TLS
 // и на самоподписанный сертификат.
 func newPHP(o options) *php {
 	tr := &http.Transport{
@@ -121,8 +122,8 @@ func newPHP(o options) *php {
 // requests — ProtobufTransport::convertMessages и createRequests: событие
 // режется на сообщения по maxChannelsPerRequest получателей, сообщения хита
 // складываются в Request, пока не кончится место (maxPayload − 200) или число
-// (maxMessagesPerRequest). Счётчик размера модуль не сбрасывает при новом
-// Request — так и здесь (protobuftransport.php:297-330).
+// (maxMessagesPerRequest). Модуль не сбрасывает счётчик размера при новом
+// Request, и харнесс повторяет это (lib/protobuftransport.php:300-341).
 func requests(events []event) []*pb.Request {
 	var msgs []*pb.IncomingMessage
 	for _, e := range events {
@@ -202,8 +203,9 @@ func (p *php) sendText(e event) ([][]string, []outcome) {
 	return groups, accepted
 }
 
-// online — ProtobufTransport::getOnlineChannels: channelStats пачками,
-// ответ — ResponseBatch, онлайн — по isOnline.
+// online — ProtobufTransport::getOnlineChannels: channelStats пачками по
+// maxChannelsPerRequest − 1 каналов (lib/protobuftransport.php:100-121); ответ —
+// ResponseBatch, онлайн — по isOnline.
 func (p *php) online(channels []string) (map[string]bool, error) {
 	var list []*pb.ChannelId
 	for _, ch := range channels {

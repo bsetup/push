@@ -54,8 +54,8 @@ func TestBrokenLinksAreReported(t *testing.T) {
 	}
 }
 
-// Пример в блоке кода и `ссылка` в строке кода — не ссылки документа: путь
-// в примере команды проверять не на чем.
+// Пример в блоке кода и `ссылка` в строке кода проверку не задевают, даже
+// когда указывают на несуществующий файл.
 func TestLinksInCodeAreIgnored(t *testing.T) {
 	fsys := fstest.MapFS{
 		"README.md": md(
@@ -69,7 +69,7 @@ func TestLinksInCodeAreIgnored(t *testing.T) {
 	assert.Emptyf(t, problems, "ссылок вне кода нет")
 }
 
-// Служебные каталоги и артефакты сборки — не документация проекта.
+// Markdown в служебных каталогах и артефактах сборки не проверяется.
 func TestToolDirectoriesAreSkipped(t *testing.T) {
 	fsys := fstest.MapFS{
 		".superpowers/sdd/plan.md": md("[x](missing.md)\n"),

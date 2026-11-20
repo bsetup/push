@@ -15,9 +15,9 @@ func hasWarning(warnings []string, want string) bool {
 	return slices.ContainsFunc(warnings, func(w string) bool { return strings.Contains(w, want) })
 }
 
-// source = "sql" значит «вместо [[tenant]]»: арендаторы основного файла не
-// действуют, и молча это происходить не должно. Загруженный файл
-// предупреждение называет.
+// При source = "sql" арендаторы приходят из таблицы вместо [[tenant]]:
+// арендаторы основного файла не действуют, и об этом идёт предупреждение. При
+// загрузке файла оно называет основной файл.
 func TestTenantsIgnoredBySQLSourceAreWarned(t *testing.T) {
 	src := "[store]\ndsn=\"x.db\"\n[tenants]\nsource=\"sql\"\ndsn=\"t.db\"\n[[tenant]]\nid=\"a\"\nkey=\"k\"\n"
 
@@ -34,9 +34,9 @@ func TestTenantsIgnoredBySQLSourceAreWarned(t *testing.T) {
 		"предупреждение называет основной файл: %q", warnings)
 }
 
-// Переменная BSPUSH_, не соответствующая ни одному ключу, не действует — и
-// оператор узнаёт об этом предупреждением, а не по поведению. Индекс
-// слушателя за пределами файла — то же самое: переменная не действует.
+// Переменная BSPUSH_, не соответствующая ни одному ключу, не действует, и
+// эксплуатант узнаёт об этом из предупреждения, а не по поведению. Индекс
+// слушателя за пределами файла даёт то же: переменная не действует.
 func TestLoadWarnsAboutUnknownEnvironmentVariables(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	require.NoError(t, os.WriteFile(path, []byte(oneTenant+"publish_auth=\"network\"\n[store]\ndsn=\"/tmp/s.db\"\n"+
@@ -58,11 +58,10 @@ func TestLoadWarnsAboutUnknownEnvironmentVariables(t *testing.T) {
 	}
 }
 
-// Опечатка в имени переменной — частая причина отказа конфигурации: ключ
-// арендатора, записанный как BSPUSH_TENANT_DEFALT_KEY, не доходит до
-// конфигурации, и старт отказывает по пустому ключу. Предупреждение о
-// переменной обязано прийти и вместе с отказом — иначе причина отказа не
-// видна вовсе.
+// Опечатка в имени переменной бывает причиной отказа: ключ арендатора,
+// записанный как BSPUSH_TENANT_DEFALT_KEY, не доходит до конфигурации, и
+// старт отказывает по пустому ключу. Предупреждение о переменной приходит и
+// вместе с отказом, иначе причина отказа не видна.
 func TestLoadWarnsAboutUnknownEnvironmentVariablesAlongWithRefusal(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	require.NoError(t, os.WriteFile(path, []byte("[store]\ndsn=\"/tmp/s.db\"\n"+defaultTenant("")), 0o600))
@@ -76,10 +75,9 @@ func TestLoadWarnsAboutUnknownEnvironmentVariablesAlongWithRefusal(t *testing.T)
 		"вместе с отказом приходит предупреждение об опечатке: %q", warnings)
 }
 
-// Файл, не разобранный как TOML, не говорит, сколько в нём слушателей и
-// арендаторов, — и сверять с ним переменные нечем: законная
-// BSPUSH_LISTENER_0_ADDRESS не должна выглядеть опечаткой рядом с отказом
-// разбора.
+// Из файла, не разобранного как TOML, не узнать число слушателей и
+// арендаторов, и сверять с ним переменные нечем: законная
+// BSPUSH_LISTENER_0_ADDRESS не выглядит опечаткой рядом с отказом разбора.
 func TestLoadDoesNotGuessUnknownVariablesForBrokenFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	require.NoError(t, os.WriteFile(path, []byte("[store\ndsn = \"x.db\"\n"), 0o600))
@@ -92,11 +90,12 @@ func TestLoadDoesNotGuessUnknownVariablesForBrokenFile(t *testing.T) {
 	assert.Emptyf(t, warnings, "предупреждений о переменных при неразобранном файле нет: %q", warnings)
 }
 
-// Шина на Redis — умолчание самого режима single: пресет заводит её заранее,
-// чтобы переход к cluster не трогал конфигурацию шины (configs/single.toml,
+// Шина на Redis — умолчание режима single: пресет заводит её заранее, чтобы
+// переход к cluster не менял конфигурацию шины (configs/single.toml,
 // docs/architecture.md §3.1). Предупреждение «внешняя шина не даёт выигрыша»
-// на пресете и примере compose §3.4 противоречило бы им. У
-// standalone, где шина — local, Redis назван явно, и предупреждение остаётся.
+// на пресете и в примере compose (docs/deployment.md §3.4) противоречило бы
+// им. В standalone шина по умолчанию local, Redis там назван явно, и
+// предупреждение остаётся.
 func TestRedisBusWarnsOnlyWhereItIsNotTheModeDefault(t *testing.T) {
 	single := "[server]\nmode=\"single\"\n" + oneTenant + "[store]\ndriver=\"redis\"\ndsn=\"redis://h/0\"\n" +
 		"[bus]\ndsn=\"redis://h/0\"\n[presence]\ndsn=\"redis://h/1\"\n"
@@ -112,10 +111,10 @@ func TestRedisBusWarnsOnlyWhereItIsNotTheModeDefault(t *testing.T) {
 		"standalone с явно названной Redis-шиной предупреждает: %v", warnings)
 }
 
-// Ключ подписи задаёт портал (pull.signature_key), и отказать ему сервер не
-// вправе — но короткий ключ подбирается быстрее, и эксплуатант узнаёт об этом
-// предупреждением (ADR-0060). Длина — в байтах, граница 32 —
-// включительно. [[tenant]], которых не читает source = "sql", о длине не
+// Ключ подписи задаёт портал (pull.signature_key), и отказать ему процесс не
+// вправе, но короткий ключ подбирается быстрее, и эксплуатант узнаёт об этом
+// из предупреждения (ADR-0060). Длина считается в байтах, граница MinKeyBytes
+// включительная. [[tenant]], которых не читает source = "sql", о длине не
 // предупреждают: о них уже сказано, что они не действуют.
 func TestShortSigningKeysAreWarned(t *testing.T) {
 	const short = "0123456789abcdef0123456789abcde" // 31 байт
@@ -142,7 +141,7 @@ func TestShortSigningKeysAreWarned(t *testing.T) {
 }
 
 // Заданный диагностический ключ подписывает каналы всех арендаторов
-// (ADR-0028), и предупреждение об этом звучит всегда, а не только при
+// (ADR-0028), и предупреждение об этом приходит всегда, не только при
 // совпадении с боевым ключом: в бою его оставляют пустым.
 func TestConfiguredTestKeyIsAlwaysWarned(t *testing.T) {
 	src := "[store]\ndsn=\"/tmp/s.db\"\n" + defaultTenant(key32+"-основной") +
@@ -160,8 +159,8 @@ func TestConfiguredTestKeyIsAlwaysWarned(t *testing.T) {
 	assert.Falsef(t, hasWarning(warnings, "security.test_key"), "без test_key предупреждать не о чем: %q", warnings)
 }
 
-// Включённый профилировщик без служебного слушателя не поднимается — и
-// молчать об этом нельзя. С заданным адресом предупреждать не о чем.
+// Включённый профилировщик без служебного слушателя не поднимается, и об этом
+// идёт предупреждение. С заданным адресом предупреждать не о чем.
 func TestPprofWithoutServiceListenerIsWarned(t *testing.T) {
 	base := "[store]\ndsn=\"/tmp/s.db\"\n" + defaultTenant(key32) + "[observability]\npprof_enabled=true\n"
 
@@ -175,10 +174,10 @@ func TestPprofWithoutServiceListenerIsWarned(t *testing.T) {
 	assert.Falsef(t, hasWarning(warnings, "профилировщик не поднимется"), "слушатель задан: %q", warnings)
 }
 
-// Сеть /0 в trusted_proxies — доверие X-Forwarded-For любого клиента: адрес
-// журнала, ключ ограничителя и предел соединений адреса выбирает клиент.
-// Предупреждение, а не отказ, — как у широкой сети пресета cluster. Узкая
-// сеть прокси предупреждения не вызывает.
+// Сеть /0 в trusted_proxies означает доверие X-Forwarded-For любого клиента:
+// адрес журнала, ключ ограничителя и предел соединений адреса выбирает клиент.
+// Старт при этом не блокируется, предупреждение приходит. Узкая сеть прокси
+// предупреждения не вызывает.
 func TestTrustedProxiesCoveringEveryAddressAreWarned(t *testing.T) {
 	for list, want := range map[string]bool{
 		`["0.0.0.0/0"]`:             true,

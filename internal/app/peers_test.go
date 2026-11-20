@@ -41,8 +41,8 @@ func runStatsLoop(t *testing.T, process *stats.Process, refresh func(context.Con
 func TestOwnRecordPublicationRefreshesPeers(t *testing.T) {
 	presence := memory.NewPresence(memory.PresenceOptions{})
 	process := stats.NewProcess(stats.ProcessOptions{UID: peersUID, Presence: presence})
-	// missing считается раньше refreshes: читая оба, пока цикл крутится, тест
-	// видит перечитывание учтённым только вместе с его исходом.
+	// missing растёт раньше refreshes: тест, прочитавший refreshes, видит и
+	// исход каждого учтённого перечитывания.
 	var refreshes, missing atomic.Int32
 	runStatsLoop(t, process, func(ctx context.Context) {
 		procs, err := presence.Processes(ctx)
@@ -71,7 +71,7 @@ func (p *failingPresence) Processes(context.Context) ([]push.ProcessStats, error
 func (p *failingPresence) RemoveStats(context.Context, string) error { return nil }
 
 // Неудачная публикация реестр не перечитывает: своей записи в нём нет, и
-// прочитанное ничего не сказало бы о других инстансах.
+// прочитанное ничего не сказало бы о других инстансах (ADR-0044).
 func TestFailedOwnRecordPublicationDoesNotRefreshPeers(t *testing.T) {
 	presence := &failingPresence{}
 	process := stats.NewProcess(stats.ProcessOptions{UID: peersUID, Presence: presence})

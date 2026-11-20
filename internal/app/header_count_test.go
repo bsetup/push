@@ -18,12 +18,10 @@ import (
 )
 
 // Заголовки запроса к [[listener]] ограничены только байтами —
-// server.max_header_bytes (с запасом буфера net/http до 4 КиБ), как и до Go
-// 1.27. С Go 1.27 net/http по умолчанию отвергает 431 запрос больше чем с 500
-// строками заголовков (http.DefaultMaxHeaderValueCount), даже если он
-// укладывается в байты, а Node такой запрос принимал: «всё, что принимал Node,
-// принимается» (docs/compatibility.md §1.2). Число строк не должно
-// отвергать запрос, который проходит по байтам, — а сверх байтов по-прежнему 431.
+// server.max_header_bytes с запасом буфера net/http (headerReadSlop). Запрос
+// с числом строк выше http.DefaultMaxHeaderValueCount принимается, пока
+// укладывается в байты (docs/compatibility.md §1.2, см. headerValueLimit), а
+// сверх байтов получает 431.
 func TestListenerRefusesHeadersByBytesNotByLineCount(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -65,9 +63,8 @@ func TestListenerRefusesHeadersByBytesNotByLineCount(t *testing.T) {
 	}
 }
 
-// serveListener поднимает http.Server клиентского слушателя — тот же, что
-// собирает Run для [[listener]], — на свободном порту и отвечает 204 на любой
-// запрос.
+// serveListener поднимает на свободном порту http.Server клиентского
+// слушателя, собранный newServer, как в Run, и отвечает 204 на любой запрос.
 func serveListener(t *testing.T, maxHeaderBytes int) string {
 	t.Helper()
 	srv := newServer(context.Background(), config.Server{

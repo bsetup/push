@@ -1,10 +1,10 @@
-// Команда bsetup-pushd — совместимая замена push-сервера Bitrix.
+// Command bsetup-pushd — совместимая замена push-сервера Bitrix.
 //
-// Подкоманды: serve — запуск сервера, inspect — чтение состояния через порты
+// Подкоманды: serve — запуск процесса, inspect — чтение состояния через порты
 // рантайма, config — разбор и валидация конфигурации без открытия сети,
 // reload — перечитывание конфигурации работающим serve из ExecReload юнита,
-// version — версия сборки. Их ровно пять; управления арендаторами из CLI нет
-// (architecture.md §6). help и -h — подсказка, а не подкоманда.
+// version — версия сборки. Управления арендаторами из CLI нет
+// (docs/architecture.md §6). help и -h печатают подсказку.
 package main
 
 import (
@@ -108,9 +108,11 @@ func cmdVersion(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-// loadConfig разбирает флаги подкоманды и конфигурацию. Предупреждения
-// валидатора печатаются здесь — они обязаны быть видны и в config, и при
-// отказе; при успешном разборе их же получает лог serve.
+// loadConfig разбирает флаги подкоманды и конфигурацию. При отказе она сама
+// печатает предупреждения валидатора вместе с ошибкой: причина отказа бывает
+// видна только из них (опечатка в имени переменной BSPUSH_, config.LoadFS).
+// При успехе предупреждения возвращаются: config, inspect и reload печатают их
+// сами, serve отдаёт их журналу Run.
 func loadConfig(fs *flagSet, args []string, stdout, stderr io.Writer) (config.Config, []string, int, bool) {
 	if code, ok := parseFlags(fs, args, stdout, stderr); !ok {
 		return config.Config{}, nil, code, false
@@ -134,20 +136,19 @@ func printWarnings(w io.Writer, warnings []string) {
 	}
 }
 
-// cmdServe — то же, что config, плюс запуск: предупреждения уходят в лог
-// внутри app.Run, сигналы и graceful shutdown — там же. SIGHUP перечитывает
-// тот же файл: окружение — снимок переменных BSPUSH_ на момент старта, а
-// свежее приносит подкоманда reload через RUNTIME_DIRECTORY (FR-57). Пару TLS
-// перечитывает сам слушатель, своим итогом, и загрузчик перечитывания её не
+// cmdServe — то же, что config, плюс запуск: предупреждения уходят в журнал
+// внутри app.Run, сигналы и мягкая остановка — там же. SIGHUP перечитывает тот
+// же файл с окружением-снимком переменных BSPUSH_ на момент старта; свежее
+// приносит подкоманда reload через RUNTIME_DIRECTORY (FR-57). Пару TLS
+// перечитывает сам слушатель своим итогом, и загрузчик перечитывания её не
 // проверяет (config.ReloadEnv, FR-63).
 //
-// SIGHUP перехватывается первым делом, до разбора конфигурации: действие по
-// умолчанию у него — завершение, а kill -HUP или docker kill -s HUP может
-// прийти, пока процесс ещё читает файлы (systemctl reload до READY=1 юнита
-// Type=notify systemd сливает с запуском и сигнала не шлёт). Сигнал ждёт в
-// буфере, пока процесс не запустится. После возврата Run сигнал игнорируется,
-// а не возвращается к действию по умолчанию: поздний SIGHUP не обрывает выход.
-// Окружение процесса уходит в Run целиком: из него Run берёт и NOTIFY_SOCKET.
+// SIGHUP перехватывается до разбора конфигурации (перехват и буфер — см.
+// app.catchHangups): kill -HUP или docker kill -s HUP может прийти, пока
+// процесс ещё читает файлы. systemctl reload до READY=1 юнита Type=notify
+// systemd сливает с запуском и сигнала не шлёт. После возврата Run сигнал
+// игнорируется. Окружение процесса уходит в Run целиком: из него Run берёт и
+// NOTIFY_SOCKET.
 func cmdServe(args []string, stdout, stderr io.Writer) int {
 	hangups := make(chan os.Signal, 1)
 	signal.Notify(hangups, syscall.SIGHUP)

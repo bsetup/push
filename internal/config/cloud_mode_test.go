@@ -16,10 +16,9 @@ const cloudMain = "[server]\ncloud_mode = true\n[store]\ndsn = \"/tmp/s.db\"\n" 
 // корня — https://<shared_server_address>/pub/ (ADR-0076).
 var rootPaths = Paths{Sub: "/sub/", SubWS: "/subws/", Pub: "/pub/", Rest: "/rest/"}
 
-// Облачный режим меняет умолчание путей на корневые — по образцу пресета
-// server.mode: только у ключей, не заданных ни файлом, ни переменной.
-// Обычный режим остаётся на /bitrix/. Режим включает и переменная
-// BSPUSH_SERVER_CLOUD_MODE.
+// Облачный режим меняет умолчание путей на корневые, как пресет server.mode,
+// и только у ключей, не заданных ни файлом, ни переменной. Обычный режим
+// остаётся на /bitrix/. Режим включает и переменная BSPUSH_SERVER_CLOUD_MODE.
 func TestCloudModeDefaultsPathsToRoot(t *testing.T) {
 	cases := []struct {
 		name string

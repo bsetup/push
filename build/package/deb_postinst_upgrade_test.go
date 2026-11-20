@@ -47,7 +47,7 @@ func upgradeShims() map[string]string {
 	}
 }
 
-// withoutPolicyRcD — policy-rc.d нет вовсе: ни подменного, ни настоящего из
+// withoutPolicyRcD — policy-rc.d нет: ни подменного, ни настоящего из
 // каталогов sbin.
 func (m *maintainer) withoutPolicyRcD() *maintainer {
 	require.NoError(m.t, os.Remove(filepath.Join(m.bin, "policy-rc.d")))
@@ -72,7 +72,7 @@ func (m *maintainer) configCheck(t *testing.T) string {
 // config от root не видел бы переменных BSPUSH_* из /etc/default и читал бы
 // порталы, закрытые от сервиса. --collect не оставляет отвергнувшую проверку
 // юнитом в failed, RuntimeMaxSec ограничивает её срок. stdin dpkg ей не
-// достаётся, а её stdout уходит в никуда — не в основной файл.
+// достаётся, а её stdout не попадает в основной файл.
 func TestPostinstChecksConfigBeforeRestartingActiveService(t *testing.T) {
 	conffile := readSource(t, conffileSource)
 	m := newMaintainer(t).live().file(installedConfig, conffile)
@@ -96,11 +96,10 @@ func TestPostinstChecksConfigBeforeRestartingActiveService(t *testing.T) {
 	assert.Equalf(t, conffile, string(body), "вывод проверки не попадает в основной файл")
 }
 
-// Конфигурация, которую новый бинарь отвергает, — отказ настройки без
-// перезапуска: прежний процесс продолжает обслуживать порталы, а не падает
-// на новой версии. Причина — вывод проверки — стоит выше сообщения, которое
-// велит исправить и повторить dpkg --configure -a; повтор проверяет снова и
-// перезапускает.
+// Конфигурация, которую новый бинарь отвергает, проваливает настройку без
+// перезапуска: прежний процесс продолжает обслуживать порталы. Причина (вывод
+// проверки) стоит выше сообщения, которое велит исправить конфигурацию и
+// повторить dpkg --configure -a; повтор проверяет снова и перезапускает.
 func TestPostinstKeepsOldProcessWhenNewBinaryRejectsConfig(t *testing.T) {
 	const reason = `арендатор "default" (/etc/bsetup-pushd/tenants.d/default.toml): key: ключ подписи пуст`
 	m := newMaintainer(t).live().with("SHIM_CHECK_EXIT=1", "SHIM_CHECK_STDERR="+reason).
@@ -131,8 +130,8 @@ func TestPostinstKeepsOldProcessWhenNewBinaryRejectsConfig(t *testing.T) {
 
 // Остановленный сервис апгрейд не перезапускает (try-restart), и проверять
 // перед перезапуском нечего: конфигурацию проверит ExecStartPre, когда
-// администратор запустит сервис. Подменная проверка здесь отказывает —
-// пройди postinst через неё, он бы упал.
+// администратор запустит сервис. Подменная проверка здесь отказывает, поэтому
+// настройка проходит, только если postinst её не вызывает.
 func TestPostinstSkipsCheckWhenServiceInactive(t *testing.T) {
 	m := newMaintainer(t).live().with("SHIM_ACTIVE_EXIT=3", "SHIM_CHECK_EXIT=1").
 		file(installedConfig, readSource(t, conffileSource))
@@ -147,11 +146,12 @@ func TestPostinstSkipsCheckWhenServiceInactive(t *testing.T) {
 	assert.Emptyf(t, strings.TrimSpace(r.out), "перезапускать нечего — апгрейд молчит:\n%s", r.out)
 }
 
-// Установка с нуля — первая, повторная после удаления (маска) и повтор после
-// отказа старта (метка) — запускает сервис start: проверять перед ним нечего,
-// это делает ExecStartPre, а отказ старта — сам по себе отказ установки
-// (ADR-0073). Удачная настройка снимает и оставшуюся метку перезапуска: сервис
-// работает на этой версии, и следующий апгрейд — снова проверка и try-restart.
+// Установка с нуля (первая, повторная после удаления по маске и повтор после
+// отказа старта по метке) запускает сервис start без проверки конфигурации:
+// её делает ExecStartPre, а отказ старта сам проваливает установку (ADR-0073).
+// Удачная настройка снимает и оставшуюся метку перезапуска: сервис работает на
+// этой версии, и следующий апгрейд снова проверяет конфигурацию и делает
+// try-restart.
 func TestPostinstSkipsCheckOnFreshInstall(t *testing.T) {
 	for name, c := range map[string]struct {
 		prepare func(*maintainer)
@@ -183,12 +183,12 @@ func TestPostinstSkipsCheckOnFreshInstall(t *testing.T) {
 	}
 }
 
-// policy-rc.d с кодом 101 запрещает действия со службами: deb-systemd-invoke
-// try-restart отвечает 0 и ничего не делает. Апгрейд проходит, как и
-// требует запрет, но не молчит: прежний процесс работает, и новая версия
-// начнёт работу только после перезапуска вручную. Конфигурацию проверка
-// смотрит и тут — иначе этот перезапуск уронил бы сервис. Запрет — только
-// 101: 104–106 и отсутствие policy-rc.d — не запрет; у остановленного
+// Код 101 у policy-rc.d запрещает действия со службами: deb-systemd-invoke
+// try-restart отвечает 0 и ничего не делает. Апгрейд проходит, как требует
+// запрет, но сообщает, что прежний процесс работает и новая версия начнёт
+// работу после перезапуска вручную. Конфигурацию проверка смотрит и при
+// запрете: иначе перезапуск вручную уронил бы сервис. Запрещает только 101;
+// 104–106 и отсутствие policy-rc.d запретом не считаются. У остановленного
 // сервиса перезапускать нечего, и policy-rc.d не спрашивают. Вывод самого
 // policy-rc.d в вывод апгрейда не попадает.
 func TestPostinstUpgradeRespectsPolicyRcD(t *testing.T) {
@@ -237,9 +237,9 @@ func TestPostinstUpgradeRespectsPolicyRcD(t *testing.T) {
 	}
 }
 
-// Проверка печатает на stdout файлы и порталы — в выводе апгрейда это шум,
-// который прятал бы настоящее: он подавлен. Предупреждения и отказ config
-// пишет в stderr — они видны.
+// Проверка печатает на stdout файлы и порталы: в выводе апгрейда это шум,
+// который прятал бы настоящее, поэтому он подавлен. Предупреждения и отказ
+// config пишет в stderr, и они видны.
 func TestPostinstCheckSuppressesConfigStdout(t *testing.T) {
 	const warning = "переменная BSPUSH_TENANT_TYPO_KEY не относится ни к одному арендатору"
 	m := newMaintainer(t).live().with("SHIM_CHECK_STDERR="+warning).file(installedConfig, readSource(t, conffileSource))

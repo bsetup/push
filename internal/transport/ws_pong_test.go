@@ -155,19 +155,17 @@ func awaitSubscriptionTouch(t *testing.T, presence *countingPresence) {
 		"подписка обязана поставить метки присутствия один раз")
 }
 
-// Незапрошенный pong продлевает метки присутствия не чаще раза в тридцать
-// секунд — четверть периода ping и заметно меньше срока жизни метки в 130
-// секунд (ADR-0055).
+// Срок продления меток незапрошенным pong — 30 секунд (см.
+// defaultPongRenewal, ADR-0055).
 func TestUnsolicitedPongRenewalIsThirtySeconds(t *testing.T) {
 	assert.Equalf(t, 30*time.Second, defaultPongRenewal,
 		"срок продления меток незапрошенным pong — 30 секунд (ADR-0055)")
 }
 
-// Поток незапрошенных pong продлевает метки присутствия не чаще срока
-// (ADR-0055): кадр в шесть байт иначе стоил записи по всем
-// каналам соединения в общий Presence, и клиент с одной подписью гнал бы её со
-// скоростью ответа Redis или СУБД. Подписка метки уже поставила, и тысяча pong
-// подряд продлевает их не больше одного раза; остальные считает метрика.
+// Поток незапрошенных pong продлевает метки присутствия не чаще раза в
+// defaultPongRenewal (ADR-0055). Метки уже поставила подписка, и тысяча pong
+// подряд продлевает их не больше одного раза; каждый pong, не продливший
+// метки, считает метрика.
 func TestUnsolicitedPongFloodRenewsPresenceAtMostOnce(t *testing.T) {
 	presence := newCountingPresence()
 	spy := &metricsSpy{}
@@ -188,11 +186,10 @@ func TestUnsolicitedPongFloodRenewsPresenceAtMostOnce(t *testing.T) {
 		"каждый pong, не продливший метки, обязан считаться метрикой")
 }
 
-// Ping сервера продлевает метки, что бы клиент ни слал между ping: первый pong
-// после ping продлевает их вне срока (ADR-0055). Иначе незапрошенный pong,
-// продливший метку незадолго до ping, отнимал бы продление у штатного цикла, и
-// метка живого клиента истекала бы до следующего ping — она живёт всего на
-// десять секунд дольше его периода.
+// Первый pong после ping сервера продлевает метки вне срока продления,
+// что бы клиент ни слал между ping (ADR-0055). При умолчаниях метка живёт
+// дольше периода ping только на online_delta: незапрошенный pong, продливший
+// её незадолго до ping, не должен отнимать продление у штатного цикла.
 func TestServerPingRenewsPresenceAmidPongFlood(t *testing.T) {
 	presence := newCountingPresence()
 	h := newWSHarness(t, func(o *tuning) {
@@ -203,7 +200,7 @@ func TestServerPingRenewsPresenceAmidPongFlood(t *testing.T) {
 	pings := c.answerPings(t)
 	awaitSubscriptionTouch(t, presence)
 
-	// Незапрошенный pong — на каждом опросе. Срок продления (30 секунд) за тест
+	// Незапрошенный pong — на каждом опросе. Срок defaultPongRenewal за тест
 	// не истекает ни разу, и продлить метки может только ping сервера.
 	require.Eventuallyf(t, func() bool {
 		_ = c.send(opPong, []byte("сам"))
@@ -212,8 +209,9 @@ func TestServerPingRenewsPresenceAmidPongFlood(t *testing.T) {
 }
 
 // Незапрошенный pong продлевает метки снова, когда срок продления прошёл, и не
-// чаще: между продлениями — не меньше срока (ADR-0055). Срок сокращён швом
-// сервера, боевые тридцать секунд проверяет утверждение о константе.
+// чаще: между продлениями не меньше срока (ADR-0055). Срок сокращён швом
+// сервера (pongRenewal); значение defaultPongRenewal закрепляет
+// TestUnsolicitedPongRenewalIsThirtySeconds.
 func TestUnsolicitedPongRenewsPresenceOncePerRenewalPeriod(t *testing.T) {
 	const renewal = 100 * time.Millisecond
 	presence := newCountingPresence()
@@ -241,11 +239,11 @@ const (
 	msgPongMissing = "pong не пришёл к следующему ping: соединение обрывается"
 )
 
-// readerHold задерживает читателя на записи о конце чтения — до записи об
-// отсутствии pong или, если её нет, на срок hold. Сессия отменяется, когда
-// читатель вернулся, и задержка открывает окно, в котором горутина ping уже
-// видит закрытое соединение, а отмены сессии ещё нет. Без задержки это окно —
-// микросекунды, и гонка ловилась бы через раз.
+// readerHold задерживает читателя на записи о конце чтения: до записи об
+// отсутствии pong, а если её нет, на срок hold. Сессия отменяется, когда
+// читатель вернулся, и задержка растягивает окно, в котором горутина ping
+// уже видит закрытое соединение, а отмены сессии ещё нет. Без задержки это
+// окно длится микросекунды, и тест ловил бы дефект не на каждом прогоне.
 type readerHold struct {
 	slog.Handler
 	hold   time.Duration
@@ -283,12 +281,11 @@ func (h readerHold) WithGroup(name string) slog.Handler {
 	return h
 }
 
-// Клиент, закрывший соединение, пока ping сервера ждёт pong, — не мёртвый
-// клиент: ping обрывается закрытым соединением, а не сроком, и
-// записи «pong не пришёл» быть не должно. Раньше горутина ping отличала конец
-// сессии только по её отмене, а сессия отменяется, когда читатель вернулся, —
-// и обычное закрытие вкладки, пришедшееся на ожидание pong, давало warn о
-// мёртвом клиенте (под -race — в 17 случаях из 20).
+// Закрытие соединения клиентом, пока ping сервера ждёт pong, не оставляет
+// записи «pong не пришёл»: ping обрывается закрытым соединением
+// (net.ErrClosed), а не истёкшим сроком, и горутина ping не принимает такой
+// обрыв за молчащего клиента. Окно между закрытием и отменой сессии
+// растягивает readerHold.
 func TestPeerCloseDuringPingWaitIsNotMissingPong(t *testing.T) {
 	h := newWSHarness(t, func(o *tuning) {
 		o.PingInterval = 100 * time.Millisecond

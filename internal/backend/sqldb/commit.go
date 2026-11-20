@@ -18,10 +18,11 @@ import (
 var errNoCounter = errors.New("строки счётчика нет")
 
 // reserveStatement — приращение счётчика арендатора на размер партии.
-// max(last_sec, часы) — защита от перевода часов назад: секундная часть
-// замирает на предыдущем максимуме, монотонность держит счётчик (ADR-0002,
-// FR-32). COALESCE выбирает часы: NULL в аргументе означает «возьми свои», и
-// тогда время приходит от сервера СУБД, одного на весь кластер.
+// Наибольшее из last_sec и часов защищает от перевода часов назад (FR-32, см.
+// push.Store.Commit): секундная часть замирает на предыдущем максимуме,
+// монотонность держит счётчик (ADR-0002). COALESCE выбирает часы: NULL в
+// аргументе означает «возьми свои», и тогда время приходит от сервера СУБД,
+// одного на весь кластер.
 func (s *Store) reserveStatement() string {
 	return `UPDATE counters SET last_sec = ` + s.d.greatest + `(last_sec, COALESCE(?, ` + s.d.clock + `)),
 		counter = counter + ? WHERE tenant = ?`
@@ -31,8 +32,8 @@ func (s *Store) reserveStatement() string {
 // транзакцией. Строка счётчика заблокирована до фиксации, поэтому партия
 // соседнего процесса получает mid только после того, как эта стала видна
 // целиком: читатель не видит mid k без всех меньших. Отказ любого выражения
-// откатывает и записи, и счётчик; отказ самой фиксации — ErrUncertain: ответ
-// на COMMIT мог потеряться после того, как он прошёл.
+// откатывает и записи, и счётчик. Отказ самой фиксации — push.ErrUncertain:
+// ответ на COMMIT мог потеряться после того, как COMMIT прошёл.
 func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) ([]protocol.MessageID, error) {
 	if len(drafts) == 0 {
 		return nil, nil
@@ -120,7 +121,7 @@ func (s *Store) reserve(ctx context.Context, tx *sql.Tx, tenant string, n int) (
 		return 0, 0, fmt.Errorf("выдача mid арендатору %q: %w", tenant, err)
 	}
 	// Счётчик растёт на каждой партии, поэтому «ни одной затронутой строки»
-	// означает ровно одно: строки ещё нет.
+	// означает только одно: строки ещё нет.
 	switch affected, affErr := res.RowsAffected(); {
 	case affErr != nil:
 		return 0, 0, fmt.Errorf("выдача mid арендатору %q: %w", tenant, affErr)
@@ -137,8 +138,8 @@ func (s *Store) reserve(ctx context.Context, tx *sql.Tx, tenant string, n int) (
 
 // freshCounterStatement заводит строку счётчика на секунду вперёд: база,
 // очищенная в ту же секунду, что и последняя выдача, иначе выдала бы mid
-// меньше уже разосланных курсоров (FR-32). Счётчик — с нуля:
-// приращение партии выдаст ей значения с единицы.
+// меньше уже разосланных курсоров (FR-32, см. push.Store.Commit). Счётчик
+// начинается с нуля: приращение партии выдаст ей значения с единицы.
 func (s *Store) freshCounterStatement() string {
 	return `INSERT INTO counters (tenant, last_sec, counter) VALUES (?, COALESCE(?, ` + s.d.clock + `) + 1, 0)` +
 		s.d.ignore("tenant")

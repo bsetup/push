@@ -15,7 +15,7 @@ import (
 
 // Конверт переживает кодирование и разбор целиком: приёмник рассылает
 // сообщение своим соединениям, не заглядывая в хранилище, и потерянное здесь
-// поле там уже не восстановить (docs/architecture.md §7.2).
+// поле уже не восстановить (см. Core.Consume).
 func TestEnvelopeSurvivesRoundTrip(t *testing.T) {
 	want := push.Envelope{
 		Origin: "host-a-84213-9f2c7a1b",
@@ -66,8 +66,8 @@ func TestEnvelopeSurvivesRoundTrip(t *testing.T) {
 	)
 }
 
-// Конверт без получателей — тоже конверт: список получателей проверяет ядро, а
-// не кодек.
+// Конверт без получателей разбирается: список получателей проверяет ядро, и
+// кодек его не требует.
 func TestEnvelopeWithoutRecipientsSurvives(t *testing.T) {
 	want := push.Envelope{Origin: "host-a-1-a", Tenant: "portal-a", Message: &pb.OutgoingMessage{Body: "пусто"}}
 
@@ -78,8 +78,9 @@ func TestEnvelopeWithoutRecipientsSurvives(t *testing.T) {
 	assert.Equalf(t, "пусто", got.Message.GetBody(), "сообщение обязано пережить круг и без получателей")
 }
 
-// Неизвестное поле пропускается, а не валит разбор: формат конверта наш, и
-// расширять его придётся раньше, чем обновится последний инстанс кластера.
+// Неизвестное поле пропускается при разборе: формат конверта расширяется раньше,
+// чем обновится последний процесс кластера, и старый приёмник обязан пережить
+// новое поле (см. decodeEnvelope).
 func TestEnvelopeSkipsUnknownField(t *testing.T) {
 	raw := mustEncode(
 		t,
@@ -94,8 +95,8 @@ func TestEnvelopeSkipsUnknownField(t *testing.T) {
 	assert.Equalf(t, "тело", got.Message.GetBody(), "известные поля обязаны разобраться, несмотря на неизвестное")
 }
 
-// Обрезанный конверт — отказ, а не полуразобранный результат: рассылать
-// половину сообщения хуже, чем не рассылать вовсе.
+// Обрезанный конверт даёт отказ разбора: половина сообщения до соединений не
+// доходит.
 func TestEnvelopeRejectsTruncatedInput(t *testing.T) {
 	raw := mustEncode(t, push.Envelope{
 		Origin:  "host-a-1-a",
@@ -109,8 +110,8 @@ func TestEnvelopeRejectsTruncatedInput(t *testing.T) {
 	require.Errorf(t, err, "обрезанный конверт обязан давать отказ разбора")
 }
 
-// Получатель — фиксированные 33 байта: две части канала и признак наличия
-// публичной. Длина, отличная от неё, означает чужой или битый формат.
+// Получатель занимает 33 байта: две части канала по 16 байт и байт признака
+// публичной (refSize). Другая длина означает чужой или битый формат.
 func TestEnvelopeRejectsMalformedRecipient(t *testing.T) {
 	raw := protowire.AppendTag(nil, fieldRcpt, protowire.BytesType)
 	raw = protowire.AppendBytes(raw, make([]byte, 7))
@@ -120,7 +121,8 @@ func TestEnvelopeRejectsMalformedRecipient(t *testing.T) {
 	require.Errorf(t, err, "получатель длиной 7 байт вместо 33 обязан давать отказ разбора")
 }
 
-// Конверт без сообщения бесполезен: приёмник разослал бы соединениям пустоту.
+// Конверт без сообщения даёт отказ разбора: приёмник разослал бы соединениям
+// пустоту.
 func TestEnvelopeRejectsMissingMessage(t *testing.T) {
 	raw := protowire.AppendTag(nil, fieldOrigin, protowire.BytesType)
 	raw = protowire.AppendString(raw, "host-a-1-a")
@@ -130,9 +132,8 @@ func TestEnvelopeRejectsMissingMessage(t *testing.T) {
 	require.Errorf(t, err, "конверт без сообщения обязан давать отказ разбора")
 }
 
-// Тело, не являющееся корректным UTF-8, кодированию не поддаётся: поле body
-// схемы объявлено как string. Отказ обязан быть явным — иначе конверт ушёл бы
-// на шину обрезанным (NFR-13).
+// Тело с некорректным UTF-8 не кодируется: поле body схемы объявлено как
+// string. Отказ явный, иначе конверт ушёл бы на шину обрезанным (NFR-13).
 func TestEnvelopeRejectsInvalidUTF8Body(t *testing.T) {
 	env := push.Envelope{
 		Origin:  "host-a-1-a",

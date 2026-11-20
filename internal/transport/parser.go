@@ -5,18 +5,18 @@ import (
 	"net/http"
 )
 
-// Запрос, которого оригинал не получил бы вовсе: его отвергает разборщик HTTP
-// самого Node (llhttp) ещё до роутера, ответом «400 Bad Request» с
+// Запрос, которого оригинал не получил бы: его отвергает разборщик HTTP
+// самого Node (llhttp) до роутера, ответом «400 Bad Request» с
 // Connection: close, без тела, и рвёт соединение (_http_server.js,
 // badRequestResponse). net/http терпимее в двух местах, где это видно
 // клиенту: метод он принимает в любом регистре и любой, а в request-target
 // пропускает байты вне ASCII. Сверено с Node 22: строчный «get», «FOO»,
 // методы RTSP и любой байт вне 0x21–0x7E в request-target — 400.
 
-// Значения метки reason у счётчика отказов разборщика — ряда
-// bsetup_push_request_unparsable_total{reason} (docs/deployment.md §8.1).
-// Строки повторяют константы internal/stats, совпадение держит тест проводки
-// в internal/app — как у меток транспорта.
+// Значения метки reason ряда bsetup_push_request_unparsable_total{reason}
+// (docs/deployment.md §8.1). Строки повторяют константы internal/stats,
+// совпадение держит TestMetricLabelValuesAgreeAcrossPackages в internal/app,
+// как у меток транспорта.
 const (
 	UnparsableMethod  = "method"
 	UnparsableTarget  = "target"
@@ -74,8 +74,8 @@ func (s *Server) refuseUnparsable(w http.ResponseWriter, r *http.Request, reason
 		slog.String("client", clientText(clientAddr(r, s.trusted))))
 
 	if reason == UnparsableConnect {
-		// Перехват не удаётся только там, где соединения нет вовсе (HTTP/2,
-		// рекордер тестов): тогда остаётся ближайшее — 400 с закрытием.
+		// Перехват не удаётся только там, где нет соединения (HTTP/2,
+		// рекордер тестов): тогда остаётся ближайшее, 400 с закрытием.
 		if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
 			// Закрытие и есть ответ; его отказ — уже закрытый клиентом сокет.
 			_ = conn.Close()

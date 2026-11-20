@@ -14,7 +14,7 @@ import (
 )
 
 // Метка ставится по всем каналам соединения, а не только по первому: у
-// оригинала channelStats отвечал «никто не онлайн» для второго и последующих
+// оригинала channelStats отвечает «никто не онлайн» для второго и последующих
 // каналов той же подписки (ADR-0009, FR-39).
 func testTouchEveryChannel(t *testing.T, newPresence Factory) {
 	p := newPresence(t, newClock().options())
@@ -44,12 +44,11 @@ func testTouchBothParts(t *testing.T, newPresence Factory) {
 		"отметка канала с псевдонимом обязана помечать обе его части")
 }
 
-// Элементы подписки, совпадающие одной частью, — одна метка, отмечаемая
-// дважды одним вызовом: P:U1/P:U2 (общий приватный), P:U/P (пара и её же
-// приватная часть), Pa:U/Pb:U (общий публичный). Ядро убирает только
-// одинаковые элементы целиком, и драйвер обязан отметить такой список, а не
-// отказать: PostgreSQL отвергает INSERT … ON CONFLICT DO UPDATE, затрагивающий
-// одну строку дважды.
+// Элементы подписки с общей частью дают одну метку, отмечаемую дважды одним
+// вызовом: P:U1/P:U2 (общий приватный), P:U/P (пара и её же приватная часть),
+// Pa:U/Pb:U (общий публичный). Ядро убирает только одинаковые элементы целиком,
+// и драйвер обязан отметить такой список, а не отказать: PostgreSQL отвергает
+// INSERT … ON CONFLICT DO UPDATE, затрагивающий одну строку дважды.
 func testTouchOverlappingElements(t *testing.T, newPresence Factory) {
 	const chanPub2 = "dd000000000000000000000000000004"
 	for _, tt := range []struct {
@@ -144,11 +143,12 @@ func testOnlineWithoutChannels(t *testing.T, newPresence Factory) {
 	assert.Emptyf(t, got, "на пустой запрос отвечают пустым списком, а не догадкой")
 }
 
-// Список каналов наибольшей допустимой длины — потолок max_channels_per_request,
-// каждый канал с обеими частями — отмечается и читается одним вызовом. Ядро
-// отдаёт драйверу CHANNEL_ID подписки целиком, а SQL-драйвер строит из него
-// один запрос с плейсхолдером на каждое значение метки: у SQLite их не больше
-// 32 766, у MySQL и PostgreSQL — 65 535 (ADR-0037).
+// Список каналов наибольшей допустимой длины (config.MaxChannelsPerListCeiling,
+// потолок limits.max_channels_per_request), каждый канал с обеими частями,
+// отмечается и читается одним вызовом. Ядро отдаёт драйверу CHANNEL_ID
+// подписки целиком, а SQL-драйвер строит из него один запрос с плейсхолдером
+// на каждое значение метки: у SQLite их не больше 32 766, у MySQL и
+// PostgreSQL — 65 535 (ADR-0037).
 func testListAtCeiling(t *testing.T, newPresence Factory) {
 	p := newPresence(t, newClock().options())
 	refs := make([]channel.Ref, config.MaxChannelsPerListCeiling)

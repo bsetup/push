@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// nginxBlocks — блоки ```nginx раздела 5 deployment.md по первой строке.
+// nginxBlocks — блоки ```nginx docs/deployment.md §5 по первой строке.
 func nginxBlocks(t *testing.T) map[string]string {
 	t.Helper()
 	blocks := nginxBlocksBetween(t, "## 5. Интеграция с nginx", "## 6. Интеграция с PHP-модулем pull")
@@ -57,12 +57,13 @@ var (
 	bodySizeRe  = regexp.MustCompile(`client_max_body_size\s+(\d+)([kKmMgG]?);`)
 )
 
-// Правила конфига nginx §5 держит сценарий test/nginx/run.sh в Docker; здесь —
+// Правила конфига nginx §5 держит сценарий test/nginx/run.sh в Docker; здесь
 // их быстрая сверка без контейнера, чтобы правка документа не ждала CI.
-// Каждый проксирующий location выставляет X-Forwarded-For, prefix-location
-// передаёт путь в proxy_pass — nginx отдаёт серверу нормализованный путь
-// (ADR-0033), а client_max_body_size на pub и rest больше max_payload в 1 МиБ —
-// лишнее отвергает сервер, а не nginx.
+// Каждый проксирующий location выставляет X-Forwarded-For; prefix-location
+// передаёт путь в proxy_pass, потому что nginx отдаёт серверу нормализованный
+// путь (ADR-0033); client_max_body_size на pub и rest больше умолчания
+// limits.max_payload (defaultMaxPayload), чтобы лишнее отвергал сервер, а не
+// nginx.
 func TestDeploymentNginxBlocksKeepTheTrustBoundary(t *testing.T) {
 	const internal = "# внутренний server-блок: только сеть web-узлов портала, наружу не публикуется"
 	blocks := nginxBlocks(t)
@@ -116,8 +117,9 @@ var (
 	serverRe   = regexp.MustCompile(`(?m)^\s*server\s+(\S+?)(?:\s+[^;]*)?;`)
 )
 
-// Upstream'ы nginx §5 — по одному серверу, и это ровно слушатели conffile
-// пакета: подписка — его sub, публикация и /bitrix/rest/ — его pub и rest.
+// Upstream'ы nginx §5 — по одному серверу, и они совпадают со слушателями
+// conffile пакета: подписка — его sub, публикация и /bitrix/rest/ — его pub и
+// rest.
 // Типовая установка (NFR-34) — пакет и nginx по §5 без правки ни того, ни
 // другого; восемь портов bitrix-env — фрагмент conf.d и конфиг nginx самой
 // роли (раздел 7).

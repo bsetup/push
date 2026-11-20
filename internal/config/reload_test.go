@@ -35,8 +35,8 @@ func TestReloadAppliesOnlyTenants(t *testing.T) {
 	assert.Equalf(t, running.Server, next.Server, "[server] — работающего процесса, а не свежего набора")
 }
 
-// Разделы, изменённые вне арендаторов, перечисляются — изменённые и файлом, и
-// переменной окружения. Арендаторы и шаблон tenants.include сюда не входят:
+// RestartRequired перечисляет разделы, изменённые вне арендаторов, файлом и
+// переменной окружения. Арендаторы и шаблон tenants.include не входят:
 // арендаторов перечитывание применяет, а шаблон говорит лишь, откуда они.
 func TestRestartRequiredNamesChangedSections(t *testing.T) {
 	running := loaded(t, "config.toml", tenantsMain, "tenants.d/a.toml", portal("a"))
@@ -72,10 +72,11 @@ func TestReloadedTenantsInheritRunningLimits(t *testing.T) {
 	assert.Equalf(t, 5, limits.MaxMessagesPerRequest, "собственный ключ арендатора остаётся его")
 }
 
-// Свежий набор поднял общий срок истории, и арендатор с собственным сроком
-// между прежним и новым в нём корректен. Работающий процесс держит историю
-// прежний срок, и такой арендатор ему не годится: больший срок не
-// действовал бы у докачки (FR-29). Отказ называет арендатора.
+// Свежий набор поднимает общий limits.message_ttl с умолчания до 48h, и
+// арендатор с собственным сроком 36h в нём корректен. Работающий процесс
+// держит историю по действующему общему сроку, и такой арендатор ему не
+// годится: больший срок не действовал бы у докачки (FR-29). Отказ называет
+// арендатора и действующий общий срок.
 func TestReloadRefusesTenantsInvalidAgainstRunningSettings(t *testing.T) {
 	running := loaded(t, "config.toml", tenantsMain, "tenants.d/a.toml", portal("a"))
 	fresh := loaded(t, "config.toml", tenantsMain+"[limits]\nmessage_ttl = \"48h\"\n",
@@ -109,7 +110,7 @@ func TestReloadRereadsKeyFile(t *testing.T) {
 
 // Источник арендаторов меняется только перезапуском: при tenants.source =
 // "sql" файлы tenants.d не читаются, и их арендаторы, применённые
-// перечитыванием, пропали бы у процесса, который таблицу не читает вовсе.
+// перечитыванием, пропали бы у процесса, который таблицу не читает.
 func TestReloadRefusesChangedTenantSource(t *testing.T) {
 	running := loaded(t, "config.toml", tenantsMain, "tenants.d/a.toml", portal("a"))
 	fresh := loaded(t, "config.toml", tenantsMain+"source = \"both\"\ndsn = \"/tmp/t.db\"\n",

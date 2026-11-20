@@ -39,7 +39,7 @@ func fakeELF(arch string) []byte {
 	return slices.Concat(header, []byte("метка теста раскладки\n"))
 }
 
-// stageArgs раскладывает дерево пакета скриптом сборки с заданным бинарём и
+// stageWith раскладывает дерево пакета скриптом сборки с заданным бинарём и
 // возвращает каталог дерева, вывод и ошибку. Ни dpkg, ни Docker, ни сеть не
 // нужны: dpkg-deb вызывается отдельной подкомандой скрипта.
 func stageWith(t *testing.T, dist, arch string, binary []byte, extraEnv ...string) (string, string, error) {

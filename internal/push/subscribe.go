@@ -33,7 +33,7 @@ type SubscribeRequest struct {
 // отдаёт накопленное и закрывается, WebSocket отправляет его и продолжает
 // слушать (docs/compatibility.md §1.5). Соединение регистрируется до чтения
 // истории (I2, ADR-0039), поэтому живой поток может принести то, что уже есть
-// в докачке, — такие копии транспорт отбрасывает по Seen.
+// в докачке: такие копии транспорт отбрасывает по Seen.
 type Subscription struct {
 	Backlog []*pb.OutgoingMessage
 	Conn    *hub.Conn
@@ -77,8 +77,8 @@ func (c *Core) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscripti
 	if req.Cursor != nil {
 		if err := c.settle(ctx, req.Tenant.ID); err != nil {
 			// Клиент ушёл или процесс останавливается — тем же кодом 4011,
-			// что у чтения истории, которое стояло бы следом: это не отказ
-			// сервера, и транспорт пишет его на debug.
+			// что у чтения истории, которое стояло бы следом: это не сбой, и
+			// транспорт пишет его на debug.
 			return nil, fmt.Errorf("%w: подписка с курсором %s не дождалась партии публикаций: %v",
 				ErrLastMessages, *req.Cursor, err)
 		}
@@ -162,7 +162,7 @@ func uniqueRefs(refs []channel.Ref) []channel.Ref {
 
 // LastID — последний идентификатор каналов подписки: значение заголовка
 // Last-Message-Id, которое long-polling отдаёт по таймауту запроса без курсора
-// (FR-13). Пустая история даёт нулевой идентификатор, а не отказ, — заголовок в
+// (FR-13). Пустая история даёт нулевой идентификатор, а не отказ: заголовок в
 // этом случае уходит пустой строкой.
 //
 // Метод существует ради транспорта: ссылки на Store у него нет и быть не должно
@@ -170,12 +170,10 @@ func uniqueRefs(refs []channel.Ref) []channel.Ref {
 // докачки (docs/compatibility.md §5.2).
 //
 // Прочитанный mid станет курсором клиента, поэтому LastID, как и докачка
-// (catchUp), дожидается партии, которую конвейер исполняет к концу чтения:
-// партия видна в истории раньше, чем разослана, и без ожидания курсор ушёл бы
-// за её сообщения, ещё не дошедшие до соединения (поправка ADR-0039).
-// К возврату всё, что чтение могло увидеть, разослано, и соединение, стоящее в
-// реестре, нашло его в своей очереди — отдать его раньше курсора дело
-// транспорта.
+// (catchUp), дожидается партии, которую конвейер исполняет к концу чтения
+// (см. settle, поправка ADR-0039). К возврату всё, что чтение могло увидеть,
+// разослано, и соединение, стоящее в реестре, нашло его в своей очереди;
+// отдать его раньше курсора — дело транспорта.
 //
 // Не дождавшись партии (срок или уход клиента), LastID отказывает, но
 // прочитанный mid возвращает вместе с отказом: на остановке процесса
@@ -205,8 +203,9 @@ func (c *Core) Unsubscribe(conn *hub.Conn) {
 	c.hub.Remove(conn)
 }
 
-// Touch продлевает метки присутствия соединения по всем его каналам —
-// вызывается на каждый входящий pong (FR-39, ADR-0009).
+// Touch продлевает метки присутствия соединения по всем его каналам (FR-39,
+// ADR-0009). Зовёт его транспорт по pong; какой pong продлевает метки,
+// решает он (ADR-0055).
 func (c *Core) Touch(ctx context.Context, conn *hub.Conn) error {
 	if conn == nil {
 		return nil
@@ -214,7 +213,7 @@ func (c *Core) Touch(ctx context.Context, conn *hub.Conn) error {
 	return c.touchRefs(ctx, conn.Tenant(), conn.Refs())
 }
 
-// touchRefs — единственное место, где ядро зовёт метки присутствия: оба пути,
+// touchRefs — единственное место, где ядро зовёт Presence.Touch: оба пути,
 // подписка и pong, обязаны считать отказ одинаково (NFR-13).
 func (c *Core) touchRefs(ctx context.Context, tenantID string, refs []channel.Ref) error {
 	err := c.presence.Touch(ctx, tenantID, refs)
@@ -229,8 +228,7 @@ func (c *Core) touchRefs(ctx context.Context, tenantID string, refs []channel.Re
 // (docs/architecture.md §9).
 func (c *Core) touchOrLog(ctx context.Context, tenantID string, refs []channel.Ref) {
 	if err := c.touchRefs(ctx, tenantID, refs); err != nil {
-		// Недоступный Presence отказывает на каждую подписку: журнал получает
-		// одну запись на окно, метрика отказов драйвера — каждую.
+		// Недоступный Presence отказывает на каждую подписку (logrepeat).
 		c.repeats.Log(ctx, c.log, slog.LevelError, "presence-touch/"+tenantID, "метки присутствия не обновлены",
 			slog.String("tenant", tenantID), slog.Int("channels", len(refs)), slog.Any("error", err))
 	}

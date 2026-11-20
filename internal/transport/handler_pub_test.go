@@ -26,9 +26,8 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// publishTarget — путь публикации. Подписи приватного канала здесь нет
-// намеренно: маршрут доверенный, и verifySignature на нём false
-// (docs/compatibility.md §3.5).
+// publishTarget — путь публикации. Подписи приватного канала в нём нет: маршрут
+// доверенный, и verifySignature на нём false (docs/compatibility.md §3.5).
 func publishTarget(hexChannel string, query ...string) string {
 	return strings.Join(append([]string{"/bitrix/pub/?CHANNEL_ID=" + hexChannel}, query...), "&")
 }
@@ -86,10 +85,10 @@ func TestPublishDeliversBodyToSubscriber(t *testing.T) {
 		"тело доходит до подписчика тем же, каким пришло")
 }
 
-// Канал с публичной частью даёт двух получателей, а не одного: приватного и
-// публичного (docs/compatibility.md §3.1). Подписчик здесь объявил ту же
-// публичную часть при другой приватной — дойти до него сообщение может только
-// публичным получателем.
+// Пара private:public даёт двух получателей, приватного и публичного
+// (docs/compatibility.md §3.1). Подписчик объявил ту же публичную часть при
+// другой приватной, поэтому сообщение доходит до него только публичным
+// получателем.
 func TestPublishAddsPublicReceiverOfChannelPair(t *testing.T) {
 	h := newFullHarness(t)
 	done := h.subscriberRaw(t, channelPair(t, chanOther, chanPublic))
@@ -112,10 +111,11 @@ func (h *harness) catchUp(t *testing.T, hexChannel string, cursor protocol.Messa
 	return bodies(frames(t, resp))
 }
 
-// Заголовок message-expiry задаёт TTL сообщения в секундах (FR-29,
-// docs/compatibility.md §2.2). Без него expiry равен нулю: сообщение получает
-// mid и уходит живым подписчикам, но в хранилище не попадает и по курсору не
-// докачивается (FR-28).
+// Заголовок message-expiry задаёт срок жизни сообщения в секундах
+// (docs/compatibility.md §2.2). Без заголовка, с неразбираемым значением и со
+// значением не больше нуля expiry равен нулю: сообщение получает mid и уходит
+// живым подписчикам, но в хранилище не попадает и по курсору не докачивается
+// (FR-28).
 func TestPublishReadsMessageExpiryHeader(t *testing.T) {
 	tests := map[string]struct {
 		header string
@@ -136,10 +136,9 @@ func TestPublishReadsMessageExpiryHeader(t *testing.T) {
 			if tt.header != "" {
 				r.Header.Set("Message-Expiry", tt.header)
 			}
-			require.NoError(t, h.do(r).Body.Close())
 			// Обработчик возвращается, когда группа исполнена (ADR-0039):
-			// «сообщение не сохранено» здесь не может значить «ещё не
-			// сохранено».
+			// «сообщение не сохранено» ниже не может значить «ещё не сохранено».
+			require.NoError(t, h.do(r).Body.Close())
 
 			assert.Equalf(t, tt.want, h.catchUp(t, chanPrivate, anchor),
 				"докачка обязана показывать ровно то, что попало в хранилище")
@@ -164,10 +163,9 @@ func TestPublishKeepsBodyUnescaped(t *testing.T) {
 	assert.Equalf(t, raw, got[0].Text, "поле text не экранируется ни при публикации, ни при отдаче")
 }
 
-// Тело, не разбираемое как JSON, публикуется всё равно — это поведение самого
-// протокола, а не дефект сервера (FR-23, docs/compatibility.md §6.3).
-// Предупреждение пишется здесь, на приёме, а не только при отдаче подписчику:
-// иначе публикация без единого живого подписчика не оставила бы следа вовсе.
+// Тело, не разбираемое как JSON, публикуется как есть (FR-23,
+// docs/compatibility.md §6.3), а предупреждение пишется на приёме: публикация
+// без живого подписчика иначе не оставила бы следа (warnNotJSON).
 func TestPublishWarnsOnNonJSONBody(t *testing.T) {
 	h := newFullHarness(t)
 	anchor := h.publish(t, chanPrivate, `{"n":0}`, 60)
@@ -183,8 +181,8 @@ func TestPublishWarnsOnNonJSONBody(t *testing.T) {
 		"предупреждение не отменяет публикации: сообщение доставляется как есть")
 }
 
-// Отправителя проставляет сервер, и на доверенном маршруте это BACKEND
-// (FR-08, FR-12): значение из запроса не читается вовсе.
+// На доверенном маршруте отправитель сообщения — BACKEND, его проставляет
+// сервер (FR-08, FR-12).
 func TestPublishStampsBackendSender(t *testing.T) {
 	h := newFullHarness(t)
 	anchor := h.publish(t, chanPrivate, `{"n":0}`, 60)
@@ -244,11 +242,10 @@ func TestPublishDeliversToEveryChannelOfList(t *testing.T) {
 	assert.Equalf(t, []string{`{"n":1}`}, bodies(frames(t, <-second)), "второй канал списка обязан получить сообщение")
 }
 
-// Издатель уходит сразу за ответом: PHP ставит таймаут чтения в одну секунду и
-// сам ответ не разбирает (ADR-0004), а net/http на закрытие клиента отменяет
-// контекст запроса. Публикация обязана это пережить — она начинается уже после
-// ответа, и отменённое здесь сообщение не увидел бы никто, а издатель узнал бы
-// об этом никак.
+// Публикация переживает отмену контекста запроса: издатель уходит сразу за
+// ответом (ADR-0004), net/http отменяет контекст, а исполнение не зависит от
+// ожидающего (publish, Core.execute, ADR-0039). Отменённое сообщение не
+// увидел бы никто, и издатель не узнал бы об этом.
 func TestPublishSurvivesCancelledRequestContext(t *testing.T) {
 	h := newFullHarness(t)
 	anchor := h.publish(t, chanPrivate, `{"n":0}`, 60)
@@ -266,10 +263,10 @@ func TestPublishSurvivesCancelledRequestContext(t *testing.T) {
 		"публикация не должна отменяться вместе с запросом, ответ на который уже отдан")
 }
 
-// Маршрут публикации доверенный, и подпись приватного канала на нём не
-// проверяется, даже если прислана и не сходится (docs/compatibility.md §3.5).
-// Подпись пары private:public проверяется всё равно — это единственная проверка
-// подписи на доверенном маршруте, и пропустить её нельзя (FR-06).
+// На доверенном /pub/ подпись одиночного приватного канала не проверяется, даже
+// присланная и неверная (docs/compatibility.md §3.5). Подпись пары
+// private:public проверяется всегда: это единственная проверка подписи канала
+// на этом маршруте (FR-06).
 func TestPublishVerifiesOnlyChannelPairSignature(t *testing.T) {
 	tests := map[string]struct {
 		channelID string
@@ -298,10 +295,9 @@ func TestPublishVerifiesOnlyChannelPairSignature(t *testing.T) {
 	}
 }
 
-// Пустое тело — тихий выход оригинала: ответ 200 уже ушёл, а публиковать
-// нечего (docs/compatibility.md §1.4). Совсем молча выходить нельзя: пустая
-// публикация означает поломку на стороне портала, и единственный её след —
-// запись в логе (NFR-13).
+// На пустом теле ответ 200 уходит и публиковать нечего, как у оригинала
+// (docs/compatibility.md §1.4), но запись в журнале остаётся: пустая публикация
+// означает поломку на стороне портала (NFR-13).
 func TestPublishWithEmptyBodyPublishesNothing(t *testing.T) {
 	h := newFullHarness(t)
 	done := h.subscriber(t, chanPrivate)
@@ -316,9 +312,9 @@ func TestPublishWithEmptyBodyPublishesNothing(t *testing.T) {
 	assert.Emptyf(t, bodies(frames(t, <-done)), "из пустого тела сообщение не рождается")
 }
 
-// Неразобранный CHANNEL_ID клиенту уже не сообщить — ответ 200 ушёл раньше
-// разбора (ADR-0004). Единственный след отказа — запись в логе, и она обязана
-// быть: у оригинала такой запрос заканчивается вовсе ничем (NFR-13).
+// Неразобранный CHANNEL_ID: ответ 200 ушёл до разбора (ADR-0004), и отказ
+// остаётся записью в журнале (publicationRefused, NFR-13). У оригинала такой
+// запрос следа не оставляет.
 func TestPublishWithWrongChannelIDLogsFailure(t *testing.T) {
 	h := newFullHarness(t)
 	done := h.subscriber(t, chanPrivate)
@@ -336,9 +332,9 @@ func TestPublishWithWrongChannelIDLogsFailure(t *testing.T) {
 }
 
 // Тело без объявленной длины (Transfer-Encoding: chunked) проверкой
-// Content-Length не ловится — его отсекает http.MaxBytesReader уже при чтении,
-// и эта ошибка обязана становиться тем же 413 (FR-20). Проверяется сквозь
-// обработчик, читающий тело, а не прямым вызовом отображения.
+// Content-Length не ловится: его отсекает http.MaxBytesReader при чтении, и
+// ошибка становится тем же 413 (FR-20). Проверка идёт сквозь обработчик,
+// читающий тело; само отображение — TestFailMapsMaxBytesErrorTo413.
 func TestPublishRejectsOversizedChunkedBody(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) { o.Limits.MaxPayload = 64 })
 	done := h.subscriber(t, chanPrivate)
@@ -393,10 +389,8 @@ func (s *gatedStore) Commit(ctx context.Context, tenant string, drafts []push.Dr
 	return ids, err
 }
 
-// Ответ публикации не ждёт хранилища (ADR-0004): 200 уходит раньше, чем
-// фиксация состоялась. Хранилище здесь держит фиксацию, поэтому «раньше» —
-// это утверждение о порядке, а не о скорости: пока фиксация не отпущена, ни
-// mid, ни записи нет.
+// Ответ публикации не ждёт хранилища (ADR-0004): 200 уходит, пока хранилище
+// держит фиксацию, и к этому моменту ни mid, ни записи нет.
 func TestPublishAnswersBeforeStoreCommit(t *testing.T) {
 	var store *gatedStore
 	h := newFullHarness(t, func(o *tuning) {
@@ -430,9 +424,9 @@ func TestPublishAnswersBeforeStoreCommit(t *testing.T) {
 
 // --- бинарная публикация (FR-21) ---
 
-// binaryPublishTarget — путь бинарной публикации. CHANNEL_ID здесь стоит
-// намеренно: получатели в этом режиме приходят полем сообщения, и query не
-// должен на них влиять вовсе (docs/compatibility.md §1.4).
+// binaryPublishTarget — путь бинарной публикации. CHANNEL_ID в нём нет:
+// получатели в этом режиме приходят полем сообщения (docs/compatibility.md
+// §1.4).
 func binaryPublishTarget() string {
 	return "/bitrix/pub/?binaryMode=true&hostname=portal.example"
 }
@@ -462,9 +456,9 @@ func TestBinaryPublishProcessesEveryRequestOfBatch(t *testing.T) {
 		"каждое сообщение каждого Request батча обязано дойти до получателя (ADR-0032)")
 }
 
-// Тело — ровно одно сообщение RequestBatch, записанное как есть, без
-// length-префикса (FR-21, docs/compatibility.md §7.1). Отрицательная строка без
-// положительной ничего не доказывала бы: 4013 отдаётся и на пустой батч.
+// Тело — одно сообщение RequestBatch, записанное как есть, без length-префикса
+// (FR-21, docs/compatibility.md §7.1). Отрицательная строка без положительной
+// ничего не доказывала бы: 4013 отдаётся и на пустой батч.
 func TestBinaryPublishExpectsNoLengthPrefix(t *testing.T) {
 	batch := incomingBatch(outgoing(`{"n":1}`, 3600, privateReceiver(t, chanPrivate)))
 	raw, err := protocol.EncodeFrame(batch)
@@ -500,8 +494,8 @@ func TestBinaryPublishExpectsNoLengthPrefix(t *testing.T) {
 	}
 }
 
-// Режим выбирает только query: тот же Content-Type без binaryMode=true
-// обрабатывается легаси-текстом, потому что PHP заголовок не выставляет вовсе
+// Режим выбирает только query: Content-Type: application/octet-stream без
+// binaryMode=true обрабатывается как легаси-текст, PHP заголовок не выставляет
 // (FR-21, docs/compatibility.md §2.1).
 func TestContentTypeDoesNotSelectBinaryMode(t *testing.T) {
 	for _, query := range []string{"", "binaryMode=True", "binaryMode=1", "binaryMode=false"} {
@@ -562,8 +556,8 @@ func TestBinaryPublishAcknowledgesReceiptAsText(t *testing.T) {
 	assert.Emptyf(t, body(t, resp), "тело подтверждения пустое")
 }
 
-// Команда с ответом отвечает кадром ResponseBatch в application/octet-stream —
-// именно это разбирает PHP-модуль, опрашивая присутствие каналов
+// Команда с ответом отвечает кадром ResponseBatch в application/octet-stream:
+// его разбирает PHP-модуль, опрашивая присутствие каналов
 // (docs/compatibility.md §1.4).
 func TestBinaryPublishAnswersChannelStats(t *testing.T) {
 	h := newFullHarness(t)
@@ -584,8 +578,8 @@ func TestBinaryPublishAnswersChannelStats(t *testing.T) {
 
 // Команды serverStats нет и у доверенного источника (ADR-0064): бинарный батч
 // с ней на /pub/ получает 400 и «4014: Request command is not allowed.», как
-// registration, а отказ, как и любой отказ публикации портала, оставляет запись
-// warn и считается (NFR-13).
+// registration. Отказ оставляет запись warn и считается (publicationRefused,
+// NFR-13).
 func TestBinaryServerStatsIsRefusedToTrustedSource(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))
@@ -663,12 +657,13 @@ func repeatedReceivers(t *testing.T, count int) []*pb.Receiver {
 	return out
 }
 
-// Хит PHP-модуля — один POST с одним Request, в котором событие порезано на
-// сообщения по max_channels получателей (protobuftransport.php:243-313). Хит
-// [100+50] — одно событие на сто пятьдесят пользователей, [60+60] — два события
-// по шестьдесят: оба принимаются и доходят до получателей обоих сообщений.
-// Лимит каналов, посчитанный суммой по батчу, давал бы такому хиту 4018,
-// которого PHP не читает.
+// Хит PHP-модуля — один POST с одним Request, где событие порезано на
+// сообщения по limit_max_channels_per_request получателей (pull 26.100,
+// lib/protobuftransport.php:243-313). Хит [100+50] — одно событие на сто
+// пятьдесят получателей, [60+60] — два события по шестьдесят: оба принимаются,
+// и сообщения доходят до своих получателей. Предел каналов считается по списку
+// одного сообщения (ADR-0032), иначе такой хит получил бы 4018, которого PHP не
+// читает.
 func TestBinaryPublishOfPHPHitWithManyReceiversIsDelivered(t *testing.T) {
 	for name, split := range map[string][]int{"[100+50]": {100, 50}, "[60+60]": {60, 60}} {
 		t.Run(name, func(t *testing.T) {
@@ -701,9 +696,8 @@ func TestBinaryPublishOfPHPHitWithManyReceiversIsDelivered(t *testing.T) {
 	}
 }
 
-// Публикация переживает уход издателя: PHP не разбирает ответ и закрывает
-// соединение, а net/http на это отменяет контекст запроса — на нём сообщение
-// терялось бы в выдаче mid (ADR-0004).
+// Бинарная публикация переживает уход издателя: net/http отменяет контекст
+// запроса, а исполнение от него не зависит (ADR-0004, ADR-0039).
 func TestBinaryPublishSurvivesCancelledRequestContext(t *testing.T) {
 	h := newFullHarness(t)
 	cursor := h.publish(t, chanPrivate, `{"n":0}`, 3600)
@@ -732,9 +726,10 @@ func (s *brokenStore) Commit(context.Context, string, []push.Draft) ([]protocol.
 	return nil, errors.New("хранилище недоступно")
 }
 
-// После подтверждения приёма второй статус в ответ уже не вписать: отказ
-// исполнения виден только в логе (ADR-0004, NFR-13). Статус остаётся 200 в
-// любом случае — доказывает утверждение о теле.
+// После подтверждения приёма второй статус в ответ не вписать, и отказ
+// исполнения остаётся записью в журнале (ADR-0004, NFR-13). Статус 200 один при
+// любом исходе, поэтому отсутствие дописанного отказа видно только по пустому
+// телу.
 func TestBinaryPublishHidesExecutionFailureAfterReceipt(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) {
 		o.Store = &brokenStore{Store: memory.NewStore(memory.StoreOptions{})}
@@ -752,10 +747,9 @@ func TestBinaryPublishHidesExecutionFailureAfterReceipt(t *testing.T) {
 	}, wsWait, time.Millisecond, "отказ исполнения обязан быть виден в логе, лог: %v", h.logs.all())
 }
 
-// Отказ исполнения ядро записывает само — одной записью на окно по
-// арендатору; обработчик к ней ничего уровнем error не добавляет: иначе каждая
-// публикация при недоступном хранилище давала бы две записи об одном и том же
-// и прореживание в ядре ничего бы не стоило.
+// Отказ исполнения ядро записывает само, одной записью на окно по арендатору
+// (logrepeat); обработчик не добавляет к ней записей выше debug: две записи о
+// той же потере обесценили бы прореживание в ядре.
 func TestPublishExecutionFailureIsNotLoggedTwice(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) {
 		o.Store = &brokenStore{Store: memory.NewStore(memory.StoreOptions{})}
@@ -781,12 +775,9 @@ func TestPublishExecutionFailureIsNotLoggedTwice(t *testing.T) {
 		"отказ исполнения — не отказ публикации по коду: его пишет ядро, лог: %v", h.logs.all())
 }
 
-// Издатель уходит сразу за ответом — PHP не ждёт ничего, кроме 200 (ADR-0004),
-// и net/http на этом отменяет контекст запроса. Публикация от этого не
-// отказывает: её ожидание идёт на контексте, отвязанном от отмены, и в журнале
-// нет ни отказа, ни повода о нём писать. Запрос здесь приходит уже с
-// отменённым контекстом — так уход издателя случается раньше ожидания
-// наверняка.
+// Запрос приходит с уже отменённым контекстом: издатель ушёл до ожидания
+// публикации (ADR-0004). Приём подтверждается, публикация исполняется, и записи
+// об отказе в журнале нет.
 func TestPublisherLeavingRightAfterAckDoesNotFailPublication(t *testing.T) {
 	h := newFullHarness(t)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -803,10 +794,10 @@ func TestPublisherLeavingRightAfterAckDoesNotFailPublication(t *testing.T) {
 		"уход издателя — не отказ публикации, лог: %v", h.logs.all())
 }
 
-// Разбор заголовка повторяет parseInt(value, 10) оригинала, а не строгий
-// strconv: значение обрывается на первом нецифровом символе, а не отвергается
-// целиком. Отличие наблюдаемо только на мусорном заголовке — PHP шлёт
-// (int)$expiry, — но воспроизводится, а не «чинится» (docs/compatibility.md §2.2).
+// Разбор заголовка повторяет parseInt(value, 10) оригинала (routing.js:115):
+// значение обрывается на первом нецифровом символе, а не отвергается, как у
+// strconv. Отличие видно только на мусорном заголовке (PHP шлёт (int)$expiry) и
+// воспроизводится (docs/compatibility.md §2.2).
 func TestParseExpiryFollowsParseIntSemantics(t *testing.T) {
 	cases := map[string]uint32{
 		"3600":              3600,
@@ -844,10 +835,9 @@ func TestParseExpiryFollowsParseIntSemantics(t *testing.T) {
 	}
 }
 
-// Подтверждение приёма уходит раньше, чем публикация вообще началась
-// (ADR-0004). Нужен настоящий слушатель: рекордер не буферизует ответ и не
-// выбирает кодирование тела, поэтому ни отсутствие явной отправки, ни переход
-// на chunked на нём не видны.
+// Подтверждение приёма уходит до начала публикации (ADR-0004). Нужен
+// настоящий слушатель: рекордер не буферизует ответ и не выбирает кодирование
+// тела, и на нём не видны ни отсутствие явной отправки, ни переход на chunked.
 func TestBinaryPublishAnswersBeforeStoreCommit(t *testing.T) {
 	var store *gatedStore
 	h := newFullHarness(t, func(o *tuning) {
@@ -920,12 +910,12 @@ func TestMixedBatchAnswersFrameAfterExecution(t *testing.T) {
 		"публикующая часть смешанного батча обязана состояться")
 }
 
-// Тело текстовой публикации, не являющееся UTF-8, становится строкой так же,
-// как у оригинала: requestBody.toString() (routing.js:123) заменяет каждую
-// максимальную неполную последовательность на U+FFFD (алгоритм WHATWG).
-// Векторы сняты с Node: Buffer.from(hex, "hex").toString(). Иначе такое тело
-// было «ядовитым»: memory отдавал его как есть, а sqlite и redis не могли его
-// записать — protobuf не кодирует строку не в UTF-8.
+// Тело текстовой публикации не в UTF-8 становится строкой, как у оригинала:
+// requestBody.toString() (routing.js:123) заменяет каждую максимальную
+// неполную последовательность на U+FFFD (алгоритм WHATWG). Векторы сняты с
+// Node: Buffer.from(hex, "hex").toString(). Без замены sqlite и redis не
+// записали бы тело, потому что protobuf не кодирует строку не в UTF-8, а
+// memory отдал бы его как есть.
 func TestTextPublishReplacesInvalidUTF8LikeNode(t *testing.T) {
 	const r = "�"
 	vectors := []struct {

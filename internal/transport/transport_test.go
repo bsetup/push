@@ -40,15 +40,15 @@ const (
 	// RemoteAddr пуст и адрес источника не определяется.
 	testPeerAddr = "203.0.113.7:5555"
 
-	// testPoll — таймаут long-polling в тестах. Боевые 40 секунд проверяются
-	// отдельным утверждением о константе: гонять их по-настоящему на каждом
-	// случае означало бы часовой прогон пакета.
+	// testPoll — таймаут long-polling в тестах. Умолчание defaultPollTimeout
+	// проверяет TestDefaultPollTimeoutIsFortySeconds: ждать его по-настоящему
+	// в каждом случае означало бы долгий прогон пакета.
 	testPoll = 150 * time.Millisecond
 )
 
-// testPaths повторяет умолчания [paths] дословно — так же, как testLimits в
-// internal/push выписывает умолчания FR-33: если умолчание уедет, тест обязан
-// говорить об этом прямо, а не подстраиваться.
+// testPaths повторяет умолчания [paths] дословно, как testLimits в
+// internal/push выписывает умолчания FR-33: если умолчание изменится, тест
+// скажет об этом прямо, а не подстроится.
 func testPaths() config.Paths {
 	return config.Paths{
 		Sub:   "/bitrix/sub/",
@@ -200,11 +200,11 @@ func (h *harness) tenantOf(t *testing.T, clientID, host string) *tenant.Tenant {
 	return tn
 }
 
-// publish отправляет сообщение в приватный канал доверенным источником — тем же
-// путём, каким это делает маршрут /pub/, — и возвращает mid, дождавшись записи в
-// хранилище. Publish ждёт исполнения своей группы (ADR-0039), и к его возврату
-// запись уже состоялась; mid берётся из истории — LastID, ставший больше
-// прежнего, — поэтому сообщение обязано быть с expiry > 0.
+// publish отправляет сообщение в приватный канал доверенным источником, тем же
+// путём, что маршрут /pub/, и возвращает mid после записи в хранилище. Publish
+// ждёт исполнения своей группы (ADR-0039), и к его возврату запись состоялась.
+// Mid берётся из истории: это LastID, ставший больше значения до публикации,
+// поэтому у сообщения должен быть expiry > 0.
 func (h *harness) publish(t *testing.T, hexChannel, body string, expiry uint32) protocol.MessageID {
 	t.Helper()
 	tn := h.tenantOf(t, "", "")
@@ -306,7 +306,7 @@ func subscribeTargetRaw(channelID string, query ...string) string {
 }
 
 // signPrivate — подпись приватного канала, схема №1: HMAC от ASCII-записи
-// идентификатора. Тест считает её сам, а не через channel.Verifier, — иначе он
+// идентификатора. Тест считает её сам, а не через channel.Verifier: иначе он
 // проверял бы реализацию самой собой.
 func signPrivate(t *testing.T, hexID string) string {
 	t.Helper()
@@ -346,8 +346,8 @@ func mustID(t *testing.T, hexID string) channel.ID {
 	return id
 }
 
-// logBuffer собирает записи лога транспорта: часть требований шага проверяется
-// именно логом — запись об отклонённом признаке v5 (FR-48) и request_id
+// logBuffer собирает записи журнала транспорта: часть требований проверяется
+// по журналу, например запись об отклонённом признаке v5 (FR-48) и request_id
 // (NFR-15).
 type logBuffer struct {
 	mu      sync.Mutex
@@ -369,7 +369,7 @@ func (b *logBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// find возвращает первую запись с данным msg.
+// find возвращает первую запись с сообщением msg.
 func (b *logBuffer) find(msg string) (map[string]any, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -381,7 +381,7 @@ func (b *logBuffer) find(msg string) (map[string]any, bool) {
 	return nil, false
 }
 
-// count — число записей с данным msg.
+// count — число записей с сообщением msg.
 func (b *logBuffer) count(msg string) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()

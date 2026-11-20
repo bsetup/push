@@ -12,10 +12,9 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// Предел числа каналов в CHANNEL_ID подписки (ADR-0037) на обоих
-// транспортах подписки: решает ядро, а транспорт обязан донести отказ той
-// формой, какая у него принята, — статусом HTTP у long-polling и кадром
-// закрытия у WebSocket.
+// Предел числа каналов в CHANNEL_ID подписки (ADR-0037) действует на обоих
+// транспортах: решает ядро, а транспорт доносит отказ принятой у него формой,
+// статусом HTTP у long-polling и кадром закрытия у WebSocket.
 
 // Long-polling: список длиннее max_channels_per_request — 400 с телом 4018, как
 // у любого отказа подписки (FR-25), и с заголовком курсора, принадлежащим всем
@@ -33,8 +32,8 @@ func TestLongPollRejectsChannelListBeyondLimit(t *testing.T) {
 	assert.Zerof(t, h.core.Hub().Channels(), "отвергнутая подписка не оставляет записей в реестре")
 }
 
-// Ровно max_channels_per_request каналов — обычный опрос: граница
-// включительная, и отказа нет.
+// Список из max_channels_per_request каналов — обычный опрос: граница
+// включительная, отказа нет.
 func TestLongPollAcceptsChannelListAtLimit(t *testing.T) {
 	h := newFullHarness(t)
 

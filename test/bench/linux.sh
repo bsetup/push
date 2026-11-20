@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# linux.sh — Linux-замеры приёмки выпуска (test/acceptance/CHECKLIST.md
-# раздел В; NFR-23): живой bsetup-pushd и нагрузка — в
-# контейнерах одной сети на Linux Docker этой машины (на macOS — виртуальная
-# машина Docker Desktop). Цена соединения — по метрикам самого сервера
-# (test/bench/conns), доставка — test/bench/publish.
+# linux.sh — Linux-замеры приёмки выпуска (test/acceptance/CHECKLIST.md,
+# раздел В; NFR-23). Живой bsetup-pushd и нагрузка идут в контейнерах одной
+# сети на Linux Docker этой машины (на macOS это виртуальная машина Docker
+# Desktop). Цену соединения дают метрики самого процесса (test/bench/conns),
+# доставку измеряет test/bench/publish.
 #
-#   test/bench/linux.sh                     # бинарь сервера — из рабочего дерева
+#   test/bench/linux.sh                     # бинарь — из рабочего дерева
 #   BSPUSH_BENCH_BINARY=dist/bsetup-pushd-linux-arm64 test/bench/linux.sh
 #   BSPUSH_BENCH_SCALE="20000 40000" test/bench/linux.sh   # ряд линейности ws
 #
 # Контейнеры ${BSPUSH_CI_PREFIX:-bspush-bench}-{server,load,redis} и сеть
-# ${…}-net удаляются при любом исходе. Сервер — с --ulimit nofile, нагрузка —
-# ещё и с диапазоном эфемерных портов 1024–65535. Каждый сценарий — на
-# свежем процессе сервера: память предыдущего не путает замер. Отказ сценария
-# (`make test/load`, доставка без числа) — FAIL и ненулевой код в конце.
+# ${…}-net удаляются при любом исходе. Контейнер процесса — с --ulimit nofile,
+# контейнер нагрузки — ещё и с диапазоном эфемерных портов 1024–65535. Каждый
+# сценарий — на свежем процессе: память предыдущего не путает замер. Отказ
+# сценария (`make test/load`, доставка без числа) — FAIL и ненулевой код в
+# конце.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -53,7 +54,7 @@ for f in conns publish transport.test; do docker cp "$work/$f" "$load:/opt/$f"; 
 
 # server <хранилище> [dsn] — свежий процесс: standalone, sub на 8080, pub на
 # 9010, sub и pub вместе на 8081 (test/bench/publish ходит на один адрес),
-# метрики на 9090 — всё открыто сети замера; журнал — warn.
+# метрики на 9090; всё открыто сети замера, журнал — warn.
 server() {
   local driver=$1 dsn=${2:-/data/store.db}
   docker rm -fv "$srv" >/dev/null 2>&1 || true

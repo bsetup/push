@@ -1,11 +1,7 @@
 // Package presencetest — контрактный набор тестов порта Presence, единый для
 // всех драйверов (NFR-10). Драйвер объявляет у себя один тест, вызывающий Run
-// со своей фабрикой, и добавляет рядом только то, что специфично именно для
-// него.
-//
-// Пакет не может называться presencetest_test: его импортируют тесты других
-// пакетов, а _test-пакеты за свои пределы не экспортируются — тот же приём,
-// что у net/http/httptest и у storetest.
+// со своей фабрикой, и добавляет рядом только то, что специфично для него.
+// Имя пакета без суффикса _test объяснено в docs/development.md §5.
 package presencetest
 
 import (
@@ -28,8 +24,8 @@ type Options struct {
 	OnlineDelta time.Duration
 }
 
-// Factory открывает пустой реестр присутствия на заданных настройках и сама
-// регистрирует освобождение ресурсов через t.Cleanup.
+// Factory открывает драйвер Presence без меток и записей процессов на заданных
+// настройках и сама регистрирует освобождение ресурсов через t.Cleanup.
 type Factory func(t *testing.T, o Options) push.Presence
 
 // base — точка отсчёта управляемых часов.
@@ -44,7 +40,8 @@ const (
 	tenantA = "portal-a"
 	tenantB = "portal-b"
 
-	// Умолчания FR-33: метка живёт online_ttl + online_delta = 130 секунд.
+	// Умолчания online_ttl и online_delta (FR-33): метка живёт online_ttl +
+	// online_delta.
 	onlineTTL   = 120 * time.Second
 	onlineDelta = 10 * time.Second
 )

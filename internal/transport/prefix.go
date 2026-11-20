@@ -21,7 +21,7 @@ type prefixKey struct{}
 // с «/», которым остаток начинается, и с query. Сегмент есть, только если за
 // ним в пути до «?» стоит «/»: у /<id> и /<id>?… префикса нет. Request-target
 // к этому моменту канонический (nonCanonical): путь начинается с «/», а у
-// OPTIONS * косой черты нет вовсе.
+// OPTIONS * косой черты нет.
 func splitPrefix(target string) (segment, rest string, ok bool) {
 	path, _, _ := strings.Cut(target, "?")
 	segment, _, ok = strings.Cut(strings.TrimPrefix(path, "/"), "/")
@@ -62,7 +62,7 @@ func tenantPrefix(r *http.Request) string {
 }
 
 // loggedPath — путь запроса для записи об отказе: исходный, вместе со срезанным
-// префиксом — по остатку эксплуатант не нашёл бы запрос в журнале прокси, —
+// префиксом (по остатку эксплуатант не нашёл бы запрос в журнале прокси),
 // без userinfo (withoutUserinfo) и не длиннее maxLoggedPath байт.
 func loggedPath(r *http.Request) string {
 	path := withoutUserinfo(rawPath(r))
@@ -77,9 +77,10 @@ func loggedPath(r *http.Request) string {
 
 // missed разбирает запрос, не нашедший маршрута: первый сегмент пути похож на
 // id арендатора, но в снимке его нет, а остаток нашёл бы маршрут (routed). Это
-// опечатка в префиксе — в shared_server_address или path_to_* портала, — и
-// ответ ей прежний, но о ней сообщает unknownPrefix. Срезанный известный
-// префикс опечаткой не бывает: у него не нашёл маршрута сам остаток.
+// опечатка в префиксе (в shared_server_address или path_to_* портала): ответ
+// на неё обычный, как на запрос без маршрута, но о ней сообщает
+// unknownPrefix. Срезанный известный префикс опечаткой не бывает: у него не
+// нашёл маршрута сам остаток.
 func (rt *router) missed(r *http.Request, routed func(*http.Request) bool) {
 	if tenantPrefix(r) != "" {
 		return

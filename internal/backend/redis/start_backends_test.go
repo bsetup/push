@@ -19,9 +19,9 @@ import (
 	"bsetup-push/internal/backend/storestress"
 )
 
-// Недоступный при старте Redis старт хранилища не останавливает: оно
-// собирается, отказывает на операциях и проверке готовности, а проверку
-// политики вытеснения проходит при первой удачной связи (ADR-0035).
+// Недоступный при старте сервер Redis старт хранилища не останавливает: оно
+// собирается, отказывает на операциях и проверке готовности, а политику
+// вытеснения проверяет при первой удачной связи (ADR-0035).
 func TestUnreachableRedisAtStartupIsCheckedOnFirstContact(t *testing.T) {
 	px := newProxy(t, requireDSN(t))
 	px.Break()
@@ -45,9 +45,9 @@ func TestUnreachableRedisAtStartupIsCheckedOnFirstContact(t *testing.T) {
 	assert.NoErrorf(t, err, "выдача mid после восстановления связи обязана проходить")
 }
 
-// Политика allkeys-* — отказ при старте, если Redis доступен, и отказ порта
-// до перезапуска, если она обнаружилась при первой связи после старта
-// (ADR-0035). Нужен отдельный инстанс с этой политикой.
+// Политика allkeys-* даёт отказ при старте, если сервер Redis доступен, и отказ
+// порта до перезапуска, если она обнаружилась при первой связи после старта
+// (ADR-0035). Нужен отдельный сервер с этой политикой (TEST_REDIS_LRU_DSN).
 func TestEvictingPolicyIsRefusedAtStartupAndOnFirstContact(t *testing.T) {
 	dsn := os.Getenv("TEST_REDIS_LRU_DSN")
 	if dsn == "" {
@@ -81,9 +81,9 @@ func TestEvictingPolicyIsRefusedAtStartupAndOnFirstContact(t *testing.T) {
 		"отказ политики запоминается до перезапуска, а не выясняется у Redis заново")
 }
 
-// Политику, которую нельзя спросить — CONFIG запрещён списком доступа, как у
-// облачных Redis, — драйвер не угадывает: работа продолжается с
-// предупреждением в логе.
+// Политика вытеснения, которую нельзя прочитать (CONFIG запрещён списком
+// доступа, как у облачных Redis), работе не мешает: драйвер пишет
+// предупреждение в лог.
 func TestUnreadablePolicyIsWarnedAbout(t *testing.T) {
 	dsn := requireDSN(t)
 	raw := rawClient(t)

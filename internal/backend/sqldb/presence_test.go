@@ -14,20 +14,20 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Контрактный набор порта Presence на диалекте SQLite (NFR-10). Живого сервиса
-// он не требует, поэтому идёт в обычном make test: presence.driver = "sql" с
-// путём к файлу — это рабочая конфигурация (docs/configuration.md §5), а не
-// тестовая подпорка.
+// Драйвер проходит общий контрактный набор порта Presence (NFR-10) на диалекте
+// SQLite. Живой сервис не нужен, поэтому тест идёт в обычном make test:
+// presence.driver = "sql" с путём к файлу — рабочая конфигурация
+// (docs/configuration.md §5).
 func TestPresenceSatisfiesPortContractOnSQLite(t *testing.T) {
 	presencetest.Run(t, func(t *testing.T, o presencetest.Options) push.Presence {
 		return newTestPresence(t, filepath.Join(t.TempDir(), "presence.db"), o)
 	})
 }
 
-// У строки в SQL нет TTL, поэтому протухшие метки убирает сам драйвер. Через
-// порт этого не видно — Online и так отвечает по сроку, — поэтому строки
-// считаются прямо в таблице: без уборки она росла бы числом каналов,
-// когда-либо бывших онлайн.
+// У строки в SQL нет TTL, поэтому протухшие метки убирает сам драйвер (см.
+// Presence). Через порт это не видно, Online и так отвечает по сроку, поэтому
+// строки считаются прямо в таблице: без уборки она росла бы с каждым когда-либо
+// бывшим онлайн каналом.
 func TestTouchSweepsExpiredMarks(t *testing.T) {
 	clock := &fixedClock{at: time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)}
 	p := newTestPresence(t, filepath.Join(t.TempDir(), "presence.db"), presencetest.Options{
@@ -48,10 +48,10 @@ func TestTouchSweepsExpiredMarks(t *testing.T) {
 		"метка, протухшая больше чем на online_ttl + online_delta, обязана уйти из таблицы: TTL строки в SQL нет")
 }
 
-// Срок метки на умолчаниях драйвера — ровно 130 секунд, online_ttl +
-// online_delta (FR-33): жива на 129-й секунде, мертва на 131-й. TTL у строки в
-// SQL нет, и срок целиком на часах драйвера, поэтому умолчание проверяется
-// здесь отдельно от контрактного набора, который передаёт сроки сам.
+// Срок метки на умолчаниях драйвера — online_ttl + online_delta (FR-33): жива
+// на 129-й секунде, мертва на 131-й. TTL у строки в SQL нет, срок целиком на
+// часах драйвера, поэтому умолчание проверяется отдельно от контрактного
+// набора, который передаёт сроки сам.
 func TestPresenceDefaultLifetimeIsHundredThirtySeconds(t *testing.T) {
 	clock := &fixedClock{at: time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)}
 	p := newTestPresence(t, filepath.Join(t.TempDir(), "presence.db"), presencetest.Options{Now: clock.Now})

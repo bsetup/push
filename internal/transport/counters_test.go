@@ -9,9 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// countersSpy — счётчики процесса глазами транспорта. Своя реализация, а не
-// internal/stats: транспорту важно, кого и когда он считает, а как счётчик
-// устроен внутри — проверяется там, где он живёт.
+// countersSpy — счётчики процесса глазами транспорта: проверяется, кого и
+// когда транспорт считает. Устройство счётчика проверяется в internal/stats.
 type countersSpy struct {
 	mu         sync.Mutex
 	websockets int
@@ -39,9 +38,8 @@ func withCounters(spy *countersSpy) func(*tuning) {
 	return func(o *tuning) { o.Counters = spy }
 }
 
-// Опрос считается живым соединением всё время, пока запрос припаркован, — так
-// же, как у оригинала, где счётчик ведёт регистрация в реестре
-// (adapter.js:29,101).
+// Опрос считается живым соединением всё время, пока запрос припаркован: у
+// оригинала счётчик ведёт регистрация в реестре (adapter.js:29,101).
 func TestPollingIsCountedWhileRequestIsParked(t *testing.T) {
 	spy := &countersSpy{}
 	h := newFullHarness(t, withCounters(spy))

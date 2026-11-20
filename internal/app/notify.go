@@ -27,8 +27,8 @@ const (
 	extendEvery = 20 * time.Second
 	extendBy    = 30 * time.Second
 
-	// notifySendTimeout — срок одной отправки. Сокет systemd — локальный, и
-	// отправка, не уложившаяся в секунду, — отказ, а не ожидание.
+	// notifySendTimeout — срок одной отправки. Сокет systemd локальный, и
+	// отправка, не уложившаяся в срок, — отказ (ADR-0071, п. 2).
 	notifySendTimeout = time.Second
 )
 
@@ -47,8 +47,8 @@ const (
 	stoppingState = "STOPPING=1\nSTATUS=остановка"
 )
 
-// status — строка Status после SIGHUP: что не перечитано — арендаторы, пары
-// TLS или то и другое; пусто — отвергнутого нет.
+// status — строка Status после SIGHUP: перечисляет, что не перечитано
+// (арендаторы, пары TLS или то и другое); пустая — отвергнутого нет.
 func (o hangupOutcome) status() string {
 	var refused []string
 	if !o.tenantsApplied {
@@ -90,10 +90,10 @@ type notifier struct {
 	post func(state string) error
 }
 
-// newNotifier читает адрес сокета из NOTIFY_SOCKET окружения getenv — один
-// раз, при старте. Адрес, который не путь и не абстрактный сокет (vsock:
-// виртуальной машины), — запись error и работа без уведомлений: systemd тогда
-// не дождётся READY=1 и оборвёт старт по сроку, и причина обязана быть видна.
+// newNotifier читает адрес сокета из NOTIFY_SOCKET окружения getenv один раз,
+// при старте. Адрес, который не путь и не абстрактный сокет (например, vsock:
+// виртуальной машины), даёт запись error и работу без уведомлений: systemd не
+// дождётся READY=1 и оборвёт старт по сроку, и причина должна быть видна.
 func newNotifier(getenv func(string) string, log *slog.Logger) *notifier {
 	if log == nil {
 		log = slog.Default()
@@ -129,23 +129,23 @@ func (n *notifier) ready(status string) { n.send("READY=1\nSTATUS=" + status) }
 
 // reloading сообщает о начале перечитывания: юнит — reloading до READY=1.
 // Без MONOTONIC_USEC: его требует только Type=notify-reload, а юнит —
-// Type=notify (ADR-0071, пункт 7).
+// Type=notify (ADR-0071, п. 7).
 func (n *notifier) reloading() { n.send("RELOADING=1\nSTATUS=" + statusReloading) }
 
 // stopping сообщает о начале остановки. Последнее уведомление процесса.
 func (n *notifier) stopping() { n.send(stoppingState) }
 
-// extendWhile исполняет f — долгий шаг старта — со строкой Status status и,
-// пока f идёт, продлевает срок старта (EXTEND_TIMEOUT_USEC): сразу, затем раз в
-// every и ещё раз с концом шага. Последнее продление убирает строку Status —
-// процессу, который не поднимет слушателей, не висеть с названием прошедшего
-// шага — и даёт остатку старта полный срок extend: после долгой миграции он
+// extendWhile исполняет f, долгий шаг старта, со строкой Status status и, пока
+// f идёт, продлевает срок старта (EXTEND_TIMEOUT_USEC): сразу, затем раз в
+// every и ещё раз с концом шага. Последнее продление убирает строку Status,
+// чтобы процесс, не поднявший слушателей, не висел с названием прошедшего
+// шага, и даёт остатку старта полный срок extend: после долгой миграции он
 // иначе получил бы лишь остаток последнего продления. TimeoutStartSec
-// продление не отменяет — оно лишь не даёт сроку истечь раньше, чем через
-// extend после последнего уведомления, — и зависание вне f systemd ловит
-// по-прежнему; внутри f старт ограничивают сроки самих драйверов. Горутина
-// продления вызова не переживает: последнее продление уходит до возврата, а не
-// после READY=1.
+// продление не отменяет, оно лишь не даёт сроку истечь раньше, чем через
+// extend после последнего уведомления. Зависание вне f systemd ловит в обычный
+// срок, а внутри f старт ограничивают сроки самих драйверов (ADR-0071, п. 3).
+// Горутина продления вызова не переживает: последнее продление уходит до
+// возврата, не после READY=1.
 func (n *notifier) extendWhile(ctx context.Context, status string, f func() error) error {
 	if n.silent() {
 		return f()

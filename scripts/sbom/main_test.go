@@ -18,11 +18,9 @@ func fixture(t *testing.T, name string) []byte {
 	return body
 }
 
-// cyclonedx-gomod пишет в SBOM хеши собственного
-// бинаря, а тот собран go install под ОС сборщика и с путями его кеша
-// модулей, — SBOM одного тега на двух машинах расходился. Нормализация
-// убирает их и не трогает больше ни байта: порядок ключей, отступ и
-// экранирование — как у генератора.
+// Нормализация убирает хеши генератора из metadata.tools[].hashes и не
+// трогает больше ни байта: порядок ключей, отступ и экранирование остаются
+// как у генератора.
 func TestNormalizeDropsOnlyTheToolHashes(t *testing.T) {
 	got, err := normalize(fixture(t, "tool.cdx.json"))
 
@@ -70,8 +68,8 @@ func TestNormalizeDropsHashesOfToolComponents(t *testing.T) {
 	assert.Containsf(t, string(got), `"version": "v2"`, "остальное о генераторе остаётся:\n%s", got)
 }
 
-// Хеши компонентов — модулей сборки — и есть содержимое SBOM: они не
-// трогаются.
+// Хеши компонентов (модулей сборки) входят в содержимое SBOM, нормализация
+// их не трогает.
 func TestNormalizeKeepsComponentHashes(t *testing.T) {
 	got, err := normalize(fixture(t, "tool.cdx.json"))
 

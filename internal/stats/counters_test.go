@@ -7,8 +7,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// websockets и pollings — живые значения: они растут на подключении и
-// убывают на отключении (statistics.js:59-66).
+// Счётчики WebSocket и опросов ведутся порознь: подключение растит значение
+// своего транспорта, отключение убавляет, как websockets и pollings у
+// оригинала (statistics.js:59-66).
 func TestConnectionGaugesCountEachTransportApart(t *testing.T) {
 	c := NewCounters()
 
@@ -25,8 +26,8 @@ func TestConnectionGaugesCountEachTransportApart(t *testing.T) {
 	require.Equalf(t, 2, poll, "из трёх опросов один закрыт")
 }
 
-// Счётчики ведут все горутины процесса разом: транспорт считает соединения, а
-// запись процесса собирает другая горутина (NFR-02).
+// Открытия и закрытия из многих горутин не теряются (NFR-02): транспорт считает
+// соединения, а запись процесса читает счётчики из другой горутины.
 func TestCountersSurviveConcurrentUse(t *testing.T) {
 	c := NewCounters()
 

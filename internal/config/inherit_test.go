@@ -57,8 +57,8 @@ func TestTenantLimitFromEnvOverridesFile(t *testing.T) {
 }
 
 // channel_ttl, online_ttl и online_delta читают драйверы хранилища и
-// присутствия — один срок на процесс. Поарендное значение принималось бы и не
-// действовало, поэтому отвергается — и из файла, и из окружения.
+// присутствия: срок один на процесс. Поарендное значение принималось бы и не
+// действовало, поэтому отвергается из файла и из окружения (processWideLimits).
 func TestTenantProcessWideTTLsAreRejected(t *testing.T) {
 	for _, key := range []string{"channel_ttl", "online_ttl", "online_delta"} {
 		t.Run("файл "+key, func(t *testing.T) {
@@ -85,9 +85,9 @@ func TestTenantProcessWideTTLsAreRejected(t *testing.T) {
 	assert.Equalf(t, 2*time.Hour, cfg.TenantList[0].Limits.ChannelTTL.Duration(), "срок наследуется как есть")
 }
 
-// Выключатель ограничителя частоты у арендатора односторонний: ядро
-// включает его арендатору при общем включённом всегда, и явный false при
-// общем true не действовал бы — отказ называет, чем снять ограничение.
+// Выключатель ограничителя частоты у арендатора односторонний: ядро включает
+// ограничитель арендатору при общем включённом, и явный false при общем true
+// не действовал бы. Отказ называет, чем снять ограничение.
 func TestTenantCannotSwitchOffGlobalRateLimiter(t *testing.T) {
 	src := "[store]\ndsn = \"x.db\"\n[limits]\nrate_limit_enabled = true\n" +
 		"[[tenant]]\nid = \"a\"\nkey = \"k\"\n[tenant.limits]\nrate_limit_enabled = false\n"
@@ -106,8 +106,8 @@ func TestTenantCannotSwitchOffGlobalRateLimiter(t *testing.T) {
 	assert.Truef(t, cfg.TenantList[0].Limits.RateLimitEnabled, "поарендный выключатель")
 }
 
-// Нарушение, унаследованное от общей секции, называется один раз — у
-// [limits], где его и чинить; собственное нарушение арендатора — у него.
+// Нарушение, унаследованное от общей секции, называется один раз, у [limits],
+// где его и чинить; собственное нарушение арендатора называется у него.
 func TestInheritedLimitProblemIsReportedOnce(t *testing.T) {
 	src := "[store]\ndsn = \"x.db\"\n[limits]\nmax_payload = -5\n" +
 		"[[tenant]]\nid = \"a\"\nkey = \"k\"\n[[tenant]]\nid = \"b\"\nkey = \"k2\"\n[tenant.limits]\nmax_conn_per_channel = -1\n"

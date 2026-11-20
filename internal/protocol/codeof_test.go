@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Sentinel-ошибки, объявленные в channel и tenant, обязаны замкнуться здесь на
-// численные коды. Ошибки о кодах не знают — отображение собрано одной таблицей в этом пакете (development.md §4).
+// Sentinel-ошибки channel и tenant отображаются в свои коды таблицей
+// errorCodes (docs/development.md §4), и обёртка %w код не теряет.
 func TestCodeOfClosesSentinelErrorsOnNumericCodes(t *testing.T) {
 	tests := []struct {
 		name string
@@ -70,9 +70,8 @@ func TestCodeOfLeavesForeignErrorsWithoutCode(t *testing.T) {
 	}
 }
 
-// codedStubError — ошибка пакета, который таблица errorCodes назвать не может.
-// Именно так устроен internal/push: он импортирует protocol ради MessageID и
-// pb, поэтому обратный импорт был бы циклом.
+// codedStubError — ошибка пакета, которого таблица errorCodes назвать не
+// может, как internal/push (см. Coded).
 type codedStubError struct{ code Code }
 
 func (e codedStubError) Error() string {
@@ -81,9 +80,8 @@ func (e codedStubError) Error() string {
 
 func (e codedStubError) Code() Code { return e.code }
 
-// Ошибка, знающая собственный код, отображается через тот же CodeOf: точка
-// отображения остаётся единственной (NFR-12), даже когда таблица до ошибки не
-// дотягивается.
+// Ошибка, знающая собственный код, отдаёт его через CodeOf и без строки в
+// errorCodes, в том числе обёрнутой.
 func TestCodeOfAsksErrorThatKnowsItsOwnCode(t *testing.T) {
 	tests := []struct {
 		name string
@@ -107,9 +105,10 @@ func TestCodeOfAsksErrorThatKnowsItsOwnCode(t *testing.T) {
 	}
 }
 
-// Реальные ошибки разбора приходят обёрнутыми в контекст: тест ходит через
-// публичный API channel и tenant, а не через голые sentinel-значения, — иначе
-// он не заметил бы потерю кода на реальном пути.
+// Отказы разбора CHANNEL_ID и защиты публикации приходят обёрнутыми в
+// контекст и сохраняют код. Тест берёт их из публичного API channel и
+// tenant: на голых sentinel-значениях потеря кода на этом пути прошла бы
+// незамеченной.
 func TestCodeOfOnErrorsFromRealCallPaths(t *testing.T) {
 	v, err := channel.NewVerifier("sha1", []byte("ключ подписи стенда"))
 	require.NoErrorf(t, err, "проверяющий с алгоритмом по умолчанию обязан создаваться")

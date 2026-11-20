@@ -35,9 +35,9 @@ func tenantIDs(cfg Config) []string {
 	return ids
 }
 
-// Имя файла арендаторов ничего не значит — как у pool.d php-fpm: id
-// арендатора задаёт сам [[tenant]], и в одном файле их может быть несколько.
-// Каждый арендатор помнит свой файл, а файлы арендаторов — среди прочитанных.
+// Имя файла арендаторов ничего не значит, как у pool.d php-fpm: id арендатора
+// задаёт сам [[tenant]], и в одном файле их может быть несколько. Каждый
+// арендатор помнит свой файл, а файлы арендаторов числятся среди прочитанных.
 func TestTenantFilesAcceptAnyNameAndSeveralTenants(t *testing.T) {
 	fsys := layout(
 		"config.toml", tenantsMain,
@@ -89,8 +89,9 @@ func TestTenantFilesConcatenateInLexicalOrder(t *testing.T) {
 	}, cfg.Files(), "прочитанные файлы по порядку")
 }
 
-// Файл арендаторов без [[tenant]] — пустой или из одних комментариев —
-// норма: арендаторов он не добавляет, но прочитан, как всякий другой.
+// Файл арендаторов без [[tenant]] (пустой, из одних комментариев или с пустым
+// массивом) допустим: арендаторов он не добавляет, но прочитан, как всякий
+// другой.
 func TestTenantFileWithoutTenantsAddsNone(t *testing.T) {
 	for name, file := range map[string]string{
 		"пустой файл":          "",
@@ -110,8 +111,8 @@ func TestTenantFileWithoutTenantsAddsNone(t *testing.T) {
 }
 
 // Явный id обязателен и в файле арендаторов. Номера у арендатора нет, а id
-// нечем назвать — отказ называет файл и причину; переменных такому
-// арендатору не подсказывают.
+// нечем назвать: отказ называет файл и причину, переменных такому арендатору
+// не подсказывает.
 func TestTenantFileWithoutIDIsRefused(t *testing.T) {
 	for name, id := range map[string]string{"ключа id нет": "", "id — пустая строка": "id = \"\"\n"} {
 		t.Run(name, func(t *testing.T) {
@@ -155,9 +156,9 @@ func TestTenantFileWithNonTenantKeysIsRefused(t *testing.T) {
 	}
 }
 
-// Один id в двух местах — отказ с обоими файлами: по одному отказ не
+// Один id в двух местах отвергается с обоими файлами: по одному файлу отказ не
 // сказал бы, какой из двух арендаторов лишний. Основной файл называется, если
-// второй арендатор — из файла арендаторов; два арендатора основного файла
+// второй арендатор из файла арендаторов; два арендатора основного файла
 // называются, как всякий его арендатор, только по id.
 func TestDuplicateIDAcrossFilesNamesBothFiles(t *testing.T) {
 	for name, c := range map[string]struct {

@@ -13,9 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Миграция, отказавшая до фиксации, откатывается целиком: файл базы тот же,
-// что в копии, и копия этой попытки удаляется — иначе каждый перезапуск после
-// отказа оставлял бы рядом с базой ещё одну её копию.
+// Миграция, отказавшая до фиксации, откатывается целиком, база остаётся такой
+// же, как в копии, и копия этой попытки удаляется: иначе каждый перезапуск
+// после отказа оставлял бы рядом с базой ещё одну копию.
 func TestFailedMigrationRemovesItsCopy(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.db")
 	db := notesAtFirstVersion(t, path, 1)
@@ -31,8 +31,8 @@ func TestFailedMigrationRemovesItsCopy(t *testing.T) {
 		"удаление копии обязано остаться в журнале: %s", &logged)
 }
 
-// Испорченную базу VACUUM INTO не копирует — он читает её целиком: отказ
-// миграции, и рядом с базой не остаётся неполной копии.
+// VACUUM INTO читает базу целиком и испорченную не копирует: миграция
+// отказывает, и рядом с базой не остаётся неполной копии.
 func TestCorruptDatabaseRefusesMigrationWithoutCopy(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.db")
 	corruptNotesTable(t, path)
@@ -76,7 +76,7 @@ func corruptNotesTable(t *testing.T, path string) {
 	require.NoErrorf(t, f.Close(), "файл базы обязан закрываться")
 }
 
-// Копия несёт те же данные, что и база, и читается не шире её.
+// Копия получает права файла базы и не шире (ADR-0072).
 func TestCopyIsNoWiderThanDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.db")
 	db := notesAtFirstVersion(t, path, 1)

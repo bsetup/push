@@ -28,14 +28,14 @@ func imageLayout(t *testing.T) fstest.MapFS {
 	)
 }
 
-// Конфигурация пакета держит слушателей на loopback — внутри контейнера это
-// его собственный loopback, и ни подписка, ни публикация снаружи были бы
-// невозможны. У образа своя конфигурация по умолчанию: режим standalone, как
-// у пресета, но подписка и публикация — на все адреса контейнера; закрывает
-// публикацию публикация порта на 127.0.0.1 хоста (deployment.md §3.2,
-// NFR-21). Адрес слушателя по индексу через ENV образ не задаёт: переменная
-// действовала бы и на смонтированный конфиг пользователя — pub cluster.toml
-// молча переезжал бы с 9000.
+// Конфигурация образа — режим standalone, как у пресета, со слушателями
+// подписки и публикации на всех адресах контейнера. Конфигурация пакета с
+// loopback не годится: внутри контейнера это его собственный loopback, и
+// подписка с публикацией снаружи были бы недоступны. Публикацию закрывает
+// публикация порта на 127.0.0.1 хоста (docs/deployment.md §3.2, NFR-21).
+// Адрес слушателя по индексу через ENV образ не задаёт: переменная
+// действовала бы и на смонтированный конфиг пользователя, и pub в
+// cluster.toml молча переезжал бы с 9000.
 func TestImageHasItsOwnConfigWithPublicationOpenInsideTheContainer(t *testing.T) {
 	for _, instruction := range dockerfile(t) {
 		assert.Falsef(t, strings.HasPrefix(instruction, "ENV BSPUSH_LISTENER_"),
@@ -72,7 +72,7 @@ func TestImageHasItsOwnConfigWithPublicationOpenInsideTheContainer(t *testing.T)
 // называет обе переменные (ADR-0006). С любой из них — стартует. Источник
 // арендаторов из таблицы (BSPUSH_TENANTS_SOURCE=sql) файлов арендаторов не
 // читает, и пустой ключ портала образа ему не мешает: портал default тогда не
-// действует вовсе, а о файле — предупреждение.
+// действует, а о файле выдаётся предупреждение.
 func TestImageRefusesWithoutDefaultKeyAndStartsWithEnvKey(t *testing.T) {
 	_, _, err := load(imageLayout(t), nil)
 
@@ -164,9 +164,9 @@ func TestDockerfileKeepsThePackagedPaths(t *testing.T) {
 		"команда по умолчанию обязана поднимать сервер на конфиге образа")
 }
 
-// В контейнере служебный слушатель обязан слушать не loopback: /healthz и
-// /readyz спрашивает оркестратор снаружи, а умолчание конфигурации —
-// 127.0.0.1:9090, и проба до него не дошла бы вовсе.
+// В контейнере служебный слушатель слушает не loopback: /healthz и /readyz
+// спрашивает оркестратор снаружи, а умолчание observability.address — loopback,
+// и проба до него не дошла бы.
 func TestDockerfileOpensObservabilityBeyondLoopback(t *testing.T) {
 	stage := strings.Join(finalStage(t), "\n")
 
@@ -174,10 +174,10 @@ func TestDockerfileOpensObservabilityBeyondLoopback(t *testing.T) {
 		"образ обязан переопределять адрес служебного слушателя, слой:\n%s", stage)
 }
 
-// Каталог данных обязан приехать в образе и принадлежать непривилегированному
-// пользователю: именованный том Docker наследует владельца и права из образа,
-// а созданный им пустой каталог принадлежал бы root — драйвер sqlite не создал
-// бы в нём файл базы вовсе.
+// Образ несёт каталог данных, принадлежащий непривилегированному пользователю:
+// именованный том Docker наследует владельца и права из образа, а созданный
+// самим Docker пустой каталог принадлежал бы root, и драйвер sqlite не создал
+// бы в нём файл базы.
 func TestDockerfileOwnsTheStateDirectory(t *testing.T) {
 	var copied bool
 	for _, instruction := range finalStage(t) {
@@ -193,8 +193,8 @@ func TestDockerfileOwnsTheStateDirectory(t *testing.T) {
 		stateDir, strings.Join(finalStage(t), "\n"))
 }
 
-// Контекст сборки не должен нести ни истории git, ни локальных баз данных:
-// они попадают в сборочный слой целиком и остаются в кеше сборки.
+// Контекст сборки исключает историю git и локальные базы: иначе они попадают
+// в сборочный слой целиком и остаются в кеше сборки.
 func TestBuildContextExcludesRepositoryLitter(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join("..", "..", ".dockerignore"))
 	require.NoErrorf(t, err, ".dockerignore обязан лежать в корне репозитория — рядом с контекстом сборки")

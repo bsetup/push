@@ -44,9 +44,8 @@ const (
 
 // cloudTLSConfig — облачный процесс с одним TLS-слушателем на все маршруты:
 // портал публикует на тот же внешний адрес, что слушают браузеры. Пауза
-// shutdown_delay нулевая: тест проверяет облачный портал, а не
-// SERVER_RESTART, и остановка, заставшая подписку в реестре, иначе ждала бы
-// умолчание 5 с — ровно столько, сколько waitDone отводит на всю остановку.
+// shutdown_delay нулевая: остановка, заставшая подписку в реестре, иначе
+// ждала бы умолчание ключа, а waitDone отводит на всю остановку 5 секунд.
 func cloudTLSConfig(t *testing.T, certFile, keyFile string) config.Config {
 	t.Helper()
 	src := fmt.Sprintf(`
@@ -92,7 +91,8 @@ func tlsClient(t *testing.T, pool *x509.CertPool) *http.Client {
 
 // Подписка wss://…/portal-a/subws/?…&clientId=… получает и подписанную
 // публикацию PHP /portal-a/pub/?clientId=…&signature=…, и браузерную
-// публикацию /portal-a/rest/ без clientId; неподписанная публикация — 4026.
+// публикацию /portal-a/rest/ без clientId; неподписанная публикация на /pub/
+// отвергается с кодом 4026 и статусом 400.
 func TestCloudPortalWithPrefixOverTLS(t *testing.T) {
 	certFile, keyFile, pool := selfSignedCert(t)
 	out := &syncBuffer{}
@@ -140,8 +140,7 @@ func TestCloudPortalWithPrefixOverTLS(t *testing.T) {
 	assert.Equalf(t, http.StatusBadRequest, code, "неподписанная публикация отвергается")
 	assert.Equalf(t, "4026: Wrong request signature.", text, "отказ — 4026")
 
-	// Подписка закрывается до остановки, и остановка начинается, когда реестр
-	// её отпустил: тест проверяет облачный портал, а не SERVER_RESTART.
+	// Подписка закрывается до остановки: остановка не встречает подписчика.
 	require.NoError(t, conn.CloseNow())
 	require.Eventuallyf(t, func() bool {
 		return strings.Contains(metricsText(metrics), `bsetup_push_connections{transport="websocket"} 0`)

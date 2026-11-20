@@ -27,15 +27,14 @@ import (
 // упавшее утверждение в зависание до таймаута пакета.
 const wsWait = 2 * time.Second
 
-// wsHarness — транспорт на живом слушателе: апгрейд перехватывает соединение
-// целиком, и httptest.NewRecorder для него не годится вовсе — Hijack на нём не
-// реализован.
+// wsHarness — транспорт на живом слушателе: апгрейд перехватывает соединение, а
+// httptest.NewRecorder Hijack не реализует.
 type wsHarness struct {
 	*harness
 	srv *httptest.Server
 
-	// stop отменяет контекст запросов слушателя — ровно то, что делает
-	// internal/app первым шагом остановки процесса.
+	// stop отменяет контекст запросов слушателя, как internal/app при остановке
+	// процесса.
 	stop context.CancelFunc
 }
 
@@ -52,7 +51,8 @@ func newWSHarnessOn(t *testing.T, gate *writeGate, tune ...func(*tuning)) *wsHar
 	srv.Listener = gateListener{Listener: srv.Listener, gate: gate}
 
 	// Контекст запросов — общий предок контекстов всех запросов слушателя, как
-	// в internal/app: его отмена и есть начало остановки процесса.
+	// в internal/app: его отмена — сигнал остановки для транспорта
+	// (ErrShutdown).
 	requests, cancel := context.WithCancelCause(context.Background())
 	stop := func() { cancel(ErrShutdown) }
 	srv.Config.BaseContext = func(net.Listener) context.Context { return requests }
@@ -137,12 +137,12 @@ func TestWebSocketUpgradeSucceedsOnExactPath(t *testing.T) {
 		"апгрейд отвечает 101, а не обычным статусом HTTP")
 }
 
-// Путь апгрейда сравнивается точно, а HTTP-маршрут — по префиксу: тот же путь с
-// посторонним суффиксом апгрейда не даёт — отказ рукопожатия, как у ws
-// оригинала, — хотя обычный GET на него long-polling обслужит (FR-15,
-// docs/compatibility.md §1.2, вектор smoke.py №11). Асимметрия
-// воспроизводится намеренно — клиентский код различает эти два случая. Форма
-// отказа целиком — TestUpgradeOnSubListenerIsRefusedLikeWS.
+// Путь апгрейда сравнивается точно, а HTTP-маршрут по префиксу: апгрейд на тот
+// же путь с суффиксом получает отказ рукопожатия, как у ws оригинала, хотя
+// обычный GET на него обслужит long-polling (FR-15, docs/compatibility.md §1.2,
+// вектор smoke.py №11). Асимметрия оригинала воспроизводится: клиентский код
+// различает эти два случая. Форма отказа —
+// TestUpgradeOnSubListenerIsRefusedLikeWS.
 func TestWebSocketUpgradeIsRejectedOnSuffixedPath(t *testing.T) {
 	h := newWSHarness(t)
 	target := "/bitrix/subws/extra-suffix?CHANNEL_ID=" + channelID(t, chanPrivate)
@@ -155,10 +155,10 @@ func TestWebSocketUpgradeIsRejectedOnSuffixedPath(t *testing.T) {
 		"апгрейд мимо пути WebSocket — отказ рукопожатия, как у ws оригинала, а не long-polling")
 }
 
-// Апгрейд с чужим Origin принимается. Портал и push-сервер живут на разных
-// хостах по самой топологии установки, поэтому Origin браузерного клиента не
-// совпадает с Host никогда; оригинал заголовок не смотрит вовсе, а доступ
-// разграничивают подписи каналов (docs/compatibility.md §3, §8.1).
+// Апгрейд с чужим Origin принимается: портал и push-сервер живут на разных
+// хостах, и Origin браузерного клиента с Host не совпадает. Оригинал заголовок
+// не проверяет, а доступ разграничивают подписи каналов (docs/compatibility.md
+// §3, §8.1).
 func TestWebSocketAcceptsCrossOriginUpgrade(t *testing.T) {
 	h := newWSHarness(t)
 	header := http.Header{}
@@ -277,9 +277,9 @@ func TestWebSocketDeliversPublishedMessage(t *testing.T) {
 	})
 }
 
-// Подписка с курсором отдаёт накопленное сразу после апгрейда и не закрывается,
-// в отличие от long-polling: соединение остаётся живым и продолжает слушать
-// (application.js:110-124, docs/compatibility.md §1.5).
+// Подписка с курсором отдаёт накопленное сразу после апгрейда одним
+// Response (application.js:130-160, docs/compatibility.md §1.5); сам курсор в
+// докачку не входит, как у long-polling (FR-14).
 func TestWebSocketSendsBacklogByCursor(t *testing.T) {
 	h := newWSHarness(t)
 	cursor := h.publish(t, chanPrivate, `{"n":0}`, 3600)
@@ -295,10 +295,10 @@ func TestWebSocketSendsBacklogByCursor(t *testing.T) {
 		"докачка отдаёт всё, что строго позже курсора, и не дублирует сам курсор (FR-14)")
 }
 
-// Исходящие коалесцируются в окне 400 мс: первое сообщение уходит немедленно и
-// открывает окно, всё пришедшее за окно уходит одним кадром (FR-17,
-// docs/compatibility.md §8.2). В накопленном кадре — по Response на сообщение:
-// именно так их складывает broadcast оригинала (adapter.js:110-140).
+// Исходящие коалесцируются в окне defaultBatchWindow: первое сообщение уходит
+// немедленно и открывает окно, всё пришедшее за окно уходит одним кадром
+// (FR-17, docs/compatibility.md §8.2). В накопленном кадре по Response на
+// сообщение, как у broadcast оригинала (adapter.js:110-141).
 func TestWebSocketCoalescesMessagesInWindow(t *testing.T) {
 	h := newWSHarness(t)
 	c := h.mustDial(t, wsTarget(t, chanPrivate, "binaryMode=true"))
@@ -322,11 +322,11 @@ func TestWebSocketCoalescesMessagesInWindow(t *testing.T) {
 		"в накопленном кадре по Response на сообщение, а не один Response со списком")
 }
 
-// Окно коалесцирования — ровно 400 мс: значение принадлежит внешнему контракту
-// (FR-17, docs/compatibility.md §8.2) и ключа конфигурации не имеет.
+// Окно коалесцирования равно 400 мс: значение — часть внешнего контракта
+// (FR-17, docs/compatibility.md §8.2, websocket.js:46), ключа конфигурации нет.
 func TestBatchWindowIsFourHundredMilliseconds(t *testing.T) {
 	assert.Equalf(t, 400*time.Millisecond, defaultBatchWindow,
-		"окно коалесцирования исходящих — 400 мс, как у оригинала (websocket.js:44)")
+		"окно коалесцирования исходящих — 400 мс, как у оригинала (websocket.js:46)")
 }
 
 // Соединение снимается с учёта, когда клиент ушёл: реестр не должен копить
@@ -358,12 +358,11 @@ func TestWebSocketClosesEvictedConnection(t *testing.T) {
 	assert.NotEmptyf(t, wsFrames(t, fresh), "новое соединение принимается всегда и продолжает получать сообщения")
 }
 
-// Переполнение буфера писателя закрывает соединение: клиент переподключится и
-// докачает пропущенное по mid, тогда как накопление без предела — это OOM
-// (ADR-0005, docs/compatibility.md §8.2). Прикладного кода у этого отказа нет —
-// механизма backpressure у оригинала не было вовсе. Свободный писатель
-// закрывает соединение кодом 1013; стоящий на записи — обрывает её сразу
-// (ADR-0043, TestOverflowAbortsWriteInProgress).
+// Переполнение буфера писателя закрывает соединение кодом 1013: клиент
+// переподключится и докачает пропущенное по mid (ADR-0005,
+// docs/compatibility.md §8.2). Прикладного кода у отказа нет: backpressure у
+// оригинала не было. Писатель, стоящий на записи, обрывает её сразу (ADR-0043,
+// TestOverflowAbortsWriteInProgress).
 //
 // Буфер — 1000 байт, полбуфера — порог отдачи окна. Первое сообщение уходит
 // сразу и открывает окно; второе ждёт в окне (450 байт — меньше порога); третье
@@ -398,7 +397,7 @@ func subscribeTargetWS(channelID string, query ...string) string {
 
 // writeGate замораживает запись в соединения слушателя. Без него переполнение
 // буфера писателя не воспроизвести: сокет loopback-петли впитывает мегабайты, и
-// писатель не встаёт на записи вовсе, сколько ни публикуй.
+// писатель не встаёт на записи, сколько ни публикуй.
 type writeGate struct {
 	mu      sync.Mutex
 	cond    *sync.Cond
@@ -501,8 +500,8 @@ func drain(t *testing.T, c *websocket.Conn) {
 	}()
 }
 
-// Период ping — ровно 120 секунд: значение принадлежит внешнему контракту
-// (FR-16, docs/compatibility.md §8.1) и ключа конфигурации не имеет.
+// Период ping равен 120 секундам: значение — часть внешнего контракта (FR-16,
+// docs/compatibility.md §8.1, websocket.js:19), ключа конфигурации нет.
 func TestPingIntervalIsTwoMinutes(t *testing.T) {
 	assert.Equalf(t, 120*time.Second, defaultPingInterval,
 		"ping уходит раз в 120 секунд, как у оригинала (websocket.js:19)")
@@ -516,8 +515,8 @@ func TestWebSocketDropsConnectionWithoutPong(t *testing.T) {
 	c := h.mustDial(t, wsTarget(t, chanPrivate))
 	h.awaitSubscribed(t, 1)
 
-	// Клиент не читает вовсе, поэтому и pong не отвечает: библиотека отвечает на
-	// ping из цикла чтения.
+	// Клиент не читает, поэтому и pong не отвечает: библиотека отвечает на ping
+	// из цикла чтения.
 	require.Eventuallyf(t, func() bool { return h.core.Hub().Channels() == 0 },
 		wsWait, time.Millisecond, "соединение без pong обязано быть разорвано к следующему ping")
 
@@ -529,9 +528,10 @@ func TestWebSocketDropsConnectionWithoutPong(t *testing.T) {
 	assert.Truef(t, logged, "обрыв по отсутствию pong обязан оставить запись (NFR-13), лог: %v", h.logs.all())
 }
 
-// Pong на ping сервера продлевает метки присутствия по всем каналам соединения,
-// а не только по первому (FR-16, FR-39, ADR-0009), — каждый: срок продления
-// незапрошенных pong (ADR-0055) на него не распространяется.
+// Pong на ping сервера продлевает метки присутствия по всем каналам
+// соединения, а не только по первому (FR-16, FR-39, ADR-0009). Ответ на ping
+// продлевает метки всегда: ограничение для незапрошенных pong (ADR-0055) на
+// него не действует.
 func TestWebSocketTouchesPresenceOnPong(t *testing.T) {
 	presence := &countingPresence{Presence: memory.NewPresence(memory.PresenceOptions{
 		OnlineTTL: testLimits().OnlineTTL.Duration(), OnlineDelta: testLimits().OnlineDelta.Duration(),
@@ -555,9 +555,9 @@ func TestWebSocketTouchesPresenceOnPong(t *testing.T) {
 	}
 }
 
-// Признаки протокола v5 отвергаются и на апгрейде — тем же кодом и той же
-// записью в логе, что и на HTTP-маршрутах, не доводя дело до соединения
-// (FR-48, ADR-0011).
+// Признаки протокола v5 отвергаются и на апгрейде: тот же код 4001 и та же
+// запись в журнале, что на HTTP-маршрутах, соединение не устанавливается
+// (FR-48, ADR-0011); запись называет маршрут sub/websocket.
 func TestWebSocketUpgradeRejectsProtocolV5(t *testing.T) {
 	for _, marker := range []string{"token=test", "jsonRpc=true"} {
 		t.Run(marker, func(t *testing.T) {

@@ -3,10 +3,9 @@
 # ставится в контейнер, запущенный с --network none (NFR-28). curl — пробы
 # /healthz, /readyz и /metrics изнутри контейнера; openssl — пары TLS
 # слушателя на 443 и серийный номер, который слушатель отдаёт рукопожатию
-# (openssl s_client). procps (kill, ps) не ставится намеренно:
-# maintainer-скриптам и юниту он не нужен — SIGHUP перечитывания шлёт
-# подкомандой reload сам бинарь, а не /bin/kill (ADR-0070), — и стенд без
-# него это доказывает.
+# (openssl s_client). procps (kill, ps) не ставится: maintainer-скриптам и
+# юниту он не нужен, SIGHUP перечитывания шлёт подкомандой reload сам бинарь
+# (ADR-0070), и стенд без procps это доказывает.
 # База — по digest, как и у сборки (ADR-0047); BASE задаёт make test/deb
 # через deb-lifecycle.sh.
 ARG BASE=debian:12@sha256:2c037a04925515fdd6ea85ea14a682d0e79931f5e9f5d07b6dbfc6ba12f9e858

@@ -21,8 +21,8 @@ import (
 // Решения о сбоях горутины перечитывания: паника, отказ реестра, остановка
 // посреди перечитывания, Run без загрузчика.
 
-// loopUnderTest — горутина перечитывания над реестром registry и источником
-// listed, с загрузкой load и журналом в out. Останавливается вместе с тестом.
+// loopUnderTest — горутина перечитывания с набором арендаторов set,
+// загрузчиком load и журналом в out. Останавливается вместе с тестом.
 type loopUnderTest struct {
 	hangups chan os.Signal
 	metrics *stats.Metrics
@@ -53,9 +53,9 @@ func (l *loopUnderTest) stop() {
 	<-l.done
 }
 
-// Паника загрузчика — например, на правленом файле — не валит работающий
-// сервер: запись error со стеком, отказ в счётчике, и горутина перечитывания
-// принимает следующий SIGHUP.
+// Паника загрузчика (например, на правленом файле) не валит процесс
+// (ADR-0070, п. 10): она оставляет запись, считается отказом, и горутина
+// перечитывания принимает следующий SIGHUP.
 func TestHangupPanicIsRefusedAndLoopGoesOn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// Арендаторы — только из конфигурации: таблицы и её расписания здесь
@@ -101,9 +101,9 @@ func (s *conflictSource) Load(context.Context) ([]tenant.Tenant, error) {
 }
 
 // Набор, который реестр отверг (clientId арендатора файла занят строкой
-// таблицы), возвращается источнику прежним: иначе его применило бы следующее
-// перечитывание таблицы, когда строку поправят, — набор, отвергнутый
-// перечитыванием конфигурации, без её записи и счётчика.
+// таблицы), источнику возвращается прежним (ADR-0070, п. 5): иначе
+// перечитывание таблицы по расписанию, когда строку поправят, применило бы
+// отвергнутый набор без записи и счётчика перечитывания конфигурации.
 func TestRefusedRegistryReloadRestoresTenantList(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		running := bothConfig(t, "portal-a")
@@ -134,8 +134,8 @@ func TestRefusedRegistryReloadRestoresTenantList(t *testing.T) {
 	})
 }
 
-// Перезагрузку реестра посреди SIGHUP прервала остановка процесса: это не
-// отказ набора — ни записи «отвергнуто», ни счётчика.
+// Перезагрузка реестра, прерванная остановкой процесса посреди SIGHUP, не
+// отказ набора: нет ни записи «отвергнуто», ни приращения счётчика.
 func TestHangupCutByShutdownIsNotARefusal(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		running := bothConfig(t, "portal-a")
@@ -155,8 +155,8 @@ func TestHangupCutByShutdownIsNotARefusal(t *testing.T) {
 	})
 }
 
-// Run без загрузчика конфигурации отказывает при старте: перечитывать было
-// бы нечем, и первый SIGHUP иначе кончился бы паникой.
+// Run без загрузчика конфигурации отказывает при старте (ADR-0070, п. 9):
+// перечитывать было бы нечем, и первый SIGHUP иначе кончился бы паникой.
 func TestRunRefusesToStartWithoutConfigLoader(t *testing.T) {
 	err := Run(t.Context(), runConfig(t, "127.0.0.1:0"), nil, &syncBuffer{}, Reload{})
 
@@ -175,7 +175,7 @@ func (s *panicSource) Load(context.Context) ([]tenant.Tenant, error) {
 }
 
 // Паника применения арендаторов не стирает отказ пары TLS, случившийся раньше
-// в том же SIGHUP: systemd обязан показать оба отказа (ADR-0077).
+// в том же SIGHUP: строка Status называет оба отказа (ADR-0071, ADR-0077).
 func TestPanickedTenantApplyKeepsRefusedTLSPairInStatus(t *testing.T) {
 	running := bothConfig(t, "portal-a")
 	listed := tenant.NewConfigSource(running.TenantList)
@@ -207,9 +207,10 @@ func TestPanickedTenantApplyKeepsRefusedTLSPairInStatus(t *testing.T) {
 		"паника арендаторов сохраняет в Status и их отказ, и уже случившийся отказ пары TLS")
 }
 
-// Паника посреди перезагрузки реестра — после того, как источнику положен
-// свежий список, — возвращает источнику прежний: иначе следующее
-// перечитывание таблицы применило бы набор, перечитывание которого отказало.
+// Паника посреди перезагрузки реестра, после того как источнику положен
+// свежий список, возвращает источнику прежний (ADR-0070, п. 10): иначе
+// перечитывание таблицы по расписанию применило бы набор, перечитывание
+// которого отказало.
 func TestPanicDuringRegistryReloadRestoresTenantList(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		running := bothConfig(t, "portal-a")

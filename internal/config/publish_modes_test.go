@@ -7,9 +7,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Облачный режим исполняется — подпись публикации проверяет транспорт
-// (ADR-0076), — и конфигурация с ним принимается при старте, файлом и
-// переменной, и при перечитывании арендаторов.
+// Конфигурация с облачным режимом принимается при старте (файлом и
+// переменной) и при перечитывании арендаторов: подпись публикации проверяет
+// транспорт (ADR-0076).
 func TestCloudModeIsAcceptedAtStartAndReload(t *testing.T) {
 	for name, c := range map[string]struct {
 		src  string
@@ -47,9 +47,9 @@ func TestCloudModeIsAcceptedAtStartAndReload(t *testing.T) {
 	require.Lenf(t, next.TenantList, 2, "второй облачный портал добавлен перечитыванием")
 }
 
-// Облачный режим не принимает портал с ключом лицензии DEMO: его clientId —
+// Облачный режим отвергает портал с ключом лицензии DEMO: его clientId —
 // md5('BITRIXDEMOLICENCE'), общий у всех DEMO-установок, и арендатора не
-// называет (ADR-0076, п. 2). Отказ — при старте, с id арендатора.
+// называет (ADR-0076, п. 2). Отказ при старте называет id арендатора.
 func TestCloudModeRefusesDEMOLicence(t *testing.T) {
 	src := "[server]\ncloud_mode = true\n[store]\ndsn = \"/tmp/s.db\"\n" +
 		"[[tenant]]\nid = \"default\"\nkey = \"" + key32 + "\"\nclient_id = \"9300e3d70f5eb313b91e90b11fe0bdea\"\n"
@@ -61,8 +61,8 @@ func TestCloudModeRefusesDEMOLicence(t *testing.T) {
 		"отказ называет арендатора и причину: %v", err)
 }
 
-// basic исполняется — проверку пароля делает транспорт (ADR-0075), — и
-// конфигурация с ним принимается при старте и при перечитывании.
+// Конфигурация с basic-арендатором принимается при старте и при
+// перечитывании: проверку пароля делает транспорт (ADR-0075).
 func TestBasicTenantIsAcceptedAtStartAndReload(t *testing.T) {
 	basicPortal := undeclaredPortal("a") + "publish_auth = \"basic\"\npublish_secret = \"" + secretA + "\"\n"
 

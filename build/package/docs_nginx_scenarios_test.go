@@ -19,15 +19,14 @@ var (
 )
 
 // scenarioNginxViolations — нарушения правил §5 в блоках nginx раздела 12 и
-// число проксирующих location. Правила те же, что у TestDeploymentNginxBlocks-
-// KeepTheTrustBoundary: адрес клиента в каждом location, путь в proxy_pass
-// (nginx отдаёт серверу нормализованный путь, ADR-0033), client_max_body_size
-// на pub и rest больше max_payload. Для префиксного location сверх того хвост
-// пути proxy_pass совпадает с путём location: nginx подменяет совпавшую часть
-// пути этим URI, и опечатка в нём (subws вместо sub) отправила бы подписку на
-// чужой маршрут. Регулярный location — исключение из правила «proxy_pass с
-// путём»: nginx запрещает URI в proxy_pass такого location и отдаёт серверу
-// сырой путь; неканонический путь сервер отвергает сам, `400` (ADR-0033).
+// число проксирующих location. Правила те же, что проверяет
+// TestDeploymentNginxBlocksKeepTheTrustBoundary. Для префиксного location
+// сверх того хвост пути proxy_pass совпадает с путём location: nginx подменяет
+// совпавшую часть пути этим URI, и опечатка в нём (subws вместо sub) отправила
+// бы подписку на чужой маршрут. Регулярный location — исключение из правила
+// «proxy_pass с путём»: nginx запрещает URI в proxy_pass такого location и
+// отдаёт серверу сырой путь; неканонический путь сервер отвергает сам, `400`
+// (ADR-0033).
 func scenarioNginxViolations(t *testing.T, blocks map[string]string) (violations []string, proxied int) {
 	t.Helper()
 	for head, block := range blocks {
@@ -82,7 +81,7 @@ func TestDeploymentScenarioNginxBlocksKeepTheTrustBoundary(t *testing.T) {
 }
 
 // Проверка ловит ошибку копирования: location подписки, отправленный на
-// маршрут subws, как было в §12.5.
+// маршрут subws вместо sub.
 func TestScenarioNginxRulesCatchWrongProxyPassTail(t *testing.T) {
 	blocks := nginxBlocksBetween(t, "## 12. Сценарии эксплуатации", "")
 	const good = "proxy_pass http://127.0.0.1:880/portal-a/bitrix/sub/;"

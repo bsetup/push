@@ -33,11 +33,12 @@ func TestPrermStopsTheServiceOnRemovalButNotOnUpgrade(t *testing.T) {
 	}
 }
 
-// Автозапуск ведёт deb-systemd-helper по правилам dh_installsystemd, а не
-// systemctl disable: удаление маскирует юнит — ссылки автозапуска остаются, и
-// повторная установка возвращает его, если администратор не снимал его сам, —
-// вычистка снимает ссылки и состояние. systemctl disable в prerm снимал и
-// включение, сделанное администратором, а в postrm файла юнита уже нет.
+// Автозапуск ведёт deb-systemd-helper по правилам dh_installsystemd,
+// systemctl disable в скриптах не вызывается: в prerm он снял бы и включение,
+// сделанное администратором, а в postrm файла юнита уже нет. Удаление
+// маскирует юнит, ссылки автозапуска остаются, и повторная установка
+// возвращает юнит, если администратор не снимал его сам. Вычистка снимает
+// ссылки и состояние.
 func TestUnitStateFollowsDhInstallsystemdOnRemoval(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 	prerm := commands(string(readTree(t, dest, "/DEBIAN/prerm")))
@@ -75,11 +76,10 @@ func TestPostrmKeepsDataOnRemoveAndDropsItOnPurge(t *testing.T) {
 	}
 }
 
-// Вычистка удаляет каталоги фрагментов и порталов — с ключами — и состояние
-// юнита: ссылки и маску deb-systemd-helper. /etc/default/bsetup-pushd пакет
-// не ставит и не трогает: его заводил администратор, и вычистка пакета —
-// не повод терять его файл. Порядок — purge, затем unmask, как у
-// dh_installsystemd.
+// Вычистка удаляет каталоги фрагментов и порталов (с ключами) и состояние
+// юнита, то есть ссылки и маску deb-systemd-helper. /etc/default/bsetup-pushd
+// пакет не ставит и не трогает: файл заводил администратор. Порядок: purge,
+// затем unmask, как у dh_installsystemd.
 func TestPostrmPurgeRemovesConfDirsAndUnitState(t *testing.T) {
 	m := newMaintainer(t).live().
 		file(etcConfD+"/50-log.toml", "[log]\nlevel = \"warn\"\n").
@@ -115,10 +115,10 @@ func TestPostrmRemoveMasksTheUnitAndKeepsConfiguration(t *testing.T) {
 		"без живого systemd — только маска deb-systemd-helper")
 }
 
-// Файлы, которые администратор положил в /etc/bsetup-pushd сам, — пару TLS в
-// tls/, как советует deployment.md §8.4, — вычистка оставляет вместе с
-// каталогом и не отказывает: rmdir непустого каталога под set -e провалил
-// бы dpkg -P.
+// Файлы, которые администратор положил в /etc/bsetup-pushd сам (пара TLS в
+// tls/, как советует docs/deployment.md §2.3), вычистка оставляет вместе с
+// каталогом и не отказывает: rmdir непустого каталога под set -e провалил бы
+// dpkg -P.
 func TestPostrmPurgeKeepsAdminFilesNextToTheConfig(t *testing.T) {
 	const cert = "/etc/bsetup-pushd/tls/cert.pem"
 	m := newMaintainer(t).live().file(defaultTenantPath, defaultTenantFile(testKey)).file(cert, "сертификат")

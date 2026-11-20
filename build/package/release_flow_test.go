@@ -15,9 +15,9 @@ import (
 // Подменные инструменты выпуска: make раскладывает в dist/ поддельный набор
 // (бинари, пакеты с настоящими control и data, SBOM, архив), go отвечает
 // GOARCH и отчётами scripts/oci и scripts/sbom по сценариям FAKE_OCI и
-// FAKE_SBOM, docker печатает версию
-// из присланного бинаря. Настоящие — git, ar, tar и sha256: самопроверка
-// выпуска читает пакеты так же, как на настоящем наборе.
+// FAKE_SBOM, docker печатает версию из присланного бинаря. Настоящие git, ar,
+// tar и sha256: самопроверка выпуска читает пакеты так же, как на настоящем
+// наборе.
 const fakeMake = `#!/usr/bin/env bash
 set -euo pipefail
 for a in "$@"; do case "$a" in VERSION=*) V=${a#VERSION=} ;; esac; done
@@ -149,9 +149,9 @@ func TestReleaseLaysOutTheSetUnderItsVersion(t *testing.T) {
 	assert.Containsf(t, out, "release: OK   SBOM linux/amd64: платформа", "самопроверка SBOM обязана пройти:\n%s", out)
 }
 
-// Самопроверка SBOM: генератор берёт версию из git
-// сам, и SBOM с чужой версией или платформой иначе ушёл бы в выпуск
-// незамеченным; непрочитанный SBOM — тоже отказ, а не пропуск проверки.
+// Самопроверка SBOM: генератор берёт версию из git сам, и SBOM с чужой
+// версией или платформой иначе ушёл бы в выпуск. Непрочитанный SBOM тоже даёт
+// отказ.
 func TestReleaseRefusesWhenTheSBOMSelfCheckFails(t *testing.T) {
 	for _, tc := range []struct{ scenario, says string }{
 		{"fail", "scripts/sbom"},
@@ -172,10 +172,13 @@ func TestReleaseRefusesWhenTheSBOMSelfCheckFails(t *testing.T) {
 	}
 }
 
-// Самопроверка образа обязана останавливать выпуск: отчёт scripts/oci читался
-// подстановкой процесса, а её код выхода bash не проверяет даже под
-// set -euo pipefail, — упавший inspect и архив с одной платформой давали
-// «готово» без единой проверки образа.
+// Самопроверка образа останавливает выпуск. Отчёт scripts/oci читается
+// подстановкой команды с `|| die`: код выхода подстановки процесса bash не
+// проверяет даже под set -euo pipefail, и упавший inspect дал бы «готово» без
+// единой проверки образа. Сценарии: fail (inspect не прочитал архив), one (в
+// отчёте одна платформа), foreign (ревизия чужого коммита), label (метка
+// версии не тега), binary (бинарь образа не бинарь выпуска). Каждый называет
+// причину, «release: готово» не печатается, SHA256SUMS не пишется.
 func TestReleaseRefusesWhenTheImageSelfCheckFails(t *testing.T) {
 	for _, tc := range []struct{ scenario, says string }{
 		{"fail", "scripts/oci"},
@@ -199,9 +202,10 @@ func TestReleaseRefusesWhenTheImageSelfCheckFails(t *testing.T) {
 	}
 }
 
-// Версия выпуска считается в подстановке команды, а там bash set -e не
-// действует (ни 3.2, ни 5.x без inherit_errexit): отказавший git status давал
-// пустой список грязи, и выпуск собирался будто с чистого дерева. Каждая команда функции версии отказывает явно.
+// Версия выпуска считается в подстановке команды, а там set -e в bash не
+// действует (ни в 3.2, ни в 5.x без inherit_errexit): отказавший git status дал
+// бы пустой список изменений, и выпуск собрался бы будто с чистого дерева.
+// Поэтому каждая команда функции версии отказывает явно.
 func TestReleaseRefusesWhenGitFailsWhileComputingTheVersion(t *testing.T) {
 	for _, sub := range []string{"status", "tag"} {
 		t.Run(sub, func(t *testing.T) {

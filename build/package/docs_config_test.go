@@ -10,10 +10,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// unitEnvironment и unitUser — то, что делает проверку конфигурации проверкой
-// той, с которой стартует юнит: его EnvironmentFile — необязательный, как в
-// юните, — и его пользователь (права на conffile 0640 root:bsetup-pushd, на
-// каталоги conf.d и tenants.d 2750 и на пару TLS — те же, что у ExecStartPre).
+// unitEnvironment и unitUser — окружение и пользователь юнита: с ними проверка
+// конфигурации видит то же, что юнит на старте. Окружение — EnvironmentFile
+// юнита (необязательный, как в юните). Под пользователем юнита conffile (0640
+// root:bsetup-pushd), каталоги conf.d и tenants.d (2750) и пара TLS читаются
+// теми же правами, что у ExecStartPre.
 const (
 	unitEnvironment = "EnvironmentFile=-/etc/default/bsetup-pushd"
 	unitUser        = "User=bsetup-pushd"
@@ -26,15 +27,15 @@ const (
 // Проверка конфигурации на машине с пакетом идёт с окружением и пользователем
 // юнита: переменные BSPUSH_* администратор держит в /etc/default/bsetup-pushd,
 // файлы порталов открыты только группе сервиса, а голый «bsetup-pushd config»
-// в оболочке администратора не видит первого и проверяет второе правами root
-// (это показал стенд приёмки). Окружение — с «-»: файла /etc/default пакет не
-// ставит, и без «-» systemd-run отказал бы там, где юнит стартует. Каждое
-// предложение запустить config — в документе развёртывания, тексте postinst и
-// комментарии conffile — обязано нести окружение и пользователя юнита (и
-// --collect) в той же строке, строкой выше или в строках, которые она
-// продолжает обратной косой чертой. Исключения узкие и названы: ExecStartPre юнита
-// получает окружение от systemd сам, а в разделе «Docker» окружение задаёт
-// docker run или compose — /etc/default там нет вовсе.
+// в оболочке администратора не видит первого и проверяет второе правами root.
+// Окружение пишется с «-»: файла /etc/default пакет не ставит, и без «-»
+// systemd-run отказал бы там, где юнит стартует. Каждое предложение запустить
+// config (в документе развёртывания, тексте postinst и комментарии conffile)
+// несёт окружение и пользователя юнита и --collect в той же строке, строкой
+// выше или в строках, которые она продолжает обратной косой чертой.
+// Исключения два: ExecStartPre юнита получает окружение от systemd сам, а в
+// разделе «Docker» окружение задаёт docker run или compose, и /etc/default
+// там нет.
 func TestConfigCheckInstructionsCarryTheUnitEnvironment(t *testing.T) {
 	sources := map[string]string{
 		"docs/deployment.md":          filepath.Join("..", "..", "docs", "deployment.md"),

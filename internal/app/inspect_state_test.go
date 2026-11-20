@@ -86,8 +86,8 @@ func privateRef(t *testing.T, hexID string) []channel.Ref {
 	return []channel.Ref{{Private: id}}
 }
 
-// signPair подписывает пару private:public ключом арендатора: без подписи пара
-// не разбирается вовсе, и это то же правило, что у запроса (FR-06).
+// signPair подписывает пару private:public ключом арендатора: пара без
+// подписи не разбирается, как у запроса (FR-06).
 func signPair(priv, pub string) string {
 	mac := hmac.New(sha1.New, []byte(inspectKey))
 	mac.Write([]byte(priv + ":" + pub))
@@ -113,8 +113,8 @@ func TestInspectShowsChannelPresenceAndLastMessageID(t *testing.T) {
 		"без меток присутствия канал обязан показываться офлайн: %q", out.String())
 }
 
-// Пустая история — это ответ, а не отсутствие ответа: «сообщения не было» и
-// «канал не спрашивали» обязаны различаться в выводе.
+// Пустой канал называется в выводе прямо («последний mid: нет»), чтобы
+// «сообщения не было» отличалось от «канал не спрашивали».
 func TestInspectShowsEmptyChannelExplicitly(t *testing.T) {
 	dbPath := serverCreated(t, filepath.Join(t.TempDir(), "push.db"))
 	var out bytes.Buffer
@@ -172,8 +172,8 @@ func TestInspectHistoryStartsStrictlyAfterCursor(t *testing.T) {
 	assert.NotContainsf(t, out.String(), "  mid: "+ids[0].String(), "сообщение курсора не повторяется: %q", out.String())
 }
 
-// Курсор, не разбираемый как mid, — отказ: молча взятый нулевой курсор отдал бы
-// историю с начала и был бы прочитан как «до курсора ничего нет».
+// Курсор, не разбираемый как mid, — отказ с названием значения: молча взятый
+// нулевой курсор отдал бы историю с начала.
 func TestInspectRejectsMalformedCursor(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "push.db")
 	var out bytes.Buffer
@@ -186,8 +186,8 @@ func TestInspectRejectsMalformedCursor(t *testing.T) {
 	assert.Containsf(t, err.Error(), "не-mid", "отказ обязан называть виновное значение: %v", err)
 }
 
-// CHANNEL_ID разбирается грамматикой клиента: верхний регистр отвергается там
-// же и так же, как в запросе (FR-02).
+// CHANNEL_ID разбирается грамматикой клиента: верхний регистр отвергается, как
+// в запросе (FR-02).
 func TestInspectRejectsMalformedChannelID(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "push.db")
 	var out bytes.Buffer
@@ -200,9 +200,9 @@ func TestInspectRejectsMalformedChannelID(t *testing.T) {
 	assert.Containsf(t, err.Error(), "CHANNEL_ID", "отказ обязан называть параметр: %v", err)
 }
 
-// FR-50: inspect читает состояние, но сервером не становится — адреса из
-// [[listener]] и observability.address он не занимает, иначе диагностику
-// нельзя было бы запустить на машине с работающим процессом.
+// FR-50: inspect читает состояние и не занимает адреса из [[listener]] и
+// observability.address: диагностику можно запустить на машине с работающим
+// процессом.
 func TestInspectOpensNoListeners(t *testing.T) {
 	dbPath := serverCreated(t, filepath.Join(t.TempDir(), "push.db"))
 	cfg := inspectConfig(t, fmt.Sprintf(`
@@ -227,8 +227,8 @@ address = %q
 	require.NoErrorf(t, err, "занятые адреса слушателей не должны мешать чтению состояния, вывод: %q", out.String())
 }
 
-// holdAddress занимает адрес на время теста и возвращает его: проверяемое
-// поведение — «inspect этот адрес не трогает», и доказывает его занятость.
+// holdAddress занимает адрес до конца теста и возвращает его: слушатель
+// inspect на этом адресе получил бы отказ.
 func holdAddress(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -237,8 +237,8 @@ func holdAddress(t *testing.T) string {
 	return ln.Addr().String()
 }
 
-// presenceConfig — общий реестр присутствия без сети: тот же sqldb, но на
-// файле SQLite, поэтому метку видит и процесс теста, и inspect.
+// presenceConfig — присутствие без сети: драйвер sql на файле SQLite, поэтому
+// метку видит и процесс теста, и inspect.
 func presenceConfig(t *testing.T, dbPath, presencePath string) config.Config {
 	t.Helper()
 	return inspectConfig(t, fmt.Sprintf(`
@@ -271,9 +271,8 @@ func openPresence(t *testing.T, presencePath string) *sqldb.Presence {
 	return pr
 }
 
-// Обе части канала — два ключа одной метки (ADR-0009), и подробный разбор
-// присутствия обязан называть каждую: расхождение между ними и есть то, ради
-// чего смотрят -presence.
+// Обе части канала — два ключа одной метки (ADR-0009), и разбор -presence
+// называет каждую: расхождение между ними — то, ради чего его запускают.
 func TestInspectShowsPresenceOfEachChannelPart(t *testing.T) {
 	dir := t.TempDir()
 	dbPath, presencePath := serverCreated(t, filepath.Join(dir, "push.db")), filepath.Join(dir, "presence.db")
@@ -296,8 +295,8 @@ func TestInspectShowsPresenceOfEachChannelPart(t *testing.T) {
 		"метка публичной части: %q", out.String())
 }
 
-// Сводка канала спрашивает присутствие по-настоящему: «офлайн» в ней обязано
-// означать отсутствие метки, а не отсутствие вопроса.
+// Сводка канала спрашивает присутствие: канал с меткой показывается онлайн,
+// и «офлайн» означает отсутствие метки.
 func TestInspectSummaryShowsOnlineChannel(t *testing.T) {
 	dir := t.TempDir()
 	dbPath, presencePath := serverCreated(t, filepath.Join(dir, "push.db")), filepath.Join(dir, "presence.db")
@@ -359,13 +358,13 @@ func TestInspectShowsLiveProcesses(t *testing.T) {
 	assert.Containsf(t, out.String(), "websockets: 2", "счётчики процесса: %q", out.String())
 }
 
-// FR-50: inspect не изменяет данные. Собственной записи в реестр присутствия он
-// не публикует — иначе диагностика добавляла бы в реестр живой процесс,
-// которого нет.
+// FR-50: inspect не изменяет данные и не публикует собственную запись в
+// реестр процессов, иначе диагностика добавляла бы живой процесс, которого
+// нет.
 func TestInspectDoesNotRegisterItselfAmongProcesses(t *testing.T) {
 	dir := t.TempDir()
 	dbPath, presencePath := serverCreated(t, filepath.Join(dir, "push.db")), filepath.Join(dir, "presence.db")
-	openPresence(t, presencePath) // реестр заводится, но пуст
+	openPresence(t, presencePath) // реестр процессов заводится пустым
 	var out bytes.Buffer
 
 	err := Inspect(t.Context(), presenceConfig(t, dbPath, presencePath), InspectOptions{

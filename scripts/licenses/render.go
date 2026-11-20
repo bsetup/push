@@ -43,8 +43,8 @@ func noticeFiles(license string) ([]string, error) {
 	return found, nil
 }
 
-// sourceArchive — архив исходного кода модуля той самой версии в зеркале
-// модулей Go: неизменяем и сверяется с go.sum.
+// sourceArchive — архив исходного кода модуля указанной версии в зеркале
+// модулей Go: он неизменяем и сверяется с go.sum.
 func sourceArchive(module, version string) string {
 	var b strings.Builder
 	for _, r := range module {

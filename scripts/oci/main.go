@@ -255,6 +255,6 @@ func layout(archive, want, out string) error {
 	if err != nil {
 		return err
 	}
-	// Права те же, что у файлов макета выше: его читает trivy от другого пользователя.
+	// Права те же, что у остальных файлов макета.
 	return os.WriteFile(filepath.Join(out, "index.json"), root, 0o644) //nolint:gosec // G306: макет для trivy в контейнере
 }

@@ -39,8 +39,8 @@ var (
 )
 
 // CheckPublishSecret отвечает, годится ли строка секретом публикации: не
-// пуста, из знаков [A-Za-z0-9._~-] и не короче 32 байт. Текст отказа значения
-// не цитирует (NFR-22).
+// пуста, из знаков [A-Za-z0-9._~-] и не короче minPublishSecretBytes. Текст
+// отказа значения не цитирует (NFR-22).
 func CheckPublishSecret(secret string) error {
 	switch {
 	case secret == "":
@@ -165,9 +165,9 @@ func checkSecretsApart(add reporter, testKey string, tenants []Tenant) {
 }
 
 // checkCloudTenants — правила облачного режима (ADR-0076): публикацию
-// каждого арендатора проверяет подпись ключом подписи, поэтому способа и
-// секрета у облачного арендатора нет, а ключ — тот же, что у каналов, — не
-// короче 32 байт и свой у каждого.
+// каждого арендатора проверяет подпись ключом подписи каналов, поэтому
+// способа и секрета у облачного арендатора нет, а ключ не короче MinKeyBytes
+// и свой у каждого.
 func checkCloudTenants(add reporter, tenants []Tenant) {
 	keyOwner := map[string]Tenant{}
 	for _, t := range tenants {

@@ -27,12 +27,12 @@ type router struct {
 	refuse     func(w http.ResponseWriter, r *http.Request, reason string)
 	unparsable func(w http.ResponseWriter, r *http.Request, reason, text string)
 
-	// upgrade — путь WebSocket слушателя и его обработчик. Апгрейд — не
-	// маршрут, а отдельное событие сервера, как server.on("upgrade") у
-	// оригинала (server.js:72-98). Пусто, если маршрута sub на слушателе нет:
-	// тогда апгрейдов он не принимает вовсе, и запрос с заголовками апгрейда
-	// обслуживается как обычный — у оригинала на таком сервере нет
-	// обработчика события upgrade.
+	// upgrade — путь WebSocket слушателя и его обработчик. Апгрейд — отдельное
+	// событие сервера, как server.on("upgrade") у оригинала (server.js:72-90),
+	// а не маршрут. Пусто, если маршрута sub на слушателе нет: апгрейдов
+	// слушатель не принимает, и запрос с заголовками апгрейда обслуживается
+	// как обычный, потому что у оригинала на таком сервере нет обработчика
+	// события upgrade.
 	upgradePath    string
 	upgradeHandler http.Handler
 	// handshake отвечает на апгрейд, которому отказала бы библиотека ws.
@@ -61,21 +61,21 @@ func (rt *router) add(path string, handler http.Handler, methods ...string) {
 // addUpgrade регистрирует апгрейд WebSocket. Путь у него сравнивается точно:
 // GET /bitrix/subws/ с заголовками апгрейда даёт 101, GET /bitrix/subws/x —
 // отказ рукопожатия, хотя обычный GET на тот же путь префиксный маршрут
-// обслужит (docs/compatibility.md §1.2, FR-15). Асимметрия воспроизводится
-// намеренно.
+// обслужит (docs/compatibility.md §1.2, FR-15). Асимметрия оригинала
+// воспроизводится.
 func (rt *router) addUpgrade(path string, handler http.Handler) {
 	rt.upgradePath, rt.upgradeHandler = path, handler
 }
 
 func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// Первым — то, что у оригинала отвергал разборщик HTTP ещё до роутера: до
-	// маршрутов такой запрос у Node не доходил вовсе (parser.go).
+	// Первым идёт то, что у оригинала отвергал разборщик HTTP до роутера: до
+	// маршрутов такой запрос у Node не доходил (parser.go).
 	if reason, text := unparsable(r); reason != "" {
 		rt.unparsable(w, r, reason, text)
 		return
 	}
-	// Срок тела — до любого ответа, и апгрейду тоже: его отказ до 101 — тот
-	// же ответ HTTP. В WebSocket срок не переходит — перехват соединения
+	// Срок тела ставится до любого ответа, и апгрейду тоже: его отказ до 101 —
+	// тот же ответ HTTP. В WebSocket срок не переходит: перехват соединения
 	// (Hijack) снимает сроки сокета.
 	boundBody(w, r, rt.bodyTimeout)
 	// Канонический вид проверяется раньше сопоставления: сопоставление идёт по
@@ -85,8 +85,8 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rt.refuse(w, r, reason)
 		return
 	}
-	// Префикс арендатора срезается после проверки каноничности — она идёт по
-	// полному пути — и до апгрейда и маршрутов: дальше запрос виден таким же,
+	// Префикс арендатора срезается после проверки каноничности (она идёт по
+	// полному пути) и до апгрейда и маршрутов: дальше запрос виден таким же,
 	// как без префикса (ADR-0078).
 	r = rt.strip(r)
 	if rt.upgradeHandler != nil && nodeUpgrade(r) {
@@ -105,8 +105,8 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Маршрут не найден — 404 с тем же Content-Type и тем же разрешающим
-	// заголовком CORS, что и у обслуженных запросов (§1.2).
+	// Маршрут не найден: 404 с тем же Content-Type и тем же разрешающим
+	// заголовком CORS, что у обслуженных запросов (docs/compatibility.md §1.2).
 	rt.missed(r, rt.routes)
 	writeText(w, http.StatusNotFound, "")
 }
@@ -148,9 +148,10 @@ func target(r *http.Request) string {
 }
 
 // rawPath — часть сырого request-target до query. Точное сравнение WS-пути идёт
-// по ней: апгрейд всегда приходит с CHANNEL_ID в query (§8.1), поэтому сравнить
-// с путём целиком request-target нельзя, а брать раскодированный r.URL.Path —
-// значит сравнивать в другом представлении, чем префиксы.
+// по ней: апгрейд всегда приходит с CHANNEL_ID в query (docs/compatibility.md
+// §8.1), поэтому сравнить с путём целиком request-target нельзя, а брать
+// раскодированный r.URL.Path значит сравнивать в другом представлении, чем
+// префиксы.
 func rawPath(r *http.Request) string {
 	path, _, _ := strings.Cut(target(r), "?")
 	return path

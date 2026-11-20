@@ -62,7 +62,7 @@ func withoutLayers(cfg Config) Config {
 
 // Конфигурация, собранная из файла, совпадает с разобранной из того же
 // содержимого: перекодирование слитых таблиц не теряет ни одной записи
-// значения — ни у пресетов, ни у редких форм TOML.
+// значения, ни у пресетов, ни у редких форм TOML.
 func TestLayersKeepEveryValueForm(t *testing.T) {
 	sources := map[string]string{"формы значений": valueForms + formsTenant}
 	presets, globErr := filepath.Glob(filepath.Join("..", "..", "configs", "*.toml"))
@@ -99,9 +99,9 @@ func TestFragmentKeepsEveryValueForm(t *testing.T) {
 }
 
 // Фазз-цель: конфигурация из одного файла собирается так же, как разобранное
-// содержимое, — оба отказывают или оба принимают одну и ту же конфигурацию.
-// Перекодирование слитых таблиц (encodeMerged) стоит на пути каждой загрузки,
-// и запись TOML, которую оно исказило бы, нашлась бы здесь.
+// содержимое: оба отказывают или оба принимают. Перекодирование слитых таблиц
+// (encodeMerged) стоит на пути каждой загрузки, и запись TOML, которую оно
+// исказило бы, нашлась бы здесь.
 func FuzzLoadFSAgreesWithParse(f *testing.F) {
 	presets, err := filepath.Glob(filepath.Join("..", "..", "configs", "*.toml"))
 	if err != nil {
@@ -124,9 +124,9 @@ func FuzzLoadFSAgreesWithParse(f *testing.F) {
 			return // include и tenants.include читает только загрузка: сравнивать не с чем
 		}
 		// key_file и publish_secret_file тоже читает только загрузка: Parse их
-		// отвергает всегда, а загрузка принимает, если файл найдётся в fsys, —
-		// здесь это сам основной файл. Отказ Parse о файле секрета — строка
-		// списка валидатора, а не обёрнутая ошибка, поэтому он узнаётся по
+		// отвергает всегда, а загрузка принимает, если файл найдётся в fsys
+		// (здесь это сам основной файл). Отказ Parse о файле секрета — строка
+		// списка валидатора, не обёрнутая ошибка, поэтому он узнаётся по
 		// тексту.
 		for _, kind := range secretKinds {
 			if wantErr != nil && strings.Contains(wantErr.Error(), kind.errWithoutFiles().Error()) {

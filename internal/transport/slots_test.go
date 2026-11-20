@@ -193,8 +193,8 @@ func TestWebSocketBeyondAddrLimitIsRefusedOnlyForThatAddr(t *testing.T) {
 	assert.Equalf(t, http.StatusSwitchingProtocols, resp.StatusCode, "апгрейд другого адреса отвечает 101")
 }
 
-// Без ключей предела нет вовсе (умолчание, ADR-0056): соединения одного адреса
-// не отвергаются, и учёт не заводит ни счётчика, ни записей адресов.
+// Без ключей предела нет (умолчание, ADR-0056): соединения одного адреса не
+// отвергаются, и учёт не заводит ни счётчика, ни записей адресов.
 func TestDisabledConnectionLimitsRefuseNothing(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newWSHarness(t, withMetrics(spy), longPoll)
@@ -211,9 +211,9 @@ func TestDisabledConnectionLimitsRefuseNothing(t *testing.T) {
 	assert.Zerof(t, h.server.slots.addrs(), "выключенный предел адреса записей не заводит")
 }
 
-// Место освобождает возврат обработчика, каким бы путём соединение ни ушло:
-// утечка на любом пути оставила бы процесс без мест, и следующий шаг ответил
-// бы 4029 (NFR-26 для мест).
+// Место освобождает возврат обработчика, каким бы путём соединение ни ушло
+// (ADR-0056, п. 2): утечка на любом пути оставила бы процесс без мест, и
+// следующий шаг ответил бы 4029.
 func TestConnectionSlotIsReleasedWhenConnectionEnds(t *testing.T) {
 	gate := newWriteGate()
 	h := newWSHarnessOn(t, gate, withSlots(1, 1), func(o *tuning) {
@@ -269,8 +269,8 @@ func TestConnectionSlotIsReleasedWhenConnectionEnds(t *testing.T) {
 	freed("отказ подписки опроса")
 }
 
-// Остановка процесса снимает WebSocket кодом 1001 и отпускает опрос — места
-// обоих свободны, как только обработчики вернулись.
+// Остановка процесса закрывает WebSocket и отпускает опрос: места обоих
+// свободны, как только обработчики вернулись.
 func TestConnectionSlotIsReleasedOnShutdown(t *testing.T) {
 	h := newWSHarness(t, withSlots(2, 0), longPoll)
 	c := h.mustDial(t, wsTarget(t, chanPrivate))
@@ -345,9 +345,9 @@ func TestAddressSlotsForgetAddressesWithoutConnections(t *testing.T) {
 		"последнее место адреса уносит его запись, в карте: %d", h.server.slots.addrs())
 }
 
-// Поток отказов одного предела — одна запись на окно, а метрика считает
-// каждый (NFR-13, NFR-14): клиент, переподключающийся по кругу, иначе выбирал
-// бы предел journald.
+// Поток отказов одного предела: журнал получает одну запись на окно, метрика
+// считает каждый (NFR-13, logrepeat). Клиент, переподключающийся по кругу,
+// иначе выбирал бы предел journald.
 func TestConnectionRefusalsAreThinnedButEachIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withSlots(1, 0), withMetrics(spy), longPoll)
@@ -368,7 +368,7 @@ func TestConnectionRefusalsAreThinnedButEachIsCounted(t *testing.T) {
 
 // Параллельный допуск не превышает ни одного предела: место процесса берётся
 // сравнением с обменом, место адреса — под блокировкой его шарда. Пока никто
-// не освобождает мест, допущенных ровно столько, сколько мест есть, — не
+// не освобождает мест, допускается столько попыток, сколько есть мест: не
 // больше и не меньше; освобождённые места возвращают учёт к нулю.
 func TestParallelAdmissionNeverExceedsLimits(t *testing.T) {
 	cases := []struct {

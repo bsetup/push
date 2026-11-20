@@ -9,7 +9,7 @@ import (
 
 // Сторож апгрейда WebSocket на слушателе с маршрутом sub: у оригинала любой
 // запрос, который Node считает апгрейдом, уходит ws.Server.handleUpgrade
-// (server.js:72-98), и тот отказывает сырым ответом abortHandshake всему, что
+// (server.js:72-90), и тот отказывает сырым ответом abortHandshake всему, что
 // не прошло его проверок (docs/compatibility.md §1.2).
 
 // nodeUpgrade — считает ли запрос апгрейдом разборщик Node (llhttp): заголовок
@@ -31,7 +31,7 @@ func nodeUpgrade(r *http.Request) bool {
 	return false
 }
 
-// isWebSocketUpgrade распознаёт апгрейд именно до WebSocket.
+// isWebSocketUpgrade распознаёт апгрейд до WebSocket.
 func isWebSocketUpgrade(r *http.Request) bool {
 	return nodeUpgrade(r) && upgradesToWebSocket(r)
 }
@@ -169,11 +169,11 @@ func joinedHeader(r *http.Request, name string) string {
 }
 
 // wsVersionAccepted — проверка версии у ws: +значение равно 8 или 13. Унарный
-// плюс JS — Number(): пробельные символы по краям снимаются (строка заголовка у
-// Node — latin1, и байт 0xA0, NBSP, — тоже пробел), пустая строка — 0, «0x»,
-// «0o», «0b» — целое в своём основании, прочее — десятичная запись с дробью и
-// порядком («13.0», «1.3e1»). Знак перед «0x» и «_» в числе Number не
-// принимает.
+// плюс JS — это Number(): пробельные символы по краям снимаются (строка
+// заголовка у Node в latin1, и байт 0xA0, NBSP, тоже пробел), пустая строка
+// даёт 0, «0x», «0o», «0b» задают целое в своём основании, прочее разбирается
+// как десятичная запись с дробью и порядком («13.0», «1.3e1»). Знак перед
+// «0x» и «_» в числе Number не принимает.
 func wsVersionAccepted(raw string) bool {
 	isSpace := func(c byte) bool { return strings.IndexByte(" \t\n\v\f\r\xa0", c) >= 0 }
 	s := raw

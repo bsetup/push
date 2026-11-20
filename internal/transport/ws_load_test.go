@@ -1,7 +1,7 @@
 //go:build load
 
-// Нагрузочный сценарий WebSocket (NFR-23). Вынесен за тег сборки: он держит
-// десятки тысяч соединений и в обычный прогон `make test` не входит.
+// Нагрузочный сценарий WebSocket (NFR-23). Стоит за тегом сборки load: он
+// держит десятки тысяч соединений, и `make test` его не запускает.
 //
 //	make test/load                                  — 10 000 соединений, TCP
 //	BSPUSH_LOAD_CONNS=100000 BSPUSH_LOAD_TRANSPORT=pipe make test/load
@@ -12,9 +12,9 @@
 //     kern.maxfilesperproc: клиент и сервер живут в одном процессе, и каждое
 //     соединение стоит двух дескрипторов;
 //   - pipe — соединения в памяти процесса (net.Pipe). Дескрипторов не тратит
-//     вовсе и позволяет измерить цену самой сессии — горутины, буферы
-//     библиотеки, запись в реестре — там, где предел дескрипторов ниже
-//     измеряемого числа соединений.
+//     и позволяет измерить цену самой сессии (горутины, буферы библиотеки,
+//     запись в реестре) там, где предел дескрипторов ниже измеряемого числа
+//     соединений.
 package transport
 
 import (
@@ -37,10 +37,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// loadPing — период ping в сценарии. Боевые 120 секунд здесь не годятся:
-// облегчённый клиент сценария на ping не отвечает, и на прогоне длиннее двух
-// периодов сервер начал бы законно рвать соединения (FR-16). Сам heartbeat
-// проверяется отдельными случаями в handler_ws_test.go.
+// loadPing — период ping в сценарии. Умолчание defaultPingInterval здесь не
+// годится: облегчённый клиент сценария на ping не отвечает, и сервер рвал бы
+// соединения, не дождавшись pong к следующему ping (FR-16). Heartbeat
+// проверяют ws_pong_test.go и handler_ws_test.go.
 const loadPing = time.Hour
 
 // connsPerListener — сколько соединений вешается на один слушатель. Предел
@@ -91,9 +91,9 @@ func TestWebSocketHoldsManyConnections(t *testing.T) {
 	var after runtime.MemStats
 	runtime.ReadMemStats(&after)
 
-	// Цена соединения — куча и стеки его горутин: HeapAlloc один не видит
-	// стеков (три горутины на соединение) и того, что куча держит у ОС про
-	// запас, — замер давал 47 КиБ RSS против 19 КиБ кучи.
+	// Цена соединения — куча и стеки его горутин. HeapAlloc один не видит
+	// стеков (читатель, писатель и ping на соединение) и памяти, которую куча
+	// держит у ОС про запас, поэтому меряются ещё HeapInuse и StackInuse.
 	perConn := (after.HeapAlloc - before.HeapAlloc) / uint64(total)
 	heapInuse := (after.HeapInuse - before.HeapInuse) / uint64(total)
 	stacks := (after.StackInuse - before.StackInuse) / uint64(total)
@@ -105,8 +105,8 @@ func TestWebSocketHoldsManyConnections(t *testing.T) {
 		mib(after.Sys), mib(peakRSS(t)), mib(peakRSS(t)/uint64(total)), goroutinesBefore, runtime.NumGoroutine(),
 		float64(runtime.NumGoroutine()-goroutinesBefore)/float64(total))
 
-	// Утверждение о линейности в проверяемой форме: цена соединения ограничена
-	// константой, а не растёт с их числом (NFR-23).
+	// Линейность (NFR-23) в проверяемой форме: цена одного соединения не
+	// выше 128 КиБ при любом их числе.
 	assert.Lessf(t, perConn, uint64(128*1024),
 		"на соединение обязано уходить не больше 128 КиБ кучи, вышло %s", mib(perConn))
 	assert.Lessf(t, heapInuse+stacks, uint64(128*1024),
@@ -186,8 +186,8 @@ func serveLoad(t *testing.T, handler http.Handler, ln net.Listener) {
 }
 
 // loadTarget — путь апгрейда i-го соединения. Каждому свой канал: так реестр
-// нагружается всеми 256 шардами, а число каналов совпадает с числом соединений
-// и годится в проверяемое утверждение.
+// нагружается всеми шардами (hub.shardCount), а число каналов совпадает с
+// числом соединений и годится в проверяемое утверждение.
 //
 // Нумерация идёт с единицы: идентификатор из одних нулей — это нулевое значение
 // channel.ID, и реестр читает его как «приватной части нет» (hub.Add). На

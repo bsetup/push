@@ -14,7 +14,7 @@ import (
 var issueSecond = time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC).Unix()
 
 // Партия получает mid одной секунды и счётчиками подряд, в порядке партии
-// (ADR-0040): на этом держится порядок видимости и рассылки (I1).
+// (ADR-0040): на этом держится порядок видимости и рассылки (I1, ADR-0039).
 func TestIssueRangeGivesConsecutiveIDsOfOneSecond(t *testing.T) {
 	ids, err := IssueRange(issueSecond, 41, 3)
 

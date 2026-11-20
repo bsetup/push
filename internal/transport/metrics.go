@@ -1,17 +1,17 @@
 package transport
 
 // Значения метки transport у метрики живых соединений. Строки повторяют
-// константы internal/stats: импортировать их оттуда нельзя — stats импортирует
+// константы internal/stats: импортировать их оттуда нельзя, stats импортирует
 // push, а транспорт не должен зависеть от статистики ради двух литералов.
-// Совпадение множеств проверяет тест проводки в internal/app, а именем
-// контракта служит docs/deployment.md §8.1.
+// Совпадение множеств проверяет TestMetricLabelValuesAgreeAcrossPackages в
+// internal/app; метка описана в docs/deployment.md §8.1.
 const (
 	TransportWebSocket = "websocket"
 	TransportPolling   = "longpoll"
 )
 
 // Значения метки op у счётчика отказов WebSocket. Стадии соединения, на которых
-// отказ виден только серверу: клиенту на них либо уже ответила библиотека, либо
+// отказ виден только процессу: клиенту на них либо уже ответила библиотека, либо
 // отвечать некому.
 const (
 	wsOpUpgrade = "upgrade"
@@ -21,11 +21,11 @@ const (
 	wsOpTooBig  = "too_big"
 )
 
-// Значения метки reason у счётчика входа клиента, отвергнутого без кода в
-// ответе или без ответа вовсе, — ряда bsetup_push_client_input_rejected_total
-// (docs/deployment.md §8.1). Запись о таком отказе прореживается, и каждое
-// событие видно только здесь. Строки повторяют константы internal/stats,
-// совпадение держит тест проводки в internal/app.
+// Значения метки reason ряда bsetup_push_client_input_rejected_total
+// (docs/deployment.md §8.1): вход клиента отвергнут без кода в ответе или без
+// ответа. Запись о таком отказе прореживается, и каждое событие видно только
+// в счётчике. Строки повторяют константы internal/stats, совпадение держит
+// TestMetricLabelValuesAgreeAcrossPackages.
 const (
 	// InputTextFrame — кадр клиента вне binaryMode: не обрабатывается.
 	InputTextFrame = "text_frame"
@@ -51,7 +51,7 @@ type Metrics interface {
 	ConnectionOpened(transport string)
 	ConnectionClosed(transport string)
 
-	// TenantRejected считает отказ резолюции арендатора по коду — 4025 или
+	// TenantRejected считает отказ определения арендатора по коду — 4025 или
 	// 4036 (FR-45).
 	TenantRejected(code int)
 
@@ -65,7 +65,7 @@ type Metrics interface {
 
 	// TenantPrefixUnknown считает запрос с префиксом пути, похожим на id
 	// арендатора, которого нет в снимке, при остатке, нашедшем бы маршрут
-	// (ADR-0078): ответ ему — прежний 404, и опечатка в адресе портала иначе
+	// (ADR-0078): ответ ему обычный, 404, и опечатка в адресе портала иначе
 	// молчала бы.
 	TenantPrefixUnknown()
 
@@ -91,8 +91,8 @@ type Metrics interface {
 	ClientInputRejected(reason string)
 
 	// PongSkipped считает pong WebSocket, не продливший метки присутствия:
-	// незапрошенный и раньше срока продления (ADR-0055). Это не отказ —
-	// RFC 6455 такие pong допускает, — поэтому записи в журнале нет.
+	// незапрошенный и раньше срока продления (ADR-0055). Это не отказ: RFC
+	// 6455 такие pong допускает, поэтому записи в журнале нет.
 	PongSkipped()
 
 	// ConnectionRefused считает подписку, отвергнутую пределом соединений
@@ -105,8 +105,8 @@ type Metrics interface {
 	RateLimited(class string)
 }
 
-// nopMetrics — метрики, которых нет: транспорт собирается и без них, а
-// разыменование nil на каждом соединении стоило бы дороже пустого вызова.
+// nopMetrics — метрики на случай, когда их нет: транспорт собирается и без
+// них, а вызов через nil-интерфейс паниковал бы.
 type nopMetrics struct{}
 
 func (nopMetrics) ConnectionOpened(string)           {}

@@ -23,9 +23,9 @@ func TestHangupReportsPublishAuthChange(t *testing.T) {
 	assert.Equalf(t, []string{"a"}, stringsOf(rec["changed"]), "арендатор с объявленным способом — изменён")
 }
 
-// Секрет публикации и путь его файла — тоже поля арендатора: смена любого из
-// них, как и смена способа, — изменение, а значение в список и в журнал не
-// попадает, только id (NFR-22).
+// Секрет публикации и путь его файла тоже поля арендатора: смена любого из
+// них, как и смена способа, — изменение арендатора. В список изменённых и в
+// журнал попадает только id, значения нет (NFR-22).
 func TestHangupReportsPublishSecretChange(t *testing.T) {
 	const secret = "publish-secret-of-portal-a.0123456789"
 	basic := func(extra string) string {

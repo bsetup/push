@@ -12,20 +12,23 @@ import (
 
 // Подпись публикации облачного режима (ADR-0076, п. 6): у POST — схема №4 над
 // сырыми байтами тела, у GET — схема №5 над раскодированным CHANNEL_ID, ключом
-// и алгоритмом арендатора. Векторы посчитаны вне Go — php на машине разработки
-// нет, openssl считает тот же hash_hmac; команда — у каждой константы.
+// и алгоритмом арендатора. Векторы посчитаны вне Go: openssl dgst -hmac даёт
+// тот же результат, что hash_hmac PHP; команда — у каждой константы.
 const (
-	// Облачные арендаторы: ключи не короче 32 байт, у a — sha1, у b — sha256.
+	// Облачные арендаторы: ключи не короче config.MinKeyBytes, у a — sha1, у b —
+	// sha256.
 	cloudKeyA    = "cloud-key-of-portal-a.0123456789abcdef"
 	cloudKeyB    = "cloud-key-of-portal-b.0123456789abcdef"
 	cloudClientA = "6f1ed002ab5595859014ebf0951522d9"
 	cloudClientB = "0b4e7a0e5fe84ad35fb5f95b9ceeac79"
 
-	// cloudTestKey — security.test_key нагрузочного стенда, не короче 32 байт.
+	// cloudTestKey — security.test_key нагрузочного стенда, не короче
+	// config.MinKeyBytes.
 	cloudTestKey = "test-key-of-load-stand.0123456789abcdef"
 
 	// checkerBody — тело текстовой публикации «Проверки системы»: md5 от
-	// случайного числа (site_checker.php, check_pull_stream).
+	// случайного числа (main 26.1000, classes/general/site_checker.php:1477,
+	// check_pull_stream).
 	checkerBody = "5d41402abc4b2a76b9719d911017c592"
 
 	// printf %s 5d41402abc4b2a76b9719d911017c592 | openssl dgst -sha1 -hmac cloud-key-of-portal-a.0123456789abcdef
@@ -77,8 +80,8 @@ func refusalReason(t *testing.T, err error) RefusalReason {
 
 // До ограничителя частоты и до тела проверяются наличие и формат подписи, а у
 // GET — схема №5 целиком (ADR-0075, п. 9). Формат — запись hash_hmac под
-// алгоритм арендатора; логин и пароль Basic облачному арендатору не значат
-// ничего.
+// алгоритм арендатора; логин и пароль Basic облачный арендатор не читает.
+// Тест убивает мутанта T18-get-query-signature-not-verified.
 func TestAuthorizePublisherChecksSignatureOfCloudTenant(t *testing.T) {
 	a, b := cloudUnion(t)
 	for _, c := range []struct {
@@ -138,8 +141,9 @@ func query(signature, channelID string) Credentials {
 	return Credentials{Signature: signature, SignsChannelID: true, ChannelID: channelID}
 }
 
-// HMAC тела — после чтения тела, у текстового и бинарного POST, у пустого тела
-// тоже: подписаны сырые байты как есть (ADR-0076, п. 6).
+// VerifyPublication сверяет HMAC сырых байтов тела как есть, у пустого тела
+// тоже (ADR-0076, п. 6): подпись другого тела, соседа, схемы №5 и записанная
+// верхним регистром отвергается.
 func TestVerifyPublicationChecksBodyOfCloudTenant(t *testing.T) {
 	a, b := cloudUnion(t)
 	for _, c := range []struct {
@@ -174,9 +178,9 @@ func TestVerifyPublicationChecksBodyOfCloudTenant(t *testing.T) {
 	}
 }
 
-// security.test_key подпись публикации не проходит ни у тела, ни у CHANNEL_ID
-// (ADR-0076, п. 6): диагностический ключ общий для всех арендаторов и открывал
-// бы публикацию в любого. Подписи каналов он проходит, как прежде (FR-53).
+// Подпись тела ключом security.test_key отвергается (ADR-0076, п. 6):
+// диагностический ключ общий для всех арендаторов и открывал бы публикацию в
+// любого. Подпись канала тем же ключом принимается (FR-53).
 func TestPublicationSignatureRefusesTestKey(t *testing.T) {
 	a, _ := cloudUnion(t)
 
@@ -193,9 +197,9 @@ func TestPublicationSignatureRefusesTestKey(t *testing.T) {
 //	printf %s 5d41402abc4b2a76b9719d911017c592 | openssl dgst -sha1 -hmac test-key-of-load-stand.0123456789abcdef
 const cloudChannelSignedByTestKey = checkerBody + "." + sigBodyByTestKey
 
-// В обычном режиме подпись публикации не читается вовсе (ADR-0075, п. 1): тело
-// network- и basic-арендатора HMAC не проверяется, какой бы signature ни
-// пришёл.
+// В обычном режиме подпись публикации не читается (docs/compatibility.md
+// §2.1): тело network- и basic-арендатора HMAC не проверяется, какой бы
+// signature ни пришёл.
 func TestVerifyPublicationIgnoresSignatureInNormalMode(t *testing.T) {
 	r := basicUnion(t)
 	for _, id := range []string{"client-a", "client-b"} {
@@ -213,10 +217,11 @@ func TestVerifyPublicationIgnoresSignatureInNormalMode(t *testing.T) {
 		"network-арендатор подписи не требует и мусорной не отвергает")
 }
 
-// Облачного арендатора проверяет подпись, что бы ни стояло в способе защиты
-// (защита в глубину): реестр способа облачному не ставит, но арендатор,
-// получивший его по ошибке модели, не должен проходить без подписи — проверка
-// издателя идёт раньше выбора по способу.
+// Облачного арендатора проверяет подпись, что бы ни стояло в способе защиты:
+// реестр способа облачному не ставит, а арендатор, получивший его по ошибке
+// модели, без подписи не проходит. Подпись проверяется раньше выбора по
+// способу (AuthorizePublisher). Тест убивает мутанта
+// T28-cloud-signature-after-mode.
 func TestAuthorizePublisherChecksCloudSignatureBeforeMode(t *testing.T) {
 	a, _ := cloudUnion(t)
 	for _, mode := range []string{config.PublishAuthNetwork, config.PublishAuthBasic, "unknown"} {

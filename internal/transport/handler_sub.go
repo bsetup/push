@@ -14,13 +14,11 @@ import (
 // (docs/compatibility.md §1.5). Маршрут недоверенный, поэтому подпись
 // приватного канала обязательна (§3.5).
 //
-// Метод сюда доходит только допустимый — GET или OPTIONS: остальные роутер не
-// сопоставляет вовсе (docs/compatibility.md §1.1). OPTIONS перехватывает
-// обвязка, поэтому здесь остаётся только long-polling.
+// Роутер сопоставляет с маршрутом только GET и OPTIONS
+// (docs/compatibility.md §1.1), OPTIONS отвечает обвязка, и здесь остаётся
+// только long-polling.
 func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
-	// Access-Control-Expose-Headers ставит обвязка маршрута (specSub): он
-	// принадлежит всем ответам подписки, включая отказы обвязки
-	// (docs/compatibility.md §2.3).
+	// Access-Control-Expose-Headers ставит обвязка маршрута (specSub).
 	channels, mid := rq.takeSubscription()
 	refs, err := rq.tenant.Verifier().ParseChannelID(channels, true)
 	if err != nil {
@@ -51,9 +49,9 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 		return s.writeMessages(w, rq, sub.Backlog)
 	}
 
-	// Ожидание живёт на производном контексте: истечь обязан именно таймаут
-	// long-polling, а контекст запроса нужен живым — по нему в ветке таймаута
-	// читается последний идентификатор канала.
+	// Ожидание живёт на производном контексте: истекать должен таймаут
+	// long-polling, а контекст запроса нужен живым, потому что по нему в ветке
+	// таймаута читается последний идентификатор канала.
 	waitCtx, cancel := context.WithTimeout(rq.http.Context(), s.pollTimeout)
 	defer cancel()
 
@@ -62,7 +60,7 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 	switch {
 	case o != nil:
 		// Одно сообщение — один ответ: это HTTP-long-poll, а не потоковый
-		// ответ (docs/compatibility.md §1.5 п.3).
+		// ответ (docs/compatibility.md §1.5, п. 3).
 		return s.writeLive(w, rq, o)
 	case reason.Code() != 0:
 		return closedError{reason: reason}
@@ -72,8 +70,8 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 }
 
 // writeLive отдаёт живое сообщение его кадром, закодированным один раз на
-// сообщение и общим для всех получателей. Кадра нет — сообщение с
-// неразбираемым mid — ответ собирается обычным путём, который об этом пишет.
+// сообщение и общим для всех получателей. Если кадра нет (сообщение с
+// неразбираемым mid), ответ собирается обычным путём, который об этом пишет.
 func (s *Server) writeLive(w http.ResponseWriter, rq *request, o *protocol.Outgoing) error {
 	id, idErr := protocol.MessageIDFromBytes(o.Message.GetId())
 	if rq.binary {
@@ -108,8 +106,8 @@ func (s *Server) writeMessages(w http.ResponseWriter, rq *request, msgs []*pb.Ou
 func (s *Server) writeBatch(w http.ResponseWriter, rq *request, msgs []*pb.OutgoingMessage) error {
 	data, err := protocol.EncodeFrame(&pb.ResponseBatch{Responses: []*pb.Response{outgoingResponse(msgs)}})
 	if err != nil {
-		// Кодирование отказало — писать в ответ ещё нечего, и отказ уезжает в
-		// общую точку отображения целым (NFR-12, NFR-13).
+		// Кодирование отказало: писать в ответ ещё нечего, ошибку целиком
+		// отображает failRequest, и там её запишут в журнал (NFR-12, NFR-13).
 		return err
 	}
 
@@ -137,8 +135,9 @@ func legacyStream(msgs []*pb.OutgoingMessage, log *slog.Logger) ([]byte, protoco
 	for _, m := range msgs {
 		id, err := protocol.MessageIDFromBytes(m.GetId())
 		if err != nil {
-			// Кадр без mid не собрать — поле входит в шаблон, — поэтому в
-			// текстовом режиме сообщение теряется. Молчать нельзя (NFR-13).
+			// Кадр без mid не собрать, поле входит в шаблон, поэтому в
+			// текстовом режиме сообщение теряется. Молчать об этом нельзя
+			// (NFR-13).
 			log.Error("сообщение с неразбираемым идентификатором пропущено", slog.Any("error", err))
 			continue
 		}
@@ -151,17 +150,19 @@ func legacyStream(msgs []*pb.OutgoingMessage, log *slog.Logger) ([]byte, protoco
 }
 
 // lastMessageID — курсор следующего запроса: наибольший разобранный
-// идентификатор ответа, а не последний по порядку. mid выдаётся до рассылки, и
-// порядок буфера соединения может разойтись с порядком идентификаторов; курсор
-// обязан быть верхней границей отданного, иначе следующий запрос докачает уже
-// полученное.
+// идентификатор ответа, а не последний по порядку (docs/compatibility.md
+// §2.3). Докачка и так идёт по возрастанию mid (§1.5, п. 2), а живое
+// сообщение отдаётся по одному; максимум держит курсор верхней границей
+// отданного при любом порядке вызывающего, иначе следующий запрос докачал бы
+// уже полученное. Текстовая ветка считает курсор тем же правилом в
+// legacyStream.
 func lastMessageID(msgs []*pb.OutgoingMessage, log *slog.Logger) protocol.MessageID {
 	var last protocol.MessageID
 	for _, m := range msgs {
 		id, err := protocol.MessageIDFromBytes(m.GetId())
 		if err != nil {
-			// Сообщение уйдёт клиенту, но курсор его не учтёт — значит на
-			// следующем запросе оно придёт повторно (NFR-13).
+			// Сообщение уйдёт клиенту, но курсор его не учтёт, и на следующем
+			// запросе оно придёт повторно: молчать об этом нельзя (NFR-13).
 			log.Error("идентификатор сообщения не разобран: в курсор оно не войдёт", slog.Any("error", err))
 			continue
 		}
@@ -183,16 +184,16 @@ func setLastMessageID(h http.Header, id protocol.MessageID) {
 }
 
 // parseCursor разбирает курсор докачки; nil — курсора нет. Значение, не
-// прошедшее грамматику ^[0-9]{26}$, — это отсутствие курсора, а не ошибка
-// запроса: оригинал кладёт в поле null и обслуживает запрос как обычный
-// long-poll «нового клиента», отдельного кода 4xxx для этого случая нет
-// (docs/compatibility.md §2.1). Двадцать шесть нулей грамматику проходят и
-// курсором остаются.
+// прошедшее грамматику ^[0-9]{26}$, считается отсутствием курсора, а не
+// ошибкой запроса: оригинал кладёт в поле null и обслуживает запрос как
+// обычный long-poll «нового клиента», отдельного кода 4xxx для этого случая
+// нет (docs/compatibility.md §2.1). 26 нулей грамматику проходят и курсором
+// остаются.
 //
-// Запись о неразобранном курсоре — одна на окно по арендатору и транспорту,
-// метрика — каждый; значение в неё идёт обрезанным по тому же правилу,
+// Запись о неразобранном курсоре одна на окно по арендатору и транспорту,
+// метрика считает каждый. Значение идёт в неё обрезанным по тому же правилу,
 // что путь в отказах роутера: курсор — часть query любой длины до предела
-// заголовков, и ошибка разбора, цитирующая его целиком через %q, давала
+// заголовков, и ошибка разбора, цитирующая его целиком через %q, дала бы
 // запись в мегабайты.
 func (s *Server) parseCursor(rq *request, raw, transport string) *protocol.MessageID {
 	id, err := cursorOf(raw)
@@ -210,8 +211,8 @@ func (s *Server) parseCursor(rq *request, raw, transport string) *protocol.Messa
 	return id
 }
 
-// cursorOf — курсор докачки из значения query: nil без ошибки — курсора нет,
-// ошибка — значение не прошло грамматику ^[0-9]{26}$.
+// cursorOf — курсор докачки из значения query. Исходов три: курсор; nil без
+// ошибки — курсора нет; ошибка — значение не прошло грамматику ^[0-9]{26}$.
 func cursorOf(raw string) (*protocol.MessageID, error) {
 	if raw == "" {
 		return nil, nil
@@ -225,8 +226,8 @@ func cursorOf(raw string) (*protocol.MessageID, error) {
 
 // writePreflight — ответ CORS-preflight маршрута подписки (FR-19,
 // docs/compatibility.md §2.3). Набор заголовков фиксирован и снят со стенда
-// (§11.1); Access-Control-Expose-Headers в него не входит — он принадлежит
-// ответам long-polling, а не preflight.
+// (§11.1). Access-Control-Expose-Headers в него не входит: он стоит на
+// ответах long-polling.
 func writePreflight(w http.ResponseWriter) {
 	h := w.Header()
 	h.Set(headerAllowMethods, corsAllowMethods)

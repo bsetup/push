@@ -19,13 +19,15 @@ import (
 )
 
 // Перечитывание конфигурации по SIGHUP (FR-57, ADR-0070) проверяется снаружи,
-// через Run: конфигурация — из файлов временного каталога тем же загрузчиком,
-// что у serve, SIGHUP — своим каналом, RUNTIME_DIRECTORY — временным
-// каталогом. Решение об арендаторе видно по коду ответа публикации (publishAs).
+// через Run. Конфигурация читается из файлов временного каталога тем же
+// загрузчиком, что у serve; SIGHUP приходит по своему каналу;
+// RUNTIME_DIRECTORY — временный каталог. Решение об арендаторе видно по коду
+// ответа публикации (publishAs).
 
-// reloadMain — основной файл перечитываемого процесса: арендаторы — в
+// reloadMain — основной файл перечитываемого процесса: арендаторы лежат в
 // tenants.d, публикация и подписка — на своих слушателях. Пауза остановки
-// короткая: подписчика тестов она держала бы дольше срока waitDone.
+// короткая: с умолчанием server.shutdown_delay остановка подписчика не
+// уложилась бы в срок waitDone.
 const reloadMain = `
 [server]
 mode = "standalone"
@@ -49,8 +51,8 @@ address = "127.0.0.1:0"
 `
 
 // portalFile — файл арендаторов с арендатором id: ключ «k» (им подписан
-// parkedChannel), clientId — client-<id>, публикацию защищает сеть: порталов
-// в наборах несколько, и способ объявлен у каждого (FR-62).
+// parkedChannel), clientId — client-<id>, публикацию защищает сеть. Порталов в
+// наборах несколько, и способ объявлен у каждого (FR-62).
 func portalFile(id string) string {
 	return "[[tenant]]\nid = \"" + id + "\"\nkey = \"k\"\nclient_id = \"client-" + id + "\"\npublish_auth = \"network\"\n"
 }
@@ -120,8 +122,8 @@ func (p *reloadable) loadWith(
 	return loader(filepath.Join(p.root, "config.toml"), getenv, environ)
 }
 
-// start загружает конфигурацию со снимком vars, как serve при старте, — с
-// проверкой пар TLS, — и запускает Run; ждёт записи «процесс запущен».
+// start загружает конфигурацию со снимком vars и проверкой пар TLS, как serve
+// при старте, запускает Run и ждёт записи «процесс запущен».
 func (p *reloadable) start() {
 	p.t.Helper()
 	env := snapshotEnv(p.vars)
@@ -144,7 +146,7 @@ func (p *reloadable) stop() error {
 	return p.stopErr
 }
 
-// write кладёт файлы в каталог конфигурации, заменяя прежние.
+// write кладёт файлы в каталог конфигурации, заменяя одноимённые.
 func (p *reloadable) write(files ...string) {
 	p.t.Helper()
 	for i := 0; i+1 < len(files); i += 2 {

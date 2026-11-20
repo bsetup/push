@@ -17,8 +17,7 @@ import (
 )
 
 // Новый портал — новый файл в tenants.d и SIGHUP: процесс начинает его
-// обслуживать без перезапуска, а значит — без разрыва соединений остальных
-// порталов (FR-57).
+// обслуживать без перезапуска (FR-57).
 func TestHangupAddsTenantWithoutRestart(t *testing.T) {
 	p := startReloadable(t, nil, "config.toml", reloadMain,
 		"tenants.d/a.toml", portalFile("a"), "tenants.d/b.toml", portalFile("b"))
@@ -34,7 +33,7 @@ func TestHangupAddsTenantWithoutRestart(t *testing.T) {
 }
 
 // Удалённый файл и enabled = false снимают арендаторов с обслуживания по
-// SIGHUP; запись называет их по id — удалённого и изменённого.
+// SIGHUP; запись называет по id удалённого и изменённого.
 func TestHangupRemovesAndDisablesTenant(t *testing.T) {
 	p := startReloadable(t, nil, "config.toml", reloadMain, "tenants.d/a.toml", portalFile("a"),
 		"tenants.d/b.toml", portalFile("b"), "tenants.d/c.toml", portalFile("c"))
@@ -51,9 +50,9 @@ func TestHangupRemovesAndDisablesTenant(t *testing.T) {
 	assert.Equalf(t, []string{"b"}, stringsOf(rec["changed"]), "запись называет изменённого")
 }
 
-// Битый файл перечитывание отвергает целиком: действуют прежние арендаторы,
-// а отказ виден записью error и счётчиком — systemctl reload вернулся раньше и
-// о нём не скажет (NFR-13).
+// Битый файл перечитывание отвергает целиком (ADR-0070, п. 7): действуют
+// прежние арендаторы, а отказ виден записью error и счётчиком, потому что
+// systemctl reload вернулся раньше и о нём не скажет (NFR-13).
 func TestHangupWithBrokenFileKeepsTenantsAndCountsRefusal(t *testing.T) {
 	p := startReloadable(t, nil, "config.toml", reloadMain,
 		"tenants.d/a.toml", portalFile("a"), "tenants.d/b.toml", portalFile("b"))
@@ -68,7 +67,7 @@ func TestHangupWithBrokenFileKeepsTenantsAndCountsRefusal(t *testing.T) {
 	assert.Containsf(t, p.metric(), `bsetup_push_config_reloads_total{result="refused"} 1`, "отказ считается")
 }
 
-// Правка вне арендаторов перечитыванием не применяется, но и не молчит:
+// Правка вне арендаторов перечитыванием не применяется (ADR-0070, п. 6):
 // предупреждение называет разделы, которым нужен перезапуск. Арендаторы при
 // этом применяются.
 func TestHangupWarnsAboutSectionsNeedingRestart(t *testing.T) {
@@ -86,8 +85,8 @@ func TestHangupWarnsAboutSectionsNeedingRestart(t *testing.T) {
 	assert.Equalf(t, http.StatusOK, p.publish("client-c"), "арендаторы того же набора применены")
 }
 
-// SIGHUP во время остановки конфигурацию не перечитывает — процесс уходит, —
-// но и не убивает процесс и не молчит: остаётся запись.
+// SIGHUP во время остановки конфигурацию не перечитывает и процесс не убивает:
+// остаётся запись warn (ADR-0070, п. 9).
 func TestHangupDuringShutdownIsIgnored(t *testing.T) {
 	main := strings.Replace(reloadMain, `shutdown_delay = "200ms"`, `shutdown_delay = "1s"`, 1)
 	p := startReloadable(t, nil, "config.toml", main,
@@ -110,11 +109,11 @@ func TestHangupDuringShutdownIsIgnored(t *testing.T) {
 }
 
 // Живая WebSocket-сессия удалённого арендатора доживает до переподключения с
-// тем арендатором, с которым подключилась: перечитывание соединений не
-// рвёт. Новое подключение видит новый набор сразу и получает отказ.
-// Сессия жива — её находит остановка и предупреждает SERVER_RESTART.
-// Арендаторов после удаления остаётся двое: единственный резолвился бы на
-// любой clientId (docs/compatibility.md §4.4).
+// тем арендатором, с которым подключилась (ADR-0070, п. 11): перечитывание
+// соединений не рвёт. Новое подключение видит новый набор сразу и получает
+// отказ. Живую сессию находит остановка и предупреждает её SERVER_RESTART.
+// После удаления остаются двое арендаторов: единственный обслуживал бы любой
+// clientId (docs/compatibility.md §4.4).
 func TestLiveSessionOfRemovedTenantStaysUntilReconnect(t *testing.T) {
 	p := startReloadable(t, nil, "config.toml", reloadMain, "tenants.d/a.toml", portalFile("a"),
 		"tenants.d/b.toml", portalFile("b"), "tenants.d/c.toml", portalFile("c"))
@@ -146,13 +145,13 @@ func TestLiveSessionOfRemovedTenantStaysUntilReconnect(t *testing.T) {
 	assert.Containsf(t, string(frame), "SERVER_RESTART", "живую сессию находит остановка, получено %q", string(frame))
 }
 
-// SIGHUP, пришедший во время старта, ждёт в буфере перехвата и
-// обрабатывается после него: процесс, ещё не обслуживающий, конфигурацию не
-// перечитывает. Проверяется в момент самой загрузки, а не по записи об итоге:
-// запись пишется, когда перечитывание уже кончилось, и шла бы после «процесс
-// запущен», даже начнись оно раньше слушателей. Запись «процесс запущен»
-// придерживается, пока не начнётся загрузка или не выйдет срок: начнись
-// перечитывание до неё, загрузка застала бы журнал без неё.
+// SIGHUP, пришедший во время старта, ждёт в буфере перехвата (см.
+// catchHangups) и обрабатывается после старта: процесс, ещё не обслуживающий,
+// конфигурацию не перечитывает. Тест проверяет момент самой загрузки, а не
+// запись об итоге: запись пишется, когда перечитывание уже кончилось, и шла
+// бы после «процесс запущен», даже начнись оно раньше слушателей. Запись
+// «процесс запущен» придерживается, пока не начнётся загрузка или не выйдет
+// срок: начнись перечитывание до неё, загрузка застала бы журнал без неё.
 func TestStartupHangupIsHandledAfterStart(t *testing.T) {
 	p := newReloadable(t, nil, "config.toml", reloadMain,
 		"tenants.d/a.toml", portalFile("a"), "tenants.d/b.toml", portalFile("b"))

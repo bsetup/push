@@ -41,7 +41,7 @@ func TestNameStatusKeepsPathsVerbatim(t *testing.T) {
 	}, changes, "статусы и пути — как в выводе")
 }
 
-// Оборванный вывод — ошибка, а не молча потерянный файл.
+// Оборванный вывод даёт ошибку с названием записи.
 func TestTruncatedNameStatusIsAnError(t *testing.T) {
 	_, err := parseNameStatus("R100\x00old.md\x00")
 
@@ -73,7 +73,7 @@ func TestWidthIsCountedInCharactersNotBytes(t *testing.T) {
 }
 
 // Таблица, блок кода, заголовок и строка без места для переноса не
-// переносятся — и не проверяются; обычный абзац и пункт списка — да.
+// проверяются; обычный абзац и пункт списка проверяются.
 func TestUnwrappableLinesAreSkipped(t *testing.T) {
 	long := "очень длинная строка абзаца"
 	src := strings.Join([]string{
@@ -108,8 +108,7 @@ func TestFenceClosesOnlyWithItsOwnMarker(t *testing.T) {
 	assert.Equalf(t, []string{"a.md:5: 33 знаков"}, problems, "строка 3 — в блоке ~~~, строка 5 — после него")
 }
 
-// Файл из списка, которого нет, — ошибка, а не пустой отчёт: проверка не
-// молчит о том, чего не прочла.
+// Файл из списка, которого нет, даёт ошибку с именем файла.
 func TestMissingFileIsAnError(t *testing.T) {
 	_, err := check(fstest.MapFS{}, map[string]lineSet{"gone.md": nil}, testLimit)
 

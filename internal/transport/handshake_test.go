@@ -20,11 +20,11 @@ func upgradeRequest(method, target, upgrade, connection string) string {
 
 // На слушателе с маршрутом sub любой запрос, который Node считает апгрейдом
 // (есть Upgrade и «upgrade» среди токенов Connection), оригинал отдаёт
-// ws.Server.handleUpgrade (server.js:72-98), и тот отказывает сырым ответом
-// abortHandshake всему, кроме GET с Upgrade: websocket ровно на свой путь
+// ws.Server.handleUpgrade (server.js:72-90), и тот отказывает сырым ответом
+// abortHandshake всему, кроме GET с Upgrade: websocket на свой путь
 // (websocket-server.js:241-268): «400 Bad Request» мимо пути, 405 «Invalid
-// HTTP method» на чужой метод, 400 «Invalid Upgrade header» на чужой протокол
-// — text/html, Connection: close, без CORS. Апгрейд мимо пути WebSocket не
+// HTTP method» на чужой метод, 400 «Invalid Upgrade header» на чужой протокол.
+// Ответ text/html, Connection: close, без CORS. Апгрейд мимо пути WebSocket не
 // уходит в long-polling (вектор smoke.py №11).
 func TestUpgradeOnSubListenerIsRefusedLikeWS(t *testing.T) {
 	h := newFullHarness(t)
@@ -56,7 +56,7 @@ func TestUpgradeOnSubListenerIsRefusedLikeWS(t *testing.T) {
 }
 
 // rawHandshake — запрос апгрейда с заданными ключом и версией; пустое значение
-// — заголовка нет вовсе.
+// означает, что заголовка нет.
 func rawHandshake(method, target, upgrade, key, version string) string {
 	req := method + " " + target + " HTTP/1.1\r\nHost: portal.example\r\nUpgrade: " + upgrade + "\r\nConnection: Upgrade\r\n"
 	if key != "" {
@@ -70,9 +70,9 @@ func rawHandshake(method, target, upgrade, key, version string) string {
 
 // Порядок проверок рукопожатия — как у ws.Server.handleUpgrade
 // (websocket-server.js:241-268): метод, протокол в Upgrade, ключ
-// (^[+/0-9A-Za-z]{22}==$), версия (+значение равно 8 или 13 — Number() JS:
-// « 13 », «13.0», «0xd» — тоже 13), и только потом путь. Запрос, виноватый
-// дважды, получает отказ первой по порядку проверки. Отказ по версии несёт
+// (^[+/0-9A-Za-z]{22}==$), версия (+значение равно 8 или 13; по Number() JS
+// « 13 », «13.0» и «0xd» тоже дают 13), и только потом путь. Запрос, нарушивший
+// два правила, получает отказ первой по порядку проверки. Отказ по версии несёт
 // Sec-WebSocket-Version: 13, 8 — версии, которые ws принимает
 // (websocket-server.js:259-264, RFC 6455 §4.4); прочие отказы его не несут.
 func TestHandshakeChecksFollowWSOrder(t *testing.T) {
@@ -148,9 +148,9 @@ func TestUpgradeTokenIsFoundAnywhereInConnection(t *testing.T) {
 		"апгрейд с «keep-alive, Upgrade» на путь WebSocket обязан проходить")
 }
 
-// Слушатель без маршрута sub апгрейдов не принимает вовсе: у оригинала на
-// таком сервере нет обработчика события upgrade, и Node обслуживает запрос
-// как обычный (server.js:56-99) — по префиксу маршрута.
+// Слушатель без маршрута sub не принимает апгрейдов: у оригинала на таком
+// сервере нет обработчика события upgrade, и Node обслуживает запрос как
+// обычный, по префиксу маршрута (server.js:56-91).
 func TestUpgradeOnListenerWithoutSubIsServedAsPlainRequest(t *testing.T) {
 	h := newHarness(t, []string{config.RoutePub, config.RouteRest})
 
@@ -170,7 +170,8 @@ func TestUpgradeOnListenerWithoutSubIsServedAsPlainRequest(t *testing.T) {
 }
 
 // Отказ рукопожатия виден эксплуатанту: счётчик отказов WebSocket на стадии
-// upgrade и запись в журнале с причиной; повторы записи прореживаются.
+// upgrade и запись в журнале с причиной; повторы записи прореживаются
+// (logrepeat).
 func TestRefusedUpgradeIsLoggedAndCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))

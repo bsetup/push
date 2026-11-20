@@ -1,16 +1,17 @@
-// Command licenses собирает THIRD_PARTY_LICENSES — тексты лицензий и
+// Command licenses собирает THIRD_PARTY_LICENSES: тексты лицензий и
 // уведомлений всего, что вкомпилировано в бинарь bsetup-pushd:
 //
 //	go run ./scripts/licenses -tool bin/tools/go-licenses -out THIRD_PARTY_LICENSES
 //
 // Состав и лицензии библиотек определяет go-licenses (закреплённая версия
-// ставится make licenses) отдельно для каждой платформы поставки — набор
-// модулей у linux и darwin разный. Сверх того, что go-licenses отдаёт сам,
-// команда кладёт рядом с лицензией уведомления из того же каталога (NOTICE —
-// Apache-2.0 §4(d); LICENSE-3RD-PARTY и подобные — код, встроенный в модуль),
-// ссылку на исходный код модулей под MPL-2.0 (§3.2) и лицензию стандартной
-// библиотеки Go, которая тоже вкомпилирована в статический бинарь. Лицензия
-// вне разрешённых docs/dependencies.md §7 — отказ.
+// ставится make licenses). Состав зависит от платформы, поэтому go-licenses
+// запускается отдельно для каждой платформы поставки. Сверх того, что
+// go-licenses отдаёт сам, команда кладёт рядом с лицензией уведомления из
+// того же каталога (NOTICE по Apache-2.0 §4(d); LICENSE-3RD-PARTY и подобные
+// содержат код, встроенный в модуль), ссылку на исходный код модулей под
+// MPL-2.0 (§3.2) и лицензию стандартной библиотеки Go, которая тоже
+// вкомпилирована в статический бинарь. Лицензия вне разрешённых
+// docs/dependencies.md §7 — отказ.
 package main
 
 import (
@@ -46,7 +47,8 @@ func main() {
 	platforms := flag.String("platforms", "linux/amd64,linux/arm64", "платформы поставки")
 	flag.Parse()
 
-	// Прерывание (Ctrl-C) обрывает и дочерние go и go-licenses: контекст привязан к командам.
+	// Ctrl-C обрывает и дочерние go и go-licenses: контекст привязан к
+	// командам.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	err := run(ctx, *tool, *out, *pkg, strings.Split(*platforms, ","))
 	stop()

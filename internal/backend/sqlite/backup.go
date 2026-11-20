@@ -106,7 +106,7 @@ func (b backup) drop(component string, log *slog.Logger) {
 	}
 }
 
-// copyRefusal — отказ миграции без копии. Схема остаётся прежней версии:
+// copyRefusal — отказ миграции без копии. Схема остаётся на той же версии:
 // отказ случается до транзакции миграции.
 func copyRefusal(component string, cause error) error {
 	return fmt.Errorf("sqlite: копия базы перед миграцией схемы %s не снята: %w; миграция не выполнена",
@@ -157,11 +157,11 @@ func takeCopy(
 	return name, size, nil
 }
 
-// reserveCopy занимает имя копии рядом с файлом базы —
-// <файл>.<компонент>-v<версия>-<время UTC>.bak, а при занятом имени — с номером
-// перед .bak — и создаёт под ним пустой файл. O_EXCL отдаёт имя одной
-// миграции: чужую копию она не перепишет и при отказе не удалит. Права — не
-// шире, чем у файла базы (их ещё урезает umask): в копии те же данные.
+// reserveCopy занимает имя копии рядом с файлом базы и создаёт под ним пустой
+// файл. Имя — <файл>.<компонент>-v<версия>-<время UTC>.bak, а занятое имя
+// получает номер перед .bak. O_EXCL отдаёт имя одной миграции: чужую копию она
+// не перепишет и при отказе не удалит. Права не шире, чем у файла базы (их ещё
+// урезает umask): в копии те же данные.
 func reserveCopy(file, component string, from int, now time.Time) (*os.File, error) {
 	perm := fs.FileMode(0o600)
 	if info, err := os.Stat(file); err == nil {
@@ -170,7 +170,7 @@ func reserveCopy(file, component string, from int, now time.Time) (*os.File, err
 	base := fmt.Sprintf("%s.%s-v%d-%s", file, component, from, now.UTC().Format(copyTimeLayout))
 	name := base + ".bak"
 	for n := 2; ; n++ {
-		//nolint:gosec // G304: каталог — каталог базы из конфигурации оператора, имя — своё
+		//nolint:gosec // G304: каталог базы из конфигурации оператора, имя своё
 		f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 		if err == nil || !errors.Is(err, fs.ErrExist) || n > maxCopySuffix {
 			return f, err
@@ -180,12 +180,12 @@ func reserveCopy(file, component string, from int, now time.Time) (*os.File, err
 }
 
 // syncCopy сбрасывает копию и запись о ней в каталоге на диск и возвращает её
-// размер. Сам VACUUM INTO сбрасывает копию при synchronous NORMAL и FULL базы
-// — умолчание драйвера NORMAL, — но не при synchronous(OFF) из строки
-// подключения, а запись в каталоге не сбрасывает никогда: после сбоя питания
-// миграция, уже записанная в файл базы, осталась бы без копии. Каталог,
-// который сброса не умеет (EINVAL, ENOTSUP — FUSE, 9p), — предупреждение, а не
-// отказ: так с ним обходится и сам SQLite.
+// размер. VACUUM INTO сам сбрасывает копию при synchronous NORMAL (умолчание
+// драйвера) и FULL, но не при synchronous(OFF) из строки подключения, а запись
+// в каталоге не сбрасывает никогда: после сбоя питания миграция, уже
+// записанная в файл базы, осталась бы без копии. Каталог без поддержки сброса
+// (EINVAL, ENOTSUP: FUSE, 9p) даёт предупреждение, а не отказ: так с ним
+// обходится и сам SQLite.
 func syncCopy(name string, log *slog.Logger) (int64, error) {
 	f, err := os.Open(name) //nolint:gosec // G304: копия, только что снятая рядом с базой
 	if err != nil {

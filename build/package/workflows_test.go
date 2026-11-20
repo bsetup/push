@@ -63,11 +63,11 @@ func makeVariable(t *testing.T, name string) string {
 	return m[1]
 }
 
-// База образа несла ca-certificates с DSA-6572-1, а гейт trivy с порогом
-// HIGH,CRITICAL её не видел — у записи степень UNKNOWN. Пакеты базы
-// сканируются без порога: ночью — образ рабочего дерева, при выпуске — каждая
-// платформа архива. Исправленная уязвимость базы — красный прогон и повод
-// поднять digest.
+// Пакеты базы образа сканируются без порога по степени: у записи об
+// уязвимости вроде DSA-6572-1 в ca-certificates степень UNKNOWN, и гейт trivy с
+// порогом HIGH,CRITICAL её не видит. Ночью сканируется образ рабочего дерева,
+// при выпуске каждая платформа архива. Исправленная уязвимость базы даёт
+// красный прогон и повод поднять digest.
 func TestImageBaseIsScannedWithoutSeverityThreshold(t *testing.T) {
 	base := makeVariable(t, "TRIVY_BASE")
 	assert.NotContainsf(t, base, "--severity", "скан базы без порога по степени: %s", base)
@@ -136,10 +136,9 @@ func TestServiceImagesArePinnedByDigest(t *testing.T) {
 	assert.Positivef(t, images, "в workflow не найдено ни одного образа сервиса — разбор сломан")
 }
 
-// Образ уходил в ghcr.io под тегом
-// версии раньше черновика GitHub Release, и упавший после этого job оставлял
-// опубликованный образ без выпуска. Порядок — черновик, образ версии,
-// публикация черновика, latest.
+// Порядок в release.yml: черновик GitHub Release, образ под тегом версии,
+// публикация черновика, тег latest. Образ в ghcr.io раньше черновика остался
+// бы опубликованным без выпуска, если job упадёт после его выкладки.
 func TestReleasePublishesTheImageAfterTheDraft(t *testing.T) {
 	body := strings.Join(jobBlock(t, readWorkflow(t, "release.yml"), "release"), "\n")
 

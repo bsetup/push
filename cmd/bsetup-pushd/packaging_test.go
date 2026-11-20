@@ -12,10 +12,10 @@ import (
 )
 
 // unitCommand достаёт из systemd-юнита поставки командную строку по имени
-// ключа. Юнит лежит в build/package и в состав пакета входит как есть, а
-// проверять его здесь нужно потому, что подкоманды и флаги знает только
-// cmd/bsetup-pushd: разъехавшийся ExecStartPre виден иначе не тестом, а
-// отказом юнита на боевой машине.
+// ключа. Юнит лежит в build/package и входит в пакет как есть. Проверяется он
+// здесь, потому что подкоманды и флаги знает только cmd/bsetup-pushd:
+// разъехавшийся ExecStartPre без теста проявился бы отказом юнита у
+// эксплуатанта.
 func unitCommand(t *testing.T, key string) []string {
 	t.Helper()
 
@@ -63,9 +63,9 @@ func packagedLayout(t *testing.T, files map[string]string) string {
 	return layoutWith(t, readRepo(t, "build", "package", "config", "config.toml"), files)
 }
 
-// ExecStartPre обязан быть настоящей командой CLI: юнит проверяет
-// конфигурацию до запуска (FR-49), и опечатка в подкоманде или флаге
-// превратила бы предполётную проверку в отказ юнита на ровном месте.
+// ExecStartPre юнита — настоящая команда CLI: юнит проверяет конфигурацию до
+// запуска (FR-49), и опечатка в подкоманде или флаге превратила бы эту
+// проверку в отказ юнита при исправной конфигурации.
 func TestUnitPreflightIsARealSubcommand(t *testing.T) {
 	isolateEnvironment(t)
 	t.Setenv("BSPUSH_TENANT_DEFAULT_KEY", "тестовый-ключ")
@@ -87,10 +87,10 @@ func TestUnitPreflightIsARealSubcommand(t *testing.T) {
 }
 
 // ADR-0006 и ADR-0073: поставленная конфигурация без ключа портала не
-// стартует, а называет, чего не хватает. Образ несёт портал default без
-// ключа — отказ называет портал, его файл и переменные ключа. Пакет ключ
-// создаёт сам, но без единого файла порталов — администратор удалил
-// default.toml — отказ называет tenants.d (ADR-0067).
+// стартует и называет, чего не хватает. Образ несёт портал default без ключа:
+// отказ называет портал, его файл и переменные ключа. Пакет создаёт ключ сам;
+// без единого файла порталов (администратор удалил default.toml) отказ
+// называет tenants.d (ADR-0067).
 func TestPackagedConfigRefusesUntilSigningKeyIsSet(t *testing.T) {
 	isolateEnvironment(t)
 	image := layoutWith(t, readRepo(t, "build", "package", "config", "docker.toml"),

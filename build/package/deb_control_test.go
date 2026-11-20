@@ -34,8 +34,8 @@ func TestControlNamesDistributionRevisionAndArchitecture(t *testing.T) {
 
 // NFR-28: установка не требует доступа в сеть. Единственная зависимость —
 // passwd: из него postinst берёт useradd. Пакет adduser зависимостью не
-// годится — в Debian 13 его в базовой установке нет вовсе, и dpkg -i без сети
-// на чистой системе отказал бы; passwd там есть, у него Priority: required.
+// годится: в Debian 13 его в базовой установке нет, и dpkg -i без сети на
+// чистой системе отказал бы; passwd там есть, у него Priority: required.
 // Бинарь собран с CGO_ENABLED=0 и не тянет ни libsqlite3, ни клиентских
 // библиотек СУБД.
 func TestControlDependsOnPasswdAndNothingElse(t *testing.T) {
@@ -61,11 +61,10 @@ func TestControlCarriesSizeMaintainerAndDescription(t *testing.T) {
 		"Description обязан иметь развёрнутую часть, а не только однострочную аннотацию")
 }
 
-// Версию пакета скрипт выводит из версии продукта — той же строки, что вшита в
-// бинарь, — а не берёт отдельной (ADR-0047): пререлиз semver становится «~»,
-// иначе dpkg считал бы 1.0.0-rc.1 новее 1.0.0 и апгрейд с кандидата на выпуск
-// был бы понижением; dev-сборка из хеша коммита получает «0~» — версия dpkg
-// обязана начинаться с цифры и не может обгонять настоящие выпуски.
+// Версию пакета скрипт выводит из версии продукта, вшитой в бинарь (ADR-0047).
+// Пререлиз semver становится «~»: иначе dpkg считал бы 1.0.0-rc.1 новее 1.0.0,
+// и апгрейд с кандидата на выпуск был бы понижением. Dev-сборка из хеша коммита
+// получает «0~»: версия dpkg начинается с цифры и не обгоняет настоящие выпуски.
 func TestDebVersionDerivesFromTheProductVersion(t *testing.T) {
 	for _, tc := range []struct {
 		version, dist, want string
@@ -91,7 +90,7 @@ func TestDebVersionDerivesFromTheProductVersion(t *testing.T) {
 }
 
 // debversion и раскладка считают версию одним кодом: строка, которую печатает
-// debversion, обязана быть ровно той, что попадает в DEBIAN/control.
+// debversion, совпадает с версией в DEBIAN/control.
 func TestDebversionPrintsWhatControlCarries(t *testing.T) {
 	for _, dist := range []string{"bookworm", "trixie"} {
 		t.Run(dist, func(t *testing.T) {

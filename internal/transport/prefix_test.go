@@ -82,9 +82,9 @@ func TestPrefixLongPollingCarriesCursorHeader(t *testing.T) {
 		"ответ опроса по префиксу несёт заголовок курсора")
 }
 
-// Preflight по префиксу отвечает до определения арендатора — и отключённому:
-// провалившийся preflight закрыл бы браузеру и сам запрос (FR-19). Неизвестный
-// префикс — 404 роутера с CORS, как любой путь без маршрута.
+// Preflight по префиксу отвечает 200 до определения арендатора, отключённому
+// тоже (FR-19, ADR-0078, п. 3). Неизвестный префикс — 404 роутера с CORS, как
+// любой путь без маршрута.
 func TestPrefixPreflightAnswersBeforeTenant(t *testing.T) {
 	h := newFullHarness(t, prefixTenants(t))
 
@@ -102,9 +102,9 @@ func TestPrefixPreflightAnswersBeforeTenant(t *testing.T) {
 	assert.Emptyf(t, body(t, resp), "тело 404 пустое")
 }
 
-// Префикс срезается, только если за ним идёт «/» и остаток совпал с маршрутом;
-// срез — один, id сравнивается с учётом регистра. Остальное — 404 роутера, как
-// у оригинала.
+// Префикс срезается, только если за известным id идёт «/»; срез один, id
+// сравнивается с учётом регистра (ADR-0078, п. 3). Запрос, остаток которого не
+// совпал с маршрутом, получает 404 роутера, как у оригинала.
 func TestPrefixWithoutRouteIsNotFound(t *testing.T) {
 	h := newFullHarness(t, prefixTenants(t))
 
@@ -164,8 +164,8 @@ func TestCanonicalFormIsCheckedOnFullPathBeforePrefix(t *testing.T) {
 	}
 }
 
-// Срез меняет только путь: query читается как прежде — между первым и вторым
-// «?», и clientId за вторым «?» не виден (docs/compatibility.md §2.1).
+// Срез меняет только путь: query читается между первым и вторым «?», и
+// clientId за вторым «?» не виден (docs/compatibility.md §2.1).
 func TestPrefixKeepsQuery(t *testing.T) {
 	h := newFullHarness(t, prefixTenants(t))
 

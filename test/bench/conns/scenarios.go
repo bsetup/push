@@ -89,7 +89,7 @@ func broadcast(o options) {
 	}
 }
 
-// slow — медленные клиенты под всплеском: пик RSS сервера и закрытия по
+// slow — медленные клиенты под всплеском: пик RSS процесса и закрытия по
 // переполнению буфера писателя (ADR-0043).
 func slow(o options) {
 	priv := fmt.Sprintf("%032x", rand.Uint64()) //nolint:gosec // G404: канал замера

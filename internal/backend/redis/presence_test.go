@@ -15,8 +15,7 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Контрактный набор порта Presence, единый для всех драйверов (NFR-10):
-// драйвер не переписывает проверки, а подставляет фабрику.
+// Драйвер проходит общий контрактный набор порта Presence (NFR-10).
 func TestPresenceSatisfiesPortContract(t *testing.T) {
 	dsn := requireDSN(t)
 
@@ -38,8 +37,8 @@ func TestPresenceSatisfiesPortContract(t *testing.T) {
 	})
 }
 
-// Умолчания драйвера — умолчания FR-33: пустые опции обязаны давать 120 + 10
-// секунд, а не «ноль», который протухал бы метку в тот же миг.
+// Пустые PresenceOptions дают умолчания online_ttl и online_delta (FR-33), и
+// метка остаётся живой: нулевой срок протухал бы её в тот же миг.
 func TestPresenceDefaultsToDocumentedLifetime(t *testing.T) {
 	p, prefix := newTestPresence(t, PresenceOptions{})
 	ref := []channel.Ref{{Private: parseID(t, "aa000000000000000000000000000001")}}
@@ -52,9 +51,9 @@ func TestPresenceDefaultsToDocumentedLifetime(t *testing.T) {
 	assert.NotEmptyf(t, prefix, "префикс ключей теста обязан быть задан")
 }
 
-// У метки в Redis обязан быть свой срок: процесс, ушедший без снятия меток,
-// иначе оставлял бы их в общем хранилище навсегда. Часы драйвера решают, жива
-// ли метка, а TTL — уборщик за ними.
+// У ключа метки в Redis есть срок не больше online_ttl + online_delta (FR-33):
+// метки процесса, ушедшего без снятия, не копятся в общем хранилище. Жива ли
+// метка, решают часы драйвера, а TTL убирает за ними.
 func TestPresenceMarkExpiresInRedis(t *testing.T) {
 	p, prefix := newTestPresence(t, PresenceOptions{OnlineTTL: 120 * time.Second, OnlineDelta: 10 * time.Second})
 	id := parseID(t, "aa000000000000000000000000000001")
@@ -71,8 +70,8 @@ func TestPresenceMarkExpiresInRedis(t *testing.T) {
 	assert.LessOrEqualf(t, ttl, 130*time.Second, "срок метки не превышает online_ttl + online_delta (FR-33)")
 }
 
-// Мёртвая запись процесса вычищается не только из выдачи, но и из индекса:
-// иначе список uid'ов рос бы на каждом перезапуске процесса до бесконечности.
+// Мёртвая запись процесса вычищается из выдачи (FR-40) и из индекса: иначе
+// список uid рос бы с каждым перезапуском процесса.
 func TestPresenceRemovesDeadProcessFromIndex(t *testing.T) {
 	clock := &testClock{at: time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)}
 	p, prefix := newTestPresence(t, PresenceOptions{
@@ -94,7 +93,7 @@ func TestPresenceRemovesDeadProcessFromIndex(t *testing.T) {
 	assert.Emptyf(t, members, "мёртвая запись обязана исчезнуть и из индекса, а не только из выдачи")
 }
 
-// Неразбираемый адрес — отказ при создании драйвера, а не при первой отметке.
+// Неразбираемый адрес даёт отказ при создании драйвера.
 func TestPresenceRejectsMalformedDSN(t *testing.T) {
 	_, err := NewPresence(PresenceOptions{DSN: "не адрес вовсе"})
 
@@ -134,10 +133,10 @@ func (c *testClock) advance(d time.Duration) {
 	c.at = c.at.Add(d)
 }
 
-// Присутствие на чтение (inspect, ADR-0041) мёртвых записей не вычищает:
-// мёртвыми их признают часы самого читателя, и inspect, запущенный с другой
-// машины с убежавшими часами, иначе стёр бы записи живых инстансов — и из
-// индекса, и сами ключи. Мёртвые по его часам просто не попадают в выдачу.
+// Драйвер Presence на чтение (inspect, ADR-0041) мёртвых записей процессов не
+// вычищает: мёртвыми их признают часы читателя, и inspect с убежавшими часами
+// стёр бы записи живых процессов, и индекс, и ключи. Записи, мёртвые по часам
+// читателя, в выдачу не попадают.
 func TestReadOnlyPresenceDoesNotForgetProcesses(t *testing.T) {
 	serverClock := &testClock{at: time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)}
 	server, prefix := newTestPresence(t, PresenceOptions{Now: serverClock.now})

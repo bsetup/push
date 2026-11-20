@@ -11,7 +11,7 @@ import (
 
 // Заголовки ответа и их значения — дословно docs/compatibility.md §2.3.
 // Ни одно значение не собирается программно и не переводится: это байты
-// внешнего контракта, а не текст сервера.
+// внешнего контракта.
 const (
 	headerContentType   = "Content-Type"
 	headerAllowOrigin   = "Access-Control-Allow-Origin"
@@ -63,16 +63,18 @@ func writeTextBytes(w http.ResponseWriter, status int, body []byte) {
 		// не будет, а соединение net/http закроет сам.
 		//
 		// G705 видит путь от запроса к телу, и он есть по устройству:
-		// сообщения, опубликованные порталом, сервер отдаёт подписчику
-		// байт в байт (compatibility.md), в text/plain, без HTML.
+		// сообщения, опубликованные порталом, процесс отдаёт подписчику
+		// байт в байт (docs/compatibility.md), в text/plain, без HTML.
 		// Экранирование сломало бы контракт, а не закрыло XSS.
 		_, _ = w.Write(body) //nolint:gosec // G705: тело — кадры протокола text/plain для pull.js, см. выше
 	}
 }
 
-// ackReceipt — подтверждение приёма: 200 с пустым телом, отданное до того, как
-// запрос исполнен (ADR-0004). Одного writeText для этого мало, и обе недостачи
-// видны только на живом слушателе:
+// ackReceipt — подтверждение приёма: 200 с пустым телом, отданное до
+// исполнения запроса (ADR-0004). PHP ставит таймаут чтения в одну секунду и
+// тело не разбирает, поэтому отказ исполнения ему не виден (publicationRefused).
+// Одного writeText для подтверждения мало, и обе недостачи видны только на
+// живом слушателе:
 //
 //   - Content-Length: 0 — иначе net/http, не зная размера тела заранее, перейдёт
 //     на chunked, и клиент будет ждать закрывающий кусок до конца обработчика;
@@ -82,16 +84,17 @@ func ackReceipt(w http.ResponseWriter, log *slog.Logger) {
 	w.Header().Set(headerContentLength, "0")
 	writeText(w, http.StatusOK, "")
 	if err := http.NewResponseController(w).Flush(); err != nil {
-		// Молчать о неудаче нельзя (NFR-13): смысл ADR-0004 в ней и теряется.
+		// Молчать о неудаче нельзя (NFR-13): без немедленной отправки
+		// подтверждение теряет смысл (ADR-0004).
 		log.Warn("ответ о приёме не удалось отправить немедленно", slog.Any("error", err))
 	}
 }
 
 // writeFrame отдаёт кадр protobuf со статусом 200: отказы уходят текстом
 // (writeCode). Заголовки те же, что у текстового ответа, кроме типа тела:
-// разрешающий заголовок CORS стоит на каждом ответе (§2.3). Content-Length
-// здесь не объявляется — тело уходит одной записью, и net/http посчитает длину
-// сам.
+// разрешающий заголовок CORS стоит на каждом ответе (docs/compatibility.md
+// §2.3). Content-Length здесь не объявляется: тело уходит одной записью, и
+// net/http посчитает длину сам.
 func writeFrame(w http.ResponseWriter, body []byte) {
 	h := w.Header()
 	h.Set(headerContentType, contentTypeBinary)
@@ -110,15 +113,14 @@ func writeCode(w http.ResponseWriter, code protocol.Code) {
 }
 
 // writeResponse отдаёт ответ команды в форме, которую выбрал режим соединения:
-// кадр ResponseBatch в binaryMode и текст иначе. Ровно это делает
-// Connection.send оригинала (httprequest.js:20-58) — маршрут в выборе формы не
-// участвует.
+// кадр ResponseBatch в binaryMode и текст иначе. Так делает Connection.send
+// оригинала (httprequest.js:20-58): маршрут в выборе формы не участвует.
 func writeResponse(w http.ResponseWriter, rq *request, resp *pb.Response) error {
 	if rq.binary {
 		data, err := protocol.EncodeFrame(&pb.ResponseBatch{Responses: []*pb.Response{resp}})
 		if err != nil {
-			// Писать в ответ ещё нечего: отказ уезжает в общую точку отображения
-			// целым (NFR-12, NFR-13).
+			// Писать в ответ ещё нечего: ошибка целиком уходит в failRequest, и
+			// там её запишут в журнал (NFR-12, NFR-13).
 			return err
 		}
 		writeFrame(w, data)
@@ -133,15 +135,15 @@ func writeResponse(w http.ResponseWriter, rq *request, resp *pb.Response) error 
 	return nil
 }
 
-// textOf — текстовая форма ответа команды, конвертер Connection.convertResponse
+// textOf — текстовая форма ответа команды, как у Connection.convertResponse
 // оригинала (connection.js:322-345). Сообщения подписки сюда не заходят: у них
-// свой путь с курсором и логгером (writeLegacy), а здесь остаётся выдача,
-// ради которой текстовый конвертер и существует, — присутствие каналов.
+// свой путь с курсором и логгером (writeLegacy), а здесь остаётся присутствие
+// каналов.
 func textOf(resp *pb.Response) (string, error) {
 	if body, ok := resp.GetCommand().(*pb.Response_ChannelStats); ok {
 		return protocol.EncodeChannelInfos(body.ChannelStats.GetChannels()), nil
 	}
-	// Форму, которой у текстового режима нет, молча в пустое тело не
-	// превращаем: это ошибка сборки ответа, а не запроса (NFR-13).
+	// Форму, которой у текстового режима нет, в пустое тело молча не
+	// превращаем: это ошибка сборки ответа (NFR-13).
 	return "", fmt.Errorf("ответ команды %T не имеет текстовой формы", resp.GetCommand())
 }

@@ -23,13 +23,12 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Тело запроса — ресурс клиента: читается в срок, а там, где ответ ясен до
-// него, не читается вовсе.
+// Тело запроса читается в срок server.read_body_timeout, а там, где ответ ясен
+// до тела, не читается (ADR-0045).
 
-// Тело, которое клиент присылает по байту или не присылает вовсе, не держит
-// обработчик без срока: по истечении server.read_body_timeout ответ —
-// 408 и закрытие соединения. Без срока обработчик, получив заголовки, ждал бы
-// тело вечно.
+// Тело, которое клиент не досылает, не держит обработчик: по истечении
+// server.read_body_timeout ответ — 408, соединение закрывается, в журнале
+// остаётся запись (ADR-0045, п. 1).
 func TestStalledBodyIsCutByReadDeadline(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) { o.ReadBodyTimeout = 200 * time.Millisecond })
 	srv := httptest.NewServer(h.handler)
@@ -55,11 +54,10 @@ func TestStalledBodyIsCutByReadDeadline(t *testing.T) {
 	assert.Truef(t, found, "отказ оставляет запись в журнале, лог: %v", h.logs.all())
 }
 
-// 413 за тело сверх max_payload — одни и те же байты заголовков, объявлена
-// длина или нет: Connection: close стоит в заголовках ответа сервера, а не
-// дописывается net/http после Content-Length. Go 1.27 перестал класть его в
-// заголовки сам при переполнении MaxBytesReader, и у тела без объявленной
-// длины порядок строк разошёлся с go1.26 и с отказом по Content-Length.
+// 413 за тело сверх max_payload отдаёт одни и те же строки заголовков при
+// объявленной длине и при chunked: Connection: close стоит в заголовках
+// ответа, а не дописывается net/http после Content-Length (причина —
+// failRequest).
 func TestBodyOverLimitAnswers413WithSameHeaderLines(t *testing.T) {
 	const limit = 64
 	body := strings.Repeat("x", limit+1)
@@ -104,7 +102,7 @@ func TestBodyOverLimitAnswers413WithSameHeaderLines(t *testing.T) {
 	}
 }
 
-// slowStore фиксирует партию не раньше, чем через delay.
+// slowStore задерживает фиксацию партии на delay.
 type slowStore struct {
 	push.Store
 	delay time.Duration
@@ -115,10 +113,9 @@ func (s slowStore) Commit(ctx context.Context, tenantID string, drafts []push.Dr
 	return s.Store.Commit(ctx, tenantID, drafts)
 }
 
-// Срок чтения тела снимается, как только тело прочитано: иначе он сработал бы
-// посреди ожидания ответа — здесь батча с публикацией и channelStats, чей ответ
-// ждёт исполнения публикации, — net/http принял бы срок за уход клиента,
-// отменил бы контекст запроса, и ответ не ушёл бы вовсе.
+// Батч с публикацией и channelStats, чей ответ ждёт медленного хранилища
+// дольше read_body_timeout, получает ответ: срок чтения тела снят, когда тело
+// прочитано (почему — шапка body.go).
 func TestReadDeadlineIsClearedAfterBody(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) {
 		o.ReadBodyTimeout = 100 * time.Millisecond
@@ -157,9 +154,9 @@ func (b *countingBody) Read(p []byte) (int, error) {
 
 func (b *countingBody) Close() error { return nil }
 
-// /rest/ без публичного канала соединения отвечает 4012, не читая тела: ответ
-// ясен из query, а тело недоверенного клиента — до max_payload байт, которые
-// иначе читались бы и держались в памяти ради отказа.
+// /rest/ без публичного канала соединения отвечает 4012, не читая тела
+// (ADR-0045, п. 2): ответ ясен из query, и читать ради отказа до max_payload
+// байт недоверенного клиента незачем.
 func TestRestRefusesWithoutPublicChannelBeforeReadingBody(t *testing.T) {
 	h := newFullHarness(t)
 	body := &countingBody{Reader: strings.NewReader(strings.Repeat("x", 4096))}
@@ -187,12 +184,10 @@ func bodyText(t *testing.T, resp *http.Response) string {
 	return string(data)
 }
 
-// Тело, которого обработчик не читает, — отказ, ясный до тела, или запрос
-// мимо маршрутов, — net/http дочитывает до ответа сам (до 256 КиБ), и срок
-// чтения тела действует и на это дочитывание. До исправления срока у него не
-// было: клиент, объявивший тело и не приславший его, не получал ответа вовсе,
-// а соединение и его горутина жили, пока клиент не уйдёт, — мимо
-// read_body_timeout и до срока остановки процесса.
+// Тело, которого обработчик не читает (отказ, ясный до тела, запрос мимо
+// маршрутов, отказ апгрейду до 101), net/http дочитывает сам до ответа, до
+// 256 КиБ. read_body_timeout ограничивает и это дочитывание: ответ уходит в
+// срок с тем же кодом, что без тела, и соединение закрывается (boundBody).
 func TestUnreadBodyDoesNotHoldResponse(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) { o.ReadBodyTimeout = 200 * time.Millisecond })
 	srv := httptest.NewServer(h.handler)
@@ -237,10 +232,9 @@ func TestUnreadBodyDoesNotHoldResponse(t *testing.T) {
 	}
 }
 
-// Срок тела, поставленный апгрейду с телом, в WebSocket-сессию не переходит:
-// перехват соединения (Hijack) снимает сроки сокета, и сессия живёт дольше
-// read_body_timeout. Ping клиента идут, пока срок тела не истечёт трижды, и
-// каждый получает pong.
+// Срок тела, поставленный апгрейду с телом, в WebSocket-сессию не переходит
+// (boundBody): ping клиента идут втрое дольше read_body_timeout, и каждый
+// получает pong.
 func TestUpgradeWithDeclaredBodyOutlivesBodyDeadline(t *testing.T) {
 	const timeout = 100 * time.Millisecond
 	h := newWSHarness(t, func(o *tuning) { o.ReadBodyTimeout = timeout })

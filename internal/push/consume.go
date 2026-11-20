@@ -27,8 +27,7 @@ func (c *Core) Consume(ctx context.Context) error {
 			}
 			if env.Broken {
 				// Знание о других инстансах остаётся тем, каким было до
-				// разрыва: реестр, прочитанный в разрыве, мог быть стёрт тем же
-				// сбоем (peers.go, ADR-0044).
+				// разрыва (peers.go, ADR-0044).
 				c.peers.freeze()
 				continue
 			}

@@ -1,11 +1,10 @@
 //go:build harness
 
 // Command conns — память и рассылка на живом процессе: сотни и десятки тысяч
-// соединений против отдельно запущенного bsetup-pushd, цена — по его
-// собственным метрикам (process_resident_memory_bytes, go_memstats_*,
-// go_goroutines), а не по куче процесса теста, как у make test/load.
-// Харнесс Linux-замеров приёмки (test/acceptance/CHECKLIST.md раздел В;
-// NFR-23):
+// соединений против отдельно запущенного bsetup-pushd. Цену соединения даёт
+// /metrics процесса (process_resident_memory_bytes, go_memstats_*,
+// go_goroutines), а не куча процесса теста, как у make test/load. Харнесс
+// Linux-замеров приёмки (test/acceptance/CHECKLIST.md, раздел В; NFR-23):
 //
 //	ws        — N WebSocket, у каждого свой канал: RSS, куча, стеки на соединение
 //	lp        — N припаркованных long-polling, у каждого свой канал
@@ -15,8 +14,8 @@
 //	wave      — волна переподключений: N WebSocket разом с курсором из прошлого,
 //	            каждый получает докачку из M сообщений; пик RSS и время волны
 //
-// Собирается с тегом harness (make build/harness); сервер и харнесс — в
-// контейнерах одной сети, у сервера /metrics открыт этой сети.
+// Собирается с тегом harness (make build/harness); процесс и харнесс — в
+// контейнерах одной сети, /metrics процесса открыт этой сети.
 //
 //	go run -tags harness ./test/bench/conns -scenario ws -n 10000 \
 //	    -sub http://server:8080 -pub http://server:9010 -metrics http://server:9090/metrics -key k
@@ -61,7 +60,7 @@ func main() {
 	flag.BoolVar(&o.read, "read", true, "wave: клиенты читают сразу (false — молчат десять секунд)")
 	flag.DurationVar(&o.hold, "hold", 0, "wave: сколько держать соединения открытыми после докачки (для профиля сервера)")
 	flag.Parse()
-	debug.SetGCPercent(400) // клиенту — меньше пауз сборщика; меряется сервер
+	debug.SetGCPercent(400) // клиенту — меньше пауз сборщика; меряется процесс
 
 	switch o.scenario {
 	case "ws", "lp":
@@ -106,7 +105,7 @@ func openMany(n, parallel int, open func(i int) error) time.Duration {
 	return time.Since(start)
 }
 
-// hold — простаивающие соединения: цена каждого по метрикам сервера.
+// hold — простаивающие соединения: цена каждого по метрикам процесса.
 func hold(o options) {
 	base := mustScrape(o.metrics)
 	conns := make([]net.Conn, o.n)
@@ -130,7 +129,7 @@ func hold(o options) {
 		}
 		return s.lp >= want
 	}, 2*time.Minute)
-	time.Sleep(3 * time.Second) // сборщик мусора сервера успевает пройти
+	time.Sleep(3 * time.Second) // сборщик мусора процесса успевает пройти
 	s := mustScrape(o.metrics)
 	n := float64(o.n)
 	fmt.Printf(

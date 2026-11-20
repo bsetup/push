@@ -23,7 +23,7 @@ import (
 
 const (
 	// Секреты публикации: знаки, которые rawurlencode портала оставляет как
-	// есть, не короче 32 байт (ADR-0075, п. 4).
+	// есть, и не короче minPublishSecretBytes из config (ADR-0075, п. 4).
 	secretA   = "publish-secret-of-portal-a.0123456789"
 	secretB   = "publish-secret-of-portal-b.0123456789"
 	secretOff = "publish-secret-of-portal-off.01234567"
@@ -166,8 +166,8 @@ func publishAuthCases() []authCase {
 // обработчика: 4026 — нет пароля или он неверен, 4036 — логин не называет
 // включённого арендатора или расходится с clientId. Ничего не публикуется и не
 // отдаётся; отказ 4026 считается один раз с арендатором и причиной, 4036 с
-// логином — счётчиком отказов резолюции, и ни один не уходит в счётчик
-// отвергнутых публикаций.
+// логином — счётчиком отказов определения арендатора, и ни один не уходит в
+// счётчик отвергнутых публикаций.
 func TestPublishAuthGuardsEveryFormOfPublication(t *testing.T) {
 	for _, form := range publicationForms() {
 		for _, c := range publishAuthCases() {
@@ -191,11 +191,11 @@ func TestPublishAuthGuardsEveryFormOfPublication(t *testing.T) {
 				assert.Emptyf(t, spy.publicationRefusals(), "отказ защиты не попадает в счётчик отвергнутых публикаций")
 				rejected, _ := spy.rejections()
 				if c.reason == "" {
-					assert.Equalf(t, []int{4036}, rejected, "4036 считает счётчик отказов резолюции")
+					assert.Equalf(t, []int{4036}, rejected, "4036 считает счётчик отказов определения арендатора")
 					assert.Emptyf(t, spy.publishAuthRefusals(), "4036 — не отказ защиты: %v", spy.publishAuthRefusals())
 					return
 				}
-				assert.Emptyf(t, rejected, "арендатор найден — отказа резолюции нет: %v", rejected)
+				assert.Emptyf(t, rejected, "арендатор найден — отказа определения арендатора нет: %v", rejected)
 				assert.Equalf(t, []authRefusal{{"portal-a", string(c.reason)}}, spy.publishAuthRefusals(),
 					"отказ 4026 считается один раз — с найденным арендатором и причиной")
 				assert.Equalf(t, 1, h.logs.count(msgPublishAuthRefused), "одна запись об отказе, лог: %v", h.logs.all())
@@ -294,8 +294,8 @@ func TestSingleBasicTenantRefusesForeignLogin(t *testing.T) {
 }
 
 // Однопортальная установка за nginx с auth_basic шлёт Authorization, и он
-// ничего не значит: единственный network-арендатор без поля публикует, как
-// прежде (сценарий 1, FR-42).
+// ничего не значит: единственный арендатор без publish_auth публикует
+// (сценарий 1 из ADR-0075, FR-42).
 func TestSingleNetworkTenantIgnoresAuthorization(t *testing.T) {
 	for _, auth := range []string{basicAuth("nginx-user", "nginx-password"), basicAuth("", ""), "Bearer token", "Basic !!!"} {
 		t.Run(auth, func(t *testing.T) {
@@ -312,9 +312,9 @@ func TestSingleNetworkTenantIgnoresAuthorization(t *testing.T) {
 	}
 }
 
-// На недоверенных маршрутах Authorization не читается никогда (ADR-0075,
-// п. 5): логин, не называющий ни одного арендатора, не делает подписку и
-// /rest/ отказом 4036, и пароль их не касается.
+// На недоверенных маршрутах Authorization не читается (ADR-0075, п. 5): логин,
+// не называющий ни одного арендатора, не отказывает подписке и /rest/ кодом
+// 4036, и пароль их не касается.
 func TestBasicIsIgnoredOnUntrustedRoutes(t *testing.T) {
 	h := newFullHarness(t, basicTenants(t))
 	auth := basicAuth("portal-x", secretB)
@@ -331,8 +331,8 @@ func TestBasicIsIgnoredOnUntrustedRoutes(t *testing.T) {
 	assert.Equalf(t, http.StatusOK, resp.StatusCode, "публикация /rest/ принимается, тело: %q", body(t, resp))
 }
 
-// Место 4026 в порядке /pub/ (ADR-0075, п. 9): 413 по объявленной длине,
-// 4001 и 4025/4036 — раньше, тело без объявленной длины не читается вовсе —
+// Место 4026 в порядке /pub/ (ADR-0075, п. 9): 413 по объявленной длине, 4001,
+// 4025 и 4036 отвечают раньше; тело без объявленной длины 4026 не читает:
 // чтение застрявшего тела дало бы 408.
 func TestPublishAuthTakesItsPlaceInOrder(t *testing.T) {
 	small := func(o *tuning) { o.Limits.MaxPayload = 64 }

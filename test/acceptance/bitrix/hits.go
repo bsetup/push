@@ -106,8 +106,8 @@ func runPHP(o options) int {
 		"хит [60+60]: Request %d, сообщений %v, POST принят %v", len(reqs), shape, accepted)
 	check(deliveredTo(b1.id, rangeOf(0, 60)) == 60 && deliveredTo(b2.id, rangeOf(60, 120)) == 60,
 		"хит [60+60]: доставлено %d и %d из 60", deliveredTo(b1.id, rangeOf(0, 60)), deliveredTo(b2.id, rangeOf(60, 120)))
-	// Чужим — ни одному из двух событий ни в одном диапазоне: своим они уже
-	// дошли той же рассылкой, лишнее пришло бы следом за ними.
+	// Чужие получатели не получают ни одно из двух событий: свои получили их
+	// той же рассылкой, лишнее пришло бы следом.
 	time.Sleep(time.Second)
 	stray := strayTo(b1.id, rangeOf(60, 150)) + strayTo(b2.id, append(rangeOf(0, 60), rangeOf(120, 150)...))
 	check(stray == 0, "хит [60+60]: чужим получателям доставлено %d", stray)

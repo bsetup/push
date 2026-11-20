@@ -40,9 +40,9 @@ func TestReadOnlyPresenceRefusesMissingFile(t *testing.T) {
 	assert.Emptyf(t, dirListing(t, dir), "ни каталога, ни файла")
 }
 
-// Присутствие на чтение читает метки и записи процессов, заведённые сервером,
-// ничего не меняя: ни мёртвых записей не вычищает, ни файлов рядом с базой не
-// оставляет.
+// Присутствие на чтение читает метки и записи процессов, заведённые процессом
+// serve, ничего не меняя: ни мёртвых записей не вычищает, ни файлов рядом с
+// базой не оставляет.
 func TestReadOnlyPresenceReadsWithoutChangingAnything(t *testing.T) {
 	dir := t.TempDir()
 	dsn := filepath.Join(dir, "presence.db")
@@ -99,8 +99,8 @@ func TestReadOnlyTenantSchemaIsCheckedNotCreated(t *testing.T) {
 	assert.Zerof(t, info.Size(), "файл без схемы остаётся нетронутым")
 }
 
-// Присутствие на чтение схему не мигрирует: файл без схемы — отказ, а не
-// таблицы, заведённые подкомандой, которая обещает только читать.
+// Присутствие на чтение схему не мигрирует: файл без схемы даёт отказ, потому
+// что подкоманда inspect только читает.
 func TestReadOnlyPresenceRefusesFileWithoutSchema(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "presence.db")
 	require.NoError(t, os.WriteFile(dsn, nil, 0o600))
