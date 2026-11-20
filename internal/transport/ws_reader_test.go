@@ -32,7 +32,7 @@ func wsWrite(t *testing.T, c *websocket.Conn, typ websocket.MessageType, data []
 }
 
 // clientTarget — путь апгрейда соединения браузерного клиента: приватный канал
-// с публичной частью и подписью пары (FR-06). Из публичной части сервер берёт
+// с публичной частью и подписью пары (FR-06). Из публичной части процесс берёт
 // Sender.id публикаций этого соединения (FR-12).
 func clientTarget(t *testing.T, query ...string) string {
 	t.Helper()

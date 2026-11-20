@@ -96,11 +96,11 @@ func TestConffileIsStandaloneWithLoopbackPairAndIncludes(t *testing.T) {
 // отказ установки (docs/deployment.md §4.2). Поэтому правка любого из файлов
 // требует решения, а её последствие для апгрейда описывают заметки к выпуску.
 // Суммы: config.toml в редакции ADR-0074 (--collect в команде проверки),
-// logrotate — ADR-0070.
+// logrotate — ADR-0070; термины в обоих — по docs/development.md §4.
 func TestConffilesStayTheSameBetweenVersions(t *testing.T) {
 	frozen := map[string]string{
-		conffileSource:           "5142d02171c45bdea1de4d4002ca8ee336cf57664368b3d87fc73558777a4785",
-		"logrotate/bsetup-pushd": "5f1743890859cea6b3cb62da5f2a72761d12351fc2ac8cd7bee6eb5fdef84ad5",
+		conffileSource:           "ee5d61bb65eea90ef8b6a8188d279dae343245592df5487c5e25f2688bb9862c",
+		"logrotate/bsetup-pushd": "11b1b64a736164547ba15366373e881f4c64576a32e7b5f06d23c069d43dc8fe",
 	}
 
 	for name, want := range frozen {

@@ -16,7 +16,7 @@ import (
 )
 
 // restTarget — путь недоверенного маршрута команд. CHANNEL_ID здесь, в отличие
-// от /pub/, представляет само соединение: из его публичной части сервер берёт
+// от /pub/, представляет само соединение: из его публичной части процесс берёт
 // Sender.id (FR-12, docs/compatibility.md §4.3).
 func restTarget(channelID string, query ...string) string {
 	return strings.Join(append([]string{"/bitrix/rest/?CHANNEL_ID=" + channelID}, query...), "&")
