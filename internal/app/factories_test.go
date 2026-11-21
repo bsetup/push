@@ -15,6 +15,7 @@ import (
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
 	"bsetup-push/internal/push"
+	"bsetup-push/internal/stats"
 )
 
 // NFR-09: имена таблицы фабрик и допустимые значения конфига совпадают
@@ -166,6 +167,24 @@ func TestRedisFactoriesBuildDriversWithoutConnection(t *testing.T) {
 		require.NoErrorf(t, err, "фабрика обязана собрать реестр присутствия, не открывая соединения")
 		require.NoErrorf(t, p.Close(), "закрытие драйвера присутствия")
 	})
+}
+
+// Срок хранения потока bus.retention доезжает от конфигурации процесса до
+// параметров драйвера шины redis (ADR-0080): иначе драйвер держал бы поток
+// своим умолчанием, и ключ молча не действовал бы. Работу срока на живом
+// потоке проверяют тесты internal/backend/redis за тегом backends.
+func TestRedisBusGetsRetentionFromConfig(t *testing.T) {
+	cfg := config.Config{Bus: config.Bus{
+		Driver:    config.Driver{Name: config.DriverRedis, DSN: "redis://127.0.0.1:6379/0"},
+		Retention: config.Duration(10 * time.Minute),
+	}}
+
+	deps := newDriverDeps(cfg, "host-1-84213-9f2c7a1b", stats.NewMetrics(), slog.Default())
+
+	opts := redisBusOptions(cfg.Bus.Driver, deps)
+
+	assert.Equalf(t, 10*time.Minute, opts.Retention, "bus.retention обязан доехать до драйвера шины redis")
+	assert.Equalf(t, "host-1-84213-9f2c7a1b", opts.Origin, "uid процесса — в параметрах шины рядом со сроком (FR-38)")
 }
 
 // Неразбираемый адрес — отказ при старте процесса: опечатка в dsn обязана

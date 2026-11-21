@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"bsetup-push/internal/config"
 	"bsetup-push/internal/protocol/pb"
 	"bsetup-push/internal/push"
 )
@@ -166,6 +167,20 @@ func TestStreamTrimThresholdFollowsRedisClock(t *testing.T) {
 	assert.Equalf(t, int64(1785240000000), ms, "часы — миллисекунды ID до дефиса")
 	_, ok = idMillis("не ID")
 	assert.Falsef(t, ok, "строка без дефиса — не ID записи потока")
+}
+
+// Нижняя граница bus.retention в config — потолок паузы переподключения
+// драйвера (ADR-0080): процесс в разрыве возвращается к потоку через паузу, и
+// при сроке короче потолка поток обрезал бы его позицию раньше. Граница
+// объявлена в config ради отказа при старте, а паузу держит драйвер, и разъезд
+// значений этот тест называет прямо. Умолчание драйвера — срок, который
+// валидатор принял бы.
+func TestMinBusRetentionIsReconnectCeiling(t *testing.T) {
+	assert.Equalf(t, defaultReconnectMaxDelay, config.MinBusRetention,
+		"нижняя граница bus.retention обязана совпадать с потолком паузы переподключения шины")
+	assert.GreaterOrEqualf(t, defaultRetention, config.MinBusRetention,
+		"умолчание срока хранения драйвера %s не может быть короче границы конфигурации %s",
+		defaultRetention, config.MinBusRetention)
 }
 
 // anchorAt — якорь процесса в потоке под указанным ID.

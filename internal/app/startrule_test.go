@@ -43,7 +43,7 @@ func TestUnreachableServicesDoNotStopStartup(t *testing.T) {
 			for i := range drivers {
 				drivers[i].OpTimeout = config.Duration(300 * time.Millisecond)
 			}
-			cfg.Store, cfg.Bus, cfg.Presence = drivers[0], drivers[1], drivers[2]
+			cfg.Store, cfg.Bus.Driver, cfg.Presence = drivers[0], drivers[1], drivers[2]
 
 			out := &syncBuffer{}
 			done, cancel := startRun(cfg, nil, out)

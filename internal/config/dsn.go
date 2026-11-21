@@ -185,7 +185,7 @@ func (c Config) checkDSNs(add reporter) {
 	for _, p := range []struct {
 		port string
 		d    Driver
-	}{{"store", c.Store}, {"bus", c.Bus}, {"presence", c.Presence}} {
+	}{{"store", c.Store}, {"bus", c.Bus.Driver}, {"presence", c.Presence}} {
 		if driversRequiringDSN[p.port][p.d.Name] && dsnBoundaryUnknown(p.d.DSN) {
 			refuse(p.port + ".dsn")
 		}

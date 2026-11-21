@@ -97,7 +97,7 @@ type settings struct {
 	Tenants       config.Tenants
 	TenantList    []config.Tenant
 	Store         config.Driver
-	Bus           config.Driver
+	Bus           config.Bus
 	Presence      config.Driver
 	Limits        config.Limits
 	Log           config.Log

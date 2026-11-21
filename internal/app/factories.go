@@ -51,6 +51,11 @@ type driverDeps struct {
 	// приёмник отбрасывает совпадающие с собственным (FR-38).
 	Origin string
 
+	// BusRetention — bus.retention, срок хранения потока шины redis
+	// (ADR-0080). Ключ одной секции [bus], а подпись фабрик общая для трёх
+	// портов и несёт из секции только config.Driver.
+	BusRetention time.Duration
+
 	// Metrics — метрики процесса. Драйверы получают из них отдельные колбэки:
 	// шине нужен один, счётчик разрывов (NFR-16).
 	Metrics *stats.Metrics
@@ -63,6 +68,18 @@ type driverDeps struct {
 	// не читают хранилище redis (при открытии оно лишь спрашивает политику
 	// вытеснения) и драйверы memory: в памяти inspect нечего читать и заводить.
 	ReadOnly bool
+}
+
+// newDriverDeps — зависимости драйверов процесса serve из его конфигурации
+// cfg, uid и метрик.
+func newDriverDeps(cfg config.Config, origin string, metrics *stats.Metrics, logger *slog.Logger) driverDeps {
+	return driverDeps{
+		Limits:       cfg.Limits,
+		Origin:       origin,
+		BusRetention: cfg.Bus.Retention.Duration(),
+		Metrics:      metrics,
+		Logger:       logger,
+	}
 }
 
 // factory — конструктор драйвера одного порта. Тип общий для трёх таблиц:
@@ -113,17 +130,7 @@ var (
 			return memory.NewBus(), nil
 		},
 		config.DriverRedis: func(_ context.Context, cfg config.Driver, deps driverDeps) (bus, error) {
-			return redis.NewBus(redis.BusOptions{
-				DSN:          cfg.DSN,
-				Origin:       deps.Origin,
-				OpTimeout:    cfg.OpTimeout.Duration(),
-				MaxOpenConns: cfg.MaxOpenConns,
-				// Шов OnDisconnect заведён драйвером под этот счётчик:
-				// разрыв подписки виден только внутри драйвера, а
-				// межинстансная доставка на нём прекращается (NFR-16).
-				OnDisconnect: func(int, time.Duration, error) { deps.Metrics.BusDisconnected() },
-				Logger:       deps.Logger,
-			})
+			return redis.NewBus(redisBusOptions(cfg, deps))
 		},
 	}
 
@@ -163,6 +170,23 @@ var (
 	}
 )
 
+// redisBusOptions — параметры драйвера шины redis из секции [bus] и
+// зависимостей процесса.
+func redisBusOptions(cfg config.Driver, deps driverDeps) redis.BusOptions {
+	return redis.BusOptions{
+		DSN:          cfg.DSN,
+		Origin:       deps.Origin,
+		OpTimeout:    cfg.OpTimeout.Duration(),
+		MaxOpenConns: cfg.MaxOpenConns,
+		Retention:    deps.BusRetention,
+		// Шов OnDisconnect заведён драйвером под этот счётчик: разрыв
+		// подписки виден только внутри драйвера, а межинстансная доставка на
+		// нём прекращается (NFR-16).
+		OnDisconnect: func(int, time.Duration, error) { deps.Metrics.BusDisconnected() },
+		Logger:       deps.Logger,
+	}
+}
+
 // sqlStore — фабрика хранилища на SQL-СУБД названного диалекта. Обе записи
 // таблицы отличаются только именем, и разводить их копией значило бы завести
 // два места, где чинить одну ошибку.
@@ -195,7 +219,7 @@ func buildDrivers(
 	}
 	shelf.put("store", st.Close)
 
-	bs, err := build(ctx, "bus", busFactories, cfg.Bus, deps)
+	bs, err := build(ctx, "bus", busFactories, cfg.Bus.Driver, deps)
 	if err != nil {
 		return nil, nil, nil, err
 	}

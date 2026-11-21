@@ -240,6 +240,9 @@ add('W28-forbidden-secret-file-read', 'config', [[W+'key_file.go', '			return cl
 # Нижняя граница limits.online_ttl — ожидание long-polling, а не секунда
 # (ADR-0079).
 add('W29-online-ttl-floor-one-second', 'config', [[W+'validate_limits.go', '\tif l.OnlineTTL < Duration(MinOnlineTTL) {', '\tif l.OnlineTTL < Duration(time.Second) {']])
+# Нижняя граница bus.retention — потолок паузы переподключения шины, а не
+# любой положительный срок (ADR-0080).
+add('W30-bus-retention-floor-positive', 'config', [[W+'validate.go', '\tif c.Bus.Retention < Duration(MinBusRetention) {', '\tif c.Bus.Retention <= 0 {']])
 # Перечитывание пары TLS слушателя по SIGHUP (FR-63, ADR-0077): пара
 # перечитывается при любом итоге арендаторов и раньше записи о нём; отказ
 # пары арендаторов не отвергает («отказ — целиком» только для арендаторов).
@@ -271,6 +274,10 @@ add('L18-hint-on-any-refusal', 'app', [[A+'listen_hint.go', '\tif !errors.Is(err
 add('L19-pair-refusal-names-no-files', 'config', [[W+'tls_pair.go', '\t\treturn nil, fmt.Errorf("сертификат %s, ключ %s: %w", t.CertFile, t.KeyFile, err)', '\t\treturn nil, err']], run='TLSPairIsLoaded')
 # limits.online_ttl доходит до транспорта: период ping следует ему (ADR-0079).
 add('L20-ping-ignores-online-ttl', 'app', [[A+'run.go', '\t\tOnlineTTL:             cfg.Limits.OnlineTTL.Duration(),\n', '']], run='PingsWebSocket')
+# bus.retention доходит до драйвера шины redis: через зависимости драйверов
+# процесса и в параметры шины (ADR-0080).
+add('L21-bus-ignores-retention', 'app', [[A+'factories.go', '\t\tRetention:    deps.BusRetention,\n', '']], run='Retention')
+add('L22-deps-drop-bus-retention', 'app', [[A+'factories.go', '\t\tBusRetention: cfg.Bus.Retention.Duration(),\n', '']], run='Retention')
 D = 'internal/backend/redis/'
 # Конверт, который не кодируется, отказывает пачке как неотправляемой: ядро её
 # не повторяет (ADR-0080). Тест — без тега backends: до сети пачка не доходит.

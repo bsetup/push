@@ -16,6 +16,9 @@ type ResolvedSource struct {
 	// не пользуется: адрес, оставшийся в файле от прошлой конфигурации, иначе
 	// читался бы как действующий.
 	DSN string
+	// Retention — срок хранения потока шины redis (bus.retention, ADR-0080);
+	// ноль — у источника его нет: другие порты и шина local.
+	Retention Duration
 }
 
 // ResolvedSources — итоговый набор источников после всех слоёв приоритета
@@ -23,9 +26,13 @@ type ResolvedSource struct {
 // файла, фрагментов include и переменных окружения. Порядок фиксирован —
 // вывод config сравнивают глазами между узлами.
 func (c Config) ResolvedSources() []ResolvedSource {
+	bus := driverSource("bus", c.Bus.Driver)
+	if c.Bus.Name == DriverRedis {
+		bus.Retention = c.Bus.Retention
+	}
 	return []ResolvedSource{
 		driverSource("store", c.Store),
-		driverSource("bus", c.Bus),
+		bus,
 		driverSource("presence", c.Presence),
 		{Label: "арендаторы", Name: c.Tenants.Source, DSN: tenantsDSN(c.Tenants)},
 	}

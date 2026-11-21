@@ -67,6 +67,35 @@ func TestConfigPrintsDriverWithoutDSNPlain(t *testing.T) {
 	assert.Containsf(t, out.String(), "presence: memory\n", "presence без dsn печатается одним именем: %q", out.String())
 }
 
+// Шина redis печатается со сроком хранения потока (ADR-0080): ключ приходит и
+// файлом, и окружением, и по основному файлу не видно, с каким сроком
+// стартует процесс. У шины local срока нет — TestConfigPrintsDriverWithoutDSNPlain.
+func TestConfigPrintsRedisBusRetention(t *testing.T) {
+	path := writeConfig(t, `
+[server]
+mode = "single"
+[[tenant]]
+id = "default"
+key = "k"
+[store]
+dsn = "/var/lib/bsetup-pushd/push.db"
+[bus]
+dsn = "redis://10.0.0.1:6379/0"
+retention = "10m"
+[presence]
+dsn = "redis://10.0.0.1:6379/0"
+`)
+	var out, errOut bytes.Buffer
+
+	code := run([]string{"config", "-config", path}, &out, &errOut)
+
+	require.Zerof(t, code, "config обязан проходить, stderr: %q", errOut.String())
+	assert.Containsf(t, out.String(), "bus: redis (dsn: redis://10.0.0.1:6379/0, retention: 10m0s)\n",
+		"шина redis обязана печататься со сроком хранения потока: %q", out.String())
+	assert.Containsf(t, out.String(), "presence: redis (dsn: redis://10.0.0.1:6379/0)\n",
+		"у присутствия срока хранения нет: %q", out.String())
+}
+
 // config печатает набор драйверов, не открывая сетевых портов и не
 // подключаясь к драйверам. Адреса слушателей заняты самим тестом, и попытка
 // их занять дала бы отказ; строки подключения указывают в никуда, и попытка

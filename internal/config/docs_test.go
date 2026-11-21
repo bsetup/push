@@ -13,12 +13,18 @@ import (
 
 // keyPaths — пути всех ключей схемы в записи справочника: секция.ключ,
 // элемент массива таблиц — имя[]. Лимиты арендатора описаны одной строкой
-// tenant[].limits.* — по ключам их перечисляет [limits].
+// tenant[].limits.* — по ключам их перечисляет [limits]. Ключи встроенной
+// структуры без тега — ключи той же таблицы: так их разбирает TOML ([bus]
+// встраивает Driver).
 func keyPaths(t reflect.Type, prefix string) []string {
 	var paths []string
 	for i := range t.NumField() {
 		f := t.Field(i)
 		name := f.Tag.Get("toml")
+		if f.Anonymous && name == "" {
+			paths = append(paths, keyPaths(f.Type, prefix)...)
+			continue
+		}
 		if name == "" || name == "-" {
 			continue
 		}
@@ -62,13 +68,18 @@ func TestEveryKeyIsDocumentedInConfigurationReference(t *testing.T) {
 // Ключ схемы — тег toml поля: по нему справочник сверяется с кодом (тест
 // выше), а наследование узнаёт ключи лимитов арендатора (overlayLimits). Поле
 // без тега разборщик TOML находит по имени без учёта регистра, а обе сверки
-// его пропускают молча.
+// его пропускают молча. Встроенная структура тега не несёт: её ключи — ключи
+// той же таблицы, и проверяются они.
 func TestEverySchemaFieldHasTOMLTag(t *testing.T) {
 	var walk func(rt reflect.Type, path string)
 	walk = func(rt reflect.Type, path string) {
 		for i := range rt.NumField() {
 			f := rt.Field(i)
 			if !f.IsExported() {
+				continue
+			}
+			if f.Anonymous && f.Type.Kind() == reflect.Struct {
+				walk(f.Type, path)
 				continue
 			}
 			name := f.Tag.Get("toml")

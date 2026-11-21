@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,7 +17,7 @@ func TestResolvedSourcesDropUnusedDSN(t *testing.T) {
 	cfg := Config{
 		Server:   Server{Mode: ModeStandalone},
 		Store:    Driver{Name: DriverMemory, DSN: "/var/lib/старое.db"},
-		Bus:      Driver{Name: DriverLocal},
+		Bus:      Bus{Driver: Driver{Name: DriverLocal}},
 		Presence: Driver{Name: DriverMemory},
 		Tenants:  Tenants{Source: TenantSourceConfig, DSN: "bs:s3cr3t@tcp(db:3306)/push"},
 	}
@@ -33,7 +34,7 @@ func TestResolvedSourcesRedactDSN(t *testing.T) {
 	cfg := Config{
 		Server:   Server{Mode: ModeCluster},
 		Store:    Driver{Name: DriverRedis, DSN: "redis://bs:s3cr3t@10.0.0.1:6379/0"},
-		Bus:      Driver{Name: DriverRedis, DSN: "redis://bs:s3cr3t@10.0.0.1:6379/0"},
+		Bus:      Bus{Driver: Driver{Name: DriverRedis, DSN: "redis://bs:s3cr3t@10.0.0.1:6379/0"}},
 		Presence: Driver{Name: DriverSQL, DSN: "bs:s3cr3t@tcp(db:3306)/push"},
 		Tenants:  Tenants{Source: TenantSourceBoth, DSN: "bs:s3cr3t@tcp(db:3306)/push"},
 	}
@@ -46,12 +47,35 @@ func TestResolvedSourcesRedactDSN(t *testing.T) {
 	}
 }
 
+// Срок хранения потока печатается у шины redis, которая его держит: у шины
+// local и у других портов его нет, и строка с ним читалась бы как действующая
+// (ADR-0080).
+func TestResolvedSourcesShowRetentionOfRedisBusOnly(t *testing.T) {
+	const dsn = "redis://10.0.0.1:6379/0"
+	cfg := Config{
+		Store:    Driver{Name: DriverRedis, DSN: dsn},
+		Bus:      Bus{Driver: Driver{Name: DriverRedis, DSN: dsn}, Retention: Duration(10 * time.Minute)},
+		Presence: Driver{Name: DriverRedis, DSN: dsn},
+		Tenants:  Tenants{Source: TenantSourceConfig},
+	}
+	local := cfg
+	local.Bus.Name = DriverLocal
+
+	redisBus, localBus := cfg.ResolvedSources(), local.ResolvedSources()
+
+	assert.Equalf(t, Duration(10*time.Minute), redisBus[1].Retention,
+		"у шины redis срок хранения печатается: %+v", redisBus[1])
+	for _, s := range []ResolvedSource{redisBus[0], redisBus[2], redisBus[3], localBus[1]} {
+		assert.Zerof(t, s.Retention, "у источника %s = %s срока хранения потока нет: %+v", s.Label, s.Name, s)
+	}
+}
+
 // Порядок и подписи фиксированы: вывод config читают глазами, и переставленные
 // строки означали бы, что его нельзя сравнить с выводом соседнего узла.
 func TestResolvedSourcesKeepOrder(t *testing.T) {
 	cfg := Config{
 		Store:    Driver{Name: DriverSQLite, DSN: "/var/lib/push.db"},
-		Bus:      Driver{Name: DriverLocal},
+		Bus:      Bus{Driver: Driver{Name: DriverLocal}},
 		Presence: Driver{Name: DriverMemory},
 		Tenants:  Tenants{Source: TenantSourceConfig},
 	}

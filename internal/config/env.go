@@ -130,7 +130,8 @@ func bindings(c *Config) []binding {
 	}
 
 	bs = append(bs, driverBindings(&c.Store, "store")...)
-	bs = append(bs, driverBindings(&c.Bus, "bus")...)
+	bs = append(bs, driverBindings(&c.Bus.Driver, "bus")...)
+	bs = append(bs, binding{envName("bus", "retention"), duration(&c.Bus.Retention)})
 	bs = append(bs, driverBindings(&c.Presence, "presence")...)
 	for _, lb := range limitBindings(&c.Limits, "limits") {
 		bs = append(bs, lb.binding)

@@ -61,6 +61,20 @@ func TestDriverPoolAndTimeoutComeFromFileAndEnv(t *testing.T) {
 	assert.Equalf(t, 6, cfg.Bus.MaxOpenConns, "bus.max_open_conns из окружения")
 }
 
+// Срок хранения потока шины задаётся файлом и окружением, и окружение
+// сильнее файла, как у остальных ключей секции порта.
+func TestBusRetentionComesFromFileAndEnv(t *testing.T) {
+	src := minimalSrc + "[bus]\nretention = \"10m\"\n"
+
+	fromFile, _, err := Parse([]byte(src), noEnv)
+	require.NoErrorf(t, err, "bus.retention из файла обязан разбираться: %v", err)
+	fromEnv, _, err := Parse([]byte(src), env("BSPUSH_BUS_RETENTION", "90s"))
+	require.NoErrorf(t, err, "bus.retention из окружения обязан разбираться: %v", err)
+
+	assert.Equalf(t, 10*time.Minute, fromFile.Bus.Retention.Duration(), "bus.retention из файла")
+	assert.Equalf(t, 90*time.Second, fromEnv.Bus.Retention.Duration(), "BSPUSH_BUS_RETENTION перекрывает файл")
+}
+
 // Списки-скаляры передаются строкой через запятую без пробелов.
 func TestEnvParsesScalarLists(t *testing.T) {
 	cfg, _, err := Parse([]byte(minimalSrc), env(

@@ -70,8 +70,8 @@ standalone-инсталляция вынуждена держать pub/sub, к�
 **2026-11-21, драйвер `redis` шины — поток Redis.** Таблица портов в «Решении» называет драйверы
 `Bus`: «local · redis pub/sub», а «Контекст» — роль Redis у оригинала: «доставку между инстансами
 (pub/sub)». С [ADR-0080](0080-bus-with-storage.md) (п. 8) драйвер шины по-прежнему называется
-`redis`, но pub/sub заменён потоком Redis (Streams): шина хранит конверты срок хранения, и после
-разрыва инстанс дочитывает пропущенное. Порты, их интерфейсы, пресеты режимов и таблицы фабрик не
-меняются; поток — ключ, и номер базы из `bus.dsn` теперь разделяет шину, как прочие ключи. Тесты —
-`internal/backend/redis.TestBusSatisfiesPortContract` и `TestBusSatisfiesBreakContract`
-(`backends`).
+`redis`, но pub/sub заменён потоком Redis (Streams): шина хранит конверты срок хранения
+(`bus.retention`), и после разрыва инстанс дочитывает пропущенное. Порты, их интерфейсы, пресеты
+режимов и таблицы фабрик не меняются; поток — ключ, и номер базы из `bus.dsn` теперь разделяет
+шину, как прочие ключи. Тесты — `internal/backend/redis.TestBusSatisfiesPortContract` и
+`TestBusSatisfiesBreakContract` (`backends`).

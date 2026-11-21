@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"time"
 )
 
 // validate проверяет конфигурацию целиком и возвращает предупреждения (старт
@@ -135,10 +136,21 @@ func fileDSN(dsn string) bool {
 	return strings.TrimSpace(dsn) != "" && SQLDialect(dsn) == DriverSQLite
 }
 
+// MinBusRetention — нижняя граница bus.retention: потолок паузы
+// переподключения шины redis. Процесс в разрыве возвращается к потоку через
+// паузу, растущую до потолка, и при сроке короче поток обрезал бы его позицию
+// раньше, чем он придёт дочитать пропущенное: разрыв, дошедший до потолка,
+// кончался бы снятием соединений и при Redis, уже вернувшемся (ADR-0080).
+// Экспортирована ради теста драйвера, который сверяет её с потолком паузы:
+// config не может импортировать драйвер — тот сам импортирует config.
+const MinBusRetention = 30 * time.Second
+
 // checkDrivers проверяет секции портов: строку подключения у драйвера,
 // которому она необходима, и границы работы с сервисом. Ноль в op_timeout и
 // max_open_conns драйвер понимал бы как умолчание, а отрицательное значение —
-// тоже: записанное оператором число молча не действовало бы.
+// тоже: записанное оператором число молча не действовало бы. Срок хранения
+// потока проверяется и при шине local, как op_timeout: негодное значение не
+// должно ждать смены драйвера.
 func (c Config) checkDrivers(add reporter) {
 	check := func(port string, d Driver) {
 		if driversRequiringDSN[port][d.Name] && d.DSN == "" {
@@ -152,8 +164,13 @@ func (c Config) checkDrivers(add reporter) {
 		}
 	}
 	check("store", c.Store)
-	check("bus", c.Bus)
+	check("bus", c.Bus.Driver)
 	check("presence", c.Presence)
+	if c.Bus.Retention < Duration(MinBusRetention) {
+		add("bus.retention = %s: срок не меньше %s, потолка паузы переподключения шины — иначе поток обрезал бы "+
+			"позицию процесса раньше, чем тот переподключится, и пропущенное за разрыв не дочитывалось бы (ADR-0080)",
+			c.Bus.Retention, MinBusRetention)
+	}
 }
 
 // checkNetworks проверяет, что списки адресов записаны в нотации CIDR:

@@ -89,6 +89,25 @@ func TestOnlineTTLShorterThanPollWaitIsRejected(t *testing.T) {
 	assert.Equalf(t, 40*time.Second, cfg.Limits.OnlineTTL.Duration(), "limits.online_ttl")
 }
 
+// bus.retention не короче потолка паузы переподключения шины (ADR-0080):
+// процесс в разрыве возвращается к потоку через паузу, растущую до потолка, и
+// при сроке короче поток обрезал бы его позицию раньше, чем он вернётся её
+// дочитать. Отказ называет ключ, значение и причину; сама граница допустима.
+// База — режим standalone с шиной local: граница проверяется и там, как
+// op_timeout, — негодное значение не ждёт смены драйвера.
+func TestBusRetentionShorterThanReconnectPauseIsRejected(t *testing.T) {
+	_, _, err := Parse([]byte(rangesBase+"[bus]\nretention=\"29s\"\n"), noEnv)
+
+	require.Errorf(t, err, "bus.retention короче потолка паузы переподключения обязан отвергаться")
+	assert.Containsf(t, err.Error(), "bus.retention = 29s", "отказ обязан называть ключ и значение: %v", err)
+	assert.Containsf(t, err.Error(), "паузы переподключения", "отказ обязан называть причину: %v", err)
+
+	cfg, _, err := Parse([]byte(rangesBase+"[bus]\nretention=\"30s\"\n"), noEnv)
+
+	require.NoErrorf(t, err, "bus.retention, равный потолку паузы переподключения, обязан приниматься: %v", err)
+	assert.Equalf(t, 30*time.Second, cfg.Bus.Retention.Duration(), "bus.retention")
+}
+
 // Пути маршрутов различны попарно: два ключа с одним путём делают маршруты
 // неразличимыми для роутера.
 func TestEqualPathsAreRejected(t *testing.T) {

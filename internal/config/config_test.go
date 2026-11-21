@@ -86,10 +86,13 @@ func TestParseTenantOnlyFileYieldsDocumentedDefaults(t *testing.T) {
 
 	// Срок операции и предел пула — у каждого из трёх портов свои: хранилище
 	// и присутствие бывают на разных СУБД, а шине нужен срок публикации.
-	for port, d := range map[string]Driver{"store": cfg.Store, "bus": cfg.Bus, "presence": cfg.Presence} {
+	for port, d := range map[string]Driver{"store": cfg.Store, "bus": cfg.Bus.Driver, "presence": cfg.Presence} {
 		assert.Equalf(t, 5*time.Second, d.OpTimeout.Duration(), "%s.op_timeout", port)
 		assert.Equalf(t, 32, d.MaxOpenConns, "%s.max_open_conns", port)
 	}
+	// Срок хранения потока шины: разрыв короче него драйвер redis дочитывает
+	// без снятия соединений (ADR-0080).
+	assert.Equalf(t, 5*time.Minute, cfg.Bus.Retention.Duration(), "bus.retention")
 }
 
 // Без [[listener]] подставляются два слушателя: подписка наружу и доверенные

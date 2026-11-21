@@ -60,12 +60,22 @@ func printFiles(w io.Writer, files []string) {
 	}
 }
 
+// printSource печатает источник одной строкой: драйвер и в скобках адрес и
+// срок хранения потока шины, если источник ими пользуется. Скобка с пустым
+// значением читалась бы как ключ, который забыли задать.
 func printSource(w io.Writer, s config.ResolvedSource) {
-	if s.DSN == "" {
+	var details []string
+	if s.DSN != "" {
+		details = append(details, "dsn: "+s.DSN)
+	}
+	if s.Retention > 0 {
+		details = append(details, "retention: "+s.Retention.String())
+	}
+	if len(details) == 0 {
 		fmt.Fprintf(w, "%s: %s\n", s.Label, s.Name)
 		return
 	}
-	fmt.Fprintf(w, "%s: %s (dsn: %s)\n", s.Label, s.Name, s.DSN)
+	fmt.Fprintf(w, "%s: %s (%s)\n", s.Label, s.Name, strings.Join(details, ", "))
 }
 
 // printTenant печатает арендатора конфигурации одной строкой: id, файл,

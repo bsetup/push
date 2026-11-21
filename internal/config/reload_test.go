@@ -55,6 +55,17 @@ func TestRestartRequiredNamesChangedSections(t *testing.T) {
 		"перечисляются разделы, изменённые файлом и окружением, по порядку схемы — без арендаторов и шаблонов")
 }
 
+// Срок хранения потока шины драйвер получает при старте, и перечитывание его
+// не применяет: изменённый bus.retention — раздел bus в «нужен перезапуск».
+func TestRestartRequiredNamesChangedBusRetention(t *testing.T) {
+	running := loaded(t, "config.toml", tenantsMain, "tenants.d/a.toml", portal("a"))
+	fresh := loaded(t, "config.toml", tenantsMain+"[bus]\nretention = \"10m\"\n", "tenants.d/a.toml", portal("a"))
+
+	sections := RestartRequired(running, fresh)
+
+	assert.Equalf(t, []string{"bus"}, sections, "изменённый bus.retention применяется только перезапуском")
+}
+
 // Арендатор свежего набора наследует общие [limits] работающего процесса, а
 // не свежего набора: общие лимиты меняет только перезапуск, и арендатор,
 // унаследовавший новый предел, жил бы по нему один. Собственный ключ

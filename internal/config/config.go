@@ -43,7 +43,7 @@ type Config struct {
 	Tenants       Tenants       `toml:"tenants"`
 	TenantList    []Tenant      `toml:"tenant"`
 	Store         Driver        `toml:"store"`
-	Bus           Driver        `toml:"bus"`
+	Bus           Bus           `toml:"bus"`
 	Presence      Driver        `toml:"presence"`
 	Limits        Limits        `toml:"limits"`
 	Log           Log           `toml:"log"`
@@ -143,21 +143,6 @@ type Tenant struct {
 	origin origin
 }
 
-// Driver — секция одного порта: драйвер, адрес и границы работы с сервисом
-// за ним. OpTimeout ограничивает одну операцию порта, MaxOpenConns — число
-// соединений процесса с сервисом: без них одна зависшая операция держала бы
-// горутину издателя без срока, а пул рос бы до «Too many connections» у
-// соседей по СУБД. Драйверы без сервиса (memory, local) их не читают. Ноль и
-// отрицательное значение отвергает валидатор (checkDrivers); драйвер,
-// собранный не из конфигурации, заменяет их своим умолчанием, а не понимает
-// как «без предела».
-type Driver struct {
-	Name         string   `toml:"driver"`
-	DSN          string   `toml:"dsn"`
-	OpTimeout    Duration `toml:"op_timeout"`
-	MaxOpenConns int      `toml:"max_open_conns"`
-}
-
 // Limits — секция [limits] и лимиты арендатора tenant[].limits (FR-44).
 // MaxConnections и MaxConnectionsPerAddr — места соединений подписки на
 // процесс и на адрес клиента, ноль — без предела; у арендатора их нет
@@ -220,7 +205,7 @@ func defaults() Config {
 			ReloadInterval: Duration(30 * time.Second),
 		},
 		Store:    defaultDriver(),
-		Bus:      defaultDriver(),
+		Bus:      defaultBus(),
 		Presence: defaultDriver(),
 		Limits:   defaultLimits(),
 		Log:      Log{Level: "info", Format: "json"},
@@ -228,17 +213,6 @@ func defaults() Config {
 			Address:    "127.0.0.1:9090",
 			PprofAllow: []string{"127.0.0.1/32", "::1/128"},
 		},
-	}
-}
-
-// defaultDriver — умолчания секции порта. Имя драйвера здесь не задаётся: его
-// подставляет пресет режима, и только если ключ не задан явно. Те же значения
-// драйверы держат своими умолчаниями defaultOpTimeout и defaultMaxOpenConns
-// (sqldb/connect.go).
-func defaultDriver() Driver {
-	return Driver{
-		OpTimeout:    Duration(5 * time.Second),
-		MaxOpenConns: 32,
 	}
 }
 

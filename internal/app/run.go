@@ -82,7 +82,7 @@ func Run(
 	defer shelf.closeWithin(cfg.Server.ShutdownTimeout.Duration())
 
 	notify := newNotifier(getenvOf(reload.Environ), logger)
-	deps := driverDeps{Limits: cfg.Limits, Origin: uid, Metrics: metrics, Logger: logger}
+	deps := newDriverDeps(cfg, uid, metrics, logger)
 	st, bs, pr, tenants, err := openBackends(ctx, cfg, deps, shelf, notify)
 	if err != nil {
 		return err
