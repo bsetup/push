@@ -104,7 +104,9 @@ func (c *Core) commit(tenantID string, items []item, limit time.Duration) (ids [
 // deliver рассылает зафиксированное сообщение: локальным соединениям, затем
 // конверт в очередь шины — в порядке mid (courier.go). Паника здесь — исход
 // unknown у этого сообщения: в истории оно есть, а дошло ли до подписчиков —
-// неизвестно; следующие сообщения партии расходятся дальше.
+// неизвестно; следующие сообщения партии расходятся дальше. Номер конверта
+// выдаётся до рассылки: конверт, не дошедший до очереди шины из-за паники,
+// расходует свой номер, и остальные инстансы увидят дырку (sequence.go).
 func (c *Core) deliver(tenantID string, it item, id protocol.MessageID) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -119,10 +121,12 @@ func (c *Core) deliver(tenantID string, it item, id protocol.MessageID) {
 		it.g.sent += c.hub.BroadcastTenant(tenantID, it.d.msg)
 		return
 	}
+	env := Envelope{Origin: c.origin, Tenant: tenantID, Rcpt: it.d.rcpt, Message: it.d.msg}
+	env.Seq = c.nextSeq(tenantID)
 	sent := c.hub.Broadcast(tenantID, it.d.rcpt, it.d.msg)
 	it.g.sent += sent
 	c.metrics.Delivered(tenantID, sent)
-	c.ship(Envelope{Origin: c.origin, Tenant: tenantID, Rcpt: it.d.rcpt, Message: it.d.msg})
+	c.ship(env)
 	c.metrics.Published(tenantID, PublishOK)
 }
 

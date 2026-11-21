@@ -41,6 +41,11 @@ const (
 
 	tenantA = "portal-a"
 
+	// seqA — номер конверта контракта, многобайтовый: драйвер, усекающий или
+	// теряющий номер, молча выключил бы приёмнику проверку повторов и потерь
+	// (ADR-0080).
+	seqA = 1<<33 + 5
+
 	// Идентификаторы каналов контракта: настоящие порождаются как md5.
 	chanPriv  = "aa000000000000000000000000000001"
 	chanPub   = "bb000000000000000000000000000002"
@@ -110,8 +115,8 @@ func requireSilent(t *testing.T, stream <-chan push.Envelope, why string) {
 	}
 }
 
-// envelope — конверт контракта: издатель originA, один приватный получатель и
-// сообщение с заполненными полями.
+// envelope — конверт контракта: издатель originA, номер seqA, один приватный
+// получатель и сообщение с заполненными полями.
 func envelope(t *testing.T, body string) push.Envelope {
 	t.Helper()
 	return push.Envelope{
@@ -119,6 +124,7 @@ func envelope(t *testing.T, body string) push.Envelope {
 		Tenant:  tenantA,
 		Rcpt:    []channel.Ref{privateRef(t, chanPriv)},
 		Message: message(body),
+		Seq:     seqA,
 	}
 }
 

@@ -177,6 +177,30 @@ func TestResyncDropsEveryConnectionOnce(t *testing.T) {
 	assert.Zerof(t, h.Resync(), "снимать больше нечего")
 }
 
+// ResyncTenant снимает соединения одного арендатора, каждое один раз, причиной
+// ReasonResync, — и только их: издатель потерял конверты этого арендатора, а
+// соединения остальных получили всё (ADR-0080). Каналы у арендаторов те же:
+// изоляция держится на ключе реестра, а не на идентификаторе канала (FR-43).
+func TestResyncTenantKeepsOtherTenants(t *testing.T) {
+	var out strings.Builder
+	h := New(Options{Logger: slog.New(slog.NewTextHandler(&out, nil))})
+	rcpt := []channel.Ref{privateRef(t, privA), pairRef(t, privB, pubB)}
+	dropped := []*Conn{h.Add(tenantA, rcpt, noLimit), h.Add(tenantA, rcpt[:1], noLimit)}
+	kept := h.Add(tenantB, rcpt, noLimit)
+
+	assert.Equalf(t, len(dropped), h.ResyncTenant(tenantA), "снимаются соединения арендатора, каждое один раз")
+	for i, c := range dropped {
+		assert.Equalf(t, ReasonResync, c.Reason(), "соединение %d арендатора %q снято причиной восстановления шины",
+			i, tenantA)
+	}
+	assert.Equalf(t, ReasonActive, kept.Reason(), "соединение арендатора %q на тех же каналах остаётся", tenantB)
+	assert.Equalf(t, 1, h.Broadcast(tenantB, rcpt[:1], message(`"после"`)),
+		"соседний арендатор получает рассылку и после снятия чужих соединений")
+	assert.NotContainsf(t, out.String(), "соединение закрыто реестром",
+		"снятие арендатора не пишется на каждое соединение: о нём одной записью сообщает приём с шины")
+	assert.Zerof(t, h.ResyncTenant(tenantA), "снимать у арендатора больше нечего")
+}
+
 // Тысяча мелких сообщений (push.partMessages, партия конвейера, ADR-0040),
 // ещё никем не вычитанных, не закрывает соединение: очередь ограничена только
 // байтами (поправка ADR-0043), и всё доходит целиком и по порядку.

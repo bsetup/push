@@ -32,7 +32,8 @@ const (
 // Значения метки reason у счётчика обрезок докачки (ADR-0039): живое за время
 // чтения истории собрано не целиком — по пределу списка, по переполнению
 // буфера соединения или потому, что соединение вытеснено лимитом канала либо
-// снято восстановлением шины (ADR-0044).
+// снято восстановлением шины или разрывом номеров её конвертов (ADR-0044,
+// ADR-0080).
 const (
 	CatchUpLimit    = "limit"
 	CatchUpOverflow = "overflow"
@@ -85,7 +86,8 @@ type Metrics interface {
 	// истории собрано не целиком, по причине — одному из значений CatchUp*:
 	// подписка ответила префиксом (limit, overflow), отказала вытесненной
 	// (evicted) или не отдала докачки соединению, снятому восстановлением
-	// шины (resync) (ADR-0039, ADR-0044).
+	// шины или разрывом номеров её конвертов (resync) (ADR-0039, ADR-0044,
+	// ADR-0080).
 	CatchUpTruncated(reason string)
 
 	// PublishQueue — сколько сообщений в очереди конвейера арендатора, считая
@@ -96,6 +98,14 @@ type Metrics interface {
 	// считая отправляемую пачку (ADR-0053): отставание шины видно раньше, чем
 	// очередь переполнится и конверты начнут теряться.
 	BusQueue(tenant string, envelopes int)
+
+	// BusDuplicate считает конверт шины, отброшенный повтором: номер не
+	// больше последнего у пары (издатель, арендатор) (sequence.go, ADR-0080).
+	BusDuplicate()
+
+	// BusSequenceGap считает разрыв номеров конвертов шины: издатель потерял
+	// конверты арендатора, и соединения арендатора сняты (sequence.go).
+	BusSequenceGap()
 
 	// StoreOp записывает задержку операции хранилища.
 	StoreOp(op string, d time.Duration)
@@ -114,6 +124,8 @@ func (nopMetrics) UntrustedOverflow(string)      {}
 func (nopMetrics) Delivered(string, int)         {}
 func (nopMetrics) PublishQueue(string, int)      {}
 func (nopMetrics) BusQueue(string, int)          {}
+func (nopMetrics) BusDuplicate()                 {}
+func (nopMetrics) BusSequenceGap()               {}
 func (nopMetrics) CatchUpTruncated(string)       {}
 func (nopMetrics) StoreOp(string, time.Duration) {}
 func (nopMetrics) DriverFailed(string, string)   {}

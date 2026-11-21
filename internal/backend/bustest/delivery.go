@@ -16,7 +16,8 @@ import (
 )
 
 // Сообщение, опубликованное на одном инстансе, доходит до подписчика на
-// другом (FR-37); конверт несёт uid издателя (FR-38) и арендатора (FR-43).
+// другом (FR-37); конверт несёт uid издателя (FR-38), арендатора (FR-43) и
+// номер (FR-67).
 func testEnvelopeReachesOther(t *testing.T, newBus Factory) {
 	a := newBus(t, Options{Origin: originA})
 	b := newBus(t, Options{Origin: originB})
@@ -27,6 +28,8 @@ func testEnvelopeReachesOther(t *testing.T, newBus Factory) {
 	got := receive(t, stream)
 	assert.Equalf(t, originA, got.Origin, "конверт обязан нести uid инстанса-издателя (FR-38)")
 	assert.Equalf(t, tenantA, got.Tenant, "конверт обязан нести арендатора публикации (FR-43)")
+	assert.Equalf(t, uint64(seqA), got.Seq,
+		"конверт обязан нести номер издателя (FR-67): без него приёмник не видит повторов и потерь")
 	assert.Equalf(t, "привет соседу", got.Message.GetBody(), "тело сообщения обязано дойти неизменным")
 }
 

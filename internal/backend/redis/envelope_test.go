@@ -95,6 +95,32 @@ func TestEnvelopeSkipsUnknownField(t *testing.T) {
 	assert.Equalf(t, "тело", got.Message.GetBody(), "известные поля обязаны разобраться, несмотря на неизвестное")
 }
 
+// Номер конверта переживает круг — и многобайтовый: по нему приёмник
+// отбрасывает повторы и видит потерю у издателя (ADR-0080). Конверт без поля
+// номера — от издателя старой сборки — разбирается с нулём: «номера нет», и
+// приёмник его не проверяет.
+func TestEnvelopeCarriesSequence(t *testing.T) {
+	const seq = 1<<40 + 3
+	numbered := push.Envelope{
+		Origin: "host-a-1-a", Tenant: "portal-a", Seq: seq, Message: &pb.OutgoingMessage{Body: "тело"},
+	}
+
+	got, err := decodeEnvelope(mustEncode(t, numbered))
+
+	require.NoErrorf(t, err, "конверт с номером обязан разбираться")
+	assert.Equalf(t, uint64(seq), got.Seq, "номер конверта обязан пережить круг")
+
+	legacy := protowire.AppendTag(nil, fieldOrigin, protowire.BytesType)
+	legacy = protowire.AppendString(legacy, "host-a-1-a")
+	legacy = protowire.AppendTag(legacy, fieldMessage, protowire.BytesType)
+	legacy = protowire.AppendBytes(legacy, nil)
+
+	old, err := decodeEnvelope(legacy)
+
+	require.NoErrorf(t, err, "конверт без номера обязан разбираться")
+	assert.Zerof(t, old.Seq, "у конверта без поля номера номера нет")
+}
+
 // Обрезанный конверт даёт отказ разбора: половина сообщения до соединений не
 // доходит.
 func TestEnvelopeRejectsTruncatedInput(t *testing.T) {

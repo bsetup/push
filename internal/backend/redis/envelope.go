@@ -24,6 +24,7 @@ const (
 	fieldTenant  protowire.Number = 2
 	fieldRcpt    protowire.Number = 3
 	fieldMessage protowire.Number = 4
+	fieldSeq     protowire.Number = 5
 )
 
 // refSize — получатель на проводе: 16 байт приватной части, 16 публичной и
@@ -58,6 +59,12 @@ func encodeEnvelope(env push.Envelope) ([]byte, error) {
 	}
 	raw = protowire.AppendTag(raw, fieldMessage, protowire.BytesType)
 	raw = protowire.AppendBytes(raw, body)
+	if env.Seq != 0 {
+		// Ноль — «номера нет» (push.Envelope.Seq) и, как у protobuf, не
+		// пишется: конверт без номера остаётся байт в байт прежним.
+		raw = protowire.AppendTag(raw, fieldSeq, protowire.VarintType)
+		raw = protowire.AppendVarint(raw, env.Seq)
+	}
 	return raw, nil
 }
 
@@ -96,6 +103,8 @@ func decodeEnvelope(raw []byte) (push.Envelope, error) {
 		case num == fieldMessage && typ == protowire.BytesType:
 			body, taken = protowire.ConsumeBytes(raw)
 			hasMessage = true
+		case num == fieldSeq && typ == protowire.VarintType:
+			env.Seq, taken = protowire.ConsumeVarint(raw)
 		default:
 			taken = protowire.ConsumeFieldValue(num, typ, raw)
 		}

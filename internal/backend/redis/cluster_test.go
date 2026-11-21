@@ -62,8 +62,10 @@ func TestClusterDeliversBetweenProcesses(t *testing.T) {
 // процесса получает сообщение, а доставка между процессами возобновляется
 // переподключением с растущей до потолка паузой (docs/architecture.md §9).
 // После восстановления подписки соединения процесса A снимаются с причиной
-// ReasonResync, а соединения B, чья подписка не прерывалась, остаются
-// (ADR-0044).
+// ReasonResync (ADR-0044). Снимаются и соединения B, чья подписка не
+// прерывалась: конверт «во время обрыва» потерян у отправителя A, его номер
+// израсходован, и на следующем конверте A процесс B видит разрыв номеров
+// (ADR-0080). Клиент, переподключившийся к B, получает новое живьём.
 func TestClusterSurvivesRedisOutage(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
@@ -112,11 +114,25 @@ func TestClusterSurvivesRedisOutage(t *testing.T) {
 
 	require.Eventuallyf(t, func() bool {
 		a.publish(t, "после починки")
-		msg := awaitOut(connB, 50*time.Millisecond)
+		return connB.Reason() == hub.ReasonResync
+	}, 10*time.Second, 10*time.Millisecond,
+		"конверт «во время обрыва» потерян у отправителя A: на следующем конверте A процесс B обязан "+
+			"увидеть разрыв номеров и снять соединения арендатора (ADR-0080)")
+
+	// Клиент переподключается к B, как после 1012; соединение, снятое
+	// следующим разрывом (отказ отправителя A, пока связь налаживается),
+	// переподключается снова.
+	var again *hub.Conn
+	require.Eventuallyf(t, func() bool {
+		if again == nil || again.Reason() != hub.ReasonActive {
+			again = b.subscribe(t)
+		}
+		a.publish(t, "после починки")
+		msg := awaitOut(again, 50*time.Millisecond)
 		if msg == nil {
 			return false
 		}
-		connB.Release(msg)
+		again.Release(msg)
 		return msg.Message.GetBody() == "после починки"
 	}, 10*time.Second, 10*time.Millisecond,
 		"после восстановления связи межинстансная доставка обязана возобновиться сама")
@@ -126,7 +142,6 @@ func TestClusterSurvivesRedisOutage(t *testing.T) {
 	require.Eventuallyf(t, func() bool { return connA.Reason() == hub.ReasonResync }, 10*time.Second, 10*time.Millisecond,
 		"после восстановления подписки локальное соединение процесса A обязано быть снято причиной ReasonResync, сейчас %v",
 		connA.Reason())
-	assert.Equalf(t, hub.ReasonActive, connB.Reason(), "у процесса, чья подписка не прерывалась, соединения живы")
 }
 
 // node — процесс кластера в пределах теста: своё ядро, свой реестр соединений

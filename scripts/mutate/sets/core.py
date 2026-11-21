@@ -62,13 +62,30 @@ add('P28-catchup-resync-hands-out-history', 'push', [[P+'catchup.go', '		sub.Bac
 # Восстановление подписки шины с дочитанным пропущенным (ADR-0080): соединения
 # не снимаются, пачка расходится по возрастанию mid без собственных конвертов.
 # Сортировка пустого среза оставляет импорты сравнения в ходу.
-add('P29-resumed-handled-as-resync', 'push', [[P+'consume.go', '				c.replay(ctx, env.Missed)', '				c.resync(ctx)']])
+add('P29-resumed-handled-as-resync', 'push', [[P+'consume.go', '				c.replay(ctx, seqs, env.Missed)', '				c.resync(ctx)']])
 add('P30-replay-not-sorted', 'push', [[P+'replay.go', '	slices.SortStableFunc(batch, func(a, b Envelope) int {', '	slices.SortStableFunc(batch[:0], func(a, b Envelope) int {']])
 add('P31-replay-keeps-own-envelopes', 'push', [[P+'replay.go', '		if env.Origin == c.origin {\n			// Собственная публикация локальным', '		if false {\n			// Собственная публикация локальным']])
 # Resumed размораживает знание о других инстансах; неразборчивый mid пачки
 # расходится последним, а не первым.
 add('P32-replay-keeps-knowledge-frozen', 'push', [[P+'replay.go', '	c.peers.thaw()\n', '']])
 add('P33-replay-unreadable-mid-first', 'push', [[P+'replay.go', '	case erra == nil:\n		return -1\n	case errb == nil:\n		return 1\n', '	case erra == nil:\n		return 1\n	case errb == nil:\n		return -1\n']])
+# Номера конвертов шины (ADR-0080): повтор отбрасывается, разрыв снимает
+# соединения арендатора, номер выдаётся до проверки переполнения очереди шины,
+# Resync сбрасывает учёт, простоявшие пары забываются, пачка Resumed
+# сверяется в порядке потока, а не после сортировки по mid.
+add('P34-duplicate-envelope-relayed', 'push', [[P+'sequence.go', '\t\tc.metrics.BusDuplicate()\n\t\treturn false, 0', '\t\tc.metrics.BusDuplicate()\n\t\treturn true, 0']])
+add('P35-sequence-gap-keeps-connections', 'push', [[P+'sequence.go', '\t\tdropped = c.hub.ResyncTenant(env.Tenant)', '\t\tdropped = 0']])
+add('P36-seq-after-overflow-check', 'push', [[P+'issue.go', '\tenv.Seq = c.nextSeq(tenantID)\n', ''], [P+'courier.go', '\tk.queue = append(k.queue, env)\n', '\tk.seq++\n\tenv.Seq = k.seq\n\tk.queue = append(k.queue, env)\n']])
+add('P37-resync-keeps-sequences', 'push', [[P+'consume.go', '\t\t\t\tseqs.reset()\n', '']])
+add('P38-idle-pairs-kept', 'push', [[P+'sequence.go', '\t\tif now.Sub(m.seen) >= sequenceIdle {', '\t\tif now.Sub(m.seen) >= sequenceIdle && false {']])
+add('P39-replay-checks-after-sort', 'push', [[P+'replay.go', '\t\trelay, n := c.admit(ctx, seqs, env)\n\t\tdropped += n\n\t\tif !relay {\n\t\t\tcontinue\n\t\t}\n\t\tbatch = append(batch, env)', '\t\tbatch = append(batch, env)'], [P+'replay.go', '\tfor _, env := range batch {\n\t\tc.relay(env)\n\t}', '\tfor _, env := range batch {\n\t\trelay, n := c.admit(ctx, seqs, env)\n\t\tdropped += n\n\t\tif relay {\n\t\t\tc.relay(env)\n\t\t}\n\t}']])
+# Номер разрыва принимается, конверт разрыва не рассылается, номер выдаётся
+# в начале рассылки (паника до очереди шины тоже оставляет дырку), запись о
+# восстановлении считает соединения, снятые разрывом в пачке.
+add('P40-gap-number-not-accepted', 'push', [[P+'sequence.go', '\ts.pairs[p] = seqMark{last: env.Seq, seen: now}\n\treturn seqGap', '\ts.pairs[p] = seqMark{last: m.last, seen: now}\n\treturn seqGap']])
+add('P41-seq-issued-in-ship', 'push', [[P+'issue.go', '\tenv.Seq = c.nextSeq(tenantID)\n', ''], [P+'courier.go', '\tk.mu.Lock()\n\tif k.msgs > 0', '\tk.mu.Lock()\n\tk.seq++\n\tenv.Seq = k.seq\n\tif k.msgs > 0']])
+add('P42-gap-envelope-relayed', 'push', [[P+'sequence.go', '\t\treturn false, dropped', '\t\treturn true, dropped']])
+add('P43-replay-gap-drops-not-counted', 'push', [[P+'replay.go', '\t\tdropped += n\n', '\t\t_ = n\n']])
 R = 'internal/protocol/'
 add('R01-mid-high-nibble-9', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 >= 9 || c&0x0f > 9 {']])
 add('R02-mid-nibble-and', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 > 9 && c&0x0f > 9 {']])
@@ -97,6 +114,8 @@ add('H11-empty-queue-keeps-head', 'hub', [[H+'conn.go', '		c.queue = c.queue[:0]
 add('H12-queue-not-compacted', 'hub', [[H+'conn.go', '	case c.head >= len(c.queue)-c.head:', '	case false:']])
 add('H13-burst-array-not-shrunk', 'hub', [[H+'conn.go', 'if cap(c.queue) > retainedQueue && 4*len(rest) < cap(c.queue) {', 'if false {']])
 add('H14-alias-counter-no-tenant', 'hub', [[H+'alias.go', 'sh.declared[aliasRef{tenant: tenant, public: public, private: private}]++', 'sh.declared[aliasRef{public: public, private: private}]++'], [H+'alias.go', 'r := aliasRef{tenant: tenant, public: public, private: private}', 'r := aliasRef{public: public, private: private}']])
+# Разрыв номеров снимает соединения одного арендатора (ADR-0080).
+add('H15-resync-tenant-drops-all', 'hub', [[H+'membership.go', '\treturn h.resyncWhere(func(t string) bool { return t == tenant })', '\treturn h.resyncWhere(func(t string) bool { return true })']])
 T = 'internal/tenant/'
 # strings.Clone — тот же Host без приведения регистра; импорт strings остаётся в ходу.
 add('T01-host-case-sensitive', 'tenant', [[T+'resolve.go', 'if t := snap.byHost[strings.ToLower(sel.Host)]; t != nil {', 'if t := snap.byHost[strings.Clone(sel.Host)]; t != nil {']])

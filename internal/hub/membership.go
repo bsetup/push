@@ -110,9 +110,10 @@ func (h *Hub) drop(c *Conn, r Reason) {
 		h.detach(c, b)
 	}
 	if !closed || r == ReasonRemoved || r == ReasonResync {
-		// Снятие по воле клиента — не событие; снятие после разрыва шины
-		// касается всех соединений разом, и о нём одной записью сообщает
-		// приём с шины, а не запись на каждое соединение.
+		// Снятие по воле клиента — не событие; снятие ради докачки
+		// пропущенного на шине касается всех соединений процесса или
+		// арендатора разом, и о нём одной записью сообщает приём с шины, а не
+		// запись на каждое соединение.
 		return
 	}
 	// Соединение закрыл реестр, а не клиент, и молчать об этом нельзя
@@ -175,12 +176,30 @@ func (h *Hub) detach(c *Conn, b binding) {
 // восстановилась после разрыва и соединения нужно снять (см. peers.go в
 // internal/push, ADR-0044).
 func (h *Hub) Resync() int {
+	return h.resyncWhere(func(string) bool { return true })
+}
+
+// ResyncTenant — то же, что Resync, но только для соединений арендатора
+// tenant: издатель потерял конверты этого арендатора, и докачать их нужно
+// только его клиентам (sequence.go в internal/push, ADR-0080). Соединения
+// остальных арендаторов не трогаются.
+func (h *Hub) ResyncTenant(tenant string) int {
+	return h.resyncWhere(func(t string) bool { return t == tenant })
+}
+
+// resyncWhere снимает причиной ReasonResync соединения арендаторов, которых
+// принимает match, — каждое один раз, сколько бы каналов у него ни было, — и
+// возвращает их число.
+func (h *Hub) resyncWhere(match func(tenant string) bool) int {
 	var all []*Conn
 	seen := map[*Conn]struct{}{}
 	for i := range h.shards {
 		sh := &h.shards[i]
 		sh.mu.RLock()
-		for _, list := range sh.conns {
+		for k, list := range sh.conns {
+			if !match(k.tenant) {
+				continue
+			}
 			for _, c := range list {
 				if _, dup := seen[c]; !dup {
 					seen[c] = struct{}{}

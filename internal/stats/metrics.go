@@ -44,6 +44,8 @@ type Metrics struct {
 	storeOp           *prometheus.HistogramVec
 	overflow          prometheus.Counter
 	busBreaks         prometheus.Counter
+	busDups           prometheus.Counter
+	busGaps           prometheus.Counter
 	driverUp          *prometheus.GaugeVec
 	driverErrors      *prometheus.CounterVec
 	tenantReject      *prometheus.CounterVec
@@ -179,6 +181,8 @@ func NewMetrics() *Metrics {
 			Name: "bsetup_push_http_server_errors_total",
 			Help: "Записи журнала ошибок HTTP-сервера net/http по виду: TLS-рукопожатие, паника обработчика, приём соединения, прочие.",
 		}, []string{"kind"}),
+		busDups:       newBusDuplicates(),
+		busGaps:       newBusSequenceGaps(),
 		configReloads: newConfigReloads(),
 		tlsReloads:    newTLSReloads(),
 		tlsNotAfter:   newTLSNotAfter(),
@@ -186,7 +190,7 @@ func NewMetrics() *Metrics {
 
 	m.registry.MustRegister(
 		m.connections, m.published, m.untrustedOverflow, m.publishQueue, m.busQueue, m.catchUpTrim, m.delivered, m.storeOp,
-		m.overflow, m.busBreaks, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
+		m.overflow, m.busBreaks, m.busDups, m.busGaps, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
 		m.targetReject, m.prefixUnknown, m.unparsable, m.websocketErrs, m.pubRefused, m.pubAuthRefused, m.inputReject,
 		m.evicted, m.pongSkipped, m.connRefused, m.rateLimited, m.serverErrors, m.configReloads, m.tlsReloads,
 		m.tlsNotAfter,
@@ -220,6 +224,8 @@ func (m *Metrics) declareKnownLabels() {
 	}
 	m.overflow.Add(0)
 	m.busBreaks.Add(0)
+	m.busDups.Add(0)
+	m.busGaps.Add(0)
 	m.protocolV5.Add(0)
 	m.targetReject.Add(0)
 	m.prefixUnknown.Add(0)

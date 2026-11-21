@@ -131,3 +131,54 @@ func TestResumedReplayPutsUnreadableMidLast(t *testing.T) {
 	assert.Equalf(t, []string{`"m2"`, `"m4"`, `"без mid"`}, got,
 		"разборчивые mid — по возрастанию, неразборчивый — после них")
 }
+
+// Номера пачки Resumed сверяются в порядке потока, до сортировки по mid:
+// издатель нумерует конверты в порядке отправки, а сортировка ставит конверт с
+// неразборчивым mid последним и тем меняет порядок пары. Сверка после
+// сортировки увидела бы на m3 разрыв (ждали номер 2) и сняла бы соединения, а
+// конверт номер 2 отбросила бы повтором. Так же порядок пары меняет откат
+// счётчика хранилища, если mid пошёл назад. Повтор внутри пачки отбрасывается,
+// уцелевшие расходятся по возрастанию mid, и учёт продолжается следующим
+// конвертом.
+func TestResumedReplayChecksSequencesInStreamOrder(t *testing.T) {
+	s := newResyncStand(t)
+	s.feed(t, seqEnvelope(t, peerOther, 1, 1, `"m1"`))
+	require.Equalf(t, `"m1"`, receive(t, s.sub.Conn).GetBody(), "конверт до разрыва доходит")
+	s.breakBus(t)
+
+	unreadable := seqEnvelope(t, peerOther, 2, 2, `"без mid"`)
+	unreadable.Message.Id = []byte{0xff}
+	log := s.resume(t, unreadable, seqEnvelope(t, peerOther, 3, 3, `"m3"`), unreadable)
+	s.feed(t, seqEnvelope(t, peerOther, 4, 6, `"m6"`))
+
+	var got []string
+	for range 3 {
+		m := nextLive(s.sub, 2*time.Second)
+		require.NotNilf(t, m, "сообщение обязано дойти; пришло: %v, причина соединения: %v, журнал: %s",
+			got, s.sub.Conn.Reason(), log)
+		got = append(got, m.GetBody())
+	}
+	assert.Equalf(t, []string{`"m3"`, `"без mid"`, `"m6"`}, got,
+		"пачка без повтора — разборчивый mid, затем неразборчивый, следом живой конверт с номером 4")
+	assert.Equalf(t, hub.ReasonActive, s.sub.Conn.Reason(), "номера пачки подряд — соединение остаётся")
+	assert.Containsf(t, log, "connections=0", "разрывов в пачке нет — снятых соединений ноль: %s", log)
+	dups, gaps := s.metrics.sequenceEvents()
+	assert.Equalf(t, 1, dups, "повтор внутри пачки считается счётчиком")
+	assert.Zerof(t, gaps, "в порядке потока номера пары идут подряд")
+}
+
+// Разрыв номеров внутри пачки Resumed снимает соединения арендатора, как и в
+// потоке, а запись о восстановлении называет число снятых: «соединения
+// остаются» без него читалось бы как «никто не снят».
+func TestResumedReplayCountsConnectionsDroppedByGap(t *testing.T) {
+	s := newResyncStand(t)
+	s.feed(t, seqEnvelope(t, peerOther, 1, 1, `"m1"`))
+	require.Equalf(t, `"m1"`, receive(t, s.sub.Conn).GetBody(), "конверт до разрыва доходит")
+	s.breakBus(t)
+
+	log := s.resume(t, seqEnvelope(t, peerOther, 3, 3, `"m3"`))
+
+	s.requireDropped(t, log)
+	assert.Regexpf(t, `level=INFO msg="подписка на шину восстановлена[^\n]*connections=1`, log,
+		"запись о восстановлении называет соединение, снятое разрывом номеров в пачке: %s", log)
+}

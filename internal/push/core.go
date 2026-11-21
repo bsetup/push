@@ -43,9 +43,10 @@ type Options struct {
 	Metrics  Metrics
 	Logger   *slog.Logger
 
-	// Now — часы ограничителя частоты. Вынесены полем по той же причине, что и
-	// у драйверов: восполнение корзины иначе проверялось бы ожиданием реальной
-	// секунды на каждое утверждение.
+	// Now — часы ограничителя частоты и учёта номеров шины (sequence.go).
+	// Вынесены полем по той же причине, что и у драйверов: восполнение
+	// корзины иначе проверялось бы ожиданием реальной секунды на каждое
+	// утверждение. nil — time.Now.
 	Now func() time.Time
 
 	// StoreTimeout и BusTimeout — сроки операций конвейера публикаций и
@@ -81,6 +82,7 @@ type Core struct {
 	limits   config.Limits
 	metrics  Metrics
 	log      *slog.Logger
+	now      func() time.Time
 
 	// repeats прореживает записи об отказах, которые при долгой аварии
 	// приходят на каждую публикацию: хранилище, шина, присутствие
@@ -121,6 +123,7 @@ func New(o Options) *Core {
 		limits:   o.Limits,
 		metrics:  o.Metrics,
 		log:      o.Logger,
+		now:      o.Now,
 		repeats:  logrepeat.New(logrepeat.DefaultWindow, nil),
 		limiter:  newLimiter(o.Now),
 
@@ -151,6 +154,9 @@ func New(o Options) *Core {
 	}
 	if c.log == nil {
 		c.log = slog.Default()
+	}
+	if c.now == nil {
+		c.now = time.Now
 	}
 	if c.hub == nil {
 		c.hub = hub.New(hub.Options{Logger: c.log})

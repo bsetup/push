@@ -29,6 +29,28 @@ type metricsSpy struct {
 	busQueued map[string][]int
 	truncated []string
 	untrusted []string
+	dups      int
+	gaps      int
+}
+
+func (m *metricsSpy) BusDuplicate() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.dups++
+}
+
+func (m *metricsSpy) BusSequenceGap() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.gaps++
+}
+
+// sequenceEvents — сколько конвертов шины отброшено повтором и сколько
+// разрывов номеров увидел приём (sequence.go).
+func (m *metricsSpy) sequenceEvents() (duplicates, gaps int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.dups, m.gaps
 }
 
 func (m *metricsSpy) UntrustedOverflow(tenant string) {
