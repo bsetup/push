@@ -303,3 +303,16 @@ add('D10-lost-position-read-on', 'backend/redis', [[D+'bus_read.go', '\t\tif !ok
 add('D11-resume-stuck-on-first-page', 'backend/redis', [[D+'bus_resume.go', 'case pageMore:\n\t\t\tpos = next', 'case pageMore:\n\t\t\t_ = next']], run='TestStream')
 add('D12-trim-clock-keeps-maximum', 'backend/redis', [[D+'bus_tail.go', 'b.last.Store(ms)', 'b.last.Store(max(ms, b.last.Load()))']], run='TestStream')
 add('D13-continuity-ignores-content', 'backend/redis', [[D+'bus_stream.go', 'if len(page) == 0 || page[0].ID != pos.id || digest(page[0].Values) != pos.sum {', 'if len(page) == 0 || page[0].ID != pos.id {']], run='TestStream')
+# Правила чтения без сервера (bus_follow_test.go): позиция в follow идёт за
+# прочитанным, а не за якорем тишины; «сервер не ответил» — только по
+# истечении срока ожидания и не на подключении; подписка без позиции — Resync
+# без чтения от пустого начала; отпечаток — по именам полей; якоря одного
+# процесса различимы.
+add('D14-follow-position-stuck', 'backend/redis', [[D+'bus_read.go', '\t\t\tpos = positionOf(after[len(after)-1])\n', '']], run='TestStream')
+add('D15-silence-anchor-assigned', 'backend/redis', [[D+'bus_read.go', 'if _, aerr := src.anchor(ctx); aerr != nil {', 'var aerr error\n\t\t\tif pos, aerr = src.anchor(ctx); aerr != nil {']], run='TestStream')
+add('D16-any-wait-failure-is-silence', 'backend/redis', [[D+'bus_tail.go', 'if expired && !dial && waited >= idle {', 'if !dial || expired || waited >= idle {']], run='TestStream')
+add('D17-dial-timeout-is-silence', 'backend/redis', [[D+'bus_tail.go', 'if expired && !dial && waited >= idle {', 'if expired && (dial || !dial) && waited >= idle {']], run='TestStream')
+add('D18-silence-before-idle', 'backend/redis', [[D+'bus_tail.go', 'if expired && !dial && waited >= idle {', 'if expired && !dial && waited >= 0 {']], run='TestStream')
+add('D19-no-position-read-from-empty', 'backend/redis', [[D+'bus_resume.go', 'if pos.id == "" {', 'if false {']], run='TestStream')
+add('D20-digest-unsorted', 'backend/redis', [[D+'bus_stream.go', 'for _, k := range slices.Sorted(maps.Keys(values)) {', 'for _, k := range slices.Collect(maps.Keys(values)) {']], run='TestStream')
+add('D21-anchors-not-numbered', 'backend/redis', [[D+'bus_tail.go', 'strconv.FormatUint(b.anchors.Add(1), 10)', 'strconv.FormatUint(b.anchors.Load(), 10)']], run='TestStream')

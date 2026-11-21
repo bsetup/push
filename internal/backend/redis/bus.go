@@ -115,6 +115,9 @@ type Bus struct {
 	// поток: часы Redis для порога обрезки (trimBelow). Ноль — ещё не писал.
 	last atomic.Int64
 
+	// anchors — номер последнего якоря процесса (anchorValue).
+	anchors atomic.Uint64
+
 	onDisconnect func(attempt int, delay time.Duration, err error)
 	log          *slog.Logger
 }
@@ -211,7 +214,7 @@ func (b *Bus) Publish(ctx context.Context, envs ...push.Envelope) error {
 	below := trimBelow(b.last.Load(), b.retention)
 	cmds, err := b.client.Pipelined(ctx, func(p goredis.Pipeliner) error {
 		for _, raw := range raws {
-			p.XAdd(ctx, b.entry(below, fieldEnvelope, raw))
+			p.XAdd(ctx, b.entry(below, map[string]any{fieldEnvelope: raw}))
 		}
 		return nil
 	})

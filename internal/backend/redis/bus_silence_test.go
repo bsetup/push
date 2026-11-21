@@ -15,7 +15,7 @@ import (
 // Связь, замёрзшая после подписки (TCP жив, ответов нет), обнаруживается без
 // пинга: блокирующее чтение без ответа дольше ReadIdle и ещё OpTimeout даёт
 // отметку Broken, по которой ядро замораживает знание о других инстансах (см.
-// Bus.wait, ADR-0044). Разрыв доходит и до обратного вызова OnDisconnect.
+// tail.wait, ADR-0044). Разрыв доходит и до обратного вызова OnDisconnect.
 func TestBusBreaksSubscriptionThatStopsAnswering(t *testing.T) {
 	px := newProxy(t, requireDSN(t))
 	breaks := &busBreaks{}
@@ -92,8 +92,9 @@ func awaitEnvelope(t *testing.T, stream <-chan push.Envelope, what string) push.
 
 // Подписка на сервер Redis, который принимает TCP, но не отвечает, целиком
 // укладывается в срок операции шины, с подключением и рукопожатием (см.
-// Bus.anchor): Subscribe возвращается за две секунды, а в потоке стоит
-// отметка Broken.
+// tail.anchor): Subscribe возвращается за две секунды, а в потоке стоит
+// отметка Broken. Позиции у такой подписки нет, и, когда сервер оттает,
+// драйвер ставит Resync от первого якоря: от пустой позиции Redis не читает.
 func TestBusSubscribeToFrozenRedisReturnsWithinOpTimeout(t *testing.T) {
 	px := newProxy(t, requireDSN(t))
 	b := newSilenceBus(t, px, &busBreaks{})
@@ -113,4 +114,8 @@ func TestBusSubscribeToFrozenRedisReturnsWithinOpTimeout(t *testing.T) {
 	}
 	env := awaitEnvelope(t, stream, "отметка разрыва неустановленной подписки")
 	assert.Truef(t, env.Broken, "неустановленная подписка обязана дать отметку разрыва: %+v", env)
+
+	px.Thaw()
+	env = awaitEnvelope(t, stream, "отметка восстановления подписки без позиции")
+	assert.Truef(t, env.Resync, "позиции не было — восстановление обязано быть Resync: %+v", env)
 }

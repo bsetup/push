@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
+	"time"
 
 	goredis "github.com/redis/go-redis/v9"
 )
@@ -20,17 +22,19 @@ type tail struct {
 	c *goredis.Client
 }
 
-// anchor ставит якорь процесса в поток и отвечает позицией на нём.
+// anchor ставит якорь процесса в поток и отвечает позицией на нём. Запись
+// и позиция собираются из одних полей: отпечаток позиции — ровно то, что
+// вернёт страница XRANGE.
 func (t *tail) anchor(ctx context.Context) (position, error) {
 	ctx, cancel := t.b.pool.op(ctx)
 	defer cancel()
-	values := map[string]any{fieldAnchor: t.b.origin}
-	id, err := t.c.XAdd(ctx, t.b.entry(trimBelow(t.b.last.Load(), t.b.retention), fieldAnchor, t.b.origin)).Result()
+	values := map[string]any{fieldAnchor: t.b.anchorValue()}
+	id, err := t.c.XAdd(ctx, t.b.entry(trimBelow(t.b.last.Load(), t.b.retention), values)).Result()
 	if err != nil {
 		return position{}, fmt.Errorf("якорь в потоке шины: %w", err)
 	}
 	t.b.advance(id)
-	return position{id: id, sum: digest(values)}, nil
+	return positionOf(goredis.XMessage{ID: id, Values: values}), nil
 }
 
 // page читает страницу потока от записи from включительно, в сроке операции
@@ -53,22 +57,45 @@ func (t *tail) page(ctx context.Context, from string) ([]goredis.XMessage, error
 func (t *tail) wait(ctx context.Context, after string) error {
 	ctx, cancel := context.WithTimeout(ctx, t.b.readIdle+t.b.pool.opTimeout)
 	defer cancel()
+	start := time.Now()
 	err := t.c.XRead(ctx, &goredis.XReadArgs{Streams: []string{t.b.stream, after}, Count: 1, Block: t.b.readIdle}).Err()
-	var netErr net.Error
-	switch {
-	case err == nil, errors.Is(err, goredis.Nil):
+	if err == nil || errors.Is(err, goredis.Nil) {
 		return err
-	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
-		return fmt.Errorf("ожидание записи потока шины: сервер не ответил дольше %s: %w", t.b.readIdle, err)
+	}
+	return waitFailure(err, time.Since(start), t.b.readIdle)
+}
+
+// waitFailure называет отказ ожидания записи. «Сервер не ответил» — только
+// когда срок ожидания вышел: истёк срок контекста или сокета, ожидание
+// длилось не меньше ReadIdle, и это не подключение. Обрыв связи (EOF при
+// перезапуске Redis), отмена при остановке и таймаут подключения — go-redis
+// повторяет его до трёх раз, и выходит он раньше срока ожидания, — молчанием
+// замёрзшей связи не названы (deployment.md §8.2).
+func waitFailure(err error, waited, idle time.Duration) error {
+	var (
+		netErr net.Error
+		opErr  *net.OpError
+	)
+	expired := errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout()
+	dial := errors.As(err, &opErr) && opErr.Op == "dial"
+	if expired && !dial && waited >= idle {
+		return fmt.Errorf("ожидание записи потока шины: сервер не ответил дольше %s: %w", idle, err)
 	}
 	return fmt.Errorf("ожидание записи потока шины: %w", err)
 }
 
-// entry — запись потока с одним полем; below — порог обрезки MINID ~ или
-// пустая строка, если порога нет. Обрезка приблизительная: Redis снимает
-// только целые узлы потока, и это дешевле точной.
-func (b *Bus) entry(below, field string, value any) *goredis.XAddArgs {
-	return &goredis.XAddArgs{Stream: b.stream, MinID: below, Approx: true, Values: []any{field, value}}
+// entry — запись потока; below — порог обрезки MINID ~ или пустая строка,
+// если порога нет. Обрезка приблизительная: Redis снимает только целые узлы
+// потока, и это дешевле точной.
+func (b *Bus) entry(below string, values map[string]any) *goredis.XAddArgs {
+	return &goredis.XAddArgs{Stream: b.stream, MinID: below, Approx: true, Values: values}
+}
+
+// anchorValue — значение очередного якоря процесса: uid и номер якоря. Номер
+// делает якоря одного процесса различимыми по отпечатку (positionOf): якорь,
+// заведённый заново в потоке после потери данных, не совпадёт с прежним.
+func (b *Bus) anchorValue() string {
+	return b.origin + " " + strconv.FormatUint(b.anchors.Add(1), 10)
 }
 
 // advance запоминает миллисекунды ID записи, которую процесс только что

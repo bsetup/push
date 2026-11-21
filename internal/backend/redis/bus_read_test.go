@@ -33,7 +33,7 @@ func TestStreamLostPositionWithoutBreakIsResync(t *testing.T) {
 	live := envelopeAt(t, "4-0", "host-a-1-a", "живой")
 	src := &scripted{
 		anchors: []position{positionOf(fresh)},
-		pages: func(from string) []goredis.XMessage {
+		pages: func(from string, _ int) []goredis.XMessage {
 			switch from {
 			case lost.ID:
 				return []goredis.XMessage{behind}
@@ -73,7 +73,7 @@ func TestStreamResumeReadsEveryPage(t *testing.T) {
 	}
 	src := &scripted{
 		anchors: []position{positionOf(anchorAt("9-0"))},
-		pages: func(from string) []goredis.XMessage {
+		pages: func(from string, _ int) []goredis.XMessage {
 			i, ok := index[from]
 			if !ok {
 				return nil
@@ -105,15 +105,19 @@ func TestStreamTrimFollowsLatestRedisClock(t *testing.T) {
 		"порог — часы последнего ответа Redis минус срок хранения, а не прежний наибольший ID")
 }
 
-// scripted — подставной источник чтения: страницы по сценарию, якоря по
-// очереди, ожидание — до отмены контекста. Страниц он отдаёт не больше
-// pageBudget: цикл, застрявший на одной позиции, получает отказ чтения, а
-// не крутится до таймаута прогона.
+// scripted — подставной источник чтения: страницы по сценарию — по началу
+// страницы и номеру вызова с этим началом, — якоря и ответы ожидания по
+// очереди; кончились ответы ожидания — ждёт отмены контекста. Пустое начало
+// он отвергает, как Redis (TestStreamRangeFromEmptyIDIsRefused, backends).
+// Страниц он отдаёт не больше pageBudget: цикл, застрявший на одной позиции,
+// получает отказ чтения, а не крутится до таймаута прогона.
 type scripted struct {
-	pages func(from string) []goredis.XMessage
+	pages func(from string, call int) []goredis.XMessage
 
 	mu      sync.Mutex
 	anchors []position
+	waits   []error
+	calls   map[string]int
 	served  int
 }
 
@@ -122,13 +126,29 @@ const pageBudget = 1000
 func (s *scripted) page(_ context.Context, from string) ([]goredis.XMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if from == "" {
+		return nil, errors.New("ERR Invalid stream ID specified as stream command argument")
+	}
 	if s.served++; s.served > pageBudget {
 		return nil, fmt.Errorf("страниц больше %d: чтение застряло на позиции %s", pageBudget, from)
 	}
-	return s.pages(from), nil
+	if s.calls == nil {
+		s.calls = map[string]int{}
+	}
+	call := s.calls[from]
+	s.calls[from]++
+	return s.pages(from, call), nil
 }
 
 func (s *scripted) wait(ctx context.Context, _ string) error {
+	s.mu.Lock()
+	if len(s.waits) > 0 {
+		err := s.waits[0]
+		s.waits = s.waits[1:]
+		s.mu.Unlock()
+		return err
+	}
+	s.mu.Unlock()
 	<-ctx.Done()
 	return ctx.Err()
 }

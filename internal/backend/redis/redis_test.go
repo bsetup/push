@@ -129,7 +129,7 @@ func anchors(ctx context.Context, c *goredis.Client, prefix, origin string) int 
 	}
 	n := 0
 	for _, e := range entries {
-		if e.Values[fieldAnchor] == origin {
+		if anchorOf(e.Values[fieldAnchor], origin) {
 			n++
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -274,6 +275,23 @@ func TestBusDoesNotReplayHistoryOnStart(t *testing.T) {
 
 	assert.Equalf(t, "после подписки", awaitEnvelope(t, stream, "конверт после подписки").Message.GetBody(),
 		"история до якоря подписки не повторяется: первым приходит конверт, записанный после неё")
+}
+
+// Redis отвергает чтение потока от пустого начала. Поэтому подписка без
+// позиции — первая не установилась — не читает поток, а сразу ставит Resync
+// от нового якоря (Bus.resume); подставной источник тестов отвечает так же
+// (scripted.page).
+func TestStreamRangeFromEmptyIDIsRefused(t *testing.T) {
+	prefix := testPrefix(t)
+	t.Cleanup(func() { dropKeys(t, prefix) })
+	raw := rawClient(t)
+	require.NoErrorf(t, raw.XAdd(t.Context(), &goredis.XAddArgs{Stream: busStream(prefix), Values: []any{"k", "v"}}).Err(),
+		"запись в поток обязана пройти")
+
+	_, err := raw.XRangeN(t.Context(), busStream(prefix), "", "+", 1).Result()
+
+	require.Errorf(t, err, "чтение от пустого начала Redis обязан отвергать")
+	assert.Containsf(t, err.Error(), "Invalid stream ID", "отказ — неверный ID потока: %v", err)
 }
 
 // requireResyncReason — запись warn о недоказанной непрерывности с причиной,

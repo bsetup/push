@@ -189,7 +189,8 @@ Redis, общем для издателя и приёмника, её прикр
    `redis`, а pub/sub заменён потоком Redis Streams.
    - **Поток один на установку**: ключ `bspush:{bus}`, хеш-тег `{bus}` кладёт его в один слот Redis
      Cluster. Запись потока несёт одно поле: конверт ADR-0024 без изменений формата — `envelope`,
-     служебный якорь процесса — `anchor` с его `uid`. Поток — ключ, и номер базы из `bus.dsn`
+     служебный якорь процесса — `anchor` с его `uid` и номером якоря: номер делает якоря одного
+     процесса различимыми по отпечатку позиции (ниже). Поток — ключ, и номер базы из `bus.dsn`
      разделяет шину, как прочие ключи.
    - **Публикация** — `XADD` на конверт, пачка — конвейером за один круг
      ([ADR-0053](0053-bus-publishes-batches.md)): записи встают в поток в порядке пачки. Каждая
@@ -294,7 +295,10 @@ Redis, общем для издателя и приёмника, её прикр
   потерянное за позицией покажет только разрыв номеров, как в предыдущем случае;
 - первая запись процесса после того, как часы Redis ушли назад дальше срока хранения: её порог ещё
   от прежних часов и может обрезать новый поток целиком — читатели один раз получают `Resync`, а
-  следующая запись порог уже выравнивает (п. 8).
+  следующая запись порог уже выравнивает (п. 8);
+- шаг часов Redis вперёд больше срока хранения: записи после шага обрезают весь поток до него, и
+  читатель, чья позиция в этот момент ещё позади, — не успел прочесть первую запись после шага, —
+  получает один `Resync`.
 
 ## Альтернативы
 
@@ -498,20 +502,26 @@ pub/sub — остановкой всех инстансов. Чтение де�
 Поток Redis — тесты `internal/backend/redis`: `TestStreamContinuityIsProvenByPositionItself`,
 `TestStreamBacklogTakesForeignEnvelopesInOrder`, `TestStreamBacklogPagesAndLosesPosition`,
 `TestStreamBacklogCeiling`, `TestStreamTrimThresholdFollowsRedisClock`,
-`TestStreamTrimFollowsLatestRedisClock`, а на подставном источнике чтения —
-`TestStreamLostPositionWithoutBreakIsResync` и `TestStreamResumeReadsEveryPage`; за тегом
-`backends` — `TestClusterSurvivesRedisOutage`, `TestBusResumesAfterBreakWithMissedEnvelopes`,
-`TestBusResumesMoreThanOnePage`, `TestBusAfterFlushMarksResync`,
-`TestBusLostPositionWithoutBreakMarksResync`, `TestBusTrimmedPastPositionMarksResync`,
-`TestBusIdleLongerThanRetentionStaysContinuous`, `TestBusReplayOverLimitMarksResync`,
-`TestBusDoesNotReplayHistoryOnStart`, `TestBusBreaksSubscriptionThatStopsAnswering`,
-`TestBusMarksBreakAndRecoveryInStream` и контракт порта `TestBusSatisfiesBreakContract`
-(`bustest.RunBreaks`: пропущенное за разрыв приходит после `Resumed` по порядку, с номерами).
-Мутанты — `D02-continuity-ignores-position`, `D03-own-envelope-replayed`,
-`D04-replay-count-unbounded`, `D05-replay-bytes-unbounded`, `D06-anchor-not-recognised`,
-`D07-short-page-not-end`, `D08-page-position-stuck`, `D09-trim-ignores-retention`,
-`D10-lost-position-read-on`, `D11-resume-stuck-on-first-page`, `D12-trim-clock-keeps-maximum`,
-`D13-continuity-ignores-content`.
+`TestStreamTrimFollowsLatestRedisClock`, `TestStreamWaitFailureNamesSilenceOnlyAfterDeadline`,
+`TestStreamDigestFollowsFieldNames`, `TestStreamAnchorsOfOneProcessDiffer`, а на подставном
+источнике чтения — `TestStreamLostPositionWithoutBreakIsResync`, `TestStreamResumeReadsEveryPage`,
+`TestStreamSilenceAnchorIsReadNotAssigned` и `TestStreamWithoutPositionResyncs`; за тегом `backends`
+— `TestStreamRangeFromEmptyIDIsRefused`, `TestClusterSurvivesRedisOutage`,
+`TestBusResumesAfterBreakWithMissedEnvelopes`, `TestBusResumesMoreThanOnePage`,
+`TestBusAfterFlushMarksResync`, `TestBusLostPositionWithoutBreakMarksResync`,
+`TestBusTrimmedPastPositionMarksResync`, `TestBusIdleLongerThanRetentionStaysContinuous`,
+`TestBusReplayOverLimitMarksResync`, `TestBusDoesNotReplayHistoryOnStart`,
+`TestBusBreaksSubscriptionThatStopsAnswering`,
+`TestBusSubscribeToFrozenRedisReturnsWithinOpTimeout`, `TestBusMarksBreakAndRecoveryInStream` и
+контракт порта `TestBusSatisfiesBreakContract` (`bustest.RunBreaks`: пропущенное за разрыв приходит
+после `Resumed` по порядку, с номерами). Мутанты — `D02-continuity-ignores-position`,
+`D03-own-envelope-replayed`, `D04-replay-count-unbounded`, `D05-replay-bytes-unbounded`,
+`D06-anchor-not-recognised`, `D07-short-page-not-end`, `D08-page-position-stuck`,
+`D09-trim-ignores-retention`, `D10-lost-position-read-on`, `D11-resume-stuck-on-first-page`,
+`D12-trim-clock-keeps-maximum`, `D13-continuity-ignores-content`, `D14-follow-position-stuck`,
+`D15-silence-anchor-assigned`, `D16-any-wait-failure-is-silence`, `D17-dial-timeout-is-silence`,
+`D18-silence-before-idle`, `D19-no-position-read-from-empty`, `D20-digest-unsorted`,
+`D21-anchors-not-numbered`.
 
 Срок хранения — тесты `internal/config`: `TestBusRetentionShorterThanReconnectPauseIsRejected`,
 `TestBusRetentionComesFromFileAndEnv`, `TestRestartRequiredNamesChangedBusRetention`,
