@@ -26,7 +26,7 @@
 | Модуль | Лицензия | Роль | Пакет |
 |---|---|---|---|
 | `github.com/coder/websocket` | ISC | WebSocket-транспорт | `internal/transport` |
-| `github.com/redis/go-redis/v9` | BSD-2-Clause | драйвер Redis для Store/Bus/Presence | `internal/backend/redis` |
+| `github.com/redis/go-redis/v9` | BSD-2-Clause | драйвер Redis для Store/Bus/Presence, разбор адреса Redis | `internal/backend/redis`, `internal/config` |
 | `modernc.org/sqlite` | BSD-3-Clause | драйвер SQLite для Store (режим `standalone`) | `internal/backend/sqlite` |
 | `github.com/go-sql-driver/mysql` | MPL-2.0 | драйвер MySQL для Store/Presence (`sql`) | `internal/backend/sqldb` |
 | `github.com/jackc/pgx/v5` | MIT | драйвер PostgreSQL для Store/Presence (`sql`) | `internal/backend/sqldb` |
@@ -59,7 +59,11 @@ ISC, 5.4k звёзд, 790 импортёров, ноль зависимосте�
 (межинстансный fan-out), `Presence` (метки присутствия, реестр процессов) — единственная
 библиотека закрывает все три роли ([architecture.md](architecture.md), §3). Она же даёт клиента
 failover за Redis Sentinel (`NewFailoverClient`) — тот же тип клиента, что у одного узла
-([ADR-0081](adr/0081-redis-sentinel.md)).
+([ADR-0081](adr/0081-redis-sentinel.md)). Адрес Redis разбирает ею же `internal/config`
+(`config.ParseRedisAddress`): проверка конфигурации и старт драйвера отказывают одним разбором.
+Через `config` и `tenant` библиотека входит в граф сборки ядра (`protocol`, `hub`, `push`,
+`transport`), хотя ядро её не вызывает; цена и отвергнутый перенос разбора в `cmd`/`app` — в
+ADR-0081.
 
 BSD-2-Clause, 22.2k звёзд, 17.4k импортёров, версия v9.23.0.
 

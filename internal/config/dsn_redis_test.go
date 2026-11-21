@@ -112,6 +112,18 @@ func TestSentinelDSNFaultsAreRefused(t *testing.T) {
 			src: sentinelSection("bus", "redis+sentinel://:s3cret@s1/0?master_name=m&addr=s2"), key: "bus.dsn",
 			why: "addr",
 		},
+		"порт addr не числом": {
+			src: sentinelSection("bus", "redis+sentinel://:s3cret@s1/0?master_name=m&addr=s2:2637x"), key: "bus.dsn",
+			why: "addr",
+		},
+		"повторённый master_name": {
+			src: sentinelSection("store", "redis+sentinel://:s3cret@s1/0?master_name=m&master_name="),
+			key: "store.dsn", why: "master_name повторён",
+		},
+		"хвост пароля после «&» — второй master_name": {
+			src: sentinelSection("bus", "redis+sentinel://s1/0?master_name=m&sentinel_password=pw&master_name=s3cret"),
+			key: "bus.dsn", why: "master_name повторён",
+		},
 		"skip_verify без TLS": {
 			src: sentinelSection("bus", "redis+sentinel://:s3cret@s1/0?master_name=m&skip_verify=true"),
 			key: "bus.dsn", why: "skip_verify",
@@ -159,6 +171,7 @@ func TestRedisDSNFaultsAreRefused(t *testing.T) {
 		"схема не Redis":        {"bus", "redsi://:s3cret@r1/0", "«redsi://»"},
 		"адрес без схемы":       {"bus", "r1:6379", "схем"},
 		"«;» в параметрах узла": {"store", "redis://r1/0?client_name=a;s3cret", "%3B"},
+		"повторённый параметр":  {"bus", "redis://r1/0?client_name=a&client_name=s3cret", "client_name повторён"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := Parse([]byte(sentinelSection(c.port, c.dsn)), noEnv)
@@ -174,6 +187,7 @@ func TestRedisDSNFaultsAreRefused(t *testing.T) {
 		"rediss://:pw@r1:6380/0?skip_verify=false",
 		"unix:///run/redis/redis.sock?db=2",
 		"rediss+sentinel://s1/0?master_name=m&skip_verify=0&addr=[::1]:26379&sentinel_password=a%23b",
+		"redis+sentinel://s1/0?master_name=m&addr=s2:26379&addr=s3:26379",
 	} {
 		_, _, err := Parse([]byte(sentinelSection("bus", dsn)), noEnv)
 		assert.NoErrorf(t, err, "адрес %q драйвер принимает — и проверка тоже", RedactDSN(dsn))

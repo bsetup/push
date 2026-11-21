@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -25,8 +26,9 @@ import (
 // узла так же замечается Redis, перезапущенный с другой политикой.
 
 // errPolicyHidden — Redis не отдал политику: CONFIG запрещён списком доступа
-// или переименован, как у облачных Redis. Связь при этом есть, а проверить
-// политику остаётся эксплуатанту (docs/deployment.md §2.4).
+// или переименован, как у облачных Redis, или ответ незнаком — управляемый
+// Redis, прокси. Связь при этом есть, а проверить политику остаётся
+// эксплуатанту (docs/deployment.md §2.4).
 var errPolicyHidden = errors.New("CONFIG GET отвергнут сервером Redis")
 
 // prepareError — отказ связи на подготовке нового соединения: HELLO или
@@ -52,17 +54,24 @@ type serverConn interface {
 	ConfigGet(ctx context.Context, parameter string) *goredis.MapStringStringCmd
 }
 
-// evictionPolicy спрашивает у Redis политику вытеснения. Скрытая политика —
-// только ответ, который не изменится сам: CONFIG GET запрещён правами
-// (NOPERM) или переименован («unknown command»), — errPolicyHidden с ответом
-// Redis. Прочие ответы (BUSY: у CONFIG GET нет флага allow-busy, по
-// документации Redis) и отказ связи — отказ, без ответа о политике.
+// transientReplies — начала ответов Redis, после которых тот же сервер
+// скоро ответит политикой: BUSY (у CONFIG GET нет флага allow-busy, по
+// документации Redis), LOADING, MASTERDOWN, TRYAGAIN.
+var transientReplies = []string{"BUSY", "LOADING", "MASTERDOWN", "TRYAGAIN"}
+
+// evictionPolicy спрашивает у Redis политику вытеснения. Ответ Redis вместо
+// политики — errPolicyHidden с этим ответом, кроме преходящего
+// (transientReplies): тот — отказ, без ответа о политике, как и отказ связи.
+// Скрытая политика — ответ, который не изменится сам: NOPERM, переименованная
+// команда, незнакомый текст управляемого Redis или прокси. Отвергать
+// соединение на нём значило бы остановить хранилище целиком (ADR-0081).
 func evictionPolicy(ctx context.Context, c serverConn) (string, error) {
 	policy, err := c.ConfigGet(ctx, "maxmemory-policy").Result()
 	var answer goredis.Error
 	switch {
-	case errors.As(err, &answer) && (strings.HasPrefix(err.Error(), "NOPERM") ||
-		strings.HasPrefix(err.Error(), "ERR unknown command")):
+	case errors.As(err, &answer) && !slices.ContainsFunc(transientReplies, func(p string) bool {
+		return strings.HasPrefix(err.Error(), p+" ")
+	}):
 		return "", fmt.Errorf("%w: %w", errPolicyHidden, err)
 	case err != nil:
 		return "", err

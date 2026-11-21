@@ -273,6 +273,14 @@ add('W46-redact-keeps-fragment', 'config', [[W+'redact.go', '\t\tfragment = "#" 
 add('W47-redact-keeps-unknown-redis-param', 'config', [[W+'redact.go', '\t\tcase !found || known != nil && (err != nil || !known(decoded)):', '\t\tcase !found:']])
 add('W48-redact-keeps-param-without-value', 'config', [[W+'redact.go', '\t\tcase !found || known != nil && (err != nil || !known(decoded)):', '\t\tcase found && false || known != nil && (err != nil || !known(decoded)):']])
 add('W49-disconnected-replicas-accepted', 'config', [[W+'dsn_redis.go', '"route_randomly", "use_disconnected_replicas"}', '"route_randomly"}']])
+# Повторённый параметр адреса redis (кроме addr) — отказ: проверка читала бы
+# первое значение, go-redis — последнее; порт addr — числом; «@» вне учётных
+# данных отвергает сам разбор; белый список сверен с go-redis
+# (dsn_redis_test.go, dsn_redis_parse_test.go, ADR-0081).
+add('W50-redis-repeated-param-accepted', 'config', [[W+'dsn_redis.go', '\tif fault := repeatedParam(scheme, q); fault != "" {', '\tif fault := repeatedParam(scheme, q); false && fault != "" {']])
+add('W51-addr-port-not-a-number', 'config', [[W+'dsn_redis.go', '\t\t\t_, err = strconv.ParseUint(port, 10, 16)', '\t\t\t_, err = strconv.ParseUint("1", 10, 16)']])
+add('W52-at-outside-userinfo-parsed', 'config', [[W+'dsn_redis_parse.go', '\tif err != nil || AtOutsideUserinfo(u) {', '\tif err != nil {']], run='AtOutsideUserinfo')
+add('W53-param-list-beyond-go-redis', 'config', [[W+'dsn_redis.go', '"unstable_resp3", "sentinel_username", "sentinel_password")', '"unstable_resp3", "sentinel_username", "sentinel_password", "no_such_option")']], run='ParamLists')
 # Перечитывание пары TLS слушателя по SIGHUP (FR-63, ADR-0077): пара
 # перечитывается при любом итоге арендаторов и раньше записи о нём; отказ
 # пары арендаторов не отвергает («отказ — целиком» только для арендаторов).
@@ -367,18 +375,25 @@ add('D30-store-refusal-forgotten', 'backend/redis', [[D+'store_check.go', '\t\ts
 add('D31-policy-refusal-uncertain', 'backend/redis', [[D+'store_commit.go', 'errors.Is(err, goredis.ErrClosed), errors.Is(err, errEvictingPolicy),', 'errors.Is(err, goredis.ErrClosed),']], run='Policy')
 # Проверка политики висит на каждом новом соединении хранилища и обоих
 # клиентов шины, у одного узла и за Sentinel (connect_test.go); отказ
-# политики при первой связи — отказ сборки хранилища. Скрытая политика —
-# только NOPERM и «unknown command», обрыв на подготовке соединения —
-# определённый исход партии (policy_test.go, ADR-0081).
+# политики при первой связи — отказ сборки хранилища. Отказ соединения —
+# только на преходящем ответе CONFIG GET (BUSY, LOADING, MASTERDOWN,
+# TRYAGAIN), любой другой ответ скрывает политику; обрыв на подготовке
+# соединения — определённый исход партии и у живого клиента go-redis, а
+# причина обрыва видна errors.As сквозь обёртку (policy_test.go,
+# prepare_resp_test.go, ADR-0081).
 add('D35-failover-without-policy-check', 'backend/redis', [[D+'redis.go', '\t\tif check != nil {\n\t\t\topt.OnConnect = check.onConnect\n\t\t}\n\t\treturn goredis.NewFailoverClient(opt), nil', '\t\treturn goredis.NewFailoverClient(opt), nil']], run='Policy')
 add('D36-node-without-policy-check', 'backend/redis', [[D+'redis.go', '\tif check != nil {\n\t\topt.OnConnect = check.onConnect\n\t}\n\treturn goredis.NewClient(opt), nil', '\treturn goredis.NewClient(opt), nil']], run='Policy')
 add('D37-store-without-policy-check', 'backend/redis', [[D+'store.go', 'client, err := newClient(o.DSN, p, &s.policy)', 'client, err := newClient(o.DSN, p, nil)']], run='Policy')
 add('D38-bus-publish-without-policy-check', 'backend/redis', [[D+'bus.go', 'client, err := newClient(o.DSN, pl, &b.policy)', 'client, err := newClient(o.DSN, pl, nil)']], run='Policy')
 add('D39-bus-reader-without-policy-check', 'backend/redis', [[D+'bus.go', 'return newClient(b.dsn, newPool(b.pool.opTimeout, 1), &b.policy)', 'return newClient(b.dsn, newPool(b.pool.opTimeout, 1), nil)']], run='Policy')
 add('D40-start-forgives-evicting-policy', 'backend/redis', [[D+'store_check.go', '\tif err == nil || errors.Is(err, errEvictingPolicy) {\n\t\treturn err\n\t}', '\tif err == nil {\n\t\treturn err\n\t}']], run='Policy')
-add('D41-any-reply-hides-policy', 'backend/redis', [[D+'policy.go', '&& (strings.HasPrefix(err.Error(), "NOPERM") ||', '&& (true ||']], run='Policy')
+add('D41-any-reply-hides-policy', 'backend/redis', [[D+'policy.go', '!slices.ContainsFunc(transientReplies,', '!slices.ContainsFunc([]string{},']], run='Policy|Transient')
 add('D42-prepare-failure-uncertain', 'backend/redis', [[D+'store_commit.go', '\t\terrors.As(err, &prepare):', '\t\terrors.As(err, &prepare) && false:']], run='Policy|Preparing')
 add('D43-hello-failure-bare', 'backend/redis', [[D+'policy.go', '\tcase err != nil:\n\t\treturn prepareError{err}\n\tcase sentinel:', '\tcase err != nil:\n\t\treturn err\n\tcase sentinel:']], run='Policy|Preparing')
+add('D46-any-reply-refuses-connection', 'backend/redis', [[D+'policy.go', 'case errors.As(err, &answer) && !slices.ContainsFunc(', 'case errors.As(err, &answer) && false && !slices.ContainsFunc(']], run='Transient')
+add('D47-transient-replies-cut', 'backend/redis', [[D+'policy.go', '"BUSY", "LOADING", "MASTERDOWN", "TRYAGAIN"', '"BUSY", "LOADING"']], run='Transient')
+add('D48-prepare-error-hides-cause-from-as', 'backend/redis', [[D+'policy.go', 'func (e prepareError) As(target any) bool { return errors.As(e.cause, target) }', 'func (e prepareError) As(target any) bool { return false }']], run='PrepareError')
+add('D49-prepare-error-unwrapped', 'backend/redis', [[D+'policy.go', 'func (e prepareError) Is(target error) bool { return errors.Is(e.cause, target) }', 'func (e prepareError) Is(target error) bool { return errors.Is(e.cause, target) }\n\nfunc (e prepareError) Unwrap() error { return e.cause }']], run='Preparing')
 # Раскладка ключей под Redis Cluster (keys_test.go, ADR-0082): ключи
 # арендатора — с его хеш-тегом, реестры сборщика мусора — у каждого
 # арендатора свои, в его слоте: иначе скрипт партии в Cluster — CROSSSLOT.

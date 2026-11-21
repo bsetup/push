@@ -158,18 +158,24 @@ func TestEvictingPolicyRefusalIsDefiniteAndNamesPolicy(t *testing.T) {
 	require.ErrorContainsf(t, refusal, "allkeys-lfu", "отказ называет политику")
 }
 
-// Политика скрыта только тогда, когда CONFIG GET отвергнут правами или
-// переименован (NOPERM, «unknown command»): это настройка, которая на
-// новом мастере тоже не изменится сама. Прочие ответы — BUSY (у CONFIG GET
-// нет флага allow-busy, по документации Redis), LOADING — отказ соединения:
-// без ответа о политике хранилище соединение не берёт и не пишет в журнал
-// неверное «CONFIG GET недоступен».
-func TestOnlyDeniedConfigGetHidesPolicy(t *testing.T) {
+// Отказ соединения — только на преходящем ответе CONFIG GET: BUSY (у CONFIG
+// GET нет флага allow-busy, по документации Redis), LOADING, MASTERDOWN,
+// TRYAGAIN — тот же сервер скоро ответит политикой, и хранилище не пишет в
+// журнал неверное «CONFIG GET недоступен». Любой другой ответ — политика
+// скрыта: NOPERM, переименованная команда, незнакомый текст управляемого
+// Redis или прокси. Такой ответ сам не изменится, и хранилище, отвергающее
+// соединение на нём, не работало бы вовсе, хотя политику проверить остаётся
+// эксплуатанту (docs/deployment.md §2.4).
+func TestOnlyTransientConfigGetReplyRefusesConnection(t *testing.T) {
 	for reply, hidden := range map[replyError]bool{
 		"NOPERM User bspush has no permissions to run the 'config|get' command":                  true,
 		"ERR unknown command 'config', with args beginning with: 'get' 'maxmemory-policy'":       true,
+		"ERR CONFIG is disabled for this managed instance":                                       true,
+		"ERR proxy: command not supported":                                                       true,
 		"BUSY Redis is busy running a script. You can only call SCRIPT KILL or SHUTDOWN NOSAVE.": false,
 		"LOADING Redis is loading the dataset in memory":                                         false,
+		"MASTERDOWN Link with MASTER is down and replica-serve-stale-data is set to 'no'.":       false,
+		"TRYAGAIN Multiple keys request during rehashing of slot":                                false,
 	} {
 		_, err := evictionPolicy(t.Context(), &fakeConn{config: reply})
 
@@ -181,6 +187,7 @@ func TestOnlyDeniedConfigGetHidesPolicy(t *testing.T) {
 		cerr := check.check(t.Context(), &fakeConn{config: reply})
 		if hidden {
 			require.NoErrorf(t, cerr, "скрытая политика соединение не отвергает (%q)", reply)
+			assert.Equalf(t, 1, logs.total(), "ответ %q — запись «CONFIG GET недоступен»", reply)
 			continue
 		}
 		require.ErrorIsf(t, cerr, reply, "ответ %q отвергает соединение", reply)

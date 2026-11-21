@@ -1,8 +1,11 @@
 package config
 
 import (
+	"maps"
 	"net"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -102,6 +105,9 @@ func redisForm(dsn string, u *url.URL) string {
 	if err != nil {
 		return "параметры адреса не разобраны; " + queryHint
 	}
+	if fault := repeatedParam(scheme, q); fault != "" {
+		return fault
+	}
 	sentinel := RedisSentinel(dsn)
 	if sentinel {
 		if fault := sentinelForm(q); fault != "" {
@@ -110,11 +116,37 @@ func redisForm(dsn string, u *url.URL) string {
 	}
 	for key := range q {
 		if !redisParamKnown(scheme, key) {
-			return "неизвестный параметр адреса; имя не печатается — им мог стать хвост пароля после «&»; " + queryHint
+			return unknownParam
 		}
 	}
 	if q.Has("skip_verify") && scheme != "rediss" && scheme != schemeSentinelTLS {
 		return "параметр skip_verify — только у rediss:// и rediss+sentinel://"
+	}
+	return ""
+}
+
+// unknownParam — отказ на параметре вне списка. Имя не печатается: им мог
+// стать хвост пароля после неэкранированного «&».
+const unknownParam = "неизвестный параметр адреса; имя не печатается — им мог стать хвост пароля после «&»; " +
+	queryHint
+
+// repeatedParam называет параметр, повторённый в адресе, кроме addr — узлов
+// бывает несколько. Проверка читает первое значение (url.Values.Get), а
+// go-redis — последнее: master_name=m&master_name= прошёл бы проверку и
+// оставил драйвер без имени мастера, а хвост пароля после неэкранированного
+// «&» (sentinel_password=pw&master_name=…) go-redis взял бы именем мастера и
+// написал бы в журнал. Имя печатается, только если оно из списка
+// параметров: неизвестное бывает хвостом пароля.
+func repeatedParam(scheme string, q url.Values) string {
+	for _, key := range slices.Sorted(maps.Keys(q)) {
+		switch {
+		case key == "addr" || len(q[key]) < 2:
+		case !redisParamKnown(scheme, key):
+			return unknownParam
+		default:
+			return "параметр " + key + " повторён — go-redis взял бы последнее значение; повтор бывает и " +
+				"хвостом пароля после «&»; " + queryHint
+		}
 	}
 	return ""
 }
@@ -135,8 +167,12 @@ func sentinelForm(q url.Values) string {
 		}
 	}
 	for _, addr := range q["addr"] {
-		if host, port, err := net.SplitHostPort(addr); err != nil || host == "" || port == "" {
-			return "параметр addr — узел Sentinel в виде узел:порт, порт обязателен"
+		host, port, err := net.SplitHostPort(addr)
+		if err == nil && host != "" && port != "" {
+			_, err = strconv.ParseUint(port, 10, 16)
+		}
+		if err != nil || host == "" || port == "" {
+			return "параметр addr — узел Sentinel в виде узел:порт, порт обязателен и числом"
 		}
 	}
 	return ""

@@ -2,6 +2,7 @@ package config
 
 import (
 	"crypto/tls"
+	"strings"
 	"testing"
 
 	goredis "github.com/redis/go-redis/v9"
@@ -77,4 +78,69 @@ func TestSentinelAddressBuildsFailoverOptions(t *testing.T) {
 		"имя для сверки сертификата берётся у каждого подключения своё, а не имя первого Sentinel")
 	assert.Equalf(t, uint16(tls.VersionTLS12), got.TLSConfig.MinVersion, "TLS не ниже 1.2")
 	assert.Falsef(t, got.TLSConfig.InsecureSkipVerify, "сертификат проверяется")
+}
+
+// «@» вне учётных данных — пароль, начатый «?» (или цифрами перед ним), —
+// отказ постоянным текстом и у самого разбора, а не только у проверки:
+// url.Parse принимает redis://:12?client_name=x@host за узел без имени с
+// портом 12, и драйвер подключался бы не туда, цитируя хвост пароля.
+func TestRedisAddressWithAtOutsideUserinfoIsRefused(t *testing.T) {
+	for _, dsn := range []string{
+		"redis://:12?client_name=s3cret@host",
+		"redis+sentinel://:12?master_name=s3cret@host",
+	} {
+		_, err := ParseRedisAddress(dsn)
+
+		require.ErrorIsf(t, err, ErrRedisUnparsed, "адрес со сдвинутой «@» не разбирается: %v", err)
+		assert.NotContainsf(t, err.Error(), "s3cret", "отказ не цитирует адрес: %v", err)
+	}
+}
+
+// paramValues — годное значение каждого параметра списков nodeParams и
+// sentinelParams: go-redis проверяет вид значения.
+var paramValues = map[string]string{
+	"addr": "s2:26379", "client_name": "bspush", "context_timeout_enabled": "true", "db": "0",
+	"disableIdentity": "true", "identitySuffix": "x", "master_name": "m", "pool_fifo": "true",
+	"protocol": "3", "sentinel_password": "pw", "sentinel_username": "watch", "skip_verify": "true",
+	"unstable_resp3": "true",
+}
+
+// Каждый параметр белого списка go-redis v9.23.0 принимает у своего вида
+// адреса: список повторяет go-redis (ADR-0081), и обновление библиотеки,
+// снявшее параметр, даёт отказ здесь, а не отказ старта у оператора.
+// Параметры без своего значения в paramValues — сроки и числа: «1s» go-redis
+// принимает у срока, «1» — у числа, и вид параметра здесь пробуется по очереди.
+func TestRedisParamListsAreAcceptedByGoRedis(t *testing.T) {
+	for _, list := range []struct {
+		scheme string
+		params map[string]bool
+	}{{"rediss", nodeParams}, {"rediss+sentinel", sentinelParams}} {
+		for param := range list.params {
+			var errs []error
+			for _, value := range valuesOf(param) {
+				dsn := list.scheme + "://s1/0?master_name=m&" + param + "=" + value
+				if param == "master_name" {
+					dsn = list.scheme + "://s1/0?master_name=" + value
+				}
+				if list.scheme == "rediss" {
+					dsn = strings.Replace(dsn, "master_name=m&", "", 1)
+				}
+				_, err := ParseRedisAddress(dsn)
+				if err == nil {
+					errs = nil
+					break
+				}
+				errs = append(errs, err)
+			}
+			assert.Emptyf(t, errs, "параметр %s адреса %s:// go-redis обязан принимать", param, list.scheme)
+		}
+	}
+}
+
+// valuesOf — значения, которые пробуются у параметра.
+func valuesOf(param string) []string {
+	if v, ok := paramValues[param]; ok {
+		return []string{v}
+	}
+	return []string{"1s", "1"}
 }
