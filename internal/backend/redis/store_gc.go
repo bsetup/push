@@ -2,6 +2,7 @@ package redis
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -19,9 +20,12 @@ const gcBatch = 500
 
 // CollectGarbage удаляет протухшее и возвращает число удалённых тел сообщений.
 // Три правила те же, что у memory.Store.CollectGarbage (ADR-0008); здесь они
-// идут по реестрам ключей (ADR-0025). О протухании судят часы драйвера, а не
-// TTL ключей: TTL Redis подчищает за процессом, который сборку мусора не
-// выполнил.
+// идут по реестрам ключей (ADR-0025) каждого арендатора из реестра арендаторов
+// сборщика (store_tenants.go, ADR-0082). О протухании судят часы драйвера, а
+// не TTL ключей: TTL Redis подчищает за процессом, который сборку мусора не
+// выполнил. Отказ у одного арендатора обход остальных не прерывает: в Redis
+// Cluster слоты арендаторов — на разных мастерах, и недоступность одного не
+// повод копить историю на остальных.
 func (s *Store) CollectGarbage(ctx context.Context) (int, error) {
 	// Сначала готовность хранилища (политика вытеснения): на Redis,
 	// недоступном при старте, она ещё не проверена.
@@ -32,21 +36,44 @@ func (s *Store) CollectGarbage(ctx context.Context) (int, error) {
 	cancel()
 	now := s.now()
 
-	removed, err := s.collectBodies(ctx, now)
+	tenants, err := s.tenants(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("сборка мусора: %w", err)
+	}
+	removed := 0
+	var errs []error
+	for _, tenant := range tenants {
+		if ctx.Err() != nil {
+			break
+		}
+		gone, err := s.collectTenant(ctx, now, tenant)
+		removed += gone
+		if err != nil {
+			errs = append(errs, fmt.Errorf("сборка мусора арендатора %q: %w", tenant, err))
+		}
+	}
+	// Вычёркивание — после обхода: арендатора, чья история протухла, сборщик
+	// успевает обойти последний раз.
+	if err := s.forgetStale(ctx, now); err != nil {
+		errs = append(errs, fmt.Errorf("сборка мусора: %w", err))
+	}
+	return removed, errors.Join(errs...)
+}
+
+// collectTenant — сборка мусора одного арендатора: тела, затем индексы.
+func (s *Store) collectTenant(ctx context.Context, now time.Time, tenant string) (int, error) {
+	removed, err := s.collectBodies(ctx, now, tenant)
 	if err != nil {
 		return removed, err
 	}
-	if err := s.collectIndexes(ctx, now); err != nil {
-		return removed, err
-	}
-	return removed, nil
+	return removed, s.collectIndexes(ctx, now, tenant)
 }
 
 // collectBodies удаляет тела, чей срок вышел, и вычищает их из реестра. Счёт
 // ведётся по ответу DEL, а не по числу записей реестра: тело могло уйти раньше
 // по TTL, и считать его удалённым сборщик не вправе.
-func (s *Store) collectBodies(ctx context.Context, now time.Time) (int, error) {
-	registry := s.bodyRegistryKey()
+func (s *Store) collectBodies(ctx context.Context, now time.Time, tenant string) (int, error) {
+	registry := s.bodyRegistryKey(tenant)
 	deadline := strconv.FormatInt(now.Unix(), 10)
 
 	removed := 0
@@ -88,8 +115,8 @@ func (s *Store) collectBodyBatch(ctx context.Context, registry, deadline string)
 // голову у остальных. Оба правила идут по реестру индексов: поиск ключей по
 // образцу (SCAN) обходил бы всё пространство ключей сервера Redis, общего с
 // шиной, присутствием и телами сообщений.
-func (s *Store) collectIndexes(ctx context.Context, now time.Time) error {
-	registry := s.channelRegistryKey()
+func (s *Store) collectIndexes(ctx context.Context, now time.Time, tenant string) error {
+	registry := s.channelRegistryKey(tenant)
 	silent := strconv.FormatInt(now.Add(-s.channelTTL).Unix(), 10)
 
 	for {

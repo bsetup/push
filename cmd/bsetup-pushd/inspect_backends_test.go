@@ -236,8 +236,8 @@ func TestInspectKeepsProcessRecordsOnLiveRedis(t *testing.T) {
 	raw := goredis.NewClient(mustRedisOptions(t, dsn))
 	t.Cleanup(func() {
 		ctx := context.Background()
-		_ = raw.SRem(ctx, "bspush:procs", uid).Err()
-		_ = raw.Del(ctx, "bspush:proc:"+uid).Err()
+		_ = raw.SRem(ctx, "bspush:{proc}", uid).Err()
+		_ = raw.Del(ctx, "bspush:{proc}:uid:"+uid).Err()
 		_ = raw.Close()
 	})
 	require.NoErrorf(t, server.PublishStats(t.Context(), push.ProcessStats{UID: uid, PID: 1}), "запись процесса час назад")
@@ -265,10 +265,10 @@ address = "127.0.0.1:0"
 
 	require.Zerof(t, code, "inspect -processes обязан завершаться нулём, stderr: %q", errOut.String())
 	assert.NotContainsf(t, out.String(), uid, "мёртвая запись в выдачу не попадает: %q", out.String())
-	member, err := raw.SIsMember(t.Context(), "bspush:procs", uid).Result()
+	member, err := raw.SIsMember(t.Context(), "bspush:{proc}", uid).Result()
 	require.NoError(t, err)
 	assert.Truef(t, member, "uid остаётся в индексе процессов: inspect ничего не вычищает")
-	exists, err := raw.Exists(t.Context(), "bspush:proc:"+uid).Result()
+	exists, err := raw.Exists(t.Context(), "bspush:{proc}:uid:"+uid).Result()
 	require.NoError(t, err)
 	assert.Equalf(t, int64(1), exists, "запись процесса остаётся: inspect ничего не удаляет")
 }

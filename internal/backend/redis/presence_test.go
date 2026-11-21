@@ -158,7 +158,7 @@ func TestReadOnlyPresenceDoesNotForgetProcesses(t *testing.T) {
 	members, err := rawClient(t).SMembers(t.Context(), processIndexKey(prefix)).Result()
 	require.NoError(t, err)
 	assert.Equalf(t, []string{uid}, members, "uid остаётся в индексе: чтение ничего не вычищает")
-	exists, err := rawClient(t).Exists(t.Context(), prefix+":proc:"+uid).Result()
+	exists, err := rawClient(t).Exists(t.Context(), reader.processKey(uid)).Result()
 	require.NoError(t, err)
 	assert.Equalf(t, int64(1), exists, "запись процесса остаётся: чтение ничего не удаляет")
 }

@@ -143,8 +143,9 @@ func decodeProcess(v any) (push.ProcessStats, bool) {
 	return s, true
 }
 
-// processKey — запись одного процесса.
-func (p *Presence) processKey(uid string) string { return p.prefix + ":proc:" + uid }
+// processKey — запись одного процесса. Записи и индекс — в слоте {proc}
+// (keys.go): Processes читает записи одним MGET по uid'ам индекса.
+func (p *Presence) processKey(uid string) string { return p.prefix + ":{proc}:uid:" + uid }
 
 // processIndexKey — множество uid'ов процессов, публиковавших записи.
-func processIndexKey(prefix string) string { return prefix + ":procs" }
+func processIndexKey(prefix string) string { return prefix + ":{proc}" }

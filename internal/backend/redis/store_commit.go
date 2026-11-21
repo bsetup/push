@@ -31,6 +31,10 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 	if err != nil {
 		return nil, err
 	}
+	// Отметка арендатора для сборщика мусора — своей операцией до скрипта:
+	// её ключ в другом слоте, а срок скрипта она не расходует
+	// (store_tenants.go).
+	s.enlist(ctx, tenant)
 	ctx, cancel, err := s.begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("запись партии арендатора %q: %w", tenant, err)
@@ -66,10 +70,12 @@ func (s *Store) commitArgs(tenant string, drafts []push.Draft) ([]string, []any,
 	if err != nil {
 		return nil, nil, err
 	}
-	keys := []string{s.counterKey(tenant), s.bodyRegistryKey(), s.channelRegistryKey(), s.prefix + ":commit:" + token}
+	keys := []string{
+		s.counterKey(tenant), s.bodyRegistryKey(tenant), s.channelRegistryKey(tenant), s.callKey(tenant, token),
+	}
 	args := []any{
-		s.midSecond(), s.now().Unix(), s.channelTTL.Milliseconds(),
-		s.prefix + ":msg:", ":" + tenant, len(drafts), max(time.Second, 2*s.pool.opTimeout).Milliseconds(),
+		s.midSecond(), s.now().Unix(), s.channelTTL.Milliseconds(), s.bodyKey(tenant, ""), len(drafts),
+		max(time.Second, 2*s.pool.opTimeout).Milliseconds(), s.registryTTL().Milliseconds(),
 	}
 	slot := map[string]int{}
 	for i, d := range drafts {

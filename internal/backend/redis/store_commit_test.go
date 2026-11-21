@@ -37,7 +37,7 @@ func TestCommitChecksKeysBeforeFirstWrite(t *testing.T) {
 	got, err := st.Since(t.Context(), "portal", []channel.Ref{good}, protocol.MessageID{})
 	require.NoErrorf(t, err, "история обязана читаться")
 	assert.Emptyf(t, got, "сосед по отказавшей партии не записан")
-	bodies, err := raw.Keys(t.Context(), st.prefix+":msg:*").Result()
+	bodies, err := raw.Keys(t.Context(), st.bodyKey("portal", "*")).Result()
 	require.NoErrorf(t, err, "ключи тел обязаны перечисляться")
 	assert.Emptyf(t, bodies, "отказавшая партия не оставляет ни одного тела")
 	ids, err := st.Commit(t.Context(), "portal", []push.Draft{commitDraft("следом", good)})
@@ -147,6 +147,18 @@ func TestCommitSetsJanitorTTL(t *testing.T) {
 	require.NoError(t, err)
 	assert.InDeltaf(t, (3 * time.Hour).Seconds(), indexTTL.Seconds(), 5,
 		"срок ключа индекса обязан продлеваться на channel_ttl при каждой записи (ADR-0008): получено %s", indexTTL)
+	// Реестры сборщика мусора переживают всё, что в них записано, и уходят
+	// сами, если сборщик до них больше не дойдёт (ADR-0082).
+	for _, key := range []string{st.bodyRegistryKey("portal"), st.channelRegistryKey("portal"), st.tenantsKey()} {
+		ttl, err := client.TTL(t.Context(), key).Result()
+		require.NoError(t, err)
+		want := 4*time.Hour + registrySlack
+		if key == st.tenantsKey() {
+			want += enlistInterval
+		}
+		assert.InDeltaf(t, want.Seconds(), ttl.Seconds(), 5,
+			"срок реестра %q — наибольший горизонт с запасом: получено %s", key, ttl)
+	}
 }
 
 // commitDraft — черновик партии со сроком в час.

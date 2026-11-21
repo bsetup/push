@@ -3,6 +3,7 @@ package redis
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -91,6 +92,11 @@ type Store struct {
 	// gcPause — шов теста: зовётся между выборкой индексов каналов без
 	// активности и их удалением, с ключами выборки.
 	gcPause func(keys []string)
+
+	// enlisted — когда этот процесс последний раз отметил арендатора в
+	// реестре сборщика мусора (store_tenants.go).
+	enlistMu sync.Mutex
+	enlisted map[string]time.Time
 }
 
 // NewStore собирает хранилище и пробует связь: её соединение спросит
@@ -108,6 +114,7 @@ func NewStore(ctx context.Context, o StoreOptions) (*Store, error) {
 		midSecond:  func() int64 { return serverClock },
 		log:        o.Logger,
 		commit:     newCommitScript(),
+		enlisted:   map[string]time.Time{},
 	}
 	if o.Now != nil {
 		s.midSecond = func() int64 { return o.Now().Unix() }

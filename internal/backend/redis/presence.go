@@ -211,9 +211,9 @@ func (p *Presence) markKeys(tenant string, ref channel.Ref) []string {
 	return keys
 }
 
-// markKey — ключ метки. Арендатор стоит последним: всё перед ним фиксированной
-// длины, и никакой его идентификатор не может склеиться с соседним ключом в
-// один и тот же — то есть арендаторы не видят меток друг друга (FR-43).
+// markKey — ключ метки, в слоте арендатора (keys.go): метки соединения
+// ставятся одним конвейером, а читаются одним MGET. Тег арендатора не
+// склеивается с соседним, и арендаторы не видят меток друг друга (FR-43).
 func markKey(prefix, tenant string, kind markKind, id channel.ID) string {
-	return prefix + ":online:" + string(kind) + ":" + id.String() + ":" + tenant
+	return tenantSlot(prefix, tenant) + "online:" + string(kind) + ":" + id.String()
 }

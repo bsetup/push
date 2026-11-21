@@ -379,3 +379,8 @@ add('D40-start-forgives-evicting-policy', 'backend/redis', [[D+'store_check.go',
 add('D41-any-reply-hides-policy', 'backend/redis', [[D+'policy.go', '&& (strings.HasPrefix(err.Error(), "NOPERM") ||', '&& (true ||']], run='Policy')
 add('D42-prepare-failure-uncertain', 'backend/redis', [[D+'store_commit.go', '\t\terrors.As(err, &prepare):', '\t\terrors.As(err, &prepare) && false:']], run='Policy|Preparing')
 add('D43-hello-failure-bare', 'backend/redis', [[D+'policy.go', '\tcase err != nil:\n\t\treturn prepareError{err}\n\tcase sentinel:', '\tcase err != nil:\n\t\treturn err\n\tcase sentinel:']], run='Policy|Preparing')
+# Раскладка ключей под Redis Cluster (keys_test.go, ADR-0082): ключи
+# арендатора — с его хеш-тегом, реестры сборщика мусора — у каждого
+# арендатора свои, в его слоте: иначе скрипт партии в Cluster — CROSSSLOT.
+add('D44-tenant-key-without-hash-tag', 'backend/redis', [[D+'keys.go', 'return prefix + ":{" + tenant + "}:" }', 'return prefix + ":" + tenant + ":" }']], run='ShareTenantSlot|ShareTheirSlots')
+add('D45-global-gc-registry', 'backend/redis', [[D+'store_keys.go', '{ return tenantSlot(s.prefix, tenant) + "gc:msg" }', '{ return s.prefix + ":gc:msg" }'], [D+'store_keys.go', 'return tenantSlot(s.prefix, tenant) + "gc:idx"', 'return s.prefix + ":gc:idx"']], run='ShareTenantSlot')

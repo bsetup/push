@@ -24,13 +24,15 @@ import goredis "github.com/redis/go-redis/v9"
 // KEYS[1] — счётчик арендатора, KEYS[2] — реестр тел, KEYS[3] — реестр
 // индексов каналов, KEYS[4] — метка вызова, KEYS[5..] — индексы каналов
 // партии без повторов. Ключи тел складываются в скрипте: их имя несёт mid,
-// который здесь же и выдаётся.
+// который здесь же и выдаётся, поэтому в KEYS их нет. Все ключи, и
+// объявленные, и тела, — в слоте арендатора (keys.go, ADR-0082).
 //
 // ARGV[1] — секунда mid (отрицательная — часы сервера, TIME), ARGV[2] — часы
-// драйвера в секундах, ARGV[3] — срок индекса канала в мс, ARGV[4] и ARGV[5] —
-// начало и конец ключа тела, ARGV[6] — размер партии, ARGV[7] — срок метки
-// вызова в мс; дальше по каждому записываемому сообщению: номер в партии (с
-// нуля), срок в секундах, тело, число индексов и их номера в KEYS.
+// драйвера в секундах, ARGV[3] — срок индекса канала в мс, ARGV[4] — начало
+// ключа тела, ARGV[5] — размер партии, ARGV[6] — срок метки вызова в мс,
+// ARGV[7] — срок реестров сборщика мусора в мс; дальше по каждому
+// записываемому сообщению: номер в партии (с нуля), срок в секундах, тело,
+// число индексов и их номера в KEYS.
 //
 // Скрипт отвечает парой {секунда, первое значение счётчика шестнадцатью
 // цифрами}. Числа Lua — double, точные лишь до 2⁵³ ≈ 9·10¹⁵, поэтому скрипт
@@ -79,7 +81,7 @@ local now = tonumber(ARGV[1])
 if now < 0 then
 	now = tonumber(redis.call('TIME')[1])
 end
-local n = tonumber(ARGV[6])
+local n = tonumber(ARGV[5])
 local last = redis.call('HGET', KEYS[1], 's')
 local count = redis.call('HGET', KEYS[1], 'n')
 local sec, hi, lo
@@ -121,13 +123,21 @@ local function apply()
 	dirty = true
 	redis.call('HINCRBY', KEYS[1], 'n', n)
 	local touched = {}
+	-- listed и indexed — у реестра тел и реестра индексов уже стоит срок.
+	local listed, indexed = false, false
 	local at = 8
 	while at <= #ARGV do
 		local mid = string.format('%010d', sec) .. counterAt(tonumber(ARGV[at]) + 1)
 		local expiresAt = sec + tonumber(ARGV[at + 1])
-		local body = ARGV[4] .. mid .. ARGV[5]
+		local body = ARGV[4] .. mid
 		redis.call('SET', body, ARGV[at + 2], 'EX', math.max(1, expiresAt - driverNow))
 		redis.call('ZADD', KEYS[2], expiresAt, body)
+		if not listed then
+			-- Срок реестра — сразу за первой записью в него, по той же
+			-- причине, что у индексов ниже.
+			listed = true
+			redis.call('PEXPIRE', KEYS[2], ARGV[7])
+		end
 		local k = tonumber(ARGV[at + 3])
 		for j = 1, k do
 			local idx = tonumber(ARGV[at + 3 + j])
@@ -139,12 +149,16 @@ local function apply()
 				touched[idx] = true
 				redis.call('PEXPIRE', KEYS[idx], ARGV[3])
 				redis.call('ZADD', KEYS[3], driverNow, KEYS[idx])
+				if not indexed then
+					indexed = true
+					redis.call('PEXPIRE', KEYS[3], ARGV[7])
+				end
 			end
 		end
 		at = at + 4 + k
 		-- [шов теста: обрыв посреди записей]
 	end
-	redis.call('SET', KEYS[4], string.format('%d:', sec) .. counterAt(1), 'PX', ARGV[7])
+	redis.call('SET', KEYS[4], string.format('%d:', sec) .. counterAt(1), 'PX', ARGV[6])
 end
 
 local ok, err = pcall(apply)
