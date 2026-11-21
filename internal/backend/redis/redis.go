@@ -6,9 +6,6 @@ package redis
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"net/url"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
@@ -58,62 +55,32 @@ func (p pool) op(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 // newClient открывает клиента по строке подключения: одного узла или мастера
-// за Sentinel (redis_sentinel.go, ADR-0081). Соединение не проверяется:
+// за Sentinel (ADR-0081). Адрес разбирает config.ParseRedisAddress — тот же
+// разбор, которым его проверяют config и reload, и отказ адреса — тот же, что
+// у проверки, без цитаты адреса (NFR-22). Соединение не проверяется:
 // недоступный Redis — деградация, а не неработоспособная конфигурация
-// (docs/architecture.md §9), и старт процесса из-за него не падает. Адрес,
-// который не разбирается, — отказ сразу. check — проверка политики
-// вытеснения на каждом новом соединении (policy.go); nil — политика
-// владельцу клиента безразлична.
+// (docs/architecture.md §9), и старт процесса из-за него не падает. check —
+// проверка политики вытеснения на каждом новом соединении (policy.go); nil —
+// политика владельцу клиента безразлична.
 func newClient(dsn string, p pool, check *policyCheck) (*goredis.Client, error) {
 	useProcessLog()
-	if config.RedisSentinel(dsn) {
-		opt, err := failoverOptions(dsn)
-		if err != nil {
-			return nil, err
-		}
+	addr, err := config.ParseRedisAddress(dsn)
+	if err != nil {
+		return nil, err
+	}
+	if opt := addr.Failover; opt != nil {
 		p.tune(&opt.PoolSize, &opt.MaxActiveConns, &opt.PipelinePoolSize, &opt.ReadTimeout, &opt.ContextTimeoutEnabled)
 		if check != nil {
 			opt.OnConnect = check.onConnect
 		}
 		return goredis.NewFailoverClient(opt), nil
 	}
-	opt, err := nodeOptions(dsn)
-	if err != nil {
-		return nil, err
-	}
+	opt := addr.Node
 	p.tune(&opt.PoolSize, &opt.MaxActiveConns, &opt.PipelinePoolSize, &opt.ReadTimeout, &opt.ContextTimeoutEnabled)
 	if check != nil {
 		opt.OnConnect = check.onConnect
 	}
 	return goredis.NewClient(opt), nil
-}
-
-// nodeOptions разбирает адрес одного узла: redis://, rediss:// или unix://.
-func nodeOptions(dsn string) (*goredis.Options, error) {
-	// «@» вне учётных данных — пароль, начатый «/», «?» или «#» (или цифрами
-	// перед ними): url.Parse принимает такую строку, но хвост пароля вместе с
-	// «@» и адресом становится путём, и go-redis цитирует его в отказе
-	// (`invalid URL path: /<хвост>@…`, `invalid database number: "<хвост>@…"`).
-	if u, perr := url.Parse(dsn); perr == nil && config.AtOutsideUserinfo(u) {
-		return nil, errUnparsedDSN
-	}
-	if fault := config.RedisAddressFault(dsn); fault != "" {
-		return nil, errors.New("адрес redis: " + fault)
-	}
-	opt, err := goredis.ParseURL(dsn)
-	if err != nil {
-		// Отказ url.Parse цитирует строку целиком, а его Err — её фрагмент
-		// (`invalid URL escape "%zz"` — два символа пароля): ни то ни другое в
-		// текст не попадает (NFR-22). Остальные отказы go-redis называют
-		// схему, путь, номер базы или имя параметра; пароль в них попадал
-		// только через «@» вне учётных данных, отсечённый выше.
-		var unparsed *url.Error
-		if errors.As(err, &unparsed) {
-			return nil, errUnparsedDSN
-		}
-		return nil, fmt.Errorf("адрес redis не разобран: %w", err)
-	}
-	return opt, nil
 }
 
 // tune ставит клиенту размер пула и сроки соединения — одним правилом у
@@ -144,12 +111,6 @@ func (p pool) tune(size, active, pipeline *int, read *time.Duration, contextTime
 	}
 	*contextTimeout = true
 }
-
-// errUnparsedDSN — отказ разбора адреса redis. Текст постоянный: граница
-// пароля в неразобранной строке неизвестна, и любая цитата из неё могла бы
-// оказаться паролем (NFR-22).
-var errUnparsedDSN = errors.New("адрес redis не разобран как URL; символы «/ ? # @ %» в пароле " +
-	"записываются как %2F %3F %23 %40 %25")
 
 // prefixOr подставляет умолчание пространства имён.
 func prefixOr(prefix string) string {

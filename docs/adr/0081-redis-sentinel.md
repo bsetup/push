@@ -4,7 +4,7 @@
 схемами `dsn`). Уточняет [ADR-0035](0035-unreachable-service-at-startup.md): политику вытеснения
 Redis драйвер спрашивает на каждом новом соединении, а не один раз (п. 4). Уточняет
 [ADR-0059](0059-commit-script-without-library-retry.md): скрипт партии на клиенте failover —
-той же одной попыткой, отказ проверки политики на новом соединении — определённый (пп. 3, 4).
+той же одной попыткой, отказ на подготовке нового соединения — определённый (пп. 3, 4).
 Redis Cluster — отдельная запись.
 
 ## Контекст
@@ -58,7 +58,8 @@ Sentinel `+switch-master` клиент слушает сам и закрывае
    - до «@» — учётные данные Redis с данными (мастера и реплик), как у `redis://`;
    - учётные данные Sentinel — параметрами `sentinel_username` и `sentinel_password` (`requirepass`
      или пользователь ACL самих Sentinel). Значение параметра декодируется по правилам query:
-     `+` в нём — пробел, поэтому `% & + = #` в пароле Sentinel пишутся как `%25 %26 %2B %3D %23`;
+     `+` в нём — пробел, `;` query не разбирает, поэтому `% & + ; = #` в пароле Sentinel пишутся как
+     `%25 %26 %2B %3B %3D %23`;
    - `master_name` — имя мастера в конфигурации Sentinel, обязателен;
    - узлы Sentinel сверх первого — параметром `addr=узел:порт`, порт обязателен; узел в начале
      адреса без порта — 26379. Остальные Sentinel того же мастера go-redis находит сам
@@ -68,19 +69,28 @@ Sentinel `+switch-master` клиент слушает сам и закрывае
      сверяется с адресом того узла, к которому идёт подключение: у Sentinel — с именем из адреса, у
      мастера — с адресом, который назвал Sentinel, обычно IP, если Sentinel не объявляет имён
      (`sentinel announce-hostnames`). Драйвер сбрасывает имя первого Sentinel, которое ставит
-     go-redis, и `crypto/tls` берёт имя у адреса подключения;
+     go-redis, и `crypto/tls` берёт имя у адреса подключения. Проверку это не ослабляет, но у неё
+     два следствия: личность мастера целиком доверена Sentinel — при системных корнях годится любой
+     сертификат на адрес, который тот назвал; Sentinel, найденные через `SENTINEL SENTINELS`,
+     сверяются со своим объявленным адресом, обычно IP, и их сертификаты обязаны его покрывать;
    - прочие параметры go-redis (`dial_timeout`, `read_timeout`, …) — как у `redis://`: `pool_size`
      перекрывается `max_open_conns`, срок чтения без `read_timeout` — не короче `op_timeout`
      ([ADR-0059](0059-commit-script-without-library-retry.md)).
 
-   Отказ проверки конфигурации (`config`, `reload`, старт) и сборки клиента — одним правилом
-   `config.RedisAddressFault`: нет `master_name`; `username` или `password` параметрами — вторая
-   запись того, что пишется до «@»; `replica_only`, `route_by_latency`, `route_randomly`,
-   `use_disconnected_replicas` — драйверу годится только мастер; параметры не разбираются; узлы
-   через запятую у любой схемы `redis`. Адрес Redis у драйвера СУБД хранилища (`postgres`,
-   `mysql`) — тоже отказ проверки. Граница пароля проверяется, как у `redis://` (NFR-22), а
-   `config` и `inspect` печатают адрес со скрытым паролем Redis (до «@») и Sentinel (параметр с
-   `password` в имени).
+   Адрес — у одного узла и у Sentinel — разбирает одна функция `config.ParseRedisAddress`: тем же
+   go-redis, что драйвер, и ею же его проверяют `config`, `reload` и проверка апгрейда
+   ([ADR-0074](0074-upgrade-checks-config-before-restart.md)) — отказ проверки и отказ старта
+   совпадают. Отказ дают: схема не Redis; «#» в адресе (хвост пароля ушёл бы во фрагмент);
+   параметры, которые не разбираются (`;`, битый `%`); параметр вне списка, который go-redis
+   v9.23.0 принимает у этого вида адреса; `skip_verify` без TLS; у Sentinel — нет `master_name`,
+   `username` или `password` параметрами (вторая запись того, что пишется до «@»),
+   `replica_only`, `route_by_latency`, `route_randomly`, `use_disconnected_replicas` (драйверу
+   годится только мастер), `addr` без порта; значение, которого не принял go-redis; узлы через
+   запятую у любой схемы. Адрес Redis у драйвера СУБД хранилища (`postgres`, `mysql`) — тоже отказ
+   проверки. Текст отказа адреса не цитирует: имя неизвестного параметра бывает хвостом пароля
+   после неэкранированного «&», а отказ go-redis цитирует значение (NFR-22). `config` и `inspect`
+   печатают адрес со скрытым паролем Redis (до «@»), параметрами-паролями, фрагментом, параметрами
+   без «=» и параметрами вне списка.
 
 2. **Клиент.** Адрес Sentinel даёт клиента `NewFailoverClient` — `*redis.Client`, как у одного
    узла, и поля драйверов тип не меняют: интерфейс `UniversalClient` здесь не нужен, он — вопрос
@@ -96,17 +106,23 @@ Sentinel `+switch-master` клиент слушает сам и закрывае
    прежде.
 
 4. **Политика вытеснения — на каждом новом соединении** (`OnConnect` go-redis) хранилища и шины, у
-   одного узла и за Sentinel. Решение по ответу прежнее: хранилищу `allkeys-*` — отказ соединению
-   и отказ каждой операции до перезапуска, как при первой связи у
-   [ADR-0035](0035-unreachable-service-at-startup.md); шине — запись `warn`, непрочитанная политика
-   — `warn` у хранилища и `info` у шины. В журнал идёт только ответ, отличный от прошлого: в пуле
-   десятки соединений, а смена ответа — это смена мастера или его настройки. Присутствию политика
-   безразлична, и его клиент её не спрашивает. Соединения самих Sentinel у клиента failover идут
-   через тот же `OnConnect`: их драйвер узнаёт по `HELLO` без аргументов (`mode` = `sentinel`) и
-   пропускает. Отказ политики операция получает раньше отправки своей команды, поэтому скрипт
-   партии считает его определённым. go-redis снимает с отказа `OnConnect` одну обёртку
-   (`initPooledConn`), и отказ — свой тип без `Unwrap`: иначе от «maxmemory-policy = …» остался бы
-   голый текст причины.
+   одного узла и за Sentinel. Решение по ответу прежнее: хранилищу `allkeys-*` — отказ соединению и
+   отказ каждой операции до перезапуска, как при первой связи у
+   [ADR-0035](0035-unreachable-service-at-startup.md); шине — запись `warn`. Непрочитанная политика
+   — `CONFIG GET` отвергнут правами (`NOPERM`) или переименован («unknown command») — у хранилища
+   `warn`, у шины `info`; прочие ответы (`BUSY`: у `CONFIG GET` нет флага allow-busy, по
+   документации Redis) — отказ соединения, а не «политика не проверена». В журнал идёт только ответ,
+   отличный от прошлого: в пуле десятки соединений, а смена ответа — это смена мастера или его
+   настройки. Присутствию политика безразлична, и его клиент её не спрашивает. Соединения самих
+   Sentinel у клиента failover идут через тот же `OnConnect`: их драйвер узнаёт по `HELLO` без
+   аргументов (`mode` = `sentinel`) и пропускает. `HELLO` — в категориях `@fast` и `@connection`
+   (`ACL CAT` на Redis 7.4), и правило ACL [`deployment.md`](../deployment.md) §2.4 его пускает
+   (проверено тестом); пользователь с явным `-hello` получит `NOPERM`, и соединение с Sentinel тогда
+   сочтётся узлом с данными — с записью «политика не проверена». Отказ политики и обрыв связи на
+   `HELLO` или `CONFIG GET` операция получает раньше отправки своей команды, поэтому скрипт партии
+   считает их определёнными. go-redis снимает с отказа `OnConnect` одну обёртку (`initPooledConn`),
+   поэтому оба отказа — свои типы без `Unwrap`: иначе от «maxmemory-policy = …» остался бы голый
+   текст причины, а от обрыва — `EOF`, который `classify` считает неизвестным исходом.
 
 5. **Шина при переключении.** Поток реплицируется асинхронно, как всё остальное, и проверка
    непрерывности [ADR-0080](0080-bus-with-storage.md) работает без изменений: позиция читателя не
@@ -150,6 +166,12 @@ Sentinel `+switch-master` клиент слушает сам и закрывае
 `username` и `password`). Отвергнуто: строка, привычная по `redis://`, отдавала бы пароль не тому
 серверу, а различие форм видно только в документации go-redis.
 
+**Разбор адреса только в драйвере, в `config` — правила формы.** Отвергнуто: `config`, `reload` и
+проверка апгрейда пропускали бы адрес, который старт отвергнет (`addr` без порта, `skip_verify`
+без TLS, значение не того вида), и узнавал бы об этом процесс в перезапусках. Плата за один разбор
+— `config` импортирует go-redis; список параметров повторяет go-redis v9.23.0, и при его
+обновлении отказ на новом параметре — повод сверить список.
+
 **Узлы Sentinel через запятую** (`redis+sentinel://s1:26379,s2:26379,s3:26379/0`). Отвергнуто:
 `url.Parse` принимает такую строку лишь без IPv6 в скобках, а скрытие пароля и правила его границы
 (NFR-22) опираются на `url.Parse`. Узлы сверх первого — параметр `addr=`, как у go-redis.
@@ -188,6 +210,8 @@ failover и запаздывала бы относительно его пула
   ([ADR-0074](0074-upgrade-checks-config-before-restart.md)).
 - Каждое новое соединение хранилища и шины — на два круга дольше (`HELLO` и `CONFIG GET`); пул
   держит соединения, и это цена переподключения, а не операции.
+- Отказ подготовки соединения — текст «подготовка соединения Redis: …» с причиной обрыва, а не
+  голая причина; у хранилища прежде — «связь с Redis: …».
 - Запись шины о политике `allkeys-*` — при каждой её смене, а не раз на процесс; за одним узлом —
   по-прежнему одна.
 - Sentinel и Redis — 6.2 и новее: `HELLO` без аргументов и `XADD … MINID` (по документации Redis);
@@ -196,11 +220,18 @@ failover и запаздывала бы относительно его пула
   `min-replicas-to-write` в [`deployment.md`](../deployment.md) §2.4.
 - Тесты: `internal/config.TestRedisDSNWithSeveralNodesIsRefused`,
   `TestSentinelDSNIsAcceptedByRedisDriver`, `TestSentinelDSNFaultsAreRefused`,
-  `TestRedactDSNHidesPassword`; `internal/backend/redis.TestSentinelAddressBuildsFailoverOptions`,
-  `TestSentinelAddressFaultsAreRefused`, `TestConnectionTimeoutsCoverOpTimeout`,
-  `TestPolicyIsAskedOnEveryConnectionAndNewAnswersAreMarked`,
-  `TestStoreRefusesEvictingPolicyUntilRestart`, `TestEvictingPolicyRefusalIsDefiniteAndNamesPolicy`;
-  на стенде Sentinel (`backends`) — контрактные наборы `TestSentinelStoreSatisfiesPortContract`,
-  `TestSentinelBusSatisfiesPortContract`, `TestSentinelPresenceSatisfiesPortContract` и
-  переключение `TestSentinelFailoverKeepsDriversWorking`,
-  `TestSentinelFailoverToEvictingMasterIsCheckedAgain`. Мутанты — `core`: `D25`–`D34`, `W31`–`W36`.
+  `TestRedisDSNFaultsAreRefused`, `TestSentinelAddressBuildsFailoverOptions`,
+  `TestRedactDSNHidesPassword`; `internal/backend/redis.TestSentinelAddressFaultsAreRefused`,
+  `TestConnectionTimeoutsCoverOpTimeout`,
+  `TestPolicyIsAskedOnEveryConnectionAndNewAnswersAreMarked`, `TestOnlyDeniedConfigGetHidesPolicy`,
+  `TestConnectionBrokenWhilePreparingIsDefinite`, `TestStoreRefusesEvictingPolicyUntilRestart`,
+  `TestEvictingPolicyRefusalIsDefiniteAndNamesPolicy`, `TestDriversAskPolicyOnEveryNewConnection`,
+  `TestStoreStartRefusesOnlyEvictingPolicy`; за тегом `backends` —
+  `TestACLRuleFromDeploymentServesAllPorts` (`HELLO` под правилом ACL); на стенде Sentinel
+  (`make test/redis-ha`) — контрактные наборы `TestSentinelStoreSatisfiesPortContract`,
+  `TestSentinelBusSatisfiesPortContract`, `TestSentinelPresenceSatisfiesPortContract` и переключение
+  `TestSentinelFailoverKeepsDriversWorking`, `TestSentinelFailoverToEvictingMasterIsCheckedAgain`.
+  Стенд гоняет тесты без `-race`: это следствие его схемы — бинарь тестов, собранный
+  кросс-компиляцией, идёт в образе `redis`, а детектору гонок нужен cgo; подключение проверки
+  политики к одному узлу идёт под `-race` в `make test/backends`. Мутанты — `core`: `D25`–`D31`,
+  `D35`–`D43`, `W31`–`W49`.

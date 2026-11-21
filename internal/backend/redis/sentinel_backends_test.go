@@ -15,6 +15,7 @@ import (
 	"bsetup-push/internal/backend/bustest"
 	"bsetup-push/internal/backend/presencetest"
 	"bsetup-push/internal/backend/storetest"
+	"bsetup-push/internal/config"
 	"bsetup-push/internal/push"
 )
 
@@ -42,8 +43,10 @@ func newSentinelStand(t *testing.T) *sentinelStand {
 	if dsn == "" {
 		t.Skipf("%s не задан: тест требует стенда Redis Sentinel (make test/redis-ha)", sentinelEnv)
 	}
-	opt, err := failoverOptions(dsn)
+	addr, err := config.ParseRedisAddress(dsn)
 	require.NoErrorf(t, err, "адрес %s обязан разбираться", sentinelEnv)
+	opt := addr.Failover
+	require.NotNilf(t, opt, "адрес %s — адрес Sentinel", sentinelEnv)
 	data := goredis.NewFailoverClient(opt)
 	t.Cleanup(func() { _ = data.Close() })
 	return &sentinelStand{dsn: dsn, opt: opt, data: data}

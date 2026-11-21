@@ -29,6 +29,22 @@ import (
 // политику остаётся эксплуатанту (docs/deployment.md §2.4).
 var errPolicyHidden = errors.New("CONFIG GET отвергнут сервером Redis")
 
+// prepareError — отказ связи на подготовке нового соединения: HELLO или
+// CONFIG GET политики. Команда, ради которой соединение открывалось, ещё не
+// уходила, и скрипт партии считает отказ определённым (classify, ADR-0059).
+// Unwrap у типа нет: go-redis снимает с отказа OnConnect одну обёртку
+// (initPooledConn, v9.23.0), и от типа ничего бы не осталось. Причину
+// errors.Is и errors.As видят методами Is и As.
+type prepareError struct{ cause error }
+
+func (e prepareError) Error() string {
+	return "подготовка соединения Redis: " + e.cause.Error()
+}
+
+func (e prepareError) Is(target error) bool { return errors.Is(e.cause, target) }
+
+func (e prepareError) As(target any) bool { return errors.As(e.cause, target) }
+
 // serverConn — соединение глазами проверки политики: *goredis.Conn в бою,
 // подставное — в тесте без сервера.
 type serverConn interface {
@@ -36,13 +52,17 @@ type serverConn interface {
 	ConfigGet(ctx context.Context, parameter string) *goredis.MapStringStringCmd
 }
 
-// evictionPolicy спрашивает у Redis политику вытеснения. Отказ самого Redis —
-// errPolicyHidden с его ответом, иной отказ — отказ связи.
+// evictionPolicy спрашивает у Redis политику вытеснения. Скрытая политика —
+// только ответ, который не изменится сам: CONFIG GET запрещён правами
+// (NOPERM) или переименован («unknown command»), — errPolicyHidden с ответом
+// Redis. Прочие ответы (BUSY: у CONFIG GET нет флага allow-busy, по
+// документации Redis) и отказ связи — отказ, без ответа о политике.
 func evictionPolicy(ctx context.Context, c serverConn) (string, error) {
 	policy, err := c.ConfigGet(ctx, "maxmemory-policy").Result()
 	var answer goredis.Error
 	switch {
-	case errors.As(err, &answer):
+	case errors.As(err, &answer) && (strings.HasPrefix(err.Error(), "NOPERM") ||
+		strings.HasPrefix(err.Error(), "ERR unknown command")):
 		return "", fmt.Errorf("%w: %w", errPolicyHidden, err)
 	case err != nil:
 		return "", err
@@ -77,14 +97,22 @@ func (c *policyCheck) onConnect(ctx context.Context, cn *goredis.Conn) error { r
 
 // check спрашивает политику на новом соединении и отдаёт ответ владельцу.
 // Соединения Sentinel пропускаются: у клиента failover они идут через тот же
-// OnConnect, а данных и CONFIG у Sentinel нет.
+// OnConnect, а данных и CONFIG у Sentinel нет. Отказ владельца, кроме отказа
+// политики, — отказ связи на подготовке соединения (prepareError).
 func (c *policyCheck) check(ctx context.Context, cn serverConn) error {
 	sentinel, err := isSentinel(ctx, cn)
-	if err != nil || sentinel {
-		return err
+	switch {
+	case err != nil:
+		return prepareError{err}
+	case sentinel:
+		return nil
 	}
 	policy, err := evictionPolicy(ctx, cn)
-	return c.react(policy, err, c.fresh(policy, err))
+	err = c.react(policy, err, c.fresh(policy, err))
+	if err == nil || errors.Is(err, errEvictingPolicy) {
+		return err
+	}
+	return prepareError{err}
 }
 
 // fresh запоминает ответ Redis и отвечает, отличается ли он от прошлого.
@@ -106,10 +134,14 @@ func (c *policyCheck) fresh(policy string, err error) bool {
 }
 
 // isSentinel отвечает, ведёт ли соединение к Sentinel. HELLO без аргументов
-// протокола соединения не меняет, называет режим сервера (mode) и разрешён
-// любому пользователю. Без аргументов его принимает Redis 6.2 и новее (по
-// документации Redis; проверено на 7.4). Отказ HELLO ответом сервера
-// считается узлом с данными: Sentinel старше 6.2 драйвер не поддерживает.
+// протокола соединения не меняет и называет режим сервера (mode). Команда —
+// в категориях @fast и @connection, не @admin и не @dangerous, и правило ACL
+// docs/deployment.md §2.4 её пускает (TestACLRuleFromDeploymentServesAllPorts).
+// Без аргументов её принимает Redis 6.2 и новее (по документации Redis;
+// проверено на 7.4). Отказ HELLO ответом сервера — Sentinel старше 6.2 или
+// пользователь с явным -hello — считается узлом с данными: у Sentinel тогда
+// CONFIG GET отвечает «unknown command», и о политике остаётся запись
+// «не проверена».
 func isSentinel(ctx context.Context, cn serverConn) (bool, error) {
 	hello := goredis.NewMapStringInterfaceCmd(ctx, "hello")
 	err := cn.Process(ctx, hello)

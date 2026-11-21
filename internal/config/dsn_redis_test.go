@@ -92,6 +92,38 @@ func TestSentinelDSNFaultsAreRefused(t *testing.T) {
 			src: sentinelSection("bus", "redis+sentinel://s1/0?master_name=m&sentinel_password=s3cret%zz"),
 			key: "bus.dsn", why: "%25",
 		},
+		"use_disconnected_replicas": {
+			src: sentinelSection("bus", "redis+sentinel://s1/0?master_name=m&use_disconnected_replicas=1"),
+			key: "bus.dsn", why: "use_disconnected_replicas",
+		},
+		"«#» в пароле Sentinel": {
+			src: sentinelSection("bus", "redis+sentinel://s1/0?master_name=m&sentinel_password=ab#s3cret"),
+			key: "bus.dsn", why: "%23",
+		},
+		"«&» в пароле Sentinel": {
+			src: sentinelSection("store", "redis+sentinel://s1/0?master_name=m&sentinel_password=ab&s3cret"),
+			key: "store.dsn", why: "%26",
+		},
+		"«;» в пароле Sentinel": {
+			src: sentinelSection("bus", "redis+sentinel://s1/0?master_name=m&sentinel_password=ab;s3cret"),
+			key: "bus.dsn", why: "%3B",
+		},
+		"addr без порта": {
+			src: sentinelSection("bus", "redis+sentinel://:s3cret@s1/0?master_name=m&addr=s2"), key: "bus.dsn",
+			why: "addr",
+		},
+		"skip_verify без TLS": {
+			src: sentinelSection("bus", "redis+sentinel://:s3cret@s1/0?master_name=m&skip_verify=true"),
+			key: "bus.dsn", why: "skip_verify",
+		},
+		"неизвестный параметр": {
+			src: sentinelSection("presence", "redis+sentinel://s1/0?master_name=m&s3cret_option=1"),
+			key: "presence.dsn", why: "неизвестный параметр",
+		},
+		"значение не того вида": {
+			src: sentinelSection("bus", "redis+sentinel://s1/0?master_name=m&dial_timeout=s3cret"), key: "bus.dsn",
+			why: "значение",
+		},
 		"Sentinel у драйвера postgres": {
 			src: oneTenant + "[store]\ndriver=\"postgres\"\ndsn=\"redis+sentinel://:s3cret@s1/0?master_name=m\"\n",
 			key: "store.dsn", why: "store.driver = \"postgres\"",
@@ -109,5 +141,41 @@ func TestSentinelDSNFaultsAreRefused(t *testing.T) {
 			assert.Containsf(t, err.Error(), c.why, "отказ называет причину: %v", err)
 			assert.NotContainsf(t, err.Error(), "s3cret", "отказ не цитирует пароль: %v", err)
 		})
+	}
+}
+
+// Адрес одного узла, по которому драйвер не подключится, — отказ проверки
+// тем же разбором, что у драйвера на старте (ADR-0081): «#» в адресе —
+// хвост пароля ушёл бы во фрагмент; параметр, которого go-redis не знает, —
+// его имя может оказаться хвостом пароля после «&» и не печатается;
+// skip_verify — только у TLS; значение не того вида; схема не Redis.
+func TestRedisDSNFaultsAreRefused(t *testing.T) {
+	for name, c := range map[string]struct{ port, dsn, why string }{
+		"«#» в адресе":          {"store", "redis://r1/0?client_name=ab#s3cret", "%23"},
+		"неизвестный параметр":  {"bus", "redis://r1/0?s3cret", "неизвестный параметр"},
+		"skip_verify без TLS":   {"presence", "redis://:s3cret@r1/0?skip_verify=true", "skip_verify"},
+		"срок не того вида":     {"bus", "rediss://r1/0?read_timeout=s3cret", "значение"},
+		"номер базы не число":   {"store", "redis://:s3cret@r1/base", "номер базы"},
+		"схема не Redis":        {"bus", "redsi://:s3cret@r1/0", "«redsi://»"},
+		"адрес без схемы":       {"bus", "r1:6379", "схем"},
+		"«;» в параметрах узла": {"store", "redis://r1/0?client_name=a;s3cret", "%3B"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := Parse([]byte(sentinelSection(c.port, c.dsn)), noEnv)
+
+			require.Errorf(t, err, "%s: адрес обязан отвергаться проверкой, а не стартом", name)
+			assert.Containsf(t, err.Error(), c.port+".dsn", "отказ называет ключ: %v", err)
+			assert.Containsf(t, err.Error(), c.why, "отказ называет причину: %v", err)
+			assert.NotContainsf(t, err.Error(), "s3cret", "отказ не цитирует адрес: %v", err)
+		})
+	}
+	for _, dsn := range []string{
+		"redis://r1/0?client_name=bspush&dial_timeout=3s&pool_fifo=true",
+		"rediss://:pw@r1:6380/0?skip_verify=false",
+		"unix:///run/redis/redis.sock?db=2",
+		"rediss+sentinel://s1/0?master_name=m&skip_verify=0&addr=[::1]:26379&sentinel_password=a%23b",
+	} {
+		_, _, err := Parse([]byte(sentinelSection("bus", dsn)), noEnv)
+		assert.NoErrorf(t, err, "адрес %q драйвер принимает — и проверка тоже", RedactDSN(dsn))
 	}
 }

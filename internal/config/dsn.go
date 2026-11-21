@@ -109,7 +109,7 @@ func dsnBoundaryUnknown(dsn string) bool {
 		}
 		u, err := url.Parse(dsn)
 		return err == nil && AtOutsideUserinfo(u)
-	case "mysql", "redis", "rediss", "redis+sentinel", "rediss+sentinel":
+	case "mysql", "redis", "rediss", schemeSentinel, schemeSentinelTLS:
 		u, err := url.Parse(dsn)
 		return err != nil || AtOutsideUserinfo(u)
 	}

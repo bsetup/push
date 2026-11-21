@@ -87,11 +87,16 @@ func (s *Store) begin(ctx context.Context) (context.Context, context.CancelFunc,
 }
 
 // start — первая связь при сборке хранилища: соединение спросит политику
-// вытеснения. Политика allkeys-* даёт отказ, недоступность — запись в лог.
+// вытеснения.
 func (s *Store) start(ctx context.Context) error {
 	ctx, cancel := s.pool.op(ctx)
 	defer cancel()
-	err := s.client.Ping(ctx).Err()
+	return s.started(s.client.Ping(ctx).Err())
+}
+
+// started — решение по первой связи: политика allkeys-* — отказ сборки,
+// недоступность — запись в лог (ADR-0035).
+func (s *Store) started(err error) error {
 	if err == nil || errors.Is(err, errEvictingPolicy) {
 		return err
 	}

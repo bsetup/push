@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"strconv"
 	"testing"
 
@@ -86,6 +87,11 @@ func TestACLRuleFromDeploymentServesAllPorts(t *testing.T) {
 			assert.Containsf(t, refusal.Error(), "NOPERM", "%s: отказ — списком доступа: %v", name, refusal)
 		}
 	}
+	// HELLO — им проверка политики узнаёт соединения Sentinel (policy.go,
+	// ADR-0081) — правило пускает: команда в категориях @fast и @connection.
+	hello, err := c.Do(t.Context(), "HELLO").Result()
+	require.NoErrorf(t, err, "HELLO без аргументов пользователю правила обязан отвечать")
+	assert.Containsf(t, fmt.Sprint(hello), "standalone", "HELLO называет режим сервера: %v", hello)
 	// FLUSHDB — пробой (ACL DRYRUN): ошибка в правиле иначе стёрла бы ключи
 	// тестов соседних пакетов на том же сервере.
 	verdict, err := raw.Do(t.Context(), "ACL", "DRYRUN", user, "FLUSHDB").Text()

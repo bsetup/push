@@ -80,6 +80,26 @@ func TestRedactDSNHidesPassword(t *testing.T) {
 			"rediss+sentinel://s1/0?sentinel_username=w&sentinel_password=[скрыто]&master_name=m",
 		},
 		{"Sentinel с паролем, начатым косой", "redis+sentinel://:/s3cr3t@s1/0?master_name=m", "[скрыто]"},
+		{
+			"«#» в пароле Sentinel",
+			"redis+sentinel://s1/0?master_name=m&sentinel_password=ab#s3cr3t",
+			"redis+sentinel://s1/0?master_name=m&sentinel_password=[скрыто]#[скрыто]",
+		},
+		{
+			"«&» в пароле Sentinel",
+			"redis+sentinel://s1/0?master_name=m&sentinel_password=ab&s3cr3t",
+			"redis+sentinel://s1/0?master_name=m&sentinel_password=[скрыто]&[скрыто]",
+		},
+		{
+			"«&» и «=» в пароле Sentinel",
+			"redis+sentinel://s1/0?master_name=m&sentinel_password=ab&s3cr3t=x&addr=s2:26379",
+			"redis+sentinel://s1/0?master_name=m&sentinel_password=[скрыто]&[скрыто]&addr=s2:26379",
+		},
+		{
+			"параметр без «=» у postgres",
+			"postgres://u@h/db?sslmode=disable&s3cr3t",
+			"postgres://u@h/db?sslmode=disable&[скрыто]",
+		},
 		{"redis с паролем, начатым косой", "redis://:/s3cr3t@db:6379/0", "[скрыто]"},
 		{"postgres с цифрами и решёткой в начале пароля", "postgres://bs:12#s3cr3t@db:5432/push", "[скрыто]"},
 		{"учётные данные без схемы и не в нотации mysql", "bs:s3cr3t@db:3306/push", "[скрыто]"},

@@ -157,3 +157,57 @@ func TestEvictingPolicyRefusalIsDefiniteAndNamesPolicy(t *testing.T) {
 	require.ErrorIsf(t, refusal, errEvictingPolicy, "отказ узнаётся как отказ политики")
 	require.ErrorContainsf(t, refusal, "allkeys-lfu", "отказ называет политику")
 }
+
+// Политика скрыта только тогда, когда CONFIG GET отвергнут правами или
+// переименован (NOPERM, «unknown command»): это настройка, которая на
+// новом мастере тоже не изменится сама. Прочие ответы — BUSY (у CONFIG GET
+// нет флага allow-busy, по документации Redis), LOADING — отказ соединения:
+// без ответа о политике хранилище соединение не берёт и не пишет в журнал
+// неверное «CONFIG GET недоступен».
+func TestOnlyDeniedConfigGetHidesPolicy(t *testing.T) {
+	for reply, hidden := range map[replyError]bool{
+		"NOPERM User bspush has no permissions to run the 'config|get' command":                  true,
+		"ERR unknown command 'config', with args beginning with: 'get' 'maxmemory-policy'":       true,
+		"BUSY Redis is busy running a script. You can only call SCRIPT KILL or SHUTDOWN NOSAVE.": false,
+		"LOADING Redis is loading the dataset in memory":                                         false,
+	} {
+		_, err := evictionPolicy(t.Context(), &fakeConn{config: reply})
+
+		require.Errorf(t, err, "ответ %q — не политика", reply)
+		assert.Equalf(t, hidden, errors.Is(err, errPolicyHidden), "ответ %q скрывает политику: %v", reply, err)
+		logs := newLogBuffer()
+		s := &Store{log: logs.logger()}
+		check := &policyCheck{react: s.notePolicy}
+		cerr := check.check(t.Context(), &fakeConn{config: reply})
+		if hidden {
+			require.NoErrorf(t, cerr, "скрытая политика соединение не отвергает (%q)", reply)
+			continue
+		}
+		require.ErrorIsf(t, cerr, reply, "ответ %q отвергает соединение", reply)
+		assert.Zerof(t, logs.total(), "ответ %q — не «CONFIG GET недоступен»: записи нет", reply)
+	}
+}
+
+// Обрыв связи на подготовке соединения (HELLO, CONFIG GET) — определённый
+// отказ: команда, ради которой открывалось соединение, ещё не уходила
+// (ADR-0059). go-redis снимает с отказа OnConnect одну обёртку
+// (initPooledConn, v9.23.0) — тест делает то же, — и причина обрыва
+// остаётся узнаваемой.
+func TestConnectionBrokenWhilePreparingIsDefinite(t *testing.T) {
+	s := &Store{log: newLogBuffer().logger()}
+	check := &policyCheck{react: s.notePolicy}
+	for name, cn := range map[string]*fakeConn{
+		"обрыв на HELLO":      {hello: io.EOF},
+		"обрыв на CONFIG GET": {mode: "standalone", config: io.ErrUnexpectedEOF},
+	} {
+		err := check.check(t.Context(), cn)
+		if unwrapped := errors.Unwrap(err); unwrapped != nil {
+			err = unwrapped
+		}
+
+		require.Errorf(t, err, "%s: соединение отвергается", name)
+		require.NotErrorIsf(t, classify(err), push.ErrUncertain, "%s: скрипт не уходил: исход определён", name)
+		assert.Truef(t, errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF),
+			"%s: причина обрыва узнаётся: %v", name, err)
+	}
+}

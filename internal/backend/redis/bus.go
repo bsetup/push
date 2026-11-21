@@ -242,7 +242,7 @@ func (b *Bus) Publish(ctx context.Context, envs ...push.Envelope) error {
 // переподключается сам (docs/architecture.md §9) и, позиции не имея, ставит
 // Resync.
 func (b *Bus) Subscribe(ctx context.Context) (<-chan push.Envelope, error) {
-	reader, err := newClient(b.dsn, newPool(b.pool.opTimeout, 1), &b.policy)
+	reader, err := b.newReader()
 	if err != nil {
 		return nil, err
 	}
@@ -265,4 +265,10 @@ func (b *Bus) Subscribe(ctx context.Context) (<-chan push.Envelope, error) {
 		b.run(ctx, src, pos, err, stream)
 	}()
 	return stream, nil
+}
+
+// newReader — клиент чтения подписки: одно соединение, и политику вытеснения
+// оно спрашивает, как и соединения публикации (bus_policy.go).
+func (b *Bus) newReader() (*goredis.Client, error) {
+	return newClient(b.dsn, newPool(b.pool.opTimeout, 1), &b.policy)
 }

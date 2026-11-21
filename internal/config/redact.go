@@ -120,14 +120,28 @@ func isSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\
 // Принятая строка тоже скрывается целиком, если граница пароля в ней не та,
 // что видит разбор: «@» вне учётных данных (AtOutsideUserinfo) или два «@» в
 // учётных данных PostgreSQL (PostgresUserinfoAmbiguous).
+//
+// Фрагмент скрывается: в строке подключения его не бывает, и «#» в ней —
+// неэкранированный символ пароля из query, а фрагмент — хвост пароля. У
+// адреса redis скрывается и параметр, которого драйвер не знает
+// (redisParamKnown): им становится хвост пароля после неэкранированного «&».
 func redactURL(dsn string) string {
 	u, err := url.Parse(dsn)
 	if err != nil || AtOutsideUserinfo(u) || PostgresUserinfoAmbiguous(dsn) {
 		return Redacted
 	}
-	u.RawQuery = redactQuery(u.RawQuery)
+	var known func(key string) bool
+	if scheme := DSNScheme(dsn); redisSchemes[scheme] {
+		known = func(key string) bool { return redisParamKnown(scheme, key) }
+	}
+	u.RawQuery = redactQuery(u.RawQuery, known)
+	fragment := ""
+	if strings.Contains(dsn, "#") {
+		fragment = "#" + Redacted
+	}
+	u.Fragment, u.RawFragment = "", ""
 	if _, has := u.User.Password(); !has {
-		return u.String()
+		return u.String() + fragment
 	}
 
 	// Пароль подставляется после сборки строки, а не через url.UserPassword:
@@ -137,7 +151,7 @@ func redactURL(dsn string) string {
 	u.User = url.User(u.User.Username())
 	full := u.String()
 	head := u.Scheme + "://" + u.User.String()
-	return head + ":" + Redacted + full[len(head):]
+	return head + ":" + Redacted + full[len(head):] + fragment
 }
 
 // redactMySQL разбирает нотацию go-sql-driver тем же правилом, что сам
@@ -176,7 +190,7 @@ func withQueryRedacted(dsn string) string {
 	if !found {
 		return dsn
 	}
-	return base + "?" + redactQuery(query)
+	return base + "?" + redactQuery(query, nil)
 }
 
 // redactQuery подменяет значение параметра, названного паролем: у PostgreSQL
@@ -184,19 +198,22 @@ func withQueryRedacted(dsn string) string {
 // сохраняется — строка обязана остаться узнаваемой. Имя сравнивается
 // декодированным: pgx декодирует ключ («pass%77ord=» — это password), и
 // параметр с ключом, который не декодируется, скрывается тоже — что он
-// значит для драйвера, сказать нельзя.
-func redactQuery(query string) string {
+// значит для драйвера, сказать нельзя. Параметр без «=» и, если known
+// задана, параметр, которого она не знает, скрываются целиком: это хвост
+// пароля после неэкранированного «&».
+func redactQuery(query string, known func(key string) bool) string {
 	if query == "" {
 		return ""
 	}
 	params := strings.Split(query, "&")
 	for i, p := range params {
 		key, _, found := strings.Cut(p, "=")
-		if !found {
-			continue
-		}
 		decoded, err := url.PathUnescape(key)
-		if err != nil || isPasswordKey(decoded) {
+		switch {
+		case p == "":
+		case !found || known != nil && (err != nil || !known(decoded)):
+			params[i] = Redacted
+		case err != nil || isPasswordKey(decoded):
 			params[i] = key + "=" + Redacted
 		}
 	}

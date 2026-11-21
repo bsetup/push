@@ -119,3 +119,15 @@ func TestLibraryMessagesGoToProcessLog(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond,
 		"сообщение go-redis о неудавшемся подключении обязано прийти в журнал процесса, журнал: %s", out.String())
 }
+
+// hasPrefix отвечает, была ли запись, сообщение которой начинается с prefix.
+func (b *logBuffer) hasPrefix(prefix string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, rec := range b.records {
+		if msg, ok := rec["msg"].(string); ok && strings.HasPrefix(msg, prefix) {
+			return true
+		}
+	}
+	return false
+}

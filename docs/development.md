@@ -1047,14 +1047,15 @@ Job **compose** сервисов не объявляет: `test/compose/run.sh` 
 отказ до первого контейнера.
 
 Job **redis-ha** сервисов не объявляет: `test/redis-ha/run.sh` собирает тесты пакета
-`internal/backend/redis` с тегом `backends` под Linux архитектуры Docker (`go test -c`, без `-race`:
-детектору гонок нужен cgo), поднимает проект compose `${BSPUSH_REDIS_HA_PROJECT:-bspush-redis-ha}`
-из `test/redis-ha/compose.yaml` — мастер, реплика и три Sentinel на образе `redis:7` с тем же
-digest, что у job **backends**, пароль Redis и пароль Sentinel разные — и запускает тесты в
-контейнере его сети с `TEST_REDIS_SENTINEL_DSN`: сначала контрактные наборы, затем тесты
-переключения `BSPUSH_REDIS_HA_FAILOVERS` раз подряд. Мастера Sentinel называет IP сети стенда, с
-хоста (на macOS — снаружи виртуальной машины Docker Desktop) недоступным, поэтому тесты идут внутри
-сети. Проект снимается `down -v` при любом исходе.
+`internal/backend/redis` с тегом `backends` под Linux архитектуры Docker (`go test -c`, без `-race`
+— следствие схемы: бинарь тестов идёт в образе `redis`, а детектору гонок нужен cgo; подключение
+проверки политики к одному узлу идёт под `-race` в `make test/backends`), поднимает проект compose
+`${BSPUSH_REDIS_HA_PROJECT:-bspush-redis-ha}` из `test/redis-ha/compose.yaml` — мастер, реплика и
+три Sentinel на образе `redis:7` с тем же digest, что у job **backends**, пароль Redis и пароль
+Sentinel разные — и запускает тесты в контейнере его сети с `TEST_REDIS_SENTINEL_DSN`: сначала
+контрактные наборы, затем тесты переключения `BSPUSH_REDIS_HA_FAILOVERS` раз подряд. Мастера
+Sentinel называет IP сети стенда, с хоста (на macOS — снаружи виртуальной машины Docker Desktop)
+недоступным, поэтому тесты идут внутри сети. Проект снимается `down -v` при любом исходе.
 
 Job **acceptance** сервисов не объявляет: `test/acceptance/stand/run.sh` поднимает проект compose
 `${BSPUSH_CI_PREFIX:-bspush-acceptance}-stand` из трёх контейнеров на внутренней сети без выхода

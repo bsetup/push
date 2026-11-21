@@ -120,15 +120,3 @@ func TestUnreadablePolicyIsWarnedAbout(t *testing.T) {
 	assert.Equalf(t, "INFO", rec["level"], "непроверенная политика шины — info, не warn: %v", rec)
 	assert.Containsf(t, rec["error"], "NOPERM", "запись несёт отказ Redis: %v", rec)
 }
-
-// hasPrefix отвечает, была ли запись, сообщение которой начинается с prefix.
-func (b *logBuffer) hasPrefix(prefix string) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for _, rec := range b.records {
-		if msg, ok := rec["msg"].(string); ok && strings.HasPrefix(msg, prefix) {
-			return true
-		}
-	}
-	return false
-}

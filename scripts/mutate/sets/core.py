@@ -247,12 +247,32 @@ add('W30-bus-retention-floor-positive', 'config', [[W+'validate.go', '\tif c.Bus
 # отказ; у адреса Sentinel обязателен master_name, учётные данные Redis — до
 # «@», параметры реплик не принимаются, граница пароля проверяется, как у
 # redis://; адрес Redis у драйвера СУБД — отказ.
-add('W31-redis-comma-accepted', 'config', [[W+'dsn_redis.go', '\tif strings.Contains(u.Host, ",") {', '\tif strings.Contains(u.Host, ",") && false {']])
+add('W31-redis-comma-accepted', 'config', [[W+'dsn_redis.go', '\tcase strings.Contains(u.Host, ","):', '\tcase strings.Contains(u.Host, ",") && false:']])
 add('W32-sentinel-without-master', 'config', [[W+'dsn_redis.go', '\tcase q.Get("master_name") == "":', '\tcase false:']])
 add('W33-sentinel-password-in-query', 'config', [[W+'dsn_redis.go', '\tcase q.Has("username") || q.Has("password"):', '\tcase q.Has("username"):']])
 add('W34-sentinel-replica-params-accepted', 'config', [[W+'dsn_redis.go', '\t\tif q.Has(p) {', '\t\tif false {']])
-add('W35-sentinel-boundary-unchecked', 'config', [[W+'dsn.go', 'case "mysql", "redis", "rediss", "redis+sentinel", "rediss+sentinel":', 'case "mysql", "redis", "rediss":']])
-add('W36-redis-address-at-sql-driver', 'config', [[W+'dsn_redis.go', '\t\t\tif s := DSNScheme(p.d.DSN); redisSchemes[s] {', '\t\t\tif s := DSNScheme(p.d.DSN); false {']])
+add('W35-sentinel-boundary-unchecked', 'config', [[W+'dsn.go', 'case "mysql", "redis", "rediss", schemeSentinel, schemeSentinelTLS:', 'case "mysql", "redis", "rediss":']])
+add('W36-redis-address-at-sql-driver', 'config', [[W+'dsn_redis.go', '\t\t\tif s := DSNScheme(p.d.DSN); redisSchemes[s] && s != "unix" {', '\t\t\tif s := DSNScheme(p.d.DSN); false && s != "unix" {']])
+# Разбор адреса redis — один у проверки и драйвера (dsn_redis_parse.go,
+# ADR-0081): учётные данные до «@» — Redis с данными, Sentinel — параметрами;
+# порт Sentinel по умолчанию 26379; сертификат мастера сверяется с его
+# адресом. «#», параметр вне списка, skip_verify без TLS, addr без порта —
+# отказ с причиной; отказ go-redis — постоянным текстом; параметр из списка
+# реплик — отказ с его именем. RedactDSN скрывает фрагмент, параметр без «=»
+# и параметр адреса redis вне списка.
+add('W37-sentinel-userinfo-to-sentinel', 'config', [[W+'dsn_redis_parse.go', '\topt.Password, _ = u.User.Password()', '\topt.SentinelPassword, _ = u.User.Password()']])
+add('W38-sentinel-default-port-of-redis', 'config', [[W+'dsn_redis_parse.go', '\t\tport = defaultSentinelPort', '\t\tport = "6379"']])
+add('W39-sentinel-tls-name-of-first-sentinel', 'config', [[W+'dsn_redis_parse.go', '\t\topt.TLSConfig.ServerName = ""\n', '']])
+add('W40-redis-fragment-accepted', 'config', [[W+'dsn_redis.go', '\tcase strings.Contains(dsn, "#"):', '\tcase strings.Contains(dsn, "#") && false:']])
+add('W41-redis-unknown-param-to-go-redis', 'config', [[W+'dsn_redis.go', '\t\tif !redisParamKnown(scheme, key) {', '\t\tif !redisParamKnown(scheme, key) && false {']])
+add('W42-skip-verify-without-tls', 'config', [[W+'dsn_redis.go', '\tif q.Has("skip_verify") && scheme != "rediss" && scheme != schemeSentinelTLS {', '\tif false {']])
+add('W43-sentinel-addr-without-port', 'config', [[W+'dsn_redis.go', 'err != nil || host == "" || port == ""', 'false && (err != nil || host == "" || port == "")']])
+add('W44-node-go-redis-error-quoted', 'config', [[W+'dsn_redis_parse.go', '\t\topt, perr := goredis.ParseURL(dsn)\n\t\tif perr != nil {\n\t\t\treturn RedisAddress{}, errRedisValue', '\t\topt, perr := goredis.ParseURL(dsn)\n\t\tif perr != nil {\n\t\t\treturn RedisAddress{}, perr']])
+add('W45-sentinel-go-redis-error-quoted', 'config', [[W+'dsn_redis_parse.go', '\topt, err := goredis.ParseFailoverURL(plain.String())\n\tif err != nil {\n\t\treturn RedisAddress{}, errRedisValue', '\topt, err := goredis.ParseFailoverURL(plain.String())\n\tif err != nil {\n\t\treturn RedisAddress{}, err']])
+add('W46-redact-keeps-fragment', 'config', [[W+'redact.go', '\t\tfragment = "#" + Redacted', '\t\tfragment = "#" + u.Fragment']])
+add('W47-redact-keeps-unknown-redis-param', 'config', [[W+'redact.go', '\t\tcase !found || known != nil && (err != nil || !known(decoded)):', '\t\tcase !found:']])
+add('W48-redact-keeps-param-without-value', 'config', [[W+'redact.go', '\t\tcase !found || known != nil && (err != nil || !known(decoded)):', '\t\tcase found && false || known != nil && (err != nil || !known(decoded)):']])
+add('W49-disconnected-replicas-accepted', 'config', [[W+'dsn_redis.go', '"route_randomly", "use_disconnected_replicas"}', '"route_randomly"}']])
 # Перечитывание пары TLS слушателя по SIGHUP (FR-63, ADR-0077): пара
 # перечитывается при любом итоге арендаторов и раньше записи о нём; отказ
 # пары арендаторов не отвергает («отказ — целиком» только для арендаторов).
@@ -340,14 +360,22 @@ add('D25-bus-policy-unanswered-accepted', 'backend/redis', [[D+'bus_policy.go', 
 # перезапуска, и отказ партии на новом соединении — определённый: скрипт не
 # уходил.
 add('D26-policy-every-answer-new', 'backend/redis', [[D+'policy.go', '\tif c.known && c.seen == policy {', '\tif false {']], run='Policy')
-add('D27-policy-asked-of-sentinel', 'backend/redis', [[D+'policy.go', '\tif err != nil || sentinel {', '\tif err != nil || sentinel && false {']], run='Policy')
+add('D27-policy-asked-of-sentinel', 'backend/redis', [[D+'policy.go', '\tcase sentinel:\n\t\treturn nil', '\tcase sentinel && false:\n\t\treturn nil']], run='Policy')
 add('D28-policy-break-is-answer', 'backend/redis', [[D+'policy.go', '\tcase err != nil:\n\t\treturn false\n', '']], run='Policy')
 add('D29-store-evicting-policy-accepted', 'backend/redis', [[D+'store_check.go', '\tcase evictsAny(policy):\n\t\tvar refusal', '\tcase false:\n\t\tvar refusal']], run='Policy')
 add('D30-store-refusal-forgotten', 'backend/redis', [[D+'store_check.go', '\t\ts.refused.CompareAndSwap(nil, &refusal)\n', '']], run='Policy')
-add('D31-policy-refusal-uncertain', 'backend/redis', [[D+'store_commit.go', ', errors.Is(err, errEvictingPolicy):', ':']], run='Policy')
-# Адрес Sentinel (ADR-0081, redis_sentinel_test.go): учётные данные до «@» —
-# Redis с данными, Sentinel — параметрами; порт Sentinel по умолчанию 26379;
-# сертификат мастера сверяется с его адресом, а не с именем первого Sentinel.
-add('D32-sentinel-userinfo-to-sentinel', 'backend/redis', [[D+'redis_sentinel.go', '\topt.Password, _ = u.User.Password()', '\topt.SentinelPassword, _ = u.User.Password()']], run='TestSentinelAddress')
-add('D33-sentinel-default-port-of-redis', 'backend/redis', [[D+'redis_sentinel.go', '\t\tport = defaultSentinelPort', '\t\tport = "6379"']], run='TestSentinelAddress')
-add('D34-sentinel-tls-name-of-first-sentinel', 'backend/redis', [[D+'redis_sentinel.go', '\t\topt.TLSConfig.ServerName = ""\n', '']], run='TestSentinelAddress')
+add('D31-policy-refusal-uncertain', 'backend/redis', [[D+'store_commit.go', 'errors.Is(err, goredis.ErrClosed), errors.Is(err, errEvictingPolicy),', 'errors.Is(err, goredis.ErrClosed),']], run='Policy')
+# Проверка политики висит на каждом новом соединении хранилища и обоих
+# клиентов шины, у одного узла и за Sentinel (connect_test.go); отказ
+# политики при первой связи — отказ сборки хранилища. Скрытая политика —
+# только NOPERM и «unknown command», обрыв на подготовке соединения —
+# определённый исход партии (policy_test.go, ADR-0081).
+add('D35-failover-without-policy-check', 'backend/redis', [[D+'redis.go', '\t\tif check != nil {\n\t\t\topt.OnConnect = check.onConnect\n\t\t}\n\t\treturn goredis.NewFailoverClient(opt), nil', '\t\treturn goredis.NewFailoverClient(opt), nil']], run='Policy')
+add('D36-node-without-policy-check', 'backend/redis', [[D+'redis.go', '\tif check != nil {\n\t\topt.OnConnect = check.onConnect\n\t}\n\treturn goredis.NewClient(opt), nil', '\treturn goredis.NewClient(opt), nil']], run='Policy')
+add('D37-store-without-policy-check', 'backend/redis', [[D+'store.go', 'client, err := newClient(o.DSN, p, &s.policy)', 'client, err := newClient(o.DSN, p, nil)']], run='Policy')
+add('D38-bus-publish-without-policy-check', 'backend/redis', [[D+'bus.go', 'client, err := newClient(o.DSN, pl, &b.policy)', 'client, err := newClient(o.DSN, pl, nil)']], run='Policy')
+add('D39-bus-reader-without-policy-check', 'backend/redis', [[D+'bus.go', 'return newClient(b.dsn, newPool(b.pool.opTimeout, 1), &b.policy)', 'return newClient(b.dsn, newPool(b.pool.opTimeout, 1), nil)']], run='Policy')
+add('D40-start-forgives-evicting-policy', 'backend/redis', [[D+'store_check.go', '\tif err == nil || errors.Is(err, errEvictingPolicy) {\n\t\treturn err\n\t}', '\tif err == nil {\n\t\treturn err\n\t}']], run='Policy')
+add('D41-any-reply-hides-policy', 'backend/redis', [[D+'policy.go', '&& (strings.HasPrefix(err.Error(), "NOPERM") ||', '&& (true ||']], run='Policy')
+add('D42-prepare-failure-uncertain', 'backend/redis', [[D+'store_commit.go', '\t\terrors.As(err, &prepare):', '\t\terrors.As(err, &prepare) && false:']], run='Policy|Preparing')
+add('D43-hello-failure-bare', 'backend/redis', [[D+'policy.go', '\tcase err != nil:\n\t\treturn prepareError{err}\n\tcase sentinel:', '\tcase err != nil:\n\t\treturn err\n\tcase sentinel:']], run='Policy|Preparing')
