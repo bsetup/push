@@ -6,7 +6,7 @@ import (
 )
 
 // Приём с межинстансной шины: рассылка чужих конвертов локальным соединениям
-// и реакция на разрыв подписки (ADR-0044).
+// и реакция на разрыв подписки (ADR-0044, ADR-0080).
 
 // Consume принимает конверты с шины и рассылает их локальным соединениям.
 // Возвращается по отмене контекста или закрытию потока — и то и другое штатно.
@@ -35,13 +35,22 @@ func (c *Core) Consume(ctx context.Context) error {
 				c.resync(ctx)
 				continue
 			}
+			if env.Resumed {
+				c.replay(ctx, env.Missed)
+				continue
+			}
 			if env.Origin == c.origin {
 				// Собственная публикация: локальным соединениям она уже
 				// доставлена при публикации, и второй раз ушла бы тем же
 				// сокетам (FR-38).
 				continue
 			}
-			c.metrics.Delivered(env.Tenant, c.hub.Broadcast(env.Tenant, env.Rcpt, env.Message))
+			c.relay(env)
 		}
 	}
+}
+
+// relay рассылает чужой конверт локальным соединениям его арендатора.
+func (c *Core) relay(env Envelope) {
+	c.metrics.Delivered(env.Tenant, c.hub.Broadcast(env.Tenant, env.Rcpt, env.Message))
 }

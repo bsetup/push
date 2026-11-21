@@ -108,6 +108,10 @@ type tuning struct {
 	// инструментированный Commit, а остальным — обычный memory.
 	Store push.Store
 
+	// Bus — шина. Подменяется случаю, поток шины которому подаёт сам тест;
+	// остальным хватает local.
+	Bus push.Bus
+
 	// Now — часы ограничителя частоты. Замёрзшие часы нужны случаю, которому
 	// корзина не должна восполняться посреди проверки; nil — системные.
 	Now func() time.Time
@@ -152,7 +156,8 @@ func newHarness(t testing.TB, routes []string, tune ...func(*tuning)) *harness {
 
 // newCore собирает ядро так же, как internal/app, с подменяемыми зависимостями:
 // случаю про порядок операций нужен инструментированный Store, случаю про
-// присутствие — свой Presence, а остальным хватает memory.
+// присутствие — свой Presence, случаю про поток шины — своя Bus, а остальным
+// хватает memory.
 func newCore(o *tuning) *push.Core {
 	presence := o.Presence
 	if presence == nil {
@@ -166,9 +171,13 @@ func newCore(o *tuning) *push.Core {
 			MessageTTL: o.Limits.MessageTTL.Duration(), ChannelTTL: o.Limits.ChannelTTL.Duration(),
 		})
 	}
+	bus := o.Bus
+	if bus == nil {
+		bus = memory.NewBus()
+	}
 	return push.New(push.Options{
 		Store:    store,
-		Bus:      memory.NewBus(),
+		Bus:      bus,
 		Presence: presence,
 		Hub:      hub.New(hub.Options{BufferBytes: o.BufferBytes, Logger: o.Logger}),
 		Origin:   "host-1-84213-9f2c7a1b",

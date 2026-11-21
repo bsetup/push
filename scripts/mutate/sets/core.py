@@ -59,6 +59,16 @@ add('P26-untrusted-overflow-counts-portal', 'push', [[P+'issue.go', '		if trust 
 # Подписка, снятая восстановлением шины за чтение истории, докачки не отдаёт.
 add('P27-catchup-resync-hands-out-collected', 'push', [[P+'catchup.go', '	case hub.ReasonResync:\n		return CatchUpResync\n', '']])
 add('P28-catchup-resync-hands-out-history', 'push', [[P+'catchup.go', '		sub.Backlog, sub.seen = merge(nil, nil, cursor)', '		sub.Backlog, sub.seen = merge(msgs, nil, cursor)']])
+# Восстановление подписки шины с дочитанным пропущенным (ADR-0080): соединения
+# не снимаются, пачка расходится по возрастанию mid без собственных конвертов.
+# Сортировка пустого среза оставляет импорты сравнения в ходу.
+add('P29-resumed-handled-as-resync', 'push', [[P+'consume.go', '				c.replay(ctx, env.Missed)', '				c.resync(ctx)']])
+add('P30-replay-not-sorted', 'push', [[P+'replay.go', '	slices.SortStableFunc(batch, func(a, b Envelope) int {', '	slices.SortStableFunc(batch[:0], func(a, b Envelope) int {']])
+add('P31-replay-keeps-own-envelopes', 'push', [[P+'replay.go', '		if env.Origin == c.origin {\n			// Собственная публикация локальным', '		if false {\n			// Собственная публикация локальным']])
+# Resumed размораживает знание о других инстансах; неразборчивый mid пачки
+# расходится последним, а не первым.
+add('P32-replay-keeps-knowledge-frozen', 'push', [[P+'replay.go', '	c.peers.thaw()\n', '']])
+add('P33-replay-unreadable-mid-first', 'push', [[P+'replay.go', '	case erra == nil:\n		return -1\n	case errb == nil:\n		return 1\n', '	case erra == nil:\n		return 1\n	case errb == nil:\n		return -1\n']])
 R = 'internal/protocol/'
 add('R01-mid-high-nibble-9', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 >= 9 || c&0x0f > 9 {']])
 add('R02-mid-nibble-and', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 > 9 && c&0x0f > 9 {']])
