@@ -5,11 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"sync/atomic"
-
-	goredis "github.com/redis/go-redis/v9"
 )
 
 // Подготовка хранилища к работе (ADR-0035): связь и проверка политики
@@ -18,9 +15,12 @@ import (
 // Политика allkeys-* — отказ при старте; обнаруженная позже, она отказывает
 // каждой операции до перезапуска: работать на таком Redis нельзя.
 //
-// Шина и присутствие такой подготовки не требуют: ключа, потеря которого
-// ломала бы порядок, у них нет, а вытесненная метка присутствия равна метке,
-// протухшей до срока.
+// Шине и присутствию отказ не нужен: ключа, потеря которого ломала бы порядок
+// молча, у них нет. Вытесненную метку присутствия не отличить от метки,
+// протухшей до срока. Вытесненный поток шины ловит проверка непрерывности
+// (Resync), а каждое вытеснение стоит волны переподключений, поэтому шина о
+// политике allkeys-* предупреждает (bus_policy.go, ADR-0080). Разбор ответа
+// Redis у шины и хранилища общий (policy.go).
 
 // errPreparing — подготовка уже идёт в другой операции.
 var errPreparing = errors.New("связь с Redis устанавливается")
@@ -72,20 +72,18 @@ func (s *Store) prepare(ctx context.Context) error {
 	if err := s.client.Ping(ctx).Err(); err != nil {
 		return fmt.Errorf("связь с Redis: %w", err)
 	}
-	policy, err := s.client.ConfigGet(ctx, "maxmemory-policy").Result()
-	var answer goredis.Error
+	policy, err := evictionPolicy(ctx, s.client)
 	switch {
-	case errors.As(err, &answer):
+	case errors.Is(err, errPolicyHidden):
 		s.log.Warn("политика вытеснения Redis не проверена: CONFIG GET недоступен; "+
 			"при maxmemory-policy allkeys-* ключ счётчика mid будет вытеснен",
 			slog.Any("error", err))
 		return nil
 	case err != nil:
 		return fmt.Errorf("связь с Redis: %w", err)
-	}
-	if name := policy["maxmemory-policy"]; strings.HasPrefix(name, "allkeys-") {
+	case evictsAny(policy):
 		return fmt.Errorf("maxmemory-policy = %s: %w — нужна noeviction или volatile-* (docs/deployment.md §2.4)",
-			name, errEvictingPolicy)
+			policy, errEvictingPolicy)
 	}
 	return nil
 }

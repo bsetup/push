@@ -2,6 +2,7 @@ package redis
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"net"
 	"strings"
@@ -30,6 +31,63 @@ func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// logBuffer собирает записи лога драйвера: отказ, о котором знает только лог,
+// проверяется по нему (NFR-13).
+type logBuffer struct {
+	mu      sync.Mutex
+	records []map[string]any
+}
+
+func newLogBuffer() *logBuffer { return &logBuffer{} }
+
+func (b *logBuffer) logger() *slog.Logger { return slog.New(slog.NewJSONHandler(b, nil)) }
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	var rec map[string]any
+	if err := json.Unmarshal(p, &rec); err != nil {
+		return 0, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.records = append(b.records, rec)
+	return len(p), nil
+}
+
+// has отвечает, была ли запись с таким сообщением.
+func (b *logBuffer) has(msg string) bool { return b.count(msg) > 0 }
+
+// record — первая запись с таким сообщением; nil — такой не было.
+func (b *logBuffer) record(msg string) map[string]any {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, rec := range b.records {
+		if rec["msg"] == msg {
+			return rec
+		}
+	}
+	return nil
+}
+
+// total — сколько всего было записей.
+func (b *logBuffer) total() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.records)
+}
+
+// count — сколько было записей с таким сообщением.
+func (b *logBuffer) count(msg string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := 0
+	for _, rec := range b.records {
+		if rec["msg"] == msg {
+			n++
+		}
+	}
+	return n
 }
 
 // Сообщения go-redis идут в журнал процесса (см. useProcessLog): строка из

@@ -118,6 +118,10 @@ type Bus struct {
 	// anchors — номер последнего якоря процесса (anchorValue).
 	anchors atomic.Uint64
 
+	// policyChecked — Redis ответил на вопрос о политике вытеснения
+	// (tail.checkPolicy).
+	policyChecked atomic.Bool
+
 	onDisconnect func(attempt int, delay time.Duration, err error)
 	log          *slog.Logger
 }

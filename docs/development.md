@@ -501,7 +501,7 @@ namespace от `BSPUSH_*`, это не переопределение конфи
 | Переменная | Пример | Что нужно от инстанса |
 |---|---|---|
 | `TEST_REDIS_DSN` | `redis://127.0.0.1:6379/0` | обычный Redis 7; тесты разводятся префиксом ключей |
-| `TEST_REDIS_LRU_DSN` | `redis://127.0.0.1:6380/0` | **отдельный** Redis с `maxmemory-policy allkeys-lru`: его ждёт `TestStoreRefusesEvictingMaxmemoryPolicy`. Переключать политику общего инстанса нельзя — с ним одновременно работают соседние тесты. Без переменной тест пропускается; в CI инстанс поднят (§11) |
+| `TEST_REDIS_LRU_DSN` | `redis://127.0.0.1:6380/0` | **отдельный** Redis с `maxmemory-policy allkeys-lru`: его ждут отказ хранилища (`TestStoreRefusesEvictingMaxmemoryPolicy`) и предупреждение шины (`TestBusWarnsAboutEvictingPolicyOnceAndWorks`). Переключать политику общего инстанса нельзя — с ним одновременно работают соседние тесты. Без переменной эти тесты пропускаются; в CI инстанс поднят (§11) |
 | `TEST_MYSQL_DSN` | `root:rootpw@tcp(127.0.0.1:3306)/bspush` | MySQL 8.4 или Percona 8.0 под пользователем с правом заводить базы и пользователей; **имя базы в адресе обязательно**: часть тестов (`internal/app`, `cmd/bsetup-pushd`) работает прямо в ней, остальные заводят свою базу на каждый прогон контракта |
 | `TEST_POSTGRES_DSN` | `postgres://bspush:pw@127.0.0.1:5432/bspush?sslmode=disable` | PostgreSQL 16 под владельцем базы: тесты заводят схему на прогон и роли для проверки прав |
 

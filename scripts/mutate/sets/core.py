@@ -316,3 +316,11 @@ add('D18-silence-before-idle', 'backend/redis', [[D+'bus_tail.go', 'if expired &
 add('D19-no-position-read-from-empty', 'backend/redis', [[D+'bus_resume.go', 'if pos.id == "" {', 'if false {']], run='TestStream')
 add('D20-digest-unsorted', 'backend/redis', [[D+'bus_stream.go', 'for _, k := range slices.Sorted(maps.Keys(values)) {', 'for _, k := range slices.Collect(maps.Keys(values)) {']], run='TestStream')
 add('D21-anchors-not-numbered', 'backend/redis', [[D+'bus_tail.go', 'strconv.FormatUint(b.anchors.Add(1), 10)', 'strconv.FormatUint(b.anchors.Load(), 10)']], run='TestStream')
+# Политика вытеснения Redis шины (ADR-0080, решение (г)), тесты без тега
+# backends (bus_policy_test.go): allkeys-* — запись warn, непрочитанная
+# политика — info, отказ связи проверку не закрывает; любые ключи вытесняет всё
+# семейство allkeys-*, а не одна allkeys-lru.
+add('D22-bus-evicting-policy-silent', 'backend/redis', [[D+'bus_policy.go', 'case evictsAny(policy):', 'case false:']], run='Policy')
+add('D23-evicting-policy-only-lru', 'backend/redis', [[D+'policy.go', 'strings.HasPrefix(policy, "allkeys-")', 'strings.HasPrefix(policy, "allkeys-lru")']], run='Policy')
+add('D24-bus-hidden-policy-silent', 'backend/redis', [[D+'bus_policy.go', 'case errors.Is(err, errPolicyHidden):', 'case errors.Is(err, errPolicyHidden) && false:']], run='Policy')
+add('D25-bus-policy-unanswered-closes-check', 'backend/redis', [[D+'bus_policy.go', '\tcase err != nil:\n\t\treturn false', '\tcase err != nil:\n\t\treturn true']], run='Policy')

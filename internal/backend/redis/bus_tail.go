@@ -12,7 +12,8 @@ import (
 )
 
 // Запись и чтение потока шины командами Redis (ADR-0080): якорь, страница от
-// позиции, ожидание новой записи. Решения о прочитанном — в bus_stream.go.
+// позиции, ожидание новой записи. Решения о прочитанном — в bus_stream.go,
+// о политике вытеснения — в bus_policy.go.
 
 // tail — источник чтения одной подписки (source): свой клиент на одно
 // соединение. Блокирующее чтение go-redis отмены контекста не слышит, и
@@ -24,7 +25,9 @@ type tail struct {
 
 // anchor ставит якорь процесса в поток и отвечает позицией на нём. Запись
 // и позиция собираются из одних полей: отпечаток позиции — ровно то, что
-// вернёт страница XRANGE.
+// вернёт страница XRANGE. Удачный якорь — связь с Redis шины: по ней
+// спрашивается политика вытеснения, пока Redis на вопрос не ответил
+// (bus_policy.go).
 func (t *tail) anchor(ctx context.Context) (position, error) {
 	ctx, cancel := t.b.pool.op(ctx)
 	defer cancel()
@@ -34,6 +37,7 @@ func (t *tail) anchor(ctx context.Context) (position, error) {
 		return position{}, fmt.Errorf("якорь в потоке шины: %w", err)
 	}
 	t.b.advance(id)
+	t.checkPolicy(ctx)
 	return positionOf(goredis.XMessage{ID: id, Values: values}), nil
 }
 

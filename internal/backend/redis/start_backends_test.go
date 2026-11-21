@@ -82,8 +82,9 @@ func TestEvictingPolicyIsRefusedAtStartupAndOnFirstContact(t *testing.T) {
 }
 
 // Политика вытеснения, которую нельзя прочитать (CONFIG запрещён списком
-// доступа, как у облачных Redis), работе не мешает: драйвер пишет
-// предупреждение в лог.
+// доступа, как у облачных Redis), работе не мешает: хранилище пишет
+// предупреждение в лог, шина — запись info: вытеснение её потока и так
+// оставит свою запись warn (ADR-0080, решение (г)).
 func TestUnreadablePolicyIsWarnedAbout(t *testing.T) {
 	dsn := requireDSN(t)
 	raw := rawClient(t)
@@ -98,11 +99,8 @@ func TestUnreadablePolicyIsWarnedAbout(t *testing.T) {
 	opt, err := goredis.ParseURL(dsn)
 	require.NoErrorf(t, err, "адрес %s обязан разбираться", dsnEnv)
 	logs := newLogBuffer()
-	st, err := NewStore(t.Context(), StoreOptions{
-		DSN:       "redis://" + user + ":pw@" + opt.Addr + "/" + strconv.Itoa(opt.DB),
-		KeyPrefix: testPrefix(t),
-		Logger:    logs.logger(),
-	})
+	userDSN := "redis://" + user + ":pw@" + opt.Addr + "/" + strconv.Itoa(opt.DB)
+	st, err := NewStore(t.Context(), StoreOptions{DSN: userDSN, KeyPrefix: testPrefix(t), Logger: logs.logger()})
 	require.NoErrorf(t, err, "Redis без доступа к CONFIG обязан приниматься с предупреждением")
 	t.Cleanup(func() { dropKeys(t, testPrefix(t)) })
 	t.Cleanup(func() { _ = st.Close() })
@@ -110,7 +108,17 @@ func TestUnreadablePolicyIsWarnedAbout(t *testing.T) {
 	assert.Truef(t, logs.hasPrefix("политика вытеснения Redis не проверена"),
 		"непроверенная политика обязана оставлять предупреждение в логе")
 	_, err = storestress.Publish(t.Context(), st, "portal", "m", 0)
-	assert.NoErrorf(t, err, "хранилище с непроверенной политикой работает")
+	require.NoErrorf(t, err, "хранилище с непроверенной политикой работает")
+
+	bus, err := NewBus(BusOptions{DSN: userDSN, Origin: "host-b-1-b", KeyPrefix: testPrefix(t), Logger: logs.logger()})
+	require.NoErrorf(t, err, "шина обязана открываться")
+	t.Cleanup(func() { _ = bus.Close() })
+	_, err = bus.Subscribe(t.Context())
+	require.NoErrorf(t, err, "подписка на шину без доступа к CONFIG обязана открываться")
+	rec := logs.record(hiddenBusPolicyRecord)
+	require.NotNilf(t, rec, "непроверенная политика шины обязана оставлять запись к возврату подписки")
+	assert.Equalf(t, "INFO", rec["level"], "непроверенная политика шины — info, не warn: %v", rec)
+	assert.Containsf(t, rec["error"], "NOPERM", "запись несёт отказ Redis: %v", rec)
 }
 
 // hasPrefix отвечает, была ли запись, сообщение которой начинается с prefix.
