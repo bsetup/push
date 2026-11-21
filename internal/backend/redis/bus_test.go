@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -18,11 +19,12 @@ import (
 )
 
 // Драйвер проходит общий контрактный набор порта Bus (NFR-10). Шины одного
-// теста делят один канал Redis: один транспорт, два процесса.
+// теста делят один поток Redis: один транспорт, два процесса.
 func TestBusSatisfiesPortContract(t *testing.T) {
 	dsn := requireDSN(t)
 
 	bustest.Run(t, func(t *testing.T, o bustest.Options) push.Bus {
+		t.Cleanup(func() { dropKeys(t, testPrefix(t)) })
 		b, err := NewBus(BusOptions{DSN: dsn, Origin: o.Origin, KeyPrefix: testPrefix(t)})
 		require.NoErrorf(t, err, "шина инстанса %q обязана открываться", o.Origin)
 		t.Cleanup(func() { _ = b.Close() })
@@ -30,14 +32,33 @@ func TestBusSatisfiesPortContract(t *testing.T) {
 	})
 }
 
+// Драйвер проходит и часть контракта, которой нужен разрыв связи: его рвёт
+// посредник, свой у каждой шины (bustest.RunBreaks).
+func TestBusSatisfiesBreakContract(t *testing.T) {
+	dsn := requireDSN(t)
+
+	bustest.RunBreaks(t, func(t *testing.T, o bustest.Options) (push.Bus, bustest.Link) {
+		t.Cleanup(func() { dropKeys(t, testPrefix(t)) })
+		px := newProxy(t, dsn)
+		b, err := NewBus(BusOptions{
+			DSN: px.dsn(), Origin: o.Origin, KeyPrefix: testPrefix(t),
+			ReconnectDelay: 10 * time.Millisecond, ReconnectMaxDelay: 20 * time.Millisecond,
+		})
+		require.NoErrorf(t, err, "шина инстанса %q обязана открываться", o.Origin)
+		t.Cleanup(func() { _ = b.Close() })
+		return b, px
+	})
+}
+
 // Отмена контекста закрывает поток, даже когда горутина приёма уже стоит в
-// чтении из сокета: иначе поток закрылся бы по сроку тишины (defaultReadIdle),
-// а с ним затянулась бы остановка процесса (см. Bus.receive). Тест вводит
-// горутину в чтение приёмом конверта; контрактный набор не гарантирует, что к
-// отмене она уже читает.
+// блокирующем чтении: иначе поток закрылся бы по сроку тишины
+// (defaultReadIdle), а с ним затянулась бы остановка процесса (см. Bus.run).
+// Тест вводит горутину в чтение приёмом конверта; контрактный набор не
+// гарантирует, что к отмене она уже читает.
 func TestBusStreamClosesOnCancelWhileReading(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
+	t.Cleanup(func() { dropKeys(t, prefix) })
 
 	b, err := NewBus(BusOptions{DSN: dsn, Origin: "host-b-1-b", KeyPrefix: prefix})
 	require.NoErrorf(t, err, "шина обязана открываться")
@@ -68,13 +89,14 @@ func TestBusStreamClosesOnCancelWhileReading(t *testing.T) {
 	}
 }
 
-// Посторонняя или битая запись в канале шины пропускается с записью в лог
-// (NFR-13), и следующий конверт доходит: канал общий, и одно сообщение не
-// должно останавливать доставку между процессами.
+// Посторонняя или битая запись в потоке шины пропускается с записью в лог
+// (NFR-13), и следующий конверт доходит: поток общий, и одна запись не должна
+// останавливать доставку между процессами.
 func TestBusSurvivesUndecodableMessage(t *testing.T) {
 	dsn := requireDSN(t)
 	logs := newLogBuffer()
 	prefix := testPrefix(t)
+	t.Cleanup(func() { dropKeys(t, prefix) })
 
 	b, err := NewBus(BusOptions{DSN: dsn, Origin: "host-b-1-b", KeyPrefix: prefix, Logger: logs.logger()})
 	require.NoErrorf(t, err, "шина обязана открываться")
@@ -82,8 +104,11 @@ func TestBusSurvivesUndecodableMessage(t *testing.T) {
 	stream, err := b.Subscribe(t.Context())
 	require.NoErrorf(t, err, "подписка на шину обязана открываться")
 
-	require.NoErrorf(t, rawClient(t).Publish(t.Context(), busChannel(prefix), "не конверт вовсе").Err(),
-		"публикация мусора в канал шины обязана пройти: канал общий, и писать в него может кто угодно")
+	raw := rawClient(t)
+	for _, values := range [][]any{{fieldEnvelope, "не конверт вовсе"}, {"чужое поле", "чужое значение"}} {
+		require.NoErrorf(t, raw.XAdd(t.Context(), &goredis.XAddArgs{Stream: busStream(prefix), Values: values}).Err(),
+			"запись мусора в поток шины обязана пройти: поток общий, и писать в него может кто угодно")
+	}
 
 	sender, err := NewBus(BusOptions{DSN: dsn, Origin: "host-a-1-a", KeyPrefix: prefix})
 	require.NoErrorf(t, err, "шина издателя обязана открываться")
@@ -92,65 +117,52 @@ func TestBusSurvivesUndecodableMessage(t *testing.T) {
 
 	select {
 	case env, ok := <-stream:
-		require.Truef(t, ok, "поток обязан остаться живым после неразбираемого сообщения")
+		require.Truef(t, ok, "поток обязан остаться живым после неразбираемой записи")
 		assert.Equalf(t, "после мусора", env.Message.GetBody(), "конверт, пришедший после мусора, обязан дойти целым")
 	case <-time.After(5 * time.Second):
-		t.Fatalf("после неразбираемого сообщения поток замолчал: доставка потеряна целиком")
+		t.Fatalf("после неразбираемой записи поток замолчал: доставка потеряна целиком")
 	}
-	assert.Truef(t, logs.has("конверт с шины не разобран"),
-		"неразбираемое сообщение обязано оставлять запись в логе, а не исчезать молча (NFR-13)")
+	assert.Equalf(t, 2, logs.count("конверт с шины не разобран"),
+		"каждая неразбираемая запись обязана оставлять запись в логе, а не исчезать молча (NFR-13)")
 }
 
 // Разрыв подписки и её восстановление видны в потоке отметками: Broken одна на
-// разрыв, сколько бы ни было попыток переподключения, а за ней Resync раньше
-// первого конверта восстановленной подписки (см. Bus.run, ADR-0044).
+// разрыв, сколько бы ни было попыток переподключения, а за ней Resumed раньше
+// первого конверта восстановленной подписки — поток за разрыв цел, и
+// пропущенного нет (см. Bus.run, ADR-0080).
 func TestBusMarksBreakAndRecoveryInStream(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
+	t.Cleanup(func() { dropKeys(t, prefix) })
 	px := newProxy(t, dsn)
 	breaks := &busBreaks{}
 
-	b, err := NewBus(BusOptions{
-		DSN:               px.dsn(),
-		Origin:            "host-b-1-b",
-		KeyPrefix:         prefix,
-		ReconnectDelay:    10 * time.Millisecond,
-		ReconnectMaxDelay: 20 * time.Millisecond,
-		OnDisconnect:      breaks.record,
-	})
-	require.NoErrorf(t, err, "шина обязана открываться")
-	t.Cleanup(func() { _ = b.Close() })
+	b := newBreakableBus(t, px, prefix, BusOptions{OnDisconnect: breaks.record})
 	stream, err := b.Subscribe(t.Context())
 	require.NoErrorf(t, err, "подписка на шину обязана открываться")
-	next := func(what string) push.Envelope {
-		t.Helper()
-		select {
-		case env, ok := <-stream:
-			require.Truef(t, ok, "поток обязан жить: ждали %s", what)
-			return env
-		case <-time.After(5 * time.Second):
-			t.Fatalf("за пять секунд в потоке не появилась %s", what)
-			return push.Envelope{}
-		}
-	}
 
 	px.Break()
-	assert.Truef(t, next("отметка разрыва").Broken, "первым после разрыва в потоке обязана идти отметка Broken")
+	assert.Truef(t, awaitEnvelope(t, stream, "отметка разрыва").Broken,
+		"первым после разрыва в потоке обязана идти отметка Broken")
 	require.Eventuallyf(t, func() bool { return breaks.count() >= 3 }, 5*time.Second, 5*time.Millisecond,
 		"драйвер обязан пробовать переподключиться")
 	px.Repair()
 
-	env := next("отметка восстановления")
-	assert.Truef(t, env.Resync, "за несколькими попытками одного разрыва — одна отметка Broken, а следом Resync: %+v", env)
+	env := awaitEnvelope(t, stream, "отметка восстановления")
+	assert.Truef(t, env.Resumed,
+		"за несколькими попытками одного разрыва — одна отметка Broken, а следом Resumed: %+v", env)
+	assert.Emptyf(t, env.Missed, "за разрыв никто не публиковал: пачка пуста, %+v", env)
 	assert.Falsef(t, env.Broken, "отметка восстановления — не отметка разрыва: %+v", env)
 }
 
-// Тишина в канале не разрыв: подписка переживает любое число сроков ReadIdle
-// подряд без переподключения. Срок нужен для пинга, который находит
-// исчезнувшую сеть без FIN (см. Bus.receive).
+// Тишина в потоке не разрыв: чтение переживает любое число сроков ReadIdle
+// подряд без переподключения. По каждому сроку процесс ставит якорь — так
+// видно, что сроки прошли, — а связь, не ответившую в срок, считает
+// разорванной (см. Bus.follow).
 func TestBusSurvivesIdlePeriodsWithoutReconnect(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
+	t.Cleanup(func() { dropKeys(t, prefix) })
 	breaks := &busBreaks{}
 
 	b, err := NewBus(BusOptions{
@@ -167,7 +179,9 @@ func TestBusSurvivesIdlePeriodsWithoutReconnect(t *testing.T) {
 
 	// Десяток сроков ожидания подряд: при трактовке тишины как разрыва этого
 	// хватает на десяток переподключений.
-	time.Sleep(200 * time.Millisecond)
+	raw := rawClient(t)
+	require.Eventuallyf(t, func() bool { return anchors(t.Context(), raw, prefix, "host-b-1-b") > 10 }, 5*time.Second,
+		10*time.Millisecond, "по сроку тишины процесс обязан ставить якорь")
 
 	sender, err := NewBus(BusOptions{DSN: dsn, Origin: "host-a-1-a", KeyPrefix: prefix})
 	require.NoErrorf(t, err, "шина издателя обязана открываться")
@@ -177,11 +191,12 @@ func TestBusSurvivesIdlePeriodsWithoutReconnect(t *testing.T) {
 	select {
 	case env, ok := <-stream:
 		require.Truef(t, ok, "поток обязан пережить простой")
-		assert.Equalf(t, "после тишины", env.Message.GetBody(), "после простоя доставка обязана работать")
+		assert.Equalf(t, "после тишины", env.Message.GetBody(),
+			"после простоя доставка обязана работать, а якоря — не доходить до ядра")
 	case <-time.After(5 * time.Second):
 		t.Fatalf("после простоя подписка замолчала")
 	}
-	assert.Zerof(t, breaks.count(), "простой не разрыв: переподключаться из-за тишины в канале нечего")
+	assert.Zerof(t, breaks.count(), "простой не разрыв: переподключаться из-за тишины в потоке нечего")
 }
 
 // Публикация на недоступный сервер Redis отвечает ошибкой: ядро пишет её в

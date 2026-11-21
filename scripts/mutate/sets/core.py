@@ -275,3 +275,24 @@ D = 'internal/backend/redis/'
 # Конверт, который не кодируется, отказывает пачке как неотправляемой: ядро её
 # не повторяет (ADR-0080). Тест — без тега backends: до сети пачка не доходит.
 add('D01-unencodable-batch-retryable', 'backend/redis', [[D+'bus.go', 'return fmt.Errorf("%w: %w", push.ErrUnsendable, err)', 'return fmt.Errorf("кодирование пачки: %w", err)']])
+# Поток шины (ADR-0080): решения читателя — чистые функции bus_stream.go, их
+# тесты без тега backends. Непрерывность доказывает только сама позиция в
+# начале страницы; пачка Resumed — чужие конверты в порядке потока, без якорей
+# и своих, под потолком по числу и по байтам; порог обрезки — часы Redis минус
+# срок хранения.
+add('D02-continuity-ignores-position', 'backend/redis', [[D+'bus_stream.go', 'if len(page) == 0 || page[0].ID != pos.id || digest(page[0].Values) != pos.sum {', 'if len(page) == 0 || digest(page[0].Values) != pos.sum {']], run='TestStream')
+add('D03-own-envelope-replayed', 'backend/redis', [[D+'bus_stream.go', '\tif env.Origin == bl.origin {\n\t\treturn true\n\t}\n', '']], run='TestStream')
+add('D04-replay-count-unbounded', 'backend/redis', [[D+'bus_stream.go', 'return len(bl.envs) <= bl.limit.envelopes && bl.bytes <= bl.limit.bytes', 'return bl.bytes <= bl.limit.bytes']], run='TestStream')
+add('D05-replay-bytes-unbounded', 'backend/redis', [[D+'bus_stream.go', 'return len(bl.envs) <= bl.limit.envelopes && bl.bytes <= bl.limit.bytes', 'return len(bl.envs) <= bl.limit.envelopes']], run='TestStream')
+add('D06-anchor-not-recognised', 'backend/redis', [[D+'bus_stream.go', 'if _, ok := m.Values[fieldAnchor]; ok {', 'if false {']], run='TestStream')
+add('D07-short-page-not-end', 'backend/redis', [[D+'bus_stream.go', 'if len(after) < readCount {', 'if len(after) < 0 {']], run='TestStream')
+add('D08-page-position-stuck', 'backend/redis', [[D+'bus_stream.go', '\t\tpos = positionOf(after[len(after)-1])\n', '']], run='TestStream')
+add('D09-trim-ignores-retention', 'backend/redis', [[D+'bus_stream.go', 'threshold := last - retention.Milliseconds()', 'threshold := last']], run='TestStream')
+# Цикл чтения на подставном источнике (bus_read_test.go): позиция, пропавшая
+# при живой связи, — разрыв, а не чтение дальше; дочитывание идёт со страницы
+# на страницу; порог обрезки — по последнему ответу Redis, а не по наибольшему;
+# непрерывность — по ID и полям записи на позиции.
+add('D10-lost-position-read-on', 'backend/redis', [[D+'bus_read.go', '\t\tif !ok {\n\t\t\treturn pos, fmt.Errorf("%w: позиция %s", errLost, pos.id)\n\t\t}', '\t\tif !ok {\n\t\t\tafter = page\n\t\t\t_ = fmt.Errorf("%w: позиция %s", errLost, pos.id)\n\t\t}']], run='TestStream')
+add('D11-resume-stuck-on-first-page', 'backend/redis', [[D+'bus_resume.go', 'case pageMore:\n\t\t\tpos = next', 'case pageMore:\n\t\t\t_ = next']], run='TestStream')
+add('D12-trim-clock-keeps-maximum', 'backend/redis', [[D+'bus_tail.go', 'b.last.Store(ms)', 'b.last.Store(max(ms, b.last.Load()))']], run='TestStream')
+add('D13-continuity-ignores-content', 'backend/redis', [[D+'bus_stream.go', 'if len(page) == 0 || page[0].ID != pos.id || digest(page[0].Values) != pos.sum {', 'if len(page) == 0 || page[0].ID != pos.id {']], run='TestStream')

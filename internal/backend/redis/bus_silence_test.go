@@ -12,10 +12,10 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Связь, замёрзшая после подписки (TCP жив, ответов нет), обнаруживается
-// пингом: пинг без ответа за OpTimeout даёт отметку Broken, по которой ядро
-// снимает соединения для докачки (см. Bus.receive, ADR-0044). Разрыв доходит и
-// до обратного вызова OnDisconnect.
+// Связь, замёрзшая после подписки (TCP жив, ответов нет), обнаруживается без
+// пинга: блокирующее чтение без ответа дольше ReadIdle и ещё OpTimeout даёт
+// отметку Broken, по которой ядро замораживает знание о других инстансах (см.
+// Bus.wait, ADR-0044). Разрыв доходит и до обратного вызова OnDisconnect.
 func TestBusBreaksSubscriptionThatStopsAnswering(t *testing.T) {
 	px := newProxy(t, requireDSN(t))
 	breaks := &busBreaks{}
@@ -26,18 +26,18 @@ func TestBusBreaksSubscriptionThatStopsAnswering(t *testing.T) {
 	px.Freeze()
 
 	env := awaitEnvelope(t, stream, "отметка разрыва замёрзшей подписки")
-	assert.Truef(t, env.Broken, "подписка, не ответившая на пинг, обязана дать отметку разрыва: %+v", env)
+	assert.Truef(t, env.Broken, "чтение, не дождавшееся ответа, обязано дать отметку разрыва: %+v", env)
 	require.Eventuallyf(t, func() bool { return breaks.count() >= 1 }, 5*time.Second, 5*time.Millisecond,
 		"разрыв замёрзшей подписки обязан дойти до метрики разрывов шины")
 }
 
-// Подтверждение подписки ждётся не дольше срока операции шины: соединение
-// установлено, а ответа на SUBSCRIBE нет. Subscribe возвращается, и в потоке
-// стоит отметка Broken (см. Bus.open).
+// Ответ на якорь подписки ждётся не дольше срока операции шины: соединение
+// установлено, а ответа на запись якоря нет. Subscribe возвращается, и в
+// потоке стоит отметка Broken (см. Bus.Subscribe).
 func TestBusSubscribeDoesNotWaitForConfirmationForever(t *testing.T) {
 	px := newProxy(t, requireDSN(t))
 	b := newSilenceBus(t, px, &busBreaks{})
-	px.freezeOnSubscribe.Store(true)
+	px.freezeOnAnchor.Store(true)
 
 	opened := make(chan (<-chan push.Envelope), 1)
 	go func() {
@@ -59,10 +59,12 @@ func TestBusSubscribeDoesNotWaitForConfirmationForever(t *testing.T) {
 // и операции (OpTimeout).
 func newSilenceBus(t *testing.T, px *proxy, breaks *busBreaks) *Bus {
 	t.Helper()
+	prefix := testPrefix(t)
+	t.Cleanup(func() { dropKeys(t, prefix) })
 	b, err := NewBus(BusOptions{
 		DSN:               px.dsn(),
 		Origin:            "host-b-1-b",
-		KeyPrefix:         testPrefix(t),
+		KeyPrefix:         prefix,
 		OpTimeout:         100 * time.Millisecond,
 		ReadIdle:          50 * time.Millisecond,
 		ReconnectDelay:    10 * time.Millisecond,
@@ -90,8 +92,8 @@ func awaitEnvelope(t *testing.T, stream <-chan push.Envelope, what string) push.
 
 // Подписка на сервер Redis, который принимает TCP, но не отвечает, целиком
 // укладывается в срок операции шины, с подключением и рукопожатием (см.
-// Bus.open): Subscribe возвращается за две секунды, а в потоке стоит отметка
-// Broken.
+// Bus.anchor): Subscribe возвращается за две секунды, а в потоке стоит
+// отметка Broken.
 func TestBusSubscribeToFrozenRedisReturnsWithinOpTimeout(t *testing.T) {
 	px := newProxy(t, requireDSN(t))
 	b := newSilenceBus(t, px, &busBreaks{})

@@ -50,7 +50,7 @@
 **Применимо в проекте**
 - У каждой долгоживущей горутины — владелец, способ остановки и ожидание. Горячие: `push/line.go`
   (`drive`), `push/courier.go` (`carry`), сборщик `push/catchup.go`, читатель и писатель WebSocket
-  (`transport/handler_ws.go`, `ws_writer.go`), подписка шины (`redis/bus.go`, `memory/bus.go`),
+  (`transport/handler_ws.go`, `ws_writer.go`), подписка шины (`redis/bus_read.go`, `memory/bus.go`),
   `app/serve.go`, `app/shutdown.go`. Блокирующая отправка в них — в `select` с `ctx.Done()`.
 - Ни одной горутины на сообщение или получателя: их число растёт только с соединениями (под
   лимитами) и арендаторами.

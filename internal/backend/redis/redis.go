@@ -16,11 +16,10 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// defaultKeyPrefix — общее пространство имён ключей и каналов pub/sub. Номер
-// базы из DSN изолирует ключи, но не публикации: SUBSCRIBE и PUBLISH в Redis
-// не привязаны к базе. Развести установки на одном сервере Redis мог бы
-// только префикс, но KeyPrefix драйверам никто не задаёт, и канал шины у
-// любой установки — bspush:bus.
+// defaultKeyPrefix — общее пространство имён ключей, с потоком шины
+// bspush:{bus} (ADR-0080). KeyPrefix драйверам никто не задаёт, поэтому
+// установки на одном сервере Redis разводит номер базы из DSN: поток шины —
+// тоже ключ.
 const defaultKeyPrefix = "bspush"
 
 const (

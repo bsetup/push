@@ -47,11 +47,12 @@ const (
 func TestClusterDeliversBetweenProcesses(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
+	t.Cleanup(func() { dropKeys(t, prefix) })
 
 	a := newNode(t, BusOptions{DSN: dsn, Origin: "host-a-84213-9f2c7a1b", KeyPrefix: prefix}, nil)
 	b := newNode(t, BusOptions{DSN: dsn, Origin: "host-b-11111-0badc0de", KeyPrefix: prefix}, nil)
 	connA, connB := a.subscribe(t), b.subscribe(t)
-	waitSubscribed(t, prefix, 2)
+	waitSubscribed(t, prefix, a.origin, b.origin)
 
 	a.publish(t, "кластерное сообщение")
 
@@ -63,22 +64,24 @@ func TestClusterDeliversBetweenProcesses(t *testing.T) {
 	requireNoDelivery(t, connB, "сообщение доставлено дважды")
 }
 
-// Обрыв связи с Redis не отменяет локальную доставку: подписчик того же
-// процесса получает сообщение, а доставка между процессами возобновляется
-// переподключением с растущей до потолка паузой (docs/architecture.md §9).
-// После восстановления подписки соединения процесса A снимаются с причиной
-// ReasonResync: pub/sub пропущенного не хранит (ADR-0044). Соединения B, чья
-// подписка не прерывалась, остаются: конверт «во время обрыва» отправитель A
-// повторяет, пока Redis его не примет, и B получает его после восстановления
-// живьём, без разрыва номеров, а следом — следующий конверт A (ADR-0080).
+// Обрыв связи процесса A с Redis не отменяет его локальную доставку, а
+// подписка возобновляется переподключением с растущей до потолка паузой
+// (docs/architecture.md §9). Сценарий исходного дефекта шины без хранения
+// (ADR-0080): A в разрыве, сосед B публикует m1, A публикует L. Поток шины
+// хранит m1, и после восстановления A дочитывает его отметкой Resumed: m1
+// приходит подписчику A живьём, после L, а соединение A остаётся — снимать его
+// ради докачки незачем. Конверт L отправитель A повторяет, пока Redis его не
+// примет, и B получает его после восстановления живьём; соединения B
+// остаются.
 func TestClusterSurvivesRedisOutage(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
+	t.Cleanup(func() { dropKeys(t, prefix) })
 	px := newProxy(t, dsn)
 	breaks := &breakLog{}
 
-	// Реестр процессов у узлов общий, как в бою: процесс A снимает соединения
-	// после разрыва, только если видит в нём другой процесс (ADR-0044).
+	// Реестр процессов у узлов общий, как в бою: на Resync процесс A снял бы
+	// соединения, потому что видит в нём B (ADR-0044).
 	registry := memory.NewPresence(memory.PresenceOptions{})
 	a := newNode(t, BusOptions{
 		DSN:               px.dsn(),
@@ -90,18 +93,22 @@ func TestClusterSurvivesRedisOutage(t *testing.T) {
 	}, registry)
 	b := newNode(t, BusOptions{DSN: dsn, Origin: "host-b-11111-0badc0de", KeyPrefix: prefix}, registry)
 	connA, connB := a.subscribe(t), b.subscribe(t)
-	waitSubscribed(t, prefix, 2)
+	waitSubscribed(t, prefix, a.origin, b.origin)
 
 	a.publish(t, "до обрыва")
 	require.Equalf(t, "до обрыва", body(t, connB), "до обрыва межинстансная доставка обязана работать")
 	require.Equalf(t, "до обрыва", body(t, connA), "до обрыва локальная доставка обязана работать")
 
 	px.Break()
+	require.Eventuallyf(t, func() bool { return len(breaks.snapshot()) >= 1 }, clusterArrival, 10*time.Millisecond,
+		"обрыв связи обязан доходить до подписки процесса A")
 
-	a.publish(t, "во время обрыва")
-	assert.Equalf(t, "во время обрыва", body(t, connA),
+	b.publish(t, "m1")
+	assert.Equalf(t, "m1", body(t, connB), "локальная доставка B не зависит от шины")
+	a.publish(t, "L")
+	assert.Equalf(t, "L", body(t, connA),
 		"локальная доставка обязана продолжаться при недоступной шине (docs/architecture.md §9)")
-	requireNoDelivery(t, connB, "шина в обрыве: межинстансной доставки быть не может")
+	requireNoDelivery(t, connA, "подписка A в разрыве: конверт B прийти не может")
 
 	// Пять попыток: потолок паузы виден с четвёртой. Паузы 20, 40, 80 мс, а
 	// дальше 80 вместо 160.
@@ -117,22 +124,27 @@ func TestClusterSurvivesRedisOutage(t *testing.T) {
 
 	px.Repair()
 
+	missed := awaitOut(connA, clusterArrival)
+	require.NotNilf(t, missed, "m1, опубликованное B за разрыв, обязано дойти до подписчика A после "+
+		"восстановления (ADR-0080): соединение A — %v", connA.Reason())
+	connA.Release(missed)
+	assert.Equalf(t, "m1", missed.Message.GetBody(), "A дочитывает за разрыв конверт B")
+	assert.Equalf(t, hub.ReasonActive, connA.Reason(),
+		"непрерывность потока доказана: соединение A остаётся, докачка не нужна")
+
 	retried := awaitOut(connB, clusterArrival+retryCeiling)
-	require.NotNilf(t, retried, "конверт, отказавший у отправителя A за обрыв, обязан дойти до B повтором "+
+	require.NotNilf(t, retried, "конверт L, отказавший у отправителя A за обрыв, обязан дойти до B повтором "+
 		"после восстановления (ADR-0080): ждали %s", clusterArrival+retryCeiling)
 	connB.Release(retried)
-	assert.Equalf(t, "во время обрыва", retried.Message.GetBody(), "до B доходит конверт, отказавший за обрыв")
+	assert.Equalf(t, "L", retried.Message.GetBody(), "до B доходит конверт, отказавший за обрыв")
 	a.publish(t, "после починки")
 	assert.Equalf(t, "после починки", body(t, connB), "следующий конверт A обязан дойти до B следом")
-	requireNoDelivery(t, connB, "конверт «во время обрыва» доходит до B один раз")
+	assert.Equalf(t, "после починки", body(t, connA), "локальная доставка A после починки")
+	requireNoDelivery(t, connB, "конверт L доходит до B один раз")
+	requireNoDelivery(t, connA, "m1 доходит до A один раз")
 	assert.Equalf(t, hub.ReasonActive, connB.Reason(),
-		"у B разрыва номеров нет: отправитель A ничего не потерял, и соединения B остаются")
-
-	// Конверты, опубликованные за разрыв, процессу A не пришли, и клиенты
-	// докачивают пропущенное по курсору.
-	require.Eventuallyf(t, func() bool { return connA.Reason() == hub.ReasonResync }, 10*time.Second, 10*time.Millisecond,
-		"после восстановления подписки локальное соединение процесса A обязано быть снято причиной ReasonResync, сейчас %v",
-		connA.Reason())
+		"у B разрыва нет: отправитель A ничего не потерял, и соединения B остаются")
+	assert.Equalf(t, hub.ReasonActive, connA.Reason(), "соединение A живо и после починки")
 }
 
 // node — процесс кластера в пределах теста: своё ядро, свой реестр соединений
@@ -141,6 +153,7 @@ func TestClusterSurvivesRedisOutage(t *testing.T) {
 type node struct {
 	core   *push.Core
 	tenant *tenant.Tenant
+	origin string
 }
 
 func newNode(t *testing.T, o BusOptions, presence *memory.Presence) *node {
@@ -190,7 +203,7 @@ func newNode(t *testing.T, o BusOptions, presence *memory.Presence) *node {
 	tn, err := reg.Resolve(t.Context(), tenant.Selector{})
 	require.NoErrorf(t, err, "единственный арендатор обязан резолвиться")
 
-	return &node{core: core, tenant: tn}
+	return &node{core: core, tenant: tn, origin: o.Origin}
 }
 
 // subscribe подписывает соединение на общий канал теста.
@@ -232,18 +245,17 @@ func (n *node) publish(t *testing.T, body string) {
 	require.NoErrorf(t, err, "публикация обязана проходить")
 }
 
-// waitSubscribed ждёт, пока на канал шины встанут все процессы теста. Подписку
-// открывает Consume в своей горутине, а публикация раньше неё теряется: у
-// pub/sub нет хранения.
-func waitSubscribed(t *testing.T, prefix string, want int64) {
+// waitSubscribed ждёт, пока в потоке шины встанут якоря всех процессов
+// теста. Подписку открывает Consume в своей горутине, а конверт, записанный в
+// поток раньше якоря процесса, ему не придёт: история до якоря не
+// повторяется (Bus.Subscribe).
+func waitSubscribed(t *testing.T, prefix string, origins ...string) {
 	t.Helper()
-	c := rawClient(t)
-	name := busChannel(prefix)
-	require.Eventuallyf(t, func() bool {
-		counts, err := c.PubSubNumSub(t.Context(), name).Result()
-		return err == nil && counts[name] == want
-	}, clusterArrival, 10*time.Millisecond,
-		"на канал шины %q обязаны встать %d процесса", name, want)
+	raw := rawClient(t)
+	for _, origin := range origins {
+		require.Eventuallyf(t, func() bool { return anchors(t.Context(), raw, prefix, origin) > 0 }, clusterArrival,
+			10*time.Millisecond, "в потоке шины обязан встать якорь процесса %q", origin)
+	}
 }
 
 // body дожидается сообщения соединения и отдаёт его тело.

@@ -118,6 +118,12 @@ test/load: ## нагрузка WebSocket (NFR-23) и медленные клие
 bench/linux: ## Linux-замеры в контейнерах: 10 000 WS и LP, рассылка, медленные клиенты, волна докачки, доставка sqlite/redis (нужен Docker)
 	bash test/bench/linux.sh
 
+# Задержка межинстансной шины: два инстанса cluster на общем Redis и харнесс
+# test/stress/buslag в контейнерах одной сети (docs/deployment.md §1.3).
+.PHONY: bench/buslag
+bench/buslag: ## задержка шины в контейнерах: два инстанса cluster на Redis, test/stress/buslag; BSPUSH_BUSLAG_RUNS (нужен Docker)
+	bash test/bench/buslag.sh
+
 .PHONY: vet
 vet: ## go vet
 	go vet ./...

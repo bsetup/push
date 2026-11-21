@@ -32,7 +32,7 @@ func requireDSN(t *testing.T) string {
 	return dsn
 }
 
-// testPrefix — префикс ключей и имени канала шины, свой у каждого теста: один
+// testPrefix — префикс ключей и потока шины, свой у каждого теста: один
 // Redis обслуживает весь прогон, и соседний тест не должен видеть чужих меток.
 // Оба вызова фабрики внутри одного теста получают один префикс — на этом
 // держится контракт Bus, где две шины обязаны быть одного транспорта.
@@ -41,8 +41,8 @@ func testPrefix(t *testing.T) string {
 	return "bspush-test:" + t.Name()
 }
 
-// rawClient — клиент теста в обход драйвера: им кладут мусор в канал шины и
-// подчищают ключи после прогона.
+// rawClient — клиент теста в обход драйвера: им кладут мусор в поток шины,
+// смотрят его записи и подчищают ключи после прогона.
 func rawClient(t *testing.T) *goredis.Client {
 	t.Helper()
 	opt, err := goredis.ParseURL(requireDSN(t))
@@ -92,15 +92,48 @@ func (b *logBuffer) Write(p []byte) (int, error) {
 }
 
 // has отвечает, была ли запись с таким сообщением.
-func (b *logBuffer) has(msg string) bool {
+func (b *logBuffer) has(msg string) bool { return b.count(msg) > 0 }
+
+// record — первая запись с таким сообщением; nil — такой не было.
+func (b *logBuffer) record(msg string) map[string]any {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, rec := range b.records {
 		if rec["msg"] == msg {
-			return true
+			return rec
 		}
 	}
-	return false
+	return nil
+}
+
+// count — сколько было записей с таким сообщением.
+func (b *logBuffer) count(msg string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := 0
+	for _, rec := range b.records {
+		if rec["msg"] == msg {
+			n++
+		}
+	}
+	return n
+}
+
+// anchors — сколько якорей процесса origin сейчас в потоке шины теста; -1 —
+// поток не прочитан. Без require: зовётся из условий require.Eventually, а те
+// идут в своей горутине.
+func anchors(ctx context.Context, c *goredis.Client, prefix, origin string) int {
+	entries, err := c.XRange(ctx, busStream(prefix), "-", "+").Result()
+	if err != nil {
+		return -1
+	}
+	n := 0
+	for _, e := range entries {
+		if e.Values[fieldAnchor] == origin {
+			n++
+		}
+	}
+	return n
 }
 
 // Ping драйверов спрашивает сервер Redis: ответ без спроса был бы зелёным и

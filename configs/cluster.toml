@@ -102,9 +102,8 @@ publish_auth = "network"
 driver = "postgres"
 dsn = "postgres://bsetup:secret@pg.internal:5432/bsetup_push?sslmode=require"
 
-# Номер базы шину не изолирует: PUBLISH и SUBSCRIBE в Redis к базе не привязаны.
-# Инстансы одной установки обязаны смотреть на один Redis: кластер связывает
-# общий канал "bspush:bus".
+# Шина — поток "bspush:{bus}" в базе из адреса. Инстансы одной установки
+# обязаны смотреть на один Redis и одну базу: кластер связывает общий поток.
 [bus]
 driver = "redis"
 dsn = "redis://redis.internal:6379/0"

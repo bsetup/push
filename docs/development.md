@@ -134,6 +134,7 @@ Makefile через `awk`).
 | `make test/quickstart` | `bash test/quickstart/run.sh` — быстрый старт `README.md` исполняется так, как написан: блоки bash раздела склеиваются в один сценарий, `serve` уходит в фон до `/healthz`, проверяются `config`, доставка подписчику и `inspect`; нужны свободные порты 8080, 9010, 9090 (job `audit`, §11) |
 | `make test/compose` | `bash test/compose/run.sh` — compose из `deployment.md` §3: `docker compose config`, сборка, `up`, `/healthz`, публикация и доставка подписчику (нужен Docker), §11 |
 | `make test/nginx` | `bash test/nginx/run.sh` — nginx из `deployment.md` §5 и конфиг роли bitrix-env перед сервером в контейнере: `nginx -t`, граница доверия, клиенты (нужен Docker), §11 |
+| `make bench/buslag` | `bash test/bench/buslag.sh` — задержка межинстансной шины в контейнерах одной сети: два инстанса `cluster` (бинарь рабочего дерева или `BSPUSH_BENCH_BINARY`) на общем Redis 7 и харнесс `test/stress/buslag`; каждый прогон — на свежих процессах и пустом Redis; `BSPUSH_BUSLAG_RUNS` — прогоны вида «издатели`x`сообщения»; контейнеры, их тома и сеть удаляет сама цель (нужен Docker) |
 | `make bench/linux` | `bash test/bench/linux.sh` — Linux-замеры в контейнерах одной сети: сервер (бинарь рабочего дерева или `BSPUSH_BENCH_BINARY`) и нагрузка `test/bench/conns` — 10 000 простаивающих WebSocket и long-polling (RSS, куча, стеки по метрикам самого сервера), рассылка 10 000 подписчикам одного канала, 1000 медленных клиентов, волна 10 000 переподключений с докачкой (читающих и молчащих), доставка `test/bench/publish -c 50` на sqlite и redis (медиана пяти) и `make test/load`; `BSPUSH_BENCH_SCALE` — ряд линейности WebSocket (нужен Docker) |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint config verify`, затем `golangci-lint run ./...` через `go run`, конфиг `.golangci.yml`; нужна сеть: `config verify` при каждом запуске скачивает схему конфига с `golangci-lint.run` (локальной схемы v2.5 в модуле инструмента нет) |
@@ -251,6 +252,7 @@ test/                        харнессы и стенды — не тест�
   bench/publish               нагрузка POST /pub/ (тег harness)
   bench/conns, bench/linux.sh память соединений, рассылка, медленные клиенты, волна докачки на живом
                                процессе по его метрикам; Linux-замеры в контейнерах (make bench/linux)
+  bench/buslag.sh             задержка шины двух инстансов cluster в контейнерах (make bench/buslag)
   acceptance/                 жизненный цикл .deb под systemd (deb-lifecycle.sh,
                                systemd.Dockerfile), lintian (lintian.sh, lintian.Dockerfile),
                                проверка образа (image.sh), сценарии отказа хранилища (e2e.sh),
@@ -681,9 +683,13 @@ Node (`URLSearchParams`, `parseInt`, что разборщик HTTP приним
   файлу SQLite;
 - апгрейд, отказ рукопожатия и TLS проверяются на живом слушателе: `httptest.NewRecorder` не
   реализует `Hijack` и TLS не терминирует;
-- в кластерных тестах перед публикацией ждут `PUBSUB NUMSUB`, а не время: `Core.Consume`
-  подписывается в своей горутине, и pub/sub без хранения молча теряет публикацию, ушедшую раньше
-  подписки соседа.
+- в кластерных тестах перед публикацией ждут якоря подписки соседей в потоке шины, а не время:
+  `Core.Consume` подписывается в своей горутине, а запись, ушедшая в поток раньше якоря соседа, ему
+  не придёт — подписка начинается с якоря;
+- разрыв связи с Redis в тестах драйвера даёт посредник `proxy_test.go`; часть контракта шины,
+  которой нужен разрыв, — `bustest.RunBreaks`, необязательная для фабрики, у которой разрыва нет;
+- `FLUSHDB` в тестах драйвера не зовут: соседние пакеты идут параллельно на том же сервере, и
+  стёрлись бы их ключи; поток стирают `DEL` своего ключа.
 
 **Живые сервисы и стенды:**
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
@@ -19,16 +20,33 @@ const (
 	defaultReconnectDelay    = 500 * time.Millisecond
 	defaultReconnectMaxDelay = 30 * time.Second
 
-	// defaultReadIdle — сколько ждать сообщения, прежде чем проверить связь
-	// пингом. Тишина в канале pub/sub — норма, а не признак беды, поэтому
-	// отличить живую подписку от исчезнувшей сети без FIN может только пинг:
-	// иначе разрыв обнаружился бы по таймаутам TCP, то есть через минуты.
+	// defaultReadIdle — сколько ждать новой записи потока одним блокирующим
+	// чтением. Тишина в потоке — норма, а не признак беды: по её сроку процесс
+	// ставит якорь (bus_stream.go), и позиция читателя остаётся свежей, сколько
+	// бы ни длился простой. Ответа на чтение дольше срока и запаса — меньшего
+	// из op_timeout и 10 с (tail.wait) — процесс не ждёт: так замечается
+	// исчезнувшая сеть без FIN, которую иначе нашли бы таймауты TCP, то есть
+	// через минуты.
 	defaultReadIdle = 30 * time.Second
+
+	// defaultRetention — срок хранения записей потока: записи старше обрезает
+	// следующая запись процесса (ADR-0080). Разрыв дольше срока дочитать уже
+	// нельзя — после него Resync.
+	defaultRetention = 5 * time.Minute
+
+	// defaultReplayEnvelopes и defaultReplayBytes — потолок пачки Resumed, как
+	// у очереди отправителя в шину (ADR-0080, решение (е)): пачка больше —
+	// Resync, а не память без предела.
+	defaultReplayEnvelopes = 10000
+	defaultReplayBytes     = 64 << 20
+
+	// readCount — записей за одно чтение потока: большие пачки дочитываются
+	// страницами, и ответ Redis на одно чтение ограничен.
+	readCount = 100
 
 	// streamBuffer — запас потока конвертов. Приёмник в ядре разбирает поток
 	// быстро (hub.Broadcast не ждёт сокетов), но запас позволяет пережить
-	// всплеск, не задерживая чтение из сокета Redis: подписчик, не успевающий
-	// читать, отключается самим Redis по client-output-buffer-limit.
+	// всплеск, не задерживая чтение потока Redis.
 	streamBuffer = 256
 )
 
@@ -40,11 +58,12 @@ type BusOptions struct {
 	// собственные публикации, вернувшиеся с шины (FR-38).
 	Origin string
 
-	// KeyPrefix — пространство имён канала pub/sub.
+	// KeyPrefix — пространство имён ключа потока шины.
 	KeyPrefix string
 
-	// OpTimeout — bus.op_timeout, срок одной публикации; MaxOpenConns —
-	// bus.max_open_conns, размер пула соединений публикации. Ноль — умолчание.
+	// OpTimeout — bus.op_timeout, срок одной публикации, якоря и страницы
+	// чтения; MaxOpenConns — bus.max_open_conns, размер пула соединений
+	// публикации (у чтения своё соединение сверх него). Ноль — умолчание.
 	OpTimeout    time.Duration
 	MaxOpenConns int
 
@@ -54,8 +73,17 @@ type BusOptions struct {
 	ReconnectDelay    time.Duration
 	ReconnectMaxDelay time.Duration
 
-	// ReadIdle — срок тишины, после которого связь проверяется пингом.
+	// ReadIdle — срок одного блокирующего чтения потока; по нему процесс
+	// ставит якорь.
 	ReadIdle time.Duration
+
+	// Retention — срок хранения записей потока; ноль — умолчание.
+	Retention time.Duration
+
+	// ReplayEnvelopes и ReplayBytes — потолок пачки пропущенного за разрыв;
+	// ноль — умолчание.
+	ReplayEnvelopes int
+	ReplayBytes     int
 
 	// OnDisconnect — шов для метрики разрыва шины (NFR-16,
 	// bsetup_push_bus_disconnect_total): через него внешний код видит и число
@@ -66,17 +94,26 @@ type BusOptions struct {
 	Logger *slog.Logger
 }
 
-// Bus — межинстансная доставка через Redis pub/sub (FR-37). Локальную доставку
-// шина не выполняет: своим соединениям сообщение уже разослал hub.
+// Bus — межинстансная доставка через поток Redis (FR-37, ADR-0080): один
+// поток на установку, публикация — запись в него, приём — чтение от своей
+// позиции. Локальную доставку шина не выполняет: своим соединениям сообщение
+// уже разослал hub.
 type Bus struct {
-	client  *goredis.Client
-	pool    pool
-	channel string
-	origin  string
+	client *goredis.Client
+	dsn    string
+	pool   pool
+	stream string
+	origin string
 
-	delay    time.Duration
-	maxDelay time.Duration
-	readIdle time.Duration
+	retention time.Duration
+	replay    replayLimit
+	delay     time.Duration
+	maxDelay  time.Duration
+	readIdle  time.Duration
+
+	// last — миллисекунды ID последней записи, которую процесс добавил в
+	// поток: часы Redis для порога обрезки (trimBelow). Ноль — ещё не писал.
+	last atomic.Int64
 
 	onDisconnect func(attempt int, delay time.Duration, err error)
 	log          *slog.Logger
@@ -91,9 +128,12 @@ func NewBus(o BusOptions) (*Bus, error) {
 
 	b := &Bus{
 		client:       client,
+		dsn:          o.DSN,
 		pool:         pl,
-		channel:      busChannel(prefixOr(o.KeyPrefix)),
+		stream:       busStream(prefixOr(o.KeyPrefix)),
 		origin:       o.Origin,
+		retention:    o.Retention,
+		replay:       replayLimit{o.ReplayEnvelopes, o.ReplayBytes},
 		delay:        o.ReconnectDelay,
 		maxDelay:     o.ReconnectMaxDelay,
 		readIdle:     o.ReadIdle,
@@ -101,7 +141,8 @@ func NewBus(o BusOptions) (*Bus, error) {
 		log:          o.Logger,
 	}
 	// Нулевое значение означает «не задано»: пауза в ноль превратила бы
-	// переподключение в busy-loop, а нулевой срок тишины — в непрерывный пинг.
+	// переподключение в busy-loop, нулевой срок чтения — в непрерывные якоря,
+	// а нулевой срок хранения обрезал бы поток раньше, чем его прочтут.
 	if b.delay <= 0 {
 		b.delay = defaultReconnectDelay
 	}
@@ -111,22 +152,33 @@ func NewBus(o BusOptions) (*Bus, error) {
 	if b.readIdle <= 0 {
 		b.readIdle = defaultReadIdle
 	}
+	if b.retention <= 0 {
+		b.retention = defaultRetention
+	}
+	if b.replay.envelopes <= 0 {
+		b.replay.envelopes = defaultReplayEnvelopes
+	}
+	if b.replay.bytes <= 0 {
+		b.replay.bytes = defaultReplayBytes
+	}
 	if b.log == nil {
 		b.log = slog.Default()
 	}
 	return b, nil
 }
 
-// busChannel — имя канала pub/sub. Номер базы из DSN канал не разделяет:
-// PUBLISH и SUBSCRIBE к базе не привязаны (см. defaultKeyPrefix).
-func busChannel(prefix string) string { return prefix + ":bus" }
+// busStream — ключ потока шины. Хеш-тег {bus} кладёт его в один слот Redis
+// Cluster. Поток — ключ, поэтому номер базы из DSN разделяет шину, как и
+// прочие ключи (см. defaultKeyPrefix).
+func busStream(prefix string) string { return prefix + ":{bus}" }
 
-// Close закрывает клиента. Горутину приёма останавливает контекст Subscribe, а
-// не закрытие: порядок остановки процесса задаёт internal/app.
+// Close закрывает клиента публикации. Горутину чтения и её клиента
+// останавливает контекст Subscribe, а не закрытие: порядок остановки процесса
+// задаёт internal/app.
 func (b *Bus) Close() error { return b.client.Close() }
 
 // Ping отвечает на вопрос /readyz о доступности порта. Спрашивается то же
-// соединение, которым идёт публикация, а не подписка: у неё своё, и её разрыв
+// соединение, которым идёт публикация, а не чтение: у него своё, и его разрыв
 // виден счётчиком bsetup_push_bus_disconnect_total.
 func (b *Bus) Ping(ctx context.Context) error {
 	ctx, cancel := b.pool.op(ctx)
@@ -135,12 +187,13 @@ func (b *Bus) Ping(ctx context.Context) error {
 }
 
 // Publish отправляет конверты остальным инстансам одной операцией, не дольше
-// bus.op_timeout (ADR-0053). Пачка уходит конвейером go-redis: команды PUBLISH
-// пишутся одним соединением подряд, Redis исполняет их в порядке прихода, и
-// подписчики получают конверты в порядке аргументов. Круг до сервера один на
-// пачку, а не на конверт. Конверт, который не кодируется, отказывает всей
-// пачке до отправки: на проводе её не будет, а отказ несёт push.ErrUnsendable —
-// повтор его не исправит, и ядро пачку не повторяет (ADR-0080).
+// bus.op_timeout (ADR-0053): по записи XADD на конверт, конвейером go-redis.
+// Команды пишутся одним соединением подряд, Redis исполняет их в порядке
+// прихода, и записи встают в поток в порядке аргументов. Круг до сервера один
+// на пачку, а не на конверт. Каждая запись обрезает поток по сроку хранения
+// (trimBelow). Конверт, который не кодируется, отказывает всей пачке до
+// отправки: на проводе её не будет, а отказ несёт push.ErrUnsendable — повтор
+// его не исправит, и ядро пачку не повторяет (ADR-0080).
 func (b *Bus) Publish(ctx context.Context, envs ...push.Envelope) error {
 	raws := make([][]byte, 0, len(envs))
 	for _, env := range envs {
@@ -150,40 +203,59 @@ func (b *Bus) Publish(ctx context.Context, envs ...push.Envelope) error {
 		}
 		raws = append(raws, raw)
 	}
-	ctx, cancel := b.pool.op(ctx)
-	defer cancel()
-	switch len(raws) {
-	case 0:
-		return nil
-	case 1:
-		if err := b.client.Publish(ctx, b.channel, raws[0]).Err(); err != nil {
-			return fmt.Errorf("публикация конверта на шину: %w", err)
-		}
+	if len(raws) == 0 {
 		return nil
 	}
-	_, err := b.client.Pipelined(ctx, func(p goredis.Pipeliner) error {
+	ctx, cancel := b.pool.op(ctx)
+	defer cancel()
+	below := trimBelow(b.last.Load(), b.retention)
+	cmds, err := b.client.Pipelined(ctx, func(p goredis.Pipeliner) error {
 		for _, raw := range raws {
-			p.Publish(ctx, b.channel, raw)
+			p.XAdd(ctx, b.entry(below, fieldEnvelope, raw))
 		}
 		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("публикация %d конвертов на шину: %w", len(raws), err)
 	}
+	if last, ok := cmds[len(cmds)-1].(*goredis.StringCmd); ok {
+		b.advance(last.Val())
+	}
 	return nil
 }
 
 // Subscribe открывает поток конвертов, опубликованных другими инстансами.
-// Первая попытка подписки — синхронная: публикация, отправленная сразу за
-// Subscribe, иначе потерялась бы, потому что у pub/sub нет хранения. Неудача
-// первой попытки подписку не отменяет — поток остаётся живым, а цикл приёма
-// переподключается сам (docs/architecture.md §9).
+// Чтение идёт своим клиентом на одно соединение: блокирующее чтение go-redis
+// отмены контекста не слышит, и остановить его можно, только закрыв клиента.
+//
+// Подписка — якорь процесса в потоке: его ID становится позицией, и
+// публикация, отправленная сразу за Subscribe, встанет в поток после неё.
+// История до якоря не повторяется. Якорь ставится синхронно, в сроке операции
+// шины; неудача подписку не отменяет — поток остаётся живым, а цикл приёма
+// переподключается сам (docs/architecture.md §9) и, позиции не имея, ставит
+// Resync.
 func (b *Bus) Subscribe(ctx context.Context) (<-chan push.Envelope, error) {
+	reader, err := newClient(b.dsn, newPool(b.pool.opTimeout, 1))
+	if err != nil {
+		return nil, err
+	}
+	src := &tail{b: b, c: reader}
 	stream := make(chan push.Envelope, streamBuffer)
-	ps, err := b.open(ctx)
+	pos, err := src.anchor(ctx)
 	if err != nil {
 		b.log.Error("подписка на шину не установлена", slog.Any("error", err))
 	}
-	go b.run(ctx, ps, err, stream)
+	go func() {
+		// Клиента чтения закрывает отмена контекста: блокирующее чтение
+		// иначе дождалось бы своего срока, и остановка процесса ждала бы его
+		// вместе с ним.
+		stop := context.AfterFunc(ctx, func() { _ = reader.Close() })
+		defer func() {
+			if stop() {
+				_ = reader.Close()
+			}
+		}()
+		b.run(ctx, src, pos, err, stream)
+	}()
 	return stream, nil
 }
