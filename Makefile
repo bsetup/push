@@ -94,6 +94,13 @@ test/cover: ## тесты + HTML-отчёт покрытия
 test/backends: ## тесты против живых redis/mysql/postgres (нужны DSN в окружении)
 	go test -race -count=1 -tags backends ./...
 
+# Драйвер redis на Redis Sentinel (ADR-0081): стенд compose — мастер, реплика,
+# три Sentinel — и тесты драйвера в контейнере его сети: контрактные наборы и
+# переключение мастера, BSPUSH_REDIS_HA_FAILOVERS раз подряд (умолчание 3).
+.PHONY: test/redis-ha
+test/redis-ha: ## драйвер redis на Sentinel: контрактные наборы и SENTINEL FAILOVER на стенде compose (нужен Docker)
+	bash test/redis-ha/run.sh
+
 .PHONY: test/nginx
 test/nginx: ## nginx из docs/deployment.md §5 и шаблонов bitrix-env перед сервером: nginx -t, граница доверия, клиенты (нужен Docker)
 	bash test/nginx/run.sh

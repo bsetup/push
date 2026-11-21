@@ -57,25 +57,48 @@ func (p pool) op(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, p.opTimeout)
 }
 
-// newClient открывает клиента по строке подключения. Соединение не
-// проверяется: недоступный Redis — деградация, а не неработоспособная
-// конфигурация (docs/architecture.md §9), и старт процесса из-за него не
-// падает. Адрес, который не разбирается, — отказ сразу.
-//
-// Размер пула задаёт max_open_conns, а не pool_size из адреса: у ключа
-// конфигурации всегда есть значение, и второе место для одной настройки
-// разъезжалось бы с первым. Сроки чтения и записи из адреса (read_timeout,
-// write_timeout) остаются в силе; без них срок чтения — не короче op_timeout
-// (умолчание go-redis — defaultReadTimeout), а записи go-redis берёт равным
-// ему. Срок всей операции, с повторами, ограничивает контекст.
-func newClient(dsn string, p pool) (*goredis.Client, error) {
+// newClient открывает клиента по строке подключения: одного узла или мастера
+// за Sentinel (redis_sentinel.go, ADR-0081). Соединение не проверяется:
+// недоступный Redis — деградация, а не неработоспособная конфигурация
+// (docs/architecture.md §9), и старт процесса из-за него не падает. Адрес,
+// который не разбирается, — отказ сразу. check — проверка политики
+// вытеснения на каждом новом соединении (policy.go); nil — политика
+// владельцу клиента безразлична.
+func newClient(dsn string, p pool, check *policyCheck) (*goredis.Client, error) {
 	useProcessLog()
+	if config.RedisSentinel(dsn) {
+		opt, err := failoverOptions(dsn)
+		if err != nil {
+			return nil, err
+		}
+		p.tune(&opt.PoolSize, &opt.MaxActiveConns, &opt.PipelinePoolSize, &opt.ReadTimeout, &opt.ContextTimeoutEnabled)
+		if check != nil {
+			opt.OnConnect = check.onConnect
+		}
+		return goredis.NewFailoverClient(opt), nil
+	}
+	opt, err := nodeOptions(dsn)
+	if err != nil {
+		return nil, err
+	}
+	p.tune(&opt.PoolSize, &opt.MaxActiveConns, &opt.PipelinePoolSize, &opt.ReadTimeout, &opt.ContextTimeoutEnabled)
+	if check != nil {
+		opt.OnConnect = check.onConnect
+	}
+	return goredis.NewClient(opt), nil
+}
+
+// nodeOptions разбирает адрес одного узла: redis://, rediss:// или unix://.
+func nodeOptions(dsn string) (*goredis.Options, error) {
 	// «@» вне учётных данных — пароль, начатый «/», «?» или «#» (или цифрами
 	// перед ними): url.Parse принимает такую строку, но хвост пароля вместе с
 	// «@» и адресом становится путём, и go-redis цитирует его в отказе
 	// (`invalid URL path: /<хвост>@…`, `invalid database number: "<хвост>@…"`).
 	if u, perr := url.Parse(dsn); perr == nil && config.AtOutsideUserinfo(u) {
 		return nil, errUnparsedDSN
+	}
+	if fault := config.RedisAddressFault(dsn); fault != "" {
+		return nil, errors.New("адрес redis: " + fault)
 	}
 	opt, err := goredis.ParseURL(dsn)
 	if err != nil {
@@ -90,26 +113,36 @@ func newClient(dsn string, p pool) (*goredis.Client, error) {
 		}
 		return nil, fmt.Errorf("адрес redis не разобран: %w", err)
 	}
-	// PoolSize у go-redis — не предел, а «обычный» размер: сверх него пул
-	// открывает новые соединения, пока не упрётся в MaxActiveConns. Конвейеры
-	// (Pipeline, TxPipeline) по умолчанию берут соединения из отдельного пула
-	// ещё на десять сверх предела — он отключается, и конвейеры идут через
-	// общий пул.
-	opt.PoolSize = p.maxOpenConns
-	opt.MaxActiveConns = p.maxOpenConns
-	opt.PipelinePoolSize = -1
-	// Срок чтения короче op_timeout обрывал бы ответ до срока операции, а
-	// скрипт партии go-redis не повторяет (ADR-0059): исход партии
-	// (push.ErrUncertain) был бы неизвестен при живом, но медленном Redis.
-	// Ноль — в адресе срока нет.
-	if opt.ReadTimeout == 0 {
-		opt.ReadTimeout = max(defaultReadTimeout, p.opTimeout)
+	return opt, nil
+}
+
+// tune ставит клиенту размер пула и сроки соединения — одним правилом у
+// одного узла и у Sentinel: у опций go-redis того и другого поля одноимённые,
+// но типы опций разные.
+//
+// Размер пула задаёт max_open_conns, а не pool_size из адреса: у ключа
+// конфигурации всегда есть значение, и второе место для одной настройки
+// разъезжалось бы с первым. PoolSize у go-redis — не предел, а «обычный»
+// размер: сверх него пул открывает новые соединения, пока не упрётся в
+// MaxActiveConns. Конвейеры (Pipeline, TxPipeline) по умолчанию берут
+// соединения из отдельного пула ещё на десять сверх предела — он
+// отключается, и конвейеры идут через общий пул.
+//
+// Сроки чтения и записи из адреса (read_timeout, write_timeout) остаются в
+// силе; без них срок чтения — не короче op_timeout (умолчание go-redis —
+// defaultReadTimeout), а записи go-redis берёт равным ему. Срок чтения короче
+// op_timeout обрывал бы ответ до срока операции, а скрипт партии go-redis не
+// повторяет (ADR-0059): исход партии (push.ErrUncertain) был бы неизвестен при
+// живом, но медленном Redis. Ноль — в адресе срока нет. Срок всей операции, с
+// повторами, ограничивает контекст: без ContextTimeoutEnabled go-redis не
+// переносит его на сокет, чтение ждёт свой ReadTimeout, повторы идут поверх,
+// и операция переживает срок контекста на несколько секунд.
+func (p pool) tune(size, active, pipeline *int, read *time.Duration, contextTimeout *bool) {
+	*size, *active, *pipeline = p.maxOpenConns, p.maxOpenConns, -1
+	if *read == 0 {
+		*read = max(defaultReadTimeout, p.opTimeout)
 	}
-	// Без этого go-redis не переносит срок контекста на сокет: чтение ждёт
-	// свой ReadTimeout, повторы идут поверх, и операция переживает срок
-	// контекста на несколько секунд.
-	opt.ContextTimeoutEnabled = true
-	return goredis.NewClient(opt), nil
+	*contextTimeout = true
 }
 
 // errUnparsedDSN — отказ разбора адреса redis. Текст постоянный: граница

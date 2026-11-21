@@ -93,11 +93,12 @@ func PostgresUserinfoAmbiguous(dsn string) bool {
 
 // dsnBoundaryUnknown отвечает, отвергнет ли драйвер строку подключения до
 // своего разборщика, потому что граница пароля в ней не та, что видит разбор:
-// у mysql:// и redis:// — строка, которой не принимает url.Parse (её отказ
-// цитирует фрагмент пароля), и «@» вне учётных данных; у postgres:// и
-// postgresql:// — «@» вне учётных данных и два «@» до первого «/». Строку
-// PostgreSQL, которой не принимает url.Parse, драйвер отдаёт pgx (многоадресный
-// URL законен), и здесь она не отвергается. Остальные формы — ключ=значение,
+// у mysql://, redis:// и адреса Sentinel (redis+sentinel://) — строка,
+// которой не принимает url.Parse (её отказ цитирует фрагмент пароля), и «@»
+// вне учётных данных; у postgres:// и postgresql:// — «@» вне учётных данных
+// и два «@» до первого «/». Строку PostgreSQL, которой не принимает
+// url.Parse, драйвер отдаёт pgx (многоадресный URL законен), и здесь она не
+// отвергается. Остальные формы — ключ=значение,
 // нотация go-sql-driver, путь к файлу — правилам не подлежат. Схема — в любом
 // регистре (DSNScheme).
 func dsnBoundaryUnknown(dsn string) bool {
@@ -108,7 +109,7 @@ func dsnBoundaryUnknown(dsn string) bool {
 		}
 		u, err := url.Parse(dsn)
 		return err == nil && AtOutsideUserinfo(u)
-	case "mysql", "redis", "rediss":
+	case "mysql", "redis", "rediss", "redis+sentinel", "rediss+sentinel":
 		u, err := url.Parse(dsn)
 		return err != nil || AtOutsideUserinfo(u)
 	}

@@ -69,6 +69,17 @@ func TestRedactDSNHidesPassword(t *testing.T) {
 		{"postgres незакрытая кавычка", "host=db password='s3cr3t dbname=push", "[скрыто]"},
 		{"postgres URL с косой и вопросом в пароле", "postgres://bs:pa/ss?s3cr3t@db:5432/push", "[скрыто]"},
 		{"redis с битым процентом в пароле", "redis://:pa%zzs3cr3t@db:6379/0", "[скрыто]"},
+		{
+			"Sentinel с паролями Redis и Sentinel",
+			"redis+sentinel://bs:s3cr3t@s1:26379/0?master_name=bspush&sentinel_password=s3cr3t&addr=s2:26379",
+			"redis+sentinel://bs:[скрыто]@s1:26379/0?master_name=bspush&sentinel_password=[скрыто]&addr=s2:26379",
+		},
+		{
+			"Sentinel с TLS без пароля Redis",
+			"rediss+sentinel://s1/0?sentinel_username=w&sentinel_password=s3cr3t&master_name=m",
+			"rediss+sentinel://s1/0?sentinel_username=w&sentinel_password=[скрыто]&master_name=m",
+		},
+		{"Sentinel с паролем, начатым косой", "redis+sentinel://:/s3cr3t@s1/0?master_name=m", "[скрыто]"},
 		{"redis с паролем, начатым косой", "redis://:/s3cr3t@db:6379/0", "[скрыто]"},
 		{"postgres с цифрами и решёткой в начале пароля", "postgres://bs:12#s3cr3t@db:5432/push", "[скрыто]"},
 		{"учётные данные без схемы и не в нотации mysql", "bs:s3cr3t@db:3306/push", "[скрыто]"},

@@ -1242,4 +1242,4 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 [ADR-0072](adr/0072-sqlite-copy-before-migration.md),
 [ADR-0073](adr/0073-package-generates-default-tenant-and-starts.md),
 [ADR-0074](adr/0074-upgrade-checks-config-before-restart.md),
-[ADR-0077](adr/0077-direct-tls-listener.md).
+[ADR-0077](adr/0077-direct-tls-listener.md), [ADR-0081](adr/0081-redis-sentinel.md).

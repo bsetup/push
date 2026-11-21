@@ -1,6 +1,7 @@
 package redis
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"testing"
@@ -37,36 +38,42 @@ func TestPolicyEvictsAnyKeyOnlyUnderAllkeys(t *testing.T) {
 
 // Шина судит о политике вытеснения записью в журнал, а не отказом (ADR-0080,
 // решение (г)): allkeys-* — warn с политикой и советом, политика, которую
-// Redis не отдал, — info, годная — ничего. Отказ связи ответом не считается:
-// проверку повторит следующий якорь.
+// Redis не отдал, — info, годная — ничего. Пишет она только о новом ответе:
+// соединений в пуле десятки, и ответ, уже записанный, повторно не пишется.
+// Отказ связи ответом не считается: соединение отвергается, и проверку
+// повторит следующее.
 func TestBusPolicyIsWarnedOnlyWhenItEvictsAnyKey(t *testing.T) {
 	hidden := fmt.Errorf("%w: NOPERM User bspush has no permissions to run the 'config|get' command",
 		errPolicyHidden)
 	for _, tc := range []struct {
-		name     string
-		policy   string
-		err      error
-		record   string // "" — записи нет
-		level    string
-		answered bool
+		name   string
+		policy string
+		err    error
+		stale  bool   // ответ уже записан
+		record string // "" — записи нет
+		level  string
 	}{
-		{name: "allkeys-lru", policy: "allkeys-lru", record: evictingBusPolicyRecord, level: "WARN", answered: true},
-		{name: "allkeys-random", policy: "allkeys-random", record: evictingBusPolicyRecord, level: "WARN",
-			answered: true},
-		{name: "noeviction", policy: "noeviction", answered: true},
-		{name: "volatile-lru", policy: "volatile-lru", answered: true},
-		{name: "CONFIG запрещён", err: hidden, record: hiddenBusPolicyRecord, level: "INFO", answered: true},
-		{name: "связь оборвалась", err: io.EOF, answered: false},
+		{name: "allkeys-lru", policy: "allkeys-lru", record: evictingBusPolicyRecord, level: "WARN"},
+		{name: "allkeys-random", policy: "allkeys-random", record: evictingBusPolicyRecord, level: "WARN"},
+		{name: "allkeys-lru уже записана", policy: "allkeys-lru", stale: true},
+		{name: "noeviction", policy: "noeviction"},
+		{name: "volatile-lru", policy: "volatile-lru"},
+		{name: "CONFIG запрещён", err: hidden, record: hiddenBusPolicyRecord, level: "INFO"},
+		{name: "CONFIG запрещён, уже записано", err: hidden, stale: true},
+		{name: "связь оборвалась", err: io.EOF},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := newLogBuffer()
 			b := newOfflineBus(t, BusOptions{})
 			b.log = logs.logger()
 
-			answered := b.notePolicy(tc.policy, tc.err)
+			err := b.notePolicy(tc.policy, tc.err, !tc.stale)
 
-			assert.Equalf(t, tc.answered, answered, "ответ Redis (policy %q, отказ %v) закрывает проверку", tc.policy,
-				tc.err)
+			if errors.Is(tc.err, io.EOF) {
+				assert.ErrorIsf(t, err, io.EOF, "отказ связи отвергает соединение")
+			} else {
+				assert.NoErrorf(t, err, "ответ Redis (policy %q, отказ %v) соединение не отвергает", tc.policy, tc.err)
+			}
 			if tc.record == "" {
 				assert.Zerof(t, logs.total(), "политика %q (отказ %v) записи не оставляет", tc.policy, tc.err)
 				return
@@ -83,4 +90,12 @@ func TestBusPolicyIsWarnedOnlyWhenItEvictsAnyKey(t *testing.T) {
 			assert.Containsf(t, rec["advice"], "bus.retention", "совет называет объём потока: %v", rec)
 		})
 	}
+}
+
+// answer — последний ответ Redis о политике, запомненный проверкой: политика
+// или hiddenPolicy; known — ответ был.
+func (c *policyCheck) answer() (seen string, known bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.seen, c.known
 }

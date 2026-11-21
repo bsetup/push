@@ -23,10 +23,14 @@ func TestConnectionTimeoutsCoverOpTimeout(t *testing.T) {
 		{"op_timeout длиннее умолчания", "redis://127.0.0.1:1/0", 12 * time.Second, 12 * time.Second},
 		{"op_timeout короче умолчания", "redis://127.0.0.1:1/0", 2 * time.Second, 5 * time.Second},
 		{"read_timeout из адреса", "redis://127.0.0.1:1/0?read_timeout=3s", 12 * time.Second, 3 * time.Second},
+		{"Sentinel, op_timeout длиннее умолчания", "redis+sentinel://127.0.0.1:1/0?master_name=m", 12 * time.Second,
+			12 * time.Second},
+		{"Sentinel, read_timeout из адреса", "redis+sentinel://127.0.0.1:1/0?master_name=m&read_timeout=3s",
+			12 * time.Second, 3 * time.Second},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			client, err := newClient(c.dsn, newPool(c.opTimeout, 0))
+			client, err := newClient(c.dsn, newPool(c.opTimeout, 0), nil)
 			require.NoErrorf(t, err, "адрес %q обязан разбираться", c.dsn)
 			t.Cleanup(func() { _ = client.Close() })
 

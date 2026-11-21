@@ -71,6 +71,24 @@ jobs:
       - name: make test/compose
         run: make test/compose
 
+  # Драйвер redis на Redis Sentinel (ADR-0081): стенд compose — мастер,
+  # реплика и три Sentinel на образе redis:7 с тем же digest, что у job
+  # backends, — и тесты драйвера, собранные под Linux, в контейнере сети
+  # стенда: контрактные наборы и переключение мастера трижды подряд. Проект
+  # compose снимается с томами при любом исходе (test/redis-ha/run.sh).
+  redis-ha:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.27.4"
+      - name: make test/redis-ha
+        run: make test/redis-ha
+
   # Поставка: lintian по пакетам и жизненный цикл .deb под systemd без сети
   # на Debian 12 и 13. Цикл: установка, отказ без ключа, песочница и пробы,
   # перечитывание (новый портал, битый файл, ключ из /etc/default), апгрейды

@@ -30,6 +30,7 @@ func (c Config) validate(problems []string) ([]string, error) {
 	c.checkTenantEnv(add)
 	c.checkDrivers(add)
 	c.checkDSNs(add)
+	c.checkRedisDSNs(add)
 	c.checkFileDSNs(add)
 	c.checkLimits(add)
 	c.checkListeners(add)

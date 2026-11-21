@@ -25,9 +25,7 @@ type tail struct {
 
 // anchor ставит якорь процесса в поток и отвечает позицией на нём. Запись
 // и позиция собираются из одних полей: отпечаток позиции — ровно то, что
-// вернёт страница XRANGE. Удачный якорь — связь с Redis шины: по ней
-// спрашивается политика вытеснения, пока Redis на вопрос не ответил
-// (bus_policy.go).
+// вернёт страница XRANGE.
 func (t *tail) anchor(ctx context.Context) (position, error) {
 	ctx, cancel := t.b.pool.op(ctx)
 	defer cancel()
@@ -37,7 +35,6 @@ func (t *tail) anchor(ctx context.Context) (position, error) {
 		return position{}, fmt.Errorf("якорь в потоке шины: %w", err)
 	}
 	t.b.advance(id)
-	t.checkPolicy(ctx)
 	return positionOf(goredis.XMessage{ID: id, Values: values}), nil
 }
 

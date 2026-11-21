@@ -111,18 +111,31 @@ func TestCheckoutKeepsNoCredentials(t *testing.T) {
 	}
 }
 
+// standFiles — файлы compose стендов, которые поднимают цели make в CI.
+var standFiles = []string{"test/redis-ha/compose.yaml"}
+
 // Образы сервисов закреплены по digest — тег redis:7 плавает, и прогон одного
 // коммита шёл бы на разных сборках СУБД. Тот же образ назван в реестре
 // зависимостей дословно, вместе с digest; scripts/ci-local.sh читает образ из
-// самого workflow.
+// самого workflow. Стенды compose целей make (make test/redis-ha) — тем же
+// правилом.
 func TestServiceImagesArePinnedByDigest(t *testing.T) {
 	deps, err := os.ReadFile(filepath.Join("..", "..", "docs", "dependencies.md"))
 	require.NoErrorf(t, err, "docs/dependencies.md обязан читаться")
 	pinned := regexp.MustCompile(`^\S+:\S+@sha256:[0-9a-f]{64}$`)
 
-	var images int
+	sources := map[string]string{}
 	for _, name := range workflowFiles {
-		for i, line := range strings.Split(readWorkflow(t, name), "\n") {
+		sources[".github/workflows/"+name] = readWorkflow(t, name)
+	}
+	for _, name := range standFiles {
+		body, err := os.ReadFile(filepath.Join("..", "..", name))
+		require.NoErrorf(t, err, "%s обязан читаться", name)
+		sources[name] = string(body)
+	}
+	var images int
+	for name, body := range sources {
+		for i, line := range strings.Split(body, "\n") {
 			image, ok := strings.CutPrefix(strings.TrimSpace(line), "image: ")
 			if !ok {
 				continue

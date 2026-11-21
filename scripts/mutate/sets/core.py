@@ -243,6 +243,16 @@ add('W29-online-ttl-floor-one-second', 'config', [[W+'validate_limits.go', '\tif
 # Нижняя граница bus.retention — потолок паузы переподключения шины, а не
 # любой положительный срок (ADR-0080).
 add('W30-bus-retention-floor-positive', 'config', [[W+'validate.go', '\tif c.Bus.Retention < Duration(MinBusRetention) {', '\tif c.Bus.Retention <= 0 {']])
+# Адрес драйвера redis (ADR-0081, dsn_redis_test.go): узлы через запятую —
+# отказ; у адреса Sentinel обязателен master_name, учётные данные Redis — до
+# «@», параметры реплик не принимаются, граница пароля проверяется, как у
+# redis://; адрес Redis у драйвера СУБД — отказ.
+add('W31-redis-comma-accepted', 'config', [[W+'dsn_redis.go', '\tif strings.Contains(u.Host, ",") {', '\tif strings.Contains(u.Host, ",") && false {']])
+add('W32-sentinel-without-master', 'config', [[W+'dsn_redis.go', '\tcase q.Get("master_name") == "":', '\tcase false:']])
+add('W33-sentinel-password-in-query', 'config', [[W+'dsn_redis.go', '\tcase q.Has("username") || q.Has("password"):', '\tcase q.Has("username"):']])
+add('W34-sentinel-replica-params-accepted', 'config', [[W+'dsn_redis.go', '\t\tif q.Has(p) {', '\t\tif false {']])
+add('W35-sentinel-boundary-unchecked', 'config', [[W+'dsn.go', 'case "mysql", "redis", "rediss", "redis+sentinel", "rediss+sentinel":', 'case "mysql", "redis", "rediss":']])
+add('W36-redis-address-at-sql-driver', 'config', [[W+'dsn_redis.go', '\t\t\tif s := DSNScheme(p.d.DSN); redisSchemes[s] {', '\t\t\tif s := DSNScheme(p.d.DSN); false {']])
 # Перечитывание пары TLS слушателя по SIGHUP (FR-63, ADR-0077): пара
 # перечитывается при любом итоге арендаторов и раньше записи о нём; отказ
 # пары арендаторов не отвергает («отказ — целиком» только для арендаторов).
@@ -318,9 +328,26 @@ add('D20-digest-unsorted', 'backend/redis', [[D+'bus_stream.go', 'for _, k := ra
 add('D21-anchors-not-numbered', 'backend/redis', [[D+'bus_tail.go', 'strconv.FormatUint(b.anchors.Add(1), 10)', 'strconv.FormatUint(b.anchors.Load(), 10)']], run='TestStream')
 # Политика вытеснения Redis шины (ADR-0080, решение (г)), тесты без тега
 # backends (bus_policy_test.go): allkeys-* — запись warn, непрочитанная
-# политика — info, отказ связи проверку не закрывает; любые ключи вытесняет всё
+# политика — info, отказ связи отвергает соединение; любые ключи вытесняет всё
 # семейство allkeys-*, а не одна allkeys-lru.
 add('D22-bus-evicting-policy-silent', 'backend/redis', [[D+'bus_policy.go', 'case evictsAny(policy):', 'case false:']], run='Policy')
 add('D23-evicting-policy-only-lru', 'backend/redis', [[D+'policy.go', 'strings.HasPrefix(policy, "allkeys-")', 'strings.HasPrefix(policy, "allkeys-lru")']], run='Policy')
 add('D24-bus-hidden-policy-silent', 'backend/redis', [[D+'bus_policy.go', 'case errors.Is(err, errPolicyHidden):', 'case errors.Is(err, errPolicyHidden) && false:']], run='Policy')
-add('D25-bus-policy-unanswered-closes-check', 'backend/redis', [[D+'bus_policy.go', '\tcase err != nil:\n\t\treturn false', '\tcase err != nil:\n\t\treturn true']], run='Policy')
+add('D25-bus-policy-unanswered-accepted', 'backend/redis', [[D+'bus_policy.go', '\tcase err != nil && !errors.Is(err, errPolicyHidden):\n\t\treturn err', '\tcase err != nil && !errors.Is(err, errPolicyHidden):\n\t\treturn nil']], run='Policy')
+# Политика вытеснения на каждом новом соединении (ADR-0081, policy_test.go):
+# новым считается только ответ, отличный от прошлого, отказ связи ответом не
+# считается; Sentinel не спрашивается. Хранилище отвергает allkeys-* до
+# перезапуска, и отказ партии на новом соединении — определённый: скрипт не
+# уходил.
+add('D26-policy-every-answer-new', 'backend/redis', [[D+'policy.go', '\tif c.known && c.seen == policy {', '\tif false {']], run='Policy')
+add('D27-policy-asked-of-sentinel', 'backend/redis', [[D+'policy.go', '\tif err != nil || sentinel {', '\tif err != nil || sentinel && false {']], run='Policy')
+add('D28-policy-break-is-answer', 'backend/redis', [[D+'policy.go', '\tcase err != nil:\n\t\treturn false\n', '']], run='Policy')
+add('D29-store-evicting-policy-accepted', 'backend/redis', [[D+'store_check.go', '\tcase evictsAny(policy):\n\t\tvar refusal', '\tcase false:\n\t\tvar refusal']], run='Policy')
+add('D30-store-refusal-forgotten', 'backend/redis', [[D+'store_check.go', '\t\ts.refused.CompareAndSwap(nil, &refusal)\n', '']], run='Policy')
+add('D31-policy-refusal-uncertain', 'backend/redis', [[D+'store_commit.go', ', errors.Is(err, errEvictingPolicy):', ':']], run='Policy')
+# Адрес Sentinel (ADR-0081, redis_sentinel_test.go): учётные данные до «@» —
+# Redis с данными, Sentinel — параметрами; порт Sentinel по умолчанию 26379;
+# сертификат мастера сверяется с его адресом, а не с именем первого Sentinel.
+add('D32-sentinel-userinfo-to-sentinel', 'backend/redis', [[D+'redis_sentinel.go', '\topt.Password, _ = u.User.Password()', '\topt.SentinelPassword, _ = u.User.Password()']], run='TestSentinelAddress')
+add('D33-sentinel-default-port-of-redis', 'backend/redis', [[D+'redis_sentinel.go', '\t\tport = defaultSentinelPort', '\t\tport = "6379"']], run='TestSentinelAddress')
+add('D34-sentinel-tls-name-of-first-sentinel', 'backend/redis', [[D+'redis_sentinel.go', '\t\topt.TLSConfig.ServerName = ""\n', '']], run='TestSentinelAddress')

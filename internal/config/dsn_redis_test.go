@@ -1,0 +1,113 @@
+package config
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// sentinelSection — секция порта на драйвере redis с адресом dsn; store — на
+// SQLite, чтобы отказ относился только к проверяемому порту.
+func sentinelSection(port, dsn string) string {
+	src := oneTenant
+	if port != "store" {
+		src += "[store]\ndsn=\"/tmp/s.db\"\n"
+	}
+	return src + "[" + port + "]\ndriver=\"redis\"\ndsn=\"" + dsn + "\"\n"
+}
+
+// Узлы через запятую в адресе redis — отказ проверки, а не процесс без связи:
+// go-redis принимает «a,b» за одно имя хоста, процесс стартует с записью
+// «… недоступно при старте» и не подключается никогда. Отказ называет ключ и
+// подсказывает параметр addr= адреса Sentinel, не цитируя пароль (NFR-22).
+func TestRedisDSNWithSeveralNodesIsRefused(t *testing.T) {
+	for name, c := range map[string]struct{ port, dsn string }{
+		"хранилище, два узла":      {"store", "redis://:s3cret@10.0.0.1:6379,10.0.0.2:6379/0"},
+		"шина, узлы без портов":    {"bus", "redis://:s3cret@r1,r2/0"},
+		"присутствие, rediss":      {"presence", "rediss://bs:s3cret@r1:6380,r2:6380/0"},
+		"Sentinel через запятую":   {"bus", "redis+sentinel://:s3cret@s1:26379,s2:26379/0?master_name=m"},
+		"схема с заглавной буквой": {"store", "Redis://:s3cret@r1,r2/0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := Parse([]byte(sentinelSection(c.port, c.dsn)), noEnv)
+
+			require.Errorf(t, err, "адрес %q с узлами через запятую обязан отвергаться", RedactDSN(c.dsn))
+			assert.Containsf(t, err.Error(), c.port+".dsn", "отказ называет ключ: %v", err)
+			assert.Containsf(t, err.Error(), "addr=", "отказ подсказывает, как перечислить узлы Sentinel: %v", err)
+			assert.NotContainsf(t, err.Error(), "s3cret", "отказ не цитирует пароль: %v", err)
+		})
+	}
+}
+
+// Адрес Sentinel (ADR-0081) принимают все три порта на драйвере redis:
+// учётные данные Redis с данными — до «@», Sentinel — параметрами, узлы
+// Sentinel сверх первого — параметром addr=.
+func TestSentinelDSNIsAcceptedByRedisDriver(t *testing.T) {
+	const dsn = "redis+sentinel://bs:s3cret@s1:26379/0?master_name=bspush&addr=s2:26379&addr=s3:26379" +
+		"&sentinel_username=watch&sentinel_password=s3cret"
+	for _, port := range []string{"store", "bus", "presence"} {
+		t.Run(port, func(t *testing.T) {
+			_, _, err := Parse([]byte(sentinelSection(port, dsn)), noEnv)
+
+			assert.NoErrorf(t, err, "%s.driver = \"redis\" принимает адрес Sentinel", port)
+		})
+	}
+	_, _, err := Parse([]byte(sentinelSection("bus", "Rediss+Sentinel://s1/0?master_name=bspush")), noEnv)
+	assert.NoErrorf(t, err, "схема Sentinel с TLS — в любом регистре")
+}
+
+// Адрес Sentinel, по которому драйвер не подключится или подключится не так,
+// как задумано, — отказ проверки с причиной: без master_name Sentinel не
+// назовёт мастера; учётные данные Redis с данными в параметрах username и
+// password — вторая запись того, что пишется до «@»; параметры go-redis,
+// уводящие команды на реплики, драйверу не годятся — route_* роняют процесс
+// при сборке клиента. Схема Sentinel у драйвера СУБД — тоже отказ.
+func TestSentinelDSNFaultsAreRefused(t *testing.T) {
+	for name, c := range map[string]struct{ src, key, why string }{
+		"без master_name": {
+			src: sentinelSection("bus", "redis+sentinel://:s3cret@s1:26379/0"), key: "bus.dsn", why: "master_name",
+		},
+		"пустой master_name": {
+			src: sentinelSection("store", "redis+sentinel://:s3cret@s1/0?master_name="), key: "store.dsn",
+			why: "master_name",
+		},
+		"пароль Redis параметром": {
+			src: sentinelSection("presence", "redis+sentinel://s1/0?master_name=m&password=s3cret"),
+			key: "presence.dsn", why: "до «@»",
+		},
+		"пользователь Redis параметром": {
+			src: sentinelSection("bus", "redis+sentinel://s1/0?master_name=m&username=bs"), key: "bus.dsn",
+			why: "до «@»",
+		},
+		"route_randomly": {
+			src: sentinelSection("bus", "redis+sentinel://s1/0?master_name=m&route_randomly=true"), key: "bus.dsn",
+			why: "route_randomly",
+		},
+		"replica_only": {
+			src: sentinelSection("store", "redis+sentinel://s1/0?master_name=m&replica_only=true"),
+			key: "store.dsn", why: "replica_only",
+		},
+		"битый процент в параметрах": {
+			src: sentinelSection("bus", "redis+sentinel://s1/0?master_name=m&sentinel_password=s3cret%zz"),
+			key: "bus.dsn", why: "%25",
+		},
+		"Sentinel у драйвера postgres": {
+			src: oneTenant + "[store]\ndriver=\"postgres\"\ndsn=\"redis+sentinel://:s3cret@s1/0?master_name=m\"\n",
+			key: "store.dsn", why: "store.driver = \"postgres\"",
+		},
+		"Redis у драйвера mysql": {
+			src: oneTenant + "[store]\ndriver=\"mysql\"\ndsn=\"rediss://:s3cret@r1:6380/0\"\n",
+			key: "store.dsn", why: "store.driver = \"mysql\"",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := Parse([]byte(c.src), noEnv)
+
+			require.Errorf(t, err, "%s: адрес обязан отвергаться", name)
+			assert.Containsf(t, err.Error(), c.key, "отказ называет ключ: %v", err)
+			assert.Containsf(t, err.Error(), c.why, "отказ называет причину: %v", err)
+			assert.NotContainsf(t, err.Error(), "s3cret", "отказ не цитирует пароль: %v", err)
+		})
+	}
+}

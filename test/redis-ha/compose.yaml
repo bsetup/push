@@ -1,0 +1,54 @@
+# compose.yaml — стенд Redis Sentinel для make test/redis-ha
+# (test/redis-ha/run.sh, ADR-0081): мастер, реплика и три Sentinel с
+# кворумом 2. Образ — тот же redis:7 с тем же digest, что у job backends
+# (.github/workflows/ci.yml, docs/dependencies.md §5.1). Пароль Redis с
+# данными и пароль Sentinel разные: тесты проверяют, что адрес
+# redis+sentinel:// раздаёт их по адресатам. Данные — только в памяти:
+# стенд одноразовый, run.sh снимает его с томами при любом исходе.
+x-redis: &redis
+  image: redis:7@sha256:44960b3100c48159a66d28c18b0588c193492e25f7551d60e51dd464fc3eca5b
+x-data: &data
+  <<: *redis
+  healthcheck:
+    test: ["CMD-SHELL", "redis-cli -a data-secret --no-auth-warning ping | grep -q PONG"]
+    interval: 1s
+    timeout: 3s
+    retries: 60
+# Sentinel переписывает свой файл конфигурации, поэтому файл собирается при
+# старте в каталоге контейнера. Мастер назван именем сервиса
+# (resolve-hostnames), а клиентам Sentinel называет его IP сети стенда.
+x-sentinel: &sentinel
+  <<: *redis
+  depends_on:
+    master:
+      condition: service_healthy
+  entrypoint:
+    - sh
+    - -c
+    - |
+      printf '%s\n' 'port 26379' 'requirepass watch-secret' 'sentinel resolve-hostnames yes' \
+        'sentinel monitor bspush master 6379 2' 'sentinel auth-pass bspush data-secret' \
+        'sentinel down-after-milliseconds bspush 2000' 'sentinel failover-timeout bspush 10000' \
+        >/data/sentinel.conf
+      exec redis-sentinel /data/sentinel.conf
+  healthcheck:
+    test:
+      - CMD-SHELL
+      - redis-cli -p 26379 -a watch-secret --no-auth-warning sentinel ckquorum bspush | grep -q '^OK'
+    interval: 1s
+    timeout: 3s
+    retries: 60
+services:
+  master:
+    <<: *data
+    command: [redis-server, --save, "", --appendonly, "no", --requirepass, data-secret, --masterauth, data-secret]
+  replica:
+    <<: *data
+    depends_on:
+      master:
+        condition: service_healthy
+    command: [redis-server, --save, "", --appendonly, "no", --requirepass, data-secret, --masterauth, data-secret,
+      --replicaof, master, "6379"]
+  sentinel-1: *sentinel
+  sentinel-2: *sentinel
+  sentinel-3: *sentinel

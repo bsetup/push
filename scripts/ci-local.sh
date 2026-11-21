@@ -12,7 +12,8 @@
 # временными контейнерами ${BSPUSH_CI_PREFIX:-bspush-ci}-<сервис> на
 # 127.0.0.1 со случайным портом и удаляются при любом исходе; job nginx
 # поднимает свой контейнер сама (test/nginx/run.sh, имя — по
-# BSPUSH_NGINX_PREFIX, сеть отключена) и так же убирает его. Тулчейн Go —
+# BSPUSH_NGINX_PREFIX, сеть отключена) и так же убирает его, job redis-ha —
+# свой проект compose (test/redis-ha/run.sh). Тулчейн Go —
 # тот же go1.27.4: его закрепляет Makefile (GOTOOLCHAIN), а в CI — setup-go.
 #
 # Разбор YAML рассчитан на формат наших workflow-файлов: ключ job'а с
@@ -165,7 +166,7 @@ run_job() {
 }
 
 jobs=("$@")
-[ ${#jobs[@]} -gt 0 ] || jobs=(audit nginx compose backends deb image acceptance)
+[ ${#jobs[@]} -gt 0 ] || jobs=(audit nginx compose redis-ha backends deb image acceptance)
 for j in "${jobs[@]}"; do
   case "$j" in
     nightly:*) run_job .github/workflows/nightly.yml "${j#nightly:}" ;;

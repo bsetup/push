@@ -3,108 +3,95 @@ package redis
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
-	"sync"
-	"sync/atomic"
 )
 
-// Подготовка хранилища к работе (ADR-0035): связь и проверка политики
-// вытеснения. Недоступный при старте Redis старт не останавливает: проверка
-// пройдёт при первой удачной связи, а до неё операции и /readyz отказывают.
-// Политика allkeys-* — отказ при старте; обнаруженная позже, она отказывает
-// каждой операции до перезапуска: работать на таком Redis нельзя.
+// Политика вытеснения Redis хранилища (ADR-0035, ADR-0081): allkeys-* —
+// отказ. Её спрашивает каждое новое соединение клиента (policyCheck,
+// policy.go), поэтому за Sentinel проверку проходит и мастер после
+// переключения. Обнаруженная при старте, политика — отказ сборки хранилища;
+// обнаруженная позже — отказ каждой операции до перезапуска: работать на
+// таком Redis нельзя, а Redis, отказавший при старте или после, — та же
+// неработоспособная конфигурация. Недоступный при старте Redis старт не
+// останавливает: проверка пройдёт при первой удачной связи, а до неё
+// операции и /readyz отказывают.
 //
 // Шине и присутствию отказ не нужен: ключа, потеря которого ломала бы порядок
 // молча, у них нет. Вытесненную метку присутствия не отличить от метки,
 // протухшей до срока. Вытесненный поток шины ловит проверка непрерывности
 // (Resync), а каждое вытеснение стоит волны переподключений, поэтому шина о
-// политике allkeys-* предупреждает (bus_policy.go, ADR-0080). Разбор ответа
-// Redis у шины и хранилища общий (policy.go).
-
-// errPreparing — подготовка уже идёт в другой операции.
-var errPreparing = errors.New("связь с Redis устанавливается")
+// политике allkeys-* предупреждает (bus_policy.go, ADR-0080).
 
 // errEvictingPolicy — Redis вытесняет любые ключи под давлением памяти, и
 // ключ счётчика mid в их числе: выдача начиналась бы заново с единицы, и
 // новые mid оказывались бы меньше уже разосланных курсоров (FR-32).
 var errEvictingPolicy = errors.New("вытеснение любых ключей Redis под давлением памяти уносит и счётчик mid")
 
-// gate — подготовка хранилища, исполняемая один раз при первой удачной связи.
-type gate struct {
-	mu      sync.Mutex
-	ready   atomic.Bool
-	refused error
+// evictingPolicyError — отказ политики allkeys-* с её именем. Не обёртка: отказ
+// OnConnect go-redis отдаёт операции, сняв с него одну обёртку
+// (initPooledConn, v9.23.0), и от «maxmemory-policy = …» остался бы голый
+// errEvictingPolicy. errors.Is узнаёт его методом Is.
+type evictingPolicyError struct{ policy string }
+
+func (e evictingPolicyError) Error() string {
+	return "maxmemory-policy = " + e.policy + ": " + errEvictingPolicy.Error() +
+		" — нужна noeviction или volatile-* (docs/deployment.md §2.4)"
 }
 
-// pass пропускает операцию, если хранилище готово, иначе пытается его
-// подготовить; отказ политики запоминается.
-func (s *Store) pass(ctx context.Context) error {
-	g := &s.gate
-	if g.ready.Load() {
-		return nil
-	}
-	if !g.mu.TryLock() {
-		return errPreparing
-	}
-	defer g.mu.Unlock()
-	if g.ready.Load() {
-		return nil
-	}
-	if g.refused != nil {
-		return g.refused
-	}
-	err := s.prepare(ctx)
-	switch {
-	case err == nil:
-		g.ready.Store(true)
-	case errors.Is(err, errEvictingPolicy):
-		g.refused = err
-	}
-	return err
-}
+func (evictingPolicyError) Is(target error) bool { return target == errEvictingPolicy }
 
-// prepare проверяет связь и политику вытеснения. Если политику спросить нельзя
-// (CONFIG запрещён списком доступа или переименован, как у облачных Redis),
-// работа продолжается с предупреждением: проверить политику остаётся
-// эксплуатанту (docs/deployment.md §2.4).
-func (s *Store) prepare(ctx context.Context) error {
-	if err := s.client.Ping(ctx).Err(); err != nil {
-		return fmt.Errorf("связь с Redis: %w", err)
-	}
-	policy, err := evictionPolicy(ctx, s.client)
+// notePolicy — решение хранилища по политике вытеснения нового соединения
+// (policyCheck). allkeys-* — отказ соединению, запомненный до перезапуска.
+// Политику, которую спросить нельзя (CONFIG запрещён списком доступа или
+// переименован, как у облачных Redis), проверить остаётся эксплуатанту
+// (docs/deployment.md §2.4): работа идёт, а предупреждение пишется о каждом
+// новом ответе — и после переключения на мастер, который политику не
+// отдаёт. Отказ связи — отказ соединению: без ответа о политике соединение
+// не используется. Отказ соединению операция получает раньше отправки своей
+// команды, и скрипт партии считает его определённым (classify).
+func (s *Store) notePolicy(policy string, err error, fresh bool) error {
 	switch {
 	case errors.Is(err, errPolicyHidden):
-		s.log.Warn("политика вытеснения Redis не проверена: CONFIG GET недоступен; "+
-			"при maxmemory-policy allkeys-* ключ счётчика mid будет вытеснен",
-			slog.Any("error", err))
+		if fresh {
+			s.log.Warn("политика вытеснения Redis не проверена: CONFIG GET недоступен; "+
+				"при maxmemory-policy allkeys-* ключ счётчика mid будет вытеснен",
+				slog.Any("error", err))
+		}
 		return nil
 	case err != nil:
-		return fmt.Errorf("связь с Redis: %w", err)
+		return err
 	case evictsAny(policy):
-		return fmt.Errorf("maxmemory-policy = %s: %w — нужна noeviction или volatile-* (docs/deployment.md §2.4)",
-			policy, errEvictingPolicy)
+		var refusal error = evictingPolicyError{policy}
+		s.refused.CompareAndSwap(nil, &refusal)
+		return refusal
 	}
 	return nil
 }
 
-// begin открывает одну операцию хранилища: срок store.op_timeout и
-// готовность.
+// refusal — отказ политики, запомненный до перезапуска, или nil.
+func (s *Store) refusal() error {
+	if p := s.refused.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// begin открывает одну операцию хранилища: срок store.op_timeout, если
+// политика вытеснения Redis ещё не отвергнута.
 func (s *Store) begin(ctx context.Context) (context.Context, context.CancelFunc, error) {
-	ctx, cancel := s.pool.op(ctx)
-	if err := s.pass(ctx); err != nil {
-		cancel()
+	if err := s.refusal(); err != nil {
 		return nil, nil, err
 	}
+	ctx, cancel := s.pool.op(ctx)
 	return ctx, cancel, nil
 }
 
-// start — подготовка при сборке хранилища. Политика вытеснения даёт отказ,
-// недоступность — запись в лог.
+// start — первая связь при сборке хранилища: соединение спросит политику
+// вытеснения. Политика allkeys-* даёт отказ, недоступность — запись в лог.
 func (s *Store) start(ctx context.Context) error {
 	ctx, cancel := s.pool.op(ctx)
 	defer cancel()
-	err := s.pass(ctx)
+	err := s.client.Ping(ctx).Err()
 	if err == nil || errors.Is(err, errEvictingPolicy) {
 		return err
 	}

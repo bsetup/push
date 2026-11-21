@@ -57,7 +57,9 @@ ISC, 5.4k звёзд, 790 импортёров, ноль зависимосте�
 
 Драйвер для всех Redis-реализаций трёх портов: `Store` (режимы `single`/`cluster`), `Bus`
 (межинстансный fan-out), `Presence` (метки присутствия, реестр процессов) — единственная
-библиотека закрывает все три роли ([architecture.md](architecture.md), §3).
+библиотека закрывает все три роли ([architecture.md](architecture.md), §3). Она же даёт клиента
+failover за Redis Sentinel (`NewFailoverClient`) — тот же тип клиента, что у одного узла
+([ADR-0081](adr/0081-redis-sentinel.md)).
 
 BSD-2-Clause, 22.2k звёзд, 17.4k импортёров, версия v9.23.0.
 
@@ -348,9 +350,10 @@ Go, которой собран, и выпуск, не знающий новог
 повод — красный ночной `make scan/base` (исправленная уязвимость пакета базы) или новый патч Go.
 
 Образы сервисов job'а `backends` (`ci.yml`, а за ним `scripts/ci-local.sh`, который читает их из
-workflow) и замера `make bench/linux` — тоже по digest, индексом всех платформ: тег плавает, и
-прогон одного коммита шёл бы на разных сборках СУБД. Ссылки — дословно те, что в `ci.yml`
-(`build/package.TestServiceImagesArePinnedByDigest`):
+workflow), стенда Sentinel `make test/redis-ha` (`test/redis-ha/compose.yaml`: мастер, реплика и три
+Sentinel на том же `redis:7`) и замера `make bench/linux` — тоже по digest, индексом всех платформ:
+тег плавает, и прогон одного коммита шёл бы на разных сборках СУБД. Ссылки — дословно те, что в
+`ci.yml` и файле стенда (`build/package.TestServiceImagesArePinnedByDigest`):
 
 - `redis:7@sha256:44960b3100c48159a66d28c18b0588c193492e25f7551d60e51dd464fc3eca5b`
 - `mysql:8.4@sha256:76f0358884cb92d9a086d24e5671c38048d3fef40f2588703d73eb55392d6b69`

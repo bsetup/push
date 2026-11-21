@@ -119,7 +119,8 @@ func (s *Store) commitArgs(tenant string, drafts []push.Draft) ([]string, []any,
 // BSPUSH-PARTIAL записал начало, но mid партии сгорели вместе со строкой
 // счётчика, и повтор безопасен (см. commitSource). Прочие ответы (BUSY,
 // LOADING, READONLY) значат, что скрипт не исполнялся. Если соединение не
-// установлено, команда не уходила. Остальное — обрыв или срок после отправки:
+// установлено или отвергнуто проверкой политики вытеснения (store_check.go),
+// команда не уходила. Остальное — обрыв или срок после отправки:
 // ответ мог потеряться после того, как скрипт отработал (ADR-0040). Судить так
 // по одной ошибке можно, потому что попытка одна (onceScripter, ADR-0059).
 func classify(err error) error {
@@ -129,7 +130,7 @@ func classify(err error) error {
 	case errors.As(err, &reply):
 		return err
 	case errors.As(err, &op) && op.Op == "dial",
-		errors.Is(err, goredis.ErrPoolTimeout), errors.Is(err, goredis.ErrClosed):
+		errors.Is(err, goredis.ErrPoolTimeout), errors.Is(err, goredis.ErrClosed), errors.Is(err, errEvictingPolicy):
 		return err
 	default:
 		return fmt.Errorf("%w: %w", push.ErrUncertain, err)

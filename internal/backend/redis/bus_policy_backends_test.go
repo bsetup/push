@@ -15,9 +15,9 @@ import (
 
 // Политика allkeys-* у Redis шины — предупреждение при подписке, а не отказ
 // (ADR-0080, решение (г)): вытесненный поток ловит проверка непрерывности, и
-// шина работает. Запись одна на процесс, сколько бы якорей тишины ни
-// поставила подписка. Нужен отдельный сервер с этой политикой
-// (TEST_REDIS_LRU_DSN).
+// шина работает. Запись одна, сколько бы якорей тишины ни поставила подписка
+// и сколько бы соединений ни открыла шина: пишется только новый ответ Redis
+// (ADR-0081). Нужен отдельный сервер с этой политикой (TEST_REDIS_LRU_DSN).
 func TestBusWarnsAboutEvictingPolicyOnceAndWorks(t *testing.T) {
 	dsn := requireLRUDSN(t)
 	prefix := testPrefix(t)
@@ -45,7 +45,7 @@ func TestBusWarnsAboutEvictingPolicyOnceAndWorks(t *testing.T) {
 	require.Eventuallyf(t, func() bool { return anchors(t.Context(), raw, prefix, "host-b-1-b") > 3 },
 		5*time.Second, 10*time.Millisecond, "по сроку тишины процесс обязан ставить якоря")
 	assert.Equalf(t, 1, logs.count(evictingBusPolicyRecord),
-		"предупреждение — одно на процесс, а не на каждый якорь")
+		"предупреждение — одно на ответ Redis, а не на каждый якорь и соединение")
 }
 
 // Redis шины, недоступный при подписке, спрашивается о политике при первой
@@ -86,7 +86,8 @@ func TestBusIsQuietAboutNoeviction(t *testing.T) {
 	_, err = b.Subscribe(t.Context())
 	require.NoErrorf(t, err, "подписка на шину обязана открываться")
 
-	assert.Truef(t, b.policyChecked.Load(), "политика спрошена к возврату подписки")
+	seen, known := b.policy.answer()
+	assert.Truef(t, known && seen == "noeviction", "политика спрошена к возврату подписки: %q", seen)
 	assert.Falsef(t, logs.has(evictingBusPolicyRecord), "noeviction потока не вытесняет: предупреждать не о чем")
 	assert.Falsef(t, logs.has(hiddenBusPolicyRecord), "политика прочитана: записи о непроверенной нет")
 }

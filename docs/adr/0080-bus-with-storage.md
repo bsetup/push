@@ -262,11 +262,13 @@ Redis, общем для издателя и приёмника, её прикр
      запасом на объём потока), а не отказ, как у хранилища
      ([ADR-0035](0035-unreachable-service-at-startup.md)): у Redis bitrix-env `allkeys-lru`, и
      отказ сломал бы типовую установку. Политику драйвер спрашивает тем же разбором ответа
-     `CONFIG GET maxmemory-policy`, что и хранилище, — один раз на процесс, после первого удачного
-     якоря: при подписке или, если Redis при ней не отвечал, при первой удачной связи. Вопрос идёт
-     в сроке операции якоря; старт и `/readyz` от него не зависят. Отказ связи на самом вопросе
-     проверку откладывает до следующего якоря: такая связь рвёт и чтение, о чём есть своя запись.
-     Политику, которую Redis не отдал, — `CONFIG` запрещён списком доступа, как в правиле ACL
+     `CONFIG GET maxmemory-policy`, что и хранилище, — на каждом новом соединении обоих клиентов
+     шины ([ADR-0081](0081-redis-sentinel.md), п. 4): при подписке или, если Redis при ней не
+     отвечал, при первой удачной связи, а за Sentinel — и на мастере после переключения. Запись
+     пишется о каждом ответе, отличном от прошлого: за одним узлом — одна на процесс. Вопрос идёт
+     в сроке операции, открывшей соединение; старт и `/readyz` от него не зависят. Отказ связи на
+     самом вопросе отвергает соединение, и проверку повторит следующее. Политику, которую Redis
+     не отдал, — `CONFIG` запрещён списком доступа, как в правиле ACL
      [`deployment.md`](../deployment.md) §2.4, или переименован, — драйвер отмечает записью `info`
      «политика вытеснения Redis шины не проверена: CONFIG GET недоступен; …» с ответом Redis
      (`error`), а не `warn`, как хранилище: вытеснение потока не пройдёт молча — каждое оставит
@@ -582,7 +584,7 @@ pub/sub — остановкой всех инстансов. Чтение де�
 отдельном Redis с `allkeys-lru`, `TEST_REDIS_LRU_DSN`), `TestBusIsQuietAboutNoeviction`,
 `TestUnreadablePolicyIsWarnedAbout` (запись `info` шины без `CONFIG`). Мутанты —
 `D22-bus-evicting-policy-silent`, `D23-evicting-policy-only-lru`, `D24-bus-hidden-policy-silent`,
-`D25-bus-policy-unanswered-closes-check`.
+`D25-bus-policy-unanswered-accepted`.
 
 Срок хранения — тесты `internal/config`: `TestBusRetentionShorterThanReconnectPauseIsRejected`,
 `TestBusRetentionComesFromFileAndEnv`, `TestRestartRequiredNamesChangedBusRetention`,

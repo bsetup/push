@@ -3,6 +3,7 @@ package redis
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
@@ -75,8 +76,13 @@ type Store struct {
 	// mid обязан быть общим для кластера, а протухание считается локально.
 	midSecond func() int64
 
-	log  *slog.Logger
-	gate gate
+	log *slog.Logger
+
+	// policy спрашивает политику вытеснения на каждом новом соединении
+	// (policy.go); refused — её отказ, запомненный до перезапуска
+	// (store_check.go).
+	policy  policyCheck
+	refused atomic.Pointer[error]
 
 	// commit — скрипт партии (store_commit_script.go). Поле, а не переменная
 	// пакета: тест подменяет его копией с обрывом посередине.
@@ -87,18 +93,13 @@ type Store struct {
 	gcPause func(keys []string)
 }
 
-// NewStore собирает хранилище и готовит его к работе: связь и политика
-// вытеснения (store_check.go). Политика allkeys-* — отказ; недоступный Redis —
-// нет: подготовка пройдёт при первой удачной связи (ADR-0035).
+// NewStore собирает хранилище и пробует связь: её соединение спросит
+// политику вытеснения (store_check.go). Политика allkeys-* — отказ;
+// недоступный Redis — нет: проверка пройдёт при первой удачной связи
+// (ADR-0035).
 func NewStore(ctx context.Context, o StoreOptions) (*Store, error) {
 	p := newPool(o.OpTimeout, o.MaxOpenConns)
-	client, err := newClient(o.DSN, p)
-	if err != nil {
-		return nil, err
-	}
-
 	s := &Store{
-		client:     client,
 		pool:       p,
 		prefix:     prefixOr(o.KeyPrefix),
 		messageTTL: o.MessageTTL,
@@ -124,6 +125,12 @@ func NewStore(ctx context.Context, o StoreOptions) (*Store, error) {
 		s.log = slog.Default()
 	}
 	s.messageTTLSeconds = ttlSeconds(s.messageTTL)
+	s.policy.react = s.notePolicy
+	client, err := newClient(o.DSN, p, &s.policy)
+	if err != nil {
+		return nil, err
+	}
+	s.client = client
 	if err := s.start(ctx); err != nil {
 		_ = client.Close()
 		return nil, err

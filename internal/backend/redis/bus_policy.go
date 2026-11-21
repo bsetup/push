@@ -1,7 +1,6 @@
 package redis
 
 import (
-	"context"
 	"errors"
 	"log/slog"
 )
@@ -13,36 +12,29 @@ import (
 // клиенты переподключаются волной. Поэтому allkeys-* у шины —
 // предупреждение, а не отказ, как у хранилища (store_check.go): у Redis
 // bitrix-env политика allkeys-lru, и отказ сломал бы типовую установку.
+//
+// Политику спрашивает каждое новое соединение обоих клиентов шины —
+// публикации и чтения (policyCheck, policy.go): при подписке или, если Redis
+// при ней не отвечал, при первой удачной связи (ADR-0035), а за Sentinel — и
+// на мастере после переключения (ADR-0081).
 
-// checkPolicy спрашивает политику вытеснения один раз на процесс, после
-// удачного якоря: при подписке или, если Redis при ней не отвечал, при первой
-// удачной связи (ADR-0035). Вопрос идёт в сроке операции якоря. Отказ связи
-// на самом вопросе проверку откладывает до следующего якоря: такая связь
-// рвёт и чтение, а о разрыве есть своя запись.
-func (t *tail) checkPolicy(ctx context.Context) {
-	if t.b.policyChecked.Load() {
-		return
-	}
-	policy, err := evictionPolicy(ctx, t.c)
-	if t.b.notePolicy(policy, err) {
-		t.b.policyChecked.Store(true)
-	}
-}
-
-// notePolicy пишет в журнал, чем шине грозит политика вытеснения, и отвечает,
-// дал ли Redis ответ. allkeys-* — запись warn с политикой и советом.
-// Политика, которую Redis не отдал (CONFIG запрещён, как в правиле ACL
-// docs/deployment.md §2.4, или переименован), — запись info, а не warn, как
-// у хранилища: вытеснение потока не пройдёт молча — каждое оставит запись
-// warn о недоказанной непрерывности (bus_resume.go).
-func (b *Bus) notePolicy(policy string, err error) bool {
+// notePolicy — решение шины по политике вытеснения нового соединения
+// (policyCheck): запись в журнал о новом ответе Redis, соединение остаётся.
+// allkeys-* — запись warn с политикой и советом. Политика, которую Redis не
+// отдал (CONFIG запрещён, как в правиле ACL docs/deployment.md §2.4, или
+// переименован), — запись info, а не warn, как у хранилища: вытеснение
+// потока не пройдёт молча — каждое оставит запись warn о недоказанной
+// непрерывности (bus_resume.go). Отказ связи — отказ соединению: ответа о
+// политике у него нет, и проверка повторится на следующем.
+func (b *Bus) notePolicy(policy string, err error, fresh bool) error {
 	switch {
+	case err != nil && !errors.Is(err, errPolicyHidden):
+		return err
+	case !fresh:
 	case errors.Is(err, errPolicyHidden):
 		b.log.Info("политика вытеснения Redis шины не проверена: CONFIG GET недоступен; "+
 			"при maxmemory-policy allkeys-* каждое вытеснение потока шины — Resync и переподключение клиентов",
 			slog.Any("error", err))
-	case err != nil:
-		return false
 	case evictsAny(policy):
 		b.log.Warn("maxmemory-policy Redis шины вытесняет любые ключи, и поток шины тоже: "+
 			"каждое вытеснение — Resync и переподключение клиентов",
@@ -51,5 +43,5 @@ func (b *Bus) notePolicy(policy string, err error) bool {
 				"отдельный Redis под шину; maxmemory — с запасом на поток: темп публикаций × "+
 				"размер конверта × bus.retention (docs/deployment.md §2.4)"))
 	}
-	return true
+	return nil
 }

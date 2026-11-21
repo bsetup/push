@@ -118,9 +118,9 @@ type Bus struct {
 	// anchors — номер последнего якоря процесса (anchorValue).
 	anchors atomic.Uint64
 
-	// policyChecked — Redis ответил на вопрос о политике вытеснения
-	// (tail.checkPolicy).
-	policyChecked atomic.Bool
+	// policy спрашивает политику вытеснения на каждом новом соединении обоих
+	// клиентов шины (bus_policy.go).
+	policy policyCheck
 
 	onDisconnect func(attempt int, delay time.Duration, err error)
 	log          *slog.Logger
@@ -128,13 +128,7 @@ type Bus struct {
 
 func NewBus(o BusOptions) (*Bus, error) {
 	pl := newPool(o.OpTimeout, o.MaxOpenConns)
-	client, err := newClient(o.DSN, pl)
-	if err != nil {
-		return nil, err
-	}
-
 	b := &Bus{
-		client:       client,
 		dsn:          o.DSN,
 		pool:         pl,
 		stream:       busStream(prefixOr(o.KeyPrefix)),
@@ -171,6 +165,12 @@ func NewBus(o BusOptions) (*Bus, error) {
 	if b.log == nil {
 		b.log = slog.Default()
 	}
+	b.policy.react = b.notePolicy
+	client, err := newClient(o.DSN, pl, &b.policy)
+	if err != nil {
+		return nil, err
+	}
+	b.client = client
 	return b, nil
 }
 
@@ -242,7 +242,7 @@ func (b *Bus) Publish(ctx context.Context, envs ...push.Envelope) error {
 // переподключается сам (docs/architecture.md §9) и, позиции не имея, ставит
 // Resync.
 func (b *Bus) Subscribe(ctx context.Context) (<-chan push.Envelope, error) {
-	reader, err := newClient(b.dsn, newPool(b.pool.opTimeout, 1))
+	reader, err := newClient(b.dsn, newPool(b.pool.opTimeout, 1), &b.policy)
 	if err != nil {
 		return nil, err
 	}

@@ -56,8 +56,14 @@ func rawClient(t *testing.T) *goredis.Client {
 // отменён.
 func dropKeys(t *testing.T, prefix string) {
 	t.Helper()
+	dropKeysOn(t, rawClient(t), prefix)
+}
+
+// dropKeysOn удаляет ключи теста клиентом c: у тестов на Sentinel он свой
+// (sentinel_backends_test.go).
+func dropKeysOn(t *testing.T, c *goredis.Client, prefix string) {
+	t.Helper()
 	ctx := context.Background()
-	c := rawClient(t)
 	keys, err := c.Keys(ctx, prefix+"*").Result()
 	require.NoErrorf(t, err, "поиск ключей теста по префиксу %q обязан пройти", prefix)
 	if len(keys) == 0 {

@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# run.sh — драйвер redis на Redis Sentinel (ADR-0081): стенд compose.yaml —
+# мастер, реплика и три Sentinel — и тесты драйвера с тегом backends на нём:
+# контрактные наборы хранилища, шины и присутствия и переключение мастера
+# командой SENTINEL FAILOVER.
+#
+#   test/redis-ha/run.sh                            # make test/redis-ha
+#   BSPUSH_REDIS_HA_FAILOVERS=5 test/redis-ha/run.sh # тесты переключения — 5 раз подряд
+#
+# Тесты собираются под Linux архитектуры Docker и идут в контейнере той же
+# сети, что стенд: мастера Sentinel называет внутренним IP сети Docker, и с
+# хоста (на macOS — снаружи виртуальной машины Docker Desktop) этот адрес
+# недоступен. Сборка — без -race: детектору гонок нужен cgo, а бинарь
+# собирается кросс-компиляцией.
+#
+# Проект compose — ${BSPUSH_REDIS_HA_PROJECT:-bspush-redis-ha}; он снимается
+# с томами (down -v) при любом исходе, контейнер тестов удаляется вместе с
+# ним.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+project=${BSPUSH_REDIS_HA_PROJECT:-bspush-redis-ha}
+failovers=${BSPUSH_REDIS_HA_FAILOVERS:-3}
+compose=(docker compose -p "$project" -f "$root/test/redis-ha/compose.yaml")
+runner="$project-test"
+work=$(mktemp -d)
+
+cleanup() {
+  docker rm -fv "$runner" >/dev/null 2>&1 || true
+  "${compose[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+fail() {
+  echo "redis-ha: ОТКАЗ: $*" >&2
+  "${compose[@]}" logs --no-color --tail 40 >&2 || true
+  exit 1
+}
+
+arch=$(docker version --format '{{.Server.Arch}}')
+(cd "$root" && GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go test -c -tags backends -o "$work/redis.test" \
+  ./internal/backend/redis/)
+
+"${compose[@]}" up -d --wait >/dev/null || fail "стенд не поднялся"
+echo "redis-ha: стенд поднят — мастер, реплика, три Sentinel"
+image=$("${compose[@]}" config --images | head -1)
+network="${project}_default"
+
+# Адрес — как у оператора: пароль Redis с данными до «@», пароль Sentinel
+# параметром, узлы Sentinel сверх первого — addr=.
+dsn="redis+sentinel://:data-secret@sentinel-1:26379/0?master_name=bspush"
+dsn+="&addr=sentinel-2:26379&addr=sentinel-3:26379&sentinel_password=watch-secret"
+
+# tests <шаблон> <число прогонов> — тесты драйвера в контейнере сети стенда.
+tests() {
+  docker rm -fv "$runner" >/dev/null 2>&1 || true
+  docker create --name "$runner" --network "$network" --entrypoint /opt/redis.test \
+    -e TEST_REDIS_SENTINEL_DSN="$dsn" "$image" \
+    -test.run "$1" -test.count "$2" -test.v -test.timeout 15m >/dev/null
+  docker cp "$work/redis.test" "$runner:/opt/redis.test" >/dev/null
+  docker start -a "$runner" || fail "тесты $1 не прошли"
+  docker rm -fv "$runner" >/dev/null
+}
+
+tests 'TestSentinel.*Contract' 1
+tests 'Failover' "$failovers"
+echo "redis-ha: контрактные наборы и переключение мастера ($failovers раз) — зелёные"

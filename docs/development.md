@@ -133,6 +133,7 @@ Makefile через `awk`).
 | `make test/load` | два запуска `go test -count=1 -tags load -timeout 30m -v ./internal/transport/`: `TestWebSocketHoldsManyConnections` — нагрузочный сценарий WebSocket (NFR-23, куча, стеки и RSS на соединение), и отдельным процессом `TestSlowClientsKeepMemoryBounded` — тысяча медленных клиентов на `pipe` против предела `N × max_buffer_bytes × 1,2 + 64 МиБ` (NFR-26, ADR-0043), §5 |
 | `make test/quickstart` | `bash test/quickstart/run.sh` — быстрый старт `README.md` исполняется так, как написан: блоки bash раздела склеиваются в один сценарий, `serve` уходит в фон до `/healthz`, проверяются `config`, доставка подписчику и `inspect`; нужны свободные порты 8080, 9010, 9090 (job `audit`, §11) |
 | `make test/compose` | `bash test/compose/run.sh` — compose из `deployment.md` §3: `docker compose config`, сборка, `up`, `/healthz`, публикация и доставка подписчику (нужен Docker), §11 |
+| `make test/redis-ha` | `bash test/redis-ha/run.sh` — драйвер `redis` на Redis Sentinel ([ADR-0081](adr/0081-redis-sentinel.md)): стенд compose `test/redis-ha/compose.yaml` — мастер, реплика, три Sentinel — и тесты драйвера с тегом `backends`, собранные под Linux, в контейнере сети стенда: контрактные наборы и переключение мастера `SENTINEL FAILOVER`, `BSPUSH_REDIS_HA_FAILOVERS` раз подряд (умолчание 3); нужен Docker, §5 и §11 |
 | `make test/nginx` | `bash test/nginx/run.sh` — nginx из `deployment.md` §5 и конфиг роли bitrix-env перед сервером в контейнере: `nginx -t`, граница доверия, клиенты (нужен Docker), §11 |
 | `make bench/buslag` | `bash test/bench/buslag.sh` — задержка межинстансной шины в контейнерах одной сети: два инстанса `cluster` (бинарь рабочего дерева или `BSPUSH_BENCH_BINARY`) на общем Redis 7 и харнесс `test/stress/buslag`; каждый прогон — на свежих процессах и пустом Redis; `BSPUSH_BUSLAG_RUNS` — прогоны вида «издатели`x`сообщения»; контейнеры, их тома и сеть удаляет сама цель (нужен Docker) |
 | `make bench/linux` | `bash test/bench/linux.sh` — Linux-замеры в контейнерах одной сети: сервер (бинарь рабочего дерева или `BSPUSH_BENCH_BINARY`) и нагрузка `test/bench/conns` — 10 000 простаивающих WebSocket и long-polling (RSS, куча, стеки по метрикам самого сервера), рассылка 10 000 подписчикам одного канала, 1000 медленных клиентов, волна 10 000 переподключений с докачкой (читающих и молчащих), доставка `test/bench/publish -c 50` на sqlite и redis (медиана пяти) и `make test/load`; `BSPUSH_BENCH_SCALE` — ряд линейности WebSocket (нужен Docker) |
@@ -502,6 +503,7 @@ namespace от `BSPUSH_*`, это не переопределение конфи
 |---|---|---|
 | `TEST_REDIS_DSN` | `redis://127.0.0.1:6379/0` | обычный Redis 7; тесты разводятся префиксом ключей |
 | `TEST_REDIS_LRU_DSN` | `redis://127.0.0.1:6380/0` | **отдельный** Redis с `maxmemory-policy allkeys-lru`: его ждут отказ хранилища (`TestStoreRefusesEvictingMaxmemoryPolicy`) и предупреждение шины (`TestBusWarnsAboutEvictingPolicyOnceAndWorks`). Переключать политику общего инстанса нельзя — с ним одновременно работают соседние тесты. Без переменной эти тесты пропускаются; в CI инстанс поднят (§11) |
+| `TEST_REDIS_SENTINEL_DSN` | `redis+sentinel://:data-secret@sentinel-1:26379/0?master_name=bspush&addr=sentinel-2:26379&addr=sentinel-3:26379&sentinel_password=watch-secret` | **стенд** Redis Sentinel — мастер, реплика и три Sentinel: его поднимает `make test/redis-ha` и задаёт адрес сам. Тесты `TestSentinel*` переключают мастера, поэтому на общем Redis `make test/backends` не идут: без переменной они пропускаются. Адрес мастера Sentinel называет IP сети стенда, и тесты идут в контейнере той же сети |
 | `TEST_MYSQL_DSN` | `root:rootpw@tcp(127.0.0.1:3306)/bspush` | MySQL 8.4 или Percona 8.0 под пользователем с правом заводить базы и пользователей; **имя базы в адресе обязательно**: часть тестов (`internal/app`, `cmd/bsetup-pushd`) работает прямо в ней, остальные заводят свою базу на каждый прогон контракта |
 | `TEST_POSTGRES_DSN` | `postgres://bspush:pw@127.0.0.1:5432/bspush?sslmode=disable` | PostgreSQL 16 под владельцем базы: тесты заводят схему на прогон и роли для проверки прав |
 
@@ -953,28 +955,31 @@ git push origin v1.0.0
 
 ## 11. CI и его повтор на этой машине
 
-`.github/workflows/ci.yml` — семь job'ов на `ubuntu-24.04` с Go 1.27.4 (тот же патч, что в `go.mod`
-и Makefile): **audit** — `make audit`, `make build/harness`, `make test/quickstart`, `make test/sbom`, `make lint/workflows`; **nginx** —
-`make test/nginx`; **compose** — `make test/compose`; **deb** — `make lint/deb` и `make test/deb`; **image** — `make package/docker`,
-`make test/image`, `make scan/image`, `make package/oci`, `make scan/oci` (builder `docker-container`
-заводит `docker/setup-buildx-action`: экспорт OCI нескольких платформ драйверу `docker` без хранилища
-containerd недоступен); **acceptance** — `make test/acceptance`, стенд bitrix-env; **backends** — `make test/backends` с service-контейнерами `redis:7`, второго
-`redis:7` с политикой `allkeys-lru` (её выставляет проверка готовности: команду запуска
-service-контейнеру не задать), `mysql:8.4`, `postgres:16` и адресами `TEST_*_DSN`. Образы сервисов закреплены по digest — те же ссылки названы в `dependencies.md` §5.1
-(`build/package.TestServiceImagesArePinnedByDigest`). `.github/workflows/nightly.yml` — по
-расписанию то, что зависит от баз, пополняемых без нашего участия: `make vuln`; job `image` —
-`make package/docker` и `make scan/base`, trivy по пакетам базы образа **без порога по степени**
-(исправленное любой степени — красный прогон: у DSA-6572-1, отозванных корней `ca-certificates`,
-степень UNKNOWN, и гейт `scan/image` с порогом HIGH/CRITICAL её не видел); и job `fuzz` — `make fuzz
-FUZZTIME=60s`. В гейт каждого коммита (`image` в `ci.yml`) скан базы без порога не входит
-сознательно: база обновляется сама по себе, и вчерашний DSA красил бы любую правку, к образу не
-относящуюся, — ночной прогон говорит о нём в течение суток, а выпуск без него не выходит.
-`.github/workflows/release.yml` — по тегу `v*` с `RELEASE_TAG` — именем этого тега: `make audit`,
-`make release`, `make lint/release` (lintian по самим `.deb` выпуска), `make scan/oci` и `make
-scan/oci/base` по архиву выпуска, затем выкладка. Порядок выкладки: GitHub Release — черновиком с
-набором `dist/release/<версия>/`; образ в `ghcr.io/<репозиторий>` под тегом версии — тем же архивом
-OCI (`skopeo copy --all`, вход — `skopeo login --password-stdin`, токен не попадает в командную
-строку); публикация черновика; тег `latest` образа — последним и только не для пререлиза
+`.github/workflows/ci.yml` — восемь job'ов на `ubuntu-24.04` с Go 1.27.4 (тот же патч, что в
+`go.mod` и Makefile): **audit** — `make audit`, `make build/harness`, `make test/quickstart`,
+`make test/sbom`, `make lint/workflows`; **nginx** — `make test/nginx`; **compose** —
+`make test/compose`; **redis-ha** — `make test/redis-ha`; **deb** — `make lint/deb` и
+`make test/deb`; **image** — `make package/docker`, `make test/image`, `make scan/image`,
+`make package/oci`, `make scan/oci` (builder `docker-container` заводит
+`docker/setup-buildx-action`: экспорт OCI нескольких платформ драйверу `docker` без хранилища
+containerd недоступен); **acceptance** — `make test/acceptance`, стенд bitrix-env; **backends** —
+`make test/backends` с service-контейнерами `redis:7`, второго `redis:7` с политикой `allkeys-lru`
+(её выставляет проверка готовности: команду запуска service-контейнеру не задать), `mysql:8.4`,
+`postgres:16` и адресами `TEST_*_DSN`. Образы сервисов закреплены по digest — те же ссылки названы в
+`dependencies.md` §5.1 (`build/package.TestServiceImagesArePinnedByDigest`).
+`.github/workflows/nightly.yml` — по расписанию то, что зависит от баз, пополняемых без нашего
+участия: `make vuln`; job `image` — `make package/docker` и `make scan/base`, trivy по пакетам базы
+образа **без порога по степени** (исправленное любой степени — красный прогон: у DSA-6572-1,
+отозванных корней `ca-certificates`, степень UNKNOWN, и гейт `scan/image` с порогом HIGH/CRITICAL её
+не видел); и job `fuzz` — `make fuzz FUZZTIME=60s`. В гейт каждого коммита (`image` в `ci.yml`) скан
+базы без порога не входит сознательно: база обновляется сама по себе, и вчерашний DSA красил бы
+любую правку, к образу не относящуюся, — ночной прогон говорит о нём в течение суток, а выпуск без
+него не выходит. `.github/workflows/release.yml` — по тегу `v*` с `RELEASE_TAG` — именем этого тега:
+`make audit`, `make release`, `make lint/release` (lintian по самим `.deb` выпуска), `make scan/oci`
+и `make scan/oci/base` по архиву выпуска, затем выкладка. Порядок выкладки: GitHub Release —
+черновиком с набором `dist/release/<версия>/`; образ в `ghcr.io/<репозиторий>` под тегом версии —
+тем же архивом OCI (`skopeo copy --all`, вход — `skopeo login --password-stdin`, токен не попадает в
+командную строку); публикация черновика; тег `latest` образа — последним и только не для пререлиза
 (`build/package.TestReleasePublishesTheImageAfterTheDraft`). Упавший до публикации job оставляет
 черновик, невидимый пользователям, и красный job — не выпуск и не образ версии без выпуска; упавший
 после образа — образ версии при черновике, который допубликует перезапуск. Перезапуск идемпотентен:
@@ -985,14 +990,14 @@ digest (`moby/buildkit:v0.33.1`), а порядок и сжатие слоёв �
 `actions/checkout` во всех трёх workflow — с `persist-credentials: false`: токен не лежит в
 `.git/config` на время сборки, git с правами после checkout не нужен ни одному job'у
 (`build/package.TestCheckoutKeepsNoCredentials`); `setup-go` выпуска — без кеша. Действия закреплены
-по SHA коммита с версией в комментарии. Путь выкладки проверяется локально без реестра: `skopeo copy
---all oci-archive:<архив>:<версия> dir:<каталог>` в контейнере без сети.
+по SHA коммита с версией в комментарии. Путь выкладки проверяется локально без реестра:
+`skopeo copy --all oci-archive:<архив>:<версия> dir:<каталог>` в контейнере без сети.
 
 Workflow-файлы проверяются и на этой машине, без GitHub: `make lint/workflows` (`actionlint`) и
 `scripts/ci-local.sh`, повторяющий job'ы:
 
 ```bash
-scripts/ci-local.sh                    # все job'ы ci.yml: audit, nginx, compose, backends, deb, image, acceptance
+scripts/ci-local.sh                    # все job'ы ci.yml: audit, nginx, compose, redis-ha, backends, deb, image, acceptance
 scripts/ci-local.sh backends           # одна job
 scripts/ci-local.sh nightly:vuln       # job из nightly.yml (и nightly:image, nightly:fuzz)
 BSPUSH_CI_PREFIX=bspush-mine scripts/ci-local.sh backends
@@ -1040,6 +1045,16 @@ Job **compose** сервисов не объявляет: `test/compose/run.sh` 
 `bsetup-pushd:<проект>` — `image: bsetup-pushd:local` документа в извлечённом файле подменяется, чтобы
 не перезаписать образ разработчика, — и удаляет его после себя. Занятый порт 8080, 9010 или 9090 —
 отказ до первого контейнера.
+
+Job **redis-ha** сервисов не объявляет: `test/redis-ha/run.sh` собирает тесты пакета
+`internal/backend/redis` с тегом `backends` под Linux архитектуры Docker (`go test -c`, без `-race`:
+детектору гонок нужен cgo), поднимает проект compose `${BSPUSH_REDIS_HA_PROJECT:-bspush-redis-ha}`
+из `test/redis-ha/compose.yaml` — мастер, реплика и три Sentinel на образе `redis:7` с тем же
+digest, что у job **backends**, пароль Redis и пароль Sentinel разные — и запускает тесты в
+контейнере его сети с `TEST_REDIS_SENTINEL_DSN`: сначала контрактные наборы, затем тесты
+переключения `BSPUSH_REDIS_HA_FAILOVERS` раз подряд. Мастера Sentinel называет IP сети стенда, с
+хоста (на macOS — снаружи виртуальной машины Docker Desktop) недоступным, поэтому тесты идут внутри
+сети. Проект снимается `down -v` при любом исходе.
 
 Job **acceptance** сервисов не объявляет: `test/acceptance/stand/run.sh` поднимает проект compose
 `${BSPUSH_CI_PREFIX:-bspush-acceptance}-stand` из трёх контейнеров на внутренней сети без выхода

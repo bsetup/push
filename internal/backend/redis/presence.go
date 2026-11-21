@@ -77,7 +77,7 @@ type Presence struct {
 
 func NewPresence(o PresenceOptions) (*Presence, error) {
 	pl := newPool(o.OpTimeout, o.MaxOpenConns)
-	client, err := newClient(o.DSN, pl)
+	client, err := newClient(o.DSN, pl, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -108,7 +108,9 @@ dsn = "postgres://bsetup:secret@pg.internal:5432/bsetup_push?sslmode=require"
 # разрыв, который вместе с обнаружением и последней паузой переподключения
 # короче срока, инстанс дочитывает, не закрывая соединений. Пауза растёт до
 # 30s, и разрыв, дошедший до её потолка, дочитывает только срок больше
-# минуты; 30s — санитарный минимум ключа (ADR-0080).
+# минуты; 30s — санитарный минимум ключа (ADR-0080). Отказоустойчивый Redis —
+# адрес Sentinel: "redis+sentinel://redis-s1:26379/0?master_name=bspush&
+# addr=redis-s2:26379&addr=redis-s3:26379" (docs/configuration.md §5, ADR-0081).
 [bus]
 driver = "redis"
 dsn = "redis://redis.internal:6379/0"
