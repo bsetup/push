@@ -172,6 +172,27 @@ func TestEnvelopeRejectsInvalidUTF8Body(t *testing.T) {
 	require.Errorf(t, err, "тело с некорректным UTF-8 обязано давать отказ кодирования, а не молчаливую потерю")
 }
 
+// Конверт, который не кодируется, отказывает пачке до отправки, и отказ несёт
+// push.ErrUnsendable: ни одна следующая попытка пачку не примет, и ядро её не
+// повторяет, а сбрасывает — иначе повтор занял бы очередь шины арендатора
+// навсегда (ADR-0080). Сервер Redis не нужен: до сети такая пачка не доходит.
+func TestPublishRefusesUnencodableBatchAsUnsendable(t *testing.T) {
+	bus, err := NewBus(BusOptions{DSN: "redis://127.0.0.1:1/0", Origin: "host-a-1-a"})
+	require.NoErrorf(t, err, "шина обязана собираться без связи с сервером")
+	t.Cleanup(func() { _ = bus.Close() })
+	good := push.Envelope{Origin: "host-a-1-a", Tenant: "portal-a", Message: &pb.OutgoingMessage{Body: "{}"}}
+	bad := push.Envelope{
+		Origin:  "host-a-1-a",
+		Tenant:  "portal-a",
+		Message: &pb.OutgoingMessage{Body: string([]byte{0xff, 0xfe})},
+	}
+
+	err = bus.Publish(t.Context(), good, bad)
+
+	require.ErrorIsf(t, err, push.ErrUnsendable,
+		"пачка с конвертом, который не кодируется, обязана отказать как неотправляемая, получено %v", err)
+}
+
 func mustEncode(t *testing.T, env push.Envelope) []byte {
 	t.Helper()
 	raw, err := encodeEnvelope(env)

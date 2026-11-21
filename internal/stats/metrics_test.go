@@ -44,6 +44,8 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 	m.BusDisconnected()
 	m.BusDuplicate()
 	m.BusSequenceGap()
+	m.BusRetried()
+	m.BusUnsent(BusUnsentShutdown, 3)
 	m.DriverUp(DriverStore, true)
 	m.DriverUp(DriverBus, false)
 	m.DriverFailed(DriverPresence, "touch")
@@ -87,6 +89,9 @@ func TestMetricsCoverEveryCategoryOfNFR16(t *testing.T) {
 		`bsetup_push_bus_disconnect_total 1`,
 		`bsetup_push_bus_duplicates_total 1`,
 		`bsetup_push_bus_sequence_gaps_total 1`,
+		`bsetup_push_bus_publish_retries_total 1`,
+		`bsetup_push_bus_unsent_total{reason="shutdown"} 3`,
+		`bsetup_push_bus_unsent_total{reason="overflow"} 0`,
 		`bsetup_push_driver_up{driver="store"} 1`,
 		`bsetup_push_driver_up{driver="bus"} 0`,
 		`bsetup_push_driver_errors_total{driver="presence",op="touch"} 1`,
@@ -132,6 +137,11 @@ func TestMetricsDeclareKnownLabelsBeforeFirstEvent(t *testing.T) {
 		`bsetup_push_bus_disconnect_total 0`,
 		`bsetup_push_bus_duplicates_total 0`,
 		`bsetup_push_bus_sequence_gaps_total 0`,
+		`bsetup_push_bus_publish_retries_total 0`,
+		`bsetup_push_bus_unsent_total{reason="overflow"} 0`,
+		`bsetup_push_bus_unsent_total{reason="panic"} 0`,
+		`bsetup_push_bus_unsent_total{reason="refused"} 0`,
+		`bsetup_push_bus_unsent_total{reason="shutdown"} 0`,
 		`bsetup_push_protocol_v5_rejected_total 0`,
 		`bsetup_push_request_target_rejected_total 0`,
 		`bsetup_push_tenant_prefix_unknown_total 0`,

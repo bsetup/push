@@ -33,6 +33,11 @@ const (
 	// убеждаясь, что доставки нет.
 	clusterArrival = 5 * time.Second
 	clusterSilence = 300 * time.Millisecond
+
+	// retryCeiling — потолок паузы повтора отправителя в шину (умолчание
+	// ядра, ADR-0080): конверт, отказавший за обрыв, уходит не позже одной
+	// такой паузы после починки.
+	retryCeiling = 5 * time.Second
 )
 
 // Публикация на одном процессе доходит до подписчика на другом (FR-37) и не
@@ -62,10 +67,10 @@ func TestClusterDeliversBetweenProcesses(t *testing.T) {
 // процесса получает сообщение, а доставка между процессами возобновляется
 // переподключением с растущей до потолка паузой (docs/architecture.md §9).
 // После восстановления подписки соединения процесса A снимаются с причиной
-// ReasonResync (ADR-0044). Снимаются и соединения B, чья подписка не
-// прерывалась: конверт «во время обрыва» потерян у отправителя A, его номер
-// израсходован, и на следующем конверте A процесс B видит разрыв номеров
-// (ADR-0080). Клиент, переподключившийся к B, получает новое живьём.
+// ReasonResync: pub/sub пропущенного не хранит (ADR-0044). Соединения B, чья
+// подписка не прерывалась, остаются: конверт «во время обрыва» отправитель A
+// повторяет, пока Redis его не примет, и B получает его после восстановления
+// живьём, без разрыва номеров, а следом — следующий конверт A (ADR-0080).
 func TestClusterSurvivesRedisOutage(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
@@ -112,30 +117,16 @@ func TestClusterSurvivesRedisOutage(t *testing.T) {
 
 	px.Repair()
 
-	require.Eventuallyf(t, func() bool {
-		a.publish(t, "после починки")
-		return connB.Reason() == hub.ReasonResync
-	}, 10*time.Second, 10*time.Millisecond,
-		"конверт «во время обрыва» потерян у отправителя A: на следующем конверте A процесс B обязан "+
-			"увидеть разрыв номеров и снять соединения арендатора (ADR-0080)")
-
-	// Клиент переподключается к B, как после 1012; соединение, снятое
-	// следующим разрывом (отказ отправителя A, пока связь налаживается),
-	// переподключается снова.
-	var again *hub.Conn
-	require.Eventuallyf(t, func() bool {
-		if again == nil || again.Reason() != hub.ReasonActive {
-			again = b.subscribe(t)
-		}
-		a.publish(t, "после починки")
-		msg := awaitOut(again, 50*time.Millisecond)
-		if msg == nil {
-			return false
-		}
-		again.Release(msg)
-		return msg.Message.GetBody() == "после починки"
-	}, 10*time.Second, 10*time.Millisecond,
-		"после восстановления связи межинстансная доставка обязана возобновиться сама")
+	retried := awaitOut(connB, clusterArrival+retryCeiling)
+	require.NotNilf(t, retried, "конверт, отказавший у отправителя A за обрыв, обязан дойти до B повтором "+
+		"после восстановления (ADR-0080): ждали %s", clusterArrival+retryCeiling)
+	connB.Release(retried)
+	assert.Equalf(t, "во время обрыва", retried.Message.GetBody(), "до B доходит конверт, отказавший за обрыв")
+	a.publish(t, "после починки")
+	assert.Equalf(t, "после починки", body(t, connB), "следующий конверт A обязан дойти до B следом")
+	requireNoDelivery(t, connB, "конверт «во время обрыва» доходит до B один раз")
+	assert.Equalf(t, hub.ReasonActive, connB.Reason(),
+		"у B разрыва номеров нет: отправитель A ничего не потерял, и соединения B остаются")
 
 	// Конверты, опубликованные за разрыв, процессу A не пришли, и клиенты
 	// докачивают пропущенное по курсору.

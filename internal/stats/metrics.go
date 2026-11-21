@@ -19,7 +19,8 @@ import (
 // эксплуатантом.
 //
 // Значения меток лежат рядом с событиями, которые их несут: ядра — в
-// metrics_core.go, транспорта и драйверов — в metrics_edge.go.
+// metrics_core.go, у отправителя в шину — в metrics_courier.go, транспорта и
+// драйверов — в metrics_edge.go.
 
 // storeOpBuckets — границы гистограммы задержек хранилища: удвоение от
 // половины миллисекунды. Локальные драйверы (memory, sqlite) отвечают за доли
@@ -46,6 +47,8 @@ type Metrics struct {
 	busBreaks         prometheus.Counter
 	busDups           prometheus.Counter
 	busGaps           prometheus.Counter
+	busRetries        prometheus.Counter
+	busUnsent         *prometheus.CounterVec
 	driverUp          *prometheus.GaugeVec
 	driverErrors      *prometheus.CounterVec
 	tenantReject      *prometheus.CounterVec
@@ -183,6 +186,8 @@ func NewMetrics() *Metrics {
 		}, []string{"kind"}),
 		busDups:       newBusDuplicates(),
 		busGaps:       newBusSequenceGaps(),
+		busRetries:    newBusRetries(),
+		busUnsent:     newBusUnsent(),
 		configReloads: newConfigReloads(),
 		tlsReloads:    newTLSReloads(),
 		tlsNotAfter:   newTLSNotAfter(),
@@ -190,10 +195,10 @@ func NewMetrics() *Metrics {
 
 	m.registry.MustRegister(
 		m.connections, m.published, m.untrustedOverflow, m.publishQueue, m.busQueue, m.catchUpTrim, m.delivered, m.storeOp,
-		m.overflow, m.busBreaks, m.busDups, m.busGaps, m.driverUp, m.driverErrors, m.tenantReject, m.protocolV5,
-		m.targetReject, m.prefixUnknown, m.unparsable, m.websocketErrs, m.pubRefused, m.pubAuthRefused, m.inputReject,
-		m.evicted, m.pongSkipped, m.connRefused, m.rateLimited, m.serverErrors, m.configReloads, m.tlsReloads,
-		m.tlsNotAfter,
+		m.overflow, m.busBreaks, m.busDups, m.busGaps, m.busRetries, m.busUnsent, m.driverUp, m.driverErrors,
+		m.tenantReject, m.protocolV5, m.targetReject, m.prefixUnknown, m.unparsable, m.websocketErrs, m.pubRefused,
+		m.pubAuthRefused, m.inputReject, m.evicted, m.pongSkipped, m.connRefused, m.rateLimited, m.serverErrors,
+		m.configReloads, m.tlsReloads, m.tlsNotAfter,
 		// Горутины, память и файловые дескрипторы процесса. Свой реестр их не
 		// отдаёт, пока коллекторы не заведены явно, а процессу с десятью
 		// тысячами соединений (NFR-23) эти показатели нужны.
@@ -226,6 +231,10 @@ func (m *Metrics) declareKnownLabels() {
 	m.busBreaks.Add(0)
 	m.busDups.Add(0)
 	m.busGaps.Add(0)
+	m.busRetries.Add(0)
+	for _, reason := range []string{BusUnsentOverflow, BusUnsentPanic, BusUnsentRefused, BusUnsentShutdown} {
+		m.busUnsent.WithLabelValues(reason)
+	}
 	m.protocolV5.Add(0)
 	m.targetReject.Add(0)
 	m.prefixUnknown.Add(0)

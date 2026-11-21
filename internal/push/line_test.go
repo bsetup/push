@@ -296,10 +296,12 @@ func TestBatchIsIssuedAsOneGroupInBatchOrder(t *testing.T) {
 }
 
 // Drain ждёт группы, чей ожидающий ушёл: остановка закрывает драйверы только
-// после них (ADR-0039), но и ждёт не дольше своего срока.
+// после них (ADR-0039), но и ждёт не дольше своего срока. Очередь шины при
+// этом пуста, и записи о её сбросе нет.
 func TestDrainWaitsForOrphanedGroupWithinDeadline(t *testing.T) {
 	store := newGatedNext(t)
-	core := newCore(t, Options{Store: store})
+	sink := &logSink{}
+	core := newCore(t, Options{Store: store, Logger: sink.logger()})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	waiter := runAsync(ctx, core, publishBatch(t, 1, 1))
@@ -314,6 +316,8 @@ func TestDrainWaitsForOrphanedGroupWithinDeadline(t *testing.T) {
 	require.ErrorIsf(t, err, context.DeadlineExceeded, "незавершённая группа держит Drain до срока")
 	assert.Containsf(t, err.Error(), "очередь конвейера публикаций",
 		"отказ называет, чья очередь не опустела: здесь — конвейер, потеряны сообщения, получено %q", err)
+	assert.NotContainsf(t, sink.String(), "конверты не отправлены на шину",
+		"очередь шины пуста — записи о её сбросе нет: %s", sink.String())
 
 	store.open()
 	require.NoErrorf(t, core.Drain(t.Context()), "исполненная группа отпускает Drain")

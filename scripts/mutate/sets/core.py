@@ -47,9 +47,10 @@ add('P18-untrusted-length-first', 'push', [[P+'validate.go', '	for i, item := ra
 add('P19-zero-cursor-reads-nothing', 'push', [[P+'subscribe.go', '	if req.Cursor != nil {\n		if err := c.catchUp(', '	if req.Cursor != nil && !req.Cursor.IsZero() {\n		if err := c.catchUp(']])
 # Подписка дожидается партии, видимой в выборке.
 add('P20-catchup-stops-before-partition', 'push', [[P+'catchup.go', '	if err == nil {\n		if werr := c.settle(ctx, tenantID); werr != nil {', '	if err == nil && false {\n		if werr := c.settle(ctx, tenantID); werr != nil {']])
-# Отправитель в шину шлёт готовые конверты пачкой.
+# Отправитель в шину шлёт готовые конверты пачкой; отказ пачки — один отказ
+# драйвера, а не на каждую попытку повтора (ADR-0080).
 add('P21-bus-batch-of-one', 'push', [[P+'courier.go', 'n < len(k.queue) && n < busBatchMessages', 'n < len(k.queue) && n < 1']])
-add('P22-bus-batch-failure-counted-once', 'push', [[P+'courier.go', '		for range batch {\n			c.metrics.DriverFailed(DriverBus, busOpPublish)\n		}\n		c.repeats.Log', '		c.metrics.DriverFailed(DriverBus, busOpPublish)\n		c.repeats.Log']])
+add('P22-bus-failure-counted-per-attempt', 'push', [[P+'courier_retry.go', '\t\tif attempt == 1 && !c.stopping() {\n\t\t\tc.metrics.DriverFailed(DriverBus, busOpPublish)', '\t\tif !c.stopping() {\n\t\t\tc.metrics.DriverFailed(DriverBus, busOpPublish)']])
 # Последний mid каналов ждёт партию, видимую в чтении.
 add('P23-lastid-does-not-settle', 'push', [[P+'subscribe.go', '	if werr := c.settle(ctx, tn.ID); werr != nil {\n		return id,', '	if werr := error(nil); werr != nil {\n		return id,']])
 add('P24-lastid-drops-read-on-wait-failure', 'push', [[P+'subscribe.go', '		return id, fmt.Errorf("%w: арендатор %q, каналов %d: чтение не дождалось партии', '		return protocol.MessageID{}, fmt.Errorf("%w: арендатор %q, каналов %d: чтение не дождалось партии']])
@@ -86,6 +87,47 @@ add('P40-gap-number-not-accepted', 'push', [[P+'sequence.go', '\ts.pairs[p] = se
 add('P41-seq-issued-in-ship', 'push', [[P+'issue.go', '\tenv.Seq = c.nextSeq(tenantID)\n', ''], [P+'courier.go', '\tk.mu.Lock()\n\tif k.msgs > 0', '\tk.mu.Lock()\n\tk.seq++\n\tenv.Seq = k.seq\n\tif k.msgs > 0']])
 add('P42-gap-envelope-relayed', 'push', [[P+'sequence.go', '\t\treturn false, dropped', '\t\treturn true, dropped']])
 add('P43-replay-gap-drops-not-counted', 'push', [[P+'replay.go', '\t\tdropped += n\n', '\t\t_ = n\n']])
+# Отказавшая пачка повторяется по порядку, пока шина её не примет, и занимает
+# очередь, пока в повторе; пачка с паникой и неотправляемая не повторяются;
+# срок остановки прерывает повтор; пауза растёт до потолка (ADR-0080).
+add('P44-bus-failure-drops-batch', 'push', [[P+'courier_retry.go', '\t\tcase c.stopping():\n\t\t\treturn sendAbandoned, err\n\t\t}', '\t\tdefault:\n\t\t\treturn sendOK, nil\n\t\t}']])
+add('P45-drain-keeps-retrying', 'push', [[P+'drain.go', '\t\t\tc.abandonCouriers()\n', '']])
+add('P46-retried-batch-leaves-queue-count', 'push', [[P+'courier.go', '\t\tbatch, size := k.take()\n\t\tgen := k.gen\n', '\t\tbatch, size := k.take()\n\t\tk.msgs -= len(batch)\n\t\tk.bytes -= size\n\t\tgen := k.gen\n'], [P+'courier.go', '\t\tdefault:\n\t\t\tk.msgs -= len(batch)\n\t\t\tk.bytes -= size\n', '\t\tdefault:\n']])
+add('P47-panicked-batch-retried', 'push', [[P+'courier_retry.go', '\t\tcase errors.As(err, &panicked):', '\t\tcase false && errors.As(err, &panicked):']])
+add('P48-unsendable-batch-retried', 'push', [[P+'courier_retry.go', '\t\tcase errors.Is(err, ErrUnsendable):', '\t\tcase false && errors.Is(err, ErrUnsendable):']])
+add('P49-retry-pause-uncapped', 'push', [[P+'courier_retry.go', 'return min(2*prev, ceiling)', 'return 2 * prev']])
+# Пауза повтора растёт от умолчания 100 мс до потолка 5 с, и потолок без
+# ключа — умолчание; сброс считает каждый конверт пачки; запись о сбросе — только
+# о сброшенном (ADR-0080).
+add('P50-retry-pause-not-growing', 'push', [[P+'courier_retry.go', '\t\tdelay = nextBusRetryPause(delay, c.busRetryMaxDelay)\n', '']])
+add('P51-retry-default-delay-1s', 'push', [[P+'courier_retry.go', 'defaultBusRetryDelay    = 100 * time.Millisecond', 'defaultBusRetryDelay    = 1 * time.Second']])
+add('P52-retry-default-ceiling-60s', 'push', [[P+'courier_retry.go', 'defaultBusRetryMaxDelay = 5 * time.Second', 'defaultBusRetryMaxDelay = 60 * time.Second']])
+add('P53-retry-ceiling-default-ignored', 'push', [[P+'core.go', 'c.busRetryMaxDelay = max(defaultBusRetryMaxDelay, c.busRetryDelay)', 'c.busRetryMaxDelay = c.busRetryDelay']])
+add('P54-abandon-logged-always', 'push', [[P+'drain.go', '\tif total == 0 {\n\t\treturn\n\t}\n', '']])
+add('P55-panic-unsent-counts-one', 'push', [[P+'courier_retry.go', 'c.metrics.BusUnsent(BusUnsentPanic, envelopes)', 'c.metrics.BusUnsent(BusUnsentPanic, 1)']])
+add('P56-refused-unsent-counts-one', 'push', [[P+'courier_retry.go', 'c.metrics.BusUnsent(BusUnsentRefused, envelopes)', 'c.metrics.BusUnsent(BusUnsentRefused, 1)']])
+# Срок остановки: Drain сам сбрасывает и считает пачку в отправке и очередь до
+# возврата, отменяет попытку, а отправитель второй раз пачку не считает
+# (поколение очереди).
+add('P57-drop-forgets-batch-in-flight', 'push', [[P+'courier.go', '\tlost := k.msgs\n', '\tlost := len(k.queue)\n']])
+add('P58-drop-keeps-queue', 'push', [[P+'courier.go', '\tk.queue = k.queue[:0]\n\tk.msgs, k.bytes = 0, 0\n', '\tk.msgs, k.bytes = 0, 0\n']])
+add('P59-drop-keeps-counts', 'push', [[P+'courier.go', '\tk.msgs, k.bytes = 0, 0\n\tk.gen++\n', '\tk.gen++\n']])
+add('P60-drain-leaves-accounting-to-courier', 'push', [[P+'drain.go', '\t\tn := k.dropQueue()\n', '\t\tn := 0\n']])
+add('P61-attempt-ignores-shutdown', 'push', [[P+'courier_retry.go', 'return context.WithCancel(c.halt)', 'return context.WithCancel(context.Background())']])
+add('P62-courier-ignores-queue-generation', 'push', [[P+'courier.go', '\t\town := k.gen == gen\n', '\t\town := k.gen == gen || true\n']])
+# Срок у попытки в бою есть (bus.op_timeout) — отмена остановкой обязана идти
+# и через него; поздний исход пачки, уже сброшенной остановкой, не считается
+# и не пишется; отменённая попытка — не отказ драйвера; Drain считает каждого
+# арендатора и конверт-одиночку (ADR-0080).
+add('P63-timed-attempt-ignores-shutdown', 'push', [[P+'courier_retry.go', 'return context.WithTimeout(c.halt, c.busTimeout)', 'return context.WithTimeout(context.Background(), c.busTimeout)']])
+add('P64-late-outcome-counted-again', 'push', [[P+'courier.go', '\t\tif own && outcome != sendOK {', '\t\tif outcome != sendOK {']])
+add('P65-cancelled-attempt-is-driver-failure', 'push', [[P+'courier_retry.go', '\t\tif attempt == 1 && !c.stopping() {', '\t\tif attempt == 1 {']])
+add('P66-drain-misses-single-envelope', 'push', [[P+'drain.go', '\t\tif n > 0 {\n\t\t\ttotal += n', '\t\tif n > 1 {\n\t\t\ttotal += n']])
+add('P67-drain-stops-at-first-tenant', 'push', [[P+'drain.go', '\t\t\ttenants = append(tenants, k.tenant)\n\t\t}\n', '\t\t\ttenants = append(tenants, k.tenant)\n\t\t}\n\t\tbreak\n']])
+# Поздний исход пачки, уже посчитанной на остановке, не считается, но и не
+# молчит: паника — со стеком, отказ драйвера — с текстом (ADR-0080).
+add('P68-late-panic-silent', 'push', [[P+'courier_retry.go', 'c.log.Error("публикация на шину упала с паникой после срока остановки', 'c.log.Debug("публикация на шину упала с паникой после срока остановки']])
+add('P69-late-refusal-silent', 'push', [[P+'courier_retry.go', 'c.log.Error("пачка отвергнута драйвером после срока остановки', 'c.log.Debug("пачка отвергнута драйвером после срока остановки']])
 R = 'internal/protocol/'
 add('R01-mid-high-nibble-9', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 >= 9 || c&0x0f > 9 {']])
 add('R02-mid-nibble-and', 'protocol', [[R+'messageid.go', 'if c>>4 > 9 || c&0x0f > 9 {', 'if c>>4 > 9 && c&0x0f > 9 {']])
@@ -229,3 +271,7 @@ add('L18-hint-on-any-refusal', 'app', [[A+'listen_hint.go', '\tif !errors.Is(err
 add('L19-pair-refusal-names-no-files', 'config', [[W+'tls_pair.go', '\t\treturn nil, fmt.Errorf("сертификат %s, ключ %s: %w", t.CertFile, t.KeyFile, err)', '\t\treturn nil, err']], run='TLSPairIsLoaded')
 # limits.online_ttl доходит до транспорта: период ping следует ему (ADR-0079).
 add('L20-ping-ignores-online-ttl', 'app', [[A+'run.go', '\t\tOnlineTTL:             cfg.Limits.OnlineTTL.Duration(),\n', '']], run='PingsWebSocket')
+D = 'internal/backend/redis/'
+# Конверт, который не кодируется, отказывает пачке как неотправляемой: ядро её
+# не повторяет (ADR-0080). Тест — без тега backends: до сети пачка не доходит.
+add('D01-unencodable-batch-retryable', 'backend/redis', [[D+'bus.go', 'return fmt.Errorf("%w: %w", push.ErrUnsendable, err)', 'return fmt.Errorf("кодирование пачки: %w", err)']])

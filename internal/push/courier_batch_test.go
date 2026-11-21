@@ -56,11 +56,13 @@ func TestCourierSendsQueuedEnvelopesAsOneBatchInMidOrder(t *testing.T) {
 }
 
 // failingAfterStuckBus — шина, которая висит на первой пачке, пока её не
-// отпустят, а затем отказывает каждой пачке целиком.
+// отпустят, затем отказывает failures попыткам подряд и принимает остальные.
+// Размер каждой попытки запоминается.
 type failingAfterStuckBus struct {
 	*stuckBus
-	mu      sync.Mutex
-	batches []int
+	mu       sync.Mutex
+	failures int
+	attempts []int
 }
 
 func (b *failingAfterStuckBus) Publish(ctx context.Context, envs ...Envelope) error {
@@ -74,26 +76,33 @@ func (b *failingAfterStuckBus) Publish(ctx context.Context, envs ...Envelope) er
 		return ctx.Err()
 	}
 	b.mu.Lock()
-	b.batches = append(b.batches, len(envs))
+	b.attempts = append(b.attempts, len(envs))
+	fail := len(b.attempts) <= b.failures
 	b.mu.Unlock()
-	return errors.New("шина отказала пачке")
+	if fail {
+		return errors.New("шина отказала пачке")
+	}
+	return b.fakeBus.Publish(ctx, envs...)
 }
 
 func (b *failingAfterStuckBus) sizes() []int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return append([]int(nil), b.batches...)
+	return append([]int(nil), b.attempts...)
 }
 
-// Отказ пачки учитывается так же, как отказ одного конверта: метрика отказов
-// шины растёт на каждый конверт пачки (какие из них дошли, неизвестно), а
-// журнал получает одну запись на окно (logrepeat).
-func TestFailedBatchCountsEachEnvelope(t *testing.T) {
-	bus := &failingAfterStuckBus{stuckBus: newStuckBus(t)}
+// Отказ пачки — один отказ драйвера, сколько бы в ней ни было конвертов и
+// сколько бы попыток она ни заняла: пачка — одна операция, повторённая до
+// успеха. Попытки сверх первой считает свой счётчик, а журнал получает одну
+// запись на окно (logrepeat).
+func TestFailedBatchIsCountedOnceAndEachRetry(t *testing.T) {
+	const queued, failed = 10, 3
+	bus := &failingAfterStuckBus{stuckBus: newStuckBus(t), failures: failed}
 	spy := &metricsSpy{}
 	sink := &logSink{}
-	core := newCore(t, Options{Bus: bus, Metrics: spy, Logger: sink.logger()})
-	const queued = 10
+	core := newCore(t, Options{
+		Bus: bus, Metrics: spy, Logger: sink.logger(), BusRetryDelay: quickRetry, BusRetryMaxDelay: quickRetry,
+	})
 
 	err := outcome(t, runAsync(context.Background(), core, publishBatch(t, 1, 1)), 2*time.Second,
 		"публикация встала за зависшей шиной")
@@ -105,14 +114,17 @@ func TestFailedBatchCountsEachEnvelope(t *testing.T) {
 		require.NoErrorf(t, err, "публикация %d обязана исполниться", i+2)
 	}
 	bus.open()
-	require.NoErrorf(t, core.Drain(t.Context()), "очередь шины обязана опустеть и при отказе")
+	require.NoErrorf(t, core.Drain(t.Context()), "очередь шины обязана опустеть, когда шина начнёт принимать")
 
-	require.Equalf(t, []int{1, queued}, bus.sizes(), "накопившиеся конверты уходят одной пачкой")
+	require.Equalf(t, []int{1, 1, 1, 1, queued}, bus.sizes(),
+		"висевшая пачка отказала %d раз и ушла четвёртой попыткой, накопившиеся — одной пачкой следом", failed)
 	_, _, _, failures := spy.snapshot()
-	assert.Equalf(t, 1+queued, countOf(failures, "bus/publish"),
-		"отказ пачки — отказ каждого её конверта, получено %v", failures)
+	assert.Equalf(t, 1, countOf(failures, "bus/publish"),
+		"отказ пачки — один отказ драйвера, не на конверт и не на попытку, получено %v", failures)
+	retries, _ := spy.courierEvents()
+	assert.Equalf(t, failed, retries, "каждая попытка сверх первой считается повтором")
 	assert.Equalf(t, 1, strings.Count(sink.String(), "публикация на шину не удалась"),
-		"две отказавшие пачки подряд — одна запись в журнале, журнал: %s", sink.String())
+		"три отказа подряд — одна запись в журнале, журнал: %s", sink.String())
 }
 
 // Глубина очереди шины видна метрикой по арендатору, считая отправляемую

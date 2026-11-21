@@ -2,7 +2,6 @@ package push
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -52,37 +51,37 @@ func TestStoreOutageIsLoggedOnceButEachLossIsCounted(t *testing.T) {
 		"текст ошибки не повторяет арендатора дважды — его называет драйвер, журнал: %s", log)
 }
 
-// failingBus отказывает каждой публикации конверта.
-type failingBus struct{ *fakeBus }
-
-func (b *failingBus) Publish(context.Context, ...Envelope) error {
-	return errors.New("шина недоступна")
-}
-
-// Недоступная шина — отказ на каждый конверт: журнал получает одну запись на
-// окно, метрика отказов шины — каждый конверт.
-func TestBusOutageIsLoggedOnceButEachEnvelopeIsCounted(t *testing.T) {
+// Лежащая шина отказывает каждой попытке: журнал получает одну запись на окно,
+// отказ драйвера считается один раз на пачку, а каждая следующая попытка —
+// счётчиком повторов. Конверты при этом не теряются: поднятая шина получает
+// все.
+func TestBusOutageIsLoggedOnceButEachRetryIsCounted(t *testing.T) {
+	bus := newOutageBus()
 	spy := &metricsSpy{}
 	sink := &logSink{}
-	core := newCore(t, Options{Bus: &failingBus{fakeBus: newFakeBus()}, Metrics: spy, Logger: sink.logger()})
+	core := newCore(t, Options{
+		Bus: bus, Metrics: spy, Logger: sink.logger(), BusRetryDelay: quickRetry, BusRetryMaxDelay: quickRetry,
+	})
 
-	const publications = 10
-	for i := range publications {
-		_, err := core.Publish(t.Context(), publishBatch(t, 1, 1))
-		require.NoErrorf(t, err, "публикация %d исполняется и при недоступной шине", i)
-	}
-	require.NoErrorf(t, core.Drain(t.Context()), "очередь шины обязана опустеть")
+	const publications, attempts = 10, 10
+	publishN(t, core, publications)
+	bus.awaitAttempts(t, attempts, "отказавшая пачка обязана повторяться, пока шина лежит")
+	bus.down.Store(false)
+	require.NoErrorf(t, core.Drain(t.Context()), "поднятая шина обязана принять очередь")
 
+	assert.Lenf(t, bus.envelopes(), publications, "поднятая шина получает все конверты, отказ их не терял")
+	retries, _ := spy.courierEvents()
+	assert.GreaterOrEqualf(t, retries, attempts-1, "каждая попытка сверх первой обязана считаться повтором")
 	_, _, _, failures := spy.snapshot()
-	assert.Equalf(t, publications, countOf(failures, "bus/publish"),
-		"каждый неотправленный конверт обязан считаться отказом шины, получено %v", failures)
+	assert.Equalf(t, 1, countOf(failures, "bus/publish"),
+		"пачка, повторённая до успеха, — один отказ драйвера, получено %v", failures)
 	log := sink.String()
 	assert.Equalf(t, 1, strings.Count(log, "публикация на шину не удалась"),
-		"%d отказов шины подряд обязаны дать одну запись, журнал: %s", publications, log)
+		"%d отказов шины подряд обязаны дать одну запись, журнал: %s", retries+1, log)
 }
 
 // Полная очередь шины отбрасывает конверт за конвертом: журнал получает одну
-// запись на окно, метрика — каждый отброшенный.
+// запись на окно, счётчик неотправленных — каждый отброшенный.
 func TestFullBusQueueDropsAreLoggedOnceButEachIsCounted(t *testing.T) {
 	bus := newStuckBus(t)
 	spy := &metricsSpy{}
@@ -98,9 +97,9 @@ func TestFullBusQueueDropsAreLoggedOnceButEachIsCounted(t *testing.T) {
 		}
 	}
 
-	_, _, _, failures := spy.snapshot()
-	assert.Equalf(t, publications-1, countOf(failures, "bus/publish"),
-		"предел один, и он занят висящим конвертом: остальные отброшены и посчитаны, получено %v", failures)
+	_, unsent := spy.courierEvents()
+	assert.Equalf(t, publications-1, unsent[BusUnsentOverflow],
+		"предел один, и он занят висящим конвертом: остальные отброшены и посчитаны, получено %v", unsent)
 	assert.Equalf(t, 1, strings.Count(sink.String(), "очередь шины полна"),
 		"%d отброшенных конвертов обязаны дать одну запись, журнал: %s", publications-1, sink.String())
 }

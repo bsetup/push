@@ -19,7 +19,9 @@ import (
 // операцией (Bus.Publish пачкой, ADR-0053): с ожиданием ответа на каждый
 // конверт доставка между инстансами упирается в потолок около 1/RTT на
 // арендатора, и выше него очередь переполняется при исправном Redis. У
-// оригинала потолка нет: node_redis сам ставит команды конвейером.
+// оригинала потолка нет: node_redis сам ставит команды конвейером. Отказавшую
+// пачку отправитель повторяет, пока шина её не примет (courier_retry.go,
+// ADR-0080).
 
 const (
 	// defaultBusQueueMessages и defaultBusQueueBytes — предел очереди
@@ -50,6 +52,11 @@ type courier struct {
 	// seq — номер последнего конверта арендатора, выданного этим процессом:
 	// от 1 на запуск (nextSeq, Envelope.Seq, sequence.go).
 	seq uint64
+
+	// gen — поколение очереди: растёт, когда очередь сбрасывают целиком
+	// (dropQueue). Пачку взятого раньше поколения carry второй раз не
+	// считает: её уже посчитал сбросивший.
+	gen uint64
 }
 
 func (c *Core) courierOf(tenantID string) *courier {
@@ -77,9 +84,9 @@ func (c *Core) nextSeq(tenantID string) uint64 {
 }
 
 // ship ставит пронумерованный конверт в очередь отправителя в шину
-// арендатора. Полная очередь — конверт не уходит никому: межинстансная
-// доставка потеряна, локальная и запись уже состоялись, и молчать об этом
-// нельзя (NFR-13).
+// арендатора. Полная очередь — пачка в повторе её тоже занимает — конверт не
+// уходит никому: межинстансная доставка потеряна, локальная и запись уже
+// состоялись, и молчать об этом нельзя (NFR-13).
 func (c *Core) ship(env Envelope) {
 	size := len(env.Message.GetBody())
 	k := c.courierOf(env.Tenant)
@@ -89,7 +96,7 @@ func (c *Core) ship(env Envelope) {
 		k.mu.Unlock()
 		// При долгом отказе шины так отбрасывается конверт за конвертом
 		// (logrepeat).
-		c.metrics.DriverFailed(DriverBus, busOpPublish)
+		c.metrics.BusUnsent(BusUnsentOverflow, 1)
 		c.repeats.Log(context.Background(), c.log, slog.LevelError, "bus-queue/"+env.Tenant,
 			"конверт не отправлен на шину: очередь шины полна",
 			slog.String("tenant", env.Tenant), slog.String("mid", midString(env.Message)),
@@ -109,7 +116,8 @@ func (c *Core) ship(env Envelope) {
 }
 
 // carry — горутина отправителя: отправляет готовые конверты пачками, пока
-// очередь не опустеет.
+// очередь не опустеет. Пачка остаётся в счёте очереди, пока send её не
+// отпустит, — и в повторе тоже: память отправителя ограничена вместе с ней.
 func (c *Core) carry(k *courier) {
 	for {
 		k.mu.Lock()
@@ -123,15 +131,35 @@ func (c *Core) carry(k *courier) {
 			return
 		}
 		batch, size := k.take()
+		gen := k.gen
 		k.mu.Unlock()
 
-		c.forwardGuarded(k.tenant, batch)
+		outcome, cause := c.send(k.tenant, batch)
 
 		k.mu.Lock()
-		k.msgs -= len(batch)
-		k.bytes -= size
+		// Пачку другого поколения вместе с очередью уже сбросила и посчитала
+		// остановка (abandonCouriers): исход попытки ей больше не принадлежит —
+		// ни счёт, ни запись.
+		own := k.gen == gen
+		dropped := len(batch)
+		switch {
+		case !own:
+		case outcome == sendAbandoned:
+			// Срок остановки вышел, а шина не принимает: остаток очереди ждал
+			// бы того же и сбрасывается вместе с пачкой.
+			dropped = k.dropQueue()
+		default:
+			k.msgs -= len(batch)
+			k.bytes -= size
+		}
 		c.metrics.BusQueue(k.tenant, k.msgs)
 		k.mu.Unlock()
+		if own && outcome != sendOK {
+			c.unsent(k.tenant, outcome, dropped, cause)
+		}
+		if !own {
+			c.lateOutcome(k.tenant, outcome, len(batch), cause)
+		}
 	}
 }
 
@@ -154,39 +182,17 @@ func (k *courier) take() ([]Envelope, int) {
 	return batch, size
 }
 
-// forwardGuarded отправляет пачку, переживая панику драйвера: горутина
-// отправителя одна на арендатора, и упавшая без перехвата роняла бы процесс.
-// Паника — отказ каждого конверта пачки, как и отказ Publish.
-func (c *Core) forwardGuarded(tenantID string, batch []Envelope) {
-	defer func() {
-		if p := recover(); p != nil {
-			for range batch {
-				c.metrics.DriverFailed(DriverBus, busOpPublish)
-			}
-			c.log.Error("публикация на шину упала с паникой",
-				slog.String("tenant", tenantID), slog.Int("envelopes", len(batch)),
-				slog.String("panic", fmt.Sprint(p)), slog.String("stack", stack()))
-		}
-	}()
-	c.forward(tenantID, batch)
-}
-
-// forward отправляет пачку конвертов остальным инстансам одной операцией в
-// сроке bus.op_timeout. Отказ теряет межинстансную доставку, локальная уже
-// состоялась (docs/architecture.md §9); какие конверты пачки дошли,
-// неизвестно, и отказом считается каждый.
-func (c *Core) forward(tenantID string, batch []Envelope) {
-	ctx, cancel := opContext(c.busTimeout)
-	defer cancel()
-	if err := c.bus.Publish(ctx, batch...); err != nil {
-		// Недоступная шина отказывает на каждую пачку (logrepeat).
-		for range batch {
-			c.metrics.DriverFailed(DriverBus, busOpPublish)
-		}
-		c.repeats.Log(context.Background(), c.log, slog.LevelError, "bus-publish/"+tenantID,
-			"публикация на шину не удалась", slog.String("tenant", tenantID),
-			slog.Int("envelopes", len(batch)), slog.Any("error", err))
-	}
+// dropQueue сбрасывает всё, что в счёте очереди, — пачку в отправке или в
+// повторе и очередь за ней — и отдаёт число сброшенных конвертов. Поколение
+// растёт: отправитель, чья попытка вернётся позже, свою пачку второй раз не
+// посчитает и счёт не уменьшит (carry). Вызывается только под k.mu.
+func (k *courier) dropQueue() int {
+	lost := k.msgs
+	clear(k.queue)
+	k.queue = k.queue[:0]
+	k.msgs, k.bytes = 0, 0
+	k.gen++
+	return lost
 }
 
 // busyCourier — какой-нибудь занятый отправитель: его имя для отказа и сигнал
@@ -199,7 +205,7 @@ func (c *Core) busyCourier() (string, <-chan struct{}) {
 		busy, idle, queued := k.busy, k.idle, k.msgs
 		k.mu.Unlock()
 		if busy {
-			return fmt.Sprintf("очередь шины арендатора %q (конвертов: %d; висит шина)", tenantID, queued), idle
+			return fmt.Sprintf("очередь шины арендатора %q (конвертов: %d; висит или лежит шина)", tenantID, queued), idle
 		}
 	}
 	return "", nil

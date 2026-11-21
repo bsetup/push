@@ -41,7 +41,10 @@ func TestSecretsStayOutOfDebugLog(t *testing.T) {
 	src := `
 [server]
 mode = "single"
-shutdown_timeout = "5s"
+# Шина недоступна, и отправитель повторяет публикации до срока остановки
+# (ADR-0080): срок короткий, чтобы остановка уложилась в ожидание теста.
+shutdown_delay = "0s"
+shutdown_timeout = "1s"
 [[tenant]]
 id = "default"
 key = "` + key + `"

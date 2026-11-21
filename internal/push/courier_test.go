@@ -122,8 +122,8 @@ func TestBusReceivesEnvelopesInMidOrder(t *testing.T) {
 }
 
 // Очередь шины ограничена: при зависшей шине сверх предела (BusQueueMessages)
-// конверт не уходит никому, и об этом остаются запись error и счётчик отказов
-// шины. Запись и локальная доставка при этом не меняются.
+// конверт не уходит никому, и об этом остаются запись error и счётчик
+// неотправленных конвертов. Запись и локальная доставка при этом не меняются.
 func TestFullBusQueueDropsEnvelopeLoudly(t *testing.T) {
 	bus := newStuckBus(t)
 	spy := &metricsSpy{}
@@ -140,10 +140,13 @@ func TestFullBusQueueDropsEnvelopeLoudly(t *testing.T) {
 		}
 	}
 
-	_, _, _, failures := spy.snapshot()
-	assert.Equalf(t, 2, countOf(failures, "bus/publish"),
+	_, unsent := spy.courierEvents()
+	assert.Equalf(t, 2, unsent[BusUnsentOverflow],
 		"предел три, считая висящий в шине конверт: четвёртый и пятый не поместились — "+
-			"каждый считается отказом шины, получено %v", failures)
+			"каждый считается неотправленным по причине overflow, получено %v", unsent)
+	_, _, _, failures := spy.snapshot()
+	assert.Zerof(t, countOf(failures, "bus/publish"),
+		"полная очередь — не отказ драйвера: шина висит, но не отказала, получено %v", failures)
 	assert.Containsf(t, sink.String(), "очередь шины полна", "отброшенный конверт обязан оставить запись в журнале")
 	assert.Lenf(t, store.appends(), 5, "запись в историю от очереди шины не зависит")
 	published, _, _, _ := spy.snapshot()
@@ -170,36 +173,34 @@ func TestBusQueueIsBoundedByBytes(t *testing.T) {
 	publish(600, "тысяча байт тел, считая висящий конверт, помещается в очередь шины")
 	publish(1, "публикация исполняется и при полной очереди шины")
 
-	_, _, _, failures := spy.snapshot()
-	assert.Equalf(
-		t,
-		1,
-		countOf(failures, "bus/publish"),
-		"байт сверх предела очереди шины — отказ шины, получено %v",
-		failures,
-	)
+	_, unsent := spy.courierEvents()
+	assert.Equalf(t, 1, unsent[BusUnsentOverflow],
+		"байт сверх предела очереди шины — конверт не отправлен по причине overflow, получено %v", unsent)
 }
 
 // Остановка ждёт и очередь шины в пределах своего срока: конверт, ещё не
-// ушедший на шину, терялся бы с закрытием драйвера.
+// ушедший на шину, терялся бы с закрытием драйвера. Не дождавшись к сроку,
+// отказ называет очередь шины; что тогда с конвертами — courier_drain_test.go.
 func TestDrainWaitsForBusQueueWithinDeadline(t *testing.T) {
 	bus := newStuckBus(t)
 	core := newCore(t, Options{Bus: bus})
-	err := outcome(t, runAsync(context.Background(), core, publishBatch(t, 1, 1)), 2*time.Second,
-		"публикация встала за зависшей шиной")
-	require.NoErrorf(t, err, "публикация обязана исполниться")
+	publishN(t, core, 1)
 	<-bus.entered
+	done := make(chan error, 1)
+	go func() { done <- core.Drain(t.Context()) }()
+	bus.open()
+	require.NoErrorf(t, outcome(t, done, 2*time.Second, "Drain не отпустила ушедшая очередь шины"),
+		"ушедший конверт отпускает Drain")
+	assert.Lenf(t, bus.envelopes(), 1, "конверт обязан уйти на шину раньше возврата Drain")
 
-	short, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer stop()
-	drained := core.Drain(short)
+	stuck := newStuckBus(t)
+	late := newCore(t, Options{Bus: stuck})
+	publishN(t, late, 1)
+	<-stuck.entered
+	drained := drainWithin(t, late, 20*time.Millisecond)
 	require.ErrorIsf(t, drained, context.DeadlineExceeded, "висящий конверт держит Drain до срока")
 	assert.Containsf(t, drained.Error(), "очередь шины арендатора",
 		"отказ называет, чья очередь не опустела: здесь — шина, потеряны конверты остальным инстансам, получено %q", drained)
-
-	bus.open()
-	require.NoErrorf(t, core.Drain(t.Context()), "ушедший конверт отпускает Drain")
-	assert.Lenf(t, bus.envelopes(), 1, "конверт обязан уйти на шину")
 }
 
 func countOf(list []string, want string) int {
@@ -212,35 +213,28 @@ func countOf(list []string, want string) int {
 	return n
 }
 
-// panickyBus — шина, первая публикация которой паникует.
-type panickyBus struct {
-	*fakeBus
-	once sync.Once
-}
-
-func (b *panickyBus) Publish(ctx context.Context, envs ...Envelope) error {
-	b.once.Do(func() { panic("шина сломалась") })
-	return b.fakeBus.Publish(ctx, envs...)
-}
-
-// Паника драйвера шины не роняет процесс и не клинит отправителя: конверт
-// считается отказом шины, следующий уходит.
+// Паника драйвера шины не роняет процесс и не клинит отправителя. Пачку,
+// упавшую с паникой, отправитель не повторяет: паника может повториться на
+// каждой попытке, и повтор держал бы очередь арендатора. Пачка сбрасывается —
+// отказ драйвера и каждый её конверт считаются, номера израсходованы, — и
+// следующий конверт уходит.
 func TestPanickingBusDoesNotStopCourier(t *testing.T) {
-	bus := &panickyBus{fakeBus: newFakeBus()}
+	bus := &secondBatchBus{stuckBus: newStuckBus(t), second: func() error { panic("шина сломалась") }}
 	spy := &metricsSpy{}
 	sink := &logSink{}
-	core := newCore(t, Options{Bus: bus, Metrics: spy, Logger: sink.logger()})
+	core := newCore(t, Options{
+		Bus: bus, Metrics: spy, Logger: sink.logger(), BusRetryDelay: quickRetry, BusRetryMaxDelay: quickRetry,
+	})
 
-	for i := range 2 {
-		_, err := core.Publish(t.Context(), publishBatch(t, 1, 1))
-		require.NoErrorf(t, err, "публикация %d обязана исполниться", i)
-		// Каждый конверт — своей пачкой: иначе второй мог бы встать в пачку
-		// к первому и упасть вместе с ним.
-		require.NoErrorf(t, core.Drain(t.Context()), "очередь шины обязана опустеть")
-	}
+	failSecondBatch(t, core, bus)
 
-	assert.Lenf(t, bus.envelopes(), 1, "после паники следующий конверт уходит на шину")
+	assert.Equalf(t, []uint64{1, 4}, seqsOf(bus.envelopes()),
+		"пачка второго и третьего упала с паникой и не повторяется, четвёртый уходит следом")
+	assert.Equalf(t, int64(3), bus.calls.Load(), "пачка с паникой не повторяется: три пачки — три попытки")
 	_, _, _, failures := spy.snapshot()
 	assert.Equalf(t, 1, countOf(failures, "bus/publish"), "паника считается отказом шины, получено %v", failures)
+	retries, unsent := spy.courierEvents()
+	assert.Zerof(t, retries, "пачка с паникой не повторяется")
+	assert.Equalf(t, 2, unsent[BusUnsentPanic], "каждый конверт пачки с паникой считается по причине panic")
 	assert.Containsf(t, sink.String(), "шина сломалась", "запись о панике несёт её значение")
 }

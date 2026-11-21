@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"testing"
 	"time"
@@ -31,6 +32,31 @@ type metricsSpy struct {
 	untrusted []string
 	dups      int
 	gaps      int
+	retries   int
+	unsent    map[string]int
+}
+
+func (m *metricsSpy) BusRetried() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.retries++
+}
+
+func (m *metricsSpy) BusUnsent(reason string, envelopes int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.unsent == nil {
+		m.unsent = map[string]int{}
+	}
+	m.unsent[reason] += envelopes
+}
+
+// courierEvents — сколько повторов отказавших пачек сделал отправитель в шину
+// и сколько конвертов не отправлено, по причине (courier_retry.go).
+func (m *metricsSpy) courierEvents() (retries int, unsent map[string]int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.retries, maps.Clone(m.unsent)
 }
 
 func (m *metricsSpy) BusDuplicate() {
@@ -243,21 +269,24 @@ func TestStoreOperationsAreTimed(t *testing.T) {
 	}
 }
 
-// Отказ шины теряет межинстансную доставку, локальная при этом состоялась
-// (docs/architecture.md §9) — и молчать о потере нельзя (NFR-13).
+// Отказ шины задерживает межинстансную доставку, локальная при этом
+// состоялась (docs/architecture.md §9), — и молчать об отказе нельзя (NFR-13).
 func TestBusFailureIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
-	bus := newFakeBus()
-	bus.err = errors.New("шина недоступна")
-	core := newCore(t, Options{Bus: bus, Metrics: spy})
+	bus := newOutageBus()
+	core := newCore(t, Options{Bus: bus, Metrics: spy, BusRetryDelay: quickRetry, BusRetryMaxDelay: quickRetry})
 
 	_, err := core.Publish(t.Context(), request(t, Trusted,
 		batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))))
 	require.NoErrorf(t, err, "отказ шины не меняет ответ издателю")
+	bus.awaitAttempts(t, 2, "отказавшая пачка обязана повторяться")
+	bus.down.Store(false)
 	require.NoErrorf(t, core.Drain(t.Context()), "очередь шины обязана опустеть")
 
 	_, _, _, failures := spy.snapshot()
 	assert.Containsf(t, failures, "bus/publish", "отказ публикации на шину обязан считаться, получено %v", failures)
+	retries, _ := spy.courierEvents()
+	assert.Positivef(t, retries, "повтор отказавшей пачки обязан считаться")
 }
 
 // Отказы присутствия подписку и ответ не валят, поэтому единственным следом

@@ -139,14 +139,14 @@ func (b *Bus) Ping(ctx context.Context) error {
 // пишутся одним соединением подряд, Redis исполняет их в порядке прихода, и
 // подписчики получают конверты в порядке аргументов. Круг до сервера один на
 // пачку, а не на конверт. Конверт, который не кодируется, отказывает всей
-// пачке до отправки: на проводе её не будет, и счёт отказов ядра совпадёт с
-// фактом.
+// пачке до отправки: на проводе её не будет, а отказ несёт push.ErrUnsendable —
+// повтор его не исправит, и ядро пачку не повторяет (ADR-0080).
 func (b *Bus) Publish(ctx context.Context, envs ...push.Envelope) error {
 	raws := make([][]byte, 0, len(envs))
 	for _, env := range envs {
 		raw, err := encodeEnvelope(env)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %w", push.ErrUnsendable, err)
 		}
 		raws = append(raws, raw)
 	}

@@ -1,6 +1,7 @@
 package push
 
 import (
+	"context"
 	"log/slog"
 	"math"
 	"sync"
@@ -68,6 +69,13 @@ type Options struct {
 	// предел очереди конвейера.
 	BusQueueMessages int
 	BusQueueBytes    int
+
+	// BusRetryDelay и BusRetryMaxDelay — первая пауза повтора отказавшей
+	// пачки отправителем в шину и её потолок (courier_retry.go); ноль —
+	// умолчание. Вынесены в опции ради тестов: повтор с паузой в секунды
+	// проверялся бы ожиданием реальных секунд.
+	BusRetryDelay    time.Duration
+	BusRetryMaxDelay time.Duration
 }
 
 // Core — ядро: публикация, подписка, модель доверия и лимиты. Транспорта не
@@ -111,9 +119,19 @@ type Core struct {
 	couriers         map[string]*courier
 	busQueueMessages int
 	busQueueBytes    int
+	busRetryDelay    time.Duration
+	busRetryMaxDelay time.Duration
+
+	// halt — жизнь повторов отправителей в шину; giveUp отменяет его, когда
+	// срок остановки вышел (Drain). Отменённый, он прерывает и паузу повтора,
+	// и идущую попытку (courier_retry.go). Отмена необратима, повторная —
+	// безвредна.
+	halt   context.Context //nolint:containedctx // жизнь отправителей ядра до срока остановки, а не запроса
+	giveUp context.CancelFunc
 }
 
 func New(o Options) *Core {
+	halt, giveUp := context.WithCancel(context.Background())
 	c := &Core{
 		store:    o.Store,
 		bus:      o.Bus,
@@ -136,12 +154,22 @@ func New(o Options) *Core {
 		couriers:         map[string]*courier{},
 		busQueueMessages: o.BusQueueMessages,
 		busQueueBytes:    o.BusQueueBytes,
+		busRetryDelay:    o.BusRetryDelay,
+		busRetryMaxDelay: o.BusRetryMaxDelay,
+		halt:             halt,
+		giveUp:           giveUp,
 	}
 	if c.busQueueMessages <= 0 {
 		c.busQueueMessages = defaultBusQueueMessages
 	}
 	if c.busQueueBytes <= 0 {
 		c.busQueueBytes = defaultBusQueueBytes
+	}
+	if c.busRetryDelay <= 0 {
+		c.busRetryDelay = defaultBusRetryDelay
+	}
+	if c.busRetryMaxDelay < c.busRetryDelay {
+		c.busRetryMaxDelay = max(defaultBusRetryMaxDelay, c.busRetryDelay)
 	}
 	if c.queueMessages <= 0 {
 		c.queueMessages = defaultQueueMessages

@@ -109,12 +109,15 @@
 - Один контекст по цепочке запроса: `r.Context()` → ядро → драйвер. Горячие: обработчики
   `handler_sub*`, `handler_rest`, `handler_ws` → `push/subscribe.go`, `push/catchup.go`.
 - Контекст в структуре — только контекст жизни долгоживущего объекта, с `//nolint:containedctx` и
-  причиной: `ctx` в `hub/conn.go`, `writes` в `transport/handler_ws.go` ([ADR-0043]).
+  причиной: `ctx` в `hub/conn.go`, `writes` в `transport/handler_ws.go` ([ADR-0043]), `halt` в
+  `push/core.go` ([ADR-0080]).
 - `context.Background()` — в точках входа (`cmd`, `app.Run`, `app.Inspect`, тесты) и в отвязках
   ниже; переживающая отмену работа — на `context.WithoutCancel` (освобождение блокировки миграции
   в `sqldb/migrate.go`); nil-контекст от библиотеки заменяется (`backend/redis/logger.go`).
 - Долгие циклы и повторы ждут через `select` с `ctx.Done()`: сборщики драйверов, переподключение
-  шины Redis, опрос блокировки миграции, `push/retry.go`.
+  шины Redis, опрос блокировки миграции, `push/retry.go`. Повтор отправителя в шину ждёт паузу в
+  `select` с `halt.Done()` — контекстом жизни отправителей ядра, который отменяет срок остановки;
+  на нём же идёт попытка (`push/courier_retry.go`, [ADR-0080]).
 
 **Переопределено проектом**
 - «`Background` глубже точки входа рвёт цепочку» → намеренные отвязки; на `r.Context()` их не
@@ -152,7 +155,7 @@
   транспорт не дублирует его своими `errors.Is`. Клиенту — только коды и тексты контракта
   ([compatibility.md] §5): `500` — с пустым телом, `/readyz` — без текста драйвера.
 - Паника драйвера на границе горутины конвейера превращается `recover` в ошибку (`push/issue.go`,
-  `push/courier.go`); у каждой долгоживущей горутины — решение о панике.
+  `push/courier_retry.go`); у каждой долгоживущей горутины — решение о панике.
 - Журнал — `slog` с типизированными атрибутами (`sloglint` с `attr-only`), сообщение постоянное.
   Уровни: `error` — отказ сервера, `warn` — деградация, `debug` — отказ клиента; повторяющееся —
   через `logrepeat`. Отказ, который оригинал глотал, — запись `error` и/или счётчик (NFR-13,
@@ -471,6 +474,7 @@ redirect (исходящих HTTP нет), загрузки файлов и zip-
 [ADR-0071]: adr/0071-readiness-without-dependency.md
 [ADR-0075]: adr/0075-publish-auth-per-tenant.md
 [ADR-0078]: adr/0078-tenant-path-prefix.md
+[ADR-0080]: adr/0080-bus-with-storage.md
 [architecture.md]: architecture.md
 [compatibility.md]: compatibility.md
 [configuration.md]: configuration.md

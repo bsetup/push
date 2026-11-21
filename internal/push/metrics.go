@@ -41,6 +41,18 @@ const (
 	CatchUpResync   = "resync"
 )
 
+// Значения метки reason у счётчика конвертов, не отправленных на шину
+// (courier.go, courier_retry.go, ADR-0080): очередь отправителя полна,
+// публикация пачки упала с паникой, драйвер отверг пачку как неотправляемую
+// (ErrUnsendable) или остановка не дождалась шины. Номер такого конверта
+// израсходован, и приёмник увидит разрыв на следующем конверте арендатора.
+const (
+	BusUnsentOverflow = "overflow"
+	BusUnsentPanic    = "panic"
+	BusUnsentRefused  = "refused"
+	BusUnsentShutdown = "shutdown"
+)
+
 // Значения метки driver у счётчика отказов драйверов — по портам.
 const (
 	DriverStore    = "store"
@@ -99,6 +111,15 @@ type Metrics interface {
 	// очередь переполнится и конверты начнут теряться.
 	BusQueue(tenant string, envelopes int)
 
+	// BusRetried считает повтор отказавшей пачки отправителем в шину — каждую
+	// попытку сверх первой (courier_retry.go, ADR-0080). Сам отказ пачки
+	// считает DriverFailed, один раз на пачку.
+	BusRetried()
+
+	// BusUnsent считает конверты, не отправленные на шину, по причине — одному
+	// из значений BusUnsent*: остальные инстансы их не получат.
+	BusUnsent(reason string, envelopes int)
+
 	// BusDuplicate считает конверт шины, отброшенный повтором: номер не
 	// больше последнего у пары (издатель, арендатор) (sequence.go, ADR-0080).
 	BusDuplicate()
@@ -124,6 +145,8 @@ func (nopMetrics) UntrustedOverflow(string)      {}
 func (nopMetrics) Delivered(string, int)         {}
 func (nopMetrics) PublishQueue(string, int)      {}
 func (nopMetrics) BusQueue(string, int)          {}
+func (nopMetrics) BusRetried()                   {}
+func (nopMetrics) BusUnsent(string, int)         {}
 func (nopMetrics) BusDuplicate()                 {}
 func (nopMetrics) BusSequenceGap()               {}
 func (nopMetrics) CatchUpTruncated(string)       {}
