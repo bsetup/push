@@ -78,11 +78,11 @@ func TestEverySchemaFieldHasTOMLTag(t *testing.T) {
 			if !f.IsExported() {
 				continue
 			}
-			if f.Anonymous && f.Type.Kind() == reflect.Struct {
+			name := f.Tag.Get("toml")
+			if f.Anonymous && name == "" {
 				walk(f.Type, path)
 				continue
 			}
-			name := f.Tag.Get("toml")
 			assert.NotEmptyf(t, name, "поле %s%s схемы без тега toml", path, f.Name)
 			ft := f.Type
 			if ft.Kind() == reflect.Slice {

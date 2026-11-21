@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"log/slog"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"bsetup-push/internal/backend/redis"
 	"bsetup-push/internal/backend/sqlite"
 	"bsetup-push/internal/channel"
 	"bsetup-push/internal/config"
@@ -170,21 +172,31 @@ func TestRedisFactoriesBuildDriversWithoutConnection(t *testing.T) {
 }
 
 // Срок хранения потока bus.retention доезжает от конфигурации процесса до
-// параметров драйвера шины redis (ADR-0080): иначе драйвер держал бы поток
-// своим умолчанием, и ключ молча не действовал бы. Работу срока на живом
-// потоке проверяют тесты internal/backend/redis за тегом backends.
+// драйвера шины redis (ADR-0080): иначе драйвер держал бы поток своим
+// умолчанием, и ключ молча не действовал бы. Путь тот же, что у serve, —
+// buildDrivers и фабрика из таблицы; подменён только конструктор драйвера,
+// чтобы увидеть, с чем фабрика его зовёт. Работу срока на живом потоке
+// проверяют тесты internal/backend/redis за тегом backends.
 func TestRedisBusGetsRetentionFromConfig(t *testing.T) {
-	cfg := config.Config{Bus: config.Bus{
-		Driver:    config.Driver{Name: config.DriverRedis, DSN: "redis://127.0.0.1:6379/0"},
-		Retention: config.Duration(10 * time.Minute),
-	}}
+	var got redis.BusOptions
+	original := busFactories[config.DriverRedis]
+	busFactories[config.DriverRedis] = redisBus(func(o redis.BusOptions) (*redis.Bus, error) {
+		got = o
+		return redis.NewBus(o)
+	})
+	t.Cleanup(func() { busFactories[config.DriverRedis] = original })
+	cfg := runConfig(t, "127.0.0.1:0")
+	cfg.Bus.Name, cfg.Bus.DSN = config.DriverRedis, "redis://127.0.0.1:1/0"
+	cfg.Bus.Retention = config.Duration(10 * time.Minute)
+	deps := driverDeps{Origin: "host-1-84213-9f2c7a1b", Metrics: stats.NewMetrics(), Logger: discardLogger()}
+	drivers := &shelf{log: discardLogger()}
+	t.Cleanup(func() { drivers.close(context.Background()) })
 
-	deps := newDriverDeps(cfg, "host-1-84213-9f2c7a1b", stats.NewMetrics(), slog.Default())
+	_, _, _, err := buildDrivers(t.Context(), cfg, deps, drivers)
 
-	opts := redisBusOptions(cfg.Bus.Driver, deps)
-
-	assert.Equalf(t, 10*time.Minute, opts.Retention, "bus.retention обязан доехать до драйвера шины redis")
-	assert.Equalf(t, "host-1-84213-9f2c7a1b", opts.Origin, "uid процесса — в параметрах шины рядом со сроком (FR-38)")
+	require.NoErrorf(t, err, "драйверы собираются без связи с Redis (ADR-0035)")
+	assert.Equalf(t, 10*time.Minute, got.Retention, "bus.retention обязан доехать до драйвера шины redis")
+	assert.Equalf(t, "host-1-84213-9f2c7a1b", got.Origin, "uid процесса — в параметрах шины рядом со сроком (FR-38)")
 }
 
 // Неразбираемый адрес — отказ при старте процесса: опечатка в dsn обязана

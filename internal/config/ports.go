@@ -24,8 +24,9 @@ type Driver struct {
 // [store] и [presence].
 type Bus struct {
 	Driver
-	// Retention — срок хранения записей потока шины redis (ADR-0080): разрыв
-	// короче него процесс дочитывает, не снимая соединений. Шина local его не
+	// Retention — срок хранения записей потока шины redis (ADR-0080): разрыв,
+	// который вместе с обнаружением и последней паузой переподключения короче
+	// него, процесс дочитывает, не снимая соединений. Шина local его не
 	// читает; короче MinBusRetention отвергает валидатор (checkDrivers).
 	Retention Duration `toml:"retention"`
 }
@@ -42,9 +43,9 @@ func defaultDriver() Driver {
 }
 
 // defaultBus — умолчания секции [bus]. Срок хранения — пять минут: с запасом
-// сверх потолка паузы переподключения (MinBusRetention) и переключения
-// мастера Redis (ADR-0080). То же умолчание драйвер держит своим
-// defaultRetention.
+// на разрыв, дошедший до потолка паузы переподключения (больше минуты пауз),
+// и на переключение мастера Redis (ADR-0080). То же умолчание драйвер держит
+// своим defaultRetention.
 func defaultBus() Bus {
 	return Bus{Driver: defaultDriver(), Retention: Duration(5 * time.Minute)}
 }

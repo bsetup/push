@@ -274,10 +274,10 @@ add('L18-hint-on-any-refusal', 'app', [[A+'listen_hint.go', '\tif !errors.Is(err
 add('L19-pair-refusal-names-no-files', 'config', [[W+'tls_pair.go', '\t\treturn nil, fmt.Errorf("сертификат %s, ключ %s: %w", t.CertFile, t.KeyFile, err)', '\t\treturn nil, err']], run='TLSPairIsLoaded')
 # limits.online_ttl доходит до транспорта: период ping следует ему (ADR-0079).
 add('L20-ping-ignores-online-ttl', 'app', [[A+'run.go', '\t\tOnlineTTL:             cfg.Limits.OnlineTTL.Duration(),\n', '']], run='PingsWebSocket')
-# bus.retention доходит до драйвера шины redis: через зависимости драйверов
-# процесса и в параметры шины (ADR-0080).
-add('L21-bus-ignores-retention', 'app', [[A+'factories.go', '\t\tRetention:    deps.BusRetention,\n', '']], run='Retention')
-add('L22-deps-drop-bus-retention', 'app', [[A+'factories.go', '\t\tBusRetention: cfg.Bus.Retention.Duration(),\n', '']], run='Retention')
+# bus.retention доходит до драйвера шины redis: buildDrivers кладёт срок в
+# зависимости драйверов, фабрика шины — в её параметры (ADR-0080).
+add('L21-bus-ignores-retention', 'app', [[A+'factories.go', '\t\t\tRetention:    deps.BusRetention,\n', '']], run='Retention')
+add('L22-deps-drop-bus-retention', 'app', [[A+'factories.go', '\tdeps.BusRetention = cfg.Bus.Retention.Duration()\n', '']], run='Retention')
 D = 'internal/backend/redis/'
 # Конверт, который не кодируется, отказывает пачке как неотправляемой: ядро её
 # не повторяет (ADR-0080). Тест — без тега backends: до сети пачка не доходит.
