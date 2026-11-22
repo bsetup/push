@@ -15,6 +15,12 @@ import (
 // ошибка принадлежит единственной отправке, и classify верна. Чтения и прочие
 // команды повторы сохраняют.
 //
+// У клиента Redis Cluster тот же NoRetry читает и цикл переадресации
+// (ClusterClient.process, v9.23.0): MOVED, ASK, READONLY и закрытый пул он
+// повторяет на другом узле — на прежнем скрипт не исполнялся, — а обрыв после
+// отправки не повторяет (ADR-0082). При ASK скрипт идёт конвейером с ASKING,
+// и конвейер с командой NoRetry go-redis тоже не повторяет.
+//
 // Отключение повтора держится на контракте go-redis, который библиотека
 // объявляет, но не обещает стабильным: метод NoRetry интерфейса Cmder
 // («команду не повторять после сбоя»). Если обновление go-redis его сломает,
@@ -23,7 +29,7 @@ import (
 // onceScripter исполняет EVAL и EVALSHA одной попыткой; Script.Run поверх
 // него сохраняет переход EVALSHA → EVAL на NOSCRIPT — отказ, после которого
 // скрипт не исполнялся.
-type onceScripter struct{ *goredis.Client }
+type onceScripter struct{ goredis.UniversalClient }
 
 func (o onceScripter) Eval(ctx context.Context, script string, keys []string, args ...any) *goredis.Cmd {
 	return o.once(ctx, "eval", script, keys, args)

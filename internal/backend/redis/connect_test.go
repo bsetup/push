@@ -11,11 +11,13 @@ import (
 
 // Политику вытеснения спрашивает каждое новое соединение хранилища и обоих
 // клиентов шины — у одного узла и за Sentinel (ADR-0081): проверка висит на
-// OnConnect клиента go-redis. Присутствию политика безразлична, и его
-// соединения её не спрашивают. Сервер не нужен: клиенты собираются без
-// связи.
+// OnConnect клиента go-redis, у Redis Cluster — у клиента каждого узла.
+// Присутствию политика безразлична, и его соединения её не спрашивают.
+// Сервер не нужен: клиенты собираются без связи.
 func TestDriversAskPolicyOnEveryNewConnection(t *testing.T) {
-	for _, dsn := range []string{"redis://127.0.0.1:1/0", "redis+sentinel://127.0.0.1:1/0?master_name=m"} {
+	for _, dsn := range []string{
+		"redis://127.0.0.1:1/0", "redis+sentinel://127.0.0.1:1/0?master_name=m", "redis+cluster://127.0.0.1:1",
+	} {
 		t.Run(dsn, func(t *testing.T) {
 			logs := newLogBuffer()
 			st, err := NewStore(t.Context(), StoreOptions{DSN: dsn, OpTimeout: 200 * time.Millisecond,
@@ -32,10 +34,10 @@ func TestDriversAskPolicyOnEveryNewConnection(t *testing.T) {
 			require.NoErrorf(t, err, "присутствие собирается без связи")
 			t.Cleanup(func() { _ = p.Close() })
 
-			assert.NotNilf(t, st.client.Options().OnConnect, "соединения хранилища спрашивают политику")
-			assert.NotNilf(t, b.client.Options().OnConnect, "соединения публикации шины спрашивают политику")
-			assert.NotNilf(t, reader.Options().OnConnect, "соединение чтения шины спрашивает политику")
-			assert.Nilf(t, p.client.Options().OnConnect, "присутствию политика безразлична")
+			assert.Truef(t, viewOf(st.client).onConnect, "соединения хранилища спрашивают политику")
+			assert.Truef(t, viewOf(b.client).onConnect, "соединения публикации шины спрашивают политику")
+			assert.Truef(t, viewOf(reader).onConnect, "соединение чтения шины спрашивает политику")
+			assert.Falsef(t, viewOf(p.client).onConnect, "присутствию политика безразлична")
 		})
 	}
 }

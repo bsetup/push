@@ -16,7 +16,8 @@ import (
 // defaultKeyPrefix — общее пространство имён ключей, с потоком шины
 // bspush:{bus} (ADR-0080). KeyPrefix драйверам никто не задаёт, поэтому
 // установки на одном сервере Redis разводит номер базы из DSN: поток шины —
-// тоже ключ.
+// тоже ключ. В Redis Cluster база одна, и кластер — под одну установку
+// (ADR-0082).
 const defaultKeyPrefix = "bspush"
 
 const (
@@ -54,19 +55,30 @@ func (p pool) op(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, p.opTimeout)
 }
 
-// newClient открывает клиента по строке подключения: одного узла или мастера
-// за Sentinel (ADR-0081). Адрес разбирает config.ParseRedisAddress — тот же
-// разбор, которым его проверяют config и reload, и отказ адреса — тот же, что
-// у проверки, без цитаты адреса (NFR-22). Соединение не проверяется:
+// newClient открывает клиента по строке подключения: одного узла, мастера за
+// Sentinel (ADR-0081) или Redis Cluster (ADR-0082). Клиент Cluster —
+// *goredis.ClusterClient, остальные — *goredis.Client, и драйверы держат их
+// общим интерфейсом UniversalClient. Адрес разбирает
+// config.ParseRedisAddress — тот же разбор, которым его проверяют config и
+// reload, и отказ адреса — тот же, что у проверки, без цитаты адреса
+// (NFR-22). Соединение не проверяется:
 // недоступный Redis — деградация, а не неработоспособная конфигурация
 // (docs/architecture.md §9), и старт процесса из-за него не падает. check —
 // проверка политики вытеснения на каждом новом соединении (policy.go); nil —
-// политика владельцу клиента безразлична.
-func newClient(dsn string, p pool, check *policyCheck) (*goredis.Client, error) {
+// политика владельцу клиента безразлична. У Cluster пул, сроки и проверка
+// политики — у клиента каждого узла: go-redis раздаёт им опции кластера.
+func newClient(dsn string, p pool, check *policyCheck) (goredis.UniversalClient, error) {
 	useProcessLog()
 	addr, err := config.ParseRedisAddress(dsn)
 	if err != nil {
 		return nil, err
+	}
+	if opt := addr.Cluster; opt != nil {
+		p.tune(&opt.PoolSize, &opt.MaxActiveConns, &opt.PipelinePoolSize, &opt.ReadTimeout, &opt.ContextTimeoutEnabled)
+		if check != nil {
+			opt.OnConnect = check.onConnect
+		}
+		return goredis.NewClusterClient(opt), nil
 	}
 	if opt := addr.Failover; opt != nil {
 		p.tune(&opt.PoolSize, &opt.MaxActiveConns, &opt.PipelinePoolSize, &opt.ReadTimeout, &opt.ContextTimeoutEnabled)
@@ -84,8 +96,8 @@ func newClient(dsn string, p pool, check *policyCheck) (*goredis.Client, error) 
 }
 
 // tune ставит клиенту размер пула и сроки соединения — одним правилом у
-// одного узла и у Sentinel: у опций go-redis того и другого поля одноимённые,
-// но типы опций разные.
+// одного узла, Sentinel и Cluster: у опций go-redis поля одноимённые, но типы
+// опций разные. У Cluster пул — на каждый узел.
 //
 // Размер пула задаёт max_open_conns, а не pool_size из адреса: у ключа
 // конфигурации всегда есть значение, и второе место для одной настройки

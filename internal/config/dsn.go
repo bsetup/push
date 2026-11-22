@@ -93,7 +93,8 @@ func PostgresUserinfoAmbiguous(dsn string) bool {
 
 // dsnBoundaryUnknown отвечает, отвергнет ли драйвер строку подключения до
 // своего разборщика, потому что граница пароля в ней не та, что видит разбор:
-// у mysql://, redis:// и адреса Sentinel (redis+sentinel://) — строка,
+// у mysql://, redis:// и адресов Sentinel и Cluster (redis+sentinel://,
+// redis+cluster://) — строка,
 // которой не принимает url.Parse (её отказ цитирует фрагмент пароля), и «@»
 // вне учётных данных; у postgres:// и postgresql:// — «@» вне учётных данных
 // и два «@» до первого «/». Строку PostgreSQL, которой не принимает
@@ -109,7 +110,7 @@ func dsnBoundaryUnknown(dsn string) bool {
 		}
 		u, err := url.Parse(dsn)
 		return err == nil && AtOutsideUserinfo(u)
-	case "mysql", "redis", "rediss", schemeSentinel, schemeSentinelTLS:
+	case "mysql", "redis", "rediss", schemeSentinel, schemeSentinelTLS, schemeCluster, schemeClusterTLS:
 		u, err := url.Parse(dsn)
 		return err != nil || AtOutsideUserinfo(u)
 	}

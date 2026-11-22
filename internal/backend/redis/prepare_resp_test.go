@@ -24,17 +24,25 @@ import (
 // go-redis: рукопожатие HELLO 3 он отвергает, и клиент остаётся на RESP2;
 // HELLO без аргументов (проверка политики, policy.go) называет режим
 // standalone, CONFIG GET — политику noeviction, PING — PONG, прочее —
-// отказ «unknown command». На команде drop сервер рвёт связь, не ответив.
+// отказ «unknown command». На команде drop сервер рвёт связь, не ответив;
+// own, если задан, отвечает на команду первым (второе значение — ответил ли).
 type respServer struct {
 	ln   net.Listener
 	drop func(args []string) bool
+	own  func(args []string) (string, bool)
 }
 
 func newRESPServer(t *testing.T, drop func(args []string) bool) string {
 	t.Helper()
+	return startRESPServer(t, &respServer{drop: drop})
+}
+
+// startRESPServer запускает сервер s на loopback и отдаёт его адрес.
+func startRESPServer(t *testing.T, s *respServer) string {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoErrorf(t, err, "поддельный сервер RESP слушает loopback")
-	s := &respServer{ln: ln, drop: drop}
+	s.ln = ln
 	t.Cleanup(func() { _ = ln.Close() })
 	go s.serve()
 	return ln.Addr().String()
@@ -55,10 +63,17 @@ func (s *respServer) handle(cn net.Conn) {
 	r := bufio.NewReader(cn)
 	for {
 		args, err := readCommand(r)
-		if err != nil || s.drop(args) {
+		if err != nil || s.drop != nil && s.drop(args) {
 			return
 		}
-		if _, err := io.WriteString(cn, reply(args)); err != nil {
+		answer, ok := "", false
+		if s.own != nil {
+			answer, ok = s.own(args)
+		}
+		if !ok {
+			answer = reply(args)
+		}
+		if _, err := io.WriteString(cn, answer); err != nil {
 			return
 		}
 	}

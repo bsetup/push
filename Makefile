@@ -94,11 +94,19 @@ test/cover: ## тесты + HTML-отчёт покрытия
 test/backends: ## тесты против живых redis/mysql/postgres (нужны DSN в окружении)
 	go test -race -count=1 -tags backends ./...
 
-# Драйвер redis на Redis Sentinel (ADR-0081): стенд compose — мастер, реплика,
-# три Sentinel — и тесты драйвера в контейнере его сети: контрактные наборы и
+# Драйвер redis на одноузловом Redis Cluster (ADR-0082): контейнер со всеми
+# слотами на одном узле и тесты драйвера с -race на этой машине — CROSSSLOT
+# ловится по слоту, а не по узлу.
+.PHONY: test/redis-cluster
+test/redis-cluster: ## драйвер redis на одноузловом Redis Cluster: контрактные наборы с -race (нужен Docker)
+	bash test/redis-cluster/run.sh
+
+# Драйвер redis на Redis Sentinel (ADR-0081) и Redis Cluster (ADR-0082): стенд
+# compose — мастер, реплика, три Sentinel и кластер из трёх мастеров с
+# репликами — и тесты драйвера в контейнере его сети: контрактные наборы и
 # переключение мастера, BSPUSH_REDIS_HA_FAILOVERS раз подряд (умолчание 3).
 .PHONY: test/redis-ha
-test/redis-ha: ## драйвер redis на Sentinel: контрактные наборы и SENTINEL FAILOVER на стенде compose (нужен Docker)
+test/redis-ha: ## драйвер redis на Sentinel и Redis Cluster: контрактные наборы и переключение мастера на стенде compose (нужен Docker)
 	bash test/redis-ha/run.sh
 
 .PHONY: test/nginx

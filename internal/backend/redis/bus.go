@@ -99,7 +99,7 @@ type BusOptions struct {
 // позиции. Локальную доставку шина не выполняет: своим соединениям сообщение
 // уже разослал hub.
 type Bus struct {
-	client *goredis.Client
+	client goredis.UniversalClient
 	dsn    string
 	pool   pool
 	stream string
@@ -267,8 +267,9 @@ func (b *Bus) Subscribe(ctx context.Context) (<-chan push.Envelope, error) {
 	return stream, nil
 }
 
-// newReader — клиент чтения подписки: одно соединение, и политику вытеснения
+// newReader — клиент чтения подписки: одно соединение (у Redis Cluster — на
+// узел, а поток читается с мастера слота {bus}), и политику вытеснения
 // оно спрашивает, как и соединения публикации (bus_policy.go).
-func (b *Bus) newReader() (*goredis.Client, error) {
+func (b *Bus) newReader() (goredis.UniversalClient, error) {
 	return newClient(b.dsn, newPool(b.pool.opTimeout, 1), &b.policy)
 }

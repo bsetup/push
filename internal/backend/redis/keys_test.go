@@ -69,10 +69,10 @@ func layoutStore() *Store {
 // Слот у каждого арендатора свой, а не общий у всех: тег — сам арендатор.
 func TestBatchKeysShareTenantSlot(t *testing.T) {
 	st := layoutStore()
-	first := channel.Ref{Private: layoutID(t, "aa000000000000000000000000000001")}
+	first := channel.Ref{Private: parseID(t, "aa000000000000000000000000000001")}
 	both := channel.Ref{
-		Private: layoutID(t, "bb000000000000000000000000000002"), HasPublic: true,
-		Public: layoutID(t, "cc000000000000000000000000000003"),
+		Private: parseID(t, "bb000000000000000000000000000002"), HasPublic: true,
+		Public: parseID(t, "cc000000000000000000000000000003"),
 	}
 	drafts := []push.Draft{
 		{Message: &pb.OutgoingMessage{Body: "первое", Expiry: 60}, Rcpt: []channel.Ref{first, both}},
@@ -111,8 +111,8 @@ func TestBatchKeysShareTenantSlot(t *testing.T) {
 func TestReadAndServiceKeysShareTheirSlots(t *testing.T) {
 	st := layoutStore()
 	p := &Presence{prefix: defaultKeyPrefix}
-	id := layoutID(t, "aa000000000000000000000000000001")
-	ref := channel.Ref{Private: id, HasPublic: true, Public: layoutID(t, "bb000000000000000000000000000002")}
+	id := parseID(t, "aa000000000000000000000000000001")
+	ref := channel.Ref{Private: id, HasPublic: true, Public: parseID(t, "bb000000000000000000000000000002")}
 
 	tenant := "portal-a"
 	want := keySlot("{" + tenant + "}")
@@ -128,11 +128,4 @@ func TestReadAndServiceKeysShareTheirSlots(t *testing.T) {
 	assert.Equalf(t, keySlot("{proc}"), keySlot(processIndexKey(defaultKeyPrefix)), "реестр процессов — тег {proc}")
 	assert.Equalf(t, keySlot("{gc}"), keySlot(st.tenantsKey()), "реестр арендаторов сборщика — тег {gc}")
 	assert.Equalf(t, keySlot("{bus}"), keySlot(busStream(defaultKeyPrefix)), "поток шины — тег {bus}")
-}
-
-func layoutID(t *testing.T, hex string) channel.ID {
-	t.Helper()
-	id, err := channel.ParseID(hex)
-	require.NoErrorf(t, err, "идентификатор канала %q", hex)
-	return id
 }

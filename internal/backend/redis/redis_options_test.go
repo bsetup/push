@@ -1,9 +1,11 @@
 package redis
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,6 +29,9 @@ func TestConnectionTimeoutsCoverOpTimeout(t *testing.T) {
 			12 * time.Second},
 		{"Sentinel, read_timeout из адреса", "redis+sentinel://127.0.0.1:1/0?master_name=m&read_timeout=3s",
 			12 * time.Second, 3 * time.Second},
+		{"Cluster, op_timeout длиннее умолчания", "redis+cluster://127.0.0.1:1", 12 * time.Second, 12 * time.Second},
+		{"Cluster, read_timeout из адреса", "redis+cluster://127.0.0.1:1?read_timeout=3s", 12 * time.Second,
+			3 * time.Second},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -34,9 +39,30 @@ func TestConnectionTimeoutsCoverOpTimeout(t *testing.T) {
 			require.NoErrorf(t, err, "адрес %q обязан разбираться", c.dsn)
 			t.Cleanup(func() { _ = client.Close() })
 
-			opt := client.Options()
-			assert.Equalf(t, c.want, opt.ReadTimeout, "срок чтения при op_timeout %s и адресе %q", c.opTimeout, c.dsn)
-			assert.Equalf(t, c.want, opt.WriteTimeout, "срок записи при op_timeout %s и адресе %q", c.opTimeout, c.dsn)
+			opt := viewOf(client)
+			assert.Equalf(t, c.want, opt.read, "срок чтения при op_timeout %s и адресе %q", c.opTimeout, c.dsn)
+			assert.Equalf(t, c.want, opt.write, "срок записи при op_timeout %s и адресе %q", c.opTimeout, c.dsn)
+			assert.Equalf(t, defaultMaxOpenConns, opt.pool, "размер пула — max_open_conns, адрес %q", c.dsn)
 		})
 	}
+}
+
+// clientView — то, что тесты смотрят у клиента любого вида: у одного узла и
+// Sentinel — Options, у Redis Cluster — ClusterOptions.
+type clientView struct {
+	read, write time.Duration
+	pool        int
+	onConnect   bool
+}
+
+func viewOf(c goredis.UniversalClient) clientView {
+	switch c := c.(type) {
+	case *goredis.Client:
+		o := c.Options()
+		return clientView{read: o.ReadTimeout, write: o.WriteTimeout, pool: o.PoolSize, onConnect: o.OnConnect != nil}
+	case *goredis.ClusterClient:
+		o := c.Options()
+		return clientView{read: o.ReadTimeout, write: o.WriteTimeout, pool: o.PoolSize, onConnect: o.OnConnect != nil}
+	}
+	panic(fmt.Sprintf("клиент неизвестного вида %T", c))
 }

@@ -96,6 +96,16 @@ func TestRedactDSNHidesPassword(t *testing.T) {
 			"redis+sentinel://s1/0?master_name=m&sentinel_password=[скрыто]&[скрыто]&addr=s2:26379",
 		},
 		{
+			"Cluster с паролем и узлами",
+			"rediss+cluster://bs:s3cr3t@c1:6379?addr=c2:6379&client_name=bspush",
+			"rediss+cluster://bs:[скрыто]@c1:6379?addr=c2:6379&client_name=bspush",
+		},
+		{
+			"«&» в пароле Cluster",
+			"redis+cluster://:ab@c1?addr=c2:6379&s3cr3t",
+			"redis+cluster://:[скрыто]@c1?addr=c2:6379&[скрыто]",
+		},
+		{
 			"параметр без «=» у postgres",
 			"postgres://u@h/db?sslmode=disable&s3cr3t",
 			"postgres://u@h/db?sslmode=disable&[скрыто]",

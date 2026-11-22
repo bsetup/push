@@ -1,10 +1,12 @@
-# compose.yaml — стенд Redis Sentinel для make test/redis-ha
-# (test/redis-ha/run.sh, ADR-0081): мастер, реплика и три Sentinel с
-# кворумом 2. Образ — тот же redis:7 с тем же digest, что у job backends
-# (.github/workflows/ci.yml, docs/dependencies.md §5.1). Пароль Redis с
-# данными и пароль Sentinel разные: тесты проверяют, что адрес
-# redis+sentinel:// раздаёт их по адресатам. Данные — только в памяти:
-# стенд одноразовый, run.sh снимает его с томами при любом исходе.
+# compose.yaml — стенд Redis Sentinel и Redis Cluster для make test/redis-ha
+# (test/redis-ha/run.sh, ADR-0081, ADR-0082): мастер, реплика и три Sentinel
+# с кворумом 2; шесть узлов кластера — три мастера и по реплике, кластер из
+# них собирает run.sh. Образ — тот же redis:7 с тем же digest, что у job
+# backends (.github/workflows/ci.yml, docs/dependencies.md §5.1); его же
+# берёт test/redis-cluster/run.sh. Пароль Redis с данными и пароль Sentinel
+# разные: тесты проверяют, что адрес redis+sentinel:// раздаёт их по
+# адресатам. Данные — только в памяти: стенд одноразовый, run.sh снимает
+# его с томами при любом исходе.
 x-redis: &redis
   image: redis:7@sha256:44960b3100c48159a66d28c18b0588c193492e25f7551d60e51dd464fc3eca5b
 x-data: &data
@@ -38,6 +40,15 @@ x-sentinel: &sentinel
     interval: 1s
     timeout: 3s
     retries: 60
+# Узел кластера объявляет кластеру свой IP в сети стенда: тесты идут в
+# контейнере той же сети. nodes.conf — в каталоге контейнера. Мастер
+# голосует за реплики одного мастера не чаще раза в два cluster-node-timeout
+# (по умолчанию 15 с — полминуты), а тесты переключают один мастер подряд:
+# срок узла — 3 с.
+x-cluster: &cluster
+  <<: *data
+  command: [redis-server, --cluster-enabled, "yes", --cluster-node-timeout, "3000", --save, "", --appendonly, "no",
+    --requirepass, data-secret, --masterauth, data-secret]
 services:
   master:
     <<: *data
@@ -52,3 +63,9 @@ services:
   sentinel-1: *sentinel
   sentinel-2: *sentinel
   sentinel-3: *sentinel
+  cluster-1: *cluster
+  cluster-2: *cluster
+  cluster-3: *cluster
+  cluster-4: *cluster
+  cluster-5: *cluster
+  cluster-6: *cluster

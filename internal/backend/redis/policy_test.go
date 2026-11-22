@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
 
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
@@ -22,6 +23,7 @@ func (replyError) RedisError()     {}
 // fakeConn — новое соединение без сервера: ответ HELLO и CONFIG GET.
 type fakeConn struct {
 	mode   string // режим сервера в ответе HELLO
+	role   string // роль сервера в ответе HELLO: master или replica
 	hello  error  // отказ HELLO
 	policy string
 	config error // отказ CONFIG GET
@@ -37,7 +39,7 @@ func (c *fakeConn) Process(_ context.Context, cmd goredis.Cmder) error {
 	if !ok {
 		panic("проверка политики шлёт через Process только HELLO")
 	}
-	hello.SetVal(map[string]any{"server": "redis", "mode": c.mode})
+	hello.SetVal(map[string]any{"server": "redis", "mode": c.mode, "role": c.role})
 	return nil
 }
 
@@ -218,3 +220,44 @@ func TestConnectionBrokenWhilePreparingIsDefinite(t *testing.T) {
 			"%s: причина обрыва узнаётся: %v", name, err)
 	}
 }
+
+// В Redis Cluster клиент держит соединения и с репликами: через них он
+// читает раскладку слотов (ADR-0082). Запись идёт только на мастер, и
+// allkeys-* у реплики — не отказ хранилища: хранилище работает, а соединение
+// с такой репликой отвергается — после её повышения оно возило бы запись на
+// мастер, политику которого никто не проверил. Отказ этому соединению
+// определённый: скрипт не уходил. Мастер с allkeys-* — прежний отказ до
+// перезапуска. Ответы реплик и мастеров новыми считаются порознь: пул
+// кластера открывает и те и другие вперемешку.
+func TestReplicaWithEvictingPolicyRefusesOnlyItsConnection(t *testing.T) {
+	logs := newLogBuffer()
+	s, err := NewStore(t.Context(), StoreOptions{
+		DSN: "redis://127.0.0.1:1/0", OpTimeout: 200 * time.Millisecond, Logger: logs.logger(),
+	})
+	require.NoErrorf(t, err, "недоступный Redis хранилищу не отказ")
+	t.Cleanup(func() { _ = s.Close() })
+	check := &s.policy
+
+	require.NoErrorf(t, check.check(t.Context(), &fakeConn{mode: "cluster", role: "master", policy: "noeviction"}),
+		"мастер с noeviction годится")
+	for range 2 {
+		refusal := check.check(t.Context(), &fakeConn{mode: "cluster", role: "replica", policy: "allkeys-lru"})
+		require.Errorf(t, refusal, "соединение с репликой allkeys-* отвергается")
+		require.NotErrorIsf(t, classify(refusal), push.ErrUncertain, "скрипт не уходил: исход определён")
+		require.ErrorContainsf(t, refusal, "allkeys-lru", "отказ называет политику")
+		require.NoErrorf(t, s.refusal(), "реплика хранилищу не отказ")
+		require.NoErrorf(t, check.check(t.Context(), &fakeConn{mode: "cluster", role: "master", policy: "noeviction"}),
+			"мастер с noeviction годится и после реплики")
+	}
+	assert.Equalf(t, 1, logs.count(replicaEvictingRecord), "о реплике — одна запись, мастер её не обновляет")
+	require.NoErrorf(t, check.check(t.Context(), &fakeConn{mode: "cluster", role: "replica", policy: "noeviction"}),
+		"реплика с noeviction годится")
+
+	err = check.check(t.Context(), &fakeConn{mode: "cluster", role: "master", policy: "allkeys-lru"})
+	require.ErrorIsf(t, err, errEvictingPolicy, "мастер с allkeys-* — отказ политики")
+	assert.Errorf(t, s.refusal(), "отказ мастера запоминается до перезапуска")
+}
+
+// replicaEvictingRecord — начало записи хранилища о реплике allkeys-*.
+const replicaEvictingRecord = "реплика Redis хранилища вытесняет любые ключи: соединения с ней отвергаются, " +
+	"а после её повышения хранилище откажет"

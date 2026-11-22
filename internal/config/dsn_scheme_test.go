@@ -67,6 +67,8 @@ func TestPasswordBoundaryRulesIgnoreSchemeCase(t *testing.T) {
 			"dsn=\"redis+sentinel://:/s3cret@h/0?master_name=m\"\n",
 		"битый URL у Sentinel": "[store]\ndsn=\"/tmp/s.db\"\n[bus]\ndriver=\"redis\"\n" +
 			"dsn=\"Rediss+Sentinel://:s3cret%zz@h/0?master_name=m\"\n",
+		"«@» в пути у Cluster": "[store]\ndsn=\"/tmp/s.db\"\n[bus]\ndriver=\"redis\"\n" +
+			"dsn=\"Redis+Cluster://:/s3cret@h\"\n",
 	}
 	for name, section := range cases {
 		t.Run(name, func(t *testing.T) {

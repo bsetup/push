@@ -250,8 +250,8 @@ add('W30-bus-retention-floor-positive', 'config', [[W+'validate.go', '\tif c.Bus
 add('W31-redis-comma-accepted', 'config', [[W+'dsn_redis.go', '\tcase strings.Contains(u.Host, ","):', '\tcase strings.Contains(u.Host, ",") && false:']])
 add('W32-sentinel-without-master', 'config', [[W+'dsn_redis.go', '\tcase q.Get("master_name") == "":', '\tcase false:']])
 add('W33-sentinel-password-in-query', 'config', [[W+'dsn_redis.go', '\tcase q.Has("username") || q.Has("password"):', '\tcase q.Has("username"):']])
-add('W34-sentinel-replica-params-accepted', 'config', [[W+'dsn_redis.go', '\t\tif q.Has(p) {', '\t\tif false {']])
-add('W35-sentinel-boundary-unchecked', 'config', [[W+'dsn.go', 'case "mysql", "redis", "rediss", schemeSentinel, schemeSentinelTLS:', 'case "mysql", "redis", "rediss":']])
+add('W34-sentinel-replica-params-accepted', 'config', [[W+'dsn_redis.go', '\t\tif q.Has(p) {\n\t\t\treturn "параметр " + p + " не поддерживается: драйвер работает только с мастером"', '\t\tif false {\n\t\t\treturn "параметр " + p + " не поддерживается: драйвер работает только с мастером"']])
+add('W35-sentinel-boundary-unchecked', 'config', [[W+'dsn.go', 'case "mysql", "redis", "rediss", schemeSentinel, schemeSentinelTLS, schemeCluster, schemeClusterTLS:', 'case "mysql", "redis", "rediss":']])
 add('W36-redis-address-at-sql-driver', 'config', [[W+'dsn_redis.go', '\t\t\tif s := DSNScheme(p.d.DSN); redisSchemes[s] && s != "unix" {', '\t\t\tif s := DSNScheme(p.d.DSN); false && s != "unix" {']])
 # Разбор адреса redis — один у проверки и драйвера (dsn_redis_parse.go,
 # ADR-0081): учётные данные до «@» — Redis с данными, Sentinel — параметрами;
@@ -281,6 +281,13 @@ add('W50-redis-repeated-param-accepted', 'config', [[W+'dsn_redis.go', '\tif fau
 add('W51-addr-port-not-a-number', 'config', [[W+'dsn_redis.go', '\t\t\t_, err = strconv.ParseUint(port, 10, 16)', '\t\t\t_, err = strconv.ParseUint("1", 10, 16)']])
 add('W52-at-outside-userinfo-parsed', 'config', [[W+'dsn_redis_parse.go', '\tif err != nil || AtOutsideUserinfo(u) {', '\tif err != nil {']], run='AtOutsideUserinfo')
 add('W53-param-list-beyond-go-redis', 'config', [[W+'dsn_redis.go', '"unstable_resp3", "sentinel_username", "sentinel_password")', '"unstable_resp3", "sentinel_username", "sentinel_password", "no_such_option")']], run='ParamLists')
+# Адрес Redis Cluster (ADR-0082, dsn_redis_test.go, dsn_redis_parse_test.go):
+# номер базы — только 0, чтение с реплик — отказ, учётные данные до «@» — у
+# узлов, сертификат каждого узла сверяется с его адресом.
+add('W54-cluster-other-db-accepted', 'config', [[W+'dsn_redis_cluster.go', 'path != "" && path != "0" {', 'false && path != "" && path != "0" {']])
+add('W55-cluster-replica-reads-accepted', 'config', [[W+'dsn_redis_cluster.go', '\t\tif q.Has(p) {', '\t\tif false {']])
+add('W56-cluster-tls-name-of-first-node', 'config', [[W+'dsn_redis_cluster.go', '\t\topt.TLSConfig.ServerName = ""\n', '']])
+add('W57-cluster-password-dropped', 'config', [[W+'dsn_redis_cluster.go', '\topt.Password, _ = u.User.Password()\n', '']])
 # Перечитывание пары TLS слушателя по SIGHUP (FR-63, ADR-0077): пара
 # перечитывается при любом итоге арендаторов и раньше записи о нём; отказ
 # пары арендаторов не отвергает («отказ — целиком» только для арендаторов).
@@ -367,7 +374,7 @@ add('D25-bus-policy-unanswered-accepted', 'backend/redis', [[D+'bus_policy.go', 
 # считается; Sentinel не спрашивается. Хранилище отвергает allkeys-* до
 # перезапуска, и отказ партии на новом соединении — определённый: скрипт не
 # уходил.
-add('D26-policy-every-answer-new', 'backend/redis', [[D+'policy.go', '\tif c.known && c.seen == policy {', '\tif false {']], run='Policy')
+add('D26-policy-every-answer-new', 'backend/redis', [[D+'policy.go', '\tif c.known[i] && c.seen[i] == policy {', '\tif false {']], run='Policy')
 add('D27-policy-asked-of-sentinel', 'backend/redis', [[D+'policy.go', '\tcase sentinel:\n\t\treturn nil', '\tcase sentinel && false:\n\t\treturn nil']], run='Policy')
 add('D28-policy-break-is-answer', 'backend/redis', [[D+'policy.go', '\tcase err != nil:\n\t\treturn false\n', '']], run='Policy')
 add('D29-store-evicting-policy-accepted', 'backend/redis', [[D+'store_check.go', '\tcase evictsAny(policy):\n\t\tvar refusal', '\tcase false:\n\t\tvar refusal']], run='Policy')
@@ -394,6 +401,17 @@ add('D46-any-reply-refuses-connection', 'backend/redis', [[D+'policy.go', 'case 
 add('D47-transient-replies-cut', 'backend/redis', [[D+'policy.go', '"BUSY", "LOADING", "MASTERDOWN", "TRYAGAIN"', '"BUSY", "LOADING"']], run='Transient')
 add('D48-prepare-error-hides-cause-from-as', 'backend/redis', [[D+'policy.go', 'func (e prepareError) As(target any) bool { return errors.As(e.cause, target) }', 'func (e prepareError) As(target any) bool { return false }']], run='PrepareError')
 add('D49-prepare-error-unwrapped', 'backend/redis', [[D+'policy.go', 'func (e prepareError) Is(target error) bool { return errors.Is(e.cause, target) }', 'func (e prepareError) Is(target error) bool { return errors.Is(e.cause, target) }\n\nfunc (e prepareError) Unwrap() error { return e.cause }']], run='Preparing')
+# Redis Cluster (ADR-0082): проверка политики — у клиента каждого узла;
+# скрипт партии — одной попыткой и на клиенте Cluster: переадресация
+# MOVED/ASK безопасна, повтора после обрыва нет (rediscluster_resp_test.go);
+# реплика с allkeys-* отвергает своё соединение, а не хранилище, и её ответы
+# новыми считаются отдельно от мастеров (policy_test.go).
+add('D50-script-retried-after-break', 'backend/redis', [[D+'store_commit_once.go', 'func (onceCmd) NoRetry() bool { return true }', 'func (onceCmd) NoRetry() bool { return false }']], run='RedisCluster|Preparing')
+add('D51-cluster-without-policy-check', 'backend/redis', [[D+'redis.go', '\t\tif check != nil {\n\t\t\topt.OnConnect = check.onConnect\n\t\t}\n\t\treturn goredis.NewClusterClient(opt), nil', '\t\treturn goredis.NewClusterClient(opt), nil']], run='Policy')
+add('D52-store-replica-hook-missing', 'backend/redis', [[D+'store.go', 's.policy.react, s.policy.replica = s.notePolicy, s.noteReplicaPolicy', 's.policy.react = s.notePolicy']], run='Replica')
+add('D53-replica-answers-share-freshness', 'backend/redis', [[D+'policy.go', '\tif replica {\n\t\ti = 1\n\t}\n', '']], run='Replica')
+add('D54-evicting-replica-refuses-store', 'backend/redis', [[D+'store_check.go', '\tif err != nil || !evictsAny(policy) {\n\t\treturn s.notePolicy(policy, err, fresh)', '\tif true {\n\t\treturn s.notePolicy(policy, err, fresh)']], run='Replica')
+add('D55-replica-role-ignored', 'backend/redis', [[D+'policy.go', 'hello.Val()["role"] == "replica"', 'false']], run='Replica')
 # Раскладка ключей под Redis Cluster (keys_test.go, ADR-0082): ключи
 # арендатора — с его хеш-тегом, реестры сборщика мусора — у каждого
 # арендатора свои, в его слоте: иначе скрипт партии в Cluster — CROSSSLOT.

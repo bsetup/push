@@ -9,11 +9,13 @@ import (
 	"strings"
 )
 
-// Адрес драйвера redis: один узел (redis://, rediss://, unix://) или мастер за
-// Sentinel (redis+sentinel://, rediss+sentinel://, ADR-0081). Разбор адреса —
-// один на валидатор (checkRedisDSNs) и сам драйвер (ParseRedisAddress,
-// dsn_redis_parse.go): почему он здесь — в шапке dsn.go. Иначе config, reload
-// и проверка апгрейда (ADR-0074) пропускали бы адрес, который отвергнет старт.
+// Адрес драйвера redis: один узел (redis://, rediss://, unix://), мастер за
+// Sentinel (redis+sentinel://, rediss+sentinel://, ADR-0081) или Redis
+// Cluster (redis+cluster://, rediss+cluster://, ADR-0082,
+// dsn_redis_cluster.go). Разбор адреса — один на валидатор (checkRedisDSNs) и
+// сам драйвер (ParseRedisAddress, dsn_redis_parse.go): почему он здесь — в
+// шапке dsn.go. Иначе config, reload и проверка апгрейда (ADR-0074)
+// пропускали бы адрес, который отвергнет старт.
 
 // schemeSentinel и schemeSentinelTLS — схемы адреса Sentinel без TLS и с ним.
 const (
@@ -31,7 +33,12 @@ func RedisSentinel(dsn string) bool {
 // redisSchemes — схемы адреса драйвера redis.
 var redisSchemes = map[string]bool{
 	"redis": true, "rediss": true, "unix": true, schemeSentinel: true, schemeSentinelTLS: true,
+	schemeCluster: true, schemeClusterTLS: true,
 }
+
+// redisSchemeList — схемы драйвера redis для текста отказа.
+const redisSchemeList = "у драйвера redis redis://, rediss://, unix://, redis+sentinel://, rediss+sentinel://, " +
+	"redis+cluster:// или rediss+cluster://"
 
 // commonParams — параметры адреса, которые go-redis v9.23.0 принимает и у
 // одного узла (setupConnParams), и у Sentinel (setupFailoverConnParams).
@@ -66,8 +73,11 @@ func paramSet(common []string, own ...string) map[string]bool {
 
 // redisParamKnown отвечает, принимает ли адрес со схемой scheme параметр key.
 func redisParamKnown(scheme, key string) bool {
-	if scheme == schemeSentinel || scheme == schemeSentinelTLS {
+	switch scheme {
+	case schemeSentinel, schemeSentinelTLS:
 		return sentinelParams[key]
+	case schemeCluster, schemeClusterTLS:
+		return clusterParams[key]
 	}
 	return nodeParams[key]
 }
@@ -90,16 +100,15 @@ func redisForm(dsn string, u *url.URL) string {
 	scheme := DSNScheme(dsn)
 	switch {
 	case scheme == "":
-		return "адрес без схемы — у драйвера redis redis://, rediss://, unix://, redis+sentinel:// или rediss+sentinel://"
+		return "адрес без схемы — " + redisSchemeList
 	case !redisSchemes[scheme]:
-		return "схема «" + scheme + "://» — у драйвера redis redis://, rediss://, unix://, redis+sentinel:// или " +
-			"rediss+sentinel://"
+		return "схема «" + scheme + "://» — " + redisSchemeList
 	case strings.Contains(dsn, "#"):
 		return "«#» в адресе: хвост за ним go-redis отбросил бы; " + queryHint
 	case strings.Contains(u.Host, ","):
 		return "узлы через запятую — go-redis принял бы их за одно имя хоста, и связи не было бы никогда; " +
-			"узлы Sentinel сверх первого перечисляются параметром addr=узел:порт адреса redis+sentinel://, " +
-			"Redis Cluster не поддерживается"
+			"узлы Sentinel и Redis Cluster сверх первого перечисляются параметром addr=узел:порт адресов " +
+			"redis+sentinel:// и redis+cluster://"
 	}
 	q, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
@@ -108,9 +117,16 @@ func redisForm(dsn string, u *url.URL) string {
 	if fault := repeatedParam(scheme, q); fault != "" {
 		return fault
 	}
-	sentinel := RedisSentinel(dsn)
-	if sentinel {
+	if fault := addrFault(q); fault != "" {
+		return fault
+	}
+	switch {
+	case RedisSentinel(dsn):
 		if fault := sentinelForm(q); fault != "" {
+			return fault
+		}
+	case RedisCluster(dsn):
+		if fault := clusterForm(u, q); fault != "" {
 			return fault
 		}
 	}
@@ -120,7 +136,7 @@ func redisForm(dsn string, u *url.URL) string {
 		}
 	}
 	if q.Has("skip_verify") && scheme != "rediss" && scheme != schemeSentinelTLS {
-		return "параметр skip_verify — только у rediss:// и rediss+sentinel://"
+		return "параметр skip_verify — только у rediss:// и rediss+sentinel://; у rediss+cluster:// его нет"
 	}
 	return ""
 }
@@ -166,13 +182,19 @@ func sentinelForm(q url.Values) string {
 			return "параметр " + p + " не поддерживается: драйвер работает только с мастером"
 		}
 	}
+	return ""
+}
+
+// addrFault — правило параметра addr: узел Sentinel или Redis Cluster сверх
+// первого, в виде узел:порт, порт — числом.
+func addrFault(q url.Values) string {
 	for _, addr := range q["addr"] {
 		host, port, err := net.SplitHostPort(addr)
 		if err == nil && host != "" && port != "" {
 			_, err = strconv.ParseUint(port, 10, 16)
 		}
 		if err != nil || host == "" || port == "" {
-			return "параметр addr — узел Sentinel в виде узел:порт, порт обязателен и числом"
+			return "параметр addr — узел в виде узел:порт, порт обязателен и числом"
 		}
 	}
 	return ""

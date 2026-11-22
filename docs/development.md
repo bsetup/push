@@ -133,7 +133,8 @@ Makefile через `awk`).
 | `make test/load` | два запуска `go test -count=1 -tags load -timeout 30m -v ./internal/transport/`: `TestWebSocketHoldsManyConnections` — нагрузочный сценарий WebSocket (NFR-23, куча, стеки и RSS на соединение), и отдельным процессом `TestSlowClientsKeepMemoryBounded` — тысяча медленных клиентов на `pipe` против предела `N × max_buffer_bytes × 1,2 + 64 МиБ` (NFR-26, ADR-0043), §5 |
 | `make test/quickstart` | `bash test/quickstart/run.sh` — быстрый старт `README.md` исполняется так, как написан: блоки bash раздела склеиваются в один сценарий, `serve` уходит в фон до `/healthz`, проверяются `config`, доставка подписчику и `inspect`; нужны свободные порты 8080, 9010, 9090 (job `audit`, §11) |
 | `make test/compose` | `bash test/compose/run.sh` — compose из `deployment.md` §3: `docker compose config`, сборка, `up`, `/healthz`, публикация и доставка подписчику (нужен Docker), §11 |
-| `make test/redis-ha` | `bash test/redis-ha/run.sh` — драйвер `redis` на Redis Sentinel ([ADR-0081](adr/0081-redis-sentinel.md)): стенд compose `test/redis-ha/compose.yaml` — мастер, реплика, три Sentinel — и тесты драйвера с тегом `backends`, собранные под Linux, в контейнере сети стенда: контрактные наборы и переключение мастера `SENTINEL FAILOVER`, `BSPUSH_REDIS_HA_FAILOVERS` раз подряд (умолчание 3); нужен Docker, §5 и §11 |
+| `make test/redis-cluster` | `bash test/redis-cluster/run.sh` — драйвер `redis` на одноузловом Redis Cluster ([ADR-0082](adr/0082-redis-cluster.md)): контейнер `redis-server --cluster-enabled yes` со всеми слотами на одном узле (образ — из `test/redis-ha/compose.yaml`), узел объявляет `127.0.0.1` и проброшенный порт, и тесты драйвера `-run RedisCluster` с тегом `backends` и `-race` на этой машине; один узел ловит `CROSSSLOT` так же, как кластер из многих; контейнер снимается с томом при любом исходе; нужен Docker, §5 и §11 |
+| `make test/redis-ha` | `bash test/redis-ha/run.sh` — драйвер `redis` на Redis Sentinel ([ADR-0081](adr/0081-redis-sentinel.md)) и Redis Cluster ([ADR-0082](adr/0082-redis-cluster.md)): стенд compose `test/redis-ha/compose.yaml` — мастер, реплика, три Sentinel, шесть узлов кластера (три мастера с репликами, кластер собирает `run.sh`) — и тесты драйвера с тегом `backends`, собранные под Linux, в контейнере сети стенда: контрактные наборы и переключение мастера `SENTINEL FAILOVER` и `CLUSTER FAILOVER`, `BSPUSH_REDIS_HA_FAILOVERS` раз подряд (умолчание 3); нужен Docker, §5 и §11 |
 | `make test/nginx` | `bash test/nginx/run.sh` — nginx из `deployment.md` §5 и конфиг роли bitrix-env перед сервером в контейнере: `nginx -t`, граница доверия, клиенты (нужен Docker), §11 |
 | `make bench/buslag` | `bash test/bench/buslag.sh` — задержка межинстансной шины в контейнерах одной сети: два инстанса `cluster` (бинарь рабочего дерева или `BSPUSH_BENCH_BINARY`) на общем Redis 7 и харнесс `test/stress/buslag`; каждый прогон — на свежих процессах и пустом Redis; `BSPUSH_BUSLAG_RUNS` — прогоны вида «издатели`x`сообщения»; контейнеры, их тома и сеть удаляет сама цель (нужен Docker) |
 | `make bench/linux` | `bash test/bench/linux.sh` — Linux-замеры в контейнерах одной сети: сервер (бинарь рабочего дерева или `BSPUSH_BENCH_BINARY`) и нагрузка `test/bench/conns` — 10 000 простаивающих WebSocket и long-polling (RSS, куча, стеки по метрикам самого сервера), рассылка 10 000 подписчикам одного канала, 1000 медленных клиентов, волна 10 000 переподключений с докачкой (читающих и молчащих), доставка `test/bench/publish -c 50` на sqlite и redis (медиана пяти) и `make test/load`; `BSPUSH_BENCH_SCALE` — ряд линейности WebSocket (нужен Docker) |
@@ -504,6 +505,7 @@ namespace от `BSPUSH_*`, это не переопределение конфи
 | `TEST_REDIS_DSN` | `redis://127.0.0.1:6379/0` | обычный Redis 7; тесты разводятся префиксом ключей |
 | `TEST_REDIS_LRU_DSN` | `redis://127.0.0.1:6380/0` | **отдельный** Redis с `maxmemory-policy allkeys-lru`: его ждут отказ хранилища (`TestStoreRefusesEvictingMaxmemoryPolicy`) и предупреждение шины (`TestBusWarnsAboutEvictingPolicyOnceAndWorks`). Переключать политику общего инстанса нельзя — с ним одновременно работают соседние тесты. Без переменной эти тесты пропускаются; в CI инстанс поднят (§11) |
 | `TEST_REDIS_SENTINEL_DSN` | `redis+sentinel://:data-secret@sentinel-1:26379/0?master_name=bspush&addr=sentinel-2:26379&addr=sentinel-3:26379&sentinel_password=watch-secret` | **стенд** Redis Sentinel — мастер, реплика и три Sentinel: его поднимает `make test/redis-ha` и задаёт адрес сам. Тесты `TestSentinel*` переключают мастера, поэтому на общем Redis `make test/backends` не идут: без переменной они пропускаются. Адрес мастера Sentinel называет IP сети стенда, и тесты идут в контейнере той же сети |
+| `TEST_REDIS_CLUSTER_DSN` | `redis+cluster://127.0.0.1:55012` | Redis Cluster: одноузловой со всеми слотами — его поднимает `make test/redis-cluster` (job **backends**) и задаёт адрес сам; кластер из трёх мастеров с репликами — `make test/redis-ha`, адрес `redis+cluster://:data-secret@cluster-1:6379?addr=cluster-2:6379&addr=cluster-3:6379`. Контрактные наборы идут на обоих; тесты переключения `TestRedisClusterFailover…` на кластере без реплик пропускаются, а на стенде переключают его мастеров, — на общий кластер их не направлять |
 | `TEST_MYSQL_DSN` | `root:rootpw@tcp(127.0.0.1:3306)/bspush` | MySQL 8.4 или Percona 8.0 под пользователем с правом заводить базы и пользователей; **имя базы в адресе обязательно**: часть тестов (`internal/app`, `cmd/bsetup-pushd`) работает прямо в ней, остальные заводят свою базу на каждый прогон контракта |
 | `TEST_POSTGRES_DSN` | `postgres://bspush:pw@127.0.0.1:5432/bspush?sslmode=disable` | PostgreSQL 16 под владельцем базы: тесты заводят схему на прогон и роли для проверки прав |
 
@@ -965,7 +967,8 @@ git push origin v1.0.0
 containerd недоступен); **acceptance** — `make test/acceptance`, стенд bitrix-env; **backends** —
 `make test/backends` с service-контейнерами `redis:7`, второго `redis:7` с политикой `allkeys-lru`
 (её выставляет проверка готовности: команду запуска service-контейнеру не задать), `mysql:8.4`,
-`postgres:16` и адресами `TEST_*_DSN`. Образы сервисов закреплены по digest — те же ссылки названы в
+`postgres:16` и адресами `TEST_*_DSN`, затем `make test/redis-cluster` — одноузловой Redis Cluster
+контейнером самой цели. Образы сервисов закреплены по digest — те же ссылки названы в
 `dependencies.md` §5.1 (`build/package.TestServiceImagesArePinnedByDigest`).
 `.github/workflows/nightly.yml` — по расписанию то, что зависит от баз, пополняемых без нашего
 участия: `make vuln`; job `image` — `make package/docker` и `make scan/base`, trivy по пакетам базы
@@ -1051,11 +1054,18 @@ Job **redis-ha** сервисов не объявляет: `test/redis-ha/run.sh
 — следствие схемы: бинарь тестов идёт в образе `redis`, а детектору гонок нужен cgo; подключение
 проверки политики к одному узлу идёт под `-race` в `make test/backends`), поднимает проект compose
 `${BSPUSH_REDIS_HA_PROJECT:-bspush-redis-ha}` из `test/redis-ha/compose.yaml` — мастер, реплика и
-три Sentinel на образе `redis:7` с тем же digest, что у job **backends**, пароль Redis и пароль
-Sentinel разные — и запускает тесты в контейнере его сети с `TEST_REDIS_SENTINEL_DSN`: сначала
-контрактные наборы, затем тесты переключения `BSPUSH_REDIS_HA_FAILOVERS` раз подряд. Мастера
-Sentinel называет IP сети стенда, с хоста (на macOS — снаружи виртуальной машины Docker Desktop)
-недоступным, поэтому тесты идут внутри сети. Проект снимается `down -v` при любом исходе.
+три Sentinel и шесть узлов кластера на образе `redis:7` с тем же digest, что у job **backends**,
+пароль Redis и пароль Sentinel разные, — собирает из узлов кластер (`redis-cli --cluster create`,
+три мастера с репликами, `cluster-node-timeout` 3 с: мастер голосует за реплики одного мастера не
+чаще раза в два срока узла, а тесты переключают один мастер подряд) и запускает тесты в контейнере
+его сети с `TEST_REDIS_SENTINEL_DSN` и `TEST_REDIS_CLUSTER_DSN`: сначала контрактные наборы, затем
+тесты переключения `BSPUSH_REDIS_HA_FAILOVERS` раз подряд. Мастера Sentinel и узлы кластера
+называют IP сети стенда, с хоста (на macOS — снаружи виртуальной машины Docker Desktop)
+недоступные, поэтому тесты идут внутри сети. Проект снимается `down -v` при любом исходе.
+
+Job **backends** после `make test/backends` идёт `make test/redis-cluster`: service-контейнеру
+GitHub Actions команду запуска (`--cluster-enabled yes`) задать нельзя, и одноузловой кластер
+поднимает и снимает сама цель.
 
 Job **acceptance** сервисов не объявляет: `test/acceptance/stand/run.sh` поднимает проект compose
 `${BSPUSH_CI_PREFIX:-bspush-acceptance}-stand` из трёх контейнеров на внутренней сети без выхода

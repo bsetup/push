@@ -96,25 +96,26 @@ func TestRedisAddressWithAtOutsideUserinfoIsRefused(t *testing.T) {
 	}
 }
 
-// paramValues — годное значение каждого параметра списков nodeParams и
-// sentinelParams: go-redis проверяет вид значения.
+// paramValues — годное значение каждого параметра списков nodeParams,
+// sentinelParams и clusterParams: go-redis проверяет вид значения.
 var paramValues = map[string]string{
 	"addr": "s2:26379", "client_name": "bspush", "context_timeout_enabled": "true", "db": "0",
-	"disableIdentity": "true", "identitySuffix": "x", "master_name": "m", "pool_fifo": "true",
-	"protocol": "3", "sentinel_password": "pw", "sentinel_username": "watch", "skip_verify": "true",
-	"unstable_resp3": "true",
+	"disableIdentity": "true", "failing_timeout_seconds": "1", "identitySuffix": "x", "master_name": "m",
+	"max_redirects": "3", "pool_fifo": "true", "protocol": "3", "sentinel_password": "pw",
+	"sentinel_username": "watch", "skip_verify": "true", "unstable_resp3": "true",
 }
 
 // Каждый параметр белого списка go-redis v9.23.0 принимает у своего вида
-// адреса: список повторяет go-redis (ADR-0081), и обновление библиотеки,
-// снявшее параметр, даёт отказ здесь, а не отказ старта у оператора.
+// адреса — одного узла, Sentinel и Cluster: список повторяет go-redis
+// (ADR-0081), и обновление библиотеки, снявшее параметр, даёт отказ здесь, а
+// не отказ старта у оператора.
 // Параметры без своего значения в paramValues — сроки и числа: «1s» go-redis
 // принимает у срока, «1» — у числа, и вид параметра здесь пробуется по очереди.
 func TestRedisParamListsAreAcceptedByGoRedis(t *testing.T) {
 	for _, list := range []struct {
 		scheme string
 		params map[string]bool
-	}{{"rediss", nodeParams}, {"rediss+sentinel", sentinelParams}} {
+	}{{"rediss", nodeParams}, {"rediss+sentinel", sentinelParams}, {"rediss+cluster", clusterParams}} {
 		for param := range list.params {
 			var errs []error
 			for _, value := range valuesOf(param) {
@@ -122,8 +123,8 @@ func TestRedisParamListsAreAcceptedByGoRedis(t *testing.T) {
 				if param == "master_name" {
 					dsn = list.scheme + "://s1/0?master_name=" + value
 				}
-				if list.scheme == "rediss" {
-					dsn = strings.Replace(dsn, "master_name=m&", "", 1)
+				if list.scheme != "rediss+sentinel" {
+					dsn = strings.Replace(dsn, "/0?master_name=m&", "?", 1)
 				}
 				_, err := ParseRedisAddress(dsn)
 				if err == nil {
@@ -143,4 +144,30 @@ func valuesOf(param string) []string {
 		return []string{v}
 	}
 	return []string{"1s", "1"}
+}
+
+// Адрес Redis Cluster (ADR-0082) переводится в параметры клиента Cluster
+// go-redis: узел адреса и узлы addr= — начальные узлы, учётные данные до «@»
+// — у каждого узла, TLS сверяет сертификат каждого узла с его собственным
+// адресом, а не с именем первого: остальные узлы кластер называет сам.
+func TestClusterAddressBuildsClusterOptions(t *testing.T) {
+	addr, err := ParseRedisAddress("rediss+cluster://bs:a+b%2Fc@c1:7000/0?addr=c2:7001&max_redirects=5")
+	require.NoErrorf(t, err, "адрес Cluster обязан разбираться")
+	got := addr.Cluster
+	require.NotNilf(t, got, "адрес rediss+cluster:// — Cluster")
+	assert.Nilf(t, addr.Node, "у адреса Cluster нет параметров одного узла")
+	assert.Nilf(t, addr.Failover, "у адреса Cluster нет параметров Sentinel")
+
+	assert.Equalf(t, []string{"c1:7000", "c2:7001"}, got.Addrs, "начальные узлы")
+	assert.Equalf(t, "bs", got.Username, "пользователь")
+	assert.Equalf(t, "a+b/c", got.Password, "пароль: «+» — плюс, %%2F — косая")
+	assert.Equalf(t, 5, got.MaxRedirects, "параметры go-redis доходят")
+	require.NotNilf(t, got.TLSConfig, "rediss+cluster:// — TLS")
+	assert.Emptyf(t, got.TLSConfig.ServerName, "сертификат узла сверяется с его адресом, а не с именем первого")
+	assert.Equalf(t, uint16(tls.VersionTLS12), got.TLSConfig.MinVersion, "TLS не ниже 1.2")
+
+	plain, err := ParseRedisAddress("redis+cluster://c1")
+	require.NoError(t, err)
+	assert.Equalf(t, []string{"c1:6379"}, plain.Cluster.Addrs, "узел без порта — 6379")
+	assert.Nilf(t, plain.Cluster.TLSConfig, "redis+cluster:// — без TLS")
 }

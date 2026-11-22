@@ -534,7 +534,9 @@ dsn = "postgres://bsetup:secret@pg.internal:5432/bsetup_push?sslmode=require"
 # 30s, и разрыв, дошедший до её потолка, дочитывает только срок больше
 # минуты; 30s — санитарный минимум ключа (ADR-0080). Отказоустойчивый Redis —
 # адрес Sentinel: "redis+sentinel://redis-s1:26379/0?master_name=bspush&
-# addr=redis-s2:26379&addr=redis-s3:26379" (docs/configuration.md §5, ADR-0081).
+# addr=redis-s2:26379&addr=redis-s3:26379" (ADR-0081) или Redis Cluster:
+# "redis+cluster://redis-c1:6379?addr=redis-c2:6379&addr=redis-c3:6379"
+# (ADR-0082, docs/configuration.md §5).
 [bus]
 driver = "redis"
 dsn = "redis://redis.internal:6379/0"
@@ -1006,7 +1008,8 @@ publish_auth = "network"
 | `sql` (только Presence; так же — `tenants.dsn`) | как `mysql`/`postgres`/`sqlite` — диалект по DSN, схема в любом регистре: `postgres://` или `postgresql://` → PostgreSQL, `mysql://`, вид `user:pass@tcp(...)` или `user:pass@unix(...)` → MySQL, иначе — путь к файлу SQLite; форма ключ=значение libpq не узнаётся — отказ (§7) | `postgres://user:pass@host:5432/dbname` |
 
 Схема адреса (`postgres://`, `postgresql://`, `mysql://`, `redis://`, `rediss://`,
-`redis+sentinel://`, `rediss+sentinel://`) регистра не различает, как и положено по RFC 3986 §3.1:
+`redis+sentinel://`, `rediss+sentinel://`, `redis+cluster://`, `rediss+cluster://`) регистра не
+различает, как и положено по RFC 3986 §3.1:
 `Postgres://` — тот же адрес PostgreSQL, драйвер приводит схему к строчной. Диалект `sql` и базы
 арендаторов (`tenants.dsn`) узнаётся так же — `postgres://` и `postgresql://` → PostgreSQL,
 `mysql://`, `user:pass@tcp(...)` или `user:pass@unix(...)` → MySQL, иначе — путь к файлу SQLite.
@@ -1020,12 +1023,14 @@ go-sql-driver при `store.driver = "sqlite"` (в том числе при `sto
 ключом `bspush:{bus}` ([ADR-0080](adr/0080-bus-with-storage.md)), префикс ключей в конфигурации не
 задаётся. Практическое следствие: инстансы одной установки обязаны смотреть на один Redis и одну
 базу шины, а разные установки, вынужденные делить сервер, разводятся номерами баз — у каждой свои
-базы под хранилище, шину и присутствие — или отдельным Redis. Шине нужен Redis 6.2 или новее; чтение
-шины держит своё соединение сверх `bus.max_open_conns`.
+базы под хранилище, шину и присутствие — или отдельным Redis. У Redis Cluster база одна — 0, и
+кластер — только под одну установку ([ADR-0082](adr/0082-redis-cluster.md)). Шине нужен Redis 6.2
+или новее; чтение шины держит своё соединение сверх `bus.max_open_conns` (у Cluster — по одному на
+узел).
 
 Драйвер `redis` подключается к одному узлу (`redis://`, `rediss://`, сокет Unix
-`unix:///run/redis/redis.sock`) или к мастеру за Redis Sentinel; Redis Cluster он не поддерживает.
-Адрес Sentinel ([ADR-0081](adr/0081-redis-sentinel.md)):
+`unix:///run/redis/redis.sock`), к мастеру за Redis Sentinel или к Redis Cluster. Адрес Sentinel
+([ADR-0081](adr/0081-redis-sentinel.md)):
 
 ```text
 redis+sentinel://[пользователь:пароль@]sentinel-1[:26379][/база]?master_name=имя
@@ -1046,6 +1051,23 @@ redis+sentinel://[пользователь:пароль@]sentinel-1[:26379][/б�
   `SENTINEL SENTINELS`, — со своим объявленным адресом;
 - прочие параметры — из списка ниже.
 
+Адрес Redis Cluster ([ADR-0082](adr/0082-redis-cluster.md)):
+
+```text
+redis+cluster://[пользователь:пароль@]узел-1[:6379][/0][?addr=узел-2:6379&addr=…][&параметры]
+```
+
+- до «@» — учётные данные узлов кластера, как у `redis://`;
+- узлы сверх первого — параметром `addr=узел:порт`, порт обязателен; первый узел без порта — 6379.
+  Остальные узлы драйвер узнаёт у кластера и ходит по адресам, которые кластер называет: узлы
+  обязаны объявлять адреса, доступные инстансам (`cluster-announce-ip` за NAT и в контейнерах);
+- номер базы — только 0 или без пути: других баз Redis Cluster не держит;
+- `rediss+cluster://` — TLS 1.2 и выше ко всем узлам; сертификат каждого узла сверяется с его
+  адресом — тем, что в строке, или тем, что объявил кластер, обычно IP;
+- запись и чтение — только мастерам: параметры чтения с реплик (`read_only`, `route_by_latency`,
+  `route_randomly`) — отказ проверки;
+- прочие параметры — из списка ниже.
+
 Параметры адреса — те, что go-redis v9.23.0 принимает у этого вида адреса; параметр вне списка —
 отказ проверки, и отказ его имени не называет: им мог стать хвост пароля после неэкранированного
 «&». Повторять параметр нельзя, кроме `addr`.
@@ -1060,12 +1082,19 @@ redis+sentinel://[пользователь:пароль@]sentinel-1[:26379][/б�
   `conn_max_idle_time` и `conn_max_lifetime`);
 - только у Sentinel: `addr`, `context_timeout_enabled`, `dialer_retries`, `dialer_retry_timeout`,
   `disableIdentity`, `identitySuffix`, `master_name`, `route_by_latency_tolerance`,
-  `unstable_resp3`, `sentinel_username`, `sentinel_password`.
+  `unstable_resp3`, `sentinel_username`, `sentinel_password`;
+- у Redis Cluster — свой список: `addr`, `client_name`, `conn_max_idle_time`, `conn_max_lifetime`,
+  `conn_max_lifetime_jitter`, `dial_timeout`, `dialer_retries`, `dialer_retry_timeout`,
+  `failing_timeout_seconds`, `max_active_conns`, `max_concurrent_dials`, `max_idle_conns`,
+  `max_redirects`, `max_retries`, `max_retry_backoff`, `min_idle_conns`, `min_retry_backoff`,
+  `pipeline_pool_size`, `pipeline_read_buffer_size`, `pipeline_write_buffer_size`, `pool_fifo`,
+  `pool_size`, `pool_timeout`, `protocol`, `read_timeout`, `route_by_latency_tolerance`,
+  `write_timeout`; `db` и `skip_verify` у адреса Cluster go-redis не знает.
 
 `pool_size`, `max_active_conns`, `pipeline_pool_size` и `context_timeout_enabled` драйвер
-перекрывает: размер пула — `max_open_conns` порта, отдельного пула конвейеров нет, срок операции
-переносится на сокет всегда. Срок чтения без `read_timeout` — не короче `op_timeout`
-([ADR-0059](adr/0059-commit-script-without-library-retry.md)).
+перекрывает: размер пула — `max_open_conns` порта (у Cluster — на каждый узел), отдельного пула
+конвейеров нет, срок операции переносится на сокет всегда. Срок чтения без `read_timeout` — не
+короче `op_timeout` ([ADR-0059](adr/0059-commit-script-without-library-retry.md)).
 
 Схема адреса — в любом регистре. Адрес разбирает go-redis, и `config` разбирает его тем же путём,
 что драйвер на старте: адрес, который отвергнет старт, отвергает и проверка (§7). Отказ дают схема
@@ -1076,7 +1105,8 @@ redis+sentinel://[пользователь:пароль@]sentinel-1[:26379][/б�
 узлы через запятую (`redis://a,b`: go-redis принял бы `a,b` за имя хоста, и связи не было бы
 никогда), а у адреса Sentinel ещё и нет `master_name`, `username` или `password` параметрами,
 параметры чтения с реплик (`replica_only`, `route_by_latency`, `route_randomly`,
-`use_disconnected_replicas`), `addr` без порта или с портом не числом. Отказ адреса не цитирует:
+`use_disconnected_replicas`), `addr` без порта или с портом не числом, а у адреса Cluster —
+номер базы, кроме 0, и параметры чтения с реплик. Отказ адреса не цитирует:
 имя неизвестного параметра бывает хвостом пароля после неэкранированного «&»; имя параметра из
 списка он называет. Хвост пароля, похожий на параметр из списка (`…&client_name=…`), от параметра
 неотличим и печатается `config` как параметр ([ADR-0081](adr/0081-redis-sentinel.md), п. 1).
@@ -1351,11 +1381,12 @@ long-polling: метку опроса продлевает только подп
 | каталог шаблона `include` или `tenants.include` есть, но не читается; шаблон совпал с каталогом, не с обычным файлом или со ссылкой на файл, которого нет | сервер стартовал бы без фрагментов или порталов, которые положил оператор, и не сказал бы об этом |
 | файл, найденный двумя шаблонами одного ключа, и основной файл в собственном `include` или `tenants.include` | слой, наложенный второй раз, менял бы порядок незаметно для читающего список, а арендаторы файла, прочитанного дважды, совпали бы `id` сами с собой |
 | файл без `[[tenant]]`, найденный и `include`, и `tenants.include` | один файл не бывает и фрагментом, и файлом арендаторов: с общей настройкой он отказал бы файлом арендаторов по непонятной причине, а пустой встал бы в список прочитанных дважды |
-| `store.dsn`, `bus.dsn`, `presence.dsn` или `tenants.dsn` (у драйвера, который ею пользуется), граница пароля в которой не та, что увидит драйвер: у `mysql://`, `redis://` и адреса Sentinel `redis+sentinel://` — строка, которой не принимает разбор URL, и `@` вне учётных данных; у `postgres://` и `postgresql://` — `@` вне учётных данных и два `@` до первого `/`; схема — в любом регистре | драйвер отверг бы её при старте `serve` до своего разборщика; отказ — постоянным текстом, без строки и её фрагментов (NFR-22); символы `/ ? # @ %` в пароле записываются как `%2F %3F %23 %40 %25` |
+| `store.dsn`, `bus.dsn`, `presence.dsn` или `tenants.dsn` (у драйвера, который ею пользуется), граница пароля в которой не та, что увидит драйвер: у `mysql://`, `redis://` и адресов Sentinel `redis+sentinel://` и Redis Cluster `redis+cluster://` — строка, которой не принимает разбор URL, и `@` вне учётных данных; у `postgres://` и `postgresql://` — `@` вне учётных данных и два `@` до первого `/`; схема — в любом регистре | драйвер отверг бы её при старте `serve` до своего разборщика; отказ — постоянным текстом, без строки и её фрагментов (NFR-22); символы `/ ? # @ %` в пароле записываются как `%2F %3F %23 %40 %25` |
 | `store.dsn`, `bus.dsn` или `presence.dsn` у драйвера `redis` с узлами через запятую (`redis://a,b`, у адреса Sentinel тоже) | go-redis принял бы `a,b` за одно имя хоста: процесс стартовал бы с записью «… недоступно при старте» и не подключался никогда; узлы Sentinel сверх первого — параметром `addr=`, Redis Cluster не поддерживается ([ADR-0081](adr/0081-redis-sentinel.md)) |
 | адрес Sentinel (`redis+sentinel://`, `rediss+sentinel://`) без `master_name`, с `username` или `password` параметрами, с `replica_only`, `route_by_latency`, `route_randomly` или `use_disconnected_replicas`, с `addr` без порта или с портом не числом | без `master_name` Sentinel не назовёт мастера; учётные данные Redis с данными пишутся до «@», и вторая их запись разъезжалась бы с первой; драйверу годится только мастер, а `route_*` go-redis не принимает паникой при сборке клиента. Отказ адреса не цитирует ([ADR-0081](adr/0081-redis-sentinel.md)) |
+| адрес Redis Cluster (`redis+cluster://`, `rediss+cluster://`) с номером базы, кроме 0, с `read_only`, `route_by_latency` или `route_randomly` | других баз Redis Cluster не держит, а go-redis путь адреса Cluster молча пропустил бы, и `/1` означал бы базу 0; параметры чтения с реплик драйверу не годятся: реплика отстаёт, и докачка с неё теряла бы только что записанное ([ADR-0082](adr/0082-redis-cluster.md)) |
 | адрес у драйвера `redis` со схемой не Redis или без схемы, с «#», с параметрами, которые не разбираются (`;`, битый `%`), с параметром, которого go-redis v9.23.0 не принимает у этого вида адреса, с параметром, повторённым дважды (кроме `addr`), со `skip_verify` без TLS, со значением, которого go-redis не принимает | старт отверг бы такой адрес тем же разбором; «#» и неизвестный параметр — обычно неэкранированные «#» и «&» в пароле, и хвост пароля ушёл бы во фрагмент или стал именем параметра. Отказ не цитирует ни адрес, ни имя неизвестного параметра, ни значение (NFR-22); символы `% & + ; = #` в значении параметра записываются как `%25 %26 %2B %3B %3D %23` ([ADR-0081](adr/0081-redis-sentinel.md)) |
-| `store.dsn` со схемой Redis (`redis://`, `rediss://`, `redis+sentinel://`, `rediss+sentinel://`) при `store.driver` = `postgres` или `mysql` | опечатка в `store.driver`: драйвер СУБД отверг бы такой адрес только на старте `serve` |
+| `store.dsn` со схемой Redis (`redis://`, `rediss://`, `redis+sentinel://`, `rediss+sentinel://`, `redis+cluster://`, `rediss+cluster://`) при `store.driver` = `postgres` или `mysql` | опечатка в `store.driver`: драйвер СУБД отверг бы такой адрес только на старте `serve` |
 | `security.test_key`, `[[tenant]]`.`key` или ключ из `key_file` из одних пробелов либо начинающийся с `CHANGE-ME` (в любом регистре) | обрезанная подстановка или плейсхолдер шаблона: сервер работал бы с общеизвестным ключом (ADR-0006); диагностическим ключом подписываются каналы любого арендатора (ADR-0028) |
 | заданный `security.test_key` короче 32 байт (длина в байтах: кириллица весит вдвое) | диагностическим ключом подписываются каналы любого арендатора, а задаёт его сам эксплуатант: короткий ключ подбирается онлайн ([ADR-0060](adr/0060-signing-key-length.md)); отказ ключа не цитирует |
 | `[[tenant]]` с пустым `key` и без `key_file` | арендатор не может проверить ни одной подписи; отказ называет `key` и `key_file` и переменные `BSPUSH_TENANT_<ID>_KEY` и `BSPUSH_TENANT_<ID>_KEY_FILE`, которыми ключ задают вместо файла (так устроены пресеты) |

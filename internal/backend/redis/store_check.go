@@ -8,8 +8,9 @@ import (
 
 // Политика вытеснения Redis хранилища (ADR-0035, ADR-0081): allkeys-* —
 // отказ. Её спрашивает каждое новое соединение клиента (policyCheck,
-// policy.go), поэтому за Sentinel проверку проходит и мастер после
-// переключения. Обнаруженная при старте, политика — отказ сборки хранилища;
+// policy.go), поэтому за Sentinel и в Redis Cluster проверку проходит и
+// мастер после переключения; у реплики кластера — noteReplicaPolicy
+// (ADR-0082). Обнаруженная при старте, политика — отказ сборки хранилища;
 // обнаруженная позже — отказ каждой операции до перезапуска: работать на
 // таком Redis нельзя, а Redis, отказавший при старте или после, — та же
 // неработоспособная конфигурация. Недоступный при старте Redis старт не
@@ -104,4 +105,33 @@ func (s *Store) started(err error) error {
 	s.log.Error("хранилище недоступно при старте: процесс запускается, проверка политики вытеснения пройдёт "+
 		"при первой удачной связи", slog.String("port", "хранилище"), slog.Any("error", err))
 	return nil
+}
+
+// replicaEvictingError — отказ соединению с репликой, вытесняющей любые ключи.
+// Не errEvictingPolicy: отказ хранилищу он не запоминает (noteReplicaPolicy).
+type replicaEvictingError struct{ policy string }
+
+func (e replicaEvictingError) Error() string {
+	return "реплика Redis с maxmemory-policy = " + e.policy + ": после её повышения хранилище откажет — " +
+		"нужна noeviction или volatile-* (docs/deployment.md §2.4)"
+}
+
+// noteReplicaPolicy — решение хранилища по политике реплики (policyCheck).
+// Запись идёт только на мастер, и allkeys-* у реплики — не отказ хранилищу:
+// оно работает, а соединение с такой репликой отвергается. Соединение,
+// открытое к реплике, после её повышения возило бы запись на мастер, политику
+// которого никто не проверил; отвергнутое — сменит новое, и его проверка
+// встретит мастера с allkeys-* отказом хранилища (notePolicy). Отказ этому
+// соединению определённый: команда, ради которой оно открывалось, не уходила.
+// Прочие ответы — как у мастера.
+func (s *Store) noteReplicaPolicy(policy string, err error, fresh bool) error {
+	if err != nil || !evictsAny(policy) {
+		return s.notePolicy(policy, err, fresh)
+	}
+	if fresh {
+		s.log.Warn("реплика Redis хранилища вытесняет любые ключи: соединения с ней отвергаются, а после её "+
+			"повышения хранилище откажет", slog.String("policy", policy),
+			slog.String("advice", "noeviction или volatile-* на каждом узле (docs/deployment.md §2.4)"))
+	}
+	return replicaEvictingError{policy}
 }

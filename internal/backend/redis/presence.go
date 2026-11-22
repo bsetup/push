@@ -64,7 +64,7 @@ type PresenceOptions struct {
 // «online_ttl + online_delta» одно на все драйверы порта, в том числе на sqldb,
 // где TTL ключа нет.
 type Presence struct {
-	client *goredis.Client
+	client goredis.UniversalClient
 	pool   pool
 	prefix string
 	// ttl — итоговый срок жизни метки, online_ttl + online_delta.

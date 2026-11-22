@@ -92,10 +92,10 @@ func TestBusPolicyIsWarnedOnlyWhenItEvictsAnyKey(t *testing.T) {
 	}
 }
 
-// answer — последний ответ Redis о политике, запомненный проверкой: политика
-// или hiddenPolicy; known — ответ был.
+// answer — последний ответ мастера Redis о политике, запомненный проверкой:
+// политика или hiddenPolicy; known — ответ был.
 func (c *policyCheck) answer() (seen string, known bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.seen, c.known
+	return c.seen[0], c.known[0]
 }

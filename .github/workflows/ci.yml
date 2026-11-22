@@ -71,11 +71,12 @@ jobs:
       - name: make test/compose
         run: make test/compose
 
-  # Драйвер redis на Redis Sentinel (ADR-0081): стенд compose — мастер,
-  # реплика и три Sentinel на образе redis:7 с тем же digest, что у job
-  # backends, — и тесты драйвера, собранные под Linux, в контейнере сети
-  # стенда: контрактные наборы и переключение мастера трижды подряд. Проект
-  # compose снимается с томами при любом исходе (test/redis-ha/run.sh).
+  # Драйвер redis на Redis Sentinel (ADR-0081) и Redis Cluster (ADR-0082):
+  # стенд compose — мастер, реплика и три Sentinel, кластер из трёх мастеров с
+  # репликами, все на образе redis:7 с тем же digest, что у job backends, — и
+  # тесты драйвера, собранные под Linux, в контейнере сети стенда:
+  # контрактные наборы и переключение мастера трижды подряд. Проект compose
+  # снимается с томами при любом исходе (test/redis-ha/run.sh).
   redis-ha:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -166,7 +167,8 @@ jobs:
 
   # Живые драйверы. Образы сервисов закреплены по digest: тег плавает, и
   # прогон одного коммита шёл бы на разных сборках СУБД. Те же ссылки
-  # записаны в docs/dependencies.md §5.1, ci-local.sh берёт их отсюда.
+  # записаны в docs/dependencies.md §5.1, ci-local.sh берёт их отсюда. Драйвер
+  # redis на одноузловом Redis Cluster — отдельным шагом своей цели.
   backends:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -236,3 +238,8 @@ jobs:
           go-version: "1.27.4"
       - name: make test/backends
         run: make test/backends
+      # Одноузловой Redis Cluster: service-контейнеру GitHub Actions команду
+      # запуска (--cluster-enabled yes) задать нельзя, поэтому контейнер
+      # поднимает и снимает сама цель (test/redis-cluster/run.sh).
+      - name: make test/redis-cluster
+        run: make test/redis-cluster

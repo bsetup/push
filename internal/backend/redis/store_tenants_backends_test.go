@@ -21,7 +21,7 @@ func TestCollectGarbageCollectsRemovedTenant(t *testing.T) {
 	clock := &fixedClock{at: time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)}
 	st := openStress(t, StoreOptions{Now: clock.Now, MessageTTL: time.Hour, ChannelTTL: time.Hour})
 	raw := rawClient(t)
-	id := layoutID(t, "aa000000000000000000000000000001")
+	id := parseID(t, "aa000000000000000000000000000001")
 	ref := channel.Ref{Private: id}
 
 	gone := appendMessage(t, st, "gone", "последнее", 3600, ref)

@@ -193,3 +193,51 @@ func TestRedisDSNFaultsAreRefused(t *testing.T) {
 		assert.NoErrorf(t, err, "адрес %q драйвер принимает — и проверка тоже", RedactDSN(dsn))
 	}
 }
+
+// Адрес Redis Cluster (ADR-0082) принимают все три порта на драйвере redis:
+// учётные данные — до «@», как у redis://, узлы сверх первого — addr=, номер
+// базы — только 0 или без пути, схема — в любом регистре.
+func TestClusterDSNIsAcceptedByRedisDriver(t *testing.T) {
+	for _, dsn := range []string{
+		"redis+cluster://bs:s3cret@c1:6379?addr=c2:6379&addr=c3:6379&client_name=bspush",
+		"Rediss+Cluster://c1/0?max_redirects=5&read_timeout=3s",
+		"redis+cluster://c1/",
+	} {
+		for _, port := range []string{"store", "bus", "presence"} {
+			_, _, err := Parse([]byte(sentinelSection(port, dsn)), noEnv)
+
+			assert.NoErrorf(t, err, "%s.driver = \"redis\" принимает адрес %s", port, RedactDSN(dsn))
+		}
+	}
+}
+
+// Адрес Redis Cluster, по которому драйвер подключится не так, как
+// задумано, — отказ проверки с причиной: номер базы, кроме 0, Cluster не
+// держит, а go-redis путь адреса Cluster молча пропускает; чтение с реплик
+// драйверу не годится; параметр, которого ParseClusterURL не знает, — отказ
+// без имени.
+func TestClusterDSNFaultsAreRefused(t *testing.T) {
+	for name, c := range map[string]struct{ dsn, why string }{
+		"номер базы 1":          {"redis+cluster://:s3cret@c1/1", "номер базы"},
+		"путь не номер базы":    {"redis+cluster://:s3cret@c1/abc", "номер базы"},
+		"read_only":             {"redis+cluster://:s3cret@c1?read_only=true", "read_only"},
+		"route_randomly":        {"redis+cluster://c1?route_randomly=1", "route_randomly"},
+		"route_by_latency":      {"redis+cluster://c1?route_by_latency=true", "route_by_latency"},
+		"db параметром":         {"redis+cluster://:s3cret@c1?db=1", "неизвестный параметр"},
+		"skip_verify":           {"rediss+cluster://c1?skip_verify=true", "неизвестный параметр"},
+		"addr без порта":        {"redis+cluster://:s3cret@c1?addr=c2", "addr"},
+		"повторённый параметр":  {"redis+cluster://c1?client_name=a&client_name=s3cret", "client_name повторён"},
+		"узлы через запятую":    {"redis+cluster://:s3cret@c1,c2", "addr="},
+		"master_name у Cluster": {"redis+cluster://c1?master_name=m", "неизвестный параметр"},
+		"значение не того вида": {"redis+cluster://c1?max_redirects=s3cret", "значение"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := Parse([]byte(sentinelSection("bus", c.dsn)), noEnv)
+
+			require.Errorf(t, err, "%s: адрес обязан отвергаться проверкой, а не стартом", name)
+			assert.Containsf(t, err.Error(), "bus.dsn", "отказ называет ключ: %v", err)
+			assert.Containsf(t, err.Error(), c.why, "отказ называет причину: %v", err)
+			assert.NotContainsf(t, err.Error(), "s3cret", "отказ не цитирует пароль: %v", err)
+		})
+	}
+}

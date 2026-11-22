@@ -60,7 +60,7 @@ type StoreOptions struct {
 // мусора (ADR-0025). Порядок тот же, что у меток присутствия: правило одно на
 // все драйверы порта, в том числе на sqldb, где TTL ключа нет.
 type Store struct {
-	client *goredis.Client
+	client goredis.UniversalClient
 	pool   pool
 	prefix string
 
@@ -132,7 +132,7 @@ func NewStore(ctx context.Context, o StoreOptions) (*Store, error) {
 		s.log = slog.Default()
 	}
 	s.messageTTLSeconds = ttlSeconds(s.messageTTL)
-	s.policy.react = s.notePolicy
+	s.policy.react, s.policy.replica = s.notePolicy, s.noteReplicaPolicy
 	client, err := newClient(o.DSN, p, &s.policy)
 	if err != nil {
 		return nil, err

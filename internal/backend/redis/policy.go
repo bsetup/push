@@ -90,12 +90,18 @@ func evictsAny(policy string) bool { return strings.HasPrefix(policy, "allkeys-"
 // владельца по ответу Redis (политика или отказ CONFIG GET) или отказу связи;
 // fresh — ответ не тот, что в прошлый раз: соединений в пуле десятки, и
 // пишет владелец только о новом. Отказ react отвергает соединение.
+//
+// replica — решение по ответу реплики (роль replica в HELLO); nil — тот же
+// react. Клиент Redis Cluster держит соединения и с репликами: через них он
+// читает раскладку слотов (ADR-0082). Ответы мастеров и реплик новыми
+// считаются порознь: пул кластера открывает те и другие вперемешку.
 type policyCheck struct {
-	react func(policy string, err error, fresh bool) error
+	react   func(policy string, err error, fresh bool) error
+	replica func(policy string, err error, fresh bool) error
 
 	mu    sync.Mutex
-	seen  string
-	known bool
+	seen  [2]string // последний ответ мастера и реплики
+	known [2]bool
 }
 
 // hiddenPolicy — ответ «Redis политику не отдал» в policyCheck.seen.
@@ -109,7 +115,7 @@ func (c *policyCheck) onConnect(ctx context.Context, cn *goredis.Conn) error { r
 // OnConnect, а данных и CONFIG у Sentinel нет. Отказ владельца, кроме отказа
 // политики, — отказ связи на подготовке соединения (prepareError).
 func (c *policyCheck) check(ctx context.Context, cn serverConn) error {
-	sentinel, err := isSentinel(ctx, cn)
+	sentinel, replica, err := serverRole(ctx, cn)
 	switch {
 	case err != nil:
 		return prepareError{err}
@@ -117,49 +123,59 @@ func (c *policyCheck) check(ctx context.Context, cn serverConn) error {
 		return nil
 	}
 	policy, err := evictionPolicy(ctx, cn)
-	err = c.react(policy, err, c.fresh(policy, err))
+	react := c.react
+	if replica && c.replica != nil {
+		react = c.replica
+	}
+	err = react(policy, err, c.fresh(replica, policy, err))
 	if err == nil || errors.Is(err, errEvictingPolicy) {
 		return err
 	}
 	return prepareError{err}
 }
 
-// fresh запоминает ответ Redis и отвечает, отличается ли он от прошлого.
-// Отказ связи — не ответ: он не запоминается и новым не бывает.
-func (c *policyCheck) fresh(policy string, err error) bool {
+// fresh запоминает ответ Redis и отвечает, отличается ли он от прошлого
+// ответа той же роли — мастера или реплики. Отказ связи — не ответ: он не
+// запоминается и новым не бывает.
+func (c *policyCheck) fresh(replica bool, policy string, err error) bool {
 	switch {
 	case errors.Is(err, errPolicyHidden):
 		policy = hiddenPolicy
 	case err != nil:
 		return false
 	}
+	i := 0
+	if replica {
+		i = 1
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.known && c.seen == policy {
+	if c.known[i] && c.seen[i] == policy {
 		return false
 	}
-	c.seen, c.known = policy, true
+	c.seen[i], c.known[i] = policy, true
 	return true
 }
 
-// isSentinel отвечает, ведёт ли соединение к Sentinel. HELLO без аргументов
-// протокола соединения не меняет и называет режим сервера (mode). Команда —
-// в категориях @fast и @connection, не @admin и не @dangerous, и правило ACL
+// serverRole отвечает, ведёт ли соединение к Sentinel и к реплике. HELLO без
+// аргументов протокола соединения не меняет и называет режим сервера (mode)
+// и роль (role: master или replica). Команда — в категориях @fast и
+// @connection, не @admin и не @dangerous, и правило ACL
 // docs/deployment.md §2.4 её пускает (TestACLRuleFromDeploymentServesAllPorts).
 // Без аргументов её принимает Redis 6.2 и новее (по документации Redis;
 // проверено на 7.4). Отказ HELLO ответом сервера — Sentinel старше 6.2 или
 // пользователь с явным -hello — считается узлом с данными: у Sentinel тогда
 // CONFIG GET отвечает «unknown command», и о политике остаётся запись
-// «не проверена».
-func isSentinel(ctx context.Context, cn serverConn) (bool, error) {
+// «не проверена»; у реплики — мастером.
+func serverRole(ctx context.Context, cn serverConn) (sentinel, replica bool, err error) {
 	hello := goredis.NewMapStringInterfaceCmd(ctx, "hello")
-	err := cn.Process(ctx, hello)
+	err = cn.Process(ctx, hello)
 	var answer goredis.Error
 	switch {
 	case errors.As(err, &answer):
-		return false, nil
+		return false, false, nil
 	case err != nil:
-		return false, err
+		return false, false, err
 	}
-	return hello.Val()["mode"] == "sentinel", nil
+	return hello.Val()["mode"] == "sentinel", hello.Val()["role"] == "replica", nil
 }

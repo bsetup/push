@@ -10,10 +10,12 @@ import (
 )
 
 // RedisAddress — адрес драйвера redis, разобранный go-redis так, как его
-// откроет драйвер: ровно одно из полей не nil.
+// откроет драйвер: ровно одно из полей не nil — один узел, Sentinel или
+// Redis Cluster.
 type RedisAddress struct {
 	Node     *goredis.Options
 	Failover *goredis.FailoverOptions
+	Cluster  *goredis.ClusterOptions
 }
 
 // ErrRedisUnparsed — отказ разбора адреса redis как URL. Текст постоянный:
@@ -54,6 +56,9 @@ func ParseRedisAddress(dsn string) (RedisAddress, error) {
 	}
 	if fault := redisForm(dsn, u); fault != "" {
 		return RedisAddress{}, errors.New("адрес redis: " + fault)
+	}
+	if RedisCluster(dsn) {
+		return parseClusterAddress(dsn, u)
 	}
 	if !RedisSentinel(dsn) {
 		opt, perr := goredis.ParseURL(dsn)
