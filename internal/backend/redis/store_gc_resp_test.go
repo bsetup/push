@@ -2,6 +2,7 @@ package redis
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,20 @@ func (l *commandLog) add(args []string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.seen = append(l.seen, args)
+}
+
+// reset забывает полученное: журнал начинается заново.
+func (l *commandLog) reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.seen = nil
+}
+
+// all — полученные команды по порядку.
+func (l *commandLog) all() [][]string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.seen)
 }
 
 // named — команды с именем name (в любом регистре).
@@ -64,8 +79,11 @@ func commitDrafts(t *testing.T) []push.Draft {
 // учёт арендаторов для сборщика мусора — в памяти процесса. Иначе узел,
 // зависший на постороннем для партии ключе, съедал бы срок операции, который
 // ядро даёт партии целиком, и партия, не отправленная вовсе, получала бы
-// неизвестный исход. Сервер отвечает на всё, кроме скрипта, через полторы
-// секунды при сроке операции в секунду.
+// неизвестный исход. Сервер отвечает на всё, кроме скрипта, подготовки
+// соединения и PING, через полторы секунды при сроке операции в секунду.
+// Журнал сервера начинается после сборки хранилища: PING первой связи —
+// не путь партии, а на пути партии PING так же лишний — у Redis Cluster он
+// уходит на случайный узел.
 func TestCommitSendsNothingButTheScript(t *testing.T) {
 	var log commandLog
 	addr := startRESPServer(t, &respServer{own: func(args []string) (string, bool) {
@@ -85,6 +103,7 @@ func TestCommitSendsNothingButTheScript(t *testing.T) {
 	})
 	require.NoErrorf(t, err, "хранилище собирается")
 	t.Cleanup(func() { _ = st.Close() })
+	log.reset()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 
@@ -92,9 +111,9 @@ func TestCommitSendsNothingButTheScript(t *testing.T) {
 
 	require.NoErrorf(t, err, "партия фиксируется в сроке операции")
 	assert.Lenf(t, ids, 1, "партия получила mid")
-	for _, args := range log.seen {
+	for _, args := range log.all() {
 		name := strings.ToLower(args[0])
-		assert.Containsf(t, []string{"hello", "config", "ping", "client", "evalsha", "eval"}, name,
+		assert.Containsf(t, []string{"hello", "config", "client", "evalsha", "eval"}, name,
 			"на пути партии нет команд, кроме скрипта и подготовки соединения: %q", args)
 	}
 }
@@ -204,6 +223,55 @@ func TestCollectGarbageVisitsTenantUntilItsHistoryExpires(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equalf(t, 2, visits(&log, "portal"), "арендатор с истёкшей историей больше не обходится")
 	assert.Emptyf(t, st.writtenTenants(), "список сборщика не растёт арендаторами с истёкшей историей")
+
+	// Новая партия продлевает горизонт: через 3 ч + 1 с после первой из двух
+	// партий (вторая — через 2 ч) арендатор обходится и остаётся в списке.
+	_, err = st.Commit(t.Context(), "portal", commitDrafts(t))
+	require.NoErrorf(t, err, "партия фиксируется")
+	clock.advance(2 * time.Hour)
+	_, err = st.Commit(t.Context(), "portal", commitDrafts(t))
+	require.NoErrorf(t, err, "партия фиксируется")
+	clock.advance(time.Hour + time.Second)
+	_, err = st.CollectGarbage(t.Context())
+	require.NoError(t, err)
+	assert.Equalf(t, 3, visits(&log, "portal"), "арендатор, писавший 1 ч назад, обходится")
+	assert.Equalf(t, []string{"portal"}, st.writtenTenants(), "срок его истории отсчитывается от последней партии")
+}
+
+// Список сборщика — по порядку имён, сколько бы арендаторов ни было и в каком
+// бы порядке им ни писали: порядок обхода от прохода к проходу один, и
+// отказ одного арендатора виден на одном и том же месте.
+func TestWrittenTenantsAreSorted(t *testing.T) {
+	st := layoutStore()
+	st.written = map[string]time.Time{}
+	var want []string
+	for i := range 20 {
+		want = append(want, "portal-"+strconv.Itoa(10+i))
+	}
+	for _, tenant := range slices.Backward(want) {
+		st.note(tenant)
+	}
+
+	assert.Equalf(t, want, st.writtenTenants(), "список сборщика — по порядку имён")
+}
+
+// Метка вызова партии — всегда новая (callToken): на ней держится отказ
+// партии при переносе слота до исполнения скрипта (ADR-0082, п. 10) и ответ
+// повторного прогона первому (ADR-0059). Метка — в KEYS[4], в слоте
+// арендатора.
+func TestCommitCallKeyIsAlwaysNew(t *testing.T) {
+	st := layoutStore()
+	first, _, err := st.commitArgs("portal", commitDrafts(t))
+	require.NoError(t, err)
+	second, _, err := st.commitArgs("portal", commitDrafts(t))
+	require.NoError(t, err)
+
+	start := st.callKey("portal", "")
+	for _, key := range []string{first[3], second[3]} {
+		assert.Truef(t, strings.HasPrefix(key, start) && len(key) > len(start), "метка вызова %q — ключ метки", key)
+		assert.Equalf(t, keySlot("{portal}"), keySlot(key), "метка вызова %q — в слоте арендатора", key)
+	}
+	assert.NotEqualf(t, first[3], second[3], "метки двух вызовов различны")
 }
 
 // Реестры сборщика живут дольше всего, что в них записано: срок — наибольший

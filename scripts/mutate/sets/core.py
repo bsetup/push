@@ -294,6 +294,7 @@ add('W57-cluster-password-dropped', 'config', [[W+'dsn_redis_cluster.go', '\topt
 add('W58-tenant-id-braces-allowed', 'config', [[W+'validate_tenants.go', "`^[\\p{L}\\p{N}][\\p{L}\\p{N}._-]*$`", "`^[\\p{L}\\p{N}][\\p{L}\\p{N}._{}-]*$`"]])
 add('W59-redis-address-without-host', 'config', [[W+'dsn_redis.go', '\tcase scheme != "unix" && u.Hostname() == "":', '\tcase false:']])
 add('W60-redis-node-port-unchecked', 'config', [[W+'dsn_redis.go', '\tcase u.Port() != "" && !validPort(u.Port()):', '\tcase false:']])
+add('W61-cluster-negative-db-accepted', 'config', [[W+'dsn_redis_cluster.go', 'err != nil || db != 0 {', 'err != nil || db > 0 {']])
 # Перечитывание пары TLS слушателя по SIGHUP (FR-63, ADR-0077): пара
 # перечитывается при любом итоге арендаторов и раньше записи о нём; отказ
 # пары арендаторов не отвергает («отказ — целиком» только для арендаторов).
@@ -435,3 +436,7 @@ add('D59-tenants-never-forgotten', 'backend/redis', [[D+'store_tenants.go', '\t\
 add('D60-registry-without-slack', 'backend/redis', [[D+'store_keys.go', 'const registrySlack = time.Hour', 'const registrySlack = 0']], run='Outlive|HistoryExpires')
 add('D61-process-key-without-uid-mark', 'backend/redis', [[D+'presence_processes.go', 'return p.prefix + ":{proc}:uid:" + uid', 'return p.prefix + ":{proc}:" + uid']], run='NeverMatchServiceKeys')
 add('D62-commit-asks-redis-for-gc', 'backend/redis', [[D+'store_commit.go', '\ts.note(tenant)\n', '\ts.note(tenant)\n\t_ = s.client.ZAdd(ctx, s.prefix+":{gc}:tenants", goredis.Z{Score: 1, Member: tenant}).Err()\n']], run='NothingButTheScript')
+add('D63-commit-pings', 'backend/redis', [[D+'store_commit.go', '\ts.note(tenant)\n', '\ts.note(tenant)\n\t_ = s.client.Ping(ctx).Err()\n']], run='NothingButTheScript')
+add('D64-horizon-not-extended', 'backend/redis', [[D+'store_tenants.go', 'if last, ok := s.written[tenant]; !ok || now.After(last) {', 'if _, ok := s.written[tenant]; !ok {']], run='HistoryExpires')
+add('D65-call-token-not-new', 'backend/redis', [[D+'store_commit.go', 'if _, err := rand.Read(b); err != nil {', 'if _, err := rand.Read(b[:0]); err != nil {']], run='CallKeyIsAlwaysNew')
+add('D66-gc-order-unsorted', 'backend/redis', [[D+'store_tenants.go', '\tslices.Sort(out)\n', '\tslices.Reverse(out)\n']], run='Sorted')

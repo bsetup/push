@@ -225,6 +225,7 @@ func TestClusterDSNIsAcceptedByRedisDriver(t *testing.T) {
 func TestClusterDSNFaultsAreRefused(t *testing.T) {
 	for name, c := range map[string]struct{ dsn, why string }{
 		"номер базы 1":            {"redis+cluster://:s3cret@c1/1", "номер базы"},
+		"номер базы −1":           {"redis+cluster://:s3cret@c1/-1", "номер базы"},
 		"путь не номер базы":      {"redis+cluster://:s3cret@c1/abc", "номер базы"},
 		"read_only":               {"redis+cluster://:s3cret@c1?read_only=true", "read_only"},
 		"route_randomly":          {"redis+cluster://c1?route_randomly=1", "route_randomly"},
