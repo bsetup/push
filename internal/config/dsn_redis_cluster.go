@@ -3,6 +3,7 @@ package config
 import (
 	"crypto/tls"
 	"net/url"
+	"strconv"
 	"strings"
 
 	goredis "github.com/redis/go-redis/v9"
@@ -45,10 +46,12 @@ var clusterReplicaParams = []string{"read_only", "route_by_latency", "route_rand
 
 // clusterForm — правила, свои у адреса Cluster. Путь адреса Cluster go-redis
 // не читает вовсе, и /1 молча означал бы базу 0: Redis Cluster других баз не
-// держит.
+// держит. Номер базы читается так же, как у redis:// (целым), и /00 — тоже 0.
 func clusterForm(u *url.URL, q url.Values) string {
-	if path := strings.TrimPrefix(u.Path, "/"); path != "" && path != "0" {
-		return "номер базы у Redis Cluster — только 0: других баз кластер не держит"
+	if path := strings.TrimPrefix(u.Path, "/"); path != "" {
+		if db, err := strconv.Atoi(path); err != nil || db != 0 {
+			return "номер базы у Redis Cluster — только 0: других баз кластер не держит"
+		}
 	}
 	for _, p := range clusterReplicaParams {
 		if q.Has(p) {

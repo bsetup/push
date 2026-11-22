@@ -147,16 +147,13 @@ func TestCommitSetsJanitorTTL(t *testing.T) {
 	require.NoError(t, err)
 	assert.InDeltaf(t, (3 * time.Hour).Seconds(), indexTTL.Seconds(), 5,
 		"срок ключа индекса обязан продлеваться на channel_ttl при каждой записи (ADR-0008): получено %s", indexTTL)
-	// Реестры сборщика мусора переживают всё, что в них записано, и уходят
-	// сами, если сборщик до них больше не дойдёт (ADR-0082).
-	for _, key := range []string{st.bodyRegistryKey("portal"), st.channelRegistryKey("portal"), st.tenantsKey()} {
+	// Реестры сборщика мусора переживают всё, что в них записано, — срок
+	// наибольшего горизонта (4 ч) и час запаса, — и уходят сами, если сборщик
+	// до них больше не дойдёт (ADR-0082).
+	for _, key := range []string{st.bodyRegistryKey("portal"), st.channelRegistryKey("portal")} {
 		ttl, err := client.TTL(t.Context(), key).Result()
 		require.NoError(t, err)
-		want := 4*time.Hour + registrySlack
-		if key == st.tenantsKey() {
-			want += enlistInterval
-		}
-		assert.InDeltaf(t, want.Seconds(), ttl.Seconds(), 5,
+		assert.InDeltaf(t, (5 * time.Hour).Seconds(), ttl.Seconds(), 5,
 			"срок реестра %q — наибольший горизонт с запасом: получено %s", key, ttl)
 	}
 }

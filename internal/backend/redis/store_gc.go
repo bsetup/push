@@ -20,12 +20,12 @@ const gcBatch = 500
 
 // CollectGarbage удаляет протухшее и возвращает число удалённых тел сообщений.
 // Три правила те же, что у memory.Store.CollectGarbage (ADR-0008); здесь они
-// идут по реестрам ключей (ADR-0025) каждого арендатора из реестра арендаторов
-// сборщика (store_tenants.go, ADR-0082). О протухании судят часы драйвера, а
-// не TTL ключей: TTL Redis подчищает за процессом, который сборку мусора не
-// выполнил. Отказ у одного арендатора обход остальных не прерывает: в Redis
-// Cluster слоты арендаторов — на разных мастерах, и недоступность одного не
-// повод копить историю на остальных.
+// идут по реестрам ключей (ADR-0025) каждого арендатора, которому этот
+// процесс писал (store_tenants.go, ADR-0082). О протухании судят часы
+// драйвера, а не TTL ключей: TTL Redis подчищает за процессом, который сборку
+// мусора не выполнил. Отказ у одного арендатора обход остальных не прерывает:
+// в Redis Cluster слоты арендаторов — на разных мастерах, и недоступность
+// одного не повод копить историю на остальных.
 func (s *Store) CollectGarbage(ctx context.Context) (int, error) {
 	// Сначала готовность хранилища (политика вытеснения): на Redis,
 	// недоступном при старте, она ещё не проверена.
@@ -36,13 +36,9 @@ func (s *Store) CollectGarbage(ctx context.Context) (int, error) {
 	cancel()
 	now := s.now()
 
-	tenants, err := s.tenants(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("сборка мусора: %w", err)
-	}
 	removed := 0
 	var errs []error
-	for _, tenant := range tenants {
+	for _, tenant := range s.writtenTenants() {
 		if ctx.Err() != nil {
 			break
 		}
@@ -54,9 +50,7 @@ func (s *Store) CollectGarbage(ctx context.Context) (int, error) {
 	}
 	// Вычёркивание — после обхода: арендатора, чья история протухла, сборщик
 	// успевает обойти последний раз.
-	if err := s.forgetStale(ctx, now); err != nil {
-		errs = append(errs, fmt.Errorf("сборка мусора: %w", err))
-	}
+	s.forget(now)
 	return removed, errors.Join(errs...)
 }
 

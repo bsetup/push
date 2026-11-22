@@ -109,9 +109,10 @@ func TestRedisClusterFailoverKeepsDriversWorking(t *testing.T) {
 // Клиент Redis Cluster держит соединения и с репликами (ADR-0082): реплика с
 // allkeys-lru хранилищу не отказ — отвергается только соединение с ней, с
 // записью warn, — а после её повышения хранилище отвергает нового мастера до
-// перезапуска, как за Sentinel (ADR-0081). Соединение со всеми узлами
-// открывает ForEachShard: иначе клиент заходит на реплику случайно, когда
-// читает раскладку слотов.
+// перезапуска, как за Sentinel (ADR-0081). Политика ставится реплике до
+// сборки хранилища: любое соединение клиента кластера с ней — открытое при
+// чтении раскладки слотов или для Ping через ForEachShard — встречает
+// allkeys-*, и соединения, проверенного с прежней политикой, у клиента нет.
 func TestRedisClusterFailoverToEvictingReplicaIsCheckedAgain(t *testing.T) {
 	stand := newClusterStand(t)
 	stand.requireReplicas(t)
@@ -119,15 +120,15 @@ func TestRedisClusterFailoverToEvictingReplicaIsCheckedAgain(t *testing.T) {
 	t.Cleanup(func() { stand.dropKeys(t, prefix) })
 	ctx := t.Context()
 	ch := channel.Ref{Private: parseID(t, "aa000000000000000000000000000001")}
-	logs := newLogBuffer()
-	st, err := NewStore(ctx, StoreOptions{DSN: stand.dsn, KeyPrefix: prefix, Logger: logs.logger()})
-	require.NoErrorf(t, err, "хранилище обязано собираться")
-	t.Cleanup(func() { _ = st.Close() })
-	key := st.counterKey("portal")
+	key := (&Store{prefix: prefix}).counterKey("portal")
 	replica := stand.node(t, stand.replicaOf(t, stand.masterOf(t, key)))
 	require.NoErrorf(t, replica.ConfigSet(ctx, "maxmemory-policy", "allkeys-lru").Err(),
 		"политика реплики обязана меняться")
 	t.Cleanup(func() { _ = replica.ConfigSet(context.Background(), "maxmemory-policy", "noeviction").Err() })
+	logs := newLogBuffer()
+	st, err := NewStore(ctx, StoreOptions{DSN: stand.dsn, KeyPrefix: prefix, Logger: logs.logger()})
+	require.NoErrorf(t, err, "хранилище обязано собираться")
+	t.Cleanup(func() { _ = st.Close() })
 
 	client, ok := st.client.(*goredis.ClusterClient)
 	require.Truef(t, ok, "у адреса Cluster — клиент Cluster: %T", st.client)

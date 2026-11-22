@@ -31,15 +31,14 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 	if err != nil {
 		return nil, err
 	}
-	// Отметка арендатора для сборщика мусора — своей операцией до скрипта:
-	// её ключ в другом слоте, а срок скрипта она не расходует
-	// (store_tenants.go).
-	s.enlist(ctx, tenant)
 	ctx, cancel, err := s.begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("запись партии арендатора %q: %w", tenant, err)
 	}
 	defer cancel()
+	// Отметка для сборщика мусора — в памяти процесса: на пути партии к Redis
+	// нет ничего, кроме скрипта (store_tenants.go).
+	s.note(tenant)
 
 	raw, err := s.commit.Run(ctx, onceScripter{s.client}, keys, args...).Result()
 	if err != nil {

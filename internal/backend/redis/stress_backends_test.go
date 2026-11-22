@@ -190,7 +190,9 @@ func TestCollectGarbageRaceKeepsFreshMessages(t *testing.T) {
 // не уносится вместе с индексом: удаление одним скриптом перепроверяет время
 // последней записи в реестре (см. dropSilentScript). Гонку ставит точка
 // остановки gcPause, в отличие от нагрузки в
-// TestCollectGarbageRaceKeepsFreshMessages.
+// TestCollectGarbageRaceKeepsFreshMessages. Старые сообщения пишет сам
+// процесс сборщика: он обходит арендаторов, которым писал (ADR-0082), а
+// свежее — другой процесс.
 func TestCollectGarbageRechecksActivityBeforeDropping(t *testing.T) {
 	t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	clock := storestress.NewClock(t0)
@@ -198,9 +200,9 @@ func TestCollectGarbageRechecksActivityBeforeDropping(t *testing.T) {
 	gc := openStress(t, o)
 	writer := openStress(t, o)
 	stale, quiet := storestress.Ref(t, 1), storestress.Ref(t, 2)
-	_, err := storestress.Publish(t.Context(), writer, "portal", "старое", 86400, stale)
+	_, err := storestress.Publish(t.Context(), gc, "portal", "старое", 86400, stale)
 	require.NoErrorf(t, err, "старое сообщение обязано записываться")
-	_, err = storestress.Publish(t.Context(), writer, "portal", "старое тихое", 86400, quiet)
+	_, err = storestress.Publish(t.Context(), gc, "portal", "старое тихое", 86400, quiet)
 	require.NoErrorf(t, err, "старое сообщение обязано записываться")
 	clock.Set(t0.Add(2 * time.Hour))
 

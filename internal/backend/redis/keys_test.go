@@ -106,8 +106,7 @@ func TestBatchKeysShareTenantSlot(t *testing.T) {
 
 // Ключи чтения хранилища и меток присутствия — в слоте арендатора: докачка
 // читает тела одним MGET, метки — одним MGET (Online). Служебные ключи — в
-// своих слотах: реестр процессов (SMEMBERS и MGET записей), реестр
-// арендаторов сборщика мусора, поток шины.
+// своих слотах: реестр процессов (SMEMBERS и MGET записей), поток шины.
 func TestReadAndServiceKeysShareTheirSlots(t *testing.T) {
 	st := layoutStore()
 	p := &Presence{prefix: defaultKeyPrefix}
@@ -126,6 +125,34 @@ func TestReadAndServiceKeysShareTheirSlots(t *testing.T) {
 	assert.Equalf(t, keySlot(processIndexKey(defaultKeyPrefix)), keySlot(p.processKey("host-1-84213-9f2c7a1b")),
 		"индекс процессов и запись процесса — в одном слоте")
 	assert.Equalf(t, keySlot("{proc}"), keySlot(processIndexKey(defaultKeyPrefix)), "реестр процессов — тег {proc}")
-	assert.Equalf(t, keySlot("{gc}"), keySlot(st.tenantsKey()), "реестр арендаторов сборщика — тег {gc}")
 	assert.Equalf(t, keySlot("{bus}"), keySlot(busStream(defaultKeyPrefix)), "поток шины — тег {bus}")
+}
+
+// Арендатор с именем служебного тега — proc или bus — делит слот со
+// служебными ключами, но не совпадает ни с одним из них: за тегом арендатора
+// идут только его суффиксы (keys.go), а записи процессов — за «uid:». Даже uid,
+// похожий на суффикс арендатора, ключа арендатора не задевает.
+func TestTenantKeysNeverMatchServiceKeys(t *testing.T) {
+	st := layoutStore()
+	p := &Presence{prefix: defaultKeyPrefix}
+	id := parseID(t, "aa000000000000000000000000000001")
+	ref := channel.Ref{Private: id, HasPublic: true, Public: id}
+	service := map[string]bool{processIndexKey(defaultKeyPrefix): true, busStream(defaultKeyPrefix): true}
+	for _, uid := range []string{"mid", "msg:1", "gc:msg", "online:p:x", "host-1-84213-9f2c7a1b"} {
+		service[p.processKey(uid)] = true
+	}
+
+	for _, tenant := range []string{"proc", "bus", "gc", "uid"} {
+		keys := []string{
+			st.counterKey(tenant), st.bodyKey(tenant, "mid"), st.bodyKey(tenant, "1"),
+			st.indexKey(tenant, indexKey{id: id}), st.indexKey(tenant, indexKey{public: true, id: id}),
+			st.bodyRegistryKey(tenant), st.channelRegistryKey(tenant), st.callKey(tenant, "token"),
+		}
+		keys = append(keys, p.markKeys(tenant, ref)...)
+		for _, key := range keys {
+			assert.Falsef(t, service[key], "ключ %q арендатора %q совпал со служебным", key, tenant)
+			assert.Falsef(t, strings.HasPrefix(key, defaultKeyPrefix+":{proc}:uid:"),
+				"ключ %q арендатора %q похож на запись процесса", key, tenant)
+		}
+	}
 }

@@ -155,12 +155,15 @@ hosts = [""]
 
 // Идентификатор арендатора становится частью ключей Redis, первичных ключей
 // таблиц и метки метрик: буквы, цифры, «.», «_» и «-», первым буква или цифра,
-// длина не больше MaxTenantIDLength символов.
+// длина не больше MaxTenantIDLength символов. Фигурных скобок нет: в ключе
+// Redis арендатор — хеш-тег, и тег кончается на первой «}» (ADR-0082).
 func TestTenantIDGrammarAndLength(t *testing.T) {
 	src := func(id string) []byte {
 		return []byte("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"" + id + "\"\nkey = \"k\"\n")
 	}
-	for _, bad := range []string{" a", "a b", "a/b", "a:b", "-a", ".a", strings.Repeat("x", 65), strings.Repeat("я", 191)} {
+	for _, bad := range []string{
+		" a", "a b", "a/b", "a:b", "-a", ".a", "a{b", "a}b", "{a}", strings.Repeat("x", 65), strings.Repeat("я", 191),
+	} {
 		_, _, err := Parse(src(bad), noEnv)
 		require.Errorf(t, err, "id %q обязан отвергаться", bad)
 		assert.Containsf(t, err.Error(), "арендатор "+strconv.Quote(bad)+": ", "отказ обязан называть арендатора: %v", err)

@@ -266,7 +266,7 @@ add('W39-sentinel-tls-name-of-first-sentinel', 'config', [[W+'dsn_redis_parse.go
 add('W40-redis-fragment-accepted', 'config', [[W+'dsn_redis.go', '\tcase strings.Contains(dsn, "#"):', '\tcase strings.Contains(dsn, "#") && false:']])
 add('W41-redis-unknown-param-to-go-redis', 'config', [[W+'dsn_redis.go', '\t\tif !redisParamKnown(scheme, key) {', '\t\tif !redisParamKnown(scheme, key) && false {']])
 add('W42-skip-verify-without-tls', 'config', [[W+'dsn_redis.go', '\tif q.Has("skip_verify") && scheme != "rediss" && scheme != schemeSentinelTLS {', '\tif false {']])
-add('W43-sentinel-addr-without-port', 'config', [[W+'dsn_redis.go', 'err != nil || host == "" || port == ""', 'false && (err != nil || host == "" || port == "")']])
+add('W43-sentinel-addr-without-port', 'config', [[W+'dsn_redis.go', 'err != nil || host == "" || !validPort(port)', 'false && (err != nil || host == "" || !validPort(port))']])
 add('W44-node-go-redis-error-quoted', 'config', [[W+'dsn_redis_parse.go', '\t\topt, perr := goredis.ParseURL(dsn)\n\t\tif perr != nil {\n\t\t\treturn RedisAddress{}, errRedisValue', '\t\topt, perr := goredis.ParseURL(dsn)\n\t\tif perr != nil {\n\t\t\treturn RedisAddress{}, perr']])
 add('W45-sentinel-go-redis-error-quoted', 'config', [[W+'dsn_redis_parse.go', '\topt, err := goredis.ParseFailoverURL(plain.String())\n\tif err != nil {\n\t\treturn RedisAddress{}, errRedisValue', '\topt, err := goredis.ParseFailoverURL(plain.String())\n\tif err != nil {\n\t\treturn RedisAddress{}, err']])
 add('W46-redact-keeps-fragment', 'config', [[W+'redact.go', '\t\tfragment = "#" + Redacted', '\t\tfragment = "#" + u.Fragment']])
@@ -278,16 +278,22 @@ add('W49-disconnected-replicas-accepted', 'config', [[W+'dsn_redis.go', '"route_
 # данных отвергает сам разбор; белый список сверен с go-redis
 # (dsn_redis_test.go, dsn_redis_parse_test.go, ADR-0081).
 add('W50-redis-repeated-param-accepted', 'config', [[W+'dsn_redis.go', '\tif fault := repeatedParam(scheme, q); fault != "" {', '\tif fault := repeatedParam(scheme, q); false && fault != "" {']])
-add('W51-addr-port-not-a-number', 'config', [[W+'dsn_redis.go', '\t\t\t_, err = strconv.ParseUint(port, 10, 16)', '\t\t\t_, err = strconv.ParseUint("1", 10, 16)']])
+add('W51-addr-port-not-a-number', 'config', [[W+'dsn_redis.go', 'return err == nil && n > 0', 'return err == nil && n >= 0']])
 add('W52-at-outside-userinfo-parsed', 'config', [[W+'dsn_redis_parse.go', '\tif err != nil || AtOutsideUserinfo(u) {', '\tif err != nil {']], run='AtOutsideUserinfo')
 add('W53-param-list-beyond-go-redis', 'config', [[W+'dsn_redis.go', '"unstable_resp3", "sentinel_username", "sentinel_password")', '"unstable_resp3", "sentinel_username", "sentinel_password", "no_such_option")']], run='ParamLists')
 # Адрес Redis Cluster (ADR-0082, dsn_redis_test.go, dsn_redis_parse_test.go):
 # номер базы — только 0, чтение с реплик — отказ, учётные данные до «@» — у
 # узлов, сертификат каждого узла сверяется с его адресом.
-add('W54-cluster-other-db-accepted', 'config', [[W+'dsn_redis_cluster.go', 'path != "" && path != "0" {', 'false && path != "" && path != "0" {']])
+add('W54-cluster-other-db-accepted', 'config', [[W+'dsn_redis_cluster.go', 'err != nil || db != 0 {', 'err != nil && db != 0 {']])
 add('W55-cluster-replica-reads-accepted', 'config', [[W+'dsn_redis_cluster.go', '\t\tif q.Has(p) {', '\t\tif false {']])
 add('W56-cluster-tls-name-of-first-node', 'config', [[W+'dsn_redis_cluster.go', '\t\topt.TLSConfig.ServerName = ""\n', '']])
 add('W57-cluster-password-dropped', 'config', [[W+'dsn_redis_cluster.go', '\topt.Password, _ = u.User.Password()\n', '']])
+# Адрес без узла (go-redis подставил бы localhost) и порт узла вне 1–65535 —
+# отказ проверки; id арендатора без фигурных скобок — опора раскладки ключей
+# Redis (ADR-0082).
+add('W58-tenant-id-braces-allowed', 'config', [[W+'validate_tenants.go', "`^[\\p{L}\\p{N}][\\p{L}\\p{N}._-]*$`", "`^[\\p{L}\\p{N}][\\p{L}\\p{N}._{}-]*$`"]])
+add('W59-redis-address-without-host', 'config', [[W+'dsn_redis.go', '\tcase scheme != "unix" && u.Hostname() == "":', '\tcase false:']])
+add('W60-redis-node-port-unchecked', 'config', [[W+'dsn_redis.go', '\tcase u.Port() != "" && !validPort(u.Port()):', '\tcase false:']])
 # Перечитывание пары TLS слушателя по SIGHUP (FR-63, ADR-0077): пара
 # перечитывается при любом итоге арендаторов и раньше записи о нём; отказ
 # пары арендаторов не отвергает («отказ — целиком» только для арендаторов).
@@ -417,3 +423,15 @@ add('D55-replica-role-ignored', 'backend/redis', [[D+'policy.go', 'hello.Val()["
 # арендатора свои, в его слоте: иначе скрипт партии в Cluster — CROSSSLOT.
 add('D44-tenant-key-without-hash-tag', 'backend/redis', [[D+'keys.go', 'return prefix + ":{" + tenant + "}:" }', 'return prefix + ":" + tenant + ":" }']], run='ShareTenantSlot|ShareTheirSlots')
 add('D45-global-gc-registry', 'backend/redis', [[D+'store_keys.go', '{ return tenantSlot(s.prefix, tenant) + "gc:msg" }', '{ return s.prefix + ":gc:msg" }'], [D+'store_keys.go', 'return tenantSlot(s.prefix, tenant) + "gc:idx"', 'return s.prefix + ":gc:idx"']], run='ShareTenantSlot')
+# Сборщик мусора обходит арендаторов, которым процесс писал, пока записанное
+# может быть живо, — срок реестров, — и последний раз после него; отказ
+# одного арендатора обход не прерывает; партия не ходит в Redis ни за чем,
+# кроме скрипта; ключ арендатора с именем служебного тега не совпадает со
+# служебным (store_gc_resp_test.go, keys_test.go, ADR-0082).
+add('D56-gc-stops-at-broken-tenant', 'backend/redis', [[D+'store_gc.go', '\t\t\terrs = append(errs, fmt.Errorf("сборка мусора арендатора %q: %w", tenant, err))\n', '\t\t\terrs = append(errs, fmt.Errorf("сборка мусора арендатора %q: %w", tenant, err))\n\t\t\tbreak\n']], run='GarbageGoesOn')
+add('D57-forget-before-visit', 'backend/redis', [[D+'store_gc.go', '\tremoved := 0\n\tvar errs []error\n\tfor _, tenant := range s.writtenTenants() {', '\ts.forget(now)\n\tremoved := 0\n\tvar errs []error\n\tfor _, tenant := range s.writtenTenants() {'], [D+'store_gc.go', '\t// успевает обойти последний раз.\n\ts.forget(now)\n', '\t// успевает обойти последний раз.\n']], run='HistoryExpires')
+add('D58-forget-before-registries-expire', 'backend/redis', [[D+'store_tenants.go', '\thorizon := s.registryTTL()', '\thorizon := s.registryTTL() - registrySlack']], run='HistoryExpires')
+add('D59-tenants-never-forgotten', 'backend/redis', [[D+'store_tenants.go', '\t\t\tdelete(s.written, tenant)', '\t\t\t_ = tenant']], run='HistoryExpires')
+add('D60-registry-without-slack', 'backend/redis', [[D+'store_keys.go', 'const registrySlack = time.Hour', 'const registrySlack = 0']], run='Outlive|HistoryExpires')
+add('D61-process-key-without-uid-mark', 'backend/redis', [[D+'presence_processes.go', 'return p.prefix + ":{proc}:uid:" + uid', 'return p.prefix + ":{proc}:" + uid']], run='NeverMatchServiceKeys')
+add('D62-commit-asks-redis-for-gc', 'backend/redis', [[D+'store_commit.go', '\ts.note(tenant)\n', '\ts.note(tenant)\n\t_ = s.client.ZAdd(ctx, s.prefix+":{gc}:tenants", goredis.Z{Score: 1, Member: tenant}).Err()\n']], run='NothingButTheScript')

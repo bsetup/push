@@ -4,7 +4,6 @@ package redis
 
 import (
 	"strconv"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -96,25 +95,6 @@ func appendMessage(
 	)
 	require.NoErrorf(t, err, "запись %q обязана пройти", body)
 	return ids[0]
-}
-
-// fixedClock — управляемые часы теста. Читает их и горутина драйвера, поэтому
-// доступ под мьютексом: тесты гоняются с -race.
-type fixedClock struct {
-	mu sync.Mutex
-	at time.Time
-}
-
-func (c *fixedClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.at
-}
-
-func (c *fixedClock) advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.at = c.at.Add(d)
 }
 
 // Секунду mid выдают часы сервера Redis, а не вызывающего процесса

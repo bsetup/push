@@ -112,6 +112,9 @@ func TestSentinelDSNFaultsAreRefused(t *testing.T) {
 			src: sentinelSection("bus", "redis+sentinel://:s3cret@s1/0?master_name=m&addr=s2"), key: "bus.dsn",
 			why: "addr",
 		},
+		"Sentinel без узла": {
+			src: sentinelSection("bus", "redis+sentinel://:s3cret@/0?master_name=m"), key: "bus.dsn", why: "без узла",
+		},
 		"порт addr не числом": {
 			src: sentinelSection("bus", "redis+sentinel://:s3cret@s1/0?master_name=m&addr=s2:2637x"), key: "bus.dsn",
 			why: "addr",
@@ -172,6 +175,8 @@ func TestRedisDSNFaultsAreRefused(t *testing.T) {
 		"адрес без схемы":       {"bus", "r1:6379", "схем"},
 		"«;» в параметрах узла": {"store", "redis://r1/0?client_name=a;s3cret", "%3B"},
 		"повторённый параметр":  {"bus", "redis://r1/0?client_name=a&client_name=s3cret", "client_name повторён"},
+		"узел без имени":        {"bus", "redis://:s3cret@/0", "без узла"},
+		"порт вне диапазона":    {"store", "redis://:s3cret@r1:99999/0", "порт"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := Parse([]byte(sentinelSection(c.port, c.dsn)), noEnv)
@@ -202,6 +207,7 @@ func TestClusterDSNIsAcceptedByRedisDriver(t *testing.T) {
 		"redis+cluster://bs:s3cret@c1:6379?addr=c2:6379&addr=c3:6379&client_name=bspush",
 		"Rediss+Cluster://c1/0?max_redirects=5&read_timeout=3s",
 		"redis+cluster://c1/",
+		"redis+cluster://c1:7000/00",
 	} {
 		for _, port := range []string{"store", "bus", "presence"} {
 			_, _, err := Parse([]byte(sentinelSection(port, dsn)), noEnv)
@@ -218,18 +224,21 @@ func TestClusterDSNIsAcceptedByRedisDriver(t *testing.T) {
 // без имени.
 func TestClusterDSNFaultsAreRefused(t *testing.T) {
 	for name, c := range map[string]struct{ dsn, why string }{
-		"номер базы 1":          {"redis+cluster://:s3cret@c1/1", "номер базы"},
-		"путь не номер базы":    {"redis+cluster://:s3cret@c1/abc", "номер базы"},
-		"read_only":             {"redis+cluster://:s3cret@c1?read_only=true", "read_only"},
-		"route_randomly":        {"redis+cluster://c1?route_randomly=1", "route_randomly"},
-		"route_by_latency":      {"redis+cluster://c1?route_by_latency=true", "route_by_latency"},
-		"db параметром":         {"redis+cluster://:s3cret@c1?db=1", "неизвестный параметр"},
-		"skip_verify":           {"rediss+cluster://c1?skip_verify=true", "неизвестный параметр"},
-		"addr без порта":        {"redis+cluster://:s3cret@c1?addr=c2", "addr"},
-		"повторённый параметр":  {"redis+cluster://c1?client_name=a&client_name=s3cret", "client_name повторён"},
-		"узлы через запятую":    {"redis+cluster://:s3cret@c1,c2", "addr="},
-		"master_name у Cluster": {"redis+cluster://c1?master_name=m", "неизвестный параметр"},
-		"значение не того вида": {"redis+cluster://c1?max_redirects=s3cret", "значение"},
+		"номер базы 1":            {"redis+cluster://:s3cret@c1/1", "номер базы"},
+		"путь не номер базы":      {"redis+cluster://:s3cret@c1/abc", "номер базы"},
+		"read_only":               {"redis+cluster://:s3cret@c1?read_only=true", "read_only"},
+		"route_randomly":          {"redis+cluster://c1?route_randomly=1", "route_randomly"},
+		"route_by_latency":        {"redis+cluster://c1?route_by_latency=true", "route_by_latency"},
+		"db параметром":           {"redis+cluster://:s3cret@c1?db=1", "неизвестный параметр"},
+		"skip_verify":             {"rediss+cluster://c1?skip_verify=true", "неизвестный параметр"},
+		"addr без порта":          {"redis+cluster://:s3cret@c1?addr=c2", "addr"},
+		"повторённый параметр":    {"redis+cluster://c1?client_name=a&client_name=s3cret", "client_name повторён"},
+		"узлы через запятую":      {"redis+cluster://:s3cret@c1,c2", "addr="},
+		"master_name у Cluster":   {"redis+cluster://c1?master_name=m", "неизвестный параметр"},
+		"значение не того вида":   {"redis+cluster://c1?max_redirects=s3cret", "значение"},
+		"без узла":                {"redis+cluster://:s3cret@", "без узла"},
+		"порт узла вне диапазона": {"redis+cluster://:s3cret@c1:99999", "порт"},
+		"порт addr нулевой":       {"redis+cluster://:s3cret@c1?addr=c2:0", "addr"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := Parse([]byte(sentinelSection("bus", c.dsn)), noEnv)

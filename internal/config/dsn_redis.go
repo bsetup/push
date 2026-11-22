@@ -109,6 +109,10 @@ func redisForm(dsn string, u *url.URL) string {
 		return "узлы через запятую — go-redis принял бы их за одно имя хоста, и связи не было бы никогда; " +
 			"узлы Sentinel и Redis Cluster сверх первого перечисляются параметром addr=узел:порт адресов " +
 			"redis+sentinel:// и redis+cluster://"
+	case scheme != "unix" && u.Hostname() == "":
+		return "адрес без узла — go-redis подставил бы localhost; узел пишется после «@» или «//»"
+	case u.Port() != "" && !validPort(u.Port()):
+		return "порт узла — число от 1 до 65535"
 	}
 	q, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
@@ -136,7 +140,7 @@ func redisForm(dsn string, u *url.URL) string {
 		}
 	}
 	if q.Has("skip_verify") && scheme != "rediss" && scheme != schemeSentinelTLS {
-		return "параметр skip_verify — только у rediss:// и rediss+sentinel://; у rediss+cluster:// его нет"
+		return "параметр skip_verify — только у rediss:// и rediss+sentinel://"
 	}
 	return ""
 }
@@ -186,18 +190,22 @@ func sentinelForm(q url.Values) string {
 }
 
 // addrFault — правило параметра addr: узел Sentinel или Redis Cluster сверх
-// первого, в виде узел:порт, порт — числом.
+// первого, в виде узел:порт, порт — числом от 1 до 65535.
 func addrFault(q url.Values) string {
 	for _, addr := range q["addr"] {
 		host, port, err := net.SplitHostPort(addr)
-		if err == nil && host != "" && port != "" {
-			_, err = strconv.ParseUint(port, 10, 16)
-		}
-		if err != nil || host == "" || port == "" {
-			return "параметр addr — узел в виде узел:порт, порт обязателен и числом"
+		if err != nil || host == "" || !validPort(port) {
+			return "параметр addr — узел в виде узел:порт, порт обязателен и числом от 1 до 65535"
 		}
 	}
 	return ""
+}
+
+// validPort отвечает, годится ли строка портом узла: число от 1 до 65535.
+// url.Parse проверяет только цифры, и 99999 до go-redis доходил бы.
+func validPort(port string) bool {
+	n, err := strconv.ParseUint(port, 10, 16)
+	return err == nil && n > 0
 }
 
 // redisAddressFault называет, почему драйвер redis не откроет адрес, или

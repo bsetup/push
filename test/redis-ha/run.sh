@@ -2,8 +2,9 @@
 # run.sh — драйвер redis на Redis Sentinel (ADR-0081) и Redis Cluster
 # (ADR-0082): стенд compose.yaml — мастер, реплика и три Sentinel, шесть узлов
 # кластера, — и тесты драйвера с тегом backends на нём: контрактные наборы
-# хранилища, шины и присутствия и переключение мастера командами
-# SENTINEL FAILOVER и CLUSTER FAILOVER.
+# хранилища, шины и присутствия, переключение мастера командами
+# SENTINEL FAILOVER и CLUSTER FAILOVER и перенос слота арендатора между
+# мастерами кластера.
 #
 #   test/redis-ha/run.sh                            # make test/redis-ha
 #   BSPUSH_REDIS_HA_FAILOVERS=5 test/redis-ha/run.sh # тесты переключения — 5 раз подряд
@@ -84,5 +85,5 @@ tests() {
 }
 
 tests 'TestSentinel.*Contract|TestRedisCluster.*Contract' 1
-tests 'Failover' "$failovers"
-echo "redis-ha: контрактные наборы и переключение мастера Sentinel и Cluster ($failovers раз) — зелёные"
+tests 'Failover|SlotMigration' "$failovers"
+echo "redis-ha: контрактные наборы, переключение мастера Sentinel и Cluster и перенос слота ($failovers раз) — зелёные"
