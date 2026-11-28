@@ -48,12 +48,13 @@ func (db *DB) op(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 // Dialect определяет диалект по строке подключения (docs/configuration.md §5).
-// Схемы postgres:// и postgresql:// дают PostgreSQL, mysql:// и вид
-// user:pass@tcp(...) или user:pass@unix(...) — MySQL, остальное считается
-// путём к файлу SQLite; схема читается в любом регистре. Нужен там, где имя
-// драйвера в конфигурации одно на все диалекты: presence.driver = "sql" и
-// tenants.dsn. Правило живёт в config.SQLDialect: валидатор проверяет по нему
-// же, файл ли это, и вторая копия правила разошлась бы с первой.
+// Схемы postgres:// и postgresql:// и форма ключ=значение libpq дают
+// PostgreSQL; mysql:// и вид user:pass@tcp(...) или user:pass@unix(...) —
+// MySQL, остальное считается путём к файлу SQLite; схема читается в любом
+// регистре. Нужен там, где имя драйвера в конфигурации одно на все диалекты:
+// presence.driver = "sql" и tenants.dsn. Правило живёт в config.SQLDialect:
+// валидатор проверяет по нему же, файл ли это, и вторая копия правила
+// разошлась бы с первой.
 func Dialect(dsn string) string {
 	switch config.SQLDialect(dsn) {
 	case config.DriverPostgres:

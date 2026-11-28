@@ -180,6 +180,11 @@ func TestSQLConsumersAcceptPostgresKeyValue(t *testing.T) {
 	ro, err := openTenantDB(t.Context(), dsn, readOnly, logger)
 	require.NoErrorf(t, err, "уже созданная схема читается на чтение без миграции")
 	assert.NoErrorf(t, ro.PingContext(t.Context()), "соединение на чтение живо")
+	roLoaded, err := tenant.NewSQLSource(ro, config.Limits{}, nil).Load(t.Context())
+	require.NoErrorf(t, err, "источник арендаторов читает таблицу на чтение")
+	require.Lenf(t, roLoaded, 1, "на чтение видна та же строка")
+	assert.Equalf(t, "portal-kv", roLoaded[0].ID,
+		"строка арендатора читается на чтение")
 	require.NoErrorf(t, ro.Close(), "закрытие базы арендаторов на чтение")
 }
 
@@ -194,10 +199,12 @@ func postgresKeyValueDSN(t *testing.T, base, schema string) string {
 	if port == "" {
 		port = "5432"
 	}
-	password, _ := u.User.Password()
-	return "host=" + u.Hostname() + " port=" + port +
-		" user=" + kvEscape(u.User.Username()) +
-		" password=" + kvEscape(password) +
+	password, hasPassword := u.User.Password()
+	auth := " user=" + kvEscape(u.User.Username())
+	if hasPassword {
+		auth += " password=" + kvEscape(password)
+	}
+	return "host=" + u.Hostname() + " port=" + port + auth +
 		" dbname=" + kvEscape(strings.TrimPrefix(u.Path, "/")) +
 		" search_path=" + kvEscape(schema) + " sslmode=disable"
 }
