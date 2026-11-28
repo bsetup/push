@@ -33,6 +33,21 @@ func TestRedactDSNHidesPassword(t *testing.T) {
 			"postgres://bs:[скрыто]@db:5432/push?sslmode=disable",
 		},
 		{
+			"postgres multi-host с портами",
+			"postgresql://u:secret@h1:5432,h2:5432/db",
+			"postgresql://u:[скрыто]@h1:5432,h2:5432/db",
+		},
+		{
+			"postgres multi-host без порта у второго",
+			"postgresql://u:secret@h1:5432,h2/db",
+			"[скрыто]",
+		},
+		{
+			"postgres ключ=значение multi-host",
+			"host=pg-a,pg-b port=5432,5432 user=u password=secret dbname=push",
+			"host=pg-a,pg-b port=5432,5432 user=u password=[скрыто] dbname=push",
+		},
+		{
 			"postgres с паролем в query",
 			"postgres://db:5432/push?password=s3cr3t&sslmode=disable",
 			"postgres://db:5432/push?password=[скрыто]&sslmode=disable",

@@ -24,8 +24,8 @@ func TestConfigPrintsNoPasswordOfAuditForms(t *testing.T) {
 		cases := map[string]string{
 			"store": oneTenant + "[store]\ndriver = \"" + f.driver + "\"\n",
 			// Режим cluster не принимает присутствие на файле SQLite и
-			// называет в отказе сам адрес; форму ключ=значение валидатор тоже
-			// считает файлом SQLite (config.SQLDialect).
+			// называет в отказе сам адрес; форма ключ=значение — адрес
+			// PostgreSQL (config.SQLDialect), и отказ её не цитирует.
 			"presence": "[server]\nmode = \"cluster\"\n" + oneTenant + "[store]\ndriver = \"redis\"\n" +
 				"dsn = \"redis://127.0.0.1:1/0\"\n[bus]\ndsn = \"redis://127.0.0.1:1/0\"\n[presence]\ndriver = \"sql\"\n",
 			"арендаторы": "[store]\ndsn = \"/tmp/s.db\"\n[tenants]\nsource = \"sql\"\n",

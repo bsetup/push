@@ -66,6 +66,11 @@ func TestDialectIgnoresSchemeCase(t *testing.T) {
 		"MySQL://u:pw@h/db":              DriverMySQL,
 		"u:pw@unix(/run/mysqld.sock)/db": DriverMySQL,
 		"u:pw@tcp(h:3306)/db":            DriverMySQL,
+		"host=h port=5432 dbname=d":      DriverPostgres,
+		"  host=h dbname=d":              DriverPostgres, //nolint:gocritic // mapKey: ведущий пробел — предмет проверки
+		"host=h password=a@tcp(h:3306)":  DriverPostgres,
+		"user=push:pw@tcp(h:3306)/db":    DriverPostgres,
+		"mysql://user=push:pw@h/db":      DriverMySQL,
 		"/var/lib/bsetup-pushd/p.db":     DriverSQLite,
 		"file:///var/lib/p.db":           DriverSQLite,
 	}
@@ -118,4 +123,42 @@ func TestPresenceOnUppercaseSchemeCreatesNoFiles(t *testing.T) {
 		names = append(names, e.Name())
 	}
 	assert.Emptyf(t, names, "адрес PostgreSQL открыт как путь к файлу SQLite (err = %v)", err)
+}
+
+// Форма ключ=значение — адрес PostgreSQL, а не имя файла: драйвер Presence не
+// создаёт в рабочем каталоге каталогов «host=…» и файла с паролем в имени.
+func TestPresenceOnPostgresKeyValueCreatesNoFiles(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	p, err := NewPresence(t.Context(), PresenceOptions{
+		DSN:       "host=127.0.0.1 port=1 user=push password='s3cret' dbname=push sslmode=disable",
+		OpTimeout: time.Second,
+		Logger:    slog.New(slog.DiscardHandler),
+	})
+	if err == nil {
+		t.Cleanup(func() { _ = p.Close() })
+	}
+
+	entries, rerr := os.ReadDir(".")
+	require.NoErrorf(t, rerr, "чтение рабочего каталога")
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	assert.Emptyf(t, names, "адрес PostgreSQL в форме ключ=значение открыт как путь к файлу SQLite (err = %v)", err)
+}
+
+// В значении ключа формы ключ=значение бывает «://» и «@/»: sslrootcert —
+// file:///ca.pem, пароль — a@/b. Строка не URL, и ранний выход postgresDSN не
+// должен считать её URL-адресом: pgx разбирает её сам и отказывает по
+// параметру TLS, а не по границе пароля.
+func TestPostgresKeyValueWithURLValueReachesDriver(t *testing.T) {
+	_, err := Open(t.Context(), DriverPostgres,
+		"host=h user=u password='a@/s3cret' dbname=d sslrootcert=file:///ca.pem sslmode=requir", Pool{})
+
+	require.Errorf(t, err, "параметр TLS обязан отвергаться")
+	assert.Containsf(t, err.Error(), "параметр отвергнут", "pgx разобрал строку как ключ=значение: %v", err)
+	assert.Containsf(t, err.Error(), "ca.pem", "значение sslrootcert доехало до pgx путём, а не обрезком URL: %v", err)
+	assert.NotContainsf(t, err.Error(), "записываются как", "это не отказ о границе пароля URL: %v", err)
+	assert.NotContainsf(t, err.Error(), "a@/s3cret", "отказ не цитирует пароль: %v", err)
 }

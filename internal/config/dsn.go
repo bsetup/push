@@ -38,10 +38,15 @@ func isLetter(c byte) bool { return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
 // SQLDialect — СУБД по строке подключения там, где драйвер в конфигурации
 // назван один на все диалекты (presence.driver = "sql", tenants.dsn):
 // postgres:// и postgresql:// — PostgreSQL, mysql:// и нотация go-sql-driver
-// (…@tcp(…), …@unix(…)) — MySQL, иначе — путь к файлу SQLite. Схема — без
-// учёта регистра. Правило одно на драйвер sqldb (sqldb.Dialect) и валидатор
-// (fileDSN, checkFileDSNs): своя копия в валидаторе расходилась бы с
-// драйвером.
+// (…@tcp(…), …@unix(…)) — MySQL, форма ключ=значение libpq — PostgreSQL,
+// иначе — путь к файлу SQLite. Схема — без учёта регистра. Ключ=значение
+// проверяется раньше «@tcp(…)»/«@unix(…)»: в пароле libpq эти подстроки
+// встречаются, а в имени файла SQLite формы «ключ=» нет — файл с таким именем
+// записывается как «./dbname=archive» или URI. Логин native MySQL DSN,
+// начатый «имя=», поэтому неотличим от формы libpq — для presence и tenants
+// его записывают как mysql://, где схема имеет приоритет. Правило одно на
+// драйвер sqldb (sqldb.Dialect) и валидатор (fileDSN, checkFileDSNs): своя
+// копия в валидаторе расходилась бы с драйвером.
 func SQLDialect(dsn string) string {
 	trimmed := strings.TrimSpace(dsn)
 	switch DSNScheme(trimmed) {
@@ -49,6 +54,9 @@ func SQLDialect(dsn string) string {
 		return DriverPostgres
 	case "mysql":
 		return DriverMySQL
+	}
+	if keyValueForm.MatchString(trimmed) {
+		return DriverPostgres
 	}
 	if strings.Contains(trimmed, "@tcp(") || strings.Contains(trimmed, "@unix(") {
 		return DriverMySQL
@@ -125,10 +133,9 @@ func dsnBoundaryUnknown(dsn string) bool {
 // строка вместе с паролем становилась бы каталогами и файлом на диске.
 // Отказ называет ключ и форму строки, но не саму строку.
 //
-// Форма ключ=значение libpq у presence.driver = "sql" и tenants.dsn — тоже
-// отказ, а не PostgreSQL: узнавать её значило бы завести новую поддерживаемую
-// форму с непроверенными путями драйвера, тогда как URL postgres:// у этих
-// ключей есть и описан (docs/configuration.md §5).
+// Форма ключ=значение libpq — адрес PostgreSQL у всех трёх потребителей
+// (SQLDialect), и отказом она остаётся только там, где драйвер назван SQLite
+// явно: store.driver = "sqlite" открыл бы её как путь к файлу.
 func (c Config) checkFileDSNs(add reporter) {
 	refuse := func(key, dsn, hint string) {
 		if form := notAFilePath(dsn); form != "" {
@@ -139,8 +146,9 @@ func (c Config) checkFileDSNs(add reporter) {
 	if c.Store.Name == DriverSQLite {
 		refuse("store.dsn", c.Store.DSN, "у PostgreSQL — store.driver = \"postgres\", у MySQL — store.driver = \"mysql\"")
 	}
-	const known = "диалект узнаётся по схемам postgres://, postgresql:// и mysql:// в любом регистре и по нотации " +
-		"go-sql-driver (…@tcp(…), …@unix(…)); форму ключ=значение запишите адресом postgres://"
+	const known = "диалект узнаётся по схемам postgres://, postgresql:// и mysql:// в любом регистре, по нотации " +
+		"go-sql-driver (…@tcp(…), …@unix(…)) и по форме ключ=значение PostgreSQL; логин native MySQL DSN, " +
+		"начатый «имя=», запишите как mysql://"
 	if c.Presence.Name == DriverSQL && SQLDialect(c.Presence.DSN) == DriverSQLite {
 		refuse("presence.dsn", c.Presence.DSN, known)
 	}

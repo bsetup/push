@@ -1004,8 +1004,8 @@ publish_auth = "network"
 | `sqlite` (Store) | путь к файлу (`modernc.org/sqlite`) | `/var/lib/bsetup-pushd/store.db` |
 | `redis` (Store, Bus, Presence) | Redis URL одного узла или мастера за Sentinel (ниже) | `redis://user:pass@host:6379/0`, `redis+sentinel://user:pass@s1:26379/0?master_name=bspush&addr=s2:26379` |
 | `mysql` (Store) | DSN `go-sql-driver/mysql` | `user:pass@tcp(host:3306)/dbname?parseTime=true` |
-| `postgres` (Store) | DSN `pgx` (через `pgx/v5/stdlib`) | `postgres://user:pass@host:5432/dbname?sslmode=require` |
-| `sql` (только Presence; так же — `tenants.dsn`) | как `mysql`/`postgres`/`sqlite` — диалект по DSN, схема в любом регистре: `postgres://` или `postgresql://` → PostgreSQL, `mysql://`, вид `user:pass@tcp(...)` или `user:pass@unix(...)` → MySQL, иначе — путь к файлу SQLite; форма ключ=значение libpq не узнаётся — отказ (§7) | `postgres://user:pass@host:5432/dbname` |
+| `postgres` (Store) | DSN `pgx` (через `pgx/v5/stdlib`): URL или форма ключ=значение libpq | `postgres://user:pass@host:5432/dbname?sslmode=require` |
+| `sql` (только Presence; так же — `tenants.dsn`) | как `mysql`/`postgres`/`sqlite` — диалект по DSN, схема в любом регистре: `postgres://`, `postgresql://` или форма ключ=значение libpq → PostgreSQL, `mysql://`, вид `user:pass@tcp(...)` или `user:pass@unix(...)` → MySQL, иначе — путь к файлу SQLite | `postgres://user:pass@host:5432/dbname` |
 
 Схема адреса (`postgres://`, `postgresql://`, `mysql://`, `redis://`, `rediss://`,
 `redis+sentinel://`, `rediss+sentinel://`, `redis+cluster://`, `rediss+cluster://`) регистра не
@@ -1013,11 +1013,30 @@ publish_auth = "network"
 `Postgres://` — тот же адрес PostgreSQL, драйвер приводит схему к строчной. Диалект `sql` и базы
 арендаторов (`tenants.dsn`) узнаётся так же — `postgres://` и `postgresql://` → PostgreSQL,
 `mysql://`, `user:pass@tcp(...)` или `user:pass@unix(...)` → MySQL, иначе — путь к файлу SQLite.
+Форма ключ=значение libpq (`host=… port=… user=… password=… dbname=…`) — адрес PostgreSQL у всех
+трёх потребителей; грамматику проверяет pgx, второй разборщик не вводится
+([ADR-0083](adr/0083-postgresql-ha.md)). Логин native MySQL DSN, начинающийся с `имя=`,
+неотличим от этой формы: у `presence.driver = "sql"` и `tenants.dsn` такой адрес записывают как
+`mysql://` — схема имеет приоритет. Диалект по успешности подключения не угадывается.
+
 Строка подключения к СУБД там, где её открыл бы SQLite, — отказ при старте (§7), а не каталоги и
-файл с паролем в имени: адрес с другой схемой (кроме `file:`), форма ключ=значение libpq, нотация
-go-sql-driver при `store.driver = "sqlite"` (в том числе при `store.driver`, не заданном в режиме
-`standalone`) и строка, начатая учётными данными `пользователь:пароль@`. Путь с `@` в имени каталога
-(`/data/user@host/s.db`) — по-прежнему путь.
+файл с паролем в имени: адрес с другой схемой (кроме `file:`), нотация go-sql-driver при
+`store.driver = "sqlite"` (в том числе при `store.driver`, не заданном в режиме `standalone`),
+форма ключ=значение при том же `store.driver = "sqlite"` и строка, начатая учётными данными
+`пользователь:пароль@`. У `presence.driver = "sql"` и `tenants.dsn` форма ключ=значение — адрес
+PostgreSQL, а не отказ. Файл с именем вида `dbname=archive` теперь читается как DSN: чтобы открыть
+именно такой файл, его записывают как `./dbname=archive` или URI SQLite `file:./dbname=archive`.
+Путь с `@` в имени каталога (`/data/user@host/s.db`) — по-прежнему путь.
+
+PostgreSQL принимает список адресов — и в URL, и в форме ключ=значение; сервер выбирает
+`target_session_attrs=read-write` pgx при подключении, а не `config`:
+
+```text
+postgresql://bspush:password@pg-a:5432,pg-b:5432/bspush?target_session_attrs=read-write
+host=pg-a,pg-b port=5432,5432 user=bspush password='password' dbname=bspush target_session_attrs=read-write
+```
+
+TLS в производстве настраивает оператор; `sslmode=disable` относится только к стенду.
 
 Номер базы в адресе `redis` разделяет ключи всех трёх портов, и шины тоже: шина — поток Redis с
 ключом `bspush:{bus}` ([ADR-0080](adr/0080-bus-with-storage.md)), префикс ключей в конфигурации не
@@ -1428,7 +1447,7 @@ long-polling: метку опроса продлевает только подп
 | `listener[].tls` задан частично (только `cert_file` или только `key_file`) | TLS требует оба файла сразу |
 | пара `listener[].tls` не загружается: файла нет, он не обычный (FIFO, каталог), не читается или сертификат не от этого ключа | слушатель отвергал бы каждое соединение, а FIFO повесил бы чтение без срока. Проверка идёт при каждом разборе конфигурации — в `config`, `reload`, при старте `serve` и в `inspect` — и читает файлы тем пользователем, которым запущена подкоманда: оператор не от root и не от пользователя сервиса получит отказ из-за ключа с правами `0600` и в `config`, и в `inspect`. Перечитывание работающим процессом по `SIGHUP` этим правилом пару не проверяет: её перечитывает слушатель, и битая пара — его отказ, а не отказ набора (FR-63) |
 | `server.mode = "cluster"` и `presence.driver = "sql"` с путём к файлу вместо сетевого адреса | путь к файлу — это база SQLite, у каждого узла своя, и разделяемого состояния в ней нет |
-| строка подключения к СУБД в `store.dsn` при `store.driver = "sqlite"` (и при драйвере, подставленном режимом), а также в `presence.dsn` при `presence.driver = "sql"` и в `tenants.dsn`, если диалект по ней не узнан: адрес со схемой, кроме `file:` (опечатка в схеме, неподдерживаемая СУБД), форма ключ=значение libpq, нотация go-sql-driver (`…@tcp(…)`, `…@unix(…)`), учётные данные `пользователь:пароль@` в начале строки | драйвер SQLite открыл бы строку как путь к файлу, и каталоги и файл на диске получили бы имена из неё вместе с паролем; отказ называет ключ и форму строки (и схему), но не строку (NFR-22); подсказка — `store.driver = "postgres"`/`"mysql"` или адрес `postgres://` |
+| строка подключения к СУБД в `store.dsn` при `store.driver = "sqlite"` (и при драйвере, подставленном режимом), а также в `presence.dsn` при `presence.driver = "sql"` и в `tenants.dsn`, если диалект по ней не узнан: адрес со схемой, кроме `file:` (опечатка в схеме, неподдерживаемая СУБД), нотация go-sql-driver (`…@tcp(…)`, `…@unix(…)`), учётные данные `пользователь:пароль@` в начале строки; форма ключ=значение libpq — тоже при `store.driver = "sqlite"`, а у `presence.driver = "sql"` и `tenants.dsn` это адрес PostgreSQL ([ADR-0083](adr/0083-postgresql-ha.md)) | драйвер SQLite открыл бы строку как путь к файлу, и каталоги и файл на диске получили бы имена из неё вместе с паролем; отказ называет ключ и форму строки (и схему), но не строку (NFR-22); подсказка — `store.driver = "postgres"`/`"mysql"`, адрес `postgres://` или форма ключ=значение PostgreSQL |
 | `server.max_buffer_bytes` меньше `limits.max_payload` или `max_payload` какого-либо `[[tenant]]`, либо больше 1 ГиБ | сообщения крупнее буфера проходили бы только в пустой буфер, по одному, и отставший хоть на одно клиент закрывался бы переполнением; правило ловит явную ошибку настройки — перепутанные единицы или забытый буфер при поднятом `max_payload` — и не гарантирует, что предельное сообщение поместится рядом с другими: для этого буфер должен вмещать две его цены (тело плюс 256 байт) ([ADR-0043](adr/0043-writer-buffer-in-bytes.md)); потолок ловит опечатку лишним нулём |
 | `limits.max_payload` или `tenant[].limits.max_payload` больше 16 МиБ (16777216) | сообщение такого размера не примет хранилище: тело запроса становится строкой таблицы или значением ключа |
 | `limits.max_channels_per_request` или `tenant[].limits.max_channels_per_request` больше 1000 | подписку такой длины не отметит в присутствии SQL-драйвер: отметка — один запрос с плейсхолдером на каждое значение метки, а предел плейсхолдеров у SQLite — 32 766 (ADR-0037) |

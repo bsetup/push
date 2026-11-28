@@ -295,6 +295,11 @@ add('W58-tenant-id-braces-allowed', 'config', [[W+'validate_tenants.go', "`^[\\p
 add('W59-redis-address-without-host', 'config', [[W+'dsn_redis.go', '\tcase scheme != "unix" && u.Hostname() == "":', '\tcase false:']])
 add('W60-redis-node-port-unchecked', 'config', [[W+'dsn_redis.go', '\tcase u.Port() != "" && !validPort(u.Port()):', '\tcase false:']])
 add('W61-cluster-negative-db-accepted', 'config', [[W+'dsn_redis_cluster.go', 'err != nil || db != 0 {', 'err != nil || db > 0 {']])
+# Форма ключ=значение libpq — адрес PostgreSQL у presence.driver = "sql" и
+# tenants.dsn, и проверяется она раньше @tcp( и @unix( (ADR-0083): без ветви
+# строка снова становится путём к файлу SQLite, и в рабочем каталоге появятся
+# каталоги с паролем в имени.
+add('W62-postgres-keyvalue-as-file', 'config', [[W+'dsn.go', '\tif keyValueForm.MatchString(trimmed) {', '\tif false && keyValueForm.MatchString(trimmed) {']], run='TestSQLDialectRecognizesPostgresKeyValue')
 # Перечитывание пары TLS слушателя по SIGHUP (FR-63, ADR-0077): пара
 # перечитывается при любом итоге арендаторов и раньше записи о нём; отказ
 # пары арендаторов не отвергает («отказ — целиком» только для арендаторов).

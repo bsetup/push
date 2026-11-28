@@ -1243,4 +1243,4 @@ WebSocket-сессий. Паузу процесс выдерживает, тол
 [ADR-0073](adr/0073-package-generates-default-tenant-and-starts.md),
 [ADR-0074](adr/0074-upgrade-checks-config-before-restart.md),
 [ADR-0077](adr/0077-direct-tls-listener.md), [ADR-0081](adr/0081-redis-sentinel.md),
-[ADR-0082](adr/0082-redis-cluster.md).
+[ADR-0082](adr/0082-redis-cluster.md), [ADR-0083](adr/0083-postgresql-ha.md).

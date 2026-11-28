@@ -3,9 +3,13 @@
 package app
 
 import (
+	"context"
+	"database/sql"
 	"log/slog"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +21,7 @@ import (
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/protocol/pb"
 	"bsetup-push/internal/push"
+	"bsetup-push/internal/tenant"
 )
 
 // Три записи таблицы фабрик Store требуют живого сервиса. Тест проверяет
@@ -100,6 +105,105 @@ func TestPresenceFactoryWithLiveSQL(t *testing.T) {
 				"online_ttl и online_delta из [limits] обязаны доехать до драйвера: метка обязана протухнуть")
 		})
 	}
+}
+
+// Все три SQL-потребителя принимают PostgreSQL в форме ключ=значение: Store и
+// Presence собираются фабриками, база арендаторов открывается openTenantDB в
+// записи и на чтение. Строка передаётся как есть, а не переписывается обратно
+// в URL, — иначе тест проверял бы другую форму.
+func TestSQLConsumersAcceptPostgresKeyValue(t *testing.T) {
+	base := requireDSNEnv(t, "TEST_POSTGRES_DSN")
+	schema := "bspush_kv_" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	admin, err := sql.Open("pgx", base)
+	require.NoErrorf(t, err, "административное подключение к тестовой СУБД")
+	t.Cleanup(func() { _ = admin.Close() })
+	_, err = admin.ExecContext(context.Background(), "CREATE SCHEMA "+schema)
+	require.NoErrorf(t, err, "создание схемы %s", schema)
+	t.Cleanup(func() {
+		db, oerr := sql.Open("pgx", base)
+		require.NoErrorf(t, oerr, "подключение для уборки схемы")
+		defer func() { _ = db.Close() }()
+		_, oerr = db.ExecContext(context.Background(), "DROP SCHEMA IF EXISTS "+schema+" CASCADE")
+		require.NoErrorf(t, oerr, "уборка схемы %s", schema)
+	})
+
+	dsn := postgresKeyValueDSN(t, base, schema)
+	deps := driverDeps{
+		Limits: config.Limits{
+			MessageTTL:  config.Duration(time.Hour),
+			ChannelTTL:  config.Duration(time.Hour),
+			OnlineTTL:   config.Duration(time.Minute),
+			OnlineDelta: config.Duration(time.Second),
+		},
+		Logger: slog.New(slog.DiscardHandler),
+	}
+	logger := slog.New(slog.DiscardHandler)
+
+	st, err := storeFactories[config.DriverPostgres](t.Context(),
+		config.Driver{Name: config.DriverPostgres, DSN: dsn}, deps)
+	require.NoErrorf(t, err, "фабрика хранилища обязана принять форму ключ=значение")
+	t.Cleanup(func() { require.NoErrorf(t, st.Close(), "закрытие хранилища") })
+	ref := channel.Ref{Private: mustChannelID(t, "aa000000000000000000000000000003")}
+	ids, err := st.Commit(t.Context(), "portal-kv", []push.Draft{{
+		Message: &pb.OutgoingMessage{Body: "ключ=значение", Expiry: 3600},
+		Rcpt:    []channel.Ref{ref},
+	}})
+	require.NoErrorf(t, err, "хранилище обязано записывать и выдавать mid")
+	require.Lenf(t, ids, 1, "одно сообщение — один mid")
+	assert.Falsef(t, ids[0].IsZero(), "mid не нулевой")
+	got, err := st.Since(t.Context(), "portal-kv", []channel.Ref{ref}, protocol.MessageID{})
+	require.NoErrorf(t, err, "хранилище обязано отдавать историю")
+	require.Lenf(t, got, 1, "записанное сообщение читается")
+	assert.Equalf(t, "ключ=значение", got[0].GetBody(), "тело читается тем же адресом")
+
+	pr, err := presenceFactories[config.DriverSQL](t.Context(),
+		config.Driver{Name: config.DriverSQL, DSN: dsn}, deps)
+	require.NoErrorf(t, err, "фабрика присутствия обязана принять форму ключ=значение")
+	t.Cleanup(func() { require.NoErrorf(t, pr.Close(), "закрытие присутствия") })
+	require.NoErrorf(t, pr.Touch(t.Context(), "portal-kv", []channel.Ref{ref}), "отметка присутствия проходит")
+	online, err := pr.Online(t.Context(), "portal-kv", []channel.Ref{ref})
+	require.NoErrorf(t, err, "присутствие обязано отвечать")
+	require.Equalf(t, []bool{true}, online, "только что отмеченный канал онлайн")
+
+	db, err := openTenantDB(t.Context(), dsn, readWrite, logger)
+	require.NoErrorf(t, err, "схема арендаторов обязана применяться по адресу ключ=значение")
+	_, err = db.ExecContext(t.Context(),
+		`INSERT INTO tenants (id, sign_key, publish_auth) VALUES ($1, $2, 'network')`,
+		"portal-kv", "ключ-kv")
+	require.NoErrorf(t, err, "строка арендатора вставляется")
+	loaded, err := tenant.NewSQLSource(db, config.Limits{}, nil).Load(t.Context())
+	require.NoErrorf(t, err, "источник арендаторов читает таблицу")
+	require.Lenf(t, loaded, 1, "в таблице одна строка")
+	assert.Equalf(t, "portal-kv", loaded[0].ID, "строка арендатора читается тем же адресом")
+	require.NoErrorf(t, db.Close(), "закрытие базы арендаторов")
+
+	ro, err := openTenantDB(t.Context(), dsn, readOnly, logger)
+	require.NoErrorf(t, err, "уже созданная схема читается на чтение без миграции")
+	assert.NoErrorf(t, ro.PingContext(t.Context()), "соединение на чтение живо")
+	require.NoErrorf(t, ro.Close(), "закрытие базы арендаторов на чтение")
+}
+
+// postgresKeyValueDSN собирает адрес libpq из URL тестовой СУБД и схемы
+// прогона; значения экранируются по правилам ключ=значение (одинарные кавычки
+// и обратная косая — с обратной косой).
+func postgresKeyValueDSN(t *testing.T, base, schema string) string {
+	t.Helper()
+	u, err := url.Parse(base)
+	require.NoErrorf(t, err, "адрес тестовой СУБД обязан разбираться как URL")
+	port := u.Port()
+	if port == "" {
+		port = "5432"
+	}
+	password, _ := u.User.Password()
+	return "host=" + u.Hostname() + " port=" + port +
+		" user=" + kvEscape(u.User.Username()) +
+		" password=" + kvEscape(password) +
+		" dbname=" + kvEscape(strings.TrimPrefix(u.Path, "/")) +
+		" search_path=" + kvEscape(schema) + " sslmode=disable"
+}
+
+func kvEscape(s string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'"
 }
 
 func requireDSNEnv(t *testing.T, name string) string {

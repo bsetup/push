@@ -100,9 +100,12 @@ func postgresRefusal(err error) error {
 // Схему pgx узнаёт только строчной: Postgres:// он разбирал бы как
 // ключ=значение и подключался бы к сокету по умолчанию, а не к адресу из
 // строки. Схема регистра не различает (RFC 3986 §3.1), и к pgx она уходит
-// приведённой.
+// приведённой. У формы ключ=значение схемы нет (DSNScheme — пустая), и она
+// уходит pgx неизменной: «://» в значении ключа (sslrootcert=file:///…) и «@/»
+// в пароле URL-адресом строку не делают.
 func postgresDSN(dsn string) (string, error) {
-	if !strings.Contains(dsn, "://") {
+	scheme := config.DSNScheme(dsn)
+	if scheme == "" {
 		return dsn, nil
 	}
 	if config.PostgresUserinfoAmbiguous(dsn) {
@@ -111,8 +114,8 @@ func postgresDSN(dsn string) (string, error) {
 	if u, err := url.Parse(dsn); err == nil && config.AtOutsideUserinfo(u) {
 		return "", errUnparsedDSN(DriverPostgres)
 	}
-	if s := config.DSNScheme(dsn); s == "postgres" || s == "postgresql" {
-		return s + dsn[len(s):], nil
+	if scheme == "postgres" || scheme == "postgresql" {
+		return scheme + dsn[len(scheme):], nil
 	}
 	return dsn, nil
 }

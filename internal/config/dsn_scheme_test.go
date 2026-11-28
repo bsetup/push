@@ -36,11 +36,12 @@ func TestDSNSchemeIgnoresCase(t *testing.T) {
 // а не файл SQLite узла.
 func TestClusterPresenceOnNetworkDatabaseInAnyNotation(t *testing.T) {
 	for name, dsn := range map[string]string{
-		"схема с заглавной":  "Postgres://push:pw@pg.internal/push",
-		"схема заглавными":   "POSTGRESQL://push:pw@pg.internal/push",
-		"MySQL с заглавными": "MySQL://push:pw@my.internal/push",
-		"MySQL через сокет":  "push:pw@unix(/run/mysqld/mysqld.sock)/push",
-		"MySQL через tcp(…)": "push:pw@tcp(my.internal:3306)/push",
+		"схема с заглавной":        "Postgres://push:pw@pg.internal/push",
+		"схема заглавными":         "POSTGRESQL://push:pw@pg.internal/push",
+		"MySQL с заглавными":       "MySQL://push:pw@my.internal/push",
+		"MySQL через сокет":        "push:pw@unix(/run/mysqld/mysqld.sock)/push",
+		"MySQL через tcp(…)":       "push:pw@tcp(my.internal:3306)/push",
+		"PostgreSQL ключ=значение": "host=pg.internal port=5432 user=push password=pw dbname=push",
 	} {
 		t.Run(name, func(t *testing.T) {
 			src := "[server]\nmode=\"cluster\"\n" + oneTenant + "[store]\ndsn=\"redis://h/0\"\n[bus]\ndsn=\"redis://h/0\"\n" +
@@ -49,6 +50,60 @@ func TestClusterPresenceOnNetworkDatabaseInAnyNotation(t *testing.T) {
 			_, _, err := Parse([]byte(src), noEnv)
 
 			assert.NoErrorf(t, err, "адрес %q — сетевая СУБД, а не файл SQLite узла", dsn)
+		})
+	}
+}
+
+// Форма ключ=значение libpq — поддерживаемый адрес PostgreSQL у всех трёх
+// SQL-потребителей: наличие «ключ=» в начале строки важнее нотации
+// go-sql-driver, чей пароль может содержать «@tcp(» или «@unix(». Проверка
+// идёт до поиска «@tcp(»/«@unix(» (SQLDialect). Схема URL по-прежнему имеет
+// приоритет: mysql:// с логином, начатым «имя=», остаётся MySQL.
+func TestSQLDialectRecognizesPostgresKeyValue(t *testing.T) {
+	cases := map[string]string{
+		"ведущие пробелы":             "  host=db dbname=push",
+		"пробелы вокруг «=»":          "Host = db dbname = push",
+		"список узлов и портов":       "host=pg-a,pg-b port=5432,5432 dbname=push",
+		"кавычки и обратная косая":    `host=db password='it\'s a\\b' dbname=push`,
+		"пароль с «@tcp(»":            "host=db user=push password=a@tcp(h:3306) dbname=push",
+		"пароль с «@unix(»":           "host=db user=push password=a@unix(/run/x) dbname=push",
+		"логин MySQL, начатый «имя=»": "user=push:pw@tcp(db:3306)/push",
+		"mysql:// важнее формы":       "mysql://user=push:pw@db:3306/push",
+		"SQLite путь":                 "/var/lib/bsetup-pushd/store.db",
+		"SQLite URI":                  "file:./data/store.db",
+		"файл с «=» в имени":          "./dbname=archive",
+		"имя файла стало DSN":         "dbname=archive",
+	}
+	for name, dsn := range cases {
+		t.Run(name, func(t *testing.T) {
+			want := DriverPostgres
+			switch name {
+			case "mysql:// важнее формы":
+				want = DriverMySQL
+			case "SQLite путь", "SQLite URI", "файл с «=» в имени":
+				want = DriverSQLite
+			}
+
+			assert.Equalf(t, want, SQLDialect(dsn), "диалект строки %q", dsn)
+		})
+	}
+}
+
+// Форма ключ=значение проходит проверку конфигурации у presence.driver = "sql"
+// и tenants.dsn: прежний отказ считал её файлом SQLite (NFR-22).
+func TestPostgresKeyValueIsAcceptedForPresenceAndTenants(t *testing.T) {
+	const kv = "host=db port=5432 user=push password=s3cret dbname=push"
+	for name, src := range map[string]string{
+		"presence": "[server]\nmode=\"single\"\n" + oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n" +
+			"[bus]\ndriver=\"local\"\n[presence]\ndriver=\"sql\"\ndsn=\"" + kv + "\"\n",
+		"tenants": "[server]\nmode=\"single\"\n" + oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n" +
+			"[bus]\ndriver=\"local\"\n[presence]\ndriver=\"memory\"\n" +
+			"[tenants]\nsource=\"both\"\ndsn=\"" + kv + "\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := Parse([]byte(src), noEnv)
+
+			assert.NoErrorf(t, err, "адрес PostgreSQL в форме ключ=значение — не файл SQLite")
 		})
 	}
 }
@@ -117,18 +172,10 @@ func TestURLIsNotOpenedAsSQLiteFile(t *testing.T) {
 		"store ключ=значение": {
 			src: "[store]\ndsn=\"host=db user=push password=s3cret dbname=push\"\n", key: "store.dsn", form: "ключ=значение",
 		},
-		"presence.driver = sql ключ=значение": {
-			src: single + "[presence]\ndriver=\"sql\"\ndsn=\"host=db user=push password=s3cret dbname=push\"\n",
-			key: "presence.dsn", form: "ключ=значение",
-		},
 		"presence.driver = sql с учётными данными без адреса": {
 			src:  single + "[presence]\ndriver=\"sql\"\ndsn=\"push:s3cret@/push\"\n",
 			key:  "presence.dsn",
 			form: "«пользователь:пароль@»",
-		},
-		"tenants.dsn ключ=значение": {
-			src: "[store]\ndsn=\"/tmp/s.db\"\n[tenants]\nsource=\"sql\"\ndsn=\" host = db password=s3cret\"\n",
-			key: "tenants.dsn", form: "ключ=значение",
 		},
 	}
 	for name, c := range cases {

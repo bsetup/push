@@ -55,6 +55,40 @@ dsn = "bs:s3cr3t@tcp(10.0.0.1:3306)/push"
 		"пароль строки подключения не должен появляться в выводе (NFR-22)")
 }
 
+// Форма ключ=значение libpq — поддерживаемый адрес PostgreSQL у всех трёх
+// SQL-потребителей, и config его принимает. Пароль при этом не печатается
+// (NFR-22).
+func TestConfigAcceptsPostgresKeyValueForAllSQLConsumers(t *testing.T) {
+	path := writeConfig(t, `
+[server]
+mode = "single"
+[[tenant]]
+id = "default"
+key = "k"
+[store]
+driver = "postgres"
+dsn = "host=db port=5432 user=push password=STOREPW dbname=push"
+[bus]
+driver = "local"
+[presence]
+driver = "sql"
+dsn = "host=db port=5432 user=push password=PRESENCEPW dbname=push"
+[tenants]
+source = "both"
+dsn = "host=db port=5432 user=push password=TENANTSPW dbname=push"
+`)
+	var out, errOut bytes.Buffer
+
+	code := run([]string{"config", "-config", path}, &out, &errOut)
+
+	require.Zerof(t, code, "config обязан принимать форму ключ=значение, stderr: %q", errOut.String())
+	assert.Containsf(t, out.String(), "store: postgres", "хранилище печатается: %q", out.String())
+	assert.Containsf(t, out.String(), "presence: sql", "присутствие печатается: %q", out.String())
+	for _, secret := range []string{"STOREPW", "PRESENCEPW", "TENANTSPW"} {
+		assert.NotContainsf(t, out.String()+errOut.String(), secret, "пароль формы ключ=значение не печатается: %q", secret)
+	}
+}
+
 // Драйвер без строки подключения печатается без неё: скобка с пустым адресом
 // означала бы, что адрес забыли задать.
 func TestConfigPrintsDriverWithoutDSNPlain(t *testing.T) {
