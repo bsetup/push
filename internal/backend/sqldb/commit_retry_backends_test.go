@@ -181,12 +181,14 @@ func TestCommitRetriesConflictBetweenStatements(t *testing.T) {
 
 func TestCommitRetryUsesSingleOperationDeadline(t *testing.T) {
 	dsn := freshPostgres(t)
-	st, err := NewStore(t.Context(), StoreOptions{Driver: DriverPostgres, DSN: dsn, OpTimeout: time.Second})
-	require.NoErrorf(t, err, "хранилище с секундным сроком должно открываться")
+	st, err := NewStore(t.Context(), StoreOptions{
+		Driver: DriverPostgres, DSN: dsn, OpTimeout: 2500 * time.Millisecond,
+	})
+	require.NoErrorf(t, err, "хранилище с общим сроком операции должно открываться")
 	t.Cleanup(func() { _ = st.Close() })
 	db := openAdmin(t, "pgx", dsn)
 	first := seedCounter(t, st)
-	deferredConflict(t, db, "40001", 1, "PERFORM pg_sleep(0.6);")
+	deferredConflict(t, db, "40001", 1, "PERFORM pg_sleep(1.6);")
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	ids, err := st.Commit(ctx, "portal", retryDrafts(storestress.RandomRef(t)))

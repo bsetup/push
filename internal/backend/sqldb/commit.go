@@ -68,6 +68,9 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 			}
 			err = fmt.Errorf("выдача mid арендатору %q: %w", tenant, err)
 		}
+		if bootstrapped && errors.Is(err, errNoCounter) {
+			return nil, fmt.Errorf("выдача mid арендатору %q: %w", tenant, err)
+		}
 		if err == nil || attempt == maxAttempts || !transactionConflict(s.d.name, err) {
 			return ids, err
 		}
