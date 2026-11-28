@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # run.sh — стенд PostgreSQL primary/standby (ADR-0083) и тест
 # TestPostgresHAFailover на нём: реальная потоковая репликация, выбор writer
-# обеими формами строки подключения и молчащий первый адрес. Тест идёт на
-# хосте с -race: PostgreSQL не объявляет клиенту внутренние адреса сети, как
-# Redis Cluster, и опубликованных портов хватает.
+# обеими формами строки подключения, молчащий первый адрес и переключение —
+# фенсинг primary, promotion standby и восстановление прежних пулов и живого
+# процесса serve без пересоздания. Тест идёт на хосте с -race: PostgreSQL не
+# объявляет клиенту внутренние адреса сети, как Redis Cluster, и
+# опубликованных портов хватает.
 #
 #   test/sql-ha/run.sh                                  # make test/sql-ha
 #   BSPUSH_SQL_HA_PROJECT=bspush-sql-ha-1 test/sql-ha/run.sh
@@ -102,6 +104,8 @@ wait_sql() {
   fail "$description за 30 с (получено «$got»)"
 }
 
+(cd "$root" && make build) || fail "бинарник bsetup-pushd не собрался"
+
 (cd "$root" && GOTOOLCHAIN=go1.27.4 go test -c -race -tags backends \
   -o "$work/sqlha.test" ./test/sql-ha/) || fail "тестовый бинарь не собрался"
 
@@ -168,4 +172,4 @@ if ! grep -qE '^--- PASS: TestPostgresHAFailover( |$)' "$out"; then
   fail "в выводе нет строки '--- PASS: TestPostgresHAFailover': тест пропущен или переименован"
 fi
 
-echo "sql-ha: выбор writer обеими формами строки подключения подтверждён"
+echo "sql-ha: выбор writer и переключение primary/standby подтверждены"

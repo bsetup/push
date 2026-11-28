@@ -92,4 +92,8 @@ func TestPostgresHAFailover(t *testing.T) {
 			})
 		}
 	})
+
+	// Разрушающая часть: фенсинг primary, promotion standby и восстановление
+	// прежних SQL-пулов и живого процесса без их пересоздания (NFR-39).
+	exerciseFailover(t, st)
 }
