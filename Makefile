@@ -109,6 +109,13 @@ test/redis-cluster: ## драйвер redis на одноузловом Redis Cl
 test/redis-ha: ## драйвер redis на Sentinel и Redis Cluster: контрактные наборы и переключение мастера на стенде compose (нужен Docker)
 	bash test/redis-ha/run.sh
 
+# PostgreSQL primary/standby (ADR-0083): стенд compose с потоковой репликацией
+# и тест выбора writer обеими формами многоадресной строки подключения на
+# хосте, с -race.
+.PHONY: test/sql-ha
+test/sql-ha: ## PostgreSQL primary/standby: репликация и выбор writer обеими формами DSN на стенде compose (нужен Docker)
+	bash test/sql-ha/run.sh
+
 .PHONY: test/nginx
 test/nginx: ## nginx из docs/deployment.md §5 и шаблонов bitrix-env перед сервером: nginx -t, граница доверия, клиенты (нужен Docker)
 	bash test/nginx/run.sh
