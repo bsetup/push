@@ -23,6 +23,7 @@ project=${BSPUSH_SQL_HA_PROJECT:-bspush-sql-ha-$(date +%s)-$$}
 compose=(docker compose -p "$project" -f "$root/test/sql-ha/compose.yaml")
 work=$(mktemp -d)
 test_pid=
+tee_pid=
 cleaned=0
 
 cleanup() {
@@ -40,6 +41,10 @@ cleanup() {
     done
     kill -KILL -- "-$test_pid" 2>/dev/null || true
     wait "$test_pid" 2>/dev/null || true
+  fi
+  if [ -n "$tee_pid" ]; then
+    kill "$tee_pid" 2>/dev/null || true
+    wait "$tee_pid" 2>/dev/null || true
   fi
   "${compose[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
   rm -rf "$work"
@@ -105,19 +110,41 @@ export TEST_POSTGRES_HA_PROJECT="$project"
 
 echo "sql-ha: стенд готов"
 
+# Вывод теста идёт через tee: он виден в консоли и остаётся в work-каталоге.
+# tee запускается до set -m и в группу теста не входит; её уборка отдельная.
+out="$work/sqlha.out"
+fifo="$work/sqlha.out.fifo"
+mkfifo "$fifo"
+tee "$out" < "$fifo" &
+tee_pid=$!
+
 # set -m даёт фоновой команде собственную группу процессов: её PGID — это $!,
 # и сигнал группе убирает и тест, и унаследованный им serve.
 set -m
-"$work/sqlha.test" -test.run '^TestPostgresHAFailover$' -test.count=1 -test.timeout=60s -test.v &
+"$work/sqlha.test" -test.run '^TestPostgresHAFailover$' -test.count=1 -test.timeout=60s -test.v \
+  > "$fifo" 2>&1 &
 test_pid=$!
 set +m
 
 set +e
 wait "$test_pid"
 status=$?
+wait "$tee_pid"
+tee_status=$?
 set -e
+tee_pid=
 if [ "$status" -ne 0 ]; then
   fail "тест выбора writer не прошёл (код $status)"
+fi
+if [ "$tee_status" -ne 0 ]; then
+  fail "вывод теста не записан в $out (код $tee_status)"
+fi
+
+# Пропуск теста тоже даёт код 0: go test печатает --- SKIP, и без проверки
+# строки успеха цель стала бы зелёной, не проверив выбор writer. Требуется
+# ровно строка успеха этого теста.
+if ! grep -qE '^--- PASS: TestPostgresHAFailover( |$)' "$out"; then
+  fail "в выводе нет строки '--- PASS: TestPostgresHAFailover': тест пропущен или переименован"
 fi
 
 echo "sql-ha: выбор writer обеими формами строки подключения подтверждён"
