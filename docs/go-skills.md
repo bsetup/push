@@ -257,9 +257,10 @@ redirect (исходящих HTTP нет), загрузки файлов и zip-
   `sqldb/dialect.go`, `commit.go`, `marks.go`, `read.go`, `processes.go`; `sqlite/read.go`.
 - Срок выражения — контекст операции (`op_timeout`, сроки порции сборщика и миграции);
   подготовленные операторы закрываются явно (`sqlclosecheck`).
-- Партия — `mid` и запись одной транзакцией (`sqldb/commit.go`, [ADR-0040]); отказ самой фиксации
-  — `push.ErrUncertain`, отдельно от отказа, который можно повторить. Ошибки драйвера различаются
-  по коду (`mysql.MySQLError`, `pgconn.PgError` в `sqldb/dialect.go`, `redis.Nil`).
+- Партия — `mid` и запись одной транзакцией (`sqldb/commit.go`, [ADR-0040]). Подтверждённый
+  конфликтный откат SQL допускает повтор всей партии в одном сроке операции; иной отказ `COMMIT`
+  — `push.ErrUncertain` ([ADR-0084](adr/0084-sql-transaction-retry.md)). У PostgreSQL умолчание —
+  `read committed`; при явно заданном более строгом уровне успех ограниченного повтора не обещан.
 - Читаешь, чтобы изменить, — в одной транзакции (`UPDATE … RETURNING`, у MySQL — `UPDATE`, затем
   `SELECT`); изоляция сборщика sqldb — явно `LevelReadCommitted`. Пул задан целиком, включая
   `SetConnMaxLifetime` (`sqldb/connect.go`); у sqlite — один писатель.

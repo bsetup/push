@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"bsetup-push/internal/protocol"
 	"bsetup-push/internal/push"
@@ -32,8 +33,9 @@ func (s *Store) reserveStatement() string {
 // транзакцией. Строка счётчика заблокирована до фиксации, поэтому партия
 // соседнего процесса получает mid только после того, как эта стала видна
 // целиком: читатель не видит mid k без всех меньших. Отказ любого выражения
-// откатывает и записи, и счётчик. Отказ самой фиксации — push.ErrUncertain:
-// ответ на COMMIT мог потеряться после того, как COMMIT прошёл.
+// откатывает и записи, и счётчик. Подтверждённый конфликт допускает повтор
+// всей транзакции в пределах срока операции (ADR-0084); иной отказ COMMIT —
+// push.ErrUncertain: ответ мог потеряться уже после фиксации.
 func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) ([]protocol.MessageID, error) {
 	if len(drafts) == 0 {
 		return nil, nil
@@ -48,19 +50,32 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 	}
 	defer cancel()
 
-	ids, err := s.commit(ctx, tenant, drafts, keys)
-	if errors.Is(err, errNoCounter) {
-		// Первая партия арендатора. Строка счётчика заводится отдельным
-		// выражением вне транзакции партии: у InnoDB UPDATE отсутствующей
-		// строки внутри транзакции берёт блокировку промежутка, и две первые
-		// партии двух процессов встретились бы крест-накрест на вставке.
-		// Строку, заведённую соседом, вставка пропускает.
-		if _, cerr := s.db.ExecContext(ctx, s.d.bind(s.freshCounterStatement()), tenant, s.midSecond()); cerr != nil {
-			return nil, fmt.Errorf("выдача mid арендатору %q: %w", tenant, cerr)
+	const maxAttempts = 3
+	bootstrapped := false
+	for attempt := 1; ; {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		ids, err = s.commit(ctx, tenant, drafts, keys)
+		ids, err := s.commit(ctx, tenant, drafts, keys)
+		if !bootstrapped && errors.Is(err, errNoCounter) {
+			// У InnoDB UPDATE отсутствующей строки блокирует промежуток.
+			// Создаём строку после отката партии, иначе два процесса могут
+			// встретиться крест-накрест на вставке первого счётчика.
+			_, err = s.db.ExecContext(ctx, s.d.bind(s.freshCounterStatement()), tenant, s.midSecond())
+			if err == nil {
+				bootstrapped = true
+				continue
+			}
+			err = fmt.Errorf("выдача mid арендатору %q: %w", tenant, err)
+		}
+		if err == nil || attempt == maxAttempts || !transactionConflict(s.d.name, err) {
+			return ids, err
+		}
+		if err := waitCommitRetry(ctx, time.Duration(attempt)*10*time.Millisecond); err != nil {
+			return nil, err
+		}
+		attempt++
 	}
-	return ids, err
 }
 
 // commit — одна транзакция партии.
@@ -94,6 +109,9 @@ func (s *Store) commit(
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
+		if transactionConflict(s.d.name, err) {
+			return nil, fmt.Errorf("фиксация партии арендатора %q: %w", tenant, err)
+		}
 		return nil, fmt.Errorf("%w: фиксация партии арендатора %q: %w", push.ErrUncertain, tenant, err)
 	}
 	return ids, nil
