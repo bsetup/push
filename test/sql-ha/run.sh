@@ -26,6 +26,40 @@ test_pid=
 tee_pid=
 cleaned=0
 
+# stop_group гасит группу тест-бинару: TERM, до 2 с ожидания, KILL и reap.
+# Наследники теста (serve шага 4) держат FIFO открытым, поэтому группа
+# гасится до ожидания tee — иначе wait на tee ждал бы закрытия их вывода.
+stop_group() {
+  if [ -z "$test_pid" ]; then
+    return 0
+  fi
+  local pid=$test_pid
+  kill -TERM -- "-$pid" 2>/dev/null || true
+  for _ in $(seq 1 20); do
+    kill -0 -- "-$pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  kill -KILL -- "-$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  test_pid=
+}
+
+# stop_tee ждёт tee ограниченно: после закрытия писателей FIFO он получает
+# EOF и выходит; если жив, его гасят. Безусловного ожидания здесь нет.
+stop_tee() {
+  if [ -z "$tee_pid" ]; then
+    return 0
+  fi
+  local pid=$tee_pid
+  for _ in $(seq 1 20); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.05
+  done
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  tee_pid=
+}
+
 cleanup() {
   local status=$?
   if [ "$cleaned" -eq 1 ]; then
@@ -33,19 +67,8 @@ cleanup() {
   fi
   cleaned=1
   trap - EXIT INT TERM
-  if [ -n "$test_pid" ]; then
-    kill -TERM -- "-$test_pid" 2>/dev/null || true
-    for _ in $(seq 1 20); do
-      kill -0 -- "-$test_pid" 2>/dev/null || break
-      sleep 0.1
-    done
-    kill -KILL -- "-$test_pid" 2>/dev/null || true
-    wait "$test_pid" 2>/dev/null || true
-  fi
-  if [ -n "$tee_pid" ]; then
-    kill "$tee_pid" 2>/dev/null || true
-    wait "$tee_pid" 2>/dev/null || true
-  fi
+  stop_group
+  stop_tee
   "${compose[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
   rm -rf "$work"
   exit "$status"
@@ -129,15 +152,13 @@ set +m
 set +e
 wait "$test_pid"
 status=$?
-wait "$tee_pid"
-tee_status=$?
 set -e
-tee_pid=
+# Даже после нормального выхода тест могла пережить его группа: гасим её до
+# ожидания tee, иначе FIFO не закроется и runner повиснет.
+stop_group
+stop_tee
 if [ "$status" -ne 0 ]; then
   fail "тест выбора writer не прошёл (код $status)"
-fi
-if [ "$tee_status" -ne 0 ]; then
-  fail "вывод теста не записан в $out (код $tee_status)"
 fi
 
 # Пропуск теста тоже даёт код 0: go test печатает --- SKIP, и без проверки

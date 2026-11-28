@@ -173,9 +173,7 @@ func freshSchema(t *testing.T, adminDSN, name string) {
 	t.Helper()
 
 	db, err := sqldb.Open(t.Context(), sqldb.DriverPostgres, adminDSN, sqldb.Pool{OpTimeout: 5 * time.Second})
-	if err != nil {
-		t.Fatalf("административное подключение к primary обязано открываться")
-	}
+	require.NoErrorf(t, err, "административное подключение к primary обязано открываться")
 	defer func() { _ = db.Close() }()
 	_, err = db.ExecContext(t.Context(), "CREATE SCHEMA "+name)
 	require.NoErrorf(t, err, "схема %s обязана создаваться на writer", name)
