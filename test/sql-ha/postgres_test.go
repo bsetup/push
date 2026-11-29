@@ -10,10 +10,11 @@ import (
 )
 
 // TestPostgresHAFailover — сквозная проверка отказоустойчивости SQL на стенде
-// primary/standby. Сейчас проверяется выбор writer: обе формы многоадресной
-// строки подключения называют standby первым, и всё равно пишут и читают на
-// primary. Шаг 4 продолжит этот же тест переключением, поэтому проверки идут
-// до разрушающей части.
+// primary/standby: выбор writer обеими формами многоадресной строки
+// подключения (standby первым, target_session_attrs=read-write), молчащий
+// первый адрес, а затем разрушающее переключение — фенсинг primary,
+// promotion standby и восстановление прежних SQL-пулов и живого процесса без
+// их пересоздания (NFR-39).
 func TestPostgresHAFailover(t *testing.T) {
 	st := requireStand(t)
 	primaryEP := endpointOf(st.primary)

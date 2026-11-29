@@ -225,28 +225,35 @@ func exerciseFailover(t *testing.T, st stand) {
 	require.Equalf(t, []protocol.MessageID{beforeMid, afterMid}, mids,
 		"mid истории обязаны идти по возрастанию")
 
+	// Сначала читается реплицированное состояние, до любой записи: метка
+	// присутствия и запись процесса обязаны пережить promotion без пересоздания,
+	// иначе регрессия потери состояния прошла бы мимо проверки, которая сама
+	// пересоздаёт их Touch и PublishStats.
 	require.Eventuallyf(t, func() bool {
-		if err := presence.Touch(t.Context(), testTenant, []channel.Ref{ref}); err != nil {
-			return false
-		}
 		online, err := presence.Online(t.Context(), testTenant, []channel.Ref{ref})
 		if err != nil || len(online) != 1 || !online[0] {
 			return false
 		}
-		return presence.PublishStats(t.Context(), push.ProcessStats{
-			UID: testProcUID, PID: 12345, Version: "sql-ha",
-		}) == nil
-	}, 10*time.Second, 200*time.Millisecond, "Presence обязан восстановиться на новом writer")
-	procs, err := presence.Processes(t.Context())
-	require.NoErrorf(t, err, "реестр процессов обязан читаться после переключения")
-	found := false
-	for _, p := range procs {
-		if p.UID == testProcUID {
-			found = true
-			break
+		procs, err := presence.Processes(t.Context())
+		if err != nil {
+			return false
 		}
-	}
-	require.Truef(t, found, "запись процесса %q обязана быть в реестре после переключения", testProcUID)
+		for _, p := range procs {
+			if p.UID == testProcUID {
+				return true
+			}
+		}
+		return false
+	}, 10*time.Second, 200*time.Millisecond,
+		"Presence обязан читать реплицированные метку и запись процесса на новом writer")
+
+	// Запись на новом writer: Touch продлевает метку, PublishStats публикует
+	// запись процесса заново.
+	require.NoErrorf(t, presence.Touch(t.Context(), testTenant, []channel.Ref{ref}),
+		"метка присутствия обязана ставиться на новом writer")
+	require.NoErrorf(t, presence.PublishStats(t.Context(), push.ProcessStats{
+		UID: testProcUID, PID: 12345, Version: "sql-ha",
+	}), "запись процесса обязана публиковаться на новом writer")
 
 	// Новый арендатор на новом writer и успешный Registry.Reload без
 	// переоткрытия базы арендаторов.
@@ -335,12 +342,13 @@ address = "127.0.0.1:0"
 `
 }
 
-// repoRoot — корень репозитория по исходному файлу теста; бинарь serve и
-// compose.yaml адресуются от него, а не от рабочего каталога прогона.
+// repoRoot — корень репозитория по исходному файлу теста: от
+// test/sql-ha/<файл>.go на три каталога вверх. Бинарь serve и compose.yaml
+// адресуются от него, а не от рабочего каталога прогона.
 func repoRoot(t *testing.T) string {
 	t.Helper()
 	if _, file, _, ok := runtime.Caller(0); ok {
-		if root := filepath.Dir(filepath.Dir(file)); isRepoRoot(root) {
+		if root := filepath.Dir(filepath.Dir(filepath.Dir(file))); isRepoRoot(root) {
 			return root
 		}
 	}

@@ -148,7 +148,7 @@ tee_pid=$!
 # set -m даёт фоновой команде собственную группу процессов: её PGID — это $!,
 # и сигнал группе убирает и тест, и унаследованный им serve.
 set -m
-"$work/sqlha.test" -test.run '^TestPostgresHAFailover$' -test.count=1 -test.timeout=60s -test.v \
+"$work/sqlha.test" -test.run '^TestPostgresHAFailover$' -test.count=1 -test.timeout=120s -test.v \
   > "$fifo" 2>&1 &
 test_pid=$!
 set +m
