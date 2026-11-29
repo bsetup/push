@@ -14,8 +14,8 @@
 # поднимает свой контейнер сама (test/nginx/run.sh, имя — по
 # BSPUSH_NGINX_PREFIX, сеть отключена) и так же убирает его, job'ы redis-ha и
 # sql-ha — свой проект compose (test/redis-ha/run.sh, test/sql-ha/run.sh).
-# Тулчейн Go —
-# тот же go1.27.4: его закрепляет Makefile (GOTOOLCHAIN), а в CI — setup-go.
+# Тулчейн Go — тот же go1.27.4: его закрепляет Makefile (GOTOOLCHAIN), а в
+# CI — setup-go.
 #
 # Разбор YAML рассчитан на формат наших workflow-файлов: ключ job'а с
 # отступом 2, services/env/steps — 4, сервисы — 6, их поля — 8. При ином
