@@ -219,7 +219,7 @@ func exerciseFailover(t *testing.T, st stand) {
 		return afterMid.Compare(beforeMid) > 0
 	}, 10*time.Second, 200*time.Millisecond, "Store обязан восстановиться на новом writer со строго большим mid")
 
-	bodies, mids := historyOf(t, store, t.Context(), testTenant, ref)
+	bodies, mids := historyOf(t.Context(), t, store, testTenant, ref)
 	require.Equalf(t, []string{beforeBody, afterBody}, bodies,
 		"история обязана сохранить прежнее сообщение и нести ровно одно новое, без потерь и дублей")
 	require.Equalf(t, []protocol.MessageID{beforeMid, afterMid}, mids,
@@ -281,7 +281,7 @@ func exerciseFailover(t *testing.T, st stand) {
 	afterFrame := readFrame(t, conn, 10*time.Second)
 	require.Lenf(t, afterFrame, 1, "кадр обязан нести ровно одно сообщение")
 	require.Equalf(t, "after-failover", afterFrame[0].body, "прежняя WS-сессия обязана получить новое тело")
-	require.Truef(t, afterFrame[0].mid.Compare(frame[0].mid) > 0,
+	require.Positivef(t, afterFrame[0].mid.Compare(frame[0].mid),
 		"mid after-failover обязан быть больше before-failover")
 
 	// Переподключение long-polling с курсором before-failover возвращает
@@ -819,7 +819,13 @@ func waitWebSocketSubscribed(t *testing.T, serviceAddr string) {
 }
 
 // historyOf читает всю историю канала и возвращает тела и mid по порядку.
-func historyOf(t *testing.T, store *sqldb.Store, ctx context.Context, tenantID string, ref channel.Ref) ([]string, []protocol.MessageID) {
+func historyOf(
+	ctx context.Context,
+	t *testing.T,
+	store *sqldb.Store,
+	tenantID string,
+	ref channel.Ref,
+) ([]string, []protocol.MessageID) {
 	t.Helper()
 	msgs, err := store.Since(ctx, tenantID, []channel.Ref{ref}, protocol.MessageID{})
 	require.NoErrorf(t, err, "история обязана читаться")

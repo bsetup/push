@@ -335,5 +335,9 @@ func startSilent(t *testing.T) *silentListener {
 }
 
 func (s *silentListener) endpoint() endpoint {
-	return endpoint{host: "127.0.0.1", port: strconv.Itoa(s.ln.Addr().(*net.TCPAddr).Port)}
+	addr, ok := s.ln.Addr().(*net.TCPAddr)
+	if !ok {
+		panic("silentListener: адрес слушателя не TCP")
+	}
+	return endpoint{host: "127.0.0.1", port: strconv.Itoa(addr.Port)}
 }

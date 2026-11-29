@@ -62,12 +62,12 @@ func TestDialectIgnoresSchemeCase(t *testing.T) {
 	cases := map[string]string{
 		"Postgres://u:pw@h/db":           DriverPostgres,
 		"POSTGRESQL://u:pw@h/db":         DriverPostgres,
-		" postgres://u:pw@h/db":          DriverPostgres, //nolint:gocritic // mapKey: ведущий пробел — предмет проверки
+		" postgres://u:pw@h/db":          DriverPostgres,
 		"MySQL://u:pw@h/db":              DriverMySQL,
 		"u:pw@unix(/run/mysqld.sock)/db": DriverMySQL,
 		"u:pw@tcp(h:3306)/db":            DriverMySQL,
 		"host=h port=5432 dbname=d":      DriverPostgres,
-		"  host=h dbname=d":              DriverPostgres, //nolint:gocritic // mapKey: ведущий пробел — предмет проверки
+		"  host=h dbname=d":              DriverPostgres,
 		"host=h password=a@tcp(h:3306)":  DriverPostgres,
 		"user=push:pw@tcp(h:3306)/db":    DriverPostgres,
 		"mysql://user=push:pw@h/db":      DriverMySQL,
