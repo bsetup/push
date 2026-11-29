@@ -112,12 +112,12 @@ func TestCheckoutKeepsNoCredentials(t *testing.T) {
 }
 
 // standFiles — файлы compose стендов, которые поднимают цели make в CI.
-var standFiles = []string{"test/redis-ha/compose.yaml"}
+var standFiles = []string{"test/redis-ha/compose.yaml", "test/sql-ha/compose.yaml"}
 
 // Образы сервисов закреплены по digest — тег redis:7 плавает, и прогон одного
 // коммита шёл бы на разных сборках СУБД. Тот же образ назван в реестре
 // зависимостей дословно, вместе с digest; scripts/ci-local.sh читает образ из
-// самого workflow. Стенды compose целей make (make test/redis-ha) — тем же
+// самого workflow. Стенды compose целей make (make test/redis-ha, make test/sql-ha) — тем же
 // правилом.
 func TestServiceImagesArePinnedByDigest(t *testing.T) {
 	deps, err := os.ReadFile(filepath.Join("..", "..", "docs", "dependencies.md"))

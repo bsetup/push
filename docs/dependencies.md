@@ -356,7 +356,9 @@ Go, которой собран, и выпуск, не знающий новог
 Образы сервисов job'а `backends` (`ci.yml`, а за ним `scripts/ci-local.sh`, который читает их из
 workflow), стенда Sentinel и Redis Cluster `make test/redis-ha` (`test/redis-ha/compose.yaml`:
 мастер, реплика, три Sentinel и шесть узлов кластера на том же `redis:7`; его же берёт из этого
-файла одноузловой кластер `make test/redis-cluster`) и замера `make bench/linux` — тоже по digest,
+файла одноузловой кластер `make test/redis-cluster`), стенда PostgreSQL primary/standby
+`make test/sql-ha` (`test/sql-ha/compose.yaml`: оба сервера — `postgres:16` с тем же digest, что у
+job `backends`; новых образов стенд не заводит) и замера `make bench/linux` — тоже по digest,
 индексом всех платформ: тег плавает, и прогон одного коммита шёл бы на разных сборках СУБД.
 Ссылки — дословно те, что в `ci.yml` и файле стенда
 (`build/package.TestServiceImagesArePinnedByDigest`):

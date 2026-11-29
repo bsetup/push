@@ -135,6 +135,7 @@ Makefile через `awk`).
 | `make test/compose` | `bash test/compose/run.sh` — compose из `deployment.md` §3: `docker compose config`, сборка, `up`, `/healthz`, публикация и доставка подписчику (нужен Docker), §11 |
 | `make test/redis-cluster` | `bash test/redis-cluster/run.sh` — драйвер `redis` на одноузловом Redis Cluster ([ADR-0082](adr/0082-redis-cluster.md)): контейнер `redis-server --cluster-enabled yes` со всеми слотами на одном узле (образ — из `test/redis-ha/compose.yaml`), узел объявляет `127.0.0.1` и проброшенный порт, и тесты драйвера `-run RedisCluster` с тегом `backends` и `-race` на этой машине; один узел ловит `CROSSSLOT` так же, как кластер из многих; контейнер снимается с томом при любом исходе; нужен Docker, §5 и §11 |
 | `make test/redis-ha` | `bash test/redis-ha/run.sh` — драйвер `redis` на Redis Sentinel ([ADR-0081](adr/0081-redis-sentinel.md)) и Redis Cluster ([ADR-0082](adr/0082-redis-cluster.md)): стенд compose `test/redis-ha/compose.yaml` — мастер, реплика, три Sentinel, шесть узлов кластера (три мастера с репликами, кластер собирает `run.sh`) — и тесты драйвера с тегом `backends`, собранные под Linux, в контейнере сети стенда: контрактные наборы и переключение мастера `SENTINEL FAILOVER` и `CLUSTER FAILOVER`, `BSPUSH_REDIS_HA_FAILOVERS` раз подряд (умолчание 3); нужен Docker, §5 и §11 |
+| `make test/sql-ha` | `bash test/sql-ha/run.sh` — PostgreSQL 16 primary/standby ([ADR-0083](adr/0083-postgresql-ha.md)): стенд compose `test/sql-ha/compose.yaml` — потоковая репликация и синхронное подтверждение на образе `postgres:16` с digest из §5.1 `dependencies.md` — и `test/sql-ha.TestPostgresHAFailover` на хосте с `-race`: выбор writer обеими формами многоадресного DSN, молчащий первый адрес, затем фенсинг primary, promotion standby и восстановление прежних пулов и живого процесса без пересоздания; нужен Docker Compose, §5 и §11 |
 | `make test/nginx` | `bash test/nginx/run.sh` — nginx из `deployment.md` §5 и конфиг роли bitrix-env перед сервером в контейнере: `nginx -t`, граница доверия, клиенты (нужен Docker), §11 |
 | `make bench/buslag` | `bash test/bench/buslag.sh` — задержка межинстансной шины в контейнерах одной сети: два инстанса `cluster` (бинарь рабочего дерева или `BSPUSH_BENCH_BINARY`) на общем Redis 7 и харнесс `test/stress/buslag`; каждый прогон — на свежих процессах и пустом Redis; `BSPUSH_BUSLAG_RUNS` — прогоны вида «издатели`x`сообщения»; контейнеры, их тома и сеть удаляет сама цель (нужен Docker) |
 | `make bench/linux` | `bash test/bench/linux.sh` — Linux-замеры в контейнерах одной сети: сервер (бинарь рабочего дерева или `BSPUSH_BENCH_BINARY`) и нагрузка `test/bench/conns` — 10 000 простаивающих WebSocket и long-polling (RSS, куча, стеки по метрикам самого сервера), рассылка 10 000 подписчикам одного канала, 1000 медленных клиентов, волна 10 000 переподключений с докачкой (читающих и молчащих), доставка `test/bench/publish -c 50` на sqlite и redis (медиана пяти) и `make test/load`; `BSPUSH_BENCH_SCALE` — ряд линейности WebSocket (нужен Docker) |
@@ -508,6 +509,9 @@ namespace от `BSPUSH_*`, это не переопределение конфи
 | `TEST_REDIS_CLUSTER_DSN` | `redis+cluster://127.0.0.1:55012` | Redis Cluster: одноузловой со всеми слотами — его поднимает `make test/redis-cluster` (job **backends**) и задаёт адрес сам; кластер из трёх мастеров с репликами — `make test/redis-ha`, адрес `redis+cluster://:data-secret@cluster-1:6379?addr=cluster-2:6379&addr=cluster-3:6379`. Контрактные наборы идут на обоих; тесты переключения `TestRedisClusterFailover…` на кластере без реплик пропускаются, а на стенде переключают его мастеров, — на общий кластер их не направлять |
 | `TEST_MYSQL_DSN` | `root:rootpw@tcp(127.0.0.1:3306)/bspush` | MySQL 8.4 или Percona 8.0 под пользователем с правом заводить базы и пользователей; **имя базы в адресе обязательно**: часть тестов (`internal/app`, `cmd/bsetup-pushd`) работает прямо в ней, остальные заводят свою базу на каждый прогон контракта |
 | `TEST_POSTGRES_DSN` | `postgres://bspush:pw@127.0.0.1:5432/bspush?sslmode=disable` | PostgreSQL 16 под владельцем базы: тесты заводят схему на прогон и роли для проверки прав |
+| `TEST_POSTGRES_HA_PRIMARY_DSN` | `postgres://bspush:pw@127.0.0.1:5433/bspush?sslmode=disable&connect_timeout=1` | **стенд** PostgreSQL primary/standby: его поднимает `make test/sql-ha` и задаёт адрес сам (порт публикуется случайным). Одиночный адрес без `target_session_attrs`: им тест проверяет синхронность, promotion и сброс настройки. Все три `TEST_POSTGRES_HA_*` задаются вместе — частичный набор это отказ, а не skip, чтобы недонастроенная цель не стала зелёной |
+| `TEST_POSTGRES_HA_STANDBY_DSN` | `postgres://bspush:pw@127.0.0.1:5434/bspush?sslmode=disable&connect_timeout=1` | адрес повышаемой реплики стенда; после остановки primary его повышает тест |
+| `TEST_POSTGRES_HA_PROJECT` | `bspush-sql-ha-<время>-<pid>` | имя проекта compose стенда: тест фенсит старый primary командой `docker compose -p <проект> … kill` и чужие контейнеры не трогает |
 
 **Тест-свидетельство дефекта** живёт рядом с кодом, как обычный тест, и пишется до исправления: он
 утверждает правильное поведение и увиден красным на неисправленном коде — свидетельство, не
@@ -957,12 +961,12 @@ git push origin v1.0.0
 
 ## 11. CI и его повтор на этой машине
 
-`.github/workflows/ci.yml` — восемь job'ов на `ubuntu-24.04` с Go 1.27.4 (тот же патч, что в
+`.github/workflows/ci.yml` — девять job'ов на `ubuntu-24.04` с Go 1.27.4 (тот же патч, что в
 `go.mod` и Makefile): **audit** — `make audit`, `make build/harness`, `make test/quickstart`,
 `make test/sbom`, `make lint/workflows`; **nginx** — `make test/nginx`; **compose** —
-`make test/compose`; **redis-ha** — `make test/redis-ha`; **deb** — `make lint/deb` и
-`make test/deb`; **image** — `make package/docker`, `make test/image`, `make scan/image`,
-`make package/oci`, `make scan/oci` (builder `docker-container` заводит
+`make test/compose`; **redis-ha** — `make test/redis-ha`; **sql-ha** — `make test/sql-ha`;
+**deb** — `make lint/deb` и `make test/deb`; **image** — `make package/docker`, `make test/image`,
+`make scan/image`, `make package/oci`, `make scan/oci` (builder `docker-container` заводит
 `docker/setup-buildx-action`: экспорт OCI нескольких платформ драйверу `docker` без хранилища
 containerd недоступен); **acceptance** — `make test/acceptance`, стенд bitrix-env; **backends** —
 `make test/backends` с service-контейнерами `redis:7`, второго `redis:7` с политикой `allkeys-lru`
@@ -1000,7 +1004,7 @@ Workflow-файлы проверяются и на этой машине, без
 `scripts/ci-local.sh`, повторяющий job'ы:
 
 ```bash
-scripts/ci-local.sh                    # все job'ы ci.yml: audit, nginx, compose, redis-ha, backends, deb, image, acceptance
+scripts/ci-local.sh                    # все job'ы ci.yml: audit, nginx, compose, redis-ha, sql-ha, backends, deb, image, acceptance
 scripts/ci-local.sh backends           # одна job
 scripts/ci-local.sh nightly:vuln       # job из nightly.yml (и nightly:image, nightly:fuzz)
 BSPUSH_CI_PREFIX=bspush-mine scripts/ci-local.sh backends
@@ -1062,6 +1066,18 @@ Job **redis-ha** сервисов не объявляет: `test/redis-ha/run.sh
 тесты переключения `BSPUSH_REDIS_HA_FAILOVERS` раз подряд. Мастера Sentinel и узлы кластера
 называют IP сети стенда, с хоста (на macOS — снаружи виртуальной машины Docker Desktop)
 недоступные, поэтому тесты идут внутри сети. Проект снимается `down -v` при любом исходе.
+
+Job **sql-ha** сервисов не объявляет: `test/sql-ha/run.sh` собирает штатной целью `make build`
+бинарь serve живого процесса и компилирует `test/sql-ha` с тегом `backends` и `-race` в
+host-native бинарь (PostgreSQL не объявляет клиенту внутренние адреса, контейнер тестов не нужен),
+поднимает проект compose `${BSPUSH_SQL_HA_PROJECT:-bspush-sql-ha-<время>-<pid>}` из
+`test/sql-ha/compose.yaml` — primary и standby на образе `postgres:16` с тем же digest, что у job
+**backends**, — включает синхронную репликацию после `state=streaming` и экспортирует
+`TEST_POSTGRES_HA_PRIMARY_DSN`, `TEST_POSTGRES_HA_STANDBY_DSN` (одиночные адреса опубликованных
+портов, `connect_timeout=1`) и `TEST_POSTGRES_HA_PROJECT`. Тест идёт отдельной группой процессов
+вместе с запущенным им serve; `INT`/`TERM` раннера переводятся в 130/143, уборка гасит группу,
+снимает проект `down -v` и удаляет work-каталог. Зелёным прогон считается только по строке
+`--- PASS: TestPostgresHAFailover`: пропуск — отказ. Проект снимается при любом исходе.
 
 Job **backends** после `make test/backends` идёт `make test/redis-cluster`: service-контейнеру
 GitHub Actions команду запуска (`--cluster-enabled yes`) задать нельзя, и одноузловой кластер

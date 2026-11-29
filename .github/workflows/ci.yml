@@ -90,6 +90,28 @@ jobs:
       - name: make test/redis-ha
         run: make test/redis-ha
 
+  # PostgreSQL 16 primary/standby (ADR-0083): стенд compose с физической
+  # потоковой репликацией и синхронным подтверждением на образе postgres:16 с
+  # тем же digest, что у job backends и в docs/dependencies.md §5.1, — и тест
+  # test/sql-ha на хосте с -race: выбор writer обеими формами многоадресного
+  # DSN, молчащий первый адрес, затем фенсинг primary, promotion standby и
+  # восстановление прежних пулов и живого процесса serve без пересоздания
+  # (NFR-39). PostgreSQL не объявляет клиенту внутренние адреса сети, поэтому
+  # опубликованных портов хватает и контейнер тестов не нужен. Проект compose
+  # снимается с томами при любом исходе (test/sql-ha/run.sh).
+  sql-ha:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.27.4"
+      - name: make test/sql-ha
+        run: make test/sql-ha
+
   # Поставка: lintian по пакетам и жизненный цикл .deb под systemd без сети
   # на Debian 12 и 13. Цикл: установка, отказ без ключа, песочница и пробы,
   # перечитывание (новый портал, битый файл, ключ из /etc/default), апгрейды

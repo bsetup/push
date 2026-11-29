@@ -1032,9 +1032,17 @@ PostgreSQL принимает список адресов — и в URL, и в �
 `target_session_attrs=read-write` pgx при подключении, а не `config`:
 
 ```text
-postgresql://bspush:password@pg-a:5432,pg-b:5432/bspush?target_session_attrs=read-write
-host=pg-a,pg-b port=5432,5432 user=bspush password='password' dbname=bspush target_session_attrs=read-write
+postgresql://bspush:password@pg-a:5432,pg-b:5432/bspush?target_session_attrs=read-write&connect_timeout=1
+host=pg-a,pg-b port=5432,5432 user=bspush password='password' dbname=bspush target_session_attrs=read-write connect_timeout=1
 ```
+
+`connect_timeout` в примерах короче `op_timeout` (1 с при 5 с): молчащий первый адрес исчерпывает
+только свой срок, и остаётся время на следующий адрес и запрос. Это условие эксплуатации, а не
+новый default: явный срок оператора драйвер не переопределяет, а при `connect_timeout >=
+op_timeout` чёрный первый адрес способен не дать дойти до второго. Список адресов не делает
+`bsetup-pushd` менеджером HA: реплику повышает и старый primary фенсит внешний менеджер
+([ADR-0083](adr/0083-postgresql-ha.md)); процесс лишь выбирает writer при подключении и
+восстанавливает на нём прежние пулы.
 
 TLS в производстве настраивает оператор; `sslmode=disable` относится только к стенду.
 
