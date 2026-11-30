@@ -72,7 +72,11 @@ type Presence struct {
 	now func() time.Time
 	// readOnly — присутствие inspect: записи процессов не вычищаются.
 	readOnly bool
-	log      *slog.Logger
+	// processPause — пауза теста между классификацией и уборкой мёртвых
+	// записей: в ней тест перепубликовывает запись и проверяет, что уборка
+	// свежую не уносит. В работе поле пустое.
+	processPause func(dead []string)
+	log          *slog.Logger
 }
 
 func NewPresence(o PresenceOptions) (*Presence, error) {

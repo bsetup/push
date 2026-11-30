@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	goredis "github.com/redis/go-redis/v9"
+
 	"bsetup-push/internal/push"
 )
 
@@ -72,17 +74,25 @@ func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
 
 	now := p.now()
 	out := make([]push.ProcessStats, 0, len(uids))
-	var dead []string
+	var dead, observed []string
 	for i, v := range values {
 		s, ok := decodeProcess(v)
 		if !ok || !s.At.Add(p.ttl).After(now) {
+			// Отсутствовавший ключ — пустая строка в ARGV: GET в скрипте его
+			// всё равно не найдёт, а хранившаяся пустая строка — битая запись,
+			// её удаление совпадает с классификацией.
+			raw, _ := v.(string)
 			dead = append(dead, uids[i])
+			observed = append(observed, raw)
 			continue
 		}
 		out = append(out, s)
 	}
 	if !p.readOnly {
-		p.forget(ctx, index, dead)
+		if p.processPause != nil && len(dead) > 0 {
+			p.processPause(dead)
+		}
+		p.forget(ctx, index, dead, observed)
 	}
 
 	// Порядок — по uid: порядок выдачи порт не задаёт, а устойчивый ответ
@@ -107,21 +117,45 @@ func (p *Presence) RemoveStats(ctx context.Context, uid string) error {
 	return nil
 }
 
-// forget убирает мёртвые записи из индекса и хранилища. Отказ уборки не
-// отменяет ответ: выдача уже собрана, а неубранная запись протухнет по TTL.
-func (p *Presence) forget(ctx context.Context, index string, dead []string) {
+// forgetScript вычищает мёртвые записи процессов с перепроверкой значения.
+// Выборка (SMEMBERS+MGET) и затем безусловные SREM+DEL теряли бы запись,
+// успевшую между ними перепубликоваться (PublishStats): DEL уносил бы и
+// свежую запись живого процесса. Redis исполняет скрипт атомарно — так же,
+// как скрипты партии и сборщика мусора (dropSilentScript, ADR-0082).
+// KEYS[1] — индекс, остальные — записи выборки; ARGV[1..n] — uid'ы для SREM,
+// ARGV[n+1..2n] — наблюдённые значения из MGET ("" — отсутствовавший ключ).
+// Ключ отсутствует — из индекса uid снимается; значение совпало — запись и
+// индекс убираются; значение изменилось — запись перепубликовали, она жива.
+// Отвечает числом убранных записей. Исходник записан одной строкой: разбор
+// команд поддельного сервера теста построчный, и аргументы EVAL остаются
+// разобраны точно (presence_resp_test.go).
+var forgetScript = goredis.NewScript("local n = #KEYS - 1 local removed = 0 " +
+	"for i = 1, n do local cur = redis.call('GET', KEYS[i+1]) " +
+	"if not cur then redis.call('SREM', KEYS[1], ARGV[i]) removed = removed + 1 " +
+	"elseif cur == ARGV[n+i] then redis.call('DEL', KEYS[i+1]) " +
+	"redis.call('SREM', KEYS[1], ARGV[i]) removed = removed + 1 " +
+	"end end return removed")
+
+// forget убирает мёртвые записи из индекса и хранилища, сверяя удаляемое со
+// значением, которое видела выборка: запись, перепубликованная после выборки,
+// остаётся. Отказ уборки не отменяет ответ: выдача уже собрана, а неубранная
+// запись протухнет по TTL.
+func (p *Presence) forget(ctx context.Context, index string, dead, observed []string) {
 	if len(dead) == 0 {
 		return
 	}
 
-	keys := make([]string, len(dead))
-	for i, uid := range dead {
-		keys[i] = p.processKey(uid)
+	keys := make([]string, 0, len(dead)+1)
+	keys = append(keys, index)
+	args := make([]any, 0, 2*len(dead))
+	for _, uid := range dead {
+		keys = append(keys, p.processKey(uid))
+		args = append(args, uid)
 	}
-	pipe := p.client.Pipeline()
-	pipe.SRem(ctx, index, dead)
-	pipe.Del(ctx, keys...)
-	if _, err := pipe.Exec(ctx); err != nil {
+	for _, v := range observed {
+		args = append(args, v)
+	}
+	if _, err := forgetScript.Run(ctx, p.client, keys, args...).Int(); err != nil {
 		p.log.Error("мёртвые записи процессов не вычищены",
 			slog.Int("processes", len(dead)), slog.Any("error", err))
 		return

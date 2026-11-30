@@ -21,6 +21,11 @@ import (
 // не присылает.
 var errBodyTimeout = errors.New("тело запроса не дочитано в отведённый срок")
 
+// errBodyGone — тело оборвал ушедший клиент: соединение закрыто или сброшено,
+// тело не дочитано. Это не отказ сервера, и в журнале ему место на debug, как
+// уходу клиента в WebSocket (peerGone, ws_frame.go).
+var errBodyGone = errors.New("клиент ушёл, не дочитав тело")
+
 // boundBody ставит срок чтения тела запросу с телом ещё до маршрута. Тело,
 // которого обработчик не читает (отказ, ясный до тела, ответ мимо маршрутов,
 // отказ апгрейду до 101), net/http дочитывает сам перед ответом, до 256 КиБ.
@@ -58,8 +63,14 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request) ([]byte, error
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.bodyTimeout))
 	body, err := io.ReadAll(r.Body)
 	var tooLarge *http.MaxBytesError
-	if err != nil && !errors.As(err, &tooLarge) && timedOut(err) {
-		return nil, fmt.Errorf("%w (%s)", errBodyTimeout, s.bodyTimeout)
+	if err != nil && !errors.As(err, &tooLarge) {
+		if timedOut(err) {
+			return nil, fmt.Errorf("%w (%s)", errBodyTimeout, s.bodyTimeout)
+		}
+		if peerGone(err) {
+			// Ушедший клиент — не отказ сервера; отображение — в failRequest.
+			return nil, fmt.Errorf("%w (%v)", errBodyGone, err)
+		}
 	}
 	return body, err
 }

@@ -4,13 +4,16 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -52,6 +55,65 @@ func TestStalledBodyIsCutByReadDeadline(t *testing.T) {
 	assert.Truef(t, resp.Close, "соединение с недочитанным телом закрывается (Connection: close)")
 	_, found := h.logs.find("тело запроса не дочитано в отведённый срок")
 	assert.Truef(t, found, "отказ оставляет запись в журнале, лог: %v", h.logs.all())
+}
+
+// failingBody — тело, чтение которого обрывается заданной ошибкой.
+type failingBody struct{ err error }
+
+func (b failingBody) Read([]byte) (int, error) { return 0, b.err }
+
+// Чтение тела, оборванное ушедшим клиентом, — уход клиента, а не отказ
+// сервера: в журнале debug, а не error (docs/go-skills.md), метрики нет, а
+// ответ остаётся прежним — 500 с пустым телом (провод не меняется).
+func TestBodyReadPeerGoneIsClientDeparture(t *testing.T) {
+	const (
+		departed = "клиент ушёл, не дочитав тело"
+		unserved = "запрос не обслужен"
+	)
+	cases := []struct {
+		name     string
+		err      error
+		departed bool
+	}{
+		{"обрыв посреди объявленного тела", io.ErrUnexpectedEOF, true},
+		{"сброс соединения", &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}, true},
+		{"отказ не от клиента", errors.New("чтение тела отказало"), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Уровень debug: журнал случая обязан увидеть и запись ухода
+			// клиента, которую логгер уровня info отбросил бы.
+			logs := newLogBuffer()
+			h := newFullHarness(t, func(o *tuning) {
+				o.Logger = slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			})
+			r := post(t, publishTarget(chanPrivate), "")
+			r.Body = io.NopCloser(failingBody{err: tc.err})
+			r.ContentLength = -1
+
+			resp := h.do(r)
+
+			assert.Equalf(t, http.StatusInternalServerError, resp.StatusCode,
+				"%s: код ответа прежний — 500", tc.name)
+			assert.Emptyf(t, body(t, resp), "%s: тело ответа 500 остаётся пустым", tc.name)
+			if !tc.departed {
+				rec, found := logs.find(unserved)
+				require.Truef(t, found, "%s: отказ не от клиента обязан остаться в журнале, лог: %v",
+					tc.name, logs.all())
+				assert.Equalf(t, "ERROR", rec["level"],
+					"%s: отказ сервера пишется уровнем error", tc.name)
+				_, found = logs.find(departed)
+				assert.Falsef(t, found, "%s: отказ не от клиента не выдаётся за уход клиента", tc.name)
+				return
+			}
+			assert.Zerof(t, logs.count(unserved),
+				"%s: уход клиента не пишется ошибкой, лог: %v", tc.name, logs.all())
+			rec, found := logs.find(departed)
+			require.Truef(t, found, "%s: уход клиента обязан оставить запись, лог: %v",
+				tc.name, logs.all())
+			assert.Equalf(t, "DEBUG", rec["level"], "%s: уход клиента — уровень debug", tc.name)
+		})
+	}
 }
 
 // 413 за тело сверх max_payload отдаёт одни и те же строки заголовков при

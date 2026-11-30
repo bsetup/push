@@ -358,10 +358,12 @@ workflow), стенда Sentinel и Redis Cluster `make test/redis-ha` (`test/re
 мастер, реплика, три Sentinel и шесть узлов кластера на том же `redis:7`; его же берёт из этого
 файла одноузловой кластер `make test/redis-cluster`), стенда PostgreSQL primary/standby
 `make test/sql-ha` (`test/sql-ha/compose.yaml`: оба сервера — `postgres:16` с тем же digest, что у
-job `backends`; новых образов стенд не заводит) и замера `make bench/linux` — тоже по digest,
-индексом всех платформ: тег плавает, и прогон одного коммита шёл бы на разных сборках СУБД.
-Ссылки — дословно те, что в `ci.yml` и файле стенда
-(`build/package.TestServiceImagesArePinnedByDigest`):
+job `backends`; новых образов стенд не заводит) и `redis:7` замера `make bench/linux`
+(`test/bench/linux.sh`, он же в `test/bench/buslag.sh`) — по digest, индексом всех платформ:
+тег плавает, и прогон одного коммита шёл бы на разных сборках СУБД. Сервер и нагрузка замера —
+в контейнерах на `alpine:3`: тег, а не digest — внутри только статический бинарь
+(`CGO_ENABLED=0`) и оболочка (`sh`, `wget`); переопределяется `BSPUSH_BENCH_IMAGE`. Ссылки —
+дословно те, что в `ci.yml` и файле стенда (`build/package.TestServiceImagesArePinnedByDigest`):
 
 - `redis:7@sha256:44960b3100c48159a66d28c18b0588c193492e25f7551d60e51dd464fc3eca5b`
 - `mysql:8.4@sha256:76f0358884cb92d9a086d24e5671c38048d3fef40f2588703d73eb55392d6b69`

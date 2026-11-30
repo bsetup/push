@@ -127,10 +127,10 @@ func (s *Store) collectIndexes(ctx context.Context, now time.Time, tenant string
 	if !ok {
 		return nil
 	}
-	// Реестр здесь только читается, поэтому страницы не съезжают: живые
-	// индексы из выборки не исчезают, а опустевший ZSET Redis удалит сам — его
-	// запись в реестре доживёт до собственного channel_ttl и уйдёт правилом
-	// выше.
+	// Параллельная публикация меняет ранги реестра и может сдвинуть страницы:
+	// пропущенный индекс подрезается в последующих проходах, а Since
+	// отбрасывает протухшее при чтении. Сам проход записи реестра не удаляет:
+	// у опустевшего ZSET она доживает до channel_ttl и уходит правилом выше.
 	for offset := int64(0); ; offset += gcBatch {
 		more, err := s.trimBatch(ctx, registry, silent, horizon.String(), offset)
 		if err != nil || !more {

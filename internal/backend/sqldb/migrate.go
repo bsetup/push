@@ -120,6 +120,12 @@ func checkVersion(ctx context.Context, db *DB, component string, steps [][]strin
 	if db.d.name == DriverSQLite {
 		return sqlite.CheckVersion(ctx, db.DB, component, steps)
 	}
+	// Сверка — сетевая операция порта, и срок у неё тот же, op_timeout: inspect
+	// открывает базу с context.Background, и без срока ответ, зависший после
+	// удачного Ping, держал бы сверку вечно (у MySQL сокет ограничивает
+	// драйвер, у PostgreSQL — нет).
+	ctx, cancel := db.op(ctx)
+	defer cancel()
 	want := len(steps)
 	v, err := readVersion(ctx, db.DB, db.d, component)
 	switch {

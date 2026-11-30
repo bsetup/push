@@ -13,6 +13,7 @@ import (
 const (
 	msgBodyTooLarge = "тело запроса больше предела"
 	msgBodyTimeout  = "тело запроса не дочитано в отведённый срок"
+	msgBodyGone     = "клиент ушёл, не дочитав тело"
 )
 
 // failRequest отвечает на ошибку, которую вернул обработчик (NFR-12, см.
@@ -39,6 +40,13 @@ func (s *Server) failRequest(w http.ResponseWriter, rq *request, err error) {
 		s.bodyRefused(rq, InputBodyTimeout, msgBodyTimeout, slog.Any("error", err))
 		w.Header().Set(headerConnection, "close")
 		writeText(w, http.StatusRequestTimeout, "")
+	case errors.Is(err, errBodyGone):
+		// Тело оборвал ушедший клиент: это не отказ сервера, и отказом он не
+		// считается (docs/go-skills.md), как уход клиента в WebSocket
+		// (peerGone, ws_frame.go). Метрики нет: уход клиента — не деградация.
+		// Ответ прежний — 500 с пустым телом, провод не меняется.
+		rq.log.Debug(msgBodyGone, slog.Any("error", err))
+		writeCode(w, protocol.Code(http.StatusInternalServerError))
 	default:
 		writeCode(w, failCode(rq.log, err))
 	}

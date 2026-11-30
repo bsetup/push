@@ -27,50 +27,81 @@ type commitProxy struct {
 	lost  chan struct{}
 }
 
-func newCommitProxy(t *testing.T, dsn string) (*commitProxy, string) {
+// proxyServer — каркас прокси до живого PostgreSQL: слушает локальный порт,
+// принимает подключения клиента и соединяет их с исходным сервером, а парой
+// управляет переданный обработчик. Убирает за собой сам: отмена контекста
+// рвёт соединения, чтобы зависший на прокси тест не оставлял горутин.
+type proxyServer struct {
+	upstream string
+	url      string
+	ctx      context.Context //nolint:containedctx // контекст жизни прокси: отмена рвёт соединения теста
+	cancel   context.CancelFunc
+	listener net.Listener
+	wg       sync.WaitGroup
+}
+
+func newProxyServer(t *testing.T, dsn string) *proxyServer {
 	t.Helper()
+
 	u, err := url.Parse(dsn)
 	require.NoErrorf(t, err, "тесту нужен адрес PostgreSQL в форме URL")
 	port := u.Port()
 	if port == "" {
 		port = "5432"
 	}
-	upstream := net.JoinHostPort(u.Hostname(), port)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoErrorf(t, err, "прокси должен принять локальное подключение")
 	u.Host = listener.Addr().String()
 	q := u.Query()
 	q.Set("sslmode", "disable")
 	u.RawQuery = q.Encode()
-	p := &commitProxy{lost: make(chan struct{})}
 	ctx, cancel := context.WithCancel(t.Context())
-	var wg sync.WaitGroup
-	wg.Go(func() {
+	s := &proxyServer{
+		upstream: net.JoinHostPort(u.Hostname(), port),
+		url:      u.String(),
+		ctx:      ctx,
+		cancel:   cancel,
+		listener: listener,
+	}
+	t.Cleanup(func() {
+		cancel()
+		_ = listener.Close()
+		s.wg.Wait()
+	})
+	return s
+}
+
+// serve принимает подключения до отмены контекста; handle ведёт пару
+// соединений и получает closePair для разрыва обеих сторон.
+func (s *proxyServer) serve(handle func(client, server net.Conn, closePair func())) {
+	s.wg.Go(func() {
 		for {
-			client, err := listener.Accept()
+			client, err := s.listener.Accept()
 			if err != nil {
 				return
 			}
-			wg.Go(func() {
+			s.wg.Go(func() {
 				defer func() { _ = client.Close() }()
-				server, err := (&net.Dialer{}).DialContext(ctx, "tcp", upstream)
+				server, err := (&net.Dialer{}).DialContext(s.ctx, "tcp", s.upstream)
 				if err != nil {
 					return
 				}
 				closePair := func() { _ = client.Close(); _ = server.Close() }
-				stop := context.AfterFunc(ctx, closePair)
+				stop := context.AfterFunc(s.ctx, closePair)
 				defer stop()
 				defer closePair()
-				p.forward(client, server, closePair)
+				handle(client, server, closePair)
 			})
 		}
 	})
-	t.Cleanup(func() {
-		cancel()
-		_ = listener.Close()
-		wg.Wait()
-	})
-	return p, u.String()
+}
+
+func newCommitProxy(t *testing.T, dsn string) (*commitProxy, string) {
+	t.Helper()
+	s := newProxyServer(t, dsn)
+	p := &commitProxy{lost: make(chan struct{})}
+	s.serve(func(client, server net.Conn, closePair func()) { p.forward(client, server, closePair) })
+	return p, s.url
 }
 
 func (p *commitProxy) forward(client, server net.Conn, closePair func()) {

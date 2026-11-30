@@ -263,8 +263,8 @@ test/                        харнессы и стенды — не тест�
                                и его клиенты — PHP-форма и pull.js (bitrix/, тег harness)
   nginx/                      nginx из deployment.md §5 и роли bitrix-env перед сервером (run.sh, scenarios.sh)
   compose/                    compose из deployment.md §3: config, up, /healthz, публикация (run.sh)
-.github/workflows/           ci.yml (audit, nginx, compose, deb, image, acceptance, backends), nightly.yml (vuln,
-                             fuzz), release.yml (выпуск по тегу v*)
+.github/workflows/           ci.yml (audit, nginx, compose, redis-ha, sql-ha, backends, deb, image,
+                             acceptance), nightly.yml (vuln, fuzz), release.yml (выпуск по тегу v*)
 Makefile                     цели §2
 go.mod                       module bsetup-push, go 1.27.0, toolchain go1.27.4
 .golangci.yml                конфиг golangci-lint v2 (§1)

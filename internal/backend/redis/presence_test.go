@@ -93,6 +93,51 @@ func TestPresenceRemovesDeadProcessFromIndex(t *testing.T) {
 	assert.Emptyf(t, members, "мёртвая запись обязана исчезнуть и из индекса, а не только из выдачи")
 }
 
+// Свежая запись процесса, опубликованная в окне между выборкой и уборкой,
+// остаётся (FR-40): уборка сверяет удаляемое со значением, которое видела
+// выборка, и безусловные SREM+DEL её больше не уносят. Мёртвая запись того же
+// окна вычищается как обычно. Пауза processPause делает окно детерминированным:
+// перепубликация в ней идёт в той же горутине, до уборки.
+func TestPresenceKeepsProcessRepublishedAfterScan(t *testing.T) {
+	clock := &testClock{at: time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)}
+	p, prefix := newTestPresence(t, PresenceOptions{
+		OnlineTTL:   120 * time.Second,
+		OnlineDelta: 10 * time.Second,
+		Now:         clock.now,
+	})
+	const fresh, gone = "host-1-84213-9f2c7a1b", "host-2-99999-0d0e0f0a"
+	require.NoErrorf(t, p.PublishStats(t.Context(), push.ProcessStats{UID: fresh, Channels: 1}),
+		"публикация записи процесса обязана пройти")
+	require.NoErrorf(t, p.PublishStats(t.Context(), push.ProcessStats{UID: gone, Channels: 1}),
+		"публикация записи второго процесса обязана пройти")
+	clock.advance(131 * time.Second)
+
+	p.processPause = func(dead []string) {
+		require.ElementsMatchf(t, dead, []string{fresh, gone},
+			"в окне уборки обе записи классифицированы мёртвыми")
+		require.NoErrorf(t, p.PublishStats(t.Context(), push.ProcessStats{UID: fresh, Channels: 42}),
+			"перепубликация записи в окне уборки обязана пройти")
+	}
+	// Первый ответ — снимок до перепубликации: он может быть пустым, и это
+	// отставание снимка, а не потеря записи; проверяется второй ответ.
+	_, err := p.Processes(t.Context())
+	require.NoErrorf(t, err, "чтение списка процессов в окне уборки обязано пройти")
+	p.processPause = nil
+
+	got, err := p.Processes(t.Context())
+	require.NoErrorf(t, err, "второе чтение списка процессов обязано пройти")
+	require.Lenf(t, got, 1, "перепубликованная запись жива, мёртвая — вычищена")
+	assert.Equalf(t, fresh, got[0].UID, "в выдаче — перепубликованная запись")
+	assert.Equalf(t, 42, got[0].Channels, "запись свежая, а не протухший снимок")
+
+	members, err := rawClient(t).SMembers(t.Context(), processIndexKey(prefix)).Result()
+	require.NoErrorf(t, err, "чтение индекса процессов обязано пройти")
+	assert.Equalf(t, []string{fresh}, members, "мёртвая запись ушла из индекса, свежая осталась")
+	exists, err := rawClient(t).Exists(t.Context(), p.processKey(gone)).Result()
+	require.NoErrorf(t, err, "проверка записи мёртвого процесса обязана пройти")
+	assert.Zerof(t, exists, "мёртвая запись вычищена и из хранилища")
+}
+
 // Неразбираемый адрес даёт отказ при создании драйвера.
 func TestPresenceRejectsMalformedDSN(t *testing.T) {
 	_, err := NewPresence(PresenceOptions{DSN: "не адрес вовсе"})

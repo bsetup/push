@@ -153,3 +153,6 @@ add('X97-refusal-path-with-userinfo', [[X+'prefix.go', '\tpath := withoutUserinf
 add('X98-userinfo-searched-past-authority', [[X+'target.go', '\t\tauthority, tail = rest[:slash], rest[slash:]\n', '']])
 # Период ping — меньшее из defaultPingInterval и online_ttl (ADR-0079).
 add('X99-ping-ignores-online-ttl', [[X+'transport.go', 'min(defaultPingInterval, o.OnlineTTL)', 'defaultPingInterval']])
+# Чтение тела, оборванное ушедшим клиентом, остаётся отказом сервера: запись
+# error «запрос не обслужен» вместо debug.
+add('X100-body-gone-is-failure', [[X+'body.go', '\t\tif peerGone(err) {\n', '\t\tif false {\n']])

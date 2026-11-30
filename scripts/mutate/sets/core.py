@@ -445,9 +445,12 @@ add('D63-commit-pings', 'backend/redis', [[D+'store_commit.go', '\ts.note(tenant
 add('D64-horizon-not-extended', 'backend/redis', [[D+'store_tenants.go', 'if last, ok := s.written[tenant]; !ok || now.After(last) {', 'if _, ok := s.written[tenant]; !ok {']], run='HistoryExpires')
 add('D65-call-token-not-new', 'backend/redis', [[D+'store_commit.go', 'if _, err := rand.Read(b); err != nil {', 'if _, err := rand.Read(b[:0]); err != nil {']], run='CallKeyIsAlwaysNew')
 add('D66-gc-order-unsorted', 'backend/redis', [[D+'store_tenants.go', '\tslices.Sort(out)\n', '\tslices.Reverse(out)\n']], run='Sorted')
+# Вычистка мёртвых записей процессов (FR-40): безусловные SREM+DEL сносили бы
+# запись, переизданную между выборкой и уборкой; скрипт сверяет значение.
+add('D67-process-cleanup-unconditional', 'backend/redis', [[D+'presence_processes.go', '\tkeys := make([]string, 0, len(dead)+1)\n\tkeys = append(keys, index)\n\targs := make([]any, 0, 2*len(dead))\n\tfor _, uid := range dead {\n\t\tkeys = append(keys, p.processKey(uid))\n\t\targs = append(args, uid)\n\t}\n\tfor _, v := range observed {\n\t\targs = append(args, v)\n\t}\n\tif _, err := forgetScript.Run(ctx, p.client, keys, args...).Int(); err != nil {', '\tkeys := make([]string, len(dead))\n\tfor i, uid := range dead {\n\t\tkeys[i] = p.processKey(uid)\n\t}\n\tpipe := p.client.Pipeline()\n\tpipe.SRem(ctx, index, dead)\n\tpipe.Del(ctx, keys...)\n\tif _, err := pipe.Exec(ctx); err != nil {']], run='TestProcessCleanupIsOneConditionalScript')
 
-# Партия SQL (ADR-0084). Q01, Q02, Q03, Q05 требуют GOFLAGS=-tags=backends
-# и живых СУБД (TEST_POSTGRES_DSN, TEST_MYSQL_DSN); Q04 и Q06 — без сервисов.
+# Партия SQL (ADR-0084). Q01, Q02, Q03, Q05 и Q08 требуют GOFLAGS=-tags=backends
+# и живых СУБД (Q08 — только TEST_POSTGRES_DSN); Q04, Q06 и Q07 — без сервисов.
 Q = 'internal/backend/sqldb/'
 add('Q01-commit-conflict-as-uncertain', 'backend/sqldb', [[Q+'commit.go', 'if transactionConflict(s.d.name, err) {', 'if false {']], run='TestCommitRetriesDefiniteRollbackAtCommit')
 add('Q02-transaction-not-retried', 'backend/sqldb', [[Q+'commit.go', 'const maxAttempts = 3', 'const maxAttempts = 1']], run='TestCommitRetriesDefiniteRollbackAtCommit')
@@ -456,3 +459,11 @@ add('Q04-3101-not-conflict', 'backend/sqldb', [[Q+'commit_retry.go', 'my.Number 
 begin_op = 'ctx, cancel, err := s.begin(ctx)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tdefer cancel()'
 add('Q05-op-deadline-per-attempt', 'backend/sqldb', [[Q+'commit.go', '\t'+begin_op+'\n', ''], [Q+'commit.go', 'for attempt := 1; ; {', 'for attempt := 1; ; {\n\t\t'+begin_op]], run='TestCommitRetryUsesSingleOperationDeadline')
 add('Q06-keyvalue-url-as-dsn-url', 'backend/sqldb', [[Q+'dsn.go', 'if scheme == "" {', 'if !strings.Contains(dsn, "://") {']], run='TestPostgresKeyValueWithURLValueReachesDriver')
+# Вычистка мёртвых записей (FR-40): удаление только по uid сносило бы запись,
+# переизданную между выборкой и уборкой; условие at <= ? её бережёт.
+add('Q07-process-cleanup-unconditional', 'backend/sqldb', [[Q+'processes.go', '\tdeadline := p.now().Add(-p.ttl).UnixNano()\n\targs := make([]any, len(dead)+1)\n\targs[0] = deadline\n\tfor i, uid := range dead {\n\t\targs[i+1] = uid\n\t}\n\tstmt := `DELETE FROM presence_processes WHERE at <= ? AND uid IN (?` + // склеиваются только placeholders\n\t\tstrings.Repeat(", ?", len(dead)-1) + `)`', '\targs := make([]any, len(dead))\n\tfor i, uid := range dead {\n\t\targs[i] = uid\n\t}\n\tstmt := `DELETE FROM presence_processes WHERE uid IN (?` + // склеиваются только placeholders\n\t\tstrings.Repeat(", ?", len(dead)-1) + `)`']], run='TestProcessCleanupKeepsRecordRepublishedAfterScan')
+
+# Сверка версии схемы на чтение — операция порта со сроком op_timeout: без
+# срока PostgreSQL, замолчавший на запросе версии после удачного Ping, держал
+# бы inspect (context.Background) вечно.
+add('Q08-checkversion-no-deadline', 'backend/sqldb', [[Q+'migrate.go', '\tctx, cancel := db.op(ctx)\n\tdefer cancel()\n\twant := len(steps)', '\twant := len(steps)']], run='TestReadOnlySchemaCheckBoundedByOpTimeout')

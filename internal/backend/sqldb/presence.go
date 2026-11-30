@@ -74,6 +74,9 @@ type Presence struct {
 	sweptAt time.Time
 
 	gate gate
+	// processPause — шов теста: зовётся в Processes между классификацией
+	// мёртвых записей и их удалением, с идентификаторами выборки.
+	processPause func(dead []string)
 }
 
 // NewPresence открывает подключение и готовит его к работе: схема приводится к

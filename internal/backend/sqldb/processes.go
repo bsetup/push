@@ -85,6 +85,9 @@ func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
 	// Подключение на чтение мёртвых не вычищает: inspect ничего не меняет
 	// (ADR-0041), а запись мёртвой останется до уборки работающим процессом.
 	if !p.db.pool.ReadOnly {
+		if p.processPause != nil && len(dead) > 0 {
+			p.processPause(dead)
+		}
 		p.forget(ctx, dead)
 	}
 
@@ -110,16 +113,24 @@ func (p *Presence) RemoveStats(ctx context.Context, uid string) error {
 
 // forget убирает мёртвые записи процессов. Отказ уборки не отменяет ответ:
 // выдача уже собрана, а неубранная запись мёртвой и останется.
+//
+// Порог протухания пересчитывается на момент удаления, а не выборки: запись,
+// переизданная между чтением и уборкой, снова свежая, и сносить её по одному
+// uid нельзя (FR-40). Плата за условие — битая, но свежая запись не вычищается
+// сразу: её заменит следующая публикация, а без неё колонка at однажды
+// перейдёт порог, и уборка заберёт запись по возрасту.
 func (p *Presence) forget(ctx context.Context, dead []string) {
 	if len(dead) == 0 {
 		return
 	}
 
-	args := make([]any, len(dead))
+	deadline := p.now().Add(-p.ttl).UnixNano()
+	args := make([]any, len(dead)+1)
+	args[0] = deadline
 	for i, uid := range dead {
-		args[i] = uid
+		args[i+1] = uid
 	}
-	stmt := `DELETE FROM presence_processes WHERE uid IN (?` + // склеиваются только placeholders
+	stmt := `DELETE FROM presence_processes WHERE at <= ? AND uid IN (?` + // склеиваются только placeholders
 		strings.Repeat(", ?", len(dead)-1) + `)`
 	if _, err := p.db.ExecContext(ctx, p.d.bind(stmt), args...); err != nil {
 		p.log.Error("мёртвые записи процессов не вычищены",
