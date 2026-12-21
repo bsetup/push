@@ -25,7 +25,7 @@ var unitSandbox = map[string]string{
 	"ProtectHome":    "yes",
 	"PrivateTmp":     "yes",
 	"PrivateDevices": "yes",
-	"UMask":          "0027", // база и журналы — 0640, как в таблице docs/deployment.md §2.1
+	"UMask":          "0027", // база и журналы — 0640 (docs/deployment/debian.md)
 	// Ядро и чужие процессы не видны и не трогаются. ProcSubset=pid не задан:
 	// коллектор процесса Prometheus читает /proc/stat (время загрузки для
 	// process_start_time_seconds), и /metrics отвечал бы 500.
@@ -65,9 +65,7 @@ func TestUnitSandboxesTheService(t *testing.T) {
 		"ProcSubset=pid прячет /proc/stat, и коллектор процесса ломает /metrics")
 }
 
-// Каждый ключ юнита держит смысловой тест, а не только цитата в
-// docs/deployment.md: цитату правят вместе с юнитом, и подмена проходит
-// незамеченной. Ключ вне этого списка — решение без теста.
+// Каждый ключ юнита держит смысловой тест. Ключ вне списка — решение без теста.
 func TestUnitHasNoKeyWithoutATest(t *testing.T) {
 	tested := map[string]map[string]bool{
 		"Unit": {
@@ -100,7 +98,7 @@ func TestUnitHasNoKeyWithoutATest(t *testing.T) {
 }
 
 // privilegedPortsDropIn — первая строка блока дроп-ина CAP_NET_BIND_SERVICE в
-// docs/deployment.md §2.3: по ней блок находят этот тест и
+// docs/deployment/systemd.md: по ней блок находят этот тест и
 // test/acceptance/deb-lifecycle.sh, который его исполняет.
 const privilegedPortsDropIn = "# /etc/systemd/system/bsetup-pushd.service.d/privileged-ports.conf"
 
@@ -110,13 +108,14 @@ const privilegedPortsDropIn = "# /etc/systemd/system/bsetup-pushd.service.d/priv
 // CAP_NET_BIND_SERVICE: его копируют на машину как есть, и лишнее право ушло бы
 // туда же.
 func TestPrivilegedPortsDropInGrantsOnlyBindService(t *testing.T) {
+	const name = "deployment/systemd.md"
 	var block string
-	for _, b := range fencedBlocks(deploymentDoc(t)) {
+	for _, b := range fencedBlocks(readDoc(t, name)) {
 		if strings.HasPrefix(b, privilegedPortsDropIn+"\n") {
 			block = b
 		}
 	}
-	require.NotEmptyf(t, block, "в docs/deployment.md §2.3 нет блока дроп-ина «%s»", privilegedPortsDropIn)
+	require.NotEmptyf(t, block, "в %s нет блока дроп-ина «%s»", name, privilegedPortsDropIn)
 
 	assert.Equalf(t,
 		unit{"Service": {"AmbientCapabilities": {"CAP_NET_BIND_SERVICE"}, "CapabilityBoundingSet": {"CAP_NET_BIND_SERVICE"}}},

@@ -16,7 +16,7 @@ type loggerKey struct{}
 // идентификатор не повторяется в каждом вызове записи (NFR-15).
 //
 // Функция живёт в транспорте, а не в DI-корне: единственный её производитель —
-// middleware на входе в обработчик (docs/development.md §4), а internal/app
+// middleware на входе в обработчик (docs/development/style.md §4), а internal/app
 // импортирует этот пакет ради роутера, и обратный импорт был бы циклом.
 func withRequestID(ctx context.Context, logger *slog.Logger, id string) context.Context {
 	return context.WithValue(ctx, loggerKey{}, logger.With(slog.String("request_id", id)))

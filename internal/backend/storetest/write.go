@@ -63,7 +63,7 @@ func testCommitClampsExpiry(t *testing.T, newStore Factory) {
 }
 
 // Публикация без получателей — тихий выход оригинала: ни тела, ни ссылок, но
-// и не ошибка (docs/compatibility.md §1.4).
+// и не ошибка (docs/compatibility/routes.md §1.4).
 func testCommitWithoutReceivers(t *testing.T, newStore Factory) {
 	clk := newClock()
 	st := newStore(t, clk.options())

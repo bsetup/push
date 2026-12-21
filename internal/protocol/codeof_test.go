@@ -14,7 +14,7 @@ import (
 )
 
 // Sentinel-ошибки channel и tenant отображаются в свои коды таблицей
-// errorCodes (docs/development.md §4), и обёртка %w код не теряет.
+// errorCodes (docs/development/style.md §4), и обёртка %w код не теряет.
 func TestCodeOfClosesSentinelErrorsOnNumericCodes(t *testing.T) {
 	tests := []struct {
 		name string

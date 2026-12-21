@@ -16,7 +16,7 @@ import (
 const defaultPongRenewal = 30 * time.Second
 
 // ping ведёт heartbeat соединения: ping раз в pingInterval, а отсутствие pong к
-// моменту следующего ping рвёт соединение (FR-16, docs/compatibility.md §8.1).
+// моменту следующего ping рвёт соединение (FR-16, docs/compatibility/websocket.md §8.1).
 //
 // Ожидание pong встроено в сам вызов: библиотека шлёт ping и ждёт парный pong
 // до истечения контекста, поэтому срок ожидания равен периоду, и окно
@@ -97,7 +97,7 @@ func (w *wsSession) touch(ctx context.Context) {
 	w.renewedAt = now
 	if err := w.srv.core.Touch(ctx, w.conn); err != nil {
 		// Недоступный Presence делает channelStats неточным, но доставку не
-		// затрагивает (docs/architecture.md §9). Молчать нельзя (NFR-13), но
+		// затрагивает (docs/architecture/failures.md §9). Молчать нельзя (NFR-13), но
 		// и писать на каждый pong каждого соединения незачем: журнал получает
 		// одну запись на окно, метрика отказов драйвера — каждый отказ.
 		w.srv.repeats.Log(ctx, w.rq.log, slog.LevelError, "presence-pong/"+w.conn.Tenant(),

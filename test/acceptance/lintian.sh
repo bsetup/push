@@ -4,8 +4,8 @@
 #   test/acceptance/lintian.sh dist/bsetup-pushd_<версия>_<арх>.deb ...
 #
 # Отказ — любое замечание уровня error или warning сверх подавленных файлом
-# /usr/share/lintian/overrides/bsetup-pushd самого пакета (docs/deployment.md
-# §4.2). lintian ставится в образ из сети при его сборке; прогон — во
+# /usr/share/lintian/overrides/bsetup-pushd самого пакета
+# (docs/development/release.md). lintian ставится в образ из сети при его сборке; прогон — во
 # временном контейнере ${BSPUSH_CI_PREFIX:-bspush-ci}-lintian без сети и не от
 # root, пакеты приезжают архивом через stdin (монтирование каталога вне
 # расшаренных в Docker на macOS приезжает пустым).

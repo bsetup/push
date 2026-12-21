@@ -3,8 +3,8 @@
 // [tenants] include; поверх них — переопределения из переменных окружения,
 // затем валидация.
 //
-// Схема ключей, умолчания и правила валидации задокументированы в
-// docs/configuration.md — этот пакет обязан ей соответствовать дословно.
+// Схема ключей и умолчания задокументированы в docs/configuration/params/,
+// правила валидации — в docs/configuration/validation.md.
 package config
 
 import (
@@ -34,7 +34,7 @@ func (d Duration) MarshalText() ([]byte, error) { return []byte(d.String()), nil
 
 type Config struct {
 	// Include — шаблоны фрагментов основного файла: их читает и сливает с
-	// основным LoadFS (docs/configuration.md, «Файлы конфигурации»).
+	// основным LoadFS (docs/configuration/README.md, «Файлы конфигурации»).
 	Include       []string      `toml:"include"`
 	Server        Server        `toml:"server"`
 	Listeners     []Listener    `toml:"listener"`

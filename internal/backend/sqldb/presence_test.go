@@ -17,7 +17,7 @@ import (
 // Драйвер проходит общий контрактный набор порта Presence (NFR-10) на диалекте
 // SQLite. Живой сервис не нужен, поэтому тест идёт в обычном make test:
 // presence.driver = "sql" с путём к файлу — рабочая конфигурация
-// (docs/configuration.md §5).
+// (docs/configuration/params/backends.md).
 func TestPresenceSatisfiesPortContractOnSQLite(t *testing.T) {
 	presencetest.Run(t, func(t *testing.T, o presencetest.Options) push.Presence {
 		return newTestPresence(t, filepath.Join(t.TempDir(), "presence.db"), o)

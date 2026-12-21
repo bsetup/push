@@ -18,8 +18,13 @@ var (
 	publishLocationRe = regexp.MustCompile(`\b(pub|rest)\b`)
 )
 
-// scenarioNginxViolations — нарушения правил §5 в блоках nginx раздела 12 и
-// число проксирующих location. Правила те же, что проверяет
+const (
+	multitenancyDoc = "deployment/multitenancy.md"
+	clusterDoc      = "deployment/cluster.md"
+)
+
+// scenarioNginxViolations — нарушения в образцах nginx и число проксирующих
+// location. Правила те же, что проверяет
 // TestDeploymentNginxBlocksKeepTheTrustBoundary. Для префиксного location
 // сверх того хвост пути proxy_pass совпадает с путём location: nginx подменяет
 // совпавшую часть пути этим URI, и опечатка в нём (subws вместо sub) отправила
@@ -68,31 +73,75 @@ func scenarioNginxViolations(t *testing.T, blocks map[string]string) (violations
 	return violations, proxied
 }
 
-// Блоки nginx раздела 12 — образцы сценариев; конфиг раздела 5 проверяет Docker
-// (make test/nginx), эти — быстрая сверка без контейнера.
+// Образцы для нескольких порталов и кластера сверяются без контейнера.
 func TestDeploymentScenarioNginxBlocksKeepTheTrustBoundary(t *testing.T) {
-	blocks := nginxBlocksBetween(t, "## 12. Сценарии эксплуатации", "")
-	require.GreaterOrEqualf(t, len(blocks), 3, "блоков nginx в §12 найдено %d", len(blocks))
+	blocks := nginxBlocksFromDoc(t, multitenancyDoc)
+	require.Lenf(t, blocks, 2, "блоки nginx в %s", multitenancyDoc)
+	cluster := nginxBlocksFromDoc(t, clusterDoc)
+	require.Lenf(t, cluster, 1, "блоки nginx в %s", clusterDoc)
+	for head, block := range cluster {
+		require.NotContainsf(t, blocks, head, "%s и %s повторяют маркер %q", multitenancyDoc, clusterDoc, head)
+		blocks[head] = block
+	}
 
 	violations, proxied := scenarioNginxViolations(t, blocks)
 
-	assert.Emptyf(t, violations, "блоки nginx раздела 12 нарушают правила раздела 5")
+	assert.Emptyf(t, violations, "блоки nginx в %s и %s нарушают правила %s", multitenancyDoc, clusterDoc, nginxDoc)
 	assert.GreaterOrEqualf(t, proxied, 5, "проксирующих location найдено %d — разбор блоков сломался", proxied)
+}
+
+func TestClusterNginxRoutesPublishAndRESTToOneUpstream(t *testing.T) {
+	const marker = "map $http_upgrade $connection_upgrade {"
+	blocks := nginxBlocksFromDoc(t, clusterDoc)
+	require.Containsf(t, blocks, marker, "в %s нет облачного блока nginx", clusterDoc)
+	locations := locationRe.FindAllStringSubmatch(blocks[marker], -1)
+
+	for _, path := range []string{"/pub/", "/rest/", "/portal-a/pub/", "/portal-a/rest/"} {
+		t.Run(path, func(t *testing.T) {
+			// В этом образце регулярные location проверяются по порядку,
+			// а непринятый путь попадает в префиксный location /.
+			var upstream string
+			for _, loc := range locations {
+				where := strings.TrimSpace(loc[1])
+				fields := strings.Fields(where)
+				switch {
+				case len(fields) == 2 && fields[0] == "~":
+					pattern, err := regexp.Compile(fields[1])
+					require.NoErrorf(t, err, "недопустимое регулярное выражение location %s", where)
+					if !pattern.MatchString(path) {
+						continue
+					}
+				case where == "/":
+					// nginx использует префикс только без совпадения регулярного location.
+				default:
+					t.Fatalf("проверка не поддерживает location %s в %s", where, clusterDoc)
+				}
+				target := proxyTargetRe.FindStringSubmatch(loc[2])
+				require.NotNilf(t, target, "location %s не проксирует %s", where, path)
+				upstream = target[1]
+				if where != "/" {
+					break
+				}
+			}
+			assert.Equalf(t, "bsetup_push_pub", upstream, "запрос %s не должен балансироваться по подписчикам", path)
+		})
+	}
 }
 
 // Проверка ловит ошибку копирования: location подписки, отправленный на
 // маршрут subws вместо sub.
 func TestScenarioNginxRulesCatchWrongProxyPassTail(t *testing.T) {
-	blocks := nginxBlocksBetween(t, "## 12. Сценарии эксплуатации", "")
+	blocks := nginxBlocksFromDoc(t, multitenancyDoc)
 	const good = "proxy_pass http://127.0.0.1:880/portal-a/bitrix/sub/;"
 	var mutated bool
 	for head, block := range blocks {
 		if strings.Contains(block, good) {
 			blocks[head] = strings.Replace(block, good, "proxy_pass http://127.0.0.1:880/portal-a/bitrix/subws/;", 1)
 			mutated = true
+			break
 		}
 	}
-	require.Truef(t, mutated, "в §12 нет location подписки с %q — нечего портить", good)
+	require.Truef(t, mutated, "в %s нет location подписки с %q — нечего портить", multitenancyDoc, good)
 
 	violations, _ := scenarioNginxViolations(t, blocks)
 

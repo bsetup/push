@@ -18,8 +18,8 @@ import (
 // арендаторов tenants.include и файлов ключей key_file Parse не читает и
 // такую конфигурацию отвергает: их читает LoadFS.
 //
-// Порядок наложения слоёв (docs/configuration.md, «Файлы конфигурации»,
-// «Порядок слоёв»): умолчания схемы →
+// Порядок наложения слоёв (docs/configuration/README.md, «Приоритет
+// источников конфигурации»): умолчания схемы →
 // умолчания пресета режима (драйверы server.mode, пути server.cloud_mode) →
 // значения файла → переменные окружения; у LoadFS за окружением идёт ещё
 // слой файлов секретов key_file и publish_secret_file, который Parse
@@ -117,7 +117,7 @@ func (u *unassembled) Unwrap() error { return u.err }
 
 // applyModePreset подставляет драйверы по режиму только тем трём ключам,
 // которые не заданы ни в файле, ни в окружении. Точечно заданный драйвер
-// всегда сильнее пресета (docs/configuration.md §7).
+// всегда сильнее пресета (docs/configuration/README.md, «Приоритет источников конфигурации»).
 func applyModePreset(cfg *Config, md toml.MetaData, getenv func(string) (string, bool)) {
 	preset, ok := modePresets[cfg.Server.Mode]
 	if !ok {

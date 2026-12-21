@@ -21,7 +21,7 @@ const (
 
 // legacyTagDigits — длина поля tag: последние цифры unix-времени в
 // миллисекундах на момент отдачи. Поле декоративное и ничего не
-// идентифицирует (docs/compatibility.md §6.1).
+// идентифицирует (docs/compatibility/formats.md §6.1).
 const legacyTagDigits = 3
 
 // LegacyMessage — сообщение на входе кодировщика. Остальные поля шаблона
@@ -79,7 +79,7 @@ func (e LegacyEncoder) EncodeBytes(msgs ...LegacyMessage) []byte {
 	return out
 }
 
-// Части шаблона кадра (docs/compatibility.md §6.1) в порядке записи; по ним же
+// Части шаблона кадра (docs/compatibility/formats.md §6.1) в порядке записи; по ним же
 // legacySize считает размер кадра.
 const (
 	legacyID      = `{"id":`
@@ -129,7 +129,7 @@ func (e LegacyEncoder) appendFrame(dst []byte, m LegacyMessage, escapes bool) []
 // сообщение; на байты кадра не влияет. Иное тело недоверенному источнику
 // отвергается: оно дописывало бы кадру свои поля (ADR-0057). Доверенному оно
 // стоит предупреждения в журнале (FR-23): браузерный клиент такое тело молча
-// пропускает (docs/compatibility.md §6.3).
+// пропускает (docs/compatibility/formats.md §6.3).
 func ValidLegacyBody(body []byte) bool { return json.Valid(body) }
 
 func (e LegacyEncoder) now() time.Time {
@@ -159,7 +159,7 @@ func appendLegacyTag(dst []byte, at time.Time) []byte {
 // Разбор строг к обрамлению: мусор между кадрами означает повреждённый поток.
 // В кадре собственного кодировщика маркеров внутри тела нет. LegacyEnd внутри
 // тела чужого кадра (у оригинала тело не экранируется) ломает разбор так же,
-// как на браузерном клиенте (docs/compatibility.md §6.3).
+// как на браузерном клиенте (docs/compatibility/formats.md §6.3).
 func DecodeLegacy(stream string) ([]LegacyFrame, error) {
 	var frames []LegacyFrame
 	for rest := stream; rest != ""; {

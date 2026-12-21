@@ -10,7 +10,7 @@ const (
 // (ADR-0034). До тега 1.0.0 шаг один: версия 1 — схема на теге.
 var storeSteps = [][]string{storeSchema}
 
-// storeSchema — схема порта Store. Раскладка своя (docs/architecture.md §2.2,
+// storeSchema — схема порта Store. Раскладка своя (docs/architecture/README.md §2.2,
 // ADR-0001): совместимости с хранилищем оригинала нет.
 //
 // Три таблицы отвечают трём сущностям оригинала: counters — атомарной выдаче

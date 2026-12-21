@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run.sh — compose из docs/deployment.md §3 работает.
+# run.sh — Compose из docs/deployment/docker.md.
 #
 #   test/compose/run.sh              # make test/compose
 #
@@ -21,10 +21,13 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
+source "$root/test/compose/blocks.sh"
+doc="$root/docs/deployment/docker.md"
 project=${BSPUSH_COMPOSE_PROJECT:-bspush-compose}
 image="bsetup-pushd:$project"
+BSPUSH_TENANT_DEFAULT_KEY=$(openssl rand -hex 32)
+export BSPUSH_TENANT_DEFAULT_KEY
 work=$(mktemp -d)
-export BSPUSH_TENANT_DEFAULT_KEY="compose-probe-key"
 active=""
 
 cleanup() {
@@ -42,16 +45,6 @@ fail() {
   exit 1
 }
 
-# block <первая строка> — содержимое блока ```yaml раздела 3 документа.
-block() {
-  awk -v head="$1" '
-    /^```yaml$/ { inside = 1; first = 1; buf = ""; next }
-    inside && /^```$/ { if (hit) { printf "%s", buf; found = 1 } inside = 0; hit = 0; next }
-    inside { if (first) { hit = ($0 == head); first = 0 } buf = buf $0 "\n" }
-    END { exit found ? 0 : 1 }
-  ' "$root/docs/deployment.md" || fail "в docs/deployment.md §3 нет блока «$1»"
-}
-
 for port in 8080 9010 9090; do
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
     fail "порт $port уже занят — файлы compose публикуют его"
@@ -64,7 +57,7 @@ sign() { printf '%s' "$1" | openssl dgst -sha1 -hmac "$BSPUSH_TENANT_DEFAULT_KEY
 scenario() {
   local name=$1 head=$2 priv=$3 compose
   compose=(docker compose -p "$project-$name" -f "$work/compose.yaml" --project-directory "$root")
-  block "$head" | sed "s|^    image: bsetup-pushd:local$|    image: $image|" >"$work/compose.yaml"
+  doc_block "$doc" yaml "$head" | sed "s|^    image: bsetup-pushd:local$|    image: $image|" >"$work/compose.yaml"
   grep -q "^    image: $image$" "$work/compose.yaml" || fail "[$name] в файле нет image: bsetup-pushd:local — подменять нечего"
 
   "${compose[@]}" config --quiet || fail "[$name] docker compose config отверг файл"
@@ -120,4 +113,4 @@ scenario() {
 
 scenario standalone '# compose.yaml: standalone — один контейнер, история в томе' aa000000000000000000000000000033
 scenario redis '# compose.yaml: связка с Redis — шина, присутствие и история в Redis' bb000000000000000000000000000034
-echo "compose: оба файла §3 поднимаются, отвечают /healthz и доставляют публикацию"
+echo "compose: оба одиночных сценария поднимаются, отвечают /healthz и доставляют публикацию"

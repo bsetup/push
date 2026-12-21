@@ -86,7 +86,7 @@ func TestEncodeFrameKeepsCreatedAsFixed32(t *testing.T) {
 }
 
 // Идентификатор сообщения уходит сырыми 13 байтами, а не 26-символьной hex-
-// строкой (docs/compatibility.md §7.1).
+// строкой (docs/compatibility/formats.md §7.1).
 func TestEncodeFrameCarriesMessageIDAsThirteenRawBytes(t *testing.T) {
 	id, err := ParseMessageID(labMID)
 	require.NoError(t, err)
@@ -116,7 +116,7 @@ func TestFrameRoundTrip(t *testing.T) {
 	msg := got.GetResponses()[0].GetOutgoingMessages().GetMessages()[0]
 	assert.Equalf(t, uint32(labMIDCreated), msg.GetCreated(), "created обязано пережить круговой обход")
 	assert.Equalf(t, pb.SenderType_BACKEND, msg.GetSender().GetType(),
-		"доверенный источник помечается BACKEND (docs/compatibility.md §4.3)")
+		"доверенный источник помечается BACKEND (docs/compatibility/requests.md §4.3)")
 
 	id, err := MessageIDFromBytes(msg.GetId())
 	require.NoErrorf(t, err, "13 байт из кадра обязаны читаться как идентификатор сообщения")
@@ -124,7 +124,7 @@ func TestFrameRoundTrip(t *testing.T) {
 }
 
 // Тело, которое не разбирается как RequestBatch, — это код 4013, а не паника и
-// не молчаливо пустой батч (docs/compatibility.md §5.2).
+// не молчаливо пустой батч (docs/compatibility/errors.md §5.2).
 func TestDecodeFrameRejectsGarbage(t *testing.T) {
 	tests := []struct {
 		name string
@@ -172,7 +172,7 @@ func TestDecodeFrameOfEmptyRequestsStaysProportionalToFrame(t *testing.T) {
 
 // Golden-файл здесь — вход, а не ожидаемый выход: зафиксированные байты
 // разбираются protowire, и тест проверяет номер и wire type каждого поля
-// кадра (docs/development.md §6). С выходом proto.Marshal его не сравнивают:
+// кадра (docs/development/testing.md §6). С выходом proto.Marshal его не сравнивают:
 // библиотека протобуфа не обещает побайтовой стабильности сериализации, и
 // такой тест падал бы при обновлении зависимости, ничего не говоря о
 // совместимости.

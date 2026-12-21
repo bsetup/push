@@ -106,7 +106,7 @@ func testTouchRenews(t *testing.T, newPresence Factory) {
 }
 
 // Ответ идёт по каждому запрошенному каналу и в порядке запроса: команда
-// channelStats возвращает статусы позиция в позицию (docs/compatibility.md §7.2).
+// channelStats возвращает статусы позиция в позицию (docs/compatibility/formats.md §7.2).
 func testOnlineKeepsOrder(t *testing.T, newPresence Factory) {
 	p := newPresence(t, newClock().options())
 

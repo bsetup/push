@@ -131,7 +131,7 @@ config_rejected() {
   systemd-run --pipe --wait --quiet --collect -p User=bsetup-pushd \
     -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 Дроп-ины юнита (Environment=, User=, свой EnvironmentFile=) и LoadCredential=
-проверка не видит (docs/deployment.md §4.2).
+проверка не видит (docs/deployment/upgrade.md).
 EOF
 }
 
@@ -147,7 +147,7 @@ restart_failed() {
 Исправьте причину и завершите настройку пакета — dpkg --configure -a: она
 запустит сервис. Если новая версия успела мигрировать схему базы SQLite, рядом с базой лежит
 копия до миграции (/var/lib/bsetup-pushd/*.bak): откат на прежнюю версию по
-ней — docs/deployment.md §9.
+ней — docs/deployment/upgrade.md.
 EOF
 }
 
@@ -345,7 +345,7 @@ EOF
       if [ -d /run/systemd/system ] && systemctl --quiet is-active bsetup-pushd.service; then
         cat <<'EOF'
 bsetup-pushd установлен и запущен: подписка — 127.0.0.1:8010, публикация —
-127.0.0.1:9010; nginx перед ними — docs/deployment.md §5.
+127.0.0.1:9010; nginx перед ними — docs/deployment/nginx.md.
 EOF
       else
         not_started установлен

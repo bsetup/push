@@ -45,7 +45,7 @@ func TestLongPollAcceptsChannelListAtLimit(t *testing.T) {
 
 // WebSocket: апгрейд состоялся, отказ приходит кадром закрытия 4018 — тем же
 // путём, что 4010 и 4011: проверки подписки идут уже на установленном
-// соединении, как addToAdapter оригинала (docs/compatibility.md §8.1).
+// соединении, как addToAdapter оригинала (docs/compatibility/websocket.md §8.1).
 func TestWebSocketClosesChannelListBeyondLimitAfterUpgrade(t *testing.T) {
 	h := newWSHarness(t)
 

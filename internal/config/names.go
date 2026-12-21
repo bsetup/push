@@ -39,7 +39,7 @@ const (
 )
 
 // StoreDrivers, BusDrivers и PresenceDrivers перечисляют драйверы, допустимые
-// для каждого порта (docs/configuration.md §5).
+// для каждого порта (docs/configuration/params/backends.md).
 var (
 	Modes           = []string{ModeStandalone, ModeSingle, ModeCluster}
 	Routes          = []string{RouteSub, RoutePub, RouteRest}
@@ -54,7 +54,7 @@ var (
 )
 
 // driversRequiringDSN — драйверы, которым строка подключения необходима: без
-// неё они не могут открыть соединение (docs/configuration.md §7).
+// неё они не могут открыть соединение (docs/configuration/validation.md).
 var driversRequiringDSN = map[string]map[string]bool{
 	"store":    {DriverSQLite: true, DriverRedis: true, DriverMySQL: true, DriverPostgres: true},
 	"bus":      {DriverRedis: true},

@@ -62,7 +62,8 @@ func allowed(t *testing.T, core *Core, tn *tenant.Tenant, class RateClass, clien
 				t,
 				protocol.CodeTooManyConnections,
 				codeOf(t, err),
-				"отказ ограничителя частоты обязан нести код %d — тот же 4029 → HTTP 429, что и у max_conn_per_channel (docs/configuration.md §5)",
+				"отказ ограничителя частоты обязан нести код %d — тот же 4029 → HTTP 429, "+
+					"что и у max_conn_per_channel (docs/configuration/params/limits.md)",
 				int(protocol.CodeTooManyConnections),
 			)
 			return passed
@@ -106,7 +107,7 @@ func TestRateLimitIsOffByDefault(t *testing.T) {
 }
 
 // Включённый ограничитель пропускает всплеск размером burst и отказывает
-// следующему запросу кодом 4029 → HTTP 429 (docs/configuration.md §5).
+// следующему запросу кодом 4029 → HTTP 429 (docs/configuration/params/limits.md).
 func TestRateLimitRefusesBeyondBurst(t *testing.T) {
 	const burst = 3
 	core := newCore(t, Options{Limits: rateLimits(5, burst, 5, burst), Now: newRateClock().Now})
@@ -207,7 +208,7 @@ func TestRateLimitThresholdsComeFromTenant(t *testing.T) {
 }
 
 // Арендатор может включить ограничитель себе, даже когда общий выключен:
-// tenant[].limits переопределяет любой ключ [limits] (docs/configuration.md §5).
+// tenant[].limits переопределяет разрешённые ключи [limits] (docs/configuration/params/limits.md).
 func TestRateLimitEnabledByTenantAlone(t *testing.T) {
 	own := testLimits()
 	own.RateLimitEnabled = true

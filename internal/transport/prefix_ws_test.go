@@ -32,7 +32,7 @@ func TestPrefixWebSocketBelongsToTenantOfPrefix(t *testing.T) {
 
 // Апгрейд мимо точного пути — сырой 400 библиотеки ws и с префиксом: остаток
 // с суффиксом, путь long-polling, неизвестный префикс, префикс без маршрута,
-// двойной префикс и id в другом регистре (docs/compatibility.md §1.2).
+// двойной префикс и id в другом регистре (docs/compatibility/routes.md §1.2).
 func TestPrefixUpgradeIsExactOnRemainder(t *testing.T) {
 	h := newFullHarness(t, prefixTenants(t))
 	query := "?CHANNEL_ID=" + channelID(t, chanPrivate)

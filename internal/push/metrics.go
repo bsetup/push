@@ -6,7 +6,7 @@ import "time"
 // Строки повторяют константы internal/stats: импортировать их оттуда нельзя,
 // stats импортирует push (push.ProcessStats), и обратный импорт замкнул бы
 // цикл. Совпадение множеств проверяет тест проводки в internal/app, а
-// значения метки для эксплуатанта перечислены в docs/deployment.md §8.1.
+// значения метки для эксплуатанта перечислены в docs/deployment/monitoring.md.
 const (
 	StoreOpCommit = "commit"
 	StoreOpSince  = "since"

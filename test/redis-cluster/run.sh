@@ -11,7 +11,7 @@
 # Узел объявляет кластеру адрес 127.0.0.1 и порт, проброшенный на эту
 # машину: клиент Cluster ходит по адресам, которые называет CLUSTER SLOTS, а
 # не по адресу из строки подключения. Образ — тот же redis:7 с digest, что у
-# стенда test/redis-ha/compose.yaml (docs/dependencies.md §5.1).
+# стенда test/redis-ha/compose.yaml (docs/dependencies/tools.md §5.1).
 #
 # Контейнер ${BSPUSH_REDIS_CLUSTER_NAME:-bspush-redis-cluster} снимается с
 # томом при любом исходе.

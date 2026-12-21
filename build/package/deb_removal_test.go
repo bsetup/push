@@ -116,7 +116,7 @@ func TestPostrmRemoveMasksTheUnitAndKeepsConfiguration(t *testing.T) {
 }
 
 // Файлы, которые администратор положил в /etc/bsetup-pushd сам (пара TLS в
-// tls/, как советует docs/deployment.md §2.3), вычистка оставляет вместе с
+// tls/, как советует docs/deployment/systemd.md), вычистка оставляет вместе с
 // каталогом и не отказывает: rmdir непустого каталога под set -e провалил бы
 // dpkg -P.
 func TestPostrmPurgeKeepsAdminFilesNextToTheConfig(t *testing.T) {

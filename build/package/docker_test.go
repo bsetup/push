@@ -27,7 +27,7 @@ func dockerfile(t *testing.T) []string {
 	t.Helper()
 
 	body, err := os.ReadFile(dockerfilePath)
-	require.NoErrorf(t, err, "Dockerfile обязан лежать в %s (docs/deployment.md §3.1)", dockerfilePath)
+	require.NoErrorf(t, err, "Dockerfile обязан лежать в %s (docs/deployment/docker.md)", dockerfilePath)
 
 	var instructions []string
 	pending := ""
@@ -129,12 +129,13 @@ func TestDockerfileLabelsTheImage(t *testing.T) {
 	stage := strings.Join(finalStage(t), "\n")
 
 	for label, value := range map[string]string{
-		"org.opencontainers.image.title":    `"bsetup-pushd"`,
-		"org.opencontainers.image.version":  `"${VERSION}"`,
-		"org.opencontainers.image.revision": `"${REVISION}"`,
-		"org.opencontainers.image.created":  `"${CREATED}"`,
-		"org.opencontainers.image.source":   `"https://github.com/bsetup/push"`,
-		"org.opencontainers.image.licenses": `"MIT"`,
+		"org.opencontainers.image.title":         `"bsetup-pushd"`,
+		"org.opencontainers.image.version":       `"${VERSION}"`,
+		"org.opencontainers.image.revision":      `"${REVISION}"`,
+		"org.opencontainers.image.created":       `"${CREATED}"`,
+		"org.opencontainers.image.source":        `"https://github.com/bsetup/push"`,
+		"org.opencontainers.image.documentation": `"https://github.com/bsetup/push/blob/main/docs/deployment/README.md"`,
+		"org.opencontainers.image.licenses":      `"MIT"`,
 	} {
 		assert.Containsf(t, stage, label+"="+value, "метка %s=%s", label, value)
 	}
@@ -144,7 +145,7 @@ func TestDockerfileLabelsTheImage(t *testing.T) {
 // SERVER_RESTART (ADR-0007). VOLUME не объявлен: анонимный том на каждый
 // docker run без -v остаётся висеть после docker rm, а каталог данных нужен
 // только store.driver = "sqlite", и том подключают явно
-// (docs/deployment.md §3.2).
+// (docs/deployment/docker.md).
 func TestDockerfileStopsWithSIGTERMAndDeclaresNoVolume(t *testing.T) {
 	stage := finalStage(t)
 

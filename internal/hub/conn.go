@@ -55,7 +55,7 @@ func (r Reason) String() string {
 
 // Code — прикладной код, который клиент увидит в кадре закрытия. Есть он
 // только у вытеснения: 4029 «Too many connections» пришёл от оригинала
-// (docs/compatibility.md §9.1). Нулевое значение означает «прикладного кода
+// (docs/compatibility/errors.md §9.1). Нулевое значение означает «прикладного кода
 // нет» — транспорт закрывает соединение штатным кодом транспорта.
 func (r Reason) Code() protocol.Code {
 	if r == ReasonEvicted {

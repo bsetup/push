@@ -11,22 +11,22 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 сети, доступ разграничивают HMAC-подписи на общем ключе.
 
 **Цель — встать вместо оригинала без правки клиентов, а не повторить его построчно.** Всё, что видит
-клиент, воспроизводится точно; всё, что он не видит, спроектировано заново. Граница проходит по
-[`docs/architecture.md`](docs/architecture.md) §2 и зафиксирована в
+клиент, воспроизводится точно; всё, что он не видит, спроектировано заново.
+[Граница совместимости](docs/architecture/README.md#2-граница-совместимости) зафиксирована в
 [ADR-0001](docs/adr/0001-compatibility-boundary.md).
 
 Три режима работы — это пресеты трёх независимых драйверов, а не ветки кода: `standalone` (sqlite,
 локальная шина, ноль внешних сервисов), `single` (внешняя инфраструктура, один инстанс), `cluster`
 (несколько инстансов).
 
-Факты об оригинале собраны в [`docs/compatibility.md`](docs/compatibility.md) (внешний контракт до
-байта) и [`docs/deployment.md`](docs/deployment.md) (устройство целевой среды); их источник — исходники
+Факты об оригинале собраны в [справочнике протокола](docs/compatibility/README.md) и
+[руководстве по развёртыванию](docs/deployment/README.md); их источник — исходники
 `bx-push-server` 3.1.0 и опыты на стенде с ним.
 
 ## Правила работы
 
 Правило читается так: когда делаешь это — сделай то и проверь командой. Причины и приёмы тестов —
-[`docs/development.md`, «Как здесь работают»](docs/development.md#как-здесь-работают).
+[«Как здесь работают»](docs/development/README.md#как-здесь-работают).
 
 **До правки**
 
@@ -35,7 +35,7 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 - Замечание со ссылкой `файл:строка` относится к коммиту, на котором оно записано: найти этот
   коммит и прочитать `git show <коммит>:<файл>`. К нынешнему тексту номер строки не прикладывается.
   Дефект уже исправлен — пункт закрыт, это идёт в отчёт; похожее слово рядом не «исправляется».
-- Находка против `docs/compatibility.md`, ADR или этого файла не правится молча: остановиться и
+- Находка против `docs/compatibility/`, ADR или этого файла не правится молча: остановиться и
   вынести её с вариантами на решение заказчика; решение оформляется ADR.
 
 **Правка кода**
@@ -54,7 +54,7 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 - Сгенерированный `internal/protocol/pb/*.pb.go` руками не правится — только `make proto`; находка
   фаззинга в `testdata/fuzz/<цель>/` после исправления остаётся в репозитории.
 - Комментарий в коде пишется и правится по
-  [`docs/development.md`, «Комментарии в коде»](docs/development.md#комментарии-в-коде).
+  [разделу «Комментарии в коде»](docs/development/style.md#комментарии-в-коде).
 
 **Сквозная правка: правило, ключ, код отказа, состав цели, имя теста**
 
@@ -65,23 +65,23 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 2. По каждому маркеру — `git grep -nI -e '<маркер>'` по всему дереву, не только по `docs/`.
 3. Пройти все найденные места: каждое правится либо попадает в отчёт как «не затронуто» с причиной.
 4. Проверить места, где правило бывает без маркера: этот файл; текст требования в
-   `docs/requirements.md` и его строка в `docs/traceability.md`; у ADR — пункт решения, строка
-   «Статус» и строка индекса [`docs/adr/README.md`](docs/adr/README.md); сводка §12
-   `docs/compatibility.md`; комментарии Go; `configs/`, `build/package/` (и `deb/postinst`),
-   `test/acceptance/CHECKLIST.md`; комментарии наборов мутантов.
+   `docs/requirements/` и его строка в `docs/traceability.md`; у ADR — пункт решения, строка
+   «Статус» и строка индекса [`docs/adr/README.md`](docs/adr/README.md); сводка §12 в
+   `docs/compatibility/deviations.md`; комментарии Go; `configs/`, `build/package/`
+   (и `deb/postinst`), `test/acceptance/CHECKLIST.md`; комментарии наборов мутантов.
 
 **Документы и ADR**
 
 - Документация — часть изменения: поведение и документ правятся одним коммитом. Написанное о
   покрытии тестами сверяется с тем, что тест действительно утверждает.
-- Новое или изменённое требование — текст в `docs/requirements.md` и строка `docs/traceability.md`
+- Новое или изменённое требование — текст в `docs/requirements/` и строка `docs/traceability.md`
   (тест с пакетом: `internal/app.TestX`); переименованный или удалённый тест — та же строка;
-  `make trace`. Новый ключ конфигурации — в §5 `docs/configuration.md`.
+  `make trace`. Новый ключ конфигурации — в соответствующей главе `docs/configuration/params/`.
 - ADR, уже влитый в `main` (`git log --oneline main -- <файл>` непуст): меняются только строка
   «Статус» (дата, ссылка на правящую запись, суть) и раздел «Поправки» в конце; та же пометка —
   жирным в начале строки индекса (сверяет `TestADRIndexMatchesRecords`). Пересмотр решения — новая
   запись: файл `docs/adr/NNNN-имя.md` по шаблону индекса, строка индекса и строка сводки §12
-  `docs/compatibility.md` либо список под сводкой.
+  `docs/compatibility/deviations.md` либо список под сводкой.
 - Вёрстка — как у соседних абзацев того же файла: документы — около 100 знаков в строке,
   комментарии Go — около 80, тело коммита — около 72 (знаки, не байты); таблицы и блоки кода не
   переносятся. Новые строки документов длиннее 100 знаков находит `make docwidth` (он в `audit`;
@@ -101,7 +101,7 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 - Docker — только через цели make. Свои контейнеры убираются сразу (`docker rm -fv`); число
   `docker volume ls -qf dangling=true` после работы не больше, чем до; чужое не трогается.
 - Сообщение коммита и слияния — по образцу `git log -5 main` и
-  [`docs/development.md` §12](docs/development.md#12-ветки-и-коммиты): по-русски, тело с абзацем
+  [разделу «Ветки и коммиты»](docs/development/README.md#12-ветки-и-коммиты): по-русски, с абзацем
   `Проверено: …`, трейлер `Co-Authored-By:`.
 - План из нескольких шагов: шаг исполняет отдельный субагент, дифф шага (не выводы исполнителя)
   читает отдельный рецензент, правки по рецензии — тому же исполнителю. Стиль и имена — модель
@@ -110,8 +110,8 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 
 ## Команды
 
-Всё через [`Makefile`](./Makefile); все цели с подробностями —
-[`docs/development.md` §2](docs/development.md#2-цели-makefile). Ниже — что запускать при правке.
+Всё через [`Makefile`](Makefile); все цели с подробностями —
+[в справке по Makefile](docs/development/README.md#2-цели-makefile). Ниже — проверки по правкам.
 
 | Когда | Цель | Что нужно знать |
 |---|---|---|
@@ -122,9 +122,9 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 | `internal/backend/*`, проводка драйверов | `make test/backends` | живые redis/mysql/postgres по `TEST_*_DSN`; с сервисами в контейнерах — `scripts/ci-local.sh backends` (Docker) |
 | `test/` (тег `harness`) | `make build/harness` | харнессы компилируются |
 | `api/proto` | `make proto` | buf через `go run`, `protoc` не нужен |
-| `go.mod` | `make tidy`, `make licenses` | `licenses` — нужна сеть; запись в `docs/dependencies.md` — тем же коммитом |
-| быстрый старт `README.md` | `make test/quickstart` | свободные порты 8080, 9010, 9090 |
-| nginx и compose в `deployment.md` | `make test/nginx`, `make test/compose` | Docker |
+| `go.mod` | `make tidy`, `make licenses` | `licenses` — нужна сеть; запись в `docs/dependencies/runtime.md` — тем же коммитом |
+| [Быстрый старт](docs/deployment/quickstart.md) | `make test/quickstart` | свободные порты 8080, 9010, 9090 |
+| Примеры [nginx](docs/deployment/nginx.md) и [Compose](docs/deployment/docker.md) | `make test/nginx`, `make test/compose` | Docker |
 | `build/package/deb`, юнит systemd | `make test/deb`, `make lint/deb` | Docker |
 | поведение, видимое `pull.js` и PHP; перечитывание, остановка, апгрейд под трафиком | `make test/acceptance` | Docker; стенд bitrix-env с nginx роли |
 | Dockerfile, образ | `make package/docker`, затем `make test/image` | Docker и `python3` |
@@ -142,13 +142,13 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
   `google.golang.org/protobuf`, `BurntSushi/toml`, `modernc.org/sqlite`, `redis/go-redis/v9`,
   `go-sql-driver/mysql`, `jackc/pgx/v5`, `prometheus/client_golang`, `log/slog` (text в dev, JSON в
   проде), `testing` + `stretchr/testify`. Обоснование каждой — в
-  [`docs/dependencies.md`](docs/dependencies.md); новая строка `go.mod` — только с записью там.
+  [реестре библиотек](docs/dependencies/runtime.md); новая строка `go.mod` — только с записью там.
 - **Конфиг**: TOML — основной файл, фрагменты `conf.d` (`include`), файлы арендаторов `tenants.d`
   (`[tenants] include`), переопределение через env с префиксом `BSPUSH_` (арендатор — по `id`:
   `BSPUSH_TENANT_<ID>_*`).
 - **Стиль кода** — Go Language Specification, Effective Go, Standard Go Project Layout, книги Alex
   Edwards «Let's Go» и «Let's Go Further»; ссылки —
-  [`docs/development.md` §9](docs/development.md#9-источники-стиля).
+  [раздел «Источники стиля»](docs/development/style.md#9-источники-стиля).
 - **Стиль тестов** — Yegor Bugayenko, «Angry Tests»: информативные `*f`-сообщения в ассершнах,
   `require.Eventually` вместо `time.Sleep`, тесты через публичный API пакета. Тестовые векторы
   (подписи, `mid`, кадры, заголовки) вынимаются из скриптов `smoke.py` и `binary_mode.py` стенда
@@ -202,7 +202,7 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
   [ADR-0043](docs/adr/0043-writer-buffer-in-bytes.md)).
 - **Реестр осознанных отклонений** — `docs/adr/`. Любое расхождение с оригиналом обязано иметь ADR с
   отвергнутой альтернативой. Отклонения, важные пользователю, продублированы человеческим языком в
-  [`docs/differences.md`](docs/differences.md).
+  [отличиях от оригинала](docs/differences/README.md).
 
 ## Принципы работы с кодом
 
@@ -219,8 +219,8 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 - **Файлы уровня пакета держим компактными** — около 250 строк, длиннее 300 — отказ `make filesize`;
   переросшие режутся по сущностям и протоколам, а не по слоям.
 - **Не «улучшаем» молча.** Поведение оригинала, выглядящее багом, либо воспроизводится, либо меняется
-  через ADR. Список того, что воспроизводится намеренно, — в `docs/architecture.md` и
-  `docs/differences.md`.
+  через ADR. Список сохранённых особенностей — в
+  [отличиях от оригинала](docs/differences/README.md#3-что-осталось-намеренно-как-было).
 
 ## Go-скиллы при правке кода
 
@@ -243,14 +243,14 @@ Orchestration/Audit mode скиллов, их fan-out субагентов и ul
 
 | Тема | Файл |
 |---|---|
-| Устройство: порты, режимы, потоки данных, конкурентность | [docs/architecture.md](docs/architecture.md) |
-| Требования, проверяемые утверждения FR/NFR | [docs/requirements.md](docs/requirements.md) |
+| Устройство: порты, режимы, потоки данных, конкурентность | [архитектура](docs/architecture/README.md) |
+| Требования, проверяемые утверждения FR/NFR | [FR](docs/requirements/functional.md), [NFR](docs/requirements/nonfunctional.md) |
 | Трассируемость требований → тесты | [docs/traceability.md](docs/traceability.md) |
-| Внешний контракт до последнего байта | [docs/compatibility.md](docs/compatibility.md) |
-| Отличия от оригинала — для пользователя | [docs/differences.md](docs/differences.md) |
-| Справочник конфигурации | [docs/configuration.md](docs/configuration.md) |
-| Разработка: команды, структура, тесты, кодогенерация | [docs/development.md](docs/development.md) |
-| Развёртывание и интеграция с nginx и PHP, замена, обновление, неисправности | [docs/deployment.md](docs/deployment.md) |
+| Внешний контракт до последнего байта | [контракт протокола](docs/compatibility/README.md) |
+| Отличия от оригинала — для пользователя | [отличия](docs/differences/README.md) |
+| Справочник конфигурации | [docs/configuration/README.md](docs/configuration/README.md) |
+| Разработка: команды, структура, тесты, кодогенерация | [руководство разработчика](docs/development/README.md) |
+| Развёртывание и интеграция с nginx и PHP, замена, обновление, неисправности | [docs/deployment/README.md](docs/deployment/README.md) |
 | Реестр зависимостей с обоснованием | [docs/dependencies.md](docs/dependencies.md) |
 | Принятые решения | [docs/adr/](docs/adr/README.md) |
 | Проектный чек-лист Go-скиллов | [docs/go-skills.md](docs/go-skills.md) |

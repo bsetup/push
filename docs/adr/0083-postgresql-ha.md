@@ -10,7 +10,7 @@
 драйвера одно на все диалекты, и диалект определяет `config.SQLDialect` по самой строке:
 схема `postgres://` или `postgresql://` — PostgreSQL, `mysql://` и нотация go-sql-driver
 (`…@tcp(…)`, `…@unix(…)`) — MySQL, иначе — путь к файлу SQLite
-([`configuration.md`](../configuration.md) §5).
+([`configuration/dsn.md`](../configuration/dsn.md#sql-presence-и-tenantsdsn)).
 
 `store.driver = "postgres"` отдавал строку pgx без своего разбора, и форма libpq
 `host=… port=… user=… password=… dbname=…` там работала. `presence.driver = "sql"` и

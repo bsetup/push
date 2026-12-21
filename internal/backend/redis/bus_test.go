@@ -201,7 +201,7 @@ func TestBusSurvivesIdlePeriodsWithoutReconnect(t *testing.T) {
 }
 
 // Публикация на недоступный сервер Redis отвечает ошибкой: ядро пишет её в
-// лог и продолжает локальную доставку (docs/architecture.md §9, NFR-13).
+// лог и продолжает локальную доставку (docs/architecture/failures.md §9, NFR-13).
 func TestBusPublishReportsUnreachableRedis(t *testing.T) {
 	b, err := NewBus(BusOptions{DSN: "redis://127.0.0.1:1/0", Origin: "host-a-1-a", KeyPrefix: "bspush-test"})
 	require.NoErrorf(t, err, "шина обязана открываться без сети: адрес проверяется, соединение — нет")

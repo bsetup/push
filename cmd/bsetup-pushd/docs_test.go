@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -37,22 +38,23 @@ type docBlock struct {
 	body  string
 }
 
-// tomlBlocks — все блоки ```toml документов, которые читает человек:
-// корневые *.md (README.md и другие), docs/*.md и записи ADR.
-func tomlBlocks(t *testing.T) []docBlock {
-	t.Helper()
-	root := filepath.Join("..", "..")
-	var files []string
-	for _, pattern := range []string{"*.md", "docs/*.md", "docs/adr/*.md"} {
-		found, err := filepath.Glob(filepath.Join(root, pattern))
-		require.NoErrorf(t, err, "шаблон %s", pattern)
-		files = append(files, found...)
+// readTOMLBlocks читает корневые Markdown-файлы и всё дерево docs.
+func readTOMLBlocks(root string) ([]docBlock, error) {
+	entries, dirErr := os.ReadDir(root)
+	if dirErr != nil {
+		return nil, dirErr
 	}
 
 	var blocks []docBlock
-	for _, file := range files {
+	read := func(file string) error {
 		src, err := os.ReadFile(file)
-		require.NoErrorf(t, err, "документ %s", file)
+		if err != nil {
+			return fmt.Errorf("документ %s: %w", file, err)
+		}
+		rel, err := filepath.Rel(root, file)
+		if err != nil {
+			return err
+		}
 		var body []string
 		var start int
 		inside, isTOML := false, false
@@ -62,16 +64,69 @@ func tomlBlocks(t *testing.T) []docBlock {
 				inside, isTOML, start, body = true, strings.TrimPrefix(line, "```") == "toml", n+1, nil
 			case inside && line == "```":
 				if isTOML {
-					rel, _ := filepath.Rel(root, file)
-					blocks = append(blocks, docBlock{fmt.Sprintf("%s:%d", rel, start), strings.Join(body, "\n") + "\n"})
+					blocks = append(blocks, docBlock{
+						where: fmt.Sprintf("%s:%d", filepath.ToSlash(rel), start),
+						body:  strings.Join(body, "\n") + "\n",
+					})
 				}
 				inside = false
 			case inside:
 				body = append(body, line)
 			}
 		}
+		return nil
 	}
-	return blocks
+	for _, entry := range entries {
+		if !entry.IsDir() && filepath.Ext(entry.Name()) == ".md" {
+			if err := read(filepath.Join(root, entry.Name())); err != nil {
+				return nil, err
+			}
+		}
+	}
+	err := filepath.WalkDir(filepath.Join(root, "docs"), func(file string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() && filepath.Ext(file) == ".md" {
+			return read(file)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return blocks, nil
+}
+
+func TestReadTOMLBlocksFindsNestedDocumentation(t *testing.T) {
+	root := t.TempDir()
+	for file, body := range map[string]string{
+		"README.md":                    "```toml\nroot = true\n```\n",
+		"docs/topic/deep/reference.md": "# Заголовок\n\n```toml\nnested = true\n```\n",
+		"docs/adr/0001-example.md":     "```toml\nadr = true\n```\n",
+		"internal/not-public.md":       "```toml\nignored = true\n```\n",
+		"docs/topic/data.txt":          "```toml\nignored = true\n```\n",
+	} {
+		name := filepath.Join(root, file)
+		require.NoErrorf(t, os.MkdirAll(filepath.Dir(name), 0o700), "создание каталога для %s", file)
+		require.NoErrorf(t, os.WriteFile(name, []byte(body), 0o600), "создание %s", file)
+	}
+
+	blocks, err := readTOMLBlocks(root)
+
+	require.NoErrorf(t, err, "чтение тестовой документации")
+	assert.ElementsMatchf(t, []docBlock{
+		{where: "README.md:1", body: "root = true\n"},
+		{where: "docs/adr/0001-example.md:1", body: "adr = true\n"},
+		{where: "docs/topic/deep/reference.md:3", body: "nested = true\n"},
+	}, blocks, "блоки только из корневых Markdown и дерева docs, с путём и строкой")
+}
+
+func TestReadTOMLBlocksRefusesMissingDocsDirectory(t *testing.T) {
+	_, err := readTOMLBlocks(t.TempDir())
+
+	require.ErrorIsf(t, err, os.ErrNotExist, "отсутствие docs не должно скрывать примеры")
+	assert.ErrorContainsf(t, err, "docs", "ошибка называет отсутствующий каталог")
 }
 
 // Каждый блок ```toml документации — обещание читателю, что его можно взять в
@@ -88,7 +143,8 @@ func tomlBlocks(t *testing.T) []docBlock {
 // шаблонов без ключа (ADR-0006, ADR-0075). Пары TLS самоподписанные, config
 // их загружает (FR-51).
 func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
-	blocks := tomlBlocks(t)
+	blocks, err := readTOMLBlocks(filepath.Join("..", ".."))
+	require.NoErrorf(t, err, "чтение блоков TOML из документации")
 	require.GreaterOrEqualf(t, len(blocks), 6, "блоков ```toml найдено %d — разбор документов сломался", len(blocks))
 
 	for _, block := range blocks {

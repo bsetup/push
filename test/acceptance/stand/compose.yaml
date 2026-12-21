@@ -3,7 +3,7 @@
 # образы push и client собирает он же, compose их только запускает.
 #
 #   push   — debian:12 под systemd: пакет .deb ставится и обновляется dpkg, сервис
-#            заводится по docs/deployment.md §7 с фрагментом bitrix-env;
+#            заводится по docs/deployment/migration.md с фрагментом bitrix-env;
 #   nginx  — конфиг роли push-server bitrix-env (test/nginx/bitrix-env*.conf) с
 #            upstream'ами на hostname push-сервера; он разрешается в адрес сети
 #            стенда, а не в loopback, как rtc_upstream роли

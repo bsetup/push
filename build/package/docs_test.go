@@ -1,7 +1,6 @@
 package packaging
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -9,13 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func deploymentDoc(t *testing.T) string {
-	t.Helper()
-	body, err := os.ReadFile(filepath.Join("..", "..", "docs", "deployment.md"))
-	require.NoErrorf(t, err, "документация развёртывания обязана лежать в docs/deployment.md")
-	return string(body)
-}
 
 // fencedBlocks — содержимое всех блоков кода документа.
 func fencedBlocks(doc string) []string {
@@ -38,45 +30,14 @@ func fencedBlocks(doc string) []string {
 	return blocks
 }
 
-// Документация цитирует юнит, logrotate, Dockerfile, conffile и портал
-// default образа целиком. Цитата — копия, а копия расходится с оригиналом при
-// первой же правке, поэтому совпадение проверяется тестом, а не вниманием
-// читающего.
-func TestDeploymentDocumentQuotesShippedFilesVerbatim(t *testing.T) {
-	blocks := fencedBlocks(deploymentDoc(t))
-
-	for _, path := range []string{
-		unitFilePath,
-		"logrotate/bsetup-pushd",
-		dockerfilePath,
-		conffileSource,
-		imageTenantSource,
-	} {
-		body, err := os.ReadFile(path)
-		require.NoErrorf(t, err, "поставляемый файл %s", path)
-
-		var quoted bool
-		for _, block := range blocks {
-			if strings.TrimSpace(block) == strings.TrimSpace(string(body)) {
-				quoted = true
-			}
-		}
-		assert.Truef(t, quoted, "docs/deployment.md обязан цитировать %s дословно", path)
-	}
-}
-
-// Таблица состава пакета в §4 — обещание пользователю. Каждый путь из неё
-// обязан существовать в собираемом дереве.
+// Каждый путь из таблицы состава пакета обязан существовать в собираемом дереве.
 func TestDeploymentDocumentListsEveryPackagedPath(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 
-	doc := deploymentDoc(t)
-	from := strings.Index(doc, "## 4. Пакеты DEB")
-	require.Positivef(t, from, "в docs/deployment.md нет раздела «## 4. Пакеты DEB»")
-	section := doc[from:]
-	if next := strings.Index(section[1:], "\n## "); next > 0 {
-		section = section[:next]
-	}
+	const name = "deployment/debian.md"
+	_, section, found := strings.Cut(readDoc(t, name), "\n## Состав пакета\n")
+	require.Truef(t, found, "в %s нет раздела «Состав пакета»", name)
+	section, _, _ = strings.Cut(section, "\n## ")
 
 	var checked int
 	for _, row := range strings.Split(section, "\n") {
@@ -94,13 +55,13 @@ func TestDeploymentDocumentListsEveryPackagedPath(t *testing.T) {
 			// каталога.
 			if strings.Contains(path, "*") {
 				assert.DirExistsf(t, inTree(t, dest, filepath.Dir(path)),
-					"таблица §4 обещает пресеты в %s", path)
+					"%s обещает пресеты в %s", name, path)
 				continue
 			}
-			assert.FileExistsf(t, inTree(t, dest, path), "таблица §4 обещает файл %s, но пакет его не несёт", path)
+			assert.FileExistsf(t, inTree(t, dest, path), "%s обещает файл %s, но пакет его не несёт", name, path)
 		}
 	}
-	assert.GreaterOrEqualf(t, checked, 6, "в таблице §4 найдено всего %d путей — разбор таблицы сломался", checked)
+	assert.GreaterOrEqualf(t, checked, 6, "в таблице %s найдено всего %d путей", name, checked)
 }
 
 // NFR-21: требование закрыть маршрут публикации от внешней сети зафиксировано
@@ -108,7 +69,8 @@ func TestDeploymentDocumentListsEveryPackagedPath(t *testing.T) {
 // закрывает топология, а не сервер, поэтому проверяется наличие требования в
 // тексте.
 func TestDeploymentDocumentRequiresPubClosedFromExternalNetwork(t *testing.T) {
-	doc := deploymentDoc(t)
+	const name = "deployment/nginx.md"
+	doc := readDoc(t, name)
 
 	var stated bool
 	for _, line := range strings.Split(doc, "\n") {
@@ -118,5 +80,5 @@ func TestDeploymentDocumentRequiresPubClosedFromExternalNetwork(t *testing.T) {
 	}
 
 	assert.Truef(t, stated,
-		"в docs/deployment.md нет явного требования закрыть маршрут публикации от внешней сети (NFR-21)")
+		"в %s нет явного требования закрыть маршрут публикации от внешней сети (NFR-21)", name)
 }

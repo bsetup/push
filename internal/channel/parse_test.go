@@ -32,7 +32,7 @@ func labVerifier(t *testing.T) *Verifier {
 	return v
 }
 
-// Грамматика CHANNEL_ID и схемы подписи №1 и №2 (docs/compatibility.md §3.1,
+// Грамматика CHANNEL_ID и схемы подписи №1 и №2 (docs/compatibility/requests.md §3.1,
 // §3.3). Правила, которые здесь закреплены: верхний регистр отвергается, а не
 // нормализуется (FR-02); ошибка любого элемента отбрасывает весь список —
 // частичного успеха нет (FR-03, код 4010); подпись пары private:public
@@ -120,7 +120,7 @@ func TestParseChannelIDReturnsDecodedRefs(t *testing.T) {
 }
 
 // Порядок каналов в списке сохраняется: ответы channelStats обязаны идти в
-// порядке запроса (docs/compatibility.md §7.2).
+// порядке запроса (docs/compatibility/formats.md §7.2).
 func TestParseChannelIDKeepsOrder(t *testing.T) {
 	other := "00000000000000000000000000000000"
 	refs, err := labVerifier(t).ParseChannelID(labPriv+"/"+other, false)
@@ -142,7 +142,7 @@ func testKeySig(t *testing.T, key, data string) string {
 
 // CHANNEL_ID, подписанный диагностическим ключом, проходит проверку наравне с
 // подписью ключом арендатора, и запрос помечается диагностическим (FR-53,
-// docs/configuration.md §5).
+// docs/configuration/params/network.md).
 func TestDiagnosticKeyIsAcceptedAlongsideTenantKey(t *testing.T) {
 	const diagKey = "диагностический ключ стенда"
 	v := labVerifier(t).WithTestKey([]byte(diagKey))

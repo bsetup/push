@@ -14,7 +14,7 @@ import (
 
 const (
 	// defaultReconnectDelay — пауза перед первой попыткой переподключения,
-	// defaultReconnectMaxDelay — её потолок (docs/architecture.md §9). Пауза
+	// defaultReconnectMaxDelay — её потолок (docs/architecture/failures.md §9). Пауза
 	// растёт экспонентой, чтобы сервер Redis, долго лежавший, не получил шторм
 	// подключений от всех процессов сразу.
 	defaultReconnectDelay    = 500 * time.Millisecond
@@ -239,7 +239,7 @@ func (b *Bus) Publish(ctx context.Context, envs ...push.Envelope) error {
 // публикация, отправленная сразу за Subscribe, встанет в поток после неё.
 // История до якоря не повторяется. Якорь ставится синхронно, в сроке операции
 // шины; неудача подписку не отменяет — поток остаётся живым, а цикл приёма
-// переподключается сам (docs/architecture.md §9) и, позиции не имея, ставит
+// переподключается сам (docs/architecture/failures.md §9) и, позиции не имея, ставит
 // Resync.
 func (b *Bus) Subscribe(ctx context.Context) (<-chan push.Envelope, error) {
 	reader, err := b.newReader()

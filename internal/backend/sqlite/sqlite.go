@@ -1,5 +1,5 @@
 // Package sqlite — драйвер порта Store поверх файла SQLite
-// (docs/architecture.md §3). Работает через modernc.org/sqlite: чистый Go без
+// (docs/architecture/state.md §3). Работает через modernc.org/sqlite: чистый Go без
 // cgo, поэтому статическая сборка с CGO_ENABLED=0 сохраняется (NFR-27).
 //
 // Строка подключения — путь к файлу базы; каталог создаётся при открытии.

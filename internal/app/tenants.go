@@ -30,7 +30,7 @@ func loadTenants(ctx context.Context, cfg config.Config, access dbAccess, logger
 	set := tenantSet{close: func() {}}
 	var sources []tenant.Source
 	// source = "sql" означает «вместо [[tenant]]», "both" — «вдобавок к ним»
-	// (docs/configuration.md §5).
+	// (docs/configuration/params/tenants.md).
 	if cfg.Tenants.Source != config.TenantSourceSQL {
 		set.listed = tenant.NewConfigSource(cfg.TenantList)
 		sources = append(sources, set.listed)
@@ -82,7 +82,7 @@ const (
 // openTenantDB открывает базу арендаторов и приводит таблицу к схеме — или, на
 // чтение, только сверяет её версию. Путь к файлу обслуживает драйвер sqlite,
 // сетевые адреса — sqldb: DDL диалектно зависим и принадлежит драйверу, а
-// запрос к таблице у всех общий (docs/configuration.md §5). Запись о копии
+// запрос к таблице у всех общий (docs/configuration/params/tenants.md). Запись о копии
 // файла SQLite перед миграцией схемы (ADR-0072) идёт в logger.
 func openTenantDB(ctx context.Context, dsn string, access dbAccess, logger *slog.Logger) (*sql.DB, error) {
 	if sqldb.Dialect(dsn) == sqldb.DriverSQLite {

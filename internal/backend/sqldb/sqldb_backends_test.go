@@ -4,7 +4,7 @@
 // — в TEST_MYSQL_DSN и TEST_POSTGRES_DSN, отдельных от BSPUSH_* (это адреса
 // тестовых серверов, а не переопределение конфигурации). Тег и переменная
 // вместе держат обычный цикл разработки без сети и живых сервисов
-// (docs/development.md §5).
+// (docs/development/testing.md §5).
 package sqldb
 
 import (

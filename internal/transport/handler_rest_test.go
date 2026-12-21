@@ -17,7 +17,7 @@ import (
 
 // restTarget — путь недоверенного маршрута команд. CHANNEL_ID здесь, в отличие
 // от /pub/, представляет само соединение: из его публичной части процесс берёт
-// Sender.id (FR-12, docs/compatibility.md §4.3).
+// Sender.id (FR-12, docs/compatibility/requests.md §4.3).
 func restTarget(channelID string, query ...string) string {
 	return strings.Join(append([]string{"/bitrix/rest/?CHANNEL_ID=" + channelID}, query...), "&")
 }
@@ -36,7 +36,7 @@ func postProto(t *testing.T, target string, batch *pb.RequestBatch) *http.Reques
 }
 
 // signPublic — подпись публичного канала-получателя, схема №3: HMAC от
-// «public:» и hex-записи канала, сырыми байтами (docs/compatibility.md §3.3).
+// «public:» и hex-записи канала, сырыми байтами (docs/compatibility/requests.md §3.3).
 func signPublic(t *testing.T, hexID string) []byte {
 	t.Helper()
 	mac := hmac.New(sha1.New, []byte(testKey))
@@ -81,7 +81,7 @@ func outgoing(body string, expiry uint32, rcpt ...*pb.Receiver) *pb.IncomingMess
 // --- /rest/: формат ---
 
 // Ответ /rest/ бинарен при любом query: оригинал выставляет binaryMode
-// принудительно (docs/compatibility.md §1.1, §2.1).
+// принудительно (docs/compatibility/routes.md §1.1, docs/compatibility/requests.md §2.1).
 func TestRestIsBinaryRegardlessOfQuery(t *testing.T) {
 	for _, query := range []string{"", "binaryMode=false", "binaryMode=True"} {
 		t.Run("query="+query, func(t *testing.T) {
@@ -104,7 +104,7 @@ func TestRestIsBinaryRegardlessOfQuery(t *testing.T) {
 }
 
 // Ответ статистики сохраняет порядок запрошенных каналов и признак приватности
-// (docs/compatibility.md §7.2).
+// (docs/compatibility/formats.md §7.2).
 func TestRestAnswersChannelStatsInRequestedOrder(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -149,7 +149,7 @@ func TestRestStampsClientSenderIgnoringRequest(t *testing.T) {
 // Недоверенному источнику доступны только incomingMessages и channelStats, он
 // не может адресовать приватный канал и обязан подписать каждый публичный
 // (FR-09, FR-10). Отказ уходит текстом даже на бинарном маршруте
-// (docs/compatibility.md §5.1).
+// (docs/compatibility/errors.md §5.1).
 func TestRestAppliesTrustModel(t *testing.T) {
 	tests := map[string]struct {
 		batch *pb.RequestBatch
@@ -198,7 +198,7 @@ func TestRestAppliesTrustModel(t *testing.T) {
 
 			assert.Equalf(t, tt.want.HTTPStatus(), resp.StatusCode, "отказ %d отвечает своим HTTP-статусом", tt.want)
 			assert.Equalf(t, "text/plain", resp.Header.Get("Content-Type"),
-				"отказ уходит текстом даже на бинарном маршруте (docs/compatibility.md §5.1)")
+				"отказ уходит текстом даже на бинарном маршруте (docs/compatibility/errors.md §5.1)")
 			assert.Equalf(t, "*", resp.Header.Get("Access-Control-Allow-Origin"), "CORS-заголовок стоит на каждом ответе")
 			assert.Equalf(t, tt.want.StatusText(), body(t, resp), "тело отказа — «<код>: <текст>» дословно")
 		})
@@ -208,7 +208,7 @@ func TestRestAppliesTrustModel(t *testing.T) {
 // Без публичного канала соединения недоверенный источник получает 4012:
 // подставить в Sender.id нечего. К тому же отказу ведут все ошибки CHANNEL_ID
 // (параметра нет, подпись не сошлась, значение не по грамматике): публичного
-// канала не остаётся (docs/compatibility.md §3.5).
+// канала не остаётся (docs/compatibility/requests.md §3.5).
 func TestRestRequiresPublicChannelOfConnection(t *testing.T) {
 	tests := map[string]string{
 		"параметра нет":             "",
@@ -236,7 +236,7 @@ func TestRestRequiresPublicChannelOfConnection(t *testing.T) {
 }
 
 // Публичный канал соединения проверяется до гейта команд: у оригинала проверка
-// стоит до разбора запроса (application.js:306-315, docs/compatibility.md §5.2).
+// стоит до разбора запроса (application.js:306-315, docs/compatibility/errors.md §5.2).
 func TestRestPublicChannelCheckOutranksCommandGate(t *testing.T) {
 	h := newFullHarness(t)
 

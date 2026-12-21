@@ -17,7 +17,7 @@ type entry struct {
 // router — маршрутизатор одного слушателя. Стандартный http.ServeMux не годится
 // дважды: он сопоставляет по нормализованному пути и выбирает самый длинный
 // шаблон, а контракт требует сопоставления по сырому request-target и победы
-// первого совпадения по порядку регистрации (docs/compatibility.md §1.2).
+// первого совпадения по порядку регистрации (docs/compatibility/routes.md §1.2).
 type router struct {
 	entries []entry
 
@@ -53,7 +53,7 @@ type router struct {
 // add регистрирует префиксную запись для перечисленных методов. Метод входит в
 // ключ роутера, а не проверяется обработчиком: у оригинала Router.match ищет
 // маршрут в this.routes[method], поэтому запрос неподходящим методом не
-// совпадает ни с чем и получает обычный 404 (docs/compatibility.md §1.1).
+// совпадает ни с чем и получает обычный 404 (docs/compatibility/routes.md §1.1).
 func (rt *router) add(path string, handler http.Handler, methods ...string) {
 	rt.entries = append(rt.entries, entry{methods: methods, path: path, handler: handler})
 }
@@ -61,7 +61,7 @@ func (rt *router) add(path string, handler http.Handler, methods ...string) {
 // addUpgrade регистрирует апгрейд WebSocket. Путь у него сравнивается точно:
 // GET /bitrix/subws/ с заголовками апгрейда даёт 101, GET /bitrix/subws/x —
 // отказ рукопожатия, хотя обычный GET на тот же путь префиксный маршрут
-// обслужит (docs/compatibility.md §1.2, FR-15). Асимметрия оригинала
+// обслужит (docs/compatibility/routes.md §1.2, FR-15). Асимметрия оригинала
 // воспроизводится.
 func (rt *router) addUpgrade(path string, handler http.Handler) {
 	rt.upgradePath, rt.upgradeHandler = path, handler
@@ -106,7 +106,7 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// Маршрут не найден: 404 с тем же Content-Type и тем же разрешающим
-	// заголовком CORS, что у обслуженных запросов (docs/compatibility.md §1.2).
+	// заголовком CORS, что у обслуженных запросов (docs/compatibility/routes.md §1.2).
 	rt.missed(r, rt.routes)
 	writeText(w, http.StatusNotFound, "")
 }
@@ -137,7 +137,7 @@ func (e entry) allows(method string) bool {
 }
 
 // target — то, что оригинал сравнивает с префиксом маршрута: сырой
-// request-target вместе с query-строкой (docs/compatibility.md §1.2). Отсюда и
+// request-target вместе с query-строкой (docs/compatibility/routes.md §1.2). Отсюда и
 // сравнение по нему, а не по r.URL.Path: последний уже раскодирован, и запись
 // /bitrix/%73ub/ совпала бы с префиксом, которого в запросе не было.
 func target(r *http.Request) string {
@@ -148,7 +148,7 @@ func target(r *http.Request) string {
 }
 
 // rawPath — часть сырого request-target до query. Точное сравнение WS-пути идёт
-// по ней: апгрейд всегда приходит с CHANNEL_ID в query (docs/compatibility.md
+// по ней: апгрейд всегда приходит с CHANNEL_ID в query (docs/compatibility/websocket.md
 // §8.1), поэтому сравнить с путём целиком request-target нельзя, а брать
 // раскодированный r.URL.Path значит сравнивать в другом представлении, чем
 // префиксы.

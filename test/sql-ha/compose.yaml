@@ -1,7 +1,7 @@
 # compose.yaml — стенд PostgreSQL primary/standby для make test/sql-ha
 # (test/sql-ha/run.sh, ADR-0083): физическая потоковая репликация одного
 # primary на один standby. Оба сервера — postgres:16 с тем же digest, что у
-# job backends (.github/workflows/ci.yml, docs/dependencies.md §5.1), новых
+# job backends (.github/workflows/ci.yml, docs/dependencies/tools.md §5.1), новых
 # образов стенд не заводит.
 #
 # bspush/pw — отдельные тестовые учётные данные стенда: официальный entrypoint

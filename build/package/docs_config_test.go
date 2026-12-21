@@ -1,6 +1,7 @@
 package packaging
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,23 +31,43 @@ const (
 // в оболочке администратора не видит первого и проверяет второе правами root.
 // Окружение пишется с «-»: файла /etc/default пакет не ставит, и без «-»
 // systemd-run отказал бы там, где юнит стартует. Каждое предложение запустить
-// config (в документе развёртывания, тексте postinst и комментарии conffile)
-// несёт окружение и пользователя юнита и --collect в той же строке, строкой
-// выше или в строках, которые она продолжает обратной косой чертой.
-// Исключения два: ExecStartPre юнита получает окружение от systemd сам, а в
-// разделе «Docker» окружение задаёт docker run или compose, и /etc/default
-// там нет.
+// config в пакетном контексте несёт окружение, пользователя юнита и --collect.
+// ExecStartPre получает окружение от systemd. Без пакета источники окружения
+// другие, поэтому страницы запуска без пакета проверяются отдельно.
 func TestConfigCheckInstructionsCarryTheUnitEnvironment(t *testing.T) {
-	sources := map[string]string{
-		"docs/deployment.md":          filepath.Join("..", "..", "docs", "deployment.md"),
-		"build/package/deb/postinst":  filepath.Join("deb", "postinst"),
-		"build/package/config/config": conffileSource,
-	}
-	for name, path := range sources {
+	const root = "../../docs/deployment"
+	cliChecked := false
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || filepath.Ext(path) != ".md" {
+			return nil
+		}
+		name, err := filepath.Rel("../../docs", path)
+		if err != nil {
+			return err
+		}
+		name = filepath.ToSlash(name)
+		switch name {
+		case "deployment/quickstart.md", "deployment/binary.md", "deployment/docker.md", "deployment/compose-ha.md":
+			return nil
+		}
+		found := checkConfigInstructions(t, name, readDoc(t, name))
+		if name == "deployment/cli.md" {
+			cliChecked = true
+			assert.Equalf(t, 1, found, "%s должен содержать одну команду проверки конфигурации", name)
+		}
+		return nil
+	})
+	require.NoErrorf(t, err, "обход %s", root)
+	assert.Truef(t, cliChecked, "не найдена обязательная страница deployment/cli.md")
+
+	for _, path := range []string{filepath.Join("deb", "postinst"), conffileSource} {
 		body, err := os.ReadFile(path)
-		require.NoErrorf(t, err, "%s", name)
-		found := checkConfigInstructions(t, name, string(body))
-		assert.Positivef(t, found, "%s обязан предлагать проверку конфигурации без запуска", name)
+		require.NoErrorf(t, err, "build/package/%s", path)
+		found := checkConfigInstructions(t, "build/package/"+path, string(body))
+		assert.Positivef(t, found, "%s обязан предлагать проверку конфигурации без запуска", path)
 	}
 }
 
@@ -95,12 +116,8 @@ func checkConfigInstructions(t *testing.T, name, body string) int {
 	t.Helper()
 	lines := strings.Split(body, "\n")
 	found := 0
-	docker := false
 	for i, line := range lines {
-		if strings.HasPrefix(line, "## ") {
-			docker = strings.HasPrefix(line, "## 3. Docker")
-		}
-		if !strings.Contains(line, "pushd config") || strings.Contains(line, "ExecStartPre=") || docker {
+		if !strings.Contains(line, "pushd config") || strings.Contains(line, "ExecStartPre=") {
 			continue
 		}
 		found++

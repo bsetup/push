@@ -50,7 +50,7 @@ func bodies(fs []protocol.LegacyFrame) []string {
 }
 
 // batchOf разбирает тело бинарного ответа: один кадр ResponseBatch без
-// length-префикса (FR-21, docs/compatibility.md §7.1).
+// length-префикса (FR-21, docs/compatibility/formats.md §7.1).
 func batchOf(t *testing.T, resp *http.Response) *pb.ResponseBatch {
 	t.Helper()
 	raw, err := io.ReadAll(resp.Body)
@@ -89,7 +89,7 @@ func optionsRequest(t *testing.T, target string) *http.Request {
 // --- CORS ---
 
 // CORS-preflight обслуживается только на маршруте подписки и отвечает 200 с
-// полным набором заголовков дословно (FR-19, docs/compatibility.md §2.3).
+// полным набором заголовков дословно (FR-19, docs/compatibility/requests.md §2.3).
 // Оба пути маршрута sub равноправны: preflight приходит и на sub, и на subws.
 func TestOptionsOnSubscribeRouteAnswersCORSPreflight(t *testing.T) {
 	h := newFullHarness(t)
@@ -113,7 +113,7 @@ func TestOptionsOnSubscribeRouteAnswersCORSPreflight(t *testing.T) {
 }
 
 // На pub и rest правило CORS не распространяется: OPTIONS там —
-// обычный метод маршрута (docs/compatibility.md §2.3).
+// обычный метод маршрута (docs/compatibility/requests.md §2.3).
 func TestOptionsOnOtherRoutesIsNotPreflight(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -142,7 +142,7 @@ func TestOptionsPreflightWorksOnSubOnlyListener(t *testing.T) {
 // --- long-polling ---
 
 // Таймаут ожидания defaultPollTimeout принадлежит внешнему контракту и равен
-// сорока секундам (FR-13, docs/compatibility.md §1.5). Остальные тесты гоняют
+// сорока секундам (FR-13, docs/compatibility/routes.md §1.5). Остальные тесты гоняют
 // его укороченным (testPoll), саму величину проверяет этот.
 func TestDefaultPollTimeoutIsFortySeconds(t *testing.T) {
 	assert.Equalf(t, 40*time.Second, defaultPollTimeout,
@@ -222,7 +222,7 @@ func TestSubscribeWithCursorReturnsBacklogWithoutCursorMessage(t *testing.T) {
 
 // Пустая выборка по курсору не закрывает ожидание: соединение висит как
 // обычный long-poll и по таймауту возвращает переданный курсор, не обращаясь
-// к хранилищу (FR-14, docs/compatibility.md §1.5, п. 2).
+// к хранилищу (FR-14, docs/compatibility/routes.md §1.5, п. 2).
 func TestSubscribeWithEmptyBacklogWaitsAndEchoesCursor(t *testing.T) {
 	h := newFullHarness(t)
 	h.publish(t, chanPrivate, `{"n":1}`, 60)
@@ -245,7 +245,7 @@ func TestSubscribeWithEmptyBacklogWaitsAndEchoesCursor(t *testing.T) {
 }
 
 // Опубликованное сообщение закрывает ожидание: одно сообщение — один ответ
-// (docs/compatibility.md §1.5 п.3).
+// (docs/compatibility/routes.md §1.5 п.3).
 func TestSubscribeAnswersFirstLiveMessage(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -270,7 +270,7 @@ func TestSubscribeAnswersFirstLiveMessage(t *testing.T) {
 }
 
 // Отказ маршрута подписки несёт Access-Control-Expose-Headers: контракт
-// задаёт заголовок на ответы sub без оговорок (docs/compatibility.md §2.3), и
+// задаёт заголовок на ответы sub без оговорок (docs/compatibility/requests.md §2.3), и
 // обвязка маршрута ставит его на все ответы, успешные и отказные.
 func TestSubscribeErrorCarriesExposeHeaders(t *testing.T) {
 	h := newFullHarness(t)
@@ -418,7 +418,7 @@ func TestLastMessageIDIsMaximumNotLastInOrder(t *testing.T) {
 
 // Значение mid, не прошедшее регулярку оригинала, считается отсутствием
 // курсора: оригинал кладёт null и обслуживает запрос как обычный long-poll
-// «нового клиента» (docs/compatibility.md §2.1).
+// «нового клиента» (docs/compatibility/requests.md §2.1).
 func TestSubscribeTreatsInvalidCursorAsAbsent(t *testing.T) {
 	h := newFullHarness(t)
 	last := h.publish(t, chanPrivate, `{"n":1}`, 60)
@@ -439,7 +439,7 @@ func TestSubscribeTreatsInvalidCursorAsAbsent(t *testing.T) {
 // --- бинарный режим подписки (FR-21) ---
 
 // Живое сообщение в binaryMode=true уходит кадром ResponseBatch с
-// application/octet-stream — вместо легаси-текста (docs/compatibility.md §2.3,
+// application/octet-stream — вместо легаси-текста (docs/compatibility/requests.md §2.3,
 // вектор стенда binary_mode.py).
 func TestSubscribeAnswersBinaryBatch(t *testing.T) {
 	h := newFullHarness(t)
@@ -482,7 +482,7 @@ func TestBinaryCatchUpPacksEveryMessageInOneResponse(t *testing.T) {
 }
 
 // Таймаут ожидания от режима не зависит: 304 с пустым телом и литеральным
-// Expires уходит одинаково (docs/compatibility.md §2.3).
+// Expires уходит одинаково (docs/compatibility/requests.md §2.3).
 func TestSubscribeTimeoutIsIndependentOfMode(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -494,7 +494,7 @@ func TestSubscribeTimeoutIsIndependentOfMode(t *testing.T) {
 }
 
 // Режим включает только строгое binaryMode=true: любое другое значение (True,
-// TRUE, 1, false, пустое) равно отсутствию параметра (docs/compatibility.md
+// TRUE, 1, false, пустое) равно отсутствию параметра (docs/compatibility/requests.md
 // §2.1).
 func TestSubscribeBinaryModeIsStrictlyTrue(t *testing.T) {
 	for _, value := range []string{"True", "TRUE", "1", "false", ""} {
@@ -533,7 +533,7 @@ type wireField struct {
 // wireFields разбирает одно сообщение protobuf вручную: номера тегов и wire
 // type берутся из байт провода. Разбор через сгенерированный pb сверял бы
 // схему саму с собой, и подмена fixed32 на varint у поля created прошла бы
-// незамеченной (docs/compatibility.md §7.1, ADR-0013).
+// незамеченной (docs/compatibility/formats.md §7.1, ADR-0013).
 func wireFields(t *testing.T, raw []byte) map[protowire.Number]wireField {
 	t.Helper()
 	out := map[protowire.Number]wireField{}
@@ -565,7 +565,7 @@ func wireFields(t *testing.T, raw []byte) map[protowire.Number]wireField {
 // Вектор стенда (binary_mode.py): подписка binaryMode=true на пару
 // private:public, публикация текстом на /pub/ с message-expiry: 600. Сценарий
 // и утверждения повторены дословно, а ответ разбирается по байтам провода
-// (docs/compatibility.md §11.1).
+// (docs/compatibility/evidence.md §11.1).
 func TestBinaryResponseMatchesLabVector(t *testing.T) {
 	const probe = `{"module_id":"main","command":"binary_probe"}`
 	h := newFullHarness(t)

@@ -22,7 +22,7 @@ export SOURCE_DATE_EPOCH
 # директивой toolchain. Иначе локальный Go другого патча перехватывал бы
 # сборку. golangci-lint собирается этим же тулчейном и должен знать формат
 # данных экспорта его стандартной библиотеки: версия линтера идёт за
-# тулчейном (docs/dependencies.md §5).
+# тулчейном (docs/dependencies/tools.md §5).
 GOTOOLCHAIN ?= go1.27.4
 export GOTOOLCHAIN
 
@@ -117,16 +117,21 @@ test/sql-ha: ## PostgreSQL primary/standby: репликация и выбор w
 	bash test/sql-ha/run.sh
 
 .PHONY: test/nginx
-test/nginx: ## nginx из docs/deployment.md §5 и шаблонов bitrix-env перед сервером: nginx -t, граница доверия, клиенты (нужен Docker)
+test/nginx: ## nginx из docs/deployment/nginx.md и шаблонов bitrix-env перед сервером: nginx -t, граница доверия, клиенты (нужен Docker)
 	bash test/nginx/run.sh
 
 .PHONY: test/quickstart
-test/quickstart: ## быстрый старт README.md как написан: build, config, serve, публикация, подписка, inspect (порты 8080, 9010, 9090)
+test/quickstart: ## быстрый старт из docs/deployment/quickstart.md: build, config, serve, публикация, подписка, inspect (порты 8080, 9010, 9090)
 	bash test/quickstart/run.sh
 
 .PHONY: test/compose
-test/compose: ## compose из docs/deployment.md §3: config, up, /healthz, публикация и доставка (нужен Docker)
+test/compose: ## одиночные Compose и кластер HA из документации: готовность, доставка и переключение (нужен Docker)
 	bash test/compose/run.sh
+	$(MAKE) --no-print-directory test/compose-ha
+
+.PHONY: test/compose-ha
+test/compose-ha: ## кластер из docs/deployment/compose-ha.md: доставка после остановки push-a и мастера Redis (нужен Docker)
+	bash test/compose/ha.sh
 
 .PHONY: test/load
 test/load: ## нагрузка WebSocket (NFR-23) и медленные клиенты (NFR-26); BSPUSH_LOAD_CONNS, BSPUSH_LOAD_TRANSPORT=tcp|pipe, BSPUSH_LOAD_SLOW, BSPUSH_LOAD_BUFFER
@@ -141,7 +146,7 @@ bench/linux: ## Linux-замеры в контейнерах: 10 000 WS и LP, �
 	bash test/bench/linux.sh
 
 # Задержка межинстансной шины: два инстанса cluster на общем Redis и харнесс
-# test/stress/buslag в контейнерах одной сети (docs/deployment.md §1.3).
+# test/stress/buslag в контейнерах одной сети (docs/deployment/capacity.md).
 .PHONY: bench/buslag
 bench/buslag: ## задержка шины в контейнерах: два инстанса cluster на Redis, test/stress/buslag; BSPUSH_BUSLAG_RUNS (нужен Docker)
 	bash test/bench/buslag.sh
@@ -258,7 +263,7 @@ lint/deb: package/deb ## lintian по пакетам VERSION (нужен Docker)
 # Жизненный цикл пакета: два пакета архитектуры этой машины, кандидат и
 # выпуск одной версии (апгрейд заодно доказывает «~» в версии dpkg), и
 # харнесс под systemd на каждом дистрибутиве. Пакеты прочих апгрейдов
-# харнесс пересобирает из выпуска сам (docs/development.md §10).
+# харнесс пересобирает из выпуска сам (docs/development/release.md).
 DEB_TEST_ARCH ?= $(shell go env GOARCH)
 DEB_TEST_OLD  := 0.0.1-rc.1
 DEB_TEST_NEW  := 0.0.1

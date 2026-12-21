@@ -11,7 +11,7 @@ import (
 
 // Векторы схем №3–№5. Схема №3 подтверждена живым стендом через
 // binary_mode.py; №4 и №5 сверяются формулой модуля pull — hash_hmac над
-// сырыми байтами (docs/compatibility.md §3.3). Шестнадцатеричные константы
+// сырыми байтами (docs/compatibility/requests.md §3.3). Шестнадцатеричные константы
 // посчитаны вне Go командой openssl, которая даёт тот же hash_hmac; команда
 // стоит у каждой константы.
 const (
@@ -49,7 +49,7 @@ func rawSig(t *testing.T, sigHex string) []byte {
 }
 
 // Схема №3: подписывается ASCII-строка "public:"+hex(id), подпись приходит
-// сырыми байтами из protobuf, а не hex-строкой (docs/compatibility.md §3.4).
+// сырыми байтами из protobuf, а не hex-строкой (docs/compatibility/requests.md §3.4).
 func TestVerifyPublicReceiver(t *testing.T) {
 	v := labVerifier(t)
 	parsed, err := ParseID(labPub)
@@ -177,7 +177,7 @@ func TestVerifierAlgorithms(t *testing.T) {
 	for algo, sig := range cases {
 		t.Run(algo, func(t *testing.T) {
 			v, err := NewVerifier(algo, []byte(labKey))
-			require.NoErrorf(t, err, "алгоритм %s объявлен допустимым в docs/configuration.md §5", algo)
+			require.NoErrorf(t, err, "алгоритм %s объявлен допустимым в docs/configuration/params/network.md", algo)
 
 			refs, err := v.ParseChannelID(labPriv+"."+sig, true)
 			require.NoErrorf(t, err, "подпись %s обязана сходиться на своём алгоритме", algo)

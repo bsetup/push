@@ -47,6 +47,8 @@ func TestSQLSourceRefusesTableCreatedBeforePublishAuth(t *testing.T) {
 	assert.Containsf(t, err.Error(), "таблица арендаторов создана сборкой до 1.0.0", "отказ называет причину: %v", err)
 	assert.Containsf(t, err.Error(), "пересоздайте её", "отказ называет выход: %v", err)
 	assert.Containsf(t, err.Error(), "publish_auth и publish_secret", "отказ называет колонки: %v", err)
+	assert.Containsf(t, err.Error(), "docs/configuration/params/tenants.md", "отказ указывает на схему: %v", err)
+	assert.Containsf(t, err.Error(), "«Таблица tenants»", "отказ называет раздел со схемой: %v", err)
 	assert.NotContainsf(t, err.Error(), "no such column", "текст драйвера заменён объяснением: %v", err)
 	got, err := r.Resolve(t.Context(), Selector{})
 	require.NoErrorf(t, err, "действует прежний снимок")

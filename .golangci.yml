@@ -95,14 +95,14 @@ linters:
       # добавит.
       exclude-types: [Call, CompositeLit]
     testifylint:
-      # Правило проекта (development.md §5): ассершны — с информативными
+      # Правило проекта (docs/development/testing.md §5): ассершны — с информативными
       # *f-сообщениями. require-f-funcs требует лишь *f-форму, когда сообщение
       # передано (NoError с сообщением -> NoErrorf); голый require.NoError(t, err)
       # без сообщения он пропускает, наличие сообщения держит ревью.
       formatter:
         require-f-funcs: true
       # encoded-compare (Equal → JSONEq) выключен: тела ответов и кадры — побайтный
-      # контракт (compatibility.md; порядок ключей и пробелы видит клиент), а JSONEq
+      # контракт (docs/compatibility/formats.md; порядок ключей и пробелы видит клиент), а JSONEq
       # их игнорирует: замена на него ослабила бы проверки.
       disable:
         - encoded-compare
@@ -146,7 +146,7 @@ linters:
       # В golangci-lint v2 список rules заменяет набор revive по умолчанию.
       # Список только из выключаемых правил включил бы их одни, поэтому набор
       # по умолчанию выписан явно, а ненужное помечено disabled: true
-      # (docs/development.md §1).
+      # (docs/development/README.md §1).
       rules:
         # Требования к именам и обязательные комментарии к экспортированным
         # именам отключены: документация живёт в CLAUDE.md, docs/ и точечных

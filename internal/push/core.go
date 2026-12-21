@@ -33,7 +33,7 @@ func (t Trust) String() string {
 }
 
 // Options — зависимости ядра. Собираются в DI-корне (internal/app), а не по
-// конструкторам доменных пакетов (docs/development.md §4).
+// конструкторам доменных пакетов (docs/development/style.md §4).
 type Options struct {
 	Store    Store
 	Bus      Bus

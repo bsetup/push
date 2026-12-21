@@ -11,7 +11,7 @@ import (
 )
 
 // Access-Control-Expose-Headers: Last-Message-Id принадлежит всем ответам
-// маршрута подписки (docs/compatibility.md §2.3), в том числе отказам обвязки
+// маршрута подписки (docs/compatibility/requests.md §2.3), в том числе отказам обвязки
 // запроса до обработчика: признак v5 (4001), арендатор (4025/4036), частота
 // (4029), размер тела (413) и обёртка мест соединений (4029). Курсора в
 // отказах нет и клиенту заголовок ничего не открывает, но контракт исключения
@@ -95,7 +95,7 @@ func TestSubscribeSlotRefusalCarriesExposeHeaders(t *testing.T) {
 }
 
 // Апгрейд WebSocket — не ответ long-polling: его отказ до 101 заголовка не
-// несёт, как и сам 101 (docs/compatibility.md §2.3).
+// несёт, как и сам 101 (docs/compatibility/requests.md §2.3).
 func TestWebSocketRefusalBeforeUpgradeHasNoExposeHeaders(t *testing.T) {
 	h := newWSHarness(t)
 

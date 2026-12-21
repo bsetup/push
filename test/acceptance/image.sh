@@ -128,6 +128,9 @@ reloaded() { # в журнале контейнера — запись о пер
 echo "== образ $image"
 expect "bsetup-pushd version" "$(docker run --rm --network none --name "$prefix" "$image" version)" "$version"
 expect "метка версии" "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image")" "$version"
+expect "метка документации" \
+  "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.documentation"}}' "$image")" \
+  "https://github.com/bsetup/push/blob/main/docs/deployment/README.md"
 revision=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
 if [[ $revision =~ ^[0-9a-f]{40}$ ]]; then ok "метка коммита: $revision"; else fail "метка коммита: «${revision}»"; fi
 expect "пользователь" "$(docker image inspect -f '{{.Config.User}}' "$image")" "65532"
@@ -180,7 +183,7 @@ echo "== смонтированный конфиг образ не трогае�
 # разрешившиеся адреса без сети и без биндинга. Файлы приезжают docker cp,
 # а не монтированием: временный каталог macOS в Docker не проброшен. Ключей
 # арендаторов в пресете нет: их, как и пользователя, передают переменные
-# BSPUSH_TENANT_<ID>_KEY (docs/configuration.md §3).
+# BSPUSH_TENANT_<ID>_KEY (docs/configuration/params.md, «Переменные окружения»).
 mkdir -p "$work/tls"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
   -keyout "$work/tls/privkey.pem" -out "$work/tls/fullchain.pem" >/dev/null 2>&1
@@ -311,7 +314,7 @@ fi
 docker rm -fv "$prefix-cloud" >/dev/null 2>&1 || true
 
 echo "== арендаторы из таблицы: BSPUSH_TENANTS_SOURCE=sql без ключа файла"
-# Таблицу заводит python3 хоста по схеме docs/configuration.md, все девять
+# Таблицу заводит python3 хоста по docs/configuration/params/tenants.md, все девять
 # колонок: таблицу без колонок защиты публикации процесс не дополняет, а
 # отвергает (ADR-0034). Версию схемы процесс записывает сам — файл ему нужен
 # на запись. Файл портала образа при sql не читается, и его пустой ключ

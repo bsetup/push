@@ -4,7 +4,7 @@
 # его молча. Общие настройки переопределяют фрагменты conf.d/*.toml, порталы —
 # файлы tenants.d/*.toml; tenants.d/default.toml со случайным ключом создала
 # установка пакета. Образцы — /usr/share/bsetup-pushd/examples/conf.d/ и
-# examples/tenants.d/, правила — docs/configuration.md, «Файлы конфигурации».
+# examples/tenants.d/, правила — docs/configuration/README.md, «Файлы конфигурации».
 # Всё, что здесь не названо, — умолчания режима standalone: история в SQLite,
 # ни Redis, ни СУБД не нужны.
 #

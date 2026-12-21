@@ -21,7 +21,7 @@ var errNoPresence = errors.New("порт присутствия не подкл�
 
 // Presence — та часть порта присутствия, что нужна статистике: опубликовать
 // свою запись и снять её. Интерфейс объявлен здесь, у потребителя
-// (docs/development.md §4), и содержит только эти два метода: метки каналов и
+// (docs/development/style.md §4), и содержит только эти два метода: метки каналов и
 // чтение реестра процессов статистике не нужны.
 type Presence interface {
 	PublishStats(ctx context.Context, s push.ProcessStats) error
@@ -48,7 +48,7 @@ type ProcessOptions struct {
 
 	// Metrics — метрики процесса, конкретным типом: Process живёт в одном
 	// пакете с Metrics, а остальные потребители объявляют свои узкие
-	// интерфейсы (docs/development.md §4).
+	// интерфейсы (docs/development/style.md §4).
 	Metrics *Metrics
 }
 

@@ -12,7 +12,7 @@ import (
 // Однопортальная установка — один явный арендатор (ADR-0067), как в пресетах:
 // ему достаётся запрос без префикса пути и логина Basic с любыми clientId и
 // Host, и коды 4025 и 4036 на таком запросе не возникают (FR-42,
-// docs/compatibility.md §4.4). Ключ приходит из окружения по id арендатора,
+// docs/compatibility/requests.md §4.4). Ключ приходит из окружения по id арендатора,
 // лимиты — общие [limits].
 func TestSingleExplicitTenantResolvesAnyRequest(t *testing.T) {
 	src := `

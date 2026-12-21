@@ -41,7 +41,7 @@ jobs:
       - name: make lint/workflows
         run: make lint/workflows
 
-  # nginx перед процессом (ADR-0033): конфиг из docs/deployment.md §5 и
+  # nginx перед процессом (ADR-0033): конфиг из docs/deployment/nginx.md и
   # конфиг роли bitrix-env — nginx -t, граница доверия и клиенты; процесс на
   # конфиге пакета в том же контейнере.
   nginx:
@@ -57,7 +57,7 @@ jobs:
       - name: make test/nginx
         run: make test/nginx
 
-  # compose из docs/deployment.md §3: файлы извлекаются из документа,
+  # Compose из docs/deployment/docker.md: файлы извлекаются из документа,
   # docker compose config, сборка образа, up, проба /healthz, публикация на
   # 127.0.0.1:9010 и доставка подписчику на 8080. Проект compose снимается с
   # томами при любом исходе (test/compose/run.sh).
@@ -92,7 +92,7 @@ jobs:
 
   # PostgreSQL 16 primary/standby (ADR-0083): стенд compose с физической
   # потоковой репликацией и синхронным подтверждением на образе postgres:16 с
-  # тем же digest, что у job backends и в docs/dependencies.md §5.1, — и тест
+  # тем же digest, что у job backends и в docs/dependencies/tools.md §5.1, — и тест
   # test/sql-ha на хосте с -race: выбор writer обеими формами многоадресного
   # DSN, молчащий первый адрес, затем фенсинг primary, promotion standby и
   # восстановление прежних пулов и живого процесса serve без пересоздания
@@ -116,7 +116,7 @@ jobs:
   # на Debian 12 и 13. Цикл: установка, отказ без ключа, песочница и пробы,
   # перечитывание (новый портал, битый файл, ключ из /etc/default), апгрейды
   # (conffile с вопросом и без, отвергнутая конфигурация, отказ перезапуска,
-  # policy-rc.d, отключённый юнит), remove, purge (docs/development.md §10).
+  # policy-rc.d, отключённый юнит), remove, purge (docs/development/release.md).
   # Контейнеры поднимают сами цели (test/acceptance/*.sh) и убирают их с
   # томами.
   deb:
@@ -167,7 +167,7 @@ jobs:
         run: make scan/oci
 
   # Стенд приёмки: машина bitrix-env без живого портала — пакет .deb под
-  # systemd с фрагментом bitrix-env (docs/deployment.md §7), nginx роли
+  # systemd с фрагментом bitrix-env (docs/deployment/migration.md), nginx роли
   # push-server с upstream'ами на hostname push-сервера, векторы smoke.py и
   # binary_mode.py стенда оригинала, издатель PHP-формой и клиенты pull.js.
   # Под их трафиком проверяются перечитывание без обрывов подписки, мягкая
@@ -189,7 +189,7 @@ jobs:
 
   # Живые драйверы. Образы сервисов закреплены по digest: тег плавает, и
   # прогон одного коммита шёл бы на разных сборках СУБД. Те же ссылки
-  # записаны в docs/dependencies.md §5.1, ci-local.sh берёт их отсюда. Драйвер
+  # записаны в docs/dependencies/tools.md §5.1, ci-local.sh берёт их отсюда. Драйвер
   # redis на одноузловом Redis Cluster — отдельным шагом своей цели.
   backends:
     runs-on: ubuntu-24.04
@@ -245,7 +245,7 @@ jobs:
     env:
       # TEST_*_DSN — пространство имён, отдельное от BSPUSH_*: это адреса
       # тестовых серверов, и конфигурацию они не переопределяют
-      # (docs/development.md §5). MySQL — под root: тесты заводят базу на
+      # (docs/development/testing.md §5). MySQL — под root: тесты заводят базу на
       # каждый прогон контракта.
       TEST_REDIS_DSN: redis://127.0.0.1:6379/0
       TEST_REDIS_LRU_DSN: redis://127.0.0.1:6380/0

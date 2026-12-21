@@ -3,7 +3,7 @@
 // Тесты драйвера redis идут за тегом сборки backends и требуют живого сервера
 // Redis: адрес — в TEST_REDIS_DSN, отдельном от BSPUSH_* (это адрес тестового
 // сервера, а не переопределение конфигурации). Тег и переменная вместе держат
-// обычный цикл разработки без сети и живых сервисов (docs/development.md §5).
+// обычный цикл разработки без сети и живых сервисов (docs/development/testing.md §5).
 package redis
 
 import (
@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// dsnEnv — переменная с адресом тестового Redis (docs/development.md §5).
+// dsnEnv — переменная с адресом тестового Redis (docs/development/testing.md §5).
 const dsnEnv = "TEST_REDIS_DSN"
 
 // requireDSN отдаёт адрес тестового сервера или пропускает тест: make

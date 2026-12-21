@@ -4,7 +4,7 @@ package transport
 // константы internal/stats: импортировать их оттуда нельзя, stats импортирует
 // push, а транспорт не должен зависеть от статистики ради двух литералов.
 // Совпадение множеств проверяет TestMetricLabelValuesAgreeAcrossPackages в
-// internal/app; метка описана в docs/deployment.md §8.1.
+// internal/app; метка описана в docs/deployment/monitoring.md.
 const (
 	TransportWebSocket = "websocket"
 	TransportPolling   = "longpoll"
@@ -22,7 +22,7 @@ const (
 )
 
 // Значения метки reason ряда bsetup_push_client_input_rejected_total
-// (docs/deployment.md §8.1): вход клиента отвергнут без кода в ответе или без
+// (docs/deployment/monitoring.md): вход клиента отвергнут без кода в ответе или без
 // ответа. Запись о таком отказе прореживается, и каждое событие видно только
 // в счётчике. Строки повторяют константы internal/stats, совпадение держит
 // TestMetricLabelValuesAgreeAcrossPackages.

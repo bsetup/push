@@ -180,7 +180,7 @@ func TestRunLogsProcessUID(t *testing.T) {
 }
 
 // Запись «процесс запущен» несёт версию сборки (NFR-30): на неё опираются
-// проверка после замены оригинала (docs/deployment.md §7, шаг 5) и стенд
+// проверка после замены оригинала (docs/deployment/migration.md) и стенд
 // приёмки после обновления. Версию несёт и реестр процессов, но у пакета, в
 // том числе с фрагментом bitrix-env, он в памяти и снаружи не виден.
 func TestRunLogsBuildVersionAtStart(t *testing.T) {
@@ -199,7 +199,7 @@ func TestRunLogsBuildVersionAtStart(t *testing.T) {
 
 // Слушатель поднимается по-настоящему: адрес из лога принимает HTTP-запрос.
 // Слушатель поднят с одним маршрутом sub, поэтому корневой путь не совпадает ни
-// с одним префиксом и получает 404 (docs/compatibility.md §1.2).
+// с одним префиксом и получает 404 (docs/compatibility/routes.md §1.2).
 func TestRunServesHTTPOnConfiguredListener(t *testing.T) {
 	out := &syncBuffer{}
 	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), nil, out)
@@ -290,7 +290,7 @@ func runWithin(t *testing.T, cfg config.Config) error {
 
 // Таймауты слушателя приходят из [server]; WriteTimeout не задаётся никогда:
 // он ограничил бы весь цикл записи ответа и убил long-polling, который держит
-// соединение на срок transport.defaultPollTimeout (docs/architecture.md §8).
+// соединение на срок transport.defaultPollTimeout (docs/architecture/delivery.md §8).
 // Тест страхует от «починки».
 func TestListenerServerCarriesTimeoutsButNeverWriteTimeout(t *testing.T) {
 	srv := newServer(context.Background(), config.Server{
@@ -302,7 +302,8 @@ func TestListenerServerCarriesTimeoutsButNeverWriteTimeout(t *testing.T) {
 	assert.Equalf(t, 7*time.Second, srv.ReadHeaderTimeout, "read_header_timeout обязан приходить из конфига")
 	assert.Equalf(t, 9*time.Second, srv.IdleTimeout, "idle_timeout обязан приходить из конфига")
 	assert.Equalf(t, 4096, srv.MaxHeaderBytes, "max_header_bytes обязан приходить из конфига")
-	assert.Zerof(t, srv.WriteTimeout, "WriteTimeout обязан оставаться нулевым: он убьёт long-polling (architecture.md §8)")
+	assert.Zerof(t, srv.WriteTimeout,
+		"WriteTimeout обязан оставаться нулевым: он убьёт long-polling (docs/architecture/delivery.md §8)")
 }
 
 // logRecord находит в json-логе первую запись с заданным msg и разбирает её.

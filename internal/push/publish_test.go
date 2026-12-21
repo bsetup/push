@@ -150,7 +150,7 @@ func TestPublishFailsWhenIDCannotBeIssued(t *testing.T) {
 }
 
 // channelStats отвечает по каждому каналу в порядке запроса и повторяет его
-// признак приватности (docs/compatibility.md §7.2).
+// признак приватности (docs/compatibility/formats.md §7.2).
 func TestChannelStatsAnswersFromPresence(t *testing.T) {
 	presence := newFakePresence()
 	presence.markOnline(t, chanPrivate)
@@ -173,7 +173,7 @@ func TestChannelStatsAnswersFromPresence(t *testing.T) {
 }
 
 // Недоступный Presence не роняет запрос: channelStats отвечает «никто не
-// онлайн» (docs/architecture.md §9).
+// онлайн» (docs/architecture/failures.md §9).
 func TestChannelStatsAnswersOfflineWhenPresenceFails(t *testing.T) {
 	presence := newFakePresence()
 	presence.err = errors.New("реестр присутствия недоступен")

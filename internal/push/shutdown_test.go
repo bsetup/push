@@ -17,7 +17,7 @@ import (
 
 // SERVER_RESTART уходит подписчику тем же конвертом, что и обычное сообщение:
 // клиентский JS разбирает его тем же кодом, а команду узнаёт по module_id и
-// command внутри тела (docs/compatibility.md §10, ADR-0007).
+// command внутри тела (docs/compatibility/websocket.md §10, ADR-0007).
 func TestBroadcastShutdownSendsRestartCommandToSubscriber(t *testing.T) {
 	h := hub.New(hub.Options{})
 	core := newCore(t, Options{Hub: h})

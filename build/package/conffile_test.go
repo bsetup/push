@@ -26,7 +26,7 @@ const conffileSource = "config/config.toml"
 var conffileKeys = map[string]string{
 	"include": "фрагменты conf.d — место правок администратора (ADR-0068)",
 	"listener.address": "пара на loopback под nginx этой машины; порты — upstream'ы nginx " +
-		"(deployment.md §5), первые порты bitrix-env",
+		"(docs/deployment/nginx.md), первые порты bitrix-env",
 	"listener.routes":          "sub на 8010, pub и rest на 9010: доверенный pub — отдельно от подписки",
 	"security.trusted_proxies": "nginx этой машины — доверенный прокси: адрес клиента — из его X-Forwarded-For",
 	"tenants.include":          "порталы — файлы tenants.d; default.toml создаёт postinst (ADR-0073)",
@@ -93,13 +93,13 @@ func TestConffileIsStandaloneWithLoopbackPairAndIncludes(t *testing.T) {
 // живут в conf.d и tenants.d), поэтому нетронутый conffile dpkg на апгрейде
 // заменяет молча. Но правивший всё же найдётся: изменённый в пакете conffile,
 // который администратор тоже правил, даёт вопрос dpkg на апгрейде, а без tty
-// отказ установки (docs/deployment.md §4.2). Поэтому правка любого из файлов
+// отказ установки (docs/deployment/upgrade.md). Поэтому правка любого из файлов
 // требует решения, а её последствие для апгрейда описывают заметки к выпуску.
 // Суммы: config.toml в редакции ADR-0074 (--collect в команде проверки),
-// logrotate — ADR-0070; термины в обоих — по docs/development.md §4.
+// logrotate — ADR-0070; термины в обоих — по docs/development/style.md §4.
 func TestConffilesStayTheSameBetweenVersions(t *testing.T) {
 	frozen := map[string]string{
-		conffileSource:           "ee5d61bb65eea90ef8b6a8188d279dae343245592df5487c5e25f2688bb9862c",
+		conffileSource:           "69415d2772a09b833d3aaea69120c689e91ec55ab3c3ec5ae11da5f59aae9977",
 		"logrotate/bsetup-pushd": "11b1b64a736164547ba15366373e881f4c64576a32e7b5f06d23c069d43dc8fe",
 	}
 
@@ -112,7 +112,7 @@ func TestConffilesStayTheSameBetweenVersions(t *testing.T) {
 }
 
 // Пакет ставит этот conffile и открывает его только группе сервиса, как и
-// каталоги conf.d и tenants.d рядом (docs/deployment.md §2.1).
+// каталоги conf.d и tenants.d рядом (docs/deployment/debian.md).
 func TestPackageInstallsTheMinimalConffile(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 

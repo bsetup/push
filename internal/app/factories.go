@@ -141,7 +141,7 @@ var (
 		},
 		// У присутствия имя драйвера одно на все СУБД: диалект здесь виден из
 		// строки подключения, и отдельных ключей mysql и postgres в конфиге
-		// нет (docs/configuration.md §5).
+		// нет (docs/configuration/params/backends.md).
 		config.DriverSQL: func(ctx context.Context, cfg config.Driver, deps driverDeps) (presence, error) {
 			return sqldb.NewPresence(ctx, sqldb.PresenceOptions{
 				DSN:          cfg.DSN,

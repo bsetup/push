@@ -25,7 +25,7 @@ import (
 // идёт по слоту, а не по узлу. Кластер из трёх мастеров с репликами — make
 // test/redis-ha: там же переключение (rediscluster_failover_backends_test.go).
 
-// clusterEnv — переменная с адресом Redis Cluster (docs/development.md §5).
+// clusterEnv — переменная с адресом Redis Cluster (docs/development/testing.md §5).
 const clusterEnv = "TEST_REDIS_CLUSTER_DSN"
 
 // clusterStand — кластер глазами теста: адрес драйвера и клиент Cluster в

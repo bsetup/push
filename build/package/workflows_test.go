@@ -120,8 +120,8 @@ var standFiles = []string{"test/redis-ha/compose.yaml", "test/sql-ha/compose.yam
 // самого workflow. Стенды compose целей make (make test/redis-ha,
 // make test/sql-ha) — тем же правилом.
 func TestServiceImagesArePinnedByDigest(t *testing.T) {
-	deps, err := os.ReadFile(filepath.Join("..", "..", "docs", "dependencies.md"))
-	require.NoErrorf(t, err, "docs/dependencies.md обязан читаться")
+	const registry = "dependencies/tools.md"
+	deps := readDoc(t, registry)
 	pinned := regexp.MustCompile(`^\S+:\S+@sha256:[0-9a-f]{64}$`)
 
 	sources := map[string]string{}
@@ -142,8 +142,8 @@ func TestServiceImagesArePinnedByDigest(t *testing.T) {
 			}
 			images++
 			assert.Truef(t, pinned.MatchString(image), "%s:%d: образ сервиса не закреплён по digest: %s", name, i+1, image)
-			assert.Containsf(t, string(deps), "`"+image+"`",
-				"%s:%d: образ %s не назван в docs/dependencies.md дословно, с digest", name, i+1, image)
+			assert.Containsf(t, deps, "`"+image+"`",
+				"%s:%d: образ %s не назван в docs/%s дословно, с digest", name, i+1, image, registry)
 		}
 	}
 	assert.Positivef(t, images, "в workflow не найдено ни одного образа сервиса — разбор сломан")

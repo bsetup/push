@@ -19,7 +19,7 @@ import (
 // становится телом сообщения, а сообщение — строкой хранилища, и у каждого
 // драйвера свой предел: у MySQL это колонка тела и max_allowed_packet. 16 МиБ —
 // наибольший размер, который все драйверы принимают при настройках СУБД по
-// умолчанию вместе со служебными полями сообщения (docs/configuration.md §5).
+// умолчанию вместе со служебными полями сообщения (docs/configuration/params/limits.md).
 const maxPayloadCeiling = 16 << 20
 
 // MaxChannelsPerListCeiling — потолок limits.max_channels_per_request
@@ -87,7 +87,7 @@ func (c Config) checkServer(add reporter) {
 // арендатора» ловит явную ошибку настройки (перепутанные единицы или забытый
 // буфер при поднятом max_payload), а не гарантию. Ужесточать её до двух цен
 // значило бы удвоить умолчание и с ним бюджет памяти на медленных клиентах
-// (N × max_buffer_bytes, docs/deployment.md §2.3) ради сообщений, которых
+// (N × max_buffer_bytes, docs/deployment/capacity.md) ради сообщений, которых
 // у портала почти не бывает. Арендатор, унаследовавший общий предел, не
 // повторяет отказ общего.
 func (c Config) checkWriterBuffer(add reporter) {

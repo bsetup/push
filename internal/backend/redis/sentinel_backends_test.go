@@ -25,7 +25,7 @@ import (
 // переключения меняют мастера стенда и идут только там, а не на общем Redis
 // job backends.
 
-// sentinelEnv — переменная с адресом стенда Sentinel (docs/development.md §5).
+// sentinelEnv — переменная с адресом стенда Sentinel (docs/development/testing.md §5).
 const sentinelEnv = "TEST_REDIS_SENTINEL_DSN"
 
 // sentinelStand — стенд глазами теста: адрес драйвера и клиент данных через

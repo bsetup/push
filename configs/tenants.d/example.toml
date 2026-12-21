@@ -3,13 +3,14 @@
 #
 # Скопируйте его в /etc/bsetup-pushd/tenants.d/ под любым именем на .toml,
 # впишите id и ключ и выполните systemctl reload bsetup-pushd: портал
-# добавляется без перезапуска (docs/deployment.md §7). В файле — только
+# добавляется без перезапуска (docs/deployment/systemd.md). В файле — только
 # [[tenant]], один или несколько; id у каждого свой во всех файлах.
 #
 # key — pull.signature_key из .settings.php этого портала; пока он пуст,
 # конфигурация с этим файлом не принимается (ADR-0006). Вместо key — key_file
 # с абсолютным путём к файлу ключа (ADR-0069) или переменная
-# BSPUSH_TENANT_PORTAL_B_KEY: имя — из id, docs/configuration.md §6.
+# BSPUSH_TENANT_PORTAL_B_KEY: имя — из id, docs/configuration/params.md,
+# раздел «Переменные окружения».
 #
 # При двух и более порталах браузер находит портал по hosts (домен портала)
 # или по префиксу пути /<id>/ в адресах подписки: hosts нужны каждому, в том

@@ -23,7 +23,7 @@ import (
 // отдаёт команду undefined, и оригинал отвечает на неё так же, как на
 // неразобранное тело (application.js:318-327). 4015 у него — команда-строка
 // без обработчика, то есть registration у доверенного, а её у нас закрывает
-// 4014 (docs/compatibility.md §7.3).
+// 4014 (docs/compatibility/formats.md §7.3).
 func TestEmptyCommandIsWrongRequestData(t *testing.T) {
 	for _, trust := range []Trust{Trusted, Untrusted} {
 		t.Run(trust.String(), func(t *testing.T) {

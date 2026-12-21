@@ -237,5 +237,5 @@ func ddlFailure(d *dialect, err error) error {
 		return err
 	}
 	return fmt.Errorf("%w — схема не заведена или устарела, а прав на DDL у пользователя нет: "+
-		"первый старт и старт новой версии идут под пользователем с правом CREATE (docs/deployment.md)", err)
+		"первый старт и старт новой версии идут под пользователем с правом CREATE (docs/deployment/sql.md)", err)
 }

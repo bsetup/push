@@ -14,7 +14,7 @@ import (
 // RateClass — класс маршрута для ограничителя частоты. Классов два, и пороги у
 // них раздельные: /pub/ принимает доверенный внутренний трафик PHP-модуля, а
 // /sub/, /subws/ и /rest/ обращены к браузеру, и уместные частоты у них разные
-// (ADR-0018, docs/configuration.md §5).
+// (ADR-0018, docs/configuration/params/limits.md).
 type RateClass int
 
 const (

@@ -83,7 +83,7 @@ func TestDebugLevelPassesDebugRecords(t *testing.T) {
 }
 
 // Непустой log.file дублирует поток: stdout остаётся для systemd/докера,
-// файл — для logrotate (docs/configuration.md §5).
+// файл — для logrotate (docs/configuration/params/observability.md).
 func TestLogFileDuplicatesStream(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pushd.log")
 	var buf bytes.Buffer

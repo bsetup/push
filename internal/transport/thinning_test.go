@@ -92,7 +92,7 @@ func TestTextFramesOutsideBinaryModeAreThinnedButEachIsCounted(t *testing.T) {
 }
 
 // /rest/ без публичного канала даёт 4012 до чтения тела. Отказ виден журналу
-// одной записью на окно: маршрут открыт наружу (docs/deployment.md §5), и
+// одной записью на окно: маршрут открыт наружу (docs/deployment/nginx.md), и
 // подписи ему не нужно.
 func TestRestWithoutPublicChannelIsThinnedButEachIsCounted(t *testing.T) {
 	spy := &metricsSpy{}

@@ -9,12 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const requirements = `# Требования
-
-- **FR-01** Первое.
-- **FR-02** Второе.
-- **NFR-01** Третье.
-`
+const (
+	functionalSource    = "docs/requirements/functional.md"
+	nonfunctionalSource = "docs/requirements/nonfunctional.md"
+)
 
 // traceDoc — документ трассируемости с таблицей из перечисленных строк и
 // чужой таблицей следом: строки вне раздела не читаются.
@@ -31,8 +29,10 @@ func traceDoc(rows ...string) *fstest.MapFile {
 
 func tree(doc *fstest.MapFile) fstest.MapFS {
 	return fstest.MapFS{
-		requirementsPath: {Data: []byte(requirements)},
-		tracePath:        doc,
+		functionalSource: {Data: []byte("# Функциональные требования\n\n" +
+			"См. **FR-99** и **NFR-99**.\n\n- **FR-01** Первое.\n- **FR-02** Второе.\n")},
+		nonfunctionalSource: {Data: []byte("# Нефункциональные требования\n\n- **NFR-01** Третье.\n")},
+		tracePath:           doc,
 	}
 }
 
@@ -73,7 +73,7 @@ func TestEveryDivergenceIsNamed(t *testing.T) {
 	require.NoErrorf(t, err, "документ трассируемости и требования читаются")
 	assert.Equalf(t, []string{
 		"FR-01: строка повторяется",
-		"FR-03: такого требования нет в docs/requirements.md",
+		"FR-03: такого требования нет в docs/requirements/",
 		"NFR-01: не названо ни теста, ни иной проверки",
 		"FR-02: тест TestFirst назван без пакета — «путь.TestFirst»",
 		"FR-02: теста TestGone нет в go test -list пакета internal/a",
@@ -105,14 +105,99 @@ func TestMissingRequirementIsReported(t *testing.T) {
 		"каждое требование без строки названо")
 }
 
+func TestMissingRequirementSourceIsAnError(t *testing.T) {
+	fsys := tree(traceDoc())
+	delete(fsys, nonfunctionalSource)
+	fsys["docs/requirements.md"] = &fstest.MapFile{Data: []byte("- **NFR-01** Старый указатель.\n")}
+
+	_, err := readRequirements(fsys)
+
+	require.Errorf(t, err, "отсутствие главы нельзя восполнить старым указателем")
+	assert.ErrorContainsf(t, err, "docs/requirements/nonfunctional.md", "отказ называет отсутствующую главу")
+}
+
+func TestDuplicateRequirementDefinitionIsAnError(t *testing.T) {
+	fsys := tree(traceDoc())
+	fsys[functionalSource] = &fstest.MapFile{Data: []byte("- **FR-01** Первое.\n- **FR-01** Дубль.\n")}
+
+	_, err := readRequirements(fsys)
+
+	require.ErrorContainsf(t, err, "docs/requirements/functional.md", "отказ называет главу с дублем")
+	require.ErrorContainsf(t, err, "FR-01", "отказ называет повторное определение")
+}
+
+func TestWrongRequirementPrefixIsAnError(t *testing.T) {
+	fsys := tree(traceDoc())
+	fsys[functionalSource] = &fstest.MapFile{Data: []byte("- **FR-01** Первое.\n- **NFR-02** Чужое.\n")}
+
+	_, err := readRequirements(fsys)
+
+	require.ErrorContainsf(t, err, "docs/requirements/functional.md", "отказ называет главу с чужим префиксом")
+	require.ErrorContainsf(t, err, "NFR-02", "отказ называет ошибочно помещённое требование")
+}
+
+func TestMissingRequirementDefinitionsIsAnError(t *testing.T) {
+	fsys := tree(traceDoc())
+	fsys[nonfunctionalSource] = &fstest.MapFile{Data: []byte("См. **NFR-01** в другом документе.\n")}
+
+	_, err := readRequirements(fsys)
+
+	require.Errorf(t, err, "упоминание в прозе не считается определением")
+	assert.ErrorContainsf(t, err, "docs/requirements/nonfunctional.md", "отказ называет главу без определений")
+}
+
+func TestRequirementDefinitionsIgnoreFencedExamples(t *testing.T) {
+	tests := []struct {
+		name    string
+		example string
+	}{
+		{
+			name:    "тильды с языком и хвостовым пробелом",
+			example: "~~~markdown\n- **FR-99** Пример.\n~~~ \t\n",
+		},
+		{
+			name: "отступ до трёх пробелов и более длинное закрытие обратных кавычек",
+			example: "   ````markdown\n- **FR-99** Пример.\n```\n~~~~\n    ````\n" +
+				"- **NFR-02** После строки с четырьмя пробелами.\n````markdown\n" +
+				"- **NFR-03** После метки с текстом.\n  `````\n",
+		},
+		{
+			name:    "четыре пробела не открывают ограду",
+			example: "    ```markdown\n    - **FR-99** Пример.\n\n",
+		},
+		{
+			name:    "табуляция не открывает ограду",
+			example: "\t~~~markdown\n\t- **FR-99** Пример.\n\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fsys := tree(traceDoc())
+			fsys[functionalSource] = &fstest.MapFile{Data: []byte(tt.example + "- **FR-01** Первое.\n")}
+
+			ids, err := readRequirements(fsys)
+
+			require.NoErrorf(t, err, "пример не скрывает и не подменяет определение")
+			assert.Equalf(t, []string{"FR-01", "NFR-01"}, ids, "читаются только определения вне примера")
+		})
+	}
+}
+
+func TestFencedExampleDoesNotSupplyRequirementDefinitions(t *testing.T) {
+	fsys := tree(traceDoc())
+	fsys[nonfunctionalSource] = &fstest.MapFile{Data: []byte("```\n- **NFR-01** Только пример.\n```\n")}
+
+	_, err := readRequirements(fsys)
+
+	require.Errorf(t, err, "глава без определений вне примера не проходит проверку")
+	assert.ErrorContainsf(t, err, "docs/requirements/nonfunctional.md", "отказ называет главу без определений")
+}
+
 // Документ без раздела таблицы даёт ошибку, которая называет раздел и документ,
 // даже если строки требований стоят под другим заголовком.
 func TestMissingSectionIsAnError(t *testing.T) {
-	fsys := fstest.MapFS{
-		requirementsPath: {Data: []byte(requirements)},
-		tracePath: {Data: []byte("# Трассируемость требований\n\n## Другой раздел\n\n" +
-			"| FR-01 | `internal/a.TestFirst` | — |\n")},
-	}
+	fsys := tree(&fstest.MapFile{Data: []byte("# Трассируемость требований\n\n## Другой раздел\n\n" +
+		"| FR-01 | `internal/a.TestFirst` | — |\n")})
 
 	_, err := check(fsys, listed)
 

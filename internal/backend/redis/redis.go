@@ -1,7 +1,7 @@
 // Package redis — драйверы портов Store, Bus и Presence поверх Redis. Пакет
 // называется так же, как библиотека github.com/redis/go-redis/v9, поэтому она
 // импортируется под именем goredis: имя каталога задано раскладкой
-// backend-драйверов (docs/development.md §3).
+// backend-драйверов (docs/development/layout.md §3).
 package redis
 
 import (
@@ -63,7 +63,7 @@ func (p pool) op(ctx context.Context) (context.Context, context.CancelFunc) {
 // reload, и отказ адреса — тот же, что у проверки, без цитаты адреса
 // (NFR-22). Соединение не проверяется:
 // недоступный Redis — деградация, а не неработоспособная конфигурация
-// (docs/architecture.md §9), и старт процесса из-за него не падает. check —
+// (docs/architecture/failures.md §9), и старт процесса из-за него не падает. check —
 // проверка политики вытеснения на каждом новом соединении (policy.go); nil —
 // политика владельцу клиента безразлична. У Cluster пул, сроки и проверка
 // политики — у клиента каждого узла: go-redis раздаёт им опции кластера.

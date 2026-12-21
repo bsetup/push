@@ -19,7 +19,7 @@ const infoSize = len(`{"channel":"`) + 2*len(channel.ID{}) + len(`","subscribers
 	len(infoSubscribers) + len(`}`) + len(`,`)
 
 // EncodeChannelInfos — текстовая форма ответа channelStats, тело GET /pub/
-// (docs/compatibility.md §1.4). В выборку попадают только каналы, которые
+// (docs/compatibility/routes.md §1.4). В выборку попадают только каналы, которые
 // одновременно приватные и онлайн. Остальных в массиве нет, признака «не в
 // сети» ответ не несёт: так фильтрует convertChannelStatsResponse оригинала
 // (connection.js:385-398).

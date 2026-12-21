@@ -1,4 +1,4 @@
-# Подавления lintian для bsetup-pushd (docs/deployment.md §4.2); над каждым —
+# Подавления lintian для bsetup-pushd (docs/development/release.md); над каждым
 # его причина.
 
 # Бинарь статический по построению: CGO_ENABLED=0, весь набор библиотек —
@@ -7,10 +7,10 @@
 bsetup-pushd: statically-linked-binary [usr/bin/bsetup-pushd]
 
 # Справка — bsetup-pushd -h и подкоманды с -h; руководство — в
-# docs/deployment.md и docs/configuration.md репозитория.
+# docs/deployment/README.md и docs/configuration/README.md репозитория.
 bsetup-pushd: no-manual-page [usr/bin/bsetup-pushd]
 
-# Конфигурация открыта только группе сервиса (docs/deployment.md §2.1): в её
+# Конфигурация открыта только группе сервиса (docs/deployment/debian.md): в её
 # наборе — ключи порталов tenants.d и пароли DSN фрагментов conf.d, и основной
 # файл — тех же прав, что каталоги рядом с ним; владельца и права проставляет
 # postinst.

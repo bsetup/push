@@ -286,7 +286,7 @@ Redis Cluster делит пространство ключей на 16 384 сл�
   история, записанная до перезапуска и больше никем не дописываемая, уходит по сроку ключей.
 - Две установки на одной базе Redis с одинаковыми `id` арендаторов делят их историю и реестры, и
   сборщик каждой чистит их по своим горизонтам — разные установки по-прежнему разводятся
-  отдельным Redis ([`configuration.md`](../configuration.md) §5).
+  отдельным Redis ([`configuration/dsn.md`](../configuration/dsn.md#redis-store-bus-presence)).
 - Тесты: `internal/config.TestClusterDSNIsAcceptedByRedisDriver`,
   `TestClusterDSNFaultsAreRefused`, `TestClusterAddressBuildsClusterOptions`,
   `TestRedisParamListsAreAcceptedByGoRedis`, `TestTenantIDGrammarAndLength` (фигурных скобок в

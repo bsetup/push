@@ -24,7 +24,7 @@ func TestRunResolvesTenantsFromDatabase(t *testing.T) {
 	db := openTenantsFile(t, dsn)
 	// Арендаторов двое: единственный резолвился бы на любой запрос, и по
 	// успеху нельзя было бы сказать, читалась таблица или нет
-	// (docs/compatibility.md §4.4).
+	// (docs/compatibility/requests.md §4.4).
 	insertTenantRow(t, db, "portal-a", "client-a")
 	insertTenantRow(t, db, "portal-b", "client-b")
 
@@ -71,7 +71,7 @@ func TestRunReloadsTenantsFromDatabase(t *testing.T) {
 }
 
 // tenants.source = "sql" означает «вместо [[tenant]]», а не «вдобавок»
-// (docs/configuration.md §5). Разница видна только на конфиге, где есть и то и
+// (docs/configuration/params/tenants.md). Разница видна только на конфиге, где есть и то и
 // другое: арендатор из файла обязан остаться неизвестным.
 func TestRunIgnoresConfigTenantsWhenSourceIsSQL(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "tenants.db")

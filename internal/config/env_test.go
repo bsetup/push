@@ -19,7 +19,7 @@ func TestEnvNameDerivation(t *testing.T) {
 }
 
 // Переменная окружения — слой 4, самый высокий: она перекрывает и умолчание, и
-// значение из файла (docs/configuration.md §6).
+// значение из файла (docs/configuration/params.md, раздел «Переменные окружения»).
 func TestEnvOverridesFileValues(t *testing.T) {
 	cfg, _, err := Parse([]byte(minimalSrc+"[log]\nlevel = \"info\"\n"), env(
 		"BSPUSH_SERVER_MODE", "single",

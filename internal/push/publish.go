@@ -85,7 +85,7 @@ func (c *Core) execute(ctx context.Context, req PublishRequest, cmds []command) 
 }
 
 // draftsOf собирает сообщения батча в порядке батча. Потолок expiry действует
-// уже здесь (docs/compatibility.md §9.1): живой подписчик и докачка обязаны
+// уже здесь (docs/compatibility/errors.md §9.1): живой подписчик и докачка обязаны
 // увидеть одно и то же значение (FR-29).
 func (c *Core) draftsOf(req PublishRequest, cmds []command) []draft {
 	ttl := ttlSeconds(c.limitsOf(req.Tenant).MessageTTL.Duration())
@@ -107,7 +107,7 @@ func (c *Core) draftsOf(req PublishRequest, cmds []command) []draft {
 
 // channelStats отвечает по каждому запрошенному каналу в порядке запроса.
 // Недоступный Presence не отменяет ответ: каналы отвечают «не в сети»
-// (docs/architecture.md §9).
+// (docs/architecture/failures.md §9).
 func (c *Core) channelStats(ctx context.Context, req PublishRequest, cmd command) *pb.Response {
 	ids := cmd.request.GetChannelStats().GetChannels()
 

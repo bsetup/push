@@ -167,7 +167,7 @@ func TestEvictingPolicyRefusalIsDefiniteAndNamesPolicy(t *testing.T) {
 // скрыта: NOPERM, переименованная команда, незнакомый текст управляемого
 // Redis или прокси. Такой ответ сам не изменится, и хранилище, отвергающее
 // соединение на нём, не работало бы вовсе, хотя политику проверить остаётся
-// эксплуатанту (docs/deployment.md §2.4).
+// эксплуатанту (docs/deployment/redis.md).
 func TestOnlyTransientConfigGetReplyRefusesConnection(t *testing.T) {
 	for reply, hidden := range map[replyError]bool{
 		"NOPERM User bspush has no permissions to run the 'config|get' command":                  true,

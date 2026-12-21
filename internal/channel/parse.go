@@ -8,7 +8,7 @@ import (
 )
 
 // Грамматика элемента CHANNEL_ID — дословно регулярка оригинала
-// (docs/compatibility.md §3.1): privateId[':' publicId]['.' signature].
+// (docs/compatibility/requests.md §3.1): privateId[':' publicId]['.' signature].
 var channelRe = regexp.MustCompile(`^([a-f0-9]{32})(?::([a-f0-9]{32}))?(?:\.([a-f0-9]{32,128}))?$`)
 
 // ParseChannelID разбирает значение query-параметра CHANNEL_ID и проверяет

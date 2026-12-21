@@ -2,7 +2,7 @@
 # (test/redis-ha/run.sh, ADR-0081, ADR-0082): мастер, реплика и три Sentinel
 # с кворумом 2; шесть узлов кластера — три мастера и по реплике, кластер из
 # них собирает run.sh. Образ — тот же redis:7 с тем же digest, что у job
-# backends (.github/workflows/ci.yml, docs/dependencies.md §5.1); его же
+# backends (.github/workflows/ci.yml, docs/dependencies/tools.md §5.1); его же
 # берёт test/redis-cluster/run.sh. Пароль Redis с данными и пароль Sentinel
 # разные: тесты проверяют, что адрес redis+sentinel:// раздаёт их по
 # адресатам. Данные — только в памяти: стенд одноразовый, run.sh снимает

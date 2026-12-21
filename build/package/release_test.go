@@ -229,6 +229,6 @@ func TestReleaseRefusesLinkedWorktree(t *testing.T) {
 
 	require.Errorf(t, err, "make release в связанном рабочем дереве обязан отказать, вывод:\n%s", out)
 	assert.Containsf(t, out, "git worktree", "отказ обязан назвать причину — связанное рабочее дерево, вывод:\n%s", out)
-	assert.Containsf(t, out, "development.md §10", "отказ обязан сказать, где собирать выпуск, вывод:\n%s", out)
+	assert.Containsf(t, out, "docs/development/release.md", "отказ обязан сказать, где собирать выпуск, вывод:\n%s", out)
 	assert.NoDirExistsf(t, filepath.Join(wt, "dist"), "до проверки рабочего дерева сборка не начинается")
 }

@@ -1,10 +1,10 @@
 # bsetup-pushd — юнит systemd. DEB-пакет ставит его в
 # /usr/lib/systemd/system/, а не в /lib/systemd/system/: в Debian 13 /lib —
 # симлинк на /usr/lib (слияние /usr, DEP17), и пакеты обязаны класть юниты в
-# канонический путь под /usr. См. docs/deployment.md §2.3.
+# канонический путь под /usr. См. docs/deployment/systemd.md.
 #
 # Память процесса здесь не ограничена: размер зависит от машины. Предел
-# задаётся дроп-ином парой MemoryMax и GOMEMLIMIT (docs/deployment.md §2.3);
+# задаётся дроп-ином парой MemoryMax и GOMEMLIMIT (docs/deployment/systemd.md);
 # GOMEMLIMIT без MemoryMax только гоняет сборщик мусора впустую.
 
 [Unit]
@@ -21,7 +21,7 @@ StartLimitBurst=5
 # Процесс сообщает о готовности, когда слушатели обслуживают: systemctl start
 # и перезапуск при апгрейде пакета ждут её. Пока открываются хранилище и база
 # арендаторов (миграции схемы), процесс продлевает срок старта сам, и
-# TimeoutStartSec остаётся умолчанием systemd (docs/deployment.md §2.3, ADR-0071).
+# TimeoutStartSec остаётся умолчанием systemd (docs/deployment/systemd.md, ADR-0071).
 Type=notify
 User=bsetup-pushd
 Group=bsetup-pushd
@@ -33,7 +33,7 @@ ExecStartPre=/usr/bin/bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 ExecStart=/usr/bin/bsetup-pushd serve -config /etc/bsetup-pushd/config.toml
 # systemctl reload: подкоманда проверяет набор файлов со свежим окружением,
 # передаёт его процессу через RuntimeDirectory и шлёт SIGHUP; арендаторы
-# применяются без перезапуска (docs/deployment.md §7, ADR-0070).
+# применяются без перезапуска (docs/deployment/systemd.md, ADR-0070).
 ExecReload=/usr/bin/bsetup-pushd reload -config /etc/bsetup-pushd/config.toml
 
 Restart=always

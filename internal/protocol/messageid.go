@@ -1,6 +1,6 @@
 // Package protocol описывает проводной контракт push-сервера: идентификатор
 // сообщения, легаси-текстовый кодек, кадр protobuf и таблицу прикладных кодов
-// ошибок (docs/compatibility.md §5–§7).
+// ошибок (docs/compatibility/README.md).
 package protocol
 
 import (
@@ -37,7 +37,7 @@ const (
 type MessageID [midBytes]byte
 
 // ParseMessageID разбирает внешнюю запись mid по регулярке оригинала
-// ^[0-9]{26}$ (docs/compatibility.md §2.1). Буквы hex-алфавита
+// ^[0-9]{26}$ (docs/compatibility/requests.md §2.1). Буквы hex-алфавита
 // декодировались бы, но выходят за грамматику и отвергаются.
 //
 // Строку чужой длины отказ не цитирует, а называет её длину: курсор приходит

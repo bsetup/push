@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Эталон снят с живого стенда (docs/compatibility.md §6.2): публикация
+// Эталон снят с живого стенда (docs/compatibility/formats.md §6.2): публикация
 // {"module_id":"im",…} с message-expiry: 3600 даёт подписчику эту строку.
 // Момент отдачи — 1785874990039 мс: время даёт поле time, последние три цифры
 // миллисекунд — поле tag.
@@ -63,7 +63,7 @@ func TestEncodeLegacyMatchesStandCaptureByteForByte(t *testing.T) {
 // но на нашем кодировщике: обрамление, внутренность как валидный JSON, набор
 // полей, mid из 26 десятичных цифр, channel — литерал «-». Это приёмочная
 // проверка стенда, снятая с оригинала и направленная на порт
-// (docs/compatibility.md §11).
+// (docs/compatibility/evidence.md §11).
 func TestEncodeLegacySatisfiesSmokeScriptAssertions(t *testing.T) {
 	enc := LegacyEncoder{Now: fixedClock(labDelivery)}
 

@@ -28,7 +28,8 @@ type Verifier struct {
 	test []byte
 }
 
-// Допустимые значения security.algo и tenant[].algo — docs/configuration.md §5.
+// Допустимые значения security.algo и tenant[].algo — в главах network.md и
+// tenants.md справочника docs/configuration/params/.
 var algos = map[string]func() hash.Hash{
 	"sha1":   sha1.New,
 	"sha256": sha256.New,
@@ -65,7 +66,7 @@ func (v *Verifier) digest(data []byte) []byte {
 
 // validHex проверяет подпись, пришедшую hex-строкой (из URL). Сравнение — за
 // постоянное время (NFR-19): hmac.Equal вместо сравнения строк оригинала, на
-// результат это не влияет (docs/compatibility.md §3.4).
+// результат это не влияет (docs/compatibility/requests.md §3.4).
 func (v *Verifier) validHex(data []byte, sigHex string) bool {
 	want, err := hex.DecodeString(sigHex)
 	if err != nil {

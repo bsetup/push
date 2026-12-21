@@ -1,5 +1,5 @@
 // Package channel разбирает параметр CHANNEL_ID по грамматике оригинала и
-// проверяет пять схем HMAC-подписи (docs/compatibility.md §3, FR-01–FR-07).
+// проверяет пять схем HMAC-подписи (docs/compatibility/requests.md §3, FR-01–FR-07).
 package channel
 
 import (
@@ -43,7 +43,7 @@ func isLowerHex(s string) bool {
 
 // IDFromBytes принимает канал в виде protobuf: сырые байты. Как и у
 // оригинала, проверяется только длина, содержимое любое
-// (docs/compatibility.md §4.2; несовпадение — код 4019).
+// (docs/compatibility/requests.md §4.2; несовпадение — код 4019).
 func IDFromBytes(b []byte) (ID, error) {
 	var id ID
 	if len(b) != len(id) {

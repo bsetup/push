@@ -56,7 +56,7 @@ func (m *Metrics) ConnectionOpened(transport string) { m.connections.WithLabelVa
 func (m *Metrics) ConnectionClosed(transport string) { m.connections.WithLabelValues(transport).Dec() }
 
 // BusDisconnected считает разрывы шины: у драйвера это шов OnDisconnect,
-// вызываемый на каждой потере подписки (docs/architecture.md §9).
+// вызываемый на каждой потере подписки (docs/architecture/failures.md §9).
 func (m *Metrics) BusDisconnected() { m.busBreaks.Inc() }
 
 // DriverUp отмечает доступность драйвера по последней проверке. Это состояние,
@@ -93,7 +93,7 @@ func (m *Metrics) TargetRejected() { m.targetReject.Inc() }
 func (m *Metrics) TenantPrefixUnknown() { m.prefixUnknown.Inc() }
 
 // RequestUnparsable считает запросы, отвергнутые сторожем разборщика: Node их
-// не принял бы (docs/compatibility.md §1.2).
+// не принял бы (docs/compatibility/routes.md §1.2).
 func (m *Metrics) RequestUnparsable(reason string) { m.unparsable.WithLabelValues(reason).Inc() }
 
 // PublicationRefused считает публикации доверенного маршрута pub, отвергнутые

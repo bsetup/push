@@ -11,43 +11,42 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// nginxBlocks — блоки ```nginx docs/deployment.md §5 по первой строке.
+const nginxDoc = "deployment/nginx.md"
+
+// nginxBlocks — блоки конфигурации nginx для установки из пакета.
 func nginxBlocks(t *testing.T) map[string]string {
 	t.Helper()
-	blocks := nginxBlocksBetween(t, "## 5. Интеграция с nginx", "## 6. Интеграция с PHP-модулем pull")
-	require.GreaterOrEqualf(t, len(blocks), 5, "блоков nginx в §5 найдено %d", len(blocks))
+	blocks := nginxBlocksFromDoc(t, nginxDoc)
+	require.GreaterOrEqualf(t, len(blocks), 5, "блоков nginx в %s найдено %d", nginxDoc, len(blocks))
 	return blocks
 }
 
-// nginxBlocksBetween — блоки ```nginx между заголовками from и to (to пуст —
-// до конца документа) по первой строке; повтор первой строки — ошибка
-// документа: тест различает блоки только по ней.
-func nginxBlocksBetween(t *testing.T, from, to string) map[string]string {
+// nginxBlocksFromDoc индексирует блоки nginx по первой строке.
+func nginxBlocksFromDoc(t *testing.T, name string) map[string]string {
 	t.Helper()
-	doc := deploymentDoc(t)
-	start := strings.Index(doc, from)
-	require.Positivef(t, start, "в deployment.md нет заголовка %q", from)
-	end := len(doc)
-	if to != "" {
-		end = strings.Index(doc, to)
-		require.Greaterf(t, end, start, "в deployment.md нет заголовка %q после %q", to, from)
-	}
 
 	blocks := map[string]string{}
 	var current []string
-	inside := false
-	for _, line := range strings.Split(doc[start:end], "\n") {
+	var fence string
+	for line := range strings.SplitSeq(readDoc(t, name), "\n") {
 		switch {
-		case line == "```nginx":
-			inside, current = true, nil
-		case inside && line == "```":
-			require.NotContainsf(t, blocks, current[0], "первая строка блока nginx повторяется: %q", current[0])
-			blocks[current[0]] = strings.Join(current, "\n")
-			inside = false
-		case inside:
+		case fence == "" && strings.HasPrefix(line, "```"):
+			fence = line
+		case fence != "" && line == "```":
+			if fence == "```nginx" {
+				require.NotEmptyf(t, current, "%s: пустой блок nginx", name)
+				head := current[0]
+				require.NotEmptyf(t, strings.TrimSpace(head), "%s: пустая первая строка блока nginx", name)
+				require.NotContainsf(t, blocks, head, "%s: первая строка блока nginx повторяется: %q", name, head)
+				blocks[head] = strings.Join(current, "\n")
+				current = current[:0]
+			}
+			fence = ""
+		case fence == "```nginx":
 			current = append(current, line)
 		}
 	}
+	require.NotEqualf(t, "```nginx", fence, "%s: незакрытый блок nginx", name)
 	return blocks
 }
 
@@ -57,8 +56,8 @@ var (
 	bodySizeRe  = regexp.MustCompile(`client_max_body_size\s+(\d+)([kKmMgG]?);`)
 )
 
-// Правила конфига nginx §5 держит сценарий test/nginx/run.sh в Docker; здесь
-// их быстрая сверка без контейнера, чтобы правка документа не ждала CI.
+// Правила nginx для установки из пакета проверяет test/nginx/run.sh в
+// Docker; здесь их быстрая сверка без контейнера.
 // Каждый проксирующий location выставляет X-Forwarded-For; prefix-location
 // передаёт путь в proxy_pass, потому что nginx отдаёт серверу нормализованный
 // путь (ADR-0033); client_max_body_size на pub и rest больше умолчания
@@ -67,7 +66,7 @@ var (
 func TestDeploymentNginxBlocksKeepTheTrustBoundary(t *testing.T) {
 	const internal = "# внутренний server-блок: только сеть web-узлов портала, наружу не публикуется"
 	blocks := nginxBlocks(t)
-	require.Containsf(t, blocks, internal, "в §5 нет внутреннего блока")
+	require.Containsf(t, blocks, internal, "в %s нет внутреннего блока", nginxDoc)
 
 	var proxied int
 	for head, block := range blocks {
@@ -93,7 +92,7 @@ func TestDeploymentNginxBlocksKeepTheTrustBoundary(t *testing.T) {
 	assert.GreaterOrEqualf(t, proxied, 4, "проксирующих location найдено %d — разбор блоков сломался", proxied)
 }
 
-// defaultMaxPayload — limits.max_payload по умолчанию (docs/configuration.md §5).
+// defaultMaxPayload — limits.max_payload по умолчанию (docs/configuration/params/limits.md).
 const defaultMaxPayload = 1 << 20
 
 // nginxSize — размер в записи nginx (число с необязательным k, m или g) в байтах.
@@ -117,12 +116,9 @@ var (
 	serverRe   = regexp.MustCompile(`(?m)^\s*server\s+(\S+?)(?:\s+[^;]*)?;`)
 )
 
-// Upstream'ы nginx §5 — по одному серверу, и они совпадают со слушателями
-// conffile пакета: подписка — его sub, публикация и /bitrix/rest/ — его pub и
-// rest.
-// Типовая установка (NFR-34) — пакет и nginx по §5 без правки ни того, ни
-// другого; восемь портов bitrix-env — фрагмент conf.d и конфиг nginx самой
-// роли (раздел 7).
+// Upstream'ы из nginx.md совпадают со слушателями conffile: подписка —
+// его sub, публикация и /bitrix/rest/ — его pub и rest. Типовая установка
+// (NFR-34) не правит их; у bitrix-env свой фрагмент и свой nginx (migration.md).
 func TestDeploymentNginxUpstreamsMatchThePackagedListeners(t *testing.T) {
 	upstreams := map[string][]string{}
 	for _, m := range upstreamRe.FindAllStringSubmatch(nginxBlocks(t)["# http { ... }"], -1) {
@@ -142,5 +138,5 @@ func TestDeploymentNginxUpstreamsMatchThePackagedListeners(t *testing.T) {
 		want[name] = append(want[name], l.Address)
 	}
 
-	assert.Equalf(t, want, upstreams, "upstream'ы §5 — по одному серверу на слушателя conffile пакета")
+	assert.Equalf(t, want, upstreams, "upstream'ы %s — по одному серверу на слушателя conffile пакета", nginxDoc)
 }

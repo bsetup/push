@@ -113,7 +113,7 @@ func TestHangupDuringShutdownIsIgnored(t *testing.T) {
 // соединений не рвёт. Новое подключение видит новый набор сразу и получает
 // отказ. Живую сессию находит остановка и предупреждает её SERVER_RESTART.
 // После удаления остаются двое арендаторов: единственный обслуживал бы любой
-// clientId (docs/compatibility.md §4.4).
+// clientId (docs/compatibility/requests.md §4.4).
 func TestLiveSessionOfRemovedTenantStaysUntilReconnect(t *testing.T) {
 	p := startReloadable(t, nil, "config.toml", reloadMain, "tenants.d/a.toml", portalFile("a"),
 		"tenants.d/b.toml", portalFile("b"), "tenants.d/c.toml", portalFile("c"))

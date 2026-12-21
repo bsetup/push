@@ -20,7 +20,7 @@ import (
 // Заголовки запроса к [[listener]] ограничены только байтами —
 // server.max_header_bytes с запасом буфера net/http (headerReadSlop). Запрос
 // с числом строк выше http.DefaultMaxHeaderValueCount принимается, пока
-// укладывается в байты (docs/compatibility.md §1.2, см. headerValueLimit), а
+// укладывается в байты (docs/compatibility/routes.md §1.2, см. headerValueLimit), а
 // сверх байтов получает 431.
 func TestListenerRefusesHeadersByBytesNotByLineCount(t *testing.T) {
 	tests := []struct {

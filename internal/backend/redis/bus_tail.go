@@ -72,7 +72,7 @@ func (t *tail) wait(ctx context.Context, after string) error {
 // длилось не меньше ReadIdle, и это не подключение. Обрыв связи (EOF при
 // перезапуске Redis), отмена при остановке и таймаут подключения — go-redis
 // повторяет его до трёх раз, и выходит он раньше срока ожидания, — молчанием
-// замёрзшей связи не названы (deployment.md §8.2).
+// замёрзшей связи не названы (docs/deployment/monitoring.md).
 func waitFailure(err error, waited, idle time.Duration) error {
 	var (
 		netErr net.Error

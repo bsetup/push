@@ -4,7 +4,7 @@
 # попадает в прогон без правки этого файла. Находка останавливает прогон с
 # ненулевым кодом, а go test записывает её входные данные в
 # testdata/fuzz/<цель>/ пакета: исправив дефект, их коммитят как затравку
-# (docs/development.md §5).
+# (docs/development/testing.md §5).
 set -euo pipefail
 
 fuzztime="${FUZZTIME:-30s}"

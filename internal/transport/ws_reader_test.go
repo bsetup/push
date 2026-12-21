@@ -81,7 +81,7 @@ func TestWebSocketAnswersChannelStats(t *testing.T) {
 
 // Отказ разбора или модели доверия закрывает соединение прикладным кодом:
 // processClientRequest оригинала на каждой ветке отказа зовёт
-// connection.close(код) (application.js:301-357, docs/compatibility.md §5.2).
+// connection.close(код) (application.js:301-357, docs/compatibility/errors.md §5.2).
 func TestWebSocketClosesOnRejectedCommand(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -108,7 +108,7 @@ func TestWebSocketClosesOnRejectedCommand(t *testing.T) {
 		{
 			// Подпись считается по байтам поля как есть и проверяется
 			// раньше длины идентификатора: 4021 стоит перед 4019
-			// (docs/compatibility.md §5.2; оригинал длину у недоверенного
+			// (docs/compatibility/errors.md §5.2; оригинал длину у недоверенного
 			// не проверяет, application.js:441-466).
 			name:  "идентификатор канала не 16 байт без подписи",
 			batch: incomingBatch(outgoing(`{"n":1}`, 3600, &pb.Receiver{Id: []byte{1, 2, 3}})),
@@ -144,7 +144,7 @@ func TestWebSocketClosesOnUndecodableFrame(t *testing.T) {
 
 // Соединение без публичной части на кадр публикации получает 4012. Отказ
 // проверяется на каждом кадре, потому что подписке публичный канал не нужен
-// (application.js:304-318, docs/compatibility.md §5.2).
+// (application.js:304-318, docs/compatibility/errors.md §5.2).
 func TestWebSocketRequiresPublicChannelToPublish(t *testing.T) {
 	h := newWSHarness(t)
 	c := h.mustDial(t, wsTarget(t, chanPrivate, "binaryMode=true"))
@@ -211,7 +211,7 @@ func TestWebSocketRaisesServerFailureToNormalClosure(t *testing.T) {
 }
 
 // Предел кадра — тот же max_payload, что и у тела HTTP-запроса (FR-20,
-// docs/compatibility.md §8.1). Превышение закрывает соединение кодом 1009: его
+// docs/compatibility/websocket.md §8.1). Превышение закрывает соединение кодом 1009: его
 // ставит сама библиотека, прикладного кода у этого отказа нет.
 func TestWebSocketFrameLimitIsMaxPayload(t *testing.T) {
 	h := newWSHarness(t, func(o *tuning) { o.Limits.MaxPayload = 1024 })

@@ -28,7 +28,7 @@ func (w *wsSession) close(code protocol.Code) {
 func (w *wsSession) closeReason(r hub.Reason) {
 	if code := r.Code(); code != 0 {
 		// Вытеснение лимитом max_conn_per_channel — единственная причина с
-		// прикладным кодом: 4029 (FR-35, docs/compatibility.md §9.1).
+		// прикладным кодом: 4029 (FR-35, docs/compatibility/errors.md §9.1).
 		w.close(code)
 		return
 	}
@@ -55,7 +55,7 @@ func (w *wsSession) closeReason(r hub.Reason) {
 // closeOnContext закрывает соединение по отмене контекста. Отмена приходит с
 // двух сторон, и они различаются: остановка процесса отменяет контекст
 // запросов с причиной ErrShutdown, и тогда клиенту уходит 1001
-// (docs/compatibility.md §10, ADR-0007); в остальных случаях сессию уже
+// (docs/compatibility/websocket.md §10, ADR-0007); в остальных случаях сессию уже
 // закрывает другой участник, читатель или отказ, и второй кадр закрытия
 // писать незачем.
 func (w *wsSession) closeOnContext() {

@@ -1,33 +1,28 @@
 #!/usr/bin/env bash
-# run.sh — быстрый старт README.md исполняется так, как написан.
+# run.sh — быстрый старт docs/deployment/quickstart.md исполняется как написан.
 #
 #   test/quickstart/run.sh           # make test/quickstart
 #
-# Блоки ```bash раздела «Быстрый старт» README.md склеиваются в один
-# сценарий в порядке документа и исполняются из корня репозитория — так их и
-# набирает читатель: export первого блока действуют во втором. Одна правка —
-# строка serve уходит в фон, а сценарий ждёт /healthz, прежде чем идти
-# дальше: читатель в этом месте открывает второй терминал. Проверяется то, что
-# обещает текст: config проходит, подписчик получает опубликованное
-# сообщение, inspect видит арендатора и историю канала.
+# Первый блок запускается в одной оболочке, остальные — в другой. Вторая
+# получает только напечатанное присваивание env_file. Перед ней сценарий
+# ждёт /healthz: читатель в этом месте открывает второй терминал.
+# Проверяются config, доставка опубликованного сообщения и inspect.
 #
-# README задаёт ключ портала и путь базы вне /var/lib: пресет без ключа
-# подписи отказывает (ADR-0006), а в /var/lib разработчик не пишет. Ключ
-# проверяет первая же команда config, базу — serve. Нужны свободные порты
-# 8080, 9010, 9090 — те, что слушает пресет standalone.
+# Ключ задаёт документ: пресет без ключа отказывает (ADR-0006).
+# Путь базы задаёт харнесс, чтобы читать и удалять только данные своего запуска.
+# Нужны свободные порты 8080, 9010, 9090 — те, что слушает пресет standalone.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
+doc=docs/deployment/quickstart.md
 work=$(mktemp -d)
-db=./data/quickstart.db
 
 cleanup() {
-  if [ -f "$work/serve.pid" ]; then
-    kill "$(cat "$work/serve.pid")" 2>/dev/null || true
-    wait "$(cat "$work/serve.pid")" 2>/dev/null || true
+  if [ -n "${serve_pid:-}" ]; then
+    kill "$serve_pid" 2>/dev/null || true
+    wait "$serve_pid" 2>/dev/null || true
   fi
-  rm -f "$db" "$db-wal" "$db-shm"
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -39,7 +34,6 @@ for port in 8080 9010 9090; do
     fail "порт $port уже занят — быстрый старт его слушает"
   fi
 done
-rm -f "$db" "$db-wal" "$db-shm"
 
 # Блоки ```bash раздела «## Быстрый старт», по одному на строку-разделитель.
 awk '
@@ -47,26 +41,31 @@ awk '
   section && /^```bash$/ { inside = 1; next }
   section && inside && /^```$/ { inside = 0; print "#-- конец блока"; next }
   section && inside { print }
-' README.md >"$work/blocks.sh"
-[ "$(grep -c '^#-- конец блока' "$work/blocks.sh")" -ge 3 ] || fail "в разделе «Быстрый старт» README.md нет трёх блоков bash"
-grep -q 'bsetup-pushd serve ' "$work/blocks.sh" || fail "быстрый старт не запускает serve"
+' "$doc" >"$work/blocks.sh"
+[ "$(grep -c '^#-- конец блока' "$work/blocks.sh")" -ge 3 ] || fail "в разделе «Быстрый старт» $doc нет трёх блоков bash"
+grep -q 'bsetup-pushd serve ' "$work/blocks.sh" || fail "быстрый старт $doc не запускает serve"
+
+awk '
+  /^#-- конец блока$/ { exit }
+  /bsetup-pushd serve / { sub(/[^[:space:]]/, "exec &") }
+  { print }
+' "$work/blocks.sh" >"$work/server.sh"
+TMPDIR="$work" BSPUSH_STORE_DSN="$work/quickstart.db" bash -eu "$work/server.sh" >"$work/serve.log" 2>&1 &
+serve_pid=$!
+for _ in $(seq 1 100); do
+  if curl -sf -o /dev/null http://127.0.0.1:9090/healthz; then break; fi
+  sleep 0.1
+done
+curl -sf -o /dev/null http://127.0.0.1:9090/healthz || fail "сервер не ответил на /healthz"
 
 {
-  echo 'set -euo pipefail'
-  while IFS= read -r line; do
-    case $line in
-      *"bsetup-pushd serve "*)
-        printf '%s >"%s/serve.log" 2>&1 &\necho $! >"%s/serve.pid"\n' "$line" "$work" "$work"
-        printf 'for _ in $(seq 1 100); do curl -sf -o /dev/null http://127.0.0.1:9090/healthz && break; sleep 0.1; done\n'
-        ;;
-      *) printf '%s\n' "$line" ;;
-    esac
-  done <"$work/blocks.sh"
-} >"$work/script.sh"
-
-bash "$work/script.sh" >"$work/out" 2>&1 || fail "сценарий быстрого старта отказал:\n$(cat "$work/out")"
-grep -q '^конфигурация корректна$' "$work/out" || fail "config не подтвердил конфигурацию:\n$(cat "$work/out")"
+  grep '^env_file=' "$work/serve.log" || fail "первый терминал не напечатал путь к файлу окружения"
+  awk '/^#-- конец блока$/ { client = 1; next } client { print }' "$work/blocks.sh"
+} >"$work/client.sh"
+env -u BSPUSH_STORE_DSN -u BSPUSH_TENANT_DEFAULT_KEY bash -euo pipefail "$work/client.sh" >"$work/out" 2>&1 ||
+  fail "второй терминал отказал:\n$(cat "$work/out")"
+grep -q '^конфигурация корректна$' "$work/serve.log" || fail "config не подтвердил конфигурацию"
 grep -q '"command":"hello"' "$work/out" || fail "подписчик не получил опубликованное сообщение:\n$(cat "$work/out")"
 grep -q '^арендатор: default' "$work/out" || fail "inspect не показал арендатора default:\n$(cat "$work/out")"
 grep -q '^история: 1 ' "$work/out" || fail "inspect не показал сообщение в истории канала:\n$(cat "$work/out")"
-echo "quickstart: быстрый старт README.md исполнен как написан: config, serve, публикация, подписка, inspect"
+echo "quickstart: быстрый старт $doc исполнен как написан: config, serve, публикация, подписка, inspect"

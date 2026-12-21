@@ -23,7 +23,7 @@ import (
 // notePolicy — решение шины по политике вытеснения нового соединения
 // (policyCheck): запись в журнал о новом ответе Redis, соединение остаётся.
 // allkeys-* — запись warn с политикой и советом. Политика, которую Redis не
-// отдал (CONFIG запрещён, как в правиле ACL docs/deployment.md §2.4,
+// отдал (CONFIG запрещён, как в правиле ACL docs/deployment/redis.md,
 // переименован или ответ незнаком — evictionPolicy), — запись info, а не
 // warn, как у хранилища: вытеснение
 // потока не пройдёт молча — каждое оставит запись warn о недоказанной
@@ -45,7 +45,7 @@ func (b *Bus) notePolicy(policy string, err error, fresh bool) error {
 			slog.String("policy", policy),
 			slog.String("advice", "noeviction или volatile-*; Redis, общему с кешем портала, — "+
 				"отдельный Redis под шину; maxmemory — с запасом на поток: темп публикаций × "+
-				"размер конверта × bus.retention (docs/deployment.md §2.4)"))
+				"размер конверта × bus.retention (docs/deployment/redis.md)"))
 	}
 	return nil
 }

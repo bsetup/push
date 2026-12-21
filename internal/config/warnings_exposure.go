@@ -85,7 +85,7 @@ func (c Config) publicationWithoutRateLimit(add reporter) {
 // доказывает право паролем, облачный — подписью: в облачном режиме правило
 // неприменимо. Отказом это не сделано: в контейнере и в топологии bitrix-env
 // с WS_HOST слушать шире loopback законно, если сеть закрыта снаружи
-// (docs/deployment.md §3.2).
+// (docs/deployment/docker.md).
 func (c Config) trustedRoutesOnWildcard(add reporter) {
 	cause := c.networkPublication()
 	if cause == "" {
@@ -156,7 +156,7 @@ func (c Config) unprivilegedLoopbackPorts(add reporter) {
 		}
 		add("listener[%d]: %s — порт loopback от 1024 при двух и более basic-арендаторах: в окне перезапуска "+
 			"соседний пользователь займёт порт и получит пароли Basic, события и подписанные CHANNEL_ID — слушайте "+
-			"порт ниже 1024 с дроп-ином CAP_NET_BIND_SERVICE (deployment.md §2.3, ADR-0077), а в path_to_publish "+
+			"порт ниже 1024 с дроп-ином CAP_NET_BIND_SERVICE (docs/deployment/systemd.md, ADR-0077), а в path_to_publish "+
 			"пишите литерал 127.0.0.1 (NFR-35, ADR-0075)", i, l.Address)
 	}
 }

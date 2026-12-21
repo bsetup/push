@@ -87,7 +87,7 @@ func TestResolveByClientIDAndHost(t *testing.T) {
 
 // Единственный включённый арендатор обычного режима обслуживает запрос без
 // префикса пути и логина Basic с любыми clientId и Host: коды 4025 и 4036 на
-// таком запросе не возникают (docs/compatibility.md §4.4, FR-42), и
+// таком запросе не возникают (docs/compatibility/requests.md §4.4, FR-42), и
 // однопортальная установка не отличается от установки без мультиарендности.
 func TestResolveSingleTenantIgnoresIdentifiers(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
@@ -326,7 +326,7 @@ func TestResolveDuringReloadIsRaceFree(t *testing.T) {
 }
 
 // Диагностический ключ приходит из [security] и действует у каждого арендатора
-// (FR-53, docs/configuration.md §5): запросы им подписывает нагрузочный стенд,
+// (FR-53, docs/configuration/params/network.md): запросы им подписывает нагрузочный стенд,
 // к порталу он отношения не имеет.
 func TestDiagnosticKeyReachesEveryTenantVerifier(t *testing.T) {
 	const diagKey = "диагностический ключ стенда"

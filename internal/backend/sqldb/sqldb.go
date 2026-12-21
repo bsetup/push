@@ -1,6 +1,6 @@
 // Package sqldb — драйверы портов Store и Presence поверх database/sql: MySQL
 // через github.com/go-sql-driver/mysql, PostgreSQL через pgx/v5/stdlib
-// (docs/development.md §3). Имя драйвера в конфигурации — это ключ таблицы
+// (docs/development/layout.md §3). Имя драйвера в конфигурации — это ключ таблицы
 // фабрик, а не имя пакета: mysql и postgres живут здесь вдвоём, различаясь
 // диалектом SQL.
 //
@@ -8,7 +8,7 @@
 // — это отдельный драйвер store.driver = "sqlite" (internal/backend/sqlite),
 // и заводить ему вторую схему здесь значило бы держать два описания
 // одной таблицы. Порт Presence обслуживают все три диалекта: собственных
-// таблиц присутствия у пакета sqlite нет (docs/configuration.md §5).
+// таблиц присутствия у пакета sqlite нет (docs/configuration/params/backends.md).
 package sqldb
 
 import (
@@ -47,7 +47,7 @@ func (db *DB) op(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, db.pool.OpTimeout)
 }
 
-// Dialect определяет диалект по строке подключения (docs/configuration.md §5).
+// Dialect определяет диалект по строке подключения (docs/configuration/dsn.md).
 // Схемы postgres:// и postgresql:// и форма ключ=значение libpq дают
 // PostgreSQL; mysql:// и вид user:pass@tcp(...) или user:pass@unix(...) —
 // MySQL, остальное считается путём к файлу SQLite; схема читается в любом

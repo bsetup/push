@@ -128,7 +128,7 @@ func assertMessageMatches(t *testing.T, file string, m protoMessage, md protoref
 }
 
 // created — fixed32 с номером 4, а не uint32: «очевидная» правка на uint32
-// тихо ломает совместимость (docs/compatibility.md §7.1, api/proto/README.md).
+// тихо ломает совместимость (docs/compatibility/formats.md §7.1, api/proto/README.md).
 func TestOutgoingMessageCreatedIsFixed32(t *testing.T) {
 	md := (&pb.OutgoingMessage{}).ProtoReflect().Descriptor()
 

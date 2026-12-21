@@ -1,5 +1,5 @@
 // Command trace сверяет трассируемость требований: у каждого FR и NFR из
-// docs/requirements.md ровно одна строка в таблице раздела «Требования и
+// docs/requirements/ ровно одна строка в таблице раздела «Требования и
 // проверки» документа docs/traceability.md, у каждой строки — тест или
 // названная проверка, а каждый названный тест существует в названном пакете.
 // Тест в таблице пишется с пакетом, `internal/app.TestX`: так одноимённый тест
@@ -25,9 +25,9 @@ import (
 )
 
 const (
-	modulePath       = "bsetup-push"
-	requirementsPath = "docs/requirements.md"
-	tracePath        = "docs/traceability.md"
+	modulePath      = "bsetup-push"
+	requirementsDir = "docs/requirements/"
+	tracePath       = "docs/traceability.md"
 
 	// sectionTitle — раздел документа с таблицей. Раздел кончается следующим
 	// заголовком второго уровня или концом файла: строки других таблиц
@@ -64,7 +64,7 @@ func main() {
 }
 
 var (
-	requirementRe = regexp.MustCompile(`\*\*((?:FR|NFR)-\d+)\*\*`)
+	requirementRe = regexp.MustCompile(`^- \*\*((?:FR|NFR)-\d+)\*\*(?:[ \t\r]|$)`)
 	rowRe         = regexp.MustCompile(`^\|\s*((?:FR|NFR)-\d+)\s*\|([^|]*)\|([^|]*)\|\s*$`)
 	codeRe        = regexp.MustCompile("`([^`]+)`")
 	testNameRe    = regexp.MustCompile(`^(?:Test|Fuzz|Example|Benchmark)[A-Za-z0-9_]*$`)
@@ -104,7 +104,7 @@ func check(fsys fs.FS, listed map[string]map[string]bool) ([]string, error) {
 		case seen[r.id]:
 			problems = append(problems, r.id+": строка повторяется")
 		case !slices.Contains(reqs, r.id):
-			problems = append(problems, fmt.Sprintf("%s: такого требования нет в %s", r.id, requirementsPath))
+			problems = append(problems, fmt.Sprintf("%s: такого требования нет в %s", r.id, requirementsDir))
 		}
 		seen[r.id] = true
 		if len(r.tests) == 0 && len(r.bare) == 0 && r.otherwise == "" {
@@ -127,20 +127,58 @@ func check(fsys fs.FS, listed map[string]map[string]bool) ([]string, error) {
 	return problems, nil
 }
 
-// readRequirements — идентификаторы требований в порядке документа.
+// readRequirements читает определения вне блоков кода в порядке глав и строк.
 func readRequirements(fsys fs.FS) ([]string, error) {
-	data, err := fs.ReadFile(fsys, requirementsPath)
-	if err != nil {
-		return nil, fmt.Errorf("требования: %w", err)
+	sources := []struct{ file, prefix string }{
+		{file: "functional.md", prefix: "FR-"},
+		{file: "nonfunctional.md", prefix: "NFR-"},
 	}
 	var ids []string
-	for _, m := range requirementRe.FindAllStringSubmatch(string(data), -1) {
-		if !slices.Contains(ids, m[1]) {
-			ids = append(ids, m[1])
+	seen := map[string]bool{}
+	for _, source := range sources {
+		path := requirementsDir + source.file
+		data, err := fs.ReadFile(fsys, path)
+		if err != nil {
+			return nil, fmt.Errorf("требования: %w", err)
 		}
-	}
-	if len(ids) == 0 {
-		return nil, errors.New("в " + requirementsPath + " нет ни одного требования **FR-NN** или **NFR-NN**")
+		start := len(ids)
+		var fence string
+		for line := range strings.SplitSeq(string(data), "\n") {
+			// Четыре пробела или табуляция — код с отступом, не ограда
+			// верхнего уровня. Определения с таким отступом тоже не читаются.
+			trimmed := strings.TrimLeft(line, " ")
+			if len(line)-len(trimmed) > 3 || strings.HasPrefix(trimmed, "\t") {
+				continue
+			}
+			switch {
+			case fence != "":
+				closing := strings.TrimRight(trimmed, " \t\r")
+				if strings.HasPrefix(closing, fence) && strings.TrimLeft(closing, fence[:1]) == "" {
+					fence = ""
+				}
+				continue
+			case strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~"):
+				n := len(trimmed) - len(strings.TrimLeft(trimmed, trimmed[:1]))
+				fence = trimmed[:n]
+				continue
+			}
+			m := requirementRe.FindStringSubmatch(line)
+			if m == nil {
+				continue
+			}
+			id := m[1]
+			if !strings.HasPrefix(id, source.prefix) {
+				return nil, fmt.Errorf("%s: требование %s вместо %sNN", path, id, source.prefix)
+			}
+			if seen[id] {
+				return nil, fmt.Errorf("%s: повторное определение %s", path, id)
+			}
+			seen[id] = true
+			ids = append(ids, id)
+		}
+		if len(ids) == start {
+			return nil, fmt.Errorf("%s: нет определений %sNN", path, source.prefix)
+		}
 	}
 	return ids, nil
 }

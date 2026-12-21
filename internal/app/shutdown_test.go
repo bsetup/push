@@ -22,7 +22,7 @@ import (
 )
 
 // По сигналу остановки живой подписчик получает SERVER_RESTART, а следом кадр
-// закрытия с кодом 1001 (FR-47, ADR-0007, docs/compatibility.md §10). Оригинал
+// закрытия с кодом 1001 (FR-47, ADR-0007, docs/compatibility/websocket.md §10). Оригинал
 // так не делает: он не обрабатывает SIGTERM.
 func TestRunWarnsSubscriberAndClosesWithGoingAway(t *testing.T) {
 	cfg := runConfig(t, "127.0.0.1:0")
@@ -160,7 +160,7 @@ func TestRunRefusesNewRequestsWhileFinishingStartedOnes(t *testing.T) {
 }
 
 // Последовательность остановки видна в логе целиком: по нему разбирают, на
-// каком шаге процесс задержался (docs/deployment.md §8.2).
+// каком шаге процесс задержался (docs/deployment/monitoring.md).
 func TestRunLogsShutdownSequence(t *testing.T) {
 	cfg := runConfig(t, "127.0.0.1:0")
 	cfg.Server.ShutdownDelay = config.Duration(50 * time.Millisecond)

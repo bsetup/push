@@ -2,7 +2,7 @@
 // драйверов (NFR-10). Драйвер объявляет у себя один тест, вызывающий Run со
 // своей фабрикой, и добавляет рядом только то, что специфично для него;
 // драйвер, чья фабрика умеет рвать связь, — ещё и RunBreaks (breaks.go).
-// Имя пакета без суффикса _test объяснено в docs/development.md §5.
+// Имя пакета без суффикса _test объяснено в docs/development/testing.md §5.
 //
 // Драйвер local (internal/backend/memory) контракту не удовлетворяет и не
 // обязан: он не доставляет никому (см. memory.Bus). Контракт описывает шину, у
@@ -130,7 +130,7 @@ func envelope(t *testing.T, body string) push.Envelope {
 }
 
 // message — сообщение с непустыми полями всех типов схемы: идентификатор в 13
-// байт, тело, срок, время создания и отправитель (docs/compatibility.md §7.2).
+// байт, тело, срок, время создания и отправитель (docs/compatibility/formats.md §7.2).
 func message(body string) *pb.OutgoingMessage {
 	return &pb.OutgoingMessage{
 		Id:      []byte{0x17, 0x5b, 0x2c, 0x9d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2a},

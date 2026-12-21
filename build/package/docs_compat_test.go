@@ -12,22 +12,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var adrLinkRe = regexp.MustCompile(`\]\(adr/((\d{4})-[a-z0-9-]+\.md)\)`)
+var adrLinkRe = regexp.MustCompile(`\]\(\.\./adr/((\d{4})-[a-z0-9-]+\.md)\)`)
 
 // NFR-05: всякое сознательное отклонение от оригинала зафиксировано ADR с
-// отвергнутой альтернативой, а сводка отклонений — docs/compatibility.md
-// §12. Тест держит обе стороны: номера строк сводки сплошные и без повторов,
+// отвергнутой альтернативой, а сводка отклонений — §12 в
+// docs/compatibility/deviations.md. Номера строк сводки сплошные и без повторов,
 // у каждой строки есть существующая запись, и каждая запись каталога
 // docs/adr/ либо в таблице, либо в списке записей, которые контракта не
 // меняют.
 func TestEveryDeviationOfCompatibilityHasADR(t *testing.T) {
-	doc := readDoc(t, "compatibility.md")
-	from := strings.Index(doc, "## 12. Сводка отклонений от оригинала")
-	require.Positivef(t, from, "в compatibility.md нет раздела «## 12. Сводка отклонений от оригинала»")
-	section := doc[from:]
-	if next := strings.Index(section[1:], "\n## "); next > 0 {
-		section = section[:next+1]
-	}
+	const name = "compatibility/deviations.md"
+	const title = "## 12. Сводка отклонений от оригинала"
+	doc := readDoc(t, name)
+	_, section, ok := strings.Cut(doc, "\n"+title+"\n")
+	require.Truef(t, ok, "в %s нет раздела «%s»", name, title)
+	section, _, _ = strings.Cut(section, "\n## ")
 
 	inTable := map[string]bool{}
 	var rows int

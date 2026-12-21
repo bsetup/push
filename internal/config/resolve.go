@@ -22,9 +22,9 @@ type ResolvedSource struct {
 }
 
 // ResolvedSources — итоговый набор источников после всех слоёв приоритета
-// (docs/configuration.md §6): умолчаний схемы, пресета режима, основного
-// файла, фрагментов include и переменных окружения. Порядок фиксирован —
-// вывод config сравнивают глазами между узлами.
+// (docs/configuration/README.md, «Приоритет источников конфигурации»): умолчаний схемы,
+// пресета режима, основного файла, фрагментов include и переменных окружения.
+// Порядок фиксирован — вывод config сравнивают глазами между узлами.
 func (c Config) ResolvedSources() []ResolvedSource {
 	bus := driverSource("bus", c.Bus.Driver)
 	if c.Bus.Name == DriverRedis {

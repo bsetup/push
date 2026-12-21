@@ -14,7 +14,7 @@ import (
 // методы RTSP и любой байт вне 0x21–0x7E в request-target — 400.
 
 // Значения метки reason ряда bsetup_push_request_unparsable_total{reason}
-// (docs/deployment.md §8.1). Строки повторяют константы internal/stats,
+// (docs/deployment/monitoring.md). Строки повторяют константы internal/stats,
 // совпадение держит TestMetricLabelValuesAgreeAcrossPackages в internal/app,
 // как у меток транспорта.
 const (

@@ -47,21 +47,40 @@ func keyPaths(t reflect.Type, prefix string) []string {
 	return paths
 }
 
-// Каждый ключ схемы описан в docs/configuration.md §5: ключ без строки в
-// справочнике эксплуатант находит только чтением исходников. Тест сверяет
-// схему из тегов toml с таблицами §5.
+// Каждый ключ схемы имеет ровно одну карточку в тематических главах
+// справочника. Упоминание ключа в указателе или тексте не заменяет карточку.
 func TestEveryKeyIsDocumentedInConfigurationReference(t *testing.T) {
-	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "configuration.md"))
-	require.NoErrorf(t, err, "docs/configuration.md обязан читаться")
-	from := strings.Index(string(doc), "## 5. Полный перечень ключей")
-	to := strings.Index(string(doc), "## 6. Переменные окружения")
-	require.Truef(t, from > 0 && to > from, "в configuration.md нет разделов 5 и 6")
-	section := string(doc[from:to])
+	root := filepath.Join("..", "..", "docs", "configuration", "params")
+	cards := make(map[string][]string)
+	for _, file := range []string{"server", "network", "tenants", "backends", "limits", "observability"} {
+		name := filepath.Join(root, file+".md")
+		body, err := os.ReadFile(name)
+		require.NoErrorf(t, err, "глава справочника %s обязана читаться", name)
+		var fence string
+		for line := range strings.SplitSeq(string(body), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if fence != "" {
+				if strings.HasPrefix(trimmed, fence) && strings.Trim(trimmed, fence[:1]) == "" {
+					fence = ""
+				}
+				continue
+			}
+			if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+				fence = trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, trimmed[:1]))]
+				continue
+			}
+			heading, ok := strings.CutPrefix(line, "### `")
+			key, closed := strings.CutSuffix(heading, "`")
+			if ok && closed && !strings.ContainsRune(key, '`') {
+				cards[key] = append(cards[key], name)
+			}
+		}
+	}
 
 	paths := keyPaths(reflect.TypeOf(Config{}), "")
 	require.GreaterOrEqualf(t, len(paths), 50, "ключей схемы найдено %d — обход тегов сломался", len(paths))
 	for _, p := range paths {
-		assert.Containsf(t, section, "`"+p+"`", "ключа %s нет в таблицах §5 docs/configuration.md", p)
+		assert.Lenf(t, cards[p], 1, "у ключа %s должна быть ровно одна карточка, найдены в %v", p, cards[p])
 	}
 }
 
