@@ -1,6 +1,7 @@
 package packaging
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -9,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -24,6 +26,33 @@ const (
 
 var elfMachine = map[string]byte{"amd64": 0x3e, "arm64": 0xb7}
 
+var bookwormAMD64Fixture func() (string, error)
+
+func TestMain(m *testing.M) {
+	var work string
+	bookwormAMD64Fixture = sync.OnceValues(func() (string, error) {
+		var err error
+		work, err = os.MkdirTemp("", "bspush-deb-stage-")
+		if err != nil {
+			return "", fmt.Errorf("создание каталога раскладки: %w", err)
+		}
+		dest, output, err := stageIn(work, "bookworm", "amd64", fakeELF("amd64"))
+		if err != nil {
+			return "", fmt.Errorf("%s stage: %w\n%s", buildScript, err, output)
+		}
+		return dest, nil
+	})
+
+	code := m.Run()
+	if work != "" {
+		if err := os.RemoveAll(work); err != nil {
+			fmt.Fprintf(os.Stderr, "очистка раскладки: %v\n", err)
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
+
 // fakeELF создаёт только заголовок: раскладке не нужен исполняемый бинарь.
 func fakeELF(arch string) []byte {
 	header := make([]byte, 64)
@@ -37,9 +66,15 @@ func fakeELF(arch string) []byte {
 func stageWith(t *testing.T, dist, arch string, binary []byte, extraEnv ...string) (string, string, error) {
 	t.Helper()
 
-	dest := filepath.Join(t.TempDir(), "tree")
-	path := filepath.Join(t.TempDir(), "bsetup-pushd")
-	require.NoError(t, os.WriteFile(path, binary, 0o755))
+	return stageIn(t.TempDir(), dist, arch, binary, extraEnv...)
+}
+
+func stageIn(work, dist, arch string, binary []byte, extraEnv ...string) (string, string, error) {
+	dest := filepath.Join(work, "tree")
+	path := filepath.Join(work, "bsetup-pushd")
+	if err := os.WriteFile(path, binary, 0o755); err != nil {
+		return dest, "", fmt.Errorf("запись ELF: %w", err)
+	}
 
 	cmd := exec.Command("bash", buildScript, "stage",
 		"--dest", dest,
@@ -57,6 +92,11 @@ func stageWith(t *testing.T, dist, arch string, binary []byte, extraEnv ...strin
 
 func stage(t *testing.T, dist, arch string) string {
 	t.Helper()
+	if dist == "bookworm" && arch == "amd64" {
+		dest, err := bookwormAMD64Fixture()
+		require.NoErrorf(t, err, "%s stage завершился ошибкой", buildScript)
+		return dest
+	}
 
 	dest, out, err := stageWith(t, dist, arch, fakeELF(arch))
 	require.NoErrorf(t, err, "%s stage завершился ошибкой:\n%s", buildScript, out)

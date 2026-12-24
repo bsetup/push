@@ -8,18 +8,22 @@ source "$root/scripts/dev-docker.sh"
 doc="$root/site/content/docs/deployment/compose-ha.md"
 
 fail() { printf 'compose-ha: ОТКАЗ: %s\n' "$1" >&2; exit "${2:-1}"; }
+if (( $# > 1 )) || { (( $# == 1 )) && [[ -z $1 ]]; }; then
+  fail 'использование: ha.sh [локальный-образ]'
+fi
+if (( $# == 1 )); then
+  docker image inspect -- "$1" >/dev/null 2>&1 || fail "локальный образ $1 недоступен"
+fi
 
 command -v python3 >/dev/null 2>&1 || fail 'для проверки Compose нужен python3'
 timer=$(command -v timeout || command -v gtimeout) || fail 'нужен timeout или gtimeout'
 project=$(dev_docker_name bspush-ha)
 
 umask 077
-work=$(mktemp -d "${TMPDIR:-/tmp}/bspush-ha-XXXXXX")
+work=''
 unset COMPOSE_ENV_FILES COMPOSE_FILE COMPOSE_PROJECT_NAME
-export BSPUSH_IMAGE="bsetup-pushd:$project"
+export BSPUSH_IMAGE="${1:-bsetup-pushd:$project}"
 unset BSPUSH_TENANT_DEFAULT_KEY REDIS_DATA_PASSWORD REDIS_SENTINEL_PASSWORD
-compose=(docker compose --env-file "$work/.env" --project-directory "$work"
-  -p "$project" -f "$work/compose.yaml")
 active=0
 image_build=0
 finished=0
@@ -63,19 +67,31 @@ cleanup() {
   if (( image_build )); then
     dev_docker_rm_image "$BSPUSH_IMAGE" || status=1
   fi
-  rm -rf -- "$work" || {
+  if [[ -n $work ]] && ! rm -rf -- "$work"; then
     printf 'compose-ha: не удалось удалить каталог %s\n' "$work" >&2
     status=1
-  }
+  fi
   if (( finished && status == 0 && _dev_docker_cancel == 0 )); then
-    echo "compose-ha: $project — контейнеры, сеть, тома, образ и временные файлы удалены"
+    if (( image_build )); then
+      echo "compose-ha: $project — контейнеры, сеть, тома, образ и временные файлы удалены"
+    else
+      echo "compose-ha: $project — контейнеры, сеть, тома и временные файлы удалены"
+    fi
   fi
   return "$status"
 }
 dev_docker_trap cleanup
 
+dev_docker_defer_signals
+work=$(mktemp -d "${TMPDIR:-/tmp}/bspush-ha-XXXXXX")
+dev_docker_resume_signals
+compose=(docker compose --env-file "$work/.env" --project-directory "$work"
+  -p "$project" -f "$work/compose.yaml")
+
 compose_require_project "$project" || fail "не удалось зарезервировать имя проекта $project"
-dev_docker_require_new_image "$BSPUSH_IMAGE"
+if (( $# == 0 )); then
+  dev_docker_require_new_image "$BSPUSH_IMAGE"
+fi
 doc_block "$doc" yaml '# compose.yaml: демонстрационный кластер HA' > "$work/compose.yaml"
 doc_block "$doc" nginx '# nginx.conf: демонстрационный кластер HA' > "$work/nginx.conf"
 # Добавка сохраняет конечный перевод строки при подстановке команды.
@@ -88,14 +104,20 @@ printf '%s\n' "BSPUSH_IMAGE=$BSPUSH_IMAGE" "BSPUSH_TENANT_DEFAULT_KEY=$key" \
   "REDIS_DATA_PASSWORD=$data_password" "REDIS_SENTINEL_PASSWORD=$sentinel_password" > "$work/.env"
 compose_check_original ha BSPUSH_IMAGE BSPUSH_TENANT_DEFAULT_KEY REDIS_DATA_PASSWORD REDIS_SENTINEL_PASSWORD ||
   fail 'исходный compose.yaml не прошёл проверку'
+if (( $# == 1 )); then
+  printf 'services:\n  push-a:\n    pull_policy: never\n  push-b:\n    pull_policy: never\n' > "$work/borrowed-image.yaml"
+  compose+=(-f "$work/borrowed-image.yaml")
+fi
 compose_use_loopback ha || fail 'конфигурация loopback не прошла проверку'
 
-dev_docker_defer_signals
-image_build=1
-build_status=0
-(umask 022; ha_command make -C "$root" --no-print-directory package/docker IMAGE="$BSPUSH_IMAGE") || build_status=$?
-dev_docker_resume_signals
-(( build_status == 0 )) || fail "не удалось собрать $BSPUSH_IMAGE" "$build_status"
+if (( $# == 0 )); then
+  dev_docker_defer_signals
+  image_build=1
+  build_status=0
+  (umask 022; ha_command make -C "$root" --no-print-directory package/docker IMAGE="$BSPUSH_IMAGE") || build_status=$?
+  dev_docker_resume_signals
+  (( build_status == 0 )) || fail "не удалось собрать $BSPUSH_IMAGE" "$build_status"
+fi
 
 dev_docker_defer_signals
 active=1

@@ -124,7 +124,7 @@ test/cover: ## тесты + HTML-отчёт покрытия
 # Параллельные тесты изолированы меткой прогона; миграция под блокировкой (ADR-0034).
 .PHONY: test/backends
 test/backends: ## тесты против живых redis/mysql/postgres (нужны DSN в окружении)
-	go test -race -count=1 -tags backends ./...
+	go test -race -count=1 -tags backends ./internal/... ./cmd/...
 
 # CROSSSLOT проверяет слот, а не узел (ADR-0082).
 .PHONY: test/redis-cluster
@@ -145,8 +145,7 @@ test/nginx: ## nginx из site/content/docs/deployment/nginx.md и шаблон�
 
 .PHONY: test/compose
 test/compose: ## одиночные Compose и кластер HA из документации: готовность, доставка и переключение (нужен Docker)
-	bash test/compose/run.sh
-	$(MAKE) --no-print-directory test/compose-ha
+	bash test/compose/run.sh --with-ha
 
 .PHONY: test/compose-ha
 test/compose-ha: ## кластер из site/content/docs/deployment/compose-ha.md: доставка после остановки push-a и мастера Redis (нужен Docker)

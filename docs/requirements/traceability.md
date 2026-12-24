@@ -13,7 +13,8 @@
 удалённый тест меняют таблицу тем же коммитом.
 
 Тесты контрактных наборов названы тестом драйвера, гоняющим набор; случай набора — в скобках.
-Тесты за тегом `backends` гоняет `make test/backends`, за тегом `load` — `make test/load`.
+Тесты за тегом `backends` в `internal/` и `cmd/` гоняет `make test/backends`, тест PostgreSQL HA
+из `test/sql-ha` — отдельно `make test/sql-ha`, а тесты за тегом `load` — `make test/load`.
 
 ## Требования и проверки
 

@@ -2,6 +2,11 @@
 # Файлы извлекаются из site/content/docs/deployment/docker.md, чтобы проверять сам документ.
 set -euo pipefail
 
+if (( $# > 1 )) || { (( $# == 1 )) && [[ $1 != --with-ha ]]; }; then
+  echo 'использование: run.sh [--with-ha]' >&2
+  exit 1
+fi
+
 root=$(cd "$(dirname "$0")/../.." && pwd)
 source "$root/test/compose/blocks.sh"
 source "$root/scripts/dev-docker.sh"
@@ -19,6 +24,7 @@ active=''
 image_build=0
 waiter=''
 finished=0
+ha_pid=''
 
 compose_command() {
   local seconds=$1
@@ -29,6 +35,12 @@ compose_command() {
 cleanup() {
   local status=0
   compose_stop_waiter
+  if [[ -n $ha_pid ]]; then
+    # Образ можно снять только после уборки HA; повторный сигнал не прерывает wait.
+    trap '' INT TERM
+    kill -TERM "$ha_pid" 2>/dev/null || true
+    wait "$ha_pid" || true
+  fi
   if [[ -n $active ]]; then
     compose_command 10 logs --no-color --tail 40 >&2 || true
     dev_docker_down "$active" compose_command 60 || status=1
@@ -72,7 +84,7 @@ live_metric() {
 }
 
 scenario() {
-  local name=$1 head=$2 priv=$3 images status=0
+  local name=$1 head=$2 priv=$3 status=0
   local sub_port pub_port obs_port deadline ids sub pub obs
   compose=(docker compose --env-file "$work/empty.env" --project-directory "$work"
     -p "$project-$name" -f "$work/compose.yaml")
@@ -80,10 +92,14 @@ scenario() {
 
   compose_check_original single BSPUSH_IMAGE BSPUSH_TENANT_DEFAULT_KEY ||
     fail "[$name] исходный compose.yaml не прошёл проверку"
-  images=$(compose_command 10 config --images) || fail "[$name] не удалось прочитать образы"
-  if grep -Eiq '^ghcr\.io/' <<< "$images"; then
-    fail "[$name] выбран образ GHCR вместо локального стенда"
-  fi
+  compose_command 10 config --format json | python3 -I -c '
+import json, os, sys
+services = json.load(sys.stdin)["services"]
+if any(service.get("image", "").lower().startswith("ghcr.io/") for service in services.values()):
+    sys.exit("выбран образ GHCR вместо локального стенда")
+if services["push"]["image"] != os.environ["BSPUSH_IMAGE"]:
+    sys.exit("сервис push использует не образ стенда")
+' || fail "[$name] не прошла проверка образа"
   compose_use_loopback single || fail "[$name] конфигурация loopback не прошла проверку"
   echo "compose: [$name] docker compose config — исходные и loopback-порты проверены"
 
@@ -152,4 +168,14 @@ scenario() {
 
 scenario standalone '# compose.yaml: standalone — один контейнер, история в томе' aa000000000000000000000000000033
 scenario redis '# compose.yaml: связка с Redis — шина, присутствие и история в Redis' bb000000000000000000000000000034
+if (( $# == 1 )); then
+  dev_docker_defer_signals
+  bash "$root/test/compose/ha.sh" "$image" &
+  ha_pid=$!
+  dev_docker_resume_signals
+  ha_status=0
+  wait "$ha_pid" || ha_status=$?
+  ha_pid=''
+  (( ha_status == 0 )) || exit "$ha_status"
+fi
 finished=1
