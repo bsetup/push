@@ -1,6 +1,8 @@
 package packaging
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,9 +21,9 @@ for a in "$@"; do case "$a" in VERSION=*) V=${a#VERSION=} ;; esac; done
 mkdir -p dist
 for arch in amd64 arm64; do
   printf 'бинарь %s %s\n' "$V" "$arch" > "dist/bsetup-pushd-linux-$arch"
-  printf '{"arch":"%s"}\n' "$arch" > "dist/bsetup-pushd-$V-linux-$arch.cdx.json"
+  printf '%s %s\n' "$V" "$arch" > "dist/bsetup-pushd-$V-linux-$arch.cdx.json"
 done
-printf 'архив\n' > "dist/bsetup-pushd-$V-oci.tar"
+printf '%s\n' "$V" > "dist/bsetup-pushd-$V-oci.tar"
 for dist in bookworm trixie; do
   dv=$(bash build/package/deb/build.sh debversion --version "$V" --dist "$dist")
   for arch in amd64 arm64; do
@@ -46,7 +48,7 @@ case "$1 $2" in
   "env GOARCH") echo arm64 ;;
   "run ./scripts/oci")
     archive=$4
-    V=$(basename "$archive"); V=${V#bsetup-pushd-}; V=${V%-oci.tar}
+    V=$(cat "$archive")
     rev=$(git rev-parse HEAD)
     case "${FAKE_OCI:-ok}" in
       fail) echo "oci: архив не читается" >&2; exit 1 ;;
@@ -60,8 +62,7 @@ case "$1 $2" in
       echo "linux/$arch version=$V revision=$rev binary=$(sum "$bin")"
     done ;;
   "run ./scripts/sbom")
-    file=$(basename "$4"); arch=${file##*-linux-}; arch=${arch%.cdx.json}
-    V=${file#bsetup-pushd-}; V=${V%-linux-*}
+    read -r V arch < "$4"
     case "${FAKE_SBOM:-ok}" in
       fail) echo "sbom: не SBOM CycloneDX" >&2; exit 1 ;;
       version) V=0.0.0-чужая ;;
@@ -103,40 +104,68 @@ func runRelease(t *testing.T, dir string, env ...string) (string, error) {
 }
 
 func TestReleaseLaysOutTheSetUnderItsVersion(t *testing.T) {
-	dir := releaseRepo(t)
-	git(t, dir, "tag", "v1.0.0-rc.1")
+	for _, tc := range []struct{ tag, debVersion string }{
+		{"v1.0.0-rc.1", "1.0.0~rc.1-1~"},
+		{"v1.0.0", "1.0.0-1~"},
+	} {
+		t.Run(tc.tag, func(t *testing.T) {
+			dir := releaseRepo(t)
+			git(t, dir, "tag", tc.tag)
+			out, err := runRelease(t, dir)
+			require.NoErrorf(t, err, "make release на подменных инструментах:\n%s", out)
 
-	out, err := runRelease(t, dir)
-	require.NoErrorf(t, err, "make release на подменных инструментах:\n%s", out)
+			releaseDir := filepath.Join(dir, "dist", "release", strings.TrimPrefix(tc.tag, "v"))
+			entries, err := os.ReadDir(releaseDir)
+			require.NoError(t, err)
+			var names []string
+			for _, entry := range entries {
+				names = append(names, entry.Name())
+			}
+			want := []string{
+				"SHA256SUMS", "THIRD_PARTY_LICENSES",
+				"bsetup-pushd-linux-amd64", "bsetup-pushd-linux-amd64.cdx.json",
+				"bsetup-pushd-linux-arm64", "bsetup-pushd-linux-arm64.cdx.json",
+				"bsetup-pushd-oci.tar",
+				"bsetup-pushd_bookworm_amd64.deb", "bsetup-pushd_bookworm_arm64.deb",
+				"bsetup-pushd_trixie_amd64.deb", "bsetup-pushd_trixie_arm64.deb",
+			}
+			sort.Strings(names)
+			require.Equalf(t, want, names, "состав набора выпуска")
 
-	entries, err := os.ReadDir(filepath.Join(dir, "dist", "release", "1.0.0-rc.1"))
-	require.NoErrorf(t, err, "набор выпуска обязан лежать в dist/release/1.0.0-rc.1:\n%s", out)
-	var names []string
-	for _, e := range entries {
-		names = append(names, e.Name())
+			sums, err := os.ReadFile(filepath.Join(releaseDir, "SHA256SUMS"))
+			require.NoError(t, err)
+			expected := make(map[string]string, len(want)-1)
+			for _, name := range want[1:] {
+				data, readErr := os.ReadFile(filepath.Join(releaseDir, name))
+				require.NoError(t, readErr)
+				expected[name] = fmt.Sprintf("%x", sha256.Sum256(data))
+			}
+			for _, line := range strings.Split(strings.TrimSuffix(string(sums), "\n"), "\n") {
+				parts := strings.SplitN(line, "  ", 2)
+				require.Lenf(t, parts, 2, "строка SHA256SUMS: %q", line)
+				hash, ok := expected[parts[1]]
+				require.Truef(t, ok, "лишнее или повторное имя в SHA256SUMS: %q", parts[1])
+				assert.Equalf(t, hash, parts[0], "SHA-256 файла %s", parts[1])
+				delete(expected, parts[1])
+			}
+			assert.Emptyf(t, expected, "файлы без суммы")
+			for _, dist := range []string{"bookworm", "trixie"} {
+				assert.Containsf(t, out, "release: OK   "+dist+"/amd64: версия пакета", "версия пакета проверена")
+				deb := filepath.Join(releaseDir, "bsetup-pushd_"+dist+"_amd64.deb")
+				cmd := exec.Command("ar", "p", deb, "control.tar.xz")
+				tar := exec.Command("tar", "-xOJf", "-", "./control")
+				tar.Stdin, err = cmd.StdoutPipe()
+				require.NoError(t, err)
+				require.NoError(t, cmd.Start())
+				control, err := tar.Output()
+				require.NoError(t, err)
+				require.NoError(t, cmd.Wait())
+				assert.Containsf(t, string(control), "Version: "+tc.debVersion+dist+"1\n", "версия dpkg")
+			}
+			assert.Containsf(t, out, "release: OK   образ linux/arm64: ревизия", "самопроверка образа:\n%s", out)
+			assert.Containsf(t, out, "release: OK   SBOM linux/amd64: платформа", "самопроверка SBOM:\n%s", out)
+		})
 	}
-	want := []string{
-		"SHA256SUMS", "THIRD_PARTY_LICENSES",
-		"bsetup-pushd-1.0.0-rc.1-linux-amd64", "bsetup-pushd-1.0.0-rc.1-linux-amd64.cdx.json",
-		"bsetup-pushd-1.0.0-rc.1-linux-arm64", "bsetup-pushd-1.0.0-rc.1-linux-arm64.cdx.json",
-		"bsetup-pushd-1.0.0-rc.1-oci.tar",
-		"bsetup-pushd_1.0.0-rc.1_bookworm_amd64.deb", "bsetup-pushd_1.0.0-rc.1_bookworm_arm64.deb",
-		"bsetup-pushd_1.0.0-rc.1_trixie_amd64.deb", "bsetup-pushd_1.0.0-rc.1_trixie_arm64.deb",
-	}
-	sort.Strings(names)
-	assert.Equalf(t, want, names, "состав набора выпуска")
-
-	sums, err := os.ReadFile(filepath.Join(dir, "dist", "release", "1.0.0-rc.1", "SHA256SUMS"))
-	require.NoError(t, err)
-	assert.Equalf(
-		t,
-		len(want)-1,
-		strings.Count(string(sums), "\n"),
-		"SHA256SUMS перечисляет каждый файл набора, кроме себя:\n%s",
-		sums,
-	)
-	assert.Containsf(t, out, "release: OK   образ linux/arm64: ревизия", "самопроверка образа обязана пройти:\n%s", out)
-	assert.Containsf(t, out, "release: OK   SBOM linux/amd64: платформа", "самопроверка SBOM обязана пройти:\n%s", out)
 }
 
 func TestReleaseRefusesWhenTheSBOMSelfCheckFails(t *testing.T) {

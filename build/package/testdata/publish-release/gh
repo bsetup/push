@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+printf 'gh %s\n' "$*" >> remote/log
+fail() { echo "gh: $*" >&2; exit 1; }
+[[ "${GH_TOKEN:-}" == LOCAL-FIXTURE-TOKEN ]] || fail 'missing GitHub session'
+
+case "$1 $2" in
+  'api --paginate')
+    [[ "$4" == --jq ]] || fail 'missing --jq'
+    case "$3" in
+      "repos/$GH_REPO/releases?per_page=100")
+        cat remote/releases/1
+        if [[ -f remote/draft ]]; then
+          printf '%s\ttrue\t%s\n' "$RELEASE_TAG" "$(cat remote/draft)"
+        elif [[ -f remote/published ]]; then
+          printf '%s\tfalse\t%s\n' "$RELEASE_TAG" "$(cat remote/published)"
+        fi
+        [[ ! -f remote/releases/2 ]] || cat remote/releases/2
+        [[ ! -f remote/list-error ]] || fail 'release list unavailable'
+        ;;
+      "repos/$GH_REPO/releases/42/assets?per_page=100")
+        cat remote/assets
+        [[ ! -f remote/assets-error ]] || fail 'asset list unavailable'
+        ;;
+      *) fail "unexpected API endpoint $3" ;;
+    esac
+    ;;
+  "api repos/$GH_REPO/releases/latest") cat remote/github-latest ;;
+  'release create')
+    [[ ! -f remote/draft ]] || fail 'draft already exists'
+    if [[ " $* " == *' --prerelease '* ]]; then
+      echo true > remote/draft
+    else
+      echo false > remote/draft
+    fi
+    if [[ " $* " == *' --notes-file '* ]]; then
+      while [[ "$1" != --notes-file ]]; do shift; done
+      cp "$2" remote/notes
+    fi
+    ;;
+  'release upload') [[ -f remote/draft ]] || fail 'cannot upload to a published release' ;;
+  'release view')
+    case "${5:-}" in
+      databaseId) [[ -f remote/draft ]]; echo 42 ;;
+      assets) cat remote/archive-digest ;;
+      *) fail "unexpected view $*" ;;
+    esac
+    ;;
+  'release edit')
+    [[ -f remote/draft ]] || fail 'no draft to publish'
+    case " $* " in
+      *' --prerelease=true '*) echo true > remote/published ;;
+      *' --prerelease=false '*) echo false > remote/published ;;
+      *) fail 'missing explicit prerelease flag' ;;
+    esac
+    rm -f remote/draft
+    if [[ " $* " == *' --latest=true '* && ! -f remote/github-latest ]]; then
+      printf '%s\n' "$RELEASE_TAG" > remote/github-latest
+    fi
+    ;;
+  'release download')
+    [[ "$4 $5 $6" == '--pattern bsetup-pushd-oci.tar --dir' ]] || fail "incorrect download: $*"
+    cp remote/archive "$7/bsetup-pushd-oci.tar"
+    ;;
+  *) fail "unexpected command $*" ;;
+esac
