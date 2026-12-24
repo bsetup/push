@@ -7,6 +7,12 @@ source "$root/test/compose/blocks.sh"
 doc="$root/site/content/docs/deployment/compose-ha.md"
 
 fail() { printf 'compose-ha: ОТКАЗ: %s\n' "$*" >&2; exit 1; }
+if (( $# > 1 )) || { (( $# == 1 )) && [[ -z $1 ]]; }; then
+  fail 'использование: ha.sh [локальный-образ]'
+fi
+if (( $# == 1 )); then
+  docker image inspect -- "$1" >/dev/null 2>&1 || fail "локальный образ $1 недоступен"
+fi
 
 timer=$(command -v timeout || command -v gtimeout) || fail 'нужен timeout или gtimeout'
 for port in 18080 18082 19010 19091 19092; do
@@ -18,7 +24,7 @@ done
 umask 077
 work=$(mktemp -d "${TMPDIR:-/tmp}/bspush-ha-XXXXXX")
 project="bspush-ha-$(printf '%s' "${work##*-}" | tr '[:upper:]' '[:lower:]')"
-export BSPUSH_IMAGE="bsetup-pushd:$project"
+export BSPUSH_IMAGE="${1:-bsetup-pushd:$project}"
 unset BSPUSH_TENANT_DEFAULT_KEY REDIS_DATA_PASSWORD REDIS_SENTINEL_PASSWORD
 compose=(docker compose --env-file .env -f compose.yaml -p "$project")
 active=0
@@ -64,7 +70,11 @@ cleanup() {
   fi
   rm -rf -- "$work" || status=1
   if (( status == 0 )); then
-    echo "compose-ha: $project — контейнеры, сеть, тома, образ и временные файлы удалены"
+    if [[ $image_build == built ]]; then
+      echo "compose-ha: $project — контейнеры, сеть, тома, образ и временные файлы удалены"
+    else
+      echo "compose-ha: $project — контейнеры, сеть, тома и временные файлы удалены"
+    fi
   fi
   exit "$status"
 }
@@ -72,11 +82,17 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 cd "$work"
+if (( $# == 1 )); then
+  printf 'services:\n  push-a:\n    pull_policy: never\n  push-b:\n    pull_policy: never\n' > "$work/borrowed-image.yaml"
+  compose+=(-f borrowed-image.yaml)
+fi
 
 existing=$(docker compose ls --all --filter "name=$project" --quiet)
 [[ -z $existing ]] || fail "проект $project уже существует"
-if docker image inspect "$BSPUSH_IMAGE" >/dev/null 2>&1; then
-  fail "образ $BSPUSH_IMAGE уже существует"
+if (( $# == 0 )); then
+  if docker image inspect "$BSPUSH_IMAGE" >/dev/null 2>&1; then
+    fail "образ $BSPUSH_IMAGE уже существует"
+  fi
 fi
 
 doc_block "$doc" yaml '# compose.yaml: демонстрационный кластер HA' > compose.yaml
@@ -90,9 +106,11 @@ sentinel_password=$(openssl rand -hex 32)
 printf '%s\n' "BSPUSH_IMAGE=$BSPUSH_IMAGE" "BSPUSH_TENANT_DEFAULT_KEY=$key" \
   "REDIS_DATA_PASSWORD=$data_password" "REDIS_SENTINEL_PASSWORD=$sentinel_password" > .env
 compose_checked 10 config --quiet || fail 'docker compose config отверг файл'
-image_build=attempted
-(umask 022; make -C "$root" --no-print-directory package/docker IMAGE="$BSPUSH_IMAGE")
-image_build=built
+if (( $# == 0 )); then
+  image_build=attempted
+  (umask 022; make -C "$root" --no-print-directory package/docker IMAGE="$BSPUSH_IMAGE")
+  image_build=built
+fi
 active=1
 compose_checked 60 up -d --wait --wait-timeout 60 || fail 'стенд не поднялся за 60 с'
 compose_checked 10 exec -T edge nginx -t || fail 'nginx отверг конфигурацию'

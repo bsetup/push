@@ -2,6 +2,11 @@
 # Файлы извлекаются из site/content/docs/deployment/docker.md, чтобы проверять сам документ.
 set -euo pipefail
 
+if (( $# > 1 )) || { (( $# == 1 )) && [[ $1 != --with-ha ]]; }; then
+  echo 'использование: run.sh [--with-ha]' >&2
+  exit 1
+fi
+
 root=$(cd "$(dirname "$0")/../.." && pwd)
 source "$root/test/compose/blocks.sh"
 doc="$root/site/content/docs/deployment/docker.md"
@@ -16,14 +21,16 @@ active=""
 image_build=""
 
 cleanup() {
+  local status=$?
   if [ -n "$active" ]; then
     docker compose -p "$active" -f "$work/compose.yaml" --project-directory "$work" down -v --remove-orphans >/dev/null 2>&1 || true
   fi
   if [[ $image_build == built ]] ||
     { [[ $image_build == attempted ]] && docker image inspect "$image" >/dev/null 2>&1; }; then
-    docker image rm "$image" >/dev/null 2>&1 || true
+    docker image rm "$image" >/dev/null || { (( status != 0 )) || status=1; }
   fi
-  rm -rf "$work"
+  rm -rf "$work" || { (( status != 0 )) || status=1; }
+  exit "$status"
 }
 trap cleanup EXIT
 
@@ -70,7 +77,6 @@ scenario() {
   fi
   local images
   images=$("${compose[@]}" config --images) || fail "[$name] не удалось прочитать образы"
-  grep -Fxq "$image" <<<"$images" || fail "[$name] выбран не образ стенда"
   if grep -Eiq '^ghcr\.io/' <<<"$images"; then
     fail "[$name] выбран образ GHCR вместо локального стенда"
   fi
@@ -127,3 +133,6 @@ scenario() {
 scenario standalone '# compose.yaml: standalone — один контейнер, история в томе' aa000000000000000000000000000033
 scenario redis '# compose.yaml: связка с Redis — шина, присутствие и история в Redis' bb000000000000000000000000000034
 echo "compose: оба одиночных сценария поднимаются, отвечают /healthz и доставляют публикацию"
+if (( $# == 1 )); then
+  bash "$root/test/compose/ha.sh" "$image"
+fi

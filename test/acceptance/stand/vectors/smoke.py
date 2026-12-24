@@ -12,6 +12,7 @@
 перенести в документацию как подтверждённый факт.
 """
 
+import concurrent.futures
 import hashlib
 import hmac
 import json
@@ -67,14 +68,19 @@ def main():
     priv, pub, sig = channel("felix-1")
     chan = f"{priv}:{pub}.{sig}"
 
+    def timed_poll():
+        started = time.monotonic()
+        status, headers, body = request(f"{BASE}/bitrix/sub/?CHANNEL_ID={chan}", timeout=70)
+        return status, headers, body, time.monotonic() - started
+
     print("\n=== 0. Параметры канала ===")
     print(f"  privateId = {priv}")
     print(f"  publicId  = {pub}")
     print(f"  signature = {sig}")
 
-    # Единственная правка копии для стенда bsetup-pushd: маршрута /server-stat/
-    # у него нет (ADR-0064), и вектор 1 ждёт 404 роутера сервера вместо массива
-    # записей процессов оригинала. Проверок по-прежнему три — итог 22/22.
+    # Единственное изменение ожидаемого ответа для стенда bsetup-pushd — вектор 1:
+    # маршрута /server-stat/ нет (ADR-0064), ожидается 404 вместо массива процессов.
+    # Ожидания векторов 6 и 10 параллельны; проверок по-прежнему 22.
     print("\n=== 1. GET /server-stat/ — маршрута нет, 404 роутера (bsetup-pushd, ADR-0064) ===")
     status, hdrs, body = request(f"{BASE}/server-stat/")
     check("статус 404", status == 404, f"код {status}, Content-Type: {hdrs.get('Content-Type')}")
@@ -142,11 +148,14 @@ def main():
         check("подписчик получил ответ", False, "таймаут ожидания")
 
     print("\n=== 6. Докачка по mid отдаёт сохранённое сообщение ===")
-    if got.get("mid"):
-        st, hdrs, body = request(f"{BASE}/bitrix/sub/?CHANNEL_ID={chan}&mid={got['mid']}", timeout=50)
-        # mid указывает на уже полученное сообщение — новых нет, ждём таймаут 304
-        check("повтор с тем же mid → 304 (новых сообщений нет)", st == 304,
-              f"код {st}, Last-Message-Id={hdrs.get('Last-Message-Id')!r}")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(timed_poll)
+        if got.get("mid"):
+            st, hdrs, body = request(f"{BASE}/bitrix/sub/?CHANNEL_ID={chan}&mid={got['mid']}", timeout=50)
+            # mid указывает на уже полученное сообщение — новых нет, ждём таймаут 304
+            check("повтор с тем же mid → 304 (новых сообщений нет)", st == 304,
+                  f"код {st}, Last-Message-Id={hdrs.get('Last-Message-Id')!r}")
+        poll_result = future.result()
 
     print("\n=== 7. Публикация с message-expiry: 0 не сохраняется в Redis ===")
     status, _, _ = request(f"{BASE}/bitrix/pub/?CHANNEL_ID={priv}", data=b"ephemeral",
@@ -168,9 +177,7 @@ def main():
     check("HTTP 400 + 4012", status == 400 and b"4012" in body, f"код {status}, тело {body!r}")
 
     print("\n=== 10. Таймаут long-polling ===")
-    started = time.time()
-    st, hdrs, body = request(f"{BASE}/bitrix/sub/?CHANNEL_ID={chan}", timeout=70)
-    elapsed = time.time() - started
+    st, hdrs, body, elapsed = poll_result
     check("код 304 по таймауту", st == 304, f"код {st}, тело {body!r}")
     check("таймаут ≈ 40 с", 38 <= elapsed <= 43, f"фактически {elapsed:.1f} с")
     check("есть заголовок Last-Message-Id", "Last-Message-Id" in hdrs,

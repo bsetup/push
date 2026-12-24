@@ -10,8 +10,9 @@ code() { head -1 <<<"$1"; }
 body() { sed -n '/^---$/,$p' <<<"$1" | tail -n +2; }
 expect() { if [ "$(code "$3")" = "$2" ]; then ok "$1 → $2"; else fail "$1: код $(code "$3") вместо $2"; fi; }
 
-# В smoke.py изменён только вектор 1: /server-stat/ отсутствует и ожидается
-# 404 роутера (ADR-0064); binary_mode.py — вектор оригинала.
+# В smoke.py только ожидаемый ответ вектора 1 изменён: /server-stat/ отсутствует,
+# ожидается 404 роутера (ADR-0064); ожидания векторов 6 и 10 параллельны.
+# binary_mode.py — вектор оригинала.
 vectors() {
   local name out
   for name in smoke binary_mode; do

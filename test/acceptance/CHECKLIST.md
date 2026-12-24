@@ -59,8 +59,9 @@ vX.Y.Z-rc.N`, там `make package/deb`): стенд и харнессы — и�
 9. **nginx роли push-server.** Фикстура `test/nginx/bitrix-env*.conf` с upstream'ами на hostname
    push-сервера в `nginx.conf` по образцу `nginx.conf.bx`. Ожидается: hostname разрешается не в
    loopback, `nginx -t` принимает конфиг.
-10. **Векторы `smoke.py` через nginx** — копия `test/acceptance/stand/vectors/smoke.py`, где вектор 1
-    ждёт `404` роутера вместо записей `/server-stat/` (ADR-0064). Ожидается: «ИТОГО: 22/22».
+10. **Векторы `smoke.py` через nginx** — копия `test/acceptance/stand/vectors/smoke.py`: только
+    ожидаемый ответ вектора 1 изменён на `404` роутера вместо записей `/server-stat/` (ADR-0064);
+    ожидания векторов 6 и 10 параллельны. Ожидается: «ИТОГО: 22/22».
 11. **Векторы `binary_mode.py` через nginx.** Ожидается: «ИТОГО: 12/12».
 12. **Обход `..` закрыт.** `POST /bitrix/pub/../rest/`, `%2e%2e`, `//../..` на домене портала, 8893 и
     8894; апгрейд по обходу. Ожидается: 400 от сервера (его CORS, пустое тело), апгрейд — сырой
