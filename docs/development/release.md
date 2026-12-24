@@ -144,11 +144,10 @@ licenses`, полноту против `go list -deps` обеих платфор
 `build/package.TestThirdPartyLicensesCoverEveryModuleOfTheBuild`, и он лежит в выпуске, пакете и
 образе.
 
-Выпуск собирается в обычном клоне, а не в связанном рабочем дереве `git worktree`: SBOM пишет
-`cyclonedx-gomod`, который читает репозиторий сам (go-git) и в рабочем дереве с `.git`-файлом вместо
-каталога отказывает «failed to determine version of main module: git: object not found» — уже после
-бинарей и пакетов. Поэтому `scripts/release.sh` сравнивает `git rev-parse --git-dir` с
-`--git-common-dir` и в связанном рабочем дереве отказывает до сборки
+Локальный `make sbom` работает и в связанном рабочем дереве `git worktree`: для `cyclonedx-gomod`
+создаётся временный обычный клон с `HEAD` и текущими файлами этого дерева, включая незакоммиченные
+правки. `make release` по-прежнему требует обычный чистый клон с тегом: `scripts/release.sh`
+сравнивает `git rev-parse --git-dir` с `--git-common-dir` и отказывает до сборки
 (`build/package.TestReleaseRefusesLinkedWorktree`). Архив OCI выпуска `make scan/oci` сканирует из
 каталога, расшаренного с Docker: trivy монтирует кеш и макет, а временный каталог macOS в
 виртуальную машину Docker не проброшен.

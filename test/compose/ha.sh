@@ -4,25 +4,25 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 source "$root/test/compose/blocks.sh"
+source "$root/scripts/dev-docker.sh"
 doc="$root/site/content/docs/deployment/compose-ha.md"
 
-fail() { printf 'compose-ha: ОТКАЗ: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'compose-ha: ОТКАЗ: %s\n' "$1" >&2; exit "${2:-1}"; }
 
+command -v python3 >/dev/null 2>&1 || fail 'для проверки Compose нужен python3'
 timer=$(command -v timeout || command -v gtimeout) || fail 'нужен timeout или gtimeout'
-for port in 18080 18082 19010 19091 19092; do
-  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
-    fail "порт 127.0.0.1:$port уже занят"
-  fi
-done
+project=$(dev_docker_name bspush-ha)
 
 umask 077
 work=$(mktemp -d "${TMPDIR:-/tmp}/bspush-ha-XXXXXX")
-project="bspush-ha-$(printf '%s' "${work##*-}" | tr '[:upper:]' '[:lower:]')"
+unset COMPOSE_ENV_FILES COMPOSE_FILE COMPOSE_PROJECT_NAME
 export BSPUSH_IMAGE="bsetup-pushd:$project"
 unset BSPUSH_TENANT_DEFAULT_KEY REDIS_DATA_PASSWORD REDIS_SENTINEL_PASSWORD
-compose=(docker compose --env-file .env -f compose.yaml -p "$project")
+compose=(docker compose --env-file "$work/.env" --project-directory "$work"
+  -p "$project" -f "$work/compose.yaml")
 active=0
-image_build=''
+image_build=0
+finished=0
 waiter=''
 key=''
 data_password=''
@@ -36,68 +36,81 @@ redact() {
       for (i = 1; i <= count; i++)
         if (secrets[i] != "") gsub(secrets[i], "[скрыто]")
       print
+      fflush()
     }
   '
 }
 
-compose_checked() {
+ha_command() {
+  { "$@" 2>&1 >&3 3>&- | redact >&2; } 3>&1
+}
+
+compose_command() {
   local seconds=$1
   shift
-  "$timer" -s KILL "$seconds" "${compose[@]}" "$@" 2>&1 | redact >&2
+  ha_command "$timer" -s KILL "$seconds" "${compose[@]}" "$@"
 }
 
 cleanup() {
-  local status=$?
-  if [[ -n $waiter ]]; then
-    kill "$waiter" 2>/dev/null || true
-    wait "$waiter" 2>/dev/null || true
-  fi
+  local status=0
+  compose_stop_waiter
   if (( active )); then
-    if (( status )); then
-      compose_checked 10 logs --no-color --tail 40 || true
+    if (( ! finished )); then
+      compose_command 10 logs --no-color --tail 40 | redact >&2 || true
     fi
-    compose_checked 60 down -v --remove-orphans || status=1
+    dev_docker_down "$project" compose_command 60 || status=1
   fi
-  if [[ $image_build == built ]] ||
-    { [[ $image_build == attempted ]] && docker image inspect "$BSPUSH_IMAGE" >/dev/null 2>&1; }; then
-    docker image rm "$BSPUSH_IMAGE" >/dev/null || status=1
+  if (( image_build )); then
+    dev_docker_rm_image "$BSPUSH_IMAGE" || status=1
   fi
-  rm -rf -- "$work" || status=1
-  if (( status == 0 )); then
+  rm -rf -- "$work" || {
+    printf 'compose-ha: не удалось удалить каталог %s\n' "$work" >&2
+    status=1
+  }
+  if (( finished && status == 0 && _dev_docker_cancel == 0 )); then
     echo "compose-ha: $project — контейнеры, сеть, тома, образ и временные файлы удалены"
   fi
-  exit "$status"
+  return "$status"
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-cd "$work"
+dev_docker_trap cleanup
 
-existing=$(docker compose ls --all --filter "name=$project" --quiet)
-[[ -z $existing ]] || fail "проект $project уже существует"
-if docker image inspect "$BSPUSH_IMAGE" >/dev/null 2>&1; then
-  fail "образ $BSPUSH_IMAGE уже существует"
-fi
-
-doc_block "$doc" yaml '# compose.yaml: демонстрационный кластер HA' > compose.yaml
-doc_block "$doc" nginx '# nginx.conf: демонстрационный кластер HA' > nginx.conf
+compose_require_project "$project" || fail "не удалось зарезервировать имя проекта $project"
+dev_docker_require_new_image "$BSPUSH_IMAGE"
+doc_block "$doc" yaml '# compose.yaml: демонстрационный кластер HA' > "$work/compose.yaml"
+doc_block "$doc" nginx '# nginx.conf: демонстрационный кластер HA' > "$work/nginx.conf"
 # Добавка сохраняет конечный перевод строки при подстановке команды.
-nginx_config=$(cat nginx.conf && printf .)
+nginx_config=$(cat "$work/nginx.conf" && printf .)
 export BSPUSH_NGINX_CONFIG="${nginx_config%.}"
 key=$(openssl rand -hex 32)
 data_password=$(openssl rand -hex 32)
 sentinel_password=$(openssl rand -hex 32)
 printf '%s\n' "BSPUSH_IMAGE=$BSPUSH_IMAGE" "BSPUSH_TENANT_DEFAULT_KEY=$key" \
-  "REDIS_DATA_PASSWORD=$data_password" "REDIS_SENTINEL_PASSWORD=$sentinel_password" > .env
-compose_checked 10 config --quiet || fail 'docker compose config отверг файл'
-image_build=attempted
-(umask 022; make -C "$root" --no-print-directory package/docker IMAGE="$BSPUSH_IMAGE")
-image_build=built
-active=1
-compose_checked 60 up -d --wait --wait-timeout 60 || fail 'стенд не поднялся за 60 с'
-compose_checked 10 exec -T edge nginx -t || fail 'nginx отверг конфигурацию'
+  "REDIS_DATA_PASSWORD=$data_password" "REDIS_SENTINEL_PASSWORD=$sentinel_password" > "$work/.env"
+compose_check_original ha BSPUSH_IMAGE BSPUSH_TENANT_DEFAULT_KEY REDIS_DATA_PASSWORD REDIS_SENTINEL_PASSWORD ||
+  fail 'исходный compose.yaml не прошёл проверку'
+compose_use_loopback ha || fail 'конфигурация loopback не прошла проверку'
 
-http() { curl --disable --noproxy '*' -sS "$@"; }
+dev_docker_defer_signals
+image_build=1
+build_status=0
+(umask 022; ha_command make -C "$root" --no-print-directory package/docker IMAGE="$BSPUSH_IMAGE") || build_status=$?
+dev_docker_resume_signals
+(( build_status == 0 )) || fail "не удалось собрать $BSPUSH_IMAGE" "$build_status"
+
+dev_docker_defer_signals
+active=1
+up_status=0
+compose_command 75 up -d --wait --wait-timeout 60 >/dev/null || up_status=$?
+dev_docker_resume_signals
+(( up_status == 0 )) || fail 'стенд не поднялся' "$up_status"
+a_obs=$(compose_loopback_port push-a 9090 compose_command 10) || fail 'служебный порт push-a'
+b_obs=$(compose_loopback_port push-b 9090 compose_command 10) || fail 'служебный порт push-b'
+b_sub=$(compose_loopback_port push-b 8080 compose_command 10) || fail 'порт подписки push-b'
+edge_sub=$(compose_loopback_port edge 8080 compose_command 10) || fail 'порт подписки edge'
+edge_pub=$(compose_loopback_port edge 9010 compose_command 10) || fail 'порт публикации edge'
+compose_command 10 exec -T edge nginx -t | redact >&2 || fail 'nginx отверг конфигурацию'
+
+http() { ha_command curl --disable --noproxy '*' -sS "$@"; }
 probe_seconds=5
 await() {
   local description=$1 deadline=$((SECONDS + 60)) probe_seconds
@@ -110,58 +123,58 @@ await() {
   fail "$description (60 с)"
 }
 
-http_is() {
-  local code
-  code=$(http --max-time "$probe_seconds" -o /dev/null -w '%{http_code}' "$2" 2>/dev/null) &&
-    [[ $code == "$1" ]]
+ready() {
+  http_is 200 --max-time "$probe_seconds" -o /dev/null "$1" 2>/dev/null
 }
 
 metric_is() {
-  local metrics
-  metrics=$(http -f --max-time "$probe_seconds" "http://127.0.0.1:$1/metrics" 2>/dev/null) &&
-    grep -Fxq "$2" <<< "$metrics"
+  http_is 200 --max-time "$probe_seconds" -o "$work/metrics" "http://127.0.0.1:$1/metrics" 2>/dev/null &&
+    grep -Fxq "$2" "$work/metrics"
 }
 
-ready_a=http://127.0.0.1:19091/readyz
-ready_b=http://127.0.0.1:19092/readyz
-await 'push-a /readyz не ответил 200' http_is 200 "$ready_a"
-await 'push-b /readyz не ответил 200' http_is 200 "$ready_b"
-http_is 404 http://127.0.0.1:18080/bitrix/pub/ || fail 'вход подписки не вернул 404 на /bitrix/pub/'
-echo 'compose-ha: nginx -t — успешно; /readyz обоих узлов — 200; /bitrix/pub/ на 18080 — 404'
+ready_a="http://127.0.0.1:$a_obs/readyz"
+ready_b="http://127.0.0.1:$b_obs/readyz"
+await 'push-a /readyz не ответил 200' ready "$ready_a"
+await 'push-b /readyz не ответил 200' ready "$ready_b"
+http_is 404 --max-time 5 -o /dev/null "http://127.0.0.1:$edge_sub/bitrix/pub/" ||
+  fail "вход подписки :$edge_sub не вернул 404 на /bitrix/pub/"
+echo "compose-ha: nginx -t — успешно; /readyz обоих узлов — 200; /bitrix/pub/ на :$edge_sub — 404"
 
 channel=ab000000000000000000000000000035
 signature=$(printf '%s' "$channel" | openssl dgst -sha1 -hmac "$key" | awk '{print $NF}')
-pub="http://127.0.0.1:19010/bitrix/pub/?CHANNEL_ID=$channel"
+pub="http://127.0.0.1:$edge_pub/bitrix/pub/?CHANNEL_ID=$channel"
 
 delivery() {
-  local port=$1 marker=$2 code
-  curl --disable --noproxy '*' -sS --max-time 60 -o poll.json -w '%{http_code}' \
-    "http://127.0.0.1:$port/bitrix/sub/?CHANNEL_ID=$channel.$signature&revision=19" > poll.status &
+  local port=$1 marker=$2 status=0 body="$work/$2.json"
+  dev_docker_defer_signals
+  curl --disable --noproxy '*' -sS --max-time 60 -o "$body" -w '%{http_code}' \
+    "http://127.0.0.1:$port/bitrix/sub/?CHANNEL_ID=$channel.$signature&revision=19" \
+    > "$body.status" 2> >(redact >&2) &
   waiter=$!
+  dev_docker_resume_signals
   await "[$marker] на push-b нет ожидающего long-poll" \
-    metric_is 19092 'bsetup_push_connections{transport="longpoll"} 1'
-  code=$(http --max-time 5 -o /dev/null -w '%{http_code}' -H 'message-expiry: 3600' \
-    --data-binary "{\"module_id\":\"probe\",\"command\":\"$marker\",\"params\":{}}" "$pub") ||
-    fail "[$marker] публикация не ответила (POST не повторяем)"
-  [[ $code == 200 ]] || fail "[$marker] публикация ответила $code (POST не повторяем)"
-  wait "$waiter" || fail "[$marker] long-poll не ответил"
+    metric_is "$b_obs" 'bsetup_push_connections{transport="longpoll"} 1'
+  http_is 200 --max-time 5 -o /dev/null -H 'message-expiry: 3600' \
+    --data-binary "{\"module_id\":\"probe\",\"command\":\"$marker\",\"params\":{}}" "$pub" ||
+    fail "[$marker] публикация на :$edge_pub не ответила 200 (POST не повторяем)"
+  wait "$waiter" || status=$?
   waiter=''
-  [[ $(<poll.status) == 200 ]] || fail "[$marker] long-poll не вернул 200"
-  grep -Fq "\"command\":\"$marker\"" poll.json || fail "[$marker] long-poll не вернул сообщение"
+  (( status == 0 )) && [[ $(< "$body.status") == 200 ]] || fail "[$marker] long-poll не ответил 200"
+  grep -Fq "\"command\":\"$marker\"" "$body" || fail "[$marker] long-poll не вернул сообщение"
   echo "compose-ha: $marker — POST и long-poll ответили 200, сообщение получено"
 }
 
-delivery 18082 ha-cross
+delivery "$b_sub" ha-cross
 await 'ha-cross не зафиксирован на издателе push-a' \
-  metric_is 19091 'bsetup_push_publish_total{result="ok",tenant="default"} 1'
+  metric_is "$a_obs" 'bsetup_push_publish_total{result="ok",tenant="default"} 1'
 echo 'compose-ha: ha-cross — запись на push-a, подписка на push-b'
-compose_checked 60 stop push-a || fail 'не удалось остановить push-a'
-await 'статистика публикации через nginx не вернула 200 после остановки push-a' http_is 200 "$pub"
-echo 'compose-ha: после stop push-a чтение статистики через 19010 — 200'
-delivery 18080 ha-push-failover
+compose_command 60 stop push-a >/dev/null || fail 'не удалось остановить push-a'
+await 'статистика публикации через nginx не вернула 200 после остановки push-a' ready "$pub"
+echo "compose-ha: после stop push-a чтение статистики через :$edge_pub — 200"
+delivery "$edge_sub" ha-push-failover
 
 redis_cli() {
-  "$timer" -s KILL "$probe_seconds" "${compose[@]}" exec -T "$@" 2>/dev/null
+  compose_command "$probe_seconds" exec -T "$@"
 }
 
 replica_online() {
@@ -191,8 +204,8 @@ new_master() {
 
 push_b_start() {
   local id
-  id=$("$timer" -s KILL 5 "${compose[@]}" ps -q push-b) && [[ -n $id ]] &&
-    "$timer" -s KILL 5 docker inspect --format '{{.State.StartedAt}}' "$id"
+  id=$(compose_command 5 ps -q push-b) && [[ -n $id ]] &&
+    ha_command "$timer" -s KILL 5 docker inspect --format '{{.State.StartedAt}}' "$id"
 }
 
 await 'реплика Redis не связалась с мастером' replica_online
@@ -202,10 +215,11 @@ done
 before=$(master_addr) || fail 'Sentinel не назвал исходного мастера'
 started=$(push_b_start) || fail 'не удалось прочитать время старта push-b'
 echo "compose-ha: реплика Redis подключена и видна всем Sentinel, исходный мастер — $before"
-compose_checked 60 stop master || fail 'не удалось остановить Redis master'
+compose_command 60 stop master >/dev/null || fail 'не удалось остановить Redis master'
 await 'Sentinel не назвал нового мастера' new_master
-await 'push-b /readyz не вернул 200 после смены мастера' http_is 200 "$ready_b"
+await 'push-b /readyz не вернул 200 после смены мастера' ready "$ready_b"
 [[ $(push_b_start) == "$started" ]] || fail 'push-b перезапустился при смене мастера'
 echo "compose-ha: Sentinel $before → $after; /readyz — 200; push-b StartedAt не изменился: $started"
-delivery 18080 ha-redis-failover
+delivery "$edge_sub" ha-redis-failover
 [[ $(push_b_start) == "$started" ]] || fail 'push-b перезапустился до финальной проверки доставки'
+finished=1

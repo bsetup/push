@@ -5,16 +5,23 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
-prefix=${BSPUSH_CI_PREFIX:-bspush-ci}
+source "$root/scripts/dev-docker.sh"
 started=()
 
 # Образы СУБД объявляют VOLUME: без -v анонимные тома накапливаются.
 cleanup() {
+  local c status=0
+  local -a remaining=()
   for c in "${started[@]+"${started[@]}"}"; do
-    docker rm -fv "$c" >/dev/null 2>&1 || true
+    if ! dev_docker_rm "$c"; then
+      remaining+=("$c")
+      status=1
+    fi
   done
+  started=("${remaining[@]+"${remaining[@]}"}")
+  return "$status"
 }
-trap cleanup EXIT
+dev_docker_trap cleanup
 
 job_block() {
   awk -v job="$2" '
@@ -48,9 +55,10 @@ mapping() {
 }
 
 start_services() {
-  local block=$1 services name svc image env_args port_args health c host_port line ports
+  local block=$1 services name svc image env_args port_args health c host_port line ports prefix index=0
   services=$(printf '%s\n' "$block" | section "    " services)
   [ -n "$services" ] || return 0
+  prefix=$(dev_docker_name "${BSPUSH_CI_PREFIX:-bspush-ci}")
   for name in $(printf '%s\n' "$services" | sed -n -E 's/^      ([a-z0-9_-]+):$/\1/p'); do
     svc=$(printf '%s\n' "$services" | section "      " "$name")
     image=$(printf '%s\n' "$svc" | sed -n -E 's/^        image: (.*)$/\1/p')
@@ -70,10 +78,13 @@ start_services() {
     done <<<"$ports"
     health=$(printf '%s\n' "$svc" | sed -n -E 's/^.*--health-cmd "([^"]*)".*$/\1/p')
     c="$prefix-$name"
-    docker rm -fv "$c" >/dev/null 2>&1 || true
+    # До start записываем ID: ошибка start не удаляет созданный контейнер.
     echo "ci-local: сервис $name ($image) → $c"
-    docker run -d --name "$c" "${env_args[@]+"${env_args[@]}"}" "${port_args[@]+"${port_args[@]}"}" "$image" >/dev/null
-    started+=("$c")
+    dev_docker_create "started[$index]" create --name "$c" \
+      "${env_args[@]+"${env_args[@]}"}" "${port_args[@]+"${port_args[@]}"}" "$image"
+    c=${started[$index]}
+    index=$((index + 1))
+    docker start "$c" >/dev/null
     if [ -n "$health" ]; then
       for _ in $(seq 1 120); do
         docker exec "$c" sh -c "$health" >/dev/null 2>&1 && break
@@ -131,8 +142,11 @@ run_job() {
     env "${envs[@]+"${envs[@]}"}" bash -c "$step"
   done
 
-  cleanup
-  started=()
+  dev_docker_defer_signals
+  local status=0
+  cleanup || status=$?
+  dev_docker_resume_signals
+  return "$status"
 }
 
 jobs=("$@")

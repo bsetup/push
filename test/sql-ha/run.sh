@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Явно заданный BSPUSH_SQL_HA_PROJECT оператор должен держать уникальным.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
-project=${BSPUSH_SQL_HA_PROJECT:-bspush-sql-ha-$(date +%s)-$$}
+source "$root/scripts/dev-docker.sh"
+project=$(dev_docker_name "${BSPUSH_SQL_HA_PROJECT:-bspush-sql-ha}")
 compose=(docker compose -p "$project" -f "$root/test/sql-ha/compose.yaml")
 work=$(mktemp -d)
 test_pid=
 tee_pid=
-cleaned=0
+compose_started=0
 
 # Наследники теста держат FIFO открытым: группу нужно остановить до ожидания tee.
 stop_group() {
@@ -41,26 +41,23 @@ stop_tee() {
 }
 
 cleanup() {
-  local status=$?
-  if [ "$cleaned" -eq 1 ]; then
-    return
-  fi
-  cleaned=1
-  trap - EXIT INT TERM
+  local status=0
   stop_group
   stop_tee
-  "${compose[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
-  rm -rf "$work"
-  exit "$status"
+  if [ "$compose_started" -eq 1 ]; then
+    dev_docker_down "$project" "${compose[@]}" || status=1
+  fi
+  rm -rf "$work" || status=1
+  return "$status"
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+dev_docker_trap cleanup
 
 fail() {
-  echo "sql-ha: ОТКАЗ: $*" >&2
-  "${compose[@]}" logs --no-color --tail 60 >&2 || true
-  exit 1
+  echo "sql-ha: ОТКАЗ: $1" >&2
+  if [ "$compose_started" -eq 1 ]; then
+    "${compose[@]}" logs --no-color --tail 60 >&2 || true
+  fi
+  exit "${2:-1}"
 }
 
 sql() {
@@ -85,7 +82,12 @@ wait_sql() {
 (cd "$root" && GOTOOLCHAIN=go1.27.5 go test -c -race -tags backends \
   -o "$work/sqlha.test" ./test/sql-ha/) || fail "тестовый бинарь не собрался"
 
-"${compose[@]}" up -d --wait --wait-timeout 180 >/dev/null || fail "стенд не поднялся"
+dev_docker_defer_signals
+compose_started=1
+up_status=0
+"${compose[@]}" up -d --wait --wait-timeout 180 >/dev/null || up_status=$?
+dev_docker_resume_signals
+[ "$up_status" -eq 0 ] || fail "стенд не поднялся" "$up_status"
 wait_sql "primary не отвечает" 1 "SELECT 1"
 
 # Без streaming синхронный primary ждал бы ещё не запущенную реплику.
@@ -113,22 +115,28 @@ echo "sql-ha: стенд готов"
 out="$work/sqlha.out"
 fifo="$work/sqlha.out.fifo"
 mkfifo "$fifo"
+dev_docker_defer_signals
 tee "$out" < "$fifo" &
 tee_pid=$!
+dev_docker_resume_signals
 
 # set -m делает $! идентификатором группы, включающей дочерний serve.
+dev_docker_defer_signals
 set -m
 "$work/sqlha.test" -test.run '^TestPostgresHAFailover$' -test.count=1 -test.timeout=120s -test.v \
   > "$fifo" 2>&1 &
 test_pid=$!
 set +m
+dev_docker_resume_signals
 
 set +e
 wait "$test_pid"
 status=$?
 set -e
+dev_docker_defer_signals
 stop_group
 stop_tee
+dev_docker_resume_signals
 if [ "$status" -ne 0 ]; then
   fail "тест выбора writer не прошёл (код $status)"
 fi

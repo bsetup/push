@@ -8,12 +8,24 @@ for f in "$@"; do
 done
 
 here=$(cd "$(dirname "$0")" && pwd)
-image=bspush-lintian:debian13
-name="${BSPUSH_CI_PREFIX:-bspush-ci}-lintian"
+source "$here/../../scripts/dev-docker.sh"
+tag=$(dev_docker_name bspush-lintian)
+image="bspush-lintian:$tag"
+build_attempted=0
+
+cleanup() {
+  if [ "$build_attempted" -eq 1 ]; then
+    dev_docker_rm_image "$image"
+  fi
+}
+dev_docker_trap cleanup
+
+dev_docker_require_new_image "$image"
+build_attempted=1
 
 docker build -q -t "$image" -f "$here/lintian.Dockerfile" "$here" >/dev/null
 COPYFILE_DISABLE=1 tar --no-xattrs -cf - "$@" |
-  docker run --rm -i --network none --user 65534:65534 -e HOME=/tmp --name "$name" "$image" sh -c '
+  docker run --rm -i --network none --user 65534:65534 -e HOME=/tmp "$image" sh -c '
     set -e
     mkdir /tmp/p
     tar -C /tmp/p -xf -

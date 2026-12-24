@@ -160,6 +160,21 @@ Hugo, Node.js и Go на машине не нужны. При первой сб�
 Ссылка на коммит ведёт в официальный репозиторий: не отправленный туда коммит доступен только
 локально. У нового незакоммиченного файла даты и ссылки на коммит нет.
 
+### Параллельная работа в Git worktree
+
+Запускайте команды из корня своего дерева. Для второго дерева выберите свободные порты:
+
+```sh
+BSPUSH_LISTENER_0_ADDRESS=127.0.0.1:18081 \
+  BSPUSH_OBSERVABILITY_ADDRESS=127.0.0.1:19093 make run
+make docs/dev DOCS_PORT=1314
+make docs/build DOCS_PREVIEW_PORT=4174
+make docs/preview DOCS_PREVIEW_PORT=4174
+```
+
+Локальные Docker-теги по умолчанию различаются по физическому пути дерева и остаются неизменными
+при повторной сборке. Не задавайте двум деревьям один `DIST`, `TRIVY_CACHE` или Docker-тег.
+
 ### Справочник целей
 
 | Цель | Действие |
@@ -201,7 +216,7 @@ Hugo, Node.js и Go на машине не нужны. При первой сб�
 | `make test/deb` | жизненный цикл пакета под systemd без сети на Debian 12 и 13 (`test/acceptance/deb-lifecycle.sh`): два пакета архитектуры этой машины — кандидат `0.0.1-rc.1` и выпуск `0.0.1` — и пакеты апгрейдов, пересобранные из выпуска в контейнере; установка, портал без ключа, песочница, перечитывание, порталы `basic`, порт `443` с дроп-ином и пара TLS без перезапуска, апгрейды без tty — с вопросом о conffile и без, с отвергнутой конфигурацией, отказом перезапуска, запретом `policy-rc.d` и отключённым юнитом, — удаление, purge, установка поверх оставшейся группы ([поставка](release.md)) |
 | `make test/acceptance` | стенд приёмки выпуска (`test/acceptance/stand/run.sh`): машина bitrix-env без живого портала — пакеты `ACCEPT_OLD` (`0.0.1-rc.1`) и `ACCEPT_NEW` (`0.0.1`) Debian 12 архитектуры этой машины, сервис под systemd по [руководству замены](../../site/content/docs/deployment/migration.md) — ключ в `tenants.d/default.toml`, копия фрагмента bitrix-env на `WS_HOST` сети стенда, nginx роли push-server с upstream'ами на hostname, векторы `smoke.py` и `binary_mode.py`, обходы, мобильные порты, формы хита PHP, клиенты pull.js под трафиком, под ним — `systemctl reload` без обрывов подписки, мягкая остановка и апгрейд пакета ([поставка](release.md), [§11](ci.md#11-ci-и-его-повтор-на-этой-машине)) |
 | `make lint/deb` | `package/deb`, затем `lintian --fail-on error,warning --pedantic` по пакетам текущей `VERSION` во временном контейнере без сети (`test/acceptance/lintian.sh`): замечание сверх подавленных файлом пакета — отказ ([lintian](release.md#lintian-и-скрипты-пакета)) |
-| `make package/docker` | образ `$(IMAGE)` (по умолчанию `bsetup-pushd:local`) платформы этой машины из `build/package/Dockerfile` (`docker buildx build --load`): `VERSION`, `REVISION`, `CREATED` и `SOURCE_DATE_EPOCH` — аргументами сборки, без аттестаций buildx |
+| `make package/docker` | образ `$(IMAGE)` (по умолчанию `bsetup-pushd:local-<хеш-физического-пути>`) платформы этой машины из `build/package/Dockerfile` (`docker buildx build --load`): `VERSION`, `REVISION`, `CREATED` и `SOURCE_DATE_EPOCH` — аргументами сборки, без аттестаций buildx |
 | `make package/oci` | тот же образ под `linux/amd64` и `linux/arm64` одним архивом OCI `dist/bsetup-pushd-<версия>-oci.tar` (`--output type=oci,rewrite-timestamp=true`, имя `$(IMAGE_NAME):<версия>`): кросс-компиляция без эмуляции; архив одного коммита воспроизводим на холодном кеше сборки — `make release` собирает с `DOCKER_BUILD_FLAGS=--no-cache` ([ADR-0047](../adr/0047-release-from-tag.md)) |
 | `make test/image` | `bash test/acceptance/image.sh $(IMAGE) $(VERSION)` — версия, метки, пользователь, `STOPSIGNAL`, отсутствие `VOLUME`, лицензии и раскладка в образе, отказ без ключа портала, ключ переменной и из смонтированного файла, `docker kill -s HUP`, арендаторы из таблицы SQLite, слушатель TLS с парой каталогом и `docker kill -s HUP`, публикация `basic` с секретом из файла, облачный процесс с префиксом `/default/`, `/healthz` и `/readyz` снаружи, публикация на `9010` снаружи контейнера, мягкая остановка с кодом 0 ([поставка](release.md); нужны Docker и `python3` с модулем `sqlite3`; образ цель не собирает — сперва `make package/docker`) |
 | `make scan/image` | trivy (образ по digest, в контейнере) по образу `$(IMAGE)` в Docker: HIGH и CRITICAL с исправлением — отказ; кеш базы — `.cache/trivy` (нужна сеть) |
@@ -369,8 +384,6 @@ Node (`URLSearchParams`, `parseInt`, что разборщик HTTP приним
   пробела;
 - последний абзац тела — `Проверено: <команды и исход>`: что запущено и чем кончилось
   (`Проверено: make audit; make mutate MUTANTS=core IDS=L19 — убит.`); не запущенное так и названо;
-- после пустой строки — трейлер `Co-Authored-By: Claude <модель> <noreply@anthropic.com>` агента,
-  который писал изменение.
 
 **Слияние** — содержательный заголовок о том, что даёт ветка, а не «Merge branch …» (`Защита
 публикации, облачный режим без регистрации, префикс пути, прямой TLS`); тело — один-три абзаца,

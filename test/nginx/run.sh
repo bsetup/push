@@ -6,18 +6,21 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
-prefix=${BSPUSH_NGINX_PREFIX:-bspush-nginx}
+source "$root/scripts/dev-docker.sh"
+prefix=$(dev_docker_name "${BSPUSH_NGINX_PREFIX:-bspush-nginx}")
 image=${BSPUSH_NGINX_IMAGE:-nginx:1.30-alpine}
-c="$prefix-edge"
+c=
 work=$(mktemp -d)
 key="nginx-probe-key"
 secret="nginx-probe-publish-secret-0123456789"
 
 cleanup() {
-  docker rm -fv "$c" >/dev/null 2>&1 || true
-  rm -rf "$work"
+  local status=0
+  dev_docker_rm "$c" || status=1
+  rm -rf "$work" || status=1
+  return "$status"
 }
-trap cleanup EXIT
+dev_docker_trap cleanup
 
 fail() { printf "nginx: ОТКАЗ: %b\n" "$*" >&2; [ -n "${logs:-}" ] && docker exec "$c" cat /tmp/push.log >&2 || true; exit 1; }
 
@@ -75,8 +78,7 @@ cp "$root/build/package/config/config.toml" "$work/push/config.toml"
 printf '[[tenant]]\nid = "default"\nkey = "%s"\npublish_auth = "basic"\npublish_secret = "%s"\n' "$key" "$secret" \
   >"$work/push/tenants.d/default.toml"
 
-docker rm -fv "$c" >/dev/null 2>&1 || true
-docker create --name "$c" --network none "$image" sleep 100000 >/dev/null
+dev_docker_create c create --name "$prefix-edge" --network none "$image" sleep 100000
 docker cp "$work/bsetup-pushd" "$c:/opt/bsetup-pushd" >/dev/null
 docker cp "$work/push" "$c:/opt/push" >/dev/null
 docker start "$c" >/dev/null

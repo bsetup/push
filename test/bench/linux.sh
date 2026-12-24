@@ -3,8 +3,10 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
-prefix=${BSPUSH_CI_PREFIX:-bspush-bench}
+source "$root/scripts/dev-docker.sh"
+prefix=$(dev_docker_name "${BSPUSH_CI_PREFIX:-bspush-bench}")
 net=$prefix-net srv=$prefix-server load=$prefix-load redis=$prefix-redis
+net_id= srv_id= load_id= redis_id=
 base=${BSPUSH_BENCH_IMAGE:-alpine:3}
 key=bench-signature-key-0123456789abcdef
 n=${BSPUSH_BENCH_CONNS:-10000}
@@ -13,12 +15,14 @@ failures=0
 
 fail() { echo "FAIL $*"; failures=$((failures + 1)); }
 
-down() {
-  docker rm -fv "$srv" "$load" "$redis" >/dev/null 2>&1 || true
-  docker network rm "$net" >/dev/null 2>&1 || true
+cleanup() {
+  local status=0
+  dev_docker_rm "$srv_id" "$load_id" "$redis_id" || status=1
+  dev_docker_rm_network "$net_id" || status=1
+  rm -rf "$work" || status=1
+  return "$status"
 }
-cleanup() { down; rm -rf "$work"; }
-trap cleanup EXIT
+dev_docker_trap cleanup
 
 arch=$(docker version --format '{{.Server.Arch}}')
 build() { (cd "$root" && GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath "$@"); }
@@ -29,16 +33,16 @@ build -tags harness -o "$work/publish" ./test/bench/publish
 
 echo "== платформа: $(docker info --format 'Linux {{.KernelVersion}} {{.Architecture}}, {{.NCPU}} CPU, память {{.MemTotal}} байт, {{.OperatingSystem}}')"
 echo "== сервер: $(docker run --rm -i --network none "$base" sh -c 'cat > /b && chmod +x /b && /b version' < "$work/bsetup-pushd")"
-down
-docker network create "$net" >/dev/null
-docker run -d --name "$load" --network "$net" --ulimit nofile=1048576:1048576 \
-  --sysctl net.ipv4.ip_local_port_range="1024 65535" "$base" sleep 1000000 >/dev/null
-for f in conns publish transport.test; do docker cp "$work/$f" "$load:/opt/$f"; done
+dev_docker_create net_id network create "$net"
+dev_docker_create load_id create --name "$load" --network "$net" --ulimit nofile=1048576:1048576 \
+  --sysctl net.ipv4.ip_local_port_range="1024 65535" "$base" sleep 1000000
+docker start "$load_id" >/dev/null
+for f in conns publish transport.test; do docker cp "$work/$f" "$load_id:/opt/$f"; done
 
 # test/bench/publish требует sub и pub на одном адресе.
 server() {
   local driver=$1 dsn=${2:-/data/store.db}
-  docker rm -fv "$srv" >/dev/null 2>&1 || true
+  dev_docker_remove srv_id "$srv_id"
   cat > "$work/push.toml" <<EOF
 [server]
 mode = "standalone"
@@ -63,19 +67,19 @@ format = "json"
 [observability]
 address = "0.0.0.0:9090"
 EOF
-  docker create --name "$srv" --network "$net" --ulimit nofile=1048576:1048576 "$base" \
-    sh -c 'mkdir -p /data && exec /opt/bsetup-pushd serve -config /opt/push.toml' >/dev/null
-  docker cp "$work/bsetup-pushd" "$srv:/opt/bsetup-pushd"
-  docker cp "$work/push.toml" "$srv:/opt/push.toml"
-  docker start "$srv" >/dev/null
+  dev_docker_create srv_id create --name "$srv" --network "$net" --ulimit nofile=1048576:1048576 "$base" \
+    sh -c 'mkdir -p /data && exec /opt/bsetup-pushd serve -config /opt/push.toml'
+  docker cp "$work/bsetup-pushd" "$srv_id:/opt/bsetup-pushd"
+  docker cp "$work/push.toml" "$srv_id:/opt/push.toml"
+  docker start "$srv_id" >/dev/null
   for _ in $(seq 1 100); do
-    docker exec "$load" wget -q -O /dev/null "http://$srv:9090/readyz" 2>/dev/null && return
+    docker exec "$load_id" wget -q -O /dev/null "http://$srv:9090/readyz" 2>/dev/null && return
     sleep 0.2
   done
-  echo "сервер не поднялся:"; docker logs "$srv" | tail -20; exit 1
+  echo "сервер не поднялся:"; docker logs "$srv_id" | tail -20; exit 1
 }
 
-conns() { docker exec "$load" /opt/conns -sub "http://$srv:8080" -pub "http://$srv:9010" -metrics "http://$srv:9090/metrics" -key "$key" "$@"; }
+conns() { docker exec "$load_id" /opt/conns -sub "http://$srv:8080" -pub "http://$srv:9010" -metrics "http://$srv:9090/metrics" -key "$key" "$@"; }
 
 echo "== простаивающие соединения"
 server sqlite; conns -scenario ws -n "$n"
@@ -93,18 +97,20 @@ server sqlite; conns -scenario wave -n "$n" -parallel 256 -messages 100 -body 10
 server sqlite; conns -scenario wave -n "$n" -parallel 256 -messages 100 -body 1024 -read=false
 
 echo "== доставка: test/bench/publish -c 50 -d 10s, медиана пяти"
-docker run -d --name "$redis" --network "$net" redis:7@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669 redis-server --save '' --appendonly no >/dev/null
+dev_docker_create redis_id create --name "$redis" --network "$net" \
+  redis:7@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669 redis-server --save '' --appendonly no
+docker start "$redis_id" >/dev/null
 for store in sqlite redis; do
   rates=()
   for _ in 1 2 3 4 5; do
     if [ "$store" = redis ]; then
-      docker exec "$redis" redis-cli flushall >/dev/null
+      docker exec "$redis_id" redis-cli flushall >/dev/null
       server redis "redis://$redis:6379/0"
     else
       server sqlite
     fi
     code=0
-    out=$(docker exec "$load" /opt/publish -base "http://$srv:8081" -key "$key" -c 50 -d 10s 2>&1) || code=$?
+    out=$(docker exec "$load_id" /opt/publish -base "http://$srv:8081" -key "$key" -c 50 -d 10s 2>&1) || code=$?
     rate=$(sed -n 's/.*доставлено подписчикам .* = \([0-9]*\)\/с$/\1/p' <<<"$out" | tail -1)
     printf '%s\n' "$out" | tail -1 | sed 's/^/  /'
     # Не измерено — не ноль: пустое значение в медиане выдало бы отказ за замер.
@@ -119,7 +125,7 @@ done
 
 echo "== make test/load на Linux: NFR-23 и медленные клиенты в одном процессе"
 code=0
-out=$(docker exec -e BSPUSH_LOAD_CONNS="$n" "$load" /opt/transport.test -test.run 'TestWebSocketHoldsManyConnections|TestSlowClientsKeepMemoryBounded' -test.v -test.timeout 30m 2>&1) || code=$?
+out=$(docker exec -e BSPUSH_LOAD_CONNS="$n" "$load_id" /opt/transport.test -test.run 'TestWebSocketHoldsManyConnections|TestSlowClientsKeepMemoryBounded' -test.v -test.timeout 30m 2>&1) || code=$?
 grep -E '^(=== RUN|--- |PASS|FAIL|ok)|соединений|куча|память|медлен|пик' <<<"$out" || true
 if [ "$code" -ne 0 ] || grep -q -- '--- FAIL' <<<"$out"; then fail "make test/load на Linux: код $code"; fi
 

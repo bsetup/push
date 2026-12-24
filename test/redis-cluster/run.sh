@@ -4,28 +4,32 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
-name=${BSPUSH_REDIS_CLUSTER_NAME:-bspush-redis-cluster}
+source "$root/scripts/dev-docker.sh"
+name=${BSPUSH_REDIS_CLUSTER_NAME:-$(dev_docker_name bspush-redis-cluster)}
+container=
 image=$(sed -n -E 's/^  image: (.*)$/\1/p' "$root/test/redis-ha/compose.yaml" | head -1)
 
 cleanup() {
-  docker rm -fv "$name" >/dev/null 2>&1 || true
+  dev_docker_rm "$container"
 }
-trap cleanup EXIT
+dev_docker_trap cleanup
 
 fail() {
   echo "redis-cluster: ОТКАЗ: $*" >&2
-  docker logs --tail 40 "$name" >&2 || true
+  if [ -n "$container" ]; then
+    docker logs --tail 40 "$container" >&2 || true
+  fi
   exit 1
 }
 
 [ -n "$image" ] || fail "образ redis не найден в test/redis-ha/compose.yaml"
-cleanup
-docker run -d --name "$name" -p 127.0.0.1::6379 "$image" \
-  redis-server --cluster-enabled yes --save "" --appendonly no >/dev/null
-port=$(docker port "$name" 6379/tcp | head -1)
+dev_docker_create container create --name "$name" -p 127.0.0.1::6379 "$image" \
+  redis-server --cluster-enabled yes --save "" --appendonly no
+docker start "$container" >/dev/null
+port=$(docker port "$container" 6379/tcp | head -1)
 port=${port##*:}
 
-cli() { docker exec "$name" redis-cli "$@"; }
+cli() { docker exec "$container" redis-cli "$@"; }
 for _ in $(seq 1 60); do
   cli ping 2>/dev/null | grep -q PONG && break
   sleep 0.5

@@ -19,8 +19,11 @@ done
 
 here=$(cd "$(dirname "$0")" && pwd)
 doc="$here/../../site/content/docs/deployment/systemd.md"
-image="bspush-systemd:debian$debian"
-name="${BSPUSH_CI_PREFIX:-bspush-acceptance}-deb"
+source "$here/../../scripts/dev-docker.sh"
+name="$(dev_docker_name "${BSPUSH_CI_PREFIX:-bspush-acceptance}")-deb"
+image="bspush-systemd:$name-debian$debian"
+container=
+build_attempted=0
 exposure_max=${BSPUSH_EXPOSURE_MAX:-2.5}
 key=acceptancekeyacceptancekey0123456789
 key_b=portalbkeyportalbkeyportalbkey0123456789
@@ -32,29 +35,36 @@ channel_b=ee00000000000000000000000000000b
 channel_tls=ee0000000000000000000000000000a1
 failures=0
 
-cleanup() { docker rm -fv "$name" >/dev/null 2>&1 || true; }
-trap cleanup EXIT
+cleanup() {
+  local status=0
+  dev_docker_rm "$container" || status=1
+  if [ "$build_attempted" -eq 1 ]; then
+    dev_docker_rm_image "$image" || status=1
+  fi
+  return "$status"
+}
+dev_docker_trap cleanup
 
 ok()   { echo "OK   $1"; }
 fail() { echo "FAIL $1"; failures=$((failures + 1)); }
 
 check() {
   local what=$1; shift
-  if docker exec "$name" sh -c "$*" >/dev/null 2>&1; then ok "$what"; else fail "$what"; fi
+  if docker exec "$container" sh -c "$*" >/dev/null 2>&1; then ok "$what"; else fail "$what"; fi
 }
 
 step() {
   local what=$1 out; shift
-  if ! out=$(docker exec "$name" sh -c "$*" 2>&1); then
+  if ! out=$(docker exec "$container" sh -c "$*" 2>&1); then
     fail "подготовка: $what"; printf '%s\n' "$out" | tail -5
   fi
 }
 
-run() { docker exec "$name" sh -c "$*"; }
+run() { docker exec "$container" sh -c "$*"; }
 
 quiet() {
   local what=$1 out noise; shift
-  if out=$(docker exec "$name" sh -c "$*" 2>&1); then
+  if out=$(docker exec "$container" sh -c "$*" 2>&1); then
     noise=$(printf '%s\n' "$out" | grep -Ei 'warning|error|failed|не удалось' || true)
     if [ -z "$noise" ]; then ok "$what"; return; fi
     fail "$what — шум в выводе:"; printf '%s\n' "$noise"
@@ -65,7 +75,7 @@ quiet() {
 
 eventually() {
   local deadline=$((SECONDS + $1)); shift
-  until docker exec "$name" sh -c "$*" >/dev/null 2>&1; do
+  until docker exec "$container" sh -c "$*" >/dev/null 2>&1; do
     [ "$SECONDS" -lt "$deadline" ] || return 1
     sleep 0.5
   done
@@ -112,7 +122,7 @@ doc_block() {
     END { exit found ? 0 : 1 }' "$doc" || true
 }
 
-put_file() { printf '%s' "$2" | docker exec -i "$name" sh -c "cat > '$1'"; }
+put_file() { printf '%s' "$2" | docker exec -i "$container" sh -c "cat > '$1'"; }
 
 served() { run "openssl s_client -connect 127.0.0.1:443 $1 </dev/null 2>/dev/null | openssl x509 -noout -serial" 2>/dev/null || true; }
 
@@ -143,12 +153,14 @@ new_pid() {
 # счёт даже после daemon-reload.
 fresh_starts() { step "счёт стартов юнита снят" 'systemctl reset-failed bsetup-pushd'; }
 
+dev_docker_require_new_image "$image"
+build_attempted=1
 docker build -q -t "$image" --build-arg BASE="$base" -f "$here/systemd.Dockerfile" "$here" >/dev/null
-cleanup
-docker run -d --name "$name" --privileged --cgroupns=host --network none \
-  -v /sys/fs/cgroup:/sys/fs/cgroup:rw "$image" >/dev/null
-docker cp "$old" "$name:/old.deb"
-docker cp "$new" "$name:/new.deb"
+dev_docker_create container create --name "$name" --privileged --cgroupns=host --network none \
+  -v /sys/fs/cgroup:/sys/fs/cgroup:rw "$image"
+docker start "$container" >/dev/null
+docker cp "$old" "$container:/old.deb"
+docker cp "$new" "$container:/new.deb"
 eventually 30 'systemctl is-system-running 2>/dev/null | grep -Eq "running|degraded"' || true
 noninteractive='export DEBIAN_FRONTEND=noninteractive'
 
@@ -334,7 +346,7 @@ check "срок сертификата 443 — в метрике" \
   "curl -sf -m 2 http://127.0.0.1:9090/metrics | grep -q '^bsetup_push_tls_cert_not_after_seconds{listener=\"127.0.0.1:443\"} '"
 step "long-polling по TLS удержан на паре a" \
   "rm -f /tmp/held.out /tmp/held.code"
-docker exec -d "$name" sh -c "curl -sk -m 60 -o /tmp/held.out -w '%{http_code}' \
+docker exec -d "$container" sh -c "curl -sk -m 60 -o /tmp/held.out -w '%{http_code}' \
   'https://127.0.0.1:443/default/bitrix/sub/?CHANNEL_ID=$channel_tls.$(sign "$key" "$channel_tls")&revision=19' >/tmp/held.code"
 if eventually 10 "curl -sf -m 2 http://127.0.0.1:9090/metrics | grep -q '^bsetup_push_connections{transport=\"longpoll\"} 1'"; then
   ok "подписка по TLS с префиксом /default/ ждёт публикации"

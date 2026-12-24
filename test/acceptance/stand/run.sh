@@ -11,16 +11,35 @@ done
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
-project="${BSPUSH_CI_PREFIX:-bspush-acceptance}-stand"
+source "$root/scripts/dev-docker.sh"
+prefix=$(dev_docker_name "${BSPUSH_CI_PREFIX:-bspush-acceptance}")
+project="$prefix-stand"
+export BSPUSH_STAND_SYSTEMD_IMAGE="bspush-systemd:$project-debian12"
+export BSPUSH_STAND_CLIENT_IMAGE="bspush-stand-client:$project-debian12"
 base12=debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6
 key=acceptance-stand-signature-key-0123456789
 work=$(mktemp -d)
 failures=0
+compose_started=0
+systemd_attempted=0
+client_attempted=0
 
 compose() { docker compose -p "$project" -f "$here/compose.yaml" "$@"; }
-down() { compose down -v --remove-orphans >/dev/null 2>&1 || true; }
-cleanup() { down; rm -rf "$work"; }
-trap cleanup EXIT
+cleanup() {
+  local status=0
+  if [ "$compose_started" -eq 1 ]; then
+    dev_docker_down "$project" compose || status=1
+  fi
+  if [ "$systemd_attempted" -eq 1 ]; then
+    dev_docker_rm_image "$BSPUSH_STAND_SYSTEMD_IMAGE" || status=1
+  fi
+  if [ "$client_attempted" -eq 1 ]; then
+    dev_docker_rm_image "$BSPUSH_STAND_CLIENT_IMAGE" || status=1
+  fi
+  rm -rf "$work" || status=1
+  return "$status"
+}
+dev_docker_trap cleanup
 
 ok()   { echo "OK   $1"; }
 fail() { echo "FAIL $1"; failures=$((failures + 1)); }
@@ -40,10 +59,20 @@ eventually() {
 echo "== сборка: харнесс, образы стенда"
 arch=$(docker version --format '{{.Server.Arch}}')
 (cd "$root" && GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -tags harness -trimpath -o "$work/bitrix" ./test/acceptance/bitrix)
-docker build -q -t bspush-systemd:debian12 --build-arg BASE="$base12" -f "$here/../systemd.Dockerfile" "$here/.." >/dev/null
-docker build -q -t bspush-stand-client:debian12 --build-arg BASE="$base12" -f "$here/client.Dockerfile" "$here" >/dev/null
-down
-compose up -d --quiet-pull >/dev/null
+dev_docker_require_new_image "$BSPUSH_STAND_SYSTEMD_IMAGE"
+dev_docker_require_new_image "$BSPUSH_STAND_CLIENT_IMAGE"
+systemd_attempted=1
+docker build -q -t "$BSPUSH_STAND_SYSTEMD_IMAGE" --build-arg BASE="$base12" \
+  -f "$here/../systemd.Dockerfile" "$here/.." >/dev/null
+client_attempted=1
+docker build -q -t "$BSPUSH_STAND_CLIENT_IMAGE" --build-arg BASE="$base12" \
+  -f "$here/client.Dockerfile" "$here" >/dev/null
+dev_docker_defer_signals
+compose_started=1
+up_status=0
+compose up -d --quiet-pull >/dev/null || up_status=$?
+dev_docker_resume_signals
+[ "$up_status" -eq 0 ] || exit "$up_status"
 push=$(compose ps -q push) nginx=$(compose ps -q nginx) client=$(compose ps -q client)
 docker cp "$old" "$push:/old.deb"
 docker cp "$new" "$push:/new.deb"

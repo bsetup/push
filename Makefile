@@ -4,7 +4,8 @@ BIN  := bin/bsetup-pushd
 CMD  := ./cmd/bsetup-pushd
 DIST := dist
 
-VERSION ?= $(shell git describe --tags --always --dirty --match 'v[0-9]*' 2>/dev/null | sed 's/^v//' | grep . || echo dev)
+describe_version = $(shell git describe --tags --always --dirty --match 'v[0-9]*' 2>/dev/null | sed 's/^v//' | grep . || echo dev)
+VERSION ?= $(describe_version)
 
 SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
 REVISION          ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
@@ -17,8 +18,9 @@ export GOTOOLCHAIN
 DEB_SCRIPT  := build/package/deb/build.sh
 DEB_DISTS   ?= bookworm trixie
 ARCHS       ?= amd64 arm64
-IMAGE       ?= bsetup-pushd:local
-DOCS_IMAGE        ?= bsetup-push-docs:local
+DEV_IMAGE_ID = $(shell pwd -P | git hash-object --stdin)
+IMAGE       ?= bsetup-pushd:local-$(DEV_IMAGE_ID)
+DOCS_IMAGE        ?= bsetup-push-docs:local-$(DEV_IMAGE_ID)
 DOCS_PORT         ?= 1313
 DOCS_PREVIEW_PORT ?= 4173
 DOCS_BASE_URL     ?= http://127.0.0.1:$(DOCS_PREVIEW_PORT)/
@@ -208,14 +210,10 @@ licenses: ## пересобрать THIRD_PARTY_LICENSES go-licenses (нужна
 # Хеш генератора зависит от машины; нормализация убирает его для воспроизводимости.
 # -licenses не используем: эвристика ошибается, лицензии — в THIRD_PARTY_LICENSES (ADR-0047).
 .PHONY: sbom
+sbom: describe_version = $$(bash scripts/sbom-source.sh --describe)
 sbom: ## SBOM CycloneDX бинарей linux/amd64 и linux/arm64 в dist/ (cyclonedx-gomod; нужна сеть при установке)
-	GOBIN=$(TOOLS) go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@$(CYCLONEDX_VERSION)
-	@mkdir -p $(DIST)
-	@set -e; for arch in $(ARCHS); do \
-	  GOOS=linux GOARCH=$$arch CGO_ENABLED=0 $(TOOLS)/cyclonedx-gomod app -json -std \
-	    -noserial -notimestamp -main cmd/bsetup-pushd -output $(DIST)/bsetup-pushd-$(VERSION)-linux-$$arch.cdx.json; \
-	  go run ./scripts/sbom normalize $(DIST)/bsetup-pushd-$(VERSION)-linux-$$arch.cdx.json; \
-	done
+	GOBIN="$(TOOLS)" go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@$(CYCLONEDX_VERSION)
+	@version="$(VERSION)" && bash scripts/sbom-source.sh "$(DIST)" "$(TOOLS)/cyclonedx-gomod" "$$version" $(ARCHS)
 
 .PHONY: test/sbom
 test/sbom: ## SBOM при двух разных сборках генератора (кеш модулей машины и пустой) совпадают байт в байт (нужна сеть)
@@ -328,7 +326,7 @@ TRIVY_BASE  = --no-progress --scanners vuln --pkg-types os --ignore-unfixed --ex
 
 define trivy_image
 	@mkdir -p $(TRIVY_CACHE)
-	docker run --rm --name $${BSPUSH_CI_PREFIX:-bspush-ci}-trivy -v /var/run/docker.sock:/var/run/docker.sock \
+	docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
 	  -v $(abspath $(TRIVY_CACHE)):/root/.cache/trivy $(TRIVY_IMAGE) image $(1) $(IMAGE)
 endef
 
@@ -340,7 +338,7 @@ define trivy_oci
 	  dir=$$(mktemp -d $(abspath .cache/scan)/$$arch.XXXXXX); \
 	  go run ./scripts/oci layout $(OCI_ARCHIVE) linux/$$arch $$dir; \
 	  echo "trivy: $(OCI_ARCHIVE) linux/$$arch"; \
-	  docker run --rm --name $${BSPUSH_CI_PREFIX:-bspush-ci}-trivy -v $$dir:/layout:ro \
+	  docker run --rm -v $$dir:/layout:ro \
 	    -v $(abspath $(TRIVY_CACHE)):/root/.cache/trivy $(TRIVY_IMAGE) image $(1) --input /layout; \
 	  rm -rf $$dir; \
 	done

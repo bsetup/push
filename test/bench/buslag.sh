@@ -3,8 +3,10 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
-prefix=${BSPUSH_CI_PREFIX:-bspush-buslag}
+source "$root/scripts/dev-docker.sh"
+prefix=$(dev_docker_name "${BSPUSH_CI_PREFIX:-bspush-buslag}")
 net=$prefix-net srva=$prefix-a srvb=$prefix-b load=$prefix-load redis=$prefix-redis
+net_id= a_id= b_id= load_id= redis_id=
 base=${BSPUSH_BENCH_IMAGE:-alpine:3}
 key=buslag-signature-key-0123456789abcdef
 runs=${BSPUSH_BUSLAG_RUNS:-"8x3000 8x3000 8x3000 16x4000 16x4000 16x4000"}
@@ -13,12 +15,14 @@ failures=0
 
 fail() { echo "FAIL $*"; failures=$((failures + 1)); }
 
-down() {
-  docker rm -fv "$srva" "$srvb" "$load" "$redis" >/dev/null 2>&1 || true
-  docker network rm "$net" >/dev/null 2>&1 || true
+cleanup() {
+  local status=0
+  dev_docker_rm "$a_id" "$b_id" "$load_id" "$redis_id" || status=1
+  dev_docker_rm_network "$net_id" || status=1
+  rm -rf "$work" || status=1
+  return "$status"
 }
-cleanup() { down; rm -rf "$work"; }
-trap cleanup EXIT
+dev_docker_trap cleanup
 
 arch=$(docker version --format '{{.Server.Arch}}')
 build() { (cd "$root" && GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath "$@"); }
@@ -27,11 +31,13 @@ build -tags harness -o "$work/buslag" ./test/stress/buslag
 
 echo "== платформа: $(docker info --format 'Linux {{.KernelVersion}} {{.Architecture}}, {{.NCPU}} CPU, память {{.MemTotal}} байт, {{.OperatingSystem}}')"
 echo "== сервер: $(docker run --rm -i --network none "$base" sh -c 'cat > /b && chmod +x /b && /b version' < "$work/bsetup-pushd")"
-down
-docker network create "$net" >/dev/null
-docker run -d --name "$redis" --network "$net" redis:7@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669 redis-server --save '' --appendonly no >/dev/null
-docker run -d --name "$load" --network "$net" "$base" sleep 1000000 >/dev/null
-docker cp "$work/buslag" "$load:/opt/buslag"
+dev_docker_create net_id network create "$net"
+dev_docker_create redis_id create --name "$redis" --network "$net" \
+  redis:7@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669 redis-server --save '' --appendonly no
+docker start "$redis_id" >/dev/null
+dev_docker_create load_id create --name "$load" --network "$net" "$base" sleep 1000000
+docker start "$load_id" >/dev/null
+docker cp "$work/buslag" "$load_id:/opt/buslag"
 
 cat > "$work/push.toml" <<EOF
 [server]
@@ -59,26 +65,28 @@ address = "0.0.0.0:9090"
 EOF
 
 server() {
-  docker rm -fv "$1" >/dev/null 2>&1 || true
-  docker create --name "$1" --network "$net" "$base" /opt/bsetup-pushd serve -config /opt/push.toml >/dev/null
-  docker cp "$work/bsetup-pushd" "$1:/opt/bsetup-pushd"
-  docker cp "$work/push.toml" "$1:/opt/push.toml"
-  docker start "$1" >/dev/null
+  local name=$2
+  dev_docker_remove "$1" "${!1}"
+  dev_docker_create "$1" create --name "$name" --network "$net" "$base" /opt/bsetup-pushd serve -config /opt/push.toml
+  local id=${!1}
+  docker cp "$work/bsetup-pushd" "$id:/opt/bsetup-pushd"
+  docker cp "$work/push.toml" "$id:/opt/push.toml"
+  docker start "$id" >/dev/null
   for _ in $(seq 1 100); do
-    docker exec "$load" wget -q -O /dev/null "http://$1:9090/readyz" 2>/dev/null && return
+    docker exec "$load_id" wget -q -O /dev/null "http://$name:9090/readyz" 2>/dev/null && return
     sleep 0.2
   done
-  echo "сервер $1 не поднялся:"; docker logs "$1" | tail -20; exit 1
+  echo "сервер $name не поднялся:"; docker logs "$id" | tail -20; exit 1
 }
 
 for run in $runs; do
   pubs=${run%x*} per=${run#*x}
-  docker exec "$redis" redis-cli flushall >/dev/null
-  server "$srva"
-  server "$srvb"
+  docker exec "$redis_id" redis-cli flushall >/dev/null
+  server a_id "$srva"
+  server b_id "$srvb"
   echo "== издателей $pubs по $per сообщений"
   code=0
-  docker exec "$load" /opt/buslag -pub "http://$srva:8080" -sub "http://$srvb:8080" -key "$key" \
+  docker exec "$load_id" /opt/buslag -pub "http://$srva:8080" -sub "http://$srvb:8080" -key "$key" \
     -pubs "$pubs" -per "$per" 2>&1 | sed 's/^/  /' || code=$?
   [ "$code" -eq 0 ] || fail "прогон $run: второй инстанс получил не всё (код $code)"
 done

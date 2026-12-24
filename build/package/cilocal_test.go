@@ -15,11 +15,13 @@ import (
 func ciLocal(t *testing.T, workflow string, job string) (string, error) {
 	t.Helper()
 	root := t.TempDir()
-	body, err := os.ReadFile(filepath.Join("..", "..", "scripts", "ci-local.sh"))
-	require.NoErrorf(t, err, "scripts/ci-local.sh обязан читаться")
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "scripts"), 0o755))
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".github", "workflows"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "scripts", "ci-local.sh"), body, 0o755))
+	for _, name := range []string{"ci-local.sh", "dev-docker.sh"} {
+		body, err := os.ReadFile(filepath.Join("..", "..", "scripts", name))
+		require.NoErrorf(t, err, "scripts/%s обязан читаться", name)
+		require.NoError(t, os.WriteFile(filepath.Join(root, "scripts", name), body, 0o755))
+	}
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".github", "workflows", "ci.yml"), []byte(workflow), 0o644))
 
 	cmd := exec.Command("bash", filepath.Join(root, "scripts", "ci-local.sh"), job)
@@ -85,4 +87,85 @@ func TestCILocalRunsEveryJobOfCIByDefault(t *testing.T) {
 	}
 	require.NotEmptyf(t, byDefault, "в ci-local.sh не найден список job'ов по умолчанию")
 	assert.ElementsMatchf(t, inCI, byDefault, "ci-local.sh без аргументов обязан повторять ровно job'ы ci.yml")
+}
+
+const ciServiceJob = ciHead + `  j:
+    runs-on: x
+    services:
+      first:
+        image: fixture:first
+      second:
+        image: fixture:second
+    steps:
+      - name: a
+        run: printf 'STEP-%s\n' EXECUTED
+`
+
+func ciDocker(t *testing.T, failure string) string {
+	t.Helper()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "docker.log")
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("CI_DOCKER_LOG", log)
+	t.Setenv("CI_DOCKER_FAILURE", failure)
+	body := `#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$CI_DOCKER_LOG"
+case "$1" in
+  create|run)
+    if [ "$1 ${@: -1} $CI_DOCKER_FAILURE" = 'run fixture:second start' ]; then exit 31; fi
+    printf 'id-%s\n' "${@: -1}" | sed 's/fixture://'
+    ;;
+  start)
+    if [ "$2 $CI_DOCKER_FAILURE" = 'id-second start' ]; then exit 31; fi
+    ;;
+  rm)
+    if [ "$3 $CI_DOCKER_FAILURE" = 'id-first cleanup' ]; then exit 32; fi
+    ;;
+  *) exit 99 ;;
+esac
+`
+	require.NoErrorf(t, os.WriteFile(filepath.Join(dir, "docker"), []byte(body), 0o755),
+		"подменный Docker обязан записываться")
+	return log
+}
+
+func ciDockerRemovals(t *testing.T, log string) []string {
+	t.Helper()
+	body, err := os.ReadFile(log)
+	require.NoErrorf(t, err, "журнал вызовов Docker обязан читаться")
+	var removals []string
+	for call := range strings.SplitSeq(string(body), "\n") {
+		if strings.HasPrefix(call, "rm ") {
+			removals = append(removals, call)
+		}
+	}
+	return removals
+}
+
+func TestCILocalCleansUpAfterFailedStart(t *testing.T) {
+	log := ciDocker(t, "start")
+
+	out, err := ciLocal(t, ciServiceJob, "j")
+
+	var exit *exec.ExitError
+	require.ErrorAsf(t, err, &exit, "отказ старта контейнера обязан прервать job:\n%s", out)
+	assert.Equalf(t, 31, exit.ExitCode(), "отказ старта обязан сохранить первичный код:\n%s", out)
+	assert.NotContainsf(t, out, "STEP-EXECUTED", "после отказа старта шаг job не исполняется:\n%s", out)
+	assert.ElementsMatchf(t, []string{"rm -fv id-first", "rm -fv id-second"}, ciDockerRemovals(t, log),
+		"снимаются оба созданных контейнера только по ID")
+}
+
+func TestCILocalReportsCleanupFailure(t *testing.T) {
+	log := ciDocker(t, "cleanup")
+
+	out, err := ciLocal(t, ciServiceJob, "j")
+
+	require.Errorf(t, err, "отказ уборки обязан сделать иначе успешную job красной:\n%s", out)
+	assert.Containsf(t, out, "STEP-EXECUTED", "перед отказом уборки шаг job обязан пройти:\n%s", out)
+	assert.Containsf(t, out, "id-first", "отказ уборки обязан назвать ID контейнера:\n%s", out)
+	assert.NotContainsf(t, out, "все job'ы зелёные", "после отказа уборки общий успех не объявляется:\n%s", out)
+	removals := ciDockerRemovals(t, log)
+	require.GreaterOrEqualf(t, len(removals), 2, "отказ первого удаления не отменяет второго: %v", removals)
+	assert.Equalf(t, []string{"rm -fv id-first", "rm -fv id-second"}, removals[:2],
+		"после отказа первого удаления снимается второй контейнер")
 }

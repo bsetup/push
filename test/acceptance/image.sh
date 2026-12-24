@@ -5,7 +5,8 @@ set -euo pipefail
 image=${1:?образ}
 version=${2:?ожидаемая версия}
 root=$(cd "$(dirname "$0")/../.." && pwd)
-prefix="${BSPUSH_CI_PREFIX:-bspush-acceptance}-image"
+source "$root/scripts/dev-docker.sh"
+prefix="$(dev_docker_name "${BSPUSH_CI_PREFIX:-bspush-acceptance}")-image"
 key=imagekeyimagekeyimagekey0123456789
 publish_secret=imagepublishsecretimagepublish0123456789
 cloud_key=imagecloudkeyimagecloudkeyimagecloud0123456789
@@ -15,13 +16,15 @@ sql_key=imagesqlkeyimagesqlkeyimagesql0123456789
 channel=0123456789abcdef0123456789abcdef
 work="" secrets=""
 failures=0
+main_id= files_id= nokey_id= secret_id= sql_id= tls_id= cloud_id=
 
 cleanup() {
-  docker rm -fv "$prefix" "$prefix-files" "$prefix-nokey" "$prefix-secret" "$prefix-sql" "$prefix-tls" "$prefix-cloud" \
-    >/dev/null 2>&1 || true
-  rm -rf ${work:+"$work"} ${secrets:+"$secrets"}
+  local status=0
+  dev_docker_rm "$main_id" "$files_id" "$nokey_id" "$secret_id" "$sql_id" "$tls_id" "$cloud_id" || status=1
+  rm -rf ${work:+"$work"} ${secrets:+"$secrets"} || status=1
+  return "$status"
 }
-trap cleanup EXIT
+dev_docker_trap cleanup
 work=$(mktemp -d)
 mkdir -p "$root/.cache"
 secrets=$(mktemp -d "$root/.cache/image-secrets.XXXXXX")
@@ -100,43 +103,44 @@ expect "пользователь" "$(docker image inspect -f '{{.Config.User}}' 
 expect "сигнал остановки" "$(docker image inspect -f '{{.Config.StopSignal}}' "$image")" "SIGTERM"
 expect "томов не объявлено" "$(docker image inspect -f '{{len .Config.Volumes}}' "$image")" "0"
 
-docker create --name "$prefix-files" "$image" >/dev/null
+dev_docker_create files_id create --name "$prefix-files" "$image"
 for f in LICENSE THIRD_PARTY_LICENSES; do
-  if docker cp "$prefix-files:/usr/share/doc/bsetup-pushd/$f" "$work/$f" >/dev/null 2>&1 && [ -s "$work/$f" ]; then
+  if docker cp "$files_id:/usr/share/doc/bsetup-pushd/$f" "$work/$f" >/dev/null 2>&1 && [ -s "$work/$f" ]; then
     ok "лицензия $f в образе"
   else
     fail "лицензия $f в образе"
   fi
 done
-if docker cp "$prefix-files:/etc/bsetup-pushd/conf.d" "$work/conf.d" >/dev/null 2>&1 && [ -z "$(ls -A "$work/conf.d")" ]; then
+if docker cp "$files_id:/etc/bsetup-pushd/conf.d" "$work/conf.d" >/dev/null 2>&1 && [ -z "$(ls -A "$work/conf.d")" ]; then
   ok "пустой /etc/bsetup-pushd/conf.d в образе"
 else
   fail "пустой /etc/bsetup-pushd/conf.d в образе"
 fi
-if docker cp "$prefix-files:/etc/bsetup-pushd/tenants.d/default.toml" "$work/default.toml" >/dev/null 2>&1 &&
+if docker cp "$files_id:/etc/bsetup-pushd/tenants.d/default.toml" "$work/default.toml" >/dev/null 2>&1 &&
    grep -qx 'id = "default"' "$work/default.toml" && grep -qx 'key = ""' "$work/default.toml"; then
   ok "портал default без ключа в /etc/bsetup-pushd/tenants.d/default.toml"
 else
   fail "портал default без ключа в /etc/bsetup-pushd/tenants.d/default.toml"
 fi
-docker rm -fv "$prefix-files" >/dev/null
+dev_docker_remove files_id "$files_id"
 
 echo "== без ключа портала контейнер не стартует (ADR-0006)"
-docker run -d --name "$prefix-nokey" --network none "$image" >/dev/null || fail "docker run без ключа"
-if eventually 20 exited "$prefix-nokey"; then
-  code=$(docker inspect -f '{{.State.ExitCode}}' "$prefix-nokey")
+dev_docker_create nokey_id create --name "$prefix-nokey" --network none "$image"
+docker start "$nokey_id" >/dev/null
+if eventually 20 exited "$nokey_id"; then
+  code=$(docker inspect -f '{{.State.ExitCode}}' "$nokey_id")
   if [ "$code" != 0 ]; then ok "контейнер завершился с кодом $code"; else fail "контейнер без ключа завершился с кодом 0"; fi
 else
   fail "контейнер без ключа работает через 20 с"
 fi
-refusal=$(docker logs "$prefix-nokey" 2>&1 || true)
+refusal=$(docker logs "$nokey_id" 2>&1 || true)
 if grep -qF /etc/bsetup-pushd/tenants.d/default.toml <<<"$refusal" &&
    grep -Eq 'BSPUSH_TENANT_DEFAULT_KEY([^_]|$)' <<<"$refusal" && grep -qF BSPUSH_TENANT_DEFAULT_KEY_FILE <<<"$refusal"; then
   ok "отказ называет файл портала и обе переменные ключа"
 else
   fail "отказ называет файл портала и обе переменные ключа:"; printf '%s\n' "$refusal" | tail -5
 fi
-docker rm -fv "$prefix-nokey" >/dev/null
+dev_docker_remove nokey_id "$nokey_id"
 
 echo "== смонтированный конфиг образ не трогает"
 # Переменная адреса по индексу передвинула бы listener[1] на 9010.
@@ -144,13 +148,13 @@ mkdir -p "$work/tls"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
   -keyout "$work/tls/privkey.pem" -out "$work/tls/fullchain.pem" >/dev/null 2>&1
 chmod 0644 "$work/tls/privkey.pem"
-docker create --name "$prefix-files" --network none \
+dev_docker_create files_id create --name "$prefix-files" --network none \
   -e BSPUSH_TENANT_PORTAL_A_KEY="$key-a" -e BSPUSH_TENANT_PORTAL_B_KEY="$key-b" \
-  "$image" config -config /etc/bsetup-pushd/config.toml >/dev/null
-docker cp "$root/configs/cluster.toml" "$prefix-files:/etc/bsetup-pushd/config.toml" >/dev/null
-docker cp "$work/tls" "$prefix-files:/etc/bsetup-pushd/tls" >/dev/null
-resolved=$(docker start -a "$prefix-files" 2>&1 || true)
-docker rm -fv "$prefix-files" >/dev/null
+  "$image" config -config /etc/bsetup-pushd/config.toml
+docker cp "$root/configs/cluster.toml" "$files_id:/etc/bsetup-pushd/config.toml" >/dev/null
+docker cp "$work/tls" "$files_id:/etc/bsetup-pushd/tls" >/dev/null
+resolved=$(docker start -a "$files_id" 2>&1 || true)
+dev_docker_remove files_id "$files_id"
 if grep -q '^listener\[1\]: 10.0.1.10:9000 — pub, rest$' <<<"$resolved"; then
   ok "pub смонтированного cluster.toml остался на 10.0.1.10:9000"
 else
@@ -169,22 +173,22 @@ echo "== ключ портала из смонтированного файла 
 printf '%s\n' "$file_key" >"$secrets/default-key"
 chmod 0755 "$secrets"
 chmod 0644 "$secrets/default-key"
-docker run -d --name "$prefix-secret" -e BSPUSH_TENANT_DEFAULT_KEY_FILE=/run/secrets/default-key \
-  -v "$secrets:/run/secrets:ro" -p 127.0.0.1::8080 -p 127.0.0.1::9010 -p 127.0.0.1::9090 "$image" >/dev/null ||
-  fail "docker run с ключом из файла"
-attempt "/readyz: контейнер с ключом из файла стартовал" probe "http://$(port "$prefix-secret" 9090)/readyz"
-delivered "ключ из файла подписывает подписку" "$prefix-secret" "$file_key"
+dev_docker_create secret_id create --name "$prefix-secret" -e BSPUSH_TENANT_DEFAULT_KEY_FILE=/run/secrets/default-key \
+  -v "$secrets:/run/secrets:ro" -p 127.0.0.1::8080 -p 127.0.0.1::9010 -p 127.0.0.1::9090 "$image"
+docker start "$secret_id" >/dev/null
+attempt "/readyz: контейнер с ключом из файла стартовал" probe "http://$(port "$secret_id" 9090)/readyz"
+delivered "ключ из файла подписывает подписку" "$secret_id" "$file_key"
 
 echo "== docker kill -s HUP перечитывает файл ключа без перезапуска (ADR-0070)"
-started=$(docker inspect -f '{{.State.StartedAt}}' "$prefix-secret" || true)
+started=$(docker inspect -f '{{.State.StartedAt}}' "$secret_id" || true)
 printf '%s\n' "$file_key2" >"$secrets/default-key"
-docker kill -s HUP "$prefix-secret" >/dev/null || fail "docker kill -s HUP"
-attempt "в журнале — перечитывание, изменившее портал default" eventually 10 reloaded "$prefix-secret"
+docker kill -s HUP "$secret_id" >/dev/null || fail "docker kill -s HUP"
+attempt "в журнале — перечитывание, изменившее портал default" eventually 10 reloaded "$secret_id"
 expect "контейнер не перезапускался" \
-  "$(docker inspect -f '{{.State.Running}} {{.State.StartedAt}} {{.RestartCount}}' "$prefix-secret" || true)" "true $started 0"
-delivered "новый ключ файла подписывает" "$prefix-secret" "$file_key2"
-refused "прежний ключ файла отвергнут — 4010" "$prefix-secret" "$file_key"
-docker rm -fv "$prefix-secret" >/dev/null
+  "$(docker inspect -f '{{.State.Running}} {{.State.StartedAt}} {{.RestartCount}}' "$secret_id" || true)" "true $started 0"
+delivered "новый ключ файла подписывает" "$secret_id" "$file_key2"
+refused "прежний ключ файла отвергнут — 4010" "$secret_id" "$file_key"
+dev_docker_remove secret_id "$secret_id"
 
 echo "== слушатель TLS 8443 с парой каталогом: docker kill -s HUP меняет пару (FR-63); basic с секретом из файла (FR-60)"
 # Монтируем каталог: отдельный файл не увидит атомарную замену через mv.
@@ -194,56 +198,58 @@ printf '%s\n' "$publish_secret" >"$secrets/default-publish"
 chmod 0644 "$secrets/default-publish"
 if ! issue "$tlsdir"; then
   fail "начальная пара TLS не выписана"
-elif docker run -d --name "$prefix-tls" -e BSPUSH_TENANT_DEFAULT_KEY="$key" \
+elif dev_docker_create tls_id create --name "$prefix-tls" -e BSPUSH_TENANT_DEFAULT_KEY="$key" \
      -e BSPUSH_TENANT_DEFAULT_PUBLISH_AUTH=basic -e BSPUSH_TENANT_DEFAULT_PUBLISH_SECRET_FILE=/run/secrets/default-publish \
      -e BSPUSH_LISTENER_0_ADDRESS=0.0.0.0:8443 -e BSPUSH_LISTENER_0_TLS_CERT_FILE=/etc/bsetup-pushd/tls/fullchain.pem \
      -e BSPUSH_LISTENER_0_TLS_KEY_FILE=/etc/bsetup-pushd/tls/privkey.pem \
      -v "$secrets:/run/secrets:ro" -v "$tlsdir:/etc/bsetup-pushd/tls:ro" \
-     -p 127.0.0.1::8443 -p 127.0.0.1::9010 -p 127.0.0.1::9090 "$image" >/dev/null; then
-  attempt "/readyz: контейнер со слушателем TLS стартовал" probe "http://$(port "$prefix-tls" 9090)/readyz"
+     -p 127.0.0.1::8443 -p 127.0.0.1::9010 -p 127.0.0.1::9090 "$image" &&
+     docker start "$tls_id" >/dev/null; then
+  attempt "/readyz: контейнер со слушателем TLS стартовал" probe "http://$(port "$tls_id" 9090)/readyz"
   serial_a=$(serial_of "$tlsdir/fullchain.pem")
-  expect "8443 отдаёт пару каталога" "$(served "$(port "$prefix-tls" 8443)")" "$serial_a"
-  delivered "публикация логином default с паролем из файла доходит до подписки по TLS" "$prefix-tls" "$key" "default:$publish_secret"
+  expect "8443 отдаёт пару каталога" "$(served "$(port "$tls_id" 8443)")" "$serial_a"
+  delivered "публикация логином default с паролем из файла доходит до подписки по TLS" "$tls_id" "$key" "default:$publish_secret"
   answered "публикация без пароля — 4026" 4026 \
-    "$(curl -s -m 2 -w ' %{http_code}' -X POST --data-binary '{}' "http://$(port "$prefix-tls" 9010)/bitrix/pub/?CHANNEL_ID=$channel" || true)"
+    "$(curl -s -m 2 -w ' %{http_code}' -X POST --data-binary '{}' "http://$(port "$tls_id" 9010)/bitrix/pub/?CHANNEL_ID=$channel" || true)"
   answered "публикация с чужим паролем — 4026" 4026 \
-    "$(curl -s -m 2 -w ' %{http_code}' -u "default:$file_key" -X POST --data-binary '{}' "http://$(port "$prefix-tls" 9010)/bitrix/pub/?CHANNEL_ID=$channel" || true)"
-  started=$(docker inspect -f '{{.State.StartedAt}}' "$prefix-tls" || true)
+    "$(curl -s -m 2 -w ' %{http_code}' -u "default:$file_key" -X POST --data-binary '{}' "http://$(port "$tls_id" 9010)/bitrix/pub/?CHANNEL_ID=$channel" || true)"
+  started=$(docker inspect -f '{{.State.StartedAt}}' "$tls_id" || true)
   issue "$tlsdir" || fail "новая пара не выписана"
   serial_b=$(serial_of "$tlsdir/fullchain.pem")
-  docker kill -s HUP "$prefix-tls" >/dev/null || fail "docker kill -s HUP"
-  if [ "$serial_a" != "$serial_b" ] && eventually 10 serves "$(port "$prefix-tls" 8443)" "$serial_b"; then
+  docker kill -s HUP "$tls_id" >/dev/null || fail "docker kill -s HUP"
+  if [ "$serial_a" != "$serial_b" ] && eventually 10 serves "$(port "$tls_id" 8443)" "$serial_b"; then
     ok "после HUP 8443 отдаёт новую пару"
   else
-    fail "после HUP 8443 отдаёт новую пару: «$(served "$(port "$prefix-tls" 8443)")», ожидалось «$serial_b»"
+    fail "после HUP 8443 отдаёт новую пару: «$(served "$(port "$tls_id" 8443)")», ожидалось «$serial_b»"
   fi
   expect "контейнер не перезапускался" \
-    "$(docker inspect -f '{{.State.Running}} {{.State.StartedAt}} {{.RestartCount}}' "$prefix-tls" || true)" "true $started 0"
-  if docker logs "$prefix-tls" 2>&1 | grep -q '"msg":"пара TLS перечитана".*"changed":true'; then
+    "$(docker inspect -f '{{.State.Running}} {{.State.StartedAt}} {{.RestartCount}}' "$tls_id" || true)" "true $started 0"
+  if docker logs "$tls_id" 2>&1 | grep -q '"msg":"пара TLS перечитана".*"changed":true'; then
     ok "журнал: «пара TLS перечитана», пара сменилась"
   else
     fail "журнал: «пара TLS перечитана», пара сменилась"
   fi
-  delivered "после подмены пары публикация доходит" "$prefix-tls" "$key" "default:$publish_secret"
+  delivered "после подмены пары публикация доходит" "$tls_id" "$key" "default:$publish_secret"
 else
   fail "контейнер со слушателем TLS не запущен"
 fi
-docker rm -fv "$prefix-tls" >/dev/null 2>&1 || true
+dev_docker_remove tls_id "$tls_id"
 
 echo "== облачный режим: подписка и подписанная публикация через префикс /default/ (FR-61, FR-65)"
 # clientId — getPublicHashKey() (ADR-0076); clientId первым параметром,
 # как Config::getPublishUrl в pull 26.100, lib/config.php:197-216.
 client_id=$(printf %s "BITRIXimage-licence-keyLICENCE" | openssl dgst -md5 | awk '{print $NF}')
-if docker run -d --name "$prefix-cloud" -e BSPUSH_SERVER_CLOUD_MODE=true -e BSPUSH_TENANT_DEFAULT_KEY="$cloud_key" \
+if dev_docker_create cloud_id create --name "$prefix-cloud" -e BSPUSH_SERVER_CLOUD_MODE=true -e BSPUSH_TENANT_DEFAULT_KEY="$cloud_key" \
      -e BSPUSH_TENANT_DEFAULT_CLIENT_ID="$client_id" \
-     -p 127.0.0.1::8080 -p 127.0.0.1::9010 -p 127.0.0.1::9090 "$image" >/dev/null; then
-  attempt "/readyz: облачный контейнер стартовал" probe "http://$(port "$prefix-cloud" 9090)/readyz"
-  cloud_pub="http://$(port "$prefix-cloud" 9010)/default/pub/?clientId=$client_id&CHANNEL_ID=$channel"
+     -p 127.0.0.1::8080 -p 127.0.0.1::9010 -p 127.0.0.1::9090 "$image" &&
+     docker start "$cloud_id" >/dev/null; then
+  attempt "/readyz: облачный контейнер стартовал" probe "http://$(port "$cloud_id" 9090)/readyz"
+  cloud_pub="http://$(port "$cloud_id" 9010)/default/pub/?clientId=$client_id&CHANNEL_ID=$channel"
   body='{"module_id":"probe","command":"cloud-probe","params":{}}'
   code=$(curl -s -o /dev/null -m 2 -w '%{http_code}' -X POST -H 'message-expiry: 3600' --data-binary "$body" \
     "$cloud_pub&signature=$(sign "$cloud_key" "$body")" || true)
   expect "подписанная публикация /default/pub/ — 200" "$code" "200"
-  out=$(curl -s -m 5 "http://$(port "$prefix-cloud" 8080)/default/subws/?CHANNEL_ID=$channel.$(sign "$cloud_key" "$channel")&clientId=$client_id&mid=00000000010000000000000000&revision=19" || true)
+  out=$(curl -s -m 5 "http://$(port "$cloud_id" 8080)/default/subws/?CHANNEL_ID=$channel.$(sign "$cloud_key" "$channel")&clientId=$client_id&mid=00000000010000000000000000&revision=19" || true)
   if grep -q '"command":"cloud-probe"' <<<"$out"; then
     ok "подписка long-polling /default/subws/ с clientId получает публикацию"
   else
@@ -256,7 +262,7 @@ if docker run -d --name "$prefix-cloud" -e BSPUSH_SERVER_CLOUD_MODE=true -e BSPU
 else
   fail "облачный контейнер не запущен"
 fi
-docker rm -fv "$prefix-cloud" >/dev/null 2>&1 || true
+dev_docker_remove cloud_id "$cloud_id"
 
 echo "== арендаторы из таблицы: BSPUSH_TENANTS_SOURCE=sql без ключа файла"
 # Неполную таблицу процесс отвергает (ADR-0034); файл должен быть доступен
@@ -274,38 +280,40 @@ db.close()
 PY
 then
   chmod 0666 "$work/tenants.db"
-  if ! { docker create --name "$prefix-sql" -e BSPUSH_TENANTS_SOURCE=sql -e BSPUSH_TENANTS_DSN=/var/lib/bsetup-pushd/tenants.db \
-           -p 127.0.0.1::8080 -p 127.0.0.1::9010 -p 127.0.0.1::9090 "$image" >/dev/null &&
-         docker cp "$work/tenants.db" "$prefix-sql:/var/lib/bsetup-pushd/tenants.db" >/dev/null &&
-         docker start "$prefix-sql" >/dev/null; }; then
+  if dev_docker_create sql_id create --name "$prefix-sql" -e BSPUSH_TENANTS_SOURCE=sql -e BSPUSH_TENANTS_DSN=/var/lib/bsetup-pushd/tenants.db \
+       -p 127.0.0.1::8080 -p 127.0.0.1::9010 -p 127.0.0.1::9090 "$image" &&
+     docker cp "$work/tenants.db" "$sql_id:/var/lib/bsetup-pushd/tenants.db" >/dev/null &&
+     docker start "$sql_id" >/dev/null; then
+    attempt "/readyz: контейнер с арендатором из таблицы стартовал" probe "http://$(port "$sql_id" 9090)/readyz"
+    delivered "ключ строки таблицы подписывает подписку" "$sql_id" "$sql_key"
+  else
     fail "контейнер с таблицей арендаторов не запущен"
   fi
-  attempt "/readyz: контейнер с арендатором из таблицы стартовал" probe "http://$(port "$prefix-sql" 9090)/readyz"
-  delivered "ключ строки таблицы подписывает подписку" "$prefix-sql" "$sql_key"
-  docker rm -fv "$prefix-sql" >/dev/null
+  dev_docker_remove sql_id "$sql_id"
 else
   fail "таблица арендаторов не создана: нужен python3 с модулем sqlite3"
 fi
 
 echo "== работающий контейнер"
-docker run -d --name "$prefix" -e BSPUSH_TENANT_DEFAULT_KEY="$key" \
-  -p 127.0.0.1::8080 -p 127.0.0.1::9010 -p 127.0.0.1::9090 "$image" >/dev/null
-obs=$(port "$prefix" 9090) pub=$(port "$prefix" 9010) sub=$(port "$prefix" 8080)
+dev_docker_create main_id create --name "$prefix" -e BSPUSH_TENANT_DEFAULT_KEY="$key" \
+  -p 127.0.0.1::8080 -p 127.0.0.1::9010 -p 127.0.0.1::9090 "$image"
+docker start "$main_id" >/dev/null
+obs=$(port "$main_id" 9090) pub=$(port "$main_id" 9010) sub=$(port "$main_id" 8080)
 attempt "/healthz снаружи контейнера" probe "http://$obs/healthz"
 attempt "/readyz: SQLite в каталоге образа пишется" probe "http://$obs/readyz"
 attempt "публикация снаружи контейнера на 9010" \
   probe -X POST --data-binary '{"ok":1}' "http://$pub/bitrix/pub/?CHANNEL_ID=$channel"
-delivered "ключ из BSPUSH_TENANT_DEFAULT_KEY подписывает подписку" "$prefix" "$key"
+delivered "ключ из BSPUSH_TENANT_DEFAULT_KEY подписывает подписку" "$main_id" "$key"
 code=$(curl -s -o /dev/null -m 2 -w '%{http_code}' "http://$sub/bitrix/pub/" || true)
 expect "публикации нет на порту подписки" "$code" "404"
 
 echo "== мягкая остановка"
 start=$SECONDS
-docker stop -t 45 "$prefix" >/dev/null
-expect "код выхода после SIGTERM" "$(docker inspect -f '{{.State.ExitCode}}' "$prefix")" "0"
+docker stop -t 45 "$main_id" >/dev/null
+expect "код выхода после SIGTERM" "$(docker inspect -f '{{.State.ExitCode}}' "$main_id")" "0"
 took=$((SECONDS - start))
 if [ "$took" -lt 45 ]; then ok "остановка за $took с, до срока"; else fail "остановка упёрлась в срок"; fi
-if docker logs "$prefix" 2>&1 | grep -q "остановка завершена"; then ok "журнал: «остановка завершена»"; else fail "журнал: «остановка завершена»"; fi
+if docker logs "$main_id" 2>&1 | grep -q "остановка завершена"; then ok "журнал: «остановка завершена»"; else fail "журнал: «остановка завершена»"; fi
 
 echo "== итог: $failures проверок не прошло"
 [ "$failures" -eq 0 ]
