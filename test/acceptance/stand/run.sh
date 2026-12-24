@@ -12,7 +12,7 @@ done
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
 project="${BSPUSH_CI_PREFIX:-bspush-acceptance}-stand"
-base12=debian:12@sha256:2c037a04925515fdd6ea85ea14a682d0e79931f5e9f5d07b6dbfc6ba12f9e858
+base12=debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6
 key=acceptance-stand-signature-key-0123456789
 work=$(mktemp -d)
 failures=0

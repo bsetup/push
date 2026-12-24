@@ -15,7 +15,7 @@ const (
 	defaultOpTimeout    = 5 * time.Second
 	defaultMaxOpenConns = 32
 
-	// defaultReadTimeout соответствует умолчанию go-redis v9.23.0.
+	// defaultReadTimeout соответствует умолчанию go-redis v9.24.1.
 	defaultReadTimeout = 5 * time.Second
 )
 

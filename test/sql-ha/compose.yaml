@@ -1,7 +1,7 @@
 # Суперпользователь bspush нужен standby для promotion и ALTER SYSTEM, это не требование к production.
 # PGDATA — подкаталог тома: pg_basebackup нужен пустой каталог, корень занят файлами монтирования.
 x-postgres: &postgres
-  image: postgres:16@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97
+  image: postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
   environment:
     POSTGRES_USER: bspush
     POSTGRES_PASSWORD: pw

@@ -11,7 +11,7 @@ REVISION          ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 export SOURCE_DATE_EPOCH
 
 # Версия golangci-lint должна поддерживать формат экспорта выбранного Go (docs/dependencies/tools.md §5).
-GOTOOLCHAIN ?= go1.27.4
+GOTOOLCHAIN ?= go1.27.5
 export GOTOOLCHAIN
 
 DEB_SCRIPT  := build/package/deb/build.sh
@@ -30,9 +30,9 @@ LDFLAGS = -s -w -X bsetup-push/internal/version.Version=$(VERSION)
 # Без VCS-метки бинарь совпадает со сборкой образа без .git (ADR-0047).
 GOBUILD_DIST = CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="$(LDFLAGS)"
 
-GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
-BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.47.2
-GOVULNCHECK   := go run golang.org/x/vuln/cmd/govulncheck@v1.8.0
+GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.76.0
+GOVULNCHECK   := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
 ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
 # go run под GOOS=linux собрал бы инструмент для Linux, а не для macOS.
@@ -108,7 +108,7 @@ docs/preview: ## просмотреть собранный сайт докуме
 	@out="$$(CDPATH= cd -P '$(subst ','"'"',$(DIST))/site' 2>/dev/null && pwd -P)" && \
 	test -f "$$out/index.html" || { echo "Сначала выполните make docs/build" >&2; exit 1; }; \
 	docker run --rm --init -p 127.0.0.1:$(DOCS_PREVIEW_PORT):80 \
-	  --mount type=bind,src="$$out",dst=/usr/share/nginx/html,readonly nginx:1.26-alpine
+	  --mount type=bind,src="$$out",dst=/usr/share/nginx/html,readonly nginx:1.30-alpine
 
 .PHONY: test
 test: ## прогнать тесты с -race в случайном порядке
@@ -319,7 +319,7 @@ test/image: ## образ $(IMAGE): version, метки, лицензии, от�
 	bash test/acceptance/image.sh $(IMAGE) $(VERSION)
 
 # Неисправленные уязвимости нельзя закрыть без смены базы.
-TRIVY_IMAGE := aquasec/trivy:0.76.0@sha256:2416d1f74045b57274df1a340eee6b510cacd73c66a6ccb8da092b117eb7d222
+TRIVY_IMAGE := aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 TRIVY_CACHE ?= .cache/trivy
 TRIVY_SCAN  = --no-progress --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
 # Исправления Debian могут иметь степень UNKNOWN, поэтому порог не задаётся.

@@ -46,8 +46,8 @@ while [ $# -gt 0 ]; do
 done
 
 case "$dist" in
-  bookworm) image="debian:12-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587" ;;
-  trixie)   image="debian:13-slim@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f" ;;
+  bookworm) image="debian:12-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c" ;;
+  trixie)   image="debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979" ;;
   *) die "дистрибутив «${dist}» не поддерживается: пакеты собираются для bookworm и trixie" ;;
 esac
 image="${DEB_BUILDER_IMAGE:-$image}"

@@ -19,7 +19,8 @@ func RedisCluster(dsn string) bool {
 	return s == schemeCluster || s == schemeClusterTLS
 }
 
-// Параметры go-redis v9.23.0: setupClusterQueryParams; db и skip_verify не поддерживаются.
+// Поддерживаемые драйвером параметры Cluster для go-redis v9.24.1:
+// подмножество setupClusterQueryParams. Драйвер не принимает db и skip_verify.
 var clusterParams = paramSet(nil, "addr", "client_name", "conn_max_idle_time", "conn_max_lifetime",
 	"conn_max_lifetime_jitter", "dial_timeout", "dialer_retries", "dialer_retry_timeout", "failing_timeout_seconds",
 	"max_active_conns", "max_concurrent_dials", "max_idle_conns", "max_redirects", "max_retries",

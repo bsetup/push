@@ -27,7 +27,8 @@ var redisSchemes = map[string]bool{
 const redisSchemeList = "у драйвера redis redis://, rediss://, unix://, redis+sentinel://, rediss+sentinel://, " +
 	"redis+cluster:// или rediss+cluster://"
 
-// Параметры go-redis v9.23.0: setupConnParams и setupFailoverConnParams.
+// Поддерживаемые драйвером параметры для go-redis v9.24.1:
+// подмножество setupConnParams и setupFailoverConnParams.
 var commonParams = []string{
 	"client_name", "conn_max_idle_time", "conn_max_lifetime", "conn_max_lifetime_jitter", "db", "dial_timeout",
 	"max_active_conns", "max_concurrent_dials", "max_idle_conns", "max_retries", "max_retry_backoff",

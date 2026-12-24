@@ -98,7 +98,7 @@ fail=0
 check() { if [ "$2" = "$3" ]; then echo "release: OK   $1"; else echo "release: FAIL $1: «$2», ожидалось «$3»" >&2; fail=1; fi; }
 
 host=$(go env GOARCH)
-probe_image="debian:13-slim@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f"
+probe_image="debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979"
 printed=$(docker run --rm -i --network none --name "${BSPUSH_CI_PREFIX:-bspush}-release-probe" "$probe_image" \
   sh -c 'cat > /b && chmod +x /b && /b version' < "$out/bsetup-pushd-$version-linux-$host") ||
   die "бинарь linux/$host не запустился в контейнере"

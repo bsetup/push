@@ -45,7 +45,7 @@ unset BSPUSH_IMAGE BSPUSH_TENANT_DEFAULT_KEY REDIS_DATA_PASSWORD REDIS_SENTINEL_
 ```yaml
 # compose.yaml: демонстрационный кластер HA
 x-redis: &redis
-  image: redis:7@sha256:44960b3100c48159a66d28c18b0588c193492e25f7551d60e51dd464fc3eca5b
+  image: redis:7@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669
 x-data: &data
   <<: *redis
   environment:
@@ -127,7 +127,7 @@ services:
       BSPUSH_SERVER_INSTANCE_SUFFIX: b
     ports: ['127.0.0.1:18082:8080', '127.0.0.1:19092:9090']
   edge:
-    image: nginx:1.26-alpine
+    image: nginx:1.30-alpine
     depends_on: [push-a, push-b]
     ports: ['127.0.0.1:18080:8080', '127.0.0.1:19010:9010']
     configs:

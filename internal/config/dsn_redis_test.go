@@ -158,6 +158,7 @@ func TestRedisDSNFaultsAreRefused(t *testing.T) {
 		"повторённый параметр":  {"bus", "redis://r1/0?client_name=a&client_name=s3cret", "client_name повторён"},
 		"узел без имени":        {"bus", "redis://:s3cret@/0", "без узла"},
 		"порт вне диапазона":    {"store", "redis://:s3cret@r1:99999/0", "порт"},
+		"auth_empty_password":   {"store", "redis://r1/0?auth_empty_password=true", "неизвестный параметр"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := Parse([]byte(sentinelSection(c.port, c.dsn)), noEnv)
@@ -178,6 +179,47 @@ func TestRedisDSNFaultsAreRefused(t *testing.T) {
 		_, _, err := Parse([]byte(sentinelSection("bus", dsn)), noEnv)
 		assert.NoErrorf(t, err, "адрес %q драйвер принимает — и проверка тоже", RedactDSN(dsn))
 	}
+}
+
+func TestRedisDSNNumericOptions(t *testing.T) {
+	for name, c := range map[string]struct{ port, dsn string }{
+		"pool_size узла":     {"store", "redis://:s3cret@r1/0?pool_size=-1"},
+		"pool_size Sentinel": {"bus", "redis+sentinel://:s3cret@s1/0?master_name=m&pool_size=-1"},
+		"pool_size Cluster":  {"presence", "rediss+cluster://:s3cret@c1/0?pool_size=-1"},
+		"отрицательный dialer_retry_timeout Sentinel": {
+			"bus", "redis+sentinel://s1/0?master_name=m&sentinel_password=s3cret&dialer_retry_timeout=-1",
+		},
+		"отрицательный dialer_retry_timeout Cluster": {
+			"presence", "redis+cluster://:s3cret@c1/0?dialer_retry_timeout=-1s",
+		},
+		"отрицательный номер базы в пути узла":     {"store", "redis://:s3cret@r1/-1"},
+		"отрицательный db узла":                    {"store", "redis://:s3cret@r1/0?db=-1"},
+		"db не исправляет отрицательный путь":      {"store", "redis://r1/-1?db=0"},
+		"отрицательный номер базы в пути Sentinel": {"bus", "redis+sentinel://:s3cret@s1/-1?master_name=m"},
+		"отрицательный db Sentinel":                {"bus", "redis+sentinel://:s3cret@s1/0?master_name=m&db=-1"},
+		"отрицательный db Unix":                    {"store", "unix:///run/redis/redis.sock?db=-1"},
+		"переполнение read_timeout Cluster": {
+			"presence", "redis+cluster://:s3cret@c1/0?read_timeout=9223372037",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := Parse([]byte(sentinelSection(c.port, c.dsn)), noEnv)
+
+			require.Errorf(t, err, "%s: числовое значение в %s.dsn обязано отвергаться", name, c.port)
+			assert.Containsf(t, err.Error(), c.port+".dsn", "отказ называет ключ: %v", err)
+			assert.Containsf(t, err.Error(), "значение параметра или номер базы", "отказ называет причину: %v", err)
+			assert.NotContainsf(t, err.Error(), c.dsn, "отказ не цитирует полный адрес")
+			assert.NotContainsf(t, err.Error(), "s3cret", "отказ не цитирует пароль")
+		})
+	}
+
+	t.Run("db имеет приоритет над допустимым путём узла", func(t *testing.T) {
+		addr, err := ParseRedisAddress("redis://r1/2?db=3")
+
+		require.NoErrorf(t, err, "два допустимых номера базы не мешают разбору")
+		require.NotNilf(t, addr.Node, "адрес одного узла задаёт параметры одного узла")
+		assert.Equalf(t, 3, addr.Node.DB, "db из параметра заменяет номер базы из пути")
+	})
 }
 
 func TestClusterDSNIsAcceptedByRedisDriver(t *testing.T) {
@@ -213,6 +255,7 @@ func TestClusterDSNFaultsAreRefused(t *testing.T) {
 		"без узла":                {"redis+cluster://:s3cret@", "без узла"},
 		"порт узла вне диапазона": {"redis+cluster://:s3cret@c1:99999", "порт"},
 		"порт addr нулевой":       {"redis+cluster://:s3cret@c1?addr=c2:0", "addr"},
+		"auth_empty_password":     {"redis+cluster://c1?auth_empty_password=true", "неизвестный параметр"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := Parse([]byte(sentinelSection("bus", c.dsn)), noEnv)

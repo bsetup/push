@@ -398,7 +398,7 @@ redirect (исходящих HTTP нет), загрузки файлов и zip-
   вне дерева) → правка находок → включение.
 
 **Переопределено проектом**
-- `@latest` → пин golangci-lint v2.15.0 с `GOTOOLCHAIN=go1.27.4` (`GOLANGCI_LINT` в Makefile):
+- `@latest` → пин golangci-lint v2.16.0 с `GOTOOLCHAIN=go1.27.5` (`GOLANGCI_LINT` в Makefile):
   версия линтера идёт за тулчейном ([обновление Go]).
 - Не включены после замера, вернуть — только отдельным решением: `contextcheck` (намеренные
   отвязки), `nilnil` (`nil, nil` = «значения нет»), `forcetypeassert` (дублирует errcheck

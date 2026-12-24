@@ -138,7 +138,7 @@ long-polling на маршрут подписки, PHP-модуль `pull` пу�
 
 ## Стек и стиль
 
-- **Go** 1.27, патч закреплён: `toolchain go1.27.4` в `go.mod` и `GOTOOLCHAIN` в Makefile; сборка
+- **Go** 1.27, патч закреплён: `toolchain go1.27.5` в `go.mod` и `GOTOOLCHAIN` в Makefile; сборка
   `CGO_ENABLED=0`, статический бинарь.
 - **HTTP** — стандартный `net/http`; у `[[listener]]` `WriteTimeout` не задаётся сознательно — он
   убьёт long-polling (у служебного слушателя он есть: long-polling там не живёт).

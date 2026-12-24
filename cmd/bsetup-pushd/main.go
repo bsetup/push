@@ -67,23 +67,22 @@ func usage(w io.Writer) {
 }
 
 func cmdHelp(args []string, stdout, stderr io.Writer) int {
-	switch len(args) {
-	case 0:
+	if len(args) < 1 {
 		usage(stdout)
 		return exitOK
-	case 1:
-		fs := subcommandFlags(args[0], stderr)
-		if fs == nil {
-			fmt.Fprintf(stderr, "help: неизвестная подкоманда %q\n", args[0])
-			usage(stderr)
-			return exitUsage
-		}
-		printFlags(fs, stdout)
-		return exitOK
-	default:
+	}
+	if len(args) > 1 {
 		fmt.Fprintf(stderr, "help: лишние аргументы: %q\n", args[1:])
 		return exitUsage
 	}
+	fs := subcommandFlags(args[0], stderr)
+	if fs == nil {
+		fmt.Fprintf(stderr, "help: неизвестная подкоманда %q\n", args[0])
+		usage(stderr)
+		return exitUsage
+	}
+	printFlags(fs, stdout)
+	return exitOK
 }
 
 func cmdVersion(args []string, stdout, stderr io.Writer) int {

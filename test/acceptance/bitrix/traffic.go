@@ -117,7 +117,7 @@ func hit(p *php, l *ledger, clients []*client, privOf func(*client) string, shar
 		for len(chans) < n {
 			chans = append(chans, fmt.Sprintf("%032x", rand.Uint64())) //nolint:gosec // G404: офлайн-получатель
 		}
-		rand.Shuffle( //nolint:gosec // G404: порядок получателей, не секрет
+		rand.Shuffle(
 			len(chans),
 			func(i, j int) { chans[i], chans[j] = chans[j], chans[i] },
 		)

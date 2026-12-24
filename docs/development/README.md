@@ -22,9 +22,9 @@
 ## 1. Требования к окружению
 
 Единственное, что нужно поставить, — **Go 1.27** или новее. Патч закреплён: `go.mod` несёт
-`go 1.27.0` и директиву `toolchain go1.27.4`, а `Makefile` экспортирует `GOTOOLCHAIN ?= go1.27.4`.
+`go 1.27.0` и директиву `toolchain go1.27.5`, а `Makefile` экспортирует `GOTOOLCHAIN ?= go1.27.5`.
 Так всё, что запускает `make`, идёт на одном патче, даже если в системе стоит Go другого патча:
-первый запуск скачает go1.27.4 в кеш модулей. Директивы `toolchain` самой по себе для этого мало —
+первый запуск скачает go1.27.5 в кеш модулей. Директивы `toolchain` самой по себе для этого мало —
 более новый локальный Go она не останавливает. `golangci-lint` собирается тем же закреплённым
 тулчейном, потому что читает данные экспорта его стандартной библиотеки (v2.5.0 на Go 1.27
 не работал; см. [обновление Go](../dependencies/compatibility.md#43-подъём-до-go-127-2026-11-12)).
@@ -34,9 +34,9 @@
 все запускаются через `go run` с версией, зашитой в `Makefile`:
 
 ```
-GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
-BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.47.2
-GOVULNCHECK   := go run golang.org/x/vuln/cmd/govulncheck@v1.8.0
+GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.76.0
+GOVULNCHECK   := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
 ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 ```
 
@@ -68,7 +68,7 @@ ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 переносит `golines`, форматтер включён в `.golangci.yml` (`max-len: 120`, `tab-len: 1`; комментарии,
 теги структур и цепочки через точку он не трогает, сгенерированный `internal/protocol/pb/`
 исключён), и `make lint` отказывает на строке, которую форматтер перенёс бы иначе. Приводит файл к
-нужному виду `golangci-lint fmt ./путь/...` (так же через `go run …@v2.15.0`), руками переносить не
+нужному виду `golangci-lint fmt ./путь/...` (так же через `go run …@v2.16.0`), руками переносить не
 надо. Строка-литерал длиннее предела (текст отказа, SQL, строка таблицы) остаётся как есть: разрез
 `"…"+"…"` ломает поиск текста по журналу. Директива `//nolint` обязана стоять на той строке, где
 линтер видит замечание: у перенесённого вызова это первая строка (`f( //nolint:…`), а длинную
@@ -76,7 +76,7 @@ ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
 ### Линтеры
 
-`.golangci.yml` — конфиг схемы v2 (под пришпиленный `golangci-lint@v2.15.0`), таймаут запуска 5
+`.golangci.yml` — конфиг схемы v2 (под пришпиленный `golangci-lint@v2.16.0`), таймаут запуска 5
 минут,
 тесты линтуются наравне с остальным кодом (`tests: true`), файлы за тегами `backends`, `harness`,
 `load` — тоже (`run.build-tags`). Вывод не обрезается: `issues.max-issues-per-linter` и
@@ -110,7 +110,7 @@ ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 | `dupword` | попадания ложные: `end end` — валидный Lua в скриптах Redis |
 | `misspell` | комментарии русские, английский словарь ничего не ловит |
 | `gocritic` сверх умолчаний (`enabled-tags`) | сотня попаданий, большая часть — `hugeParam` у конструкторов, которые зовутся один раз |
-| `modernize` | есть в закреплённом v2.15.0, не включён: включение — отдельное решение |
+| `modernize` | есть в закреплённом v2.16.0, не включён: включение — отдельное решение |
 | `gofumpt` | форматирование проекта — `gofmt`, `goimports` и `golines`; дерево ради другого форматтера не переформатируется |
 | `errcheck`: `check-blank` | в рабочем коде десятки намеренных `_ = x.Close()` на путях, где ошибку некуда деть |
 | `errorlint`: `errorf` | образец `fmt.Errorf("%w: …: %v", Sentinel, cause)` намеренный: код отказа достаёт `protocol.CodeOf`, а потребителя `errors.Is` по причине нет |

@@ -4,7 +4,7 @@
 
 ## 11. CI и его повтор на этой машине
 
-В [ci.yml](../../.github/workflows/ci.yml) задания на `ubuntu-24.04` с Go 1.27.4 (тот же патч, что в
+В [ci.yml](../../.github/workflows/ci.yml) задания на `ubuntu-24.04` с Go 1.27.5 (тот же патч, что в
 `go.mod` и Makefile): **audit** — `make audit`, `make build/harness`,
 `make test/sbom`, `make lint/workflows`; **nginx** — `make test/nginx`; **compose** —
 `make test/compose`; **redis-ha** — `make test/redis-ha`; **sql-ha** — `make test/sql-ha`;
@@ -36,7 +36,7 @@ containerd недоступен); **acceptance** — `make test/acceptance`, с�
 после образа — образ версии при черновике, который допубликует перезапуск. Перезапуск идемпотентен:
 черновик или выпуск этого тега уже есть — файлы заменяются (`--clobber`; `gh release view` находит и
 черновик), образ той же версии перезаписывается теми же байтами — BuildKit builder'а закреплён по
-digest (`moby/buildkit:v0.33.1`), а порядок и сжатие слоёв пишет он
+digest (`moby/buildkit:v0.35.2`), а порядок и сжатие слоёв пишет он
 ([ADR-0047](../adr/0047-release-from-tag.md)), — публикация опубликованного — без изменений.
 `actions/checkout` во всех трёх workflow — с `persist-credentials: false`: токен не лежит в
 `.git/config` на время сборки, git с правами после checkout не нужен ни одному job'у
@@ -67,7 +67,7 @@ workflow (у двух Redis порт контейнера один и тот ж�
 молча пропущенный шаг (`build/package.TestCILocalRefusesWhatItCannotParse`).
 
 Job **nginx** сервисов не объявляет: `test/nginx/run.sh` сам поднимает один контейнер
-`${BSPUSH_NGINX_PREFIX:-bspush-nginx}-edge` (`nginx:1.26-alpine`, `--network none`) с nginx и
+`${BSPUSH_NGINX_PREFIX:-bspush-nginx}-edge` (`nginx:1.30-alpine`, `--network none`) с nginx и
 `bsetup-pushd` в раскладке пакета — conffile и портал `default` в `tenants.d` — и удаляет его при
 любом исходе. Сценариев два. **docs** — конфиг [nginx](../../site/content/docs/deployment/nginx.md)
 перед конфигурацией
@@ -142,7 +142,7 @@ GitHub Actions команду запуска (`--cluster-enabled yes`) зада�
 Job **acceptance** сервисов не объявляет: `test/acceptance/stand/run.sh` поднимает проект compose
 `${BSPUSH_CI_PREFIX:-bspush-acceptance}-stand` из трёх контейнеров на внутренней сети без выхода
 наружу — `push` (debian:12 под systemd, образ `bspush-systemd:debian12` жизненного цикла пакета),
-`nginx` (`nginx:1.26-alpine`) и `client` (`bspush-stand-client:debian12`: `python3` и `curl`) — и
+`nginx` (`nginx:1.30-alpine`) и `client` (`bspush-stand-client:debian12`: `python3` и `curl`) — и
 снимает его `down -v` при любом исходе. Порядок — раздел «Б» `test/acceptance/CHECKLIST.md`: пакет
 `ACCEPT_OLD` ставится без сети, запускается установкой и заводится по
 [руководству замены](../../site/content/docs/deployment/migration.md) (ключ

@@ -82,7 +82,7 @@ wait_sql() {
 
 (cd "$root" && make build) || fail "бинарник bsetup-pushd не собрался"
 
-(cd "$root" && GOTOOLCHAIN=go1.27.4 go test -c -race -tags backends \
+(cd "$root" && GOTOOLCHAIN=go1.27.5 go test -c -race -tags backends \
   -o "$work/sqlha.test" ./test/sql-ha/) || fail "тестовый бинарь не собрался"
 
 "${compose[@]}" up -d --wait --wait-timeout 180 >/dev/null || fail "стенд не поднялся"

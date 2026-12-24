@@ -9,8 +9,8 @@ new=${3:?путь к .deb новой версии}
 old_version=${4:-}
 new_version=${5:-}
 case "$codename" in
-  bookworm) debian=12 base=debian:12@sha256:2c037a04925515fdd6ea85ea14a682d0e79931f5e9f5d07b6dbfc6ba12f9e858 ;;
-  trixie) debian=13 base=debian:13@sha256:913f6706df59a68922d1dd08f78c2476560a8d367897200a6005b00e5f67c2d5 ;;
+  bookworm) debian=12 base=debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6 ;;
+  trixie) debian=13 base=debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c ;;
   *) echo "неизвестный дистрибутив: $codename" >&2; exit 2 ;;
 esac
 for f in "$old" "$new"; do

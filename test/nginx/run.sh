@@ -7,7 +7,7 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 prefix=${BSPUSH_NGINX_PREFIX:-bspush-nginx}
-image=${BSPUSH_NGINX_IMAGE:-nginx:1.26-alpine}
+image=${BSPUSH_NGINX_IMAGE:-nginx:1.30-alpine}
 c="$prefix-edge"
 work=$(mktemp -d)
 key="nginx-probe-key"

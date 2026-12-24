@@ -100,4 +100,5 @@ title = 'Отклонения от оригинала'
 [ADR-0081](../../../../docs/adr/0081-redis-sentinel.md),
 [ADR-0082](../../../../docs/adr/0082-redis-cluster.md),
 [ADR-0083](../../../../docs/adr/0083-postgresql-ha.md),
-[ADR-0084](../../../../docs/adr/0084-sql-transaction-retry.md).
+[ADR-0084](../../../../docs/adr/0084-sql-transaction-retry.md),
+[ADR-0085](../../../../docs/adr/0085-go-redis-dsn-numeric-options.md).

@@ -29,7 +29,7 @@ echo "== платформа: $(docker info --format 'Linux {{.KernelVersion}} {{
 echo "== сервер: $(docker run --rm -i --network none "$base" sh -c 'cat > /b && chmod +x /b && /b version' < "$work/bsetup-pushd")"
 down
 docker network create "$net" >/dev/null
-docker run -d --name "$redis" --network "$net" redis:7@sha256:44960b3100c48159a66d28c18b0588c193492e25f7551d60e51dd464fc3eca5b redis-server --save '' --appendonly no >/dev/null
+docker run -d --name "$redis" --network "$net" redis:7@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669 redis-server --save '' --appendonly no >/dev/null
 docker run -d --name "$load" --network "$net" "$base" sleep 1000000 >/dev/null
 docker cp "$work/buslag" "$load:/opt/buslag"
 

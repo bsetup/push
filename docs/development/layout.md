@@ -99,7 +99,7 @@ test/                        харнессы и стенды — не тест�
 .github/workflows/           ci.yml (audit, nginx, compose, redis-ha, sql-ha, backends, deb, image,
                              acceptance), nightly.yml (vuln, fuzz), release.yml (выпуск по тегу v*)
 Makefile                     цели §2
-go.mod                       module bsetup-push, go 1.27.0, toolchain go1.27.4
+go.mod                       module bsetup-push, go 1.27.0, toolchain go1.27.5
 .golangci.yml                конфиг golangci-lint v2 (§1)
 ```
 

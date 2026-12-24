@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"strings"
 	"testing"
+	"time"
 
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
@@ -44,6 +45,11 @@ func TestSentinelAddressBuildsFailoverOptions(t *testing.T) {
 			dsn:  "Redis+Sentinel://10.0.0.1:5000/1?master_name=m",
 			want: goredis.FailoverOptions{MasterName: "m", SentinelAddrs: []string{"10.0.0.1:5000"}, DB: 1},
 		},
+		{
+			name: "db имеет приоритет над допустимым путём",
+			dsn:  "redis+sentinel://s1/2?master_name=m&db=3",
+			want: goredis.FailoverOptions{MasterName: "m", SentinelAddrs: []string{"s1:26379"}, DB: 3},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			addr, err := ParseRedisAddress(tc.dsn)
@@ -70,6 +76,54 @@ func TestSentinelAddressBuildsFailoverOptions(t *testing.T) {
 		"имя для сверки сертификата берётся у каждого подключения своё, а не имя первого Sentinel")
 	assert.Equalf(t, uint16(tls.VersionTLS12), got.TLSConfig.MinVersion, "TLS не ниже 1.2")
 	assert.Falsef(t, got.TLSConfig.InsecureSkipVerify, "сертификат проверяется")
+}
+
+func TestRedisHADialerRetryTimeout(t *testing.T) {
+	for _, topology := range []struct{ name, base, sep string }{
+		{"Sentinel", "redis+sentinel://s1/0?master_name=m", "&"},
+		{"Cluster", "redis+cluster://c1/0", "?"},
+	} {
+		t.Run(topology.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name        string
+				option      string
+				wantTimeout time.Duration
+				wantNoDelay bool
+			}{
+				{name: "параметр отсутствует"},
+				{name: "пустое значение", option: "dialer_retry_timeout="},
+				{name: "явный ноль", option: "dialer_retry_timeout=0", wantNoDelay: true},
+				{name: "ноль миллисекунд", option: "dialer_retry_timeout=0ms", wantNoDelay: true},
+				{name: "длительность", option: "dialer_retry_timeout=250ms", wantTimeout: 250 * time.Millisecond},
+				{name: "число секунд", option: "dialer_retry_timeout=2", wantTimeout: 2 * time.Second},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					dsn := topology.base
+					if tc.option != "" {
+						dsn += topology.sep + tc.option
+					}
+					addr, err := ParseRedisAddress(dsn)
+					require.NoErrorf(t, err, "%s: адрес %q обязан разбираться", topology.name, dsn)
+
+					var gotTimeout time.Duration
+					var gotBackoff func(int) time.Duration
+					if addr.Failover != nil {
+						gotTimeout, gotBackoff = addr.Failover.DialerRetryTimeout, addr.Failover.DialerRetryBackoff
+					} else {
+						require.NotNilf(t, addr.Cluster, "адрес HA задаёт параметры Sentinel или Cluster")
+						gotTimeout, gotBackoff = addr.Cluster.DialerRetryTimeout, addr.Cluster.DialerRetryBackoff
+					}
+					assert.Equalf(t, tc.wantTimeout, gotTimeout, "задержка повторного подключения")
+					if !tc.wantNoDelay {
+						assert.Nilf(t, gotBackoff, "без явного нуля отдельная функция задержки не нужна")
+						return
+					}
+					require.NotNilf(t, gotBackoff, "явный ноль не должен подменяться задержкой по умолчанию")
+					assert.Zerof(t, gotBackoff(1), "явный ноль отключает задержку первой повторной попытки")
+				})
+			}
+		})
+	}
 }
 
 func TestRedisAddressWithAtOutsideUserinfoIsRefused(t *testing.T) {

@@ -11,32 +11,33 @@ bsetup-pushd — LICENSE (MIT). Для каждого компонента — �
   github.com/BurntSushi/toml v1.6.0                            MIT
   github.com/beorn7/perks/quantile v1.0.1                      MIT
   github.com/cespare/xxhash/v2 v2.3.0                          MIT
-  github.com/coder/websocket v1.8.15                           ISC
-  github.com/dustin/go-humanize v1.0.1                         MIT
-  github.com/go-sql-driver/mysql v1.10.1                       MPL-2.0
+  github.com/coder/websocket v1.8.17                           ISC
+  github.com/dustin/go-humanize v1.1.0                         MIT
+  github.com/go-sql-driver/mysql v1.11.0                       MPL-2.0
   github.com/google/uuid v1.6.0                                BSD-3-Clause
   github.com/jackc/pgpassfile v1.0.0                           MIT
   github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 MIT
-  github.com/jackc/pgx/v5 v5.11.0                              MIT
-  github.com/jackc/puddle/v2 v2.2.2                            MIT
+  github.com/jackc/pgx/v5 v5.13.0                              MIT
+  github.com/jackc/puddle/v2 v2.2.4                            MIT
   github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 BSD-3-Clause
+  github.com/pandatix/go-abnf v0.5.5                           MIT
   github.com/prometheus/client_golang/internal/github.com/golang/gddo/httputil v1.25.0 BSD-3-Clause
   github.com/prometheus/client_golang/prometheus v1.25.0       Apache-2.0
   github.com/prometheus/client_model/go v0.6.3                 Apache-2.0
-  github.com/prometheus/common v0.72.0                         Apache-2.0
-  github.com/prometheus/procfs v0.22.0                         Apache-2.0
-  github.com/redis/go-redis/v9 v9.23.0                         BSD-2-Clause
+  github.com/prometheus/common v0.75.0                         Apache-2.0
+  github.com/prometheus/procfs v0.23.0                         Apache-2.0
+  github.com/redis/go-redis/v9 v9.24.1                         BSD-2-Clause
   github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec BSD-3-Clause
   go.uber.org/atomic v1.12.0                                   MIT
-  golang.org/x/sync/semaphore v0.24.0                          BSD-3-Clause
-  golang.org/x/sys v0.48.0                                     BSD-3-Clause
-  golang.org/x/text v0.43.0                                    BSD-3-Clause
+  golang.org/x/sync/semaphore v0.25.0                          BSD-3-Clause
+  golang.org/x/sys v0.51.0                                     BSD-3-Clause
+  golang.org/x/text v0.45.0                                    BSD-3-Clause
   google.golang.org/protobuf v1.36.12                          BSD-3-Clause
-  modernc.org/libc v1.77.1                                     BSD-3-Clause
+  modernc.org/libc v1.80.1                                     BSD-3-Clause
   modernc.org/mathutil v1.7.1                                  BSD-3-Clause
-  modernc.org/memory v1.12.1                                   BSD-3-Clause
-  modernc.org/sqlite v1.60.1                                   BSD-3-Clause
-  std go1.27.4                                                 BSD-3-Clause
+  modernc.org/memory v1.13.2                                   BSD-3-Clause
+  modernc.org/sqlite v1.64.0                                   BSD-3-Clause
+  std go1.27.5                                                 BSD-3-Clause
 
 ================================================================================
 filippo.io/edwards25519 v1.2.0
@@ -157,9 +158,9 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-github.com/coder/websocket v1.8.15
+github.com/coder/websocket v1.8.17
 Лицензия: ISC
-Текст лицензии: https://github.com/coder/websocket/blob/v1.8.15/LICENSE.txt
+Текст лицензии: https://github.com/coder/websocket/blob/v1.8.17/LICENSE.txt
 --------------------------------------------------------------------------------
 
 Copyright (c) 2025 Coder
@@ -177,9 +178,9 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ================================================================================
-github.com/dustin/go-humanize v1.0.1
+github.com/dustin/go-humanize v1.1.0
 Лицензия: MIT
-Текст лицензии: https://github.com/dustin/go-humanize/blob/v1.0.1/LICENSE
+Текст лицензии: https://github.com/dustin/go-humanize/blob/v1.1.0/LICENSE
 --------------------------------------------------------------------------------
 
 Copyright (c) 2005-2008  Dustin Sallings <dustin@spy.net>
@@ -205,10 +206,10 @@ SOFTWARE.
 <http://www.opensource.org/licenses/mit-license.php>
 
 ================================================================================
-github.com/go-sql-driver/mysql v1.10.1
+github.com/go-sql-driver/mysql v1.11.0
 Лицензия: MPL-2.0
-Текст лицензии: https://github.com/go-sql-driver/mysql/blob/v1.10.1/LICENSE
-Исходный код (MPL-2.0, §3.2): https://proxy.golang.org/github.com/go-sql-driver/mysql/@v/v1.10.1.zip
+Текст лицензии: https://github.com/go-sql-driver/mysql/blob/v1.11.0/LICENSE
+Исходный код (MPL-2.0, §3.2): https://proxy.golang.org/github.com/go-sql-driver/mysql/@v/v1.11.0.zip
 --------------------------------------------------------------------------------
 
 Mozilla Public License Version 2.0
@@ -678,9 +679,9 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-github.com/jackc/pgx/v5 v5.11.0
+github.com/jackc/pgx/v5 v5.13.0
 Лицензия: MIT
-Текст лицензии: https://github.com/jackc/pgx/blob/v5.11.0/LICENSE
+Текст лицензии: https://github.com/jackc/pgx/blob/v5.13.0/LICENSE
 --------------------------------------------------------------------------------
 
 Copyright (c) 2013-2021 Jack Christensen
@@ -707,9 +708,9 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-github.com/jackc/puddle/v2 v2.2.2
+github.com/jackc/puddle/v2 v2.2.4
 Лицензия: MIT
-Текст лицензии: https://github.com/jackc/puddle/blob/v2.2.2/LICENSE
+Текст лицензии: https://github.com/jackc/puddle/blob/v2.2.4/LICENSE
 --------------------------------------------------------------------------------
 
 Copyright (c) 2018 Jack Christensen
@@ -772,6 +773,34 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
+github.com/pandatix/go-abnf v0.5.5
+Лицензия: MIT
+Текст лицензии: https://github.com/pandatix/go-abnf/blob/v0.5.5/LICENSE
+--------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2024 Lucas TESSON - PandatiX <lucastesson@protonmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ================================================================================
 github.com/prometheus/client_golang/internal/github.com/golang/gddo/httputil v1.25.0
@@ -1253,9 +1282,9 @@ This product includes software developed at
 SoundCloud Ltd. (http://soundcloud.com/).
 
 ================================================================================
-github.com/prometheus/common v0.72.0
+github.com/prometheus/common v0.75.0
 Лицензия: Apache-2.0
-Текст лицензии: https://github.com/prometheus/common/blob/v0.72.0/LICENSE
+Текст лицензии: https://github.com/prometheus/common/blob/v0.75.0/LICENSE
 --------------------------------------------------------------------------------
 
                                  Apache License
@@ -1469,9 +1498,9 @@ This product includes software developed at
 SoundCloud Ltd. (http://soundcloud.com/).
 
 ================================================================================
-github.com/prometheus/procfs v0.22.0
+github.com/prometheus/procfs v0.23.0
 Лицензия: Apache-2.0
-Текст лицензии: https://github.com/prometheus/procfs/blob/v0.22.0/LICENSE
+Текст лицензии: https://github.com/prometheus/procfs/blob/v0.23.0/LICENSE
 --------------------------------------------------------------------------------
 
                                  Apache License
@@ -1687,9 +1716,9 @@ This product includes software developed at
 SoundCloud Ltd. (http://soundcloud.com/).
 
 ================================================================================
-github.com/redis/go-redis/v9 v9.23.0
+github.com/redis/go-redis/v9 v9.24.1
 Лицензия: BSD-2-Clause
-Текст лицензии: https://github.com/redis/go-redis/blob/v9.23.0/LICENSE
+Текст лицензии: https://github.com/redis/go-redis/blob/v9.24.1/LICENSE
 --------------------------------------------------------------------------------
 
 Copyright (c) 2013 The github.com/redis/go-redis Authors.
@@ -1779,9 +1808,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-golang.org/x/sync/semaphore v0.24.0
+golang.org/x/sync/semaphore v0.25.0
 Лицензия: BSD-3-Clause
-Текст лицензии: https://cs.opensource.google/go/x/sync/+/v0.24.0:LICENSE
+Текст лицензии: https://cs.opensource.google/go/x/sync/+/v0.25.0:LICENSE
 --------------------------------------------------------------------------------
 
 Copyright 2009 The Go Authors.
@@ -1813,9 +1842,9 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-golang.org/x/sys v0.48.0
+golang.org/x/sys v0.51.0
 Лицензия: BSD-3-Clause
-Текст лицензии: https://cs.opensource.google/go/x/sys/+/v0.48.0:LICENSE
+Текст лицензии: https://cs.opensource.google/go/x/sys/+/v0.51.0:LICENSE
 --------------------------------------------------------------------------------
 
 Copyright 2009 The Go Authors.
@@ -1847,9 +1876,9 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-golang.org/x/text v0.43.0
+golang.org/x/text v0.45.0
 Лицензия: BSD-3-Clause
-Текст лицензии: https://cs.opensource.google/go/x/text/+/v0.43.0:LICENSE
+Текст лицензии: https://cs.opensource.google/go/x/text/+/v0.45.0:LICENSE
 --------------------------------------------------------------------------------
 
 Copyright 2009 The Go Authors.
@@ -1915,9 +1944,9 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-modernc.org/libc v1.77.1
+modernc.org/libc v1.80.1
 Лицензия: BSD-3-Clause
-Текст лицензии: https://gitlab.com/cznic/libc/-/blob/v1.77.1/LICENSE
+Текст лицензии: https://gitlab.com/cznic/libc/-/blob/v1.80.1/LICENSE
 --------------------------------------------------------------------------------
 
 Copyright (c) 2017 The Libc Authors. All rights reserved.
@@ -2291,9 +2320,9 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-modernc.org/memory v1.12.1
+modernc.org/memory v1.13.2
 Лицензия: BSD-3-Clause
-Текст лицензии: https://gitlab.com/cznic/memory/-/blob/v1.12.1/LICENSE
+Текст лицензии: https://gitlab.com/cznic/memory/-/blob/v1.13.2/LICENSE
 --------------------------------------------------------------------------------
 
 Copyright (c) 2017 The Memory Authors. All rights reserved.
@@ -2386,9 +2415,9 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-modernc.org/sqlite v1.60.1
+modernc.org/sqlite v1.64.0
 Лицензия: BSD-3-Clause
-Текст лицензии: https://gitlab.com/cznic/sqlite/-/blob/v1.60.1/LICENSE
+Текст лицензии: https://gitlab.com/cznic/sqlite/-/blob/v1.64.0/LICENSE
 --------------------------------------------------------------------------------
 
 Copyright (c) 2017 The Sqlite Authors. All rights reserved.
@@ -2459,18 +2488,18 @@ and license texts it points at are the ones you have to carry with you.
 
 | Component | Version | License | Reached via | Text |
 | --- | --- | --- | --- | --- |
-| [github.com/dustin/go-humanize](https://pkg.go.dev/github.com/dustin/go-humanize) | v1.0.1 | MIT | modernc.org/libc, `go.mod` | [L1](#L1) |
+| [github.com/dustin/go-humanize](https://pkg.go.dev/github.com/dustin/go-humanize) | v1.1.0 | MIT | modernc.org/libc, `go.mod` | [L1](#L1) |
 | [github.com/google/uuid](https://pkg.go.dev/github.com/google/uuid) | v1.6.0 | BSD-3-Clause | modernc.org/libc, `go.mod` | [L2](#L2) |
 | [github.com/remyoudompheng/bigfft](https://pkg.go.dev/github.com/remyoudompheng/bigfft) | v0.0.0-20230129092748-24d4a6f8daec | BSD-3-Clause | modernc.org/fileutil, modernc.org/libc, modernc.org/mathutil, modernc.org/memory, `go.mod` | [L2](#L2) |
 | [Go](https://github.com/golang/go) | -- | BSD-3-Clause | modernc.org/libc | [N1](#N1) |
 | [go-netdb](https://github.com/dominikh/go-netdb) | -- | MIT | modernc.org/libc | [N1](#N1) |
-| [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) | v0.48.0 | BSD-3-Clause | github.com/google/pprof, github.com/mattn/go-isatty, modernc.org/libc, modernc.org/memory, `go.mod` | [L3](#L3) |
-| [modernc.org/libc](https://pkg.go.dev/modernc.org/libc) | v1.77.1 | BSD-3-Clause | `go.mod` | [L4](#L4) |
+| [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) | v0.49.0 | BSD-3-Clause | github.com/google/pprof, github.com/mattn/go-isatty, modernc.org/libc, modernc.org/memory, `go.mod` | [L3](#L3) |
+| [modernc.org/libc](https://pkg.go.dev/modernc.org/libc) | v1.80.1 | BSD-3-Clause | `go.mod` | [L4](#L4) |
 | [modernc.org/mathutil](https://pkg.go.dev/modernc.org/mathutil) | v1.7.1 | BSD-3-Clause | modernc.org/fileutil, modernc.org/libc, modernc.org/memory, `go.mod` | [L4](#L4) |
 | [modernc.org/memory](https://pkg.go.dev/modernc.org/memory) | v1.12.1 | BSD-3-Clause, attribution reference | modernc.org/libc, `go.mod` | [L4](#L4), [L2](#L2), [L5](#L5), [L6](#L6) |
 | [musl libc](https://musl.libc.org/) | -- | MIT | modernc.org/libc | [N1](#N1) |
 | [NixOS/nixpkgs](https://github.com/NixOS/nixpkgs) | -- | MIT | modernc.org/libc | [N1](#N1) |
-| [SQLite](https://sqlite.org/) | 3.53.4 | public domain | transpiled into `lib/` | [L7](#L7) |
+| [SQLite](https://sqlite.org/) | 3.54.1 | public domain | transpiled into `lib/` | [L7](#L7) |
 | [sqlite-vec](https://github.com/asg017/sqlite-vec) | v0.1.9 | MIT | transpiled into `vec/` | [L8](#L8) |
 | [SQLite `test_demovfs.c`](https://www.sqlite.org/src/doc/trunk/src/test_demovfs.c) | -- | public domain | `vfs/c/vfs.c`, transpiled into `vfs/` | [L7](#L7) |
 
@@ -2485,7 +2514,7 @@ not reach a program that imports `modernc.org/sqlite`.
 
 | Component | Version | License | Reached via | Text |
 | --- | --- | --- | --- | --- |
-| [github.com/google/pprof](https://pkg.go.dev/github.com/google/pprof) | v0.0.0-20260802141513-ef3492d7dac3 | Apache-2.0, BSD-3-Clause | `go.mod` | [L9](#L9), [L10](#L10) |
+| [github.com/google/pprof](https://pkg.go.dev/github.com/google/pprof) | v0.0.0-20261016150608-1facf8f91b50 | Apache-2.0, BSD-3-Clause | `go.mod` | [L9](#L9), [L10](#L10) |
 | [modernc.org/fileutil](https://pkg.go.dev/modernc.org/fileutil) | v1.4.0 | BSD-3-Clause | modernc.org/libc, `go.mod` | [L4](#L4), [L11](#L11) |
 
 ## 3. Components in the module graph, not compiled into anything
@@ -2506,14 +2535,14 @@ this one.
 | [github.com/hashicorp/golang-lru/v2](https://pkg.go.dev/github.com/hashicorp/golang-lru/v2) | v2.0.7 | MPL-2.0, BSD-3-Clause | modernc.org/libc | [L13](#L13), [L14](#L14) |
 | [github.com/ianlancetaylor/demangle](https://pkg.go.dev/github.com/ianlancetaylor/demangle) | v0.0.0-20250417193237-f615e6bd150b | BSD-3-Clause | github.com/google/pprof | [L2](#L2) |
 | [github.com/mattn/go-isatty](https://pkg.go.dev/github.com/mattn/go-isatty) | v0.0.24 | MIT | modernc.org/libc, `go.mod` | [L15](#L15) |
-| [github.com/ncruces/go-strftime](https://pkg.go.dev/github.com/ncruces/go-strftime) | v1.0.0 | MIT | modernc.org/libc, `go.mod` | [L8](#L8) |
-| [golang.org/x/mod](https://pkg.go.dev/golang.org/x/mod) | v0.41.0 | BSD-3-Clause | modernc.org/libc | [L3](#L3) |
-| [golang.org/x/sync](https://pkg.go.dev/golang.org/x/sync) | v0.23.0 | BSD-3-Clause | modernc.org/libc | [L3](#L3) |
-| [golang.org/x/tools](https://pkg.go.dev/golang.org/x/tools) | v0.50.0 | BSD-3-Clause | modernc.org/libc | [L3](#L3) |
-| [modernc.org/cc/v4](https://pkg.go.dev/modernc.org/cc/v4) | v4.29.7 | BSD-3-Clause | modernc.org/libc | [L4](#L4) |
-| [modernc.org/ccgo/v4](https://pkg.go.dev/modernc.org/ccgo/v4) | v4.36.1 | BSD-3-Clause | modernc.org/libc | [L4](#L4) |
+| [github.com/ncruces/go-strftime](https://pkg.go.dev/github.com/ncruces/go-strftime) | v1.1.0 | MIT | modernc.org/libc, `go.mod` | [L8](#L8) |
+| [golang.org/x/mod](https://pkg.go.dev/golang.org/x/mod) | v0.42.0 | BSD-3-Clause | modernc.org/libc | [L3](#L3) |
+| [golang.org/x/sync](https://pkg.go.dev/golang.org/x/sync) | v0.24.0 | BSD-3-Clause | modernc.org/libc | [L3](#L3) |
+| [golang.org/x/tools](https://pkg.go.dev/golang.org/x/tools) | v0.52.0 | BSD-3-Clause | modernc.org/libc | [L3](#L3) |
+| [modernc.org/cc/v4](https://pkg.go.dev/modernc.org/cc/v4) | v4.30.6-0.20261101114202-1b9d1a076f6b | BSD-3-Clause | modernc.org/libc | [L4](#L4) |
+| [modernc.org/ccgo/v4](https://pkg.go.dev/modernc.org/ccgo/v4) | v4.38.1 | BSD-3-Clause | modernc.org/libc | [L4](#L4) |
 | [modernc.org/gc/v2](https://pkg.go.dev/modernc.org/gc/v2) | v2.6.5 | BSD-3-Clause | modernc.org/libc | [L16](#L16) |
-| [modernc.org/gc/v3](https://pkg.go.dev/modernc.org/gc/v3) | v3.1.5 | BSD-3-Clause | modernc.org/libc | [L16](#L16) |
+| [modernc.org/gc/v3](https://pkg.go.dev/modernc.org/gc/v3) | v3.2.0 | BSD-3-Clause | modernc.org/libc | [L16](#L16) |
 | [modernc.org/goabi0](https://pkg.go.dev/modernc.org/goabi0) | v0.2.0 | BSD-3-Clause | modernc.org/libc | [L17](#L17) |
 | [modernc.org/opt](https://pkg.go.dev/modernc.org/opt) | v0.2.0 | BSD-3-Clause | modernc.org/libc | [L4](#L4) |
 | [modernc.org/sortutil](https://pkg.go.dev/modernc.org/sortutil) | v1.2.1 | BSD-3-Clause | modernc.org/libc | [L4](#L4) |
@@ -2772,7 +2801,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Applies to:
 
-- SQLite 3.53.4 (`LICENSE-SQLITE`)
+- SQLite 3.54.1 (`LICENSE-SQLITE`)
 - SQLite `test_demovfs.c`
 - SQLite test suite (`testdata/`)
 
@@ -4088,7 +4117,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-std go1.27.4
+std go1.27.5
 Лицензия: BSD-3-Clause
 Текст лицензии: https://go.dev/LICENSE
 --------------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 # Разные пароли данных и Sentinel проверяют их раздельную передачу в redis+sentinel://.
 x-redis: &redis
-  image: redis:7@sha256:44960b3100c48159a66d28c18b0588c193492e25f7551d60e51dd464fc3eca5b
+  image: redis:7@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669
 x-data: &data
   <<: *redis
   healthcheck:

@@ -9,20 +9,19 @@
 
 ## 5. Инструменты вне `go.mod`
 
-`golangci-lint` (v2.15.0), `bufbuild/buf` (v1.47.2), `govulncheck` (`golang.org/x/vuln` v1.8.0) и
+`golangci-lint` (v2.16.0), `bufbuild/buf` (v1.76.0), `govulncheck` (`golang.org/x/vuln` v1.11.0) и
 `actionlint` (`github.com/rhysd/actionlint` v1.7.12) запускаются через `go run модуль@версия` из
 `Makefile` (цели `lint`, `proto`, `vuln` и `lint/workflows`) и в `go.mod` не попадают: `go run` с
 явной версией не требует записи в `require`, тянет модуль напрямую из кеша сборки. Это даёт
 зафиксированную версию инструмента без разрастания графа зависимостей продукта и без обязанности
 обновлять их при `go mod tidy`. protoc в систему не ставится — buf несёт собственную реализацию
-компилятора. Собираются инструменты тем же закреплённым тулчейном go1.27.4. Версия
+компилятора. Собираются инструменты тем же закреплённым тулчейном go1.27.5. Версия
 `golangci-lint` идёт за тулчейном: линтер разбирает данные экспорта стандартной библиотеки той
 версии
 Go, которой собран, и выпуск, не знающий нового формата, на ней не работает вовсе (v2.5.0 на go1.27
 —
-[§4.3](compatibility.md#43-подъём-до-go-127-2026-11-12)). Прочие инструменты на go1.27.4 работают
-прежних версий: их поднимают, только когда они
-перестают работать.
+[§4.3](compatibility.md#43-подъём-до-go-127-2026-11-12)). Инструменты закреплены на конкретных
+версиях и обновляются вместе с остальными зависимостями.
 
 ### 5.1. Инструменты выпуска
 
@@ -46,7 +45,7 @@ Go, которой собран, и выпуск, не знающий новог
   Рассмотрены: `syft` (Anchore, v1.55.0) — строит SBOM образа по
   его слоям и файлам, а не по модулям сборки конкретной платформы; `spdx-sbom-generator` —
   последний выпуск v0.0.15 от 2022-07-12.
-- **`aquasec/trivy` 0.76.0** — образ по digest, только в контейнере (`make scan/image` — образ в
+- **`aquasec/trivy` 0.77.0** — образ по digest, только в контейнере (`make scan/image` — образ в
   Docker, `make scan/oci` — каждая платформа архива выпуска своим макетом OCI), сканирует образ на
   уязвимости с исправлением; кеш базы — `.cache/trivy` под `.gitignore`. Сама база уязвимостей
   скачивается при каждом прогоне и плавает — так и задумано: вопрос «есть ли исправленная HIGH на
@@ -55,7 +54,7 @@ Go, которой собран, и выпуск, не знающий новог
   DSA-6572-1 (отозванные корни `ca-certificates`), и порог HIGH/CRITICAL такую запись не видит.
 - **`docker/setup-buildx-action` v4.4.1** (SHA `f87e5991…`) — в job'ах `image` и `release` заводит
   builder `docker-container`: экспорт OCI нескольких платформ драйверу `docker` без хранилища
-  containerd недоступен. Образ BuildKit builder'а закреплён по digest — `moby/buildkit:v0.33.1`
+  containerd недоступен. Образ BuildKit builder'а закреплён по digest — `moby/buildkit:v0.35.2`
   (`driver-opts`): порядок и сжатие слоёв архива OCI пишет он, а без закрепления действие брало
   плавающий `buildx-stable-1`, и повторная сборка тега могла дать другие байты (ADR-0047). Локально
   не
@@ -64,15 +63,15 @@ Go, которой собран, и выпуск, не знающий новог
 - **`skopeo`** — в `release.yml` выкладывает архив OCI в ghcr.io (`copy --all`). Берётся с раннера
   `ubuntu-24.04` и его версия плавает вместе с образом раннера; закрепить нечем, кроме собственного
   образа, а копирование архива в реестр от версии не зависит. Локальная проверка пути выкладки —
-  `quay.io/skopeo/stable:v1.20.0` по digest.
+  `quay.io/skopeo/stable:v1.25.1@sha256:b6fcd74a47da9bedeca19330976e5251790b2397990e6d3dc972c40de106ff10`.
 - **`lintian`** — ставится из архива trixie при сборке образа стенда
   (`test/acceptance/lintian.Dockerfile`, база по digest) и плавает вместе с архивом: новый тег
   завтрашнего lintian покраснит `make lint/deb` — это и нужно, но прогон не детерминирован.
 
-Базовые образы закреплены по digest: `golang:1.27.4` и `gcr.io/distroless/static-debian13:nonroot`
+Базовые образы закреплены по digest: `golang:1.27.5` и `gcr.io/distroless/static-debian13:nonroot`
 (`Dockerfile`), `debian:12-slim` и `debian:13-slim` (запечатывание `.deb` и запуск бинаря в
 `make release`), `debian:12` и `debian:13` (стенд systemd), `debian:13` (стенд lintian),
-`aquasec/trivy:0.76.0`. Обновление базы — правка digest тем же коммитом, что проверяет сборку;
+`aquasec/trivy:0.77.0`. Обновление базы — правка digest тем же коммитом, что проверяет сборку;
 повод — красный ночной `make scan/base` (исправленная уязвимость пакета базы) или новый патч Go.
 
 Образы сервисов job'а `backends` (`ci.yml`, а за ним `scripts/ci-local.sh`, который читает их из
@@ -87,9 +86,9 @@ job `backends`; новых образов стенд не заводит) и `re
 (`CGO_ENABLED=0`) и оболочка (`sh`, `wget`); переопределяется `BSPUSH_BENCH_IMAGE`. Ссылки —
 дословно те, что в `ci.yml` и файле стенда (`build/package.TestServiceImagesArePinnedByDigest`):
 
-- `redis:7@sha256:44960b3100c48159a66d28c18b0588c193492e25f7551d60e51dd464fc3eca5b`
-- `mysql:8.4@sha256:76f0358884cb92d9a086d24e5671c38048d3fef40f2588703d73eb55392d6b69`
-- `postgres:16@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97`
+- `redis:7@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669`
+- `mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea`
+- `postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084`
 
 ### 5.2. Стенды документации
 
@@ -97,7 +96,7 @@ job `backends`; новых образов стенд не заводит) и `re
 **Hugo Book 0.16.0**; версии закреплены в `site/Dockerfile`. Это инструменты документации,
 а не зависимости Go-продукта.
 
-- **`nginx:1.26-alpine`** — образ стенда `test/nginx/run.sh` (`make test/nginx`): nginx из
+- **`nginx:1.30-alpine`** — образ стенда `test/nginx/run.sh` (`make test/nginx`): nginx из
   [руководства nginx](../../site/content/docs/deployment/nginx.md) и конфиг роли bitrix-env перед
   сервером, `nginx -t`.
   Тег:
@@ -113,5 +112,5 @@ job `backends`; новых образов стенд не заводит) и `re
   Для [стенда HA](../../site/content/docs/deployment/compose-ha.md) также нужны Docker Engine
   ≥ 28.0.0 со стандартной изоляцией bridge и свободные порты `18080`, `18082`, `19010`, `19091`,
   `19092` на `127.0.0.1`.
-- **`moby/buildkit:v0.33.1`** по digest — образ builder'а `docker-container`, который заводит
+- **`moby/buildkit:v0.35.2`** по digest — образ builder'а `docker-container`, который заводит
   `setup-buildx-action` в CI (§5.1).
