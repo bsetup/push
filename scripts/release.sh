@@ -76,18 +76,18 @@ make --no-print-directory VERSION="$version" SOURCE_DATE_EPOCH="$sde" REVISION="
   DOCKER_BUILD_FLAGS="--no-cache" build/linux package/deb sbom package/oci
 
 for arch in "${archs[@]}"; do
-  cp "dist/bsetup-pushd-linux-$arch" "$out/bsetup-pushd-$version-linux-$arch"
-  cp "dist/bsetup-pushd-$version-linux-$arch.cdx.json" "$out/"
+  cp "dist/bsetup-pushd-linux-$arch" "$out/bsetup-pushd-linux-$arch"
+  cp "dist/bsetup-pushd-$version-linux-$arch.cdx.json" "$out/bsetup-pushd-linux-$arch.cdx.json"
 done
 # GitHub переименовывает файлы с «~», из-за чего SHA256SUMS
 # не совпал бы с опубликованными файлами.
 for dist in "${dists[@]}"; do
   debversion=$(bash build/package/deb/build.sh debversion --version "$version" --dist "$dist")
   for arch in "${archs[@]}"; do
-    cp "dist/bsetup-pushd_${debversion}_${arch}.deb" "$out/bsetup-pushd_${version}_${dist}_${arch}.deb"
+    cp "dist/bsetup-pushd_${debversion}_${arch}.deb" "$out/bsetup-pushd_${dist}_${arch}.deb"
   done
 done
-cp "dist/bsetup-pushd-$version-oci.tar" "$out/"
+cp "dist/bsetup-pushd-$version-oci.tar" "$out/bsetup-pushd-oci.tar"
 cp THIRD_PARTY_LICENSES "$out/"
 
 # Бинарь передаётся контейнеру по stdin: монтировать нечего.
@@ -100,13 +100,13 @@ check() { if [ "$2" = "$3" ]; then echo "release: OK   $1"; else echo "release: 
 host=$(go env GOARCH)
 probe_image="debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979"
 printed=$(docker run --rm -i --network none --name "${BSPUSH_CI_PREFIX:-bspush}-release-probe" "$probe_image" \
-  sh -c 'cat > /b && chmod +x /b && /b version' < "$out/bsetup-pushd-$version-linux-$host") ||
+  sh -c 'cat > /b && chmod +x /b && /b version' < "$out/bsetup-pushd-linux-$host") ||
   die "бинарь linux/$host не запустился в контейнере"
 check "bsetup-pushd version (linux/$host)" "$printed" "$version"
 
 for dist in "${dists[@]}"; do
   for arch in "${archs[@]}"; do
-    deb="$out/bsetup-pushd_${version}_${dist}_${arch}.deb"
+    deb="$out/bsetup-pushd_${dist}_${arch}.deb"
     members=$(ar t "$deb") || die "$deb не читается как архив ar"
     control=$(grep '^control\.tar' <<<"$members") || die "$deb без control.tar"
     data=$(grep '^data\.tar' <<<"$members") || die "$deb без data.tar"
@@ -114,11 +114,11 @@ for dist in "${dists[@]}"; do
     check "$dist/$arch: версия пакета" "$debversion" \
       "$(bash build/package/deb/build.sh debversion --version "$version" --dist "$dist")"
     shipped=$(ar p "$deb" "$data" | tar -xOJf - ./usr/bin/bsetup-pushd | sha256 | cut -d' ' -f1)
-    check "$dist/$arch: бинарь пакета — бинарь выпуска" "$shipped" "$(digest "$out/bsetup-pushd-$version-linux-$arch")"
+    check "$dist/$arch: бинарь пакета — бинарь выпуска" "$shipped" "$(digest "$out/bsetup-pushd-linux-$arch")"
   done
 done
 
-inspected=$(go run ./scripts/oci inspect "$out/bsetup-pushd-$version-oci.tar") ||
+inspected=$(go run ./scripts/oci inspect "$out/bsetup-pushd-oci.tar") ||
   die "scripts/oci inspect не прочитал архив образа — образ не проверен"
 check "платформы образа" "$(cut -d' ' -f1 <<<"$inspected" | sort | tr '\n' ' ')" "linux/amd64 linux/arm64 "
 while read -r plat labels; do
@@ -126,11 +126,11 @@ while read -r plat labels; do
   check "образ $plat: метка версии" "$(sed -n 's/^version=\([^ ]*\).*/\1/p' <<<"$labels")" "$version"
   check "образ $plat: ревизия" "$(sed -n 's/.*revision=\([^ ]*\).*/\1/p' <<<"$labels")" "$revision"
   check "образ $plat: бинарь образа — бинарь выпуска" "$(sed -n 's/.*binary=\([0-9a-f]*\).*/\1/p' <<<"$labels")" \
-    "$(digest "$out/bsetup-pushd-$version-linux-$arch")"
+    "$(digest "$out/bsetup-pushd-linux-$arch")"
 done <<<"$inspected"
 # cyclonedx-gomod через go-git сам берёт версию из git.
 for arch in "${archs[@]}"; do
-  sbom=$(go run ./scripts/sbom inspect "$out/bsetup-pushd-$version-linux-$arch.cdx.json") ||
+  sbom=$(go run ./scripts/sbom inspect "$out/bsetup-pushd-linux-$arch.cdx.json") ||
     die "scripts/sbom inspect не прочитал SBOM linux/$arch — SBOM не проверен"
   check "SBOM linux/$arch: версия" "${sbom%% *}" "v$version"
   check "SBOM linux/$arch: платформа" "${sbom#* }" "linux/$arch"

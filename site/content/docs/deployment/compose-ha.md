@@ -10,27 +10,32 @@ Bitrix для этого опыта не нужен. Для одного про�
 Нужны Docker Engine 28.0.0 или новее со стандартной изоляцией bridge, Docker Compose v2.23.1
 или новее, `curl`, `openssl`, доступ к образам и свободные порты `18080`, `18082`, `19010`, `19091`,
 `19092` на `127.0.0.1`. Не запускайте стенд, если проект `bspush-ha-demo` уже существует или порты
-заняты. Для сборки из исходников выполните в корне репозитория:
+заняты. Выберите [опубликованный образ](release.md#загрузить-образ-oci):
+
+```bash
+BSPUSH_IMAGE=ghcr.io/bsetup/push:1.0.0-rc.1
+```
+
+Или соберите образ из исходников в корне репозитория:
 
 ```bash
 make package/docker IMAGE=bsetup-pushd:docs-ha
+BSPUSH_IMAGE=bsetup-pushd:docs-ha
 ```
 
 Перейдите в новый пустой каталог стенда. Сохраните два блока ниже как `compose.yaml` и
-`nginx.conf`. Для [опубликованного образа](release.md#загрузить-образ-oci) замените в блоке ниже
-`bsetup-pushd:docs-ha` на `ghcr.io/bsetup/push:<версия>` с выбранным версионным тегом. В этом же
-каталоге создайте `.env`: ключ арендатора, пароль Redis с данными и пароль Sentinel — три разных
-значения. Запускайте команды для стенда в оболочке без `set -x`.
+`nginx.conf`. В этом же каталоге создайте `.env`: ключ арендатора, пароль Redis с данными и
+пароль Sentinel — три разных значения. Запускайте команды для стенда в оболочке без `set -x`.
 
 ```bash
-unset BSPUSH_IMAGE BSPUSH_TENANT_DEFAULT_KEY REDIS_DATA_PASSWORD REDIS_SENTINEL_PASSWORD
+unset BSPUSH_TENANT_DEFAULT_KEY REDIS_DATA_PASSWORD REDIS_SENTINEL_PASSWORD
 (
   set -euC
   umask 077
   key=$(openssl rand -hex 32)
   data_password=$(openssl rand -hex 32)
   sentinel_password=$(openssl rand -hex 32)
-  printf '%s\n' 'BSPUSH_IMAGE=bsetup-pushd:docs-ha' \
+  printf '%s\n' "BSPUSH_IMAGE=$BSPUSH_IMAGE" \
     "BSPUSH_TENANT_DEFAULT_KEY=$key" "REDIS_DATA_PASSWORD=$data_password" \
     "REDIS_SENTINEL_PASSWORD=$sentinel_password" > .env
 )

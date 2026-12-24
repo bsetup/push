@@ -1,5 +1,5 @@
 # GitHub не создаёт события для git push --tags с четырьмя и более тегами;
-# теги кандидатов не пушатся, поскольку каждый запускает выпуск.
+# владелец отправляет теги выпуска по одному, после завершения предыдущего job.
 name: release
 
 on:
@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-publication
   cancel-in-progress: false
 
 jobs:
@@ -30,60 +30,40 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - id: release_state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-release.sh state >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.release_state.outputs.mode == 'build'
         with:
           go-version: "1.27.5"
           cache: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.release_state.outputs.mode == 'build'
         with:
           driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
       - name: make audit
+        if: steps.release_state.outputs.mode == 'build'
         run: make audit
       - name: make release
+        if: steps.release_state.outputs.mode == 'build'
         run: make release
       - name: make lint/release
+        if: steps.release_state.outputs.mode == 'build'
         run: make lint/release VERSION="${RELEASE_TAG#v}"
       - name: make scan/oci
+        if: steps.release_state.outputs.mode == 'build'
         run: |
           version="${RELEASE_TAG#v}"
-          make scan/oci OCI_ARCHIVE="dist/release/$version/bsetup-pushd-$version-oci.tar"
+          make scan/oci OCI_ARCHIVE="dist/release/$version/bsetup-pushd-oci.tar"
       - name: make scan/oci/base
+        if: steps.release_state.outputs.mode == 'build'
         run: |
           version="${RELEASE_TAG#v}"
-          make scan/oci/base OCI_ARCHIVE="dist/release/$version/bsetup-pushd-$version-oci.tar"
-      - name: GitHub Release — черновик
+          make scan/oci/base OCI_ARCHIVE="dist/release/$version/bsetup-pushd-oci.tar"
+      - name: Публикация выпуска
+        if: steps.release_state.outputs.mode != 'skip'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          version="${RELEASE_TAG#v}"
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "dist/release/$version"/* --clobber
-          else
-            flags=()
-            if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
-            gh release create "$RELEASE_TAG" "dist/release/$version"/* --draft --verify-tag \
-              --title "bsetup-pushd $version" --generate-notes "${flags[@]}"
-          fi
-      - name: ghcr.io — тег версии
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version="${RELEASE_TAG#v}"
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          printf '%s' "$GH_TOKEN" | skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          skopeo copy --all "oci-archive:dist/release/$version/bsetup-pushd-$version-oci.tar:$version" "docker://$image:$version"
-          skopeo logout ghcr.io
-      - name: GitHub Release — публикация
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release edit "$RELEASE_TAG" --draft=false
-      - name: ghcr.io — тег latest
-        if: ${{ !contains(github.ref_name, '-') }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version="${RELEASE_TAG#v}"
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          printf '%s' "$GH_TOKEN" | skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          skopeo copy --all "oci-archive:dist/release/$version/bsetup-pushd-$version-oci.tar:$version" "docker://$image:latest"
-          skopeo logout ghcr.io
+        run: bash scripts/publish-release.sh publish

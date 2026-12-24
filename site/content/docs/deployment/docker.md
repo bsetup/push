@@ -1,10 +1,21 @@
 # Запуск в Docker и Docker Compose
 
-Для установки используйте версионный образ `ghcr.io/bsetup/push:<версия>`:
-[как загрузить образ](release.md#загрузить-образ-oci). В командах `docker run` ниже подставьте
-это имя вместо `bsetup-pushd:local`. Локальное имя и команда `make package/docker` из корня
-репозитория нужны только при работе с исходниками. Конфигурация и публикация портов ниже —
-для одного процесса.
+Выберите [опубликованный образ](release.md#загрузить-образ-oci) и загрузите его:
+
+```bash
+export BSPUSH_IMAGE=ghcr.io/bsetup/push:1.0.0-rc.1
+docker pull "$BSPUSH_IMAGE"
+```
+
+Для сборки из исходников вместо этого выполните в корне репозитория:
+
+```bash
+make package/docker IMAGE=bsetup-pushd:local
+export BSPUSH_IMAGE=bsetup-pushd:local
+```
+
+Далее команды `docker run` и оба файла Compose используют выбранный образ без изменений.
+Конфигурация и публикация портов ниже — для одного процесса.
 
 [Dockerfile](../../../../build/package/Dockerfile) использует distroless/static на Debian 13 с
 корнями
@@ -58,7 +69,7 @@ docker run -d --name bsetup-pushd \
   -e BSPUSH_TENANT_DEFAULT_KEY \
   --memory 1g -e GOMEMLIMIT=900MiB \
   --stop-timeout 45 \
-  bsetup-pushd:local
+  "$BSPUSH_IMAGE"
 ```
 
 Наружу публикуется только подписка (`8080`); публикация (`9010`) и служебный порт (`9090`) — на
@@ -119,22 +130,14 @@ secrets](#ключ-подписи-из-docker-secrets)).
 
 ## Compose: standalone
 
-Для обоих примеров Compose выберите способ запуска:
-
-- **Из опубликованного образа.** Сохраните выбранный `compose.yaml` в любом рабочем каталоге.
-  У сервиса `push` замените `image: bsetup-pushd:local` на `image: ghcr.io/bsetup/push:<версия>`
-  (подставьте версию) и удалите весь блок `build:` этого сервиса.
-- **Из исходников.** Сохраните выбранный `compose.yaml` в корне репозитория и оставьте у `push`
-  оба поля, `image` и `build`: Compose соберёт образ из этого каталога.
+Сохраните выбранный `compose.yaml` в рабочем каталоге. Оба примера используют образ из
+переменной `BSPUSH_IMAGE`, выбранный выше.
 
 ```yaml
 # compose.yaml: standalone — один контейнер, история в томе
 services:
   push:
-    image: bsetup-pushd:local
-    build:
-      context: .
-      dockerfile: build/package/Dockerfile
+    image: ${BSPUSH_IMAGE:?укажите образ bsetup-pushd}
     ports:
       - "8080:8080"            # подписка — наружу
       - "127.0.0.1:9010:9010"  # публикация — только хосту (NFR-21)
@@ -157,10 +160,7 @@ volumes:
 # compose.yaml: связка с Redis — шина, присутствие и история в Redis
 services:
   push:
-    image: bsetup-pushd:local
-    build:
-      context: .
-      dockerfile: build/package/Dockerfile
+    image: ${BSPUSH_IMAGE:?укажите образ bsetup-pushd}
     ports:
       - "8080:8080"
       - "127.0.0.1:9010:9010"
@@ -219,7 +219,7 @@ Redis](redis.md#политика-вытеснения)); `allkeys-*` — отк�
 ([`tenant[].key_file`](../configuration/params.md#tenantkey_file)). В одном из файлов Compose
 удалите строку
 `BSPUSH_TENANT_DEFAULT_KEY: ${…}` и вместо неё задайте путь к секрету, как ниже. Сохраните
-остальные поля сервиса, включая его `environment`, порты, тома и `build` (если он нужен).
+остальные поля сервиса, включая его `environment`, порты, тома и образ.
 
 ```yaml
 services:
@@ -291,7 +291,7 @@ docker run -d --name bsetup-pushd \
   -v /srv/push/secrets:/run/secrets:ro \
   -v /etc/bsetup-pushd/tls:/etc/bsetup-pushd/tls:ro \
   -p 443:8443 -p 127.0.0.1:9010:9010 \
-  --stop-timeout 45 bsetup-pushd:local
+  --stop-timeout 45 "$BSPUSH_IMAGE"
 ```
 
 `.settings.php` портала: `path_to_listener_secure` и `path_to_modern_listener_secure` —
@@ -330,7 +330,7 @@ docker run -d --name bsetup-pushd \
   -v /srv/push/secrets:/run/secrets:ro \
   -v /etc/bsetup-pushd/tls:/etc/bsetup-pushd/tls:ro \
   -p 443:8443 \
-  --stop-timeout 45 bsetup-pushd:local
+  --stop-timeout 45 "$BSPUSH_IMAGE"
 ```
 
 Адрес портала — `push.example.ru/default` (`id` арендатора — префикс пути). Остальные опции —

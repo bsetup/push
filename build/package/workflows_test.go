@@ -129,21 +129,3 @@ func TestServiceImagesArePinnedByDigest(t *testing.T) {
 	}
 	assert.Positivef(t, images, "в workflow не найдено ни одного образа сервиса — разбор сломан")
 }
-
-func TestReleasePublishesTheImageAfterTheDraft(t *testing.T) {
-	body := strings.Join(jobBlock(t, readWorkflow(t, "release.yml"), "release"), "\n")
-
-	steps := []struct{ what, marker string }{
-		{"черновик GitHub Release", "--draft --verify-tag"},
-		{"образ под тегом версии", `"docker://$image:$version"`},
-		{"публикация черновика", "--draft=false"},
-		{"тег latest", `"docker://$image:latest"`},
-	}
-	previous, previousWhat := -1, "начало job'а"
-	for _, step := range steps {
-		at := strings.Index(body, step.marker)
-		require.GreaterOrEqualf(t, at, 0, "в release.yml нет шага «%s» (%s)", step.what, step.marker)
-		assert.Greaterf(t, at, previous, "шаг «%s» обязан идти после шага «%s»", step.what, previousWhat)
-		previous, previousWhat = at, step.what
-	}
-}

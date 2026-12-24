@@ -78,6 +78,7 @@ scripts/
   licenses/                  сборка THIRD_PARTY_LICENSES из отчёта go-licenses (make licenses)
   oci/                       чтение архива OCI: метки и бинарь платформ, макет одной платформы
   release.sh                 выпуск из тега (make release)
+  publish-release.sh         состояние и публичная выкладка GitHub Release и образа GHCR
   fuzz.sh                    поиск по всем фазз-целям (make fuzz)
   ci-local.sh                повтор job'ов .github/workflows на этой машине
 test/                        харнессы и стенды — не тесты Go, а программы и сценарии:

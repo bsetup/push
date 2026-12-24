@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+printf 'skopeo %s\n' "$*" >> remote/log
+fail() { echo "skopeo: $*" >&2; exit 1; }
+[[ -z "${GH_TOKEN:-}" ]] || fail 'GitHub token exposed in the registry environment'
+
+image='docker://ghcr.io/fixture/push'
+version=${RELEASE_TAG#v}
+case "$1" in
+  login)
+    token=$(cat)
+    [[ "$token" == LOCAL-FIXTURE-TOKEN && "$2" == --authfile ]] || fail 'login must use the fixture token on stdin'
+    [[ "$4 $5 $6 $7" == "--username $GITHUB_ACTOR --password-stdin ghcr.io" ]] || fail "incorrect login: $*"
+    printf '%s\n' 'fixture session' > "$3"
+    ;;
+  inspect)
+    [[ "$2" == --raw ]] || fail "unexpected inspect $*"
+    case "$3" in
+      oci-archive:*) archive=${3#oci-archive:}; file=${archive%:"$version"}; cat "$file" ;;
+      oci:*) layout=${3#oci:}; file=${layout%:"$version"}; cat "$file/index" ;;
+      --authfile|--no-creds)
+        if [[ "$3" == --authfile ]]; then
+          [[ -f "$4" ]] || fail 'missing authenticated session'
+          ref=$5
+        else
+          ref=$4
+          if [[ "$ref" == "$image:$version" && -f remote/no-index ]]; then fail 'unauthorized'; fi
+        fi
+        case "$ref" in
+          "$image:$version") file=remote/version ;;
+          "$image:latest") file=remote/latest ;;
+          *) fail "unexpected registry reference $ref" ;;
+        esac
+        if [[ -f "$file.error" ]]; then cat "$file.error" >&2; exit 1; fi
+        if [[ ! -f "$file" ]]; then
+          printf 'time="fixture" level=fatal msg="Error parsing image name \\"%s\\": reading manifest %s in %s: manifest unknown"\n' \
+            "$ref" "${ref##*:}" "${image#docker://}" >&2
+          exit 1
+        fi
+        cat "$file"
+        ;;
+      *) fail "unexpected inspect $*" ;;
+    esac
+    ;;
+  copy)
+    case "$*" in
+      *' --authfile '*)
+        [[ "$2 $3 $4" == '--all --preserve-digests --authfile' && -f "$5" ]] || fail 'copy needs authentication'
+        case "$7" in
+          "$image:$version") archive=${6#oci-archive:}; cp "${archive%:"$version"}" remote/version ;;
+          "$image:latest")
+            [[ "$6" == "$image@sha256:$FIXTURE_INDEX_DIGEST" ]] || fail 'latest source is not the verified digest'
+            if [[ -f remote/latest-after-copy ]]; then
+              cp remote/latest-after-copy remote/latest
+            else
+              cp remote/version remote/latest
+            fi
+            ;;
+          *) fail "unexpected destination $7" ;;
+        esac
+        ;;
+      *' --src-no-creds '*)
+        [[ "$2 $3 $4 $5" == "--all --preserve-digests --src-no-creds $image:$version" ]] ||
+          fail 'copy needs all platforms without credentials'
+        [[ ! -f remote/layers-error ]] || fail 'reading layer: unauthorized'
+        layout=${6#oci:}
+        dir=${layout%:"$version"}
+        mkdir -p "$dir"
+        if [[ -f remote/pulled-index ]]; then
+          cp remote/pulled-index "$dir/index"
+        else
+          cp remote/version "$dir/index"
+        fi
+        ;;
+      *) fail "unexpected copy $*" ;;
+    esac
+    ;;
+  *) fail "unexpected command $*" ;;
+esac
