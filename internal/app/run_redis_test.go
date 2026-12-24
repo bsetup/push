@@ -3,6 +3,8 @@
 package app
 
 import (
+	"context"
+	"crypto/rand"
 	"log/slog"
 	"net/http"
 	"os"
@@ -25,6 +27,19 @@ func TestRunPublishesToRedisBusWithProcessUID(t *testing.T) {
 		t.Skip("TEST_REDIS_DSN не задан: тест требует живого Redis")
 	}
 
+	opt, err := goredis.ParseURL(dsn)
+	require.NoErrorf(t, err, "адрес TEST_REDIS_DSN обязан разбираться")
+	opt.ContextTimeoutEnabled = true
+	client := goredis.NewClient(opt)
+	t.Cleanup(func() { _ = client.Close() })
+	const busKey = "bspush:{bus}"
+	last, err := client.XRevRangeN(t.Context(), busKey, "+", "-", 1).Result()
+	require.NoErrorf(t, err, "поток шины обязан читаться")
+	pos := "0-0"
+	if len(last) > 0 {
+		pos = last[0].ID
+	}
+
 	out := &syncBuffer{}
 	done, cancel := startRun(redisRunConfig(t, dsn), nil, out)
 	defer cancel()
@@ -36,32 +51,27 @@ func TestRunPublishesToRedisBusWithProcessUID(t *testing.T) {
 	address, _ := logRecord(t, out.String(), "слушатель поднят")["address"].(string)
 	require.NotEmptyf(t, address, "запись о слушателе обязана нести фактический адрес")
 
-	opt, err := goredis.ParseURL(dsn)
-	require.NoErrorf(t, err, "адрес TEST_REDIS_DSN обязан разбираться")
-	client := goredis.NewClient(opt)
-	t.Cleanup(func() { _ = client.Close() })
-	const busKey = "bspush:{bus}"
-	last, err := client.XRevRangeN(t.Context(), busKey, "+", "-", 1).Result()
-	require.NoErrorf(t, err, "поток шины обязан читаться")
-	require.NotEmptyf(t, last, "в потоке шины обязан стоять хотя бы якорь подписки процесса")
-
+	body := "тело публикации " + rand.Text()
 	resp, err := testClient(t).Post(
 		"http://"+address+"/bitrix/pub/?CHANNEL_ID=aa000000000000000000000000000001",
-		"text/plain", strings.NewReader("тело публикации"))
+		"text/plain", strings.NewReader(body))
 	require.NoErrorf(t, err, "маршрут публикации обязан принимать запрос")
 	require.NoError(t, resp.Body.Close())
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "публикация обязана отвечать 200")
 
+	readCtx, cancelRead := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelRead()
+
 	payload := ""
-	for pos := last[0].ID; payload == ""; {
-		got, err := client.XRead(t.Context(), &goredis.XReadArgs{
+	for payload == "" {
+		got, err := client.XRead(readCtx, &goredis.XReadArgs{
 			Streams: []string{busKey, pos},
 			Block:   5 * time.Second,
 		}).Result()
 		require.NoErrorf(t, err, "конверт обязан встать в поток шины")
 		for _, m := range got[0].Messages {
 			pos = m.ID
-			if raw, ok := m.Values["envelope"].(string); ok && strings.Contains(raw, "тело публикации") {
+			if raw, ok := m.Values["envelope"].(string); ok && strings.Contains(raw, body) {
 				payload = raw
 			}
 		}
