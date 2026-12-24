@@ -44,7 +44,7 @@ func TestProcessUIDsDifferBetweenCalls(t *testing.T) {
 
 // instance_suffix — читаемая метка в дополнение к случайному суффиксу, а не
 // его замена: фиксированная метка вместо случайности вернула бы коллизию uid
-// при быстром рестарте с тем же pid (ADR-0019, docs/configuration/params/server.md).
+// при быстром рестарте с тем же pid (ADR-0019, site/content/docs/configuration/params.md).
 func TestInstanceSuffixLabelsUIDWithoutDroppingRandomPart(t *testing.T) {
 	uid, err := newProcessUID("blue")
 	require.NoError(t, err)

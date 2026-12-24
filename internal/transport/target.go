@@ -67,7 +67,7 @@ func nonCanonical(r *http.Request) string {
 // обычного ответа, иначе браузер увидел бы немую сетевую ошибку. WebSocket-
 // апгрейд получает сырой 400, как от библиотеки ws оригинала при апгрейде
 // мимо её пути (abortHandshake): у оригинала путь WebSocket сравнивается
-// точно, и неканонический путь с ним не совпадает (docs/compatibility/routes.md
+// точно, и неканонический путь с ним не совпадает (site/content/docs/compatibility/routes.md
 // §1.2).
 func (s *Server) refuseTarget(w http.ResponseWriter, r *http.Request, reason string) {
 	s.metrics.TargetRejected()

@@ -28,7 +28,7 @@ import (
 // errPolicyHidden — Redis не отдал политику: CONFIG запрещён списком доступа
 // или переименован, как у облачных Redis, или ответ незнаком — управляемый
 // Redis, прокси. Связь при этом есть, а проверить политику остаётся
-// эксплуатанту (docs/deployment/redis.md).
+// эксплуатанту (site/content/docs/deployment/redis.md).
 var errPolicyHidden = errors.New("CONFIG GET отвергнут сервером Redis")
 
 // prepareError — отказ связи на подготовке нового соединения: HELLO или
@@ -161,7 +161,7 @@ func (c *policyCheck) fresh(replica bool, policy string, err error) bool {
 // аргументов протокола соединения не меняет и называет режим сервера (mode)
 // и роль (role: master или replica). Команда — в категориях @fast и
 // @connection, не @admin и не @dangerous, и правило ACL
-// docs/deployment/redis.md её пускает (TestACLRuleFromDeploymentServesAllPorts).
+// site/content/docs/deployment/redis.md её пускает (TestACLRuleFromDeploymentServesAllPorts).
 // Без аргументов её принимает Redis 6.2 и новее (по документации Redis;
 // проверено на 7.4). Отказ HELLO ответом сервера — Sentinel старше 6.2 или
 // пользователь с явным -hello — считается узлом с данными: у Sentinel тогда

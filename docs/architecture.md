@@ -1,43 +1,44 @@
 # Архитектура
 
-Вход в [архитектуру](architecture/README.md). Ниже — адреса разделов, на которые ссылаются ADR.
+Вход в [архитектуру](../site/content/docs/architecture/README.md). Ниже — адреса разделов, на
+которые ссылаются ADR.
 
 ## 2. Граница совместимости
 
-[Открыть раздел](architecture/README.md#2-граница-совместимости).
+[Открыть раздел](../site/content/docs/architecture/README.md#граница-совместимости).
 
 ### 2.3. Что не реализуем
 
-[Открыть раздел](architecture/README.md#23-что-не-реализуем).
+[Открыть раздел](../site/content/docs/architecture/README.md#что-не-реализуем).
 
 ## 3. Три порта
 
-[Открыть раздел](architecture/state.md#3-три-порта).
+[Открыть раздел](../site/content/docs/architecture/state.md#три-порта).
 
 ### 3.1. Режимы как пресеты
 
-[Открыть раздел](architecture/state.md#31-режимы-как-пресеты).
+[Открыть раздел](../site/content/docs/architecture/state.md#режимы-как-пресеты).
 
 ## 5. Мультиарендность
 
-[Открыть раздел](architecture/state.md#5-мультиарендность).
+[Открыть раздел](../site/content/docs/architecture/state.md#мультиарендность).
 
 ## 6. Раскладка пакетов
 
-[Открыть раздел](architecture/README.md#6-раскладка-пакетов).
+[Открыть раздел](../site/content/docs/architecture/README.md#раскладка-пакетов).
 
 ## 7. Потоки данных
 
-[Открыть раздел](architecture/delivery.md#7-потоки-данных).
+[Открыть раздел](../site/content/docs/architecture/delivery.md#потоки-данных).
 
 ### 7.2. Подписка
 
-[Открыть раздел](architecture/delivery.md#72-подписка).
+[Открыть раздел](../site/content/docs/architecture/delivery.md#подписка).
 
 ## 9. Отказы и деградация
 
-[Открыть раздел](architecture/failures.md#9-отказы-и-деградация).
+[Открыть раздел](../site/content/docs/architecture/failures.md#отказы-и-деградация).
 
 ## 11. Точки расширения
 
-[Открыть раздел](architecture/README.md#11-точки-расширения).
+[Открыть раздел](../site/content/docs/architecture/README.md#точки-расширения).

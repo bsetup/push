@@ -5,7 +5,7 @@ import (
 	"encoding/hex"
 )
 
-// Схемы №3–№5 из пяти подписываемых значений (docs/compatibility/requests.md §3.3).
+// Схемы №3–№5 из пяти подписываемых значений (site/content/docs/compatibility/requests.md §3.3).
 // Схемы №1 и №2 живут внутри ParseChannelID: их нельзя вынести наружу, не
 // открыв способ пропустить обязательную проверку пары private:public (FR-06).
 
@@ -26,7 +26,7 @@ func (v *Verifier) VerifyPublicReceiver(id, sig []byte) bool {
 // арендатора: диагностический ключ (FR-53) открывал бы публикацию в любого
 // облачного арендатора. Оригинал принимает здесь только ^[a-f0-9]{40}$, то
 // есть sha1 (connection.js:59-64); у нас длину задаёт алгоритм арендатора
-// (docs/compatibility/requests.md §3.2).
+// (site/content/docs/compatibility/requests.md §3.2).
 
 // VerifyBody — схема №4: сырые байты тела запроса как есть, пустое тело тоже;
 // подпись — значение query-параметра signature.

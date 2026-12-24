@@ -10,7 +10,7 @@ import (
 // Сторож апгрейда WebSocket на слушателе с маршрутом sub: у оригинала любой
 // запрос, который Node считает апгрейдом, уходит ws.Server.handleUpgrade
 // (server.js:72-90), и тот отказывает сырым ответом abortHandshake всему, что
-// не прошло его проверок (docs/compatibility/routes.md §1.2).
+// не прошло его проверок (site/content/docs/compatibility/routes.md §1.2).
 
 // nodeUpgrade — считает ли запрос апгрейдом разборщик Node (llhttp): заголовок
 // Upgrade есть, а среди токенов Connection есть «upgrade». Connection — список
@@ -64,7 +64,7 @@ func upgradesToWebSocket(r *http.Request) bool {
 // бы на апгрейд, в его порядке (websocket-server.js:241-283): метод, протокол в
 // Upgrade, ключ, версия, путь, подпротоколы. Нулевой статус — апгрейд проходит
 // дальше, к библиотеке WebSocket; версию, которую ws принял бы иначе чем «13»
-// (8, «13.0»), обработчик ей подаёт как «13» (docs/compatibility/routes.md §1.2).
+// (8, «13.0»), обработчик ей подаёт как «13» (site/content/docs/compatibility/routes.md §1.2).
 // Прошедшему апгрейду возвращается и первый предложенный подпротокол: заголовок
 // разбирается здесь один раз, и обработчик берёт его отсюда (withSubprotocol).
 func handshakeVerdict(r *http.Request, path string) (status int, text, subprotocol string) {

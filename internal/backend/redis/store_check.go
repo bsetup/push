@@ -36,7 +36,7 @@ type evictingPolicyError struct{ policy string }
 
 func (e evictingPolicyError) Error() string {
 	return "maxmemory-policy = " + e.policy + ": " + errEvictingPolicy.Error() +
-		" — нужна noeviction или volatile-* (docs/deployment/redis.md)"
+		" — нужна noeviction или volatile-* (site/content/docs/deployment/redis.md)"
 }
 
 func (evictingPolicyError) Is(target error) bool { return target == errEvictingPolicy }
@@ -46,7 +46,7 @@ func (evictingPolicyError) Is(target error) bool { return target == errEvictingP
 // Политику, которую Redis не отдал (CONFIG запрещён списком доступа или
 // переименован, как у облачных Redis, незнакомый ответ управляемого Redis
 // или прокси — evictionPolicy), проверить остаётся эксплуатанту
-// (docs/deployment/redis.md): работа идёт, а предупреждение пишется о каждом
+// (site/content/docs/deployment/redis.md): работа идёт, а предупреждение пишется о каждом
 // новом ответе — и после переключения на мастер, который политику не
 // отдаёт. Отказ связи — отказ соединению: без ответа о политике соединение
 // не используется. Отказ соединению операция получает раньше отправки своей
@@ -113,7 +113,7 @@ type replicaEvictingError struct{ policy string }
 
 func (e replicaEvictingError) Error() string {
 	return "реплика Redis с maxmemory-policy = " + e.policy + ": после её повышения хранилище откажет — " +
-		"нужна noeviction или volatile-* (docs/deployment/redis.md)"
+		"нужна noeviction или volatile-* (site/content/docs/deployment/redis.md)"
 }
 
 // noteReplicaPolicy — решение хранилища по политике реплики (policyCheck).
@@ -131,7 +131,7 @@ func (s *Store) noteReplicaPolicy(policy string, err error, fresh bool) error {
 	if fresh {
 		s.log.Warn("реплика Redis хранилища вытесняет любые ключи: соединения с ней отвергаются, а после её "+
 			"повышения хранилище откажет", slog.String("policy", policy),
-			slog.String("advice", "noeviction или volatile-* на каждом узле (docs/deployment/redis.md)"))
+			slog.String("advice", "noeviction или volatile-* на каждом узле (site/content/docs/deployment/redis.md)"))
 	}
 	return replicaEvictingError{policy}
 }

@@ -37,7 +37,7 @@ func testEnvelopeReachesOther(t *testing.T, newBus Factory) {
 // адреса: приватный канал, публичный псевдоним и пару. Инстанс-приёмник ищет
 // их по своей карте трансляции, и потерянная публичная часть означала бы
 // недоставку всем, кто подписался публичным идентификатором
-// (docs/architecture/delivery.md §7.2).
+// (site/content/docs/architecture/delivery.md §7.2).
 func testRecipientsSurvive(t *testing.T, newBus Factory) {
 	a := newBus(t, Options{Origin: originA})
 	b := newBus(t, Options{Origin: originB})

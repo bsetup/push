@@ -10,7 +10,7 @@ import (
 )
 
 // defaultBatchWindow — окно коалесцирования исходящих сообщений. Значение
-// принадлежит внешнему контракту (FR-17, docs/compatibility/websocket.md §8.2) и ключа
+// принадлежит внешнему контракту (FR-17, site/content/docs/compatibility/websocket.md §8.2) и ключа
 // конфигурации не имеет: клиент рассчитывает на задержку доставки не больше
 // этой величины, а не на настройку эксплуатанта.
 const defaultBatchWindow = 400 * time.Millisecond

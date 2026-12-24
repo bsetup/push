@@ -210,7 +210,7 @@ func TestInspectWithoutConfigFlagFails(t *testing.T) {
 }
 
 // Подкоманд пять, и подсказка называет все: подкомандой, которой в подсказке
-// нет, не пользуются (docs/architecture/README.md §6).
+// нет, не пользуются (site/content/docs/architecture/README.md §6).
 func TestUsageListsAllSubcommands(t *testing.T) {
 	var out, errOut bytes.Buffer
 

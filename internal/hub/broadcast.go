@@ -15,7 +15,7 @@ import (
 //
 // Дедупликации нет: сообщение, адресованное и приватному каналу, и его
 // псевдониму, придёт соединению дважды — так же, как дважды приходит в
-// докачке (docs/compatibility/routes.md §1.5). Это воспроизведение, а не недосмотр.
+// докачке (site/content/docs/compatibility/routes.md §1.5). Это воспроизведение, а не недосмотр.
 func (h *Hub) Broadcast(tenant string, rcpt []channel.Ref, msg *pb.OutgoingMessage) int {
 	// Одно исходящее на рассылку: кадр кодируется в нём один раз и делится
 	// между всеми получателями.
@@ -63,7 +63,7 @@ func (h *Hub) Tenants() []string {
 //
 // Считаются соединения, а не каналы: подписчик трёх каналов обязан получить
 // команду один раз. У Broadcast дедупликации нет, как нет её у оригинала
-// (docs/compatibility/routes.md §1.5), а здесь воспроизводить нечего: своей рассылки
+// (site/content/docs/compatibility/routes.md §1.5), а здесь воспроизводить нечего: своей рассылки
 // «всем» у оригинала не было.
 func (h *Hub) BroadcastTenant(tenant string, msg *pb.OutgoingMessage) int {
 	o := protocol.NewOutgoing(msg)

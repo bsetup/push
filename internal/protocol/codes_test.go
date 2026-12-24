@@ -17,7 +17,7 @@ const (
 	lastInheritedCode  = 4036
 )
 
-// Таблица — копия docs/compatibility/errors.md §5.2, набранная здесь заново и
+// Таблица — копия site/content/docs/compatibility/errors.md §5.2, набранная здесь заново и
 // независимо от реализации: тест сверяет две записи одного контракта, а не
 // реализацию с самой собой. Пустой текст означает код, не определённый в
 // оригинале (4023, 4027, 4028) — дыры в нумерации, а не скрытые коды.
@@ -198,7 +198,7 @@ func TestCloseCodeRaisesValuesBelowThousand(t *testing.T) {
 func TestProtocolV5CodeIsOutsideInheritedRange(t *testing.T) {
 	assert.Equalf(t, 4001, int(CodeProtocolV5NotSupported), "код отклонения протокола v5 — 4001")
 	assert.Equalf(t, "Protocol v5 is not supported.", CodeProtocolV5NotSupported.Text(),
-		"текст 4001 задан docs/compatibility/errors.md §5.3")
+		"текст 4001 задан site/content/docs/compatibility/errors.md §5.3")
 	assert.Equalf(t, "4001: Protocol v5 is not supported.", CodeProtocolV5NotSupported.StatusText(),
 		"тело ответа собирается тем же правилом, что у унаследованных кодов")
 	assert.Equalf(t, http.StatusBadRequest, CodeProtocolV5NotSupported.HTTPStatus(),

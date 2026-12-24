@@ -92,8 +92,8 @@ func TestLoadDoesNotGuessUnknownVariablesForBrokenFile(t *testing.T) {
 
 // Шина на Redis — умолчание режима single: пресет заводит её заранее, чтобы
 // переход к cluster не менял конфигурацию шины (configs/single.toml,
-// docs/architecture/state.md §3.1). Предупреждение «внешняя шина не даёт выигрыша»
-// на пресете и в примере Compose (docs/deployment/docker.md) противоречило бы
+// site/content/docs/architecture/state.md §3.1). Предупреждение «внешняя шина не даёт выигрыша»
+// на пресете и в примере Compose (site/content/docs/deployment/docker.md) противоречило бы
 // им. В standalone шина по умолчанию local, Redis там назван явно, и
 // предупреждение остаётся.
 func TestRedisBusWarnsOnlyWhereItIsNotTheModeDefault(t *testing.T) {

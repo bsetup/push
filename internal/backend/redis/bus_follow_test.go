@@ -89,7 +89,7 @@ func TestStreamWithoutPositionResyncs(t *testing.T) {
 // «Сервер не ответил дольше срока» — только когда срок ожидания вышел:
 // истёк срок контекста или сокета, ожидание длилось не меньше ReadIdle, и это
 // не подключение. Обрыв связи, отмена при остановке и таймаут подключения
-// названы своими причинами (docs/deployment/monitoring.md).
+// названы своими причинами (site/content/docs/deployment/monitoring.md).
 func TestStreamWaitFailureNamesSilenceOnlyAfterDeadline(t *testing.T) {
 	const idle = 30 * time.Second
 	readTimeout := &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}

@@ -91,7 +91,7 @@ func (c *wsClient) loop(conn *websocket.Conn) {
 func (c *wsClient) read(conn *websocket.Conn) bool {
 	// Срок соединения случаен, от половины до полутора every: обрыв приходится
 	// и на середину окна коалесцирования процесса (transport.defaultBatchWindow,
-	// docs/compatibility/websocket.md §8.2), когда накопленное ещё не отправлено и
+	// site/content/docs/compatibility/websocket.md §8.2), когда накопленное ещё не отправлено и
 	// вернётся только докачкой.
 	life := c.every/2 + time.Duration(rand.Int64N(int64(c.every)+1)) //nolint:gosec // G404: момент обрыва, не секрет
 	deadline := time.Now().Add(life)

@@ -93,18 +93,24 @@ job `backends`; новых образов стенд не заводит) и `re
 
 ### 5.2. Стенды документации
 
+Сайт документации собирается в контейнере **Hugo 0.173.0** с темой
+**Hugo Book 0.16.0**; версии закреплены в `site/Dockerfile`. Это инструменты документации,
+а не зависимости Go-продукта.
+
 - **`nginx:1.26-alpine`** — образ стенда `test/nginx/run.sh` (`make test/nginx`): nginx из
-  [руководства nginx](../deployment/nginx.md) и конфиг роли bitrix-env перед сервером, `nginx -t`.
+  [руководства nginx](../../site/content/docs/deployment/nginx.md) и конфиг роли bitrix-env перед
+  сервером, `nginx -t`.
   Тег:
   стабильной ветки проверке не мешает; переопределяется `BSPUSH_NGINX_IMAGE`. Какую версию nginx
   ставит bitrix-env (его собственный пакет `bx-nginx`), исследование оригинала не зафиксировало;
   конфиг роли на том же образе гоняет и стенд приёмки (`make test/acceptance`).
-- **`redis:7-alpine`** — образ Redis в [Compose](../deployment/docker.md). `test/compose/run.sh`
+- **`redis:7-alpine`** — образ Redis в [Compose](../../site/content/docs/deployment/docker.md).
+  `test/compose/run.sh`
   поднимает его из файла документа. Тег — пример для читателя, а
   не закреплённый артефакт поставки.
 - **Docker Compose ≥ 2.23.1** (`make test/compose`) и **`curl`, `openssl`** на машине,
-  гоняющей стенды: подпись канала и запросы клиентов в сценариях `test/nginx`, `test/compose`
-  и `test/quickstart`. Для [стенда HA](../deployment/compose-ha.md) также нужны Docker Engine
+  гоняющей стенды: подпись канала и запросы клиентов в сценариях `test/nginx` и `test/compose`.
+  Для [стенда HA](../../site/content/docs/deployment/compose-ha.md) также нужны Docker Engine
   ≥ 28.0.0 со стандартной изоляцией bridge и свободные порты `18080`, `18082`, `19010`, `19091`,
   `19092` на `127.0.0.1`.
 - **`moby/buildkit:v0.33.1`** по digest — образ builder'а `docker-container`, который заводит

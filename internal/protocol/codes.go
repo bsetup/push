@@ -11,17 +11,17 @@ import (
 
 // Code — прикладной код протокола. Одно и то же число видно клиенту тремя
 // разными способами: через таблицу — HTTP-статусом, как есть — кодом закрытия
-// WebSocket, и текстом внутри тела ответа (docs/compatibility/errors.md §5.1).
+// WebSocket, и текстом внутри тела ответа (site/content/docs/compatibility/errors.md §5.1).
 type Code int
 
-// Коды, унаследованные от оригинала (docs/compatibility/errors.md §5.2). Номера 4023,
+// Коды, унаследованные от оригинала (site/content/docs/compatibility/errors.md §5.2). Номера 4023,
 // 4027 и 4028 оригинал не определяет, и собственный код их не занимает
 // (CodeProtocolV5NotSupported).
 //
 // Часть кодов недостижима: 4022, 4024 и 4032–4035 у оригинала обслуживают
 // маршруты /register-client/ и /systemctl/, которых у нас нет
-// (docs/compatibility/routes.md §1.3), а 4015, 4030 и 4031 не возникают (почему —
-// docs/compatibility/errors.md §5.2). Они объявлены, потому что таблица кодов —
+// (site/content/docs/compatibility/routes.md §1.3), а 4015, 4030 и 4031 не возникают (почему —
+// site/content/docs/compatibility/errors.md §5.2). Они объявлены, потому что таблица кодов —
 // справочник контракта целиком, а не список возвращаемого. 4026 у оригинала
 // отвечает на /systemctl/ и в cloudMode, у нас — отказ защиты публикации на
 // /pub/: publish_auth арендатора (ADR-0075) и подпись облачного режима
@@ -60,7 +60,7 @@ const CodeProtocolV5NotSupported Code = 4001
 
 // codeSuccess — единственный код оригинала с успешным HTTP-статусом. Текста
 // и производителя у него нет; он объявлен, потому что таблица getHttpStatus
-// оригинала воспроизводится целиком, с этой веткой (docs/compatibility/errors.md
+// оригинала воспроизводится целиком, с этой веткой (site/content/docs/compatibility/errors.md
 // §5.1).
 const codeSuccess Code = 4000
 

@@ -14,7 +14,7 @@ import (
 // Доверие — свойство маршрута, а не сети (FR-08): /pub/ доверенный, /rest/ и
 // кадры WebSocket — нет. Недоверенному доступны только incomingMessages и
 // channelStats (FR-09); registration и serverStats не доступны никому:
-// обработчиков этих команд нет (docs/compatibility/formats.md §7.3, ADR-0064).
+// обработчиков этих команд нет (site/content/docs/compatibility/formats.md §7.3, ADR-0064).
 func TestCommandsAllowedBySourceTrust(t *testing.T) {
 	tests := []struct {
 		name    string

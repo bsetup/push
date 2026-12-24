@@ -4,7 +4,7 @@
 # переменная BSPUSH_TENANT_DEFAULT_KEY или BSPUSH_TENANT_DEFAULT_KEY_FILE с
 # путём к файлу ключа, например Docker secret /run/secrets/<имя> (ADR-0069).
 # Без них контейнер не стартует (ADR-0006). Больше одного портала —
-# смонтированный каталог tenants.d со своими файлами (docs/deployment/docker.md).
+# смонтированный каталог tenants.d со своими файлами (site/content/docs/deployment/docker.md).
 #
 # Единственному порталу способ защиты публикации не нужен: публикацию
 # защищает сеть — порт pub публикуется на 127.0.0.1 хоста. Если рядом с ним

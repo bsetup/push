@@ -1,10 +1,10 @@
 // Package hub — локальный реестр соединений процесса: кто на каких каналах
 // висит прямо сейчас. Это не порт: драйверов у него нет, он есть всегда и
-// живёт только в памяти (docs/architecture/state.md §3).
+// живёт только в памяти (site/content/docs/architecture/state.md §3).
 //
 // Реестр шардирован по приватному каналу: shardCount шардов, каждый под своим
 // RWMutex. Публичный канал — псевдоним приватного, и карта трансляции живёт
-// здесь же (docs/architecture/delivery.md §7.2, alias.go), как pubChannels оригинала.
+// здесь же (site/content/docs/architecture/delivery.md §7.2, alias.go), как pubChannels оригинала.
 package hub
 
 import (

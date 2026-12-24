@@ -32,7 +32,7 @@ func imageLayout(t *testing.T) fstest.MapFS {
 // подписки и публикации на всех адресах контейнера. Конфигурация пакета с
 // loopback не годится: внутри контейнера это его собственный loopback, и
 // подписка с публикацией снаружи были бы недоступны. Публикацию закрывает
-// публикация порта на 127.0.0.1 хоста (docs/deployment/docker.md, NFR-21).
+// публикация порта на 127.0.0.1 хоста (site/content/docs/deployment/docker.md, NFR-21).
 // Адрес слушателя по индексу через ENV образ не задаёт: переменная
 // действовала бы и на смонтированный конфиг пользователя, и pub в
 // cluster.toml молча переезжал бы с 9000.
@@ -200,7 +200,7 @@ func TestBuildContextExcludesRepositoryLitter(t *testing.T) {
 	require.NoErrorf(t, err, ".dockerignore обязан лежать в корне репозитория — рядом с контекстом сборки")
 
 	ignored := strings.Fields(string(body))
-	for _, pattern := range []string{".git", "bin", "dist", "data", "*.db"} {
+	for _, pattern := range []string{".git", "bin", "dist", "data", "*.db", "site"} {
 		assert.Containsf(t, ignored, pattern, ".dockerignore обязан исключать %s из контекста сборки", pattern)
 	}
 }

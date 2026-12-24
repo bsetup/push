@@ -16,7 +16,7 @@ import (
 // Служебный слушатель процесса: метрики, здоровье и готовность. Адрес у него
 // отдельный: маршруты sub/pub/rest — внешний контракт, который nginx
 // проксирует наружу, а эти три — внутренняя поверхность эксплуатации
-// (docs/deployment/monitoring.md).
+// (site/content/docs/deployment/monitoring.md).
 
 const (
 	pathMetrics = "/metrics"
@@ -33,9 +33,10 @@ const probeTimeout = 2 * time.Second
 const probeOp = "ping"
 
 // observabilityWriteTimeout — предел записи ответа служебного слушателя. Здесь
-// он допустим (docs/architecture/delivery.md §8): дампы pprof и выдача метрик конечны, а
-// зависший сборщик метрик не должен держать соединение вечно. Срок вдвое
-// длиннее профиля CPU по умолчанию (30 секунд у net/http/pprof): профиль
+// он допустим (site/content/docs/architecture/delivery.md §8): дампы pprof и
+// выдача метрик конечны, а зависший сборщик метрик не должен держать
+// соединение вечно. Срок вдвое длиннее профиля CPU по умолчанию (30 секунд у
+// net/http/pprof): профиль
 // длиннее срока записи net/http/pprof отвергает сам.
 const observabilityWriteTimeout = 60 * time.Second
 
@@ -130,7 +131,7 @@ func newObservability(
 
 	// http.ServeMux здесь уместен, в отличие от маршрутов внешнего контракта:
 	// пути служебные, наши собственные, и воспроизводить на них правила
-	// сопоставления оригинала незачем (docs/compatibility/routes.md §1.2).
+	// сопоставления оригинала незачем (site/content/docs/compatibility/routes.md §1.2).
 	mux := http.NewServeMux()
 	mux.Handle(pathMetrics, m.Handler())
 	mux.HandleFunc(pathHealthz, o.healthz)

@@ -17,12 +17,12 @@ import (
 )
 
 // defaultPollTimeout — сколько long-polling ждёт первое сообщение. Значение
-// принадлежит внешнему контракту (FR-13, docs/compatibility/routes.md §1.5) и ключа
+// принадлежит внешнему контракту (FR-13, site/content/docs/compatibility/routes.md §1.5) и ключа
 // конфигурации не имеет: клиент модуля pull рассчитывает на него.
 const defaultPollTimeout = 40 * time.Second
 
 // defaultPingInterval — период ping на WebSocket-соединении, как у оригинала
-// (FR-16, docs/compatibility/websocket.md §8.1, websocket.js:19); своего ключа
+// (FR-16, site/content/docs/compatibility/websocket.md §8.1, websocket.js:19); своего ключа
 // конфигурации у периода нет. Отсутствие pong к следующему ping рвёт
 // соединение, поэтому период задаёт и срок обнаружения мёртвого клиента.
 // Более короткий limits.online_ttl сокращает период до себя: метку присутствия
@@ -233,7 +233,7 @@ var (
 
 // Handler собирает обработчик одного слушателя по его набору маршрутов.
 // Порядок регистрации значим: выигрывает первое совпадение
-// (docs/compatibility/routes.md §1.2).
+// (site/content/docs/compatibility/routes.md §1.2).
 func (s *Server) Handler(routes []string) (http.Handler, error) {
 	rt := &router{
 		refuse: s.refuseTarget, unparsable: s.refuseUnparsable, handshake: s.refuseHandshake,
@@ -252,7 +252,7 @@ func (s *Server) Handler(routes []string) (http.Handler, error) {
 			rt.add(s.paths.SubWS, poll, http.MethodGet, http.MethodOptions)
 		case config.RoutePub:
 			// POST — публикация, GET — статистика присутствия каналов
-			// (docs/compatibility/routes.md §1.4, FR-52). Обработчики разные, поэтому и
+			// (site/content/docs/compatibility/routes.md §1.4, FR-52). Обработчики разные, поэтому и
 			// записи роутера разные: у одного пути два метода с несовпадающим
 			// поведением, а метод входит в ключ роутера наравне с путём.
 			rt.add(s.paths.Pub, s.route(specPub, s.handlePublish), http.MethodPost)

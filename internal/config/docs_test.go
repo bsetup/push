@@ -47,40 +47,38 @@ func keyPaths(t reflect.Type, prefix string) []string {
 	return paths
 }
 
-// Каждый ключ схемы имеет ровно одну карточку в тематических главах
-// справочника. Упоминание ключа в указателе или тексте не заменяет карточку.
+// Каждый ключ схемы имеет ровно одну карточку в справочнике. Упоминание
+// ключа в оглавлении или тексте не заменяет карточку.
 func TestEveryKeyIsDocumentedInConfigurationReference(t *testing.T) {
-	root := filepath.Join("..", "..", "docs", "configuration", "params")
-	cards := make(map[string][]string)
-	for _, file := range []string{"server", "network", "tenants", "backends", "limits", "observability"} {
-		name := filepath.Join(root, file+".md")
-		body, err := os.ReadFile(name)
-		require.NoErrorf(t, err, "глава справочника %s обязана читаться", name)
-		var fence string
-		for line := range strings.SplitSeq(string(body), "\n") {
-			trimmed := strings.TrimSpace(line)
-			if fence != "" {
-				if strings.HasPrefix(trimmed, fence) && strings.Trim(trimmed, fence[:1]) == "" {
-					fence = ""
-				}
-				continue
+	name := filepath.Join("..", "..", "site", "content", "docs", "configuration", "params.md")
+	body, err := os.ReadFile(name)
+	require.NoErrorf(t, err, "справочник %s обязан читаться", name)
+
+	cards := make(map[string]int)
+	var fence string
+	for line := range strings.SplitSeq(string(body), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if fence != "" {
+			if strings.HasPrefix(trimmed, fence) && strings.Trim(trimmed, fence[:1]) == "" {
+				fence = ""
 			}
-			if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-				fence = trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, trimmed[:1]))]
-				continue
-			}
-			heading, ok := strings.CutPrefix(line, "### `")
-			key, closed := strings.CutSuffix(heading, "`")
-			if ok && closed && !strings.ContainsRune(key, '`') {
-				cards[key] = append(cards[key], name)
-			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			fence = trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, trimmed[:1]))]
+			continue
+		}
+		heading, ok := strings.CutPrefix(line, "### `")
+		key, closed := strings.CutSuffix(heading, "`")
+		if ok && closed && !strings.ContainsRune(key, '`') {
+			cards[key]++
 		}
 	}
 
 	paths := keyPaths(reflect.TypeOf(Config{}), "")
 	require.GreaterOrEqualf(t, len(paths), 50, "ключей схемы найдено %d — обход тегов сломался", len(paths))
 	for _, p := range paths {
-		assert.Lenf(t, cards[p], 1, "у ключа %s должна быть ровно одна карточка, найдены в %v", p, cards[p])
+		assert.Equalf(t, 1, cards[p], "у ключа %s должна быть ровно одна карточка, найдено %d", p, cards[p])
 	}
 }
 

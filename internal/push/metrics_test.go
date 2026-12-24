@@ -204,7 +204,7 @@ func TestSuccessfulPublishIsCountedWithItsDeliveries(t *testing.T) {
 
 // Отказ фиксации — отказ, который публикация возвращает вызывающему коду:
 // считается и как потерянная публикация, и как отказ драйвера
-// (docs/architecture/delivery.md §7.1, NFR-13).
+// (site/content/docs/architecture/delivery.md §7.1, NFR-13).
 func TestPublishWithoutMessageIDIsCountedAsFailure(t *testing.T) {
 	spy := &metricsSpy{}
 	store := newFakeStore()
@@ -270,7 +270,7 @@ func TestStoreOperationsAreTimed(t *testing.T) {
 }
 
 // Отказ шины задерживает межинстансную доставку, локальная при этом
-// состоялась (docs/architecture/failures.md §9), — и молчать об отказе нельзя (NFR-13).
+// состоялась (site/content/docs/architecture/failures.md §9), — и молчать об отказе нельзя (NFR-13).
 func TestBusFailureIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	bus := newOutageBus()

@@ -16,7 +16,7 @@ var publishColumns = []string{"publish_auth", "publish_secret"}
 // column» драйвера и искал бы опечатку в запросе, а не в схеме.
 var errTableBeforePublishAuth = errors.New("чтение таблицы арендаторов: таблица арендаторов создана сборкой до " +
 	"1.0.0 — в ней нет колонок publish_auth и publish_secret (ADR-0075): пересоздайте её по схеме " +
-	"docs/configuration/params/tenants.md, раздел «Таблица tenants», и перенесите строки или добавьте обе колонки — " +
+	"site/content/docs/configuration/params.md, раздел «Таблица tenants», и перенесите строки или добавьте обе колонки — " +
 	"ALTER TABLE tenants ADD COLUMN <колонка> TEXT NOT NULL DEFAULT '', у MySQL VARCHAR(255); " +
 	"схему, заведённую до 1.0.0, процесс не дополняет (ADR-0034)")
 

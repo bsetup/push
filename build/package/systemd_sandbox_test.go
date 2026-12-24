@@ -25,7 +25,7 @@ var unitSandbox = map[string]string{
 	"ProtectHome":    "yes",
 	"PrivateTmp":     "yes",
 	"PrivateDevices": "yes",
-	"UMask":          "0027", // база и журналы — 0640 (docs/deployment/debian.md)
+	"UMask":          "0027", // база и журналы — 0640 (site/content/docs/deployment/debian.md)
 	// Ядро и чужие процессы не видны и не трогаются. ProcSubset=pid не задан:
 	// коллектор процесса Prometheus читает /proc/stat (время загрузки для
 	// process_start_time_seconds), и /metrics отвечал бы 500.
@@ -98,7 +98,7 @@ func TestUnitHasNoKeyWithoutATest(t *testing.T) {
 }
 
 // privilegedPortsDropIn — первая строка блока дроп-ина CAP_NET_BIND_SERVICE в
-// docs/deployment/systemd.md: по ней блок находят этот тест и
+// site/content/docs/deployment/systemd.md: по ней блок находят этот тест и
 // test/acceptance/deb-lifecycle.sh, который его исполняет.
 const privilegedPortsDropIn = "# /etc/systemd/system/bsetup-pushd.service.d/privileged-ports.conf"
 
@@ -110,7 +110,7 @@ const privilegedPortsDropIn = "# /etc/systemd/system/bsetup-pushd.service.d/priv
 func TestPrivilegedPortsDropInGrantsOnlyBindService(t *testing.T) {
 	const name = "deployment/systemd.md"
 	var block string
-	for _, b := range fencedBlocks(readDoc(t, name)) {
+	for _, b := range fencedBlocks(readPublicDoc(t, name)) {
 		if strings.HasPrefix(b, privilegedPortsDropIn+"\n") {
 			block = b
 		}

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# make test/compose-ha — проверка файлов из docs/deployment/compose-ha.md.
+# make test/compose-ha — проверка файлов из site/content/docs/deployment/compose-ha.md.
 set +x
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 source "$root/test/compose/blocks.sh"
-doc="$root/docs/deployment/compose-ha.md"
+doc="$root/site/content/docs/deployment/compose-ha.md"
 
 fail() { printf 'compose-ha: ОТКАЗ: %s\n' "$*" >&2; exit 1; }
 

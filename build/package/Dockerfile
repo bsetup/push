@@ -39,7 +39,7 @@ LABEL org.opencontainers.image.title="bsetup-pushd" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.created="${CREATED}" \
       org.opencontainers.image.source="https://github.com/bsetup/push" \
-      org.opencontainers.image.documentation="https://github.com/bsetup/push/blob/main/docs/deployment/README.md" \
+      org.opencontainers.image.documentation="https://github.com/bsetup/push/blob/main/site/content/docs/deployment/README.md" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.base.name="gcr.io/distroless/static-debian13:nonroot"
 
@@ -47,7 +47,7 @@ COPY --from=build /out/bsetup-pushd /usr/bin/bsetup-pushd
 COPY build/package/config/docker.toml /etc/bsetup-pushd/config.toml
 # Раскладка пакета: пустой conf.d и арендатор default без ключа в tenants.d —
 # ключ задаёт переменная BSPUSH_TENANT_DEFAULT_KEY или …_KEY_FILE
-# (docs/deployment/docker.md).
+# (site/content/docs/deployment/docker.md).
 COPY --from=build /out/conf.d /etc/bsetup-pushd/conf.d
 COPY build/package/config/docker-default.toml /etc/bsetup-pushd/tenants.d/default.toml
 COPY LICENSE THIRD_PARTY_LICENSES /usr/share/doc/bsetup-pushd/
@@ -61,7 +61,7 @@ COPY --from=build --chown=65532:65532 /out/state /var/lib/bsetup-pushd
 
 # Служебный слушатель в контейнере слушает не loopback: /healthz и /readyz
 # спрашивает оркестратор снаружи, а умолчание observability.address — loopback.
-# Переменная сильнее файла (docs/configuration/params.md, раздел «Переменные
+# Переменная сильнее файла (site/content/docs/configuration/params.md, раздел «Переменные
 # окружения») и не зависит от состава файла, поэтому действует и на
 # смонтированный конфиг; итоговый адрес печатает bsetup-pushd config.
 # Слушатели маршрутов открывает на все адреса контейнера конфигурация образа
@@ -74,7 +74,7 @@ EXPOSE 8080 9010 9090
 # Мягкая остановка — SIGTERM, как у юнита (ADR-0007). Ей нужны
 # shutdown_delay + shutdown_timeout, а три последних шага вправе выйти за этот
 # срок до 250 мс каждый (ADR-0042); поэтому docker stop -t 45
-# (docs/deployment/docker.md).
+# (site/content/docs/deployment/docker.md).
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/usr/bin/bsetup-pushd"]
 CMD ["serve", "-config", "/etc/bsetup-pushd/config.toml"]

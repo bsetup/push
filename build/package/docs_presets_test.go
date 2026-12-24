@@ -8,10 +8,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// readDoc — документ из docs/ целиком.
+const publicDocsRoot = "../../site/content/docs"
+
+// readDoc — документ по пути относительно каталога пакета.
 func readDoc(t *testing.T, name string) string {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join("..", "..", "docs", name))
-	require.NoErrorf(t, err, "документ docs/%s обязан существовать", name)
+	body, err := os.ReadFile(name)
+	require.NoErrorf(t, err, "документ %s обязан существовать", name)
 	return string(body)
+}
+
+func readPublicDoc(t *testing.T, name string) string {
+	t.Helper()
+	return readDoc(t, filepath.Join(publicDocsRoot, name))
 }

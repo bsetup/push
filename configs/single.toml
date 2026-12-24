@@ -5,13 +5,13 @@
 # для истории не нужна, пока инстанс один; замените store.driver на "mysql"
 # или "postgres" с сетевым dsn, если история должна пережить потерю диска
 # процесса. При переходе к cluster драйверы bus и presence не меняются:
-# меняется только store и добавляются узлы. См. docs/architecture/state.md §3.1.
+# меняется только store и добавляются узлы. См. site/content/docs/architecture/state.md §3.1.
 #
 # Запуск: bsetup-pushd serve -config single.toml
 # У пакета основной файл не правят: ключи этого пресета, которые нужно
 # поменять, пишут фрагментом в /etc/bsetup-pushd/conf.d/, порталы — файлами в
-# tenants.d/ (docs/deployment/debian.md). Проверка без запуска на машине с
-# пакетом — с окружением и пользователем юнита (docs/deployment/cli.md):
+# tenants.d/ (site/content/docs/deployment/debian.md). Проверка без запуска на машине с
+# пакетом — с окружением и пользователем юнита (site/content/docs/deployment/cli.md):
 # systemd-run --pipe --wait --quiet --collect -p User=bsetup-pushd \
 #   -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 
@@ -69,7 +69,7 @@ dsn = "/var/lib/bsetup-pushd/store.db"
 # Шина — поток "bspush:{bus}" в базе из адреса: номер базы разделяет её, как
 # и прочие ключи. Префикс в конфигурации не задаётся: установки на одном
 # сервере Redis ставят на разные номера баз или разные серверы
-# (docs/configuration/params/backends.md). Поток хранит записи bus.retention, 5 минут по
+# (site/content/docs/configuration/params.md). Поток хранит записи bus.retention, 5 минут по
 # умолчанию: пропущенное за разрыв, который вместе с обнаружением и последней
 # паузой переподключения короче срока, процесс дочитывает, не закрывая
 # соединений. Пауза растёт до 30s, и разрыв, дошедший до её потолка,

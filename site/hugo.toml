@@ -1,0 +1,289 @@
+title = 'bsetup-push'
+theme = 'hugo-book'
+defaultContentLanguage = 'ru'
+baseURL = 'http://127.0.0.1:4173/'
+enableGitInfo = true
+disableKinds = ['taxonomy', 'term', 'rss']
+
+[languages.ru]
+label = 'Русский'
+locale = 'ru-RU'
+
+[params]
+BookSection = 'docs'
+BookTheme = 'auto'
+BookSearch = true
+BookToC = true
+BookBreadcrumbs = true
+BookComments = false
+BookServiceWorker = false
+BookLastChangeLink = 'https://github.com/bsetup/push/commit/{{ .GitInfo.Hash }}'
+BookDateFormat = '2 January 2006'
+BookEditLink = 'https://github.com/bsetup/push/edit/main/site{{ .Path }}'
+
+[markup.tableOfContents]
+startLevel = 2
+endLevel = 3
+
+[markup.goldmark.parser]
+autoIDType = 'github'
+
+[markup.goldmark.renderer]
+unsafe = false
+
+[security.exec]
+osEnv = ['(?i)^((HTTPS?|NO)_PROXY|PATH(EXT)?|APPDATA|TE?MP|TERM|GO\w+|(XDG_CONFIG_)?HOME|USERPROFILE|SSH_AUTH_SOCK|DISPLAY|LANG|SYSTEMDRIVE|PROGRAMDATA)$', '^GIT_(DIR|COMMON_DIR|WORK_TREE)$']
+
+# Keep the physical Markdown names for Git and mount the section pages under Hugo's names.
+[[module.mounts]]
+source = 'content/docs'
+target = 'content/docs'
+files = ['! index.md', '! {architecture,compatibility,configuration,deployment,differences}/README.md', '*.md', '**/*.md']
+
+[[module.mounts]]
+source = 'content/docs/index.md'
+target = 'content/_index.md'
+
+[[module.mounts]]
+source = 'content/docs/deployment/README.md'
+target = 'content/docs/deployment/_index.md'
+
+[[module.mounts]]
+source = 'content/docs/configuration/README.md'
+target = 'content/docs/configuration/_index.md'
+
+[[module.mounts]]
+source = 'content/docs/differences/README.md'
+target = 'content/docs/differences/_index.md'
+
+[[module.mounts]]
+source = 'content/docs/compatibility/README.md'
+target = 'content/docs/compatibility/_index.md'
+
+[[module.mounts]]
+source = 'content/docs/architecture/README.md'
+target = 'content/docs/architecture/_index.md'
+
+[[cascade]]
+title = 'Установка и эксплуатация'
+weight = 10
+[cascade.target]
+path = '/docs/deployment'
+kind = 'section'
+
+[[cascade]]
+title = 'Отличия от bx-push-server'
+weight = 20
+[cascade.target]
+path = '/docs/differences'
+kind = 'section'
+
+[[cascade]]
+title = 'Конфигурация'
+weight = 30
+[cascade.target]
+path = '/docs/configuration'
+kind = 'section'
+
+[[cascade]]
+title = 'Протокол'
+weight = 40
+[cascade.target]
+path = '/docs/compatibility'
+kind = 'section'
+
+[[cascade]]
+title = 'Архитектура'
+weight = 50
+[cascade.target]
+path = '/docs/architecture'
+kind = 'section'
+
+[[menus.home]]
+name = 'Установка'
+pageRef = '/docs/deployment'
+weight = 10
+
+[[menus.home]]
+name = 'Переход'
+pageRef = '/docs/deployment/migration'
+weight = 20
+
+[[menus.home]]
+name = 'Диагностика'
+pageRef = '/docs/deployment/troubleshooting'
+weight = 30
+
+[[menus.home]]
+name = 'Конфигурация'
+pageRef = '/docs/configuration'
+weight = 40
+
+[[menus.home]]
+name = 'GitHub'
+url = 'https://github.com/bsetup/push'
+weight = 50
+
+[[menus.before]]
+identifier = 'deployment'
+name = 'Установка и эксплуатация'
+pageRef = '/docs/deployment'
+weight = 10
+
+[[menus.before]]
+identifier = 'deployment-install'
+name = 'Установка и переход'
+parent = 'deployment'
+weight = 10
+params = { bookCollapseSection = true }
+
+[[menus.before]]
+name = 'Чистая установка на Debian'
+pageRef = '/docs/deployment/debian'
+parent = 'deployment-install'
+weight = 10
+
+[[menus.before]]
+name = 'Переход с bx-push-server'
+pageRef = '/docs/deployment/migration'
+parent = 'deployment-install'
+weight = 20
+
+[[menus.before]]
+name = 'Docker и Compose'
+pageRef = '/docs/deployment/docker'
+parent = 'deployment-install'
+weight = 30
+
+[[menus.before]]
+name = 'Файлы выпуска и контрольные суммы'
+pageRef = '/docs/deployment/release'
+parent = 'deployment-install'
+weight = 40
+
+[[menus.before]]
+identifier = 'deployment-connect'
+name = 'Подключение портала'
+parent = 'deployment'
+weight = 20
+params = { bookCollapseSection = true }
+
+[[menus.before]]
+name = 'Один портал и проверка доставки'
+pageRef = '/docs/deployment/portal'
+parent = 'deployment-connect'
+weight = 10
+
+[[menus.before]]
+name = 'Проксирование через nginx'
+pageRef = '/docs/deployment/nginx'
+parent = 'deployment-connect'
+weight = 20
+
+[[menus.before]]
+name = 'Прямой TLS без nginx'
+pageRef = '/docs/deployment/direct-tls'
+parent = 'deployment-connect'
+weight = 30
+
+[[menus.before]]
+name = 'Облачный режим pull'
+pageRef = '/docs/deployment/cloud-mode'
+parent = 'deployment-connect'
+weight = 40
+
+[[menus.before]]
+name = 'Несколько изолированных порталов'
+pageRef = '/docs/deployment/multitenancy'
+parent = 'deployment-connect'
+weight = 50
+
+[[menus.before]]
+identifier = 'deployment-topology'
+name = 'Топология и хранилища'
+parent = 'deployment'
+weight = 30
+params = { bookCollapseSection = true }
+
+[[menus.before]]
+name = 'Один процесс: SQLite или PostgreSQL и Redis'
+pageRef = '/docs/deployment/single'
+parent = 'deployment-topology'
+weight = 10
+
+[[menus.before]]
+name = 'Кластер за балансировщиком'
+pageRef = '/docs/deployment/cluster'
+parent = 'deployment-topology'
+weight = 20
+
+[[menus.before]]
+name = 'Демонстрация отказоустойчивости в Compose'
+pageRef = '/docs/deployment/compose-ha'
+parent = 'deployment-topology'
+weight = 30
+
+[[menus.before]]
+name = 'PostgreSQL и MySQL'
+pageRef = '/docs/deployment/sql'
+parent = 'deployment-topology'
+weight = 40
+
+[[menus.before]]
+name = 'Redis'
+pageRef = '/docs/deployment/redis'
+parent = 'deployment-topology'
+weight = 50
+
+[[menus.before]]
+name = 'Нагрузка и память'
+pageRef = '/docs/deployment/capacity'
+parent = 'deployment-topology'
+weight = 60
+
+[[menus.before]]
+identifier = 'deployment-operate'
+name = 'После запуска'
+parent = 'deployment'
+weight = 40
+params = { bookCollapseSection = true }
+
+[[menus.before]]
+name = 'Диагностика по симптомам'
+pageRef = '/docs/deployment/troubleshooting'
+parent = 'deployment-operate'
+weight = 10
+
+[[menus.before]]
+name = 'Проверка конфигурации и CLI'
+pageRef = '/docs/deployment/cli'
+parent = 'deployment-operate'
+weight = 20
+
+[[menus.before]]
+name = 'Метрики и журналы'
+pageRef = '/docs/deployment/monitoring'
+parent = 'deployment-operate'
+weight = 30
+
+[[menus.before]]
+name = 'Управление службой systemd'
+pageRef = '/docs/deployment/systemd'
+parent = 'deployment-operate'
+weight = 40
+
+[[menus.before]]
+name = 'Обновление, резервное копирование и откат'
+pageRef = '/docs/deployment/upgrade'
+parent = 'deployment-operate'
+weight = 50
+
+[[menus.before]]
+name = 'Известные ограничения'
+pageRef = '/docs/deployment/limitations'
+parent = 'deployment-operate'
+weight = 60
+
+[[menus.after]]
+name = 'GitHub'
+url = 'https://github.com/bsetup/push'

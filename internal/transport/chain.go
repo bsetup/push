@@ -13,7 +13,7 @@ import (
 
 // Query-параметры, которые разбирает транспорт. Остальные (`hostname`,
 // `testKey`, `tag`, `time`, `revision`) принимаются и игнорируются, как и у
-// оригинала (docs/compatibility/requests.md §2.1).
+// оригинала (site/content/docs/compatibility/requests.md §2.1).
 const (
 	paramChannelID  = "CHANNEL_ID"
 	paramClientID   = "clientId"
@@ -27,7 +27,7 @@ const (
 // binaryMode сообщает, что запрос идёт в режиме protobuf. Сравнение строгое:
 // «True», «1» и любое другое значение равносильны отсутствию параметра. Режим
 // определяет только query: Content-Type PHP не выставляет (FR-21,
-// docs/compatibility/routes.md §1.4, docs/compatibility/requests.md §2.1).
+// site/content/docs/compatibility/routes.md §1.4, site/content/docs/compatibility/requests.md §2.1).
 func binaryMode(q url.Values) bool {
 	return q.Get(paramBinaryMode) == "true"
 }
@@ -41,7 +41,7 @@ type spec struct {
 	limited bool
 
 	// exposeCursor — ответы маршрута несут Access-Control-Expose-Headers:
-	// Last-Message-Id (docs/compatibility/requests.md §2.3). Только у long-polling:
+	// Last-Message-Id (site/content/docs/compatibility/requests.md §2.3). Только у long-polling:
 	// ответ на апгрейд WebSocket его не несёт ни отказом, ни 101.
 	exposeCursor bool
 }
@@ -93,12 +93,12 @@ type handlerFunc func(w http.ResponseWriter, rq *request) error
 //  2. CORS-preflight — безусловен: провалившийся preflight закрывает браузеру и
 //     сам запрос, поэтому он отвечает раньше любых проверок (FR-19). OPTIONS
 //     сюда доходит только на маршруте sub: у остальных его нет в ключе
-//     роутера, и он получает 404 (docs/compatibility/routes.md §1.1);
+//     роутера, и он получает 404 (site/content/docs/compatibility/routes.md §1.1);
 //  3. арендатор — определяется рано, потому что от него зависит порог
 //     max_payload (FR-44); сам отказ определения откладывается, так как 413
 //     и 4001 транспортные и обязаны отвечать раньше прикладных кодов
 //     арендатора;
-//  4. размер тела — 413 до входа в разбор (FR-20, docs/compatibility/errors.md §5.1);
+//  4. размер тела — 413 до входа в разбор (FR-20, site/content/docs/compatibility/errors.md §5.1);
 //  5. признаки протокола v5 — до передачи в ядро (FR-48, ADR-0011);
 //  6. отложенный отказ определения арендатора — 4025/4036 (FR-45);
 //  7. право публиковать доверенного маршрута — 4026 (FR-59, ADR-0075,
@@ -119,7 +119,7 @@ func (s *Server) route(sp spec, h handlerFunc) http.Handler {
 		}
 		if sp.exposeCursor {
 			// Заголовок есть у всех ответов маршрута, кроме preflight, и у
-			// отказов обвязки тоже (docs/compatibility/requests.md §2.3). Ставится он до
+			// отказов обвязки тоже (site/content/docs/compatibility/requests.md §2.3). Ставится он до
 			// проверок: writeCode о маршруте не знает.
 			w.Header().Set(headerExposeHeaders, headerLastMessageID)
 		}
@@ -192,7 +192,7 @@ func (s *Server) checkPayload(w http.ResponseWriter, rq *request) bool {
 	if r.ContentLength > limit {
 		// Соединение закрывается: хвост тела сверх limit+1 байт мы не читаем, а
 		// оставшись в сокете, он сбил бы разбор следующего запроса на том же
-		// keep-alive (docs/compatibility/errors.md §5.1).
+		// keep-alive (site/content/docs/compatibility/errors.md §5.1).
 		w.Header().Set(headerConnection, "close")
 		s.drain(w, r, limit+1)
 		s.bodyRefused(rq, InputBodyTooLarge, msgBodyTooLarge,
@@ -205,14 +205,14 @@ func (s *Server) checkPayload(w http.ResponseWriter, rq *request) bool {
 }
 
 // diagnostic отвечает, предъявил ли запрос диагностический ключ: подписан ли им
-// CHANNEL_ID (FR-53, docs/configuration/params/network.md). Единственный эффект пометки —
+// CHANNEL_ID (FR-53, site/content/docs/configuration/params.md). Единственный эффект пометки —
 // подавление записи в журнал об отказе по размеру тела, поэтому её
 // спрашивают только на этом пути: проверки доступности не должны засорять
 // журнал, а сам отказ остаётся отказом.
 //
 // Оригинал сверял query-параметр testKey с debug.testConnectionKey
 // (routing.js:313-316); у нас пометку даёт подпись CHANNEL_ID, а параметр
-// testKey принимается и игнорируется (docs/compatibility/requests.md §2.1, ADR-0028).
+// testKey принимается и игнорируется (site/content/docs/compatibility/requests.md §2.1, ADR-0028).
 func diagnostic(rq *request) bool {
 	if rq.tenant == nil {
 		return false

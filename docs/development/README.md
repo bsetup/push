@@ -8,8 +8,16 @@
 - [Тесты и векторы](testing.md), [CI и локальный повтор](ci.md), [выпуск](release.md)
 - [Проектный чек-лист Go-скиллов](../go-skills.md) — внутренняя памятка для правок Go
 
-Перед изменением поведения сверьтесь с [архитектурой](../architecture/README.md),
-[контрактом Bitrix](../compatibility/README.md) и [проверками требований](../traceability.md).
+Где искать сведения о сервере:
+
+- [Развёртывание](../../site/content/docs/deployment/README.md) — эксплуатационные процедуры.
+- [Конфигурация](../../site/content/docs/configuration/README.md) — поддерживаемые настройки
+  и значения по умолчанию.
+- [Совместимость](../../site/content/docs/compatibility/README.md) — поведение на проводе.
+- [Архитектура](../../site/content/docs/architecture/README.md) — как устроен действующий сервер.
+- [ADR](../adr/README.md) — история решений и поправок к ним.
+- [Требования](../requirements/README.md) и [трассируемость](../requirements/traceability.md) —
+  что проверяется и чем.
 
 ## 1. Требования к окружению
 
@@ -133,6 +141,27 @@ ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 `.DEFAULT_GOAL := help` — голый `make` печатает список целей (парсит собственные `## `-комментарии
 Makefile через `awk`).
 
+### Сайт документации
+
+Для сайта нужны `make`, Docker с BuildKit и checkout Git с полной историей для точных дат.
+Hugo, Node.js и Go на машине не нужны. При первой сборке образа нужна сеть.
+
+- `make docs/dev` запускает сервер с обновлением при изменениях на `http://127.0.0.1:1313/`.
+- `make docs/build` собирает сайт в `dist/site/`; `make docs/preview` показывает результат на
+  `http://127.0.0.1:4173/`. Оба сервера останавливаются через Ctrl-C.
+- `DOCS_BASE_URL` задаёт канонический адрес сборки. Например, для GitHub Pages:
+
+  ```sh
+  make docs/build DOCS_BASE_URL=https://bsetup.github.io/push/
+  ```
+
+  На Pages загружают содержимое `dist/site/`, а не `site/`. Публикация не выполняется автоматически.
+
+Ссылка на коммит ведёт в официальный репозиторий: не отправленный туда коммит доступен только
+локально. У нового незакоммиченного файла даты и ссылки на коммит нет.
+
+### Справочник целей
+
 | Цель | Действие |
 |---|---|
 | `make help` | список целей с описаниями |
@@ -143,13 +172,12 @@ Makefile через `awk`).
 | `make test/cover` | `go test -race -coverprofile=cover.out ./...`, затем `go tool cover -html=cover.out` — без `-count=1`, то есть в отличие от `make test` покрытие может браться из кеша тестов |
 | `make test/backends` | `go test -race -count=1 -tags backends ./...` — драйверы и их проводка против живых redis/mysql/postgres, нужны DSN в окружении ([§5](testing.md#5-правила-тестов)); пакеты идут параллельно, как и в `make test` |
 | `make test/load` | два запуска `go test -count=1 -tags load -timeout 30m -v ./internal/transport/`: `TestWebSocketHoldsManyConnections` — нагрузочный сценарий WebSocket (NFR-23, куча, стеки и RSS на соединение), и отдельным процессом `TestSlowClientsKeepMemoryBounded` — тысяча медленных клиентов на `pipe` против предела `N × max_buffer_bytes × 1,2 + 64 МиБ` (NFR-26, ADR-0043), [§5](testing.md#5-правила-тестов) |
-| `make test/quickstart` | `bash test/quickstart/run.sh` — [быстрый старт](../deployment/quickstart.md) в двух оболочках с передачей пути к файлу окружения: запуск до `/healthz`, проверка `config`, доставки и `inspect`; нужны свободные порты 8080, 9010, 9090 (job `audit`, [§11](ci.md#11-ci-и-его-повтор-на-этой-машине)) |
-| `make test/compose` | [Два одиночных Compose](../deployment/docker.md): `config`, сборка, готовность, живая доставка и докачка; затем `make test/compose-ha` (нужен Docker), [§11](ci.md#11-ci-и-его-повтор-на-этой-машине) |
-| `make test/compose-ha` | [Кластер Compose](../deployment/compose-ha.md): межузловая доставка, остановка издателя и переключение Redis Sentinel (нужен Docker) |
+| `make test/compose` | [Два одиночных Compose](../../site/content/docs/deployment/docker.md): `config`, сборка, готовность, живая доставка и докачка; затем `make test/compose-ha` (нужен Docker), [§11](ci.md#11-ci-и-его-повтор-на-этой-машине) |
+| `make test/compose-ha` | [Кластер Compose](../../site/content/docs/deployment/compose-ha.md): межузловая доставка, остановка издателя и переключение Redis Sentinel (нужен Docker) |
 | `make test/redis-cluster` | `bash test/redis-cluster/run.sh` — драйвер `redis` на одноузловом Redis Cluster ([ADR-0082](../adr/0082-redis-cluster.md)): контейнер `redis-server --cluster-enabled yes` со всеми слотами на одном узле (образ — из `test/redis-ha/compose.yaml`), узел объявляет `127.0.0.1` и проброшенный порт, и тесты драйвера `-run RedisCluster` с тегом `backends` и `-race` на этой машине; один узел ловит `CROSSSLOT` так же, как кластер из многих; контейнер снимается с томом при любом исходе; нужен Docker, [§5](testing.md#5-правила-тестов) и [§11](ci.md#11-ci-и-его-повтор-на-этой-машине) |
 | `make test/redis-ha` | `bash test/redis-ha/run.sh` — драйвер `redis` на Redis Sentinel ([ADR-0081](../adr/0081-redis-sentinel.md)) и Redis Cluster ([ADR-0082](../adr/0082-redis-cluster.md)): стенд compose `test/redis-ha/compose.yaml` — мастер, реплика, три Sentinel, шесть узлов кластера (три мастера с репликами, кластер собирает `run.sh`) — и тесты драйвера с тегом `backends`, собранные под Linux, в контейнере сети стенда: контрактные наборы и переключение мастера `SENTINEL FAILOVER` и `CLUSTER FAILOVER`, `BSPUSH_REDIS_HA_FAILOVERS` раз подряд (умолчание 3); нужен Docker, [§5](testing.md#5-правила-тестов) и [§11](ci.md#11-ci-и-его-повтор-на-этой-машине) |
 | `make test/sql-ha` | `bash test/sql-ha/run.sh` — PostgreSQL 16 primary/standby ([ADR-0083](../adr/0083-postgresql-ha.md)): стенд `test/sql-ha/compose.yaml` — потоковая репликация и синхронное подтверждение на образе `postgres:16` из [реестра образов](../dependencies/tools.md#51-инструменты-выпуска); `test/sql-ha.TestPostgresHAFailover` на хосте с `-race` проверяет выбор writer обеими формами многоадресного DSN, молчащий первый адрес, фенсинг primary, promotion standby и восстановление прежних пулов и живого процесса без пересоздания; нужен Docker Compose |
-| `make test/nginx` | `bash test/nginx/run.sh` — [nginx](../deployment/nginx.md) и конфиг роли bitrix-env перед сервером в контейнере: `nginx -t`, граница доверия, клиенты (нужен Docker), [§11](ci.md#11-ci-и-его-повтор-на-этой-машине) |
+| `make test/nginx` | `bash test/nginx/run.sh` — [nginx](../../site/content/docs/deployment/nginx.md) и конфиг роли bitrix-env перед сервером в контейнере: `nginx -t`, граница доверия, клиенты (нужен Docker), [§11](ci.md#11-ci-и-его-повтор-на-этой-машине) |
 | `make bench/buslag` | `bash test/bench/buslag.sh` — задержка межинстансной шины в контейнерах одной сети: два инстанса `cluster` (бинарь рабочего дерева или `BSPUSH_BENCH_BINARY`) на общем Redis 7 и харнесс `test/stress/buslag`; каждый прогон — на свежих процессах и пустом Redis; `BSPUSH_BUSLAG_RUNS` — прогоны вида «издатели`x`сообщения»; контейнеры, их тома и сеть удаляет сама цель (нужен Docker) |
 | `make bench/linux` | `bash test/bench/linux.sh` — Linux-замеры в контейнерах одной сети: сервер (бинарь рабочего дерева или `BSPUSH_BENCH_BINARY`) и нагрузка `test/bench/conns` — 10 000 простаивающих WebSocket и long-polling (RSS, куча, стеки по метрикам самого сервера), рассылка 10 000 подписчикам одного канала, 1000 медленных клиентов, волна 10 000 переподключений с докачкой (читающих и молчащих), доставка `test/bench/publish -c 50` на sqlite и redis (медиана пяти) и `make test/load`; `BSPUSH_BENCH_SCALE` — ряд линейности WebSocket (нужен Docker) |
 | `make vet` | `go vet ./...` |
@@ -157,7 +185,7 @@ Makefile через `awk`).
 | `make tidy` | `go mod tidy -v` |
 | `make filesize` | `go run ./scripts/filesize` — проверка NFR-03 ([§4](style.md#4-правила-кода)): файл рабочего кода не длиннее 300 строк |
 | `make docwidth` | `go run ./scripts/docwidth` — новые строки Markdown не длиннее 100 знаков: строки, добавленные или переписанные от точки ответвления от `main` (`git merge-base`, иначе `origin/main`, иначе только незакоммиченные — с записью об этом; база — `DOCWIDTH_BASE`), вместе с новыми файлами; таблицы, блоки кода, заголовки и строки без пробела (длинная ссылка, путь) не проверяются. Старые длинные строки отказа не дают. В CI с неглубоким клоном (`fetch-depth` по умолчанию) ни `main`, ни точки ответвления нет, и проверка сводится к незакоммиченным строкам, то есть ни к чему: ширину проверяет `make audit` автора до коммита |
-| `make trace` | `go run ./scripts/trace` — у каждого [FR](../requirements/functional.md) и [NFR](../requirements/nonfunctional.md) есть строка в [матрице трассируемости](../traceability.md), у строки — тест или иная проверка; каждый названный тест существует по `go test -tags backends,load -list` |
+| `make trace` | `go run ./scripts/trace` — у каждого [FR](../requirements/functional.md) и [NFR](../requirements/nonfunctional.md) есть строка в [матрице трассируемости](../requirements/traceability.md), у строки — тест или иная проверка; каждый названный тест существует по `go test -tags backends,load -list` |
 | `make links` | `go run ./scripts/links` — ссылки документации без сети: у относительной ссылки есть файл или каталог, у ссылки с якорем — заголовок с таким якорем (как его строит GitHub), внешний адрес — URL http(s) на домен из списка в скрипте; блоки кода не проверяются ([§5](testing.md#5-правила-тестов)) |
 | `make audit` | `vet` → `lint` → `test` → `filesize` → `docwidth` → `trace` → `links` → `mutate/check`, затем `go mod tidy -diff`; обязательное условие любого коммита (NFR-01); через `lint` нужен доступ к `golangci-lint.run` (схема конфига — см. строку `make lint`) |
 | `make vuln` | `govulncheck ./...` через `go run` — известные уязвимости в достижимом коде, включая стандартную библиотеку закреплённого тулчейна; нужна сеть (база vuln.go.dev), поэтому в `audit` не входит и идёт ночным прогоном CI; в отличие от неё `make lint` и `make audit` сети нуждаются всегда — `config verify` ходит на `golangci-lint.run` |
@@ -171,7 +199,7 @@ Makefile через `awk`).
 | `make proto` | `buf generate` через `go run` — кодогенерация из `api/proto`, `protoc` в системе не нужен ([§7](layout.md#7-кодогенерация-protobuf)) |
 | `make package/deb` | пакеты `.deb` для Debian 12 и 13, обе архитектуры, в `dist/` из бинарей `build/linux`; версия пакета выводится из `VERSION` ([сборка](release.md#сборка-пакетов)) |
 | `make test/deb` | жизненный цикл пакета под systemd без сети на Debian 12 и 13 (`test/acceptance/deb-lifecycle.sh`): два пакета архитектуры этой машины — кандидат `0.0.1-rc.1` и выпуск `0.0.1` — и пакеты апгрейдов, пересобранные из выпуска в контейнере; установка, портал без ключа, песочница, перечитывание, порталы `basic`, порт `443` с дроп-ином и пара TLS без перезапуска, апгрейды без tty — с вопросом о conffile и без, с отвергнутой конфигурацией, отказом перезапуска, запретом `policy-rc.d` и отключённым юнитом, — удаление, purge, установка поверх оставшейся группы ([поставка](release.md)) |
-| `make test/acceptance` | стенд приёмки выпуска (`test/acceptance/stand/run.sh`): машина bitrix-env без живого портала — пакеты `ACCEPT_OLD` (`0.0.1-rc.1`) и `ACCEPT_NEW` (`0.0.1`) Debian 12 архитектуры этой машины, сервис под systemd по [руководству замены](../deployment/migration.md) — ключ в `tenants.d/default.toml`, копия фрагмента bitrix-env на `WS_HOST` сети стенда, nginx роли push-server с upstream'ами на hostname, векторы `smoke.py` и `binary_mode.py`, обходы, мобильные порты, формы хита PHP, клиенты pull.js под трафиком, под ним — `systemctl reload` без обрывов подписки, мягкая остановка и апгрейд пакета ([поставка](release.md), [§11](ci.md#11-ci-и-его-повтор-на-этой-машине)) |
+| `make test/acceptance` | стенд приёмки выпуска (`test/acceptance/stand/run.sh`): машина bitrix-env без живого портала — пакеты `ACCEPT_OLD` (`0.0.1-rc.1`) и `ACCEPT_NEW` (`0.0.1`) Debian 12 архитектуры этой машины, сервис под systemd по [руководству замены](../../site/content/docs/deployment/migration.md) — ключ в `tenants.d/default.toml`, копия фрагмента bitrix-env на `WS_HOST` сети стенда, nginx роли push-server с upstream'ами на hostname, векторы `smoke.py` и `binary_mode.py`, обходы, мобильные порты, формы хита PHP, клиенты pull.js под трафиком, под ним — `systemctl reload` без обрывов подписки, мягкая остановка и апгрейд пакета ([поставка](release.md), [§11](ci.md#11-ci-и-его-повтор-на-этой-машине)) |
 | `make lint/deb` | `package/deb`, затем `lintian --fail-on error,warning --pedantic` по пакетам текущей `VERSION` во временном контейнере без сети (`test/acceptance/lintian.sh`): замечание сверх подавленных файлом пакета — отказ ([lintian](release.md#lintian-и-скрипты-пакета)) |
 | `make package/docker` | образ `$(IMAGE)` (по умолчанию `bsetup-pushd:local`) платформы этой машины из `build/package/Dockerfile` (`docker buildx build --load`): `VERSION`, `REVISION`, `CREATED` и `SOURCE_DATE_EPOCH` — аргументами сборки, без аттестаций buildx |
 | `make package/oci` | тот же образ под `linux/amd64` и `linux/arm64` одним архивом OCI `dist/bsetup-pushd-<версия>-oci.tar` (`--output type=oci,rewrite-timestamp=true`, имя `$(IMAGE_NAME):<версия>`): кросс-компиляция без эмуляции; архив одного коммита воспроизводим на холодном кеше сборки — `make release` собирает с `DOCKER_BUILD_FLAGS=--no-cache` ([ADR-0047](../adr/0047-release-from-tag.md)) |

@@ -18,7 +18,7 @@ const lintianOverrides = "/usr/share/lintian/overrides/bsetup-pushd"
 var acceptedLintianTags = map[string]string{
 	"statically-linked-binary": "бинарь статический по построению (NFR-27)",
 	"no-manual-page":           "справка — bsetup-pushd -h и docs/",
-	"non-standard-file-perm":   "основной файл открыт только группе сервиса, как каталоги с ключами (docs/deployment/debian.md)",
+	"non-standard-file-perm":   "основной файл открыт только группе сервиса, как каталоги с ключами (site/content/docs/deployment/debian.md)",
 }
 
 func TestLintianOverridesAreJustifiedAndClosed(t *testing.T) {

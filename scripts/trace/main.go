@@ -1,6 +1,6 @@
 // Command trace сверяет трассируемость требований: у каждого FR и NFR из
 // docs/requirements/ ровно одна строка в таблице раздела «Требования и
-// проверки» документа docs/traceability.md, у каждой строки — тест или
+// проверки» документа docs/requirements/traceability.md, у каждой строки — тест или
 // названная проверка, а каждый названный тест существует в названном пакете.
 // Тест в таблице пишется с пакетом, `internal/app.TestX`: так одноимённый тест
 // другого пакета не выдаёт себя за удалённый. Существование спрашивается у
@@ -27,7 +27,7 @@ import (
 const (
 	modulePath      = "bsetup-push"
 	requirementsDir = "docs/requirements/"
-	tracePath       = "docs/traceability.md"
+	tracePath       = requirementsDir + "traceability.md"
 
 	// sectionTitle — раздел документа с таблицей. Раздел кончается следующим
 	// заголовком второго уровня или концом файла: строки других таблиц

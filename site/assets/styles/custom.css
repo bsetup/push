@@ -1,0 +1,19 @@
+.book-layout-landing .book-article {
+  padding-block-start: clamp(1rem, 5vw, 4.5rem);
+}
+.book-layout-landing .book-article > p:has(> .book-btn) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1rem;
+  margin-block-end: 1.5rem;
+}
+.book-layout-landing .book-article > p:has(> .book-btn) > a {
+  flex: 0 1 auto;
+}
+.book-layout-landing .book-article > p:has(+ .book-columns) {
+  margin-block-end: clamp(1.5rem, 5vw, 4rem);
+}
+.book-layout-landing .book-columns h2 {
+  font-size: 1.25rem;
+}

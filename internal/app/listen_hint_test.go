@@ -47,7 +47,7 @@ func TestListenRefusalOnPrivilegedPortSuggestsDropIn(t *testing.T) {
 			}
 			for _, want := range []string{
 				"permission denied", "AmbientCapabilities=CAP_NET_BIND_SERVICE",
-				"CapabilityBoundingSet=CAP_NET_BIND_SERVICE", "docs/deployment/systemd.md",
+				"CapabilityBoundingSet=CAP_NET_BIND_SERVICE", "site/content/docs/deployment/systemd.md",
 			} {
 				assert.Containsf(t, got.Error(), want, "%s: подсказка называет %q: %v", name, want, got)
 			}

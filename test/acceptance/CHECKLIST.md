@@ -28,7 +28,8 @@ vX.Y.Z-rc.N`, там `make package/deb`): стенд и харнессы — и�
    (см. [проверки поставки](../../docs/development/release.md)): `deb` —
    второй портал без `publish_auth` отвергают `reload` и `dpkg -i`, порталы `basic` изолированы
    (`4036`, `4026`, логин против чужого `Host`), `443` без дроп-ина не стартует, с дроп-ином
-   [из главы systemd](../../docs/deployment/systemd.md#порты-ниже-1024) — стартует, пара TLS
+   [из главы systemd](../../site/content/docs/deployment/systemd.md#порты-ниже-1024) — стартует,
+   пара TLS
    меняется `systemctl reload` и хуком certbot из той же главы при прежнем `MainPID`,
    удержанный long-polling по TLS доставляет; `image` — слушатель
    TLS с парой каталогом и `docker kill -s HUP`, `basic` с секретом из файла, облачный процесс с
@@ -48,7 +49,8 @@ vX.Y.Z-rc.N`, там `make package/deb`): стенд и харнессы — и�
 7. **Установка без сети.** Пакет кандидата под systemd в debian:12, сеть стенда внутренняя.
    Ожидается: `dpkg -i` проходит, сервис включён и запущен, портал `default` в
    `tenants.d/default.toml` — со случайным ключом (ADR-0073).
-8. **[Замена в bitrix-env](../../docs/deployment/migration.md).** Ключ — в `tenants.d/default.toml`,
+8. **[Замена в bitrix-env](../../site/content/docs/deployment/migration.md).** Ключ — в
+  `tenants.d/default.toml`,
    копия образца
    `conf.d/bitrix-env.toml` в `conf.d` с `WS_HOST` (адрес машины в сети стенда, не loopback) вместо
    `127.0.0.1` и в доверенных прокси, проверка `config` с окружением и пользователем юнита,
@@ -80,7 +82,8 @@ vX.Y.Z-rc.N`, там `make package/deb`): стенд и харнессы — и�
     `SERVER_RESTART`, после старта — докачка без потерь, публикации вне окна перезапуска не отказаны.
     Окно перезапуска — остановка, подъём до `/readyz` и ещё `fail_timeout` nginx (10 с): пока воркер
     nginx держит отказавший upstream, он отвечает `502`
-    ([переход с bitrix-env](../../docs/deployment/migration.md)). Подписчик long-polling между
+    ([переход с bitrix-env](../../site/content/docs/deployment/migration.md)). Подписчик
+    long-polling между
     опросами `SERVER_RESTART` его не видит: `expiry` 0, в историю не пишется.
 18. **Апгрейд пакета под трафиком.** `dpkg -i` новой версии. Ожидается: пакет `ii`, `try-restart`
     поднял новый бинарь (новый `MainPID`), `version` и последняя запись журнала «процесс запущен» —
@@ -101,7 +104,7 @@ Linux в виртуальной машине Docker Desktop: платформа,
     (ADR-0043).
 23. **Волна переподключений 10 000 WebSocket с докачкой** — пик RSS; кадр докачки в
     `max_buffer_bytes` не учитывается. Ожидается: укладывается — или предел записан в
-    [замерах памяти](../../docs/deployment/capacity.md#память).
+    [замерах памяти](../../site/content/docs/deployment/capacity.md#память).
 24. **Публикация на sqlite и redis** — `test/bench/publish -c 50`, доставлено в секунду.
 
 ## Г. Регрессия доставки
@@ -133,7 +136,7 @@ Linux в виртуальной машине Docker Desktop: платформа,
 30. **lintian и trivy по набору.** `make lint/release`, `make scan/oci` на архиве набора. Ожидается:
     чисто, 0 HIGH/CRITICAL; `make scan/oci/base` — 0 исправленных уязвимостей пакетов базы любой
     степени.
-31. **[Известные ограничения](../../docs/deployment/limitations.md).** Ожидается:
+31. **[Известные ограничения](../../site/content/docs/deployment/limitations.md).** Ожидается:
     раздел описывает выпуск как он есть — ограничение, которое выпуск снял, из раздела ушло, новое
     записано; среди прочего названы кластер на один инстанс публикаций, хранилище — единая точка
     отказа доставки, нет пакетов RPM и подписи артефактов, приёмка без живого bitrix-env,
@@ -147,25 +150,29 @@ Linux в виртуальной машине Docker Desktop: платформа,
 Проверки, которым нужен настоящий портал Битрикс: модуль `pull`, PHP-клиент и браузер. Отметка —
 номер кандидата, версии main и pull портала, итог и свидетельство (журнал сервера, метрики).
 
-33. **[Облачный режим](../../docs/deployment/cloud-mode.md) на живом портале:**
+33. **[Облачный режим](../../site/content/docs/deployment/cloud-mode.md) на живом портале:**
     `shared_server_address = <хост>/<id>`, опции методами модуля. Ожидается: «Проверка системы»
     проходит; звонок (пинги
     участникам) и набор текста в виджете открытых линий доходят через `/<id>/rest/`; подмена подписи
     даёт `4026` в журнале сервера (`reason = wrong_signature`) и рост
     `bsetup_push_publish_auth_refused_total`; опечатка в `<id>` — `warn` «префикс пути не называет ни
     одного арендатора»; портал с ключом DEMO конфигурацией не принимается.
-34. **[Обработчик TLS](../../docs/deployment/direct-tls.md#проверка-сертификата-в-php):**
+34. **[Обработчик TLS][direct-tls-check]:**
     `grep -n OnHttpClientBuildRequest` в
     `main/lib/web/httpclient.php` находит событие; `check-push-tls.php` на самоподписанном хосте
     печатает `OK`. Ожидается: публикация портала на хост push с самоподписанным сертификатом падает на
     проверке, с действительным — проходит; запросы `HttpClient` к другим хостам не меняются.
     Повторяется после каждого обновления main.
-35. **[Изолированные порталы](../../docs/deployment/multitenancy.md)**, два портала с `basic`.
+35. **[Изолированные порталы](../../site/content/docs/deployment/multitenancy.md)**, два портала с
+  `basic`.
     Ожидается: публикация портала B с `?clientId=` портала A и логином B — `4036`; логином B и
     `Host` A — доставка у B и
     пусто у A; без пароля с `Host` A — `4026`; верный пароль — доставка подписчику; непривилегированный
     `bind` порта ниже 1024 при остановленном сервисе — `Permission denied`.
-36. **[Basic через PHP](../../docs/deployment/multitenancy.md#basic-в-php):** `path_to_publish` с
+36. **[Basic через PHP](../../site/content/docs/deployment/multitenancy.md#basic-в-php):**
+  `path_to_publish` с
     `логин:пароль@` в
     форме настроек pull и в `.settings.php`. Ожидается: событие портала доходит до подписчика;
     неверный пароль не ломает портал, а виден только в метрике и записи `warn`.
+
+[direct-tls-check]: ../../site/content/docs/deployment/direct-tls.md#проверка-сертификата-в-php

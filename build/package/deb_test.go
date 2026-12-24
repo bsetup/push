@@ -122,7 +122,7 @@ func TestPackageContainsNothingBesidesTheDeclaredLayout(t *testing.T) {
 	sort.Strings(expected)
 
 	assert.Equalf(t, expected, treeFiles(t, dest),
-		"состав пакета разошёлся с объявленным в docs/deployment/debian.md")
+		"состав пакета разошёлся с объявленным в site/content/docs/deployment/debian.md")
 }
 
 // Под /etc едет только то, что администратор вправе править, и всё такое —

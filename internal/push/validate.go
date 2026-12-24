@@ -13,7 +13,7 @@ import (
 
 // Plan — проверенный батч, готовый к исполнению. Двухфазная форма нужна ради
 // порядка операций: транспорт обязан отдать ACK приёма после проверки батча и
-// до публикации (ADR-0004, docs/compatibility/routes.md §1.4). Можно ли отвечать ACK,
+// до публикации (ADR-0004, site/content/docs/compatibility/routes.md §1.4). Можно ли отвечать ACK,
 // решает состав команд, и это правило ядра, а не транспорта (NFR-12).
 type Plan struct {
 	core *Core
@@ -34,7 +34,7 @@ func (c *Core) Prepare(req PublishRequest) (*Plan, error) {
 		return nil, errors.New("арендатор запроса не определён")
 	}
 	// Публичный канал соединения проверяется раньше пустоты батча: оригинал
-	// отвечает 4012 ещё до разбора тела (docs/compatibility/errors.md §5.2), и на
+	// отвечает 4012 ещё до разбора тела (site/content/docs/compatibility/errors.md §5.2), и на
 	// /rest/ с неразбираемым телом порядок тот же.
 	if req.Trust == Untrusted && req.Sender.IsZero() {
 		return nil, fmt.Errorf("%w: недоверенное соединение обязано иметь публичный канал", ErrPublicChannelRequired)
@@ -152,7 +152,7 @@ func (c *Core) plan(req PublishRequest) ([]command, error) {
 		case *pb.Request_ServerStats:
 			// serverStats недоступен никому, как и registration: отвечать
 			// команде нечем (ADR-0064), а поле в схеме сохранено ради
-			// побайтового соответствия .proto (docs/compatibility/formats.md §7.3).
+			// побайтового соответствия .proto (site/content/docs/compatibility/formats.md §7.3).
 			return nil, fmt.Errorf("%w: команда serverStats не реализована", ErrCommandNotAllowed)
 
 		case *pb.Request_Registration:

@@ -26,7 +26,7 @@ const conffileSource = "config/config.toml"
 var conffileKeys = map[string]string{
 	"include": "фрагменты conf.d — место правок администратора (ADR-0068)",
 	"listener.address": "пара на loopback под nginx этой машины; порты — upstream'ы nginx " +
-		"(docs/deployment/nginx.md), первые порты bitrix-env",
+		"(site/content/docs/deployment/nginx.md), первые порты bitrix-env",
 	"listener.routes":          "sub на 8010, pub и rest на 9010: доверенный pub — отдельно от подписки",
 	"security.trusted_proxies": "nginx этой машины — доверенный прокси: адрес клиента — из его X-Forwarded-For",
 	"tenants.include":          "порталы — файлы tenants.d; default.toml создаёт postinst (ADR-0073)",
@@ -93,8 +93,9 @@ func TestConffileIsStandaloneWithLoopbackPairAndIncludes(t *testing.T) {
 // живут в conf.d и tenants.d), поэтому нетронутый conffile dpkg на апгрейде
 // заменяет молча. Но правивший всё же найдётся: изменённый в пакете conffile,
 // который администратор тоже правил, даёт вопрос dpkg на апгрейде, а без tty
-// отказ установки (docs/deployment/upgrade.md). Поэтому правка любого из файлов
-// требует решения, а её последствие для апгрейда описывают заметки к выпуску.
+// отказ установки (site/content/docs/deployment/upgrade.md). Поэтому правка
+// любого из файлов требует решения, а её последствие для апгрейда описывают
+// заметки к выпуску.
 // Суммы: config.toml в редакции ADR-0074 (--collect в команде проверки),
 // logrotate — ADR-0070; термины в обоих — по docs/development/style.md §4.
 func TestConffilesStayTheSameBetweenVersions(t *testing.T) {
@@ -112,7 +113,7 @@ func TestConffilesStayTheSameBetweenVersions(t *testing.T) {
 }
 
 // Пакет ставит этот conffile и открывает его только группе сервиса, как и
-// каталоги conf.d и tenants.d рядом (docs/deployment/debian.md).
+// каталоги conf.d и tenants.d рядом (site/content/docs/deployment/debian.md).
 func TestPackageInstallsTheMinimalConffile(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 

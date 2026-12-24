@@ -35,7 +35,7 @@ func TestDeploymentDocumentListsEveryPackagedPath(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 
 	const name = "deployment/debian.md"
-	_, section, found := strings.Cut(readDoc(t, name), "\n## Состав пакета\n")
+	_, section, found := strings.Cut(readPublicDoc(t, name), "\n## Состав пакета\n")
 	require.Truef(t, found, "в %s нет раздела «Состав пакета»", name)
 	section, _, _ = strings.Cut(section, "\n## ")
 
@@ -70,7 +70,7 @@ func TestDeploymentDocumentListsEveryPackagedPath(t *testing.T) {
 // тексте.
 func TestDeploymentDocumentRequiresPubClosedFromExternalNetwork(t *testing.T) {
 	const name = "deployment/nginx.md"
-	doc := readDoc(t, name)
+	doc := readPublicDoc(t, name)
 
 	var stated bool
 	for _, line := range strings.Split(doc, "\n") {

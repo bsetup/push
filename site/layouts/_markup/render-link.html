@@ -1,0 +1,41 @@
+{{- $u := urls.Parse .Destination -}}
+{{- $href := $u.String -}}
+{{- $hidden := false -}}
+{{- if and (eq $u.Scheme "https" "http") (eq (lower $u.Hostname) "github.com") -}}
+  {{- $hidden = gt (len (findRE `^/bsetup/push/(blob|tree)/main/docs(/|$)` (path.Clean $u.Path) 1)) 0 -}}
+{{- else if and $u.Path (not $u.IsAbs) (not (strings.HasPrefix .Destination "/")) -}}
+  {{- with .PageInner.File -}}
+    {{- $source := strings.TrimPrefix "/repo/" .Filename -}}
+    {{- $target := path.Join (path.Dir $source) $u.Path -}}
+    {{- $resolved := "" -}}
+    {{- if or (eq $target "docs") (strings.HasPrefix $target "docs/") -}}
+      {{- $hidden = true -}}
+    {{- else if or (eq $target "site/content/docs") (strings.HasPrefix $target "site/content/docs/") -}}
+      {{- $pages := partialCached "source-page-paths.html" $.PageInner.Site $.PageInner.Language.Lang -}}
+      {{- $permalink := index $pages $target -}}
+      {{- if $permalink -}}
+        {{- $resolved = $permalink -}}
+      {{- else if eq (path.Ext $target) ".md" -}}
+        {{- errorf "%s: public Markdown link %q does not resolve to a page" $.Position $.Destination -}}
+      {{- end -}}
+    {{- else -}}
+      {{- $kind := cond (strings.HasSuffix $u.Path "/") "tree" "blob" -}}
+      {{- $escaped := delimit (apply (split $target "/") "urls.PathEscape" ".") "/" -}}
+      {{- $resolved = printf "https://github.com/bsetup/push/%s/main/%s" $kind $escaped -}}
+    {{- end -}}
+    {{- with $resolved -}}
+      {{- $href = . -}}
+      {{- if or $u.RawQuery $u.ForceQuery -}}
+        {{- $href = printf "%s?%s" $href $u.RawQuery -}}
+      {{- end -}}
+      {{- with $u.EscapedFragment -}}
+        {{- $href = printf "%s#%s" $href . -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- if $hidden -}}
+  {{- .Text -}}
+{{- else -}}
+  <a href="{{ $href }}"{{ with .Title }} title="{{ . }}"{{ end }}>{{ .Text }}</a>
+{{- end -}}

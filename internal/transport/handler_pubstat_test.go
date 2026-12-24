@@ -22,7 +22,7 @@ func (h *harness) online(t *testing.T, refs ...channel.Ref) {
 }
 
 // GET /pub/ отдаёт присутствие каналов: только приватные и только онлайн,
-// Content-Type text/plain (FR-52, docs/compatibility/routes.md §1.4). Подпись канала
+// Content-Type text/plain (FR-52, site/content/docs/compatibility/routes.md §1.4). Подпись канала
 // не нужна: маршрут доверенный (§3.5).
 func TestChannelStatsAnswersOnlinePrivateChannels(t *testing.T) {
 	h := newFullHarness(t)
@@ -38,7 +38,7 @@ func TestChannelStatsAnswersOnlinePrivateChannels(t *testing.T) {
 }
 
 // Подпись приватного канала на доверенном /pub/ не проверяется, даже
-// присланная и неверная (docs/compatibility/requests.md §3.5).
+// присланная и неверная (site/content/docs/compatibility/requests.md §3.5).
 func TestChannelStatsIgnoresPrivateSignature(t *testing.T) {
 	h := newFullHarness(t)
 	h.online(t, privateRef(t, chanPrivate))
@@ -107,7 +107,7 @@ func TestChannelStatsOverChannelLimitAnswers4018(t *testing.T) {
 
 // В binaryMode GET /pub/ отвечает кадром ResponseBatch, и офлайн-каналы в нём
 // остаются: отфильтровывает их только текстовый ответ (httprequest.js:35-50,
-// docs/compatibility/formats.md §7.2).
+// site/content/docs/compatibility/formats.md §7.2).
 func TestChannelStatsInBinaryModeAnswersFrameWithOfflineToo(t *testing.T) {
 	h := newFullHarness(t)
 	h.online(t, privateRef(t, chanPrivate))

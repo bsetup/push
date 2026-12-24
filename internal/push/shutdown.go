@@ -11,7 +11,7 @@ import (
 // это обычное прикладное сообщение модуля pull, которое браузерный клиент
 // разбирает тем же кодом, что и любое другое, а команду узнаёт по полю command
 // (pull 26.100, install/js/pull/connector/src/connector.js:335-370;
-// docs/compatibility/websocket.md §10).
+// site/content/docs/compatibility/websocket.md §10).
 //
 // Состав params побайтово с портала не снят: это единственное место внешнего
 // контракта, описанное структурно (ADR-0007). Клиентский обработчик на params

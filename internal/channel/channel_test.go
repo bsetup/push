@@ -9,7 +9,7 @@ import (
 )
 
 // Канал в URL и логах — 32 hex-символа строго в нижнем регистре
-// (docs/compatibility/requests.md §3.1). ParseID и Hex взаимно обратны, а всё прочее
+// (site/content/docs/compatibility/requests.md §3.1). ParseID и Hex взаимно обратны, а всё прочее
 // ParseID отвергает, не нормализуя.
 func TestParseIDRoundTrip(t *testing.T) {
 	const raw = "53579c023fc34a1fe22cb57a74ef5ae7"
@@ -37,7 +37,7 @@ func TestParseIDRejectsMalformed(t *testing.T) {
 }
 
 // В protobuf канал приходит сырыми байтами, а не hex-записью
-// (docs/compatibility/requests.md §4.2): байты ID.Bytes разбираются в тот же ID.
+// (site/content/docs/compatibility/requests.md §4.2): байты ID.Bytes разбираются в тот же ID.
 func TestIDFromBytes(t *testing.T) {
 	id, err := ParseID("53579c023fc34a1fe22cb57a74ef5ae7")
 	require.NoErrorf(t, err, "образец обязан разбираться")

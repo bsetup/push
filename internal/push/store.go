@@ -3,7 +3,7 @@
 // Bus и Presence — в bus.go и presence.go. Драйверы internal/backend/*
 // удовлетворяют им структурно и импортируют этот пакет только ради типов
 // данных (Draft, Envelope, ProcessStats) и sentinel-ошибок (ErrUncertain):
-// логики ядра они не знают (docs/architecture/state.md §3, NFR-08).
+// логики ядра они не знают (site/content/docs/architecture/state.md §3, NFR-08).
 package push
 
 import (

@@ -17,7 +17,7 @@ import (
 
 // mysqlDSN приводит адрес вида mysql://user:pass@host:3306/db к нотации
 // go-sql-driver (user:pass@tcp(host:3306)/db). URL допустим потому, что так
-// строка подключения записана в документации (docs/configuration/dsn.md), а
+// строка подключения записана в документации (site/content/docs/configuration/dsn.md), а
 // сам драйвер понимает только свою нотацию. Схема — в любом регистре (RFC 3986
 // §3.1): MySQL:// go-sql-driver иначе читал бы как имя пользователя «MySQL».
 func mysqlDSN(dsn string) (string, error) {

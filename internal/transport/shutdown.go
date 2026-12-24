@@ -83,5 +83,5 @@ func (s *sessions) wait(ctx context.Context) error {
 // видит: апгрейд перехватывает соединение целиком, и http.Server про него
 // больше не знает. Вернуться из остановки раньше, чем писатель отправил кадр
 // закрытия, значит оборвать связь вместо обещанного 1001
-// (docs/compatibility/websocket.md §10).
+// (site/content/docs/compatibility/websocket.md §10).
 func (s *Server) WaitSessions(ctx context.Context) error { return s.sessions.wait(ctx) }

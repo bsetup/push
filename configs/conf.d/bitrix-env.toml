@@ -1,7 +1,7 @@
 # conf.d/bitrix-env.toml — топология портов bitrix-env поверх конфигурации пакета.
 #
 # Образец фрагмента: скопируйте его в /etc/bsetup-pushd/conf.d/ и перезапустите
-# сервис — systemctl restart bsetup-pushd (docs/deployment/migration.md). Порты — те,
+# сервис — systemctl restart bsetup-pushd (site/content/docs/deployment/migration.md). Порты — те,
 # что слушает push-server-multi с /etc/sysconfig/push-server-multi
 # (BASE_SUB=801, ID_SUB=5, BASE_PUB=901, ID_PUB=1): шесть sub на 8010–8015
 # (upstream nodejs_sub nginx bitrix-env) и два pub+rest на 9010–9011 (upstream

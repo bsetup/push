@@ -31,7 +31,7 @@ type SubscribeRequest struct {
 // Subscription — результат подписки: накопленное по курсору и живое
 // соединение в реестре. Что с ними делать, решает транспорт: long-polling
 // отдаёт накопленное и закрывается, WebSocket отправляет его и продолжает
-// слушать (docs/compatibility/routes.md §1.5). Соединение регистрируется до чтения
+// слушать (site/content/docs/compatibility/routes.md §1.5). Соединение регистрируется до чтения
 // истории (I2, ADR-0039), поэтому живой поток может принести то, что уже есть
 // в докачке: такие копии транспорт отбрасывает по Seen.
 type Subscription struct {
@@ -53,7 +53,7 @@ func (s *Subscription) Seen(m *pb.OutgoingMessage) bool {
 }
 
 // Subscribe подключает соединение к каналам подписки
-// (docs/architecture/delivery.md §7.2).
+// (site/content/docs/architecture/delivery.md §7.2).
 func (c *Core) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscription, error) {
 	if req.Tenant == nil {
 		return nil, errors.New("арендатор запроса не определён")
@@ -167,7 +167,7 @@ func uniqueRefs(refs []channel.Ref) []channel.Ref {
 //
 // Метод существует ради транспорта: ссылки на Store у него нет и быть не должно
 // (NFR-12), а отказ чтения обязан прийти клиенту тем же кодом 4011, что и отказ
-// докачки (docs/compatibility/errors.md §5.2).
+// докачки (site/content/docs/compatibility/errors.md §5.2).
 //
 // Прочитанный mid станет курсором клиента, поэтому LastID, как и докачка
 // (catchUp), дожидается партии, которую конвейер исполняет к концу чтения
@@ -225,7 +225,7 @@ func (c *Core) touchRefs(ctx context.Context, tenantID string, refs []channel.Re
 
 // touchOrLog отмечает присутствие, не проваливая подписку: недоступный Presence
 // делает channelStats неточным, но доставку не затрагивает
-// (docs/architecture/failures.md §9).
+// (site/content/docs/architecture/failures.md §9).
 func (c *Core) touchOrLog(ctx context.Context, tenantID string, refs []channel.Ref) {
 	if err := c.touchRefs(ctx, tenantID, refs); err != nil {
 		// Недоступный Presence отказывает на каждую подписку (logrepeat).

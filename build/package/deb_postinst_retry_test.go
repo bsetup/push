@@ -22,7 +22,7 @@ func TestPostinstFailsVisiblyWhenRestartFails(t *testing.T) {
 
 	require.Errorf(t, r.err, "отказ перезапуска обязан провалить настройку:\n%s", r.out)
 	for _, want := range []string{"не запустилась", "сервис не работает", "journalctl -u bsetup-pushd",
-		"systemctl status bsetup-pushd", "dpkg --configure -a", ".bak", "docs/deployment/upgrade.md"} {
+		"systemctl status bsetup-pushd", "dpkg --configure -a", ".bak", "site/content/docs/deployment/upgrade.md"} {
 		assert.Containsf(t, r.out, want, "сообщение об отказе перезапуска называет %q:\n%s", want, r.out)
 	}
 	assert.DirExistsf(t, m.path(restartPending), "метка перезапуска остаётся: повтор обязан запустить сервис")

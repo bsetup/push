@@ -44,7 +44,7 @@ var (
 
 	// ErrCommandNotAllowed — команда недоступна источнику (4014): FR-09 для
 	// недоверенного, плюс registration и serverStats — они недоступны никому
-	// (docs/compatibility/formats.md §7.3, ADR-0064).
+	// (site/content/docs/compatibility/formats.md §7.3, ADR-0064).
 	ErrCommandNotAllowed = newError(protocol.CodeCommandNotAllowed, "команда недоступна источнику")
 
 	// ErrTooManyMessages — сообщений в батче больше лимита (4016, FR-34).
@@ -79,7 +79,7 @@ var (
 	// ADR-0018). Код тот же 4029 → HTTP 429, что и у max_conn_per_channel:
 	// собственного кода у ограничителя нет, потому что таблица 4001 и
 	// 4010–4036 принадлежит внешнему контракту и новых значений не
-	// приобретает (docs/configuration/params/limits.md, docs/compatibility/errors.md §9.1).
+	// приобретает (site/content/docs/configuration/params.md, site/content/docs/compatibility/errors.md §9.1).
 	ErrTooManyRequests = newError(protocol.CodeTooManyConnections, "превышена частота запросов")
 )
 

@@ -142,10 +142,11 @@ func serve(srv *http.Server, ln net.Listener, errs chan<- error) {
 
 // newObservabilityServer собирает http.Server служебного слушателя.
 // WriteTimeout здесь допустим: long-polling на служебной поверхности не живёт
-// (docs/architecture/delivery.md §8). Остальные пределы те же, что у [[listener]], из
-// [server]: соединение, оставленное открытым после ответа, без IdleTimeout
-// держалось бы без срока, а заголовки без MaxHeaderBytes принимались бы до
-// мегабайта. Своих ключей у служебного слушателя нет: эти три предела не
+// (site/content/docs/architecture/delivery.md §8). Остальные пределы те же,
+// что у [[listener]], из [server]: соединение, оставленное открытым после
+// ответа, без IdleTimeout держалось бы без срока, а заголовки без MaxHeaderBytes
+// принимались бы до мегабайта. Своих ключей у служебного слушателя нет: эти
+// три предела не
 // зависят от того, что за ними обслуживается. Число значений заголовков —
 // умолчание net/http (http.DefaultMaxHeaderValueCount): служебную поверхность
 // читают Prometheus, пробы и эксплуатант, контракта клиента оригинала у неё нет.
@@ -177,7 +178,7 @@ func listenObservability(ctx context.Context, address string) (net.Listener, err
 
 // listen поднимает все адреса из [[listener]] до начала обслуживания: если
 // хоть один занят, процесс отказывает сразу и целиком: «явный отказ при
-// старте вместо неработающей конфигурации» (docs/architecture/failures.md §9). Порт
+// старте вместо неработающей конфигурации» (site/content/docs/architecture/failures.md §9). Порт
 // ниже 1024 без права — отказ с подсказкой дроп-ина (privilegedPortHint). Пары
 // TLS к этому моменту прочитаны (loadListenerCerts): слушатель с TLS
 // обслуживает рукопожатия парой своего держателя. ctx ограничивает разрешение
@@ -204,7 +205,7 @@ func listen(ctx context.Context, cfgs []config.Listener, certs *listenerCerts) (
 // newServer собирает http.Server слушателя с таймаутами из [server].
 // WriteTimeout не задаётся и появляться не должен: таймаут ограничивает весь
 // цикл записи ответа и оборвал бы long-polling, который держит соединение
-// открытым на срок transport.defaultPollTimeout (docs/architecture/delivery.md §8).
+// открытым на срок transport.defaultPollTimeout (site/content/docs/architecture/delivery.md §8).
 //
 // requests — общий предок контекстов всех запросов слушателя: его отмена
 // доходит до припаркованного long-polling и позволяет остановке уложиться в
@@ -231,15 +232,16 @@ func newServer(requests context.Context, cfg config.Server, errorLog *log.Logger
 }
 
 // headerReadSlop — запас буфера, который net/http читает сверх MaxHeaderBytes
-// (docs/configuration/params/server.md, server.max_header_bytes).
+// (site/content/docs/configuration/params.md, server.max_header_bytes).
 const headerReadSlop = 4 << 10
 
 // headerValueLimit — предел числа значений заголовков клиентского слушателя.
 // С Go 1.27 net/http по умолчанию отвергает 431 запрос больше чем с
 // http.DefaultMaxHeaderValueCount значениями заголовков, даже уложившийся в
 // server.max_header_bytes, а Node такой запрос принимал
-// (docs/compatibility/routes.md §1.2). Каждое значение занимает в прочитанном хотя бы
-// один байт, а net/http читает заголовки не больше MaxHeaderBytes с запасом
-// буфера (headerReadSlop). Поэтому предел числа не срабатывает раньше
+// (site/content/docs/compatibility/routes.md §1.2). Каждое значение занимает
+// в прочитанном хотя бы один байт, а net/http читает заголовки не больше
+// MaxHeaderBytes с запасом буфера (headerReadSlop). Поэтому предел числа не
+// срабатывает раньше
 // байтового: решают байты, как до Go 1.27.
 func headerValueLimit(maxHeaderBytes int) int { return maxHeaderBytes + headerReadSlop }

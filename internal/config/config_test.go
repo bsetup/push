@@ -37,7 +37,7 @@ func env(pairs ...string) func(string) (string, bool) {
 }
 
 // Файл с одним арендатором даёт рабочую конфигурацию с умолчаниями из
-// docs/configuration/params/. Умолчания входят в контракт: по ним написаны
+// site/content/docs/configuration/params.md. Умолчания входят в контракт: по ним написаны
 // пресеты и на них ссылается FR-33.
 func TestParseTenantOnlyFileYieldsDocumentedDefaults(t *testing.T) {
 	// Арендатор обязателен (ADR-0067), его ключ задаёт окружение: тест
@@ -96,7 +96,7 @@ func TestParseTenantOnlyFileYieldsDocumentedDefaults(t *testing.T) {
 }
 
 // Без [[listener]] подставляются два слушателя: подписка наружу и доверенные
-// маршруты на loopback (docs/configuration/params/network.md, раздел [[listener]]).
+// маршруты на loopback (site/content/docs/configuration/params.md, раздел [[listener]]).
 func TestParseWithoutListenersAddsDefaultPair(t *testing.T) {
 	cfg, _, err := Parse([]byte(defaultTenant("")), env("BSPUSH_TENANT_DEFAULT_KEY", "k", "BSPUSH_STORE_DSN", "/tmp/s.db"))
 	require.NoError(t, err)

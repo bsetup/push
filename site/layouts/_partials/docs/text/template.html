@@ -1,0 +1,4 @@
+{{- /* Book v0.16.0 uses an unset outer .Path, reusing the first page's rendered link. */ -}}
+{{- $key := printf "%s\n%s" .Context.Page.RelPermalink .Template | sha256 | printf "book-template-%s" -}}
+{{- $template := resources.FromString $key .Template | resources.ExecuteAsTemplate $key .Context -}}
+{{- return $template.Content -}}

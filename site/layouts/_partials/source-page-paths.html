@@ -1,0 +1,9 @@
+{{- $paths := newScratch -}}
+{{- $paths.Set "pages" dict -}}
+{{- range $page := .Pages -}}
+  {{- with .File -}}
+    {{- $source := strings.TrimPrefix "/repo/" .Filename -}}
+    {{- $paths.SetInMap "pages" $source $page.RelPermalink -}}
+  {{- end -}}
+{{- end -}}
+{{- return ($paths.Get "pages") -}}

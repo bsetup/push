@@ -33,6 +33,10 @@ DEB_SCRIPT  := build/package/deb/build.sh
 DEB_DISTS   ?= bookworm trixie
 ARCHS       ?= amd64 arm64
 IMAGE       ?= bsetup-pushd:local
+DOCS_IMAGE        ?= bsetup-push-docs:local
+DOCS_PORT         ?= 1313
+DOCS_PREVIEW_PORT ?= 4173
+DOCS_BASE_URL     ?= http://127.0.0.1:$(DOCS_PREVIEW_PORT)/
 
 # Фаззинг: срок поиска на одну цель; ночной прогон CI задаёт свой
 # (.github/workflows/nightly.yml).
@@ -78,6 +82,56 @@ build/linux: ## кросс-собрать статические бинари li
 run: ## запустить локально в dev-режиме (text-логи, standalone)
 	go run $(CMD) serve -config configs/dev.toml
 
+.PHONY: docs/image
+docs/image: ## собрать образ Hugo для документации (нужен Docker BuildKit)
+	docker buildx build --load -t $(DOCS_IMAGE) -f site/Dockerfile site
+
+# Общий Git-каталог монтируется с сохранением относительного пути checkout:
+# linked worktree разрешает commondir относительно своего Git-каталога.
+define docs_git
+	git_dir="$$(git rev-parse --absolute-git-dir)" || { echo "Нужен checkout Git" >&2; exit 1; }; \
+	git_common_dir="$$(git rev-parse --path-format=absolute --git-common-dir)" || { echo "Нужен checkout Git" >&2; exit 1; }; \
+	case "$$git_dir" in \
+	  "$$git_common_dir") git_container_dir=/git/common ;; \
+	  "$$git_common_dir"/*) git_container_dir="/git/common/$${git_dir#"$$git_common_dir"/}" ;; \
+	  *) echo "Git-каталог checkout вне общего Git-каталога: невозможно сохранить относительный путь" >&2; exit 1 ;; \
+	esac;
+endef
+
+.PHONY: docs/build
+docs/build: docs/image ## собрать сайт документации в dist/site/
+	@$(docs_git) \
+	out="$$(sh scripts/docs-output.sh '$(subst ','"'"',$(DIST))/site' "$$git_dir" "$$git_common_dir")" || exit 1; \
+	mkdir -p "$$out" || exit 1; \
+	docker run --rm --init --user "$$(id -u):$$(id -g)" --tmpfs /project --network none \
+	  --mount type=bind,src="$(abspath site)",dst=/repo/site,readonly \
+	  --mount type=bind,src="$$git_common_dir",dst=/git/common,readonly \
+	  --mount type=bind,src="$$out",dst=/out \
+	  -e GIT_DIR="$$git_container_dir" -e GIT_COMMON_DIR=/git/common -e GIT_WORK_TREE=/repo \
+	  $(DOCS_IMAGE) build --config /repo/site/hugo.toml --themesDir /opt/themes \
+	  --noBuildLock --cacheDir /tmp/hugo-cache --destination /out --baseURL "$(DOCS_BASE_URL)" \
+	  --environment production --minify --cleanDestinationDir --printPathWarnings
+
+.PHONY: docs/dev
+docs/dev: docs/image ## запустить сервер документации с обновлением при изменениях
+	@$(docs_git) \
+	docker run --rm --init --user "$$(id -u):$$(id -g)" --tmpfs /project \
+	  -p 127.0.0.1:$(DOCS_PORT):1313 \
+	  --mount type=bind,src="$(abspath site)",dst=/repo/site,readonly \
+	  --mount type=bind,src="$$git_common_dir",dst=/git/common,readonly \
+	  -e GIT_DIR="$$git_container_dir" -e GIT_COMMON_DIR=/git/common -e GIT_WORK_TREE=/repo \
+	  $(DOCS_IMAGE) server --config /repo/site/hugo.toml --themesDir /opt/themes \
+	  --noBuildLock --cacheDir /tmp/hugo-cache --bind 0.0.0.0 --port 1313 \
+	  --baseURL "http://127.0.0.1:$(DOCS_PORT)/" --appendPort=false \
+	  --liveReloadPort $(DOCS_PORT) --renderToMemory --disableFastRender --poll 700ms
+
+.PHONY: docs/preview
+docs/preview: ## просмотреть собранный сайт документации
+	@out="$$(CDPATH= cd -P '$(subst ','"'"',$(DIST))/site' 2>/dev/null && pwd -P)" && \
+	test -f "$$out/index.html" || { echo "Сначала выполните make docs/build" >&2; exit 1; }; \
+	docker run --rm --init -p 127.0.0.1:$(DOCS_PREVIEW_PORT):80 \
+	  --mount type=bind,src="$$out",dst=/usr/share/nginx/html,readonly nginx:1.26-alpine
+
 .PHONY: test
 test: ## прогнать тесты с -race в случайном порядке
 	go test -race -count=1 -shuffle=on ./...
@@ -117,12 +171,8 @@ test/sql-ha: ## PostgreSQL primary/standby: репликация и выбор w
 	bash test/sql-ha/run.sh
 
 .PHONY: test/nginx
-test/nginx: ## nginx из docs/deployment/nginx.md и шаблонов bitrix-env перед сервером: nginx -t, граница доверия, клиенты (нужен Docker)
+test/nginx: ## nginx из site/content/docs/deployment/nginx.md и шаблонов bitrix-env перед сервером: nginx -t, граница доверия, клиенты (нужен Docker)
 	bash test/nginx/run.sh
-
-.PHONY: test/quickstart
-test/quickstart: ## быстрый старт из docs/deployment/quickstart.md: build, config, serve, публикация, подписка, inspect (порты 8080, 9010, 9090)
-	bash test/quickstart/run.sh
 
 .PHONY: test/compose
 test/compose: ## одиночные Compose и кластер HA из документации: готовность, доставка и переключение (нужен Docker)
@@ -130,7 +180,7 @@ test/compose: ## одиночные Compose и кластер HA из докум
 	$(MAKE) --no-print-directory test/compose-ha
 
 .PHONY: test/compose-ha
-test/compose-ha: ## кластер из docs/deployment/compose-ha.md: доставка после остановки push-a и мастера Redis (нужен Docker)
+test/compose-ha: ## кластер из site/content/docs/deployment/compose-ha.md: доставка после остановки push-a и мастера Redis (нужен Docker)
 	bash test/compose/ha.sh
 
 .PHONY: test/load
@@ -146,7 +196,7 @@ bench/linux: ## Linux-замеры в контейнерах: 10 000 WS и LP, �
 	bash test/bench/linux.sh
 
 # Задержка межинстансной шины: два инстанса cluster на общем Redis и харнесс
-# test/stress/buslag в контейнерах одной сети (docs/deployment/capacity.md).
+# test/stress/buslag в контейнерах одной сети (site/content/docs/deployment/capacity.md).
 .PHONY: bench/buslag
 bench/buslag: ## задержка шины в контейнерах: два инстанса cluster на Redis, test/stress/buslag; BSPUSH_BUSLAG_RUNS (нужен Docker)
 	bash test/bench/buslag.sh
@@ -173,7 +223,7 @@ docwidth: ## новые строки Markdown (от ответвления от 
 	go run ./scripts/docwidth
 
 .PHONY: trace
-trace: ## сверить трассируемость требований: строка docs/traceability.md на каждый FR/NFR, тесты существуют
+trace: ## сверить трассируемость требований: строка docs/requirements/traceability.md на каждый FR/NFR, тесты существуют
 	go run ./scripts/trace
 
 .PHONY: links

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run.sh — Compose из docs/deployment/docker.md.
+# run.sh — Compose из site/content/docs/deployment/docker.md.
 #
 #   test/compose/run.sh              # make test/compose
 #
@@ -22,7 +22,7 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 source "$root/test/compose/blocks.sh"
-doc="$root/docs/deployment/docker.md"
+doc="$root/site/content/docs/deployment/docker.md"
 project=${BSPUSH_COMPOSE_PROJECT:-bspush-compose}
 image="bsetup-pushd:$project"
 BSPUSH_TENANT_DEFAULT_KEY=$(openssl rand -hex 32)

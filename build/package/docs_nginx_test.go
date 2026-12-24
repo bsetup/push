@@ -28,7 +28,7 @@ func nginxBlocksFromDoc(t *testing.T, name string) map[string]string {
 	blocks := map[string]string{}
 	var current []string
 	var fence string
-	for line := range strings.SplitSeq(readDoc(t, name), "\n") {
+	for line := range strings.SplitSeq(readPublicDoc(t, name), "\n") {
 		switch {
 		case fence == "" && strings.HasPrefix(line, "```"):
 			fence = line
@@ -92,7 +92,7 @@ func TestDeploymentNginxBlocksKeepTheTrustBoundary(t *testing.T) {
 	assert.GreaterOrEqualf(t, proxied, 4, "проксирующих location найдено %d — разбор блоков сломался", proxied)
 }
 
-// defaultMaxPayload — limits.max_payload по умолчанию (docs/configuration/params/limits.md).
+// defaultMaxPayload — limits.max_payload по умолчанию (site/content/docs/configuration/params.md).
 const defaultMaxPayload = 1 << 20
 
 // nginxSize — размер в записи nginx (число с необязательным k, m или g) в байтах.

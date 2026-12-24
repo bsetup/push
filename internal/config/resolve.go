@@ -22,7 +22,7 @@ type ResolvedSource struct {
 }
 
 // ResolvedSources — итоговый набор источников после всех слоёв приоритета
-// (docs/configuration/README.md, «Приоритет источников конфигурации»): умолчаний схемы,
+// (site/content/docs/configuration/README.md, «Приоритет источников конфигурации»): умолчаний схемы,
 // пресета режима, основного файла, фрагментов include и переменных окружения.
 // Порядок фиксирован — вывод config сравнивают глазами между узлами.
 func (c Config) ResolvedSources() []ResolvedSource {

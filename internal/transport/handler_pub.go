@@ -16,10 +16,10 @@ import (
 
 // headerMessageExpiry — заголовок со сроком жизни публикуемого сообщения в
 // секундах. Читается только в текстовом режиме: в binaryMode срок приходит
-// полем IncomingMessage.expiry (docs/compatibility/requests.md §2.2).
+// полем IncomingMessage.expiry (site/content/docs/compatibility/requests.md §2.2).
 const headerMessageExpiry = "Message-Expiry"
 
-// handlePublish — маршрут публикации POST /pub/ (docs/compatibility/routes.md §1.4).
+// handlePublish — маршрут публикации POST /pub/ (site/content/docs/compatibility/routes.md §1.4).
 // Маршрут доверенный (FR-08); право публиковать в арендатора проверила обвязка
 // до обработчика способом защиты самого арендатора: сетью, паролем Basic или
 // подписью (FR-59, ADR-0075, ADR-0076). Подпись тела облачного режима
@@ -29,7 +29,7 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 	if rq.binary {
 		// Тело в этом режиме — protobuf RequestBatch: получатели, срок жизни и
 		// сами сообщения приходят его полями, а не из query и заголовков
-		// (docs/compatibility/routes.md §1.4). Разбор общий с маршрутом /rest/,
+		// (site/content/docs/compatibility/routes.md §1.4). Разбор общий с маршрутом /rest/,
 		// различается только доверенность.
 		err := s.handleCommands(w, rq)
 		if err != nil {
@@ -77,7 +77,7 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 
 // warnNotJSON — предупреждение FR-23 о принятых сообщениях, чьё тело не
 // разбирается как JSON. Публикуются они как есть, но браузерный клиент такое
-// сообщение молча пропускает (docs/compatibility/formats.md §6.3), и без записи потеря
+// сообщение молча пропускает (site/content/docs/compatibility/formats.md §6.3), и без записи потеря
 // выглядела бы беспричинной. Такие сообщения бывают только у доверенного
 // /pub/: недоверенному ядро их отвергает кодом 4013 (ADR-0057). Число считает
 // ядро: один раз на сообщение и только о принятом (push.Plan.NotJSON), потому
@@ -95,7 +95,7 @@ func (s *Server) warnNotJSON(rq *request, messages int) {
 
 // publish собирает батч из одного сообщения и отдаёт его ядру. Тело запроса
 // целиком становится телом сообщения, получатели берутся из query CHANNEL_ID,
-// разбора тела в текстовом режиме нет (docs/compatibility/routes.md §1.4).
+// разбора тела в текстовом режиме нет (site/content/docs/compatibility/routes.md §1.4).
 // Предупреждение FR-23 о теле не JSON пишется после того, как ядро приняло
 // сообщение, как и у публикации protobuf.
 func (s *Server) publish(rq *request, body string) error {
@@ -137,7 +137,7 @@ func (s *Server) publish(rq *request, body string) error {
 // цифры до первого нецифрового символа, поэтому «3600abc» — это 3600, а не
 // отказ разбора. Отсутствующее значение, значение без цифр и значение не
 // больше нуля дают 0, то есть сообщение без записи в хранилище (FR-28,
-// docs/compatibility/requests.md §2.2). Ведущие пробельные символы parseInt пропускает
+// site/content/docs/compatibility/requests.md §2.2). Ведущие пробельные символы parseInt пропускает
 // в любой смеси; в значении заголовка из них бывают пробел, табуляция и байт
 // 0xA0 (в latin1-строке заголовка у Node это NBSP). net/http снимает пробел и
 // табуляцию только с самого края, и «\xa0 1» доходит сюда целиком: у
@@ -174,7 +174,7 @@ func parseExpiry(raw string) uint32 {
 
 // receiversOf разворачивает разобранные каналы в получателей публикации:
 // приватный — всегда, публичный — если он объявлен в CHANNEL_ID. Так собирает
-// получателей оригинал (docs/compatibility/requests.md §3.1).
+// получателей оригинал (site/content/docs/compatibility/requests.md §3.1).
 func receiversOf(refs []channel.Ref) []*pb.Receiver {
 	out := make([]*pb.Receiver, 0, len(refs))
 	for _, ref := range refs {

@@ -71,7 +71,7 @@ func TestPrefixNamesTenantOfPublication(t *testing.T) {
 }
 
 // Long-polling по префиксу — тот же маршрут sub: ответ по таймауту несёт
-// Access-Control-Expose-Headers, как без префикса (docs/compatibility/requests.md §2.3).
+// Access-Control-Expose-Headers, как без префикса (site/content/docs/compatibility/requests.md §2.3).
 func TestPrefixLongPollingCarriesCursorHeader(t *testing.T) {
 	h := newFullHarness(t, prefixTenants(t))
 
@@ -165,7 +165,7 @@ func TestCanonicalFormIsCheckedOnFullPathBeforePrefix(t *testing.T) {
 }
 
 // Срез меняет только путь: query читается между первым и вторым «?», и
-// clientId за вторым «?» не виден (docs/compatibility/requests.md §2.1).
+// clientId за вторым «?» не виден (site/content/docs/compatibility/requests.md §2.1).
 func TestPrefixKeepsQuery(t *testing.T) {
 	h := newFullHarness(t, prefixTenants(t))
 

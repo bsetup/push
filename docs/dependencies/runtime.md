@@ -22,13 +22,13 @@
 
 Драйверы `memory` (Store, Presence) и `local` (Bus) зависимостей не требуют — это чистые
 реализации на стандартной библиотеке, используемые пресетом `standalone`
-([режимы](../architecture/state.md#31-режимы-как-пресеты)).
+([режимы](../../site/content/docs/architecture/state.md#режимы-как-пресеты)).
 
 ### 2.1. `github.com/coder/websocket`
 
 WebSocket-транспорт (`internal/transport`), обязан воспроизводить точное сравнение пути, ping раз
 в 120 секунд, батчинг исходящих в окне 400 мс и таблицу кодов закрытия
-([контракт WebSocket](../compatibility/websocket.md), FR-15–FR-18).
+([контракт WebSocket](../../site/content/docs/compatibility/websocket.md), FR-15–FR-18).
 
 ISC, 5.4k звёзд, 790 импортёров, ноль зависимостей, текущий релиз v1.8.15 (июнь 2026), 11 коммитов
 за последний год.
@@ -43,7 +43,8 @@ ISC, 5.4k звёзд, 790 импортёров, ноль зависимосте�
 
 Драйвер для всех Redis-реализаций трёх портов: `Store` (режимы `single`/`cluster`), `Bus`
 (межинстансный fan-out), `Presence` (метки присутствия, реестр процессов) — единственная
-библиотека закрывает все [три роли](../architecture/state.md#3-три-порта). Она же даёт клиента
+библиотека закрывает все [три роли](../../site/content/docs/architecture/state.md#три-порта). Она
+же даёт клиента
 failover за Redis Sentinel (`NewFailoverClient`) — тот же тип клиента, что у одного узла
 ([ADR-0081](../adr/0081-redis-sentinel.md)). Адрес Redis разбирает ею же `internal/config`
 (`config.ParseRedisAddress`): проверка конфигурации и старт драйвера отказывают одним разбором.
@@ -62,7 +63,7 @@ BSD-2-Clause, 22.2k звёзд, 17.4k импортёров, версия v9.23.0
 ### 2.3. `modernc.org/sqlite`
 
 Драйвер SQLite для Store в пресете `standalone` — единственном режиме без внешней инфраструктуры
-([режимы](../architecture/state.md#31-режимы-как-пресеты)).
+([режимы](../../site/content/docs/architecture/state.md#режимы-как-пресеты)).
 
 BSD-3-Clause, 3518 импортёров, чистый Go, 5 прямых зависимостей, версия v1.60.1 (SQLite 3.53.4).
 
@@ -75,7 +76,7 @@ BSD-3-Clause, 3518 импортёров, чистый Go, 5 прямых зав�
 ### 2.4. `github.com/go-sql-driver/mysql`
 
 Драйвер MySQL для Store `mysql` и Presence `sql` с адресом MySQL
-([бэкенды](../configuration/params/backends.md)).
+([бэкенды](../../site/content/docs/configuration/params.md#store)).
 
 MPL-2.0, 15.3k звёзд, 52.9k импортёров, 1 зависимость, чистый Go, версия v1.10.1.
 
@@ -100,7 +101,8 @@ v0.41.0 — на v0.40.0 `govulncheck` находит достижимую уя�
 ### 2.6. `github.com/BurntSushi/toml`
 
 Разбор `[[listener]]`, `[[tenant]]`, `[security]` и прочих секций конфигурации
-в пакете `internal/config` ([раскладка пакетов](../architecture/README.md#6-раскладка-пакетов)).
+в пакете `internal/config`
+([раскладка пакетов](../../site/content/docs/architecture/README.md#раскладка-пакетов)).
 
 MIT, 5.0k звёзд, 38.2k импортёров, ноль зависимостей, версия v1.6.0.
 
@@ -111,7 +113,8 @@ MIT, 5.0k звёзд, 38.2k импортёров, ноль зависимост�
 ### 2.7. `github.com/prometheus/client_golang`
 
 Клиент Prometheus экспортирует метрики сервера (NFR-16);
-[устройство реестра метрик](../architecture/failures.md#10-наблюдаемость) описано в архитектуре.
+[устройство реестра метрик](../../site/content/docs/architecture/failures.md#наблюдаемость)
+описано в архитектуре.
 
 Apache-2.0, 71.7k импортёров, отраслевой стандарт, около десяти модулей в графе зависимостей,
 версия v1.25.0.

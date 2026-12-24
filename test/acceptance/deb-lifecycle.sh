@@ -42,7 +42,7 @@ for f in "$old" "$new"; do
 done
 
 here=$(cd "$(dirname "$0")" && pwd)
-doc="$here/../../docs/deployment/systemd.md"
+doc="$here/../../site/content/docs/deployment/systemd.md"
 image="bspush-systemd:debian$debian"
 name="${BSPUSH_CI_PREFIX:-bspush-acceptance}-deb"
 # Предел оценки systemd-analyze security: у юнита без песочницы — 8,3 EXPOSED.
@@ -152,7 +152,7 @@ pub_refused() {
 # same <описание> <получено> <ожидалось> — значения на хосте совпали и не пусты.
 same() { if [ -n "$3" ] && [ "$2" = "$3" ]; then ok "$1"; else fail "$1: «$2», ожидалось «$3»"; fi; }
 
-# doc_block <строка> — блок кода docs/deployment/systemd.md, у которого эта строка
+# doc_block <строка> — блок кода site/content/docs/deployment/systemd.md, у которого эта строка
 # первая или вторая (за #!/bin/sh). Нет блока — пусто: проверка, которая его
 # исполняет, отказывает, и правка документа не сужает её молча.
 doc_block() {
@@ -404,9 +404,9 @@ dropin_head='# /etc/systemd/system/bsetup-pushd.service.d/privileged-ports.conf'
 dropin_text=$(doc_block "$dropin_head")
 if [ -n "$dropin_text" ] && run 'mkdir -p /etc/systemd/system/bsetup-pushd.service.d' &&
    put_file "${dropin_head#\# }" "$dropin_text"; then
-  ok "дроп-ин взят из docs/deployment/systemd.md"
+  ok "дроп-ин взят из site/content/docs/deployment/systemd.md"
 else
-  fail "дроп-ин взят из docs/deployment/systemd.md: блока «$dropin_head» нет"
+  fail "дроп-ин взят из site/content/docs/deployment/systemd.md: блока «$dropin_head» нет"
 fi
 check "с дроп-ином сервис стартует на 443" 'systemctl daemon-reload && systemctl start bsetup-pushd'
 pid=$(mainpid)
@@ -454,9 +454,9 @@ step "каталог сертификата certbot с парой c" \
   'mkdir -p /root/le/live/push.example.test && cp /root/pki/c/fullchain.pem /root/pki/c/privkey.pem /root/le/live/push.example.test/'
 if [ -n "$hook_text" ] && put_file /usr/local/sbin/bsetup-pushd-tls "$hook_text" &&
    run 'chmod 0755 /usr/local/sbin/bsetup-pushd-tls'; then
-  ok "хук certbot взят из docs/deployment/systemd.md"
+  ok "хук certbot взят из site/content/docs/deployment/systemd.md"
 else
-  fail "хук certbot взят из docs/deployment/systemd.md: блока «$hook_head» нет"
+  fail "хук certbot взят из site/content/docs/deployment/systemd.md: блока «$hook_head» нет"
 fi
 check "хук с RENEWED_LINEAGE проходит" 'RENEWED_LINEAGE=/root/le/live/push.example.test /usr/local/sbin/bsetup-pushd-tls'
 if eventually 10 "test \"\$(openssl s_client -connect 127.0.0.1:443 -noservername </dev/null 2>/dev/null | openssl x509 -noout -serial)\" = '$serial_c'"; then
@@ -562,7 +562,7 @@ check "правка администратора сохранена без во�
 
 echo "== апгрейд: перезапуск отказывает — отказ виден (ADR-0074)"
 # Environment= дроп-ина проверка до перезапуска не видит
-# (docs/deployment/upgrade.md): её конфигурация проходит, а ExecStartPre юнита — нет. Причина
+# (site/content/docs/deployment/upgrade.md): её конфигурация проходит, а ExecStartPre юнита — нет. Причина
 # отказа сверяется по журналу: отказ по StartLimitBurst выглядел бы так же.
 dropin=/etc/systemd/system/bsetup-pushd.service.d
 bogus="$journal | grep -c 'server.mode = \"bogus\"'"
@@ -663,7 +663,7 @@ check "после вычистки установка — первая: новы
   'grep -Eq "^key = \"[0-9a-f]{64}\"$" /etc/bsetup-pushd/tenants.d/default.toml && systemctl is-active bsetup-pushd'
 
 echo "== purge с файлами администратора в /etc/bsetup-pushd"
-# Пару TLS docs/deployment/systemd.md советует держать в /etc/bsetup-pushd/tls/.
+# Пару TLS site/content/docs/deployment/systemd.md советует держать в /etc/bsetup-pushd/tls/.
 # Вычистка снимает своё, каталог остаётся с файлами администратора; о
 # непустом каталоге dpkg предупреждает сам, поэтому здесь не quiet.
 step "пара TLS администратора в tls/" 'mkdir -p /etc/bsetup-pushd/tls && echo cert > /etc/bsetup-pushd/tls/fullchain.pem'

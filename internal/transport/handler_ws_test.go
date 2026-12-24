@@ -125,8 +125,8 @@ func expectClose(t *testing.T, c *websocket.Conn, code protocol.Code) {
 }
 
 // Апгрейд на точный путь маршрута подписки принимается: клиент получает 101 и
-// живое соединение (FR-15, docs/compatibility/routes.md §1.2,
-// docs/compatibility/websocket.md §8.1).
+// живое соединение (FR-15, site/content/docs/compatibility/routes.md §1.2,
+// site/content/docs/compatibility/websocket.md §8.1).
 func TestWebSocketUpgradeSucceedsOnExactPath(t *testing.T) {
 	h := newWSHarness(t)
 
@@ -140,7 +140,7 @@ func TestWebSocketUpgradeSucceedsOnExactPath(t *testing.T) {
 
 // Путь апгрейда сравнивается точно, а HTTP-маршрут по префиксу: апгрейд на тот
 // же путь с суффиксом получает отказ рукопожатия, как у ws оригинала, хотя
-// обычный GET на него обслужит long-polling (FR-15, docs/compatibility/routes.md §1.2,
+// обычный GET на него обслужит long-polling (FR-15, site/content/docs/compatibility/routes.md §1.2,
 // вектор smoke.py №11). Асимметрия оригинала воспроизводится: клиентский код
 // различает эти два случая. Форма отказа —
 // TestUpgradeOnSubListenerIsRefusedLikeWS.
@@ -158,7 +158,7 @@ func TestWebSocketUpgradeIsRejectedOnSuffixedPath(t *testing.T) {
 
 // Апгрейд с чужим Origin принимается: портал и push-сервер живут на разных
 // хостах, и Origin браузерного клиента с Host не совпадает. Оригинал заголовок
-// не проверяет, а доступ разграничивают подписи каналов (docs/compatibility/requests.md
+// не проверяет, а доступ разграничивают подписи каналов (site/content/docs/compatibility/requests.md
 // §3, §8.1).
 func TestWebSocketAcceptsCrossOriginUpgrade(t *testing.T) {
 	h := newWSHarness(t)
@@ -173,8 +173,8 @@ func TestWebSocketAcceptsCrossOriginUpgrade(t *testing.T) {
 
 // Отказ по CHANNEL_ID приходит кодом закрытия, а не статусом HTTP: апгрейд у
 // оригинала уже состоялся, и addToAdapter закрывает установленное соединение
-// (application.js:116-127, docs/compatibility/errors.md §5.2,
-// docs/compatibility/websocket.md §8.2). Список каналов, в котором не прошёл
+// (application.js:116-127, site/content/docs/compatibility/errors.md §5.2,
+// site/content/docs/compatibility/websocket.md §8.2). Список каналов, в котором не прошёл
 // хотя бы один, отбрасывается целиком (FR-03).
 func TestWebSocketClosesWrongChannelIDAfterUpgrade(t *testing.T) {
 	tests := []struct {
@@ -249,7 +249,7 @@ func (h *wsHarness) awaitSubscribed(t *testing.T, channels int) {
 
 // Опубликованное сообщение доходит до подписчика WebSocket. Тип кадра выбирает
 // режим соединения: бинарный в binaryMode, текстовый иначе — opcode виден
-// клиенту и разбирается разными ветками (docs/compatibility/websocket.md §8.1).
+// клиенту и разбирается разными ветками (site/content/docs/compatibility/websocket.md §8.1).
 func TestWebSocketDeliversPublishedMessage(t *testing.T) {
 	t.Run("бинарный режим", func(t *testing.T) {
 		h := newWSHarness(t)
@@ -280,7 +280,7 @@ func TestWebSocketDeliversPublishedMessage(t *testing.T) {
 }
 
 // Подписка с курсором отдаёт накопленное сразу после апгрейда одним
-// Response (application.js:130-160, docs/compatibility/routes.md §1.5); сам курсор в
+// Response (application.js:130-160, site/content/docs/compatibility/routes.md §1.5); сам курсор в
 // докачку не входит, как у long-polling (FR-14).
 func TestWebSocketSendsBacklogByCursor(t *testing.T) {
 	h := newWSHarness(t)
@@ -299,7 +299,7 @@ func TestWebSocketSendsBacklogByCursor(t *testing.T) {
 
 // Исходящие коалесцируются в окне defaultBatchWindow: первое сообщение уходит
 // немедленно и открывает окно, всё пришедшее за окно уходит одним кадром
-// (FR-17, docs/compatibility/websocket.md §8.2). В накопленном кадре по Response на
+// (FR-17, site/content/docs/compatibility/websocket.md §8.2). В накопленном кадре по Response на
 // сообщение, как у broadcast оригинала (adapter.js:110-141).
 func TestWebSocketCoalescesMessagesInWindow(t *testing.T) {
 	h := newWSHarness(t)
@@ -325,7 +325,7 @@ func TestWebSocketCoalescesMessagesInWindow(t *testing.T) {
 }
 
 // Окно коалесцирования равно 400 мс: значение — часть внешнего контракта
-// (FR-17, docs/compatibility/websocket.md §8.2, websocket.js:46), ключа конфигурации нет.
+// (FR-17, site/content/docs/compatibility/websocket.md §8.2, websocket.js:46), ключа конфигурации нет.
 func TestBatchWindowIsFourHundredMilliseconds(t *testing.T) {
 	assert.Equalf(t, 400*time.Millisecond, defaultBatchWindow,
 		"окно коалесцирования исходящих — 400 мс, как у оригинала (websocket.js:46)")
@@ -346,7 +346,7 @@ func TestWebSocketUnsubscribesWhenClientLeaves(t *testing.T) {
 
 // Превышение max_conn_per_channel закрывает самую старую связь канала кодом
 // 4029, а новое соединение принимается всегда (FR-35,
-// docs/compatibility/errors.md §9.1). Проверяется только у каналов с публичной частью.
+// site/content/docs/compatibility/errors.md §9.1). Проверяется только у каналов с публичной частью.
 func TestWebSocketClosesEvictedConnection(t *testing.T) {
 	h := newWSHarness(t, func(o *tuning) { o.Limits.MaxConnPerChannel = 1 })
 	pair := channelPair(t, chanPrivate, chanPublic)
@@ -362,7 +362,7 @@ func TestWebSocketClosesEvictedConnection(t *testing.T) {
 
 // Переполнение буфера писателя закрывает соединение кодом 1013: клиент
 // переподключится и докачает пропущенное по mid (ADR-0005,
-// docs/compatibility/websocket.md §8.2). Прикладного кода у отказа нет: backpressure у
+// site/content/docs/compatibility/websocket.md §8.2). Прикладного кода у отказа нет: backpressure у
 // оригинала не было. Писатель, стоящий на записи, обрывает её сразу (ADR-0043,
 // TestOverflowAbortsWriteInProgress).
 //
@@ -503,7 +503,7 @@ func drain(t *testing.T, c *websocket.Conn) {
 }
 
 // Период ping равен 120 секундам, как у оригинала (FR-16,
-// docs/compatibility/websocket.md §8.1, websocket.js:19); своего ключа конфигурации нет,
+// site/content/docs/compatibility/websocket.md §8.1, websocket.js:19); своего ключа конфигурации нет,
 // сокращает его только limits.online_ttl (TestPingIntervalFollowsOnlineTTL).
 func TestPingIntervalIsTwoMinutes(t *testing.T) {
 	assert.Equalf(t, 120*time.Second, defaultPingInterval,
@@ -603,7 +603,7 @@ func TestWebSocketUpgradeRejectsProtocolV5(t *testing.T) {
 }
 
 // Плановая остановка процесса закрывает WebSocket-соединения кодом 1001
-// (docs/compatibility/websocket.md §10); рассылка SERVER_RESTART и пауза перед закрытием
+// (site/content/docs/compatibility/websocket.md §10); рассылка SERVER_RESTART и пауза перед закрытием
 // описаны в ADR-0007.
 func TestWebSocketClosesWithGoingAwayOnShutdown(t *testing.T) {
 	h := newWSHarness(t)

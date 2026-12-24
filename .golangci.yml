@@ -102,7 +102,7 @@ linters:
       formatter:
         require-f-funcs: true
       # encoded-compare (Equal → JSONEq) выключен: тела ответов и кадры — побайтный
-      # контракт (docs/compatibility/formats.md; порядок ключей и пробелы видит клиент), а JSONEq
+      # контракт (site/content/docs/compatibility/formats.md; порядок ключей и пробелы видит клиент), а JSONEq
       # их игнорирует: замена на него ослабила бы проверки.
       disable:
         - encoded-compare

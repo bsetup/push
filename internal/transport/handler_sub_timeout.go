@@ -26,7 +26,7 @@ func (s *Server) writeTimeout(w http.ResponseWriter, rq *request, conn *Connecti
 	if cursor != nil {
 		// С курсором возвращается переданный mid как есть, и нулевой тоже, 26
 		// нулями (polling.js:96-102), а хранилище повторно не опрашивается
-		// (docs/compatibility/routes.md §1.5, п. 2).
+		// (site/content/docs/compatibility/routes.md §1.5, п. 2).
 		w.Header().Set(headerLastMessageID, cursor.String())
 		writeText(w, http.StatusNotModified, "")
 		return nil
@@ -67,7 +67,7 @@ func (s *Server) writeTimeout(w http.ResponseWriter, rq *request, conn *Connecti
 	setLastMessageID(w.Header(), last)
 	// Content-Type у 304 net/http вычёркивает вместе с Content-Length: тела на
 	// этом статусе быть не может. Проверенный на стенде набор заголовков
-	// таймаута (docs/compatibility/evidence.md §11.1) его и не содержит.
+	// таймаута (site/content/docs/compatibility/evidence.md §11.1) его и не содержит.
 	writeText(w, http.StatusNotModified, "")
 	return nil
 }

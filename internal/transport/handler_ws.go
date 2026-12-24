@@ -18,7 +18,7 @@ import (
 )
 
 // handleWebSocket — маршрут апгрейда: WebSocket-подписка на paths.subws
-// (docs/compatibility/websocket.md §8). Путь сравнивается точно, в отличие от
+// (site/content/docs/compatibility/websocket.md §8). Путь сравнивается точно, в отличие от
 // префиксных HTTP-маршрутов (FR-15): правило живёт в роутере.
 //
 // Всё, что можно отвергнуть до апгрейда, отвергнуто общей обвязкой запроса:
@@ -48,10 +48,10 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, rq *request) error {
 		Subprotocols: offered(rq.http),
 
 		// Сжатие выключено: оригинал поднимает ws.Server с
-		// perMessageDeflate: false (docs/compatibility/websocket.md §8.1).
+		// perMessageDeflate: false (site/content/docs/compatibility/websocket.md §8.1).
 		CompressionMode: websocket.CompressionDisabled,
 
-		// Проверка Origin выключена (docs/compatibility/websocket.md §8.1): оригинал
+		// Проверка Origin выключена (site/content/docs/compatibility/websocket.md §8.1): оригинал
 		// verifyClient не задаёт, а доступ разграничивают подписи каналов
 		// (§3), и заголовок, который клиент волен не присылать, для этого не
 		// годится. Origin может не совпадать с Host (push-сервер на отдельном

@@ -8,3 +8,4 @@ cover.out
 .idea/
 __pycache__/
 .cache/
+/.agents/

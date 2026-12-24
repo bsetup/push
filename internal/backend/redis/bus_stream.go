@@ -45,7 +45,7 @@ func positionOf(m goredis.XMessage) position {
 // digest — отпечаток полей записи: FNV-1a над парами «поле, значение» в
 // порядке имён полей — map не помнит порядка, и отпечаток одной записи
 // иначе менялся бы от вызова к вызову. Стойкость к подбору не нужна: писать
-// в поток может только тот, кому верят (docs/deployment/redis.md).
+// в поток может только тот, кому верят (site/content/docs/deployment/redis.md).
 func digest(values map[string]any) uint64 {
 	const (
 		offset = 14695981039346656037

@@ -18,7 +18,7 @@ import (
 // он ни случился. Публикации и /rest/ мест не занимают.
 
 // Значения метки limit ряда bsetup_push_connections_refused_total
-// (docs/deployment/monitoring.md). Строки повторяют константы internal/stats,
+// (site/content/docs/deployment/monitoring.md). Строки повторяют константы internal/stats,
 // совпадение держит TestMetricLabelValuesAgreeAcrossPackages.
 const (
 	// LimitProcess — занято limits.max_connections мест процесса.

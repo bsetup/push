@@ -7,10 +7,10 @@
 bsetup-pushd: statically-linked-binary [usr/bin/bsetup-pushd]
 
 # Справка — bsetup-pushd -h и подкоманды с -h; руководство — в
-# docs/deployment/README.md и docs/configuration/README.md репозитория.
+# site/content/docs/deployment/README.md и site/content/docs/configuration/README.md репозитория.
 bsetup-pushd: no-manual-page [usr/bin/bsetup-pushd]
 
-# Конфигурация открыта только группе сервиса (docs/deployment/debian.md): в её
+# Конфигурация открыта только группе сервиса (site/content/docs/deployment/debian.md): в её
 # наборе — ключи порталов tenants.d и пароли DSN фрагментов conf.d, и основной
 # файл — тех же прав, что каталоги рядом с ним; владельца и права проставляет
 # postinst.

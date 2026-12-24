@@ -14,7 +14,7 @@ import (
 )
 
 // Режим — пресет трёх драйверов, а не отдельная ветка поведения
-// (docs/architecture/state.md §3.1): не заданные явно драйверы берутся из пресета.
+// (site/content/docs/architecture/state.md §3.1): не заданные явно драйверы берутся из пресета.
 func TestModePresetFillsDriversWhenNotSet(t *testing.T) {
 	cases := []struct {
 		mode                 string
@@ -127,7 +127,7 @@ func TestBrokenTOMLIsRejected(t *testing.T) {
 // ключа у публикующего он не спрашивает. Поэтому конфигурации, которые
 // человек получает без правок (умолчание без [[listener]], пресеты standalone
 // и single, conffile пакета и он же с фрагментом bitrix-env), держат pub и
-// rest на loopback. rest идёт с pub: в nginx из docs/deployment/nginx.md он
+// rest на loopback. rest идёт с pub: в nginx из site/content/docs/deployment/nginx.md он
 // проксируется в тот же upstream.
 //
 // Наружу подписку открывают умолчание и пресеты, их запускают и без nginx. У

@@ -12,7 +12,7 @@ import (
 )
 
 // Докачка отдаёт накопленное строго после курсора и по возрастанию mid: сам
-// курсор второй раз не приходит (FR-14, docs/compatibility/routes.md §1.5).
+// курсор второй раз не приходит (FR-14, site/content/docs/compatibility/routes.md §1.5).
 func testSinceAfterCursor(t *testing.T, newStore Factory) {
 	clk := newClock()
 	st := newStore(t, clk.options())
@@ -116,7 +116,7 @@ func testSinceNamespaces(t *testing.T, newStore Factory) {
 // Дедупликации в докачке нет: сообщение, адресованное двум каналам подписки,
 // приходит по разу на каждый совпавший ключ индекса. Оригинал складывает
 // выборки по ключам и режет общий хвост, не проверяя повторов
-// (storages/redis.js:259-271, docs/compatibility/routes.md §1.5). Поведение видно
+// (storages/redis.js:259-271, site/content/docs/compatibility/routes.md §1.5). Поведение видно
 // клиенту, поэтому воспроизводится: «улучшение» здесь было бы отклонением от
 // контракта.
 func testSinceKeepsDuplicatesAcrossKeys(t *testing.T, newStore Factory) {
@@ -173,7 +173,7 @@ func testTenantIsolation(t *testing.T, newStore Factory) {
 
 // LastID — значение заголовка Last-Message-Id на таймауте long-polling:
 // максимум по всем ключам подписки, нулевой идентификатор при пустой истории
-// (docs/compatibility/routes.md §1.5).
+// (site/content/docs/compatibility/routes.md §1.5).
 func testLastID(t *testing.T, newStore Factory) {
 	clk := newClock()
 	st := newStore(t, clk.options())

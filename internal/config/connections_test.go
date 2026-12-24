@@ -28,7 +28,7 @@ func TestConnectionLimitsAreOffByDefault(t *testing.T) {
 }
 
 // Ключи задаются файлом и перекрываются окружением, как любой ключ [limits]
-// (docs/configuration/params.md, раздел «Переменные окружения»).
+// (site/content/docs/configuration/params.md, раздел «Переменные окружения»).
 func TestConnectionLimitsComeFromFileAndEnv(t *testing.T) {
 	src := minimalSrc + "[limits]\nmax_connections = 5000\nmax_connections_per_addr = 50\n"
 

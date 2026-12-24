@@ -1,6 +1,6 @@
 // Package memory — драйверы портов поверх памяти процесса: Store, Presence и
 // локальная шина (драйвер local). Presence и local — драйверы пресета
-// standalone (docs/architecture/state.md §3.1), Store у него — sqlite. Данные не
+// standalone (site/content/docs/architecture/state.md §3.1), Store у него — sqlite. Данные не
 // переживают перезапуск; взамен драйверам не нужны внешние сервисы.
 //
 // Store здесь предназначен для разработки и тестов. Кроме потери истории на

@@ -325,7 +325,7 @@ func signPrivate(t *testing.T, hexID string) string {
 }
 
 // channelID — значение query-параметра CHANNEL_ID для подписки на приватный
-// канал: маршрут sub требует подписи (docs/compatibility/requests.md §3.5).
+// канал: маршрут sub требует подписи (site/content/docs/compatibility/requests.md §3.5).
 func channelID(t *testing.T, hexID string) string {
 	t.Helper()
 	return hexID + "." + signPrivate(t, hexID)
@@ -333,7 +333,7 @@ func channelID(t *testing.T, hexID string) string {
 
 // channelPair — значение CHANNEL_ID для пары private:public со схемой подписи
 // №2. Эта подпись обязательна всегда, вне зависимости от доверенности маршрута
-// (FR-06, docs/compatibility/requests.md §3.5).
+// (FR-06, site/content/docs/compatibility/requests.md §3.5).
 func channelPair(t *testing.T, privHex, pubHex string) string {
 	t.Helper()
 	mac := hmac.New(sha1.New, []byte(testKey))

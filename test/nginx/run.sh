@@ -7,7 +7,7 @@
 # /opt/push/config.toml — conffile build/package/config/config.toml, рядом
 # conf.d/ и tenants.d/default.toml с порталом default, как после postinst.
 #
-#   docs       — конфиг из docs/deployment/nginx.md перед конфигурацией пакета
+#   docs       — конфиг из site/content/docs/deployment/nginx.md перед конфигурацией пакета
 #                как есть: upstream'ы — её пара 8010 и 9010. Блоки ```nginx
 #                извлекаются из документа по первой строке-комментарию, а не
 #                копируются; подменяется одно — адрес listen внутреннего блока
@@ -26,7 +26,7 @@
 #                (test/nginx/bitrix-env*.conf), перед конфигурацией пакета с
 #                фрагментом configs/conf.d/bitrix-env.toml в conf.d (восемь
 #                портов оригинала); процесс перезапускается с ним
-#                (docs/deployment/migration.md). Regex-location без пути в proxy_pass
+#                (site/content/docs/deployment/migration.md). Regex-location без пути в proxy_pass
 #                передают сырой request-target, и обходы обязан отвергнуть сам
 #                процесс: 400 с его CORS и пустым телом.
 #
@@ -63,7 +63,7 @@ block() {
     inside && /^```$/ { if (hit) { printf "%s", buf; found = 1 } inside = 0; hit = 0; next }
     inside { if (first) { hit = ($0 == head); first = 0 } buf = buf $0 "\n" }
     END { exit found ? 0 : 1 }
-  ' "$root/docs/deployment/nginx.md" || fail "в docs/deployment/nginx.md нет блока «$1»"
+  ' "$root/site/content/docs/deployment/nginx.md" || fail "в site/content/docs/deployment/nginx.md нет блока «$1»"
 }
 
 http_block=$(block '# http { ... }')

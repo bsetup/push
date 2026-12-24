@@ -11,11 +11,11 @@ import (
 )
 
 // handleSubscribe — маршрут подписки: long-polling на paths.sub и paths.subws
-// (docs/compatibility/routes.md §1.5). Маршрут недоверенный, поэтому подпись
+// (site/content/docs/compatibility/routes.md §1.5). Маршрут недоверенный, поэтому подпись
 // приватного канала обязательна (§3.5).
 //
 // Роутер сопоставляет с маршрутом только GET и OPTIONS
-// (docs/compatibility/routes.md §1.1), OPTIONS отвечает обвязка, и здесь остаётся
+// (site/content/docs/compatibility/routes.md §1.1), OPTIONS отвечает обвязка, и здесь остаётся
 // только long-polling.
 func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 	// Access-Control-Expose-Headers ставит обвязка маршрута (specSub).
@@ -60,7 +60,7 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, rq *request) error {
 	switch {
 	case o != nil:
 		// Одно сообщение — один ответ: это HTTP-long-poll, а не потоковый
-		// ответ (docs/compatibility/routes.md §1.5, п. 3).
+		// ответ (site/content/docs/compatibility/routes.md §1.5, п. 3).
 		return s.writeLive(w, rq, o)
 	case reason.Code() != 0:
 		return closedError{reason: reason}
@@ -99,8 +99,8 @@ func (s *Server) writeMessages(w http.ResponseWriter, rq *request, msgs []*pb.Ou
 }
 
 // writeBatch — бинарный ответ подписки: все сообщения одним Response внутри
-// одного ResponseBatch (docs/compatibility/formats.md §7.2, вектор стенда —
-// docs/compatibility/evidence.md §11.1).
+// одного ResponseBatch (site/content/docs/compatibility/formats.md §7.2, вектор стенда —
+// site/content/docs/compatibility/evidence.md §11.1).
 // Сообщение с неразбираемым идентификатором отсюда не выпадает, в отличие от
 // текстовой ветки: на проводе идентификатор — это байты как есть, разбирать их
 // незачем; в курсор такое сообщение всё равно не войдёт.
@@ -151,7 +151,7 @@ func legacyStream(msgs []*pb.OutgoingMessage, log *slog.Logger) ([]byte, protoco
 }
 
 // lastMessageID — курсор следующего запроса: наибольший разобранный
-// идентификатор ответа, а не последний по порядку (docs/compatibility/requests.md
+// идентификатор ответа, а не последний по порядку (site/content/docs/compatibility/requests.md
 // §2.3). Докачка и так идёт по возрастанию mid (§1.5, п. 2), а живое
 // сообщение отдаётся по одному; максимум держит курсор верхней границей
 // отданного при любом порядке вызывающего, иначе следующий запрос докачал бы
@@ -188,7 +188,7 @@ func setLastMessageID(h http.Header, id protocol.MessageID) {
 // прошедшее грамматику ^[0-9]{26}$, считается отсутствием курсора, а не
 // ошибкой запроса: оригинал кладёт в поле null и обслуживает запрос как
 // обычный long-poll «нового клиента», отдельного кода 4xxx для этого случая
-// нет (docs/compatibility/requests.md §2.1). 26 нулей грамматику проходят и курсором
+// нет (site/content/docs/compatibility/requests.md §2.1). 26 нулей грамматику проходят и курсором
 // остаются.
 //
 // Запись о неразобранном курсоре одна на окно по арендатору и транспорту,
@@ -226,8 +226,8 @@ func cursorOf(raw string) (*protocol.MessageID, error) {
 }
 
 // writePreflight — ответ CORS-preflight маршрута подписки (FR-19,
-// docs/compatibility/requests.md §2.3). Набор заголовков снят со стенда
-// (docs/compatibility/evidence.md §11.1). Access-Control-Expose-Headers в него
+// site/content/docs/compatibility/requests.md §2.3). Набор заголовков снят со стенда
+// (site/content/docs/compatibility/evidence.md §11.1). Access-Control-Expose-Headers в него
 // не входит: он стоит на ответах long-polling.
 func writePreflight(w http.ResponseWriter) {
 	h := w.Header()

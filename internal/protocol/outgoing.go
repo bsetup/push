@@ -19,7 +19,7 @@ const outgoingOverhead = 256
 //
 // Поля tag и time легаси-кадра поэтому — момент первой отдачи сообщения
 // процессом, а не отдачи каждому подписчику: клиент кладёт их только в курсор
-// сессии, который сервер не читает (docs/compatibility/formats.md §6.1, ADR-0043).
+// сессии, который сервер не читает (site/content/docs/compatibility/formats.md §6.1, ADR-0043).
 type Outgoing struct {
 	Message *pb.OutgoingMessage
 
@@ -38,7 +38,7 @@ func NewOutgoing(m *pb.OutgoingMessage) *Outgoing { return &Outgoing{Message: m}
 // Size — цена сообщения в буфере писателя: тело плюс постоянная надбавка.
 func (o *Outgoing) Size() int64 { return int64(len(o.Message.GetBody())) + outgoingOverhead }
 
-// Legacy — легаси-текстовый кадр сообщения (FR-22, docs/compatibility/formats.md §6.1).
+// Legacy — легаси-текстовый кадр сообщения (FR-22, site/content/docs/compatibility/formats.md §6.1).
 // Несколько сообщений легаси-потока идут подряд без разделителя, поэтому кадр
 // окна коалесцирования — склейка этих кадров. Сообщение с неразбираемым mid
 // кадра не имеет: поле mid входит в шаблон.

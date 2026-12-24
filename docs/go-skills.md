@@ -7,7 +7,8 @@
 
 ## Общие правила
 
-- Если рекомендация скилла не совпадает с [контрактом протокола](compatibility/README.md) или
+- Если рекомендация скилла не совпадает с
+  [контрактом протокола](../site/content/docs/compatibility/README.md) или
   принятым [ADR](adr/README.md), сверяйтесь с ними, а не исправляйте расхождение механически.
 - Отдельной рецензии требуют конвейер публикаций, `Store.Commit`, порядок рассылки, писатель
   соединения, порты в `internal/push` и API, используемый другими пакетами. Перечисленные ниже
@@ -176,7 +177,7 @@
   конфигурацией, `//nolint:gosec // G505` обоснован.
 - `Access-Control-Allow-Origin: *` без HSTS, CSP, `X-Frame-Options`, `nosniff` — набор заголовков
   контрактен ([заголовки ответа], [ADR-0052]); TLS и заголовки безопасности — у nginx
-  ([nginx](deployment/nginx.md)).
+  ([nginx](../site/content/docs/deployment/nginx.md)).
 - Проверка `Origin` у WebSocket выключена: cookie и сессии нет, доступ разграничивают подписи
   ([WebSocket]); `101` до проверки подписи и отказ `4010` кадром закрытия — контракт.
 - Ограничение частоты по умолчанию выключено ([ADR-0018]); `test_key` действует для всех
@@ -445,18 +446,19 @@ redirect (исходящих HTTP нет), загрузки файлов и zip-
 [ADR-0075]: adr/0075-publish-auth-per-tenant.md
 [ADR-0078]: adr/0078-tenant-path-prefix.md
 [ADR-0080]: adr/0080-bus-with-storage.md
-[правила маршрутизации]: compatibility/routes.md#12-сопоставление-пути
-[коды отказов]: compatibility/errors.md#5-коды-ошибок
-[границу доверия]: compatibility/requests.md#4-модель-доверия-и-арендаторы
-[алгоритм протокола]: compatibility/requests.md#32-ключ-и-алгоритм
-[заголовки ответа]: compatibility/requests.md#23-заголовки-ответа-и-cors
-[WebSocket]: compatibility/websocket.md#81-параметры-соединения
-[лимиты протокола]: compatibility/errors.md#91-лимиты
-[справочника бэкендов]: configuration/params/backends.md
+[правила маршрутизации]: ../site/content/docs/compatibility/routes.md#сопоставление-пути
+[коды отказов]: ../site/content/docs/compatibility/errors.md#коды-ошибок
+[границу доверия]: ../site/content/docs/compatibility/requests.md#модель-доверия-и-арендаторы
+[алгоритм протокола]: ../site/content/docs/compatibility/requests.md#ключ-и-алгоритм
+[заголовки ответа]: ../site/content/docs/compatibility/requests.md#заголовки-ответа-и-cors
+[WebSocket]: ../site/content/docs/compatibility/websocket.md#параметры-соединения
+[лимиты протокола]: ../site/content/docs/compatibility/errors.md#лимиты
+[справочника бэкендов]: ../site/content/docs/configuration/params.md#store
 [реестре библиотек]: dependencies/runtime.md
 [реестр библиотек]: dependencies/runtime.md
 [правило добавления]: dependencies.md#7-правило-добавления-зависимости
-[переход с bitrix-env]: deployment/migration.md#поведение-nginx-после-перезапуска
+[переход с bitrix-env]:
+../site/content/docs/deployment/migration.md#поведение-nginx-после-перезапуска
 [правила кода]: development/style.md#4-правила-кода
 [таблицей фабрик]: development/layout.md#8-как-добавить-новый-драйвер-бэкенда
 [таблица фабрик]: development/layout.md#8-как-добавить-новый-драйвер-бэкенда

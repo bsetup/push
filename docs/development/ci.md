@@ -5,7 +5,7 @@
 ## 11. CI и его повтор на этой машине
 
 В [ci.yml](../../.github/workflows/ci.yml) задания на `ubuntu-24.04` с Go 1.27.4 (тот же патч, что в
-`go.mod` и Makefile): **audit** — `make audit`, `make build/harness`, `make test/quickstart`,
+`go.mod` и Makefile): **audit** — `make audit`, `make build/harness`,
 `make test/sbom`, `make lint/workflows`; **nginx** — `make test/nginx`; **compose** —
 `make test/compose`; **redis-ha** — `make test/redis-ha`; **sql-ha** — `make test/sql-ha`;
 **deb** — `make lint/deb` и `make test/deb`; **image** — `make package/docker`, `make test/image`,
@@ -69,7 +69,8 @@ workflow (у двух Redis порт контейнера один и тот ж�
 Job **nginx** сервисов не объявляет: `test/nginx/run.sh` сам поднимает один контейнер
 `${BSPUSH_NGINX_PREFIX:-bspush-nginx}-edge` (`nginx:1.26-alpine`, `--network none`) с nginx и
 `bsetup-pushd` в раскладке пакета — conffile и портал `default` в `tenants.d` — и удаляет его при
-любом исходе. Сценариев два. **docs** — конфиг [nginx](../deployment/nginx.md) перед конфигурацией
+любом исходе. Сценариев два. **docs** — конфиг [nginx](../../site/content/docs/deployment/nginx.md)
+перед конфигурацией
 пакета как есть: блоки ```` ```nginx ```` извлекаются из документа по первой
 строке-комментарию, а не держатся копией, — правка документа меняет и проверяемый конфиг, а
 исчезнувший блок — явный отказ; `nginx -t` их принимает, pull.js и PHP через домен портала,
@@ -83,13 +84,15 @@ Job **nginx** сервисов не объявляет: `test/nginx/run.sh` са
 его CORS-заголовком и пустым телом ([ADR-0033](../adr/0033-canonical-request-target.md));
 `X-Forwarded-For` клиента с подложным адресом: `/bitrix/rest/` на 80 наследует заголовок `s1.conf` —
 сервер видит настоящий адрес, а `/bitrix/subws/` и 8893 передают заголовок клиента как есть
-([замена в bitrix-env](../deployment/migration.md)). `BSPUSH_NGINX_BINARY` подставляет готовый
+([замена в bitrix-env](../../site/content/docs/deployment/migration.md)). `BSPUSH_NGINX_BINARY`
+подставляет готовый
 бинарь
 вместо сборки. Без Docker правила nginx сверяет
 `build/package.TestDeploymentNginxBlocksKeepTheTrustBoundary` в `make audit`.
 
 Job **compose** сервисов не объявляет: `test/compose/run.sh` извлекает файлы
-из [главы Docker](../deployment/docker.md) по их первой строке и для каждого поднимает проект
+из [главы Docker](../../site/content/docs/deployment/docker.md) по их первой строке и для каждого
+поднимает проект
 `${BSPUSH_COMPOSE_PROJECT:-bspush-compose}-<сценарий>`: `docker compose config` (и отказ без
 `BSPUSH_TENANT_DEFAULT_KEY`), сборка образа из секции `build`, `up --wait`, `/healthz` и `/readyz`
 на
@@ -100,7 +103,8 @@ Job **compose** сервисов не объявляет: `test/compose/run.sh` 
 чтобы
 не перезаписать образ разработчика, — и удаляет его после себя. Занятый порт 8080, 9010 или 9090 —
 отказ до первого контейнера.
-Затем `make test/compose` запускает [стенд HA](../deployment/compose-ha.md): межузловая доставка
+Затем `make test/compose` запускает [стенд HA](../../site/content/docs/deployment/compose-ha.md):
+межузловая доставка
 и переключения push и Redis Sentinel. Для него нужны Docker Engine ≥ 28.0.0 со стандартной
 изоляцией bridge, Docker Compose ≥ 2.23.1 и свободные порты `18080`, `18082`, `19010`, `19091`,
 `19092` на `127.0.0.1`.
@@ -141,7 +145,7 @@ Job **acceptance** сервисов не объявляет: `test/acceptance/st
 `nginx` (`nginx:1.26-alpine`) и `client` (`bspush-stand-client:debian12`: `python3` и `curl`) — и
 снимает его `down -v` при любом исходе. Порядок — раздел «Б» `test/acceptance/CHECKLIST.md`: пакет
 `ACCEPT_OLD` ставится без сети, запускается установкой и заводится по
-[руководству замены](../deployment/migration.md) (ключ
+[руководству замены](../../site/content/docs/deployment/migration.md) (ключ
 стенда — в `tenants.d/default.toml`, копия фрагмента bitrix-env в `conf.d` с `WS_HOST` — адресом
 контейнера в сети стенда, — затем `restart`); конфиг nginx — фикстура
 `test/nginx/bitrix-env*.conf`, upstream'ы которой переводятся с `127.0.0.1` на hostname

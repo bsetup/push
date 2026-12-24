@@ -4,10 +4,10 @@ import "time"
 
 // События ядра и реестра соединений: исходы публикаций, очередь конвейера,
 // докачка, доставки, задержки хранилища, переполнение буфера писателя. Метки
-// и имена серий — docs/deployment/monitoring.md.
+// и имена серий — site/content/docs/deployment/monitoring.md.
 
 // Значения метки op у bsetup_push_store_op_duration_seconds — по операции
-// порта Store (docs/architecture/state.md §3).
+// порта Store (site/content/docs/architecture/state.md §3).
 const (
 	StoreOpCommit = "commit"
 	StoreOpSince  = "since"
@@ -41,7 +41,7 @@ const (
 
 // Published считает сообщение арендатора по исходу в конвейере — одному из
 // значений Publish*. Публикации доверенного маршрута, отвергнутые прикладным
-// кодом до очереди (docs/architecture/delivery.md §7.1), считает PublicationRefused.
+// кодом до очереди (site/content/docs/architecture/delivery.md §7.1), считает PublicationRefused.
 // Метка tenant допустима: множество арендаторов задаёт оператор, и с запросами
 // оно не растёт (ADR-0067).
 func (m *Metrics) Published(tenant, result string) {

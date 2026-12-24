@@ -66,7 +66,7 @@ func TestClusterDeliversBetweenProcesses(t *testing.T) {
 
 // Обрыв связи процесса A с Redis не отменяет его локальную доставку, а
 // подписка возобновляется переподключением с растущей до потолка паузой
-// (docs/architecture/failures.md §9). Сценарий исходного дефекта шины без хранения
+// (site/content/docs/architecture/failures.md §9). Сценарий исходного дефекта шины без хранения
 // (ADR-0080): A в разрыве, сосед B публикует m1, A публикует L. Поток шины
 // хранит m1, и после восстановления A дочитывает его отметкой Resumed: m1
 // приходит подписчику A живьём, после L, а соединение A остаётся — снимать его
@@ -107,7 +107,7 @@ func TestClusterSurvivesRedisOutage(t *testing.T) {
 	assert.Equalf(t, "m1", body(t, connB), "локальная доставка B не зависит от шины")
 	a.publish(t, "L")
 	assert.Equalf(t, "L", body(t, connA),
-		"локальная доставка обязана продолжаться при недоступной шине (docs/architecture/failures.md §9)")
+		"локальная доставка обязана продолжаться при недоступной шине (site/content/docs/architecture/failures.md §9)")
 	requireNoDelivery(t, connA, "подписка A в разрыве: конверт B прийти не может")
 
 	// Пять попыток: потолок паузы виден с четвёртой. Паузы 20, 40, 80 мс, а
@@ -241,7 +241,7 @@ func (n *node) publish(t *testing.T, body string) {
 		}}},
 	})
 	// Отказ шины публикацию не проваливает, он виден только в логе
-	// (docs/architecture/failures.md §9): публикация во время обрыва проходит.
+	// (site/content/docs/architecture/failures.md §9): публикация во время обрыва проходит.
 	require.NoErrorf(t, err, "публикация обязана проходить")
 }
 

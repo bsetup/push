@@ -23,7 +23,7 @@ const (
 )
 
 // Форма ответа GET /pub/ принадлежит внешнему контракту
-// (docs/compatibility/routes.md §1.4): subscribers всегда 1 — заглушка оригинала,
+// (site/content/docs/compatibility/routes.md §1.4): subscribers всегда 1 — заглушка оригинала,
 // реального счётчика подписчиков нет (FR-52).
 func TestChannelInfosRepeatContractShape(t *testing.T) {
 	got := EncodeChannelInfos([]*pb.ChannelStats{statsOf(t, privOne, true, true)})
@@ -60,7 +60,7 @@ func TestChannelInfosFilterDoesNotStopAtFirstSkip(t *testing.T) {
 }
 
 // Порядок ответа — порядок запроса: у channelStats он сохраняется
-// (docs/compatibility/formats.md §7.2), и текстовая форма его не переставляет.
+// (site/content/docs/compatibility/formats.md §7.2), и текстовая форма его не переставляет.
 func TestChannelInfosKeepRequestOrder(t *testing.T) {
 	got := EncodeChannelInfos([]*pb.ChannelStats{
 		statsOf(t, privTwo, true, true),

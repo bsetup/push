@@ -63,14 +63,15 @@ build/package/               артефакты поставки и тесты �
                                версия и запечатывание dpkg-deb, stage.sh — раскладка дерева
   *_test.go                   пакет packaging: тесты состава поставки, без dpkg и без сети
 THIRD_PARTY_LICENSES         лицензии вкомпилированного в бинарь (make licenses)
-docs/                        architecture/, compatibility/, differences/, deployment/,
-                             configuration/ (справочники и params/), development/,
-                             requirements/, dependencies/ и dependencies.md,
-                             traceability/ и traceability.md, go-skills.md, adr/
+site/                        сборочная настройка сайта документации
+  content/docs/              публичные architecture/, compatibility/, configuration/,
+                             deployment/ и differences/
+docs/                        внутренние development/, requirements/ (включая трассируемость),
+                             dependencies/, go-skills.md и adr/; исторические указатели
 scripts/
   filesize/                  проверка NFR-03 (make filesize, входит в audit)
   docwidth/                  ширина новых строк Markdown (make docwidth, входит в audit)
-  trace/                     трассируемость требований: docs/traceability.md и go test -list (make trace)
+  trace/                     трассируемость требований: docs/requirements/traceability.md и go test -list (make trace)
   links/                     ссылки документации без сети (make links)
   mutate/                    прогонщик мутантов и наборы sets/{core,transport,sabotage}.py
   sbom/                      нормализация и самопроверка SBOM выпуска (make sbom, make release)
@@ -111,13 +112,14 @@ go.mod                       module bsetup-push, go 1.27.0, toolchain go1.27.4
 семейства взаимозаменяемых реализаций одного интерфейса под общей крышей, как у `internal/backend/`,
 по образцу драйверов `database/sql`, и для сгенерированного кода `internal/protocol/pb/`.
 
-Таблица драйверов из [§3](../architecture/state.md#3-три-порта) не 1-в-1 с каталогами
-`internal/backend/`: имя драйвера в
+Таблица драйверов из раздела [«Три порта»](../../site/content/docs/architecture/state.md#три-порта)
+не 1-в-1 с каталогами `internal/backend/`: имя драйвера в
 конфиге (`store.driver`, `bus.driver`, `presence.driver`) — это ключ таблицы фабрик в
 `internal/app`,
 а не имя пакета. `mysql` и `postgres` — два разных ключа, обе реализации живут в одном пакете
 `sqldb/`, различаясь диалектом SQL внутри; у порта Presence ключ, наоборот, один на все диалекты —
-`sql`, а диалект определяется по [`dsn`](../configuration/dsn.md#sql-presence-и-tenantsdsn).
+`sql`, а диалект определяется по
+[`dsn`](../../site/content/docs/configuration/dsn.md#sql-presence-и-tenantsdsn).
 Разброс:
 
 | Пакет | Store | Bus | Presence |
@@ -176,13 +178,23 @@ go.mod                       module bsetup-push, go 1.27.0, toolchain go1.27.4
 7. Новая рантайм-зависимость — запись в [реестре библиотек](../dependencies/runtime.md) (NFR-04).
    Если драйвер меняет наблюдаемое клиентом поведение, нужен новый ADR (NFR-05). Смена одной
    только схемы хранения не задевает
-   [внешний контракт](../architecture/README.md#2-граница-совместимости).
+   [внешний контракт](../../site/content/docs/architecture/README.md#граница-совместимости).
 8. Если драйвер должен встать умолчанием одного из пресетов режима (`standalone`/`single`/`cluster`)
    —
    правка таблицы пресетов в `internal/config`; без этого драйвер всё равно выбираем точечно, пресет
-   лишь подставляет значение по умолчанию ([§3.1](../architecture/state.md#31-режимы-как-пресеты)).
+   лишь подставляет значение по умолчанию
+   ([режимы как пресеты](../../site/content/docs/architecture/state.md#режимы-как-пресеты)).
 
-Заложенные, но не реализуемые сейчас точки того же рода — `Bus` поверх брокера очередей (интерфейс
-уже позволяет, брокеры на первом этапе сознательно не берём) и `KeyResolver` над внешним источником
-ключей ([§11](../architecture/README.md#11-точки-расширения)) — добавляются тем же путём, когда до
-них дойдёт очередь.
+Что проект сознательно не поддерживает, перечислено в [границе работ](../requirements/scope.md).
+
+### Внутренние ограничения
+
+**Рассылка одного `mid`.** `hub.Broadcast` и `Bus.Publish` несут тело сообщения каждому
+получателю. Рассылать только `mid` и дочитывать тело из `Store` на стороне соединения сократило бы
+трафик между инстансами на широковещательных публикациях ценой лишнего чтения хранилища. Отложено
+до замеров на реальной нагрузке ([ADR-0024](../adr/0024-bus-envelope-format.md)).
+
+**Признак приватной части канала.** `channel.Ref` несёт признак наличия только у публичной части
+(`HasPublic`), а приватную проверяют по `Private.IsZero()`, поэтому канал из одних нулей неотличим
+от «приватной части нет». Практически это недостижимо — идентификаторы каналов порождаются как md5;
+признак `HasPrivate` задел бы `hub`, `Store`, `push` и кодек конверта шины.

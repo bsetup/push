@@ -20,7 +20,7 @@ import (
 
 // routeProbes — по одному запросу на каждый из трёх HTTP-маршрутов. Метод
 // значим: он входит в ключ роутера, и чужой метод даёт 404 вместо маршрута
-// (docs/compatibility/routes.md §1.1).
+// (site/content/docs/compatibility/routes.md §1.1).
 func routeProbes() []struct{ Route, Path, Method string } {
 	return []struct{ Route, Path, Method string }{
 		{config.RouteSub, "/bitrix/sub/", http.MethodGet},
@@ -30,7 +30,7 @@ func routeProbes() []struct{ Route, Path, Method string } {
 }
 
 // twoTenants — два арендатора, различимые по clientId и Host. При двух и более
-// арендаторах коды 4025 и 4036 становятся достижимы (docs/compatibility/requests.md §4.4),
+// арендаторах коды 4025 и 4036 становятся достижимы (site/content/docs/compatibility/requests.md §4.4),
 // а способ защиты публикации объявлен у каждого (FR-62).
 func twoTenants(t *testing.T) func(*tuning) {
 	t.Helper()
@@ -245,7 +245,7 @@ func TestProtocolV5RejectionsAreThinnedInLogButEachIsCounted(t *testing.T) {
 }
 
 // jsonRpc со значением, отличным от «true», и пустой token не признаки v5:
-// jsonRpc сравнивается строго, как binaryMode (docs/compatibility/requests.md §2.1).
+// jsonRpc сравнивается строго, как binaryMode (site/content/docs/compatibility/requests.md §2.1).
 func TestProtocolV5MarkersAreCompiledStrictly(t *testing.T) {
 	h := newFullHarness(t)
 

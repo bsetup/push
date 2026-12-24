@@ -17,7 +17,7 @@ import (
 // handleCommands — приём команд protobuf: маршрут /rest/ целиком и /pub/ в
 // режиме binaryMode=true. Маршруты отличаются только доверенностью и источником
 // отправителя (FR-08, FR-12); формат тела, порядок проверок и форма ответа у
-// них общие (docs/compatibility/routes.md §1.4, §1.6).
+// них общие (site/content/docs/compatibility/routes.md §1.4, §1.6).
 //
 // Порядок повторяет оригинал: размер тела (413) → публичный канал соединения
 // (4012) → разбор тела (4013) → модель доверия и лимиты (4014–4021). Публичный
@@ -143,9 +143,9 @@ func publishFailed(log *slog.Logger, err error) {
 // Отсутствие публичного канала — отказ 4012, и он обязан случиться раньше
 // разбора тела: у оригинала эта проверка стоит до декодирования, и приёмочный
 // вектор шлёт на /rest/ заведомо неразбираемое тело, ожидая 4012
-// (docs/compatibility/errors.md §5.2). Сюда же сходится всякая беда с CHANNEL_ID:
+// (site/content/docs/compatibility/errors.md §5.2). Сюда же сходится всякая беда с CHANNEL_ID:
 // список, не прошедший грамматику или подпись, отбрасывается целиком (FR-03), и
-// публичного канала после этого нет (docs/compatibility/requests.md §3.5).
+// публичного канала после этого нет (site/content/docs/compatibility/requests.md §3.5).
 func (s *Server) senderOf(rq *request) (channel.ID, error) {
 	if rq.trust == push.Trusted {
 		return channel.ID{}, nil

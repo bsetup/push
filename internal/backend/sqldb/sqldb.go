@@ -8,7 +8,7 @@
 // — это отдельный драйвер store.driver = "sqlite" (internal/backend/sqlite),
 // и заводить ему вторую схему здесь значило бы держать два описания
 // одной таблицы. Порт Presence обслуживают все три диалекта: собственных
-// таблиц присутствия у пакета sqlite нет (docs/configuration/params/backends.md).
+// таблиц присутствия у пакета sqlite нет (site/content/docs/configuration/params.md).
 package sqldb
 
 import (
@@ -47,7 +47,7 @@ func (db *DB) op(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, db.pool.OpTimeout)
 }
 
-// Dialect определяет диалект по строке подключения (docs/configuration/dsn.md).
+// Dialect определяет диалект по строке подключения (site/content/docs/configuration/dsn.md).
 // Схемы postgres:// и postgresql:// и форма ключ=значение libpq дают
 // PostgreSQL; mysql:// и вид user:pass@tcp(...) или user:pass@unix(...) —
 // MySQL, остальное считается путём к файлу SQLite; схема читается в любом

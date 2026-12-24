@@ -1,0 +1,7 @@
+<h{{ .Level }} id="{{ .Anchor }}" {{- with .Attributes.class -}}class="{{ . }}"{{- end -}}>
+  {{- with index (.PageInner.Param "legacy_heading_ids" | default (dict)) .Anchor -}}<span id="{{ . }}"></span>{{- end -}}
+  {{- .Text -}}
+  {{- if default true .Attributes.anchor -}}
+  <a class="anchor" href="#{{ .Anchor }}" aria-label="{{ partial "docs/text/i18n" "Link" }}"></a>
+  {{- end -}}
+</h{{ .Level }}>

@@ -3,13 +3,13 @@
 # Один процесс, ноль внешних сервисов: история — в файле SQLite по пути
 # store.dsn, доставка между инстансами не нужна (инстанс один), присутствие —
 # в памяти процесса. Подходит для одиночного портала без развёрнутой
-# инфраструктуры Redis/СУБД. См. docs/architecture/state.md §3.1.
+# инфраструктуры Redis/СУБД. См. site/content/docs/architecture/state.md §3.1.
 #
 # Запуск: bsetup-pushd serve -config standalone.toml
 # У пакета основной файл не правят: ключи этого пресета, которые нужно
 # поменять, пишут фрагментом в /etc/bsetup-pushd/conf.d/, порталы — файлами в
-# tenants.d/ (docs/deployment/debian.md). Проверка без запуска на машине с
-# пакетом — с окружением и пользователем юнита (docs/deployment/cli.md):
+# tenants.d/ (site/content/docs/deployment/debian.md). Проверка без запуска на машине с
+# пакетом — с окружением и пользователем юнита (site/content/docs/deployment/cli.md):
 # systemd-run --pipe --wait --quiet --collect -p User=bsetup-pushd \
 #   -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 

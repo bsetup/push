@@ -4,7 +4,7 @@
 // рантайма, config — разбор и валидация конфигурации без открытия сети,
 // reload — перечитывание конфигурации работающим serve из ExecReload юнита,
 // version — версия сборки. Управления арендаторами из CLI нет
-// (docs/architecture/README.md §6). help и -h печатают подсказку.
+// (site/content/docs/architecture/README.md §6). help и -h печатают подсказку.
 package main
 
 import (

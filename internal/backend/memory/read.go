@@ -16,7 +16,7 @@ import (
 // каждого ключа индекса, затем общий срез в maxTotal самых свежих (пределы
 // докачки — контракт push.Store.Since, FR-30). Срез считается по ссылкам, а не по
 // найденным телам, и дедупликации нет: так делает оригинал, и клиент это
-// видит (docs/compatibility/routes.md §1.5).
+// видит (site/content/docs/compatibility/routes.md §1.5).
 func (s *Store) Since(
 	ctx context.Context, tenant string, rcpt []channel.Ref, cursor protocol.MessageID,
 ) ([]*pb.OutgoingMessage, error) {

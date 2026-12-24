@@ -32,8 +32,6 @@ jobs:
         run: make audit
       - name: make build/harness
         run: make build/harness
-      - name: make test/quickstart
-        run: make test/quickstart
       # Воспроизводимость SBOM выпуска: два make sbom с разными кешами модулей
       # дают одинаковые байты.
       - name: make test/sbom
@@ -41,7 +39,7 @@ jobs:
       - name: make lint/workflows
         run: make lint/workflows
 
-  # nginx перед процессом (ADR-0033): конфиг из docs/deployment/nginx.md и
+  # nginx перед процессом (ADR-0033): конфиг из site/content/docs/deployment/nginx.md и
   # конфиг роли bitrix-env — nginx -t, граница доверия и клиенты; процесс на
   # конфиге пакета в том же контейнере.
   nginx:
@@ -57,7 +55,7 @@ jobs:
       - name: make test/nginx
         run: make test/nginx
 
-  # Compose из docs/deployment/docker.md: файлы извлекаются из документа,
+  # Compose из site/content/docs/deployment/docker.md: файлы извлекаются из документа,
   # docker compose config, сборка образа, up, проба /healthz, публикация на
   # 127.0.0.1:9010 и доставка подписчику на 8080. Проект compose снимается с
   # томами при любом исходе (test/compose/run.sh).
@@ -167,7 +165,7 @@ jobs:
         run: make scan/oci
 
   # Стенд приёмки: машина bitrix-env без живого портала — пакет .deb под
-  # systemd с фрагментом bitrix-env (docs/deployment/migration.md), nginx роли
+  # systemd с фрагментом bitrix-env (site/content/docs/deployment/migration.md), nginx роли
   # push-server с upstream'ами на hostname push-сервера, векторы smoke.py и
   # binary_mode.py стенда оригинала, издатель PHP-формой и клиенты pull.js.
   # Под их трафиком проверяются перечитывание без обрывов подписки, мягкая

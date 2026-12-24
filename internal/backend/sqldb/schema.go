@@ -1,7 +1,7 @@
 package sqldb
 
 // Схемы таблиц по диалектам. Раскладка своя: совместимость по хранилищу с
-// оригиналом не поддерживается (docs/architecture/README.md §2.2, ADR-0001). Таблицы
+// оригиналом не поддерживается (site/content/docs/architecture/README.md §2.2, ADR-0001). Таблицы
 // counters, messages и channel_index повторяют драйвер sqlite составом и
 // смыслом колонок; реестр channel_activity (ADR-0036) есть только здесь.
 // Различаются типы и способ объявить вторичный индекс: CREATE INDEX IF NOT
@@ -21,7 +21,7 @@ package sqldb
 // таблицы арендаторов, а utf8mb4_bin дополняет пробелами и склеил бы «a» и
 // «a ». Нужен MySQL 8.0.19 или новее, в том числе Percona Server 8.0: это
 // сравнение появилось в 8.0.17, а псевдоним новой строки в записи партии — в
-// 8.0.19 (ADR-0040, docs/deployment/sql.md). У PostgreSQL сравнение на
+// 8.0.19 (ADR-0040, site/content/docs/deployment/sql.md). У PostgreSQL сравнение на
 // равенство по байтам и так.
 //
 // Длина 190 у идентификаторов арендатора и процесса — предел индексируемой
@@ -144,7 +144,7 @@ var postgresStoreSchema = []string{
 // два ключа одной метки, а не два канала. Срок хранится в наносекундах и
 // принадлежит часам драйвера: у SQL нет TTL ключа, поэтому «жива ли метка»
 // решает сравнение со сроком, а протухшие строки вычищает уборка на записи
-// (docs/architecture/state.md §3).
+// (site/content/docs/architecture/state.md §3).
 var mysqlPresenceSchema = []string{
 	`CREATE TABLE IF NOT EXISTS presence_marks (
 		tenant     VARCHAR(190) NOT NULL,
@@ -199,7 +199,7 @@ var sqlitePresenceSchema = []string{
 	) STRICT`,
 }
 
-// Таблица арендаторов повторяет схему из docs/configuration/params/tenants.md колонка в
+// Таблица арендаторов повторяет схему из site/content/docs/configuration/params.md колонка в
 // колонку: её правят руками, и вид у неё во всех диалектах обязан быть один.
 // Ключ подписи назван sign_key потому, что key — зарезервированное слово в
 // MySQL; enabled — целое, а не булево, чтобы вставка руками писалась одинаково

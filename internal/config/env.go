@@ -10,7 +10,7 @@ import (
 // envName строит имя переменной окружения из пути ключа: BSPUSH_ плюс сегменты
 // пути в верхнем регистре через подчёркивание. Элемент [[listener]]
 // адресуется индексом на месте имени массива, арендатор — своим id
-// (tenantEnvName, docs/configuration/params.md, раздел «Переменные окружения»).
+// (tenantEnvName, site/content/docs/configuration/params.md, раздел «Переменные окружения»).
 func envName(path ...string) string {
 	return EnvPrefix + strings.ToUpper(strings.Join(path, "_"))
 }
@@ -232,7 +232,7 @@ func unknownEnv(cfg Config, environ []string) []string {
 	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
 		if strings.HasPrefix(name, EnvPrefix) && !known[name] {
-			why := "опечатка в имени, индекс [[listener]] или id [[tenant]], которых в конфигурации нет (docs/configuration/params.md, раздел «Переменные окружения»)"
+			why := "опечатка в имени, индекс [[listener]] или id [[tenant]], которых в конфигурации нет (site/content/docs/configuration/params.md, раздел «Переменные окружения»)"
 			if idVars[name] {
 				why = "id арендатора окружением не переопределяется — по нему переменные и находят арендатора (ADR-0066)"
 			}

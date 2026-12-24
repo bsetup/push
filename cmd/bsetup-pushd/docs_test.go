@@ -38,7 +38,7 @@ type docBlock struct {
 	body  string
 }
 
-// readTOMLBlocks читает корневые Markdown-файлы и всё дерево docs.
+// readTOMLBlocks читает корневые Markdown-файлы и оба дерева документации.
 func readTOMLBlocks(root string) ([]docBlock, error) {
 	entries, dirErr := os.ReadDir(root)
 	if dirErr != nil {
@@ -83,17 +83,19 @@ func readTOMLBlocks(root string) ([]docBlock, error) {
 			}
 		}
 	}
-	err := filepath.WalkDir(filepath.Join(root, "docs"), func(file string, entry fs.DirEntry, err error) error {
+	for _, dir := range []string{"docs", "site/content/docs"} {
+		err := filepath.WalkDir(filepath.Join(root, dir), func(file string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if !entry.IsDir() && filepath.Ext(file) == ".md" {
+				return read(file)
+			}
+			return nil
+		})
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if !entry.IsDir() && filepath.Ext(file) == ".md" {
-			return read(file)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
 	return blocks, nil
 }
@@ -101,11 +103,12 @@ func readTOMLBlocks(root string) ([]docBlock, error) {
 func TestReadTOMLBlocksFindsNestedDocumentation(t *testing.T) {
 	root := t.TempDir()
 	for file, body := range map[string]string{
-		"README.md":                    "```toml\nroot = true\n```\n",
-		"docs/topic/deep/reference.md": "# Заголовок\n\n```toml\nnested = true\n```\n",
-		"docs/adr/0001-example.md":     "```toml\nadr = true\n```\n",
-		"internal/not-public.md":       "```toml\nignored = true\n```\n",
-		"docs/topic/data.txt":          "```toml\nignored = true\n```\n",
+		"README.md":                         "```toml\nroot = true\n```\n",
+		"docs/topic/deep/reference.md":      "# Заголовок\n\n```toml\nnested = true\n```\n",
+		"docs/adr/0001-example.md":          "```toml\nadr = true\n```\n",
+		"internal/not-public.md":            "```toml\nignored = true\n```\n",
+		"docs/topic/data.txt":               "```toml\nignored = true\n```\n",
+		"site/content/docs/topic/public.md": "```toml\npublic = true\n```\n",
 	} {
 		name := filepath.Join(root, file)
 		require.NoErrorf(t, os.MkdirAll(filepath.Dir(name), 0o700), "создание каталога для %s", file)
@@ -119,14 +122,24 @@ func TestReadTOMLBlocksFindsNestedDocumentation(t *testing.T) {
 		{where: "README.md:1", body: "root = true\n"},
 		{where: "docs/adr/0001-example.md:1", body: "adr = true\n"},
 		{where: "docs/topic/deep/reference.md:3", body: "nested = true\n"},
-	}, blocks, "блоки только из корневых Markdown и дерева docs, с путём и строкой")
+		{where: "site/content/docs/topic/public.md:1", body: "public = true\n"},
+	}, blocks, "блоки только из корневых Markdown и деревьев документации, с путём и строкой")
 }
 
 func TestReadTOMLBlocksRefusesMissingDocsDirectory(t *testing.T) {
-	_, err := readTOMLBlocks(t.TempDir())
-
-	require.ErrorIsf(t, err, os.ErrNotExist, "отсутствие docs не должно скрывать примеры")
-	assert.ErrorContainsf(t, err, "docs", "ошибка называет отсутствующий каталог")
+	for _, present := range []string{"docs", "site/content/docs"} {
+		t.Run(present, func(t *testing.T) {
+			root := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(root, present), 0o700))
+			_, err := readTOMLBlocks(root)
+			missing := "docs"
+			if present == "docs" {
+				missing = "site/content/docs"
+			}
+			require.ErrorIsf(t, err, os.ErrNotExist, "отсутствие %s не должно скрывать примеры", missing)
+			assert.ErrorContainsf(t, err, filepath.FromSlash(missing), "ошибка называет отсутствующий каталог")
+		})
+	}
 }
 
 // Каждый блок ```toml документации — обещание читателю, что его можно взять в

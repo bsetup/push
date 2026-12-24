@@ -27,13 +27,13 @@ import (
 )
 
 // publishTarget — путь публикации. Подписи приватного канала в нём нет: маршрут
-// доверенный, и verifySignature на нём false (docs/compatibility/requests.md §3.5).
+// доверенный, и verifySignature на нём false (site/content/docs/compatibility/requests.md §3.5).
 func publishTarget(hexChannel string, query ...string) string {
 	return strings.Join(append([]string{"/bitrix/pub/?CHANNEL_ID=" + hexChannel}, query...), "&")
 }
 
 // Публикация подтверждается кодом 200 с пустым телом: это ACK приёма, а не
-// подтверждение доставки (docs/compatibility/routes.md §1.4, ADR-0004). Заголовки —
+// подтверждение доставки (site/content/docs/compatibility/routes.md §1.4, ADR-0004). Заголовки —
 // те же, что у остальных текстовых ответов (§2.3).
 func TestPublishAnswers200WithEmptyBody(t *testing.T) {
 	h := newFullHarness(t)
@@ -43,7 +43,7 @@ func TestPublishAnswers200WithEmptyBody(t *testing.T) {
 	assert.Equalf(t, http.StatusOK, resp.StatusCode, "публикация подтверждается кодом 200")
 	assert.Emptyf(t, body(t, resp), "тело ответа публикации пустое: PHP его не разбирает")
 	assert.Equalf(t, "text/plain", resp.Header.Get("Content-Type"),
-		"Content-Type ответа публикации — text/plain (docs/compatibility/requests.md §2.3)")
+		"Content-Type ответа публикации — text/plain (site/content/docs/compatibility/requests.md §2.3)")
 	assert.Equalf(t, "*", resp.Header.Get("Access-Control-Allow-Origin"),
 		"разрешающий заголовок CORS стоит на каждом ответе")
 }
@@ -70,7 +70,7 @@ func (h *harness) subscriberRaw(t *testing.T, channelID string, query ...string)
 
 // Тело запроса целиком становится телом ровно одного сообщения и доходит до
 // подписчика сырым (FR-22, FR-23). Получатели берутся из query CHANNEL_ID, а
-// не из тела (docs/compatibility/routes.md §1.4).
+// не из тела (site/content/docs/compatibility/routes.md §1.4).
 func TestPublishDeliversBodyToSubscriber(t *testing.T) {
 	h := newFullHarness(t)
 	done := h.subscriber(t, chanPrivate)
@@ -86,7 +86,7 @@ func TestPublishDeliversBodyToSubscriber(t *testing.T) {
 }
 
 // Пара private:public даёт двух получателей, приватного и публичного
-// (docs/compatibility/requests.md §3.1). Подписчик объявил ту же публичную часть при
+// (site/content/docs/compatibility/requests.md §3.1). Подписчик объявил ту же публичную часть при
 // другой приватной, поэтому сообщение доходит до него только публичным
 // получателем.
 func TestPublishAddsPublicReceiverOfChannelPair(t *testing.T) {
@@ -112,7 +112,7 @@ func (h *harness) catchUp(t *testing.T, hexChannel string, cursor protocol.Messa
 }
 
 // Заголовок message-expiry задаёт срок жизни сообщения в секундах
-// (docs/compatibility/requests.md §2.2). Без заголовка, с неразбираемым значением и со
+// (site/content/docs/compatibility/requests.md §2.2). Без заголовка, с неразбираемым значением и со
 // значением не больше нуля expiry равен нулю: сообщение получает mid и уходит
 // живым подписчикам, но в хранилище не попадает и по курсору не докачивается
 // (FR-28).
@@ -164,7 +164,7 @@ func TestPublishKeepsBodyUnescaped(t *testing.T) {
 }
 
 // Тело, не разбираемое как JSON, публикуется как есть (FR-23,
-// docs/compatibility/formats.md §6.3), а предупреждение пишется на приёме: публикация
+// site/content/docs/compatibility/formats.md §6.3), а предупреждение пишется на приёме: публикация
 // без живого подписчика иначе не оставила бы следа (warnNotJSON).
 func TestPublishWarnsOnNonJSONBody(t *testing.T) {
 	h := newFullHarness(t)
@@ -205,7 +205,7 @@ func TestPublishStampsBackendSender(t *testing.T) {
 }
 
 // Несколько сообщений в ответе конкатенируются без разделителя — границей
-// служат сами маркеры (FR-22, docs/compatibility/formats.md §6.1). Проверяется на
+// служат сами маркеры (FR-22, site/content/docs/compatibility/formats.md §6.1). Проверяется на
 // докачке: живая доставка отдаёт по одному сообщению на ответ.
 func TestCatchUpConcatenatesFramesWithoutSeparator(t *testing.T) {
 	h := newFullHarness(t)
@@ -228,7 +228,7 @@ func TestCatchUpConcatenatesFramesWithoutSeparator(t *testing.T) {
 
 // Один POST несёт список каналов через «/» — так PHP рассылает одно событие
 // сразу всем получателям, до nginx_command_per_hit (100) каналов на запрос
-// (docs/compatibility/requests.md §3.1). Тело при этом остаётся одним сообщением.
+// (site/content/docs/compatibility/requests.md §3.1). Тело при этом остаётся одним сообщением.
 func TestPublishDeliversToEveryChannelOfList(t *testing.T) {
 	h := newFullHarness(t)
 	first := h.subscriber(t, chanPrivate)
@@ -264,7 +264,7 @@ func TestPublishSurvivesCancelledRequestContext(t *testing.T) {
 }
 
 // На доверенном /pub/ подпись одиночного приватного канала не проверяется, даже
-// присланная и неверная (docs/compatibility/requests.md §3.5). Подпись пары
+// присланная и неверная (site/content/docs/compatibility/requests.md §3.5). Подпись пары
 // private:public проверяется всегда: это единственная проверка подписи канала
 // на этом маршруте (FR-06).
 func TestPublishVerifiesOnlyChannelPairSignature(t *testing.T) {
@@ -296,7 +296,7 @@ func TestPublishVerifiesOnlyChannelPairSignature(t *testing.T) {
 }
 
 // На пустом теле ответ 200 уходит и публиковать нечего, как у оригинала
-// (docs/compatibility/routes.md §1.4), но запись в журнале остаётся: пустая публикация
+// (site/content/docs/compatibility/routes.md §1.4), но запись в журнале остаётся: пустая публикация
 // означает поломку на стороне портала (NFR-13).
 func TestPublishWithEmptyBodyPublishesNothing(t *testing.T) {
 	h := newFullHarness(t)
@@ -425,7 +425,7 @@ func TestPublishAnswersBeforeStoreCommit(t *testing.T) {
 // --- бинарная публикация (FR-21) ---
 
 // binaryPublishTarget — путь бинарной публикации. CHANNEL_ID в нём нет:
-// получатели в этом режиме приходят полем сообщения (docs/compatibility/routes.md
+// получатели в этом режиме приходят полем сообщения (site/content/docs/compatibility/routes.md
 // §1.4).
 func binaryPublishTarget() string {
 	return "/bitrix/pub/?binaryMode=true&hostname=portal.example"
@@ -457,7 +457,7 @@ func TestBinaryPublishProcessesEveryRequestOfBatch(t *testing.T) {
 }
 
 // Тело — одно сообщение RequestBatch, записанное как есть, без length-префикса
-// (FR-21, docs/compatibility/formats.md §7.1). Отрицательная строка без положительной
+// (FR-21, site/content/docs/compatibility/formats.md §7.1). Отрицательная строка без положительной
 // ничего не доказывала бы: 4013 отдаётся и на пустой батч.
 func TestBinaryPublishExpectsNoLengthPrefix(t *testing.T) {
 	batch := incomingBatch(outgoing(`{"n":1}`, 3600, privateReceiver(t, chanPrivate)))
@@ -496,7 +496,7 @@ func TestBinaryPublishExpectsNoLengthPrefix(t *testing.T) {
 
 // Режим выбирает только query: Content-Type: application/octet-stream без
 // binaryMode=true обрабатывается как легаси-текст, PHP заголовок не выставляет
-// (FR-21, docs/compatibility/requests.md §2.1).
+// (FR-21, site/content/docs/compatibility/requests.md §2.1).
 func TestContentTypeDoesNotSelectBinaryMode(t *testing.T) {
 	for _, query := range []string{"", "binaryMode=True", "binaryMode=1", "binaryMode=false"} {
 		t.Run("query="+query, func(t *testing.T) {
@@ -542,7 +542,7 @@ func TestBinaryPublishStampsBackendSender(t *testing.T) {
 
 // Публикация подтверждается тем же пустым 200 в text/plain, что и текстовая:
 // это connection.close(200) оригинала, а не ResponseBatch
-// (docs/compatibility/routes.md §1.6).
+// (site/content/docs/compatibility/routes.md §1.6).
 func TestBinaryPublishAcknowledgesReceiptAsText(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -558,7 +558,7 @@ func TestBinaryPublishAcknowledgesReceiptAsText(t *testing.T) {
 
 // Команда с ответом отвечает кадром ResponseBatch в application/octet-stream:
 // его разбирает PHP-модуль, опрашивая присутствие каналов
-// (docs/compatibility/routes.md §1.4).
+// (site/content/docs/compatibility/routes.md §1.4).
 func TestBinaryPublishAnswersChannelStats(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -797,7 +797,7 @@ func TestPublisherLeavingRightAfterAckDoesNotFailPublication(t *testing.T) {
 // Разбор заголовка повторяет parseInt(value, 10) оригинала (routing.js:115):
 // значение обрывается на первом нецифровом символе, а не отвергается, как у
 // strconv. Отличие видно только на мусорном заголовке (PHP шлёт (int)$expiry) и
-// воспроизводится (docs/compatibility/requests.md §2.2).
+// воспроизводится (site/content/docs/compatibility/requests.md §2.2).
 func TestParseExpiryFollowsParseIntSemantics(t *testing.T) {
 	cases := map[string]uint32{
 		"3600":              3600,

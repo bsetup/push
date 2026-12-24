@@ -120,7 +120,7 @@ var standFiles = []string{"test/redis-ha/compose.yaml", "test/sql-ha/compose.yam
 // самого workflow. Стенды compose целей make (make test/redis-ha,
 // make test/sql-ha) — тем же правилом.
 func TestServiceImagesArePinnedByDigest(t *testing.T) {
-	const registry = "dependencies/tools.md"
+	const registry = "../../docs/dependencies/tools.md"
 	deps := readDoc(t, registry)
 	pinned := regexp.MustCompile(`^\S+:\S+@sha256:[0-9a-f]{64}$`)
 

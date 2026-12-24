@@ -197,7 +197,7 @@ func TestPublicationSignatureRefusesTestKey(t *testing.T) {
 //	printf %s 5d41402abc4b2a76b9719d911017c592 | openssl dgst -sha1 -hmac test-key-of-load-stand.0123456789abcdef
 const cloudChannelSignedByTestKey = checkerBody + "." + sigBodyByTestKey
 
-// В обычном режиме подпись публикации не читается (docs/compatibility/requests.md
+// В обычном режиме подпись публикации не читается (site/content/docs/compatibility/requests.md
 // §2.1): тело network- и basic-арендатора HMAC не проверяется, какой бы
 // signature ни пришёл.
 func TestVerifyPublicationIgnoresSignatureInNormalMode(t *testing.T) {

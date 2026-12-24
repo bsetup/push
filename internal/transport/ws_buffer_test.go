@@ -323,7 +323,7 @@ func TestFrameEncodingFailureIsLoggedAndCounted(t *testing.T) {
 }
 
 // Курсор mid, не прошедший грамматику, обслуживается как подписка без
-// курсора, как у оригинала (docs/compatibility/requests.md §2.1), и оставляет запись
+// курсора, как у оригинала (site/content/docs/compatibility/requests.md §2.1), и оставляет запись
 // warn (NFR-13).
 func TestUnparsableCursorIsLogged(t *testing.T) {
 	h := newFullHarness(t)

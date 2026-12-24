@@ -35,7 +35,7 @@ const (
 // ExecStartPre получает окружение от systemd. Без пакета источники окружения
 // другие, поэтому страницы запуска без пакета проверяются отдельно.
 func TestConfigCheckInstructionsCarryTheUnitEnvironment(t *testing.T) {
-	const root = "../../docs/deployment"
+	root := filepath.Join(publicDocsRoot, "deployment")
 	cliChecked := false
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -44,16 +44,16 @@ func TestConfigCheckInstructionsCarryTheUnitEnvironment(t *testing.T) {
 		if entry.IsDir() || filepath.Ext(path) != ".md" {
 			return nil
 		}
-		name, err := filepath.Rel("../../docs", path)
+		name, err := filepath.Rel(publicDocsRoot, path)
 		if err != nil {
 			return err
 		}
 		name = filepath.ToSlash(name)
 		switch name {
-		case "deployment/quickstart.md", "deployment/binary.md", "deployment/docker.md", "deployment/compose-ha.md":
+		case "deployment/docker.md", "deployment/compose-ha.md":
 			return nil
 		}
-		found := checkConfigInstructions(t, name, readDoc(t, name))
+		found := checkConfigInstructions(t, name, readPublicDoc(t, name))
 		if name == "deployment/cli.md" {
 			cliChecked = true
 			assert.Equalf(t, 1, found, "%s должен содержать одну команду проверки конфигурации", name)

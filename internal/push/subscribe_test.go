@@ -53,7 +53,7 @@ func TestSubscribeWithoutCursorDoesNotReadHistory(t *testing.T) {
 }
 
 // Пустая выборка по курсору подписку не закрывает: соединение остаётся живым и
-// получает следующее сообщение (FR-14, docs/architecture/delivery.md §7.2).
+// получает следующее сообщение (FR-14, site/content/docs/architecture/delivery.md §7.2).
 func TestSubscribeWithEmptyBacklogStaysLive(t *testing.T) {
 	core := newCore(t, Options{})
 	tn := testTenant(t)
@@ -253,7 +253,7 @@ func TestLastIDOnEmptyHistoryIsZero(t *testing.T) {
 }
 
 // Отказ хранилища на чтении последнего идентификатора виден клиенту тем же
-// кодом 4011, что и отказ докачки (docs/compatibility/errors.md §5.2).
+// кодом 4011, что и отказ докачки (site/content/docs/compatibility/errors.md §5.2).
 func TestLastIDFailsWithLastMessagesCode(t *testing.T) {
 	store := newFakeStore()
 	store.lastErr = errors.New("хранилище недоступно")

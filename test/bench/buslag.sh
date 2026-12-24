@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# buslag.sh — задержка межинстансной шины (docs/deployment/capacity.md): два
+# buslag.sh — задержка межинстансной шины (site/content/docs/deployment/capacity.md): два
 # инстанса cluster на общем Redis и харнесс test/stress/buslag в контейнерах
 # одной сети Linux Docker этой машины (на macOS это виртуальная машина Docker
 # Desktop). Издатели шлют на первый инстанс как можно быстрее, подписчики

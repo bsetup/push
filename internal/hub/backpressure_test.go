@@ -123,7 +123,7 @@ func TestOldestConnectionOfPublicChannelIsEvicted(t *testing.T) {
 }
 
 // Канал без публичной части лимитом не ограничивается: проверка оригинала
-// живёт в ветке, где у канала есть publicId (docs/compatibility/errors.md §9.1).
+// живёт в ветке, где у канала есть publicId (site/content/docs/compatibility/errors.md §9.1).
 func TestChannelWithoutPublicPartIsNotLimited(t *testing.T) {
 	const limit = 2
 	h := New(Options{})

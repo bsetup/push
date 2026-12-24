@@ -153,7 +153,7 @@ func TestLongPollDoesNotRepeatCursorMessage(t *testing.T) {
 
 // Таймаут опроса без курсора читает последний mid по каналам подписки без
 // повторов: повторы убираются до всех шагов, чтение истории входит в них
-// (ADR-0037, docs/compatibility/routes.md §1.5).
+// (ADR-0037, site/content/docs/compatibility/routes.md §1.5).
 func TestLongPollTimeoutReadsLastIDOfUniqueChannels(t *testing.T) {
 	h, st := hookHarness(t)
 	id := channelID(t, chanPrivate)

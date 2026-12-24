@@ -16,7 +16,7 @@ import (
 // приложения: оригинал сгенерирован с --no-delimited, поэтому пакет
 // encoding/protodelim здесь запрещён (TestPackageSourcesKeepWireInvariants).
 // Привычка добавить длину в стиле gRPC сломала бы /rest/,
-// /pub/?binaryMode=true и WebSocket-кадры (docs/compatibility/formats.md §7.1).
+// /pub/?binaryMode=true и WebSocket-кадры (site/content/docs/compatibility/formats.md §7.1).
 func EncodeFrame(m proto.Message) ([]byte, error) {
 	data, err := proto.Marshal(m)
 	if err != nil {

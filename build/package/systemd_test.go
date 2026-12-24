@@ -206,7 +206,7 @@ func TestUnitRaisesFileDescriptorLimitAboveTenThousandConnections(t *testing.T) 
 
 // GOMEMLIMIT задаётся только в паре с MemoryMax. Мягкий предел без жёсткого
 // не защищает от OOM, а под нагрузкой выше него сборщик мусора работает
-// непрерывно (docs/deployment/systemd.md). В пакетном юните нет ни того, ни
+// непрерывно (site/content/docs/deployment/systemd.md). В пакетном юните нет ни того, ни
 // другого: пару задаёт администратор дроп-ином по памяти машины.
 func TestUnitPairsGOMEMLIMITWithMemoryMax(t *testing.T) {
 	u := readUnit(t)

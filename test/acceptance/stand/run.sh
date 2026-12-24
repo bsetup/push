@@ -9,7 +9,7 @@
 # old, версии — то, что печатает bsetup-pushd version. Сценарий:
 #
 #   1. пакет old ставится в debian:12 под systemd без сети (установка
-#      запускает сервис на паре пакета) и заводится по docs/deployment/migration.md:
+#      запускает сервис на паре пакета) и заводится по site/content/docs/deployment/migration.md:
 #      ключ портала в tenants.d/default.toml, копия фрагмента bitrix-env в
 #      conf.d с WS_HOST (адрес контейнера в сети стенда) вместо 127.0.0.1,
 #      затем restart;
@@ -82,10 +82,10 @@ docker cp "$old" "$push:/old.deb"
 docker cp "$new" "$push:/new.deb"
 eventually 60 push 'systemctl is-system-running 2>/dev/null | grep -Eq "running|degraded"' || true
 
-echo "== замена по docs/deployment/migration.md: пакет, ключ портала, фрагмент bitrix-env с WS_HOST"
+echo "== замена по site/content/docs/deployment/migration.md: пакет, ключ портала, фрагмент bitrix-env с WS_HOST"
 # Оригинала на стенде нет, порты 8010 и 9010 свободны, и установка запускает
 # сервис сама (ADR-0073); на машине с оригиналом его останавливают до
-# установки (docs/deployment/migration.md, шаг 1).
+# установки (site/content/docs/deployment/migration.md, шаг 1).
 check "dpkg -i без сети" push "DEBIAN_FRONTEND=noninteractive dpkg -i /old.deb </dev/null"
 check "сервис включён и запущен установкой (ADR-0073)" push 'systemctl is-enabled bsetup-pushd && systemctl is-active bsetup-pushd'
 check "портал default создан установкой со случайным ключом" push \

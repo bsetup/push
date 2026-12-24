@@ -31,7 +31,7 @@ const (
 // (internal/app).
 type PresenceOptions struct {
 	// DSN задаёт и адрес, и диалект: имя драйвера в конфигурации у присутствия
-	// одно на все СУБД — presence.driver = "sql" (docs/configuration/params/backends.md).
+	// одно на все СУБД — presence.driver = "sql" (site/content/docs/configuration/params.md).
 	DSN string
 
 	OnlineTTL   time.Duration

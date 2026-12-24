@@ -9,7 +9,7 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Заголовки ответа и их значения — дословно docs/compatibility/requests.md §2.3.
+// Заголовки ответа и их значения — дословно site/content/docs/compatibility/requests.md §2.3.
 // Ни одно значение не собирается программно и не переводится: это байты
 // внешнего контракта.
 const (
@@ -30,7 +30,7 @@ const (
 	contentTypeText = "text/plain"
 
 	// contentTypeBinary — тип тела в binaryMode: ровно один кадр protobuf без
-	// length-префикса (FR-21, docs/compatibility/requests.md §2.3).
+	// length-префикса (FR-21, site/content/docs/compatibility/requests.md §2.3).
 	contentTypeBinary = "application/octet-stream"
 
 	// allowOriginAny стоит на каждом ответе, включая 404 и 413.
@@ -64,7 +64,7 @@ func writeTextBytes(w http.ResponseWriter, status int, body []byte) {
 		//
 		// G705 видит путь от запроса к телу, и он есть по устройству:
 		// сообщения, опубликованные порталом, процесс отдаёт подписчику
-		// байт в байт (docs/compatibility/errors.md), в text/plain, без HTML.
+		// байт в байт (site/content/docs/compatibility/errors.md), в text/plain, без HTML.
 		// Экранирование сломало бы контракт, а не закрыло XSS.
 		_, _ = w.Write(body) //nolint:gosec // G705: тело — кадры протокола text/plain для pull.js, см. выше
 	}
@@ -92,7 +92,7 @@ func ackReceipt(w http.ResponseWriter, log *slog.Logger) {
 
 // writeFrame отдаёт кадр protobuf со статусом 200: отказы уходят текстом
 // (writeCode). Заголовки те же, что у текстового ответа, кроме типа тела:
-// разрешающий заголовок CORS стоит на каждом ответе (docs/compatibility/requests.md
+// разрешающий заголовок CORS стоит на каждом ответе (site/content/docs/compatibility/requests.md
 // §2.3). Content-Length здесь не объявляется: тело уходит одной записью, и
 // net/http посчитает длину сам.
 func writeFrame(w http.ResponseWriter, body []byte) {

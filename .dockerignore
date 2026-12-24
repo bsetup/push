@@ -12,5 +12,6 @@ data
 *.db-shm
 cover.out
 docs
+site
 research
 .cache

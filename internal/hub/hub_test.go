@@ -40,7 +40,7 @@ func TestBroadcastReachesSubscriberOfPrivateChannel(t *testing.T) {
 }
 
 // Публичный канал — псевдоним приватного: карта трансляции живёт в реестре
-// (docs/architecture/delivery.md §7.2), поэтому публикация на публичный идентификатор
+// (site/content/docs/architecture/delivery.md §7.2), поэтому публикация на публичный идентификатор
 // находит соединение, объявившее его при подписке.
 func TestBroadcastToPublicIDTranslatesToPrivateChannel(t *testing.T) {
 	h := New(Options{})
@@ -215,7 +215,7 @@ func assertNothing(t *testing.T, c *Conn) {
 
 // BroadcastTenant нужна остановке (ADR-0007) и считает соединения:
 // подписчик нескольких каналов получает команду один раз. У Broadcast
-// дедупликации нет, как у оригинала (docs/compatibility/routes.md §1.5).
+// дедупликации нет, как у оригинала (site/content/docs/compatibility/routes.md §1.5).
 func TestBroadcastTenantReachesEveryConnectionOnce(t *testing.T) {
 	h := New(Options{})
 	many := h.Add(tenantA, []channel.Ref{privateRef(t, privA), pairRef(t, privB, pubB)}, noLimit)

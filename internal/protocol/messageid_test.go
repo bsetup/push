@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Эталонный mid со стенда: docs/compatibility/formats.md §6.2 — тот же, что уходит в
+// Эталонный mid со стенда: site/content/docs/compatibility/formats.md §6.2 — тот же, что уходит в
 // OutgoingMessage.id, Last-Message-Id и поле mid легаси-формата. Первые 10 цифр
 // (1785874935) — unix-время создания, последние 16 — счётчик арендатора
 // (ADR-0002); в легаси-формате счётчик и есть поле id (FR-26).
@@ -21,7 +21,7 @@ const (
 )
 
 // labMIDBytes — те же 26 цифр, прочитанные как hex: 13 сырых байт
-// OutgoingMessage.id (docs/compatibility/formats.md §7.1).
+// OutgoingMessage.id (site/content/docs/compatibility/formats.md §7.1).
 var labMIDBytes = []byte{0x17, 0x85, 0x87, 0x49, 0x35, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03}
 
 // FR-26: внешний формат — ровно 26 десятичных цифр, они же 13 байт при
@@ -38,7 +38,7 @@ func TestParseMessageIDDecodesTwentySixDigitsToThirteenBytes(t *testing.T) {
 }
 
 // Ровно 26 десятичных цифр и ничего иного: регулярка оригинала ^[0-9]{26}$
-// (docs/compatibility/requests.md §2.1). Буквы hex-алфавита формально декодировались бы,
+// (site/content/docs/compatibility/requests.md §2.1). Буквы hex-алфавита формально декодировались бы,
 // но выходят за грамматику — их обязано отвергать.
 func TestParseMessageIDRejectsAnythingButTwentySixDigits(t *testing.T) {
 	tests := []struct {

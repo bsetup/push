@@ -34,7 +34,7 @@ type InspectOptions struct {
 	Tenant string
 
 	// Channel — значение CHANNEL_ID в грамматике клиента: разбирается тем же
-	// кодом, что и запрос (docs/compatibility/requests.md §3.1).
+	// кодом, что и запрос (site/content/docs/compatibility/requests.md §3.1).
 	Channel string
 
 	// History включает выдачу хранящихся сообщений канала, Since задаёт курсор

@@ -3,8 +3,8 @@
 # Несколько инстансов за балансировщиком, общее состояние в Redis и
 # PostgreSQL. Этот файл — конфигурация ОДНОГО инстанса; на остальных узлах
 # кластера он идентичен (адрес слушателей может отличаться, если узел слушает
-# конкретный интерфейс, а не 0.0.0.0). См. docs/architecture/state.md §3.1
-# и docs/architecture/failures.md §9.
+# конкретный интерфейс, а не 0.0.0.0). См. site/content/docs/architecture/state.md §3.1
+# и site/content/docs/architecture/failures.md §9.
 #
 # Запуск: bsetup-pushd serve -config cluster.toml
 
@@ -39,7 +39,7 @@ key_file  = "/etc/bsetup-pushd/tls/privkey.pem"
 # Публикации портала (pub, rest) балансировщик направляет на ОДИН активный
 # инстанс кластера, остальные — резерв (nginx: backup): порядок mid, на котором
 # держится докачка long-polling, держит конвейер публикаций одного процесса, а
-# два инстанса выдают mid независимо (ADR-0039, docs/deployment/cluster.md).
+# два инстанса выдают mid независимо (ADR-0039, site/content/docs/deployment/cluster.md).
 [[listener]]
 address = "10.0.1.10:9000"
 routes = ["pub", "rest"]
@@ -57,7 +57,7 @@ algo = "sha1"
 # Адреса ваших nginx и балансировщиков, а не вся сеть: клиент из доверенной
 # сети подменяет X-Forwarded-For — адрес в журнале, ключ ограничителя частоты
 # и предел соединений на адрес. 10.0.0.0/8 — пример; сузьте до адресов прокси,
-# например ["10.0.1.2/32", "10.0.1.3/32"] (docs/deployment/nginx.md).
+# например ["10.0.1.2/32", "10.0.1.3/32"] (site/content/docs/deployment/nginx.md).
 trusted_proxies = ["10.0.0.0/8"]
 test_key = ""
 
@@ -113,7 +113,7 @@ dsn = "postgres://bsetup:secret@pg.internal:5432/bsetup_push?sslmode=require"
 # адрес Sentinel: "redis+sentinel://redis-s1:26379/0?master_name=bspush&
 # addr=redis-s2:26379&addr=redis-s3:26379" (ADR-0081) или Redis Cluster:
 # "redis+cluster://redis-c1:6379?addr=redis-c2:6379&addr=redis-c3:6379"
-# (ADR-0082, docs/configuration/dsn.md).
+# (ADR-0082, site/content/docs/configuration/dsn.md).
 [bus]
 driver = "redis"
 dsn = "redis://redis.internal:6379/0"

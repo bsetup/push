@@ -51,7 +51,7 @@ func jsParseIntExpiry(raw string, ttl float64) uint32 {
 }
 
 // Разбор message-expiry совпадает с parseInt оригинала (FR-29,
-// docs/compatibility/requests.md §2.2) на всём, что net/http пропускает в значение
+// site/content/docs/compatibility/requests.md §2.2) на всём, что net/http пропускает в значение
 // заголовка.
 func FuzzParseExpiryVsJS(f *testing.F) {
 	for _, s := range []string{"3600", "3600abc", "+60", "-60", "", "0", "99999999999999999",
@@ -146,7 +146,7 @@ func sameText(a, b string) bool {
 }
 
 // Решения подписки по query (режим binaryMode, наличие и значение курсора mid,
-// приём CHANNEL_ID) совпадают с оригиналом (docs/compatibility/requests.md §2.1):
+// приём CHANNEL_ID) совпадают с оригиналом (site/content/docs/compatibility/requests.md §2.1):
 // производственный разбор (searchParams) сверяется с эталоном URLSearchParams,
 // выписанным выше независимо от него. Затравки: второй «?», «;» и битый «%»
 // перед одноимённым параметром, курсор из одних нулей.
@@ -207,7 +207,7 @@ func FuzzQueryDecisions(f *testing.F) {
 }
 
 // Маршрут /rest/ на любом теле и любом добавочном параметре отвечает одним из
-// статусов контракта, а не 500 и не паникой (docs/compatibility/routes.md §1.6, docs/compatibility/errors.md §5.1).
+// статусов контракта, а не 500 и не паникой (site/content/docs/compatibility/routes.md §1.6, site/content/docs/compatibility/errors.md §5.1).
 func FuzzRestEndToEnd(f *testing.F) {
 	frame := func(b *pb.RequestBatch) []byte {
 		raw, err := proto.Marshal(b)
