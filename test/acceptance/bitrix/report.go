@@ -8,14 +8,9 @@ import (
 	"strings"
 )
 
-// report печатает итог по видам клиентов и возвращает код выхода: ненулевой —
-// если хоть одно принятое не дошло, mid пошёл назад, событие пришло дважды,
-// клиент остановился с ошибкой, публикация получила отказ 4xx или процесс был
-// недоступен вне окна перезапуска, подписчик WebSocket не увидел
-// SERVER_RESTART каждого перезапуска или подписка оборвалась в окне
-// перечитывания. Long-polling SERVER_RESTART не требует: он идёт с
-// expiry = 0 и в историю не пишется (FR-28), поэтому клиент, который в момент
-// остановки был между опросами, законно его не видит.
+// Long-polling не требует SERVER_RESTART: с expiry = 0 он не попадает
+// в историю (FR-28), и клиент между опросами может его не увидеть.
+// WebSocket должен увидеть событие каждого перезапуска.
 func report(clients []*client, l *ledger, t trafficOptions, reloadWin *window) int {
 	type sum struct{ clients, lost, inverted, dups, restartsMin, restartsMax int }
 	kinds := map[string]*sum{}

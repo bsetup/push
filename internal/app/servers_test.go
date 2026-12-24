@@ -20,11 +20,6 @@ import (
 	"bsetup-push/internal/stats"
 )
 
-// Служебный слушатель стоит перед сетью тем же http.Server, что и [[listener]]:
-// без IdleTimeout соединение, оставленное открытым после ответа, держалось бы
-// без срока, без MaxHeaderBytes заголовки принимались бы до мегабайта.
-// Пределы берутся из тех же ключей [server]; у WriteTimeout своё значение:
-// long-polling на служебном слушателе не живёт.
 func TestObservabilityServerCarriesServerLimits(t *testing.T) {
 	errorLog := log.New(io.Discard, "", 0)
 	srv := newObservabilityServer(config.Server{
@@ -45,9 +40,6 @@ func TestObservabilityServerCarriesServerLimits(t *testing.T) {
 	assert.Samef(t, errorLog, srv.ErrorLog, "ошибки net/http служебного слушателя обязаны идти в переданный журнал")
 }
 
-// Те же пределы — на настоящем процессе: служебный слушатель отвечает 431 на
-// заголовки сверх server.max_header_bytes и сам закрывает соединение,
-// простоявшее server.idle_timeout после ответа.
 func TestRunServiceListenerEnforcesServerLimits(t *testing.T) {
 	cfg := runConfig(t, "127.0.0.1:0")
 	cfg.Server.IdleTimeout = config.Duration(time.Second)
@@ -59,8 +51,7 @@ func TestRunServiceListenerEnforcesServerLimits(t *testing.T) {
 	waitStarted(t, out)
 	address := observabilityAddress(t, out)
 
-	// net/http принимает сверх предела ещё запас буфера (headerReadSlop):
-	// заголовок в 16 КиБ заведомо за ним.
+	// net/http принимает сверх предела запас headerReadSlop.
 	rq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+pathHealthz, nil)
 	require.NoErrorf(t, err, "запрос обязан собираться")
 	rq.Header.Set("X-Padding", strings.Repeat("a", 16<<10))
@@ -91,8 +82,6 @@ func TestRunServiceListenerEnforcesServerLimits(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// Сканер, бросающий TLS-рукопожатие, даёт net/http запись error на каждое
-// соединение; журнал прореживается (logrepeat), счётчик видит каждое (NFR-13).
 func TestTLSHandshakeFloodIsThinnedButCounted(t *testing.T) {
 	certFile, keyFile, _ := selfSignedCert(t)
 	cfg := runConfig(t, "127.0.0.1:0")
@@ -107,7 +96,6 @@ func TestTLSHandshakeFloodIsThinnedButCounted(t *testing.T) {
 
 	const flood = 100
 	for range flood {
-		// Соединение закрывается до ClientHello: рукопожатие читает EOF.
 		conn, err := new(net.Dialer).DialContext(t.Context(), "tcp", address)
 		require.NoErrorf(t, err, "TLS-слушатель обязан принимать TCP-соединение")
 		require.NoError(t, conn.Close())
@@ -130,9 +118,6 @@ func TestTLSHandshakeFloodIsThinnedButCounted(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// Окно прореживания — своё у каждого слушателя и вида записи: поток оборванных
-// рукопожатий одного слушателя не прячет ни панику обработчика, ни отказ
-// accept, ни запись другого слушателя. Счётчик различает виды меткой kind.
 func TestServerErrorLogKeepsWindowPerKindAndListener(t *testing.T) {
 	out := &syncBuffer{}
 	m := stats.NewMetrics()
@@ -161,8 +146,6 @@ func TestServerErrorLogKeepsWindowPerKindAndListener(t *testing.T) {
 	}
 }
 
-// Вид записи — первые слова текста net/http, без адреса клиента: иначе каждый
-// адрес сканера открывал бы своё окно, и прореживание не прореживало бы.
 func TestServerErrorHeadDropsClientAddress(t *testing.T) {
 	for msg, want := range map[string]string{
 		"http: TLS handshake error from 10.0.0.1:4000: EOF":   "http: TLS handshake",
@@ -175,10 +158,6 @@ func TestServerErrorHeadDropsClientAddress(t *testing.T) {
 	}
 }
 
-// Отказ pprof постороннему адресу — запись в журнале (ADR-0015), но не по
-// записи на запрос (logrepeat): служебный адрес в образе слушает 0.0.0.0, и
-// поток запросов к профилировщику иначе выбирал бы предел journald. Первая
-// запись окна проходит, счётчик видит каждый отказ.
 func TestPprofDenialFloodIsThinnedButCounted(t *testing.T) {
 	out := &syncBuffer{}
 	m := stats.NewMetrics()

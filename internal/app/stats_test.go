@@ -16,10 +16,6 @@ import (
 	"bsetup-push/internal/version"
 )
 
-// processConfig — процесс с одним слушателем маршрута pub. Реестр процессов
-// задаётся строкой подключения presenceDSN: inspect читает его снаружи
-// процесса, а два процесса случая видят друг друга только через общий реестр.
-// Пустая строка — реестр в памяти процесса.
 func processConfig(t *testing.T, presenceDSN string) config.Config {
 	t.Helper()
 	presence := `driver = "memory"`
@@ -51,9 +47,6 @@ address = "127.0.0.1:0"
 	return cfg
 }
 
-// registryRecords читает реестр процессов как inspect -processes, снаружи
-// процесса и тем же драйвером присутствия, и разбирает вывод на записи: поле
-// записи — строка «ключ: значение», запись начинается с uid.
 func registryRecords(t *testing.T, cfg config.Config) []map[string]string {
 	t.Helper()
 	var out bytes.Buffer
@@ -76,7 +69,6 @@ func registryRecords(t *testing.T, cfg config.Config) []map[string]string {
 	return records
 }
 
-// uidPrefix — начало uid процесса теста: <hostname>-<pid>- (ADR-0019).
 func uidPrefix(t *testing.T) string {
 	t.Helper()
 	host, err := os.Hostname()
@@ -84,10 +76,6 @@ func uidPrefix(t *testing.T) string {
 	return host + "-" + strconv.Itoa(os.Getpid()) + "-"
 }
 
-// Запущенный процесс виден в реестре процессов сразу, а не через период
-// публикации: первая запись уходит в реестр до открытия портов (FR-40,
-// cluster.js:88). Запись несёт версию сборки: в смешанном парке иначе не
-// узнать, какая версия у какого процесса (NFR-30).
 func TestProcessRegistryShowsThisProcess(t *testing.T) {
 	cfg := processConfig(t, filepath.Join(t.TempDir(), "presence.db"))
 	out := &syncBuffer{}
@@ -108,9 +96,6 @@ func TestProcessRegistryShowsThisProcess(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// Запись в реестре — одна на процесс, сколько бы слушателей он ни поднял: у
-// оригинала процесс публиковал запись на каждый сервер конфига (роль-порт), у
-// нас слушатели одного процесса делят одну запись (FR-40).
 func TestProcessRegistryHasOneRecordPerProcessAcrossListeners(t *testing.T) {
 	cfg := processConfig(t, filepath.Join(t.TempDir(), "presence.db"))
 	cfg.Listeners = append(cfg.Listeners, config.Listener{Address: "127.0.0.1:0", Routes: []string{config.RouteRest}})
@@ -129,9 +114,6 @@ func TestProcessRegistryHasOneRecordPerProcessAcrossListeners(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// Два процесса с общим присутствием видят друг друга в реестре процессов: в
-// нём две записи с разными uid, и каждая несёт версию своей сборки (FR-40,
-// NFR-30).
 func TestProcessRegistryShowsEveryProcessOfSharedPresence(t *testing.T) {
 	cfg := processConfig(t, filepath.Join(t.TempDir(), "presence.db"))
 
@@ -156,8 +138,6 @@ func TestProcessRegistryShowsEveryProcessOfSharedPresence(t *testing.T) {
 	}
 }
 
-// Присутствие каналов на живом процессе: канал, на котором никто не висит, в
-// выдачу не попадает (FR-52).
 func TestChannelStatsOnLiveListener(t *testing.T) {
 	out := &syncBuffer{}
 	done, cancel := startRun(processConfig(t, ""), nil, out)

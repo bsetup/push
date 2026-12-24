@@ -9,11 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Политику вытеснения спрашивает каждое новое соединение хранилища и обоих
-// клиентов шины — у одного узла и за Sentinel (ADR-0081): проверка висит на
-// OnConnect клиента go-redis, у Redis Cluster — у клиента каждого узла.
-// Присутствию политика безразлична, и его соединения её не спрашивают.
-// Сервер не нужен: клиенты собираются без связи.
 func TestDriversAskPolicyOnEveryNewConnection(t *testing.T) {
 	for _, dsn := range []string{
 		"redis://127.0.0.1:1/0", "redis+sentinel://127.0.0.1:1/0?master_name=m", "redis+cluster://127.0.0.1:1",
@@ -42,8 +37,6 @@ func TestDriversAskPolicyOnEveryNewConnection(t *testing.T) {
 	}
 }
 
-// Первая связь при сборке хранилища: политика allkeys-* — отказ сборки
-// (ADR-0035), недоступность — запись в журнал, а не отказ.
 func TestStoreStartRefusesOnlyEvictingPolicy(t *testing.T) {
 	logs := newLogBuffer()
 	s := &Store{log: logs.logger()}

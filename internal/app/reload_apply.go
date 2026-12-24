@@ -9,15 +9,7 @@ import (
 	"bsetup-push/internal/stats"
 )
 
-// hangup перечитывает конфигурацию по одному SIGHUP: берёт окружение
-// (переданное подкомандой reload или действующий снимок), загружает набор
-// файлов, перечитывает пары TLS слушателей и применяет арендаторов
-// (applyTenants).
-//
-// Пары TLS перечитываются при любом итоге набора: отказ арендаторов или таблицы
-// замену сертификата не блокирует, а отказ пары не отвергает арендаторов
-// (FR-63, ADR-0077). Их запись идёт раньше записи об итоге арендаторов, и та
-// остаётся последней записью перечитывания.
+// Отказ TLS не отклоняет арендаторов и наоборот (ADR-0077).
 func (r *reloader) hangup(ctx context.Context, out *hangupOutcome) {
 	fresh, env, handed, err := r.fresh()
 	var listeners []config.Listener // nil — набор не собран: путь пары сверять не с чем
@@ -32,16 +24,12 @@ func (r *reloader) hangup(ctx context.Context, out *hangupOutcome) {
 	out.tenantsApplied = r.applyTenants(ctx, fresh, env, handed)
 }
 
-// hangupOutcome — итог одного SIGHUP. Нулевое значение — арендаторы не
-// применены, пары не отвергнуты. hangup заполняет переданный итог по месту:
-// паника applyTenants не стирает уже записанный отказ пары TLS.
+// Итог заполняется по месту, чтобы паника не стёрла отказ TLS.
 type hangupOutcome struct {
 	tenantsApplied bool
 	pairsRefused   bool
 }
 
-// fresh собирает свежий набор файлов с окружением перечитывания; env и
-// handed — окружение и признак, что его передала подкоманда reload.
 func (r *reloader) fresh() (cfg config.Config, env environment, handed bool, err error) {
 	env, handed, err = r.environment()
 	if err != nil {
@@ -54,43 +42,26 @@ func (r *reloader) fresh() (cfg config.Config, env environment, handed bool, err
 	return cfg, env, handed, err
 }
 
-// applyTenants применяет арендаторов свежего набора fresh: пересадка на
-// настройки работающего процесса и подмена списка источника конфигурации с
-// перезагрузкой реестра. Отказ любого шага оставляет всё как было
-// (арендаторов, их список у источника, снимок окружения) и уходит в запись
-// error и счётчик (NFR-13).
-//
-// Живые сессии отключённого, удалённого или сменившего ключ арендатора
-// доживают с тем арендатором, с которым подключились, — до переподключения;
-// новые запросы видят новый набор сразу.
-//
-// applied — набор применён; false — отказ или перечитывание прервала
-// остановка процесса.
 func (r *reloader) applyTenants(ctx context.Context, fresh config.Config, env environment, handed bool) (applied bool) {
 	next, err := r.running.WithTenantsOf(fresh)
 	if err != nil {
 		return r.refuse(err)
 	}
-	// Всё, что считается по наборам, считается до применения: после него
-	// остаются присваивания и записи, у перечитывания один итог, и паника
-	// после счётчика applied дала бы ещё и отказ.
+	// Вычисления до применения не допускают applied и отказа в одном цикле.
 	list := next.TenantList
 	if r.listed == nil {
-		list = nil // tenants.source = "sql": арендаторов файла процесс не берёт
+		list = nil
 	}
 	added, removed, changed := tenantChanges(r.applied, list)
 	sections := config.RestartRequired(r.running, fresh)
 	if err := r.apply(ctx, list); err != nil {
 		if ctx.Err() != nil {
-			// Перезагрузку реестра прервала остановка процесса: это не отказ
-			// набора, и процессу, который уходит, перечитывать незачем.
 			return false
 		}
 		return r.refuse(err)
 	}
 	r.env = env
-	// Предупреждение идёт раньше записи об итоге: итог — последняя запись
-	// перечитывания, и по нему видно, что оно закончилось.
+	// Итог перечитывания должен оставаться последней записью.
 	if len(sections) > 0 {
 		r.log.Warn("изменения вне арендаторов не применены: нужен перезапуск", slog.Any("sections", sections))
 	}
@@ -103,8 +74,6 @@ func (r *reloader) applyTenants(ctx context.Context, fresh config.Config, env en
 	return true
 }
 
-// environment — окружение перечитывания: переданное подкомандой reload, если
-// она его оставила (handed), иначе действующий снимок.
 func (r *reloader) environment() (env environment, handed bool, err error) {
 	if r.dir == "" {
 		return r.env, false, nil
@@ -116,11 +85,7 @@ func (r *reloader) environment() (env environment, handed bool, err error) {
 	return env, true, nil
 }
 
-// apply кладёт список арендаторов конфигурации источнику и перезагружает
-// реестр. Отказ реестра возвращает источнику прежний список: иначе отвергнутый
-// набор применило бы следующее перечитывание таблицы; панику реестра так же
-// разбирает guarded. При tenants.source = "sql" арендаторов файла нет —
-// перезагружается только таблица.
+// При отказе восстанавливается список, чтобы опрос не применил отвергнутый.
 func (r *reloader) apply(ctx context.Context, list []config.Tenant) error {
 	if r.listed == nil {
 		return r.reloadRegistry(ctx)
@@ -134,8 +99,6 @@ func (r *reloader) apply(ctx context.Context, list []config.Tenant) error {
 	return nil
 }
 
-// refuse записывает отказ перечитывания и отвечает false — набор не применён.
-// Пары TLS отказ не касается: их итог — своя запись.
 func (r *reloader) refuse(err error) bool {
 	r.metrics.ConfigReloaded(stats.ReloadRefused)
 	r.log.Error("перечитывание конфигурации отвергнуто: действуют прежние арендаторы; пары TLS перечитываются отдельно",
@@ -143,10 +106,7 @@ func (r *reloader) refuse(err error) bool {
 	return false
 }
 
-// tenantChanges — id арендаторов конфигурации, добавленных, удалённых и
-// изменённых между списками before и after. Изменён — любым полем, ключом
-// тоже; в запись идут только id, ключ — никогда (NFR-22). Срезы не nil: в
-// журнале пустой список — [], а не null.
+// Пустые срезы дают [] вместо null в журнале.
 func tenantChanges(before, after []config.Tenant) (added, removed, changed []string) {
 	added, removed, changed = []string{}, []string{}, []string{}
 	old := make(map[string]config.Tenant, len(before))
@@ -171,8 +131,6 @@ func tenantChanges(before, after []config.Tenant) (added, removed, changed []str
 	return added, removed, changed
 }
 
-// sameTenant — арендаторы совпадают всем, с чем работает реестр: и
-// способом защиты публикации с секретом и путём его файла (ADR-0075).
 func sameTenant(a, b config.Tenant) bool {
 	return a.Name == b.Name && a.Key == b.Key && a.KeyFile == b.KeyFile && a.Algo == b.Algo &&
 		slices.Equal(a.Hosts, b.Hosts) && a.ClientID == b.ClientID && a.Enabled == b.Enabled && a.Limits == b.Limits &&

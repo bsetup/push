@@ -9,9 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Способ защиты публикации — поле арендатора, с которым работает реестр
-// (ADR-0075): его объявление перечитывание называет изменением арендатора,
-// как смену ключа.
 func TestHangupReportsPublishAuthChange(t *testing.T) {
 	undeclared := strings.Replace(portalFile("a"), "publish_auth = \"network\"\n", "", 1)
 	p := startReloadable(t, nil, "config.toml", reloadMain, "tenants.d/a.toml", undeclared)
@@ -23,9 +20,6 @@ func TestHangupReportsPublishAuthChange(t *testing.T) {
 	assert.Equalf(t, []string{"a"}, stringsOf(rec["changed"]), "арендатор с объявленным способом — изменён")
 }
 
-// Секрет публикации и путь его файла тоже поля арендатора: смена любого из
-// них, как и смена способа, — изменение арендатора. В список изменённых и в
-// журнал попадает только id, значения нет (NFR-22).
 func TestHangupReportsPublishSecretChange(t *testing.T) {
 	const secret = "publish-secret-of-portal-a.0123456789"
 	basic := func(extra string) string {

@@ -17,8 +17,6 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Подписка с курсором отдаёт накопленное после него: клиент, переподключившись,
-// получает пропущенное и продолжает с того же места (FR-14).
 func TestSubscribeReturnsBacklogAfterCursor(t *testing.T) {
 	store := newFakeStore()
 	store.since = []*pb.OutgoingMessage{{Body: "пропущенное"}}
@@ -35,8 +33,6 @@ func TestSubscribeReturnsBacklogAfterCursor(t *testing.T) {
 	assert.Equalf(t, refs, store.sinceRefs(), "история читается по каналам подписки")
 }
 
-// Без курсора история не читается: клиент подписывается «с нуля», и запрос к
-// хранилищу на каждом подключении был бы лишним.
 func TestSubscribeWithoutCursorDoesNotReadHistory(t *testing.T) {
 	store := newFakeStore()
 	store.since = []*pb.OutgoingMessage{{Body: "не должно прийти"}}
@@ -52,8 +48,6 @@ func TestSubscribeWithoutCursorDoesNotReadHistory(t *testing.T) {
 	assert.Nilf(t, store.sinceRefs(), "без курсора хранилище не опрашивается вовсе")
 }
 
-// Пустая выборка по курсору подписку не закрывает: соединение остаётся живым и
-// получает следующее сообщение (FR-14, site/content/docs/architecture/delivery.md §7.2).
 func TestSubscribeWithEmptyBacklogStaysLive(t *testing.T) {
 	core := newCore(t, Options{})
 	tn := testTenant(t)
@@ -71,8 +65,6 @@ func TestSubscribeWithEmptyBacklogStaysLive(t *testing.T) {
 	assert.Equalf(t, "новое", receive(t, sub.Conn).GetBody(), "живая подписка обязана получить следующее сообщение")
 }
 
-// Отказ чтения истории виден клиенту кодом 4011 — в отличие от отказа записи
-// при публикации, о котором издатель не узнаёт (ADR-0004).
 func TestSubscribeFailsWhenHistoryUnreadable(t *testing.T) {
 	store := newFakeStore()
 	store.sinceErr = errors.New("хранилище недоступно")
@@ -85,8 +77,6 @@ func TestSubscribeFailsWhenHistoryUnreadable(t *testing.T) {
 	assert.Equalf(t, protocol.CodeCouldNotGetLastMessages, codeOf(t, err), "нечитаемая история обязана давать 4011")
 }
 
-// Подписка без единого канала невозможна: 4010, тот же код, что и у ошибки
-// разбора CHANNEL_ID.
 func TestSubscribeRejectsEmptyChannelList(t *testing.T) {
 	core := newCore(t, Options{})
 
@@ -95,8 +85,6 @@ func TestSubscribeRejectsEmptyChannelList(t *testing.T) {
 	assert.Equalf(t, protocol.CodeWrongChannelID, codeOf(t, err), "подписка без каналов обязана давать 4010")
 }
 
-// Метка присутствия ставится одной отметкой по всем каналам соединения
-// (ADR-0009, FR-39).
 func TestSubscribeTouchesEveryChannel(t *testing.T) {
 	presence := newFakePresence()
 	core := newCore(t, Options{Presence: presence})
@@ -110,8 +98,6 @@ func TestSubscribeTouchesEveryChannel(t *testing.T) {
 	assert.Equalf(t, refs, touched[0], "отмечаются все каналы подписки, а не первый")
 }
 
-// Каждый pong обновляет метку присутствия соединения (FR-39): соединение
-// живёт дольше срока метки, и без продления оно исчезало бы из channelStats.
 func TestTouchRefreshesPresenceOfConnection(t *testing.T) {
 	presence := newFakePresence()
 	core := newCore(t, Options{Presence: presence})
@@ -126,8 +112,6 @@ func TestTouchRefreshesPresenceOfConnection(t *testing.T) {
 	assert.Equalf(t, refs, touched[1], "продлеваются все каналы соединения")
 }
 
-// Лимит связей канала — поарендный (FR-35, FR-44): ядро передаёт реестру
-// значение арендатора, а не общее.
 func TestSubscribeAppliesTenantConnectionLimit(t *testing.T) {
 	tight := testLimits()
 	tight.MaxConnPerChannel = 1
@@ -144,7 +128,6 @@ func TestSubscribeAppliesTenantConnectionLimit(t *testing.T) {
 	assert.Equalf(t, hub.ReasonActive, second.Conn.Reason(), "новое соединение принимается даже сверх лимита")
 }
 
-// Снятая подписка перестаёт получать публикации.
 func TestUnsubscribeStopsDelivery(t *testing.T) {
 	core := newCore(t, Options{})
 	sub, err := core.Subscribe(
@@ -164,8 +147,6 @@ func TestUnsubscribeStopsDelivery(t *testing.T) {
 	}
 }
 
-// Конверт с шины доходит до локальных подписчиков: так публикация на одном
-// инстансе доезжает до подписчика на другом (FR-37).
 func TestConsumeDeliversForeignEnvelopes(t *testing.T) {
 	bus := newFakeBus()
 	core := newCore(t, Options{Bus: bus})
@@ -194,8 +175,6 @@ func TestConsumeDeliversForeignEnvelopes(t *testing.T) {
 	)
 }
 
-// Собственный конверт отбрасывается: локальным соединениям сообщение уже
-// доставлено при публикации, и второй раз оно ушло бы тем же сокетам (FR-38).
 func TestConsumeSkipsOwnEnvelopes(t *testing.T) {
 	bus := newFakeBus()
 	core := newCore(t, Options{Bus: bus})
@@ -227,9 +206,6 @@ func TestConsumeSkipsOwnEnvelopes(t *testing.T) {
 		"собственная публикация не должна возвращаться с шины")
 }
 
-// Last-Message-Id на таймауте long-poll без курсора — реальный последний
-// идентификатор каналов подписки (FR-13). Транспорт ссылки на Store не имеет и
-// иметь не должен (NFR-12), поэтому спрашивает значение у ядра.
 func TestLastIDReturnsStoreValue(t *testing.T) {
 	store := newFakeStore()
 	store.last = *cursor(t)
@@ -241,8 +217,6 @@ func TestLastIDReturnsStoreValue(t *testing.T) {
 	assert.Equalf(t, cursor(t).String(), id.String(), "ядро обязано отдать значение хранилища как есть")
 }
 
-// Пустая история — нулевой идентификатор, а не ошибка: заголовок в этом случае
-// уходит пустой строкой (FR-13).
 func TestLastIDOnEmptyHistoryIsZero(t *testing.T) {
 	core := newCore(t, Options{})
 
@@ -252,8 +226,6 @@ func TestLastIDOnEmptyHistoryIsZero(t *testing.T) {
 	assert.Truef(t, id.IsZero(), "у канала без истории последнего идентификатора нет, получено %s", id)
 }
 
-// Отказ хранилища на чтении последнего идентификатора виден клиенту тем же
-// кодом 4011, что и отказ докачки (site/content/docs/compatibility/errors.md §5.2).
 func TestLastIDFailsWithLastMessagesCode(t *testing.T) {
 	store := newFakeStore()
 	store.lastErr = errors.New("хранилище недоступно")
@@ -265,9 +237,6 @@ func TestLastIDFailsWithLastMessagesCode(t *testing.T) {
 		"нечитаемый последний идентификатор обязан давать 4011")
 }
 
-// --- вспомогательное ---
-
-// cursor — непустой курсор докачки.
 func cursor(t *testing.T) *protocol.MessageID {
 	t.Helper()
 	id, err := protocol.NewMessageID(base, 1)
@@ -282,7 +251,6 @@ func mustID(t *testing.T, hexID string) channel.ID {
 	return id
 }
 
-// tenantWithLimits — арендатор с собственными лимитами, как его отдаёт реестр.
 func tenantWithLimits(t *testing.T, limits config.Limits) *tenant.Tenant {
 	t.Helper()
 	reg := tenant.NewRegistry(

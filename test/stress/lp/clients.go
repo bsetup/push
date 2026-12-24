@@ -13,7 +13,6 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// answer — ответ одного опроса: статус, события и заголовок курсора.
 type answer struct {
 	status int
 	mids   []string
@@ -21,8 +20,7 @@ type answer struct {
 	header string
 }
 
-// poller — клиент long-polling по правилу pull.js: курсор — mid последнего
-// события ответа, на 304 — непустой Last-Message-Id.
+// poller следует правилу курсора pull.js.
 type poller struct {
 	base      string
 	channelID string
@@ -71,7 +69,6 @@ func (p *poller) poll(cursor string) answer {
 	return out
 }
 
-// take применяет ответ: события — в учёт, курсор — по правилу pull.js.
 func (p *poller) take(a answer) {
 	switch {
 	case a.status == http.StatusOK && len(a.mids) > 0:
@@ -84,10 +81,8 @@ func (p *poller) take(a answer) {
 	}
 }
 
-// first — опрос без курсора: клиент ждёт опорное сообщение.
 func (p *poller) first() { p.take(p.poll("")) }
 
-// run опрашивает, пока издатели не закончили и не наступила тишина.
 func (p *poller) run(published <-chan struct{}, quiet func() bool) {
 	for {
 		select {
@@ -103,8 +98,7 @@ func (p *poller) run(published <-chan struct{}, quiet func() bool) {
 		select {
 		case a = <-got:
 		case <-published:
-			// После конца публикаций ответа 304 (до transport.defaultPollTimeout)
-			// ждать незачем.
+			// После публикаций незачем ждать тайм-аут 304.
 			select {
 			case a = <-got:
 			case <-time.After(2 * time.Second):
@@ -115,8 +109,7 @@ func (p *poller) run(published <-chan struct{}, quiet func() bool) {
 	}
 }
 
-// publisher — издатель на своём keep-alive соединении, как воркер PHP. С
-// несколькими каналами раунда публикует в них по очереди.
+// publisher имитирует соединение воркера PHP.
 type publisher struct {
 	urls   []string
 	next   int

@@ -13,7 +13,6 @@ import (
 
 const nginxDoc = "deployment/nginx.md"
 
-// nginxBlocks — блоки конфигурации nginx для установки из пакета.
 func nginxBlocks(t *testing.T) map[string]string {
 	t.Helper()
 	blocks := nginxBlocksFromDoc(t, nginxDoc)
@@ -21,7 +20,6 @@ func nginxBlocks(t *testing.T) map[string]string {
 	return blocks
 }
 
-// nginxBlocksFromDoc индексирует блоки nginx по первой строке.
 func nginxBlocksFromDoc(t *testing.T, name string) map[string]string {
 	t.Helper()
 
@@ -56,13 +54,6 @@ var (
 	bodySizeRe  = regexp.MustCompile(`client_max_body_size\s+(\d+)([kKmMgG]?);`)
 )
 
-// Правила nginx для установки из пакета проверяет test/nginx/run.sh в
-// Docker; здесь их быстрая сверка без контейнера.
-// Каждый проксирующий location выставляет X-Forwarded-For; prefix-location
-// передаёт путь в proxy_pass, потому что nginx отдаёт серверу нормализованный
-// путь (ADR-0033); client_max_body_size на pub и rest больше умолчания
-// limits.max_payload (defaultMaxPayload), чтобы лишнее отвергал сервер, а не
-// nginx.
 func TestDeploymentNginxBlocksKeepTheTrustBoundary(t *testing.T) {
 	const internal = "# внутренний server-блок: только сеть web-узлов портала, наружу не публикуется"
 	blocks := nginxBlocks(t)
@@ -92,10 +83,8 @@ func TestDeploymentNginxBlocksKeepTheTrustBoundary(t *testing.T) {
 	assert.GreaterOrEqualf(t, proxied, 4, "проксирующих location найдено %d — разбор блоков сломался", proxied)
 }
 
-// defaultMaxPayload — limits.max_payload по умолчанию (site/content/docs/configuration/params.md).
 const defaultMaxPayload = 1 << 20
 
-// nginxSize — размер в записи nginx (число с необязательным k, m или g) в байтах.
 func nginxSize(t *testing.T, number, unit string) int {
 	t.Helper()
 	n, err := strconv.Atoi(number)
@@ -116,9 +105,6 @@ var (
 	serverRe   = regexp.MustCompile(`(?m)^\s*server\s+(\S+?)(?:\s+[^;]*)?;`)
 )
 
-// Upstream'ы из nginx.md совпадают со слушателями conffile: подписка —
-// его sub, публикация и /bitrix/rest/ — его pub и rest. Типовая установка
-// (NFR-34) не правит их; у bitrix-env свой фрагмент и свой nginx (migration.md).
 func TestDeploymentNginxUpstreamsMatchThePackagedListeners(t *testing.T) {
 	upstreams := map[string][]string{}
 	for _, m := range upstreamRe.FindAllStringSubmatch(nginxBlocks(t)["# http { ... }"], -1) {

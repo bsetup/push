@@ -17,8 +17,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// allocated — байты, выделенные процессом за время f: всеми горутинами, в
-// том числе горутинами слушателя, обслуживающими запрос.
 func allocated(f func()) uint64 {
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
@@ -27,8 +25,7 @@ func allocated(f func()) uint64 {
 	return after.TotalAlloc - before.TotalAlloc
 }
 
-// discardWriter — ответ, который не копит тела: случаю важны выделения
-// обработчика, а рекордер добавил бы к ним свою копию тела на каждый ответ.
+// Рекордер копировал бы тело и исказил измерение выделений обработчика.
 type discardWriter struct {
 	header http.Header
 	status int
@@ -39,11 +36,7 @@ func (d *discardWriter) Header() http.Header         { return d.header }
 func (d *discardWriter) WriteHeader(status int)      { d.status = status }
 func (d *discardWriter) Write(b []byte) (int, error) { d.bytes += len(b); return len(b), nil }
 
-// Кадр живого сообщения кодируется один раз на сообщение и общий у всех
-// получателей, и ответ опроса отдаёт его как есть: без копии в строку и
-// обратно в байты на каждого подписчика. При pollers опросах одного сообщения
-// размером size выделяется меньше 4×size: по две копии кадра на опрос в эту
-// границу не укладываются.
+// Две копии кадра на каждый опрос превысят установленную границу выделений.
 func TestLiveLongPollAnswerDoesNotCopyFrame(t *testing.T) {
 	const (
 		pollers = 8

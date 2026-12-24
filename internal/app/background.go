@@ -12,12 +12,6 @@ import (
 	"bsetup-push/internal/stats"
 )
 
-// Фоновые циклы процесса. Сами циклы живут рядом со своими предметами: сборка
-// мусора в gc.go, публикация записи процесса в stats.go, перечитывание
-// арендаторов в reload.go.
-
-// backgroundDeps — всё, что нужно фоновым циклам. Поля именованные: их много,
-// и позиционные параметры легко перепутать.
 type backgroundDeps struct {
 	cfg      config.Config
 	core     *push.Core
@@ -27,9 +21,6 @@ type backgroundDeps struct {
 	observer *observability
 	logger   *slog.Logger
 
-	// Перечитывание по SIGHUP: реестр арендаторов с источниками, держатели
-	// пар TLS слушателей, как перечитывать конфигурацию, кому о нём сообщать,
-	// сами сигналы и признак начатой остановки.
 	tenants  tenantSet
 	certs    *listenerCerts
 	reload   Reload
@@ -38,15 +29,10 @@ type backgroundDeps struct {
 	stopping <-chan struct{}
 }
 
-// startBackground запускает фоновые циклы: приём с шины, сборку мусора, проверку
-// доступности драйверов и публикацию записи процесса. Все живут переданным
-// контекстом: его отмена останавливает циклы, а возвращённая WaitGroup их
-// дожидается.
-//
-// Перечитывание арендаторов запускает вторая возвращённая функция, после того
-// как слушатели подняты: SIGHUP, пришедший во время старта, ждёт в буфере
-// перехвата (catchHangups), и процесс, ещё не обслуживающий, конфигурацию не
-// перечитывает (ADR-0070, п. 9). Ждёт его та же WaitGroup.
+// startBackground запускает циклы до отмены ctx; WaitGroup ожидает их окончания.
+// Возвращённая функция запускает перечитывание после поднятия слушателей.
+// SIGHUP, пришедший при старте, ждёт в буфере catchHangups (ADR-0070).
+// Та же WaitGroup ожидает и перечитывание.
 func startBackground(ctx context.Context, d backgroundDeps) (*sync.WaitGroup, func()) {
 	var workers sync.WaitGroup
 
@@ -72,9 +58,7 @@ func startBackground(ctx context.Context, d backgroundDeps) (*sync.WaitGroup, fu
 	return &workers, func() { run(func() { reloader.run(ctx, d.stopping, d.hangups) }) }
 }
 
-// probeDrivers держит метрику доступности драйверов свежей. Первая проверка
-// идёт сразу: до неё gauge стоят нулями, и снимок метрик, сделанный раньше
-// первого тика, читался бы как «все порты недоступны».
+// Первая проверка сразу исключает ложные нули gauge до первого тика.
 func probeDrivers(ctx context.Context, o *observability) {
 	if o == nil {
 		return

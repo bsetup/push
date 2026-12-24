@@ -18,9 +18,6 @@ func fixture(t *testing.T, name string) []byte {
 	return body
 }
 
-// Нормализация убирает хеши генератора из metadata.tools[].hashes и не
-// трогает больше ни байта: порядок ключей, отступ и экранирование остаются
-// как у генератора.
 func TestNormalizeDropsOnlyTheToolHashes(t *testing.T) {
 	got, err := normalize(fixture(t, "tool.cdx.json"))
 
@@ -29,8 +26,6 @@ func TestNormalizeDropsOnlyTheToolHashes(t *testing.T) {
 		"нормализованный SBOM — вывод генератора без metadata.tools[].hashes, байт в байт")
 }
 
-// Два SBOM одной сборки, у которых генератор собран по-разному (другой кеш
-// модулей, другая ОС), после нормализации совпадают.
 func TestSBOMsOfTwoToolBuildsBecomeTheSame(t *testing.T) {
 	first := fixture(t, "tool.cdx.json")
 	second := bytes.Replace(first,
@@ -54,9 +49,6 @@ func TestNormalizeIsIdempotent(t *testing.T) {
 	assert.Equalf(t, string(once), string(twice), "повторная нормализация ничего не меняет")
 }
 
-// CycloneDX 1.5 и новее разрешает и объектную форму metadata.tools —
-// {"components": [...]}; генератор вправе перейти на неё новой версией, и
-// хеши оттуда тоже убираются.
 func TestNormalizeDropsHashesOfToolComponents(t *testing.T) {
 	in := `{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"tools":{"components":[` +
 		`{"type":"application","name":"cyclonedx-gomod","hashes":[{"alg":"SHA-256","content":"aa"}],"version":"v2"}]}},"components":[]}`
@@ -68,8 +60,6 @@ func TestNormalizeDropsHashesOfToolComponents(t *testing.T) {
 	assert.Containsf(t, string(got), `"version": "v2"`, "остальное о генераторе остаётся:\n%s", got)
 }
 
-// Хеши компонентов (модулей сборки) входят в содержимое SBOM, нормализация
-// их не трогает.
 func TestNormalizeKeepsComponentHashes(t *testing.T) {
 	got, err := normalize(fixture(t, "tool.cdx.json"))
 
@@ -85,8 +75,6 @@ func TestNormalizeRefusesWhatIsNotCycloneDX(t *testing.T) {
 	}
 }
 
-// inspect печатает версию основного компонента и платформу сборки — их
-// сверяет самопроверка выпуска (scripts/release.sh).
 func TestInspectPrintsVersionAndPlatform(t *testing.T) {
 	got, err := inspect(fixture(t, "want.cdx.json"))
 

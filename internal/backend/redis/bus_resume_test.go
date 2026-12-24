@@ -15,10 +15,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Конверты, опубликованные соседом, пока подписка в разрыве, поток шины
-// хранит, и после переподключения драйвер отдаёт их пачкой в отметке Resumed
-// — в порядке публикации и без собственных конвертов процесса (ADR-0080,
-// FR-38). Соединения процесса после этого остаются: Resync не ставится.
 func TestBusResumesAfterBreakWithMissedEnvelopes(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
@@ -59,11 +55,7 @@ func TestBusResumesAfterBreakWithMissedEnvelopes(t *testing.T) {
 		"после пачки поток идёт дальше живыми конвертами, без повтора пропущенного")
 }
 
-// Позиция читателя, пропавшая из потока за разрыв, — непрерывность не
-// доказана: после переподключения драйвер ставит Resync, а не Resumed, и
-// читает дальше от нового якоря (ADR-0080, ADR-0044). Ключ потока стирается
-// командой DEL: для потока это то же, что FLUSHDB или Redis, поднявшийся без
-// данных, а FLUSHDB стёр бы ключи тестов соседних пакетов на том же сервере.
+// DEL имитирует потерю потока, не стирая ключи соседних тестов.
 func TestBusAfterFlushMarksResync(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
@@ -92,11 +84,6 @@ func TestBusAfterFlushMarksResync(t *testing.T) {
 		"после Resync чтение идёт от нового якоря: записи до него не отдаются, следующие — доходят")
 }
 
-// Позиция, пропавшая из потока при живой связи — ключ стёрт, вытеснен
-// (allkeys-lru у Redis bitrix-env) или обрезан за медленным читателем, — тот
-// же разрыв: Broken, запись «связь с шиной потеряна» с причиной, затем Resync
-// от нового якоря и живые конверты (ADR-0080, п. 8). Посредника нет: связь не
-// рвётся ни на миг.
 func TestBusLostPositionWithoutBreakMarksResync(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
@@ -132,8 +119,6 @@ func TestBusLostPositionWithoutBreakMarksResync(t *testing.T) {
 		"после Resync чтение идёт от нового якоря")
 }
 
-// Пропущенное за разрыв больше одной страницы чтения дочитывается целиком:
-// пачка Resumed несёт все конверты по порядку.
 func TestBusResumesMoreThanOnePage(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
@@ -162,10 +147,6 @@ func TestBusResumesMoreThanOnePage(t *testing.T) {
 	assert.Equalf(t, want, bodies(env.Missed), "пачка — все %d пропущенных конвертов по порядку", total)
 }
 
-// Поток, обрезанный за позицию читателя, пока тот в разрыве, — тоже Resync:
-// записи, которых читатель не прочёл, могли уйти вместе с позицией. Обрезку
-// делает сам драйвер издателя по сроку хранения (Retention): каждая его запись
-// снимает узлы потока старше срока.
 func TestBusTrimmedPastPositionMarksResync(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
@@ -182,8 +163,7 @@ func TestBusTrimmedPastPositionMarksResync(t *testing.T) {
 
 	px.Break()
 	assert.Truef(t, awaitEnvelope(t, stream, "отметка разрыва").Broken, "первым после разрыва идёт отметка Broken")
-	// Тело больше узла потока (stream-node-max-bytes, 4 КиБ): каждая запись
-	// встаёт в свой узел, и приблизительная обрезка снимает узел с якорем.
+	// Большая запись занимает отдельный узел, позволяя обрезать узел якоря.
 	big := envelope(strings.Repeat("ж", 4096))
 	raw := rawClient(t)
 	require.Eventuallyf(t, func() bool {
@@ -196,10 +176,6 @@ func TestBusTrimmedPastPositionMarksResync(t *testing.T) {
 	requireResyncReason(t, logs, "позиция в потоке не найдена")
 }
 
-// Простой дольше срока хранения — не разрыв: по каждому сроку тишины читатель
-// ставит якорь и переходит на него, и обрезка его позицию не догоняет. Без
-// якорей позиция простоявшего читателя ушла бы с обрезкой, и первая же
-// публикация после простоя дала бы ложный Resync.
 func TestBusIdleLongerThanRetentionStaysContinuous(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
@@ -232,8 +208,6 @@ func TestBusIdleLongerThanRetentionStaysContinuous(t *testing.T) {
 	assert.Zerof(t, breaks.count(), "простой не разрыв: переподключаться нечего")
 }
 
-// Пачка пропущенного больше потолка — Resync, а не память без предела
-// (ADR-0080, решение (е)): потолок подменён опцией на два конверта.
 func TestBusReplayOverLimitMarksResync(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
@@ -259,8 +233,6 @@ func TestBusReplayOverLimitMarksResync(t *testing.T) {
 	requireResyncReason(t, logs, "пропущенного за разрыв больше потолка")
 }
 
-// Подписка начинается с якоря: конверты, записанные в поток до неё, не
-// повторяются — ни на старте процесса, ни после его перезапуска.
 func TestBusDoesNotReplayHistoryOnStart(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
@@ -277,10 +249,6 @@ func TestBusDoesNotReplayHistoryOnStart(t *testing.T) {
 		"история до якоря подписки не повторяется: первым приходит конверт, записанный после неё")
 }
 
-// Redis отвергает чтение потока от пустого начала. Поэтому подписка без
-// позиции — первая не установилась — не читает поток, а сразу ставит Resync
-// от нового якоря (Bus.resume); подставной источник тестов отвечает так же
-// (scripted.page).
 func TestStreamRangeFromEmptyIDIsRefused(t *testing.T) {
 	prefix := testPrefix(t)
 	t.Cleanup(func() { dropKeys(t, prefix) })
@@ -294,9 +262,7 @@ func TestStreamRangeFromEmptyIDIsRefused(t *testing.T) {
 	assert.Containsf(t, err.Error(), "Invalid stream ID", "отказ — неверный ID потока: %v", err)
 }
 
-// requireResyncReason — запись warn о недоказанной непрерывности с причиной,
-// начатой want. Запись встаёт раньше отметки Resync, и к её приходу она уже в
-// журнале.
+// Запись появляется до отметки Resync.
 func requireResyncReason(t *testing.T, logs *logBuffer, want string) {
 	t.Helper()
 	rec := logs.record("непрерывность потока шины не доказана: пропущенное за разрыв не дочитано")
@@ -305,8 +271,6 @@ func requireResyncReason(t *testing.T, logs *logBuffer, want string) {
 	assert.Containsf(t, rec["reason"], want, "запись называет причину: %v", rec)
 }
 
-// newBreakableBus — шина процесса host-b-1-b через посредника с короткой
-// паузой переподключения; поля o, кроме адреса и издателя, — как заданы.
 func newBreakableBus(t *testing.T, px *proxy, prefix string, o BusOptions) *Bus {
 	t.Helper()
 	o.DSN, o.Origin, o.KeyPrefix = px.dsn(), "host-b-1-b", prefix
@@ -319,7 +283,6 @@ func newBreakableBus(t *testing.T, px *proxy, prefix string, o BusOptions) *Bus 
 	return b
 }
 
-// newSender — шина издателя напрямую, без посредника и без подписки.
 func newSender(t *testing.T, dsn, prefix, origin string) *Bus {
 	t.Helper()
 	b, err := NewBus(BusOptions{DSN: dsn, Origin: origin, KeyPrefix: prefix})

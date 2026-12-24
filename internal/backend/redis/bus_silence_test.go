@@ -12,10 +12,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Связь, замёрзшая после подписки (TCP жив, ответов нет), обнаруживается без
-// пинга: блокирующее чтение без ответа дольше ReadIdle и ещё OpTimeout даёт
-// отметку Broken, по которой ядро замораживает знание о других инстансах (см.
-// tail.wait, ADR-0044). Разрыв доходит и до обратного вызова OnDisconnect.
 func TestBusBreaksSubscriptionThatStopsAnswering(t *testing.T) {
 	px := newProxy(t, requireDSN(t))
 	breaks := &busBreaks{}
@@ -31,9 +27,6 @@ func TestBusBreaksSubscriptionThatStopsAnswering(t *testing.T) {
 		"разрыв замёрзшей подписки обязан дойти до метрики разрывов шины")
 }
 
-// Ответ на якорь подписки ждётся не дольше срока операции шины: соединение
-// установлено, а ответа на запись якоря нет. Subscribe возвращается, и в
-// потоке стоит отметка Broken (см. Bus.Subscribe).
 func TestBusSubscribeDoesNotWaitForConfirmationForever(t *testing.T) {
 	px := newProxy(t, requireDSN(t))
 	b := newSilenceBus(t, px, &busBreaks{})
@@ -55,8 +48,6 @@ func TestBusSubscribeDoesNotWaitForConfirmationForever(t *testing.T) {
 	assert.Truef(t, env.Broken, "неподтверждённая подписка обязана дать отметку разрыва: %+v", env)
 }
 
-// newSilenceBus — шина через посредника с короткими сроками тишины (ReadIdle)
-// и операции (OpTimeout).
 func newSilenceBus(t *testing.T, px *proxy, breaks *busBreaks) *Bus {
 	t.Helper()
 	prefix := testPrefix(t)
@@ -76,8 +67,6 @@ func newSilenceBus(t *testing.T, px *proxy, breaks *busBreaks) *Bus {
 	return b
 }
 
-// awaitEnvelope ждёт элемент потока до пяти секунд: это сто сроков ReadIdle
-// из newSilenceBus.
 func awaitEnvelope(t *testing.T, stream <-chan push.Envelope, what string) push.Envelope {
 	t.Helper()
 	select {
@@ -90,11 +79,6 @@ func awaitEnvelope(t *testing.T, stream <-chan push.Envelope, what string) push.
 	}
 }
 
-// Подписка на сервер Redis, который принимает TCP, но не отвечает, целиком
-// укладывается в срок операции шины, с подключением и рукопожатием (см.
-// tail.anchor): Subscribe возвращается за две секунды, а в потоке стоит
-// отметка Broken. Позиции у такой подписки нет, и, когда сервер оттает,
-// драйвер ставит Resync от первого якоря: от пустой позиции Redis не читает.
 func TestBusSubscribeToFrozenRedisReturnsWithinOpTimeout(t *testing.T) {
 	px := newProxy(t, requireDSN(t))
 	b := newSilenceBus(t, px, &busBreaks{})

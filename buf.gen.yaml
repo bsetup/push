@@ -1,8 +1,5 @@
 version: v2
 
-# Плагин запускается локально через go run, поэтому protoc и protoc-gen-go
-# в системе не нужны, а версия генератора совпадает с версией рантайма
-# google.golang.org/protobuf в go.mod.
 plugins:
   - local: ["go", "run", "google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12"]
     out: internal/protocol/pb

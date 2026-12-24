@@ -14,27 +14,12 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// headerMessageExpiry — заголовок со сроком жизни публикуемого сообщения в
-// секундах. Читается только в текстовом режиме: в binaryMode срок приходит
-// полем IncomingMessage.expiry (site/content/docs/compatibility/requests.md §2.2).
 const headerMessageExpiry = "Message-Expiry"
 
-// handlePublish — маршрут публикации POST /pub/ (site/content/docs/compatibility/routes.md §1.4).
-// Маршрут доверенный (FR-08); право публиковать в арендатора проверила обвязка
-// до обработчика способом защиты самого арендатора: сетью, паролем Basic или
-// подписью (FR-59, ADR-0075, ADR-0076). Подпись тела облачного режима
-// сверяется здесь, когда тело прочитано, и до подтверждения приёма: отказ 4026
-// ещё виден в ответе.
 func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 	if rq.binary {
-		// Тело в этом режиме — protobuf RequestBatch: получатели, срок жизни и
-		// сами сообщения приходят его полями, а не из query и заголовков
-		// (site/content/docs/compatibility/routes.md §1.4). Разбор общий с маршрутом /rest/,
-		// различается только доверенность.
 		err := s.handleCommands(w, rq)
 		if err != nil {
-			// Отказ отвечает своим кодом, но PHP его не читает: без записи
-			// warn и счётчика потеря была бы видна только на debug.
 			s.publicationRefused(rq, err)
 		}
 		return err
@@ -42,32 +27,19 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 
 	body, err := s.readBody(w, rq.http)
 	if err != nil {
-		// Тело переросло предел при чтении (FR-20) или не дочитано в срок:
-		// отказ транспортный, его отображает failRequest.
 		return err
 	}
-	// Подпись — над сырыми байтами тела, пустого тоже (схема №4, ADR-0076,
-	// п. 6); у обычного арендатора тело не подписано, и проверять нечего.
 	if err := tenant.VerifyPublication(rq.tenant, rq.signature, body); err != nil {
 		s.publicationRefused(rq, err)
 		return err
 	}
 
-	// Ответ — ACK приёма до исполнения (ackReceipt, ADR-0004).
 	ackReceipt(w, rq.log)
 
-	// Ответ ушёл, и клиенту отказ уже не сообщить: отсюда он виден только в
-	// журнале и метрике (NFR-13).
 	if len(body) == 0 {
-		// Оригинал на пустом теле выходит, ничего не публикуя. Пустая
-		// публикация — поломка на стороне портала, и без записи в журнале она
-		// не оставила бы следа.
 		rq.log.Warn("публиковать нечего: тело запроса пусто", slog.String("route", config.RoutePub))
 		return nil
 	}
-	// На байты публикации проверка JSON не влияет: тело подставляется в кадр
-	// как есть (ADR-0017). Её единственное следствие у доверенного маршрута —
-	// запись FR-23, и делает её publish, когда ядро сообщение приняло.
 	if err := s.publish(rq, nodeString(body)); err != nil &&
 		!s.publicationRefused(rq, err) {
 		publishFailed(rq.log, err)
@@ -75,16 +47,7 @@ func (s *Server) handlePublish(w http.ResponseWriter, rq *request) error {
 	return nil
 }
 
-// warnNotJSON — предупреждение FR-23 о принятых сообщениях, чьё тело не
-// разбирается как JSON. Публикуются они как есть, но браузерный клиент такое
-// сообщение молча пропускает (site/content/docs/compatibility/formats.md §6.3), и без записи потеря
-// выглядела бы беспричинной. Такие сообщения бывают только у доверенного
-// /pub/: недоверенному ядро их отвергает кодом 4013 (ADR-0057). Число считает
-// ядро: один раз на сообщение и только о принятом (push.Plan.NotJSON), потому
-// что отказ модели доверия или лимитов приходит раньше, и публиковать нечего.
-// Запись одна на запрос с числом таких сообщений, повторы по арендатору
-// прореживаются (logrepeat): портал, шлющий не JSON потоком, иначе писал бы
-// строку на сообщение. Тела в журнале нет, оно принадлежит порталу (NFR-22).
+// warnNotJSON предупреждает: браузер молча пропускает не-JSON (FR-23).
 func (s *Server) warnNotJSON(rq *request, messages int) {
 	if messages == 0 {
 		return
@@ -93,22 +56,12 @@ func (s *Server) warnNotJSON(rq *request, messages int) {
 		"тело публикации не разбирается как JSON, публикуется как есть", slog.Int("messages", messages))
 }
 
-// publish собирает батч из одного сообщения и отдаёт его ядру. Тело запроса
-// целиком становится телом сообщения, получатели берутся из query CHANNEL_ID,
-// разбора тела в текстовом режиме нет (site/content/docs/compatibility/routes.md §1.4).
-// Предупреждение FR-23 о теле не JSON пишется после того, как ядро приняло
-// сообщение, как и у публикации protobuf.
 func (s *Server) publish(rq *request, body string) error {
 	refs, err := rq.tenant.Verifier().ParseChannelID(rq.query.Get(paramChannelID), false)
 	if err != nil {
 		return err
 	}
 
-	// Ожидание исполнения идёт на контексте без отмены. Ответ уже отдан, и
-	// издатель уходит: PHP закрывает соединение (ADR-0004), а net/http на это
-	// отменяет контекст запроса. Исполнению отмена не страшна (см.
-	// Core.execute, ADR-0039), но обработчик обязан его дождаться: остановка
-	// ждёт начатые запросы, а с ними их публикации (см. workContext).
 	ctx := context.WithoutCancel(rq.http.Context())
 
 	plan, err := s.core.Prepare(push.PublishRequest{
@@ -132,39 +85,24 @@ func (s *Server) publish(rq *request, body string) error {
 	return err
 }
 
-// parseExpiry разбирает заголовок message-expiry в секунды жизни сообщения.
-// Разбор повторяет parseInt(value, 10) оригинала: необязательный знак, затем
-// цифры до первого нецифрового символа, поэтому «3600abc» — это 3600, а не
-// отказ разбора. Отсутствующее значение, значение без цифр и значение не
-// больше нуля дают 0, то есть сообщение без записи в хранилище (FR-28,
-// site/content/docs/compatibility/requests.md §2.2). Ведущие пробельные символы parseInt пропускает
-// в любой смеси; в значении заголовка из них бывают пробел, табуляция и байт
-// 0xA0 (в latin1-строке заголовка у Node это NBSP). net/http снимает пробел и
-// табуляцию только с самого края, и «\xa0 1» доходит сюда целиком: у
-// оригинала это 1 (находка FuzzParseExpiryVsJS). Управляющие символы net/http
-// отвергает при разборе заголовка.
+// parseExpiry повторяет parseInt Node, включая байт NBSP 0xA0 (FR-28).
 func parseExpiry(raw string) uint32 {
 	for raw != "" && (raw[0] == 0xa0 || raw[0] == ' ' || raw[0] == '\t') {
-		// Побайтно: strings.TrimLeft читает cutset рунами, и невалидный
-		// байт 0xA0 в нём совпал бы с любым невалидным байтом значения.
+		// Побайтно: TrimLeft сопоставляет невалидные байты как RuneError.
 		raw = raw[1:]
 	}
 	if raw == "" || raw[0] == '-' {
-		// parseInt дал бы отрицательное значение, а оно не больше нуля.
 		return 0
 	}
 
 	var value uint32
 	for _, c := range []byte(strings.TrimPrefix(raw, "+")) {
 		if c < '0' || c > '9' {
-			// parseInt обрывается на первом нецифровом символе, а не отвергает
-			// значение целиком.
 			break
 		}
 		digit := uint32(c - '0')
 		if value > (math.MaxUint32-digit)/10 {
-			// Потолок expiry всё равно ниже (FR-29, limits.message_ttl):
-			// считать дальше нечего, а переполнить поле uint32 схемы нельзя.
+			// Потолок limits.message_ttl ниже uint32 (FR-29).
 			return math.MaxUint32
 		}
 		value = value*10 + digit
@@ -172,9 +110,6 @@ func parseExpiry(raw string) uint32 {
 	return value
 }
 
-// receiversOf разворачивает разобранные каналы в получателей публикации:
-// приватный — всегда, публичный — если он объявлен в CHANNEL_ID. Так собирает
-// получателей оригинал (site/content/docs/compatibility/requests.md §3.1).
 func receiversOf(refs []channel.Ref) []*pb.Receiver {
 	out := make([]*pb.Receiver, 0, len(refs))
 	for _, ref := range refs {

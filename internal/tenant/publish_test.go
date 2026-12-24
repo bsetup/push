@@ -11,10 +11,6 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Право публиковать проверяет способ найденного арендатора (ADR-0075, п. 7):
-// network учётных данных не требует, basic — пароль, равный секрету
-// публикации; иначе — PublishRefusal с причиной, оборачивающий
-// ErrPublishUnauthorized (4026).
 func TestAuthorizePublisherFollowsTenantMode(t *testing.T) {
 	basic := &Tenant{ID: "a", PublishAuth: config.PublishAuthBasic, PublishSecret: Secret(secretA)}
 	open := &Tenant{ID: "b", PublishAuth: config.PublishAuthNetwork}
@@ -67,11 +63,6 @@ func TestAuthorizePublisherFollowsTenantMode(t *testing.T) {
 	}
 }
 
-// Basic-арендатор, найденный без логина по clientId или Host, требует пароль:
-// портал B, назвавший A, получает 4026, если A — basic (ADR-0075, п. 7).
-// Определение арендатора и проверка идут одним путём, как в транспорте.
-// Единственный арендатор без поля — network, и однопортальная установка за
-// nginx с auth_basic публикует без пароля (ADR-0075, п. 2 и 5).
 func TestAuthorizePublisherAppliesModeOfResolvedTenant(t *testing.T) {
 	r := basicUnion(t)
 	for _, sel := range []Selector{{ClientID: "client-a"}, {Host: "a.example.org"}} {
@@ -94,9 +85,6 @@ func TestAuthorizePublisherAppliesModeOfResolvedTenant(t *testing.T) {
 		"однопортальная установка за nginx с auth_basic публикует, как прежде")
 }
 
-// Способ, которого проверка не знает, публикацию не пропускает и кода 4026 не
-// даёт: реестр проставляет способ каждому арендатору обычного режима, и
-// незнакомый значит, что проверка разошлась с моделью.
 func TestAuthorizePublisherRefusesUnknownMode(t *testing.T) {
 	for _, mode := range []string{"", "Basic", "none"} {
 		err := AuthorizePublisher(&Tenant{ID: "x", PublishAuth: mode}, Credentials{User: "x", Password: "p"})
@@ -113,8 +101,6 @@ func TestAuthorizePublisherRefusesUnknownMode(t *testing.T) {
 	}
 }
 
-// basic-арендатор без секрета не открывает публикацию пустым паролем: реестр
-// такого не загрузит, но проверка не опирается на это.
 func TestAuthorizePublisherRefusesWhenSecretIsEmpty(t *testing.T) {
 	bare := &Tenant{ID: "a", PublishAuth: config.PublishAuthBasic}
 
@@ -125,8 +111,6 @@ func TestAuthorizePublisherRefusesWhenSecretIsEmpty(t *testing.T) {
 	}
 }
 
-// Ни секрет, ни предъявленный пароль не попадают в текст отказа и в вывод
-// учётных данных (NFR-22).
 func TestPublishRefusalCarriesNoSecret(t *testing.T) {
 	basic := &Tenant{ID: "a", PublishAuth: config.PublishAuthBasic, PublishSecret: Secret(secretA)}
 	wrong := Credentials{User: "a", Password: Secret(secretOff)}
@@ -141,8 +125,6 @@ func TestPublishRefusalCarriesNoSecret(t *testing.T) {
 	}
 }
 
-// Причину достаёт errors.As и сквозь обёртку обвязки, а сентинел виден
-// errors.Is — так код 4026 и метка причины берутся из одной ошибки.
 func TestPublishRefusalSurvivesWrapping(t *testing.T) {
 	wrapped := fmt.Errorf("публикация арендатора %q: %w", "a", PublishRefusal{Reason: ReasonWrongPassword})
 
@@ -154,8 +136,6 @@ func TestPublishRefusalSurvivesWrapping(t *testing.T) {
 		"текст отказа начинается текстом сентинела: %q", refusal.Error())
 }
 
-// Текст отказа называет причину: у каждой своя фраза, а причина без фразы —
-// значением метки, и запись не теряет, за что отказано.
 func TestPublishRefusalNamesItsReason(t *testing.T) {
 	texts := map[string]RefusalReason{}
 	for _, reason := range []RefusalReason{ReasonNoPassword, ReasonWrongPassword} {

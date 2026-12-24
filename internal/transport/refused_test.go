@@ -10,15 +10,8 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// refusedRecord — запись об отказе публикации доверенного маршрута.
 const refusedRecord = "публикация доверенного маршрута отвергнута"
 
-// Отказ публикации на доверенном /pub/ оставляет запись warn с кодом,
-// арендатором и источником и счётчик
-// bsetup_push_publish_rejected_total{tenant,code}: портал код ответа не читает
-// (см. publicationRefused, ADR-0004), а запись debug невидима на уровне
-// журнала по умолчанию (NFR-13). Ответ отказа не меняется: у текстового
-// запроса 200 ушёл раньше отказа, у protobuf идёт 400.
 func TestRefusedTrustedPublicationIsWarnedAndCounted(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
@@ -64,8 +57,6 @@ func TestRefusedTrustedPublicationIsWarnedAndCounted(t *testing.T) {
 	}
 }
 
-// Недоверенный /rest/ — ошибки клиентов браузера: их поток не заливает журнал
-// уровнем warn и не попадает в счётчик отказов публикаций портала.
 func TestRefusedUntrustedCommandStaysOnDebug(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))

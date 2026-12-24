@@ -12,9 +12,6 @@ import (
 	"bsetup-push/internal/channel"
 )
 
-// Подключение на чтение (inspect, ADR-0041) на живой СУБД схему не заводит:
-// пустая база — отказ «схема не заведена», и таблиц после него в ней нет.
-// Схему, заведённую процессом serve, оно читает.
 func TestReadOnlyDoesNotMigrateLiveDatabase(t *testing.T) {
 	for name, fresh := range liveDialects() {
 		t.Run(name, func(t *testing.T) {
@@ -31,7 +28,6 @@ func TestReadOnlyDoesNotMigrateLiveDatabase(t *testing.T) {
 			require.NoError(t, db.Close())
 			assert.Zerof(t, tableCount(t, name, dsn), "подключение на чтение не создаёт ни одной таблицы")
 
-			// Схема старше программы — тоже отказ: мигрирует её serve.
 			execOn(t, name, dsn, `CREATE TABLE schema_version (component VARCHAR(32) PRIMARY KEY, version INT NOT NULL)`)
 			execOn(t, name, dsn, `INSERT INTO schema_version (component, version) VALUES ('presence', 0)`)
 			_, err = NewPresence(t.Context(), PresenceOptions{DSN: dsn, ReadOnly: true})
@@ -53,7 +49,6 @@ func TestReadOnlyDoesNotMigrateLiveDatabase(t *testing.T) {
 	}
 }
 
-// tableCount — число таблиц в базе (MySQL) или схеме (PostgreSQL) теста.
 func tableCount(t *testing.T, dialect, dsn string) int {
 	t.Helper()
 	driver, query := "mysql", `SELECT count(*) FROM information_schema.tables WHERE table_schema = DATABASE()`
@@ -68,7 +63,6 @@ func tableCount(t *testing.T, dialect, dsn string) int {
 	return n
 }
 
-// execOn исполняет выражение в базе (MySQL) или схеме (PostgreSQL) теста.
 func execOn(t *testing.T, dialect, dsn, stmt string) {
 	t.Helper()
 	driver := "mysql"

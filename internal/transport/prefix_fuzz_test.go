@@ -10,11 +10,6 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Свойство среза префикса (ADR-0078, п. 7) на любом разобранном каноническом
-// request-target, который доходит до среза. Срезается только запрос, не
-// совпадающий ни с одной записью маршрутов и не равный пути апгрейда, то есть
-// получавший 404 или сырой 400; остаток каноничен; query читается одинаково до
-// среза и после; срезан ровно /<сегмент>, и сегмент — арендатор.
 func FuzzPrefixStrip(f *testing.F) {
 	for _, seed := range []string{
 		"/portal-a/bitrix/pub/?CHANNEL_ID=x",
@@ -43,7 +38,7 @@ func FuzzPrefixStrip(f *testing.F) {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		r.RequestURI = target
 		if reason, _ := unparsable(r); reason != "" || nonCanonical(r) != "" {
-			return // до среза такой запрос не доходит
+			return
 		}
 
 		stripped := rt.strip(r)

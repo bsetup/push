@@ -7,8 +7,6 @@ import (
 	"strings"
 )
 
-// explain — ответ long-polling, перешагнувший потерянное сообщение: курсор до
-// него, число событий по каналам и сообщение B того же батча.
 func explain(p *poller, lost string) string {
 	i := strings.LastIndex(lost, "-a")
 	if i < 0 {
@@ -48,11 +46,7 @@ func explain(p *poller, lost string) string {
 	return "   сообщение B того же батча не пришло"
 }
 
-// classify делит потерянные клиентом long-polling на «предел FR-30» и «гонку».
-// «Предел FR-30»: mid потерянного лежит между курсором какого-то ответа и самым
-// старым событием того же канала в нём, а ответ упёрся в предел докачки (100
-// событий канала или 200 всего, контракт Store.Since); старшие срезал протокол.
-// «Гонка» — остальное, в том числе сообщение, чей mid не известен никому.
+// Неизвестный mid классифицируется как гонка, а не предел FR-30.
 func classify(p *poller, want []string, mids map[string]string) (race, fr30 int) {
 	p.d.mu.Lock()
 	defer p.d.mu.Unlock()
@@ -70,9 +64,6 @@ func classify(p *poller, want []string, mids map[string]string) (race, fr30 int)
 	return race, fr30
 }
 
-// truncatedBefore — есть ли ответ, срезанный пределом докачки, который
-// перешагнул mid сообщения канала ch: курсор ответа меньше mid, а самое
-// старое событие канала в ответе — больше.
 func truncatedBefore(log []resp, mid, ch string) bool {
 	for _, r := range log {
 		if r.cursor == "" || r.cursor >= mid {
@@ -95,7 +86,6 @@ func truncatedBefore(log []resp, mid, ch string) bool {
 	return false
 }
 
-// channelOf — канал сообщения по телу: «-aJ» — A, «-b» — B.
 func channelOf(body string) string {
 	if strings.Contains(body, "-a") {
 		return "A"
@@ -103,9 +93,6 @@ func channelOf(body string) string {
 	return "B"
 }
 
-// knownMids — mid каждого сообщения, которое получил хоть кто-нибудь: у
-// подписчиков WebSocket — всё опубликованное, если доставка исправна. По нему
-// потерянное у клиента long-polling относится к пределу докачки или к гонке.
 func knownMids(pollers []*poller, wss []*wsClient) map[string]string {
 	mids := map[string]string{}
 	collect := func(d *delivered) {

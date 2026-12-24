@@ -13,16 +13,7 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// Окно ответа опроса без курсора по таймауту: последний mid читается с
-// ожиданием партии (см. settle, ADR-0040), и за это ожидание с соединением
-// случается то же, что с ожидающим опросом: приходит сообщение, переполняется
-// буфер, соединение вытесняется, процесс останавливается. Каждый исход
-// кончается так же, как у Next, а курсор ответа не перешагивает сообщение,
-// которое клиенту не отдано.
-
-// timeoutRig — опрос без курсора, дождавшийся таймаута, и партия на задвижке
-// после записи: курсор читается, когда партия уже в истории, а рассылка
-// идёт, только когда тест её отпустит.
+// Партия записана в историю, но рассылка ждёт разрешения теста.
 type timeoutRig struct {
 	h       *harness
 	st      *hookStore
@@ -45,8 +36,6 @@ func newTimeoutRig(t *testing.T, tune func(*tuning)) *timeoutRig {
 	return &timeoutRig{h: h, st: st}
 }
 
-// holdPartition публикует батч из n сохраняемых сообщений и держит его партию
-// после записи; возвращает сигнал «курсор прочитан» и исход публикации.
 func (r *timeoutRig) holdPartition(t *testing.T, n int) (read <-chan struct{}, published <-chan error) {
 	t.Helper()
 	stored, release := r.st.gateStored()
@@ -63,11 +52,6 @@ func (r *timeoutRig) holdPartition(t *testing.T, n int) (read <-chan struct{}, p
 	return read, pub
 }
 
-// Партия больше буфера опроса переполняет его, пока опрос ждёт её после чтения
-// курсора. Как у Next при переполнении: опрос отвечает первым сообщением,
-// попавшим в очередь, а остальные сохранённые следующий опрос докачивает по
-// его mid. С ответом 304 и курсором за партией клиент потерял бы все её
-// сообщения.
 func TestLongPollTimeoutOverflowDuringPartitionAnswersFirstMessage(t *testing.T) {
 	r := newTimeoutRig(t, func(o *tuning) { o.BufferBytes = 256 })
 	done := r.h.subscriber(t, chanPrivate)
@@ -87,9 +71,6 @@ func TestLongPollTimeoutOverflowDuringPartitionAnswersFirstMessage(t *testing.T)
 	assert.Truef(t, overflowed, "сценарий обязан переполнить буфер опроса")
 }
 
-// Вытесненный лимитом канала, пока ждал партию, опрос отвечает 4029, как
-// вытесненный в Next, а не 304 с курсором за сообщением, которое ушло новому
-// соединению той же пары.
 func TestLongPollTimeoutEvictedDuringPartitionAnswers4029(t *testing.T) {
 	r := newTimeoutRig(t, func(o *tuning) { o.Limits.MaxConnPerChannel = 1 })
 	pair := channelPair(t, chanPrivate, chanPublic)
@@ -115,9 +96,6 @@ func TestLongPollTimeoutEvictedDuringPartitionAnswers4029(t *testing.T) {
 	assert.Equalf(t, []string{`{"n":0}`}, bodies(frames(t, <-second)), "сообщение дошло до нового соединения пары")
 }
 
-// Ветка остановки: опрос, отменённый остановкой процесса, читает курсор с
-// ожиданием партии так же, как по таймауту, и отвечает пришедшим за ожидание
-// сообщением, а не курсором за ним.
 func TestLongPollOnShutdownAnswersMessageArrivedDuringPartition(t *testing.T) {
 	r := newTimeoutRig(t, func(o *tuning) { o.PollTimeout = time.Minute })
 	ctx, cancel := context.WithCancelCause(t.Context())
@@ -136,11 +114,6 @@ func TestLongPollOnShutdownAnswersMessageArrivedDuringPartition(t *testing.T) {
 	assert.Equalf(t, []string{`{"n":0}`}, bodies(frames(t, resp)), "отдаётся сообщение партии")
 }
 
-// На остановке ожидание партии ограничено сроком чтения курсора (lastIDGrace).
-// Не дождавшись, опрос отдаёт прочитанный mid, а не пустой курсор: пустой
-// начал бы клиента с нуля, и он потерял бы всё до своего возвращения, а
-// прочитанный теряет только неразосланное этой партии (вне гарантии второй
-// поправки ADR-0039).
 func TestLongPollOnShutdownBeyondGraceKeepsReadCursor(t *testing.T) {
 	r := newTimeoutRig(t, func(o *tuning) { o.PollTimeout = time.Minute })
 	ctx, cancel := context.WithCancelCause(t.Context())
@@ -151,7 +124,7 @@ func TestLongPollOnShutdownBeyondGraceKeepsReadCursor(t *testing.T) {
 	read, pub := r.holdPartition(t, 1)
 	cancel(ErrShutdown)
 	<-read
-	resp := <-done // партия держится дольше срока чтения курсора
+	resp := <-done
 	r.release()
 	require.NoErrorf(t, <-pub, "публикация обязана приниматься")
 
@@ -162,10 +135,6 @@ func TestLongPollOnShutdownBeyondGraceKeepsReadCursor(t *testing.T) {
 		"курсор — прочитанный mid, а не пустой: пустой начал бы клиента с нуля")
 }
 
-// Остановка, пришедшая, пока опрос по таймауту ждёт партию, видимую в чтении
-// курсора, даёт ответ с пришедшим за ожидание сообщением, а не 400 «4011».
-// Отмена прерывает ожидание партии, но ветка таймаута не отдаёт этот отказ
-// клиенту как отказ чтения истории: остановка ждёт опрос ради ответа.
 func TestLongPollShutdownDuringTimeoutReadIsNot4011(t *testing.T) {
 	r := newTimeoutRig(t, nil)
 	ctx, cancel := context.WithCancelCause(t.Context())
@@ -174,13 +143,12 @@ func TestLongPollShutdownDuringTimeoutReadIsNot4011(t *testing.T) {
 	require.Eventuallyf(t, func() bool { return r.h.core.Hub().Channels() > 0 }, wsWait, time.Millisecond,
 		"опрос обязан припарковаться")
 	read, pub := r.holdPartition(t, 1)
-	<-read // таймаут: курсор прочитан, опрос ждёт партию
+	<-read // Таймаут: курсор прочитан, опрос ждёт партию.
 	reread := r.st.watchLastID()
 	cancel(ErrShutdown)
 	var resp *http.Response
 	select {
 	case <-reread:
-		// Курсор перечитан на остановке — партия отпускается, пока её ждут.
 		r.release()
 		resp = <-done
 	case resp = <-done:

@@ -10,26 +10,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// publishSecretPath — путь файла секрета публикации, как его монтируют Docker
-// secrets.
 const publishSecretPath = "/run/secrets/publish"
 
-// basicMain — основной файл с единственным basic-арендатором default; extra —
-// его ключи секрета.
 func basicMain(extra string) string {
 	return "[store]\ndsn = \"/tmp/s.db\"\n" + defaultTenant(key32) + "publish_auth = \"basic\"\n" + extra
 }
 
-// withPublishSecret кладёт в fsys файл секрета publishSecretPath.
 func withPublishSecret(fsys fstest.MapFS, data string) fstest.MapFS {
 	fsys[strings.TrimPrefix(publishSecretPath, "/")] = &fstest.MapFile{Data: []byte(data)}
 	return fsys
 }
 
-// Секрет публикации задаётся значением, файлом или переменными по правилам
-// чтения key_file (ADR-0075, ADR-0069): файл читается при загрузке после
-// окружения, срезается один концевой перевод строки, путь остаётся в
-// конфигурации. Ни файл, ни переменная отказа не дают.
 func TestPublishSecretComesFromFileAndEnv(t *testing.T) {
 	for name, c := range map[string]struct {
 		src  string
@@ -60,14 +51,9 @@ func TestPublishSecretComesFromFileAndEnv(t *testing.T) {
 	}
 }
 
-// Файл секрета, которого нет, который не прочитать или в котором секрет
-// негоден, отвергается при загрузке; отказ называет id и путь, содержимого
-// файла не цитирует (NFR-22). Правила значения свои, у секрета публикации:
-// знаки, которые rawurlencode портала оставляет как есть, и длина не меньше
-// minPublishSecretBytes.
 func TestPublishSecretFileIsRefusedWithoutContent(t *testing.T) {
 	for name, c := range map[string]struct {
-		file *fstest.MapFile // nil — файла нет
+		file *fstest.MapFile
 		want string
 	}{
 		"нет файла":     {nil, "файла нет"},
@@ -98,10 +84,6 @@ func TestPublishSecretFileIsRefusedWithoutContent(t *testing.T) {
 	}
 }
 
-// Значение и файл вместе отвергаются, откуда бы ни пришло каждое: действующий
-// секрет зависел бы от правила старшинства. Отказ об относительном пути не
-// показывает значения: на месте пути бывает сам секрет. Parse файлов не
-// читает и publish_secret_file отвергает, а не превращает в «секрета нет».
 func TestPublishSecretFileRulesFollowKeyFile(t *testing.T) {
 	for name, c := range map[string]struct {
 		src   string
@@ -146,10 +128,6 @@ func TestPublishSecretFileRulesFollowKeyFile(t *testing.T) {
 	}
 }
 
-// Файл секрета у арендатора, которому секрет не положен (network, без способа
-// или облачный), отвергается одним отказом с настоящей причиной: секрет здесь
-// не проверяется. Файл не читается, его может не быть, и второго отказа о
-// нём нет.
 func TestPublishSecretFileOfTenantWithoutBasicIsRefusedOnce(t *testing.T) {
 	file := "publish_secret_file = \"" + publishSecretPath + "\"\n"
 	normalGuard := `арендатор "default": publish_secret_file задан без publish_auth = "basic" — секрет публикации проверяется только у basic-арендатора (ADR-0075)`

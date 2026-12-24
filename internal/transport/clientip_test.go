@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// proxied собирает запрос с заданным адресом пира и заголовками цепочки прокси.
 func proxied(t *testing.T, remote string, headers map[string]string) *http.Request {
 	t.Helper()
 	r, err := http.NewRequest(http.MethodGet, "/bitrix/sub/", nil)
@@ -27,8 +26,6 @@ func networks(t *testing.T, cidrs ...string) Allowlist {
 	return nets
 }
 
-// Адрес источника определяется по trusted_proxies (NFR-20, ADR-0015): заголовкам
-// цепочки верим только от прокси из доверенной сети.
 func TestClientAddr(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -100,9 +97,6 @@ func TestClientAddr(t *testing.T) {
 			want:    "2001:db8::1",
 		},
 		{
-			// Пир, пришедший как IPv4-in-IPv6, обязан попасть в свою же сеть
-			// IPv4: без снятия обёртки доверенный прокси выглядел бы чужим и
-			// цепочку от него отбросили бы.
 			name:    "IPv4-in-IPv6 сопоставляется с сетью IPv4",
 			trusted: []string{"10.0.0.0/8"},
 			remote:  "[::ffff:10.1.2.3]:5555",
@@ -120,9 +114,6 @@ func TestClientAddr(t *testing.T) {
 	}
 }
 
-// Сопоставление идёт сетями, а не подстрокой (NFR-20, ADR-0015): запись
-// 192.168.1.1 у оригинала совпала бы с 192.168.1.100 по началу строки, и
-// заголовку недоверенного клиента поверили бы.
 func TestClientAddrMatchesNetworksNotStringPrefixes(t *testing.T) {
 	trusted := networks(t, "192.168.1.1/32")
 
@@ -132,17 +123,12 @@ func TestClientAddrMatchesNetworksNotStringPrefixes(t *testing.T) {
 		"192.168.1.100 не входит в сеть 192.168.1.1/32 — заголовку цепочки от него верить нельзя")
 }
 
-// Неразбираемый адрес пира не вызывает паники и не выдаёт чужой адрес:
-// clientAddr возвращает невалидный netip.Addr (ключ источника от него пуст,
-// см. clientKey).
 func TestClientAddrToleratesUnparsablePeer(t *testing.T) {
 	got := clientAddr(proxied(t, "не-адрес", nil), networks(t, "10.0.0.0/8"))
 
 	assert.Falsef(t, got.IsValid(), "неразбираемый адрес пира обязан давать невалидный netip.Addr, получено %q", got)
 }
 
-// Запись списка сетей без длины префикса отвергается, и ошибка называет эту
-// запись (NFR-20).
 func TestParseNetworksRejectsNonCIDR(t *testing.T) {
 	_, err := NewAllowlist([]string{"10.0.0.0/8", "192.168.1.1"})
 
@@ -150,10 +136,6 @@ func TestParseNetworksRejectsNonCIDR(t *testing.T) {
 	assert.Containsf(t, err.Error(), "192.168.1.1", "ошибка обязана называть непринятую запись: %v", err)
 }
 
-// Цепочка X-Forwarded-For читается по всем строкам заголовка, а не по первой:
-// клиент вправе прислать свою строку, и прокси, дописывающий адрес
-// отдельной строкой, оказывается во второй. По первой строке клиент назначал
-// бы себе адрес сам и обходил бы ограничитель частоты по источнику.
 func TestClientAddrReadsEveryForwardedForLine(t *testing.T) {
 	r := proxied(t, "10.0.0.1:443", nil)
 	r.Header.Add(headerForwardedFor, "198.51.100.7")

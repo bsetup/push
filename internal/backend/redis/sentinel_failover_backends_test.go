@@ -21,23 +21,8 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// failoverRecovery — сколько ждать, пока драйвер вернётся к работе после
-// понижения прежнего мастера: пауза переподключения шины удваивается от 0,5 с
-// (bus.go), а клиент failover уходит со старого мастера по объявлению
-// Sentinel.
 const failoverRecovery = 30 * time.Second
 
-// Переключение мастера (SENTINEL FAILOVER) драйвер переживает без
-// перезапуска (ADR-0081). Хранилище фиксирует партии на новом мастере, и mid
-// растут дальше выданных до переключения: счётчик реплицирован; история до
-// переключения читается. Шина доставляет конверт, опубликованный после
-// переключения, без повтора и разрыва номеров. Чтение потока go-redis обычно
-// переносит на новый мастер незаметно, и непрерывность доказывает следующая
-// страница XRANGE от позиции; если же чтение порвалось, за разрывом —
-// Resumed или Resync, когда позиция не дошла до реплики (ADR-0080), а не
-// тишина. Присутствие ставит метки на новом мастере. Перед переключением
-// реплика подтверждает всё записанное (WAIT): потеря хвоста при асинхронной
-// репликации — остаточный случай ADR-0081, а не предмет теста.
 func TestSentinelFailoverKeepsDriversWorking(t *testing.T) {
 	stand := newSentinelStand(t)
 	prefix := testPrefix(t)
@@ -112,7 +97,6 @@ func TestSentinelFailoverKeepsDriversWorking(t *testing.T) {
 	assert.Equalf(t, []bool{true}, online, "метка канала видна на новом мастере")
 }
 
-// newSentinelSender — шина издателя на стенде Sentinel.
 func newSentinelSender(t *testing.T, stand *sentinelStand, prefix string) *Bus {
 	t.Helper()
 	b, err := NewBus(BusOptions{DSN: stand.dsn, Origin: "host-a-1-a", KeyPrefix: prefix})
@@ -121,9 +105,6 @@ func newSentinelSender(t *testing.T, stand *sentinelStand, prefix string) *Bus {
 	return b
 }
 
-// awaitBody читает поток подписки, пока не придёт конверт с телом body, —
-// живьём или в пачке Resumed, — и отвечает тем, что пришло до него: отметки
-// по именам и конверты по номерам («№2»).
 func awaitBody(t *testing.T, stream <-chan push.Envelope, body string) []string {
 	t.Helper()
 	var seen []string
@@ -156,11 +137,6 @@ func awaitBody(t *testing.T, stream <-chan push.Envelope, body string) []string 
 	}
 }
 
-// Мастер после переключения — другой сервер со своей политикой вытеснения, и
-// драйвер спрашивает её заново (ADR-0081): реплику с allkeys-lru, ставшую
-// мастером, хранилище отвергает так же, как при старте, — до перезапуска,
-// — а шина предупреждает (ADR-0080, решение (г)). Политика — настройка
-// узла, а не данные: репликой не передаётся.
 func TestSentinelFailoverToEvictingMasterIsCheckedAgain(t *testing.T) {
 	stand := newSentinelStand(t)
 	prefix := testPrefix(t)
@@ -200,7 +176,6 @@ func TestSentinelFailoverToEvictingMasterIsCheckedAgain(t *testing.T) {
 	assert.Equalf(t, 1, logs.count(evictingBusPolicyRecord), "предупреждение — одно на смену политики")
 }
 
-// replica — клиент первой годной реплики, как её называет Sentinel.
 func (s *sentinelStand) replica(t *testing.T) *goredis.Client {
 	t.Helper()
 	var addr string

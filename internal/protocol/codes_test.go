@@ -10,17 +10,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Унаследованный диапазон кодов оригинала. Тесты проходят его целиком, не
-// выбирая удобные значения: текст и HTTP-статус проверяются у каждого кода.
 const (
 	firstInheritedCode = 4010
 	lastInheritedCode  = 4036
 )
 
-// Таблица — копия site/content/docs/compatibility/errors.md §5.2, набранная здесь заново и
-// независимо от реализации: тест сверяет две записи одного контракта, а не
-// реализацию с самой собой. Пустой текст означает код, не определённый в
-// оригинале (4023, 4027, 4028) — дыры в нумерации, а не скрытые коды.
+// Таблица независимо переписана из compatibility/errors.md §5.2.
 var inheritedCodes = map[Code]string{
 	4010: "Wrong Channel Id.",
 	4011: "Couldn't get last messages.",
@@ -51,8 +46,6 @@ var inheritedCodes = map[Code]string{
 	4036: "Wrong Client Id.",
 }
 
-// Именованные константы обязаны иметь те числа, которые видит клиент:
-// число уходит и HTTP-статусом, и кодом закрытия WebSocket, и в тело ответа.
 func TestCodeConstantsHaveInheritedNumbers(t *testing.T) {
 	named := map[Code]string{
 		CodeWrongChannelID:            "CodeWrongChannelID",
@@ -90,8 +83,6 @@ func TestCodeConstantsHaveInheritedNumbers(t *testing.T) {
 	}
 }
 
-// Для каждого кода диапазона 4010–4036 проверяются и текстовое представление,
-// и HTTP-статус по правилу FR-25.
 func TestInheritedRangeTextAndHTTPStatus(t *testing.T) {
 	for n := firstInheritedCode; n <= lastInheritedCode; n++ {
 		code := Code(n)
@@ -115,10 +106,7 @@ func TestInheritedRangeTextAndHTTPStatus(t *testing.T) {
 	}
 }
 
-// Тело ответа и причина закрытия — "<код>: <текст>". Точку сервер не
-// дописывает: она входит в текст конкретного кода и есть не у всех (FR-25).
-// Вектор 4010 снят со стенда байт-в-байт (smoke.py), 4029 — из теста оригинала
-// на переполнение лимита соединений.
+// Вектор 4010 снят со стенда (smoke.py), 4029 — из теста оригинала.
 func TestStatusTextIsCodeColonSpaceTextWithoutAddedPeriod(t *testing.T) {
 	assert.Equalf(t, "4010: Wrong Channel Id.", CodeWrongChannelID.StatusText(),
 		"эталон стенда: тело ответа на неверный CHANNEL_ID")
@@ -138,8 +126,6 @@ func TestStatusTextIsCodeColonSpaceTextWithoutAddedPeriod(t *testing.T) {
 	}
 }
 
-// Правило отображения в HTTP-статус воспроизводит getHttpStatus оригинала
-// дословно: меньше 1000 — как есть, 4000 → 200, 4029 → 429, прочее → 400.
 func TestHTTPStatusMapping(t *testing.T) {
 	tests := []struct {
 		name string
@@ -167,8 +153,6 @@ func TestHTTPStatusMapping(t *testing.T) {
 	}
 }
 
-// FR-18: коды закрытия ниже 1000 поднимаются до 1000, прикладные 4xxx уходят
-// клиенту как есть — в отличие от HTTP, где тот же код проходит через таблицу.
 func TestCloseCodeRaisesValuesBelowThousand(t *testing.T) {
 	tests := []struct {
 		name string
@@ -193,8 +177,6 @@ func TestCloseCodeRaisesValuesBelowThousand(t *testing.T) {
 	}
 }
 
-// ADR-0011: код отклонения протокола v5 лежит вне унаследованного диапазона и
-// не занимает ни одного номера таблицы оригинала, дыр 4023/4027/4028 тоже.
 func TestProtocolV5CodeIsOutsideInheritedRange(t *testing.T) {
 	assert.Equalf(t, 4001, int(CodeProtocolV5NotSupported), "код отклонения протокола v5 — 4001")
 	assert.Equalf(t, "Protocol v5 is not supported.", CodeProtocolV5NotSupported.Text(),

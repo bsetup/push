@@ -7,27 +7,17 @@ import (
 	"strings"
 )
 
-// Грамматика элемента CHANNEL_ID — дословно регулярка оригинала
-// (site/content/docs/compatibility/requests.md §3.1): privateId[':' publicId]['.' signature].
 var channelRe = regexp.MustCompile(`^([a-f0-9]{32})(?::([a-f0-9]{32}))?(?:\.([a-f0-9]{32,128}))?$`)
 
-// ParseChannelID разбирает значение query-параметра CHANNEL_ID и проверяет
-// подписи. verifySignature=false соответствует доверенным маршрутам (/pub/);
-// подпись пары private:public проверяется всегда, вне зависимости от
-// verifySignature (FR-06). Подпись одиночного приватного канала при
-// verifySignature=false не проверяется, даже если прислана: поведение
-// оригинала воспроизводится, а не чинится. Любая ошибка отбрасывает весь
-// список (FR-03). Идентификаторы в текст ошибки не попадают: знание
-// приватного id равно праву читать канал.
+// ParseChannelID всегда проверяет подпись пары, даже при verifySignature=false.
+// При verifySignature=false подпись одиночного канала не проверяется (FR-06).
+// Ошибки не раскрывают ID: знание приватного ID даёт право читать канал.
 func (v *Verifier) ParseChannelID(raw string, verifySignature bool) ([]Ref, error) {
 	if raw == "" {
 		return nil, fmt.Errorf("%w: пустой список каналов", ErrWrongChannelID)
 	}
 
-	// Элементы перебираются по одному, без среза частей и без ёмкости по числу
-	// разделителей: их число задаёт клиент, и строка из одних «/» стоила бы
-	// памяти в десятки раз больше своей длины ещё до отказа на первом элементе.
-	// Срез каналов растёт только принятыми элементами.
+	// Не выделяем память по числу разделителей: это число задаёт клиент.
 	var refs []Ref
 	i := 0
 	for part := range strings.SplitSeq(raw, "/") {
@@ -58,12 +48,6 @@ func (v *Verifier) ParseChannelID(raw string, verifySignature bool) ([]Ref, erro
 	return refs, nil
 }
 
-// Diagnostic отвечает, подписан ли хоть один канал списка диагностическим
-// ключом (FR-53). Спрашивается на пути отказа, а не на каждом запросе:
-// единственный эффект пометки — подавление записи в журнал о превышении
-// limits.max_payload, и считать её заранее незачем.
-//
-// Элемент вне грамматики пропускается: отвергает его ParseChannelID.
 func (v *Verifier) Diagnostic(raw string) bool {
 	if len(v.test) == 0 || raw == "" {
 		return false
@@ -88,8 +72,6 @@ func (v *Verifier) Diagnostic(raw string) bool {
 	return false
 }
 
-// newRef собирает Ref из hex-групп, уже прошедших грамматику; ошибка здесь
-// недостижима, но глотать её молча нельзя (NFR-13).
 func newRef(privHex, pubHex string) (Ref, error) {
 	var (
 		ref Ref

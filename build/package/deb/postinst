@@ -1,27 +1,9 @@
 #!/bin/sh
-# postinst пакета bsetup-pushd.
-#
-# Заводит системного пользователя, открывает ему конфигурацию и каталоги, при
-# установке с нуля — первой или повторной после удаления — создаёт портал
-# default со случайным ключом подписи, если порталов нет, затем включает и
-# запускает сервис по правилам dh_installsystemd (ADR-0073): типовая
-# установка работает сразу. Апгрейд перезапускает работающий сервис, только
-# если новый бинарь принял конфигурацию (ADR-0074). Основной файл config.toml
-# скрипт не правит — он conffile, а Debian Policy §10.7.3 запрещает
-# maintainer-скриптам его редактировать; портал живёт в tenants.d/default.toml
-# — файле администратора, который пакету не принадлежит.
-#
-# Пути выписаны дословно, а не спрятаны за переменными: разъехавшийся с юнитом
-# путь виден и в самом файле, и в тесте раскладки.
 
 set -e
 
-# has_tenant_files — в tenants.d есть хотя бы один файл *.toml: тот же шаблон,
-# что tenants.include основного файла, и имена на «.» он так же не берёт.
-# Шаблон выписан, а не прочитан из конфигурации: его задаёт conffile пакета,
-# а фрагмента conf.d, который переопределил бы tenants.include, на первой
-# установке ещё нет. Оставшийся от удаления без вычистки фрагмент может
-# смотреть в другой каталог — тогда созданный default.toml процесс не читает.
+# Оставшийся после удаления conf.d может направлять tenants.include в другой каталог;
+# тогда созданный default.toml процесс не прочитает.
 has_tenant_files() {
   for f in /etc/bsetup-pushd/tenants.d/*.toml; do
     if [ -e "$f" ] || [ -L "$f" ]; then
@@ -31,11 +13,7 @@ has_tenant_files() {
   return 1
 }
 
-# generate_default_tenant — tenants.d/default.toml с порталом default и
-# случайным ключом: 32 байта /dev/urandom, 64 знака hex — od из coreutils
-# (Essential: yes), без openssl. Файл пишется во временный рядом — имя на «.»
-# процесс не читает — и переименовывается, уже с правами: прерванная установка
-# не оставляет ни арендатора с обрезанным ключом, ни ключа, открытого всем.
+# Скрытый временный файл исключает чтение неполного или открытого ключа.
 generate_default_tenant() (
   umask 077
   key=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
@@ -75,34 +53,21 @@ EOF
   mv "$tmp" /etc/bsetup-pushd/tenants.d/default.toml
 )
 
-# mark_pending — метка незавершённого запуска в каталоге данных. Метка —
-# каталог, а не файл: каталог данных принадлежит сервису, и запись > от root
-# прошла бы по подложенной им ссылке, а mkdir ссылок не разыменовывает. Есть
-# путь — метка уже стоит.
+# mkdir не разыменовывает подложенную сервисом ссылку в каталоге данных.
 mark_pending() {
   if [ ! -e "$1" ] && [ ! -L "$1" ]; then
     mkdir "$1"
   fi
 }
 
-# policy_denies — policy-rc.d запрещает действие $1 со службой: код 101, тот
-# же опрос, что делает deb-systemd-invoke. Сам deb-systemd-invoke на запрете
-# пишет строку в stderr и отвечает 0, и по его коду запрет не отличить от
-# сделанного действия. Он зовёт /usr/sbin/policy-rc.d полным путём (с учётом
-# DPKG_ROOT), а здесь policy-rc.d ищется по PATH: полный путь lintian считает
-# ошибкой (command-with-path-in-maintainer-script), а без каталогов sbin в
-# PATH dpkg скрипт не запускает. Нет policy-rc.d — код 127, не запрет;
-# 104–106 — тоже не запрет.
+# deb-systemd-invoke возвращает 0 и при запрете; полный путь policy-rc.d
+# запрещён lintian, а dpkg включает sbin в PATH.
 policy_denies() {
   policy_code=0
   policy-rc.d bsetup-pushd.service "$1" >/dev/null 2>&1 || policy_code=$?
   [ "$policy_code" -eq 101 ]
 }
 
-# not_started — сервис после запуска пакетом не работает: почему и как его
-# запустить. deb-systemd-invoke start отвечает 0 и на запрет policy-rc.d, и на
-# отключённый юнит, который он не запускает: отключение администратора
-# уважается, и настройка не проваливается.
 not_started() {
   if [ ! -d /run/systemd/system ]; then
     reason='systemd не работает'
@@ -117,7 +82,6 @@ bsetup-pushd $1, но не запущен: $reason.
 EOF
 }
 
-# config_rejected — новый бинарь отверг конфигурацию: перезапуска не было.
 config_rejected() {
   cat <<'EOF'
 
@@ -135,7 +99,6 @@ config_rejected() {
 EOF
 }
 
-# restart_failed — новая версия не поднялась: сервис не работает.
 restart_failed() {
   cat <<'EOF'
 
@@ -151,9 +114,7 @@ restart_failed() {
 EOF
 }
 
-# key_hint — что сделать с ключом созданного портала. Подсказка выводится и
-# после старта, и после отказа: повторная настройка файл ключа уже не создаёт,
-# и администратор отказавшей установки иначе о нём не узнал бы.
+# При отказе подсказка нужна сейчас: при повторной настройке ключ не создаётся.
 key_hint() {
   cat <<'EOF'
 
@@ -168,14 +129,8 @@ EOF
 
 case "$1" in
   configure)
-    # useradd из пакета passwd, а не adduser: в базовой установке Debian 13
-    # пакета adduser нет, и зависимость на него отказала бы установке без сети
-    # (NFR-28). У passwd Priority: required — он есть в обоих дистрибутивах.
-    #
-    # Группа заводится отдельно и раньше пользователя: с --user-group useradd
-    # отказывает, если одноимённая группа уже есть (осталась от прежней
-    # установки или заведена администратором), и пакет застрял бы в состоянии
-    # «распакован, но не настроен».
+    # adduser отсутствует в базовом Debian 13; useradd --user-group откажет,
+    # если группа осталась от прежней установки или создана администратором.
     if ! getent group bsetup-pushd >/dev/null; then
       groupadd --system bsetup-pushd
     fi
@@ -184,63 +139,38 @@ case "$1" in
               --shell /usr/sbin/nologin bsetup-pushd
     fi
 
-    # Дерево пакета распаковывается от root:root — группу основному файлу
-    # проставляем здесь, иначе процесс юнита его не прочитает. Права
-    # выставляются каждый раз: dpkg восстанавливает их из архива при замене
-    # conffile. Файла может не быть: удалённый администратором conffile dpkg
-    # при апгрейде не восстанавливает — отказ здесь оставлял бы пакет
-    # недонастроенным, а причину назовёт отказ самого сервиса.
+    # dpkg восстанавливает права при замене conffile, но не восстанавливает
+    # файл, удалённый администратором.
     if [ -e /etc/bsetup-pushd/config.toml ]; then
       chown root:bsetup-pushd /etc/bsetup-pushd/config.toml
       chmod 0640 /etc/bsetup-pushd/config.toml
     fi
 
-    # Каталоги фрагментов и порталов — администратора: пакет их не несёт и
-    # апгрейдом не трогает. Бит setgid отдаёт файлы, которые в них создаёт
-    # root, группе сервиса, а 0750 закрывает ключи порталов от остальных.
-    # Права — при каждой настройке, как у основного файла.
     install -d -m 2750 -o root -g bsetup-pushd /etc/bsetup-pushd/conf.d /etc/bsetup-pushd/tenants.d
 
-    # Установка «с нуля» — первая ($2 пуст), повторная после dpkg -r или
-    # повтор настройки после отказа старта. Двум последним dpkg передаёт
-    # версию прежней настройки, как апгрейду, но сервис не работает, и
-    # try-restart апгрейда его не поднял бы: юнит включён, а не запущен, и
-    # установка молчит. Повторную установку отличает маска, которую оставил
-    # postrm remove: смотреть её нужно до unmask ниже, он маску снимает. Повтор
-    # настройки отличает метка незавершённого старта (ниже, у запуска).
+    # Повтор установки или настройки после отказа требует start, а не try-restart;
+    # маску postrm надо проверить до unmask.
     fresh=
     if [ -z "$2" ] || [ -e /var/lib/systemd/deb-systemd-helper-masked/bsetup-pushd.service ] ||
        [ -e /var/lib/bsetup-pushd/.postinst-start-pending ]; then
       fresh=yes
     fi
 
-    # Портал default — только при установке с нуля и только там, где
-    # порталов ещё нет: существующий файл не перезаписывается никогда.
     generated=
     if [ -n "$fresh" ] && ! has_tenant_files; then
       generate_default_tenant
       generated=yes
     fi
 
-    # Те же каталоги заводит юнит через StateDirectory/LogsDirectory, но до
-    # первого запуска их нет, а inspect и logrotate ходят туда и без
-    # запущенного сервиса.
+    # inspect и logrotate нужны каталоги ещё до первого запуска юнита.
     install -d -o bsetup-pushd -g bsetup-pushd -m 0750 /var/lib/bsetup-pushd
     install -d -o bsetup-pushd -g bsetup-pushd -m 0750 /var/log/bsetup-pushd
 
-    # systemctl и deb-systemd-invoke трогаются только при живом systemd: в
-    # контейнере и chroot его нет, а dpkg -i там делают при сборке образов.
     if [ -d /run/systemd/system ]; then
       systemctl daemon-reload
     fi
 
-    # Включение — по правилам dh_installsystemd. was-enabled без файла
-    # состояния deb-systemd-helper (первая установка) отвечает «включён», и
-    # сервис включается; на апгрейде он включается, только если был включён:
-    # отключение администратором уважается. Ссылки и своё состояние
-    # deb-systemd-helper ведёт и без живого systemd. init-system-helpers в
-    # bookworm и trixie — Essential: yes, зависимость сверх passwd не нужна
-    # (NFR-28).
+    # was-enabled без файла состояния считает первую установку включённой.
     deb-systemd-helper unmask bsetup-pushd.service >/dev/null
     if deb-systemd-helper --quiet was-enabled bsetup-pushd.service; then
       deb-systemd-helper enable bsetup-pushd.service >/dev/null
@@ -248,30 +178,15 @@ case "$1" in
       deb-systemd-helper update-state bsetup-pushd.service >/dev/null
     fi
 
-    # Установка с нуля запускает сервис, апгрейд перезапускает только
-    # работающий: try-restart не поднимает сервис, который администратор
-    # остановил. deb-systemd-invoke уважает policy-rc.d. Отказ старта — отказ
-    # установки (ADR-0073): пакет, «установленный» с неработающим сервисом,
-    # молча оставлял бы портал без push-сервера. Запрет policy-rc.d и
-    # отключённый юнит (deb-systemd-invoke отвечает 0) — не отказ: запуск
-    # вручную вывод называет сам (not_started).
-    #
-    # Повтор после отказа, по метке старта или перезапуска, перед start
-    # снимает с юнита состояние failed и счёт частых стартов (reset-failed):
-    # иначе systemd 257 (Debian 13) в первую минуту отвергает start как
-    # слишком частый. reset-failed тоже идёт через deb-systemd-invoke: он
-    # спрашивает policy-rc.d и передаёт действие systemctl.
+    # После отказа systemd 257 может блокировать повторный старт из-за лимита;
+    # reset-failed через deb-systemd-invoke учитывает policy-rc.d.
     if [ -d /run/systemd/system ]; then
       if [ -n "$fresh" ]; then
         if [ -e /var/lib/bsetup-pushd/.postinst-start-pending ] ||
            [ -L /var/lib/bsetup-pushd/.postinst-start-pending ]; then
           deb-systemd-invoke reset-failed bsetup-pushd.service
         fi
-        # Метка незавершённого старта ставится до попытки, снимает её только
-        # удачная настройка (в конце): dpkg --configure -a после отказа
-        # получает ту же версию прежней настройки и без метки был бы
-        # апгрейдом с try-restart. Юнит не маскируется, и systemctl start
-        # администратора работает.
+        # Метка заставляет повтор dpkg --configure -a выполнить start вместо try-restart.
         mark_pending /var/lib/bsetup-pushd/.postinst-start-pending
         if ! deb-systemd-invoke start bsetup-pushd.service; then
           if [ -n "$generated" ]; then
@@ -303,15 +218,8 @@ EOF
           not_started обновлён
         fi
       else
-        # Апгрейд работающего сервиса сначала проверяет конфигурацию новым
-        # бинарём с пользователем и файлом окружения юнита, как ExecStartPre,
-        # и только затем перезапускает (ADR-0074): отвергнутая конфигурация
-        # оставляет работать прежний процесс. Вывод config (файлы и порталы)
-        # скрыт, предупреждения и отказ идут в stderr. stdin закрыт: проверка
-        # не читает терминал dpkg. Срок — 90 секунд, как TimeoutStartSec у
-        # ExecStartPre. --collect не оставляет отвергнувшую проверку юнитом в
-        # failed, иначе systemctl is-system-running отвечал бы degraded до
-        # перезагрузки; журнал проверку сохраняет.
+        # Проверка до перезапуска сохраняет старый процесс при отказе (ADR-0074);
+        # --collect не оставляет failed-юнит, переводящий systemd в degraded.
         active=
         if systemctl --quiet is-active bsetup-pushd.service; then
           active=yes
@@ -322,9 +230,7 @@ EOF
             exit 1
           fi
         fi
-        # Метка перезапуска ставится перед try-restart: после его отказа
-        # сервис не работает, и try-restart повтора его не поднял бы. Повтор по
-        # метке запускает сервис через start.
+        # После отказа try-restart метка переключает повтор на start.
         mark_pending /var/lib/bsetup-pushd/.postinst-restart-pending
         if ! deb-systemd-invoke try-restart bsetup-pushd.service; then
           restart_failed >&2
@@ -339,8 +245,6 @@ EOF
       fi
     fi
 
-    # Сообщение об установке — только установке с нуля: апгрейд говорит
-    # лишь об отказе, о запрете перезапуска и о незапущенном сервисе (выше).
     if [ -n "$fresh" ]; then
       if [ -d /run/systemd/system ] && systemctl --quiet is-active bsetup-pushd.service; then
         cat <<'EOF'
@@ -367,11 +271,8 @@ publish_auth ("network" или "basic") тогда объявляется у к�
 EOF
     fi
 
-    # Настройка удалась: метки незавершённого запуска снимаются здесь, а не в
-    # ветке запуска. Без живого systemd (chroot восстановления) ветка не
-    # исполняется, и оставшаяся метка перезапуска заставила бы следующий
-    # настоящий апгрейд пропустить проверку и try-restart. Все отказы выше
-    # завершают скрипт до этой строки.
+    # И в chroot без systemd снимайте метки: иначе следующий апгрейд
+    # пропустит проверку и try-restart.
     rm -rf /var/lib/bsetup-pushd/.postinst-start-pending /var/lib/bsetup-pushd/.postinst-restart-pending
     ;;
 

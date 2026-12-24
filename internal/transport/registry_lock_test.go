@@ -11,9 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// firstConnGate — замок записи только на первом принятом соединении: остальные
-// пишут свободно. Нужен там, где один подписчик стоит на записи в сокет, а
-// другие работают без помех.
 type firstConnGate struct {
 	net.Listener
 	gate     *writeGate
@@ -29,16 +26,8 @@ func (l *firstConnGate) Accept() (net.Conn, error) {
 	return gateConn{Conn: c, gate: l.gate}, nil
 }
 
-// Рассылка не пишет в сокет под блокировкой реестра соединений (NFR-24).
-// Подписчик A стоит на записи в сокет, его очередь полна; второе соединение B
-// на том же канале регистрируется (Add берёт блокировку шарда канала на
-// запись) и получает сообщения, опубликованные после. Рассылка, ждущая
-// медленного писателя под RLock шарда, заперла бы и регистрацию B, и
-// конвейер публикаций: очередная публикация не исполнилась бы в срок.
 func TestStuckSocketWriteBlocksNeitherRegistryNorOthers(t *testing.T) {
-	// Предел 600 байт: сообщение стоит 263 байта (тело плюс
-	// protocol.outgoingOverhead) и держит буфер, пока стоит его запись; второе
-	// ложится в очередь, третье переполняет.
+	// Два сообщения помещаются в буфер, третье переполняет его.
 	h := newFullHarness(t, withBuffer(600), func(o *tuning) { o.WSWriteTimeout = 10 * time.Second })
 	gate := newWriteGate()
 	srv := httptest.NewUnstartedServer(h.handler)
@@ -56,8 +45,6 @@ func TestStuckSocketWriteBlocksNeitherRegistryNorOthers(t *testing.T) {
 	ws.mustDial(t, wsTarget(t, chanPrivate, "binaryMode=true"))
 	ws.awaitSubscribed(t, 1)
 
-	// Публикация исполняется со сроком: рассылка, ждущая стоящего писателя,
-	// не вернула бы её, и тест завис бы до таймаута пакета.
 	publish := func(body string) {
 		ctx, cancel := context.WithTimeout(t.Context(), wsWait)
 		defer cancel()
@@ -69,8 +56,6 @@ func TestStuckSocketWriteBlocksNeitherRegistryNorOthers(t *testing.T) {
 	publish(`{"n":1}`)
 	require.Eventuallyf(t, func() bool { return gate.stuck() == 1 }, wsWait, time.Millisecond,
 		"писатель A обязан встать на записи в сокет")
-	// Буфер A — два сообщения: первое в записи, второе в очереди, третье
-	// переполняет.
 	publish(`{"n":2}`)
 	publish(`{"n":3}`)
 
@@ -78,8 +63,7 @@ func TestStuckSocketWriteBlocksNeitherRegistryNorOthers(t *testing.T) {
 	ws.awaitSubscribed(t, 2)
 	publish(`{"n":4}`)
 
-	// Кадры читаются в горутине теста: require из условия Eventually, которое
-	// testify зовёт в своей горутине, тест не остановил бы.
+	// require внутри Eventually не остановил бы основную горутину теста.
 	var got []string
 	for deadline := time.Now().Add(wsWait); !slices.Contains(got, `{"n":4}`); {
 		require.Truef(t, time.Now().Before(deadline),

@@ -11,11 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Кадр окна коалесцирования — склейка кадров сообщений, пришедших за окно
-// (FR-17, ADR-0043), и собирается она одним выделением точного размера. Окно
-// из восьми сообщений по 128 КиБ стоит отдаче меньше трёх размеров кадра:
-// кодирование кадров сообщений (раз на сообщение) и одна склейка. Замер
-// охватывает только отдачу окна, публикации идут до него.
+// Замер охватывает отдачу окна, публикации выполняются до него.
 func TestWebSocketWindowFrameIsJoinedOnce(t *testing.T) {
 	const (
 		messages = 8
@@ -26,9 +22,6 @@ func TestWebSocketWindowFrameIsJoinedOnce(t *testing.T) {
 	c.SetReadLimit(4 << 20)
 	h.awaitSubscribed(t, 1)
 
-	// Первое сообщение уходит сразу и открывает окно defaultBatchWindow: всё,
-	// что опубликовано за окно, копится и уходит одним кадром по его
-	// истечении.
 	h.publish(t, chanPrivate, `"окно"`, 3600)
 	require.Lenf(t, wsBatch(t, c).GetResponses(), 1, "первое сообщение уходит сразу, отдельным кадром")
 	body := `"` + strings.Repeat("x", size) + `"`

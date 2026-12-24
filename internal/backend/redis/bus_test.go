@@ -18,8 +18,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Драйвер проходит общий контрактный набор порта Bus (NFR-10). Шины одного
-// теста делят один поток Redis: один транспорт, два процесса.
 func TestBusSatisfiesPortContract(t *testing.T) {
 	dsn := requireDSN(t)
 
@@ -32,8 +30,6 @@ func TestBusSatisfiesPortContract(t *testing.T) {
 	})
 }
 
-// Драйвер проходит и часть контракта, которой нужен разрыв связи: его рвёт
-// посредник, свой у каждой шины (bustest.RunBreaks).
 func TestBusSatisfiesBreakContract(t *testing.T) {
 	dsn := requireDSN(t)
 
@@ -50,12 +46,7 @@ func TestBusSatisfiesBreakContract(t *testing.T) {
 	})
 }
 
-// Отмена контекста закрывает поток, даже когда горутина приёма уже стоит в
-// блокирующем чтении: иначе поток закрылся бы по сроку тишины
-// (defaultReadIdle), а с ним затянулась бы остановка процесса: клиента
-// чтения закрывает отмена контекста (см. Bus.Subscribe).
-// Тест вводит горутину в чтение приёмом конверта; контрактный набор не
-// гарантирует, что к отмене она уже читает.
+// Приём конверта вводит горутину в чтение до отмены контекста.
 func TestBusStreamClosesOnCancelWhileReading(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
@@ -90,9 +81,6 @@ func TestBusStreamClosesOnCancelWhileReading(t *testing.T) {
 	}
 }
 
-// Посторонняя или битая запись в потоке шины пропускается с записью в лог
-// (NFR-13), и следующий конверт доходит: поток общий, и одна запись не должна
-// останавливать доставку между процессами.
 func TestBusSurvivesUndecodableMessage(t *testing.T) {
 	dsn := requireDSN(t)
 	logs := newLogBuffer()
@@ -127,10 +115,6 @@ func TestBusSurvivesUndecodableMessage(t *testing.T) {
 		"каждая неразбираемая запись обязана оставлять запись в логе, а не исчезать молча (NFR-13)")
 }
 
-// Разрыв подписки и её восстановление видны в потоке отметками: Broken одна на
-// разрыв, сколько бы ни было попыток переподключения, а за ней Resumed раньше
-// первого конверта восстановленной подписки — поток за разрыв цел, и
-// пропущенного нет (см. Bus.run, ADR-0080).
 func TestBusMarksBreakAndRecoveryInStream(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
@@ -156,10 +140,7 @@ func TestBusMarksBreakAndRecoveryInStream(t *testing.T) {
 	assert.Falsef(t, env.Broken, "отметка восстановления — не отметка разрыва: %+v", env)
 }
 
-// Тишина в потоке не разрыв: чтение переживает любое число сроков ReadIdle
-// подряд без переподключения. По каждому сроку процесс ставит якорь — так
-// видно, что сроки прошли, — а связь, не ответившую в срок, считает
-// разорванной (см. Bus.follow).
+// Якоря показывают, сколько сроков тишины прошло.
 func TestBusSurvivesIdlePeriodsWithoutReconnect(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
@@ -178,8 +159,6 @@ func TestBusSurvivesIdlePeriodsWithoutReconnect(t *testing.T) {
 	stream, err := b.Subscribe(t.Context())
 	require.NoErrorf(t, err, "подписка на шину обязана открываться")
 
-	// Десяток сроков ожидания подряд: при трактовке тишины как разрыва этого
-	// хватает на десяток переподключений.
 	raw := rawClient(t)
 	require.Eventuallyf(t, func() bool { return anchors(t.Context(), raw, prefix, "host-b-1-b") > 10 }, 5*time.Second,
 		10*time.Millisecond, "по сроку тишины процесс обязан ставить якорь")
@@ -200,8 +179,6 @@ func TestBusSurvivesIdlePeriodsWithoutReconnect(t *testing.T) {
 	assert.Zerof(t, breaks.count(), "простой не разрыв: переподключаться из-за тишины в потоке нечего")
 }
 
-// Публикация на недоступный сервер Redis отвечает ошибкой: ядро пишет её в
-// лог и продолжает локальную доставку (site/content/docs/architecture/failures.md §9, NFR-13).
 func TestBusPublishReportsUnreachableRedis(t *testing.T) {
 	b, err := NewBus(BusOptions{DSN: "redis://127.0.0.1:1/0", Origin: "host-a-1-a", KeyPrefix: "bspush-test"})
 	require.NoErrorf(t, err, "шина обязана открываться без сети: адрес проверяется, соединение — нет")
@@ -211,10 +188,6 @@ func TestBusPublishReportsUnreachableRedis(t *testing.T) {
 		"публикация на недоступный Redis обязана отвечать ошибкой, а не молчаливой потерей (NFR-13)")
 }
 
-// Подписка, не установившаяся с первой попытки, оставляет запись в логе
-// (NFR-13): эксплуатанту нужно знать об этом сразу. Subscribe при этом
-// возвращает живой поток без ошибки, а переподключением занимается цикл
-// приёма.
 func TestBusReportsUnreachableRedisOnSubscribe(t *testing.T) {
 	logs := newLogBuffer()
 	b, err := NewBus(
@@ -231,15 +204,12 @@ func TestBusReportsUnreachableRedisOnSubscribe(t *testing.T) {
 		"неудачная подписка обязана оставлять запись в логе, а не считаться установленной (NFR-13)")
 }
 
-// Неразбираемый адрес даёт отказ при создании драйвера: неработоспособная
-// конфигурация валит старт процесса.
 func TestBusRejectsMalformedDSN(t *testing.T) {
 	_, err := NewBus(BusOptions{DSN: "не адрес вовсе", Origin: "host-a-1-a"})
 
 	require.Errorf(t, err, "неразбираемый адрес Redis обязан давать отказ при создании драйвера")
 }
 
-// busBreaks считает разрывы связи, о которых сообщил драйвер.
 type busBreaks struct {
 	mu sync.Mutex
 	n  int
@@ -257,7 +227,6 @@ func (b *busBreaks) count() int {
 	return b.n
 }
 
-// envelope — конверт с одним приватным получателем.
 func envelope(body string) push.Envelope {
 	id, err := channel.ParseID("aa000000000000000000000000000001")
 	if err != nil {

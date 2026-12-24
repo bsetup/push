@@ -14,15 +14,6 @@ import (
 	"bsetup-push/internal/stats"
 )
 
-// Текст отказа драйвера при старте, который serve и inspect печатают в stderr,
-// а systemd уносит в journald (при Restart=always каждые RestartSec=2 секунды),
-// не несёт пароля ни одной формы DSN из набора враждебных строк
-// (internal/config/testdata/hostile/dsn.txt). Хранилище строится той же
-// таблицей фабрик, что и в Run, поэтому проверен весь путь «драйвер → обёртка
-// build». Отказ разбора — постоянный текст без цитат (NFR-22, ср.
-// internal/config/parse_errors.go): ошибка разбора URL (*url.Error) цитирует
-// строку целиком у mysql:// и redis:// с битым «%», а pgx цитирует хвост
-// пароля с «/» и «?» как параметр.
 func TestDriverStartupErrorsCarryNoPassword(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "config", "testdata", "hostile", "dsn.txt"))
 	require.NoErrorf(t, err, "набор враждебных форм DSN обязан читаться")
@@ -39,8 +30,7 @@ func TestDriverStartupErrorsCarryNoPassword(t *testing.T) {
 		t.Run(driver+" "+secret, func(t *testing.T) {
 			st, err := build(context.Background(), "store", storeFactories, config.Driver{Name: driver, DSN: dsn}, deps)
 			if err == nil {
-				// Драйвер без подключения при сборке (redis) отказывает уже на
-				// первом обращении: его текст доходит до лога готовности.
+				// Redis подключается только при первом обращении.
 				err = st.Ping(context.Background())
 				_ = st.Close()
 			}
@@ -51,11 +41,6 @@ func TestDriverStartupErrorsCarryNoPassword(t *testing.T) {
 	}
 }
 
-// Отказ разбора строки подключения не цитирует и её фрагментов. *url.Error.Err
-// выглядит безопасным, потому что строки целиком в нём нет, но для пароля с
-// «/» разборщик принимает его начало за порт и называет его: `invalid port
-// ":<начало пароля>" after host`. Поэтому драйверы отвечают на неразобранную
-// строку постоянным текстом (NFR-22).
 func TestDriverStartupErrorsQuoteNoFragmentOfPassword(t *testing.T) {
 	deps := driverDeps{Limits: runConfig(t, "127.0.0.1:0").Limits, Metrics: stats.NewMetrics(), Logger: discardLogger()}
 	forms := []struct{ driver, dsn, fragment string }{
@@ -79,13 +64,6 @@ func TestDriverStartupErrorsQuoteNoFragmentOfPassword(t *testing.T) {
 	}
 }
 
-// Строку, где «@» оказался вне учётных данных, драйвер отвергает постоянным
-// текстом до разбора своим разборщиком. Пароль, начатый «/», «?» или «#» (или
-// цифрами перед ними), url.Parse читает как порт и путь: go-redis процитировал
-// бы хвост пароля как путь или номер базы, pgx — как имя базы в отказе
-// подключения, а у go-sql-driver граница пароля в склейке mysqlDSN случайна.
-// Отказ называет причину «не разобран», иначе он выглядел бы обычным «база
-// недоступна» с тем, что драйвер успел понять.
 func TestDriverRefusesDSNWithAtOutsideUserinfo(t *testing.T) {
 	deps := driverDeps{Limits: runConfig(t, "127.0.0.1:0").Limits, Metrics: stats.NewMetrics(), Logger: discardLogger()}
 	forms := []struct{ driver, dsn, secret string }{

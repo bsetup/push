@@ -18,9 +18,7 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// cloningStore отдаёт докачку свежими копиями, как SQL-драйверы и Redis, и
-// помнит слабые ссылки на отданное. Memory-хранилище отдаёт свои объекты, и
-// пока оно их держит, слабая ссылка на них жива.
+// Memory удерживает оригиналы, поэтому для проверки GC нужны копии.
 type cloningStore struct {
 	*hookStore
 	mu    sync.Mutex
@@ -45,7 +43,6 @@ func (s *cloningStore) Since(
 	return out, err
 }
 
-// alive — сколько отданных докачкой сообщений ещё достижимо.
 func (s *cloningStore) alive() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -58,11 +55,6 @@ func (s *cloningStore) alive() int {
 	return n
 }
 
-// Докачка уходит клиенту одним кадром, и сессия её дальше не держит: тела
-// освобождаются, пока соединение открыто, а соединение продолжает получать
-// живое. Иначе тела докачки жили бы до конца каждого соединения, и волна
-// переподключений с курсором занимала бы кучу на всё это время
-// (test/bench/conns -scenario wave).
 func TestWebSocketSessionReleasesBacklogOnceSent(t *testing.T) {
 	var st *cloningStore
 	h := newWSHarness(t, func(o *tuning) {

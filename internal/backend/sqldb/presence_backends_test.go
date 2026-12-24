@@ -10,10 +10,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Драйвер проходит общий контрактный набор порта Presence (NFR-10) на живых
-// MySQL и PostgreSQL. Каждый вызов фабрики получает пустую базу или схему:
-// чужие строки в таблице сделали бы протухание метки и вычистку мёртвой записи
-// процесса зависящими от соседнего теста.
 func TestPresenceSatisfiesPortContract(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -24,10 +20,6 @@ func TestPresenceSatisfiesPortContract(t *testing.T) {
 	}
 }
 
-// Та же детерминированная гонка выборки и переиздания (FR-40) — на живых
-// MySQL и PostgreSQL: переизданная запись остаётся, а замолчавший сосед уходит
-// из presence_processes физически. Сценарий общий с тестом на файле SQLite,
-// чтобы обе СУБД проверяли одно и то же поведение.
 func TestProcessCleanupKeepsRepublishedAcrossDialects(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {

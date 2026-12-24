@@ -11,19 +11,12 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Исполнение партии в конвейере арендатора (line.go, ADR-0039, ADR-0040):
-// фиксация одной операцией хранилища, рассылка в порядке mid и то, как
-// сообщается каждый исход.
-
-// item — сообщение партии вместе с группой, которой оно принадлежит.
 type item struct {
 	g *group
 	d draft
 }
 
-// runGuarded — последний рубеж: фиксация и рассылка перехватывают панику
-// сами, а паника где-то ещё не роняет процесс и не оставляет ожидающих без
-// ответа — у них отказ, в журнале запись со стеком.
+// runGuarded перехватывает паники вне commit и deliver, освобождая ожидающих.
 func (c *Core) runGuarded(tenantID string, part []*group) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -38,8 +31,7 @@ func (c *Core) runGuarded(tenantID string, part []*group) {
 	c.runPart(tenantID, part)
 }
 
-// runPart исполняет партию. Сообщение без mid не рассылается: mid клиент
-// берёт курсором докачки, а выдумать его в обход хранилища нельзя (ADR-0002).
+// Без выданного хранилищем mid клиент не сможет безопасно докачать сообщение (ADR-0002).
 func (c *Core) runPart(tenantID string, part []*group) {
 	var items []item
 	for _, g := range part {
@@ -55,7 +47,6 @@ func (c *Core) runPart(tenantID string, part []*group) {
 			c.deliver(tenantID, it, ids[i])
 		}
 	case errors.Is(err, ErrUncertain):
-		// Повторять нельзя (ErrUncertain), а разослать нечем: mid неизвестны.
 		c.unknown(tenantID, items, err)
 	case len(items) == 1:
 		c.lose(tenantID, items, err)
@@ -64,13 +55,7 @@ func (c *Core) runPart(tenantID string, part []*group) {
 	}
 }
 
-// commit фиксирует сообщения партии одной операцией в сроке limit — сроке
-// операции хранилища или остатке бюджета повтора.
-// Срок ставит ядро, не полагаясь на драйвер: конвейер один на арендатора, и
-// зависшая операция остановила бы все его публикации. Отказ по сроку — исход
-// неизвестен: фиксация могла пройти, а ответ потеряться. Паника драйвера —
-// тоже неизвестный исход: recover здесь делает её ErrUncertain, и партия
-// уходит в unknown, а не в общий отказ runGuarded.
+// Срок не даёт зависшему хранилищу остановить конвейер; паника означает неизвестный исход.
 func (c *Core) commit(tenantID string, items []item, limit time.Duration) (ids []protocol.MessageID, err error) {
 	ctx, cancel := opContext(limit)
 	defer cancel()
@@ -95,18 +80,10 @@ func (c *Core) commit(tenantID string, items []item, limit time.Duration) (ids [
 		(errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || ctx.Err() != nil):
 		err = fmt.Errorf("%w: %w", ErrUncertain, err)
 	}
-	// Ошибка драйвера уходит как есть: операцию и арендатора она называет
-	// сама, а арендатор ещё и атрибут записи — приставка здесь удваивала бы
-	// текст.
 	return ids, err
 }
 
-// deliver рассылает зафиксированное сообщение: локальным соединениям, затем
-// конверт в очередь шины — в порядке mid (courier.go). Паника здесь — исход
-// unknown у этого сообщения: в истории оно есть, а дошло ли до подписчиков —
-// неизвестно; следующие сообщения партии расходятся дальше. Номер конверта
-// выдаётся до рассылки: конверт, не дошедший до очереди шины из-за паники,
-// расходует свой номер, и остальные инстансы увидят дырку (sequence.go).
+// Номер выдаётся до рассылки, чтобы при панике приёмник заметил потерянный конверт (ADR-0080).
 func (c *Core) deliver(tenantID string, it item, id protocol.MessageID) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -130,25 +107,19 @@ func (c *Core) deliver(tenantID string, it item, id protocol.MessageID) {
 	c.metrics.Published(tenantID, PublishOK)
 }
 
-// lose сообщает о сообщениях, оставшихся без mid: они не записаны и не
-// разосланы никому.
 func (c *Core) lose(tenantID string, items []item, err error) {
 	if n := c.report(tenantID, items, err, PublishError); n > 0 {
-		// Недоступное хранилище теряет каждую публикацию (logrepeat).
 		c.repeats.Log(context.Background(), c.log, slog.LevelError, "lose/"+tenantID,
 			"публикация потеряна: mid не выдан",
 			slog.String("tenant", tenantID), slog.Int("messages", n), slog.Any("error", err))
 	}
 }
 
-// unknown сообщает о сообщениях с неизвестным исходом: в истории они могут
-// быть, а живым подписчикам не разосланы.
 func (c *Core) unknown(tenantID string, items []item, err error) {
 	if n := c.report(tenantID, items, err, PublishUnknown); n > 0 {
 		attrs := []slog.Attr{slog.String("tenant", tenantID), slog.Int("messages", n)}
 		if mid := midString(items[0].d.msg); mid != "" {
-			// mid есть только у зафиксированного сообщения, чья рассылка
-			// упала; у партии с неизвестным исходом фиксации его нет.
+			// mid есть после фиксации при сбое рассылки, но не при неизвестном исходе фиксации.
 			attrs = append(attrs, slog.String("mid", mid))
 		}
 		c.repeats.Log(context.Background(), c.log, slog.LevelError, "unknown/"+tenantID,
@@ -156,10 +127,6 @@ func (c *Core) unknown(tenantID string, items []item, err error) {
 	}
 }
 
-// report отдаёт отказ группам, считает исход публикаций и возвращает их число.
-// SERVER_RESTART публикацией не считается, но молчать о нём нельзя (NFR-13):
-// без mid команду отправлять нечем, клиент запомнил бы выдуманное значение
-// курсором сессии (ADR-0002).
 func (c *Core) report(tenantID string, items []item, err error, result string) int {
 	n := 0
 	for _, it := range items {
@@ -175,17 +142,7 @@ func (c *Core) report(tenantID string, items []item, err error, result string) i
 	return n
 }
 
-// refuse сообщает о группе источника trust, отвергнутой очередью до выдачи
-// mid; молчать о ней нельзя (NFR-13). Окно прореживания у источников своё:
-// поток отказов браузерам по квоте недоверенных (ADR-0054) иначе прятал бы в
-// том же окне отказ публикации портала, а её единственный след — эта запись
-// (портал код ответа не читает — см. publicationRefused, ADR-0004).
-//
-// Отказ недоверенному — всегда отказ квоты: его порог — половина предела
-// (queueRoom), и очередь, отвергнувшая его, выше половины, полна она или
-// нет. Его считает ещё и свой счётчик (UntrustedOverflow), а
-// bsetup_push_publish_total{result="overflow"} видит все отказы: разность
-// серий — отказы порталу.
+// Отказы недоверенных не должны скрывать отказ портала: окна журнала разделены по trust.
 func (c *Core) refuse(tenantID string, trust Trust, g *group, err error) {
 	for range g.drafts {
 		c.metrics.Published(tenantID, PublishOverflow)
@@ -199,7 +156,6 @@ func (c *Core) refuse(tenantID string, trust Trust, g *group, err error) {
 		slog.Int("messages", len(g.drafts)), slog.Any("error", err))
 }
 
-// midString — mid сообщения для журнала; пустая строка, если mid ещё нет.
 func midString(m *pb.OutgoingMessage) string {
 	id, err := protocol.MessageIDFromBytes(m.GetId())
 	if err != nil {

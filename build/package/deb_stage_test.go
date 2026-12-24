@@ -18,18 +18,13 @@ const (
 	buildScript = "deb/build.sh"
 
 	testVersion = "1.2.3"
-	// Момент сборки, который тест подаёт раскладке: им обязаны быть датированы
-	// changelog и mtime каждого файла дерева.
+
 	testSourceDateEpoch = 1760000000
 )
 
-// elfMachine — поле e_machine заголовка ELF по архитектуре Debian.
 var elfMachine = map[string]byte{"amd64": 0x3e, "arm64": 0xb7}
 
-// fakeELF — заголовок ELF64 little-endian под архитектуру и метка после него.
-// Раскладка проверяет архитектуру бинаря по заголовку, но собирать Go
-// ради теста раскладки незачем: настоящего исполняемого содержимого ей не
-// нужно.
+// fakeELF создаёт только заголовок: раскладке не нужен исполняемый бинарь.
 func fakeELF(arch string) []byte {
 	header := make([]byte, 64)
 	copy(header, []byte{0x7f, 'E', 'L', 'F', 2, 1, 1})
@@ -39,9 +34,6 @@ func fakeELF(arch string) []byte {
 	return slices.Concat(header, []byte("метка теста раскладки\n"))
 }
 
-// stageWith раскладывает дерево пакета скриптом сборки с заданным бинарём и
-// возвращает каталог дерева, вывод и ошибку. Ни dpkg, ни Docker, ни сеть не
-// нужны: dpkg-deb вызывается отдельной подкомандой скрипта.
 func stageWith(t *testing.T, dist, arch string, binary []byte, extraEnv ...string) (string, string, error) {
 	t.Helper()
 
@@ -63,8 +55,6 @@ func stageWith(t *testing.T, dist, arch string, binary []byte, extraEnv ...strin
 	return dest, string(out), err
 }
 
-// stage раскладывает дерево пакета тем же скриптом, которым его собирает make
-// package/deb, с бинарём той же архитектуры.
 func stage(t *testing.T, dist, arch string) string {
 	t.Helper()
 
@@ -92,7 +82,6 @@ func modeOf(t *testing.T, dest, path string) fs.FileMode {
 	return info.Mode().Perm()
 }
 
-// treeFiles — все обычные файлы дерева путями от корня пакета.
 func treeFiles(t *testing.T, dest string) []string {
 	t.Helper()
 
@@ -112,8 +101,6 @@ func treeFiles(t *testing.T, dest string) []string {
 	return files
 }
 
-// presets — пресеты конфигурации репозитория, которые едут в пакет: все,
-// кроме конфигурации разработки.
 func presets(t *testing.T) []string {
 	t.Helper()
 	found, err := filepath.Glob(filepath.Join("..", "..", "configs", "*.toml"))
@@ -129,8 +116,6 @@ func presets(t *testing.T) []string {
 	return shipped
 }
 
-// samples — образцы фрагментов conf.d и файлов порталов tenants.d из
-// configs/, путями от configs: они едут в examples/ своими каталогами.
 func samples(t *testing.T) []string {
 	t.Helper()
 	var found []string
@@ -145,13 +130,8 @@ func samples(t *testing.T) []string {
 	return found
 }
 
-// devPreset — конфигурация make run: ключ подписи «dev-only-insecure-key» в
-// файле и включённый pprof. В поставку она не едет — conffile отсылает
-// администратора в examples/, и общеизвестный ключ там был бы ловушкой.
 const devPreset = "dev.toml"
 
-// dep5 разбирает copyright: абзацы через пустую строку, продолжения полей —
-// строки с ведущим пробелом, «.» — пустая строка внутри поля.
 func dep5(t *testing.T, doc string) []map[string]string {
 	t.Helper()
 
@@ -180,8 +160,6 @@ func dep5(t *testing.T, doc string) []map[string]string {
 	return paragraphs
 }
 
-// controlFields разбирает DEBIAN/control: продолжения полей (строки с
-// ведущим пробелом у Description) приклеиваются к своему полю.
 func controlFields(t *testing.T, dest string) map[string]string {
 	t.Helper()
 

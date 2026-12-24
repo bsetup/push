@@ -1,9 +1,5 @@
 //go:build backends
 
-// Тесты драйвера redis идут за тегом сборки backends и требуют живого сервера
-// Redis: адрес — в TEST_REDIS_DSN, отдельном от BSPUSH_* (это адрес тестового
-// сервера, а не переопределение конфигурации). Тег и переменная вместе держат
-// обычный цикл разработки без сети и живых сервисов (docs/development/testing.md §5).
 package redis
 
 import (
@@ -15,11 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// dsnEnv — переменная с адресом тестового Redis (docs/development/testing.md §5).
 const dsnEnv = "TEST_REDIS_DSN"
 
-// requireDSN отдаёт адрес тестового сервера или пропускает тест: make
-// test/backends гоняют и тогда, когда под рукой не все сервисы сразу.
 func requireDSN(t *testing.T) string {
 	t.Helper()
 	dsn := os.Getenv(dsnEnv)
@@ -29,17 +22,12 @@ func requireDSN(t *testing.T) string {
 	return dsn
 }
 
-// testPrefix — префикс ключей и потока шины, свой у каждого теста: один
-// Redis обслуживает весь прогон, и соседний тест не должен видеть чужих меток.
-// Оба вызова фабрики внутри одного теста получают один префикс — на этом
-// держится контракт Bus, где две шины обязаны быть одного транспорта.
+// Фабрики одного теста делят префикс: Bus проверяет общий транспорт.
 func testPrefix(t *testing.T) string {
 	t.Helper()
 	return "bspush-test:" + t.Name()
 }
 
-// rawClient — клиент теста в обход драйвера: им кладут мусор в поток шины,
-// смотрят его записи и подчищают ключи после прогона.
 func rawClient(t *testing.T) *goredis.Client {
 	t.Helper()
 	opt, err := goredis.ParseURL(requireDSN(t))
@@ -49,18 +37,12 @@ func rawClient(t *testing.T) *goredis.Client {
 	return c
 }
 
-// dropKeys удаляет ключи теста. KEYS уместен там, где ключей единицы и это не
-// боевой путь: драйвер поиск по образцу не использует.
-//
-// Контекст здесь context.Background(): на t.Cleanup контекст теста уже
-// отменён.
+// При t.Cleanup контекст теста уже отменён.
 func dropKeys(t *testing.T, prefix string) {
 	t.Helper()
 	dropKeysOn(t, rawClient(t), prefix)
 }
 
-// dropKeysOn удаляет ключи теста клиентом c: у тестов на Sentinel он свой
-// (sentinel_backends_test.go).
 func dropKeysOn(t *testing.T, c *goredis.Client, prefix string) {
 	t.Helper()
 	ctx := context.Background()
@@ -72,9 +54,7 @@ func dropKeysOn(t *testing.T, c *goredis.Client, prefix string) {
 	require.NoErrorf(t, c.Del(ctx, keys...).Err(), "удаление ключей теста обязано пройти")
 }
 
-// anchors — сколько якорей процесса origin сейчас в потоке шины теста; -1 —
-// поток не прочитан. Без require: зовётся из условий require.Eventually, а те
-// идут в своей горутине.
+// Eventually вызывает условие в своей горутине; require здесь не используют.
 func anchors(ctx context.Context, c *goredis.Client, prefix, origin string) int {
 	entries, err := c.XRange(ctx, busStream(prefix), "-", "+").Result()
 	if err != nil {
@@ -89,9 +69,6 @@ func anchors(ctx context.Context, c *goredis.Client, prefix, origin string) int 
 	return n
 }
 
-// Ping драйверов спрашивает сервер Redis: ответ без спроса был бы зелёным и
-// при выключенном сервере (NFR-17). Живой сервер даёт доступные порты, а
-// закрытый клиент — ошибку.
 func TestDriversReportAvailabilityOfLiveServer(t *testing.T) {
 	dsn := requireDSN(t)
 
@@ -111,8 +88,6 @@ func TestDriversReportAvailabilityOfLiveServer(t *testing.T) {
 	require.NoErrorf(t, bus.Ping(t.Context()), "живой сервер обязан считаться доступной шиной")
 	require.NoErrorf(t, presence.Ping(t.Context()), "живой сервер обязан считаться доступным присутствием")
 
-	// Закрытый клиент проверяется на отдельном экземпляре: закрыть тот, что
-	// уберёт t.Cleanup, значит закрыть его дважды.
 	closed, err := NewStore(t.Context(), StoreOptions{DSN: dsn, KeyPrefix: testPrefix(t)})
 	require.NoErrorf(t, err, "второе хранилище обязано открываться")
 	require.NoErrorf(t, closed.Close(), "драйвер закрывается")

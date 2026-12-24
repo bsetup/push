@@ -1,8 +1,5 @@
 //go:build backends
 
-// Нагрузочные и отказные проверки драйвера sqldb на живых MySQL и PostgreSQL:
-// конкуренция процессов, крайние случаи выдачи mid, изоляция арендаторов,
-// права, первый старт, сборка мусора и пул соединений.
 package sqldb
 
 import (
@@ -38,8 +35,6 @@ func openStress(t *testing.T, driver, dsn string, now func() time.Time) *Store {
 	return st
 }
 
-// Два процесса на одной базе выдают mid без повторов и в порядке счётчика:
-// часы и счётчик берутся у сервера внутри одной атомарной операции (ADR-0002).
 func TestTwoPoolsIssueOrderedIDsOnLiveDatabase(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -52,9 +47,6 @@ func TestTwoPoolsIssueOrderedIDsOnLiveDatabase(t *testing.T) {
 	}
 }
 
-// Партии двух процессов на одной базе видны читателю третьего целиком и по
-// порядку mid: строка счётчика держит блокировку до фиксации, и mid соседнего
-// процесса выдаются только после того, как эта партия стала видна (ADR-0040).
 func TestPartitionsOfTwoPoolsAreVisibleAsWhole(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -65,13 +57,7 @@ func TestPartitionsOfTwoPoolsAreVisibleAsWhole(t *testing.T) {
 	}
 }
 
-// Очистка хранилища в ту же секунду, что и последняя выдача, не даёт mid
-// меньше выданного: иначе клиент с курсором не увидел бы новых сообщений
-// (FR-32, см. push.Store.Commit). Свежая строка счётчика заводится на секунду
-// вперёд. Счётчик, заведённый в ту же секунду, что и очистка, от неё не
-// защищает, поэтому каждый раунд сначала ждёт, пока часы сервера обгонят его
-// первую секунду (ADR-0040). Очищаются строки, а не таблица: версия схемы
-// записана (ADR-0034), и пропавшую таблицу старт заново не заводит.
+// Часы сервера должны обогнать первую секунду счётчика (ADR-0040).
 func TestWipeInSameSecondNeverIssuesSmallerID(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -96,11 +82,6 @@ func TestWipeInSameSecondNeverIssuesSmallerID(t *testing.T) {
 	}
 }
 
-// Секунда mid — секунда сервера без округления вверх: mid из будущей секунды
-// обгоняет курсоры других процессов, выдающих mid в текущей. У PostgreSQL
-// CAST(EXTRACT(EPOCH …)) к целому округлял бы. Первая секунда свежего счётчика
-// идёт на секунду вперёд (ADR-0040), поэтому выборка начинается, когда часы её
-// обогнали.
 func TestServerSecondIsNotRoundedUp(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -123,9 +104,6 @@ func TestServerSecondIsNotRoundedUp(t *testing.T) {
 	}
 }
 
-// Счётчик арендатора упирается в предел шестнадцати цифр явным отказом вместо
-// испорченного mid и не задевает другого арендатора (ADR-0020). Партия, не
-// помещающаяся в остаток, не фиксируется, а меньшая проходит (ADR-0040).
 func TestCounterOverflowFailsWithoutTouchingOtherTenant(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -155,8 +133,6 @@ func TestCounterOverflowFailsWithoutTouchingOtherTenant(t *testing.T) {
 	}
 }
 
-// Тела мегабайтного размера и многобайтные возвращаются без усечения: потолок
-// задаёт max_payload, и MEDIUMBLOB у MySQL выбран под него.
 func TestLargeAndMultibyteBodiesRoundTrip(t *testing.T) {
 	bodies := map[string]string{
 		"1 МиБ ASCII":  strings.Repeat("a", 1<<20),
@@ -187,10 +163,6 @@ func TestLargeAndMultibyteBodiesRoundTrip(t *testing.T) {
 	}
 }
 
-// Арендаторы с идентификаторами, различающимися регистром, диакритикой или
-// хвостовым пробелом, разные: общего счётчика и общей истории у них нет
-// (FR-43). Колонка tenant у MySQL с utf8mb4_0900_ai_ci сравнивалась бы без учёта
-// регистра и диакритики, и Portal читал бы историю portal (см. mysqlTable).
 func TestTenantsDifferingByCaseAreIsolated(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -212,10 +184,6 @@ func TestTenantsDifferingByCaseAreIsolated(t *testing.T) {
 	}
 }
 
-// Пользователь с одними правами DML стартует на уже заведённой схеме: схему
-// заводит миграция под правами владельца, а работает процесс без DDL. Старт,
-// исполняющий CREATE TABLE IF NOT EXISTS каждый раз, без права CREATE
-// отказывал бы.
 func TestStoreStartsWithDMLOnlyUserOnMigratedSchema(t *testing.T) {
 	t.Run(DriverMySQL, func(t *testing.T) {
 		dsn := freshMySQL(t)
@@ -264,9 +232,6 @@ func TestStoreStartsWithDMLOnlyUserOnMigratedSchema(t *testing.T) {
 	})
 }
 
-// Пользователь с одними правами DML на пустой схеме получает отказ,
-// называющий причину, а не голое «CREATE command denied»: первый старт обязан
-// идти под пользователем с правом на DDL (ADR-0034).
 func TestDMLOnlyUserOnEmptySchemaIsToldWhy(t *testing.T) {
 	t.Run(DriverMySQL, func(t *testing.T) {
 		cfg, err := gomysql.ParseDSN(freshMySQL(t))
@@ -306,8 +271,6 @@ func TestDMLOnlyUserOnEmptySchemaIsToldWhy(t *testing.T) {
 	})
 }
 
-// Схема, заведённая более новой версией программы, даёт отказ при старте
-// (ADR-0034): откатить её нечем, а работать с незнакомыми таблицами нельзя.
 func TestNewerSchemaIsRefusedAtStartup(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -343,10 +306,6 @@ func execAdmin(t *testing.T, db *sql.DB, stmt string) {
 	require.NoErrorf(t, err, "административное выражение обязано проходить: %s", stmt)
 }
 
-// Несколько процессов, стартующих одновременно на пустой базе, заводят схему
-// без отказов: первый старт кластера — одновременный старт. У
-// PostgreSQL одновременные CREATE TABLE IF NOT EXISTS падают на
-// pg_type_typname_nsp_index, поэтому миграция идёт под блокировкой (ADR-0034).
 func TestConcurrentFirstStartsOnEmptyDatabase(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -376,7 +335,6 @@ func TestConcurrentFirstStartsOnEmptyDatabase(t *testing.T) {
 	}
 }
 
-// startOnce — старт процесса глазами хранилища: Store и Presence на одной базе.
 func startOnce(driver, dsn string) error {
 	st, err := NewStore(context.Background(), StoreOptions{Driver: driver, DSN: dsn})
 	if err != nil {
@@ -390,21 +348,8 @@ func startOnce(driver, dsn string) error {
 	return pr.Close()
 }
 
-// Сборка мусора не останавливает публикации: ни в другие каналы, ни в те, чью
-// историю она чистит (ADR-0036). Удаление полным проходом одной транзакцией
-// REPEATABLE READ запирало бы у MySQL блокировками следующего ключа вставку в
-// любой канал на всё время прохода. История здесь в миллион строк.
-//
-// Свидетельство — блокировки, а не миллисекунды: пока идёт сборка, ни одна
-// публикация не ждёт блокировки, которую держит сборщик (у MySQL — ожидания в
-// performance_schema.data_lock_waits на таблицах истории, у PostgreSQL —
-// pg_blocking_pids, указывающие на соединения сборщика). Задержку публикации
-// тест только печатает: при удалении миллиона строк InnoDB с буфером по
-// умолчанию упирается в сброс грязных страниц (Innodb_buffer_pool_wait_free
-// растёт), и все писатели базы, включая выдачу mid, которой сборщик не
-// касается, ждут сброса. Это ввод-вывод стенда, а не блокировки. Издатели
-// одного арендатора ждут друг друга на строке счётчика, и он исключён из
-// подсчёта.
+// О блокировке публикации судим по ожиданиям блокировок СУБД,
+// а не по времени: это отличает блокировку сборщиком от нагрузки.
 func TestCollectGarbageDoesNotBlockPublishers(t *testing.T) {
 	const n, channels = 1_000_000, 10_000
 	for driver, fresh := range liveDialects() {
@@ -456,9 +401,7 @@ func TestCollectGarbageDoesNotBlockPublishers(t *testing.T) {
 	}
 }
 
-// bulkFill кладёт n сообщений по channels каналам многострочными INSERT
-// мимо Commit — ради скорости заполнения: половина создана в t0, половина в
-// t0+20h, срок у всех сутки.
+// Прямой INSERT ускоряет заполнение большой истории.
 func bulkFill(t *testing.T, st *Store, tenant string, n, channels int, t0 time.Time) {
 	t.Helper()
 	body := []byte("\x12\x01m\x18\x80\xa3\x05")
@@ -491,11 +434,6 @@ func bulkFill(t *testing.T, st *Store, tenant string, n, channels int, t0 time.T
 	}
 }
 
-// Пул соединений процесса ограничен сверху: зависшая строка счётчика не
-// превращает каждую публикацию в новое соединение к СУБД. Без предела триста
-// ожидающих публикаций открыли бы до трёхсот соединений, и портал на той же
-// СУБД получил бы Too many connections. Предел — умолчание store.max_open_conns
-// (defaultMaxOpenConns).
 func TestPoolStaysBoundedUnderLockedCounter(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -538,13 +476,6 @@ func TestPoolStaysBoundedUnderLockedCounter(t *testing.T) {
 	}
 }
 
-// Зависшая строка счётчика не копит соединений на стороне СУБД и не держит
-// публикацию дольше срока операции. Предела пула для этого мало: у MySQL
-// отменённая по сроку операция закрывает соединение только у клиента, а сервер
-// ждёт блокировку до innodb_lock_wait_timeout, и следующая волна публикаций
-// открывает новые соединения поверх висящих (см. Pool.lockWait). Поэтому тест
-// считает соединения на сервере (pg_stat_activity, PROCESSLIST) волнами:
-// двести публикаций по сто за раз.
 func TestLockedCounterNeitherPilesServerConnectionsNorOutlivesOpTimeout(t *testing.T) {
 	const (
 		opTimeout = 2 * time.Second
@@ -578,9 +509,7 @@ func TestLockedCounterNeitherPilesServerConnectionsNorOutlivesOpTimeout(t *testi
 					wg.Add(1)
 					go func() {
 						defer wg.Done()
-						// Страховочный срок теста — втрое длиннее op_timeout: без
-						// срока у самого хранилища вызов иначе висел бы до
-						// снятия блокировки, то есть до конца теста.
+						// Сторож теста длиннее op_timeout, чтобы проверить срок хранилища.
 						ctx, cancel := context.WithTimeout(context.Background(), 3*opTimeout)
 						defer cancel()
 						start := time.Now()
@@ -622,18 +551,11 @@ func TestLockedCounterNeitherPilesServerConnectionsNorOutlivesOpTimeout(t *testi
 				time.Duration(slowest.Load()),
 			)
 			if driver == DriverPostgres {
-				// Отмена по сроку уходит на сервер запросом отмены (см.
-				// postgresPool): серверный процесс бросает ожидание вместе с
-				// клиентом, и соединений на сервере не больше пула.
 				assert.LessOrEqualf(t, worst, maxConns,
 					"%s: соединений процесса на сервере СУБД стало %d при max_open_conns = %d", driver, worst, maxConns)
 			} else {
-				// Драйвер MySQL запроса отмены не шлёт: отменённая операция
-				// только закрывает соединение, а серверный поток дожидается своего
-				// innodb_lock_wait_timeout. Драйвер ставит его на пятую часть
-				// короче срока операции (см. Pool.lockWait), поэтому висят только
-				// операции, начатые в последней пятой части срока: не больше
-				// одного пула сверх предела и не дольше этого ожидания.
+				// MySQL не отменяет серверное ожидание закрытием соединения;
+				// lockWait ограничивает число зависших соединений.
 				assert.LessOrEqualf(t, worst, 2*maxConns,
 					"%s: соединений процесса на сервере СУБД стало %d при max_open_conns = %d", driver, worst, maxConns)
 				assert.EventuallyWithTf(t, func(c *assert.CollectT) {
@@ -650,11 +572,6 @@ func TestLockedCounterNeitherPilesServerConnectionsNorOutlivesOpTimeout(t *testi
 	}
 }
 
-// Ожидание заблокированной строки обрывает сама СУБД, и раньше срока
-// операции: сервер возвращает обычную ошибку, соединение остаётся в пуле, а
-// серверный поток не переживает своего клиента. Срок ожидания драйвер
-// ставит в строку подключения по умолчанию — на пятую часть короче
-// op_timeout (innodb_lock_wait_timeout у MySQL, lock_timeout у PostgreSQL).
 func TestLockWaitEndsWithServerErrorBeforeOpTimeout(t *testing.T) {
 	const opTimeout = 3 * time.Second
 	for driver, fresh := range liveDialects() {
@@ -692,13 +609,9 @@ func TestLockWaitEndsWithServerErrorBeforeOpTimeout(t *testing.T) {
 	}
 }
 
-// connProbe — счётчик соединений хранилища на стороне СУБД. Соединения
-// хранилища отличаются от служебных: у MySQL — именем базы теста в
-// PROCESSLIST, у PostgreSQL — application_name, заданным в строке
-// подключения хранилища.
 type connProbe struct {
 	driver string
-	dsn    string // строка подключения хранилища
+	dsn    string
 	admin  *sql.DB
 	name   string // база MySQL или application_name PostgreSQL
 }
@@ -726,9 +639,6 @@ func serverConnections(t *testing.T, driver, dsn string) connProbe {
 	}
 }
 
-// count — соединения хранилища на сервере. Зовут его горутина выборки и
-// условие Eventually, а не горутина теста, поэтому ошибка отдаётся
-// вызывающему, а не останавливает тест (sample).
 func (p connProbe) count() (int, error) {
 	query := `SELECT count(*) FROM pg_stat_activity WHERE application_name = $1`
 	if p.driver == DriverMySQL {
@@ -739,16 +649,12 @@ func (p connProbe) count() (int, error) {
 	return n, err
 }
 
-// sampled — наибольшее значение выборки и первая ошибка чтения.
 type sampled struct {
 	worst int
 	err   error
 }
 
-// sample опрашивает f с паузой every, пока не закрыт stop, и отдаёт
-// наибольшее значение и первую ошибку. Горутина выборки — не горутина теста:
-// require в ней звал бы FailNow, а тот завершил бы горутину, не отправив
-// результата, и тест висел бы на его ожидании.
+// require завершил бы горутину без отправки результата.
 func sample(stop <-chan struct{}, every time.Duration, f func() (int, error)) sampled {
 	var s sampled
 	for {
@@ -765,8 +671,6 @@ func sample(stop <-chan struct{}, every time.Duration, f func() (int, error)) sa
 	}
 }
 
-// lockCounterRow держит строку счётчика арендатора заблокированной открытой
-// транзакцией служебного соединения — того, что хранилище не считает своим.
 func lockCounterRow(t *testing.T, driver string, p connProbe, tenant string) func() {
 	t.Helper()
 	conn, err := p.admin.Conn(t.Context())

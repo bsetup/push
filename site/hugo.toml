@@ -34,7 +34,6 @@ unsafe = false
 [security.exec]
 osEnv = ['(?i)^((HTTPS?|NO)_PROXY|PATH(EXT)?|APPDATA|TE?MP|TERM|GO\w+|(XDG_CONFIG_)?HOME|USERPROFILE|SSH_AUTH_SOCK|DISPLAY|LANG|SYSTEMDRIVE|PROGRAMDATA)$', '^GIT_(DIR|COMMON_DIR|WORK_TREE)$']
 
-# Keep the physical Markdown names for Git and mount the section pages under Hugo's names.
 [[module.mounts]]
 source = 'content/docs'
 target = 'content/docs'

@@ -25,9 +25,6 @@ key = "k2"
 publish_auth = "network"
 `
 
-// Общий лимит из окружения доходит до арендатора, который этот ключ не задал,
-// и не трогает того, кто задал его сам: наследование идёт от итоговых общих
-// [limits], а не от значений файла.
 func TestGlobalLimitFromEnvReachesTenantsWithoutOwnValue(t *testing.T) {
 	cfg, _, err := Parse([]byte(twoTenants), env(
 		"BSPUSH_LIMITS_MAX_PAYLOAD", "2048",
@@ -42,7 +39,6 @@ func TestGlobalLimitFromEnvReachesTenantsWithoutOwnValue(t *testing.T) {
 	assert.Equalf(t, 7, b.MaxConnPerChannel, "ключ, не названный арендатором b, — из окружения")
 }
 
-// Переменная арендатора — слой выше его же значения в файле.
 func TestTenantLimitFromEnvOverridesFile(t *testing.T) {
 	cfg, _, err := Parse([]byte(twoTenants), env(
 		"BSPUSH_TENANT_A_LIMITS_MAX_PAYLOAD", "512",
@@ -56,9 +52,6 @@ func TestTenantLimitFromEnvOverridesFile(t *testing.T) {
 	assert.Equalf(t, 4096, cfg.Limits.MaxPayload, "переменная арендатора не трогает общих лимитов")
 }
 
-// channel_ttl, online_ttl и online_delta читают драйверы хранилища и
-// присутствия: срок один на процесс. Поарендное значение принималось бы и не
-// действовало, поэтому отвергается из файла и из окружения (processWideLimits).
 func TestTenantProcessWideTTLsAreRejected(t *testing.T) {
 	for _, key := range []string{"channel_ttl", "online_ttl", "online_delta"} {
 		t.Run("файл "+key, func(t *testing.T) {
@@ -85,9 +78,6 @@ func TestTenantProcessWideTTLsAreRejected(t *testing.T) {
 	assert.Equalf(t, 2*time.Hour, cfg.TenantList[0].Limits.ChannelTTL.Duration(), "срок наследуется как есть")
 }
 
-// Выключатель ограничителя частоты у арендатора односторонний: ядро включает
-// ограничитель арендатору при общем включённом, и явный false при общем true
-// не действовал бы. Отказ называет, чем снять ограничение.
 func TestTenantCannotSwitchOffGlobalRateLimiter(t *testing.T) {
 	src := "[store]\ndsn = \"x.db\"\n[limits]\nrate_limit_enabled = true\n" +
 		"[[tenant]]\nid = \"a\"\nkey = \"k\"\n[tenant.limits]\nrate_limit_enabled = false\n"
@@ -106,8 +96,6 @@ func TestTenantCannotSwitchOffGlobalRateLimiter(t *testing.T) {
 	assert.Truef(t, cfg.TenantList[0].Limits.RateLimitEnabled, "поарендный выключатель")
 }
 
-// Нарушение, унаследованное от общей секции, называется один раз, у [limits],
-// где его и чинить; собственное нарушение арендатора называется у него.
 func TestInheritedLimitProblemIsReportedOnce(t *testing.T) {
 	src := "[store]\ndsn = \"x.db\"\n[limits]\nmax_payload = -5\n" +
 		"[[tenant]]\nid = \"a\"\nkey = \"k\"\n[[tenant]]\nid = \"b\"\nkey = \"k2\"\n[tenant.limits]\nmax_conn_per_channel = -1\n"
@@ -126,11 +114,6 @@ func TestInheritedLimitProblemIsReportedOnce(t *testing.T) {
 	)
 }
 
-// Собственное нарушение арендатора называется, даже если оно совпадает с
-// нарушением [limits] слово в слово: исправив общую секцию, эксплуатант иначе
-// узнал бы о втором нарушении только следующим запуском. Унаследованным
-// считается только ключ, которого арендатор не задавал ни в файле, ни
-// окружением.
 func TestTenantOwnLimitProblemIsReportedEvenWhenGlobalMatches(t *testing.T) {
 	src := "[store]\ndsn = \"x.db\"\n[limits]\nmax_payload = -5\n" +
 		"[[tenant]]\nid = \"a\"\nkey = \"k\"\n[tenant.limits]\nmax_payload = -5\n[[tenant]]\nid = \"b\"\nkey = \"k2\"\n"

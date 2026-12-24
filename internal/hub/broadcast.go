@@ -9,16 +9,8 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Broadcast доставляет сообщение локальным соединениям всех получателей и
-// возвращает число доставок. Список получателей копируется под RLock, а
-// передача идёт уже вне блокировки (NFR-24).
-//
-// Дедупликации нет: сообщение, адресованное и приватному каналу, и его
-// псевдониму, придёт соединению дважды — так же, как дважды приходит в
-// докачке (site/content/docs/compatibility/routes.md §1.5). Это воспроизведение, а не недосмотр.
+// Broadcast не дедуплицирует приватный канал и его псевдоним, как оригинал (routes.md §1.5).
 func (h *Hub) Broadcast(tenant string, rcpt []channel.Ref, msg *pb.OutgoingMessage) int {
-	// Одно исходящее на рассылку: кадр кодируется в нём один раз и делится
-	// между всеми получателями.
 	o := protocol.NewOutgoing(msg)
 	sent := 0
 	for _, ref := range rcpt {
@@ -41,9 +33,6 @@ func (h *Hub) Broadcast(tenant string, rcpt []channel.Ref, msg *pb.OutgoingMessa
 	return sent
 }
 
-// Tenants — арендаторы, у которых в реестре есть хоть одно соединение, по
-// возрастанию. Нужен остановке процесса: SERVER_RESTART каждому арендатору
-// выдаёт mid его собственный конвейер (ADR-0002, ADR-0039).
 func (h *Hub) Tenants() []string {
 	seen := map[string]struct{}{}
 	for i := range h.shards {
@@ -57,14 +46,7 @@ func (h *Hub) Tenants() []string {
 	return slices.Sorted(maps.Keys(seen))
 }
 
-// BroadcastTenant доставляет сообщение каждому соединению арендатора и
-// возвращает число доставок. Нужна остановке процесса: SERVER_RESTART адресован
-// не каналу, а каждому подписчику (ADR-0007).
-//
-// Считаются соединения, а не каналы: подписчик трёх каналов обязан получить
-// команду один раз. У Broadcast дедупликации нет, как нет её у оригинала
-// (site/content/docs/compatibility/routes.md §1.5), а здесь воспроизводить нечего: своей рассылки
-// «всем» у оригинала не было.
+// BroadcastTenant отправляет SERVER_RESTART один раз на соединение (ADR-0007).
 func (h *Hub) BroadcastTenant(tenant string, msg *pb.OutgoingMessage) int {
 	o := protocol.NewOutgoing(msg)
 	seen := map[*Conn]struct{}{}
@@ -82,7 +64,6 @@ func (h *Hub) BroadcastTenant(tenant string, msg *pb.OutgoingMessage) int {
 		}
 		sh.mu.RUnlock()
 
-		// Доставка — вне блокировки шарда, как и у Broadcast (NFR-24).
 		for _, c := range conns {
 			if _, dup := seen[c]; dup {
 				continue
@@ -96,9 +77,6 @@ func (h *Hub) BroadcastTenant(tenant string, msg *pb.OutgoingMessage) int {
 	return sent
 }
 
-// target — приватный канал получателя. Публичный идентификатор переводится по
-// карте трансляции: сообщение доходит до соединений того приватного канала,
-// псевдонимом которого он объявлен.
 func (h *Hub) target(tenant string, ref channel.Ref) (channel.ID, bool) {
 	if !ref.Private.IsZero() {
 		return ref.Private, true
@@ -113,9 +91,6 @@ func (h *Hub) target(tenant string, ref channel.Ref) (channel.ID, bool) {
 	return id, ok
 }
 
-// deliver кладёт сообщение в буфер соединения. Переполнение по байтам
-// закрывает соединение вместо неограниченного роста памяти: клиент
-// переподключится и докачает пропущенное по mid (ADR-0005, ADR-0043).
 func (h *Hub) deliver(c *Conn, o *protocol.Outgoing) bool {
 	if c.closed() {
 		return false
@@ -128,7 +103,6 @@ func (h *Hub) deliver(c *Conn, o *protocol.Outgoing) bool {
 	return true
 }
 
-// overflow закрывает соединение, чей буфер писателя переполнен.
 func (h *Hub) overflow(c *Conn) {
 	h.metrics.WriterOverflow()
 	h.drop(c, ReasonOverflow)

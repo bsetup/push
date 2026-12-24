@@ -11,10 +11,6 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Явное объявление считает союз источников (FR-62, ADR-0075, п. 2–3): файл и
-// таблица по отдельности держат по одному арендатору и порознь корректны, а
-// вместе — два необъявленных. Строку таблицы валидатор не видит, отказ — у
-// реестра, и называет он обоих.
 func TestRegistryRefusesUndeclaredPublishAuthAcrossSources(t *testing.T) {
 	table := &fakeTable{}
 	table.set(publishRow("portal-b", regKey, true, "", ""))
@@ -42,8 +38,6 @@ func TestRegistryRefusesUndeclaredPublishAuthAcrossSources(t *testing.T) {
 	assert.Containsf(t, err.Error(), "FR-62", "отказ ссылается на требование: %v", err)
 }
 
-// Объявленный в файле network не делает союз объявленным: необъявленная
-// строка таблицы — отказ.
 func TestRegistryRefusesUndeclaredTableRowNextToDeclaredFile(t *testing.T) {
 	table := &fakeTable{}
 	table.set(publishRow("portal-b", regKey, true, "", ""))
@@ -58,8 +52,6 @@ func TestRegistryRefusesUndeclaredTableRowNextToDeclaredFile(t *testing.T) {
 	assert.NotContainsf(t, err.Error(), `арендатор "portal-a"`, "объявленный арендатор не назван: %v", err)
 }
 
-// Отключённый арендатор тоже считается: включение его не должно молча
-// открыть публикацию между порталами (FR-62).
 func TestRegistryCountsDisabledTenantsForPublishAuth(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
 		{ID: "on", Key: regKey, Enabled: true, PublishAuth: network},
@@ -72,9 +64,6 @@ func TestRegistryCountsDisabledTenantsForPublishAuth(t *testing.T) {
 	assert.Containsf(t, err.Error(), `арендатор "off"`, "отказ называет отключённого: %v", err)
 }
 
-// Перезагрузка таблицы с нарушением правил режима отвергается, и действующий
-// снимок остаётся (ADR-0075, п. 3): портал, обслуживавшийся до правки строки,
-// обслуживается и после.
 func TestTableReloadBreakingPublishRulesKeepsSnapshot(t *testing.T) {
 	table := &fakeTable{}
 	table.set(row("portal-a", regKey, true), row("portal-b", regKey, true))
@@ -91,9 +80,6 @@ func TestTableReloadBreakingPublishRulesKeepsSnapshot(t *testing.T) {
 	assert.Equalf(t, config.PublishAuthNetwork, got.PublishAuth, "у арендатора прежнего снимка прежний способ")
 }
 
-// Правила значения секрета и его несовпадения — те же, что у валидатора, и
-// отказ не цитирует ни секрета, ни ключа (NFR-22). Ключ подписи каждой
-// строки — tableKey.
 func TestRegistryChecksPublishSecretsOfTable(t *testing.T) {
 	const tableKey = "table-key-0000000000000000000000000000000000000000000000000000000000"
 	cases := map[string]struct {
@@ -146,9 +132,6 @@ func TestRegistryChecksPublishSecretsOfTable(t *testing.T) {
 	}
 }
 
-// Единственный арендатор без поля — network (ADR-0075, п. 2): реестр
-// проставляет итоговый способ, и его видят inspect и проверка публикации. В
-// облачном режиме способа нет (ADR-0076).
 func TestRegistrySetsEffectivePublishAuth(t *testing.T) {
 	single := NewRegistry(
 		Default{Algo: "sha1"},
@@ -164,9 +147,6 @@ func TestRegistrySetsEffectivePublishAuth(t *testing.T) {
 	assert.Emptyf(t, cloud.All()[0].PublishAuth, "у облачного арендатора способа нет: публикацию проверяет подпись")
 }
 
-// Облачный режим проверяет союз своими правилами (ADR-0076): способа
-// публикации у облачного арендатора нет, clientId — хеш лицензии, не DEMO,
-// ключ не короче config.MinKeyBytes и свой у каждого, id — из латиницы.
 func TestRegistryAppliesCloudRulesToUnion(t *testing.T) {
 	good := config.Tenant{ID: "a", Key: cloudKey("a"), ClientID: strings.Repeat("a", 32), Enabled: true}
 	cases := map[string]struct {
@@ -208,8 +188,6 @@ func TestRegistryAppliesCloudRulesToUnion(t *testing.T) {
 	}
 }
 
-// fromConfig — арендатор, каким его отдал бы источник: второй источник
-// союза, отличный от файла.
 func fromConfig(t config.Tenant) Tenant {
 	return Tenant{
 		ID: t.ID, Key: Secret(t.Key), ClientID: t.ClientID, Enabled: true,
@@ -217,9 +195,6 @@ func fromConfig(t config.Tenant) Tenant {
 	}
 }
 
-// id строки таблицы — префикс пути /<id>/, и он не совпадает ни с маршрутом
-// оригинала, ни с началом путей работающего процесса (ADR-0078): валидатор
-// строк таблицы не видит, проверяет реестр.
 func TestRegistryRefusesTableIDClashingWithPaths(t *testing.T) {
 	paths := config.Paths{Sub: "/push/sub/", SubWS: "/push/subws/", Pub: "/push/pub/", Rest: "/push/rest/"}
 	for _, id := range []string{"pub", "bitrix", "systemctl", "push"} {
@@ -242,10 +217,6 @@ func TestRegistryRefusesTableIDClashingWithPaths(t *testing.T) {
 	assert.NoErrorf(t, r.Reload(t.Context()), "сравнение с резервом — с учётом регистра, как у маршрутизатора")
 }
 
-// Режим процесса и пути маршрутов реестр берёт из конфигурации вместе с
-// [security] (DefaultFromConfig): облачный режим делает чужой clientId
-// отказом и при единственном арендаторе, а пути работающего процесса
-// отвергают id, чей префикс совпал бы с маршрутом.
 func TestFromConfigCarriesModeAndPaths(t *testing.T) {
 	cloud := FromConfig(config.Config{
 		Server:   config.Server{CloudMode: true},

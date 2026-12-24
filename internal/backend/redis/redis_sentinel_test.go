@@ -7,12 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Адрес, по которому драйвер не подключится или подключится не так, как
-// задумано, — отказ при сборке клиента тем же разбором, что у проверки
-// конфигурации (config.ParseRedisAddress), и без пароля в тексте (NFR-22):
-// ни хвоста пароля после неэкранированных «#» и «&», ни имени неизвестного
-// параметра. Узлы через запятую у redis:// — тот же отказ: go-redis принял бы
-// их за одно имя хоста.
 func TestSentinelAddressFaultsAreRefused(t *testing.T) {
 	for name, dsn := range map[string]string{
 		"без master_name":             "redis+sentinel://:s3cret@s1:26379/0",

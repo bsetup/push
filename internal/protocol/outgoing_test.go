@@ -18,9 +18,6 @@ func outgoingMessage(t *testing.T, body string, counter uint64) *pb.OutgoingMess
 	return &pb.OutgoingMessage{Id: id.Bytes(), Body: body, Expiry: 60, Created: 1785874935}
 }
 
-// Кадр сообщения кодируется один раз на сообщение, а не на подписчика:
-// тысяча подписчиков одного канала получают один и тот же срез байт, и ни
-// копии тела, ни повторного прохода по нему на каждого нет.
 func TestOutgoingFramesAreEncodedOnce(t *testing.T) {
 	o := NewOutgoing(outgoingMessage(t, labBody, 3))
 
@@ -43,10 +40,6 @@ func TestOutgoingFramesAreEncodedOnce(t *testing.T) {
 	assert.Samef(t, &bin[0], &again[0], "бинарный кадр тоже кодируется один раз")
 }
 
-// Бинарный кадр нескольких сообщений — склейка их одиночных кадров: у
-// повторяемого поля protobuf склейка сериализаций и есть сериализация списка,
-// поэтому окно коалесцирования собирает ResponseBatch, не кодируя сообщения
-// заново. Результат совпадает с кодированием всего батча байт в байт.
 func TestOutgoingFramesConcatenateIntoBatch(t *testing.T) {
 	var (
 		joined []byte
@@ -67,8 +60,6 @@ func TestOutgoingFramesConcatenateIntoBatch(t *testing.T) {
 	assert.Equalf(t, expected, joined, "склейка одиночных кадров обязана совпасть с кадром всего батча байт в байт")
 }
 
-// Цена сообщения в буфере писателя — тело плюс постоянная надбавка на
-// обрамление и служебные поля: буфер — предел памяти, а не учёт до байта.
 func TestOutgoingSizeCountsBodyAndOverhead(t *testing.T) {
 	small := NewOutgoing(outgoingMessage(t, `{}`, 1))
 	large := NewOutgoing(outgoingMessage(t, string(make([]byte, 10_000)), 2))

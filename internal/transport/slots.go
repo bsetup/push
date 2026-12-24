@@ -11,30 +11,14 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// Места одновременных соединений подписки (ADR-0056): limits.max_connections
-// на процесс и limits.max_connections_per_addr на адрес клиента. Место
-// занимает каждая подписка, WebSocket и long-polling, на всё время работы
-// обработчика маршрута и освобождает его возврат обработчика, каким бы путём
-// он ни случился. Публикации и /rest/ мест не занимают.
-
-// Значения метки limit ряда bsetup_push_connections_refused_total
-// (site/content/docs/deployment/monitoring.md). Строки повторяют константы internal/stats,
-// совпадение держит TestMetricLabelValuesAgreeAcrossPackages.
 const (
-	// LimitProcess — занято limits.max_connections мест процесса.
 	LimitProcess = "process"
-	// LimitAddr — занято limits.max_connections_per_addr мест адреса.
+
 	LimitAddr = "addr"
 )
 
-// addrShards — число шардов карты адресов. Блокировка у каждого своя, и
-// допуск двух разных адресов сталкивается на ней лишь в одном случае из
-// addrShards; общей блокировки на подключении нет.
 const addrShards = 64
 
-// slotError — отказ в месте: код 4029 → HTTP 429, как у ограничителя частоты
-// (ADR-0018). Своего кода у предела нет: таблица кодов принадлежит контракту,
-// а «Too many connections» описывает этот случай (ADR-0056).
 type slotError struct {
 	limit string
 	size  int
@@ -49,22 +33,15 @@ func (e *slotError) Error() string {
 
 func (e *slotError) Code() protocol.Code { return protocol.CodeTooManyConnections }
 
-// slots — учёт мест. Предел процесса — атомарный счётчик: место берётся
-// сравнением с обменом, и счётчик не превышает предела ни в какой гонке.
-// Предел адреса — карта «адрес → занято мест» под шардами; запись адреса
-// удаляется, когда его последнее место освобождено: записи есть только у
-// адресов с живыми соединениями, и память карты не превышает их пика.
 type slots struct {
 	maxProcess int64
 	maxAddr    int
 	process    atomic.Int64
 
-	// shards — nil, если предела адреса нет: тогда адрес не хешируется.
 	shards []addrShard
 	seed   maphash.Seed
 
-	// Отказы собраны заранее: поток отвергнутых подключений не должен
-	// стоить выделения памяти на каждое.
+	// Отказы собраны заранее, чтобы не выделять память на каждый отказ.
 	fullProcess, fullAddr *slotError
 }
 
@@ -73,8 +50,6 @@ type addrShard struct {
 	held map[string]int
 }
 
-// newSlots собирает учёт с пределами процесса и адреса; ноль и меньше —
-// без предела.
 func newSlots(maxProcess, maxAddr int) *slots {
 	s := &slots{
 		maxProcess:  int64(max(maxProcess, 0)),
@@ -92,8 +67,6 @@ func newSlots(maxProcess, maxAddr int) *slots {
 	return s
 }
 
-// slot — занятое место. Нулевое значение — место без предела: освобождать
-// нечего.
 type slot struct {
 	owner   *slots
 	key     string
@@ -101,9 +74,7 @@ type slot struct {
 	addr    bool
 }
 
-// acquire занимает место адреса key, затем место процесса. Адрес — первым:
-// поток отказов одного адреса тогда не касается общего счётчика. Если отказал
-// процесс, место адреса возвращается тут же.
+// Адрес проверяется первым, чтобы поток отказов не касался счётчика процесса.
 func (s *slots) acquire(key string) (slot, *slotError) {
 	sl := slot{owner: s, key: key}
 	if s.maxAddr > 0 {
@@ -122,8 +93,7 @@ func (s *slots) acquire(key string) (slot, *slotError) {
 	return sl, nil
 }
 
-// release освобождает место. Вызывается ровно один раз, отложенным вызовом
-// там, где место занято.
+// release вызывается один раз для каждого занятого места.
 func (sl slot) release() {
 	if sl.process {
 		sl.owner.process.Add(-1)
@@ -172,9 +142,6 @@ func (s *slots) releaseAddr(key string) {
 	delete(sh.held, key)
 }
 
-// addrs — число адресов с занятыми местами. Нужно тесту на рост памяти:
-// наблюдать карту снаружи нечем, а утечка записей проявилась бы только на
-// боевом потоке адресов.
 func (s *slots) addrs() int {
 	n := 0
 	for i := range s.shards {
@@ -185,16 +152,6 @@ func (s *slots) addrs() int {
 	return n
 }
 
-// held — обработчик подписки, который держит место соединения, пока работает.
-// Это единственная точка решения «пускать ли соединение»: обвязка маршрута
-// (route) уже отвергла v5, чужого арендатора и превышение частоты, а
-// обработчик ещё ничего не начал: ни апгрейда WebSocket, ни разбора
-// CHANNEL_ID. Отказ уходит в failRequest и отвечает 4029 → HTTP 429 тем же
-// путём, что ограничитель частоты; у WebSocket — обычным ответом HTTP до 101
-// (ADR-0056).
-//
-// Место освобождает отложенный вызов: возврат обработчика — ответ, таймаут,
-// уход клиента, закрытие сессии, остановка процесса — и паника в нём.
 func (s *Server) held(transport string, h handlerFunc) handlerFunc {
 	return func(w http.ResponseWriter, rq *request) error {
 		sl, refused := s.slots.acquire(clientKey(rq.client))
@@ -207,9 +164,7 @@ func (s *Server) held(transport string, h handlerFunc) handlerFunc {
 	}
 }
 
-// slotRefused сообщает об отказе в месте: метрика считает каждый отказ, журнал
-// получает одну запись на окно по пределу (NFR-13). Ключ прореживания —
-// сам предел, а не адрес: адресов сколько угодно, а запись сообщает о пределе.
+// Ключ прореживания не содержит адрес: их число не ограничено.
 func (s *Server) slotRefused(rq *request, transport string, refused *slotError) {
 	s.metrics.ConnectionRefused(refused.limit)
 	s.repeats.Log(rq.http.Context(), rq.log, slog.LevelWarn, "slots/"+refused.limit,

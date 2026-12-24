@@ -1,6 +1,4 @@
-// Внешний тестовый пакет: свойство цели проверяется реестром арендаторов, а
-// internal/tenant импортирует config, и тест в пакете config замкнул бы
-// импорт в цикл.
+// Внешний пакет нужен, чтобы импорт tenant не замкнул цикл.
 package config_test
 
 import (
@@ -17,10 +15,6 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Фазз-цель: принятая разбором конфигурация работоспособна. В ней есть
-// арендатор с ключом подписи (NFR-18, ADR-0067), реестр арендаторов её
-// загружает, слушатели биндятся. Обычный go test прогоняет цель на затравках,
-// поиск ведёт make fuzz.
 func FuzzConfigParse(f *testing.F) {
 	presets, err := filepath.Glob(filepath.Join("..", "..", "configs", "*.toml"))
 	if err != nil {
@@ -35,8 +29,6 @@ func FuzzConfigParse(f *testing.F) {
 	}
 	f.Add("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"default\"\nkey = \"k\"\n", "", "")
 	f.Add("[[tenant]]\nid = \"default\"\nkey = \"\"\n", "BSPUSH_TENANT_DEFAULT_KEY", "")
-	// Без [[tenant]] арендаторов даёт только таблица: config такое принимает,
-	// а пустую таблицу отвергает реестр при старте (ADR-0067).
 	f.Add("[store]\ndsn = \"x.db\"\n[tenants]\nsource = \"both\"\ndsn = \"t.db\"\n", "BSPUSH_TENANT_DEFAULT_KEY", "k")
 	f.Add("[security]\nkey = \"k\"\n[store]\ndsn = \"x.db\"\n", "", "")
 	f.Add(
@@ -44,12 +36,8 @@ func FuzzConfigParse(f *testing.F) {
 		"BSPUSH_LIMITS_MAX_MESSAGES_PER_REQUEST",
 		"0",
 	)
-	// Хосты арендаторов, различающиеся только регистром: реестр такую пару
-	// отвергает, и config обязан отвергнуть её тоже.
 	f.Add("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"a\"\nkey = \"k\"\nhosts = [\"A.example\"]\n"+
 		"[[tenant]]\nid = \"b\"\nkey = \"k\"\nhosts = [\"a.example\"]\n", "", "")
-	// Один адрес под разными записями: bind при старте отказывает, и config
-	// обязан отвергнуть такую конфигурацию.
 	f.Add("[[tenant]]\nid = \"default\"\nkey = \"k\"\n[store]\ndsn = \"x.db\"\n"+
 		"[observability]\naddress = \"127.0.0.1:19091\"\n"+
 		"[[listener]]\naddress = \"localhost:18081\"\nroutes = [\"sub\"]\n"+
@@ -77,12 +65,9 @@ func FuzzConfigParse(f *testing.F) {
 			if cfg.Tenants.Source == config.TenantSourceConfig {
 				t.Fatalf("принята конфигурация без арендаторов и без таблицы арендаторов (NFR-18, ADR-0067)")
 			}
-			return // арендаторов даёт только таблица, а её здесь нет
+			return
 		}
-		// При sql [[tenant]] не действуют: процесс их не загружает, и правила
-		// защиты публикации валидатор к ним не применяет, поэтому свойство
-		// «config принял, реестр принял» к ним неприложимо. Слушатели от
-		// источника арендаторов не зависят и проверяются при любом.
+		// При source=sql арендаторы файла не действуют и реестр их не проверяет.
 		if cfg.Tenants.Source != config.TenantSourceSQL {
 			reg := tenant.FromConfig(cfg)
 			if err := reg.Reload(context.Background()); err != nil {
@@ -94,10 +79,7 @@ func FuzzConfigParse(f *testing.F) {
 	})
 }
 
-// bindListeners биндит каждый адрес конфигурации с портом 0 и загружает пары
-// TLS, как сделал бы старт serve, но без занятых портов машины. Адрес,
-// которого на этой машине нет (чужой IP, имя хоста), биндить нечем: для него
-// проверяется только, что host:port разбирается.
+// Чужие адреса нельзя привязать на машине теста; проверяется только host:port.
 func bindListeners(t *testing.T, cfg config.Config, ipv6 bool) {
 	t.Helper()
 	addresses := []string{cfg.Observability.Address}
@@ -111,7 +93,7 @@ func bindListeners(t *testing.T, cfg config.Config, ipv6 bool) {
 	}
 	for _, address := range addresses {
 		if address == "" {
-			continue // служебный слушатель выключен
+			continue
 		}
 		host, _, err := net.SplitHostPort(address)
 		if err != nil {
@@ -128,9 +110,7 @@ func bindListeners(t *testing.T, cfg config.Config, ipv6 bool) {
 	}
 }
 
-// localHost отвечает, есть ли такой адрес на любой машине: wildcard, петлевой
-// литерал или localhost. Петля IPv6 бывает выключена в контейнере — тогда её
-// проверка пропускается.
+// IPv6 loopback может быть выключен в контейнере.
 func localHost(host string, ipv6 bool) bool {
 	if host == "" || strings.EqualFold(host, "localhost") {
 		return true

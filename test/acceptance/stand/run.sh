@@ -1,37 +1,4 @@
 #!/usr/bin/env bash
-# run.sh — стенд приёмки релиз-кандидата (test/acceptance/CHECKLIST.md
-# раздел Б): машина bitrix-env без живого портала. Его зовёт make
-# test/acceptance (job acceptance в CI).
-#
-#   test/acceptance/stand/run.sh old.deb new.deb версия-old версия-new
-#
-# Пакеты — одной архитектуры (Docker этой машины) для Debian 12; new старше
-# old, версии — то, что печатает bsetup-pushd version. Сценарий:
-#
-#   1. пакет old ставится в debian:12 под systemd без сети (установка
-#      запускает сервис на паре пакета) и заводится по site/content/docs/deployment/migration.md:
-#      ключ портала в tenants.d/default.toml, копия фрагмента bitrix-env в
-#      conf.d с WS_HOST (адрес контейнера в сети стенда) вместо 127.0.0.1,
-#      затем restart;
-#   2. nginx роли push-server bitrix-env (фикстура test/nginx/bitrix-env*.conf)
-#      с upstream'ами на hostname push-сервера, а не на 127.0.0.1;
-#   3. векторы smoke.py и binary_mode.py стенда оригинала через nginx —
-#      копии (vectors/, sha256 ниже), имена стенда те же;
-#   4. обходы «..» к доверенной публикации, мобильные порты;
-#   5. формы хита PHP (харнесс test/acceptance/bitrix php);
-#   6. клиенты pull.js под непрерывными публикациями PHP-формой (bitrix
-#      traffic), и под этим трафиком — systemctl reload без переподключений,
-#      мягкая остановка и старт, затем апгрейд пакета до new: ни одно принятое
-#      сообщение не потеряно, mid не идёт назад.
-#
-# Векторы: vectors/smoke.py sha256 9035f3a8…66b6cd, vectors/binary_mode.py
-# f6eaf934…4d8b98 — копии скриптов стенда оригинала;
-# binary_mode.py — дословная, в smoke.py правлен один вектор 1: маршрута
-# /server-stat/ у bsetup-pushd нет, и он ждёт 404 роутера (ADR-0064).
-#
-# Проект compose — ${BSPUSH_CI_PREFIX:-bspush-acceptance}-stand; снимается с
-# томами при любом исходе. Каждая проверка печатает OK или FAIL, любой FAIL —
-# код выхода 1.
 set -euo pipefail
 
 old=${1:?путь к .deb предыдущей версии}
@@ -58,11 +25,11 @@ trap cleanup EXIT
 ok()   { echo "OK   $1"; }
 fail() { echo "FAIL $1"; failures=$((failures + 1)); }
 on()   { local s=$1; shift; docker exec "$(compose ps -q "$s")" sh -c "$*"; }
-check() { # check <описание> <сервис> <команда…>: OK, если команда в контейнере успешна
+check() {
   local what=$1 svc=$2; shift 2
   if on "$svc" "$*" >/dev/null 2>&1; then ok "$what"; else fail "$what"; fi
 }
-eventually() { # eventually <секунды> <сервис> <команда…>
+eventually() {
   local deadline=$((SECONDS + $1)) svc=$2; shift 2
   until on "$svc" "$*" >/dev/null 2>&1; do
     [ "$SECONDS" -lt "$deadline" ] || return 1
@@ -83,19 +50,12 @@ docker cp "$new" "$push:/new.deb"
 eventually 60 push 'systemctl is-system-running 2>/dev/null | grep -Eq "running|degraded"' || true
 
 echo "== замена по site/content/docs/deployment/migration.md: пакет, ключ портала, фрагмент bitrix-env с WS_HOST"
-# Оригинала на стенде нет, порты 8010 и 9010 свободны, и установка запускает
-# сервис сама (ADR-0073); на машине с оригиналом его останавливают до
-# установки (site/content/docs/deployment/migration.md, шаг 1).
 check "dpkg -i без сети" push "DEBIAN_FRONTEND=noninteractive dpkg -i /old.deb </dev/null"
 check "сервис включён и запущен установкой (ADR-0073)" push 'systemctl is-enabled bsetup-pushd && systemctl is-active bsetup-pushd'
 check "портал default создан установкой со случайным ключом" push \
   'grep -Eq "^key = \"[0-9a-f]{64}\"$" /etc/bsetup-pushd/tenants.d/default.toml'
 ws_host=$(on push 'hostname -I' | awk '{print $1}')
 case "$ws_host" in 127.*|"") fail "WS_HOST стенда — не loopback: «${ws_host}»" ;; *) ok "WS_HOST стенда — адрес сети стенда $ws_host" ;; esac
-# §7, шаг 3: ключ портала (SECURITY_KEY оригинала) ставится в
-# tenants.d/default.toml вместо созданного; копия образца фрагмента лежит в
-# conf.d, в копии 127.0.0.1 слушателей заменён на WS_HOST и WS_HOST дописан в
-# доверенные прокси.
 on push "sed -i 's/^key = .*/key = \"$key\"/' /etc/bsetup-pushd/tenants.d/default.toml"
 on push "sed -e 's/^address = \"127\\.0\\.0\\.1:/address = \"$ws_host:/' \
   -e 's|^trusted_proxies = \\[\"127\\.0\\.0\\.1/32\"\\]$|trusted_proxies = [\"127.0.0.1/32\", \"$ws_host/32\"]|' \
@@ -103,9 +63,6 @@ on push "sed -e 's/^address = \"127\\.0\\.0\\.1:/address = \"$ws_host:/' \
 check "копия фрагмента: восемь слушателей на WS_HOST, WS_HOST — доверенный прокси" push \
   "test \"\$(grep -c '^address = \"$ws_host:' /etc/bsetup-pushd/conf.d/bitrix-env.toml)\" = 8 &&
    grep -qF '\"$ws_host/32\"' /etc/bsetup-pushd/conf.d/bitrix-env.toml"
-# Проверка без запуска (§7) — командой документа, с окружением и
-# пользователем юнита; /etc/default/bsetup-pushd на стенде нет, и «-» в
-# EnvironmentFile= обязателен.
 check "config с окружением и пользователем юнита (systemd-run -p User= -p EnvironmentFile=-): восемь слушателей на WS_HOST" push \
   "systemd-run --pipe --wait --quiet --collect -p User=bsetup-pushd -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml | grep -c '^listener\[[0-7]\]: $ws_host:' | grep -qx 8"
 check "systemctl restart" push 'systemctl restart bsetup-pushd'
@@ -115,13 +72,7 @@ for port in 8010 8011 8012 8013 8014 8015 9010 9011; do
 done
 check "на 127.0.0.1:8010 слушателя нет — он на WS_HOST" push '! curl -s -o /dev/null -m 2 http://127.0.0.1:8010/'
 check "bsetup-pushd version — $old_version" push "test \"\$(bsetup-pushd version)\" = '$old_version'"
-# §7, шаг 5: /readyz уже проверен выше; запись «процесс запущен» — одна на
-# процесс, а не на слушатель, и несёт версию. Реестр процессов пакета — в
-# памяти процесса, и inspect -processes со стороны его не видит. Запись
-# пишется следом за подъёмом слушателей и до journald доходит не мгновенно —
-# отсюда eventually.
-# В журнале два процесса: запущенный установкой и после restart. Записи
-# считаются у нынешнего, потому что journald метит их его PID.
+# Фильтр PID исключает процесс установки, предшествующий restart.
 started="journalctl -u bsetup-pushd -o cat --no-pager | grep '^{' | grep '\"msg\":\"процесс запущен\"'"
 current="journalctl -u bsetup-pushd _PID=\$(systemctl show -p MainPID --value bsetup-pushd) -o cat --no-pager | grep '^{' |
   grep '\"msg\":\"процесс запущен\"'"

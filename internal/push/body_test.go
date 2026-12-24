@@ -12,15 +12,9 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// forgingBody — тело, которое в легаси-кадре даёт второй ключ mid: кадр
-// становится `{…,"mid":"<настоящий>",…,"text":1,"mid":"9…9"}`, и JSON.parse
-// подписчика берёт последний.
+// forgingBody добавляет второй mid в легаси-кадр: JSON.parse берёт последний.
 const forgingBody = `1,"mid":"99999999999999999999999999"`
 
-// Тело недоверенной публикации обязано быть одним JSON-значением (ADR-0057):
-// в легаси-кадр оно подставляется сырым, и иное тело дописало бы кадру свои
-// поля. Значение — любое, не только объект: pull.js шлёт JSON.stringify, а
-// строка JSON и пробелы вокруг значения для JSON.parse — одно значение.
 func TestPrepareRefusesUntrustedBodyThatIsNotOneJSONValue(t *testing.T) {
 	tests := []struct {
 		name string
@@ -60,8 +54,6 @@ func TestPrepareRefusesUntrustedBodyThatIsNotOneJSONValue(t *testing.T) {
 	}
 }
 
-// Доверенному /pub/ тело не JSON публикуется как есть (ADR-0017): отказа нет,
-// а план считает такие сообщения — по ним транспорт пишет предупреждение FR-23.
 func TestTrustedBodyThatIsNotOneJSONValueIsCountedNotRefused(t *testing.T) {
 	core := newCore(t, Options{})
 	b := batch(
@@ -78,9 +70,6 @@ func TestTrustedBodyThatIsNotOneJSONValueIsCountedNotRefused(t *testing.T) {
 	assert.Equalf(t, 2, plan.NotJSON(), "план считает сообщения не JSON во всех запросах батча")
 }
 
-// Проверка тела — последняя: беда, которую отверг бы оригинал, отвечает его
-// кодом, и 4013 за тело достаётся недоверенному только там, где оригинал
-// сообщение принял бы (ADR-0057).
 func TestBodyCheckComesAfterChecksOfOriginal(t *testing.T) {
 	const notJSON = "не json"
 	tooMany := make([]*pb.IncomingMessage, testLimits().MaxMessagesPerRequest+1)
@@ -122,12 +111,7 @@ func TestBodyCheckComesAfterChecksOfOriginal(t *testing.T) {
 	}
 }
 
-// Проверка тела копирует его не больше одного раза: json.Valid идёт через
-// encoding/json v2, срез []byte(тело) уходит в кучу, и одна копия на
-// сообщение при публикации принята (ADR-0063). Тело доходит до max_payload,
-// и вторая копия стоила бы столько же памяти на публикацию, в том числе на
-// текстовом /pub/ портала. Тест страхует путь проверки от добавленной копии;
-// убрать и единственную — место для оптимизации.
+// json.Valid требует одну копию тела; дополнительная копия увеличила бы расход памяти (ADR-0063).
 func TestBodyCheckCopiesBodyAtMostOnce(t *testing.T) {
 	const size = 1 << 20
 	core := newCore(t, Options{})
@@ -150,10 +134,6 @@ func TestBodyCheckCopiesBodyAtMostOnce(t *testing.T) {
 		size>>10, (after.TotalAlloc-before.TotalAlloc)>>10)
 }
 
-// BenchmarkPrepareBody — цена проверки батча доверенного /pub/ из одного
-// сообщения, тело которого — строка JSON в 1 КиБ, 64 КиБ и 1 МиБ: проверка
-// тела (json.Valid) в нём главная часть. Цифры go1.26.10 против go1.27 — в
-// ADR-0063.
 func BenchmarkPrepareBody(b *testing.B) {
 	for _, bc := range []struct {
 		name string

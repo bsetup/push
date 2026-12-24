@@ -15,10 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Копия файла базы перед миграцией схемы (ADR-0072). У компонентов один шаг
-// схемы, потому что до тега 1.0.0 правки DDL идут в первый шаг (ADR-0034), и
-// миграции существующей схемы нет. Копию поэтому проверяет синтетическая схема
-// из двух шагов: таблица заметок и колонка, добавленная к ней вторым шагом.
+// У рабочих схем один шаг, поэтому миграция проверяется синтетической.
 
 const notesComponent = "notes"
 
@@ -29,8 +26,6 @@ var notesSteps = [][]string{
 
 var quiet = slog.New(slog.DiscardHandler)
 
-// notesAtFirstVersion заводит в файле path схему заметок первой версии с rows
-// строками — существующую базу, которую следующая версия программы мигрирует.
 func notesAtFirstVersion(t *testing.T, path string, rows int) *sql.DB {
 	t.Helper()
 	db, err := Open(t.Context(), path, Pool{})
@@ -45,7 +40,6 @@ func notesAtFirstVersion(t *testing.T, path string, rows int) *sql.DB {
 	return db
 }
 
-// copiesOf — копии базы path, лежащие рядом с ней.
 func copiesOf(t *testing.T, path string) []string {
 	t.Helper()
 	found, err := filepath.Glob(path + ".*.bak")
@@ -53,7 +47,6 @@ func copiesOf(t *testing.T, path string) []string {
 	return found
 }
 
-// schemaVersion — версия схемы заметок в базе.
 func schemaVersion(t *testing.T, db *sql.DB) int {
 	t.Helper()
 	v, err := readVersion(t.Context(), db, notesComponent)
@@ -61,9 +54,6 @@ func schemaVersion(t *testing.T, db *sql.DB) int {
 	return v
 }
 
-// Миграция существующей схемы оставляет рядом с файлом копию базы до неё:
-// копия открывается, несёт прежнюю версию схемы и все строки и проходит
-// проверку целостности.
 func TestMigrationOfExistingSchemaLeavesConsistentCopy(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.db")
 	db := notesAtFirstVersion(t, path, 3)
@@ -87,7 +77,6 @@ func TestMigrationOfExistingSchemaLeavesConsistentCopy(t *testing.T) {
 	assert.Equalf(t, "ok", integrity, "копия обязана быть согласованной базой")
 }
 
-// Новая база копии не получает: откатывать в ней нечего.
 func TestFreshDatabaseIsNotCopied(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.db")
 	db, err := Open(t.Context(), path, Pool{})
@@ -100,8 +89,6 @@ func TestFreshDatabaseIsNotCopied(t *testing.T) {
 	assert.Emptyf(t, copiesOf(t, path), "новой базе копия не нужна")
 }
 
-// Схема последней версии не мигрирует и копии не получает: обычный старт не
-// копит файлы рядом с базой.
 func TestCurrentSchemaIsNotCopied(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.db")
 	db := notesAtFirstVersion(t, path, 1)
@@ -112,8 +99,6 @@ func TestCurrentSchemaIsNotCopied(t *testing.T) {
 	assert.Emptyf(t, copiesOf(t, path), "схеме последней версии копия не нужна")
 }
 
-// Если копию некуда записать, миграция не выполняется: отказ называет причину,
-// а схема остаётся прежней версии, с которой работает и предыдущая программа.
 func TestFailedCopyRefusesMigration(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root пишет и в каталог без права записи")
@@ -133,8 +118,6 @@ func TestFailedCopyRefusesMigration(t *testing.T) {
 	assert.Equalf(t, 1, schemaVersion(t, db), "схема без копии обязана остаться прежней версии")
 }
 
-// Снятая копия — запись info с путём и размером; запись говорит и о том, что
-// копию удаляет администратор.
 func TestCopyIsLogged(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.db")
 	db := notesAtFirstVersion(t, path, 2)
@@ -164,8 +147,6 @@ func TestCopyIsLogged(t *testing.T) {
 		"запись обязана называть компонент и версии миграции: %s", &logged)
 }
 
-// У базы в памяти файла нет: миграция идёт без копии, и решение остаётся в
-// журнале, а рядом не появляется ничего.
 func TestInMemoryDatabaseIsNotCopied(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -187,8 +168,6 @@ func TestInMemoryDatabaseIsNotCopied(t *testing.T) {
 	assert.Emptyf(t, entries, "у базы в памяти копия не появляется и в рабочем каталоге")
 }
 
-// Занятое имя копии — чужая копия той же секунды — не переписывается и не
-// мешает миграции: копия получает следующее имя.
 func TestOccupiedCopyNameIsNotOverwritten(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.db")
 	db := notesAtFirstVersion(t, path, 1)
@@ -213,9 +192,6 @@ func TestOccupiedCopyNameIsNotOverwritten(t *testing.T) {
 	assert.Lenf(t, copiesOf(t, path), len(foreign)+1, "миграция обязана снять свою копию под свободным именем")
 }
 
-// Два старта на одной базе старой схемы одновременно — не поддерживается, но
-// и не ломается: копию снимает каждый, кто застал старую версию, шаги
-// применяет один, и оба старта проходят.
 func TestConcurrentMigrationsOfOlderSchemaBothSucceed(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.db")
 	first := notesAtFirstVersion(t, path, 1)

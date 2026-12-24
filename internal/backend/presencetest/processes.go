@@ -10,9 +10,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Запись процесса переживает круг «опубликовали — прочитали» целиком: её
-// читают восстановление шины (ADR-0044) и inspect -processes, и потерянное
-// здесь поле там уже не восстановить.
 func testProcessRoundTrip(t *testing.T, newPresence Factory) {
 	c := newClock()
 	p := newPresence(t, c.options())
@@ -33,9 +30,6 @@ func testProcessRoundTrip(t *testing.T, newPresence Factory) {
 		"время записи проставляет драйвер по своим часам: ожидалось %s, получено %s", base, got[0].At)
 }
 
-// Ключ записи — uid процесса: повторная публикация обновляет её, а не
-// добавляет второй строкой. Иначе перезапускающийся процесс размножал бы себя
-// в выдаче до истечения срока каждой копии.
 func testProcessReplacedByUID(t *testing.T, newPresence Factory) {
 	c := newClock()
 	p := newPresence(t, c.options())
@@ -58,8 +52,6 @@ func testProcessReplacedByUID(t *testing.T, newPresence Factory) {
 	assert.Equalf(t, other.Channels, byUID[other.UID].Channels, "чужая запись обязана остаться нетронутой")
 }
 
-// Процесс, переставший публиковаться, считается мёртвым и из выдачи исчезает —
-// на чтении, не дожидаясь перезапуска читающего (FR-40).
 func testProcessExpires(t *testing.T, newPresence Factory) {
 	c := newClock()
 	p := newPresence(t, c.options())
@@ -72,11 +64,6 @@ func testProcessExpires(t *testing.T, newPresence Factory) {
 	assert.Emptyf(t, processes(t, p), "через online_ttl + online_delta запись мёртвого процесса обязана исчезнуть")
 }
 
-// Снятая запись процесса исчезает из выдачи сразу, чужая остаётся: штатно
-// остановленный процесс иначе ещё online_ttl + online_delta числился бы живым
-// в реестре процессов остальных инстансов. Снять запись, которой нет, — не
-// отказ: процесс, которого реестр уже вычистил как мёртвого, останавливается
-// так же штатно.
 func testProcessRemoved(t *testing.T, newPresence Factory) {
 	c := newClock()
 	p := newPresence(t, c.options())
@@ -100,8 +87,6 @@ func processes(t *testing.T, p push.Presence) []push.ProcessStats {
 	return got
 }
 
-// processStats — запись процесса в том составе, в каком её собирает
-// internal/stats.
 func processStats(uid string, channels int) push.ProcessStats {
 	return push.ProcessStats{
 		UID:         uid,

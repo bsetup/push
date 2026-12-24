@@ -16,53 +16,24 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Перечитывание работающим процессом: по SIGHUP — конфигурации (применяются
-// арендаторы, FR-57, ADR-0070) и независимо от неё пар TLS слушателей (FR-63,
-// ADR-0077), по расписанию — таблицы арендаторов. Всё ведёт одна горутина
-// (reloader.run): Registry.Reload не идёт параллельно сам с собой, а чтение
-// таблицы видит тот список арендаторов конфигурации, который положило
-// последнее перечитывание.
-
-// Reload — как serve перечитывает конфигурацию по SIGHUP.
 type Reload struct {
-	// Load собирает конфигурацию заново с окружением getenv и его перечнем
-	// environ — снимком переменных BSPUSH_ процесса. Обязателен.
 	Load func(getenv func(string) (string, bool), environ []string) (config.Config, []string, error)
 
-	// Environ — окружение процесса при старте: из него берутся первый снимок
-	// переменных BSPUSH_ и NOTIFY_SOCKET — сокет уведомлений systemd
-	// (notify.go).
 	Environ []string
 
-	// RuntimeDir — каталог, где подкоманда reload оставляет свежее окружение
-	// (RUNTIME_DIRECTORY юнита). Пусто — передачи нет: SIGHUP перечитывает
-	// файлы с действующим снимком.
+	// Пустой RuntimeDir отключает передачу окружения от reload.
 	RuntimeDir string
 
-	// Hangups — сигналы перечитывания. serve подаёт канал, в который сам
-	// перехватил SIGHUP до разбора конфигурации; свой канал подают и тесты.
-	// nil — перехват ставит Run (catchHangups).
+	// nil Hangups означает, что Run устанавливает перехват сам.
 	Hangups <-chan os.Signal
 }
 
-// errNoConfigLoader — Run без загрузчика конфигурации: перечитывать нечем, и
-// это отказ при старте, а не паника на первом SIGHUP.
 var errNoConfigLoader = errors.New("перечитывание конфигурации: не передан загрузчик (Reload.Load)")
 
-// catchHangups ставит перехват SIGHUP, если его не поставил вызывающий, и
-// удаляет передачу окружения прошлого запуска. Перехват ставится первым делом:
-// действие сигнала по умолчанию — завершение без мягкой остановки (ADR-0070,
-// п. 9).
-// Буфер в один сигнал: SIGHUP, пришедший во время старта, ждёт, пока старт
-// закончится, а несколько подряд сливаются в одно перечитывание, которое и так
-// прочтёт всё свежее. Возвращённая функция переводит сигнал в игнорируемый, а
-// не возвращает ему действие по умолчанию: SIGHUP между возвратом Run и
-// выходом процесса иначе завершил бы процесс.
-//
-// SIGHUP, уже ждущий в буфере, значит, что передача в каталоге может быть
-// свежей: подкоманда reload оставляет её перед сигналом. Такую передачу не
-// удаляют, её заберёт перечитывание. Под systemd так не бывает: reload до
-// READY=1 юнита Type=notify systemd сливает с запуском, не запуская ExecReload.
+// Ранний перехват не даёт SIGHUP завершить процесс при старте (ADR-0070).
+// Буфер сохраняет сигнал до готовности; повторные сигналы сливаются.
+// После Run сигнал игнорируется до выхода процесса.
+// Ожидающий сигнал может сопровождать свежий файл передачи: его не удаляют.
 func catchHangups(r Reload, log *slog.Logger) (<-chan os.Signal, func()) {
 	hangups, release := r.Hangups, func() {}
 	if hangups == nil {
@@ -76,32 +47,23 @@ func catchHangups(r Reload, log *slog.Logger) (<-chan os.Signal, func()) {
 	return hangups, release
 }
 
-// reloader — состояние перечитывания. Им владеет одна горутина (run), поэтому
-// поля без блокировки.
+// Полями reloader владеет одна горутина run.
 type reloader struct {
-	// running — конфигурация, с которой процесс запущен: из свежей
-	// применяются только арендаторы, пересаженные на её настройки.
 	running config.Config
 	load    func(getenv func(string) (string, bool), environ []string) (config.Config, []string, error)
 	env     environment
 	dir     string
 
 	registry *tenant.Registry
-	// listed — источник арендаторов конфигурации, applied — его действующий
-	// список. listed = nil при tenants.source = "sql": арендаторов файла
-	// процесс тогда не берёт.
+	// listed равен nil при tenants.source = "sql".
 	listed  *tenant.ConfigSource
 	applied []config.Tenant
 
-	// certs — держатели пар TLS слушателей; SIGHUP перечитывает их при
-	// любом итоге арендаторов.
 	certs *listenerCerts
 
-	// interval — период перечитывания таблицы арендаторов и срок одной
-	// перезагрузки реестра; ноль — таблицы нет.
+	// Нулевой interval означает отсутствие таблицы арендаторов.
 	interval time.Duration
 
-	// notify узнаёт о перечитывании по SIGHUP; nil — уведомлять некого.
 	notify  *notifier
 	metrics *stats.Metrics
 	log     *slog.Logger
@@ -137,11 +99,6 @@ func newReloader(
 	return rl
 }
 
-// run — горутина перечитывания: SIGHUP и, когда арендаторы приходят из
-// таблицы, раз в tenants.reload_interval её перечитывание. stopping
-// закрывается с началом остановки: SIGHUP после этого лишь оставляет запись,
-// потому что уходящему процессу перечитывать незачем. Перехват при этом
-// остаётся (см. catchHangups).
 func (r *reloader) run(ctx context.Context, stopping <-chan struct{}, hangups <-chan os.Signal) {
 	var tick <-chan time.Time
 	if r.interval > 0 {
@@ -166,12 +123,7 @@ func (r *reloader) run(ctx context.Context, stopping <-chan struct{}, hangups <-
 	}
 }
 
-// reloadOnHangup — перечитывание по SIGHUP между RELOADING=1 и READY=1: пока
-// оно идёт, systemd видит юнит reloading. READY=1 уходит при любом итоге, в том
-// числе после паники, иначе юнит остался бы reloading до срока. Отказ
-// арендаторов или пары TLS оставляет строку Status без текста ошибки (NFR-22);
-// перечитывание без отказов её убирает. Перечитывание таблицы по расписанию
-// systemd не касается (ADR-0071, п. 5).
+// READY отправляется даже после паники, иначе юнит останется reloading.
 func (r *reloader) reloadOnHangup(ctx context.Context) {
 	r.notify.reloading()
 	var out hangupOutcome
@@ -180,12 +132,6 @@ func (r *reloader) reloadOnHangup(ctx context.Context) {
 	r.notify.ready(out.status())
 }
 
-// guarded исполняет одно перечитывание и переживает его панику (решение о
-// панике долгоживущей горутины — docs/go-skills.md, golang-error-handling):
-// загрузчик, упавший на правленом файле, или источник арендаторов не валят
-// работающий процесс. Паника — запись error со стеком и отказ в счётчике
-// count; источнику конфигурации возвращается действующий список, снимок
-// окружения остаётся прежним, и цикл идёт дальше.
 func (r *reloader) guarded(ctx context.Context, reload func(context.Context), count func()) {
 	defer func() {
 		p := recover()
@@ -202,11 +148,6 @@ func (r *reloader) guarded(ctx context.Context, reload func(context.Context), co
 	reload(ctx)
 }
 
-// poll перечитывает таблицу арендаторов: запись правят на работающем
-// процессе, и перезапуск ради нового портала был бы простоем. Отказ цикл не
-// прекращает и действующий снимок не трогает: база бывает недоступна временно,
-// а таблица опустошена по ошибке (пустой союз реестр отвергает, ADR-0067), и
-// обслуживать известных арендаторов процесс обязан и в это время.
 func (r *reloader) poll(ctx context.Context) {
 	if err := r.reloadRegistry(ctx); err != nil && ctx.Err() == nil {
 		r.metrics.DriverFailed(stats.DriverTenants, tenantsOpReload)
@@ -214,8 +155,6 @@ func (r *reloader) poll(ctx context.Context) {
 	}
 }
 
-// reloadRegistry перечитывает источники реестра; с таблицей — не дольше
-// одного периода её перечитывания (reloadWithin).
 func (r *reloader) reloadRegistry(ctx context.Context) error {
 	if r.interval > 0 {
 		return reloadWithin(ctx, r.registry, r.interval)
@@ -223,12 +162,7 @@ func (r *reloader) reloadRegistry(ctx context.Context) error {
 	return r.registry.Reload(ctx)
 }
 
-// reloadWithin перечитывает источники не дольше одного периода. Без общего
-// срока чтение таблицы, не получившее ответа (у MySQL — до ReadTimeout пула,
-// умолчание ioTimeout в sqldb, у PostgreSQL при обрыве сети срока нет), держало
-// бы цикл молча: ни записи, ни счётчика, а правки таблицы не доходили бы до
-// процесса. Перезагрузка, не уложившаяся до следующей по расписанию, ту всё
-// равно пропустила бы, и это отказ.
+// Общий срок не даёт зависшему чтению БД остановить цикл перечитывания.
 func reloadWithin(ctx context.Context, registry *tenant.Registry, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

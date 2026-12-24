@@ -13,9 +13,6 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Метка ставится по всем каналам соединения, а не только по первому: у
-// оригинала channelStats отвечает «никто не онлайн» для второго и последующих
-// каналов той же подписки (ADR-0009, FR-39).
 func testTouchEveryChannel(t *testing.T, newPresence Factory) {
 	p := newPresence(t, newClock().options())
 	subscription := []channel.Ref{
@@ -31,9 +28,6 @@ func testTouchEveryChannel(t *testing.T, newPresence Factory) {
 		"каждый канал подписки обязан быть онлайн, а не только первый в списке (ADR-0009)")
 }
 
-// Канал с публичным псевдонимом — это две части одной метки: и приватная, и
-// публичная обязаны стать видимыми, потому что спрашивать о канале клиент
-// может любой из них.
 func testTouchBothParts(t *testing.T, newPresence Factory) {
 	p := newPresence(t, newClock().options())
 
@@ -44,11 +38,6 @@ func testTouchBothParts(t *testing.T, newPresence Factory) {
 		"отметка канала с псевдонимом обязана помечать обе его части")
 }
 
-// Элементы подписки с общей частью дают одну метку, отмечаемую дважды одним
-// вызовом: P:U1/P:U2 (общий приватный), P:U/P (пара и её же приватная часть),
-// Pa:U/Pb:U (общий публичный). Ядро убирает только одинаковые элементы целиком,
-// и драйвер обязан отметить такой список, а не отказать: PostgreSQL отвергает
-// INSERT … ON CONFLICT DO UPDATE, затрагивающий одну строку дважды.
 func testTouchOverlappingElements(t *testing.T, newPresence Factory) {
 	const chanPub2 = "dd000000000000000000000000000004"
 	for _, tt := range []struct {
@@ -70,9 +59,6 @@ func testTouchOverlappingElements(t *testing.T, newPresence Factory) {
 	}
 }
 
-// Срок жизни метки — online_ttl + online_delta, а не online_ttl: метка
-// обновляется по pong с периодом до online_ttl (ADR-0079) и без запаса на
-// задержку продления истекала бы на границе периода (FR-33).
 func testMarkLifetime(t *testing.T, newPresence Factory) {
 	c := newClock()
 	p := newPresence(t, c.options())
@@ -89,8 +75,6 @@ func testMarkLifetime(t *testing.T, newPresence Factory) {
 		"через online_ttl + online_delta (%s) метка обязана протухнуть", onlineTTL+onlineDelta)
 }
 
-// Повторная отметка продлевает метку: на этом держится присутствие
-// долгоживущего соединения, обновляющего её каждым pong (FR-39).
 func testTouchRenews(t *testing.T, newPresence Factory) {
 	c := newClock()
 	p := newPresence(t, c.options())
@@ -105,8 +89,6 @@ func testTouchRenews(t *testing.T, newPresence Factory) {
 		"через %s после первой отметки метка жива только продлением", 2*onlineTTL)
 }
 
-// Ответ идёт по каждому запрошенному каналу и в порядке запроса: команда
-// channelStats возвращает статусы позиция в позицию (site/content/docs/compatibility/formats.md §7.2).
 func testOnlineKeepsOrder(t *testing.T, newPresence Factory) {
 	p := newPresence(t, newClock().options())
 
@@ -117,9 +99,6 @@ func testOnlineKeepsOrder(t *testing.T, newPresence Factory) {
 		"порядок ответа обязан совпадать с порядком запроса, а офлайн-канал — отвечать false")
 }
 
-// Метки изолированы по арендаторам: одинаковый идентификатор канала у двух
-// порталов — разные каналы (FR-43). Проверка симметрична: односторонняя
-// прошла бы и на драйвере, который просто теряет метки второго арендатора.
 func testTenantIsolation(t *testing.T, newPresence Factory) {
 	p := newPresence(t, newClock().options())
 	refA, refB := privateRef(t, chanA), privateRef(t, chanB)
@@ -133,7 +112,6 @@ func testTenantIsolation(t *testing.T, newPresence Factory) {
 		"арендатор %q обязан видеть свою метку и не видеть метку арендатора %q", tenantB, tenantA)
 }
 
-// Пустой запрос — не ошибка: список каналов проверяет ядро, а не драйвер.
 func testOnlineWithoutChannels(t *testing.T, newPresence Factory) {
 	p := newPresence(t, newClock().options())
 
@@ -143,12 +121,6 @@ func testOnlineWithoutChannels(t *testing.T, newPresence Factory) {
 	assert.Emptyf(t, got, "на пустой запрос отвечают пустым списком, а не догадкой")
 }
 
-// Список каналов наибольшей допустимой длины (config.MaxChannelsPerListCeiling,
-// потолок limits.max_channels_per_request), каждый канал с обеими частями,
-// отмечается и читается одним вызовом. Ядро отдаёт драйверу CHANNEL_ID
-// подписки целиком, а SQL-драйвер строит из него один запрос с плейсхолдером
-// на каждое значение метки: у SQLite их не больше 32 766, у MySQL и
-// PostgreSQL — 65 535 (ADR-0037).
 func testListAtCeiling(t *testing.T, newPresence Factory) {
 	p := newPresence(t, newClock().options())
 	refs := make([]channel.Ref, config.MaxChannelsPerListCeiling)

@@ -15,8 +15,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// streamBus — шина, поток которой подаёт тест, а отправленное на неё
-// копится: так выглядит кластер без живого драйвера шины.
 type streamBus struct {
 	mu     sync.Mutex
 	sent   []push.Envelope
@@ -40,12 +38,6 @@ func (b *streamBus) envelopes() []push.Envelope {
 	return append([]push.Envelope(nil), b.sent...)
 }
 
-// Сосед публикует m1 за разрыв подписки на шину, а здешняя публикация L
-// получает mid позже и уже ушла клиенту: опрос паркуется с курсором L.
-// Драйвер, доказавший непрерывность, ставит отметку Resumed с конвертом m1, и
-// опрос отвечает m1 живьём с Last-Message-Id = m1: курсор клиента
-// откатывается к пропущенному. Следующий опрос с курсором m1 получает L
-// повтором — повтор принят, как опоздавший конверт кластера (ADR-0080).
 func TestLongPollGetsMissedPeerMessageAfterBusResumed(t *testing.T) {
 	bus := newStreamBus()
 	var store push.Store
@@ -93,7 +85,6 @@ func TestLongPollGetsMissedPeerMessageAfterBusResumed(t *testing.T) {
 	assert.Equalf(t, []string{`"L"`}, bodies(frames(t, again)), "L приходит повтором: клиент отбрасывает его сам")
 }
 
-// consume запускает приём с шины ядра на время теста.
 func consume(t *testing.T, core *push.Core) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())

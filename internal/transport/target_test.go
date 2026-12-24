@@ -15,9 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// nonCanonicalTargets — пути, которые nginx нормализует перед выбором location,
-// а роутер видел бы сырыми. Первые четыре — обходы границы доверия: запрос на
-// открытый наружу /bitrix/rest/ доходил бы до доверенного /bitrix/pub/.
+// Первые четыре пути проверяют границу доверия между /rest/ и /pub/.
 var nonCanonicalTargets = []string{
 	"/bitrix/pub/../rest/",
 	"/bitrix/pub/%2e%2e/rest/",
@@ -30,11 +28,6 @@ var nonCanonicalTargets = []string{
 	`/bitrix/pub/..\rest/`,
 }
 
-// Неканонический request-target отвергается до сопоставления маршрута
-// (ADR-0033): 400 с тем же Content-Type и CORS, что у 404, и с пустым телом.
-// Это транспортный отказ, прикладного кода у него нет. Доверенный обработчик
-// до такого запроса не доходит: публикация в приватный канал без подписи,
-// которую принял бы /bitrix/pub/, не появляется в истории канала.
 func TestNonCanonicalTargetIsRejectedBeforeRouting(t *testing.T) {
 	for _, path := range nonCanonicalTargets {
 		t.Run(path, func(t *testing.T) {
@@ -55,9 +48,6 @@ func TestNonCanonicalTargetIsRejectedBeforeRouting(t *testing.T) {
 	}
 }
 
-// Проверяется только путь, часть до первого «?». В query законно бывают и
-// «%2F», и «%3A» от encodeURIComponent клиента pull.js, а PHP пишет «/» в
-// CHANNEL_ID как есть; ни то ни другое не отказ.
 func TestQueryIsNotCheckedForCanonicalForm(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -69,9 +59,6 @@ func TestQueryIsNotCheckedForCanonicalForm(t *testing.T) {
 	assert.Equalf(t, http.StatusOK, status(t, h.do(php)), "URL публикации PHP принимается")
 }
 
-// CORS-preflight тоже отвечает отказом, а не разрешением: preflight на путь,
-// который роутер не обслужит, разрешать нечего. Ответ несёт CORS-заголовок —
-// иначе браузер увидел бы немую сетевую ошибку вместо статуса.
 func TestPreflightOnNonCanonicalTargetIsRejected(t *testing.T) {
 	h := newFullHarness(t)
 	r := get(t, "/bitrix/sub/../sub/")
@@ -84,10 +71,6 @@ func TestPreflightOnNonCanonicalTargetIsRejected(t *testing.T) {
 	assert.Emptyf(t, resp.Header.Get("Access-Control-Allow-Methods"), "разрешения preflight на отказе нет")
 }
 
-// Request-target не в форме пути (absolute-form, authority-form) тоже отказ:
-// префикс маршрута с такой формой не совпадёт никогда, а прокси прочтёт её как
-// путь. «OPTIONS *» — единственная законная форма без пути, и она идёт
-// дальше: маршрута у неё нет, ответ — обычный 404.
 func TestTargetOutsideOriginFormIsRejected(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -102,8 +85,6 @@ func TestTargetOutsideOriginFormIsRejected(t *testing.T) {
 	assert.Equalf(t, http.StatusBadRequest, status(t, h.do(getStar)), "«*» законен только у OPTIONS")
 }
 
-// Отказ виден эксплуатанту: запись в журнале с request_id, причиной и путём и
-// счётчик метрики (NFR-13); сканер, перебирающий обходы, заметен на графике.
 func TestNonCanonicalTargetIsLoggedAndCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))
@@ -119,11 +100,7 @@ func TestNonCanonicalTargetIsLoggedAndCounted(t *testing.T) {
 	assert.Equalf(t, 1, spy.targets(), "отказ обязан считаться метрикой")
 }
 
-// WebSocket-апгрейд на неканонический путь получает сырой 400, тот же ответ,
-// которым библиотека ws оригинала отвечает на апгрейд мимо пути WebSocket
-// (abortHandshake): «Bad Request» в text/html и закрытие соединения, без
-// CORS-заголовка и без кода 40xx. Проверяется на живом слушателе: закрытие
-// соединения рекордер не видит.
+// Рекордер не наблюдает закрытие соединения; нужен живой слушатель.
 func TestUpgradeOnNonCanonicalTargetGetsRawBadRequest(t *testing.T) {
 	h := newFullHarness(t)
 	srv := httptest.NewServer(h.handler)
@@ -152,8 +129,6 @@ func TestUpgradeOnNonCanonicalTargetGetsRawBadRequest(t *testing.T) {
 	assert.ErrorIsf(t, err, io.EOF, "соединение закрыто сервером")
 }
 
-// Сканер перебирает обходы потоком (logrepeat): журнал получает одну запись
-// на окно, метрика считает каждый отказ.
 func TestNonCanonicalTargetRefusalsAreThinnedInLogButEachIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))
@@ -169,12 +144,7 @@ func TestNonCanonicalTargetRefusalsAreThinnedInLogButEachIsCounted(t *testing.T)
 	assert.Equalf(t, requests, spy.targets(), "метрика обязана считать каждый отказ")
 }
 
-// Request-target в absolute-form или authority-form несёт в userinfo
-// Basic-секрет: «http://portal-a:<секрет>@127.0.0.1:890/…» шлёт клиент,
-// который ходит к серверу как к прокси. Такой запрос отвергается до маршрута, и
-// отказ записывается, но путь в записи без userinfo: секрет не попадает в
-// журнал ни в записи неканонического пути, ни в записи разборщика (NFR-22).
-// Проверяется на живом слушателе: request-target разбирает сам net/http.
+// request-target разбирает net/http, поэтому проверка использует живой слушатель.
 func TestRefusalRecordsOmitUserinfoOfTarget(t *testing.T) {
 	const (
 		targetRefused = "неканонический путь запроса отклонён"
@@ -193,8 +163,6 @@ func TestRefusalRecordsOmitUserinfoOfTarget(t *testing.T) {
 		{"CONNECT", "CONNECT " + userinfo + "127.0.0.1:890", parserRefused, "127.0.0.1:890", ""},
 		{"authority-form без пути", "POST " + userinfo + "127.0.0.1:890",
 			targetRefused, "127.0.0.1:890", "HTTP/1.1 400 "},
-		// «@» после авторитета — часть пути, не конец userinfo: путь и хост
-		// остаются в записи.
 		{"@ в пути", "POST http://127.0.0.1:890/p@x", targetRefused, "http://127.0.0.1:890/p@x", "HTTP/1.1 400 "},
 		{"userinfo и @ в пути", "POST http://" + userinfo + "127.0.0.1:890/p@x",
 			targetRefused, "http://127.0.0.1:890/p@x", "HTTP/1.1 400 "},

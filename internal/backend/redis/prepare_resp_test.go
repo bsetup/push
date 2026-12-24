@@ -20,12 +20,7 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// respServer — поддельный сервер RESP2 на loopback для живого клиента
-// go-redis: рукопожатие HELLO 3 он отвергает, и клиент остаётся на RESP2;
-// HELLO без аргументов (проверка политики, policy.go) называет режим
-// standalone, CONFIG GET — политику noeviction, PING — PONG, прочее —
-// отказ «unknown command». На команде drop сервер рвёт связь, не ответив;
-// own, если задан, отвечает на команду первым (второе значение — ответил ли).
+// HELLO 3 отвергается, чтобы клиент работал по RESP2.
 type respServer struct {
 	ln   net.Listener
 	drop func(args []string) bool
@@ -37,7 +32,6 @@ func newRESPServer(t *testing.T, drop func(args []string) bool) string {
 	return startRESPServer(t, &respServer{drop: drop})
 }
 
-// startRESPServer запускает сервер s на loopback и отдаёт его адрес.
 func startRESPServer(t *testing.T, s *respServer) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -79,7 +73,6 @@ func (s *respServer) handle(cn net.Conn) {
 	}
 }
 
-// reply — ответ сервера на команду, кроме той, на которой он рвёт связь.
 func reply(args []string) string {
 	switch name := strings.ToLower(args[0]); {
 	case name == "hello" && len(args) == 1:
@@ -93,7 +86,6 @@ func reply(args []string) string {
 	}
 }
 
-// readCommand читает команду RESP — массив строк.
 func readCommand(r *bufio.Reader) ([]string, error) {
 	line, err := r.ReadString('\n')
 	if err != nil {
@@ -117,12 +109,6 @@ func readCommand(r *bufio.Reader) ([]string, error) {
 	return args, nil
 }
 
-// Обрыв связи на подготовке нового соединения — HELLO или CONFIG GET
-// проверки политики — у живого клиента go-redis определённый отказ партии:
-// скрипт ещё не уходил, и ядро вправе повторить сообщения по одному
-// (ADR-0059, ADR-0081). go-redis снимает с отказа OnConnect одну обёртку и
-// повторяет попытку (max_retries=3) — отказ всё равно узнаётся. Обрыв после
-// отправки EVALSHA — неизвестный исход: скрипт мог отработать.
 func TestBreakWhilePreparingConnectionOnLiveClient(t *testing.T) {
 	for name, c := range map[string]struct {
 		drop      func(args []string) bool
@@ -159,10 +145,6 @@ func TestBreakWhilePreparingConnectionOnLiveClient(t *testing.T) {
 	}
 }
 
-// Обёртка отказа подготовки соединения (prepareError) не прячет причину от
-// errors.As: ожидание записи потока шины узнаёт сквозь неё срок сокета
-// (waitFailure), и срок на подготовке соединения — то же «сервер не
-// ответил», что и срок без обёртки.
 func TestPrepareErrorExposesCauseToAs(t *testing.T) {
 	expired := &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}
 	err := error(prepareError{expired})

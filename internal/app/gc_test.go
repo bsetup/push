@@ -20,8 +20,6 @@ import (
 	"bsetup-push/internal/stats"
 )
 
-// Цикл collectGarbage вызывает CollectGarbage периодически и живёт, пока жив
-// контекст (ADR-0008).
 func TestCollectGarbageLoopRunsUntilContextDone(t *testing.T) {
 	st := &countingStore{}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -42,8 +40,6 @@ func TestCollectGarbageLoopRunsUntilContextDone(t *testing.T) {
 	}
 }
 
-// Отказ сборщика не останавливает цикл и не остаётся молчаливым (NFR-13):
-// хранилище может быть временно недоступно, а обход обязан возобновиться.
 func TestCollectGarbageLoopSurvivesDriverFailure(t *testing.T) {
 	st := &countingStore{err: errors.New("хранилище недоступно")}
 	out := &syncBuffer{}
@@ -59,8 +55,6 @@ func TestCollectGarbageLoopSurvivesDriverFailure(t *testing.T) {
 		"отказ сборщика обязан попадать в лог, лог: %q", out.String())
 }
 
-// Отказ сборщика мусора считает счётчик отказов драйвера: по нему видно, что
-// хранилище недоступно уже несколько обходов подряд (NFR-13, NFR-16).
 func TestCollectGarbageFailureIsCounted(t *testing.T) {
 	st := &countingStore{err: errors.New("хранилище недоступно")}
 	m := stats.NewMetrics()
@@ -74,8 +68,6 @@ func TestCollectGarbageFailureIsCounted(t *testing.T) {
 	}, 2*time.Second, time.Millisecond, "отказ сборщика мусора обязан попадать в счётчик отказов драйвера")
 }
 
-// countingStore — хранилище, от которого циклу нужен только CollectGarbage.
-// Остальные методы порта нужны, чтобы тип удовлетворял интерфейсу store.
 type countingStore struct {
 	mu    sync.Mutex
 	count int

@@ -12,16 +12,10 @@ import (
 
 const unitName = "bsetup-pushd.service"
 
-// maskedState — файл, который deb-systemd-helper mask оставляет на postrm
-// remove: по нему postinst узнаёт повторную установку.
 const maskedState = "/var/lib/systemd/deb-systemd-helper-masked/" + unitName
 
-// startPending — метка незавершённого старта: postinst ставит её до попытки
-// запуска и снимает после успеха; по ней повтор настройки запускает сервис.
 const startPending = stateDir + "/.postinst-start-pending"
 
-// systemdCalls — вызовы systemctl, deb-systemd-helper, deb-systemd-invoke и
-// systemd-run по порядку.
 func (r maintainerRun) systemdCalls() []string {
 	var got []string
 	for _, line := range strings.Split(r.log, "\n") {
@@ -34,12 +28,6 @@ func (r maintainerRun) systemdCalls() []string {
 	return got
 }
 
-// Первая установка включает и запускает сервис по правилам
-// dh_installsystemd (ADR-0073): маска снимается, was-enabled без файла
-// состояния отвечает «включён», и юнит включается; запуск — start через
-// deb-systemd-invoke, который уважает policy-rc.d. Без живого systemd (образ,
-// chroot) ссылки и состояние всё равно заводятся, и сервис поднимется на первой
-// загрузке; systemctl и deb-systemd-invoke не зовутся.
 func TestPostinstEnablesAndStartsOnFirstInstall(t *testing.T) {
 	enable := []string{
 		"deb-systemd-helper unmask " + unitName,
@@ -81,18 +69,10 @@ func TestPostinstEnablesAndStartsOnFirstInstall(t *testing.T) {
 			assert.Containsf(t, r.out, want, "сервис не работает — postinst говорит почему и как его запустить:\n%s",
 				r.out)
 		}
-		// deb-systemd-invoke отвечает на запрет 0: запуск вручную вывод уже
-		// назвал, и повтор настройки поднимать сервис не должен.
 		assert.NoDirExistsf(t, m.path(startPending), "запрет policy-rc.d метку незавершённого старта снимает")
 	})
 }
 
-// Апгрейд включает сервис, только если тот был включён: отключённый
-// администратором остаётся отключённым (was-enabled → update-state), а
-// перезапуск — try-restart: остановленный сервис апгрейд не поднимает.
-// Включённый — включается заново: так deb-systemd-helper заводит ссылки
-// изменившегося [Install]. Работающий сервис перед перезапуском проверяет
-// конфигурацию новым бинарём (ADR-0074, deb_postinst_upgrade_test.go).
 func TestPostinstRespectsAdminDisableOnUpgrade(t *testing.T) {
 	for name, c := range map[string]struct {
 		wasEnabledExit string
@@ -121,11 +101,6 @@ func TestPostinstRespectsAdminDisableOnUpgrade(t *testing.T) {
 	}
 }
 
-// Отказ старта при первой установке проваливает postinst (ADR-0073): пакет,
-// «установленный» с неработающим сервисом, молча оставил бы портал без
-// push-сервера. Сообщение называет журнал, частую причину (порты оригинала),
-// способ завершить установку и файл созданного ключа: повторная настройка
-// ключ уже не создаёт и о нём не скажет.
 func TestPostinstFailsVisiblyWhenFirstStartFails(t *testing.T) {
 	m := newMaintainer(t).live().with("SHIM_START_EXIT=1").file(installedConfig, readSource(t, conffileSource))
 
@@ -143,13 +118,6 @@ func TestPostinstFailsVisiblyWhenFirstStartFails(t *testing.T) {
 	assert.NoFileExistsf(t, m.path(maskedState), "юнит не маскирован — systemctl start администратора работает")
 }
 
-// Повторная установка после dpkg -r — установка с нуля, хотя dpkg передаёт ей
-// предыдущую версию, как апгрейду. Снятие пакета остановило сервис, и
-// try-restart апгрейда его не поднял бы: юнит включён, не работает, а
-// установка молчит. По маске, которую оставил postrm remove, postinst
-// запускает сервис, как при первой установке, с теми же сообщениями и тем же
-// отказом. Портал, переживший удаление, остаётся как есть; новый создаётся,
-// только если порталов не осталось.
 func TestPostinstStartsTheServiceOnReinstallAfterRemove(t *testing.T) {
 	const own = "[[tenant]]\nid = \"default\"\nkey = \"ключ-портала-который-вписал-администратор\"\n"
 	reinstall := func(m *maintainer) maintainerRun { return m.upgrade() }
@@ -177,10 +145,6 @@ func TestPostinstStartsTheServiceOnReinstallAfterRemove(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equalf(t, own, string(body), "портал администратора не тронут")
 	})
-	// Отключённый администратором юнит повторная установка не включает
-	// (was-enabled → update-state), и deb-systemd-invoke start его не
-	// запускает, отвечая 0. Вывод называет эту причину, а не systemd или
-	// policy-rc.d.
 	t.Run("юнит отключён администратором", func(t *testing.T) {
 		m := newMaintainer(t).live().with("SHIM_WAS_ENABLED_EXIT=1", "SHIM_ACTIVE_EXIT=3").
 			file(installedConfig, readSource(t, conffileSource)).file(defaultTenantPath, own).file(maskedState, "")
@@ -201,12 +165,6 @@ func TestPostinstStartsTheServiceOnReinstallAfterRemove(t *testing.T) {
 		assert.Regexpf(t, hexKey, generatedKey(t, m), "без порталов повторная установка создаёт default, как первая")
 		assert.Containsf(t, r.out, defaultTenantPath, "и называет файл ключа:\n%s", r.out)
 	})
-	// Сообщение об отказе велит завершить настройку командой
-	// dpkg --configure -a, а dpkg передаёт ей ту же предыдущую версию. Маску
-	// уже снял unmask, и без метки незавершённого старта повтор был бы
-	// апгрейдом с try-restart: сервис не поднялся бы, а настройка прошла бы
-	// молча. Метка остаётся, юнит не маскирован: администратор, освободивший
-	// порт, может запустить сервис и сам.
 	t.Run("сервис не стартует, затем dpkg --configure -a", func(t *testing.T) {
 		m := newMaintainer(t).live().with("SHIM_START_EXIT=1").file(installedConfig, readSource(t, conffileSource)).
 			file(defaultTenantPath, own).file(maskedState, "")

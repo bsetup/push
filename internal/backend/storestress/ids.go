@@ -20,23 +20,12 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Выдача mid партиями несколькими «процессами» на одной базе: порядок,
-// непрерывность счётчика и видимость партий (ADR-0002, ADR-0040).
-
-// VisibleAcrossPools — контрактная проверка видимости партий (storetest),
-// где пишут независимые экземпляры драйвера на одной базе, а читает третий:
-// строку счётчика, скрипт Redis или транзакцию соседнего процесса видимость
-// обязана держать так же, как мьютекс одного процесса.
 func VisibleAcrossPools(t *testing.T, writers []Store, reader Store, tenant string) {
 	t.Helper()
 	storetest.VisibleAsWhole(t, writers, reader, tenant)
 }
 
-// PastFreshSecond публикует в канал, пока секунда mid не уйдёт дальше той, с
-// которой заведён счётчик, и отдаёт последний выданный mid. Свежий счётчик
-// заводится на секунду вперёд (FR-32, см. push.Store.Commit): mid «из
-// будущего» в его первую секунду — правило, а не округление часов. Защита от
-// очистки в ту же секунду действует с этого момента (ADR-0040).
+// Свежий счётчик начинает с будущей секунды (FR-32).
 func PastFreshSecond(t *testing.T, st Store, tenant string, ref channel.Ref) protocol.MessageID {
 	t.Helper()
 	first, err := Publish(t.Context(), st, tenant, "заводит счётчик", 3600, ref)
@@ -53,7 +42,6 @@ func PastFreshSecond(t *testing.T, st Store, tenant string, ref channel.Ref) pro
 	return last
 }
 
-// issued — один выданный mid и кто его получил.
 type issued struct {
 	id     protocol.MessageID
 	store  int
@@ -61,11 +49,6 @@ type issued struct {
 	seq    int
 }
 
-// ConcurrentCommit фиксирует партии из нескольких независимых экземпляров
-// драйвера — «процессов» на одной базе — и проверяет FR-27 и FR-32 на живой
-// СУБД: ни повторов, ни дыр счётчика, порядок счётчика совпадает с порядком
-// mid, а у каждого исполнителя mid строго растёт. Партии — от одного до
-// четырёх сообщений: mid каждой обязаны идти подряд.
 func ConcurrentCommit(t *testing.T, stores []Store, tenant string, workers, per int) {
 	t.Helper()
 	var (

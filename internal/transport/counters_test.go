@@ -9,8 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// countersSpy — счётчики процесса глазами транспорта: проверяется, кого и
-// когда транспорт считает. Устройство счётчика проверяется в internal/stats.
 type countersSpy struct {
 	mu         sync.Mutex
 	websockets int
@@ -38,14 +36,11 @@ func withCounters(spy *countersSpy) func(*tuning) {
 	return func(o *tuning) { o.Counters = spy }
 }
 
-// Опрос считается живым соединением всё время, пока запрос припаркован: у
-// оригинала счётчик ведёт регистрация в реестре (adapter.js:29,101).
 func TestPollingIsCountedWhileRequestIsParked(t *testing.T) {
 	spy := &countersSpy{}
 	h := newFullHarness(t, withCounters(spy))
 
-	// В горутине опроса — assert, а не require: FailNow вне горутины теста
-	// не останавливает тест.
+	// require нельзя вызывать из горутины опроса: FailNow не останавливает тест.
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -64,8 +59,6 @@ func TestPollingIsCountedWhileRequestIsParked(t *testing.T) {
 	assert.Equalf(t, 0, ws, "опрос не WebSocket-соединение")
 }
 
-// WebSocket считается живым соединением всё время сессии и снимается с учёта
-// при её конце.
 func TestWebSocketIsCountedWhileSessionIsAlive(t *testing.T) {
 	spy := &countersSpy{}
 	h := newWSHarness(t, withCounters(spy))

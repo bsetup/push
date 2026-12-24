@@ -9,11 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Арендаторы только явные (ADR-0067): конфигурация без [[tenant]] при
-// tenants.source = "config" отвергается при старте, и отказ говорит, как
-// арендатора объявить. Переменные арендатора без [[tenant]] в файле его не
-// заводят (ADR-0066). Без [[tenant]] при source ∈ {sql, both} арендаторов даёт
-// таблица, и её пустоту отвергает реестр при старте, а не разбор.
 func TestNoTenantsRefusesToStart(t *testing.T) {
 	for name, getenv := range map[string]func(string) (string, bool){
 		"без окружения":                    noEnv,
@@ -42,11 +37,6 @@ func TestNoTenantsRefusesToStart(t *testing.T) {
 	}
 }
 
-// Общего ключа подписи нет: ключ у каждого арендатора свой (ADR-0067).
-// security.key в файле — неизвестный ключ, и строгий разбор его отвергает.
-// Переменная BSPUSH_SECURITY_KEY не соответствует ни одному ключу и не
-// действует: эксплуатант узнаёт об этом из предупреждения, в том числе рядом
-// с отказом.
 func TestSecurityKeyIsUnknownKey(t *testing.T) {
 	_, _, err := Parse([]byte(oneTenant+"[security]\nkey = \"k\"\n[store]\ndsn = \"/tmp/s.db\"\n"), noEnv)
 

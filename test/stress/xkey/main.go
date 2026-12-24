@@ -1,21 +1,6 @@
 //go:build harness
 
-// Command xkey — стресс доставки батчем PHP-формы: издатель кладёт в один
-// RequestBatch K сообщений в канал A и следом одно в канал B (события хита в
-// личный и общий канал пользователя), а клиенты long-polling по правилу
-// pull.js и подписчики WebSocket подписаны на A/B. Итог по каждому клиенту —
-// потери, повторы и инверсии mid; ненулевой — код выхода 1.
-//
-// Харнесс держит регрессию: подписка обязана дождаться конца партии (см. settle
-// в internal/push, ADR-0040). sqlite и sqldb читают ключи подписки отдельными
-// запросами, и без ожидания подписка теряла бы сообщения поодиночке, а на
-// батчах целыми батчами. Харнесс test/stress/lp этого не ловит: он публикует по
-// одному сообщению в запросе. С -pubbase издатели идут на другой инстанс: так
-// меряется кластер (подписчики на одном инстансе, публикации на другом, шина
-// между ними). Собирается с тегом harness (make build/harness):
-//
-//	go run -tags harness ./test/stress/xkey -base http://127.0.0.1:8080 \
-//	    -lp 8 -ws 2 -pubs 8 -batches 400 -k 1 -gap 1ms
+// Command xkey проверяет подписку во время многоключевой партии (ADR-0040).
 package main
 
 import (
@@ -80,9 +65,6 @@ func main() {
 	}
 }
 
-// run — один прогон: подписчики встают, опорное сообщение даёт курсор
-// клиентам long-polling, издатели шлют батчи, клиенты опрашивают до
-// полуторасекундной тишины после конца публикаций.
 func run(c config) bool {
 	a := fmt.Sprintf("%032x", rand.Uint64()) //nolint:gosec // G404: случайный канал прогона, не секрет
 	b := fmt.Sprintf("%032x", rand.Uint64()) //nolint:gosec // G404: случайный канал прогона, не секрет
@@ -152,7 +134,6 @@ func run(c config) bool {
 	return ok
 }
 
-// batchOf — батч издателя pi номер i: K сообщений в A, затем одно в B.
 func batchOf(c config, pi, i int, aid, bid []byte) []byte {
 	msgs := make([]*pb.IncomingMessage, 0, c.k+1)
 	for j := range c.k {
@@ -177,7 +158,6 @@ func batchOf(c config, pi, i int, aid, bid []byte) []byte {
 	return raw
 }
 
-// wanted — тела всех опубликованных сообщений.
 func wanted(c config) []string {
 	var want []string
 	for pi := range c.pubs {
@@ -191,8 +171,7 @@ func wanted(c config) []string {
 	return want
 }
 
-// seed — опорное сообщение: клиенты long-polling подписаны без курсора и
-// получают его живьём, его mid и становится их курсором.
+// seed даёт long-polling клиентам начальный курсор.
 func seed(pub *publisher, ch string, pollers []*poller) {
 	var wg sync.WaitGroup
 	for _, p := range pollers {
@@ -209,7 +188,6 @@ func seed(pub *publisher, ch string, pollers []*poller) {
 	}
 }
 
-// publisher — издатели PHP: POST /pub/ на доверенном маршруте.
 type publisher struct {
 	base   string
 	client *http.Client
@@ -253,12 +231,7 @@ func sign(key, ch string) string {
 	return ch + "." + hex.EncodeToString(mac.Sum(nil))
 }
 
-// report печатает итог по каждому клиенту и говорит, чист ли прогон.
-//
-// Плохой прогон — потеря класса «гонка», инверсия или повтор у кого угодно и
-// любая потеря у подписчика WebSocket. Потери long-polling на пределе докачки
-// (Store.Since, FR-30: 100 событий канала и 200 всего на ответ) — свойство
-// протокола, а не дефект: печатаются отдельно и код выхода не портят.
+// Потери long-polling на пределе докачки FR-30 не считаются ошибкой прогона.
 func report(c config, want []string, pollers []*poller, wss []*wsClient) bool {
 	mids := knownMids(pollers, wss)
 	bad, races, limits := 0, 0, 0

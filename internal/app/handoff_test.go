@@ -14,17 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Передача окружения — файл в каталоге, куда пишет и подкоманда reload, и
-// любой, у кого есть права пользователя сервиса. Всё, что не снимок, —
-// отказ: значение в текст отказа не попадает (в значениях ключи, NFR-22), а
-// файл, который не обычный, не задерживает единственную горутину
-// перечитывания.
 func TestTakeHandoffRefusesWhatIsNotASnapshot(t *testing.T) {
-	// mark — знак значения: разборщик JSON цитирует знак, на котором
-	// споткнулся, и отказ передачи его повторять не должен.
+	// JSON-ошибка может цитировать знак значения; его тоже нельзя выдавать.
 	const secret, mark = "секретный-ключ-портала", "Z"
-	// Причина отказа — своя у каждого случая: без проверки предела размера
-	// усечённый снимок тоже отвергался бы, но уже как неразобранный JSON.
+	// Проверка ошибки размера отличает её от отказа на усечённом JSON.
 	cases := map[string]struct {
 		prepare func(t *testing.T, path string)
 		reason  string
@@ -72,7 +65,7 @@ func TestTakeHandoffRefusesWhatIsNotASnapshot(t *testing.T) {
 			require.Errorf(t, got.err, "%s: передача обязана отвергаться", name)
 			assert.Truef(t, got.found, "%s: передача найдена", name)
 			assert.NotContainsf(t, got.err.Error(), secret, "%s: значение в отказ не попадает: %v", name, got.err)
-			// Путь каталога может нести тот же знак — сверяется текст после него.
+			// Путь может содержать тот же знак, поэтому проверяется суффикс ошибки.
 			reason := strings.TrimPrefix(got.err.Error(), "передача окружения "+path)
 			assert.NotContainsf(t, reason, mark, "%s: и знак значения тоже: %v", name, got.err)
 			assert.Containsf(t, reason, c.reason, "%s: отказ называет причину: %v", name, got.err)
@@ -83,7 +76,6 @@ func TestTakeHandoffRefusesWhatIsNotASnapshot(t *testing.T) {
 	}
 }
 
-// write — подготовка случая: файл передачи с содержимым body.
 func write(body string) func(t *testing.T, path string) {
 	return func(t *testing.T, path string) {
 		t.Helper()
@@ -91,14 +83,9 @@ func write(body string) func(t *testing.T, path string) {
 	}
 }
 
-// Сигнал не дошёл, и снимок удаляется: иначе его подхватил бы следующий
-// SIGHUP, посланный не подкомандой reload. Удаление, которое не вышло, не
-// глотается — отказ называет и сигнал, и оставшийся файл: удалить его
-// оператору придётся самому. Файл, которого уже нет, отказом не считается.
 func TestHandOffReportsHandoffLeftAfterFailedSignal(t *testing.T) {
 	errSignal := errors.New("процесса нет")
 	cases := map[string]struct {
-		// replace — что делает с файлом передачи «сигнал» до отказа.
 		replace func(t *testing.T, path string)
 		left    bool
 	}{
@@ -106,8 +93,7 @@ func TestHandOffReportsHandoffLeftAfterFailedSignal(t *testing.T) {
 		"файла уже нет": {replace: func(t *testing.T, path string) {
 			require.NoErrorf(t, os.Remove(path), "файл передачи убран")
 		}},
-		// Непустой каталог на месте файла не удаляется и от root: так
-		// отказ удаления воспроизводится без прав.
+		// Непустой каталог не удаляется как файл даже при запуске от root.
 		"удалить не вышло": {replace: func(t *testing.T, path string) {
 			require.NoErrorf(t, os.Remove(path), "файл передачи убран")
 			require.NoErrorf(t, os.MkdirAll(filepath.Join(path, "inside"), 0o700), "непустой каталог на месте файла")

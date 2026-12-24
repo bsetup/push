@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeArchive — архив OCI в форме, которую пишет buildx: index.json со ссылкой
-// на индекс платформ, по манифесту, конфигурации и слою на каждую.
 type fakeArchive struct {
 	blobs map[string][]byte
 }
@@ -116,10 +114,6 @@ func TestInspectReportsLabelsAndBinaryOfEveryPlatform(t *testing.T) {
 	}
 }
 
-// Макет одной платформы: index.json ссылается единственным манифестом на
-// запрошенную платформу, блобы архива лежат рядом, oci-layout сохранён. Макет
-// нужен trivy: он не выбирает платформу из макета OCI (--platform на --input
-// не действует).
 func TestLayoutLeavesOnlyTheRequestedPlatform(t *testing.T) {
 	archive := buildArchive(t, map[string]string{"amd64": "a", "arm64": "b"})
 	out := filepath.Join(t.TempDir(), "layout")

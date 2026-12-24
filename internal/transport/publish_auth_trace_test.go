@@ -15,12 +15,6 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// След отказа защиты публикации (ADR-0075, п. 12): счётчик
-// bsetup_push_publish_auth_refused_total и запись warn (причина —
-// publicationRefused).
-
-// refusedPublication — текстовая публикация в portal-a с предъявлением auth;
-// ответ обязан быть отказом want.
 func refusedPublication(t *testing.T, h *harness, query, auth, want string) {
 	t.Helper()
 	r := post(t, publishTarget(chanPrivate, query), `{"n":1}`)
@@ -30,9 +24,6 @@ func refusedPublication(t *testing.T, h *harness, query, auth, want string) {
 	require.Equalf(t, want, body(t, h.do(r)), "публикация %s с %q отвергается", query, auth)
 }
 
-// Отказы одного арендатора по одной причине дают одну запись на окно
-// (logrepeat), метрика считает каждый. Ключ записи — арендатор и причина:
-// другая причина и другой арендатор пишутся своей записью сразу.
 func TestPublishAuthRefusalsAreThinnedButEachIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, basicTenants(t), withMetrics(spy))
@@ -70,8 +61,6 @@ func TestPublishAuthRefusalsAreThinnedButEachIsCounted(t *testing.T) {
 	assert.InDeltaf(t, float64(refusals-1), next["suppressed"], 0, "пропущено %d записей окна", refusals-1)
 }
 
-// В журнале нет секретов публикации и заголовка Authorization, и при
-// перепутанных полях userinfo; запись 4026 не называет clientId (NFR-22).
 func TestPublishAuthRecordsCarryNoCredentials(t *testing.T) {
 	const clientID = "client-id-of-portal-a"
 	h := newFullHarness(t, func(o *tuning) {
@@ -106,9 +95,6 @@ func TestPublishAuthRecordsCarryNoCredentials(t *testing.T) {
 	assert.NotContainsf(t, fmt.Sprint(rec), clientID, "запись 4026 не называет clientId: %v", rec)
 }
 
-// 4036 публикации с логином Basic оставляет запись warn, прореженную по
-// маршруту, с причиной в атрибуте cause (tenantRefused, ADR-0075, п. 12).
-// Подписка записи не даёт: её отказ видит браузер.
 func TestLoginRefusalIsWarnedOncePerRoute(t *testing.T) {
 	h := newFullHarness(t, basicTenants(t))
 
@@ -136,8 +122,6 @@ func TestLoginRefusalIsWarnedOncePerRoute(t *testing.T) {
 	assert.Zerof(t, quiet.logs.count(msgTenantRefused), "отказ подписки видит браузер — записи нет, лог: %v",
 		quiet.logs.all())
 
-	// Без basic-арендатора логин не селектор: 4036 по неизвестному clientId
-	// вызвал не он, и запись не называет логин причиной.
 	networkOnly := newFullHarness(t, func(o *tuning) {
 		o.Tenants = testTenants(t, o.Limits,
 			config.Tenant{ID: "portal-a", Key: testKey, ClientID: "a", Enabled: true, PublishAuth: config.PublishAuthNetwork},
@@ -150,10 +134,6 @@ func TestLoginRefusalIsWarnedOncePerRoute(t *testing.T) {
 	assert.Nilf(t, rec["cause"], "логин, который реестр не учёл, отказа не вызывал: %v", rec)
 }
 
-// Каждый отказ арендатора публикации доверенного маршрута, 4036 и 4025,
-// оставляет запись warn, прореженную по маршруту (tenantRefused): неизвестный
-// clientId, отключённый арендатор префикса, второй портал без признака.
-// Причина без пометки реестра атрибутом не называется, её несёт текст отказа.
 func TestEveryTenantRefusalOfPublicationIsWarned(t *testing.T) {
 	h := newFullHarness(t, basicTenants(t))
 
@@ -178,8 +158,6 @@ func TestEveryTenantRefusalOfPublicationIsWarned(t *testing.T) {
 	assert.Equalf(t, 1, h.logs.count(msgTenantRefused),
 		"4036 и 4025 прореживаются одним ключом маршрута, лог: %v", h.logs.all())
 
-	// 4025: запрос не предъявил ни clientId, ни логина, ни префикса, как второй
-	// портал на общем адресе. Запись та же, с кодом 4025.
 	unnamed := newFullHarness(t, basicTenants(t))
 	refusedPublication(t, unnamed, "", "", bodyClientIDRequired)
 	rec, ok = unnamed.logs.find(msgTenantRefused)
@@ -195,11 +173,6 @@ func TestEveryTenantRefusalOfPublicationIsWarned(t *testing.T) {
 		quiet.logs.all())
 }
 
-// 4036 публикации с clientId облачного режима оставляет запись warn,
-// прореженную по маршруту, с причиной cloud_client_id (tenantRefused,
-// ADR-0076, п. 6): портал публикует хешем лицензии, и расхождение с client_id
-// арендатора без записи осталось бы незамеченным. Подписка с тем же clientId
-// записи не даёт: её отказ видит браузер.
 func TestCloudClientIDRefusalIsWarnedOncePerRoute(t *testing.T) {
 	h := newFullHarness(t, cloudProcess(t, cloudPortals))
 	unknown := "1" + cloudClientA[1:]
@@ -224,9 +197,6 @@ func TestCloudClientIDRefusalIsWarnedOncePerRoute(t *testing.T) {
 		quiet.logs.all())
 }
 
-// Отказы защиты стоят до ограничителя частоты (ADR-0075, п. 11) и корзину не
-// тратят: портал B, называющий арендатора A без его пароля, не выбирает
-// корзину пары (A, источник), и публикация A с того же адреса проходит.
 func TestPublishAuthRefusalSparesRateLimitBucket(t *testing.T) {
 	at := time.Unix(1785874935, 0)
 	spy := &metricsSpy{}
@@ -248,11 +218,6 @@ func TestPublishAuthRefusalSparesRateLimitBucket(t *testing.T) {
 	assert.Equalf(t, []string{"pub"}, spy.rateLimits(), "корзину выбрала только публикация самого A")
 }
 
-// publicationRefused отдаёт отказ защиты, который вернул обработчик (подпись
-// тела), его собственному следу (ADR-0075, п. 12): одна запись warn и одна
-// единица счётчика защиты с причиной; запись и счётчик отвергнутых публикаций
-// его не повторяют. Сентинел 4026 без причины, то есть расхождение проверки с
-// моделью, не теряется на debug: пишется error.
 func TestPublicationRefusedHandsAuthRefusalToItsOwnTrace(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, basicTenants(t), withMetrics(spy))
@@ -280,10 +245,6 @@ func TestPublicationRefusedHandsAuthRefusalToItsOwnTrace(t *testing.T) {
 	assert.Lenf(t, spy.publishAuthRefusals(), 1, "метка причины — только из закрытого набора: без причины не считается")
 }
 
-// Неверный HMAC тела облачного режима приходит из обработчика после чтения
-// тела, текстового и protobuf, и оставляет один след: единицу счётчика защиты
-// с причиной wrong_signature и одну запись warn. Счётчика отвергнутых
-// публикаций и записи error общей точки нет.
 func TestBodySignatureRefusalIsTracedOnce(t *testing.T) {
 	for name, form := range map[string]func(t *testing.T) *http.Request{
 		"текст": func(t *testing.T) *http.Request {

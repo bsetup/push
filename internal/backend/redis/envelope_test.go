@@ -13,9 +13,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Конверт переживает кодирование и разбор целиком: приёмник рассылает
-// сообщение своим соединениям, не заглядывая в хранилище, и потерянное здесь
-// поле уже не восстановить (см. Core.Consume).
 func TestEnvelopeSurvivesRoundTrip(t *testing.T) {
 	want := push.Envelope{
 		Origin: "host-a-84213-9f2c7a1b",
@@ -66,8 +63,6 @@ func TestEnvelopeSurvivesRoundTrip(t *testing.T) {
 	)
 }
 
-// Конверт без получателей разбирается: список получателей проверяет ядро, и
-// кодек его не требует.
 func TestEnvelopeWithoutRecipientsSurvives(t *testing.T) {
 	want := push.Envelope{Origin: "host-a-1-a", Tenant: "portal-a", Message: &pb.OutgoingMessage{Body: "пусто"}}
 
@@ -78,9 +73,6 @@ func TestEnvelopeWithoutRecipientsSurvives(t *testing.T) {
 	assert.Equalf(t, "пусто", got.Message.GetBody(), "сообщение обязано пережить круг и без получателей")
 }
 
-// Неизвестное поле пропускается при разборе: формат конверта расширяется раньше,
-// чем обновится последний процесс кластера, и старый приёмник обязан пережить
-// новое поле (см. decodeEnvelope).
 func TestEnvelopeSkipsUnknownField(t *testing.T) {
 	raw := mustEncode(
 		t,
@@ -95,10 +87,6 @@ func TestEnvelopeSkipsUnknownField(t *testing.T) {
 	assert.Equalf(t, "тело", got.Message.GetBody(), "известные поля обязаны разобраться, несмотря на неизвестное")
 }
 
-// Номер конверта переживает круг — и многобайтовый: по нему приёмник
-// отбрасывает повторы и видит потерю у издателя (ADR-0080). Конверт без поля
-// номера — от издателя старой сборки — разбирается с нулём: «номера нет», и
-// приёмник его не проверяет.
 func TestEnvelopeCarriesSequence(t *testing.T) {
 	const seq = 1<<40 + 3
 	numbered := push.Envelope{
@@ -121,8 +109,6 @@ func TestEnvelopeCarriesSequence(t *testing.T) {
 	assert.Zerof(t, old.Seq, "у конверта без поля номера номера нет")
 }
 
-// Обрезанный конверт даёт отказ разбора: половина сообщения до соединений не
-// доходит.
 func TestEnvelopeRejectsTruncatedInput(t *testing.T) {
 	raw := mustEncode(t, push.Envelope{
 		Origin:  "host-a-1-a",
@@ -136,8 +122,6 @@ func TestEnvelopeRejectsTruncatedInput(t *testing.T) {
 	require.Errorf(t, err, "обрезанный конверт обязан давать отказ разбора")
 }
 
-// Получатель занимает 33 байта: две части канала по 16 байт и байт признака
-// публичной (refSize). Другая длина означает чужой или битый формат.
 func TestEnvelopeRejectsMalformedRecipient(t *testing.T) {
 	raw := protowire.AppendTag(nil, fieldRcpt, protowire.BytesType)
 	raw = protowire.AppendBytes(raw, make([]byte, 7))
@@ -147,8 +131,6 @@ func TestEnvelopeRejectsMalformedRecipient(t *testing.T) {
 	require.Errorf(t, err, "получатель длиной 7 байт вместо 33 обязан давать отказ разбора")
 }
 
-// Конверт без сообщения даёт отказ разбора: приёмник разослал бы соединениям
-// пустоту.
 func TestEnvelopeRejectsMissingMessage(t *testing.T) {
 	raw := protowire.AppendTag(nil, fieldOrigin, protowire.BytesType)
 	raw = protowire.AppendString(raw, "host-a-1-a")
@@ -158,8 +140,6 @@ func TestEnvelopeRejectsMissingMessage(t *testing.T) {
 	require.Errorf(t, err, "конверт без сообщения обязан давать отказ разбора")
 }
 
-// Тело с некорректным UTF-8 не кодируется: поле body схемы объявлено как
-// string. Отказ явный, иначе конверт ушёл бы на шину обрезанным (NFR-13).
 func TestEnvelopeRejectsInvalidUTF8Body(t *testing.T) {
 	env := push.Envelope{
 		Origin:  "host-a-1-a",
@@ -172,10 +152,6 @@ func TestEnvelopeRejectsInvalidUTF8Body(t *testing.T) {
 	require.Errorf(t, err, "тело с некорректным UTF-8 обязано давать отказ кодирования, а не молчаливую потерю")
 }
 
-// Конверт, который не кодируется, отказывает пачке до отправки, и отказ несёт
-// push.ErrUnsendable: ни одна следующая попытка пачку не примет, и ядро её не
-// повторяет, а сбрасывает — иначе повтор занял бы очередь шины арендатора
-// навсегда (ADR-0080). Сервер Redis не нужен: до сети такая пачка не доходит.
 func TestPublishRefusesUnencodableBatchAsUnsendable(t *testing.T) {
 	bus, err := NewBus(BusOptions{DSN: "redis://127.0.0.1:1/0", Origin: "host-a-1-a"})
 	require.NoErrorf(t, err, "шина обязана собираться без связи с сервером")

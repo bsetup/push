@@ -2,45 +2,27 @@ package protocol
 
 import "strings"
 
-// Замены в теле легаси-кадра (ADR-0062). Клиент режет поток регуляркой
-// /#!NGINXNMS!#(.*?)#!NGINXNME!#/gm (pull.js, connector/src/codec/legacy.js)
-// и отдаёт кусок между маркерами JSON.parse. Маркер внутри тела режет кадр на
-// два, а через LF, CR, U+2028 и U+2029 точка JavaScript не проходит, и кадр с
-// ними регулярка не находит. Поэтому меняются только эти байты: решётка
-// маркера и U+2028/U+2029 пишутся своими JSON-escape, LF и CR — пробелом.
-// Значение JSON-тела замены не меняют: решётка и U+2028/U+2029 стоят в нём
-// только внутри строк, где escape даёт тот же символ, а LF и CR — только
-// между лексемами. Значение тела не JSON (оно бывает только у доверенного
-// /pub/, ADR-0057) они изменить могут. Хранимое тело и двоичный режим замен
-// не видят: они делаются только при сборке кадра.
+// Регулярка клиента не проходит через LF, CR, U+2028 и U+2029 и режет тело на маркерах (ADR-0062).
 
-// legacyMarkerPrefix — общий префикс LegacyBegin и LegacyEnd. Сам с собой он
-// не перекрывается: решётка в нём одна и стоит первой.
+// Префикс маркера не перекрывается сам с собой: решётка только первая.
 const legacyMarkerPrefix = "#!NGINXNM"
 
-// U+2028 и U+2029 в UTF-8: общие первые два байта и различающий последний.
 const (
 	lineSepLead = "\xe2\x80"
 	lineSepLast = 0xa8
 	paraSepLast = 0xa9
 )
 
-// Строки замен. Начало escape собрано из двух символов склейкой, а не одним
-// литералом: так в исходнике видны сами символы escape, а не символ, в который
-// его декодировал бы редактор (это ловит TestLegacyEscapesExactBytes).
 const (
 	jsonEscape    = `\` + "u"
 	hashEscape    = jsonEscape + "0023"
 	lineSepEscape = jsonEscape + "2028"
 	paraSepEscape = jsonEscape + "2029"
 
-	// Рост тела на одну замену: решётка — один байт, разделитель — три.
 	hashGrowth = len(hashEscape) - 1
 	sepGrowth  = len(lineSepEscape) - len(lineSepLead) - 1
 )
 
-// legacyGrowth — на сколько байт замены удлиняют тело: hashGrowth на маркер,
-// sepGrowth на U+2028 и на U+2029; LF и CR меняются на пробел без роста.
 func legacyGrowth(body string) int {
 	growth := strings.Count(body, legacyMarkerPrefix) * hashGrowth
 	for i := indexLineSep(body, 0); i >= 0; i = indexLineSep(body, i+len(lineSepLead)+1) {
@@ -49,16 +31,10 @@ func legacyGrowth(body string) int {
 	return growth
 }
 
-// hasEscapes сообщает, есть ли в теле маркер или разделитель строк — то, что
-// удлиняет тело при замене. Поиск обрывается на первом.
 func hasEscapes(body string) bool {
 	return indexMarker(body, 0) >= 0 || indexLineSep(body, 0) >= 0
 }
 
-// appendLegacyBody дописывает к dst тело с заменами; escapes — hasEscapes(body).
-// Тело без замен копируется одним append, и это почти любое тело: маркеров в
-// нём нет, а JSON.stringify браузера и json_encode портала переводов строк не
-// пишут.
 func appendLegacyBody(dst []byte, body string, escapes bool) []byte {
 	if !escapes && !hasLineBreak(body) {
 		return append(dst, body...)
@@ -69,10 +45,7 @@ func appendLegacyBody(dst []byte, body string, escapes bool) []byte {
 	return dst
 }
 
-// appendEscapes копирует тело кусками между заменами решётки маркера и
-// разделителей строк. Следующая замена каждого вида ищется, только когда
-// записана предыдущая того же вида: каждый байт тела просматривается не больше
-// раза на вид, и тело из сотен тысяч замен не делает сборку квадратичной.
+// Каждый вид замены ищется от предыдущего совпадения, чтобы избежать квадратичного поиска.
 func appendEscapes(dst []byte, body string) []byte {
 	at := 0
 	marker, sep := indexMarker(body, 0), indexLineSep(body, 0)
@@ -96,8 +69,6 @@ func appendEscapes(dst []byte, body string) []byte {
 	return append(dst, body[at:]...)
 }
 
-// indexMarker — позиция первого префикса маркера в s не раньше from, -1 —
-// если его нет.
 func indexMarker(s string, from int) int {
 	if i := strings.Index(s[from:], legacyMarkerPrefix); i >= 0 {
 		return from + i
@@ -105,9 +76,7 @@ func indexMarker(s string, from int) int {
 	return -1
 }
 
-// indexLineSep — позиция первого U+2028 или U+2029 в s не раньше from, -1 —
-// если их нет. Ищется первый байт, а он общий у разделителей с тире,
-// многоточием и кавычками “”, поэтому совпадение проверяется целиком.
+// Первый байт разделителей общий с другими символами UTF-8; совпадение проверяется целиком.
 func indexLineSep(s string, from int) int {
 	for from < len(s) {
 		i := nearIndexByte(s[from:], lineSepLead[0])
@@ -123,14 +92,9 @@ func indexLineSep(s string, from int) int {
 	return -1
 }
 
-// nearBytes — сколько байт nearIndexByte проверяет сам, прежде чем позвать
-// IndexByte.
 const nearBytes = 8
 
-// nearIndexByte — strings.IndexByte, который первые nearBytes байт проверяет
-// простым циклом. В тексте, густом на тире или разделителях, следующий
-// кандидат — через пару байт, а вызов IndexByte на таком отрезке в разы
-// дороже самой проверки (замеры — ADR-0062, «Последствия»).
+// Короткий цикл дешевле IndexByte при близких совпадениях (ADR-0062).
 func nearIndexByte(s string, c byte) int {
 	n := min(len(s), nearBytes)
 	for i := range n {
@@ -144,7 +108,6 @@ func nearIndexByte(s string, c byte) int {
 	return -1
 }
 
-// isLineSep сообщает, начинается ли s с U+2028 или U+2029.
 func isLineSep(s string) bool {
 	if len(s) <= len(lineSepLead) || !strings.HasPrefix(s, lineSepLead) {
 		return false
@@ -153,14 +116,11 @@ func isLineSep(s string) bool {
 	return last == lineSepLast || last == paraSepLast
 }
 
-// hasLineBreak сообщает, есть ли в s LF или CR.
 func hasLineBreak(s string) bool {
 	return strings.IndexByte(s, '\n') >= 0 || strings.IndexByte(s, '\r') >= 0
 }
 
-// blankLineBreaks заменяет на месте LF и CR пробелом. Простой цикл, а не
-// IndexByte на каждое вхождение: его цена не зависит от того, как густо стоят
-// переводы строк, и сюда попадает только тело с заменами.
+// Линейный проход не зависит от плотности переводов строк.
 func blankLineBreaks(b []byte) {
 	for i, c := range b {
 		if c == '\n' || c == '\r' {

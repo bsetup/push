@@ -1,10 +1,4 @@
-// Package sqlite — драйвер порта Store поверх файла SQLite
-// (site/content/docs/architecture/state.md §3). Работает через modernc.org/sqlite: чистый Go без
-// cgo, поэтому статическая сборка с CGO_ENABLED=0 сохраняется (NFR-27).
-//
-// Строка подключения — путь к файлу базы; каталог создаётся при открытии.
-// Базы в памяти (":memory:") не поддерживаются: каждое соединение пула
-// получило бы собственную пустую базу, и хранилище молча раздвоилось бы.
+// :memory: не поддерживается: соединения пула получили бы разные базы.
 package sqlite
 
 import (
@@ -22,29 +16,19 @@ import (
 	_ "modernc.org/sqlite" // регистрирует драйвер database/sql "sqlite" для sql.Open
 )
 
-// Pool — срок одной операции и предел пула соединений с файлом базы
-// (store.op_timeout, store.max_open_conns). Ноль — умолчание.
 type Pool struct {
 	OpTimeout    time.Duration
 	MaxOpenConns int
 }
 
 const (
-	// Умолчания store.op_timeout и store.max_open_conns. Ноль в Pool означает
-	// «не задано», как в sqldb (см. sqldb.defaultOpTimeout).
 	defaultOpTimeout    = 5 * time.Second
 	defaultMaxOpenConns = 32
 
-	// maxIdleConns — сколько простаивающих соединений пул держит открытыми
-	// (как у sqldb). Умолчание database/sql — два: волна докачки из десятков
-	// читателей закрывала бы остальные и открывала заново, с прагмами и пустым
-	// кэшем страниц. Срок простоя и жизни соединению не задан: у локального
-	// файла нет сервера, который закрыл бы соединение за спиной пула или
-	// подменил адрес.
+	// Больший idle pool сохраняет соединения и кэш при волнах докачки.
 	maxIdleConns = 10
 )
 
-// configure задаёт пределы пула соединений.
 func (p Pool) configure(db *sql.DB) {
 	db.SetMaxOpenConns(p.MaxOpenConns)
 	db.SetMaxIdleConns(min(maxIdleConns, p.MaxOpenConns))
@@ -60,15 +44,6 @@ func (p Pool) withDefaults() Pool {
 	return p
 }
 
-// Open открывает базу по строке подключения из конфигурации, дополняя её
-// параметрами, без которых драйвер работает неверно под нагрузкой: WAL
-// (читатели не блокируют писателя), busy_timeout (одновременная запись ждёт, а
-// не отваливается SQLITE_BUSY) и immediate-транзакции (блокировка берётся
-// сразу, поэтому две транзакции не встречаются на попытке повысить блокировку
-// с чтения до записи). Заданное оператором значение не переопределяется.
-//
-// Каталог файла создаётся: в пресете standalone база заводится при первом
-// запуске, и отказ «нет такого каталога» был бы единственным препятствием.
 func Open(ctx context.Context, dsn string, p Pool) (*sql.DB, error) {
 	if strings.TrimSpace(dsn) == "" {
 		return nil, errors.New("sqlite: пустая строка подключения — драйверу нужен путь к файлу базы")
@@ -95,8 +70,6 @@ func Open(ctx context.Context, dsn string, p Pool) (*sql.DB, error) {
 	return db, nil
 }
 
-// ensureDir создаёт каталог файла базы. Путь в форме URI (file:...) приводится
-// к обычному: каталог у них общий.
 func ensureDir(path string) error {
 	path = strings.TrimPrefix(path, "file:")
 	dir := filepath.Dir(path)
@@ -109,20 +82,13 @@ func ensureDir(path string) error {
 	return nil
 }
 
-// defaultPragmas — прагмы соединения, применяемые, если оператор не задал свои.
-// busy_timeout среди них нет: его умолчание — срок операции (withDefaults).
 var defaultPragmas = []string{
 	"journal_mode(WAL)",
 	"synchronous(NORMAL)",
-	// Журнал WAL после контрольной точки обрезается до этого размера, а не
-	// остаётся на диске таким, каким его раздуло пиковой нагрузкой.
 	"journal_size_limit(67108864)",
 }
 
-// withDefaults дополняет строку подключения умолчаниями. busy_timeout равен
-// сроку операции: ожидание чужой блокировки файла идёт внутри SQLite, и отмену
-// контекста драйвер замечает только после него. Больший busy_timeout лишил бы
-// силы меньший срок операции.
+// SQLite замечает отмену контекста только после busy_timeout.
 func withDefaults(query string, p Pool) (string, error) {
 	q, err := url.ParseQuery(query)
 	if err != nil {
@@ -150,9 +116,6 @@ func hasPragma(pragmas []string, name string) bool {
 	return false
 }
 
-// ttlSeconds переводит горизонт в единицы поля expiry — uint32 секунд.
-// Обе границы отобраны явно: длительность шире uint32 по обе стороны, а
-// молчаливое переполнение дало бы потолок в несколько секунд вместо суток.
 func ttlSeconds(d time.Duration) uint32 {
 	switch sec := int64(d / time.Second); {
 	case sec <= 0:

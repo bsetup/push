@@ -10,23 +10,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Эталонный mid со стенда: site/content/docs/compatibility/formats.md §6.2 — тот же, что уходит в
-// OutgoingMessage.id, Last-Message-Id и поле mid легаси-формата. Первые 10 цифр
-// (1785874935) — unix-время создания, последние 16 — счётчик арендатора
-// (ADR-0002); в легаси-формате счётчик и есть поле id (FR-26).
+// Эталонный mid со стенда: site/content/docs/compatibility/formats.md §6.2.
 const (
 	labMID        = "17858749350000000000000003"
 	labMIDCreated = 1785874935
 	labMIDCounter = 3
 )
 
-// labMIDBytes — те же 26 цифр, прочитанные как hex: 13 сырых байт
-// OutgoingMessage.id (site/content/docs/compatibility/formats.md §7.1).
 var labMIDBytes = []byte{0x17, 0x85, 0x87, 0x49, 0x35, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03}
 
-// FR-26: внешний формат — ровно 26 десятичных цифр, они же 13 байт при
-// hex-декодировании. Разбор и обратное кодирование обязаны быть взаимно
-// обратными байт-в-байт, иначе ломается докачка по курсору.
 func TestParseMessageIDDecodesTwentySixDigitsToThirteenBytes(t *testing.T) {
 	id, err := ParseMessageID(labMID)
 	require.NoErrorf(t, err, "эталонный mid со стенда обязан разбираться")
@@ -37,9 +29,6 @@ func TestParseMessageIDDecodesTwentySixDigitsToThirteenBytes(t *testing.T) {
 	assert.Equalf(t, labMID, id.String(), "обратное кодирование обязано вернуть исходные 26 цифр")
 }
 
-// Ровно 26 десятичных цифр и ничего иного: регулярка оригинала ^[0-9]{26}$
-// (site/content/docs/compatibility/requests.md §2.1). Буквы hex-алфавита формально декодировались бы,
-// но выходят за грамматику — их обязано отвергать.
 func TestParseMessageIDRejectsAnythingButTwentySixDigits(t *testing.T) {
 	tests := []struct {
 		name string
@@ -63,10 +52,6 @@ func TestParseMessageIDRejectsAnythingButTwentySixDigits(t *testing.T) {
 	}
 }
 
-// Курсор mid приходит из query подписки, и его длину держит только
-// server.max_header_bytes, который эксплуатант вправе поднять (ADR-0061).
-// Отказ разбора мегабайта управляющих символов их не цитирует и остаётся
-// коротким, а строку верной длины называет.
 func TestParseMessageIDRefusalStaysShortForLongInput(t *testing.T) {
 	raw := strings.Repeat("\x01", 1<<20)
 
@@ -81,9 +66,6 @@ func TestParseMessageIDRefusalStaysShortForLongInput(t *testing.T) {
 	assert.Containsf(t, err.Error(), `"1785874935000000000000000a"`, "строку верной длины отказ называет: %v", err)
 }
 
-// ADR-0002: mid собирается из unix-времени создания (10 цифр) и монотонного
-// счётчика арендатора (16 цифр). На этом разбиении держится сборка мусора по
-// времени, зашитому в идентификатор (ADR-0008).
 func TestNewMessageIDComposesCreatedAndCounter(t *testing.T) {
 	id, err := NewMessageID(time.Unix(labMIDCreated, 0), labMIDCounter)
 	require.NoErrorf(t, err, "сборка mid из времени и счётчика обязана удаваться")
@@ -96,9 +78,6 @@ func TestNewMessageIDComposesCreatedAndCounter(t *testing.T) {
 		"последние 16 цифр обязаны читаться обратно как счётчик")
 }
 
-// Обе части имеют жёсткий десятичный разряд: выход за него сломал бы длину
-// mid, а значит — внешний контракт. Отказ обязан быть явным, а не молчаливым
-// усечением (NFR-13).
 func TestNewMessageIDRejectsPartsOutOfRange(t *testing.T) {
 	maxCreated := time.Unix(9999999999, 0)
 	const maxCounter = uint64(9999999999999999)
@@ -107,10 +86,7 @@ func TestNewMessageIDRejectsPartsOutOfRange(t *testing.T) {
 	require.NoErrorf(t, err, "предельные значения обеих частей обязаны собираться")
 	assert.Equalf(t, strings.Repeat("9", 26), id.String(), "предельный mid — 26 девяток")
 
-	// Предел каждой части ловится дважды: явной проверкой и длиной результата
-	// в ParseMessageID. Явную проверку тест отличает по тексту отказа: он
-	// называет вышедшую за разряд часть, и по нему эксплуатант поймёт причину
-	// (NFR-13).
+	// Текст ошибки отличает явную проверку от отказа ParseMessageID по длине.
 	_, err = NewMessageID(maxCreated.Add(time.Second), 0)
 	require.Errorf(t, err, "время, не влезающее в 10 цифр, обязано быть отвергнуто")
 	assert.Containsf(t, err.Error(), "время создания", "отказ обязан называть вышедшую за разряд часть: %v", err)
@@ -124,8 +100,6 @@ func TestNewMessageIDRejectsPartsOutOfRange(t *testing.T) {
 	assert.Containsf(t, err.Error(), "счётчик", "отказ обязан называть вышедшую за разряд часть: %v", err)
 }
 
-// Нулевой mid — законное значение: 26 нулей. Он же — zero value типа, поэтому
-// «пусто» и «нуль» обязаны различаться явным предикатом, а не сравнением строк.
 func TestZeroMessageID(t *testing.T) {
 	id, err := ParseMessageID(strings.Repeat("0", 26))
 	require.NoErrorf(t, err, "26 нулей — корректный идентификатор")
@@ -141,9 +115,6 @@ func TestZeroMessageID(t *testing.T) {
 	assert.Falsef(t, labID.IsZero(), "эталонный mid не нулевой")
 }
 
-// На проводе mid приходит 13 сырыми байтами (OutgoingMessage.id), и не всякие
-// 13 байт являются mid: полубайт со значением больше 9 дал бы букву hex и
-// нарушил бы грамматику ^[0-9]{26}$ на обратном пути в URL докачки.
 func TestMessageIDFromBytes(t *testing.T) {
 	id, err := MessageIDFromBytes(labMIDBytes)
 	require.NoErrorf(t, err, "13 байт эталона обязаны приниматься")
@@ -161,9 +132,6 @@ func TestMessageIDFromBytes(t *testing.T) {
 	assert.Errorf(t, err, "полубайт больше 9 даёт букву hex и выходит за грамматику mid")
 }
 
-// Проверка десятичности смотрит на оба полубайта каждого байта и пропускает
-// девятку в старшем: 0x90 — это цифры «9» и «0», законный кусок mid. Тест
-// убивает мутантов R01-mid-high-nibble-9 и R02-mid-nibble-and.
 func TestMessageIDFromBytesChecksBothNibbles(t *testing.T) {
 	valid := []byte{0x17, 0x85, 0x87, 0x49, 0x35, 0, 0, 0, 0, 0, 0, 0x90, 0x99}
 	_, err := MessageIDFromBytes(valid)
@@ -177,9 +145,6 @@ func TestMessageIDFromBytesChecksBothNibbles(t *testing.T) {
 	}
 }
 
-// FR-27: лексикографический порядок 26 цифр обязан совпадать с хронологическим,
-// иначе докачка «всё, что строго позже курсора» отдаёт не то. Это свойство
-// держится на фиксированной ширине обеих частей с ведущими нулями.
 func TestMessageIDOrderIsChronological(t *testing.T) {
 	earlier, err := NewMessageID(time.Unix(labMIDCreated, 0), 9)
 	require.NoError(t, err)
@@ -196,8 +161,6 @@ func TestMessageIDOrderIsChronological(t *testing.T) {
 		"порядок сырых байт обязан совпадать с порядком строк")
 }
 
-// Круговой обход через все три представления: строка URL, 13 байт провода и
-// разобранные части. Расхождение любого перехода ломает докачку.
 func TestMessageIDRoundTrip(t *testing.T) {
 	parsed, err := ParseMessageID(labMID)
 	require.NoError(t, err)
@@ -214,8 +177,6 @@ func TestMessageIDRoundTrip(t *testing.T) {
 	assert.Equalf(t, parsed, rebuilt, "разбор на части и обратная сборка обязаны быть тождественны")
 }
 
-// Bytes отдаёт копию: mid уходит в protobuf-поле и в лог, и правка вернувшегося
-// среза не должна менять сам идентификатор.
 func TestMessageIDBytesReturnsCopy(t *testing.T) {
 	id, err := ParseMessageID(labMID)
 	require.NoError(t, err)
@@ -226,8 +187,6 @@ func TestMessageIDBytesReturnsCopy(t *testing.T) {
 	assert.Equalf(t, labMID, id.String(), "правка возвращённого среза не должна менять идентификатор")
 }
 
-// FR-27: Compare упорядочивает mid хронологически: в пределах секунды — по
-// счётчику, между секундами — по времени; нулевой mid меньше любого выданного.
 func TestCompareOrdersMessageIDsChronologically(t *testing.T) {
 	older, err := NewMessageID(time.Unix(labMIDCreated, 0), labMIDCounter)
 	require.NoError(t, err)

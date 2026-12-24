@@ -11,25 +11,12 @@ import (
 	"strings"
 )
 
-// Проверки файла базы при старте: запись и целостность. Без них файл только
-// для чтения и файл с испорченными страницами проходили бы и старт, и
-// /readyz: первый отказывал бы на каждой публикации, второй на чтении
-// истории.
-
-// quickCheckLimit — до какого размера файла quick_check идёт при каждом
-// старте сам. Проверка читает базу целиком, и на большой базе она отняла бы у
-// старта столько времени, что systemd счёл бы его зависшим (TimeoutStartSec);
-// больший файл проверяется по флагу _quick_check=1 в строке подключения.
-// Переменная, а не константа: тесту не нужен файл размером с предел.
+// quick_check большой базы может превысить TimeoutStartSec systemd.
 var quickCheckLimit int64 = 64 << 20
 
-// quickCheckParam — параметр строки подключения: 1 — проверять всегда, 0 —
-// никогда, без него — только файл не больше quickCheckLimit. Параметр
-// принадлежит bsetup-pushd: modernc.org/sqlite его не знает, и драйверу он не
-// передаётся.
+// _quick_check обрабатывает приложение, а не драйвер SQLite.
 const quickCheckParam = "_quick_check"
 
-// integrity — когда проверять целостность файла при старте.
 type integrity int
 
 const (
@@ -38,7 +25,6 @@ const (
 	integrityNever
 )
 
-// integrityMode вынимает из строки подключения флаг проверки целостности.
 func integrityMode(dsn string) (integrity, string, error) {
 	path, query, found := strings.Cut(dsn, "?")
 	if !found {
@@ -67,8 +53,6 @@ func integrityMode(dsn string) (integrity, string, error) {
 	return mode, path + "?" + q.Encode(), nil
 }
 
-// prepare приводит схему к актуальной и проверяет файл: пробная запись и
-// quick_check. log — журнал записи о копии базы перед миграцией (ADR-0072).
 func prepare(
 	ctx context.Context,
 	db *sql.DB,
@@ -89,9 +73,7 @@ func prepare(
 	if check == integrityAuto {
 		info, err := os.Stat(path)
 		if err != nil || info.Size() > quickCheckLimit {
-			// Размер неизвестен или велик: проверка — по флагу. Неизвестный размер
-			// приравнен к большому файлу: отказ старта из-за невозможности оценить
-			// цену проверки хуже её пропуска.
+			// Неизвестный размер считаем большим: пропуск лучше отказа старта.
 			return nil //nolint:nilerr // неизвестный размер — пропуск проверки, см. комментарий выше
 		}
 	}
@@ -101,9 +83,7 @@ func prepare(
 	return nil
 }
 
-// probeWrite берёт блокировку записи: пишет строку, ничего в ней не меняя, и
-// откатывает транзакцию. Файл, открытый на чтение, SQLite открывает молча, и
-// узнать об этом можно только попыткой записи.
+// SQLite молча открывает файл только для чтения; нужна пробная запись.
 func probeWrite(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -115,9 +95,6 @@ func probeWrite(ctx context.Context, db *sql.DB) error {
 	return err
 }
 
-// quickCheck — PRAGMA quick_check: проверка страниц и структуры b-деревьев
-// без сверки индексов с таблицами. Ответ «ok» — одна строка; иначе строки —
-// найденные нарушения.
 func quickCheck(ctx context.Context, db *sql.DB) error {
 	rows, err := db.QueryContext(ctx, `PRAGMA quick_check(10)`)
 	if err != nil {
@@ -144,8 +121,6 @@ func quickCheck(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-// filePath — путь к файлу базы из строки подключения: без параметров и без
-// формы URI.
 func filePath(dsn string) string {
 	path, _, _ := strings.Cut(dsn, "?")
 	return strings.TrimPrefix(path, "file:")

@@ -1,18 +1,8 @@
-# bsetup-pushd — пресет cluster.
-#
-# Несколько инстансов за балансировщиком, общее состояние в Redis и
-# PostgreSQL. Этот файл — конфигурация ОДНОГО инстанса; на остальных узлах
-# кластера он идентичен (адрес слушателей может отличаться, если узел слушает
-# конкретный интерфейс, а не 0.0.0.0). См. site/content/docs/architecture/state.md §3.1
-# и site/content/docs/architecture/failures.md §9.
-#
-# Запуск: bsetup-pushd serve -config cluster.toml
+# Конфигурации узлов одинаковы, кроме адресов слушателей конкретных интерфейсов.
 
 [server]
 mode = "cluster"
-# Пусто не значит «без суффикса»: свой суффикс, случайный или от момента
-# запуска, процесс получает всегда (ADR-0019), а это поле добавляет к нему
-# читаемую метку.
+# Пустое значение не отключает автоматически назначаемый суффикс (ADR-0019).
 instance_suffix = ""
 read_header_timeout = "5s"
 read_body_timeout = "30s"
@@ -22,8 +12,6 @@ max_buffer_bytes = 1048576
 shutdown_delay = "5s"
 shutdown_timeout = "30s"
 
-# Публичный слушатель для подписчиков — с TLS, если узел принимает клиентов
-# напрямую, без TLS-терминации на балансировщике.
 [[listener]]
 address = "0.0.0.0:8443"
 routes = ["sub"]
@@ -32,14 +20,9 @@ routes = ["sub"]
 cert_file = "/etc/bsetup-pushd/tls/fullchain.pem"
 key_file  = "/etc/bsetup-pushd/tls/privkey.pem"
 
-# Внутренний слушатель для PHP-бэкенда портала. От внешней сети его закрывает
-# firewall или security group: публикацию арендатора network защищает только
-# сеть (NFR-21), и bsetup-pushd этого не проверяет.
-#
-# Публикации портала (pub, rest) балансировщик направляет на ОДИН активный
-# инстанс кластера, остальные — резерв (nginx: backup): порядок mid, на котором
-# держится докачка long-polling, держит конвейер публикаций одного процесса, а
-# два инстанса выдают mid независимо (ADR-0039, site/content/docs/deployment/cluster.md).
+# Публикацию network защищает только сеть: закройте слушатель файрволом.
+# Направляйте pub и rest на один активный инстанс, остальные — резерв:
+# порядок mid обеспечивается только в одном процессе (ADR-0039).
 [[listener]]
 address = "10.0.1.10:9000"
 routes = ["pub", "rest"]
@@ -51,18 +34,13 @@ pub   = "/bitrix/pub/"
 rest  = "/bitrix/rest/"
 
 [security]
-# Алгоритм арендатора без собственного algo; ключ подписи у каждого арендатора
-# свой (ниже).
 algo = "sha1"
 # Адреса ваших nginx и балансировщиков, а не вся сеть: клиент из доверенной
 # сети подменяет X-Forwarded-For — адрес в журнале, ключ ограничителя частоты
-# и предел соединений на адрес. 10.0.0.0/8 — пример; сузьте до адресов прокси,
-# например ["10.0.1.2/32", "10.0.1.3/32"] (site/content/docs/deployment/nginx.md).
+# и предел соединений на адрес. 10.0.0.0/8 — пример; сузьте до адресов прокси.
 trusted_proxies = ["10.0.0.0/8"]
 test_key = ""
 
-# Арендаторы дополнительно подгружаются из таблицы в той же PostgreSQL, что
-# и история (store): опрос раз в reload_interval.
 [tenants]
 source = "both"
 dsn = "postgres://bsetup:secret@pg.internal:5432/bsetup_push?sslmode=require"
@@ -71,19 +49,14 @@ reload_interval = "30s"
 [[tenant]]
 id = "portal-a"
 name = "Портал А"
-# Ключ подписи — pull.signature_key портала А. В файле не хранится: его задаёт
-# переменная BSPUSH_TENANT_PORTAL_A_KEY (id в верхнем регистре, «.» и «-» —
-# «_»). Пустой — отказ при старте (ADR-0006): значение из примера стало бы
-# общеизвестным ключом.
+# pull.signature_key портала А задайте через BSPUSH_TENANT_PORTAL_A_KEY; пустой ключ недопустим.
 key = ""
 algo = "sha256"
 hosts = ["portal-a.example.com"]
 client_id = ""
 enabled = true
-# Способ защиты публикации: при двух и более арендаторах объявляется у каждого
-# (FR-62). network — публикацию защищает сеть: внутренний слушатель закрыт
-# файрволом. Порталам, которые друг другу не доверяют, — basic: портал
-# публикует с логином id и паролем из publish_secret_file (ADR-0075).
+# При нескольких арендаторах publish_auth обязателен каждому: network защищает сетью;
+# basic изолирует порталы логином id и паролем из publish_secret_file (ADR-0075).
 publish_auth = "network"
 
 [tenant.limits]
@@ -103,23 +76,13 @@ publish_auth = "network"
 driver = "postgres"
 dsn = "postgres://bsetup:secret@pg.internal:5432/bsetup_push?sslmode=require"
 
-# Шина — поток "bspush:{bus}" в базе из адреса. Инстансы одной установки
-# обязаны смотреть на один Redis и одну базу: кластер связывает общий поток.
-# Поток хранит записи bus.retention, 5 минут по умолчанию: пропущенное за
-# разрыв, который вместе с обнаружением и последней паузой переподключения
-# короче срока, инстанс дочитывает, не закрывая соединений. Пауза растёт до
-# 30s, и разрыв, дошедший до её потолка, дочитывает только срок больше
-# минуты; 30s — санитарный минимум ключа (ADR-0080). Отказоустойчивый Redis —
-# адрес Sentinel: "redis+sentinel://redis-s1:26379/0?master_name=bspush&
-# addr=redis-s2:26379&addr=redis-s3:26379" (ADR-0081) или Redis Cluster:
-# "redis+cluster://redis-c1:6379?addr=redis-c2:6379&addr=redis-c3:6379"
-# (ADR-0082, site/content/docs/configuration/dsn.md).
+# Все инстансы должны использовать один Redis и одну базу.
+# Разрыв вместе с обнаружением и переподключением должен быть короче bus.retention.
+# Для Sentinel и Redis Cluster см. site/content/docs/configuration/dsn.md.
 [bus]
 driver = "redis"
 dsn = "redis://redis.internal:6379/0"
 
-# Драйвер "sql" один для MySQL и PostgreSQL: диалект определяется по dsn.
-# Здесь тот же PostgreSQL, что у store, но подключение у presence своё.
 [presence]
 driver = "sql"
 dsn = "postgres://bsetup:secret@pg.internal:5432/bsetup_push?sslmode=require"
@@ -129,18 +92,13 @@ max_payload = 1048576
 max_messages_per_request = 100
 max_channels_per_request = 100
 max_conn_per_channel = 100
-# Места соединений подписки (WebSocket и long-polling) на процесс и на адрес
-# клиента; 0 — без предела, как у оригинала (ADR-0056). Включая предел адреса
-# за прокси, проверьте security.trusted_proxies: иначе адрес у всех клиентов один.
+# При ограничении по адресу за прокси проверьте security.trusted_proxies.
 max_connections = 0
 max_connections_per_addr = 0
 message_ttl = "24h"
 channel_ttl = "24h"
-# Не короче 40s — ожидания long-polling; ping идёт раз в online_ttl, но не
-# реже раза в 120s (ADR-0079).
+# Не короче 40s — времени ожидания long-polling (ADR-0079).
 online_ttl = "120s"
-# Итоговый срок жизни метки присутствия = online_ttl + online_delta = 130s:
-# запас нужен, чтобы метка не истекала к очередному продлению по pong (FR-33).
 online_delta = "10s"
 rate_limit_enabled = false
 rate_limit_pub_rps = 0

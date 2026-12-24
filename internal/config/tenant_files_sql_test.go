@@ -7,9 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// sqlMain — основной файл с файлами арендаторов и источником арендаторов
-// source, без своих арендаторов; пустой source означает, что ключа source в
-// файле нет.
 func sqlMain(source string) string {
 	src := "[store]\ndsn = \"/tmp/s.db\"\n[tenants]\ninclude = [\"tenants.d/*.toml\"]\ndsn = \"/tmp/t.db\"\n"
 	if source != "" {
@@ -18,18 +15,11 @@ func sqlMain(source string) string {
 	return src
 }
 
-// sqlTenantFiles — файлы арендаторов, которые разбор отверг бы: битый TOML и
-// арендатор с пустым ключом, как в default.toml пакета.
 var sqlTenantFiles = []string{
 	"tenants.d/broken.toml", "[[tenant]\n",
 	"tenants.d/default.toml", "[[tenant]]\nid = \"default\"\nkey = \"\"\n",
 }
 
-// При tenants.source = "sql" арендаторов даёт только таблица, и файлы
-// арендаторов не разбираются: иначе файл с пустым ключом, который пакет кладёт
-// в каждую установку, отказывал бы старту ради арендатора, который не
-// действует. Источник из окружения, так его задают в Docker, действует так
-// же. О найденных файлах приходит одно предупреждение с их именами и выходом.
 func TestTenantFilesAreNotReadUnderSQLSource(t *testing.T) {
 	for name, c := range map[string]struct {
 		main string
@@ -54,8 +44,6 @@ func TestTenantFilesAreNotReadUnderSQLSource(t *testing.T) {
 	}
 }
 
-// [tenants] include = [] во фрагменте выключает файлы арендаторов и
-// предупреждение о них при source = "sql".
 func TestEmptyTenantsIncludeSilencesSQLSourceWarning(t *testing.T) {
 	fsys := layout(append([]string{
 		"config.toml", includeConfD + sqlMain(TenantSourceSQL),
@@ -68,8 +56,6 @@ func TestEmptyTenantsIncludeSilencesSQLSourceWarning(t *testing.T) {
 	assert.Emptyf(t, warnings, "файлов арендаторов нет — предупреждать не о чем: %q", warnings)
 }
 
-// Отказы шаблонов tenants.include действуют и при source = "sql": файл,
-// названный буквально, обязателен при любом источнике.
 func TestTenantsIncludePatternErrorsApplyUnderSQLSource(t *testing.T) {
 	main := "[store]\ndsn = \"/tmp/s.db\"\n[tenants]\ninclude = [\"portals.toml\"]\nsource = \"sql\"\ndsn = \"/tmp/t.db\"\n"
 
@@ -80,8 +66,6 @@ func TestTenantsIncludePatternErrorsApplyUnderSQLSource(t *testing.T) {
 		"отказ называет шаблон и путь: %v", err)
 }
 
-// При source = "both" файлы арендаторов читаются: арендаторы файлов и таблицы
-// действуют вместе.
 func TestTenantFilesAreReadUnderBothSource(t *testing.T) {
 	fsys := layout("config.toml", sqlMain(TenantSourceBoth), "tenants.d/portals.toml", portal("portal-a"))
 
@@ -93,10 +77,6 @@ func TestTenantFilesAreReadUnderBothSource(t *testing.T) {
 	assert.Equalf(t, tenantsDir+"portals.toml", tenantByID(t, cfg, "portal-a").Origin(), "арендатор помнит файл")
 }
 
-// Читать ли файлы арендаторов, решает действующий tenants.source: переменная
-// окружения сильнее файлов, а значение фрагмента — сильнее основного файла,
-// как у любого ключа. Решение по одному основному файлу или по файлам поверх
-// окружения разошлось бы с тем источником, с которым процесс работает.
 func TestEffectiveTenantsSourceDecidesTenantFiles(t *testing.T) {
 	for name, c := range map[string]struct {
 		main, fragment string
@@ -124,9 +104,6 @@ func TestEffectiveTenantsSourceDecidesTenantFiles(t *testing.T) {
 	}
 }
 
-// Негодный tenants.source отвергает валидатор, и файлы арендаторов ради него
-// не разбираются: отказ называет источник, а не файл, который при этом
-// источнике не действовал бы.
 func TestInvalidTenantsSourceDoesNotReadTenantFiles(t *testing.T) {
 	fsys := layout(append([]string{"config.toml", sqlMain("SQL")}, sqlTenantFiles...)...)
 

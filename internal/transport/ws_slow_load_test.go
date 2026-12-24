@@ -20,18 +20,8 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Медленные клиенты не раздувают память процесса (NFR-26): N клиентов,
-// которые читают, но медленно, держат не больше N × max_buffer_bytes × 1,2 +
-// 64 МиБ кучи (ADR-0043): очередь, окно коалесцирования и кадр в записи
-// делят один предел в байтах.
-//
-//	make test/load                                    — 1000 клиентов, буфер 128 КиБ
-//	BSPUSH_LOAD_SLOW=2000 BSPUSH_LOAD_BUFFER=262144 make test/load
-//
-// Транспорт — net.Pipe: запись в него ждёт чтения, поэтому «медленный клиент»
-// здесь буквально медленный, без буферов ядра между ним и писателем. Куча
-// меряется у процесса целиком, и `make test/load` запускает сценарий отдельным
-// go test: соединения соседнего случая исказили бы замер.
+// net.Pipe исключает буфер ядра между писателем и медленным клиентом.
+// Сценарий запускается отдельно: соседние соединения искажают замер кучи.
 func TestSlowClientsKeepMemoryBounded(t *testing.T) {
 	const (
 		messages = 200
@@ -47,21 +37,13 @@ func TestSlowClientsKeepMemoryBounded(t *testing.T) {
 		o.Logger = discardLogger()
 		o.PingInterval = loadPing
 		o.BufferBytes = buffer
-		// Всплеск — одним батчем: так он целиком попадает в окно
-		// коалесцирования, как у портала, публикующего пачку событий хита.
 		o.Limits.MaxMessagesPerRequest = messages
 	})
 	ln := newPipeListener()
 	serveLoad(t, h.handler, ln)
 
-	// Все клиенты на одном канале: сообщение в памяти одно, поэтому всё
-	// сверх него — цена соединений.
-	//
-	// Клиент читает быстро, пока не получит первое сообщение, и медленно
-	// после. Первое уходит сразу и открывает окно коалесцирования, а
-	// всплеск, пришедший в окно, писатель копит. Это худший случай: на исходе
-	// окна каждое соединение собирает кадр из накопленного, и запись такого
-	// кадра в медленного клиента держит его в памяти до срока записи.
+	// Общий канал исключает копию сообщения на каждого клиента.
+	// Медленное чтение удерживает собранный кадр каждого соединения в памяти.
 	target := loadTarget(t, 0)
 	var (
 		closed, warmed atomic.Int64
@@ -152,8 +134,7 @@ func TestSlowClientsKeepMemoryBounded(t *testing.T) {
 	}
 	_, err = h.core.Publish(t.Context(), burst)
 	require.NoErrorf(t, err, "всплеск обязан публиковаться")
-	// Медленный клиент за это время либо дочитывает, либо закрывается
-	// переполнением; срок — с запасом на тысячу соединений.
+	// Срок учитывает задержку обработки тысячи соединений.
 	_ = assert.Eventuallyf(t, func() bool { return closed.Load() == int64(clients) }, 30*time.Second, 50*time.Millisecond,
 		"медленные клиенты обязаны быть закрыты переполнением буфера, закрыто %d из %d", closed.Load(), clients)
 	close(sampling)
@@ -172,9 +153,7 @@ func TestSlowClientsKeepMemoryBounded(t *testing.T) {
 		mib(limit), mib(peak))
 }
 
-// loadPublication — доверенная публикация эфемерного сообщения в канал
-// сценария: хранилищу в памяти держать его незачем, и в куче остаётся только
-// цена рассылки.
+// Эфемерное сообщение исключает хранение тела из замера кучи.
 func loadPublication(t *testing.T, h *harness, body string) push.PublishRequest {
 	t.Helper()
 	req := h.publishRequest(t, fmt.Sprintf("%032x", 1), body)
@@ -182,8 +161,7 @@ func loadPublication(t *testing.T, h *harness, body string) push.PublishRequest 
 	return req
 }
 
-// peakRSS — пиковая резидентная память процесса: у ОС, а не у рантайма.
-// getrusage отдаёт её в байтах на darwin и в килобайтах на linux.
+// getrusage отдаёт байты на darwin и килобайты на linux.
 func peakRSS(t *testing.T) uint64 {
 	t.Helper()
 	var ru syscall.Rusage

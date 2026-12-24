@@ -1,12 +1,3 @@
-// Command trace сверяет трассируемость требований: у каждого FR и NFR из
-// docs/requirements/ ровно одна строка в таблице раздела «Требования и
-// проверки» документа docs/requirements/traceability.md, у каждой строки — тест или
-// названная проверка, а каждый названный тест существует в названном пакете.
-// Тест в таблице пишется с пакетом, `internal/app.TestX`: так одноимённый тест
-// другого пакета не выдаёт себя за удалённый. Существование спрашивается у
-// самого go test -list по всем пакетам и со всеми тегами тестов (backends,
-// load): иначе переименованный или удалённый тест остался бы в таблице
-// свидетельством проверки, которой нет. Расхождение — отказ make audit.
 package main
 
 import (
@@ -29,19 +20,13 @@ const (
 	requirementsDir = "docs/requirements/"
 	tracePath       = requirementsDir + "traceability.md"
 
-	// sectionTitle — раздел документа с таблицей. Раздел кончается следующим
-	// заголовком второго уровня или концом файла: строки других таблиц
-	// документа не читаются.
 	sectionTitle = "## Требования и проверки"
 
-	// testTags — теги, за которыми живут тесты: backends — драйверы на живых
-	// сервисах, load — нагрузочные сценарии. Харнессы под тегом harness —
-	// программы, а не тесты.
+	// Тег harness содержит программы, а не тесты.
 	testTags = "backends,load"
 )
 
 func main() {
-	// Ctrl-C обрывает и дочерний go test: контекст привязан к команде.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	listed, err := listTests(ctx)
 	stop()
@@ -71,8 +56,6 @@ var (
 	qualifiedRe   = regexp.MustCompile(`^([a-z0-9_][a-z0-9_./-]*)\.((?:Test|Fuzz|Example|Benchmark)[A-Za-z0-9_]*)$`)
 )
 
-// row — строка таблицы: требование, названные тесты и проверка иначе чем
-// тестом (make-цель, харнесс, ревью).
 type row struct {
 	id        string
 	tests     []test
@@ -80,13 +63,10 @@ type row struct {
 	otherwise string
 }
 
-// test — тест таблицы: пакет относительно модуля и имя.
 type test struct{ pkg, name string }
 
 func (t test) String() string { return t.pkg + "." + t.name }
 
-// check возвращает расхождения требований, таблицы и тестов в порядке строк.
-// listed — тесты по пакетам, пакет — путь относительно модуля.
 func check(fsys fs.FS, listed map[string]map[string]bool) ([]string, error) {
 	reqs, err := readRequirements(fsys)
 	if err != nil {
@@ -127,7 +107,6 @@ func check(fsys fs.FS, listed map[string]map[string]bool) ([]string, error) {
 	return problems, nil
 }
 
-// readRequirements читает определения вне блоков кода в порядке глав и строк.
 func readRequirements(fsys fs.FS) ([]string, error) {
 	sources := []struct{ file, prefix string }{
 		{file: "functional.md", prefix: "FR-"},
@@ -144,8 +123,7 @@ func readRequirements(fsys fs.FS) ([]string, error) {
 		start := len(ids)
 		var fence string
 		for line := range strings.SplitSeq(string(data), "\n") {
-			// Четыре пробела или табуляция — код с отступом, не ограда
-			// верхнего уровня. Определения с таким отступом тоже не читаются.
+			// Отступ в четыре пробела или табуляцию начинает блок кода Markdown.
 			trimmed := strings.TrimLeft(line, " ")
 			if len(line)-len(trimmed) > 3 || strings.HasPrefix(trimmed, "\t") {
 				continue
@@ -183,7 +161,6 @@ func readRequirements(fsys fs.FS) ([]string, error) {
 	return ids, nil
 }
 
-// readTable читает таблицу трассируемости.
 func readTable(fsys fs.FS) ([]row, error) {
 	data, err := fs.ReadFile(fsys, tracePath)
 	if err != nil {
@@ -234,8 +211,6 @@ func readTable(fsys fs.FS) ([]row, error) {
 	return rows, nil
 }
 
-// listTests — тесты верхнего уровня всех пакетов модуля со всеми тегами
-// тестов, как их перечисляет go test -list, по пакетам.
 func listTests(ctx context.Context) (map[string]map[string]bool, error) {
 	cmd := exec.CommandContext(ctx, "go", "test", "-tags", testTags, "-list", "^(Test|Fuzz|Example|Benchmark)", "./...")
 	var stderr bytes.Buffer
@@ -247,9 +222,7 @@ func listTests(ctx context.Context) (map[string]map[string]bool, error) {
 	return parseList(out), nil
 }
 
-// parseList раскладывает вывод go test -list по пакетам: имена тестов пакета
-// идут перед его строкой итога «ok …», «? … [no test files]» или «FAIL …»,
-// пакеты выводятся по одному целиком.
+// go test -list выводит имена пакета перед строкой его итога.
 func parseList(out []byte) map[string]map[string]bool {
 	listed := map[string]map[string]bool{}
 	var names []string

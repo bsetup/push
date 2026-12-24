@@ -12,14 +12,7 @@ import (
 	"testing"
 )
 
-// fakeTable — таблица арендаторов в виде драйвера database/sql: чтение
-// отдаёт заданные строки или, как таблица под блокировкой, ждёт отмены
-// контекста. Живая база не нужна: тест проверяет поведение источника, а запрос
-// на живых sqlite и SQL-базах проверяют internal/backend/sqlite и sqldb.
-//
-// legacy — таблица, заведённая сборкой до 1.0.0: семь колонок без колонок
-// защиты публикации. Запрос источника на ней отказывает, как отказал бы
-// драйвер, а запрос имён колонок отвечает её семью колонками.
+// legacy воспроизводит таблицу до 1.0.0 без колонок защиты публикации.
 type fakeTable struct {
 	mu     sync.Mutex
 	rows   [][]driver.Value
@@ -29,25 +22,18 @@ type fakeTable struct {
 	reads atomic.Int32
 }
 
-// tableColumns — колонки таблицы в порядке запроса источника.
 var tableColumns = []string{
 	"id", "name", "sign_key", "algo", "hosts", "client_id", "enabled", "publish_auth", "publish_secret",
 }
 
-// row — строка таблицы в порядке колонок запроса источника: арендатор с
-// явным publish_auth = network, как его объявляет оператор при двух и более
-// арендаторах (FR-62).
 func row(id, key string, enabled bool) []driver.Value {
 	return publishRow(id, key, enabled, "network", "")
 }
 
-// publishRow — строка таблицы с заданными колонками защиты публикации.
 func publishRow(id, key string, enabled bool, auth, secret string) []driver.Value {
 	return []driver.Value{id, "", key, "", "", "", enabled, auth, secret}
 }
 
-// set подменяет содержимое таблицы: так «оператор правит запись» между
-// двумя загрузками.
 func (f *fakeTable) set(rows ...[]driver.Value) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -60,7 +46,6 @@ func (f *fakeTable) snapshot() [][]driver.Value {
 	return append([][]driver.Value(nil), f.rows...)
 }
 
-// open отдаёт *sql.DB поверх таблицы и закрывает его по окончании теста.
 func (f *fakeTable) open(t *testing.T) *sql.DB {
 	t.Helper()
 	db := sql.OpenDB(f)
@@ -96,8 +81,6 @@ func (c *fakeConn) QueryContext(ctx context.Context, query string, _ []driver.Na
 	if !c.table.isLegacy() {
 		return &fakeRows{columns: tableColumns, rows: c.table.snapshot()}, nil
 	}
-	// Таблица сборки до 1.0.0: запрос, называющий колонки защиты публикации,
-	// отказывает текстом драйвера, а запрос всех колонок отдаёт её семь.
 	if strings.Contains(query, "publish_auth") {
 		return nil, errors.New("no such column: publish_auth")
 	}

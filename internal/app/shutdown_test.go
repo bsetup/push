@@ -21,14 +21,8 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// По сигналу остановки живой подписчик получает SERVER_RESTART, а следом кадр
-// закрытия с кодом 1001 (FR-47, ADR-0007,
-// site/content/docs/compatibility/websocket.md §10). Оригинал так не делает:
-// он не обрабатывает SIGTERM.
 func TestRunWarnsSubscriberAndClosesWithGoingAway(t *testing.T) {
 	cfg := runConfig(t, "127.0.0.1:0")
-	// Пауза между предупреждением и закрытием — та же, что в бою, только
-	// короче: проверяется её наличие, а не длительность.
 	cfg.Server.ShutdownDelay = config.Duration(200 * time.Millisecond)
 
 	out := &syncBuffer{}
@@ -40,8 +34,6 @@ func TestRunWarnsSubscriberAndClosesWithGoingAway(t *testing.T) {
 
 	cancel()
 
-	// Первый кадр — предупреждение об остановке: обычное сообщение в
-	// легаси-текстовом формате, командой внутри тела (§10).
 	readCtx, cancelRead := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelRead()
 	_, frame, err := conn.Read(readCtx)
@@ -51,7 +43,6 @@ func TestRunWarnsSubscriberAndClosesWithGoingAway(t *testing.T) {
 	assert.Containsf(t, string(frame), `"module_id":"pull"`,
 		"команда принадлежит модулю pull — по нему её и разбирает клиент")
 
-	// Следом — кадр закрытия: 1001 «сервер уходит», а не обрыв связи.
 	_, _, err = conn.Read(readCtx)
 	require.Errorf(t, err, "после паузы соединение обязано закрыться")
 	var closeErr websocket.CloseError
@@ -63,9 +54,6 @@ func TestRunWarnsSubscriberAndClosesWithGoingAway(t *testing.T) {
 	assert.Containsf(t, out.String(), "SERVER_RESTART", "лог обязан фиксировать рассылку предупреждения: %q", out.String())
 }
 
-// Пауза shutdown_delay выдерживается между предупреждением и закрытием:
-// клиентскому JS нужно время запланировать переподключение с разбросом
-// (ADR-0007).
 func TestRunHoldsShutdownDelayBetweenWarningAndClose(t *testing.T) {
 	const delay = 700 * time.Millisecond
 	cfg := runConfig(t, "127.0.0.1:0")
@@ -98,9 +86,6 @@ func TestRunHoldsShutdownDelayBetweenWarningAndClose(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// Начатый запрос дожидается ответа, а новый после начала остановки не
-// принимается: слушатель без маршрута pub закрывается первым шагом (FR-47,
-// ADR-0042).
 func TestRunRefusesNewRequestsWhileFinishingStartedOnes(t *testing.T) {
 	cfg := runConfig(t, "127.0.0.1:0")
 	cfg.Server.ShutdownDelay = config.Duration(2 * time.Second)
@@ -128,15 +113,12 @@ func TestRunRefusesNewRequestsWhileFinishingStartedOnes(t *testing.T) {
 		poll <- answer{code: resp.StatusCode, body: string(body)}
 	}()
 
-	// Опрос должен быть у процесса к началу остановки: иначе тест проверял бы
-	// обрыв неустановленного соединения.
+	// До остановки опрос должен установиться, иначе проверяется обрыв соединения.
 	require.Neverf(t, func() bool { return len(poll) > 0 }, 300*time.Millisecond, 20*time.Millisecond,
 		"long-poll обязан парковаться, а не отвечать немедленно")
 
 	cancel()
 
-	// Пока идёт пауза shutdown_delay, слушатель уже закрыт: новое соединение
-	// не устанавливается.
 	require.Eventuallyf(t, func() bool {
 		resp, err := client.Get("http://" + address + "/bitrix/sub/")
 		if err != nil {
@@ -150,8 +132,6 @@ func TestRunRefusesNewRequestsWhileFinishingStartedOnes(t *testing.T) {
 
 	select {
 	case got := <-poll:
-		// Предупреждение доходит и до long-polling: для него SERVER_RESTART —
-		// обычное сообщение, ради которого опрос и был припаркован (§10).
 		assert.Equalf(t, http.StatusOK, got.code, "начатый опрос обязан быть дообслужен, а не оборван")
 		assert.Containsf(t, got.body, "SERVER_RESTART",
 			"припаркованный опрос обязан получить то же предупреждение, что и WebSocket, получено %q", got.body)
@@ -160,8 +140,6 @@ func TestRunRefusesNewRequestsWhileFinishingStartedOnes(t *testing.T) {
 	}
 }
 
-// Последовательность остановки видна в логе целиком: по нему разбирают, на
-// каком шаге процесс задержался (site/content/docs/deployment/monitoring.md).
 func TestRunLogsShutdownSequence(t *testing.T) {
 	cfg := runConfig(t, "127.0.0.1:0")
 	cfg.Server.ShutdownDelay = config.Duration(50 * time.Millisecond)
@@ -189,9 +167,6 @@ func TestRunLogsShutdownSequence(t *testing.T) {
 	}
 }
 
-// Без подписчиков пауза shutdown_delay не выдерживается: предупреждать некого,
-// а слушатели подписки к этому моменту закрыты. Перезапуск простаивающего
-// процесса не стоит shutdown_delay (см. stopper.run).
 func TestRunSkipsShutdownDelayWithoutSubscribers(t *testing.T) {
 	cfg := runConfig(t, "127.0.0.1:0")
 	cfg.Server.ShutdownDelay = config.Duration(30 * time.Second)
@@ -209,16 +184,7 @@ func TestRunSkipsShutdownDelayWithoutSubscribers(t *testing.T) {
 		"остановка без единого подписчика не должна выдерживать паузу, лог: %q", out.String())
 }
 
-// Порядок шагов остановки задан ADR-0007 и ADR-0042, поэтому проверяется
-// прямо: слушатель без маршрута pub закрывается, подписчикам
-// уходит предупреждение, выдерживается пауза, отменяется контекст запросов
-// (слушатель pub до этого принимает), затем процесс ждёт сессии, конвейеры
-// публикаций и фоновые циклы, снимает запись процесса и закрывает драйверы.
-//
-// Тест идёт на сборных заглушках: ожидание сессий в живом процессе
-// неотличимо от его отсутствия, потому что горутины сессии успевают дописать
-// кадр закрытия и без ожидания, а в бою между возвратом Run и завершением
-// процесса такого запаса нет.
+// Без заглушек сессия может завершиться и без ожидания её остановкой.
 func TestStopperFollowsShutdownOrder(t *testing.T) {
 	var (
 		mu    sync.Mutex
@@ -230,8 +196,6 @@ func TestStopperFollowsShutdownOrder(t *testing.T) {
 		steps = append(steps, name)
 	}
 
-	// Два настоящих слушателя, которые закрывает Shutdown: ранний без маршрута
-	// pub, поздний с ним.
 	serveOn := func() (*http.Server, string, chan struct{}) {
 		srv := &http.Server{Handler: http.NotFoundHandler(), ReadHeaderTimeout: time.Second}
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -308,10 +272,7 @@ func TestStopperFollowsShutdownOrder(t *testing.T) {
 			"фоновых циклов — и лишь затем снять запись процесса и закрыть драйверы")
 }
 
-// hangingStore — хранилище, у которого всё, что ходит в сервис, висит до
-// release и срока не слушает: фиксация, проверка доступности, сборка мусора и
-// закрытие. Так выглядят MySQL и PostgreSQL за полуоткрытым TCP у драйвера,
-// не уважающего срок: sql.DB.Close ждёт начатые запросы, а они не кончаются.
+// Драйвер может зависнуть за полуоткрытым TCP и не уважать срок.
 type hangingStore struct {
 	store
 	release chan struct{}
@@ -346,14 +307,6 @@ func (s *hangingStore) Close() error {
 	return s.store.Close()
 }
 
-// Остановка ограничена своими сроками, даже когда хранилище зависло (FR-47,
-// ADR-0042): Run возвращается за shutdown_delay + shutdown_timeout с запасом в
-// секунду на три closeFloor. Публикация висит в Commit, потому что в общем
-// сроке ждутся конвейеры публикаций (ADR-0039); проверка доступности висит в
-// Ping, закрытие в Close, и без срока Run не возвращался бы, а процесс висел
-// бы до SIGKILL.
-// «Остановка завершена» — последняя запись журнала: по ней видно, что процесс
-// дошёл до конца, а не повис на закрытии.
 func TestRunStopsWithinTimeoutsDespiteHangingStore(t *testing.T) {
 	hs := &hangingStore{release: make(chan struct{}), entered: make(chan struct{}, 1)}
 	original := storeFactories[config.DriverMemory]
@@ -405,12 +358,6 @@ func TestRunStopsWithinTimeoutsDespiteHangingStore(t *testing.T) {
 	assert.Equalf(t, "остановка завершена", lastRecord(t, log)["msg"],
 		"«остановка завершена» обязана быть последней записью журнала, лог: %s", log)
 
-	// Зависшее хранилище держит и фоновый цикл (проверка доступности висит
-	// в Ping), и своё закрытие. Каждый из последних шагов остановки получает
-	// свой срок (closeFloor, ADR-0042): исправные порты закрываются, а запись
-	// процесса снимается, хотя зависший цикл съел остаток общего. С общим для
-	// трёх шагов сроком всё, что шло после зависшего цикла, получало бы
-	// истёкший контекст и попадало бы в журнал как отказ.
 	unclosed := logRecords(t, log, "драйвер не закрылся в отведённый таймаут")
 	ports := make([]any, 0, len(unclosed))
 	for _, rec := range unclosed {
@@ -422,7 +369,6 @@ func TestRunStopsWithinTimeoutsDespiteHangingStore(t *testing.T) {
 		"запись процесса обязана сниматься и после зависшего фонового цикла, лог: %s", log)
 }
 
-// lastRecord — последняя запись JSON-журнала.
 func lastRecord(t *testing.T, log string) map[string]any {
 	t.Helper()
 	lines := strings.Split(strings.TrimSpace(log), "\n")
@@ -437,7 +383,6 @@ func lastRecord(t *testing.T, log string) map[string]any {
 	return rec
 }
 
-// brokenCloseStore — хранилище, чьё закрытие отказывает.
 type brokenCloseStore struct{ store }
 
 func (s *brokenCloseStore) Close() error {
@@ -445,9 +390,6 @@ func (s *brokenCloseStore) Close() error {
 	return errors.New("файл базы не закрылся")
 }
 
-// «Остановка завершена» — последняя запись журнала, иначе по журналу нельзя
-// было бы понять, дошёл ли процесс до конца. Драйверы закрываются до этой
-// записи, и отказ закрытия не идёт следом за ней.
 func TestShutdownCompletedIsTheLastRecord(t *testing.T) {
 	original := storeFactories[config.DriverMemory]
 	storeFactories[config.DriverMemory] = func(ctx context.Context, cfg config.Driver, deps driverDeps) (store, error) {

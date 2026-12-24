@@ -15,15 +15,7 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// wsClient — подписчик WebSocket. Без переподключения всё опубликованное
-// после его подключения обязано прийти живьём. С переподключением
-// (-wsreconnect) он рвёт соединение в случайный момент (от половины до полутора
-// every) и подключается снова с курсором, равным mid последнего полученного
-// события, как session.mid у pull.js; пропущенное между соединениями обязано
-// прийти докачкой. Докачка отдаёт самые свежие сообщения, не больше 100 на
-// канал и 200 всего (контракт Store.Since, FR-30). Темп издателей
-// (-jitter) обязан держать накопленное за жизнь соединения ниже предела: старшее
-// срезает сам протокол, у оригинала так же.
+// При переподключении темп должен учитывать предел докачки FR-30.
 type wsClient struct {
 	url   string
 	every time.Duration
@@ -38,8 +30,6 @@ type wsClient struct {
 	last chan struct{}
 }
 
-// startWS подключает подписчика синхронно — до опорного сообщения он обязан
-// стоять в реестре — и запускает чтение.
 func startWS(base, channelID string, every time.Duration) *wsClient {
 	c := &wsClient{
 		url:   "ws" + strings.TrimPrefix(base, "http") + "/bitrix/subws/?CHANNEL_ID=" + channelID,
@@ -73,8 +63,6 @@ func (c *wsClient) dial() *websocket.Conn {
 	return conn
 }
 
-// loop читает соединение, а с переподключением — рвёт его по сроку и
-// подключается снова с курсором. После stop соединение больше не рвётся.
 func (c *wsClient) loop(conn *websocket.Conn) {
 	defer close(c.done)
 	for {
@@ -86,13 +74,8 @@ func (c *wsClient) loop(conn *websocket.Conn) {
 	}
 }
 
-// read читает одно соединение; true — срок соединения вышел, пора
-// переподключаться.
 func (c *wsClient) read(conn *websocket.Conn) bool {
-	// Срок соединения случаен, от половины до полутора every: обрыв приходится
-	// и на середину окна коалесцирования процесса (transport.defaultBatchWindow,
-	// site/content/docs/compatibility/websocket.md §8.2), когда накопленное ещё не отправлено и
-	// вернётся только докачкой.
+	// Случайный обрыв проверяет докачку посреди окна коалесцирования.
 	life := c.every/2 + time.Duration(rand.Int64N(int64(c.every)+1)) //nolint:gosec // G404: момент обрыва, не секрет
 	deadline := time.Now().Add(life)
 	for {
@@ -130,14 +113,12 @@ func (c *wsClient) isStopped() bool {
 	return c.stopped
 }
 
-// stop прекращает переподключения: дальше — одно соединение до конца раунда.
 func (c *wsClient) stop() {
 	c.mu.Lock()
 	c.stopped = true
 	c.mu.Unlock()
 }
 
-// close закрывает текущее соединение и прекращает переподключения.
 func (c *wsClient) close() {
 	c.stop()
 	c.mu.Lock()
@@ -146,7 +127,6 @@ func (c *wsClient) close() {
 	_ = conn.Close(websocket.StatusNormalClosure, "")
 }
 
-// waitFor ждёт, пока придёт всё опубликованное или наступит тишина quiet.
 func (c *wsClient) waitFor(want []string, quiet time.Duration) {
 	for {
 		missing := false

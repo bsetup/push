@@ -1,10 +1,3 @@
-// Package config разбирает конфигурацию bsetup-pushd: основной TOML-файл и
-// фрагменты его include, слитые в одну конфигурацию, и арендаторов из файлов
-// [tenants] include; поверх них — переопределения из переменных окружения,
-// затем валидация.
-//
-// Схема ключей и умолчания задокументированы в site/content/docs/configuration/params.md,
-// правила валидации — в site/content/docs/configuration/validation.md.
 package config
 
 import (
@@ -12,9 +5,6 @@ import (
 	"time"
 )
 
-// Duration — длительность в TOML, записанная строкой вида "5s" или "24h".
-// Собственный тип нужен потому, что TOML не имеет типа длительности, а хранить
-// её числом секунд означало бы потерять читаемость конфига.
 type Duration time.Duration
 
 func (d Duration) Duration() time.Duration { return time.Duration(d) }
@@ -33,8 +23,6 @@ func (d *Duration) UnmarshalText(text []byte) error {
 func (d Duration) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
 
 type Config struct {
-	// Include — шаблоны фрагментов основного файла: их читает и сливает с
-	// основным LoadFS (site/content/docs/configuration/README.md, «Файлы конфигурации»).
 	Include       []string      `toml:"include"`
 	Server        Server        `toml:"server"`
 	Listeners     []Listener    `toml:"listener"`
@@ -49,29 +37,21 @@ type Config struct {
 	Log           Log           `toml:"log"`
 	Observability Observability `toml:"observability"`
 
-	// files — прочитанные файлы в порядке наложения (Files).
 	files []string
 }
 
 type Server struct {
 	Mode string `toml:"mode"`
-	// CloudMode — облачный режим модуля pull (ADR-0076): все арендаторы
-	// процесса облачные, публикацию каждого проверяет подпись signature=, а
-	// пути по умолчанию — от корня (cloudPaths). Выключен — все обычные
-	// (ADR-0075).
+
 	CloudMode         bool     `toml:"cloud_mode"`
 	InstanceSuffix    string   `toml:"instance_suffix"`
 	ReadHeaderTimeout Duration `toml:"read_header_timeout"`
-	// ReadBodyTimeout — срок чтения тела запроса: тело, которое
-	// клиент присылает по байту, иначе держало бы обработчик без предела.
+
 	ReadBodyTimeout Duration `toml:"read_body_timeout"`
 	IdleTimeout     Duration `toml:"idle_timeout"`
-	// MaxHeaderBytes — предел строки запроса и заголовков (http.Server):
-	// он же — потолок цены разбора CHANNEL_ID, query и подпротоколов до
-	// проверки подписи (ADR-0037, ADR-0061).
+	// MaxHeaderBytes ограничивает разбор query и подпротоколов до проверки подписи.
 	MaxHeaderBytes int `toml:"max_header_bytes"`
-	// MaxBufferBytes — предел буфера писателя одного соединения в байтах
-	// (ADR-0043): очередь, окно коалесцирования и кадр в записи.
+
 	MaxBufferBytes  int      `toml:"max_buffer_bytes"`
 	ShutdownDelay   Duration `toml:"shutdown_delay"`
 	ShutdownTimeout Duration `toml:"shutdown_timeout"`
@@ -95,10 +75,6 @@ type Paths struct {
 	Rest  string `toml:"rest"`
 }
 
-// Security — общие параметры подписи. Ключ подписи у каждого арендатора свой
-// ([[tenant]].key), общего нет: арендаторы только явные (ADR-0067). Algo —
-// алгоритм арендатора без собственного, TestKey — диагностический ключ всех
-// арендаторов (FR-53).
 type Security struct {
 	Algo           string   `toml:"algo"`
 	TrustedProxies []string `toml:"trusted_proxies"`
@@ -106,20 +82,12 @@ type Security struct {
 }
 
 type Tenants struct {
-	// Include — шаблоны файлов арендаторов: их [[tenant]] LoadFS дописывает
-	// после арендаторов основного файла (FR-56, «Файлы арендаторов»).
 	Include        []string `toml:"include"`
 	Source         string   `toml:"source"`
 	DSN            string   `toml:"dsn"`
 	ReloadInterval Duration `toml:"reload_interval"`
 }
 
-// Tenant — арендатор [[tenant]]. KeyFile — абсолютный путь к файлу ключа
-// (FR-58, ADR-0069): загрузка кладёт ключ из него в Key, путь остаётся здесь.
-// PublishAuth — способ защиты публикации обычного режима (ADR-0075): пусто —
-// не объявлен, что допустимо только у единственного арендатора и значит
-// network. PublishSecret — пароль Basic, PublishSecretFile — путь к файлу с
-// ним: загрузка кладёт секрет из файла в PublishSecret, как ключ из KeyFile.
 type Tenant struct {
 	ID                string   `toml:"id"`
 	Name              string   `toml:"name"`
@@ -134,19 +102,12 @@ type Tenant struct {
 	PublishSecretFile string   `toml:"publish_secret_file"`
 	Limits            Limits   `toml:"limits"`
 
-	// ownLimits — ключи лимитов, заданные самим арендатором в файле или
-	// окружением; остальные унаследованы от [limits]. По ним валидатор
-	// отличает собственное нарушение от унаследованного (checkLimits), а
-	// перечитывание наследует лимиты заново (WithTenantsOf).
+	// ownLimits отличает заданные арендатором лимиты при повторном наследовании.
 	ownLimits map[string]bool
-	// origin — файл, объявивший арендатора (Origin).
+
 	origin origin
 }
 
-// Limits — секция [limits] и лимиты арендатора tenant[].limits (FR-44).
-// MaxConnections и MaxConnectionsPerAddr — места соединений подписки на
-// процесс и на адрес клиента, ноль — без предела; у арендатора их нет
-// (ADR-0056, processWideLimits).
 type Limits struct {
 	MaxPayload            int      `toml:"max_payload"`
 	MaxMessagesPerRequest int      `toml:"max_messages_per_request"`
@@ -177,10 +138,6 @@ type Observability struct {
 	PprofAllow   []string `toml:"pprof_allow"`
 }
 
-// defaults возвращает конфигурацию из умолчаний схемы, нижнего слоя
-// (порядок слоёв — в Parse). Слушатель здесь не подставляется: умолчание
-// нужно только конфигурации без [[listener]] в файле, и подставляет его
-// assemble после разбора файла и до окружения.
 func defaults() Config {
 	return Config{
 		Server: Server{
@@ -229,11 +186,6 @@ func defaultLimits() Limits {
 	}
 }
 
-// defaultListeners подставляются, когда в файле нет ни одного [[listener]]:
-// наружу — только подписка, а публикация и rest — на loopback.
-// Доверенные маршруты защищены только сетевой изоляцией (NFR-21), и
-// конфигурация, которую получают не думая, не должна открывать их миру;
-// nginx на той же машине до loopback достаёт.
 func defaultListeners() []Listener {
 	return []Listener{
 		{Address: "0.0.0.0:8080", Routes: []string{RouteSub}},

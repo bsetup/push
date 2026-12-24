@@ -8,14 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Ключ источника один для ограничителя частоты и предела соединений адреса
-// (ADR-0058, «Ключ клиента»; ADR-0056): IPv4 — адрес целиком, IPv6 — сеть /64.
-// В /64 абонента 2^64 адресов, и с ключом-адресом клиент перебирал бы корзины
-// и места без конца. Адрес IPv4-in-IPv6 — IPv4-клиент двухстекового сокета,
-// и ключ у него тот же, что у IPv4.
-
-// Ограничитель частоты: два адреса одной /64 делят корзину, соседняя /64 —
-// нет; у IPv4 корзина на адрес; неразобранные адреса делят одну корзину.
 func TestRateLimitKeysIPv6ByPrefix64(t *testing.T) {
 	for _, tt := range []struct {
 		name, first, second string
@@ -38,9 +30,6 @@ func TestRateLimitKeysIPv6ByPrefix64(t *testing.T) {
 	}
 }
 
-// Предел соединений адреса считает тем же ключом: подписка с другого адреса
-// той же /64 места не получает, с соседней /64 — получает; запись об отказе
-// называет адрес клиента целиком, а не его сеть.
 func TestAddrLimitKeysIPv6ByPrefix64(t *testing.T) {
 	h := newFullHarness(t, withSlots(0, 1), longPoll)
 	park(t, h, chanPrivate, "2001:db8:1:2::1")
@@ -56,8 +45,6 @@ func TestAddrLimitKeysIPv6ByPrefix64(t *testing.T) {
 	assert.Falsef(t, admitted(t, h, "203.0.113.7"), "занятый IPv4-адрес места не получает")
 }
 
-// Ключ зависит только от адреса: IPv4-in-IPv6, не прошедший нормализацию
-// clientAddr, даёт ключ IPv4, а не сеть ::/64, общую для всего IPv4.
 func TestClientKeyOfRawAddress(t *testing.T) {
 	for _, tt := range []struct {
 		addr netip.Addr

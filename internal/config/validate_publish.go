@@ -7,40 +7,21 @@ import (
 	"strings"
 )
 
-// Правила режима публикации (ADR-0075, ADR-0076) и префикса пути (ADR-0078).
-// Они экспортированы: валидатор применяет их к арендаторам файлов, а реестр —
-// к союзу всех источников, в том числе к строкам таблицы БД, которых
-// валидатор не видит. Поэтому правила не знают, откуда арендатор: файл
-// называет только tenantRef, а у строки таблицы его нет.
-
-// demoClientID — clientId портала без ключа лицензии или с ключом DEMO:
-// md5("BITRIXDEMOLICENCE"), один на все DEMO-установки (ADR-0076).
+// demoClientID — md5("BITRIXDEMOLICENCE") (ADR-0076).
 const demoClientID = "9300e3d70f5eb313b91e90b11fe0bdea"
 
-// minPublishSecretBytes — нижняя граница длины секрета публикации: его подбор
-// открыл бы публикацию арендатора (ADR-0075).
 const minPublishSecretBytes = 32
 
 var (
-	// publishSecretGrammar — знаки, которые rawurlencode портала оставляет
-	// как есть: пароль в заголовке Basic совпадает с паролем в адресе
-	// path_to_publish.
 	publishSecretGrammar = regexp.MustCompile(`^[A-Za-z0-9._~-]*$`)
-	// basicIDGrammar — id basic-арендатора: он же логин Basic в адресе.
+
 	basicIDGrammar = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-	// prefixIDGrammar — id, которым браузер назовёт арендатора в пути как
-	// есть: id не из латинских букв приходит закодированным процентами и
-	// префиксом /<id>/ не служит (ADR-0078). Облачному арендатору он
-	// обязателен — id входит в shared_server_address, который портал
-	// склеивает строкой (ADR-0076); обычному — повод предупредить (FR-64).
+	// Нелатинский ID кодируется процентами и не служит префиксом (ADR-0078).
 	prefixIDGrammar = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	// cloudClientIDGrammar — clientId облачного портала: md5 лицензии.
+
 	cloudClientIDGrammar = regexp.MustCompile(`^[a-f0-9]{32}$`)
 )
 
-// CheckPublishSecret отвечает, годится ли строка секретом публикации: не
-// пуста, из знаков [A-Za-z0-9._~-] и не короче minPublishSecretBytes. Текст
-// отказа значения не цитирует (NFR-22).
 func CheckPublishSecret(secret string) error {
 	switch {
 	case secret == "":
@@ -55,12 +36,7 @@ func CheckPublishSecret(secret string) error {
 	return nil
 }
 
-// CheckPublishAuth проверяет набор арендаторов правилами режима процесса:
-// cloudMode — server.cloud_mode, testKey — security.test_key, tenants — весь
-// союз источников, отключённые тоже. Отказ называет все нарушения, по
-// одному на строку, и не цитирует ни секрета, ни ключа (NFR-22). Значение
-// секрета из файла (PublishSecretFile) правилам значения здесь не
-// подвергается: их проверил слой файлов, а его отказ называет файл.
+// CheckPublishAuth принимает полный союз арендаторов, включая отключённых.
 func CheckPublishAuth(cloudMode bool, testKey string, tenants []Tenant) error {
 	problems := publishProblems(cloudMode, testKey, tenants)
 	if len(problems) == 0 {
@@ -69,8 +45,6 @@ func CheckPublishAuth(cloudMode bool, testKey string, tenants []Tenant) error {
 	return errors.New(strings.Join(problems, "\n"))
 }
 
-// publishProblems — нарушения CheckPublishAuth списком: валидатор печатает
-// их своим списком, по строке на каждое.
 func publishProblems(cloudMode bool, testKey string, tenants []Tenant) []string {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
@@ -82,7 +56,6 @@ func publishProblems(cloudMode bool, testKey string, tenants []Tenant) []string 
 	return problems
 }
 
-// checkNormalTenants — правила обычного режима (ADR-0075).
 func checkNormalTenants(add reporter, testKey string, tenants []Tenant) {
 	for _, t := range tenants {
 		ref := tenantRef(t)
@@ -108,7 +81,7 @@ func checkNormalTenants(add reporter, testKey string, tenants []Tenant) {
 		}
 		switch {
 		case t.PublishSecretFile != "":
-			// Секрет из файла проверил слой файлов, и отказ его называет файл.
+			// Секрет из файла уже проверен при загрузке, отказ называет файл.
 		case t.PublishSecret == "":
 			add("%s: publish_auth = \"basic\" без секрета публикации — задайте publish_secret или "+
 				"publish_secret_file: без секрета публикацию арендатора не пройдёт никто (ADR-0075)", ref)
@@ -121,8 +94,6 @@ func checkNormalTenants(add reporter, testKey string, tenants []Tenant) {
 	checkSecretsApart(add, testKey, tenants)
 }
 
-// secretField — ключ, которым у арендатора задан секрет публикации; пусто —
-// секрета нет.
 func secretField(t Tenant) string {
 	switch {
 	case t.PublishSecretFile != "":
@@ -133,11 +104,6 @@ func secretField(t Tenant) string {
 	return ""
 }
 
-// checkSecretsApart — секрет публикации не совпадает ни с одним ключом
-// подписи, с security.test_key и с секретом соседа. Ключ подписи открывает
-// чтение каналов, а секрет живёт в адресе публикации портала и утекает его
-// путями (ADR-0075); совпавший с соседским секрет дал бы порталу публиковать
-// и под логином соседа — логин не секрет.
 func checkSecretsApart(add reporter, testKey string, tenants []Tenant) {
 	for i, t := range tenants {
 		if t.PublishAuth != PublishAuthBasic || t.PublishSecret == "" {
@@ -164,10 +130,6 @@ func checkSecretsApart(add reporter, testKey string, tenants []Tenant) {
 	}
 }
 
-// checkCloudTenants — правила облачного режима (ADR-0076): публикацию
-// каждого арендатора проверяет подпись ключом подписи каналов, поэтому
-// способа и секрета у облачного арендатора нет, а ключ не короче MinKeyBytes
-// и свой у каждого.
 func checkCloudTenants(add reporter, tenants []Tenant) {
 	keyOwner := map[string]Tenant{}
 	for _, t := range tenants {
@@ -201,8 +163,6 @@ func checkCloudTenants(add reporter, tenants []Tenant) {
 	}
 }
 
-// checkCloudClientID — clientId облачного арендатора: обязателен, хеш
-// лицензии и не хеш ключа DEMO.
 func checkCloudClientID(add reporter, ref, clientID string) {
 	switch {
 	case clientID == "":

@@ -17,8 +17,6 @@ import (
 
 const peersUID = "host-a-1-peers"
 
-// runStatsLoop крутит цикл публикации записи процесса с коротким периодом до
-// конца теста.
 func runStatsLoop(t *testing.T, process *stats.Process, refresh func(context.Context)) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -33,16 +31,10 @@ func runStatsLoop(t *testing.T, process *stats.Process, refresh func(context.Con
 	})
 }
 
-// После каждой удачной публикации своей записи процесс перечитывает реестр
-// процессов: ядро помнит, есть ли в кластере другие инстансы, и по этому знанию
-// решает, снимать ли соединения после разрыва шины (ADR-0044). Чтение идёт
-// после публикации, а не само по себе: своя запись в реестре в этот момент
-// заведомо есть, и реестр без неё ядро вправе считать стёртым.
 func TestOwnRecordPublicationRefreshesPeers(t *testing.T) {
 	presence := memory.NewPresence(memory.PresenceOptions{})
 	process := stats.NewProcess(stats.ProcessOptions{UID: peersUID, Presence: presence})
-	// missing растёт раньше refreshes: тест, прочитавший refreshes, видит и
-	// исход каждого учтённого перечитывания.
+	// missing увеличивается до refreshes, чтобы результат был виден читателю.
 	var refreshes, missing atomic.Int32
 	runStatsLoop(t, process, func(ctx context.Context) {
 		procs, err := presence.Processes(ctx)
@@ -58,7 +50,6 @@ func TestOwnRecordPublicationRefreshesPeers(t *testing.T) {
 		missing.Load())
 }
 
-// failingPresence — реестр, в который запись процесса не публикуется.
 type failingPresence struct{ attempts atomic.Int32 }
 
 func (p *failingPresence) PublishStats(context.Context, push.ProcessStats) error {
@@ -70,8 +61,6 @@ func (p *failingPresence) Processes(context.Context) ([]push.ProcessStats, error
 
 func (p *failingPresence) RemoveStats(context.Context, string) error { return nil }
 
-// Неудачная публикация реестр не перечитывает: своей записи в нём нет, и
-// прочитанное ничего не сказало бы о других инстансах (ADR-0044).
 func TestFailedOwnRecordPublicationDoesNotRefreshPeers(t *testing.T) {
 	presence := &failingPresence{}
 	process := stats.NewProcess(stats.ProcessOptions{UID: peersUID, Presence: presence})

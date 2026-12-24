@@ -14,8 +14,6 @@ import (
 
 const thirdPartyLicenses = "THIRD_PARTY_LICENSES"
 
-// licenseEntry — запись THIRD_PARTY_LICENSES: заголовок «библиотека версия»
-// под разделителем, лицензия и тело до следующего разделителя.
 type licenseEntry struct {
 	Name, Version, License, Body string
 }
@@ -42,8 +40,6 @@ func licenseEntries(t *testing.T) []licenseEntry {
 	return entries
 }
 
-// buildModules — модули, вкомпилированные в бинарь поставки на платформе,
-// путь → версия.
 func buildModules(t *testing.T, goarch string) map[string]string {
 	t.Helper()
 
@@ -69,9 +65,6 @@ func buildModules(t *testing.T, goarch string) map[string]string {
 	return modules
 }
 
-// В поставку уходит текст лицензии каждого модуля, вкомпилированного в
-// бинарь. Проверка идёт против настоящей сборки: модуль, добавленный или
-// обновлённый без make licenses, краснеет здесь.
 func TestThirdPartyLicensesCoverEveryModuleOfTheBuild(t *testing.T) {
 	entries := licenseEntries(t)
 
@@ -90,8 +83,6 @@ func TestThirdPartyLicensesCoverEveryModuleOfTheBuild(t *testing.T) {
 	}
 }
 
-// Обратная сторона: запись без модуля в сборке — лицензия того, чего в бинаре
-// нет, или устаревшая версия после обновления.
 func TestThirdPartyLicensesListNothingOutsideTheBuild(t *testing.T) {
 	amd64, arm64 := buildModules(t, "amd64"), buildModules(t, "arm64")
 
@@ -111,9 +102,6 @@ func TestThirdPartyLicensesListNothingOutsideTheBuild(t *testing.T) {
 	}
 }
 
-// Статический бинарь несёт и стандартную библиотеку Go — её лицензия
-// (BSD-3-Clause, «воспроизводить уведомление в бинарной форме») тоже
-// поставляется, с версией тулчейна, закреплённой в go.mod.
 func TestThirdPartyLicensesCarryTheGoStandardLibrary(t *testing.T) {
 	gomod, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
 	require.NoError(t, err)
@@ -133,11 +121,6 @@ func TestThirdPartyLicensesCarryTheGoStandardLibrary(t *testing.T) {
 	assert.Containsf(t, std.Body, "The Go Authors", "текст лицензии Go обязан нести уведомление об авторских правах")
 }
 
-// Каждая запись несёт текст лицензии, а модуль под MPL-2.0 — ссылку на
-// исходный код вкомпилированной версии (MPL-2.0 §3.2). Ссылка строится тем же
-// правилом, что у генератора (scripts/licenses): по пути модуля, а не
-// библиотеки, которая бывает его подкаталогом, с экранированием заглавных букв
-// зеркала модулей Go («!» и строчная).
 func TestThirdPartyLicensesCarryTextsAndSourceForMPL(t *testing.T) {
 	modules := buildModules(t, "amd64")
 	for module, version := range buildModules(t, "arm64") {
@@ -169,8 +152,6 @@ func TestThirdPartyLicensesCarryTextsAndSourceForMPL(t *testing.T) {
 	}
 }
 
-// escapeModulePath — путь модуля в зеркале модулей Go: заглавная буква —
-// «!» и строчная (golang.org/x/mod/module.EscapePath).
 func escapeModulePath(module string) string {
 	var b strings.Builder
 	for _, r := range module {

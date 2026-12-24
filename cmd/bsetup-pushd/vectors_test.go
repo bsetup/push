@@ -21,8 +21,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// vectorKey — ключ подписи стенда; значение произвольно, подпись канала им
-// считается так, как её проверяет процесс.
 const vectorKey = "ключ стенда smoke.py"
 
 const vectorConfig = `
@@ -46,11 +44,7 @@ format = "json"
 address = "127.0.0.1:0"
 `
 
-// buildBinary собирает bsetup-pushd во временный каталог теста. Флаги те же,
-// что у сборки самих тестов: -race, если тесты собраны с ним, и без -trimpath.
-// Он меняет ключи кэша сборки, и тогда все зависимости бинаря компилировались
-// бы второй раз. Код тот же, что у make build; ldflags версии бинарю векторов
-// не нужны.
+// Флаги сборки совпадают с go test ради повторного использования кеша.
 func buildBinary(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "bsetup-pushd")
@@ -58,15 +52,12 @@ func buildBinary(t *testing.T) string {
 	if raceBuild {
 		args = append(args, "-race")
 	}
-	// Окружение — то же, что у go test: CGO_ENABLED тоже входит в ключи кэша.
 	cmd := exec.Command("go", append(args, ".")...)
 	out, err := cmd.CombinedOutput()
 	require.NoErrorf(t, err, "бинарь обязан собираться: %s", out)
 	return bin
 }
 
-// startBinary запускает serve собранным бинарём и возвращает адреса
-// слушателей по их первому маршруту.
 func startBinary(t *testing.T, bin string) map[string]string {
 	t.Helper()
 	cmd := exec.Command(bin, "serve", "-config", writeConfig(t, vectorConfig))
@@ -98,8 +89,6 @@ func startBinary(t *testing.T, bin string) map[string]string {
 	return addrs
 }
 
-// smokeChannel — канал по рецепту тестового клиента стенда: privateId =
-// md5(seed), publicId = md5(hex privateId), подпись пары — HMAC-SHA1 ключа.
 func smokeChannel(seed string) string {
 	privSum := md5.Sum([]byte(seed)) //nolint:gosec // G401: рецепт стенда
 	priv := hex.EncodeToString(privSum[:])
@@ -110,20 +99,12 @@ func smokeChannel(seed string) string {
 	return priv + ":" + pub + "." + hex.EncodeToString(mac.Sum(nil))
 }
 
-// Векторы smoke.py стенда оригинала №8 и №11 прогоняются против собранного
-// bsetup-pushd, а не против обработчика в тесте: оба про то, что видит клиент
-// на сокете (разрыв записи тела и ответ на апгрейд мимо пути). Живой Node в
-// тесте не поднимается: эталон — записанные векторы. Клиенты повторяют
-// стендовые: urllib пишет тело целиком и только потом читает ответ, сокет №11
-// пишет апгрейд и ждёт первую строку ответа десять секунд.
+// Векторы smoke.py стенда оригинала №8 и №11 проверяются на бинаре.
 func TestSmokeVectorsAgainstBinary(t *testing.T) {
 	addrs := startBinary(t, buildBinary(t))
 	chanID := smokeChannel("felix-1")
 
-	// №8: тело на 10 байт больше умолчания limits.max_payload — 413. Клиент
-	// сначала пишет запрос целиком, как urllib, и только потом читает ответ:
-	// обработчик, отвечающий по одной объявленной длине, оборвал бы
-	// соединение посреди записи.
+	// Клиент сначала пишет всё тело: ранний ответ оборвал бы запись.
 	t.Run("8 тело сверх max_payload — 413", func(t *testing.T) {
 		conn, err := net.Dial("tcp", addrs["pub"])
 		require.NoErrorf(t, err, "подключение к слушателю pub")
@@ -141,8 +122,6 @@ func TestSmokeVectorsAgainstBinary(t *testing.T) {
 		assert.Equalf(t, http.StatusRequestEntityTooLarge, resp.StatusCode, "HTTP 413")
 	})
 
-	// №11: путь апгрейда сравнивается точно — /bitrix/subws/ даёт 101, путь с
-	// суффиксом — не 101, и ответ приходит, а не висит long-polling'ом.
 	t.Run("11 апгрейд — путь сравнивается точно", func(t *testing.T) {
 		for _, tt := range []struct {
 			path    string

@@ -12,13 +12,6 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// Предел числа каналов в CHANNEL_ID подписки (ADR-0037) действует на обоих
-// транспортах: решает ядро, а транспорт доносит отказ принятой у него формой,
-// статусом HTTP у long-polling и кадром закрытия у WebSocket.
-
-// Long-polling: список длиннее max_channels_per_request — 400 с телом 4018, как
-// у любого отказа подписки (FR-25), и с заголовком курсора, принадлежащим всем
-// ответам маршрута.
 func TestLongPollRejectsChannelListBeyondLimit(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -32,8 +25,6 @@ func TestLongPollRejectsChannelListBeyondLimit(t *testing.T) {
 	assert.Zerof(t, h.core.Hub().Channels(), "отвергнутая подписка не оставляет записей в реестре")
 }
 
-// Список из max_channels_per_request каналов — обычный опрос: граница
-// включительная, отказа нет.
 func TestLongPollAcceptsChannelListAtLimit(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -43,9 +34,6 @@ func TestLongPollAcceptsChannelListAtLimit(t *testing.T) {
 		"подписка ровно на предел каналов обязана дожить до таймаута опроса, а не получить отказ")
 }
 
-// WebSocket: апгрейд состоялся, отказ приходит кадром закрытия 4018 — тем же
-// путём, что 4010 и 4011: проверки подписки идут уже на установленном
-// соединении, как addToAdapter оригинала (site/content/docs/compatibility/websocket.md §8.1).
 func TestWebSocketClosesChannelListBeyondLimitAfterUpgrade(t *testing.T) {
 	h := newWSHarness(t)
 
@@ -56,8 +44,6 @@ func TestWebSocketClosesChannelListBeyondLimitAfterUpgrade(t *testing.T) {
 	expectClose(t, c, protocol.CodeTooManyChannels)
 }
 
-// signedChannels — значение CHANNEL_ID из n разных приватных каналов с
-// подписью схемы №1.
 func signedChannels(t *testing.T, n int) string {
 	t.Helper()
 	list := make([]string, n)

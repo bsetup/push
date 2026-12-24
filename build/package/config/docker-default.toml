@@ -1,16 +1,7 @@
-# tenants.d/default.toml образа bsetup-pushd — портал контейнера.
-#
-# Ключ подписи — pull.signature_key портала — в образе не хранится: его задаёт
-# переменная BSPUSH_TENANT_DEFAULT_KEY или BSPUSH_TENANT_DEFAULT_KEY_FILE с
-# путём к файлу ключа, например Docker secret /run/secrets/<имя> (ADR-0069).
-# Без них контейнер не стартует (ADR-0006). Больше одного портала —
-# смонтированный каталог tenants.d со своими файлами (site/content/docs/deployment/docker.md).
-#
-# Единственному порталу способ защиты публикации не нужен: публикацию
-# защищает сеть — порт pub публикуется на 127.0.0.1 хоста. Если рядом с ним
-# смонтирован файл второго портала, способ объявляется у каждого (FR-62,
-# ADR-0075), у этого — переменной BSPUSH_TENANT_DEFAULT_PUBLISH_AUTH=network
-# или строкой ниже в своей копии файла.
+# Ключ pull.signature_key задайте BSPUSH_TENANT_DEFAULT_KEY или BSPUSH_TENANT_DEFAULT_KEY_FILE;
+# без него контейнер не стартует. Для нескольких порталов смонтируйте tenants.d.
+# При втором портале объявите способ публикации для каждого, для default —
+# BSPUSH_TENANT_DEFAULT_PUBLISH_AUTH=network или настройкой ниже (ADR-0075).
 [[tenant]]
 id = "default"
 key = ""

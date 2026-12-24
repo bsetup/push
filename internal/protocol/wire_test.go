@@ -40,8 +40,8 @@ func labResponseBatch(t *testing.T) *pb.ResponseBatch {
 	}}}
 }
 
-// FR-21: кадр — RequestBatch или ResponseBatch как есть, без varint-префикса
-// длины, который приписывает protodelim (почему — EncodeFrame).
+// Отказ delimited-кадра не закрепляется: оригинал передаёт весь буфер
+// в RequestBatch.decode и не обещает отвергать такой кадр.
 func TestEncodeFrameHasNoLengthPrefix(t *testing.T) {
 	batch := labResponseBatch(t)
 
@@ -62,10 +62,6 @@ func TestEncodeFrameHasNoLengthPrefix(t *testing.T) {
 		"первый байт кадра — тег поля responses, а не длина сообщения")
 }
 
-// FR-24: created закодировано как fixed32 — тег 0x25 ((4<<3)|5) и четыре байта
-// значения в little-endian. Если тип переписать «по смыслу» в uint32, генератор
-// даст varint с тегом 0x20, тест Go↔Go этого не заметит, а реальные PHP- и
-// JS-клиенты сломаются.
 func TestEncodeFrameKeepsCreatedAsFixed32(t *testing.T) {
 	frame, err := EncodeFrame(labOutgoing(t))
 	require.NoError(t, err)
@@ -85,8 +81,6 @@ func TestEncodeFrameKeepsCreatedAsFixed32(t *testing.T) {
 		"поле created не должно уходить varint-ом — это и есть «очевидная» правка, ломающая PHP- и JS-клиентов")
 }
 
-// Идентификатор сообщения уходит сырыми 13 байтами, а не 26-символьной hex-
-// строкой (site/content/docs/compatibility/formats.md §7.1).
 func TestEncodeFrameCarriesMessageIDAsThirteenRawBytes(t *testing.T) {
 	id, err := ParseMessageID(labMID)
 	require.NoError(t, err)
@@ -100,8 +94,6 @@ func TestEncodeFrameCarriesMessageIDAsThirteenRawBytes(t *testing.T) {
 		"кадр не должен нести идентификатор 26-символьной hex-строкой")
 }
 
-// Кадр обязан разбираться обратно тем же кодеком: на этом держится приём
-// RequestBatch на /rest/ и /pub/?binaryMode=true.
 func TestFrameRoundTrip(t *testing.T) {
 	want := labResponseBatch(t)
 
@@ -123,8 +115,6 @@ func TestFrameRoundTrip(t *testing.T) {
 	assert.Equalf(t, labMID, id.String(), "идентификатор обязан пережить круговой обход")
 }
 
-// Тело, которое не разбирается как RequestBatch, — это код 4013, а не паника и
-// не молчаливо пустой батч (site/content/docs/compatibility/errors.md §5.2).
 func TestDecodeFrameRejectsGarbage(t *testing.T) {
 	tests := []struct {
 		name string
@@ -143,7 +133,6 @@ func TestDecodeFrameRejectsGarbage(t *testing.T) {
 	}
 }
 
-// Пустое тело — пустой RequestBatch без ошибки (почему — DecodeFrame).
 func TestDecodeFrameAcceptsEmptyBody(t *testing.T) {
 	var got pb.RequestBatch
 
@@ -151,9 +140,6 @@ func TestDecodeFrameAcceptsEmptyBody(t *testing.T) {
 	assert.Emptyf(t, got.GetRequests(), "в пустом батче нет запросов")
 }
 
-// Кадр в 1 МиБ из пустых Request (поле 1, длина 0) выделяет при разборе не
-// больше восьми своих размеров: вложенные сообщения считаются до разбора
-// (ADR-0045).
 func TestDecodeFrameOfEmptyRequestsStaysProportionalToFrame(t *testing.T) {
 	data := bytes.Repeat([]byte{0x0a, 0x00}, 1<<19)
 
@@ -170,12 +156,8 @@ func TestDecodeFrameOfEmptyRequestsStaysProportionalToFrame(t *testing.T) {
 		len(data)/1024, allocated/1024)
 }
 
-// Golden-файл здесь — вход, а не ожидаемый выход: зафиксированные байты
-// разбираются protowire, и тест проверяет номер и wire type каждого поля
-// кадра (docs/development/testing.md §6). С выходом proto.Marshal его не сравнивают:
-// библиотека протобуфа не обещает побайтовой стабильности сериализации, и
-// такой тест падал бы при обновлении зависимости, ничего не говоря о
-// совместимости.
+// Golden — вход: побайтовая сериализация protobuf не обещает стабильности,
+// поэтому тест проверяет номера и wire type, а не равенство с proto.Marshal.
 func TestGoldenFrameKeepsFieldNumbersAndWireTypes(t *testing.T) {
 	golden, err := os.ReadFile(filepath.Join("testdata", "outgoing_message.bin"))
 	require.NoErrorf(t, err, "golden-файл кадра обязан лежать в testdata")
@@ -199,10 +181,10 @@ func TestGoldenFrameKeepsFieldNumbersAndWireTypes(t *testing.T) {
 	}
 
 	want := []onWire{
-		{Number: 1, Type: protowire.BytesType},   // id — 13 сырых байт
+		{Number: 1, Type: protowire.BytesType},   // id
 		{Number: 2, Type: protowire.BytesType},   // body
 		{Number: 3, Type: protowire.VarintType},  // expiry
-		{Number: 4, Type: protowire.Fixed32Type}, // created — fixed32, не varint
+		{Number: 4, Type: protowire.Fixed32Type}, // created
 		{Number: 5, Type: protowire.BytesType},   // sender
 	}
 	assert.Equalf(t, want, seen, "номера полей и wire type кадра обязаны совпасть с контрактом")
@@ -213,15 +195,6 @@ func TestGoldenFrameKeepsFieldNumbersAndWireTypes(t *testing.T) {
 		"golden-кадр обязан разбираться в то же сообщение, которое строит эталонная фикстура")
 }
 
-// Поведение на кадре с delimited-префиксом не закрепляется: оригинал отдаёт
-// весь буфер в RequestBatch.decode без проверки на префикс, и требование
-// отвергать такой кадр было бы гарантией, которой у протокола нет. Сторону
-// отправителя закрепляет TestEncodeFrameHasNoLengthPrefix, запрет пакета
-// protodelim — TestPackageSourcesKeepWireInvariants.
-
-// Подсчёт вложенных сообщений до разбора пропускает настоящие батчи:
-// наибольший по пределам (сто сообщений по сто получателей, ADR-0032) и
-// крошечный из команд без полей.
 func TestDecodeFrameAcceptsLegitimateBatches(t *testing.T) {
 	var msgs []*pb.IncomingMessage
 	for i := range 100 {

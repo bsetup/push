@@ -6,9 +6,7 @@ import (
 	"fmt"
 )
 
-// object — объект JSON с порядком ключей документа: encoding/json разбирает
-// объект в map и при выводе сортирует ключи, а SBOM после нормализации обязан
-// совпасть с выводом генератора во всём, кроме убранных хешей.
+// object сохраняет порядок ключей SBOM: encoding/json сортирует ключи map.
 type object []member
 
 type member struct {
@@ -35,8 +33,6 @@ func (o object) without(key string) object {
 	return kept
 }
 
-// MarshalJSON пишет объект компактно; отступы и экранирование HTML расставляет
-// json.Encoder — так же, как генератору.
 func (o object) MarshalJSON() ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteByte('{')
@@ -60,8 +56,6 @@ func (o object) MarshalJSON() ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// parse читает одно значение JSON: object, []any, string, json.Number, bool
-// или nil.
 func parse(dec *json.Decoder) (any, error) {
 	tok, err := dec.Token()
 	if err != nil {
@@ -89,7 +83,7 @@ func parse(dec *json.Decoder) (any, error) {
 			}
 			o = append(o, member{key: key, value: v})
 		}
-		_, err := dec.Token() // }
+		_, err := dec.Token()
 		return o, err
 	case '[':
 		list := []any{}
@@ -100,7 +94,7 @@ func parse(dec *json.Decoder) (any, error) {
 			}
 			list = append(list, v)
 		}
-		_, err := dec.Token() // ]
+		_, err := dec.Token()
 		return list, err
 	}
 	return nil, fmt.Errorf("неожиданный разделитель %v", delim)

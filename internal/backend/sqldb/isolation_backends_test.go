@@ -13,14 +13,6 @@ import (
 	"bsetup-push/internal/backend/storestress"
 )
 
-// Выдача mid не зависит от уровня изоляции, который СУБД даёт по умолчанию.
-// Партия держит порядок строкой счётчика под блокировкой, поэтому драйвер
-// ставит сессии PostgreSQL READ COMMITTED (см. postgresPool, ADR-0040):
-// при REPEATABLE READ и SERIALIZABLE партии двух процессов одного арендатора
-// получали бы отказ 40001. Умолчание базы или роли (ALTER ROLE … SET) —
-// обычная политика администратора СУБД. У MySQL уровень выдаче mid не важен,
-// UPDATE строки счётчика блокирует её на любом; тест на SERIALIZABLE сессии
-// стережёт это.
 func TestConcurrentCommitUnderStricterDefaultIsolation(t *testing.T) {
 	t.Run(DriverMySQL, func(t *testing.T) {
 		cfg, err := gomysql.ParseDSN(freshMySQL(t))

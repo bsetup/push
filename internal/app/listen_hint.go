@@ -8,14 +8,7 @@ import (
 	"syscall"
 )
 
-// privilegedPortHint дописывает к отказу открытия адреса подсказку, если
-// порт ниже 1024 не открылся за нехваткой прав (EACCES). Юнит пакета
-// привилегий не имеет: CapabilityBoundingSet= пуст, AmbientCapabilities= нет
-// (NFR-36), и порт 443 прямого TLS или порты сценария изолированных порталов
-// ему открывает только дроп-ин администратора (site/content/docs/deployment/systemd.md,
-// ADR-0077). Без подсказки «permission denied» от процесса, который по замыслу
-// пакета запущен не от root, читался бы как поломка пакета. Прочие отказы и
-// порты от 1024 возвращаются как есть: их причина не в отсутствии права.
+// Юниту нужны дополнительные привилегии для портов ниже 1024 (ADR-0077).
 func privilegedPortHint(address string, err error) error {
 	if !errors.Is(err, syscall.EACCES) {
 		return err

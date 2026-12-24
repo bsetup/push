@@ -9,23 +9,7 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Parse — тестируемое ядро разбора: принимает содержимое TOML-файла и функцию
-// доступа к окружению. Возвращает конфигурацию, список предупреждений
-// валидатора и ошибку, если конфигурация неработоспособна. Из файловой
-// системы читаются только файлы TLS, названные конфигурацией: нечитаемый
-// сертификат — неработоспособная конфигурация, и узнать об этом обязан уже
-// config (FR-49), а не первый старт serve. Фрагментов include, файлов
-// арендаторов tenants.include и файлов ключей key_file Parse не читает и
-// такую конфигурацию отвергает: их читает LoadFS.
-//
-// Порядок наложения слоёв (site/content/docs/configuration/README.md, «Приоритет
-// источников конфигурации»): умолчания схемы →
-// умолчания пресета режима (драйверы server.mode, пути server.cloud_mode) →
-// значения файла → переменные окружения; у LoadFS за окружением идёт ещё
-// слой файлов секретов key_file и publish_secret_file, который Parse
-// отвергает.
-// Лимиты арендатора собираются последними — из итоговых общих [limits] после
-// окружения и собственных ключей арендатора из файла и окружения (FR-44).
+// Parse не читает include и файлы секретов; их обрабатывает LoadFS.
 func Parse(src []byte, getenv func(string) (string, bool)) (Config, []string, error) {
 	cfg, warnings, err := assemble(src, getenv, nil, nil, checkPairs)
 	if err != nil {
@@ -34,15 +18,7 @@ func Parse(src []byte, getenv func(string) (string, bool)) (Config, []string, er
 	return cfg, warnings, nil
 }
 
-// assemble — Parse без обнуления результата: при отказе валидатора или
-// значения переменной окружения возвращает и то, что успело собраться.
-// Собранное нужно LoadFS, чтобы предупредить о неизвестных переменных и вместе
-// с отказом. Не собирается ничего только при отказе разбора файла — такой отказ
-// помечен типом unassembled. origins[i] — файл i-го [[tenant]] в src:
-// сообщения об арендаторе называют его, поэтому он ставится до окружения и
-// валидации, которые их пишут. fsys — файловая система, из которой читаются
-// ключи key_file; nil — у Parse файлов нет. pairs — загружать ли пары TLS
-// слушателей.
+// assemble сохраняет частичный результат для предупреждений об окружении.
 func assemble(
 	src []byte,
 	getenv func(string) (string, bool),
@@ -52,12 +28,8 @@ func assemble(
 ) (cfg Config, warnings []string, err error) {
 	cfg, own, err := decode(src)
 	if err != nil {
-		// src — содержимое одного файла (Parse) или слитое из файлов, где
-		// арендаторов объявляют основной файл и файлы арендаторов.
 		return Config{}, nil, &unassembled{tenantTableHint(src, err)}
 	}
-	// До assemble include и tenants.include доходят только из Parse: LoadFS
-	// вынимает их из слитого содержимого, прочитав файлы.
 	if own.md.IsDefined("include") {
 		return Config{}, nil, &unassembled{errIncludeWithoutFiles}
 	}
@@ -68,26 +40,18 @@ func assemble(
 		cfg.TenantList[i].origin = origins[i]
 	}
 
-	// Слушатели по умолчанию подставляются до окружения: иначе
-	// BSPUSH_LISTENER_0_ADDRESS не действовал бы на конфигурацию без
-	// [[listener]] в файле — переопределять было бы ещё нечего.
+	// Без слушателя до applyEnv переменная BSPUSH_LISTENER_0_ADDRESS не действует.
 	if len(cfg.Listeners) == 0 {
 		cfg.Listeners = defaultListeners()
 	}
 
-	// Арендаторы к этому моменту — те, что объявил файл, с id из файла:
-	// окружение адресует их по id и ни id не меняет, ни арендаторов не
-	// добавляет (ADR-0066), поэтому привязки ниже и проверка совпадений имён
-	// в валидаторе видят один и тот же набор.
 	if envErr := applyEnv(&cfg, getenv); envErr != nil {
 		return cfg, nil, envErr
 	}
 	applyModePreset(&cfg, own.md, getenv)
 	applyCloudPaths(&cfg, own.md, getenv)
 
-	// Файлы секретов и пары TLS читаются после окружения: путь задают и
-	// переменные BSPUSH_TENANT_<ID>_KEY_FILE, …_PUBLISH_SECRET_FILE (FR-58,
-	// ADR-0075) и BSPUSH_LISTENER_<n>_TLS_*.
+	// Пути файлов секретов и TLS могут задаваться окружением.
 	problems := readSecretFiles(&cfg, fsys)
 	if pairs == checkPairs {
 		problems = append(problems, pairProblems(cfg.Listeners)...)
@@ -101,23 +65,15 @@ func assemble(
 	return cfg, warnings, err
 }
 
-// errIncludeWithoutFiles — include в содержимом, разобранном без файловой
-// системы: фрагменты читать неоткуда, а молча пропущенный include оставил бы
-// конфигурацию без них.
 var errIncludeWithoutFiles = errors.New(
 	"include: фрагменты читает только загрузка файла конфигурации, а разбор содержимого их не видит")
 
-// unassembled — отказ, при котором конфигурация не собрана: файл не
-// разобран как TOML, в нём неизвестные ключи или include либо
-// tenants.include, которых не прочитать.
+// unassembled означает, что исходный файл не удалось собрать.
 type unassembled struct{ err error }
 
 func (u *unassembled) Error() string { return u.err.Error() }
 func (u *unassembled) Unwrap() error { return u.err }
 
-// applyModePreset подставляет драйверы по режиму только тем трём ключам,
-// которые не заданы ни в файле, ни в окружении. Точечно заданный драйвер
-// всегда сильнее пресета (site/content/docs/configuration/README.md, «Приоритет источников конфигурации»).
 func applyModePreset(cfg *Config, md toml.MetaData, getenv func(string) (string, bool)) {
 	preset, ok := modePresets[cfg.Server.Mode]
 	if !ok {
@@ -140,10 +96,6 @@ func applyModePreset(cfg *Config, md toml.MetaData, getenv func(string) (string,
 	set(&cfg.Presence.Name, "presence", preset.Presence)
 }
 
-// applyCloudPaths подставляет пути облачного режима (cloudPaths) по образцу
-// пресета режима: только ключам [paths], не заданным ни в файле, ни в
-// окружении. Явный путь сильнее режима: его задают за nginx, переписывающим
-// пути.
 func applyCloudPaths(cfg *Config, md toml.MetaData, getenv func(string) (string, bool)) {
 	if !cfg.Server.CloudMode {
 		return
@@ -163,22 +115,13 @@ func applyCloudPaths(cfg *Config, md toml.MetaData, getenv func(string) (string,
 	set(&cfg.Paths.Rest, "rest", cloudPaths.Rest)
 }
 
-// fileFacts — то, что разбор файла знает помимо значений: метаданные TOML и
-// ключи лимитов, названные каждым арендатором.
 type fileFacts struct {
 	md toml.MetaData
-	// limits[i] — ключи limits i-го [[tenant]] файла: номер — порядок
-	// разбора, наружу он не выходит.
+	// limits[i] содержит ключи i-го арендатора файла.
 	limits []map[string]bool
 }
 
-// decode разбирает TOML поверх умолчаний схемы. Ключи лимитов, названные
-// арендатором, узнаются вторым разбором в карты: метаданные TOML для массива
-// таблиц элементы по индексу не различают (ключ приходит как
-// "tenant.limits.max_payload" без номера), а наследование обязано знать, что
-// задал каждый арендатор: иначе явное значение не отличить от
-// унаследованного (FR-44). Отказы разбора проходят parseError: текст
-// разборщика о секретном ключе значения не показывает (NFR-22).
+// Метаданные TOML не различают индексы массива таблиц, поэтому нужен второй разбор.
 func decode(src []byte) (Config, fileFacts, error) {
 	cfg := defaults()
 	var first struct {
@@ -189,9 +132,7 @@ func decode(src []byte) (Config, fileFacts, error) {
 	}
 	cfg.TenantList = make([]Tenant, len(first.Tenant))
 	for i := range cfg.TenantList {
-		// publish_auth умолчания здесь нет: пустое значение — «не объявлен»,
-		// и правило объявления при двух и более арендаторах обязано его
-		// отличать от network (ADR-0075).
+		// Пустой publish_auth означает «не объявлен», а не network (ADR-0075).
 		cfg.TenantList[i] = Tenant{Enabled: true}
 	}
 

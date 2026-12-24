@@ -18,10 +18,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Скрипт проверяет типы ключей до первой записи (см. commitSource,
-// ADR-0040): индекс канала, занятый ключом чужого типа, отказывает партию
-// целиком, а не посреди записей. Не записано ничего: ни тела соседнего
-// сообщения, ни сдвига счётчика.
 func TestCommitChecksKeysBeforeFirstWrite(t *testing.T) {
 	st := openStress(t, StoreOptions{})
 	raw := rawClient(t)
@@ -45,13 +41,7 @@ func TestCommitChecksKeysBeforeFirstWrite(t *testing.T) {
 	assert.Equalf(t, uint64(1), ids[0].Counter(), "отказавшая проверку партия не сдвигает счётчик: выдано %s", ids[0])
 }
 
-// Остаточный случай (ADR-0040): скрипт оборвался после первых записей. Redis 7
-// так не обрывается, поэтому обрыв подставлен в копию скрипта. Ответ —
-// определённый отказ с меткой BSPUSH-PARTIAL: mid партии сгорели вместе со
-// строкой счётчика, а повтор сообщений по одному, как его делает ядро,
-// получает новые mid, большие сгоревших, без повторов и в прежнем порядке.
-// Недописанное начало партии остаётся в истории под сгоревшими mid и со
-// сроком, и докачка отдаёт его копией.
+// Redis 7 не обрывает скрипт посреди записей, поэтому обрыв подставлен.
 func TestCommitBrokenMidScriptBurnsIDsAndRetryKeepsOrder(t *testing.T) {
 	st := openStress(t, StoreOptions{})
 	ref := commitRef(t, "aa000000000000000000000000000001")
@@ -101,10 +91,6 @@ func TestCommitBrokenMidScriptBurnsIDsAndRetryKeepsOrder(t *testing.T) {
 	assert.Positivef(t, ttl, "индекс, записанный оборванным скриптом, обязан получить срок уборщика")
 }
 
-// Второй прогон того же вызова получает ответ первого по метке вызова и
-// ничего не пишет: иначе партия получила бы новые mid, а в истории осталась бы
-// её копия. Такой повтор скрипт партии получил бы от go-redis, если отключение
-// повтора (ADR-0059) перестанет работать (см. commitSource).
 func TestCommitRepeatedCallReturnsFirstAnswer(t *testing.T) {
 	st := openStress(t, StoreOptions{})
 	ref := commitRef(t, "aa000000000000000000000000000001")
@@ -125,9 +111,6 @@ func TestCommitRepeatedCallReturnsFirstAnswer(t *testing.T) {
 	assert.Equalf(t, uint64(3), next[0].Counter(), "повтор вызова не сдвигает счётчик: выдано %s", next[0])
 }
 
-// У ключей проставляется срок, хотя о протухании судят часы драйвера: TTL
-// убирает за процессом, который сборку мусора не выполнял. Срок виден только
-// по самим ключам.
 func TestCommitSetsJanitorTTL(t *testing.T) {
 	clock := &fixedClock{at: time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)}
 	st := openStress(t, StoreOptions{Now: clock.Now, MessageTTL: 4 * time.Hour, ChannelTTL: 3 * time.Hour})
@@ -139,17 +122,12 @@ func TestCommitSetsJanitorTTL(t *testing.T) {
 	client := rawClient(t)
 	bodyTTL, err := client.TTL(t.Context(), st.bodyKey("portal", ids[0].String())).Result()
 	require.NoError(t, err)
-	// Секунда свежего счётчика — на секунду вперёд часов (FR-32, см.
-	// push.Store.Commit): срок тела отсчитывается от неё.
 	assert.InDeltaf(t, (time.Hour + time.Second).Seconds(), bodyTTL.Seconds(), 5,
 		"срок ключа тела обязан совпадать с его expiry от секунды mid: получено %s", bodyTTL)
 	indexTTL, err := client.TTL(t.Context(), st.indexKey("portal", indexKey{id: ref.Private})).Result()
 	require.NoError(t, err)
 	assert.InDeltaf(t, (3 * time.Hour).Seconds(), indexTTL.Seconds(), 5,
 		"срок ключа индекса обязан продлеваться на channel_ttl при каждой записи (ADR-0008): получено %s", indexTTL)
-	// Реестры сборщика мусора переживают всё, что в них записано, — срок
-	// наибольшего горизонта (4 ч) и час запаса, — и уходят сами, если сборщик
-	// до них больше не дойдёт (ADR-0082).
 	for _, key := range []string{st.bodyRegistryKey("portal"), st.channelRegistryKey("portal")} {
 		ttl, err := client.TTL(t.Context(), key).Result()
 		require.NoError(t, err)
@@ -158,12 +136,10 @@ func TestCommitSetsJanitorTTL(t *testing.T) {
 	}
 }
 
-// commitDraft — черновик партии со сроком в час.
 func commitDraft(body string, rcpt ...channel.Ref) push.Draft {
 	return push.Draft{Message: &pb.OutgoingMessage{Body: body, Expiry: 3600}, Rcpt: rcpt}
 }
 
-// commitRef — приватный канал.
 func commitRef(t *testing.T, hexID string) channel.Ref {
 	t.Helper()
 	id, err := channel.ParseID(hexID)
@@ -171,11 +147,6 @@ func commitRef(t *testing.T, hexID string) channel.Ref {
 	return channel.Ref{Private: id}
 }
 
-// Предел шестнадцати цифр (ADR-0020) у Redis точный: последнее значение
-// счётчика выдаётся, а партия за пределом отказывает до первой записи и ничего
-// не пишет. Числа Lua — double, и у этой границы они неточны: 9999999999999999
-// округляется до 1e16, а скрипт писал бы тела с семнадцатизначным mid
-// (см. commitSource).
 func TestCommitIssuesLastCounterValueExactly(t *testing.T) {
 	st := openStress(t, StoreOptions{})
 	raw := rawClient(t)
@@ -202,7 +173,6 @@ func TestCommitIssuesLastCounterValueExactly(t *testing.T) {
 	assert.Containsf(t, err.Error(), "BSPUSH-REFUSED", "отказ за пределом — до первой записи: %v", err)
 }
 
-// Ноль — каноническое целое: счётчик «0» выдаёт дальше с единицы.
 func TestCommitAcceptsZeroCounter(t *testing.T) {
 	st := openStress(t, StoreOptions{KeyPrefix: testPrefix(t)})
 	raw := rawClient(t)
@@ -218,11 +188,6 @@ func TestCommitAcceptsZeroCounter(t *testing.T) {
 	assert.Equalf(t, uint64(1), ids[0].Counter(), "за нулём — единица: выдано %s", ids[0])
 }
 
-// Счётчик не канонического целого вида испорчен: отказ идёт до первой записи
-// и ничего не меняет. tonumber Lua принял бы «1.5», «1e3» и «007», а HINCRBY
-// отказал бы на них после записи секунды, посреди скрипта (см. commitSource).
-// Секунда тоже каноническое целое не длиннее десяти цифр: иначе её молча
-// перезаписали бы часы или mid вышел бы длиннее 26 цифр.
 func TestCommitRefusesMalformedCounterBeforeWriting(t *testing.T) {
 	for _, bad := range []map[string]string{
 		{"s": "1000000000", "n": "1.5"},

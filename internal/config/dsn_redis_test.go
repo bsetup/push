@@ -7,8 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// sentinelSection — секция порта на драйвере redis с адресом dsn; store — на
-// SQLite, чтобы отказ относился только к проверяемому порту.
 func sentinelSection(port, dsn string) string {
 	src := oneTenant
 	if port != "store" {
@@ -17,10 +15,7 @@ func sentinelSection(port, dsn string) string {
 	return src + "[" + port + "]\ndriver=\"redis\"\ndsn=\"" + dsn + "\"\n"
 }
 
-// Узлы через запятую в адресе redis — отказ проверки, а не процесс без связи:
-// go-redis принимает «a,b» за одно имя хоста, процесс стартует с записью
-// «… недоступно при старте» и не подключается никогда. Отказ называет ключ и
-// подсказывает параметр addr= адреса Sentinel, не цитируя пароль (NFR-22).
+// go-redis принимает узлы через запятую за одно имя хоста.
 func TestRedisDSNWithSeveralNodesIsRefused(t *testing.T) {
 	for name, c := range map[string]struct{ port, dsn string }{
 		"хранилище, два узла":      {"store", "redis://:s3cret@10.0.0.1:6379,10.0.0.2:6379/0"},
@@ -40,9 +35,6 @@ func TestRedisDSNWithSeveralNodesIsRefused(t *testing.T) {
 	}
 }
 
-// Адрес Sentinel (ADR-0081) принимают все три порта на драйвере redis:
-// учётные данные Redis с данными — до «@», Sentinel — параметрами, узлы
-// Sentinel сверх первого — параметром addr=.
 func TestSentinelDSNIsAcceptedByRedisDriver(t *testing.T) {
 	const dsn = "redis+sentinel://bs:s3cret@s1:26379/0?master_name=bspush&addr=s2:26379&addr=s3:26379" +
 		"&sentinel_username=watch&sentinel_password=s3cret"
@@ -57,12 +49,6 @@ func TestSentinelDSNIsAcceptedByRedisDriver(t *testing.T) {
 	assert.NoErrorf(t, err, "схема Sentinel с TLS — в любом регистре")
 }
 
-// Адрес Sentinel, по которому драйвер не подключится или подключится не так,
-// как задумано, — отказ проверки с причиной: без master_name Sentinel не
-// назовёт мастера; учётные данные Redis с данными в параметрах username и
-// password — вторая запись того, что пишется до «@»; параметры go-redis,
-// уводящие команды на реплики, драйверу не годятся — route_* роняют процесс
-// при сборке клиента. Схема Sentinel у драйвера СУБД — тоже отказ.
 func TestSentinelDSNFaultsAreRefused(t *testing.T) {
 	for name, c := range map[string]struct{ src, key, why string }{
 		"без master_name": {
@@ -159,11 +145,6 @@ func TestSentinelDSNFaultsAreRefused(t *testing.T) {
 	}
 }
 
-// Адрес одного узла, по которому драйвер не подключится, — отказ проверки
-// тем же разбором, что у драйвера на старте (ADR-0081): «#» в адресе —
-// хвост пароля ушёл бы во фрагмент; параметр, которого go-redis не знает, —
-// его имя может оказаться хвостом пароля после «&» и не печатается;
-// skip_verify — только у TLS; значение не того вида; схема не Redis.
 func TestRedisDSNFaultsAreRefused(t *testing.T) {
 	for name, c := range map[string]struct{ port, dsn, why string }{
 		"«#» в адресе":          {"store", "redis://r1/0?client_name=ab#s3cret", "%23"},
@@ -199,9 +180,6 @@ func TestRedisDSNFaultsAreRefused(t *testing.T) {
 	}
 }
 
-// Адрес Redis Cluster (ADR-0082) принимают все три порта на драйвере redis:
-// учётные данные — до «@», как у redis://, узлы сверх первого — addr=, номер
-// базы — только 0 или без пути, схема — в любом регистре.
 func TestClusterDSNIsAcceptedByRedisDriver(t *testing.T) {
 	for _, dsn := range []string{
 		"redis+cluster://bs:s3cret@c1:6379?addr=c2:6379&addr=c3:6379&client_name=bspush",
@@ -217,11 +195,6 @@ func TestClusterDSNIsAcceptedByRedisDriver(t *testing.T) {
 	}
 }
 
-// Адрес Redis Cluster, по которому драйвер подключится не так, как
-// задумано, — отказ проверки с причиной: номер базы, кроме 0, Cluster не
-// держит, а go-redis путь адреса Cluster молча пропускает; чтение с реплик
-// драйверу не годится; параметр, которого ParseClusterURL не знает, — отказ
-// без имени.
 func TestClusterDSNFaultsAreRefused(t *testing.T) {
 	for name, c := range map[string]struct{ dsn, why string }{
 		"номер базы 1":            {"redis+cluster://:s3cret@c1/1", "номер базы"},

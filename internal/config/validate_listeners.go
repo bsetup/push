@@ -5,12 +5,6 @@ import (
 	"strings"
 )
 
-// Проверки [[listener]] и служебного слушателя: адреса, их конфликты при
-// биндинге, маршруты и пара файлов TLS. Отказ здесь — то, что иначе
-// случилось бы при старте serve, уже с занятыми портами и половиной
-// поднятых слушателей.
-
-// boundAddress — адрес, который процесс займёт, с ключом конфигурации.
 type boundAddress struct {
 	key, address string
 	ep           endpoint
@@ -62,9 +56,6 @@ func (c Config) checkListeners(add reporter) {
 	}
 }
 
-// checkTLS проверяет, что у пары файлов TLS заданы обе половины. Загружается
-// ли пара, проверяет pairProblems: это содержимое файлов, а не правка
-// конфигурации.
 func checkTLS(add reporter, where string, t TLS) {
 	switch {
 	case t.CertFile != "" && t.KeyFile == "":
@@ -74,21 +65,13 @@ func checkTLS(add reporter, where string, t TLS) {
 	}
 }
 
-// pairCheck — загружать ли при сборке пары TLS слушателей.
 type pairCheck int
 
 const (
-	// checkPairs — загружать: нечитаемый сертификат иначе обнаружился бы
-	// только при старте serve (FR-51). Нулевое значение.
 	checkPairs pairCheck = iota
-	// leavePairs — не загружать: пару работающего процесса перечитывает сам
-	// слушатель (ReloadEnv, FR-63).
 	leavePairs
 )
 
-// pairProblems — слушатели, у которых заданная целиком пара TLS не
-// загружается: файла нет, он не обычный, не читается или сертификат не от
-// этого ключа.
 func pairProblems(listeners []Listener) []string {
 	var problems []string
 	for i, l := range listeners {

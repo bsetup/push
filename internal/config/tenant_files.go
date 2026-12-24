@@ -7,47 +7,18 @@ import (
 	"strings"
 )
 
-// Файлы арендаторов (FR-56, ADR-0068) — по образцу pool.d php-fpm: имя файла
-// ничего не значит, в файле один или несколько [[tenant]] с явным id и ничего,
-// кроме них. Их включает [tenants] include, а их арендаторы дописываются после
-// арендаторов основного файла и проходят те же правила: каждый файл строго
-// разбирается сам, массивы [[tenant]] дописываются к массиву слитой
-// конфигурации, и собранное проходит один разбор (encodeMerged) — enabled =
-// true по умолчанию и учёт собственных лимитов достаются им без особых
-// случаев.
-
-// origin — откуда арендатор: файл, его объявивший, и объявлен ли он файлом
-// арендаторов, а не основным.
 type origin struct {
 	file       string
 	tenantFile bool
 }
 
-// Origin — файл, объявивший арендатора: основной или файл арендаторов, путём,
-// как его называют сообщения загрузки (у Load — абсолютным). У конфигурации
-// из Parse — пусто: файлов у неё нет.
+// Origin пуст для конфигурации из Parse, у которой нет файлов.
 func (t Tenant) Origin() string { return t.origin.file }
 
-// errTenantsIncludeWithoutFiles — tenants.include в содержимом, разобранном
-// без файловой системы: файлы арендаторов читать неоткуда, а молча
-// пропущенный tenants.include оставил бы конфигурацию без их арендаторов.
 var errTenantsIncludeWithoutFiles = errors.New(
 	"tenants.include: файлы арендаторов читает только загрузка файла конфигурации, а разбор содержимого их не видит")
 
-// appendTenantFiles дописывает к массиву [[tenant]] собранного base
-// арендаторов файлов tenants.include и снимает сам tenants.include: он
-// действует слитым значением, которое мог переопределить фрагмент, а
-// относительный шаблон отсчитывается от каталога основного файла name, в
-// каком бы файле он ни стоял. from — файл, задавший действующее значение:
-// отказ шаблона называет его. Файлы арендаторов по порядку шаблонов, файлы
-// шаблона — по возрастанию имени; арендаторы основного файла — первыми.
-//
-// Файлы арендаторов разбираются только при source = "config" и "both". При
-// "sql" арендаторов даёт только таблица: разобранный файл с пустым ключом
-// (например, tenants.d/default.toml образа Docker) отказывал бы старту ради
-// арендатора, который не действует (ADR-0068). Отказы шаблонов действуют и
-// тогда, а о найденных файлах приходит одно предупреждение. Негодный source
-// отвергает валидатор: файлы ради него не разбираются.
+// При source=sql не читаем неиспользуемые файлы, чтобы они не отказали старту.
 func (l loader) appendTenantFiles(read *merged, base map[string]any, name, from, source string) error {
 	patterns, _ := tenantsInclude(base)
 	if tenants, ok := base["tenants"].(map[string]any); ok {
@@ -68,11 +39,6 @@ func (l loader) appendTenantFiles(read *merged, base map[string]any, name, from,
 	shown := make([]string, len(paths))
 	for i, p := range paths {
 		shown[i] = l.show(p)
-		// Фрагмент файлом арендаторов не бывает. Фрагмент с [[tenant]] (файл
-		// портала в conf.d) отказывает раньше, ещё фрагментом (fragmentKeys);
-		// здесь ловится фрагмент без арендаторов: с общей настройкой он
-		// отказал бы файлом арендаторов по непонятной причине, а пустой встал
-		// бы в Files дважды.
 		if slices.Contains(read.files, shown[i]) {
 			return fmt.Errorf("%s: tenants.include: файл %s уже подключён include — один файл не бывает и "+
 				"фрагментом, и файлом арендаторов", l.show(from), shown[i])
@@ -107,9 +73,7 @@ func (l loader) appendTenantFiles(read *merged, base map[string]any, name, from,
 	return nil
 }
 
-// tenantsSource — действующий tenants.source собранного base: переменная
-// окружения сильнее значения файлов, как её затем наложит applyEnv. Нужен до
-// сборки — от него зависит, читать ли файлы арендаторов.
+// Источник нужен до сборки: от него зависит чтение файлов арендаторов.
 func tenantsSource(base map[string]any, getenv func(string) (string, bool)) string {
 	if v, ok := getenv(envName("tenants", "source")); ok {
 		return v
@@ -122,8 +86,7 @@ func tenantsSource(base map[string]any, getenv func(string) (string, bool)) stri
 	return defaults().Tenants.Source
 }
 
-// tenantsInclude — шаблоны tenants.include таблицы файла и задан ли ключ.
-// Строгий разбор файла (decode) уже проверил, что это список строк.
+// Строгий decode уже проверил, что include — список строк.
 func tenantsInclude(table map[string]any) ([]string, bool) {
 	tenants, ok := table["tenants"].(map[string]any)
 	if !ok {
@@ -141,9 +104,7 @@ func tenantsInclude(table map[string]any) ([]string, bool) {
 	return patterns, true
 }
 
-// tenantTables — элементы массива tenant таблицы файла. Разбор в карту даёт
-// []map[string]any для [[tenant]] и []any для записи tenant = [{ … }];
-// строгий разбор файла (decode) уже проверил, что элементы — таблицы.
+// TOML даёт []map для [[tenant]], но []any для tenant = [{ … }].
 func tenantTables(value any) []map[string]any {
 	switch list := value.(type) {
 	case []map[string]any:
@@ -160,10 +121,6 @@ func tenantTables(value any) []map[string]any {
 	return nil
 }
 
-// tenantFileKeys отвергает в файле арендаторов всё, кроме [[tenant]]: общая
-// настройка в нём действовала бы на все порталы из файла, который правили
-// ради одного. Если её же задаёт основной файл или фрагмент, подмена прошла
-// бы молча.
 func tenantFileKeys(table map[string]any) error {
 	var extra []string
 	for key := range table {

@@ -10,9 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Поарендные лимиты наследуют итоговые общие: арендатор переопределяет только
-// то, что назвал явно (FR-44, inherit.go), а арендатор без секции limits
-// получает общие лимиты целиком.
 func TestTenantLimitsInheritGlobalOnes(t *testing.T) {
 	src := `
 [store]
@@ -50,9 +47,6 @@ publish_auth = "network"
 	assert.Equalf(t, 2048, b.Limits.MaxPayload, "и остальные общие лимиты тоже")
 }
 
-// Ноль, заданный арендатором явно, отвергается и не выключает лимит для этого
-// портала: ядро понимает нулевой лимит арендатора как «не задан» и подставляет
-// общий (FR-44), так что явный ноль молча не действовал бы.
 func TestTenantZeroLimitIsRejected(t *testing.T) {
 	src := `
 [store]
@@ -72,7 +66,6 @@ max_conn_per_channel = 0
 		"отказ обязан называть ключ арендатора: %v", err)
 }
 
-// Арендатор включён по умолчанию; выключить его можно только явно.
 func TestTenantEnabledDefaultsToTrue(t *testing.T) {
 	src := `
 [store]
@@ -94,8 +87,6 @@ publish_auth = "network"
 	assert.Falsef(t, cfg.TenantList[1].Enabled, "явное enabled = false обязано сохраниться")
 }
 
-// Поарендное значение общий лимит не меняет: у арендатора max_payload = 1, а
-// общие [limits] остаются со своим значением.
 func TestGlobalLimitsSurviveTenantSeeding(t *testing.T) {
 	src := `
 [store]
@@ -115,10 +106,6 @@ max_payload = 1
 	assert.Equalf(t, 1, cfg.TenantList[0].Limits.MaxPayload, "поарендный лимит применён")
 }
 
-// Хост арендатора сравнивается без учёта регистра, как его разрешает реестр
-// (FR-41), поэтому два арендатора с хостами, различающимися только регистром,
-// дают ту же коллизию, что и с одинаковыми, и config отвергает такую
-// конфигурацию.
 func TestTenantHostsDifferingOnlyByCaseAreRejected(t *testing.T) {
 	src := `
 [store]
@@ -137,8 +124,6 @@ hosts = ["a.example"]
 	require.Errorf(t, err, "хосты A.example и a.example — один хост для реестра арендаторов")
 }
 
-// Пустая строка в hosts арендатора — не хост, и разбор отвергает её, как
-// реестр арендаторов.
 func TestEmptyTenantHostIsRejected(t *testing.T) {
 	src := `
 [store]
@@ -153,10 +138,6 @@ hosts = [""]
 	require.Errorf(t, err, "пустая запись в hosts обязана отвергаться разбором")
 }
 
-// Идентификатор арендатора становится частью ключей Redis, первичных ключей
-// таблиц и метки метрик: буквы, цифры, «.», «_» и «-», первым буква или цифра,
-// длина не больше MaxTenantIDLength символов. Фигурных скобок нет: в ключе
-// Redis арендатор — хеш-тег, и тег кончается на первой «}» (ADR-0082).
 func TestTenantIDGrammarAndLength(t *testing.T) {
 	src := func(id string) []byte {
 		return []byte("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"" + id + "\"\nkey = \"k\"\n")
@@ -174,10 +155,6 @@ func TestTenantIDGrammarAndLength(t *testing.T) {
 	}
 }
 
-// Ключ подписи из одних пробелов — почти наверняка обрезанная подстановка, а
-// CHANGE-ME… — плейсхолдер шаблона: процесс с таким ключом работал бы с
-// общеизвестным секретом (ADR-0006). Пробелы по краям настоящего ключа не
-// трогаются: подпись на стороне PHP их учитывает.
 func TestSigningKeyPlaceholdersAreRejected(t *testing.T) {
 	cases := map[string]struct{ src, want string }{
 		"ключ из пробелов": {
@@ -210,9 +187,6 @@ func TestSigningKeyPlaceholdersAreRejected(t *testing.T) {
 	assert.Equalf(t, " k ", cfg.TenantList[0].Key, "байты ключа переносятся как есть")
 }
 
-// Хотя бы один арендатор должен быть включён, когда других источников нет:
-// иначе каждый запрос получал бы 4036. Таблица БД может добавить
-// включённых, поэтому при source = "both" отказа нет.
 func TestAllDisabledTenantsAreRejectedOnlyWithoutDatabase(t *testing.T) {
 	tenants := "[[tenant]]\nid = \"a\"\nkey = \"k\"\nenabled = false\npublish_auth = \"network\"\n" +
 		"[[tenant]]\nid = \"b\"\nkey = \"k2\"\nenabled = false\npublish_auth = \"network\"\n"
@@ -225,8 +199,6 @@ func TestAllDisabledTenantsAreRejectedOnlyWithoutDatabase(t *testing.T) {
 	require.NoErrorf(t, err, "при source = both включённые арендаторы могут прийти из таблицы")
 }
 
-// Запись hosts из одних пробелов — тот же пустой хост: ни один заголовок Host
-// под неё не подпадёт.
 func TestBlankTenantHostIsRejected(t *testing.T) {
 	_, _, err := Parse([]byte("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"a\"\nkey = \"k\"\nhosts = [\"  \"]\n"), noEnv)
 

@@ -6,8 +6,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// Сборка без -ldflags (go run, go test, go build без Makefile) оставляет Version
-// пустой, и String отдаёт dev.
 func TestStringFallsBackToDevWhenVersionUnset(t *testing.T) {
 	prev := Version
 	t.Cleanup(func() { Version = prev })

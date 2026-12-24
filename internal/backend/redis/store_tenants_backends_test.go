@@ -12,10 +12,6 @@ import (
 	"bsetup-push/internal/channel"
 )
 
-// Арендатор, которого убрали из конфигурации, больше не пишет, а его история
-// и реестры сборщика всё равно уходят: сборщик обходит арендаторов, которым
-// процесс писал, а не перечень из конфигурации, — пока записанное ими может
-// быть живо (ADR-0082). Сроки здесь: message_ttl и channel_ttl по часу.
 func TestCollectGarbageCollectsRemovedTenant(t *testing.T) {
 	clock := &fixedClock{at: time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)}
 	st := openStress(t, StoreOptions{Now: clock.Now, MessageTTL: time.Hour, ChannelTTL: time.Hour})

@@ -12,33 +12,17 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// PublishRequest — запрос к ядру: батч команд от источника известной
-// доверенности. Транспорт разбирает тело и определяет арендатора, а решает всё
-// остальное ядро (NFR-12).
 type PublishRequest struct {
-	// Tenant — арендатор запроса: его ключ проверяет подписи, его лимиты
-	// действуют, его данные адресуются (FR-43, FR-44).
 	Tenant *tenant.Tenant
 
-	// Trust — доверенность маршрута, с которого пришёл запрос (FR-08).
 	Trust Trust
 
-	// Batch — тело запроса. У легаси-текстового маршрута батч собирает
-	// транспорт: ядро одинаково работает с обоими форматами.
 	Batch *pb.RequestBatch
 
-	// Sender — публичный канал соединения недоверенного источника: ядро
-	// подставит его в поле Sender.id сообщения (senderOf, FR-12). Доверенному
-	// не нужен.
+	// Sender — публичный канал соединения недоверенного источника.
 	Sender channel.ID
 }
 
-// Publish исполняет батч и возвращает ответы тех команд, у которых они есть;
-// у публикации сообщений ответа нет (Plan.HasAnswer, ADR-0004).
-//
-// Это Prepare и Plan.Run одним вызовом, для того, кому сам план не нужен:
-// его зовёт GET /pub/ (channelStats). Маршрутам публикации план нужен
-// (Plan.HasAnswer, Plan.NotJSON), и они зовут обе фазы по отдельности.
 func (c *Core) Publish(ctx context.Context, req PublishRequest) (*pb.ResponseBatch, error) {
 	plan, err := c.Prepare(req)
 	if err != nil {
@@ -47,15 +31,8 @@ func (c *Core) Publish(ctx context.Context, req PublishRequest) (*pb.ResponseBat
 	return plan.Run(ctx)
 }
 
-// execute исполняет уже проверенный батч: сообщения встают в конвейер
-// арендатора одной группой (ADR-0039), команды с ответом отвечают здесь же, а
-// возврат ждёт исполнения группы. Отказать может только конвейер — очередь
-// полна, хранилище не зафиксировало сообщение или исход фиксации неизвестен
-// (ADR-0040); остальное проверено до входа.
-//
-// Ожидание отменяется контекстом вызывающего, исполнение — нет: группа уже в
-// очереди и исполнится без него. Иначе клиент, ушедший сразу за кадром,
-// отменял бы собственное сообщение, а ответить ему всё равно нечем.
+// Отмена ожидания не отменяет исполнение уже поставленной в очередь
+// группы: клиент мог уйти сразу за кадром (ADR-0039).
 func (c *Core) execute(ctx context.Context, req PublishRequest, cmds []command) (*pb.ResponseBatch, error) {
 	var g *group
 	if drafts := c.draftsOf(req, cmds); len(drafts) > 0 {
@@ -84,9 +61,8 @@ func (c *Core) execute(ctx context.Context, req PublishRequest, cmds []command) 
 	return out, nil
 }
 
-// draftsOf собирает сообщения батча в порядке батча. Потолок expiry действует
-// уже здесь (site/content/docs/compatibility/errors.md §9.1): живой подписчик и докачка обязаны
-// увидеть одно и то же значение (FR-29).
+// Потолок expiry применяется до записи и рассылки, чтобы живые
+// сообщения и докачка совпадали (FR-29).
 func (c *Core) draftsOf(req PublishRequest, cmds []command) []draft {
 	ttl := ttlSeconds(c.limitsOf(req.Tenant).MessageTTL.Duration())
 	var drafts []draft
@@ -105,9 +81,6 @@ func (c *Core) draftsOf(req PublishRequest, cmds []command) []draft {
 	return drafts
 }
 
-// channelStats отвечает по каждому запрошенному каналу в порядке запроса.
-// Недоступный Presence не отменяет ответ: каналы отвечают «не в сети»
-// (site/content/docs/architecture/failures.md §9).
 func (c *Core) channelStats(ctx context.Context, req PublishRequest, cmd command) *pb.Response {
 	ids := cmd.request.GetChannelStats().GetChannels()
 
@@ -135,8 +108,6 @@ func (c *Core) channelStats(ctx context.Context, req PublishRequest, cmd command
 	}}
 }
 
-// senderOf — поле Sender сообщения. Его ставит ядро, значение из запроса
-// игнорируется всегда (FR-12).
 func senderOf(req PublishRequest) *pb.Sender {
 	if req.Trust == Trusted {
 		return &pb.Sender{Type: pb.SenderType_BACKEND}
@@ -144,7 +115,6 @@ func senderOf(req PublishRequest) *pb.Sender {
 	return &pb.Sender{Type: pb.SenderType_CLIENT, Id: req.Sender.Bytes()}
 }
 
-// clampExpiry ограничивает срок жизни сообщения сверху (FR-29).
 func clampExpiry(expiry, ceiling uint32) uint32 {
 	if ceiling > 0 && expiry > ceiling {
 		return ceiling
@@ -152,8 +122,6 @@ func clampExpiry(expiry, ceiling uint32) uint32 {
 	return expiry
 }
 
-// createdSeconds — время создания из mid. Старшие 10 цифр mid — секунды, и
-// других часов у сообщения быть не должно (ADR-0002).
 func createdSeconds(id protocol.MessageID) uint32 {
 	return uint32(id.Created().Unix()) //nolint:gosec // секунды помещаются в uint32 до 2106 года, как и fixed32 схемы
 }

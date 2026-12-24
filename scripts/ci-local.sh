@@ -1,25 +1,6 @@
 #!/usr/bin/env bash
-# ci-local.sh — повтор job'ов GitHub Actions на этой машине: workflow-файлы
-# проверяются здесь тем же набором шагов, не дожидаясь GitHub.
-#
-#   scripts/ci-local.sh                  # все job'ы ci.yml
-#   scripts/ci-local.sh backends         # одна job из ci.yml
-#   scripts/ci-local.sh nightly:vuln     # job из nightly.yml
-#
-# Шаги (run:), образы сервисов, их окружение, порты, проверки готовности
-# (--health-cmd) и адреса TEST_*_DSN читаются из самого workflow-файла и здесь
-# не дублируются: расходиться копиям негде. Сервисы поднимаются
-# временными контейнерами ${BSPUSH_CI_PREFIX:-bspush-ci}-<сервис> на
-# 127.0.0.1 со случайным портом и удаляются при любом исходе; job nginx
-# поднимает свой контейнер сама (test/nginx/run.sh, имя — по
-# BSPUSH_NGINX_PREFIX, сеть отключена) и так же убирает его, job'ы redis-ha и
-# sql-ha — свой проект compose (test/redis-ha/run.sh, test/sql-ha/run.sh).
-# Тулчейн Go — тот же go1.27.4: его закрепляет Makefile (GOTOOLCHAIN), а в
-# CI — setup-go.
-#
-# Разбор YAML рассчитан на формат наших workflow-файлов: ключ job'а с
-# отступом 2, services/env/steps — 4, сервисы — 6, их поля — 8. При ином
-# отступе job не найдётся, и скрипт откажет явно.
+# Разбор workflow зависит от фиксированных отступов: несовпадение может
+# привести к неверному разбору секций или отказу.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -27,10 +8,7 @@ cd "$root"
 prefix=${BSPUSH_CI_PREFIX:-bspush-ci}
 started=()
 
-# Контейнер удаляется вместе с анонимными томами (-v): образы redis, mysql и
-# postgres объявляют VOLUME под данные, и без -v каждый прогон оставлял бы по
-# тому на контейнер сервиса. Тома копятся, диск виртуальной машины Docker
-# заполняется, и СУБД падают посреди прогона.
+# Образы СУБД объявляют VOLUME: без -v анонимные тома накапливаются.
 cleanup() {
   for c in "${started[@]+"${started[@]}"}"; do
     docker rm -fv "$c" >/dev/null 2>&1 || true
@@ -38,8 +16,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# job_block <файл> <job> — строки job'а: от «  job:» до следующего ключа
-# того же уровня.
 job_block() {
   awk -v job="$2" '
     $0 == "  " job ":" { inside = 1; next }
@@ -48,8 +24,6 @@ job_block() {
   ' "$1"
 }
 
-# section <отступ> <ключ> — подблок «<отступ>ключ:» до следующего ключа того же
-# или меньшего отступа; читает stdin.
 section() {
   awk -v pad="$1" -v key="$2" '
     function indent(s) { match(s, /^ */); return RLENGTH }
@@ -59,9 +33,8 @@ section() {
   '
 }
 
-# mapping — строки «ключ: значение» одного уровня, без комментариев. Строка
-# иной формы — многострочное значение (| или >), ключ в кавычках, пустое
-# значение — отказ, а не молча пропущенная переменная: job ушёл бы без неё.
+# Неподдерживаемые формы значения отвергаются: иначе job могла бы
+# запуститься без переменной.
 mapping() {
   local where=$1 line
   while IFS= read -r line; do
@@ -82,8 +55,7 @@ start_services() {
     svc=$(printf '%s\n' "$services" | section "      " "$name")
     image=$(printf '%s\n' "$svc" | sed -n -E 's/^        image: (.*)$/\1/p')
     env_args=()
-    # Разбор — присваиванием, а не подстановкой процесса: её код выхода bash не
-    # проверяет, и отказ mapping потерялся бы вместе с переменной.
+    # Подстановка процесса скрыла бы код выхода mapping от bash.
     local svc_env
     svc_env=$(printf '%s\n' "$svc" | section "        " env | mapping "сервис ${name}, env")
     while IFS='=' read -r k v; do
@@ -109,9 +81,8 @@ start_services() {
       done
       docker exec "$c" sh -c "$health" >/dev/null 2>&1 || { echo "ci-local: $name не готов: $health" >&2; exit 1; }
     fi
-    # Ключ подмены — порт хоста из workflow, а не порт контейнера: два
-    # сервиса одного образа (redis и redis-lru) слушают внутри один и тот же
-    # порт, а в TEST_*_DSN различаются портом хоста.
+    # redis и redis-lru имеют одинаковый порт контейнера; TEST_*_DSN
+    # различает их по порту хоста.
     while read -r hp cp; do
       [ -n "$hp" ] || continue
       host_port=$(docker port "$c" "$cp/tcp" | head -1)
@@ -140,10 +111,8 @@ run_job() {
     envs+=("$k=$v")
   done <<<"$job_env"
 
-  # Шаги — однострочные run: с отступом 8. Иная форма (многострочный «run: |»,
-  # «- run:» без name) разбором ниже не нашлась бы, и job прошёл бы зелёным,
-  # не исполнив её; поэтому каждая строка с run: обязана быть в нашей форме, а
-  # job без единого шага — отказ.
+  # Неподдерживаемый формат run иначе мог бы остаться невыполненным
+  # при зелёном результате job.
   local -a steps=()
   local line
   while IFS= read -r line; do

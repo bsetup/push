@@ -23,27 +23,16 @@ import (
 )
 
 const (
-	// Канал подписки обоих процессов теста.
 	clusterChannel = "aa000000000000000000000000000001"
 
-	// Ключ подписи арендатора: байты строки как есть (FR-04).
 	clusterKey = "ключ подписи стенда"
 
-	// Сколько ждать доставки, которая обязана состояться, и сколько —
-	// убеждаясь, что доставки нет.
 	clusterArrival = 5 * time.Second
 	clusterSilence = 300 * time.Millisecond
 
-	// retryCeiling — потолок паузы повтора отправителя в шину (умолчание
-	// ядра, ADR-0080): конверт, отказавший за обрыв, уходит не позже одной
-	// такой паузы после починки.
 	retryCeiling = 5 * time.Second
 )
 
-// Публикация на одном процессе доходит до подписчика на другом (FR-37) и не
-// приходит второй раз подписчику самого издателя (FR-38): своим соединениям
-// процесс разослал её при публикации, а конверт, вернувшийся с шины,
-// отбрасывается.
 func TestClusterDeliversBetweenProcesses(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
@@ -64,15 +53,6 @@ func TestClusterDeliversBetweenProcesses(t *testing.T) {
 	requireNoDelivery(t, connB, "сообщение доставлено дважды")
 }
 
-// Обрыв связи процесса A с Redis не отменяет его локальную доставку, а
-// подписка возобновляется переподключением с растущей до потолка паузой
-// (site/content/docs/architecture/failures.md §9). Сценарий исходного дефекта шины без хранения
-// (ADR-0080): A в разрыве, сосед B публикует m1, A публикует L. Поток шины
-// хранит m1, и после восстановления A дочитывает его отметкой Resumed: m1
-// приходит подписчику A живьём, после L, а соединение A остаётся — снимать его
-// ради докачки незачем. Конверт L отправитель A повторяет, пока Redis его не
-// примет, и B получает его после восстановления живьём; соединения B
-// остаются.
 func TestClusterSurvivesRedisOutage(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
@@ -80,8 +60,7 @@ func TestClusterSurvivesRedisOutage(t *testing.T) {
 	px := newProxy(t, dsn)
 	breaks := &breakLog{}
 
-	// Реестр процессов у узлов общий, как в бою: на Resync процесс A снял бы
-	// соединения, потому что видит в нём B (ADR-0044).
+	// Общий реестр заставил бы Resync закрыть соединения из-за второго процесса.
 	registry := memory.NewPresence(memory.PresenceOptions{})
 	a := newNode(t, BusOptions{
 		DSN:               px.dsn(),
@@ -110,8 +89,6 @@ func TestClusterSurvivesRedisOutage(t *testing.T) {
 		"локальная доставка обязана продолжаться при недоступной шине (site/content/docs/architecture/failures.md §9)")
 	requireNoDelivery(t, connA, "подписка A в разрыве: конверт B прийти не может")
 
-	// Пять попыток: потолок паузы виден с четвёртой. Паузы 20, 40, 80 мс, а
-	// дальше 80 вместо 160.
 	require.Eventuallyf(t, func() bool { return len(breaks.snapshot()) >= 5 }, 5*time.Second, 10*time.Millisecond,
 		"обрыв связи обязан приводить к повторным попыткам подписки, а не к молчаливой остановке приёма")
 	delays := breaks.snapshot()
@@ -147,9 +124,6 @@ func TestClusterSurvivesRedisOutage(t *testing.T) {
 	assert.Equalf(t, hub.ReasonActive, connA.Reason(), "соединение A живо и после починки")
 }
 
-// node — процесс кластера в пределах теста: своё ядро, свой реестр соединений
-// и своя шина. С соседом у него общие Redis и, если передан, драйвер
-// Presence; при nil у узла свой.
 type node struct {
 	core   *push.Core
 	tenant *tenant.Tenant
@@ -161,7 +135,6 @@ func newNode(t *testing.T, o BusOptions, presence *memory.Presence) *node {
 	if presence == nil {
 		presence = memory.NewPresence(memory.PresenceOptions{})
 	}
-	// Запись процесса — та, что в бою публикует фоновый цикл статистики.
 	require.NoErrorf(t, presence.PublishStats(t.Context(), push.ProcessStats{UID: o.Origin}),
 		"запись процесса %q обязана публиковаться", o.Origin)
 
@@ -181,8 +154,6 @@ func newNode(t *testing.T, o BusOptions, presence *memory.Presence) *node {
 		Logger:   slog.New(slog.DiscardHandler),
 	})
 
-	// Приём с шины — то же, что делает internal/app: без него конверт соседа
-	// никуда не попадёт.
 	done := make(chan struct{})
 	ctx, stop := context.WithCancel(t.Context())
 	go func() {
@@ -206,7 +177,6 @@ func newNode(t *testing.T, o BusOptions, presence *memory.Presence) *node {
 	return &node{core: core, tenant: tn, origin: o.Origin}
 }
 
-// subscribe подписывает соединение на общий канал теста.
 func (n *node) subscribe(t *testing.T) *hub.Conn {
 	t.Helper()
 	id, err := channel.ParseID(clusterChannel)
@@ -221,7 +191,6 @@ func (n *node) subscribe(t *testing.T) *hub.Conn {
 	return sub.Conn
 }
 
-// publish публикует сообщение доверенным маршрутом.
 func (n *node) publish(t *testing.T, body string) {
 	t.Helper()
 	id, err := channel.ParseID(clusterChannel)
@@ -240,15 +209,10 @@ func (n *node) publish(t *testing.T, body string) {
 			}},
 		}}},
 	})
-	// Отказ шины публикацию не проваливает, он виден только в логе
-	// (site/content/docs/architecture/failures.md §9): публикация во время обрыва проходит.
 	require.NoErrorf(t, err, "публикация обязана проходить")
 }
 
-// waitSubscribed ждёт, пока в потоке шины встанут якоря всех процессов
-// теста. Подписку открывает Consume в своей горутине, а конверт, записанный в
-// поток раньше якоря процесса, ему не придёт: история до якоря не
-// повторяется (Bus.Subscribe).
+// До якоря подписки публикации этому процессу не доставляются.
 func waitSubscribed(t *testing.T, prefix string, origins ...string) {
 	t.Helper()
 	raw := rawClient(t)
@@ -258,7 +222,6 @@ func waitSubscribed(t *testing.T, prefix string, origins ...string) {
 	}
 }
 
-// body дожидается сообщения соединения и отдаёт его тело.
 func body(t *testing.T, conn *hub.Conn) string {
 	t.Helper()
 	msg := awaitOut(conn, clusterArrival)
@@ -285,7 +248,6 @@ func awaitOut(conn *hub.Conn, limit time.Duration) *protocol.Outgoing {
 	}
 }
 
-// requireNoDelivery убеждается, что соединению ничего не доставили.
 func requireNoDelivery(t *testing.T, conn *hub.Conn, why string) {
 	t.Helper()
 	if msg := awaitOut(conn, clusterSilence); msg != nil {
@@ -293,8 +255,6 @@ func requireNoDelivery(t *testing.T, conn *hub.Conn, why string) {
 	}
 }
 
-// clusterLimits — умолчания FR-33: с нулевыми лимитами батч не прошёл бы
-// проверку.
 func clusterLimits() config.Limits {
 	return config.Limits{
 		MaxPayload:            1048576,
@@ -308,9 +268,6 @@ func clusterLimits() config.Limits {
 	}
 }
 
-// breakLog собирает паузы между попытками переподключения через OnDisconnect,
-// к которому в бою подключена метрика разрывов шины (NFR-16): рост паузы виден
-// без секундомера.
 type breakLog struct {
 	mu     sync.Mutex
 	delays []time.Duration

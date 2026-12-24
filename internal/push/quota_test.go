@@ -14,42 +14,26 @@ import (
 	"bsetup-push/internal/hub"
 )
 
-// Квота недоверенных в очереди арендатора (ADR-0054): публикация
-// браузера (/rest/, кадр WebSocket) встаёт в очередь, только пока очередь
-// вместе с ней не выше половины предела — по сообщениям и по байтам; портал
-// (/pub/) пользуется пределом целиком. Пользователь с подписью своего канала
-// иначе забивал бы очередь, и публикации PHP получали бы отказ, которого
-// портал не видит (ADR-0004).
-
-// jsonBody — тело в size байт: JSON-строка, чтобы тело оставалось законным и
-// для недоверенного источника.
 func jsonBody(fill string, size int) string {
 	return `"` + strings.Repeat(fill, size-2) + `"`
 }
 
-// untrustedBody — публикация браузера: публичному каналу с подписью.
 func untrustedBody(t *testing.T, size int) PublishRequest {
 	t.Helper()
 	return request(t, Untrusted, batch(incoming(message(jsonBody("u", size), 60, publicReceiver(t, chanPublic)))))
 }
 
-// trustedBody — публикация портала приватному каналу.
 func trustedBody(t *testing.T, size int) PublishRequest {
 	t.Helper()
 	return request(t, Trusted, batch(incoming(message(jsonBody("t", size), 60, privateReceiver(t, chanPrivate)))))
 }
 
-// queueDepth — глубина очереди конвейера арендатора, как её видит метрика.
 func (m *metricsSpy) queueDepth(tenant string) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.queued[tenant]
 }
 
-// fillUntilRefused ставит публикации по одной за стоящим конвейером, пока
-// очередь не откажет, и отдаёт ожидания принятых и сам отказ. Принятая
-// публикация ждёт исполнения и не возвращается, отвергнутая возвращается
-// сразу, поэтому их различают по исходу либо по росту очереди.
 func fillUntilRefused(
 	t *testing.T,
 	core *Core,
@@ -75,8 +59,6 @@ func fillUntilRefused(
 	return nil, nil
 }
 
-// pairConn — соединение на паре каналов: получает и публикации портала
-// (приватный), и публикации браузера (публичный).
 func pairConn(t *testing.T, h *hub.Hub) *hub.Conn {
 	t.Helper()
 	pair := []channel.Ref{{Private: mustID(t, chanPrivate), Public: mustID(t, chanPublic), HasPublic: true}}
@@ -85,17 +67,13 @@ func pairConn(t *testing.T, h *hub.Hub) *hub.Conn {
 	return conn
 }
 
-// Очередь, забитая недоверенными до отказа, принимает публикацию портала и
-// рассылает её в порядке mid, следом за принятыми недоверенными. Отказ
-// недоверенному идёт тем же путём, что у полной очереди: ErrQueueFull под
-// ErrNotExecuted, исход overflow, запись в журнале.
 func TestQueueFullOfUntrustedStillAdmitsAndDeliversTrusted(t *testing.T) {
 	cases := []struct {
 		name      string
 		opts      Options
-		size      int // байт тела недоверенной публикации
-		trusted   int // байт тела публикации портала
-		wantDepth int // глубина очереди при отказе недоверенному: половина предела
+		size      int
+		trusted   int
+		wantDepth int
 	}{
 		{name: "по сообщениям", opts: Options{QueueMessages: 10}, size: 10, trusted: 10, wantDepth: 5},
 		{name: "по байтам", opts: Options{QueueBytes: 1000}, size: 100, trusted: 400, wantDepth: 5},
@@ -150,18 +128,12 @@ func TestQueueFullOfUntrustedStillAdmitsAndDeliversTrusted(t *testing.T) {
 	}
 }
 
-// Издатели обоих классов наперегонки за стоящим конвейером, и недоверенных
-// вдесятеро больше: без квоты они заняли бы очередь почти целиком. С квотой
-// их принято не больше половины предела за вычетом первой группы портала,
-// публикации портала не отвергнуты ни одна, и всё принятое исполняется
-// (гонки — под -race, NFR-02).
 func TestConcurrentPublishersOfBothClassesKeepUntrustedWithinQuota(t *testing.T) {
 	const (
 		limit     = 40
 		untrusted = 100
 		trusted   = 10
-		// Первая группа — портала и уже стоит в очереди: недоверенной
-		// остаётся половина предела без неё.
+		// Первую группу портала учитывает общая половина очереди.
 		quota = limit/2 - 1
 	)
 	store := newGatedNext(t)
@@ -190,8 +162,7 @@ func TestConcurrentPublishersOfBothClassesKeepUntrustedWithinQuota(t *testing.T)
 		}
 	}
 
-	// Принятые ждут исполнения и не возвращаются, пока конвейер стоит:
-	// каждая публикация либо вернула отказ, либо стоит в очереди за первой.
+	// Принятые публикации не возвращаются до освобождения конвейера.
 	refused := map[Trust]int{}
 	settled := func() int { return refused[Untrusted] + refused[Trusted] + spy.queueDepth(tenantID) - 1 }
 	tick := time.NewTicker(time.Millisecond)

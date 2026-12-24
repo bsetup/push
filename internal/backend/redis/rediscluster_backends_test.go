@@ -19,24 +19,16 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Драйвер на Redis Cluster (ADR-0082); адрес — в TEST_REDIS_CLUSTER_DSN.
-// Одноузловой кластер — make test/redis-cluster (job backends): все слоты на
-// одном узле, и CROSSSLOT он ловит так же, как кластер из многих, — проверка
-// идёт по слоту, а не по узлу. Кластер из трёх мастеров с репликами — make
-// test/redis-ha: там же переключение (rediscluster_failover_backends_test.go).
+// CROSSSLOT проверяет слот и на одноузловом кластере.
 
-// clusterEnv — переменная с адресом Redis Cluster (docs/development/testing.md §5).
 const clusterEnv = "TEST_REDIS_CLUSTER_DSN"
 
-// clusterStand — кластер глазами теста: адрес драйвера и клиент Cluster в
-// обход драйвера.
 type clusterStand struct {
 	dsn  string
 	opt  *goredis.ClusterOptions
 	data *goredis.ClusterClient
 }
 
-// newClusterStand отдаёт кластер или пропускает тест без адреса.
 func newClusterStand(t *testing.T) *clusterStand {
 	t.Helper()
 	dsn := os.Getenv(clusterEnv)
@@ -52,10 +44,8 @@ func newClusterStand(t *testing.T) *clusterStand {
 	return &clusterStand{dsn: dsn, opt: opt, data: data}
 }
 
-// dropKeys удаляет ключи теста на каждом мастере: KEYS видит только свой
-// узел, а DEL ключей разных слотов одной командой кластер отверг бы
-// (CROSSSLOT), поэтому ключи удаляются по одному конвейером узла.
-// Контекст — context.Background(): на t.Cleanup контекст теста отменён.
+// KEYS видит только узел, а DEL разных слотов запрещён (CROSSSLOT).
+// При t.Cleanup контекст теста уже отменён.
 func (s *clusterStand) dropKeys(t *testing.T, prefix string) {
 	t.Helper()
 	err := s.data.ForEachMaster(context.Background(), func(ctx context.Context, node *goredis.Client) error {
@@ -74,8 +64,6 @@ func (s *clusterStand) dropKeys(t *testing.T, prefix string) {
 	require.NoErrorf(t, err, "удаление ключей теста на мастерах кластера обязано пройти")
 }
 
-// Драйвер проходит контрактный набор порта Store (NFR-10) на Redis Cluster:
-// скрипт партии, докачка и сборка мусора одного арендатора — в его слоте.
 func TestRedisClusterStoreSatisfiesPortContract(t *testing.T) {
 	stand := newClusterStand(t)
 	var seq atomic.Int64
@@ -92,9 +80,6 @@ func TestRedisClusterStoreSatisfiesPortContract(t *testing.T) {
 	})
 }
 
-// Драйвер проходит контрактный набор порта Bus на Redis Cluster: поток — один
-// ключ в слоте {bus}, у чтения — свой клиент Cluster на одно соединение с
-// узлом.
 func TestRedisClusterBusSatisfiesPortContract(t *testing.T) {
 	stand := newClusterStand(t)
 
@@ -107,8 +92,6 @@ func TestRedisClusterBusSatisfiesPortContract(t *testing.T) {
 	})
 }
 
-// Драйвер проходит контрактный набор порта Presence на Redis Cluster: метки
-// арендатора — в его слоте, реестр процессов — в слоте {proc}.
 func TestRedisClusterPresenceSatisfiesPortContract(t *testing.T) {
 	stand := newClusterStand(t)
 

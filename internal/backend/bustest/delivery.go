@@ -15,9 +15,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Сообщение, опубликованное на одном инстансе, доходит до подписчика на
-// другом (FR-37); конверт несёт uid издателя (FR-38), арендатора (FR-43) и
-// номер (FR-67).
 func testEnvelopeReachesOther(t *testing.T, newBus Factory) {
 	a := newBus(t, Options{Origin: originA})
 	b := newBus(t, Options{Origin: originB})
@@ -33,11 +30,6 @@ func testEnvelopeReachesOther(t *testing.T, newBus Factory) {
 	assert.Equalf(t, "привет соседу", got.Message.GetBody(), "тело сообщения обязано дойти неизменным")
 }
 
-// Получатели переживают круг в том же составе и порядке — включая обе формы
-// адреса: приватный канал, публичный псевдоним и пару. Инстанс-приёмник ищет
-// их по своей карте трансляции, и потерянная публичная часть означала бы
-// недоставку всем, кто подписался публичным идентификатором
-// (site/content/docs/architecture/delivery.md §7.2).
 func testRecipientsSurvive(t *testing.T, newBus Factory) {
 	a := newBus(t, Options{Origin: originA})
 	b := newBus(t, Options{Origin: originB})
@@ -61,9 +53,6 @@ func testRecipientsSurvive(t *testing.T, newBus Factory) {
 	}
 }
 
-// Сообщение переживает круг поле в поле: конверт несёт его целиком, чтобы
-// приёмник рассылал, не заглядывая в хранилище (ADR-0024). Сравнивается
-// выжимка (msgDigest), а не сам protobuf-тип.
 func testMessageSurvives(t *testing.T, newBus Factory) {
 	a := newBus(t, Options{Origin: originA})
 	b := newBus(t, Options{Origin: originB})
@@ -78,11 +67,7 @@ func testMessageSurvives(t *testing.T, newBus Factory) {
 	assert.Equalf(t, digest(want), digest(got.Message), "сообщение обязано пережить круг по шине без потерь")
 }
 
-// Инстанс не доставляет самому себе сообщение, пришедшее с шины, но
-// опубликованное им же (FR-38): своим соединениям он разослал его при
-// публикации, и второй раз оно ушло бы тем же сокетам. Проверка идёт после
-// того, как конверт увидел сосед: иначе молчание издателя доказывало бы лишь
-// то, что доставка ещё не состоялась.
+// Сначала ждём соседа: иначе молчание издателя не доказывает фильтрацию.
 func testOwnEnvelopeDropped(t *testing.T, newBus Factory) {
 	a := newBus(t, Options{Origin: originA})
 	b := newBus(t, Options{Origin: originB})
@@ -95,9 +80,6 @@ func testOwnEnvelopeDropped(t *testing.T, newBus Factory) {
 	requireSilent(t, own, "конверт опубликован этим же инстансом (FR-38)")
 }
 
-// Последовательные публикации приходят в порядке публикации: порядок доставки
-// сохраняется на всём пути сообщения, а не только в горутине-писателе
-// соединения (NFR-25).
 func testOrderPreserved(t *testing.T, newBus Factory) {
 	a := newBus(t, Options{Origin: originA})
 	b := newBus(t, Options{Origin: originB})
@@ -114,9 +96,6 @@ func testOrderPreserved(t *testing.T, newBus Factory) {
 	}
 }
 
-// Пачка, отправленная одним вызовом Publish, приходит целиком и в порядке
-// аргументов (ADR-0053): отправитель ядра шлёт накопившиеся конверты одной
-// операцией, и порядок mid на приёмнике держится только этим.
 func testBatchArrivesInOrder(t *testing.T, newBus Factory) {
 	a := newBus(t, Options{Origin: originA})
 	b := newBus(t, Options{Origin: originB})
@@ -138,8 +117,6 @@ func testBatchArrivesInOrder(t *testing.T, newBus Factory) {
 	}
 }
 
-// Поток закрывается вместе с контекстом: цикл приёма в ядре завершается по
-// закрытию канала, а не по отдельному сигналу (push.Core.Consume).
 func testStreamClosesWithContext(t *testing.T, newBus Factory) {
 	b := newBus(t, Options{Origin: originB})
 	ctx, cancel := cancellable(t)
@@ -156,8 +133,7 @@ func testStreamClosesWithContext(t *testing.T, newBus Factory) {
 	}
 }
 
-// msgDigest — выжимка сообщения для ассершнов: сравнивать сгенерированные
-// protobuf-структуры между собой нельзя, внутри у них служебное состояние.
+// protobuf содержит служебное состояние, поэтому сравниваются поля.
 type msgDigest struct {
 	ID         string
 	Body       string

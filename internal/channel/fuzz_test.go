@@ -9,26 +9,14 @@ import (
 	"testing"
 )
 
-// Фазз-цели пакета. Обычный go test прогоняет их на затравках как табличные
-// тесты; поиском фаззер занимается make fuzz. Свойства сверяются не с самим
-// разбором, а с независимым оракулом: грамматикой, выписанной здесь отдельной
-// регуляркой, и подписью, посчитанной заново.
-
-// fuzzElemRe — грамматика одного элемента CHANNEL_ID (site/content/docs/compatibility/requests.md
-// §3.1): приватная часть, необязательная публичная, необязательная подпись.
 var fuzzElemRe = regexp.MustCompile(`^([a-f0-9]{32})(?::([a-f0-9]{32}))?(?:\.([a-f0-9]{32,128}))?$`)
 
-// fuzzSig — подпись ключом стенда, посчитанная мимо Verifier.
 func fuzzSig(data string) string {
 	m := hmac.New(sha1.New, []byte(labKey))
 	m.Write([]byte(data))
 	return hex.EncodeToString(m.Sum(nil))
 }
 
-// Принятый разбором CHANNEL_ID обязан укладываться в грамматику элемент за
-// элементом, давать столько каналов, сколько элементов, сериализоваться
-// обратно в исходную строку и нести верную подпись там, где модель подписи её
-// требует: у пары — всегда, у приватного канала — при verify (FR-02–FR-06).
 func FuzzParseChannelID(f *testing.F) {
 	f.Add(labPriv, false)
 	f.Add(labPriv+"."+labSigPriv, true)
@@ -95,8 +83,6 @@ func FuzzParseChannelID(f *testing.F) {
 	})
 }
 
-// Идентификатор канала переживает круг «строка → ID → строка» и «ID → байты
-// → ID» без потерь: принятая строка и есть каноническая форма.
 func FuzzParseID(f *testing.F) {
 	f.Add(labPriv)
 	f.Add(strings.ToUpper(labPriv))

@@ -10,16 +10,12 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// status возвращает статус ответа, закрывая тело.
 func status(t *testing.T, resp *http.Response) int {
 	t.Helper()
 	require.NoError(t, resp.Body.Close())
 	return resp.StatusCode
 }
 
-// Слушатель обслуживает только свои маршруты, чужие пути отвечают 404 (FR-46).
-// По этому признаку пресет bitrix-env разносит подписку и публикацию по разным
-// портам.
 func TestListenerServesOnlyItsOwnRoutes(t *testing.T) {
 	type probe struct{ path, method string }
 	sub := []probe{{"/bitrix/sub/", http.MethodGet}, {"/bitrix/subws/", http.MethodGet}}
@@ -66,9 +62,6 @@ func TestListenerServesOnlyItsOwnRoutes(t *testing.T) {
 	}
 }
 
-// Маршрут сопоставляется вместе с методом: Router.match оригинала ищет в
-// this.routes[method] (router.js:64-71), и запрос чужим методом получает
-// обычный 404 (site/content/docs/compatibility/routes.md §1.1, §1.2).
 func TestRoutesMatchMethodTogetherWithPath(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -106,8 +99,6 @@ func TestRoutesMatchMethodTogetherWithPath(t *testing.T) {
 	}
 }
 
-// Ненайденный маршрут отвечает 404 с тем же Content-Type и тем же разрешающим
-// заголовком CORS, что и обслуженные запросы (site/content/docs/compatibility/routes.md §1.2).
 func TestNotFoundCarriesPlainTextAndCORS(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -119,9 +110,6 @@ func TestNotFoundCarriesPlainTextAndCORS(t *testing.T) {
 	assert.Emptyf(t, body(t, resp), "тело 404 пустое")
 }
 
-// Маршрута /server-stat/ нет, как /register-client/ и /systemctl/: на слушателе
-// со всеми маршрутами любой метод получает 404 роутера с пустым телом
-// (ADR-0064, site/content/docs/compatibility/routes.md §1.3).
 func TestServerStatIsNotRouted(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -138,8 +126,6 @@ func TestServerStatIsNotRouted(t *testing.T) {
 	}
 }
 
-// HTTP-маршруты сопоставляются по префиксу, поэтому суффикс пути и параметры
-// запроса маршрут не ломают (FR-15, site/content/docs/compatibility/routes.md §1.2).
 func TestHTTPRoutesMatchByPrefix(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -156,10 +142,6 @@ func TestHTTPRoutesMatchByPrefix(t *testing.T) {
 	}
 }
 
-// Префикс маршрута сравнивается с request-target вместе с query, как
-// path.indexOf(route) === 0 оригинала на request.url (router.js:64-71): путь
-// маршрута, включающий начало query, совпадает только с запросами, где query
-// начинается так же (site/content/docs/compatibility/routes.md §1.2).
 func TestRoutePrefixIncludesQuery(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) { o.Paths.Pub = "/bitrix/pub/?CHANNEL_ID=" })
 
@@ -170,10 +152,6 @@ func TestRoutePrefixIncludesQuery(t *testing.T) {
 	assert.Equalf(t, http.StatusNotFound, status(t, other), "query начинается иначе — маршрут не совпал")
 }
 
-// Обычный GET на путь апгрейда достаётся префиксной записи маршрута sub:
-// апгрейд — отдельное событие слушателя, и запрос без его заголовков к нему не
-// относится (site/content/docs/compatibility/routes.md §1.2). Само точное сравнение пути
-// проверяется живым клиентом — TestWebSocketUpgradeIsRejectedOnSuffixedPath.
 func TestPlainGetOnUpgradePathIsServedByPolling(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -183,28 +161,21 @@ func TestPlainGetOnUpgradePathIsServedByPolling(t *testing.T) {
 		"GET без заголовков апгрейда обязан достаться long-polling'у")
 }
 
-// Запрос с одним заголовком Upgrade, без Connection: Upgrade, записью
-// WebSocket не обслуживается, хотя путь совпал точно: апгрейд — отдельное
-// событие слушателя (site/content/docs/compatibility/routes.md §1.2).
 func TestWebSocketEntryRequiresUpgradeHeaders(t *testing.T) {
 	h := newFullHarness(t)
 	r := get(t, "/bitrix/subws/?CHANNEL_ID="+channelID(t, chanPrivate))
-	r.Header.Set("Upgrade", "websocket") // без Connection: Upgrade апгрейда нет
+	r.Header.Set("Upgrade", "websocket")
 
 	assert.Equalf(t, http.StatusNotModified, status(t, h.do(r)),
 		"одного заголовка Upgrade для записи апгрейда недостаточно")
 }
 
-// Выигрывает первое совпадение по порядку регистрации (router.js:64-71), а не
-// самый длинный префикс, как у http.ServeMux (site/content/docs/compatibility/routes.md §1.2).
 func TestFirstRegisteredPrefixWins(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) {
 		o.Paths.Sub = "/bitrix/"
 		o.Paths.SubWS = "/bitrix/subws/"
 	})
 
-	// Маршрут sub регистрируется первым, поэтому его префикс «/bitrix/»
-	// перехватывает и путь публикации.
 	resp := h.do(get(t, "/bitrix/pub/"))
 
 	assert.Equalf(t, http.StatusBadRequest, resp.StatusCode,
@@ -213,8 +184,6 @@ func TestFirstRegisteredPrefixWins(t *testing.T) {
 		"обслуживает подписка: она отвечает 4010 на запрос без CHANNEL_ID")
 }
 
-// Неизвестное имя маршрута — отказ сборки слушателя: пропущенный маршрут
-// оставил бы слушатель, который выглядит рабочим.
 func TestHandlerRejectsUnknownRouteName(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -224,8 +193,6 @@ func TestHandlerRejectsUnknownRouteName(t *testing.T) {
 	assert.Containsf(t, err.Error(), "неизвестный", "ошибка обязана называть маршрут: %v", err)
 }
 
-// Неразбираемая запись в security.trusted_proxies — отказ сборки транспорта:
-// пропущенная сеть лишила бы доверия там, где эксплуатант его задал (NFR-20).
 func TestNewRejectsUnparsableTrustedProxies(t *testing.T) {
 	_, err := New(Options{
 		Core: newFullHarness(t).core, Tenants: testTenants(t, testLimits()),
@@ -236,9 +203,6 @@ func TestNewRejectsUnparsableTrustedProxies(t *testing.T) {
 	assert.Containsf(t, err.Error(), "10.0.0.1", "ошибка обязана называть запись: %v", err)
 }
 
-// Ядро и реестр арендаторов обязательны: без них первый запрос упал бы на nil в
-// горутине обработчика и оборвал соединение без сообщения, поэтому New
-// отказывает при сборке (NFR-13).
 func TestNewRequiresCoreAndTenants(t *testing.T) {
 	core := newFullHarness(t).core
 

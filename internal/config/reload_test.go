@@ -7,11 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Перечитывание конфигурации работающим процессом (FR-57, ADR-0070): из
-// свежего набора файлов применяются только арендаторы, пересаженные на
-// настройки работающего процесса, а о прочем — «нужен перезапуск».
-
-// loaded — конфигурация набора файлов fsys без окружения; отказ валит тест.
 func loaded(t *testing.T, pairs ...string) Config {
 	t.Helper()
 	cfg, _, err := LoadFS(layout(pairs...), mainFile, noEnv, nil)
@@ -19,9 +14,6 @@ func loaded(t *testing.T, pairs ...string) Config {
 	return cfg
 }
 
-// Свежий набор меняет и [server], и арендаторов, а работающий процесс берёт
-// из него только арендаторов: слушатели и сроки остановки собраны при старте,
-// и подменённое значение выглядело бы применённым, не действуя.
 func TestReloadAppliesOnlyTenants(t *testing.T) {
 	running := loaded(t, "config.toml", tenantsMain+"[server]\nshutdown_delay = \"5s\"\n",
 		"tenants.d/a.toml", portal("a"))
@@ -35,9 +27,6 @@ func TestReloadAppliesOnlyTenants(t *testing.T) {
 	assert.Equalf(t, running.Server, next.Server, "[server] — работающего процесса, а не свежего набора")
 }
 
-// RestartRequired перечисляет разделы, изменённые вне арендаторов, файлом и
-// переменной окружения. Арендаторы и шаблон tenants.include не входят:
-// арендаторов перечитывание применяет, а шаблон говорит лишь, откуда они.
 func TestRestartRequiredNamesChangedSections(t *testing.T) {
 	running := loaded(t, "config.toml", tenantsMain, "tenants.d/a.toml", portal("a"))
 	vars := []string{"BSPUSH_LOG_LEVEL", "debug"}
@@ -55,8 +44,6 @@ func TestRestartRequiredNamesChangedSections(t *testing.T) {
 		"перечисляются разделы, изменённые файлом и окружением, по порядку схемы — без арендаторов и шаблонов")
 }
 
-// Срок хранения потока шины драйвер получает при старте, и перечитывание его
-// не применяет: изменённый bus.retention — раздел bus в «нужен перезапуск».
 func TestRestartRequiredNamesChangedBusRetention(t *testing.T) {
 	running := loaded(t, "config.toml", tenantsMain, "tenants.d/a.toml", portal("a"))
 	fresh := loaded(t, "config.toml", tenantsMain+"[bus]\nretention = \"10m\"\n", "tenants.d/a.toml", portal("a"))
@@ -66,10 +53,6 @@ func TestRestartRequiredNamesChangedBusRetention(t *testing.T) {
 	assert.Equalf(t, []string{"bus"}, sections, "изменённый bus.retention применяется только перезапуском")
 }
 
-// Арендатор свежего набора наследует общие [limits] работающего процесса, а
-// не свежего набора: общие лимиты меняет только перезапуск, и арендатор,
-// унаследовавший новый предел, жил бы по нему один. Собственный ключ
-// арендатора остаётся его.
 func TestReloadedTenantsInheritRunningLimits(t *testing.T) {
 	running := loaded(t, "config.toml", tenantsMain+"[limits]\nmax_payload = 2048\n", "tenants.d/a.toml", portal("a"))
 	fresh := loaded(t, "config.toml", tenantsMain+"[limits]\nmax_payload = 4096\n",
@@ -83,11 +66,6 @@ func TestReloadedTenantsInheritRunningLimits(t *testing.T) {
 	assert.Equalf(t, 5, limits.MaxMessagesPerRequest, "собственный ключ арендатора остаётся его")
 }
 
-// Свежий набор поднимает общий limits.message_ttl с умолчания до 48h, и
-// арендатор с собственным сроком 36h в нём корректен. Работающий процесс
-// держит историю по действующему общему сроку, и такой арендатор ему не
-// годится: больший срок не действовал бы у докачки (FR-29). Отказ называет
-// арендатора и действующий общий срок.
 func TestReloadRefusesTenantsInvalidAgainstRunningSettings(t *testing.T) {
 	running := loaded(t, "config.toml", tenantsMain, "tenants.d/a.toml", portal("a"))
 	fresh := loaded(t, "config.toml", tenantsMain+"[limits]\nmessage_ttl = \"48h\"\n",
@@ -102,8 +80,6 @@ func TestReloadRefusesTenantsInvalidAgainstRunningSettings(t *testing.T) {
 		"отказ называет действующий общий срок, а не срок свежего набора: %v", err)
 }
 
-// Ключ из key_file читается при каждой загрузке: сменённый в файле секрета
-// ключ приходит с перечитыванием, без перезапуска (FR-58).
 func TestReloadRereadsKeyFile(t *testing.T) {
 	fsys := withSecret(layout("config.toml", keyFileMain(secretPath)), key32+"\n")
 	running, _, err := LoadFS(fsys, mainFile, noEnv, nil)
@@ -119,9 +95,6 @@ func TestReloadRereadsKeyFile(t *testing.T) {
 	assert.Equalf(t, rotated, tenantByID(t, next, "default").Key, "ключ — из файла на момент перечитывания")
 }
 
-// Источник арендаторов меняется только перезапуском: при tenants.source =
-// "sql" файлы tenants.d не читаются, и их арендаторы, применённые
-// перечитыванием, пропали бы у процесса, который таблицу не читает.
 func TestReloadRefusesChangedTenantSource(t *testing.T) {
 	running := loaded(t, "config.toml", tenantsMain, "tenants.d/a.toml", portal("a"))
 	fresh := loaded(t, "config.toml", tenantsMain+"source = \"both\"\ndsn = \"/tmp/t.db\"\n",

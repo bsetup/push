@@ -1,13 +1,5 @@
 //go:build backends
 
-// Package storestress — нагрузочные проверки порта Store поверх живых
-// драйверов: конкурентная выдача mid из нескольких процессов, заполнение
-// истории и замер задержек публикации на фоне чужой работы. На нём стоят
-// нагрузочные и отказные тесты драйверов.
-//
-// Пакет живёт за тегом backends целиком, как и его потребители: нагрузка на
-// живой СУБД в обычном make test не нужна. Назван не storestress_test по той
-// же причине, что и storetest: его импортируют тесты других пакетов.
 package storestress
 
 import (
@@ -29,11 +21,8 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Store — порт целиком, как его видит контрактный набор.
 type Store = storetest.Store
 
-// Clock — управляемые часы драйвера: протухание и горизонты проверяются без
-// ожидания реального времени.
 type Clock struct {
 	mu sync.Mutex
 	at time.Time
@@ -53,7 +42,6 @@ func (c *Clock) Set(at time.Time) {
 	c.at = at
 }
 
-// Ref — приватный канал с номером i: различимые идентификаторы без случайности.
 func Ref(t testing.TB, i int) channel.Ref {
 	t.Helper()
 	id, err := channel.ParseID(fmt.Sprintf("%032x", i+1))
@@ -61,8 +49,7 @@ func Ref(t testing.TB, i int) channel.Ref {
 	return channel.Ref{Private: id}
 }
 
-// RandomRef — приватный канал со случайным идентификатором: развести данные
-// прогонов на общем сервере СУБД, где префикс задать нечем.
+// Случайный канал разделяет прогоны на общей СУБД без префикса.
 func RandomRef(t testing.TB) channel.Ref {
 	t.Helper()
 	b := make([]byte, 16)
@@ -73,8 +60,6 @@ func RandomRef(t testing.TB) channel.Ref {
 	return channel.Ref{Private: id}
 }
 
-// Publish фиксирует одно сообщение партией из одного черновика — путь
-// публикации ядра без ядра.
 func Publish(
 	ctx context.Context,
 	st Store,
@@ -96,8 +81,6 @@ func Publish(
 	return ids[0], nil
 }
 
-// Fill пишет n сообщений по channels каналам в workers потоков, начиная с
-// канала offset.
 func Fill(t *testing.T, st Store, tenant string, n, channels, workers int, expiry uint32, offset int) {
 	t.Helper()
 	var (
@@ -106,8 +89,7 @@ func Fill(t *testing.T, st Store, tenant string, n, channels, workers int, expir
 		errs  atomic.Int64
 		first atomic.Value
 	)
-	// Каналы разбираются в горутине теста: Ref отказывает через require, а
-	// FailNow из чужой горутины завершил бы её, не остановив тест.
+	// Ref использует FailNow, поэтому вызывается в горутине теста.
 	refs := make([]channel.Ref, channels)
 	for c := range refs {
 		refs[c] = Ref(t, offset+c)
@@ -133,7 +115,6 @@ func Fill(t *testing.T, st Store, tenant string, n, channels, workers int, expir
 		n, workers, first.Load())
 }
 
-// Latency — задержки публикаций одного издателя на фоне чужой работы.
 type Latency struct {
 	Max    time.Duration
 	Count  int
@@ -141,7 +122,6 @@ type Latency struct {
 	First  error
 }
 
-// Probe публикует в цикле до закрытия stop и собирает задержки.
 func Probe(st Store, tenant string, stop <-chan struct{}, ref channel.Ref) Latency {
 	var p Latency
 	for {

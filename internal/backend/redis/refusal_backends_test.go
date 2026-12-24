@@ -15,13 +15,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Текст отказа драйвера доходит до журнала: ядро кладёт отказ чтения в отказ
-// подписки, а отказ партии — в запись «публикация потеряна». Знание
-// приватного идентификатора канала равно праву читать канал, поэтому отказ
-// называет арендатора, а канал — номером в партии. Отменённый контекст даёт
-// отказ каждой операции чтения и отметки; испорченный индекс — LastID, который
-// разбирает ссылку индекса, и Commit, где скрипт партии проверяет тип ключа
-// индекса до первой записи.
 func TestRefusalsDoNotNameChannel(t *testing.T) {
 	private := parseID(t, "aa0000000000000000000000000000a1")
 	public := parseID(t, "bb0000000000000000000000000000b2")
@@ -58,8 +51,6 @@ func TestRefusalsDoNotNameChannel(t *testing.T) {
 	assertRefusalNamesTenantOnly(t, "Commit, индекс чужого типа", err, "portal-type", private, public)
 }
 
-// assertRefusalNamesTenantOnly проверяет текст отказа: арендатор назван,
-// идентификаторы канала — ни приватный, ни публичный — нет.
 func assertRefusalNamesTenantOnly(t *testing.T, op string, err error, tenant string, ids ...channel.ID) {
 	t.Helper()
 	assert.Containsf(t, err.Error(), `"`+tenant+`"`, "%s: отказ называет арендатора: %v", op, err)

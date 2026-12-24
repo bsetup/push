@@ -13,8 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Sentinel-ошибки channel и tenant отображаются в свои коды таблицей
-// errorCodes (docs/development/style.md §4), и обёртка %w код не теряет.
 func TestCodeOfClosesSentinelErrorsOnNumericCodes(t *testing.T) {
 	tests := []struct {
 		name string
@@ -48,9 +46,6 @@ func TestCodeOfClosesSentinelErrorsOnNumericCodes(t *testing.T) {
 	}
 }
 
-// Ошибка без кода не должна молча получать чужой: у отказа, для которого код не
-// назначен, нет прикладного представления, и обработчик обязан различить эти
-// случаи сам (NFR-13).
 func TestCodeOfLeavesForeignErrorsWithoutCode(t *testing.T) {
 	tests := []struct {
 		name string
@@ -70,8 +65,7 @@ func TestCodeOfLeavesForeignErrorsWithoutCode(t *testing.T) {
 	}
 }
 
-// codedStubError — ошибка пакета, которого таблица errorCodes назвать не
-// может, как internal/push (см. Coded).
+// codedStubError представляет ошибку пакета вне таблицы errorCodes.
 type codedStubError struct{ code Code }
 
 func (e codedStubError) Error() string {
@@ -80,8 +74,6 @@ func (e codedStubError) Error() string {
 
 func (e codedStubError) Code() Code { return e.code }
 
-// Ошибка, знающая собственный код, отдаёт его через CodeOf и без строки в
-// errorCodes, в том числе обёрнутой.
 func TestCodeOfAsksErrorThatKnowsItsOwnCode(t *testing.T) {
 	tests := []struct {
 		name string
@@ -105,10 +97,7 @@ func TestCodeOfAsksErrorThatKnowsItsOwnCode(t *testing.T) {
 	}
 }
 
-// Отказы разбора CHANNEL_ID и защиты публикации приходят обёрнутыми в
-// контекст и сохраняют код. Тест берёт их из публичного API channel и
-// tenant: на голых sentinel-значениях потеря кода на этом пути прошла бы
-// незамеченной.
+// Реальные вызовы проверяют обёртки, отсутствующие у голых sentinel.
 func TestCodeOfOnErrorsFromRealCallPaths(t *testing.T) {
 	v, err := channel.NewVerifier("sha1", []byte("ключ подписи стенда"))
 	require.NoErrorf(t, err, "проверяющий с алгоритмом по умолчанию обязан создаваться")

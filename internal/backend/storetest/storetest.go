@@ -1,7 +1,3 @@
-// Package storetest — контрактный набор тестов порта Store, единый для всех
-// драйверов (NFR-10). Драйвер объявляет у себя один тест, вызывающий Run со
-// своей фабрикой, и добавляет рядом только то, что специфично для него.
-// Имя пакета без суффикса _test объяснено в docs/development/testing.md §5.
 package storetest
 
 import (
@@ -19,36 +15,23 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Store — порт Store целиком, как его видит процесс: push.Store плюс сборщик
-// мусора. Сборщик вызывает фоновый цикл процесса, а не ядро, поэтому в
-// push.Store его нет; для драйвера он обязателен (ADR-0008).
 type Store interface {
 	push.Store
 	CollectGarbage(ctx context.Context) (int, error)
 }
 
-// Options — то, чем контракт управляет в драйвере: часы хранилища и два
-// горизонта. Часы обязаны быть подменяемыми — иначе не проверить ни
-// протухание, ни защиту от перевода часов назад (FR-32).
 type Options struct {
 	Now        func() time.Time
 	MessageTTL time.Duration
 	ChannelTTL time.Duration
 }
 
-// Factory открывает пустое хранилище на заданных настройках и сама
-// регистрирует освобождение ресурсов через t.Cleanup. Повторный вызов внутри
-// одного теста обязан дать пустое хранилище: на этом держится проверка FR-32,
-// где хранилище пересоздают с нуля.
+// Factory возвращает пустое хранилище и регистрирует t.Cleanup.
 type Factory func(t *testing.T, o Options) Store
 
-// base — точка отсчёта управляемых часов: фиксированное время вместо
-// time.Now, чтобы горизонты и протухание считались от известной секунды.
 var base = time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
 
 const (
-	// Идентификаторы каналов контракта. Настоящие порождаются как md5;
-	// контракту важна только различимость, поэтому они читаемые.
 	chanA     = "aa000000000000000000000000000001"
 	chanB     = "bb000000000000000000000000000002"
 	chanPub   = "cc000000000000000000000000000003"
@@ -59,7 +42,6 @@ const (
 	dayExpiry = uint32(86400)
 )
 
-// Run прогоняет контракт порта Store поверх фабрики драйвера (NFR-10).
 func Run(t *testing.T, newStore Factory) {
 	t.Helper()
 
@@ -94,9 +76,6 @@ func Run(t *testing.T, newStore Factory) {
 	t.Run("GC чистит протухшее, не трогая активный канал", func(t *testing.T) { testCollectGarbage(t, newStore) })
 }
 
-// clock — управляемые часы хранилища. Контракту нужно двигать время и вперёд
-// (протухание, горизонты GC), и назад (FR-32), а читают их горутины драйвера,
-// поэтому доступ под мьютексом: контрактный набор гоняется с -race.
 type clock struct {
 	mu sync.Mutex
 	at time.Time
@@ -118,19 +97,15 @@ func (c *clock) Set(at time.Time) {
 
 func (c *clock) Advance(d time.Duration) { c.Set(c.Now().Add(d)) }
 
-// options собирает настройки по умолчанию: сутки на оба горизонта (FR-33).
 func (c *clock) options() Options {
 	return Options{Now: c.Now, MessageTTL: fullDay, ChannelTTL: fullDay}
 }
 
-// put фиксирует одно сообщение партией из одного черновика — как публикация
-// одного сообщения — и возвращает его mid.
 func put(t *testing.T, st Store, tenant, body string, expiry uint32, rcpt ...channel.Ref) protocol.MessageID {
 	t.Helper()
 	return commit(t, st, tenant, draft(body, expiry, rcpt...))[0]
 }
 
-// bodies вынимает тела сообщений: контракт сверяет их порядок и состав.
 func bodies(msgs []*pb.OutgoingMessage) []string {
 	out := make([]string, 0, len(msgs))
 	for _, m := range msgs {
@@ -139,7 +114,6 @@ func bodies(msgs []*pb.OutgoingMessage) []string {
 	return out
 }
 
-// privateRef — получатель или подписка без публичной части.
 func privateRef(t *testing.T, hexID string) channel.Ref {
 	t.Helper()
 	id, err := channel.ParseID(hexID)
@@ -147,8 +121,6 @@ func privateRef(t *testing.T, hexID string) channel.Ref {
 	return channel.Ref{Private: id}
 }
 
-// publicRef — получатель, адресованный публичным идентификатором: приватной
-// части у такого адреса нет (Receiver.isPrivate = false оригинала).
 func publicRef(t *testing.T, hexID string) channel.Ref {
 	t.Helper()
 	id, err := channel.ParseID(hexID)
@@ -156,8 +128,6 @@ func publicRef(t *testing.T, hexID string) channel.Ref {
 	return channel.Ref{Public: id, HasPublic: true}
 }
 
-// pairRef — подписка на канал с публичным псевдонимом: два ключа индекса из
-// одного элемента CHANNEL_ID.
 func pairRef(t *testing.T, privateHex, publicHex string) channel.Ref {
 	t.Helper()
 	ref := privateRef(t, privateHex)
@@ -166,7 +136,6 @@ func pairRef(t *testing.T, privateHex, publicHex string) channel.Ref {
 	return ref
 }
 
-// digits печатает mid читаемо в сообщениях ассершнов.
 func digits(ids []protocol.MessageID) string {
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {

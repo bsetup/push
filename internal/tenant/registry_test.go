@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// network — явный способ защиты публикации: при двух и более арендаторах
-// обычного режима он объявляется у каждого (FR-62).
 const network = config.PublishAuthNetwork
 
 // Ключ и векторы — со стенда оригинала, те же, что в internal/channel.
@@ -40,11 +38,6 @@ func multiTenantRegistry(t *testing.T) *Registry {
 	return r
 }
 
-// Определение арендатора (FR-41, FR-45): без префикса пути и логина Basic
-// clientId из query проверяется раньше заголовка Host; предъявленный, но
-// неизвестный или отключённый идентификатор — ErrUnknownTenant (код 4036),
-// отсутствие признаков при нескольких арендаторах — ErrTenantRequired (код
-// 4025). Тест убивает мутанта T01-host-case-sensitive.
 func TestResolveByClientIDAndHost(t *testing.T) {
 	r := multiTenantRegistry(t)
 	ctx := t.Context()
@@ -85,10 +78,6 @@ func TestResolveByClientIDAndHost(t *testing.T) {
 	}
 }
 
-// Единственный включённый арендатор обычного режима обслуживает запрос без
-// префикса пути и логина Basic с любыми clientId и Host: коды 4025 и 4036 на
-// таком запросе не возникают (site/content/docs/compatibility/requests.md §4.4, FR-42), и
-// однопортальная установка не отличается от установки без мультиарендности.
 func TestResolveSingleTenantIgnoresIdentifiers(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
 		{ID: "solo", Key: "key-solo", ClientID: "client-solo", Enabled: true},
@@ -107,8 +96,6 @@ func TestResolveSingleTenantIgnoresIdentifiers(t *testing.T) {
 	}
 }
 
-// Единственный арендатор отключён — портал выключен, и определение арендатора
-// отвечает ErrUnknownTenant (FR-42).
 func TestResolveSingleDisabledTenantFails(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
 		{ID: "solo", Key: "key-solo", Enabled: false},
@@ -119,11 +106,6 @@ func TestResolveSingleDisabledTenantFails(t *testing.T) {
 	assert.ErrorIsf(t, err, ErrUnknownTenant, "отключённый единственный арендатор не обслуживается")
 }
 
-// Арендаторы только явные (ADR-0067): пустой союз источников — отказ загрузки.
-// Пакет config отклоняет конфигурацию без [[tenant]] на разборе; реестр держит
-// ту же линию для таблицы БД, которую валидатор не видит. Таблица, опустевшая
-// на работающем процессе, действующий снимок не трогает: перечитывание
-// отказывает, а арендаторы этого снимка обслуживаются.
 func TestReloadFailsWithoutTenants(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"})
 	err := r.Reload(t.Context())
@@ -148,9 +130,6 @@ func TestReloadFailsWithoutTenants(t *testing.T) {
 	assert.Equalf(t, "portal", got.ID, "обслуживается арендатор прежнего снимка")
 }
 
-// Реестр строит Verifier каждому арендатору с его алгоритмом: арендатор без
-// своего algo наследует его из [security], и его sha1-подпись сходится; у
-// арендатора со своим sha256 подпись sha1 не сходится.
 func TestReloadBuildsVerifiersWithAlgoFallback(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
 		{ID: "inherit", Key: regKey, Enabled: true, PublishAuth: network},
@@ -172,10 +151,6 @@ func TestReloadBuildsVerifiersWithAlgoFallback(t *testing.T) {
 	assert.Errorf(t, err, "sha1-подпись не должна сходиться у sha256-арендатора")
 }
 
-// Союз источников, нарушающий правила, отвергается: дубли id, client_id и
-// hosts между источниками, негодные id, ключи, алгоритмы и hosts, ошибка
-// источника. Правила те же, что у валидатора конфига (FR-41, FR-43),
-// применённые к объединённому списку.
 func TestReloadRejectsBrokenUnion(t *testing.T) {
 	cases := map[string][]Source{
 		"дубль id между источниками": {
@@ -206,8 +181,6 @@ func TestReloadRejectsBrokenUnion(t *testing.T) {
 		"пустой host в списке": {
 			NewConfigSource([]config.Tenant{{ID: "x", Key: "k1", Hosts: []string{""}, Enabled: true}}),
 		},
-		// Правила id и ключа — те же, что у валидатора (config.CheckTenantID,
-		// config.CheckSigningKey): строку таблицы БД валидатор не видит.
 		"id с пробелом": {
 			NewConfigSource([]config.Tenant{{ID: "a b", Key: "k1", Enabled: true}}),
 		},
@@ -235,8 +208,6 @@ func TestReloadRejectsBrokenUnion(t *testing.T) {
 	}
 }
 
-// Тексты ошибок загрузки не содержат ключей (NFR-22): называть арендатора —
-// можно, его секрет — нельзя.
 func TestReloadErrorsDoNotLeakKeys(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
 		{ID: "x", Key: probe, Algo: "md5", Enabled: true},
@@ -246,19 +217,14 @@ func TestReloadErrorsDoNotLeakKeys(t *testing.T) {
 	assert.NotContainsf(t, err.Error(), probe, "ключ арендатора не должен попадать в ошибку загрузки")
 }
 
-// Определение арендатора до первой загрузки возвращает ошибку.
 func TestResolveBeforeReloadFails(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"})
 	_, err := r.Resolve(t.Context(), Selector{})
 	assert.Errorf(t, err, "нельзя резолвить по незагруженному реестру")
 }
 
-// Registry — реализация KeyResolver: смена источника ключей не затрагивает
-// проверку подписей (NFR-11).
 var _ KeyResolver = (*Registry)(nil)
 
-// Реестр из разобранной конфигурации (FromConfig) находит арендатора из
-// [[tenant]], и его ключ проверяет подписи портала.
 func TestFromConfigEndToEnd(t *testing.T) {
 	src := `
 [store]
@@ -285,17 +251,13 @@ key = "` + regKey + `"
 	assert.NoErrorf(t, err, "ключ арендатора дошёл до Verifier через FromConfig")
 }
 
-// Reload и Resolve безопасны при одновременном вызове: фоновая перезагрузка из
-// БД не останавливает обслуживание запросов. Гонки ловит детектор.
 func TestResolveDuringReloadIsRaceFree(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{{ID: "solo", Key: regKey, Enabled: true}}))
 	require.NoError(t, r.Reload(t.Context()))
 
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
-	// Отказ перезагрузки уходит в канал и разбирается горутиной теста:
-	// require.FailNow из чужой горутины завершил бы только её (testifylint
-	// go-require).
+	// require.FailNow вызывается только из горутины теста.
 	reloadErrs := make(chan error, 1)
 	wg.Add(1)
 	go func() {
@@ -325,9 +287,6 @@ func TestResolveDuringReloadIsRaceFree(t *testing.T) {
 	}
 }
 
-// Диагностический ключ приходит из [security] и действует у каждого арендатора
-// (FR-53, site/content/docs/configuration/params.md): запросы им подписывает нагрузочный стенд,
-// к порталу он отношения не имеет.
 func TestDiagnosticKeyReachesEveryTenantVerifier(t *testing.T) {
 	const diagKey = "диагностический ключ стенда"
 	reg := FromConfig(config.Config{
@@ -351,7 +310,6 @@ func TestDiagnosticKeyReachesEveryTenantVerifier(t *testing.T) {
 	}
 }
 
-// Без security.test_key механизм выключен: подпись, сделанная им, не сходится.
 func TestDiagnosticKeyAbsentWhenNotConfigured(t *testing.T) {
 	const diagKey = "диагностический ключ стенда"
 	reg := FromConfig(config.Config{
@@ -367,7 +325,6 @@ func TestDiagnosticKeyAbsentWhenNotConfigured(t *testing.T) {
 	require.Errorf(t, err, "без заданного ключа его подпись сходиться не должна")
 }
 
-// diagChannel — CHANNEL_ID приватного канала, подписанный ключом key (схема №1).
 func diagChannel(t *testing.T, key string) string {
 	t.Helper()
 	const id = "53579c023fc34a1fe22cb57a74ef5ae7"

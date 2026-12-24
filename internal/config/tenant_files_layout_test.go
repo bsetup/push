@@ -9,10 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Переменные BSPUSH_TENANT_<ID>_* находят арендатора файла по id так же,
-// как арендатора основного файла (ADR-0066): окружение накладывается после
-// того, как арендаторы файлов дописаны. Переменная id, которого нет ни в
-// одном файле, — предупреждение, а не новый арендатор.
 func TestTenantEnvAddressesFileTenantByID(t *testing.T) {
 	vars := []string{
 		"BSPUSH_TENANT_PORTAL_A_KEY", key32,
@@ -37,10 +33,6 @@ func TestTenantEnvAddressesFileTenantByID(t *testing.T) {
 		"переменная id, которого нет в файлах, не действует: %q", warnings[0])
 }
 
-// Действует слитое значение tenants.include: фрагмент переопределяет шаблоны
-// основного файла целиком, как любой массив, а пустой список выключает файлы
-// арендаторов. Относительный шаблон отсчитывается от каталога основного
-// файла, в каком бы файле он ни стоял.
 func TestTenantIncludeCanBeOverriddenByFragment(t *testing.T) {
 	tenants := []string{
 		"tenants.d/a.toml", portal("a"),
@@ -71,14 +63,9 @@ func TestTenantIncludeCanBeOverriddenByFragment(t *testing.T) {
 	}
 }
 
-// overridableMain — основной файл с include фрагментов, tenants.include и
-// своим арендатором.
 const overridableMain = includeConfD + tenantsMain + "[[tenant]]\nid = \"main\"\nkey = \"" + key32 + "\"\n" +
 	"publish_auth = \"network\"\n"
 
-// Отказ шаблона tenants.include называет файл, который задал действующее
-// значение (фрагмент, если он переопределил основной), а путь отсчитан от
-// каталога основного файла.
 func TestTenantsIncludeErrorNamesTheFileThatSetIt(t *testing.T) {
 	fsys := layout("config.toml", overridableMain, "conf.d/50-tenants.toml", "[tenants]\ninclude = [\"portals.toml\"]\n")
 
@@ -89,9 +76,6 @@ func TestTenantsIncludeErrorNamesTheFileThatSetIt(t *testing.T) {
 		etcDir+"portals.toml нет", "отказ называет фрагмент, шаблон и путь от каталога основного файла: %v", err)
 }
 
-// Фрагмент файлом арендаторов не бывает: файл, найденный и include, и
-// tenants.include, отвергается. Отказ называет файл и оба ключа и для пустого
-// файла, и для файла с общей настройкой.
 func TestFileIncludedAsFragmentAndTenantFileIsRefused(t *testing.T) {
 	for name, file := range map[string]string{"пустой": "", "с общей настройкой": "[log]\nlevel = \"warn\"\n"} {
 		t.Run(name, func(t *testing.T) {
@@ -106,8 +90,6 @@ func TestFileIncludedAsFragmentAndTenantFileIsRefused(t *testing.T) {
 	}
 }
 
-// Каталога файлов арендаторов нет — предупреждение, а не отказ: контейнер
-// без смонтированного tenants.d стартует с арендаторами основного файла.
 func TestMissingTenantDirectoryIsWarnedNotRefused(t *testing.T) {
 	cfg, warnings, err := LoadFS(layout("config.toml", tenantsMain+portal("main")), mainFile, noEnv, nil)
 
@@ -119,9 +101,6 @@ func TestMissingTenantDirectoryIsWarnedNotRefused(t *testing.T) {
 	assert.Equalf(t, []string{"main"}, tenantIDs(cfg), "арендатор основного файла")
 }
 
-// Без каталога файлов арендаторов и без арендаторов основного файла — отказ
-// «ни одного арендатора», и предупреждение о каталоге приходит вместе с ним:
-// оно объясняет, откуда арендаторы не пришли.
 func TestMissingTenantDirectoryIsWarnedAlongWithNoTenantsRefusal(t *testing.T) {
 	_, warnings, err := LoadFS(layout("config.toml", tenantsMain), mainFile, noEnv, nil)
 
@@ -131,10 +110,6 @@ func TestMissingTenantDirectoryIsWarnedAlongWithNoTenantsRefusal(t *testing.T) {
 		"предупреждение о каталоге приходит вместе с отказом: %q", warnings)
 }
 
-// Отказ «ни одного арендатора» называет оба места, где арендатора
-// объявляют: основной файл и файлы арендаторов. Пустой tenants.d, каким он
-// бывает у образа без смонтированных порталов, даёт этот отказ; README.md и
-// .draft.toml в нём файлами арендаторов не считаются.
 func TestNoTenantsRefusalMentionsTenantFiles(t *testing.T) {
 	fsys := fstest.MapFS{
 		mainFile:                         {Data: []byte(tenantsMain)},
@@ -153,8 +128,6 @@ func TestNoTenantsRefusalMentionsTenantFiles(t *testing.T) {
 	assert.Emptyf(t, warnings, "каталог есть — предупреждать не о чем: %q", warnings)
 }
 
-// Шаблоны tenants.include подчиняются тем же правилам, что include, а отказ
-// называет ключ tenants.include, шаблон и основной файл.
 func TestTenantsIncludePatternsFollowIncludeRules(t *testing.T) {
 	for name, c := range map[string]struct{ include, want string }{
 		"буквальный путь без файла": {`["portals.toml"]`, `tenants.include "portals.toml": файла ` + etcDir + "portals.toml нет"},
@@ -174,9 +147,6 @@ func TestTenantsIncludePatternsFollowIncludeRules(t *testing.T) {
 	}
 }
 
-// Parse разбирает содержимое без файловой системы, и файлов арендаторов ему
-// читать неоткуда: tenants.include отвергается, а не пропускается молча,
-// потому что пропущенный файл оставил бы конфигурацию без его порталов.
 func TestParseRefusesTenantsInclude(t *testing.T) {
 	for name, include := range map[string]string{"шаблон": `["tenants.d/*.toml"]`, "пустой список": "[]"} {
 		t.Run(name, func(t *testing.T) {
@@ -191,9 +161,6 @@ func TestParseRefusesTenantsInclude(t *testing.T) {
 	}
 }
 
-// Набор файлов арендаторов задаёт только конфигурация: окружение его не
-// меняет, и BSPUSH_TENANTS_INCLUDE — переменная, не соответствующая ни
-// одному ключу.
 func TestTenantsIncludeIsNotSetByEnvironment(t *testing.T) {
 	vars := []string{"BSPUSH_TENANTS_INCLUDE", "tenants.d/*.toml"}
 	fsys := layout("config.toml", "[store]\ndsn = \"/tmp/s.db\"\n"+portal("main"), "tenants.d/a.toml", portal("a"))

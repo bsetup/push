@@ -18,16 +18,6 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// Открытая транзакция сборщика мусора не запирает публикации (ADR-0036): ни в
-// другой канал, ни в тот, чьи протухшие тела и ссылки она удаляет. Издатель
-// ждёт блокировку секунду (innodb_lock_wait_timeout = 1, lock_timeout = 1 с),
-// и ожидание дольше было бы отказом. Шов gcHold держит транзакцию открытой на
-// каждой стадии; пока она открыта, ожидающих блокировок в базе теста нет
-// (performance_schema.data_lock_waits у MySQL, неполученные pg_locks
-// соединений теста у PostgreSQL), а у MySQL сборщик держит только блокировки
-// записей, которые удаляет, без блокировок промежутка. На стадии «каналы»
-// транзакция удаляет строку реестра одного канала: публикация в него ждёт эту
-// строку до фиксации (одно ожидание) и проходит после неё.
 func TestOpenGCTransactionBlocksNoPublisher(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -79,8 +69,6 @@ func TestOpenGCTransactionBlocksNoPublisher(t *testing.T) {
 					continue
 				}
 
-				// Публикация в канал, чью строку реестра транзакция удаляет,
-				// ждёт эту строку и проходит после фиксации.
 				id, err := channel.ParseID(h.channel)
 				require.NoErrorf(t, err, "идентификатор удаляемого канала обязан разбираться")
 				dropped = &channel.Ref{Private: id}
@@ -116,11 +104,6 @@ func TestOpenGCTransactionBlocksNoPublisher(t *testing.T) {
 	}
 }
 
-// Проход сборщика, которому нечего удалять, не берёт и не ждёт блокировок:
-// чужая незафиксированная запись протухшего сообщения ему не видна, потому что
-// граница порции находится обычным чтением по индексу (см. Store.CollectGarbage,
-// ADR-0036). Блокирующее чтение встало бы в очередь за чужой строкой до
-// innodb_lock_wait_timeout.
 func TestIdleCollectGarbageWaitsForNoLock(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -157,12 +140,6 @@ func TestIdleCollectGarbageWaitsForNoLock(t *testing.T) {
 	}
 }
 
-// Канал, оживший между выборкой молчащих каналов и их удалением, не теряет ни
-// строки реестра, ни истории: удаление перепроверяет last_mid в той же
-// транзакции (см. dropChannel). Без перепроверки активный канал при
-// message_ttl > channel_ttl терял бы ссылки старше channel_ttl и младше
-// message_ttl, а активность продлевает срок индекса (ADR-0008). Гонку ставит
-// точка остановки gcPause.
 func TestCollectGarbageKeepsChannelRevivedBeforeDrop(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -197,8 +174,6 @@ func TestCollectGarbageKeepsChannelRevivedBeforeDrop(t *testing.T) {
 				"%s: канал, оживший между выборкой и удалением, сохраняет историю младше message_ttl", driver)
 			assert.Emptyf(t, history(t, st, quiet), "%s: канал, так и молчавший, уходит целиком", driver)
 
-			// Строка реестра тоже уцелела: следующий проход в ту же минуту
-			// канал не трогает — он для него живой.
 			_, err = st.CollectGarbage(t.Context())
 			require.NoErrorf(t, err, "%s: повторная сборка мусора обязана проходить", driver)
 			assert.Equalf(t, []string{"старое", "свежее"}, history(t, st, revived),
@@ -207,7 +182,6 @@ func TestCollectGarbageKeepsChannelRevivedBeforeDrop(t *testing.T) {
 	}
 }
 
-// history — тела истории канала в порядке mid.
 func history(t *testing.T, st *Store, ref channel.Ref) []string {
 	t.Helper()
 	got, err := st.Since(t.Context(), "portal", []channel.Ref{ref}, protocol.MessageID{})
@@ -219,8 +193,6 @@ func history(t *testing.T, st *Store, ref channel.Ref) []string {
 	return bodies
 }
 
-// impatient — строка подключения издателя с секундным сроком ожидания
-// блокировки строки: ожидание дольше — отказ публикации.
 func impatient(t *testing.T, driver, dsn string) string {
 	t.Helper()
 	if driver == DriverMySQL {
@@ -254,15 +226,12 @@ func normalizedDSN(t *testing.T, st *Store, dsn string) string {
 	return normalized
 }
 
-// lockProbe — взгляд на блокировки сервера со служебного соединения. Считает
-// только своё: пакеты тестов идут параллельно на одном сервере, и чужое
-// ожидание не должно валить этот тест. У MySQL своё — блокировки в базе теста,
-// у PostgreSQL — соединения с application_name, выданными tag.
+// Пакеты делят сервер: проба должна считать только блокировки своего теста.
 type lockProbe struct {
 	driver string
 	admin  *sql.DB
-	db     string   // база MySQL теста
-	apps   []string // application_name соединений теста у PostgreSQL
+	db     string
+	apps   []string
 }
 
 func newLockProbe(t *testing.T, driver, dsn string) *lockProbe {
@@ -273,7 +242,6 @@ func newLockProbe(t *testing.T, driver, dsn string) *lockProbe {
 	return &lockProbe{driver: driver, admin: openAdmin(t, "pgx", requireEnv(t, postgresDSNEnv))}
 }
 
-// tag — строка подключения, соединения которой проба считает своими.
 func (p *lockProbe) tag(t *testing.T, dsn, role string) string {
 	t.Helper()
 	if p.driver == DriverMySQL {
@@ -284,9 +252,6 @@ func (p *lockProbe) tag(t *testing.T, dsn, role string) string {
 	return tagged
 }
 
-// waits — сколько запросов блокировок теста сейчас ждут. Только для горутины
-// теста: require останавливает её через FailNow; из чужой горутины —
-// waiting.
 func (p *lockProbe) waits(t *testing.T) int {
 	t.Helper()
 	n, err := p.waiting()
@@ -294,8 +259,7 @@ func (p *lockProbe) waits(t *testing.T) int {
 	return n
 }
 
-// waiting — то же, что waits, с ошибкой вместо остановки теста: условие
-// Eventually исполняется в своей горутине.
+// Eventually запускает условие в своей горутине, где require недопустим.
 func (p *lockProbe) waiting() (int, error) {
 	var (
 		n   int
@@ -314,12 +278,7 @@ func (p *lockProbe) waiting() (int, error) {
 	return n, err
 }
 
-// blockedByGC — сколько ожиданий блокировок сейчас вызвал сборщик мусора. У
-// MySQL это ожидания на таблицах истории базы теста: строку счётчика сборщик
-// не трогает, а издатели одного арендатора ждут на ней друг друга. У
-// PostgreSQL ожидание строки видно как ожидание транзакции, без таблицы,
-// поэтому сборщик узнаётся по application_name своих соединений. Зовётся из
-// горутины выборки, поэтому отдаёт ошибку, а не останавливает тест.
+// PostgreSQL показывает ожидание транзакции без таблицы, поэтому нужен application_name.
 func (p *lockProbe) blockedByGC(db, app string) (int, error) {
 	var (
 		n   int
@@ -340,9 +299,6 @@ func (p *lockProbe) blockedByGC(db, app string) (int, error) {
 	return n, err
 }
 
-// tagged — строка подключения, соединения которой узнаются на сервере: у
-// PostgreSQL — по application_name. У MySQL метка не нужна (blockedByGC
-// смотрит на таблицы), и строка возвращается как есть.
 func tagged(t *testing.T, driver, dsn, tag string) (string, string) {
 	t.Helper()
 	if driver == DriverMySQL {
@@ -357,8 +313,6 @@ func tagged(t *testing.T, driver, dsn, tag string) (string, string) {
 	return u.String(), app
 }
 
-// gaps — сколько блокировок промежутков (gap и next-key) держится в базе
-// теста: у READ COMMITTED их быть не должно, только блокировки записей.
 func (p *lockProbe) gaps(t *testing.T) int {
 	t.Helper()
 	var n int

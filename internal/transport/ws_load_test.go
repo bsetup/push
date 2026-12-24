@@ -1,20 +1,6 @@
 //go:build load
 
-// Нагрузочный сценарий WebSocket (NFR-23). Стоит за тегом сборки load: он
-// держит десятки тысяч соединений, и `make test` его не запускает.
-//
-//	make test/load                                  — 10 000 соединений, TCP
-//	BSPUSH_LOAD_CONNS=100000 BSPUSH_LOAD_TRANSPORT=pipe make test/load
-//
-// Транспорт выбирается переменной BSPUSH_LOAD_TRANSPORT:
-//
-//   - tcp (умолчание) — настоящие сокеты петли; честнее всего, но упирается в
-//     kern.maxfilesperproc: клиент и сервер живут в одном процессе, и каждое
-//     соединение стоит двух дескрипторов;
-//   - pipe — соединения в памяти процесса (net.Pipe). Дескрипторов не тратит
-//     и позволяет измерить цену самой сессии (горутины, буферы библиотеки,
-//     запись в реестре) там, где предел дескрипторов ниже измеряемого числа
-//     соединений.
+// TCP расходует два дескриптора на соединение; pipe их не расходует.
 package transport
 
 import (
@@ -37,16 +23,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// loadPing — период ping в сценарии. Умолчание defaultPingInterval здесь не
-// годится: облегчённый клиент сценария на ping не отвечает, и сервер рвал бы
-// соединения, не дождавшись pong к следующему ping (FR-16). Heartbeat
-// проверяют ws_pong_test.go и handler_ws_test.go.
+// Нагрузочный клиент не отвечает на ping, поэтому период увеличен.
 const loadPing = time.Hour
 
-// connsPerListener — сколько соединений вешается на один слушатель. Предел
-// эфемерных портов считается на четвёрку «адрес и порт источника, адрес и порт
-// назначения», поэтому на один порт назначения их приходится не больше размера
-// диапазона (на darwin — 16384).
+// Число соединений на слушатель ограничено диапазоном исходящих портов.
 const connsPerListener = 8000
 
 func TestWebSocketHoldsManyConnections(t *testing.T) {
@@ -91,9 +71,7 @@ func TestWebSocketHoldsManyConnections(t *testing.T) {
 	var after runtime.MemStats
 	runtime.ReadMemStats(&after)
 
-	// Цена соединения — куча и стеки его горутин. HeapAlloc один не видит
-	// стеков (читатель, писатель и ping на соединение) и памяти, которую куча
-	// держит у ОС про запас, поэтому меряются ещё HeapInuse и StackInuse.
+	// HeapAlloc не учитывает стеки и резерв кучи.
 	perConn := (after.HeapAlloc - before.HeapAlloc) / uint64(total)
 	heapInuse := (after.HeapInuse - before.HeapInuse) / uint64(total)
 	stacks := (after.StackInuse - before.StackInuse) / uint64(total)
@@ -105,8 +83,6 @@ func TestWebSocketHoldsManyConnections(t *testing.T) {
 		mib(after.Sys), mib(peakRSS(t)), mib(peakRSS(t)/uint64(total)), goroutinesBefore, runtime.NumGoroutine(),
 		float64(runtime.NumGoroutine()-goroutinesBefore)/float64(total))
 
-	// Линейность (NFR-23) в проверяемой форме: цена одного соединения не
-	// выше 128 КиБ при любом их числе.
 	assert.Lessf(t, perConn, uint64(128*1024),
 		"на соединение обязано уходить не больше 128 КиБ кучи, вышло %s", mib(perConn))
 	assert.Lessf(t, heapInuse+stacks, uint64(128*1024),
@@ -135,8 +111,6 @@ func listenerCount(total int) int {
 	return max(1, (total+connsPerListener-1)/connsPerListener)
 }
 
-// newLoadDialer поднимает слушатели и возвращает функцию, открывающую очередное
-// соединение с уже пройденным апгрейдом.
 func newLoadDialer(t *testing.T, handler http.Handler, transport string, listeners int) func(int) (net.Conn, error) {
 	t.Helper()
 
@@ -176,8 +150,7 @@ func serveLoad(t *testing.T, handler http.Handler, ln net.Listener) {
 	t.Helper()
 	srv := &http.Server{
 		Handler: handler,
-		// Срок щедрый: на сотнях тысяч соединений accept и разбор идут с задержкой,
-		// и ложный обрыв рукопожатия испортил бы измерение, а не защитил сервер.
+		// При большой нагрузке accept и разбор заголовков могут задерживаться.
 		ReadHeaderTimeout: time.Minute,
 		ErrorLog:          slog.NewLogLogger(discardLogger().Handler(), slog.LevelError),
 	}
@@ -185,13 +158,8 @@ func serveLoad(t *testing.T, handler http.Handler, ln net.Listener) {
 	t.Cleanup(func() { _ = srv.Close() })
 }
 
-// loadTarget — путь апгрейда i-го соединения. Каждому свой канал: так реестр
-// нагружается всеми шардами (hub.shardCount), а число каналов совпадает с
-// числом соединений и годится в проверяемое утверждение.
-//
-// Нумерация идёт с единицы: идентификатор из одних нулей — это нулевое значение
-// channel.ID, и реестр читает его как «приватной части нет» (hub.Add). На
-// настоящих идентификаторах, порождаемых как md5, такого значения не бывает.
+// Разные каналы распределяют нагрузку по шардам реестра.
+// Нулевой channel.ID означает отсутствие приватной части.
 func loadTarget(t *testing.T, i int) string {
 	t.Helper()
 	id := fmt.Sprintf("%032x", i+1)
@@ -200,9 +168,7 @@ func loadTarget(t *testing.T, i int) string {
 	return "/bitrix/subws/?CHANNEL_ID=" + id + "." + hex.EncodeToString(mac.Sum(nil))
 }
 
-// rawUpgrade проходит рукопожатие вручную. Клиент библиотеки здесь не годится:
-// он держит на соединение пару буферов bufio и собственный http.Transport, и на
-// сотне тысяч соединений измерялась бы цена клиента, а не сервера.
+// Ручной апгрейд исключает из замера буферы и транспорт клиента библиотеки.
 func rawUpgrade(t *testing.T, c net.Conn, host, target string) error {
 	t.Helper()
 	request := "GET " + target + " HTTP/1.1\r\n" +
@@ -239,8 +205,6 @@ func firstLine(b []byte) string {
 	return string(b)
 }
 
-// pipeListener раздаёт соединения в памяти процесса: дескрипторов они не
-// тратят, и предел kern.maxfilesperproc перестаёт быть потолком сценария.
 type pipeListener struct {
 	conns chan net.Conn
 	done  chan struct{}
@@ -270,8 +234,6 @@ func (l *pipeListener) Close() error {
 
 func (l *pipeListener) Addr() net.Addr { return pipeAddr{} }
 
-// dial отдаёт клиентский конец очередного соединения. Вызов блокируется до
-// Accept: net.Pipe не буферизует, и раздавать концы впрок бессмысленно.
 func (l *pipeListener) dial() net.Conn {
 	server, client := net.Pipe()
 	l.conns <- server

@@ -17,13 +17,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Всплеск одному соединению — вся партия конвейера (ADR-0040), а запрос PHP
-// из max_messages_per_request сообщений одному каналу — законная форма.
-// Очередь соединения ограничена только байтами (ADR-0043, поправка «очередь
-// соединения только в байтах»): число мест закрывало бы исправный WebSocket
-// посреди всплеска, а эфемерные сообщения терялись бы.
-
-// burstRequest — батч издателя из n сообщений одному приватному каналу.
 func (h *harness) burstRequest(t *testing.T, hexChannel string, n int, expiry uint32) push.PublishRequest {
 	t.Helper()
 	msgs := make([]*pb.IncomingMessage, 0, n)
@@ -40,12 +33,7 @@ func (h *harness) burstRequest(t *testing.T, hexChannel string, n int, expiry ui
 		}}}}
 }
 
-// burstReachesWebSocket публикует батч из n эфемерных сообщений единственному
-// подписчику WebSocket и утверждает, что он получил их все, по порядку, без
-// закрытия соединения. Запись в сокет стоит на замке, пока конвейер рассылает
-// батч: писатель стоит на записи первого сообщения, остальные копятся в
-// очереди соединения, и всплеск не зависит от того, успевает ли писатель
-// вычитывать очередь между рассылками.
+// Блокировка записи делает заполнение очереди независимым от скорости писателя.
 func burstReachesWebSocket(t *testing.T, n int) {
 	t.Helper()
 	gate := newWriteGate()
@@ -79,19 +67,11 @@ func burstReachesWebSocket(t *testing.T, n int) {
 	assert.Equalf(t, want, got, "всплеск из %d эфемерных сообщений доходит целиком и по порядку", n)
 }
 
-// Запрос PHP из ста сообщений: умолчание max_messages_per_request.
 func TestWebSocketGetsBatchOfHundredWhole(t *testing.T) { burstReachesWebSocket(t, 100) }
 
-// Батч на всю партию конвейера: предел партии partMessages, тысяча сообщений.
 func TestWebSocketGetsPartitionOfThousandWhole(t *testing.T) { burstReachesWebSocket(t, 1000) }
 
-// Припаркованный опрос long-polling забирает из всплеска одно сообщение и
-// отвечает; остальное лежит в его очереди до снятия. Всплеск в пределах байт
-// буфера переполнением не считается: записи «соединение закрыто реестром»
-// нет, и оператор не видит медленных клиентов там, где их нет.
-//
-// Ответ опроса стоит на замке, пока конвейер рассылает батч: всплеск
-// целиком застаёт соединение в реестре, как бы быстро опрос ни ответил.
+// Задержка ответа удерживает опрос в реестре на время рассылки батча.
 func TestLongPollBurstIsNotWriterOverflow(t *testing.T) {
 	h := newFullHarness(t)
 	w := &heldWriter{ResponseRecorder: httptest.NewRecorder(), writing: make(chan struct{}), hold: make(chan struct{})}
@@ -117,8 +97,6 @@ func TestLongPollBurstIsNotWriterOverflow(t *testing.T) {
 	assert.Falsef(t, overflowed, "всплеск в пределах байт буфера — не переполнение: %v", h.logs.all())
 }
 
-// heldWriter — ответ, чья запись стоит, пока его не отпустят: writing
-// закрывается на первой записи тела.
 type heldWriter struct {
 	*httptest.ResponseRecorder
 	writing chan struct{}

@@ -8,14 +8,6 @@ import (
 	"time"
 )
 
-// validate проверяет конфигурацию целиком и возвращает предупреждения (старт
-// не блокируют) вместе с ошибкой, если хоть одно жёсткое правило нарушено
-// (site/content/docs/configuration/validation.md).
-//
-// Ошибки собираются все сразу: оператор, правящий конфиг, видит полный список
-// за один запуск `config`, а не чинит их по одной.
-// problems — нарушения, найденные раньше валидатора (слой key_file и
-// наследование лимитов арендаторов): они печатаются тем же списком.
 func (c Config) validate(problems []string) ([]string, error) {
 	add := func(format string, args ...any) {
 		problems = append(problems, fmt.Sprintf(format, args...))
@@ -39,7 +31,6 @@ func (c Config) validate(problems []string) ([]string, error) {
 	return c.collectWarnings(), refusal(problems)
 }
 
-// refusal — отказ со всеми нарушениями списком; без нарушений — nil.
 func refusal(problems []string) error {
 	if len(problems) == 0 {
 		return nil
@@ -76,12 +67,6 @@ func (c Config) checkEnums(add reporter) {
 	}
 }
 
-// checkPaths проверяет литеральные пути маршрутов. Пустой путь опаснее всего:
-// роутер сопоставляет HTTP-маршруты по префиксу, а префикс "" совпадает с любым
-// запросом — маршрут, оставшийся без пути, молча перехватил бы весь слушатель.
-// Неканонический путь недостижим: роутер отвергает такой запрос раньше
-// сопоставления (CheckPath, ADR-0033). Два ключа с одним путём делают
-// маршруты неразличимыми: запрос получил бы тот, кого роутер проверит первым.
 func (c Config) checkPaths(add reporter) {
 	paths := []struct{ key, path string }{
 		{"paths.sub", c.Paths.Sub},
@@ -120,8 +105,6 @@ func (c Config) checkClusterCombination(add reporter) {
 			"только свой процесс, а inspect -processes со стороны — ни одного")
 	}
 	if c.Presence.Name == DriverSQL && fileDSN(c.Presence.DSN) {
-		// Адрес печатается без пароля: отказ валидатора уходит в journald
-		// так же, как вывод config (NFR-22).
 		add(
 			"режим cluster с presence.dsn = %q: путь к файлу — это база SQLite, у каждого узла своя, и разделяемого состояния в ней нет",
 			RedactDSN(c.Presence.DSN),
@@ -129,31 +112,12 @@ func (c Config) checkClusterCombination(add reporter) {
 	}
 }
 
-// fileDSN отвечает, указывает ли строка подключения на локальный файл, а не на
-// сетевую СУБД: валидатору нужен ответ на вопрос «разделяемое ли это
-// состояние». Правило то же, по которому драйвер выбирает диалект
-// (SQLDialect).
 func fileDSN(dsn string) bool {
 	return strings.TrimSpace(dsn) != "" && SQLDialect(dsn) == DriverSQLite
 }
 
-// MinBusRetention — нижняя граница bus.retention, санитарный минимум: потолок
-// одной паузы переподключения шины redis. Короче него поток обрезал бы
-// позицию процесса, пока тот ждёт одну паузу. Дочитывания граница не обещает:
-// дочитывается разрыв, который вместе с обнаружением и последней паузой
-// короче срока, а разрыв, дошедший до потолка паузы, возвращается к потоку
-// больше чем через минуту пауз — его дочитывает только срок длиннее, и
-// умолчание в 5 минут взято с запасом (ADR-0080).
-// Экспортирована ради теста драйвера, который сверяет её с потолком паузы:
-// config не может импортировать драйвер — тот сам импортирует config.
 const MinBusRetention = 30 * time.Second
 
-// checkDrivers проверяет секции портов: строку подключения у драйвера,
-// которому она необходима, и границы работы с сервисом. Ноль в op_timeout и
-// max_open_conns драйвер понимал бы как умолчание, а отрицательное значение —
-// тоже: записанное оператором число молча не действовало бы. Срок хранения
-// потока проверяется и при шине local, как op_timeout: негодное значение не
-// должно ждать смены драйвера.
 func (c Config) checkDrivers(add reporter) {
 	check := func(port string, d Driver) {
 		if driversRequiringDSN[port][d.Name] && d.DSN == "" {
@@ -176,9 +140,6 @@ func (c Config) checkDrivers(add reporter) {
 	}
 }
 
-// checkNetworks проверяет, что списки адресов записаны в нотации CIDR:
-// сопоставление сетями вместо подстроки — осознанное отклонение от оригинала
-// (NFR-20, ADR-0015), и оно требует, чтобы запись была разбираема.
 func (c Config) checkNetworks(add reporter) {
 	validate := func(key string, cidrs []string) {
 		for _, s := range cidrs {

@@ -10,14 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Адрес Sentinel (ADR-0081) переводится в параметры клиента failover go-redis
-// так, как его читает оператор, а не как go-redis: учётные данные до «@» —
-// Redis с данными, как у redis://, а не Sentinel; учётные данные Sentinel —
-// параметрами sentinel_username и sentinel_password; узел без порта — порт
-// Sentinel 26379, а не 6379; узлы сверх первого — параметром addr=. TLS
-// rediss+sentinel:// сверяет сертификат с именем того узла, к которому
-// подключается: Sentinel — с его именем из адреса, мастера — с адресом,
-// который назвал Sentinel, а не с именем первого Sentinel.
 func TestSentinelAddressBuildsFailoverOptions(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -80,10 +72,6 @@ func TestSentinelAddressBuildsFailoverOptions(t *testing.T) {
 	assert.Falsef(t, got.TLSConfig.InsecureSkipVerify, "сертификат проверяется")
 }
 
-// «@» вне учётных данных — пароль, начатый «?» (или цифрами перед ним), —
-// отказ постоянным текстом и у самого разбора, а не только у проверки:
-// url.Parse принимает redis://:12?client_name=x@host за узел без имени с
-// портом 12, и драйвер подключался бы не туда, цитируя хвост пароля.
 func TestRedisAddressWithAtOutsideUserinfoIsRefused(t *testing.T) {
 	for _, dsn := range []string{
 		"redis://:12?client_name=s3cret@host",
@@ -96,8 +84,6 @@ func TestRedisAddressWithAtOutsideUserinfoIsRefused(t *testing.T) {
 	}
 }
 
-// paramValues — годное значение каждого параметра списков nodeParams,
-// sentinelParams и clusterParams: go-redis проверяет вид значения.
 var paramValues = map[string]string{
 	"addr": "s2:26379", "client_name": "bspush", "context_timeout_enabled": "true", "db": "0",
 	"disableIdentity": "true", "failing_timeout_seconds": "1", "identitySuffix": "x", "master_name": "m",
@@ -105,12 +91,7 @@ var paramValues = map[string]string{
 	"sentinel_username": "watch", "skip_verify": "true", "unstable_resp3": "true",
 }
 
-// Каждый параметр белого списка go-redis v9.23.0 принимает у своего вида
-// адреса — одного узла, Sentinel и Cluster: список повторяет go-redis
-// (ADR-0081), и обновление библиотеки, снявшее параметр, даёт отказ здесь, а
-// не отказ старта у оператора.
-// Параметры без своего значения в paramValues — сроки и числа: «1s» go-redis
-// принимает у срока, «1» — у числа, и вид параметра здесь пробуется по очереди.
+// go-redis проверяет тип значения каждого параметра.
 func TestRedisParamListsAreAcceptedByGoRedis(t *testing.T) {
 	for _, list := range []struct {
 		scheme string
@@ -138,7 +119,6 @@ func TestRedisParamListsAreAcceptedByGoRedis(t *testing.T) {
 	}
 }
 
-// valuesOf — значения, которые пробуются у параметра.
 func valuesOf(param string) []string {
 	if v, ok := paramValues[param]; ok {
 		return []string{v}
@@ -146,10 +126,6 @@ func valuesOf(param string) []string {
 	return []string{"1s", "1"}
 }
 
-// Адрес Redis Cluster (ADR-0082) переводится в параметры клиента Cluster
-// go-redis: узел адреса и узлы addr= — начальные узлы, учётные данные до «@»
-// — у каждого узла, TLS сверяет сертификат каждого узла с его собственным
-// адресом, а не с именем первого: остальные узлы кластер называет сам.
 func TestClusterAddressBuildsClusterOptions(t *testing.T) {
 	addr, err := ParseRedisAddress("rediss+cluster://bs:a+b%2Fc@c1:7000/0?addr=c2:7001&max_redirects=5")
 	require.NoErrorf(t, err, "адрес Cluster обязан разбираться")

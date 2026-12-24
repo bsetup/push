@@ -16,11 +16,7 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Отчёт inspect. Состав разделов зависит только от запроса, не от драйверов:
-// по FR-50 ответ на одинаковые входные данные одинаков на sqlite, redis и СУБД.
-
-// report печатает разделы в фиксированном порядке: сводка канала, история,
-// присутствие, процессы. Вывод сравнивают между инстансами глазами.
+// report сохраняет порядок разделов для сравнения вывода между инстансами.
 func (o InspectOptions) report(ctx context.Context, d inspectDrivers, t inspectTarget) error {
 	if len(t.refs) == 0 {
 		if o.Processes {
@@ -49,10 +45,8 @@ func (o InspectOptions) report(ctx context.Context, d inspectDrivers, t inspectT
 	return nil
 }
 
-// printChannels — сводка: есть ли на канале подписчики и докуда доехала его
-// история. Последний mid спрашивается по каждому каналу отдельно: LastID по
-// списку отдаёт наибольший на всех, и канал без единого сообщения был бы
-// неотличим от соседнего, в котором сообщения есть.
+// LastID по списку возвращает общий максимум, поэтому его запрашивают
+// отдельно для каждого канала.
 func (o InspectOptions) printChannels(ctx context.Context, d inspectDrivers, t inspectTarget) error {
 	online, err := d.presence.Online(ctx, t.tenant, t.refs)
 	if err != nil {
@@ -74,10 +68,6 @@ func (o InspectOptions) printChannels(ctx context.Context, d inspectDrivers, t i
 	return nil
 }
 
-// printHistory отдаёт то же, что получил бы подписчик докачкой по курсору,
-// включая пределы 100 на канал и 200 суммарно (FR-30). Пределы названы в
-// заголовке: выдача, упёршаяся в них, может быть неполной, и продолжать надо с
-// -since по последнему mid.
 func (o InspectOptions) printHistory(ctx context.Context, st store, t inspectTarget) error {
 	msgs, err := st.Since(ctx, t.tenant, t.refs, t.cursor)
 	if err != nil {
@@ -95,17 +85,12 @@ func (o InspectOptions) printHistory(ctx context.Context, st store, t inspectTar
 		fmt.Fprintf(o.Out, "    создано: %s\n", secondsText(m.GetCreated()))
 		fmt.Fprintf(o.Out, "    expiry: %d\n", m.GetExpiry())
 		fmt.Fprintf(o.Out, "    отправитель: %s\n", senderText(m.GetSender()))
-		// Тело печатается в кавычках Go: перевод строки внутри него иначе
-		// разорвал бы запись на две, и вывод перестал бы читаться построчно.
+		// Кавычки не дают переводу строки в теле разорвать запись отчёта.
 		fmt.Fprintf(o.Out, "    тело: %q\n", m.GetBody())
 	}
 	return nil
 }
 
-// printPresence разбирает метку по частям канала. Части — два ключа одной
-// метки (ADR-0009). Расхождение между ними — то, ради чего сюда смотрят: живой
-// публичный ключ при мёртвом приватном означает, что метку поставил не
-// подписчик этого канала.
 func (o InspectOptions) printPresence(ctx context.Context, pr presence, t inspectTarget) error {
 	type part struct {
 		label string
@@ -143,10 +128,6 @@ func (o InspectOptions) printPresence(ctx context.Context, pr presence, t inspec
 	return nil
 }
 
-// printProcesses — реестр процессов, тот же, по которому ядро решает судьбу
-// соединений после разрыва шины (ADR-0044). Порядок задаётся uid, а не
-// драйвером: у реестра в памяти он идёт от обхода карты, и вывод двух
-// запусков подряд иначе не сравнить.
 func (o InspectOptions) printProcesses(ctx context.Context, pr presence) error {
 	list, err := pr.Processes(ctx)
 	if err != nil {
@@ -176,12 +157,7 @@ func printTenants(w io.Writer, list []tenant.Tenant) {
 		fmt.Fprintf(w, "    client_id: %s\n", orDash(t.ClientID))
 		fmt.Fprintf(w, "    хосты: %s\n", orDash(strings.Join(t.Hosts, ", ")))
 		fmt.Fprintf(w, "    алгоритм: %s\n", t.Algo)
-		// Ключ печатается через сам tenant.Secret: значение скрывает тип
-		// (NFR-22).
 		fmt.Fprintf(w, "    ключ: %s\n", t.Key)
-		// Защита публикации — только способом: секрет не печатается даже
-		// скрытым, как и в выводе config (NFR-22, ADR-0075). В облачном
-		// режиме способа нет — публикацию проверяет подпись (ADR-0076).
 		if t.PublishAuth != "" {
 			fmt.Fprintf(w, "    публикация: %s\n", t.PublishAuth)
 		}
@@ -196,9 +172,6 @@ func describeRef(ref channel.Ref) string {
 	return "приватный " + ref.Private.Hex()
 }
 
-// midText отличает пустую историю от заполненной: нулевой mid значит «ничего
-// не записано», и печатать его 26 нулями значило бы предлагать эксплуатанту
-// догадываться самому.
 func midText(id protocol.MessageID) string {
 	if id.IsZero() {
 		return "нет"
@@ -206,8 +179,6 @@ func midText(id protocol.MessageID) string {
 	return id.String()
 }
 
-// cursorText называет начало выдачи словами: нулевой курсор значит «с начала
-// истории», а 26 нулей читались бы как идентификатор сообщения.
 func cursorText(id protocol.MessageID) string {
 	if id.IsZero() {
 		return "с начала истории"
@@ -236,8 +207,6 @@ func onlineText(v bool) string {
 	return "офлайн"
 }
 
-// orDash подставляет прочерк вместо пустого значения: пустота после двоеточия
-// читается как обрыв вывода, а не как «поле не заполнено».
 func orDash(s string) string {
 	if s == "" {
 		return "—"

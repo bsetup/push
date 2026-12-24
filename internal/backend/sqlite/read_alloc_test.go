@@ -16,10 +16,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Тело при докачке копируется не больше двух раз: буфер драйвера и строка
-// декодированного сообщения (см. Store.bodies). После волны переподключений
-// Since читает докачку на каждого клиента разом, и третья копия — срез
-// database/sql под map до декодирования — умножилась бы на их число.
 func TestSinceCopiesEachBodyAtMostTwice(t *testing.T) {
 	st, err := NewStore(t.Context(), filepath.Join(t.TempDir(), "store.db"), Options{OpTimeout: 30 * time.Second})
 	require.NoErrorf(t, err, "хранилище sqlite обязано открываться на временном файле")
@@ -43,8 +39,7 @@ func TestSinceCopiesEachBodyAtMostTwice(t *testing.T) {
 	}
 	require.Equalf(t, 100, read(), "докачка с начала истории — все сто сообщений")
 
-	// Наименьшее из пяти чтений: выделения чужих горутин процесса (пулы,
-	// циклы уборки соседних тестов) только добавляются к результату.
+	// Чужие горутины могут только добавить выделения.
 	perRead := 0.0
 	for range 5 {
 		var before, after runtime.MemStats

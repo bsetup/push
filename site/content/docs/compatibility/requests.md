@@ -180,8 +180,7 @@ hex (дефолтный конфиг даёт 128 hex-символов, боев
 им подписаны и каналы, и публикация облачного режима.
 
 ```go
-mac := hmac.New(sha1.New, []byte(securityKeyString))   // верно
-// hmac.New(sha1.New, mustDecodeHex(securityKeyString)) — НЕВЕРНО, ломает боевой ключ
+mac := hmac.New(sha1.New, []byte(securityKeyString))
 ```
 
 Несогласованность оригинала: query-подписи (схемы №4 и №5, см.

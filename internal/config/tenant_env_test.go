@@ -11,8 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// tenantPair — два арендатора в порядке файла, со способом защиты публикации
-// у каждого (FR-62); id подставляет тест.
 func tenantPair(first, second string) []byte {
 	return []byte("[store]\ndsn = \"x.db\"\n" +
 		"[[tenant]]\nid = \"" + first + "\"\nkey = \"key-of-" + first + "\"\nhosts = [\"" + first + ".example\"]\n" +
@@ -21,7 +19,6 @@ func tenantPair(first, second string) []byte {
 		"publish_auth = \"network\"\n")
 }
 
-// tenantByID — арендатор итоговой конфигурации по id.
 func tenantByID(t *testing.T, cfg Config, id string) Tenant {
 	t.Helper()
 	for _, tn := range cfg.TenantList {
@@ -33,10 +30,6 @@ func tenantByID(t *testing.T, cfg Config, id string) Tenant {
 	return Tenant{}
 }
 
-// Переменная находит арендатора по id в верхнем регистре, а не по месту в
-// файле: переставленные в файле арендаторы получают те же значения, и ключ
-// одного портала не уезжает к другому (ADR-0066). Действуют все поля, кроме
-// id, и лимиты.
 func TestTenantEnvAddressesTenantByUpperID(t *testing.T) {
 	vars := env(
 		"BSPUSH_TENANT_BETA_NAME", "Портал Б",
@@ -79,8 +72,6 @@ func TestTenantEnvAddressesTenantByUpperID(t *testing.T) {
 		"имя переменной — в верхнем регистре: BSPUSH_TENANT_beta_KEY не действует")
 }
 
-// В имени переменной «.» и «-» id становятся «_», буквы — заглавными, в
-// том числе не латинские.
 func TestTenantEnvMapsDotsAndDashesToUnderscore(t *testing.T) {
 	cases := map[string]string{
 		"portal-a.example.ru": "BSPUSH_TENANT_PORTAL_A_EXAMPLE_RU_KEY",
@@ -100,13 +91,8 @@ func TestTenantEnvMapsDotsAndDashesToUnderscore(t *testing.T) {
 	}
 }
 
-// clashMark — общая часть отказа о совпавшем имени переменной.
 const clashMark = "дают одно имя переменной"
 
-// Два арендатора, у которых совпало имя хотя бы одной переменной, отвергаются:
-// переменная задала бы значение обоим. Отказ называет оба id и переменную
-// (ключ подписи, если совпал и он) и называет пару один раз, сколько бы имён
-// у неё ни совпало.
 func TestTenantEnvNameCollisionIsRefused(t *testing.T) {
 	cases := []struct{ first, second, variable string }{
 		{"portal-a", "portal_a", "BSPUSH_TENANT_PORTAL_A_KEY"},
@@ -132,9 +118,6 @@ func TestTenantEnvNameCollisionIsRefused(t *testing.T) {
 	assert.NoErrorf(t, err, "x и x_limits не дают общих переменных и принимаются: %v", err)
 }
 
-// Совпадение имён проверяется только у арендаторов, которых окружение
-// адресует: одинаковые id — свой отказ, а у негодных id (-a и _a дали бы
-// BSPUSH_TENANT__A_*) переменных нет.
 func TestTenantEnvCollisionIgnoresDuplicateAndInvalidIDs(t *testing.T) {
 	_, _, err := Parse(tenantPair("a", "a"), noEnv)
 	require.Errorf(t, err, "одинаковые id обязаны отвергаться")
@@ -147,8 +130,6 @@ func TestTenantEnvCollisionIgnoresDuplicateAndInvalidIDs(t *testing.T) {
 	assert.NotContainsf(t, err.Error(), clashMark, "у негодных id переменных нет и совпадать нечему: %v", err)
 }
 
-// Арендатору с негодным id окружение не адресует ничего: переменная из его id
-// не действует и получает предупреждение, а не молча задаёт ключ.
 func TestTenantWithInvalidIDHasNoEnvVariables(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	require.NoError(t, os.WriteFile(path, []byte("[store]\ndsn = \"x.db\"\n[[tenant]]\nid = \"-a\"\nkey = \"\"\n"), 0o600))
@@ -163,8 +144,6 @@ func TestTenantWithInvalidIDHasNoEnvVariables(t *testing.T) {
 		"переменная негодного id не действует и обязана получить предупреждение: %q", warnings)
 }
 
-// Переменная с id, которого в конфигурации нет, не действует, и Load
-// предупреждает о ней, как об опечатке: окружение арендатора не заводит.
 func TestTenantEnvForUnknownIDIsWarned(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	require.NoError(t, os.WriteFile(path, tenantPair("alpha", "beta"), 0o600))
@@ -189,9 +168,6 @@ func TestTenantEnvForUnknownIDIsWarned(t *testing.T) {
 	assert.Equalf(t, 512, tenantByID(t, cfg, "beta").Limits.MaxPayload, "известная переменная действует")
 }
 
-// Окружение не создаёт арендатора: переменные несуществующего id не
-// прибавляют элемента [[tenant]], а id существующего не меняют, потому что по
-// нему переменная арендатора и находит.
 func TestTenantEnvDoesNotCreateTenant(t *testing.T) {
 	ghost := env(
 		"BSPUSH_TENANT_GHOST_KEY", "key-of-ghost",

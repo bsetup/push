@@ -17,13 +17,9 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Замёрзший сервер Redis (TCP жив, ответа нет) не держит операцию порта дольше
-// op_timeout (см. pool.op): она отказывает, а партия Store.Commit — неизвестным
-// исходом push.ErrUncertain.
 func TestOperationsOnFrozenRedisFailWithinOpTimeout(t *testing.T) {
 	const opTimeout = 300 * time.Millisecond
-	// Запас на планировщик и -race: граница отделяет доли секунды от
-	// ожидания ReadTimeout с повторами, а не проверяет точность таймера.
+	// Запас учитывает планировщик и -race, а не точность таймера.
 	const limit = opTimeout + 700*time.Millisecond
 
 	dsn := requireDSN(t)
@@ -41,8 +37,6 @@ func TestOperationsOnFrozenRedisFailWithinOpTimeout(t *testing.T) {
 	require.NoErrorf(t, err, "присутствие обязано собираться")
 	t.Cleanup(func() { _ = pr.Close() })
 
-	// Соединения пула заводятся до заморозки: замерзает сервер, с которым
-	// процесс уже работал, а не тот, до которого он не дозвонился.
 	refs := []channel.Ref{{Private: parseID(t, "aa000000000000000000000000000001")}}
 	require.NoErrorf(t, bus.Publish(t.Context(), envelope("до заморозки")), "публикация до заморозки обязана пройти")
 	_, err = st.Commit(t.Context(), "portal-a", []push.Draft{commitDraft("до заморозки", refs...)})
@@ -56,8 +50,6 @@ func TestOperationsOnFrozenRedisFailWithinOpTimeout(t *testing.T) {
 		"Store.Commit": func(ctx context.Context) error {
 			_, err := st.Commit(ctx, "portal-a", []push.Draft{commitDraft("в заморозку", refs...)})
 			if err != nil && !errors.Is(err, push.ErrUncertain) {
-				// Скрипт ушёл, ответа нет: фиксация могла пройти, и ядро
-				// такую партию не повторяет (ADR-0040).
 				return fmt.Errorf("отказ партии на замёрзшем Redis обязан быть неизвестным исходом: %w", err)
 			}
 			return err
@@ -77,8 +69,6 @@ func TestOperationsOnFrozenRedisFailWithinOpTimeout(t *testing.T) {
 	}
 	for name, op := range ops {
 		t.Run(name, func(t *testing.T) {
-			// Страховочный срок теста: без срока в драйвере операция иначе
-			// шла бы до своих ReadTimeout и повторов.
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 
@@ -94,11 +84,6 @@ func TestOperationsOnFrozenRedisFailWithinOpTimeout(t *testing.T) {
 	}
 }
 
-// Пул соединений ограничен max_open_conns: операции сверх предела ждут
-// свободного соединения в пределах своего срока и новых не открывают (см.
-// newClient). Соединения считает посредник: пока сервер Redis заморожен и ни
-// одна операция не вышла по сроку, каждое принятое соединение остаётся
-// открытым.
 func TestPoolStaysWithinMaxOpenConns(t *testing.T) {
 	const (
 		maxConns  = 4
@@ -129,9 +114,7 @@ func TestPoolStaysWithinMaxOpenConns(t *testing.T) {
 	}
 	t.Cleanup(wg.Wait)
 
-	// Выборка в первой половине срока операции: позже операции начнут
-	// выходить по сроку и закрывать соединения, и новое соединение на месте
-	// закрытого — не рост пула.
+	// После истечения срока новые соединения могут заменить закрытые.
 	peak := int64(0)
 	for until := time.Now().Add(opTimeout / 2); time.Now().Before(until); {
 		peak = max(peak, px.accepted.Load()-before)

@@ -13,9 +13,7 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// frozenRateLimit — ограничитель маршрутов браузера с корзиной в burst запросов
-// и замёрзшими часами: корзина не восполняется посреди проверки, и исход
-// каждого запроса решает только счёт.
+// Замороженное время не даёт корзине восполняться во время проверки.
 func frozenRateLimit(burst int) func(*tuning) {
 	at := time.Unix(1785874935, 0)
 	return func(o *tuning) {
@@ -26,18 +24,11 @@ func frozenRateLimit(burst int) func(*tuning) {
 	}
 }
 
-// ownStats — channelStats по публичному каналу самого соединения: команда с
-// ответом, и её исполнение видно кадром.
 func ownStats(t *testing.T) *pb.RequestBatch {
 	t.Helper()
 	return statsBatch(&pb.ChannelId{Id: idBytes(t, chanPublic), Signature: signPublic(t, chanPublic)})
 }
 
-// Кадр команды по открытому WebSocket — тот же запрос, что POST /rest/, и
-// ограничитель считает его наравне с ним: апгрейд берёт из корзины один
-// запрос, каждый кадр команды — ещё один, а кадр сверх корзины закрывает
-// соединение кодом 4029 (ADR-0058). Иначе включённый лимит обходился бы
-// одним соединением.
 func TestWebSocketCommandFramesCountAgainstRateLimit(t *testing.T) {
 	const burst = 3
 	h := newWSHarness(t, frozenRateLimit(burst))
@@ -55,8 +46,6 @@ func TestWebSocketCommandFramesCountAgainstRateLimit(t *testing.T) {
 	expectClose(t, c, protocol.CodeTooManyConnections)
 }
 
-// Кадр и /rest/ одного источника делят корзину: класс маршрута один, и
-// переход с одного пути на другой не удваивает частоту (ADR-0058).
 func TestWebSocketCommandFramesShareBucketWithRest(t *testing.T) {
 	h := newWSHarness(t, frozenRateLimit(2))
 	c := h.mustDial(t, clientTarget(t, "binaryMode=true"))
@@ -76,8 +65,6 @@ func TestWebSocketCommandFramesShareBucketWithRest(t *testing.T) {
 	expectClose(t, c, protocol.CodeTooManyConnections)
 }
 
-// Пока ограничитель выключен (умолчание limits.rate_limit_enabled, ADR-0018),
-// кадры команд им не считаются: каждый из четырёх кадров получает ответ.
 func TestWebSocketCommandFramesAreNotLimitedByDefault(t *testing.T) {
 	h := newWSHarness(t)
 	c := h.mustDial(t, clientTarget(t, "binaryMode=true"))

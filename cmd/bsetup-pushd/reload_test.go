@@ -23,11 +23,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Подкоманда reload — команда ExecReload юнита (FR-57, ADR-0070): проверяет
-// набор файлов со свежим окружением, оставляет снимок переменных BSPUSH_ в
-// RUNTIME_DIRECTORY и шлёт SIGHUP процессу MAINPID.
-
-// killSpy — шпион сигнала: запоминает, кому и что послано, и отвечает err.
 type killSpy struct {
 	calls []string
 	err   error
@@ -38,8 +33,6 @@ func (s *killSpy) kill(pid int, sig syscall.Signal) error {
 	return s.err
 }
 
-// unitEnvironment задаёт переменные, которые systemd даёт команде ExecReload:
-// каталог передачи и номер процесса serve. Возвращает каталог.
 func unitEnvironment(t *testing.T, pid string) string {
 	t.Helper()
 	isolateEnvironment(t)
@@ -49,9 +42,6 @@ func unitEnvironment(t *testing.T, pid string) string {
 	return dir
 }
 
-// Битый набор файлов reload отвергает до сигнала: systemctl reload
-// показывает ошибку, а serve продолжает работать с действующей конфигурацией
-// и ничего не узнаёт.
 func TestReloadCommandRefusesBrokenConfigWithoutSignalling(t *testing.T) {
 	dir := unitEnvironment(t, "4242")
 	path := writeConfig(t, "[[tenant]\nid = \"default\"\n")
@@ -66,9 +56,6 @@ func TestReloadCommandRefusesBrokenConfigWithoutSignalling(t *testing.T) {
 	assert.Containsf(t, errOut.String(), path, "отказ называет файл: %q", errOut.String())
 }
 
-// Вне ExecReload — без MAINPID — reload отказывает и называет, откуда его
-// запускать: сигнал некому слать, а снимок, оставленный без сигнала,
-// подхватил бы чужой SIGHUP.
 func TestReloadCommandWithoutMainPIDIsRefused(t *testing.T) {
 	dir := unitEnvironment(t, "")
 	require.NoErrorf(t, os.Unsetenv("MAINPID"), "снять MAINPID")
@@ -83,9 +70,6 @@ func TestReloadCommandWithoutMainPIDIsRefused(t *testing.T) {
 	assert.NoFileExistsf(t, filepath.Join(dir, "reload.json"), "без процесса окружение не передаётся")
 }
 
-// Без годного MAINPID или без RUNTIME_DIRECTORY reload отказывает до записи
-// и до сигнала. Ноль и отрицательный номер — не процесс: kill(0) и kill(-1)
-// шлют сигнал группе процессов, а kill(-1) от root — каждому процессу машины.
 func TestReloadCommandRefusesBadUnitEnvironmentWithoutSignalling(t *testing.T) {
 	cases := map[string]struct{ pid, dir string }{
 		"MAINPID = 0":           {pid: "0"},
@@ -116,8 +100,6 @@ func TestReloadCommandRefusesBadUnitEnvironmentWithoutSignalling(t *testing.T) {
 	}
 }
 
-// Если сигнал не дошёл (процесса MAINPID уже нет), снимок не остаётся: его
-// подхватил бы следующий SIGHUP, посланный не подкомандой reload.
 func TestReloadCommandRemovesHandoffWhenSignalFails(t *testing.T) {
 	dir := unitEnvironment(t, "4242")
 	path := writeConfig(t, oneTenant+"[store]\ndriver = \"memory\"\n")
@@ -133,10 +115,6 @@ func TestReloadCommandRemovesHandoffWhenSignalFails(t *testing.T) {
 	assert.Emptyf(t, entries, "после недошедшего сигнала в каталоге передачи ничего нет: %v", entries)
 }
 
-// Снимок окружения (переменные BSPUSH_ и только они) ложится в reload.json с
-// правами 0600, потому что в нём ключи арендаторов. Запись атомарна: старый
-// файл заменён целиком, временного рядом не осталось. Сигнал — SIGHUP
-// процессу MAINPID.
 func TestReloadCommandWritesPrivateHandoffAtomically(t *testing.T) {
 	dir := unitEnvironment(t, "4242")
 	require.NoErrorf(t, os.WriteFile(filepath.Join(dir, "reload.json"), []byte(`{"BSPUSH_OLD":"x"}`), 0o600),
@@ -164,10 +142,6 @@ func TestReloadCommandWritesPrivateHandoffAtomically(t *testing.T) {
 		"снимок — переменные BSPUSH_ окружения reload, и только они")
 }
 
-// systemctl reload под настоящим сигналом: serve запущен с одним ключом
-// арендатора, reload со свежим окружением передаёт другой, и подписка,
-// подписанная новым ключом, принимается работающим процессом без перезапуска.
-// Журнал serve и вывод reload нового ключа не содержат (NFR-22).
 func TestReloadCommandHandsNewTenantKeyToRunningServe(t *testing.T) {
 	runtime := unitEnvironment(t, "")
 	root := writeTree(t, "config.toml", reloadServeMain, "tenants.d/default.toml", "[[tenant]]\nid = \"default\"\n")
@@ -197,7 +171,6 @@ func TestReloadCommandHandsNewTenantKeyToRunningServe(t *testing.T) {
 	}, 5*time.Second, "подписка, подписанная новым ключом, обязана встать в реестр")
 }
 
-// signedChannel — канал, подписанный ключом key по HMAC-SHA1 (FR-04).
 func signedChannel(key string) string {
 	const id = "aa000000000000000000000000000001"
 	mac := hmac.New(sha1.New, []byte(key))
@@ -205,8 +178,7 @@ func signedChannel(key string) string {
 	return id + "." + hex.EncodeToString(mac.Sum(nil))
 }
 
-// metricsBody — выдача /metrics служебного слушателя address без утверждений:
-// ею пользуется условие ожидания, а оно исполняется не в горутине теста.
+// Условие ожидания не может вызывать require и FailNow из другой горутины.
 func metricsBody(address string) string {
 	resp, err := http.Get("http://" + address + "/metrics")
 	if err != nil {
@@ -217,9 +189,6 @@ func metricsBody(address string) string {
 	return string(body)
 }
 
-// Битую пару TLS reload отвергает до сигнала, как config: хук certbot видит
-// отказ кодом systemctl reload, а работающий процесс сигнала не получает и
-// продолжает с действующей парой (ADR-0077).
 func TestReloadCommandRefusesBrokenPairWithoutSignalling(t *testing.T) {
 	dir := unitEnvironment(t, "4242")
 	cert, key := tlsFiles(t)

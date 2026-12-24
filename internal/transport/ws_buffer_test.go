@@ -22,16 +22,10 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Память и кадры писателя WebSocket (ADR-0043): окно коалесцирования
-// ограничено, переполнение обрывает запись сразу, накопленное в окне не
-// теряется на остановке и при вытеснении, отказы пишутся по уровням.
-
-// withBuffer задаёт предел буфера писателя в байтах.
 func withBuffer(bytes int64) func(*tuning) {
 	return func(o *tuning) { o.BufferBytes = bytes }
 }
 
-// readFrames читает кадры до срока и отдаёт их тексты.
 func readFrames(t *testing.T, c *websocket.Conn, within time.Duration) []string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), within)
@@ -46,29 +40,21 @@ func readFrames(t *testing.T, c *websocket.Conn, within time.Duration) []string 
 	}
 }
 
-// Накопленное в окне defaultBatchWindow уходит кадром раньше конца окна,
-// дойдя до половины буфера писателя (ADR-0043). Всплеск больше половины
-// буфера: часть кадров приходит раньше середины окна, ни один кадр не больше
-// половины буфера и одного сообщения, и все сообщения доходят. Без предела
-// окно копило бы кадр размером со всё, что пришло за окно, на каждого
-// подписчика.
 func TestWindowFlushesEarlyAtHalfBuffer(t *testing.T) {
 	h := newWSHarness(t, withBuffer(64<<10))
 	c := h.mustDial(t, wsTarget(t, chanPrivate))
 	c.SetReadLimit(1 << 20)
 	h.awaitSubscribed(t, 1)
 
-	// Всплеск больше половины буфера и меньше буфера целиком: соединение он
-	// не переполняет, как бы медленно ни шла запись.
+	// Всплеск меньше буфера, чтобы задержка записи не вызвала переполнение.
 	body := `"` + strings.Repeat("x", 1000) + `"`
-	h.publishFast(t, chanPrivate, `"первое"`) // открывает окно
+	h.publishFast(t, chanPrivate, `"первое"`)
 	const burst = 38
 	for range burst {
 		h.publishFast(t, chanPrivate, body)
 	}
 
-	// Кадры читаются с отметкой времени. Чтение одно, со сроком больше окна:
-	// отмена чтения закрывает соединение у библиотеки.
+	// Отмена чтения закрывает соединение, поэтому срок общий для всех кадров.
 	type frame struct {
 		at   time.Duration
 		text string
@@ -101,15 +87,8 @@ func TestWindowFlushesEarlyAtHalfBuffer(t *testing.T) {
 	assert.Equalf(t, burst+1, total, "все сообщения всплеска доходят, ни одно не теряется")
 }
 
-// Переполнение буфера обрывает и запись, начатую до него: клиент видит обрыв
-// сразу, а не по сроку записи WSWriteTimeout (здесь десять секунд). Иначе
-// кадр в записи держал бы память до этого срока, хотя соединение уже снято с
-// учёта (ADR-0043, п. 3).
 func TestOverflowAbortsWriteInProgress(t *testing.T) {
 	gate := newWriteGate()
-	// Предел — тысяча байт: первое сообщение держит буфер, пока стоит его
-	// запись, следующие по 259 байт копятся в очереди, и третье из них
-	// переполняет буфер.
 	h := newWSHarnessOn(t, gate, withBuffer(1000), func(o *tuning) { o.WSWriteTimeout = 10 * time.Second })
 	c := h.mustDial(t, wsTarget(t, chanPrivate))
 	h.awaitSubscribed(t, 1)
@@ -130,8 +109,6 @@ func TestOverflowAbortsWriteInProgress(t *testing.T) {
 		"обрыв обязан прийти сразу по переполнению, а не по сроку записи в десять секунд: %v", err)
 }
 
-// Остановка отдаёт накопленное в окне до кадра закрытия 1001 (ADR-0043):
-// эфемерное сообщение (expiry = 0) докачкой не вернуть.
 func TestShutdownFlushesWindowBeforeGoingAway(t *testing.T) {
 	h := newWSHarness(t)
 	c := h.mustDial(t, wsTarget(t, chanPrivate))
@@ -146,9 +123,6 @@ func TestShutdownFlushesWindowBeforeGoingAway(t *testing.T) {
 		"накопленное в окне обязано уйти до закрытия, кадры: %q", frames)
 }
 
-// Вытеснение лимитом max_conn_per_channel отдаёт накопленное в окне до кадра
-// закрытия 4029 (ADR-0043): старая связь заменена новой, но принятое ею
-// сообщение уходит.
 func TestEvictionFlushesWindowBeforeClose(t *testing.T) {
 	h := newWSHarness(t, func(o *tuning) { o.Limits.MaxConnPerChannel = 1 })
 	pair := channelPair(t, chanPrivate, chanPublic)
@@ -164,9 +138,6 @@ func TestEvictionFlushesWindowBeforeClose(t *testing.T) {
 		"накопленное в окне обязано уйти до 4029, кадры: %q", frames)
 }
 
-// Тело, не разбираемое как JSON, даёт одно предупреждение при публикации,
-// сколько бы подписчиков его ни получило (FR-23, ADR-0043): запись несёт
-// request_id публикующего запроса, а кодировщик тело не разбирает.
 func TestNonJSONBodyIsWarnedOnceAtPublication(t *testing.T) {
 	h := newWSHarness(t)
 	const subscribers = 3
@@ -198,8 +169,6 @@ func TestNonJSONBodyIsWarnedOnceAtPublication(t *testing.T) {
 	assert.Equalf(t, 1, warnings, "одна публикация — одно предупреждение, а не по одному на %d подписчиков", subscribers)
 }
 
-// Кадр клиента сверх max_payload: библиотека закрывает соединение кодом 1009,
-// сервер пишет warn и считает отказ метрикой (NFR-13).
 func TestOversizedClientFrameIsLoggedAndCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newWSHarness(t, withMetrics(spy), func(o *tuning) { o.Limits.MaxPayload = 1024 })
@@ -217,9 +186,6 @@ func TestOversizedClientFrameIsLoggedAndCounted(t *testing.T) {
 	assert.Containsf(t, spy.websocketFailures(), wsOpTooBig, "отказ обязан считаться метрикой")
 }
 
-// Уход клиента (peerGone) отказом закрытия не считается, иначе счётчик в
-// closeFrame шумел бы от каждого закрытого браузера. Отказ — истёкший срок
-// (timedOut). Неизвестная ошибка на клиента не списывается.
 func TestCloseFailureClassification(t *testing.T) {
 	gone := []error{
 		net.ErrClosed, io.EOF, io.ErrUnexpectedEOF, syscall.ECONNRESET, syscall.EPIPE,
@@ -242,9 +208,6 @@ func TestCloseFailureClassification(t *testing.T) {
 	assert.Falsef(t, peerGone(errors.New("что-то иное")), "неизвестный отказ не списывается на клиента")
 }
 
-// Восстановление шины закрывает WebSocket кодом 1012 «служба перезапущена»
-// (ADR-0044), а накопленное в окне не отдаёт (см. hub.ReasonResync): клиент
-// переподключается со своим курсором и докачивает пропущенное.
 func TestWebSocketClosesWithServiceRestartOnBusResync(t *testing.T) {
 	h := newWSHarness(t)
 	c := h.mustDial(t, wsTarget(t, chanPrivate))
@@ -261,9 +224,6 @@ func TestWebSocketClosesWithServiceRestartOnBusResync(t *testing.T) {
 		"после восстановления шины соединение закрывается кодом 1012, не отдавая накопленного (%q): %v", data, err)
 }
 
-// Восстановление шины отвечает припаркованному опросу как по таймауту: 304 с
-// курсором, который передал клиент. Следующий опрос с ним докачивает
-// пропущенное за разрыв (ADR-0044).
 func TestLongPollAnswersWithCursorOnBusResync(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) { o.PollTimeout = time.Minute })
 	h.publish(t, chanPrivate, `{"n":1}`, 60)
@@ -287,11 +247,7 @@ func TestLongPollAnswersWithCursorOnBusResync(t *testing.T) {
 	}
 }
 
-// Кадр, который не кодируется, закрывает соединение кодом 1000, считается
-// в bsetup_push_websocket_errors_total{op="encode"} и пишется записью error
-// (NFR-13). Повод — тело с неправильным UTF-8: строку protobuf с ним не
-// закодировать, а до писателя такое тело доходит только из хранилища или с
-// чужой шины.
+// Невалидный UTF-8 доходит до писателя из хранилища или чужой шины.
 func TestFrameEncodingFailureIsLoggedAndCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newWSHarness(t, withMetrics(spy))
@@ -322,9 +278,6 @@ func TestFrameEncodingFailureIsLoggedAndCounted(t *testing.T) {
 	assert.Truef(t, found, "отказ кодирования обязан оставить запись error, лог: %v", h.logs.all())
 }
 
-// Курсор mid, не прошедший грамматику, обслуживается как подписка без
-// курсора, как у оригинала (site/content/docs/compatibility/requests.md §2.1), и оставляет запись
-// warn (NFR-13).
 func TestUnparsableCursorIsLogged(t *testing.T) {
 	h := newFullHarness(t)
 	resp := h.do(get(t, subscribeTarget(t, chanPrivate)+"&mid=not-a-cursor"))
@@ -334,9 +287,6 @@ func TestUnparsableCursorIsLogged(t *testing.T) {
 	assert.Truef(t, found, "неразобранный курсор обязан оставить запись, лог: %v", h.logs.all())
 }
 
-// Накопленное в окне отдаётся на остановке в срок closeGrace, а не в срок
-// записи WSWriteTimeout (здесь десять секунд): клиент, переставший читать,
-// не затягивает остановку до срока записи (ADR-0043).
 func TestShutdownFlushIsBoundedByCloseGrace(t *testing.T) {
 	gate := newWriteGate()
 	h := newWSHarnessOn(t, gate, func(o *tuning) { o.WSWriteTimeout = 10 * time.Second })

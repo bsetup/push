@@ -18,8 +18,6 @@ func TestEnvNameDerivation(t *testing.T) {
 	assert.Equal(t, "BSPUSH_LISTENER_2_TLS_CERT_FILE", envName("listener", "2", "tls", "cert_file"))
 }
 
-// Переменная окружения — слой 4, самый высокий: она перекрывает и умолчание, и
-// значение из файла (site/content/docs/configuration/params.md, раздел «Переменные окружения»).
 func TestEnvOverridesFileValues(t *testing.T) {
 	cfg, _, err := Parse([]byte(minimalSrc+"[log]\nlevel = \"info\"\n"), env(
 		"BSPUSH_SERVER_MODE", "single",
@@ -39,9 +37,6 @@ func TestEnvOverridesFileValues(t *testing.T) {
 	assert.Truef(t, cfg.Observability.PprofEnabled, "булев ключ из окружения")
 }
 
-// Срок операции и предел пула задаются у каждого порта отдельно — файлом и
-// окружением, как и адрес подключения: хранилище и присутствие бывают на
-// разных СУБД.
 func TestDriverPoolAndTimeoutComeFromFileAndEnv(t *testing.T) {
 	src := oneTenant + "[store]\ndsn = \"/tmp/s.db\"\nop_timeout = \"2s\"\nmax_open_conns = 8\n"
 
@@ -61,8 +56,6 @@ func TestDriverPoolAndTimeoutComeFromFileAndEnv(t *testing.T) {
 	assert.Equalf(t, 6, cfg.Bus.MaxOpenConns, "bus.max_open_conns из окружения")
 }
 
-// Срок хранения потока шины задаётся файлом и окружением, и окружение
-// сильнее файла, как у остальных ключей секции порта.
 func TestBusRetentionComesFromFileAndEnv(t *testing.T) {
 	src := minimalSrc + "[bus]\nretention = \"10m\"\n"
 
@@ -75,7 +68,6 @@ func TestBusRetentionComesFromFileAndEnv(t *testing.T) {
 	assert.Equalf(t, 90*time.Second, fromEnv.Bus.Retention.Duration(), "BSPUSH_BUS_RETENTION перекрывает файл")
 }
 
-// Списки-скаляры передаются строкой через запятую без пробелов.
 func TestEnvParsesScalarLists(t *testing.T) {
 	cfg, _, err := Parse([]byte(minimalSrc), env(
 		"BSPUSH_SECURITY_TRUSTED_PROXIES", "10.0.0.0/8,192.168.0.0/16",
@@ -89,8 +81,6 @@ func TestEnvParsesScalarLists(t *testing.T) {
 		"список из одного элемента тоже разбирается")
 }
 
-// Драйвер, заданный окружением, сильнее пресета режима: иначе переопределение
-// через окружение работало бы не для всех ключей одинаково.
 func TestEnvDriverBeatsModePreset(t *testing.T) {
 	cfg, _, err := Parse([]byte(minimalSrc), env(
 		"BSPUSH_SERVER_MODE", "cluster",
@@ -106,8 +96,6 @@ func TestEnvDriverBeatsModePreset(t *testing.T) {
 	assert.Equalf(t, DriverRedis, cfg.Bus.Name, "не заданный явно драйвер всё ещё берётся из пресета")
 }
 
-// Элементы [[listener]] переопределяются по индексу; арендаторы — по id
-// (tenant_env_test.go).
 func TestEnvOverridesListenersByIndex(t *testing.T) {
 	src := `
 [[tenant]]
@@ -136,9 +124,6 @@ routes = ["pub"]
 	assert.Equalf(t, []string{"pub", "rest"}, cfg.Listeners[1].Routes, "список маршрутов из окружения")
 }
 
-// Количество слушателей задаёт только файл: переменная с индексом за границей
-// массива игнорируется, а не создаёт элемент с наполовину заданными полями.
-// Арендаторов окружение не создаёт так же (TestTenantEnvDoesNotCreateTenant).
 func TestEnvIndexBeyondArrayIsIgnored(t *testing.T) {
 	src := minimalSrc + "\n[[listener]]\naddress = \"127.0.0.1:1\"\nroutes = [\"sub\"]\n"
 
@@ -149,8 +134,6 @@ func TestEnvIndexBeyondArrayIsIgnored(t *testing.T) {
 	assert.Equal(t, "127.0.0.1:1", cfg.Listeners[0].Address)
 }
 
-// Нечисловое значение там, где ожидается число, отвергается: молча
-// подставленный ноль означал бы, например, нулевой лимит размера тела.
 func TestEnvRejectsMalformedValue(t *testing.T) {
 	_, _, err := Parse([]byte(minimalSrc), env("BSPUSH_LIMITS_MAX_PAYLOAD", "много"))
 
@@ -166,8 +149,6 @@ func TestEnvRejectsMalformedDuration(t *testing.T) {
 	assert.Containsf(t, err.Error(), "BSPUSH_LIMITS_ONLINE_TTL", "ошибка обязана называть переменную: %v", err)
 }
 
-// Слушатели по умолчанию подставляются до окружения, поэтому
-// BSPUSH_LISTENER_<n>_* действует и на конфигурацию без [[listener]] в файле.
 func TestEnvOverridesDefaultListeners(t *testing.T) {
 	cfg, _, err := Parse([]byte(minimalSrc), env(
 		"BSPUSH_LISTENER_0_ADDRESS", "127.0.0.1:18080",

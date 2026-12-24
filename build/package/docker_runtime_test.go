@@ -14,12 +14,6 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Образ во время работы: его конфигурация по умолчанию, пользователь, пути,
-// служебный слушатель и каталог данных. Сборка образа и его метки — в
-// docker_test.go.
-
-// imageLayout — /etc/bsetup-pushd образа: его основной файл, пустой conf.d и
-// tenants.d/default.toml с порталом default без ключа.
 func imageLayout(t *testing.T) fstest.MapFS {
 	t.Helper()
 	return layout(
@@ -28,14 +22,7 @@ func imageLayout(t *testing.T) fstest.MapFS {
 	)
 }
 
-// Конфигурация образа — режим standalone, как у пресета, со слушателями
-// подписки и публикации на всех адресах контейнера. Конфигурация пакета с
-// loopback не годится: внутри контейнера это его собственный loopback, и
-// подписка с публикацией снаружи были бы недоступны. Публикацию закрывает
-// публикация порта на 127.0.0.1 хоста (site/content/docs/deployment/docker.md, NFR-21).
-// Адрес слушателя по индексу через ENV образ не задаёт: переменная
-// действовала бы и на смонтированный конфиг пользователя, и pub в
-// cluster.toml молча переезжал бы с 9000.
+// ENV слушателя по индексу менял бы и смонтированный конфиг пользователя.
 func TestImageHasItsOwnConfigWithPublicationOpenInsideTheContainer(t *testing.T) {
 	for _, instruction := range dockerfile(t) {
 		assert.Falsef(t, strings.HasPrefix(instruction, "ENV BSPUSH_LISTENER_"),
@@ -67,12 +54,6 @@ func TestImageHasItsOwnConfigWithPublicationOpenInsideTheContainer(t *testing.T)
 	}
 }
 
-// Портал образа — default из tenants.d/default.toml с пустым ключом: без
-// BSPUSH_TENANT_DEFAULT_KEY или …_KEY_FILE контейнер не стартует, и отказ
-// называет обе переменные (ADR-0006). С любой из них — стартует. Источник
-// арендаторов из таблицы (BSPUSH_TENANTS_SOURCE=sql) файлов арендаторов не
-// читает, и пустой ключ портала образа ему не мешает: портал default тогда не
-// действует, а о файле выдаётся предупреждение.
 func TestImageRefusesWithoutDefaultKeyAndStartsWithEnvKey(t *testing.T) {
 	_, _, err := load(imageLayout(t), nil)
 
@@ -112,9 +93,6 @@ func TestImageRefusesWithoutDefaultKeyAndStartsWithEnvKey(t *testing.T) {
 	})
 }
 
-// Финальный слой — distroless/static: в нём нет ни шелла, ни пакетного
-// менеджера, но есть корневые сертификаты, нужные для TLS-подключения к
-// managed Redis и СУБД. Ничего доустанавливать внутрь образа не требуется.
 func TestDockerfileFinalStageInstallsNothing(t *testing.T) {
 	stage := finalStage(t)
 
@@ -134,14 +112,10 @@ func TestDockerfileRunsUnprivileged(t *testing.T) {
 		"образ обязан запускаться непривилегированным пользователем, слой:\n%s", stage)
 }
 
-// Пути внутри образа те же, что у DEB-пакета: диагностика по документации не
-// должна зависеть от способа установки.
 func TestDockerfileKeepsThePackagedPaths(t *testing.T) {
 	stage := strings.Join(finalStage(t), "\n")
 
-	// Смотреть надо на назначение COPY, а не на присутствие пути где-то в
-	// слое: путь встречается и в ENTRYPOINT, и проверка «строка есть» не
-	// заметила бы бинаря, положенного в корень образа.
+	// Путь встречается и в ENTRYPOINT, поэтому проверяется назначение COPY.
 	copies := map[string]string{}
 	for _, instruction := range finalStage(t) {
 		if !strings.HasPrefix(instruction, "COPY ") {
@@ -164,9 +138,6 @@ func TestDockerfileKeepsThePackagedPaths(t *testing.T) {
 		"команда по умолчанию обязана поднимать сервер на конфиге образа")
 }
 
-// В контейнере служебный слушатель слушает не loopback: /healthz и /readyz
-// спрашивает оркестратор снаружи, а умолчание observability.address — loopback,
-// и проба до него не дошла бы.
 func TestDockerfileOpensObservabilityBeyondLoopback(t *testing.T) {
 	stage := strings.Join(finalStage(t), "\n")
 
@@ -174,10 +145,7 @@ func TestDockerfileOpensObservabilityBeyondLoopback(t *testing.T) {
 		"образ обязан переопределять адрес служебного слушателя, слой:\n%s", stage)
 }
 
-// Образ несёт каталог данных, принадлежащий непривилегированному пользователю:
-// именованный том Docker наследует владельца и права из образа, а созданный
-// самим Docker пустой каталог принадлежал бы root, и драйвер sqlite не создал
-// бы в нём файл базы.
+// Именованный том наследует владельца каталога из образа, иначе он был бы root.
 func TestDockerfileOwnsTheStateDirectory(t *testing.T) {
 	var copied bool
 	for _, instruction := range finalStage(t) {
@@ -193,8 +161,6 @@ func TestDockerfileOwnsTheStateDirectory(t *testing.T) {
 		stateDir, strings.Join(finalStage(t), "\n"))
 }
 
-// Контекст сборки исключает историю git и локальные базы: иначе они попадают
-// в сборочный слой целиком и остаются в кеше сборки.
 func TestBuildContextExcludesRepositoryLitter(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join("..", "..", ".dockerignore"))
 	require.NoErrorf(t, err, ".dockerignore обязан лежать в корне репозитория — рядом с контекстом сборки")

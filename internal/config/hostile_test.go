@@ -12,33 +12,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// hostileCase — ожидание по одной враждебной конфигурации
-// (testdata/hostile/, заголовок каждого файла называет дефект). Отказ
-// проверяется подстроками текста: ошибка без объяснения причины тест не
-// проходит.
 type hostileCase struct {
-	// env — переменные окружения прогона парами имя, значение.
-	env []string
-	// refuse — подстроки, обязанные быть в тексте отказа; пусто — файл
-	// обязан приниматься.
+	env    []string
 	refuse []string
-	// warn — подстроки предупреждений принятого файла: каждая обязана
-	// найтись, и каждое предупреждение обязано содержать одну из них.
-	warn []string
-	// check — дополнительное утверждение о принятой конфигурации.
+
+	warn  []string
 	check func(t *testing.T, cfg Config)
 }
 
-// Каждый файл testdata/hostile/ идёт с ожиданием: отказом, предупреждением
-// или приёмом без предупреждений. Файл без строки таблицы проваливает тест:
-// враждебная конфигурация без ожидания ничего не доказывает.
 func TestHostileConfigurations(t *testing.T) {
-	// Ключи в файлах testdata короткие: файлы фиксируют находки и не
-	// удлиняются, а короткий ключ портала даёт предупреждение (ADR-0060).
 	shortKey := []string{`арендатор "default": ключ короче 32 байт`}
 	cases := map[string]hostileCase{
-		// Контроли: в заголовке файла ожидание совпадает со строкой «До
-		// исправления».
 		"algo.toml":           {refuse: []string{`security.algo = "SHA1"`}},
 		"bad.toml":            {refuse: []string{"разбор TOML"}},
 		"bad2.toml":           {refuse: []string{"разбор TOML"}},
@@ -70,12 +54,9 @@ func TestHostileConfigurations(t *testing.T) {
 					"путь с «@» скрывается целиком: граница пароля в нём неизвестна")
 			},
 		},
-		// inspect на базе, которой нет, проверяет cmd/bsetup-pushd; сама
-		// конфигурация корректна, и разбор её принимает.
 		"ins.toml":  {warn: shortKey},
 		"ins2.toml": {warn: shortKey},
 
-		// Дефекты разбора, найденные враждебными конфигурациями.
 		"alldisabled.toml": {refuse: []string{"ни одного включённого арендатора"}},
 		"badaddr.toml":     {refuse: []string{`listener[0].address = "notanaddr"`, "host:port"}},
 		"dupl.toml":        {refuse: []string{`"localhost:18081"`, `"127.0.0.1:18081"`, "конфликт биндинга"}},
@@ -120,12 +101,10 @@ func TestHostileConfigurations(t *testing.T) {
 		"zero.toml": {refuse: []string{"limits.max_payload = 0", "limits.max_messages_per_request = 0",
 			"limits.max_conn_per_channel = 0"}},
 
-		// Диагностический ключ и поарендный срок истории.
 		"testkeyws.toml": {refuse: []string{"security.test_key", "пробел"}},
 		"testkeyph.toml": {refuse: []string{"security.test_key", "плейсхолдер"}},
 		"tenantttl.toml": {refuse: []string{`арендатор "a": limits.message_ttl`, "только понизить"}},
 
-		// Строка PostgreSQL с «@» в пароле.
 		"pgat.toml": {refuse: []string{"store.dsn", "не разобрана"}},
 	}
 

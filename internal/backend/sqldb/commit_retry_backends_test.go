@@ -35,8 +35,7 @@ func seedCounter(t *testing.T, st *Store) protocol.MessageID {
 	return id
 }
 
-// Sequence учитывает попытку даже при откате. Отложенный триггер возвращает
-// отказ только на COMMIT, уже после записи всех тел и ссылок.
+// Sequence учитывает попытки даже при откате.
 func deferredConflict(t *testing.T, db *sql.DB, code string, failures int, pause string) {
 	t.Helper()
 	execAdmin(t, db, "CREATE SEQUENCE attempts")

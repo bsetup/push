@@ -222,7 +222,6 @@ Redis](redis.md#политика-вытеснения)); `allkeys-*` — отк�
 остальные поля сервиса, включая его `environment`, порты, тома и `build` (если он нужен).
 
 ```yaml
-# Изменения в compose.yaml, не отдельный файл
 services:
   push:
     secrets:
@@ -231,7 +230,7 @@ services:
       BSPUSH_TENANT_DEFAULT_KEY_FILE: /run/secrets/push-key
 secrets:
   push-key:
-    file: ./push-key.txt   # pull.signature_key портала одной строкой
+    file: ./push-key.txt
 ```
 
 - **Файл ключа** — ключ портала одной строкой. Один концевой перевод строки (`\n` или `\r\n`)

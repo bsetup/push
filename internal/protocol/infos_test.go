@@ -22,9 +22,6 @@ const (
 	pubOne  = "cc000000000000000000000000000003"
 )
 
-// Форма ответа GET /pub/ принадлежит внешнему контракту
-// (site/content/docs/compatibility/routes.md §1.4): subscribers всегда 1 — заглушка оригинала,
-// реального счётчика подписчиков нет (FR-52).
 func TestChannelInfosRepeatContractShape(t *testing.T) {
 	got := EncodeChannelInfos([]*pb.ChannelStats{statsOf(t, privOne, true, true)})
 
@@ -32,9 +29,6 @@ func TestChannelInfosRepeatContractShape(t *testing.T) {
 		"тело GET /pub/ обязано совпадать с контрактом байт в байт")
 }
 
-// В выборку попадают только каналы, которые одновременно приватные и онлайн;
-// остальных в массиве нет, признака «не в сети» ответ не несёт
-// (connection.js:385-398, FR-52).
 func TestChannelInfosKeepOnlyPrivateAndOnline(t *testing.T) {
 	got := EncodeChannelInfos([]*pb.ChannelStats{
 		statsOf(t, privOne, true, true),
@@ -46,9 +40,6 @@ func TestChannelInfosKeepOnlyPrivateAndOnline(t *testing.T) {
 		"офлайн-канал и публичный канал в выдачу попадать не должны")
 }
 
-// Фильтр пропускает неподходящий канал и идёт дальше, а не останавливается на
-// нём: онлайн-канал после офлайн обязан попасть в ответ. Только этот тест
-// убивает мутанта R04-infos-break.
 func TestChannelInfosFilterDoesNotStopAtFirstSkip(t *testing.T) {
 	got := EncodeChannelInfos([]*pb.ChannelStats{
 		statsOf(t, privTwo, true, false),
@@ -59,8 +50,6 @@ func TestChannelInfosFilterDoesNotStopAtFirstSkip(t *testing.T) {
 		"онлайн-канал после офлайн обязан попасть в ответ")
 }
 
-// Порядок ответа — порядок запроса: у channelStats он сохраняется
-// (site/content/docs/compatibility/formats.md §7.2), и текстовая форма его не переставляет.
 func TestChannelInfosKeepRequestOrder(t *testing.T) {
 	got := EncodeChannelInfos([]*pb.ChannelStats{
 		statsOf(t, privTwo, true, true),
@@ -73,15 +62,11 @@ func TestChannelInfosKeepRequestOrder(t *testing.T) {
 		"порядок каналов в ответе обязан повторять порядок запроса")
 }
 
-// Онлайн нет ни одного — тело всё равно валидный JSON с пустым массивом:
-// клиент разбирает его безусловно.
 func TestChannelInfosEmptyIsEmptyArray(t *testing.T) {
 	require.Equalf(t, `{"infos":[]}`, EncodeChannelInfos(nil),
 		"пустая выборка обязана быть пустым массивом, а не null")
 }
 
-// Ответ GET /pub/ о сотне каналов собирается одним выделением памяти: буфер
-// заводится сразу на весь ответ и не растёт удвоением.
 func TestChannelInfosAllocateTheBodyOnce(t *testing.T) {
 	channels := make([]*pb.ChannelStats, 100)
 	for i := range channels {

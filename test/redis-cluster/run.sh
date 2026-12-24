@@ -1,20 +1,6 @@
 #!/usr/bin/env bash
-# run.sh — драйвер redis на одноузловом Redis Cluster (ADR-0082): контейнер
-# redis-server --cluster-enabled yes со всеми слотами на одном узле и тесты
-# драйвера с тегом backends на нём — на этой машине, с -race. Один узел
-# держит все слоты, и CROSSSLOT он ловит так же, как кластер из многих:
-# проверка идёт по слоту, а не по узлу. Переключение мастера — на стенде
-# make test/redis-ha.
-#
-#   test/redis-cluster/run.sh        # make test/redis-cluster
-#
-# Узел объявляет кластеру адрес 127.0.0.1 и порт, проброшенный на эту
-# машину: клиент Cluster ходит по адресам, которые называет CLUSTER SLOTS, а
-# не по адресу из строки подключения. Образ — тот же redis:7 с digest, что у
-# стенда test/redis-ha/compose.yaml (docs/dependencies/tools.md §5.1).
-#
-# Контейнер ${BSPUSH_REDIS_CLUSTER_NAME:-bspush-redis-cluster} снимается с
-# томом при любом исходе.
+# CROSSSLOT проверяется по слоту, поэтому достаточно одного узла (ADR-0082).
+# Клиент идёт по адресам CLUSTER SLOTS, поэтому узел объявляет доступный хосту адрес.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)

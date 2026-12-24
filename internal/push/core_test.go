@@ -19,28 +19,19 @@ import (
 )
 
 const (
-	// Идентификаторы каналов: настоящие порождаются как md5, тестам важна
-	// только различимость.
 	chanPrivate = "aa000000000000000000000000000001"
 	chanPublic  = "bb000000000000000000000000000002"
 	chanOther   = "cc000000000000000000000000000003"
 
-	// Ключ подписи арендатора: байты строки как есть, без hex-декодирования
-	// (FR-04).
 	testKey = "ключ подписи стенда"
 
-	// Идентификатор процесса-издателя (ADR-0019).
 	testOrigin = "host-1-84213-9f2c7a1b"
 )
 
-// base — время часов фейкового хранилища: фиксированное, чтобы created и mid
-// в ассершнах были предсказуемы.
 var base = time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
 
-// newCore собирает ядро на фейковых портах. Реальные драйверы из
-// internal/backend импортируют этот пакет (push.Envelope, push.ProcessStats),
-// и тест в пакете push замкнул бы импорт в цикл. Фейки дают управляемую
-// задержку записи (ADR-0004), которой живой драйвер не даёт.
+// Реальные драйверы импортируют push и создали бы цикл; фейки позволяют
+// управлять задержкой записи (ADR-0004).
 func newCore(t testing.TB, o Options) *Core {
 	t.Helper()
 	if o.Store == nil {
@@ -61,8 +52,6 @@ func newCore(t testing.TB, o Options) *Core {
 	return New(o)
 }
 
-// testLimits — умолчания FR-33, выписанные в тесте: изменение умолчания видно
-// в тестах лимитов.
 func testLimits() config.Limits {
 	return config.Limits{
 		MaxPayload:            1048576,
@@ -76,9 +65,6 @@ func testLimits() config.Limits {
 	}
 }
 
-// testTenant резолвит арендатора тем же путём, что и транспорт: через реестр,
-// а не собирая структуру руками, иначе тест не заметил бы, что реестр перестал
-// подставлять Verifier или лимиты.
 func testTenant(t testing.TB) *tenant.Tenant {
 	t.Helper()
 	reg := tenant.FromConfig(config.Config{
@@ -93,9 +79,7 @@ func testTenant(t testing.TB) *tenant.Tenant {
 	return tn
 }
 
-// sign — подпись публичного канала-получателя, схема №3: HMAC от ASCII-строки
-// "public:"+hex(id). Тест считает её независимо от Verifier, иначе проверял
-// бы реализацию саму собой.
+// sign вычисляет подпись независимо от Verifier, чтобы не проверять реализацию ею же.
 func sign(t *testing.T, hexID string) []byte {
 	t.Helper()
 	mac := hmac.New(sha1.New, []byte(testKey))
@@ -109,8 +93,6 @@ func idBytes(t testing.TB, hexID string) []byte {
 	require.NoErrorf(t, err, "идентификатор канала %q обязан быть hex", hexID)
 	return raw
 }
-
-// --- строители запроса ---
 
 func batch(reqs ...*pb.Request) *pb.RequestBatch { return &pb.RequestBatch{Requests: reqs} }
 
@@ -143,7 +125,6 @@ func privateReceiver(t testing.TB, hexID string) *pb.Receiver {
 	return &pb.Receiver{Id: idBytes(t, hexID), IsPrivate: true}
 }
 
-// publicReceiver — публичный получатель с верной подписью (схема №3).
 func publicReceiver(t *testing.T, hexID string) *pb.Receiver {
 	t.Helper()
 	return &pb.Receiver{Id: idBytes(t, hexID), Signature: sign(t, hexID)}
@@ -166,21 +147,14 @@ func ref(t *testing.T, hexID string) channel.Ref {
 	return channel.Ref{Private: id}
 }
 
-// --- фейковые порты ---
-
-// storeCall — сообщение, легшее в историю, как его увидел драйвер.
 type storeCall struct {
 	tenant string
 	msg    *pb.OutgoingMessage
 	rcpt   []channel.Ref
 }
 
-// fakeStore выдаёт mid партиями от фиксированных часов и записывает сообщения
-// со сроком. gate задерживает фиксацию, entered сообщает, что Commit начался
-// и стоит на задвижке; на этом строится проверка порядка «запись, затем
-// рассылка» (ADR-0039). reject делает сообщение ядовитым: партия, где оно
-// есть, отказывает целиком и ничего не фиксирует, как настоящий драйвер
-// (ADR-0040).
+// gate задерживает Commit, entered отмечает вход; reject отклоняет всю партию
+// без записи, как драйвер (ADR-0040).
 type fakeStore struct {
 	mu      sync.Mutex
 	counter uint64
@@ -207,8 +181,7 @@ func (s *fakeStore) Commit(_ context.Context, tn string, drafts []Draft) ([]prot
 	gate, err, reject := s.gate, s.commitErr, s.reject
 	s.parts = append(s.parts, len(drafts))
 	s.mu.Unlock()
-	// Отметка без ожидания: фиксация синхронна в конвейере (ADR-0039), и
-	// заполненный канал отметок остановил бы публикации теста.
+	// Заполненный канал отметок не должен остановить синхронную фиксацию.
 	select {
 	case s.entered <- struct{}{}:
 	default:
@@ -245,7 +218,6 @@ func (s *fakeStore) Commit(_ context.Context, tn string, drafts []Draft) ([]prot
 	return ids, nil
 }
 
-// partitions — размеры партий, с которыми звали Commit, по порядку вызовов.
 func (s *fakeStore) partitions() []int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -270,23 +242,18 @@ func (s *fakeStore) LastID(_ context.Context, _ string, _ []channel.Ref) (protoc
 	return s.last, s.lastErr
 }
 
-// sinceRefs — каналы, по которым спрашивали историю; nil, если не спрашивали.
 func (s *fakeStore) sinceRefs() []channel.Ref {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.sinceArgs
 }
 
-// appends — копия записанного: читается из теста, пишется из горутины
-// конвейера.
 func (s *fakeStore) appends() []storeCall {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]storeCall(nil), s.calls...)
 }
 
-// fakeBus запоминает конверты и размеры пачек и умеет отдавать поток
-// входящих.
 type fakeBus struct {
 	mu      sync.Mutex
 	sent    []Envelope
@@ -308,7 +275,6 @@ func (b *fakeBus) Publish(_ context.Context, envs ...Envelope) error {
 	return nil
 }
 
-// batchSizes — сколько конвертов уходило в каждом вызове Publish.
 func (b *fakeBus) batchSizes() []int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -327,7 +293,6 @@ func (b *fakeBus) envelopes() []Envelope {
 	return append([]Envelope(nil), b.sent...)
 }
 
-// fakePresence отвечает по заранее заданному множеству онлайн-каналов.
 type fakePresence struct {
 	mu      sync.Mutex
 	on      map[channel.ID]bool
@@ -335,8 +300,7 @@ type fakePresence struct {
 	err     error
 	procs   []ProcessStats
 
-	// hold — точка остановки чтения реестра процессов: зовётся до чтения, вне
-	// блокировки. nil — читать сразу.
+	// hold вызывается перед чтением реестра вне блокировки; nil отключает ожидание.
 	hold func()
 }
 

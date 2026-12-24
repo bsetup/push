@@ -1,10 +1,5 @@
 //go:build backends
 
-// Package sqlha — сквозные проверки отказоустойчивости SQL на стенде
-// PostgreSQL primary/standby (test/sql-ha/compose.yaml, ADR-0083). Тесты идут
-// только через test/sql-ha/run.sh: адреса опубликованных портов и имя проекта
-// стенда приходят переменными окружения, а разрушающее переключение шага 4
-// управляет контейнерами по имени проекта.
 package sqlha
 
 import (
@@ -34,25 +29,19 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Переменные стенда. DSN — одиночные URL опубликованных портов, project —
-// имя проекта compose, которым run.sh снимает только этот стенд.
 const (
 	primaryDSNEnv = "TEST_POSTGRES_HA_PRIMARY_DSN"
 	standbyDSNEnv = "TEST_POSTGRES_HA_STANDBY_DSN"
 	projectEnv    = "TEST_POSTGRES_HA_PROJECT"
 )
 
-// stand — адреса стенда, которыми распоряжается run.sh.
 type stand struct {
 	primary *url.URL
 	standby *url.URL
 	project string
 }
 
-// requireStand отдаёт адреса стенда или останавливает тест. Без переменных
-// окружения тест пропускается: пакет собирается и в make test/backends, где
-// стенда HA нет. Частично заданный набор — отказ, а не пропуск: иначе
-// недонастроенная HA-цель стала бы зелёной.
+// Частичная конфигурация — ошибка, иначе недонастроенный стенд станет зелёным.
 func requireStand(t *testing.T) stand {
 	t.Helper()
 
@@ -93,7 +82,6 @@ func requireStand(t *testing.T) stand {
 	return stand{primary: primary, standby: standby, project: os.Getenv(projectEnv)}
 }
 
-// endpoint — хост и порт одного узла стенда.
 type endpoint struct {
 	host string
 	port string
@@ -103,10 +91,6 @@ func endpointOf(u *url.URL) endpoint {
 	return endpoint{host: u.Hostname(), port: u.Port()}
 }
 
-// multiHostURL собирает многоадресный URL PostgreSQL в том виде, в каком его
-// понимает pgx: узлы через запятую в host, target_session_attrs=read-write
-// выбирает записываемый сервер. connect_timeout=1 оставляет срок операции на
-// следующий адрес, если первый молчит.
 func multiHostURL(user, password, database, searchPath string, eps ...endpoint) string {
 	hosts := make([]string, len(eps))
 	for i, ep := range eps {
@@ -127,8 +111,6 @@ func multiHostURL(user, password, database, searchPath string, eps ...endpoint) 
 	return u.String()
 }
 
-// multiHostKeyValue собирает ту же строку в форме libpq ключ=значение: host и
-// port — списками той же длины, значения с пробелами и кавычками экранируются.
 func multiHostKeyValue(user, password, database, searchPath string, eps ...endpoint) string {
 	hosts := make([]string, len(eps))
 	ports := make([]string, len(eps))
@@ -149,8 +131,7 @@ func kvQuote(value string) string {
 	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value) + "'"
 }
 
-// runTag и spaceSeq различают схемы прогона: на одном сервере их заводит
-// каждый тест, а остаток упавшего прогона не должен мешать следующему.
+// Остаток упавшего прогона не должен мешать следующему.
 var (
 	runTag = func() string {
 		b := make([]byte, 3)
@@ -166,9 +147,6 @@ func spaceName() string {
 	return fmt.Sprintf("bspush_ha_%s_%d", runTag, spaceSeq.Add(1))
 }
 
-// freshSchema заводит схему прогона на текущем writer и убирает её после
-// теста. Схема, а не база: остальные проверки на той же СУБД не должны
-// ждать создания базы.
 func freshSchema(t *testing.T, adminDSN, name string) {
 	t.Helper()
 
@@ -188,9 +166,6 @@ func freshSchema(t *testing.T, adminDSN, name string) {
 	})
 }
 
-// queryScalar исполняет запрос на одиночном адресе стенда и отдаёт первую
-// колонку. Нужен, чтобы отличить primary от standby: иначе выбор writer
-// доказывался бы на двух одинаковых серверах.
 func queryScalar(t *testing.T, dsn, statement string) string {
 	t.Helper()
 
@@ -213,9 +188,7 @@ func mustChannel(t *testing.T, hexID string) channel.Ref {
 	return channel.Ref{Private: id}
 }
 
-// exerciseSQL открывает все три SQL-потребителя по одному адресу и выполняет
-// настоящие запись и чтение: проверка связи и Ping не доказывают, что
-// подключение попало на writer, — standby тоже отвечает на чтение.
+// Чтение и Ping не доказывают выбор writer: standby тоже отвечает на них.
 func exerciseSQL(t *testing.T, dsn, tenantID, uid, signKey, body string, ref channel.Ref) {
 	t.Helper()
 
@@ -286,9 +259,6 @@ func exerciseSQL(t *testing.T, dsn, tenantID, uid, signKey, body string, ref cha
 	require.Equalf(t, tenantID, loaded[0].ID, "строка арендатора обязана читаться тем же адресом")
 }
 
-// silentListener принимает TCP-соединения и не отвечает на стартовый пакет
-// pgwire: так выглядит зависший первый адрес. Клиент обязан исчерпать только
-// свой connect_timeout и перейти ко второму адресу.
 type silentListener struct {
 	ln       net.Listener
 	mu       sync.Mutex

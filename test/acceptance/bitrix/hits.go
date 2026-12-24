@@ -9,11 +9,6 @@ import (
 	"time"
 )
 
-// runPHP — формы хита модуля pull, каждая на 150 получателях с живыми
-// подписчиками WebSocket через домен портала: [100+50] одним Request,
-// [60+60] одним Request, текстовый путь двумя POST (100 и 50 каналов), и
-// getOnlineChannels пачками channelStats. Каждый получатель обязан получить
-// своё ровно один раз (ADR-0032).
 func runPHP(o options) int {
 	const n = 150
 	chans := make([]string, n)
@@ -39,7 +34,6 @@ func runPHP(o options) int {
 		fmt.Printf("%s %s\n", status, fmt.Sprintf(format, args...))
 	}
 
-	// getOnlineChannels: подписчики стоят в реестре — метки присутствия есть.
 	var online map[string]bool
 	var err error
 	for until := time.Now().Add(20 * time.Second); time.Now().Before(until); time.Sleep(200 * time.Millisecond) {
@@ -106,8 +100,7 @@ func runPHP(o options) int {
 		"хит [60+60]: Request %d, сообщений %v, POST принят %v", len(reqs), shape, accepted)
 	check(deliveredTo(b1.id, rangeOf(0, 60)) == 60 && deliveredTo(b2.id, rangeOf(60, 120)) == 60,
 		"хит [60+60]: доставлено %d и %d из 60", deliveredTo(b1.id, rangeOf(0, 60)), deliveredTo(b2.id, rangeOf(60, 120)))
-	// Чужие получатели не получают ни одно из двух событий: свои получили их
-	// той же рассылкой, лишнее пришло бы следом.
+	// Лишнее событие пришло бы следом за доставленным своим получателям.
 	time.Sleep(time.Second)
 	stray := strayTo(b1.id, rangeOf(60, 150)) + strayTo(b2.id, append(rangeOf(0, 60), rangeOf(120, 150)...))
 	check(stray == 0, "хит [60+60]: чужим получателям доставлено %d", stray)

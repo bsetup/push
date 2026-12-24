@@ -19,10 +19,7 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// overlapSource — «таблица» арендаторов, чтение которой длится и замечает
-// чтение, начатое поверх незаконченного. Законченные чтения считаются по
-// поводу: первое чтение после загрузки конфигурации (загрузчик взводит
-// hangup) — чтение SIGHUP, прочие — по расписанию.
+// Первое чтение после загрузки конфигурации относится к SIGHUP.
 type overlapSource struct {
 	hangup                                   atomic.Bool
 	byHangup, bySchedule, inflight, overlaps atomic.Int32
@@ -33,7 +30,6 @@ func (s *overlapSource) Load(context.Context) ([]tenant.Tenant, error) {
 	if s.inflight.Add(1) > 1 {
 		s.overlaps.Add(1)
 	}
-	// Часы пузыря synctest — виртуальные: чтение длится, не задерживая тест.
 	time.Sleep(10 * time.Millisecond)
 	s.inflight.Add(-1)
 	if byHangup {
@@ -44,9 +40,6 @@ func (s *overlapSource) Load(context.Context) ([]tenant.Tenant, error) {
 	return []tenant.Tenant{{ID: "portal-db", Key: "k", Enabled: true, PublishAuth: "network"}}, nil
 }
 
-// bothConfig — конфигурация с арендаторами файла и таблицы (source = "both"),
-// перечитывающая таблицу раз в 15 мс; арендаторы — ids, способ защиты
-// публикации объявлен у каждого (FR-62).
 func bothConfig(t *testing.T, ids ...string) config.Config {
 	t.Helper()
 	var src strings.Builder
@@ -60,21 +53,7 @@ func bothConfig(t *testing.T, ids ...string) config.Config {
 	return cfg
 }
 
-// SIGHUP и перечитывание таблицы по расписанию ведёт одна горутина (FR-57,
-// ADR-0070, п. 8): Registry.Reload не идёт параллельно сам с собой, и
-// перечитывание таблицы, пришедшее во время SIGHUP, не применяет снимок,
-// собранный до подмены списка арендаторов конфигурации. Чтение «таблицы»
-// длится, а SIGHUP идут чаще её периода, поэтому две горутины наложили бы
-// чтения.
-//
-// Итог не зависит от случайного выбора select: SIGHUP приходят быстрее, чем
-// длится чтение, и почти в каждом select цикла готовы и SIGHUP, и тик, так что
-// расписание может не выиграть ни разу; последний SIGHUP ждёт в буфере, пока
-// цикл читает для предпоследнего. Отмена контекста сразу после отправки дала
-// бы select шанс выбрать ctx.Done() и завершить цикл с необработанным
-// сигналом в буфере, поэтому тест отменяет контекст после того, как прочтены
-// все SIGHUP, а за ними расписание. После последнего SIGHUP тику не с кем
-// соревноваться, и снимок, оставшийся в реестре, собрало расписание.
+// Отмена до обработки всех SIGHUP может оставить сигнал в буфере.
 func TestHangupAndDatabaseReloadShareOneLoop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		running := bothConfig(t, "portal-a")

@@ -14,37 +14,20 @@ import (
 	"bsetup-push/internal/stats"
 )
 
-// Пара TLS слушателя и её перечитывание по SIGHUP (FR-51, FR-63, ADR-0077).
-// Пару рукопожатиям отдаёт держатель через tls.Config.GetCertificate, а
-// горутина перечитывания подменяет её атомарно: рукопожатие читает указатель
-// без блокировки и подмены не ждёт. Открытое соединение рукопожатие уже прошло
-// и доживает на прежней паре. Путь пары — тот, с которым процесс запущен:
-// смену пути, как и прочую правку [[listener]], применяет только перезапуск.
-
-// listenerCert — держатель пары одного слушателя. address и paths не меняются;
-// current подменяет только горутина перечитывания.
+// address и paths неизменны; current меняет горутина перечитывания.
 type listenerCert struct {
-	// address — listener[].address: метка метрики срока и атрибут записей.
 	address string
 	paths   config.TLS
 	current atomic.Pointer[tls.Certificate]
 }
 
-// listenerCerts — держатели пар слушателей процесса по индексу [[listener]];
-// nil на месте слушателя без TLS: терминирование TLS необязательно — в
-// bitrix-env его выполняет nginx (FR-51). nil-указатель — процесс без
-// держателей: перечитывать нечего.
+// nil в held означает слушатель без TLS.
 type listenerCerts struct {
 	held    []*listenerCert
 	metrics *stats.Metrics
 	log     *slog.Logger
 }
 
-// loadListenerCerts читает пары слушателей с TLS — до открытия адресов:
-// слушатель, у которого TLS не поднялся, отвергал бы каждое соединение, и
-// такая конфигурация неработоспособна целиком, а не наполовину (FR-51).
-// Валидатор уже отверг половину пары, поэтому слушатель без одной из половин —
-// это слушатель без TLS.
 func loadListenerCerts(cfgs []config.Listener, metrics *stats.Metrics, log *slog.Logger) (*listenerCerts, error) {
 	certs := &listenerCerts{held: make([]*listenerCert, len(cfgs)), metrics: metrics, log: log}
 	for i, lc := range cfgs {
@@ -63,33 +46,21 @@ func loadListenerCerts(cfgs []config.Listener, metrics *stats.Metrics, log *slog
 	return certs, nil
 }
 
-// config — конфигурация TLS слушателя i; nil — слушатель без TLS.
 func (c *listenerCerts) config(i int) *tls.Config {
 	h := c.held[i]
 	if h == nil {
 		return nil
 	}
 	return &tls.Config{
-		// Certificates пуст: при непустом списке crypto/tls зовёт
-		// GetCertificate только клиенту с SNI, а клиенту без SNI отдаёт первый
-		// элемент списка, то есть пару, прочитанную при старте, а не
-		// подменённую (ADR-0077, п. 1).
+		// Certificates должен быть пуст: иначе клиент без SNI получит старую пару
+		// вместо результата GetCertificate (ADR-0077).
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return h.current.Load(), nil },
-		// Только HTTP/1.1, без h2: оригинал отвечает по HTTP/1.1, а WebSocket,
-		// срок тела и дочитывание отвергнутого тела (ADR-0045) рассчитаны на
-		// соединение HTTP/1.1 (ADR-0077, п. 1).
+		// WebSocket и обработка тела рассчитаны на HTTP/1.1 (ADR-0077).
 		NextProtos: []string{"http/1.1"},
-		// Нижняя граница версии — TLS 1.2. Ключа конфигурации у неё нет:
-		// версии ниже небезопасны и в актуальных браузерах отключены, а
-		// сертификат в конфиге нужен браузеру, идущему напрямую.
 		MinVersion: tls.VersionTLS12,
 	}
 }
 
-// reload перечитывает пары всех слушателей с TLS по путям, с которыми процесс
-// запущен. fresh — слушатели свежего набора: по ним видно, что путь пары
-// сменился; nil — набор не собран, и сверять путь не с чем. Ответ false —
-// хоть одна пара не перечитана. Зовёт только горутина перечитывания.
 func (c *listenerCerts) reload(fresh []config.Listener) bool {
 	if c == nil {
 		return true
@@ -103,12 +74,6 @@ func (c *listenerCerts) reload(fresh []config.Listener) bool {
 	return ok
 }
 
-// reloadOne перечитывает пару слушателя h. Битая пара оставляет действующую:
-// отказ даёт запись error и счётчик. Если путь в свежем наборе другой (moved),
-// а по прежнему пути пара не читается, запись — warn «нужен перезапуск»: смену
-// пути применяет только перезапуск. Прочитанная пара даёт запись info с
-// серийным номером, сроком и признаком подмены; неизменную пару держатель не
-// подменяет.
 func (c *listenerCerts) reloadOne(h *listenerCert, moved bool) bool {
 	pair, err := config.LoadPair(h.paths)
 	if err != nil {
@@ -141,10 +106,7 @@ func (c *listenerCerts) reloadOne(h *listenerCert, moved bool) bool {
 	return true
 }
 
-// moved сообщает, что в свежем наборе fresh на месте i другой слушатель
-// (другой адрес или слушателей меньше) либо у слушателя другая пара. Сверка
-// идёт по месту, а не по одному адресу: адрес с портом 0 повторяется. nil —
-// свежего набора нет, путь считается прежним.
+// Сверка по месту: адрес с портом 0 может повторяться.
 func (h *listenerCert) moved(i int, fresh []config.Listener) bool {
 	if fresh == nil {
 		return false
@@ -152,9 +114,7 @@ func (h *listenerCert) moved(i int, fresh []config.Listener) bool {
 	return i >= len(fresh) || fresh[i].Address != h.address || fresh[i].TLS != h.paths
 }
 
-// serialText — серийный номер так, как его печатает openssl x509 -serial:
-// заглавные шестнадцатеричные цифры чётной длины. По нему администратор
-// сверяет запись с файлом и с тем, что отдаёт слушатель.
+// Формат совпадает с openssl x509 -serial для сверки оператором.
 func serialText(cert *x509.Certificate) string {
 	digits := strings.ToUpper(cert.SerialNumber.Text(16))
 	if len(digits)%2 == 1 {

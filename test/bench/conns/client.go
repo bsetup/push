@@ -22,8 +22,6 @@ import (
 	"time"
 )
 
-// marker — начало легаси-кадра сообщения: по нему считаются доставки в
-// потоке, не разбирая JSON.
 var marker = []byte("#!NGINXNMS!#")
 
 func signed(key, ch string) string {
@@ -32,9 +30,7 @@ func signed(key, ch string) string {
 	return ch + "." + hex.EncodeToString(mac.Sum(nil))
 }
 
-// dial — TCP к слушателю sub. Закрытие — сбросом (SO_LINGER 0): иначе
-// закрытые клиентом соединения минуту стоят в TIME_WAIT, и ряд замеров в одном
-// сетевом пространстве исчерпывает эфемерные порты.
+// SO_LINGER 0 предотвращает исчерпание портов из-за TIME_WAIT между замерами.
 func dial(d *net.Dialer, host string) (net.Conn, error) {
 	c, err := d.Dial("tcp", host)
 	if err != nil {
@@ -46,9 +42,7 @@ func dial(d *net.Dialer, host string) (net.Conn, error) {
 	return c, nil
 }
 
-// dialer — настройка соединения; rcvbuf > 0 — приёмный буфер сокета, заданный
-// до соединения, чтобы окно TCP было маленьким с первого пакета (медленный
-// клиент).
+// Приёмный буфер задаётся до соединения ради малого TCP-окна с первого пакета.
 func dialer(rcvbuf int) *net.Dialer {
 	d := &net.Dialer{Timeout: 30 * time.Second}
 	if rcvbuf > 0 {
@@ -66,8 +60,7 @@ func dialer(rcvbuf int) *net.Dialer {
 	return d
 }
 
-// openWS — апгрейд вручную: клиент библиотеки держал бы на соединение свой
-// http.Transport и пару буферов, и цена клиента мешала бы замеру процесса.
+// Ручной апгрейд исключает цену http.Transport и буферов клиента из замера.
 func openWS(d *net.Dialer, base, channelID, cursor string) (net.Conn, *bufio.Reader, error) {
 	u, err := url.Parse(base)
 	if err != nil {
@@ -101,9 +94,7 @@ func openWS(d *net.Dialer, base, channelID, cursor string) (net.Conn, *bufio.Rea
 	return c, r, nil
 }
 
-// readFrame читает кадр процесса (без маски) и возвращает его тело; кадры
-// управления (ping) возвращаются с opcode. Клиент сценария на них не отвечает:
-// период ping процесса (transport.defaultPingInterval) дольше сценария.
+// Клиент не отвечает на ping: интервал процесса дольше сценария.
 func readFrame(r *bufio.Reader) (byte, []byte, error) {
 	var head [2]byte
 	if _, err := io.ReadFull(r, head[:]); err != nil {
@@ -132,10 +123,8 @@ func readFrame(r *bufio.Reader) (byte, []byte, error) {
 	return head[0] & 0x0f, body, err
 }
 
-// count — сколько сообщений в текстовом кадре.
 func count(body []byte) int { return bytes.Count(body, marker) }
 
-// openLP — запрос long-polling, отправленный и оставленный ждать ответа.
 func openLP(d *net.Dialer, base, channelID string) (net.Conn, *bufio.Reader, error) {
 	u, err := url.Parse(base)
 	if err != nil {
@@ -154,7 +143,6 @@ func pollOn(c net.Conn, host, channelID string) error {
 	return err
 }
 
-// publish — текстовая публикация на доверенный маршрут.
 func publish(client *http.Client, pub, channel, body string, expiry int) error {
 	req, err := http.NewRequestWithContext(
 		context.Background(),

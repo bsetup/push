@@ -9,15 +9,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Валидатор отклоняет заведомо неработоспособные сочетания
-// (site/content/docs/configuration/validation.md). Каждый случай — конфигурация, которая
-// синтаксически верна, но работать не может; сообщение называет причину, иначе
-// эксплуатанту нечего чинить.
 func TestValidateRejects(t *testing.T) {
 	cases := []struct {
 		name string
 		src  string
-		want string // подстрока, обязанная быть в сообщении
+		want string
 	}{
 		{
 			name: "cluster со sqlite в Store",
@@ -37,8 +33,7 @@ func TestValidateRejects(t *testing.T) {
 		{
 			name: "пустой путь маршрута",
 			src:  oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[paths]\npub=\"\"\n",
-			// Не просто «paths.pub»: пустая строка попадает и под правило о
-			// ведущем слэше, и такой ассершн прошёл бы без проверки пустоты.
+			// Проверка только paths.pub пропустила бы отказ по отсутствию слэша.
 			want: "перехватил бы весь слушатель",
 		},
 		{
@@ -138,8 +133,6 @@ func TestValidateRejects(t *testing.T) {
 			want: "presence.dsn",
 		},
 		{
-			// Потолок maxPayloadCeiling: тело выше него при настройках СУБД
-			// по умолчанию принимают не все драйверы.
 			name: "max_payload выше 16 МиБ",
 			src:  oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_payload=16777217\n",
 			want: "limits.max_payload",
@@ -150,9 +143,6 @@ func TestValidateRejects(t *testing.T) {
 			want: `арендатор "a": limits.max_payload = 33554432 больше потолка`,
 		},
 		{
-			// Потолок MaxChannelsPerListCeiling: CHANNEL_ID подписки такой длины
-			// ещё помещается одним запросом отметки присутствия у SQL-драйверов
-			// (ADR-0037).
 			name: "max_channels_per_request выше 1000",
 			src:  oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_channels_per_request=1001\n",
 			want: "limits.max_channels_per_request = 1001",
@@ -180,9 +170,6 @@ func TestValidateRejects(t *testing.T) {
 	}
 }
 
-// Нулевые и отрицательные лимиты и длительности — не «без предела», а ошибка
-// конфигурации: без проверки знака max_payload = 0 молча выключал бы предел
-// размера тела, а нулевой message_ttl делал бы каждое сообщение эфемерным.
 func TestNonPositiveLimitsAreRejected(t *testing.T) {
 	cases := map[string]string{
 		"max_payload = 0":               "max_payload = 0",
@@ -203,11 +190,7 @@ func TestNonPositiveLimitsAreRejected(t *testing.T) {
 	}
 }
 
-// Сам потолок допустим: граница включительная («не больше»), и конфигурация с
-// max_payload, равным maxPayloadCeiling, стартует.
 func TestMaxPayloadAtCeilingIsAccepted(t *testing.T) {
-	// Буфер писателя не меньше предела тела (ADR-0043): поднятый предел тела
-	// поднимает и его.
 	src := "[server]\nmax_buffer_bytes=16777216\n" +
 		oneTenant + "publish_auth=\"network\"\n[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_payload=16777216\n" +
 		"[[tenant]]\nid=\"a\"\nkey=\"k\"\npublish_auth=\"network\"\n[tenant.limits]\nmax_payload=16777216\n"
@@ -218,9 +201,6 @@ func TestMaxPayloadAtCeilingIsAccepted(t *testing.T) {
 	assert.Equalf(t, 16777216, cfg.Limits.MaxPayload, "limits.max_payload")
 }
 
-// Потолок числа каналов в списке тоже включительный: значение, равное
-// MaxChannelsPerListCeiling, принимается и в общей секции, и у арендатора
-// (ADR-0037).
 func TestMaxChannelsPerRequestAtCeilingIsAccepted(t *testing.T) {
 	src := oneTenant + "publish_auth=\"network\"\n[store]\ndsn=\"/tmp/s.db\"\n[limits]\nmax_channels_per_request=1000\n" +
 		"[[tenant]]\nid=\"a\"\nkey=\"k\"\npublish_auth=\"network\"\n[tenant.limits]\nmax_channels_per_request=1000\n"
@@ -233,9 +213,6 @@ func TestMaxChannelsPerRequestAtCeilingIsAccepted(t *testing.T) {
 		"потолок валидатора и есть то значение, которое драйверы присутствия обязаны принимать")
 }
 
-// Нулевой порт означает «любой свободный», и два таких адреса не конфликтуют:
-// порты выдаёт ОС, и разные. Отказ на совпадении записи запрещал бы рабочую
-// конфигурацию, на которой поднимаются тесты и одноразовые запуски.
 func TestValidateAllowsRepeatedEphemeralPort(t *testing.T) {
 	cases := []struct {
 		name string
@@ -264,10 +241,6 @@ func TestValidateAllowsRepeatedEphemeralPort(t *testing.T) {
 	}
 }
 
-// Кластер с присутствием в сетевой СУБД — рабочая конфигурация, и отличает её
-// от файла тот же признак, что отвергает файл. Без этого случая проверка «это
-// файл» могла бы считать файлом любую строку подключения и запрещать всё
-// подряд.
 func TestValidateAllowsClusterPresenceOnNetworkDatabase(t *testing.T) {
 	cases := []struct {
 		name string
@@ -291,8 +264,6 @@ func TestValidateAllowsClusterPresenceOnNetworkDatabase(t *testing.T) {
 	}
 }
 
-// Подозрительные, но работоспособные сочетания не блокируют старт: они видны
-// эксплуатанту через config как предупреждения.
 func TestValidateWarns(t *testing.T) {
 	cases := []struct {
 		name string
@@ -337,14 +308,8 @@ func TestValidateWarns(t *testing.T) {
 	}
 }
 
-// key32 — ключ длиной MinKeyBytes: нижняя граница длины ключа подписи
-// (ADR-0060).
 const key32 = "0123456789abcdef0123456789abcdef"
 
-// Диагностический ключ подписывает каналы любого арендатора (ADR-0028), а
-// задаёт его сам эксплуатант: ключ короче MinKeyBytes отвергается при старте,
-// граница включительная (ADR-0060). Длина считается в байтах: ключ берётся как
-// есть, и кириллица весит вдвое.
 func TestShortTestKeyIsRejected(t *testing.T) {
 	cases := []struct {
 		name, testKey string
@@ -381,12 +346,8 @@ func TestShortTestKeyIsRejected(t *testing.T) {
 	assert.Containsf(t, err.Error(), "security.test_key короче 32 байт", "отказ: %v", err)
 }
 
-// Пресеты из поставки проходят валидацию, когда ключ подписи задан: они
-// попадают в DEB-пакет и в документацию как готовые к употреблению. Файлы TLS
-// и ключи арендаторов пресета cluster — данные эксплуатанта, их подставляет
-// окружение, как подставил бы он сам, и только этому пресету: остальным те же
-// переменные дописали бы TLS, которого в них нет, и проверялся бы уже не
-// поставляемый файл.
+// TLS задаётся окружением только для cluster: в остальных пресетах
+// такие переменные добавили бы отсутствующий TLS.
 func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
 	cert, key := tlsPair(t)
 	for _, name := range []string{"standalone", "single", "cluster", "dev"} {
@@ -403,23 +364,14 @@ func TestShippedPresetsAreValidOnceKeyIsSupplied(t *testing.T) {
 
 			require.NoErrorf(t, err, "пресет configs/%s.toml обязан быть валидным при заданном ключе", name)
 			assert.NotEmptyf(t, cfg.Listeners, "пресет обязан объявлять хотя бы один слушатель")
-			// Пределы соединений в поставке выключены: пресет не меняет
-			// принимаемый трафик без решения эксплуатанта (ADR-0056).
 			assert.Zerof(t, cfg.Limits.MaxConnections, "пресет %s не ограничивает соединения процесса", name)
 			assert.Zerof(t, cfg.Limits.MaxConnectionsPerAddr, "пресет %s не ограничивает соединения адреса", name)
-			// Предел заголовков в поставке — умолчание схемы (ADR-0061):
-			// больший предел в пресете поднимал бы цену разбора до проверки
-			// подписи.
 			assert.Equalf(t, defaults().Server.MaxHeaderBytes, cfg.Server.MaxHeaderBytes,
 				"server.max_header_bytes пресета %s — умолчание схемы", name)
 		})
 	}
 }
 
-// Пресет — шаблон, а не готовая к запуску конфигурация: без ключа подписи он
-// отклоняется. Плейсхолдер вместо пустого значения означал бы процесс,
-// поднятый с общеизвестным ключом (ADR-0006). Ключ задаётся у арендатора, и
-// отказ называет арендатора и переменную.
 func TestShippedTemplatePresetsRefuseToStartWithoutKey(t *testing.T) {
 	for name, missing := range map[string]string{
 		"standalone": defaultKeyMissing, "single": defaultKeyMissing,
@@ -436,8 +388,6 @@ func TestShippedTemplatePresetsRefuseToStartWithoutKey(t *testing.T) {
 	}
 }
 
-// defaultKeyMissing — отказ пресета с единственным арендатором default без
-// ключа: ключ задаёт эксплуатант переменной (ADR-0066, ADR-0067).
 const defaultKeyMissing = `арендатор "default": key: ключ подписи пуст — задайте key или key_file в файле или ` +
 	"переменную BSPUSH_TENANT_DEFAULT_KEY либо BSPUSH_TENANT_DEFAULT_KEY_FILE"
 

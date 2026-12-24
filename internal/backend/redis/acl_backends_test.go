@@ -19,12 +19,7 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Правило ACL из site/content/docs/deployment/redis.md — пользователь на пространство имён
-// ключей без каналов и без опасных команд — пускает все три порта: шина — поток,
-// то есть ключ, и прав на каналы ей не нужно (ADR-0080). Чужой ключ, канал,
-// KEYS, FLUSHDB и CONFIG такому пользователю отвечают NOPERM. Пространство имён
-// здесь — префикс теста вместо bspush:; resetchannels — как в документе: на
-// Redis 6.2 без него пользователь получал бы все каналы (acl-pubsub-default).
+// Redis 6.2 без resetchannels разрешает все каналы по умолчанию.
 func TestACLRuleFromDeploymentServesAllPorts(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
@@ -87,13 +82,10 @@ func TestACLRuleFromDeploymentServesAllPorts(t *testing.T) {
 			assert.Containsf(t, refusal.Error(), "NOPERM", "%s: отказ — списком доступа: %v", name, refusal)
 		}
 	}
-	// HELLO — им проверка политики узнаёт соединения Sentinel (policy.go,
-	// ADR-0081) — правило пускает: команда в категориях @fast и @connection.
 	hello, err := c.Do(t.Context(), "HELLO").Result()
 	require.NoErrorf(t, err, "HELLO без аргументов пользователю правила обязан отвечать")
 	assert.Containsf(t, fmt.Sprint(hello), "standalone", "HELLO называет режим сервера: %v", hello)
-	// FLUSHDB — пробой (ACL DRYRUN): ошибка в правиле иначе стёрла бы ключи
-	// тестов соседних пакетов на том же сервере.
+	// DRYRUN не стирает ключи соседних тестов при ошибке ACL.
 	verdict, err := raw.Do(t.Context(), "ACL", "DRYRUN", user, "FLUSHDB").Text()
 	require.NoErrorf(t, err, "пробный запуск команды под пользователем обязан отвечать")
 	assert.NotEqualf(t, "OK", verdict, "FLUSHDB пользователю правила обязан быть запрещён: %s", verdict)

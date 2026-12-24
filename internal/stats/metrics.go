@@ -10,28 +10,10 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Метрики с записью процесса (process.go) делят пакет, но не назначение:
-// запись описывает процесс другим процессам и inspect, а метрики — поверхность
-// эксплуатации, в том числе с разбивкой по арендаторам.
-//
-// Имена и метки серий зафиксированы в site/content/docs/deployment/monitoring.md: их читают
-// дашборды и правила тревог, и переименование серии меняет контракт с
-// эксплуатантом.
-//
-// Значения меток лежат рядом с событиями, которые их несут: ядра — в
-// metrics_core.go, у отправителя в шину — в metrics_courier.go, транспорта и
-// драйверов — в metrics_edge.go.
-
-// storeOpBuckets — границы гистограммы задержек хранилища: удвоение от
-// половины миллисекунды. Локальные драйверы (memory, sqlite) отвечают за доли
-// миллисекунды, сетевые (redis, SQL) — за миллисекунды, и разрешение нужно в
-// обеих областях. Умолчание клиента (DefBuckets) начинается с 5 мс и сложило
-// бы быстрые операции в первую корзину.
+// Начальная корзина меньше стандартной, чтобы различать задержки
+// локальных драйверов.
 var storeOpBuckets = prometheus.ExponentialBuckets(0.0005, 2, 12)
 
-// Metrics — реестр метрик процесса и точки их учёта. Тип отдаёт метод на
-// событие: потребители объявляют под эти методы свои узкие интерфейсы
-// (docs/development/style.md §4) и клиент Prometheus не импортируют.
 type Metrics struct {
 	registry *prometheus.Registry
 
@@ -70,10 +52,8 @@ type Metrics struct {
 	tlsNotAfter       *prometheus.GaugeVec
 }
 
-// NewMetrics собирает реестр процесса. Реестр собственный, а не
-// prometheus.DefaultRegisterer: глобальный реестр собирает всё, что
-// зарегистрировала любая зависимость, и состав выдачи перестал бы быть
-// решением этого пакета.
+// NewMetrics использует отдельный реестр, чтобы зависимости
+// не меняли состав выдачи.
 func NewMetrics() *Metrics {
 	m := &Metrics{
 		registry: prometheus.NewRegistry(),
@@ -199,9 +179,6 @@ func NewMetrics() *Metrics {
 		m.tenantReject, m.protocolV5, m.targetReject, m.prefixUnknown, m.unparsable, m.websocketErrs, m.pubRefused,
 		m.pubAuthRefused, m.inputReject, m.evicted, m.pongSkipped, m.connRefused, m.rateLimited, m.serverErrors,
 		m.configReloads, m.tlsReloads, m.tlsNotAfter,
-		// Горутины, память и файловые дескрипторы процесса. Свой реестр их не
-		// отдаёт, пока коллекторы не заведены явно, а процессу с десятью
-		// тысячами соединений (NFR-23) эти показатели нужны.
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 	)
@@ -210,17 +187,13 @@ func NewMetrics() *Metrics {
 	return m
 }
 
-// declareKnownLabels заводит нулями серии, метки которых известны заранее.
-// Серия, появляющаяся только с первым событием, ломает тревоги: rate() по
-// отсутствующей серии не считается, и «ошибок не было» неотличимо от
-// «процесс не отвечает».
+// Нулевые серии позволяют тревогам отличить отсутствие событий
+// от отсутствия процесса.
 func (m *Metrics) declareKnownLabels() {
 	for _, transport := range []string{TransportWebSocket, TransportPolling} {
 		m.connections.WithLabelValues(transport)
 	}
-	// Серий с меткой арендатора здесь нет: список арендаторов приходит из
-	// конфигурации и базы, а метрики создаются до его загрузки, и такие серии
-	// заводятся первой публикацией портала.
+	// Арендаторы ещё не загружены; их серии появятся при событиях.
 	for _, driver := range []string{DriverStore, DriverBus, DriverPresence} {
 		m.driverUp.WithLabelValues(driver)
 	}
@@ -263,8 +236,6 @@ func (m *Metrics) declareKnownLabels() {
 	}
 }
 
-// Handler — обработчик /metrics над собственным реестром процесса. Сам реестр
-// наружу не отдаётся: снаружи виден только его вывод по HTTP.
 func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{Registry: m.registry})
 }

@@ -13,14 +13,6 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Свойство защиты публикации (ADR-0075) на любом заголовке Authorization,
-// любой строке query (с signature= в ней) и любом clientId: обвязка маршрута
-// pub либо отказывает кодом контракта до обработчика, либо пропускает в него
-// запрос, чей арендатор назван предъявленными признаками и чьё право
-// доказано. Пропущенный в basic-арендатора запрос несёт его логин и его
-// секрет; signature= в запросе — первое значение по URLSearchParams.get;
-// отказ 4026 считается ровно один раз с найденным арендатором и причиной из
-// закрытого набора; секреты в журнал не попадают.
 func FuzzPublishCredentials(f *testing.F) {
 	for _, seed := range []struct{ auth, query, clientID string }{
 		{basicAuth("portal-a", secretA), "signature=" + strings.Repeat("ab", 20), "a"},

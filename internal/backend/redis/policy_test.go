@@ -14,20 +14,18 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// replyError — отказ ответом Redis, как его видит go-redis (goredis.Error).
 type replyError string
 
 func (e replyError) Error() string { return string(e) }
 func (replyError) RedisError()     {}
 
-// fakeConn — новое соединение без сервера: ответ HELLO и CONFIG GET.
 type fakeConn struct {
-	mode   string // режим сервера в ответе HELLO
-	role   string // роль сервера в ответе HELLO: master или replica
-	hello  error  // отказ HELLO
+	mode   string
+	role   string
+	hello  error
 	policy string
-	config error // отказ CONFIG GET
-	asked  int   // сколько раз спрошен CONFIG GET
+	config error
+	asked  int
 }
 
 func (c *fakeConn) Process(_ context.Context, cmd goredis.Cmder) error {
@@ -48,7 +46,6 @@ func (c *fakeConn) ConfigGet(context.Context, string) *goredis.MapStringStringCm
 	return goredis.NewMapStringStringResult(map[string]string{"maxmemory-policy": c.policy}, c.config)
 }
 
-// answerLog — ответы, отданные владельцу проверки политики.
 type answerLog struct {
 	policies []string
 	fresh    []bool
@@ -63,13 +60,6 @@ func (l *answerLog) react(policy string, err error, fresh bool) error {
 	return nil
 }
 
-// Политика спрашивается на каждом новом соединении (ADR-0081), и владелец
-// узнаёт каждый ответ, а новым считается только ответ, отличный от прошлого:
-// иначе пул в десятки соединений писал бы в журнал десятки одинаковых
-// записей, а смену политики после переключения мастера — ни одной. Отказ
-// связи — не ответ: он новым не бывает и не стирает прошлого. Соединение
-// Sentinel не спрашивается вовсе, а отказ HELLO ответом Redis — узел с
-// данными старше 6.2.
 func TestPolicyIsAskedOnEveryConnectionAndNewAnswersAreMarked(t *testing.T) {
 	var log answerLog
 	check := &policyCheck{react: log.react}
@@ -97,7 +87,6 @@ func TestPolicyIsAskedOnEveryConnectionAndNewAnswersAreMarked(t *testing.T) {
 		"новый — только ответ, отличный от прошлого")
 }
 
-// Отказ HELLO связью — отказ соединению: о его сервере ничего не известно.
 func TestPolicyCheckRefusesConnectionThatBrokeOnHello(t *testing.T) {
 	var log answerLog
 	check := &policyCheck{react: log.react}
@@ -108,11 +97,6 @@ func TestPolicyCheckRefusesConnectionThatBrokeOnHello(t *testing.T) {
 	assert.Emptyf(t, log.policies, "владельцу отдавать нечего")
 }
 
-// Хранилище отвергает соединение с Redis, вытесняющим любые ключи, и
-// запоминает отказ до перезапуска (ADR-0035, ADR-0081): мастер с годной
-// политикой после ещё одного переключения отказа не снимает — счётчик mid мог
-// уйти, пока хранилище работало бы. Непрочитанная политика — предупреждение
-// о новом ответе, отказ связи — отказ соединению без отказа хранилищу.
 func TestStoreRefusesEvictingPolicyUntilRestart(t *testing.T) {
 	logs := newLogBuffer()
 	s := &Store{log: logs.logger()}
@@ -136,20 +120,15 @@ func TestStoreRefusesEvictingPolicyUntilRestart(t *testing.T) {
 	assert.Equalf(t, refusal, err, "отказ политики запоминается до перезапуска: %v", err)
 }
 
-// storeHiddenPolicyRecord — начало записи хранилища о непрочитанной политике.
 const storeHiddenPolicyRecord = "политика вытеснения Redis не проверена: CONFIG GET недоступен; " +
 	"при maxmemory-policy allkeys-* ключ счётчика mid будет вытеснен"
 
-// hiddenPolicyError — отказ CONFIG GET так, как его отдаёт evictionPolicy.
 func hiddenPolicyError(reply error) error {
 	_, err := evictionPolicy(context.Background(), &fakeConn{config: reply})
 	return err
 }
 
-// Отказ политики на новом соединении партия получает раньше отправки
-// скрипта: он определённый, а не неизвестный исход (ADR-0059), и ядро
-// партию не теряет без попытки. Имя политики отказ несёт и после того, как
-// go-redis снимет с отказа OnConnect одну обёртку (initPooledConn).
+// go-redis снимает одну обёртку отказа OnConnect (initPooledConn).
 func TestEvictingPolicyRefusalIsDefiniteAndNamesPolicy(t *testing.T) {
 	s := &Store{log: newLogBuffer().logger()}
 	refusal := s.notePolicy("allkeys-lfu", nil, true)
@@ -160,14 +139,6 @@ func TestEvictingPolicyRefusalIsDefiniteAndNamesPolicy(t *testing.T) {
 	require.ErrorContainsf(t, refusal, "allkeys-lfu", "отказ называет политику")
 }
 
-// Отказ соединения — только на преходящем ответе CONFIG GET: BUSY (у CONFIG
-// GET нет флага allow-busy, по документации Redis), LOADING, MASTERDOWN,
-// TRYAGAIN — тот же сервер скоро ответит политикой, и хранилище не пишет в
-// журнал неверное «CONFIG GET недоступен». Любой другой ответ — политика
-// скрыта: NOPERM, переименованная команда, незнакомый текст управляемого
-// Redis или прокси. Такой ответ сам не изменится, и хранилище, отвергающее
-// соединение на нём, не работало бы вовсе, хотя политику проверить остаётся
-// эксплуатанту (site/content/docs/deployment/redis.md).
 func TestOnlyTransientConfigGetReplyRefusesConnection(t *testing.T) {
 	for reply, hidden := range map[replyError]bool{
 		"NOPERM User bspush has no permissions to run the 'config|get' command":                  true,
@@ -197,11 +168,6 @@ func TestOnlyTransientConfigGetReplyRefusesConnection(t *testing.T) {
 	}
 }
 
-// Обрыв связи на подготовке соединения (HELLO, CONFIG GET) — определённый
-// отказ: команда, ради которой открывалось соединение, ещё не уходила
-// (ADR-0059). go-redis снимает с отказа OnConnect одну обёртку
-// (initPooledConn, v9.23.0) — тест делает то же, — и причина обрыва
-// остаётся узнаваемой.
 func TestConnectionBrokenWhilePreparingIsDefinite(t *testing.T) {
 	s := &Store{log: newLogBuffer().logger()}
 	check := &policyCheck{react: s.notePolicy}
@@ -221,14 +187,6 @@ func TestConnectionBrokenWhilePreparingIsDefinite(t *testing.T) {
 	}
 }
 
-// В Redis Cluster клиент держит соединения и с репликами: через них он
-// читает раскладку слотов (ADR-0082). Запись идёт только на мастер, и
-// allkeys-* у реплики — не отказ хранилища: хранилище работает, а соединение
-// с такой репликой отвергается — после её повышения оно возило бы запись на
-// мастер, политику которого никто не проверил. Отказ этому соединению
-// определённый: скрипт не уходил. Мастер с allkeys-* — прежний отказ до
-// перезапуска. Ответы реплик и мастеров новыми считаются порознь: пул
-// кластера открывает и те и другие вперемешку.
 func TestReplicaWithEvictingPolicyRefusesOnlyItsConnection(t *testing.T) {
 	logs := newLogBuffer()
 	s, err := NewStore(t.Context(), StoreOptions{
@@ -258,6 +216,5 @@ func TestReplicaWithEvictingPolicyRefusesOnlyItsConnection(t *testing.T) {
 	assert.Errorf(t, s.refusal(), "отказ мастера запоминается до перезапуска")
 }
 
-// replicaEvictingRecord — начало записи хранилища о реплике allkeys-*.
 const replicaEvictingRecord = "реплика Redis хранилища вытесняет любые ключи: соединения с ней отвергаются, " +
 	"а после её повышения хранилище откажет"

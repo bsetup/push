@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// diagHarness — слушатель с диагностическим ключом и пределом тела в 64 байта.
 func diagHarness(t *testing.T, diagKey string) *harness {
 	t.Helper()
 	return newFullHarness(t, func(o *tuning) {
@@ -18,18 +17,12 @@ func diagHarness(t *testing.T, diagKey string) *harness {
 	})
 }
 
-// chunked — тело без объявленной длины: до чтения его размер неизвестен, и
-// предел держит только чтение.
 func chunked(r *http.Request) *http.Request {
 	r.ContentLength = -1
 	r.TransferEncoding = []string{"chunked"}
 	return r
 }
 
-// FR-53 действует на любой отказ по размеру тела, в том числе на тело без
-// объявленной длины, которое отсекается при чтении: у оригинала журнал глушит
-// одна проверка testKey в processBody, через который идёт всякое тело
-// (routing.js:302-318, см. bodyRefused).
 func TestChunkedPayloadRejectionOfDiagnosticRequestIsNotLogged(t *testing.T) {
 	const diagKey = "диагностический ключ стенда"
 	h := diagHarness(t, diagKey)
@@ -44,9 +37,6 @@ func TestChunkedPayloadRejectionOfDiagnosticRequestIsNotLogged(t *testing.T) {
 		"для диагностического запроса запись в лог обязана подавляться и без объявленной длины, лог: %v", h.logs.all())
 }
 
-// Отрицательный случай FR-53: запрос без диагностической подписи с тем же
-// телом без объявленной длины журналируется, хотя test_key задан. Пометку
-// даёт предъявленный ключ, а не его наличие в конфигурации.
 func TestChunkedPayloadRejectionOfOrdinaryRequestIsLogged(t *testing.T) {
 	h := diagHarness(t, "диагностический ключ стенда")
 
@@ -57,10 +47,6 @@ func TestChunkedPayloadRejectionOfOrdinaryRequestIsLogged(t *testing.T) {
 		"боевой отказ по размеру обязан оставаться в логе, лог: %v", h.logs.all())
 }
 
-// Отрицательный случай FR-53: пометка глушит только отказ по размеру тела.
-// Прочие записи о запросе диагностического соединения, например о курсоре,
-// не прошедшем грамматику, пишутся как у любого другого (routing.js:313-316
-// проверяет testKey лишь в этой ветке).
 func TestDiagnosticMarkSuppressesOnlyPayloadRefusal(t *testing.T) {
 	const diagKey = "диагностический ключ стенда"
 	h := diagHarness(t, diagKey)

@@ -14,11 +14,7 @@ import (
 	"bsetup-push/internal/channel"
 )
 
-// Драйвер Presence на файле SQLite мигрирует через драйвер sqlite и получает
-// ту же копию файла перед миграцией существующей схемы, что и хранилище
-// (ADR-0072), с записью в журнал драйвера. У схемы присутствия нет второго
-// шага, поэтому старую схему изображает текущая, а новую — она же с одной
-// добавленной колонкой.
+// У схемы присутствия нет второго шага; новую изображает добавленная колонка.
 func TestSQLitePresenceMigrationIsCopied(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "presence.db")
 	presence, err := NewPresence(t.Context(), PresenceOptions{DSN: path})

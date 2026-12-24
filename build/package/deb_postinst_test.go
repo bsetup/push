@@ -10,18 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Файл проверяет устройство самого скрипта postinst. Права конфигурации,
-// портал default и включение сервиса проверяет исполнение скрипта на подменном
-// корне (deb_postinst_run_test.go и рядом).
-
-// Ветка configure заводит системного пользователя без домашнего каталога и
-// шелла под именем из User= юнита.
 func TestPostinstCreatesSystemUser(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 	configure := caseBranch(t, commands(string(readTree(t, dest, "/DEBIAN/postinst"))), "configure")
 
-	// useradd, а не adduser: в базовой установке Debian 13 пакета adduser нет,
-	// а useradd приезжает с passwd (Priority: required) в обоих дистрибутивах.
 	assert.Containsf(t, configure, "useradd --system", "пользователь пакета обязан быть системным")
 	assert.NotContainsf(t, configure, "adduser", "adduser недоступен на чистой Debian 13")
 	assert.Containsf(t, configure, "--no-create-home", "домашний каталог сервису не нужен")
@@ -29,10 +21,6 @@ func TestPostinstCreatesSystemUser(t *testing.T) {
 	assert.Containsf(t, configure, serviceUser, "имя пользователя обязано совпадать с User= юнита")
 }
 
-// Группа заводится отдельно от пользователя. С --user-group useradd
-// отказывает, если одноимённая группа уже есть (осталась от предыдущей
-// установки или заведена администратором), и пакет застревает в состоянии
-// «распакован, но не настроен».
 func TestPostinstCreatesGroupSeparatelyFromUser(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 	configure := caseBranch(t, commands(string(readTree(t, dest, "/DEBIAN/postinst"))), "configure")
@@ -47,10 +35,6 @@ func TestPostinstCreatesGroupSeparatelyFromUser(t *testing.T) {
 	assert.NotContainsf(t, configure, "--user-group", "--user-group отказывает при оставшейся группе")
 }
 
-// Каталоги данных и журналов, которые заводит postinst, совпадают с теми, что
-// заводит юнит (StateDirectory/LogsDirectory): владелец — сервис, права —
-// 0750. Права сверяются со значениями юнита (StateDirectoryMode,
-// LogsDirectoryMode), а не с цитатой из документации.
 func TestPostinstOwnsStateAndLogDirectoriesLikeTheUnit(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 	configure := caseBranch(t, commands(string(readTree(t, dest, "/DEBIAN/postinst"))), "configure")
@@ -73,8 +57,6 @@ func TestPostinstOwnsStateAndLogDirectoriesLikeTheUnit(t *testing.T) {
 	}
 }
 
-// installLine — поля первой строки скрипта, начинающейся с prefix и
-// содержащей все слова want.
 func installLine(t *testing.T, script, prefix string, want ...string) []string {
 	t.Helper()
 	for _, line := range strings.Split(script, "\n") {
@@ -96,12 +78,6 @@ func installLine(t *testing.T, script, prefix string, want ...string) []string {
 	return nil
 }
 
-// postinst не правит основной файл: config.toml — conffile, и Debian Policy
-// §10.7.3 запрещает maintainer-скриптам его редактировать. Путь к нему
-// встречается только в проверке наличия, в правах и в проверке конфигурации
-// новым бинарём перед перезапуском (ADR-0074). Портал default — файл
-// tenants.d, которого в пакете нет, — postinst пишет сам, а ключ для него
-// берёт из /dev/urandom (ADR-0073).
 func TestPostinstNeverEditsTheConffileAndTakesTheKeyFromURandom(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 	body := commands(string(readTree(t, dest, "/DEBIAN/postinst")))

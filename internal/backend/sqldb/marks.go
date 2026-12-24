@@ -9,14 +9,6 @@ import (
 	"bsetup-push/internal/channel"
 )
 
-// Метки присутствия каналов (ADR-0009, FR-39): отметка, ответ «онлайн ли» и
-// уборка протухших. Сборка драйвера — в presence.go, реестр процессов — в
-// processes.go.
-
-// Touch помечает обе части каждого канала подписки (ADR-0009, FR-39). Все
-// метки одного вызова уходят одним запросом: у соединения каналов бывает
-// несколько, и запрос на каждую метку отдельно стоил бы стольких же обращений
-// к СУБД.
 func (p *Presence) Touch(ctx context.Context, tenant string, rcpt []channel.Ref) error {
 	marks := markKeys(rcpt)
 	if len(marks) == 0 {
@@ -36,15 +28,11 @@ func (p *Presence) Touch(ctx context.Context, tenant string, rcpt []channel.Ref)
 		args = append(args, tenant, m.kind, m.channel, until)
 	}
 	if p.d.repeatsExpiry {
-		// MySQL не умеет сослаться на вставляемую строку иначе как устаревшим
-		// VALUES(col), но срок у всех меток одного вызова общий — значит
-		// хватает обычного плейсхолдера, наполненного тем же значением.
+		// Общий срок позволяет обойти устаревший MySQL VALUES(col).
 		args = append(args, until)
 	}
 
-	// В конкатенацию идут только плейсхолдеры по числу меток; значения уходят
-	// аргументами запроса и в текст не попадают.
-	stmt := `INSERT INTO presence_marks (tenant, kind, channel, expires_at) VALUES ` + // склеиваются только placeholders
+	stmt := `INSERT INTO presence_marks (tenant, kind, channel, expires_at) VALUES ` +
 		strings.Join(rows, ", ") + p.d.renewExpiry
 	if _, err := p.db.ExecContext(ctx, p.d.bind(stmt), args...); err != nil {
 		return fmt.Errorf("отметка присутствия арендатора %q: %w", tenant, err)
@@ -54,9 +42,6 @@ func (p *Presence) Touch(ctx context.Context, tenant string, rcpt []channel.Ref)
 	return nil
 }
 
-// Online отвечает по каждому каналу в порядке запроса. Канал с обеими частями
-// считается онлайн, если жива хоть одна из них: части — не разные каналы, а
-// два имени одного.
 func (p *Presence) Online(ctx context.Context, tenant string, rcpt []channel.Ref) ([]bool, error) {
 	out := make([]bool, len(rcpt))
 	marks := markKeys(rcpt)
@@ -78,7 +63,7 @@ func (p *Presence) Online(ctx context.Context, tenant string, rcpt []channel.Ref
 	}
 
 	query := `SELECT kind, channel FROM presence_marks
-		WHERE tenant = ? AND expires_at > ? AND (kind, channel) IN (` + // склеиваются только placeholders
+		WHERE tenant = ? AND expires_at > ? AND (kind, channel) IN (` +
 		strings.Join(pairs, ", ") + `)`
 	rows, err := p.db.QueryContext(ctx, p.d.bind(query), args...)
 	if err != nil {
@@ -98,9 +83,7 @@ func (p *Presence) Online(ctx context.Context, tenant string, rcpt []channel.Ref
 		return nil, fmt.Errorf("чтение присутствия арендатора %q: %w", tenant, err)
 	}
 
-	// Ответ обязан идти позиция в позицию с запросом, а меток у канала одна
-	// или две — поэтому раскладка считается заново, а не по порядку строк
-	// ответа: у СУБД он свой.
+	// Порядок строк СУБД не совпадает с позиционным порядком запроса.
 	for i, ref := range rcpt {
 		for _, m := range refMarks(ref) {
 			if alive[m] {
@@ -112,11 +95,6 @@ func (p *Presence) Online(ctx context.Context, tenant string, rcpt []channel.Ref
 	return out, nil
 }
 
-// sweep убирает протухшие метки не чаще раза за срок жизни метки. TTL у строки
-// нет, а метка обновляется по pong не реже online_ttl: без уборки таблица росла
-// бы числом каналов, когда-либо бывших онлайн. Отдельной горутины у уборки
-// нет: у неё был бы собственный лайфсайкл ради одного DELETE, а поводов
-// убирать столько же, сколько отметок.
 func (p *Presence) sweep(ctx context.Context) {
 	now := p.now()
 
@@ -134,13 +112,11 @@ func (p *Presence) sweep(ctx context.Context) {
 	}
 }
 
-// mark — одна метка: часть канала и его идентификатор.
 type mark struct {
 	kind    string
 	channel string
 }
 
-// refMarks — метки одного канала: приватная, публичная или обе.
 func refMarks(ref channel.Ref) []mark {
 	marks := make([]mark, 0, 2)
 	if !ref.Private.IsZero() {
@@ -152,11 +128,7 @@ func refMarks(ref channel.Ref) []mark {
 	return marks
 }
 
-// markKeys — метки всех каналов подписки, каждая по разу. Элементы,
-// совпадающие одной частью (P:U1/P:U2, P:U/P, Pa:U/Pb:U), дают одну метку
-// дважды, а ядро убирает только одинаковые элементы целиком (ADR-0037).
-// PostgreSQL отвергает INSERT … ON CONFLICT DO UPDATE, затрагивающий одну
-// строку дважды, и отметка такой подписки отказывала бы.
+// PostgreSQL запрещает обновлять одну строку дважды в одном INSERT.
 func markKeys(rcpt []channel.Ref) []mark {
 	marks := make([]mark, 0, 2*len(rcpt))
 	seen := make(map[mark]struct{}, 2*len(rcpt))

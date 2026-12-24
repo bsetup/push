@@ -10,10 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Соединение пула пересоздаётся по сроку жизни (connMaxLifetime) и тогда, когда
-// ни разу не простаивает: предел простоя (connMaxIdleTime) занятое соединение
-// не трогает. Время фиктивное (testing/synctest): операция раз в минуту два
-// часа подряд.
 func TestPoolRecyclesConnectionThatNeverIdles(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "presence.db")
 	synctest.Test(t, func(t *testing.T) {

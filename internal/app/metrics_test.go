@@ -10,11 +10,6 @@ import (
 	"bsetup-push/internal/transport"
 )
 
-// Значение метки метрики выписано дважды: в stats, где метрики живут, и в push
-// или transport, где происходит событие. Общий источник констант замкнул бы
-// импорт в цикл, потому что stats импортирует push (docs/development/style.md §4).
-// Разъезд значений виден только на дашборде, где серия раздваивается, поэтому
-// его ловит тест в единственном пакете, который видит все три.
 func TestMetricLabelValuesAgreeAcrossPackages(t *testing.T) {
 	assert.Equalf(t, stats.TransportWebSocket, transport.TransportWebSocket,
 		"метка транспорта websocket обязана совпадать в stats и transport")

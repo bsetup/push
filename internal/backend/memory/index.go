@@ -8,9 +8,6 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// indexKeys раскладывает получателей по ключам индекса: приватный ключ — если
-// приватная часть есть, публичный — если объявлен публичный псевдоним. Ref без
-// единого идентификатора — ошибка вызывающего кода, а не пустая работа.
 func indexKeys(rcpt []channel.Ref) ([]indexKey, error) {
 	keys := make([]indexKey, 0, len(rcpt))
 	for i, r := range rcpt {
@@ -27,10 +24,7 @@ func indexKeys(rcpt []channel.Ref) ([]indexKey, error) {
 	return keys, nil
 }
 
-// insert кладёт идентификатор в индекс, сохраняя возрастающий порядок. Commit
-// выдаёт mid монотонно, поэтому обычная вставка приходится в конец; поиск
-// места нужен ради самого инварианта порядка, на котором держатся и докачка, и
-// диапазонный запрос сборщика мусора.
+// Индекс остаётся упорядоченным для докачки и сборки мусора.
 func insert(idx []protocol.MessageID, id protocol.MessageID) []protocol.MessageID {
 	at := sort.Search(len(idx), func(i int) bool { return idx[i].Compare(id) >= 0 })
 	if at < len(idx) && idx[at] == id {

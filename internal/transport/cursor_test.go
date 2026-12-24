@@ -11,14 +11,8 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// zeroCursor — mid из 26 нулей. Он проходит регулярку ^[0-9]{26}$ и остаётся
-// курсором, как любой другой mid (connection.js:53-54): докачка идёт с начала
-// истории, а на таймауте тот же mid возвращается в Last-Message-Id
-// (polling.js:96-102).
 var zeroCursor = strings.Repeat("0", 26)
 
-// Нулевой курсор докачивает историю канала с начала: накопленное отдаётся
-// немедленно, как по любому курсору (FR-14).
 func TestZeroCursorReadsHistoryFromTheBeginning(t *testing.T) {
 	h := newFullHarness(t)
 	h.publish(t, chanPrivate, `{"n":1}`, 3600)
@@ -33,8 +27,6 @@ func TestZeroCursorReadsHistoryFromTheBeginning(t *testing.T) {
 	assert.Equalf(t, last.String(), resp.Header.Get("Last-Message-Id"), "курсор следующего запроса — последнее отданное")
 }
 
-// На таймауте нулевой курсор возвращается как есть, 26 нулями, как любой
-// курсор: хранилище повторно не опрашивается (FR-14).
 func TestZeroCursorIsEchoedOnTimeout(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -45,8 +37,6 @@ func TestZeroCursorIsEchoedOnTimeout(t *testing.T) {
 	assert.Equalf(t, zeroCursor, resp.Header.Get("Last-Message-Id"), "на таймауте возвращается переданный курсор")
 }
 
-// WebSocket с нулевым курсором получает докачку с начала истории так же, как
-// long-polling (application.js:132-157).
 func TestWebSocketZeroCursorReadsHistoryFromTheBeginning(t *testing.T) {
 	h := newWSHarness(t)
 	h.publish(t, chanPrivate, `{"n":1}`, 3600)

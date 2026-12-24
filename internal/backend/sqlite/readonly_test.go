@@ -14,16 +14,13 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// readOnlyOptions — хранилище на чтение с часами теста: история, записанная
-// при testClock, по живым часам давно протухла бы.
+// По живым часам история фикстуры давно протухла бы.
 func readOnlyOptions() Options {
 	o := fixedOptions()
 	o.ReadOnly = true
 	return o
 }
 
-// listing — содержимое каталога: проверяемое свойство «ничего не создано»
-// доказывается сравнением с тем, что было до вызова.
 func listing(t *testing.T, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
@@ -36,10 +33,6 @@ func listing(t *testing.T, dir string) []string {
 	return names
 }
 
-// Хранилище на чтение базу не заводит: если файла нет, открытие отказывает и
-// не создаёт ни файла, ни каталога. Подкоманда inspect от root до первого
-// старта сервиса иначе оставила бы базу, принадлежащую root, и процесс serve
-// не смог бы её открыть.
 func TestReadOnlyStoreRefusesMissingFileAndCreatesNothing(t *testing.T) {
 	root := t.TempDir()
 	for name, dsn := range map[string]string{
@@ -58,10 +51,6 @@ func TestReadOnlyStoreRefusesMissingFileAndCreatesNothing(t *testing.T) {
 	}
 }
 
-// Базу, заведённую процессом serve и закрытую им, хранилище на чтение читает,
-// не оставляя рядом ни журнала WAL, ни файла общей памяти: их создал бы
-// читатель режима WAL, и после запуска от root процесс serve не смог бы их
-// открыть. Запись через такое хранилище невозможна.
 func TestReadOnlyStoreReadsWithoutLeavingFiles(t *testing.T) {
 	dir := t.TempDir()
 	dsn := filepath.Join(dir, "store.db")
@@ -86,10 +75,6 @@ func TestReadOnlyStoreReadsWithoutLeavingFiles(t *testing.T) {
 	assert.Equalf(t, before, listing(t, dir), "чтение не оставляет рядом с базой новых файлов")
 }
 
-// Пока процесс serve держит базу открытой, читатель видит записанное им, в том
-// числе ещё не перенесённое из журнала WAL в файл базы и записанное уже после
-// того, как читатель открылся: живую базу он читает через журнал WAL, а не как
-// неизменяемую. Записать через читателя нельзя и здесь.
 func TestReadOnlyStoreSeesWritesOfLiveServer(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "store.db")
 	ref := channel.Ref{Private: mustChannelID(t, testChannel)}
@@ -115,9 +100,6 @@ func TestReadOnlyStoreSeesWritesOfLiveServer(t *testing.T) {
 	assert.Errorf(t, writeErr, "запись через хранилище на чтение невозможна и при живом сервере")
 }
 
-// Хранилище на чтение схему не заводит: файл без схемы получает отказ с
-// объяснением, а подкоманда inspect, обещающая только читать, не оставляет в
-// нём таблиц.
 func TestReadOnlyStoreRefusesFileWithoutSchema(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "empty.db")
 	require.NoError(t, os.WriteFile(dsn, nil, 0o600))
@@ -131,8 +113,6 @@ func TestReadOnlyStoreRefusesFileWithoutSchema(t *testing.T) {
 	assert.Zerof(t, info.Size(), "файл без схемы остаётся нетронутым")
 }
 
-// Схему старше программы хранилище на чтение отвергает и не мигрирует:
-// миграцию исполняет процесс serve.
 func TestReadOnlyStoreRefusesOlderSchema(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "store.db")
 	writer, err := NewStore(t.Context(), dsn, fixedOptions())
@@ -147,10 +127,6 @@ func TestReadOnlyStoreRefusesOlderSchema(t *testing.T) {
 	assert.Containsf(t, err.Error(), "версии 0, а программа ждёт", "отказ обязан называть версии: %v", err)
 }
 
-// Неизменяемым открывается только база WAL без файла общей памяти: у базы с
-// журналом отката (оператор вправе задать journal_mode(DELETE)) файла общей
-// памяти нет и при живом процессе serve, и неизменяемый читатель не увидел бы
-// записанного им после открытия.
 func TestReadOnlyStoreOnRollbackJournalSeesWritesOfLiveServer(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
 	ref := channel.Ref{Private: mustChannelID(t, testChannel)}

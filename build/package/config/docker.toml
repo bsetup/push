@@ -1,17 +1,6 @@
-# /etc/bsetup-pushd/config.toml образа bsetup-pushd.
-#
-# Режим standalone, но подписка, публикация и rest слушают все адреса
-# контейнера: loopback контейнера снаружи недоступен, и PHP-бэкенд не достал бы
-# до 127.0.0.1:9010. Маршрут публикации доверенный и не спрашивает подписи —
-# закрывает его публикация порта: 9010 — только на 127.0.0.1 хоста или во
-# внутреннюю сеть (site/content/docs/deployment/docker.md, NFR-21).
-#
-# Настраивается контейнер переменными BSPUSH_*
-# (site/content/docs/configuration/params.md, раздел «Переменные окружения»).
-# Портал — арендатор default из tenants.d/default.toml образа; его ключ —
-# переменная BSPUSH_TENANT_DEFAULT_KEY или, для Docker secret,
-# BSPUSH_TENANT_DEFAULT_KEY_FILE=/run/secrets/<имя> (ADR-0069). Смонтированные
-# каталоги conf.d и tenants.d — по тем же правилам, что у пакета.
+# Публикация доверенная: порт 9010 открывайте только на 127.0.0.1 хоста или во внутреннюю сеть.
+# Задайте ключ портала BSPUSH_TENANT_DEFAULT_KEY или
+# BSPUSH_TENANT_DEFAULT_KEY_FILE=/run/secrets/<имя> (ADR-0069).
 
 include = ["conf.d/*.toml"]
 

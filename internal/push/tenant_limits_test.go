@@ -13,11 +13,6 @@ import (
 	"bsetup-push/internal/hub"
 )
 
-// Нулевой лимит арендатора означает «не задан» и берётся из общих (FR-44):
-// валидатор конфигурации нулей не пропускает, но арендатор, собранный не из
-// файла, лимитов может не нести, и лимит в ноль сообщений отверг бы любую его
-// публикацию. Тест убивает мутантов P06-zero-limit-not-inherited и
-// S04-maxpayload-no-inheritance.
 func TestTenantZeroLimitsAreInheritedFromGlobal(t *testing.T) {
 	core := newCore(t, Options{})
 	tn := tenantWithLimits(t, config.Limits{})
@@ -30,10 +25,6 @@ func TestTenantZeroLimitsAreInheritedFromGlobal(t *testing.T) {
 		"предел тела арендатора без своего значения — общий")
 }
 
-// Неположительный горизонт message_ttl потолка не ставит: потолок expiry в
-// ноль секунд делал бы каждое сообщение эфемерным. Валидатор такой горизонт не
-// пропускает, но ядро на него не полагается. Тест убивает мутанта
-// P07-ttl0-makes-ephemeral.
 func TestZeroMessageTTLLeavesExpiryUncapped(t *testing.T) {
 	limits := testLimits()
 	limits.MessageTTL = 0
@@ -42,9 +33,6 @@ func TestZeroMessageTTLLeavesExpiryUncapped(t *testing.T) {
 	assert.Equalf(t, uint32(3600), expiry, "нулевой горизонт не урезает expiry до нуля")
 }
 
-// Отрицательный горизонт потолка не ставит: секунды длительности ниже нуля
-// приводятся к нулю без переполнения в uint32 (минус пять секунд дали бы
-// 2³²−5). Только этот тест убивает мутанта P11-ttlSeconds-negative-wraps.
 func TestNegativeMessageTTLDoesNotWrapIntoCeiling(t *testing.T) {
 	limits := testLimits()
 	limits.MessageTTL = config.Duration(-5 * time.Second)
@@ -53,9 +41,6 @@ func TestNegativeMessageTTLDoesNotWrapIntoCeiling(t *testing.T) {
 	assert.Equalf(t, uint32(math.MaxUint32), expiry, "отрицательный горизонт не урезает expiry")
 }
 
-// deliveredExpiry публикует одно сообщение с названным expiry при общих
-// лимитах limits и арендаторе без своих и возвращает expiry, дошедший до
-// подписчика.
 func deliveredExpiry(t *testing.T, limits config.Limits, expiry uint32) uint32 {
 	t.Helper()
 	h := hub.New(hub.Options{})

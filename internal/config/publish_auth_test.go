@@ -8,16 +8,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Секреты публикации случаев: из допустимых знаков, не короче
-// minPublishSecretBytes и разные, чтобы правила обоих режимов проверялись по
-// одному.
+// Секреты различны и проходят проверку длины и допустимых знаков.
 const (
 	secretA = "publish-secret-of-portal-a.0123456789~abc"
 	secretB = "publish-secret-of-portal-b.0123456789~abc"
 )
 
-// publishCase — набор арендаторов и ожидаемый отказ правил режима: пусто —
-// набор принимается, иначе — подстрока отказа.
 type publishCase struct {
 	name    string
 	testKey string
@@ -25,7 +21,6 @@ type publishCase struct {
 	want    string
 }
 
-// network и basic — арендаторы обычного режима с ключом полной длины.
 func network(id string) Tenant {
 	return Tenant{ID: id, Key: key32 + "-" + id, PublishAuth: PublishAuthNetwork, Enabled: true}
 }
@@ -34,14 +29,11 @@ func basic(id, secret string) Tenant {
 	return Tenant{ID: id, Key: key32 + "-" + id, PublishAuth: PublishAuthBasic, PublishSecret: secret, Enabled: true}
 }
 
-// with правит копию значения: арендатора, путей.
 func with[T any](v T, edit func(*T)) T {
 	edit(&v)
 	return v
 }
 
-// checkPublishCases прогоняет случаи через CheckPublishAuth: отказ называет
-// нарушение и не цитирует ни секрета публикации, ни ключа подписи (NFR-22).
 func checkPublishCases(t *testing.T, cloudMode bool, cases []publishCase) {
 	t.Helper()
 	for _, c := range cases {
@@ -65,12 +57,6 @@ func checkPublishCases(t *testing.T, cloudMode bool, cases []publishCase) {
 	}
 }
 
-// Обычный режим (ADR-0075): publish_auth — network или basic. Один арендатор
-// без поля получает network, при двух и более способ объявлен у каждого,
-// отключённые считаются тоже (FR-62). Секрет есть только у basic и там
-// обязателен: из [A-Za-z0-9._~-], не короче minPublishSecretBytes, не равен
-// ни одному ключу подписи, test_key и чужому секрету. id basic-арендатора —
-// логин, латиницей. client_id — свободной формы.
 func TestCheckPublishAuthNormalMode(t *testing.T) {
 	undeclared := func(id string) Tenant { return with(network(id), func(t *Tenant) { t.PublishAuth = "" }) }
 	checkPublishCases(t, false, []publishCase{
@@ -181,22 +167,15 @@ func TestCheckPublishAuthNormalMode(t *testing.T) {
 	})
 }
 
-// Облачные clientId случаев — хеши лицензий: 32 знака нижнего hex.
 const (
 	cloudClientA = "6f1ed002ab5595859014ebf0951522d9"
 	cloudClientB = "0b4e7a0e5fe84ad35fb5f95b9ceeac79"
 )
 
-// cloud — облачный арендатор: clientId — хеш лицензии, ключ полной длины.
 func cloud(id, clientID string) Tenant {
 	return Tenant{ID: id, Key: key32 + "-" + id, ClientID: clientID, Enabled: true}
 }
 
-// Облачный режим (ADR-0076): публикацию каждого арендатора проверяет подпись,
-// поэтому publish_auth и секрет запрещены. client_id обязателен: хеш
-// лицензии, нижний hex из 32 знаков, не хеш ключа DEMO. Ключ подписи не
-// короче MinKeyBytes и не совпадает с ключом соседа, отключённого тоже. id
-// пишется латиницей: он префикс пути shared_server_address (ADR-0078).
 func TestCheckPublishAuthCloudMode(t *testing.T) {
 	checkPublishCases(t, true, []publishCase{
 		{
@@ -280,8 +259,6 @@ func TestCheckPublishAuthCloudMode(t *testing.T) {
 	})
 }
 
-// Отказ называет все нарушения набора, а не первое: эксплуатант, правящий
-// конфигурацию, видит их за один запуск config.
 func TestCheckPublishAuthNamesEveryProblem(t *testing.T) {
 	err := CheckPublishAuth(false, "", []Tenant{
 		with(network("a"), func(t *Tenant) { t.PublishAuth = "" }),

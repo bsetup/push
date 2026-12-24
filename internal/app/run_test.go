@@ -22,8 +22,6 @@ import (
 	"bsetup-push/internal/version"
 )
 
-// syncBuffer — потокобезопасный буфер: Run пишет лог из своих горутин, тест
-// читает из своей.
 type syncBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -41,10 +39,7 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// runConfig собирает минимальный работоспособный конфиг: один
-// слушатель на свободном порту, драйверы без внешних зависимостей, json-лог.
-// Служебный слушатель тоже на свободном порту: умолчание observability.address
-// заняло бы один адрес во всех случаях пакета разом.
+// Служебному слушателю нужен свободный порт, чтобы тесты не конфликтовали.
 func runConfig(t *testing.T, address string) config.Config {
 	t.Helper()
 	src := `
@@ -77,9 +72,6 @@ func startRun(cfg config.Config, warnings []string, out *syncBuffer) (chan error
 	return done, cancel
 }
 
-// fixedReload — перечитывание, которое отдаёт ту же конфигурацию: тестам,
-// которые SIGHUP не шлют, свежей конфигурации взять неоткуда, а Run требует
-// загрузчик.
 func fixedReload(cfg config.Config) Reload {
 	return Reload{Load: func(func(string) (string, bool), []string) (config.Config, []string, error) {
 		return cfg, nil, nil
@@ -103,8 +95,6 @@ func waitDone(t *testing.T, done chan error) error {
 	}
 }
 
-// Плановая остановка (FR-47) пишет в журнал начало и конец и завершает Run без
-// ошибки: по этому cmd отдаёт код выхода 0.
 func TestRunStopsCleanlyAndLogsShutdownBounds(t *testing.T) {
 	out := &syncBuffer{}
 	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), nil, out)
@@ -124,8 +114,6 @@ func TestRunStopsCleanlyAndLogsShutdownBounds(t *testing.T) {
 	)
 }
 
-// Лог в format = "json" даёт валидный JSON на каждую строку —
-// на всём цикле процесса, от запуска до остановки.
 func TestRunEmitsValidJSONPerLineOverFullLifecycle(t *testing.T) {
 	out := &syncBuffer{}
 	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), []string{"учебное предупреждение"}, out)
@@ -142,8 +130,6 @@ func TestRunEmitsValidJSONPerLineOverFullLifecycle(t *testing.T) {
 	}
 }
 
-// Предупреждения валидатора не блокируют запуск, но обязаны быть видны при
-// старте serve.
 func TestRunLogsConfigWarnings(t *testing.T) {
 	out := &syncBuffer{}
 	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), []string{"первое предупреждение", "второе предупреждение"}, out)
@@ -157,8 +143,6 @@ func TestRunLogsConfigWarnings(t *testing.T) {
 	assert.Containsf(t, out.String(), "второе предупреждение", "лог обязан нести каждое предупреждение валидатора")
 }
 
-// uid процесса (ADR-0019) генерируется на старте и виден в журнале: тот же uid
-// несут шина и реестр процессов.
 func TestRunLogsProcessUID(t *testing.T) {
 	out := &syncBuffer{}
 	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), nil, out)
@@ -179,10 +163,6 @@ func TestRunLogsProcessUID(t *testing.T) {
 	)
 }
 
-// Запись «процесс запущен» несёт версию сборки (NFR-30): на неё опираются
-// проверка после замены оригинала (site/content/docs/deployment/migration.md) и стенд
-// приёмки после обновления. Версию несёт и реестр процессов, но у пакета, в
-// том числе с фрагментом bitrix-env, он в памяти и снаружи не виден.
 func TestRunLogsBuildVersionAtStart(t *testing.T) {
 	out := &syncBuffer{}
 	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), nil, out)
@@ -197,9 +177,6 @@ func TestRunLogsBuildVersionAtStart(t *testing.T) {
 		"запись о запуске обязана нести версию сборки, получено %v", started)
 }
 
-// Слушатель поднимается по-настоящему: адрес из лога принимает HTTP-запрос.
-// Слушатель поднят с одним маршрутом sub, поэтому корневой путь не совпадает ни
-// с одним префиксом и получает 404 (site/content/docs/compatibility/routes.md §1.2).
 func TestRunServesHTTPOnConfiguredListener(t *testing.T) {
 	out := &syncBuffer{}
 	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), nil, out)
@@ -217,12 +194,10 @@ func TestRunServesHTTPOnConfiguredListener(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// Занятый адрес — отказ при старте целиком: процесс не остаётся с частью
-// слушателей.
 func TestRunFailsFastWhenAddressBusy(t *testing.T) {
 	occupied, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoErrorf(t, err, "тесту нужен занятый порт")
-	defer func() { _ = occupied.Close() }() // закрытие слушателя теста: отказывать ему некуда
+	defer func() { _ = occupied.Close() }()
 
 	runErr := runWithin(t, runConfig(t, occupied.Addr().String()))
 
@@ -230,12 +205,7 @@ func TestRunFailsFastWhenAddressBusy(t *testing.T) {
 	assert.Containsf(t, runErr.Error(), occupied.Addr().String(), "ошибка обязана называть занятый адрес: %v", runErr)
 }
 
-// Драйвер, допустимый конфигом, но не имеющий фабрики, — отказ при старте:
-// процесс без порта принимал бы публикации и терял их без единого сообщения.
-//
-// Таких имён в конфигурации нет, множества совпадают (NFR-09), поэтому
-// охраняющая ветка вызывается напрямую: она должна пережить и пополнение
-// списка драйверов.
+// Валидатор не пропускает драйвер без фабрики, поэтому build вызывается напрямую.
 func TestBuildFailsOnDriverWithoutImplementation(t *testing.T) {
 	empty := map[string]factory[store]{}
 
@@ -247,13 +217,7 @@ func TestBuildFailsOnDriverWithoutImplementation(t *testing.T) {
 	assert.Containsf(t, err.Error(), "не реализован", "ошибка обязана называть причину: %v", err)
 }
 
-// Файл SQLite, который не открывается, — отказ при старте (ADR-0035): у
-// локального файла нет недоступности, которую стоило бы переждать.
-//
-// Отсутствующего каталога для этого мало: драйвер sqlite создаёт каталог базы,
-// чтобы первый запуск в пресете standalone не упирался в «нет такого
-// каталога». Непроходимым путь делает обычный файл на месте каталога: MkdirAll
-// на нём отказывает так же, как при опечатке в dsn у эксплуатанта.
+// SQLite создаёт отсутствующий каталог, поэтому его место занимает обычный файл.
 func TestRunFailsWhenStoreCannotBeOpened(t *testing.T) {
 	blocker := filepath.Join(t.TempDir(), "не-каталог")
 	require.NoErrorf(t, os.WriteFile(blocker, []byte("файл на месте каталога"), 0o600),
@@ -268,9 +232,6 @@ func TestRunFailsWhenStoreCannotBeOpened(t *testing.T) {
 	assert.Containsf(t, err.Error(), "store", "ошибка обязана называть порт: %v", err)
 }
 
-// runWithin запускает Run и требует, чтобы он завершился сам: без этой рамки
-// Run, дошедший до ожидания сигнала, повесил бы весь пакет вместо внятного
-// отказа.
 func runWithin(t *testing.T, cfg config.Config) error {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -288,10 +249,6 @@ func runWithin(t *testing.T, cfg config.Config) error {
 	}
 }
 
-// Таймауты слушателя приходят из [server]; WriteTimeout не задаётся никогда:
-// он ограничил бы весь цикл записи ответа и убил long-polling, который держит
-// соединение на срок transport.defaultPollTimeout (site/content/docs/architecture/delivery.md §8).
-// Тест страхует от «починки».
 func TestListenerServerCarriesTimeoutsButNeverWriteTimeout(t *testing.T) {
 	srv := newServer(context.Background(), config.Server{
 		ReadHeaderTimeout: config.Duration(7 * time.Second),
@@ -306,7 +263,6 @@ func TestListenerServerCarriesTimeoutsButNeverWriteTimeout(t *testing.T) {
 		"WriteTimeout обязан оставаться нулевым: он убьёт long-polling (site/content/docs/architecture/delivery.md §8)")
 }
 
-// logRecord находит в json-логе первую запись с заданным msg и разбирает её.
 func logRecord(t *testing.T, logText, msg string) map[string]any {
 	t.Helper()
 	for _, line := range strings.Split(strings.TrimSpace(logText), "\n") {

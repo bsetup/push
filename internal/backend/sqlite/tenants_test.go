@@ -12,10 +12,6 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Арендатор, добавленный в таблицу SQL-запросом, резолвится так же, как
-// арендатор из [[tenant]] конфига (FR-41). Схему таблицы держит драйвер,
-// потому что DDL зависит от диалекта; запрос к таблице одинаков для sqlite,
-// MySQL и PostgreSQL и живёт в internal/tenant.
 func TestTenantSourceResolvesRowInsertedBySQL(t *testing.T) {
 	db := openTenantDB(t)
 
@@ -49,8 +45,6 @@ func TestTenantSourceResolvesRowInsertedBySQL(t *testing.T) {
 	assert.ErrorIsf(t, err, tenant.ErrUnknownTenant, "выключенный арендатор даёт 4036, а не другую ошибку: %v", err)
 }
 
-// Схема идемпотентна: повторное открытие существующей базы её не ломает и не
-// теряет строки.
 func TestEnsureTenantSchemaIsIdempotent(t *testing.T) {
 	db := openTenantDB(t)
 	insertTenant(t, db, "portal-db", "", "ключ", "", "", "", 1)
@@ -66,9 +60,6 @@ func TestEnsureTenantSchemaIsIdempotent(t *testing.T) {
 	assert.Equalf(t, 1, count, "повторное применение схемы не должно трогать строки")
 }
 
-// Источник отвечает явной ошибкой, а не пустым списком: пустота означала бы
-// «арендаторов нет», и при tenants.source = "both" реестр молча остался бы без
-// порталов таблицы (NFR-13).
 func TestTenantSourceFailsLoudlyWithoutTable(t *testing.T) {
 	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "empty.db"), Pool{})
 	require.NoErrorf(t, err, "пустая база открывается")
@@ -80,8 +71,6 @@ func TestTenantSourceFailsLoudlyWithoutTable(t *testing.T) {
 	assert.NotErrorIsf(t, err, sql.ErrNoRows, "отсутствие таблицы — не отсутствие строк: %v", err)
 }
 
-// Колонки защиты публикации заводит первый шаг схемы и читает источник:
-// способ — строкой, секрет — байтами строки (ADR-0075).
 func TestTenantSourceReadsPublishColumns(t *testing.T) {
 	db := openTenantDB(t)
 	const secret = "publish-secret-0123456789abcdef0123456789"
@@ -97,8 +86,7 @@ func TestTenantSourceReadsPublishColumns(t *testing.T) {
 	assert.Equalf(t, []byte(secret), loaded[0].PublishSecret.Bytes(), "секрет из колонки publish_secret")
 }
 
-// legacyTenantSchema — таблица арендаторов, какой её заводила сборка до
-// колонок защиты публикации: та же версия 1 схемы, семь колонок.
+// Схема версии 1 до колонок защиты публикации.
 var legacyTenantSchema = []string{
 	`CREATE TABLE IF NOT EXISTS tenants (
 		id        TEXT    NOT NULL PRIMARY KEY,
@@ -111,9 +99,6 @@ var legacyTenantSchema = []string{
 	) STRICT`,
 }
 
-// Таблицу, заведённую сборкой до 1.0.0, схема не дополняет: версия та же, и
-// миграции нет (ADR-0034). Чтение даёт явный отказ с причиной и выходом и на
-// запуске, и в inspect вместо «no such column» драйвера.
 func TestTenantTableOfOlderBuildIsRefusedExplicitly(t *testing.T) {
 	db, err := Open(t.Context(), filepath.Join(t.TempDir(), "tenants.db"), Pool{})
 	require.NoErrorf(t, err, "база открывается")
@@ -142,8 +127,6 @@ func openTenantDB(t *testing.T) *sql.DB {
 	return db
 }
 
-// insertTenant — строка таблицы с явным publish_auth = network: при двух и
-// более арендаторах союза способ объявлен у каждого (FR-62).
 func insertTenant(t *testing.T, db *sql.DB, id, name, key, algo, hosts, clientID string, enabled int) {
 	t.Helper()
 	_, err := db.ExecContext(t.Context(),

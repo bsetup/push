@@ -11,15 +11,6 @@ import (
 	"bsetup-push/internal/backend/sqlite"
 )
 
-// Версия схемы и миграции под блокировкой (ADR-0034). Схема компонента —
-// хранилища, присутствия, арендаторов — описана списком шагов, и в
-// schema_version записано число применённых. Старт сравнивает его одним
-// SELECT: совпала версия — DDL не исполняется, и процесс работает под
-// пользователем с одними правами DML. Не совпала — миграция идёт под
-// блокировкой: одновременные первые старты кластера на пустой базе иначе
-// сталкивались бы на CREATE TABLE.
-
-// Компоненты схемы — группы таблиц со своей версией.
 const (
 	componentStore    = "store"
 	componentPresence = "presence"
@@ -27,33 +18,20 @@ const (
 )
 
 const (
-	// migrateTimeout — предел миграции сетевой СУБД вместе с ожиданием
-	// блокировки: сосед, стартующий одновременно, держит её на время своего
-	// DDL. Миграцию файла SQLite он не ограничивает (см. migrate).
 	migrateTimeout = time.Minute
 
-	// lockPoll — пауза между попытками взять блокировку миграции MySQL.
-	// GET_LOCK спрашивается без ожидания на сервере: ожидание дольше срока
-	// чтения соединения оборвало бы его.
+	// Ожидание GET_LOCK на сервере может оборвать чтение соединения.
 	lockPoll = 50 * time.Millisecond
 
-	// mysqlLockName — имя блокировки миграции MySQL. GET_LOCK действует на
-	// весь сервер, а не на базу, поэтому имя несёт базу: установки на разных
-	// базах одного сервера друг друга не ждут. MD5 — потому что имя
-	// блокировки не длиннее 64 символов, а имя базы бывает таким же.
+	// GET_LOCK общий для сервера; имя ограничено 64 символами.
 	mysqlLockName = `CONCAT('bspush_schema_', MD5(IFNULL(DATABASE(), '')))`
 )
 
-// conn — то, на чём исполняется миграция: соединение под блокировкой MySQL
-// или транзакция PostgreSQL.
 type conn interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// migrate приводит схему компонента к последней версии. log — журнал записи о
-// копии файла SQLite перед миграцией (ADR-0072); у сетевых СУБД копию снимает
-// администратор, и log не нужен.
 func migrate(
 	ctx context.Context,
 	db *DB,
@@ -62,12 +40,7 @@ func migrate(
 	log *slog.Logger,
 ) error {
 	if db.d.name == DriverSQLite {
-		// Транзакционный DDL, блокировка файла и копия перед миграцией — у
-		// драйвера sqlite, второго описания здесь не заводится. Предел миграции
-		// на файл не распространяется, как и у хранилища и арендаторов на файле
-		// (ADR-0072): копия большой базы может идти дольше migrateTimeout и
-		// отказывала бы на каждом старте, а ожидание блокировки файла
-		// ограничивает busy_timeout соединения.
+		// Копия SQLite может длиться дольше сетевого migrateTimeout (ADR-0072).
 		return sqlite.Migrate(ctx, db.DB, component, steps, log)
 	}
 
@@ -102,9 +75,7 @@ func migrate(
 						component, i+1, db.d.name, err))
 				}
 			}
-			// Версия — сразу за шагом, а не в конце: DDL MySQL фиксируется
-			// сам, и миграция, оборванная на следующем шаге, иначе повторила
-			// бы и этот. У PostgreSQL запись идёт в той же транзакции.
+			// DDL MySQL фиксируется сам: версия записывается после каждого шага.
 			if err := writeVersion(ctx, c, db.d, component, i+1); err != nil {
 				return err
 			}
@@ -113,17 +84,11 @@ func migrate(
 	})
 }
 
-// checkVersion сверяет версию схемы компонента с программой, ничего не
-// меняя: подключение на чтение (inspect, ADR-0041) схему не заводит и не
-// мигрирует — это работа serve.
 func checkVersion(ctx context.Context, db *DB, component string, steps [][]string) error {
 	if db.d.name == DriverSQLite {
 		return sqlite.CheckVersion(ctx, db.DB, component, steps)
 	}
-	// Сверка — сетевая операция порта, и срок у неё тот же, op_timeout: inspect
-	// открывает базу с context.Background, и без срока ответ, зависший после
-	// удачного Ping, держал бы сверку вечно (у MySQL сокет ограничивает
-	// драйвер, у PostgreSQL — нет).
+	// Без срока зависшее соединение PostgreSQL может держать inspect вечно.
 	ctx, cancel := db.op(ctx)
 	defer cancel()
 	want := len(steps)
@@ -141,8 +106,7 @@ func checkVersion(ctx context.Context, db *DB, component string, steps [][]strin
 	return nil
 }
 
-// writeVersion записывает версию компонента одним выражением: две команды
-// подряд у MySQL — два автокоммита, и обрыв между ними терял бы запись.
+// Два автокоммита MySQL потеряли бы версию при обрыве между ними.
 func writeVersion(ctx context.Context, c conn, d *dialect, component string, version int) error {
 	stmt := `INSERT INTO schema_version (component, version) VALUES (?, ?)
 		ON CONFLICT (component) DO UPDATE SET version = EXCLUDED.version`
@@ -157,7 +121,6 @@ func writeVersion(ctx context.Context, c conn, d *dialect, component string, ver
 	return nil
 }
 
-// readVersion читает версию схемы компонента: нет строки — sql.ErrNoRows.
 func readVersion(ctx context.Context, c interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }, d *dialect, component string) (int, error) {
@@ -166,11 +129,7 @@ func readVersion(ctx context.Context, c interface {
 	return v, err
 }
 
-// mysqlExclusive исполняет миграцию под блокировкой GET_LOCK. Блокировка
-// принадлежит сессии, поэтому вся миграция идёт на одном соединении, а
-// отпускается она и явно, и закрытием сессии. DDL у MySQL не транзакционный:
-// шаг, оборванный посередине, повторяется целиком — выражения первого шага
-// идемпотентны (IF NOT EXISTS).
+// GET_LOCK принадлежит сессии; DDL MySQL при обрыве повторяется целиком.
 func mysqlExclusive(ctx context.Context, db *sql.DB, f func(conn) error) error {
 	c, err := db.Conn(ctx)
 	if err != nil {
@@ -199,12 +158,7 @@ func mysqlExclusive(ctx context.Context, db *sql.DB, f func(conn) error) error {
 	return f(c)
 }
 
-// postgresExclusive исполняет миграцию одной транзакцией под
-// pg_advisory_xact_lock: DDL у PostgreSQL транзакционный, и блокировка
-// отпускается вместе с фиксацией. Ключ блокировки несёт схему, в которой
-// заводятся таблицы: установки в разных схемах одной базы друг друга не ждут.
-// Сроки ожидания блокировок, которые драйвер ставит соединению по умолчанию,
-// на миграцию не распространяются: её ограничивает migrateTimeout.
+// Ключ включает схему: независимые установки не ждут друг друга.
 func postgresExclusive(ctx context.Context, db *sql.DB, f func(conn) error) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -230,8 +184,6 @@ func postgresExclusive(ctx context.Context, db *sql.DB, f func(conn) error) erro
 	return nil
 }
 
-// ddlFailure дополняет отказ DDL подсказкой, когда причина — права: пустая
-// схема и пользователь с одними правами DML — частая ошибка первого старта.
 func ddlFailure(d *dialect, err error) error {
 	if !d.denied(err) {
 		return err

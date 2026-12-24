@@ -9,39 +9,25 @@ import (
 	"strings"
 )
 
-// Адрес драйвера redis: один узел (redis://, rediss://, unix://), мастер за
-// Sentinel (redis+sentinel://, rediss+sentinel://, ADR-0081) или Redis
-// Cluster (redis+cluster://, rediss+cluster://, ADR-0082,
-// dsn_redis_cluster.go). Разбор адреса — один на валидатор (checkRedisDSNs) и
-// сам драйвер (ParseRedisAddress, dsn_redis_parse.go): почему он здесь — в
-// шапке dsn.go. Иначе config, reload и проверка апгрейда (ADR-0074)
-// пропускали бы адрес, который отвергнет старт.
-
-// schemeSentinel и schemeSentinelTLS — схемы адреса Sentinel без TLS и с ним.
 const (
 	schemeSentinel    = "redis+sentinel"
 	schemeSentinelTLS = "rediss+sentinel"
 )
 
-// RedisSentinel отвечает, задаёт ли адрес мастер за Sentinel: схемы
-// redis+sentinel:// и rediss+sentinel:// в любом регистре.
 func RedisSentinel(dsn string) bool {
 	s := DSNScheme(dsn)
 	return s == schemeSentinel || s == schemeSentinelTLS
 }
 
-// redisSchemes — схемы адреса драйвера redis.
 var redisSchemes = map[string]bool{
 	"redis": true, "rediss": true, "unix": true, schemeSentinel: true, schemeSentinelTLS: true,
 	schemeCluster: true, schemeClusterTLS: true,
 }
 
-// redisSchemeList — схемы драйвера redis для текста отказа.
 const redisSchemeList = "у драйвера redis redis://, rediss://, unix://, redis+sentinel://, rediss+sentinel://, " +
 	"redis+cluster:// или rediss+cluster://"
 
-// commonParams — параметры адреса, которые go-redis v9.23.0 принимает и у
-// одного узла (setupConnParams), и у Sentinel (setupFailoverConnParams).
+// Параметры go-redis v9.23.0: setupConnParams и setupFailoverConnParams.
 var commonParams = []string{
 	"client_name", "conn_max_idle_time", "conn_max_lifetime", "conn_max_lifetime_jitter", "db", "dial_timeout",
 	"max_active_conns", "max_concurrent_dials", "max_idle_conns", "max_retries", "max_retry_backoff",
@@ -50,12 +36,7 @@ var commonParams = []string{
 	"skip_verify", "write_timeout",
 }
 
-// nodeParams и sentinelParams — параметры адреса одного узла и Sentinel:
-// общие и свои у каждого. У Sentinel свои — от go-redis и учётные данные
-// самих Sentinel (sentinel_username, sentinel_password), которые драйвер
-// снимает с адреса до go-redis. Параметр вне списка — отказ, и его имя не
-// печатается: им мог стать хвост пароля после неэкранированного «&». Список
-// закрыт, поэтому и RedactDSN скрывает такой параметр целиком.
+// Неизвестный параметр может быть хвостом пароля после неэкранированного &.
 var (
 	nodeParams     = paramSet(commonParams, "idle_timeout", "max_conn_age")
 	sentinelParams = paramSet(commonParams, "addr", "context_timeout_enabled", "dialer_retries",
@@ -71,7 +52,6 @@ func paramSet(common []string, own ...string) map[string]bool {
 	return set
 }
 
-// redisParamKnown отвечает, принимает ли адрес со схемой scheme параметр key.
 func redisParamKnown(scheme, key string) bool {
 	switch scheme {
 	case schemeSentinel, schemeSentinelTLS:
@@ -82,20 +62,12 @@ func redisParamKnown(scheme, key string) bool {
 	return nodeParams[key]
 }
 
-// replicaParams — параметры go-redis, уводящие команды клиента failover на
-// реплики. Драйверу годится только мастер: история, поток шины и метки
-// присутствия пишутся, а чтение с отстающей реплики потеряло бы записанное.
-// route_by_latency и route_randomly go-redis ещё и не принимает у клиента
-// failover паникой при сборке.
+// Отстающая реплика может потерять только что записанную историю.
+// route_by_latency и route_randomly вызывают панику failover-клиента go-redis.
 var replicaParams = []string{"replica_only", "route_by_latency", "route_randomly", "use_disconnected_replicas"}
 
-// queryHint — как записать в значении параметра символы, на которых query
-// режется или не разбирается.
 const queryHint = "символы «% & + ; = #» в значении параметра записываются как %25 %26 %2B %3B %3D %23"
 
-// redisForm называет, чем форма разобранного адреса u (строка dsn) не годится
-// драйверу, или отвечает пустой строкой. Имена параметров вне списка и
-// значения в текст не попадают (NFR-22).
 func redisForm(dsn string, u *url.URL) string {
 	scheme := DSNScheme(dsn)
 	switch {
@@ -145,18 +117,10 @@ func redisForm(dsn string, u *url.URL) string {
 	return ""
 }
 
-// unknownParam — отказ на параметре вне списка. Имя не печатается: им мог
-// стать хвост пароля после неэкранированного «&».
 const unknownParam = "неизвестный параметр адреса; имя не печатается — им мог стать хвост пароля после «&»; " +
 	queryHint
 
-// repeatedParam называет параметр, повторённый в адресе, кроме addr — узлов
-// бывает несколько. Проверка читает первое значение (url.Values.Get), а
-// go-redis — последнее: master_name=m&master_name= прошёл бы проверку и
-// оставил драйвер без имени мастера, а хвост пароля после неэкранированного
-// «&» (sentinel_password=pw&master_name=…) go-redis взял бы именем мастера и
-// написал бы в журнал. Имя печатается, только если оно из списка
-// параметров: неизвестное бывает хвостом пароля.
+// url.Values.Get читает первое значение, а go-redis — последнее.
 func repeatedParam(scheme string, q url.Values) string {
 	for _, key := range slices.Sorted(maps.Keys(q)) {
 		switch {
@@ -171,7 +135,6 @@ func repeatedParam(scheme string, q url.Values) string {
 	return ""
 }
 
-// sentinelForm — правила, свои у адреса Sentinel.
 func sentinelForm(q url.Values) string {
 	switch {
 	case q.Get("master_name") == "":
@@ -189,8 +152,6 @@ func sentinelForm(q url.Values) string {
 	return ""
 }
 
-// addrFault — правило параметра addr: узел Sentinel или Redis Cluster сверх
-// первого, в виде узел:порт, порт — числом от 1 до 65535.
 func addrFault(q url.Values) string {
 	for _, addr := range q["addr"] {
 		host, port, err := net.SplitHostPort(addr)
@@ -201,17 +162,12 @@ func addrFault(q url.Values) string {
 	return ""
 }
 
-// validPort отвечает, годится ли строка портом узла: число от 1 до 65535.
-// url.Parse проверяет только цифры, и 99999 до go-redis доходил бы.
 func validPort(port string) bool {
 	n, err := strconv.ParseUint(port, 10, 16)
 	return err == nil && n > 0
 }
 
-// redisAddressFault называет, почему драйвер redis не откроет адрес, или
-// отвечает пустой строкой. Пустую строку и строку с неизвестной границей
-// пароля правило пропускает: о них отказывают свои правила — «dsn
-// обязателен» и dsnBoundaryUnknown.
+// Пустой DSN и неизвестную границу пароля отвергают отдельные правила.
 func redisAddressFault(dsn string) string {
 	if dsn == "" || dsnBoundaryUnknown(dsn) {
 		return ""
@@ -222,14 +178,8 @@ func redisAddressFault(dsn string) string {
 	return ""
 }
 
-// sqlStoreDrivers — драйверы СУБД хранилища: у них адрес Redis — опечатка в
-// driver, и pgx или go-sql-driver отвергли бы его только при старте serve.
 var sqlStoreDrivers = map[string]bool{DriverPostgres: true, DriverMySQL: true}
 
-// checkRedisDSNs отказывает на адресе redis, который драйвер не откроет
-// (redisAddressFault), и на адресе Redis у драйвера СУБД хранилища. У
-// драйверов sqlite и sql адрес со схемой отвергает checkFileDSNs, а memory и
-// local строкой подключения не пользуются.
 func (c Config) checkRedisDSNs(add reporter) {
 	for _, p := range []struct {
 		port string

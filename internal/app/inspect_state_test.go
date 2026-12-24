@@ -30,8 +30,6 @@ const (
 	inspectPub  = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
 )
 
-// storeConfig — конфигурация с файловым хранилищем: состояние обязано пережить
-// процесс, который его записал, иначе читать inspect нечего.
 func storeConfig(t *testing.T, dbPath string) config.Config {
 	t.Helper()
 	return inspectConfig(t, fmt.Sprintf(`
@@ -46,9 +44,6 @@ dsn = %q
 `, inspectKey, dbPath))
 }
 
-// seedStore кладёт сообщения в файл SQLite тем же драйвером, которым пишет
-// рантайм: чтение обязано проверяться против настоящей записи, а не против
-// разложенных в файл байт.
 func seedStore(t *testing.T, dbPath, tenantID string, rcpt []channel.Ref, bodies ...string) []protocol.MessageID {
 	t.Helper()
 	st, err := sqlite.NewStore(t.Context(), dbPath, sqlite.Options{
@@ -71,8 +66,6 @@ func seedStore(t *testing.T, dbPath, tenantID string, rcpt []channel.Ref, bodies
 	return ids
 }
 
-// serverCreated заводит пустую базу хранилища тем же драйвером, что и
-// рантайм: inspect базу не создаёт, а только читает (ADR-0041).
 func serverCreated(t *testing.T, dbPath string) string {
 	t.Helper()
 	seedStore(t, dbPath, "default", nil)
@@ -86,16 +79,12 @@ func privateRef(t *testing.T, hexID string) []channel.Ref {
 	return []channel.Ref{{Private: id}}
 }
 
-// signPair подписывает пару private:public ключом арендатора: пара без
-// подписи не разбирается, как у запроса (FR-06).
 func signPair(priv, pub string) string {
 	mac := hmac.New(sha1.New, []byte(inspectKey))
 	mac.Write([]byte(priv + ":" + pub))
 	return priv + ":" + pub + "." + hex.EncodeToString(mac.Sum(nil))
 }
 
-// Сводка канала отвечает на первый вопрос эксплуатанта: есть ли на канале
-// подписчики и докуда доехала его история.
 func TestInspectShowsChannelPresenceAndLastMessageID(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "push.db")
 	ids := seedStore(t, dbPath, "default", privateRef(t, inspectPriv), `{"module_id":"pull"}`)
@@ -113,8 +102,6 @@ func TestInspectShowsChannelPresenceAndLastMessageID(t *testing.T) {
 		"без меток присутствия канал обязан показываться офлайн: %q", out.String())
 }
 
-// Пустой канал называется в выводе прямо («последний mid: нет»), чтобы
-// «сообщения не было» отличалось от «канал не спрашивали».
 func TestInspectShowsEmptyChannelExplicitly(t *testing.T) {
 	dbPath := serverCreated(t, filepath.Join(t.TempDir(), "push.db"))
 	var out bytes.Buffer
@@ -128,8 +115,6 @@ func TestInspectShowsEmptyChannelExplicitly(t *testing.T) {
 		"пустая история обязана называться прямо: %q", out.String())
 }
 
-// FR-50: история сообщений — тела и идентификаторы того, что действительно
-// лежит в хранилище.
 func TestInspectShowsStoredMessages(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "push.db")
 	ids := seedStore(t, dbPath, "default", privateRef(t, inspectPriv),
@@ -147,8 +132,6 @@ func TestInspectShowsStoredMessages(t *testing.T) {
 	assert.Containsf(t, out.String(), `command\":\"вторая`, "тело второго сообщения: %q", out.String())
 }
 
-// Курсор работает как у клиента: докачка начинается строго после названного
-// mid, само сообщение курсора не повторяется (FR-14).
 func TestInspectHistoryStartsStrictlyAfterCursor(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "push.db")
 	ids := seedStore(t, dbPath, "default", privateRef(t, inspectPriv), "первое", "второе")
@@ -167,13 +150,10 @@ func TestInspectHistoryStartsStrictlyAfterCursor(t *testing.T) {
 		"сообщение после курсора обязано попасть в выдачу: %q",
 		out.String(),
 	)
-	// Сам курсор в заголовке раздела назван, поэтому проверяется список
-	// сообщений, а не весь вывод.
+	// Курсор есть в заголовке, поэтому проверяется только строка сообщения.
 	assert.NotContainsf(t, out.String(), "  mid: "+ids[0].String(), "сообщение курсора не повторяется: %q", out.String())
 }
 
-// Курсор, не разбираемый как mid, — отказ с названием значения: молча взятый
-// нулевой курсор отдал бы историю с начала.
 func TestInspectRejectsMalformedCursor(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "push.db")
 	var out bytes.Buffer
@@ -186,8 +166,6 @@ func TestInspectRejectsMalformedCursor(t *testing.T) {
 	assert.Containsf(t, err.Error(), "не-mid", "отказ обязан называть виновное значение: %v", err)
 }
 
-// CHANNEL_ID разбирается грамматикой клиента: верхний регистр отвергается, как
-// в запросе (FR-02).
 func TestInspectRejectsMalformedChannelID(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "push.db")
 	var out bytes.Buffer
@@ -200,9 +178,6 @@ func TestInspectRejectsMalformedChannelID(t *testing.T) {
 	assert.Containsf(t, err.Error(), "CHANNEL_ID", "отказ обязан называть параметр: %v", err)
 }
 
-// FR-50: inspect читает состояние и не занимает адреса из [[listener]] и
-// observability.address: диагностику можно запустить на машине с работающим
-// процессом.
 func TestInspectOpensNoListeners(t *testing.T) {
 	dbPath := serverCreated(t, filepath.Join(t.TempDir(), "push.db"))
 	cfg := inspectConfig(t, fmt.Sprintf(`
@@ -227,8 +202,6 @@ address = %q
 	require.NoErrorf(t, err, "занятые адреса слушателей не должны мешать чтению состояния, вывод: %q", out.String())
 }
 
-// holdAddress занимает адрес до конца теста и возвращает его: слушатель
-// inspect на этом адресе получил бы отказ.
 func holdAddress(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -237,8 +210,6 @@ func holdAddress(t *testing.T) string {
 	return ln.Addr().String()
 }
 
-// presenceConfig — присутствие без сети: драйвер sql на файле SQLite, поэтому
-// метку видит и процесс теста, и inspect.
 func presenceConfig(t *testing.T, dbPath, presencePath string) config.Config {
 	t.Helper()
 	return inspectConfig(t, fmt.Sprintf(`
@@ -271,8 +242,6 @@ func openPresence(t *testing.T, presencePath string) *sqldb.Presence {
 	return pr
 }
 
-// Обе части канала — два ключа одной метки (ADR-0009), и разбор -presence
-// называет каждую: расхождение между ними — то, ради чего его запускают.
 func TestInspectShowsPresenceOfEachChannelPart(t *testing.T) {
 	dir := t.TempDir()
 	dbPath, presencePath := serverCreated(t, filepath.Join(dir, "push.db")), filepath.Join(dir, "presence.db")
@@ -295,8 +264,6 @@ func TestInspectShowsPresenceOfEachChannelPart(t *testing.T) {
 		"метка публичной части: %q", out.String())
 }
 
-// Сводка канала спрашивает присутствие: канал с меткой показывается онлайн,
-// и «офлайн» означает отсутствие метки.
 func TestInspectSummaryShowsOnlineChannel(t *testing.T) {
 	dir := t.TempDir()
 	dbPath, presencePath := serverCreated(t, filepath.Join(dir, "push.db")), filepath.Join(dir, "presence.db")
@@ -313,8 +280,6 @@ func TestInspectSummaryShowsOnlineChannel(t *testing.T) {
 		"канал с меткой обязан показываться онлайн: %q", out.String())
 }
 
-// Порядок процессов задаётся uid, а не драйвером: у реестра в памяти он идёт
-// от обхода карты, и два запуска подряд иначе не сравнить между собой.
 func TestInspectSortsProcessesByUID(t *testing.T) {
 	dir := t.TempDir()
 	dbPath, presencePath := serverCreated(t, filepath.Join(dir, "push.db")), filepath.Join(dir, "presence.db")
@@ -337,8 +302,6 @@ func TestInspectSortsProcessesByUID(t *testing.T) {
 	assert.Lessf(t, first, second, "процессы обязаны идти по порядку uid: %q", out.String())
 }
 
-// FR-50: список живых процессов — реестр процессов, прочитанный с локальной
-// машины, без похода через nginx.
 func TestInspectShowsLiveProcesses(t *testing.T) {
 	dir := t.TempDir()
 	dbPath, presencePath := serverCreated(t, filepath.Join(dir, "push.db")), filepath.Join(dir, "presence.db")
@@ -358,13 +321,10 @@ func TestInspectShowsLiveProcesses(t *testing.T) {
 	assert.Containsf(t, out.String(), "websockets: 2", "счётчики процесса: %q", out.String())
 }
 
-// FR-50: inspect не изменяет данные и не публикует собственную запись в
-// реестр процессов, иначе диагностика добавляла бы живой процесс, которого
-// нет.
 func TestInspectDoesNotRegisterItselfAmongProcesses(t *testing.T) {
 	dir := t.TempDir()
 	dbPath, presencePath := serverCreated(t, filepath.Join(dir, "push.db")), filepath.Join(dir, "presence.db")
-	openPresence(t, presencePath) // реестр процессов заводится пустым
+	openPresence(t, presencePath)
 	var out bytes.Buffer
 
 	err := Inspect(t.Context(), presenceConfig(t, dbPath, presencePath), InspectOptions{

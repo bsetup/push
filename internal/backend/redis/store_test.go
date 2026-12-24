@@ -18,10 +18,7 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Драйвер проходит общий контрактный набор порта Store (NFR-10) на живом
-// сервере Redis. Каждый вызов фабрики получает своё пространство ключей:
-// проверка FR-32 пересоздаёт хранилище с нуля, а сервер Redis у всего прогона
-// один.
+// Каждой фабрике нужен новый префикс: FR-32 пересоздаёт хранилище.
 func TestStoreSatisfiesPortContract(t *testing.T) {
 	var seq atomic.Int64
 
@@ -41,10 +38,7 @@ func TestStoreSatisfiesPortContract(t *testing.T) {
 	})
 }
 
-// Сборщик подрезает голову индекса активного канала, не дожидаясь, пока канал
-// замолчит (ADR-0008). Через порт это не видно, докачка и так пропускает
-// протухшее, поэтому ссылки считаются прямо в ZSET: без подрезки индекс
-// канала с долгой перепиской рос бы без предела.
+// Докачка фильтрует протухшее, поэтому подрезку проверяют прямо в ZSET.
 func TestCollectGarbageTrimsIndexOfActiveChannel(t *testing.T) {
 	clock := &fixedClock{at: time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)}
 	prefix := testPrefix(t)
@@ -82,8 +76,6 @@ func TestCollectGarbageTrimsIndexOfActiveChannel(t *testing.T) {
 		"ссылка старше message_ttl обязана уйти из индекса живого канала, иначе индекс растёт без предела (ADR-0008)")
 }
 
-// appendMessage повторяет то, что делает публикация одного сообщения:
-// фиксирует партию из одного черновика и возвращает выданный mid.
 func appendMessage(
 	t *testing.T, st *Store, tenant, body string, expiry uint32, rcpt ...channel.Ref,
 ) protocol.MessageID {
@@ -97,11 +89,7 @@ func appendMessage(
 	return ids[0]
 }
 
-// Секунду mid выдают часы сервера Redis, а не вызывающего процесса
-// (ADR-0002): расхождение часов между процессами кластера порядок mid не
-// нарушает, потому что секунду и счётчик выдаёт одна атомарная операция.
-// Контрактный набор подменяет часы полем Options.Now, и боевой путь с пустым
-// полем без этого теста не исполнялся бы.
+// Контрактный набор подменяет часы через Options.Now.
 func TestCommitTakesSecondFromRedisClock(t *testing.T) {
 	prefix := testPrefix(t)
 	st, err := NewStore(t.Context(), StoreOptions{DSN: requireDSN(t), KeyPrefix: prefix})

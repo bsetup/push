@@ -1,6 +1,3 @@
-// Package protocol описывает проводной контракт push-сервера: идентификатор
-// сообщения, легаси-текстовый кодек, кадр protobuf и таблицу прикладных кодов
-// ошибок (site/content/docs/compatibility/README.md).
 package protocol
 
 import (
@@ -10,39 +7,22 @@ import (
 	"time"
 )
 
-// Разряды идентификатора сообщения. Формат — как у оригинала: 26 десятичных
-// цифр, они же 13 сырых байт при чтении как hex. Состав старших и младших
-// цифр у нас свой (ADR-0002).
 const (
-	// midBytes — длина mid на проводе, в OutgoingMessage.id.
 	midBytes = 13
-	// midDigits — длина mid в URL, заголовке Last-Message-Id и легаси-формате.
+
 	midDigits = 2 * midBytes
-	// createdDigits — старшие цифры: unix-время создания в секундах.
+
 	createdDigits = 10
-	// counterDigits — младшие цифры: монотонный счётчик арендатора. В
-	// легаси-формате это же число уходит полем id (FR-26).
+
 	counterDigits = midDigits - createdDigits
 
-	// maxCreated и maxCounter — наибольшие значения частей, которые помещаются
-	// в 10 и 16 десятичных разрядов.
 	maxCreated = 9999999999
 	maxCounter = 9999999999999999
 )
 
-// MessageID — идентификатор сообщения (mid) в том виде, в каком он уходит на
-// провод. Печатается 26 десятичными цифрами, и лексикографический порядок
-// печати совпадает с хронологическим (FR-27): обе части фиксированной
-// ширины, с ведущими нулями.
 type MessageID [midBytes]byte
 
-// ParseMessageID разбирает внешнюю запись mid по регулярке оригинала
-// ^[0-9]{26}$ (site/content/docs/compatibility/requests.md §2.1). Буквы hex-алфавита
-// декодировались бы, но выходят за грамматику и отвергаются.
-//
-// Строку чужой длины отказ не цитирует, а называет её длину: курсор приходит
-// из query, и цитата росла бы с запросом до server.max_header_bytes на
-// отказ, который вызывающий отбрасывает.
+// Ошибка длины не цитирует курсор: его размер ограничен только заголовком запроса.
 func ParseMessageID(s string) (MessageID, error) {
 	if len(s) != midDigits {
 		return MessageID{}, fmt.Errorf(
@@ -61,9 +41,6 @@ func ParseMessageID(s string) (MessageID, error) {
 	return id, nil
 }
 
-// MessageIDFromBytes принимает mid в проводном виде, из OutgoingMessage.id.
-// Полубайт со значением больше 9 дал бы букву hex и нарушил бы грамматику
-// ^[0-9]{26}$ на обратном пути в URL докачки.
 func MessageIDFromBytes(b []byte) (MessageID, error) {
 	if len(b) != midBytes {
 		return MessageID{}, fmt.Errorf("идентификатор сообщения — это %d байт, получено %d", midBytes, len(b))
@@ -78,9 +55,6 @@ func MessageIDFromBytes(b []byte) (MessageID, error) {
 	return id, nil
 }
 
-// NewMessageID собирает mid из времени создания и счётчика арендатора
-// (ADR-0002). Обе части выдаёт хранилище одной атомарной операцией — партией в
-// Store.Commit (ADR-0040, IssueRange); здесь только кодирование.
 func NewMessageID(created time.Time, counter uint64) (MessageID, error) {
 	sec := created.Unix()
 	if sec < 0 || sec > maxCreated {
@@ -93,19 +67,14 @@ func NewMessageID(created time.Time, counter uint64) (MessageID, error) {
 	return ParseMessageID(fmt.Sprintf("%0*d%0*d", createdDigits, sec, counterDigits, counter))
 }
 
-// String возвращает внешнюю запись mid — 26 десятичных цифр.
 func (m MessageID) String() string { return hex.EncodeToString(m[:]) }
 
-// Bytes возвращает копию проводного представления для OutgoingMessage.id.
 func (m MessageID) Bytes() []byte {
 	b := make([]byte, midBytes)
 	copy(b, m[:])
 	return b
 }
 
-// Created — время создания сообщения, зашитое в старшие цифры (ADR-0002); на
-// нём держится сборка мусора по диапазону mid (ADR-0008). Значение не больше
-// maxCreated и помещается в знаковый счётчик секунд.
 func (m MessageID) Created() time.Time {
 	var sec int64
 	for i := range createdDigits {
@@ -114,8 +83,6 @@ func (m MessageID) Created() time.Time {
 	return time.Unix(sec, 0).UTC()
 }
 
-// Counter — числовое значение младших 16 цифр: монотонный счётчик арендатора.
-// Это же число уходит полем id легаси-формата (FR-26).
 func (m MessageID) Counter() uint64 {
 	var v uint64
 	for i := createdDigits; i < midDigits; i++ {
@@ -124,20 +91,10 @@ func (m MessageID) Counter() uint64 {
 	return v
 }
 
-// IsZero отличает нулевой идентификатор от содержательного: zero value типа —
-// это mid из 26 нулей.
 func (m MessageID) IsZero() bool { return m == MessageID{} }
 
-// Compare сравнивает идентификаторы в том же порядке, в каком их сравнивает
-// хранилище: побайтово, что при фиксированной ширине частей совпадает и с
-// хронологическим порядком, и с порядком 26 цифр как строки (FR-27). На этом
-// порядке держатся выборка «строго после курсора» и диапазонный запрос
-// сборщика мусора (ADR-0008), поэтому сравнение живёт рядом с типом, а не
-// повторяется в каждом драйвере.
 func (m MessageID) Compare(other MessageID) int { return bytes.Compare(m[:], other[:]) }
 
-// nibble отдаёт i-ю десятичную цифру mid прямо из полубайта, без промежуточной
-// строки. Значение цифры не больше 9 у любого mid, прошедшего конструкторы.
 func (m MessageID) nibble(i int) byte {
 	if i%2 == 0 {
 		return m[i/2] >> 4

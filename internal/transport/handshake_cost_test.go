@@ -14,9 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// largeSubprotocols — Sec-WebSocket-Protocol не короче size байт из
-// различных коротких токенов: повтор ws отвергает, различные проходят
-// грамматику, а короткие дают больше всего записей в карте повторов на байт.
+// Различные короткие токены дают больше записей карты повторов на байт.
 func largeSubprotocols(size int) string {
 	var b strings.Builder
 	b.Grow(size + 16)
@@ -29,13 +27,6 @@ func largeSubprotocols(size int) string {
 	return b.String()
 }
 
-// Сторож рукопожатия разбирает Sec-WebSocket-Protocol в карту повторов, по
-// памяти кратную числу токенов, до проверки подписи, а длину заголовка держит
-// только server.max_header_bytes. Разбор один на апгрейд: обработчик берёт
-// подпротокол у сторожа, а библиотеке достаётся заголовок из одного токена,
-// иначе заголовок разбирали бы трижды (сторож, обработчик и библиотека).
-// Цена разбора — выделения одного вызова firstSubprotocol на том же
-// заголовке; апгрейд стоит меньше полутора таких.
 func TestWebSocketParsesSubprotocolsOnce(t *testing.T) {
 	h := newWSHarness(t)
 	protocols := largeSubprotocols(queryCostSize)

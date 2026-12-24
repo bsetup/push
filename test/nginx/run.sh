@@ -1,41 +1,8 @@
 #!/usr/bin/env bash
-# run.sh — bsetup-pushd за nginx (ADR-0033).
-#
-#   test/nginx/run.sh                # make test/nginx
-#
-# Два сценария в одном контейнере с nginx и bsetup-pushd в раскладке пакета:
-# /opt/push/config.toml — conffile build/package/config/config.toml, рядом
-# conf.d/ и tenants.d/default.toml с порталом default, как после postinst.
-#
-#   docs       — конфиг из site/content/docs/deployment/nginx.md перед конфигурацией пакета
-#                как есть: upstream'ы — её пара 8010 и 9010. Блоки ```nginx
-#                извлекаются из документа по первой строке-комментарию, а не
-#                копируются; подменяется одно — адрес listen внутреннего блока
-#                (10.0.0.5 в контейнере не поднять). Проверяется nginx -t и
-#                каждый блок: pull.js и PHP через домен портала, мобильные
-#                8893/8894 и внутренний 8895 доходят до процесса; обходы «..»
-#                nginx нормализует сам (путь в proxy_pass) и публикацией они не
-#                становятся; X-Forwarded-For несёт адрес клиента; тело сверх
-#                max_payload отвергает процесс, а не nginx. Портал default —
-#                basic: PHP публикует на 8895 с логином и паролем (curl -u), без
-#                них и с чужими — отказ процесса 4026 и 4036. Рядом с блоками
-#                документа — свой server на 8896: nginx, который не передаёт
-#                Host, дописывает префикс /default/ в proxy_pass (ADR-0078,
-#                п. 8), и запрос доходит до арендатора префикса.
-#   bitrix-env — конфиг, который ставит роль push-server bitrix-env
-#                (test/nginx/bitrix-env*.conf), перед конфигурацией пакета с
-#                фрагментом configs/conf.d/bitrix-env.toml в conf.d (восемь
-#                портов оригинала); процесс перезапускается с ним
-#                (site/content/docs/deployment/migration.md). Regex-location без пути в proxy_pass
-#                передают сырой request-target, и обходы обязан отвергнуть сам
-#                процесс: 400 с его CORS и пустым телом.
-#
-# Контейнер — ${BSPUSH_NGINX_PREFIX:-bspush-nginx}-edge, без сети (--network
-# none: nginx и процесс говорят через loopback, запросы идут docker exec), и
-# удаляется при любом исходе. Файлы попадают в него docker cp, а не
-# монтированием: временный каталог macOS в виртуальную машину Docker не
-# проброшен. BSPUSH_NGINX_BINARY — готовый бинарь linux вместо сборки; так
-# сценарий прогоняется против бинаря без ADR-0033, и обход «..» проходит.
+# Конфиг извлекается из site/content/docs/deployment/nginx.md; listen внутреннего блока
+# подменяется, поскольку 10.0.0.5 в контейнере недоступен.
+# docker cp вместо монтирования: временный каталог macOS не проброшен в Docker VM.
+# BSPUSH_NGINX_BINARY позволяет проверить бинарь без ADR-0033, пропускающий обход «..».
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -54,9 +21,6 @@ trap cleanup EXIT
 
 fail() { printf "nginx: ОТКАЗ: %b\n" "$*" >&2; [ -n "${logs:-}" ] && docker exec "$c" cat /tmp/push.log >&2 || true; exit 1; }
 
-# block <первая строка> — содержимое блока ```nginx документа, начинающегося
-# с этой строки. Нет блока — отказ: правка документа не должна молча сузить
-# проверку.
 block() {
   awk -v head="$1" '
     /^```nginx$/ { inside = 1; first = 1; buf = ""; next }
@@ -75,8 +39,6 @@ internal=$(block '# внутренний server-блок: только сеть 
 grep -q 'listen 8895;' <<<"$internal" || fail "внутренний блок §5 не слушает :8895 — подменять нечего"
 
 wrap() { printf 'worker_processes 1;\nerror_log /dev/stderr warn;\npid /tmp/nginx.pid;\nevents { worker_connections 256; }\nhttp {\naccess_log off;\n%s\n}\n' "$1"; }
-# Префикс арендатора в proxy_pass (ADR-0078, п. 8): location без Host
-# портала, nginx сам заменяет путь location путём с /default/ впереди.
 prefixed='# nginx без Host портала: префикс арендатора /default/ дописывает proxy_pass
 server {
     listen 8896;
@@ -108,9 +70,6 @@ else
   (cd "$root" && GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -o "$work/bsetup-pushd" ./cmd/bsetup-pushd)
 fi
 
-# Раскладка пакета: ключ портала — в tenants.d/default.toml, как его пишет
-# postinst, и способ защиты публикации basic с секретом (ADR-0075); база — в
-# /tmp, каталога /var/lib/bsetup-pushd в образе nginx нет.
 mkdir -p "$work/push/conf.d" "$work/push/tenants.d"
 cp "$root/build/package/config/config.toml" "$work/push/config.toml"
 printf '[[tenant]]\nid = "default"\nkey = "%s"\npublish_auth = "basic"\npublish_secret = "%s"\n' "$key" "$secret" \
@@ -128,8 +87,6 @@ docker cp "$work/tls.crt" "$c:/etc/nginx/tls/portal.example.com.crt" >/dev/null
 docker cp "$work/tls.key" "$c:/etc/nginx/tls/portal.example.com.key" >/dev/null
 logs=1
 
-# use <docs|bitrix-env> — nginx с конфигом сценария: nginx -t, затем запуск
-# вместо прежнего. im_subscrider.conf у сценариев свой, путь у них один.
 use() {
   local main
   case $1 in
@@ -144,15 +101,7 @@ use() {
   docker exec "$c" nginx -c "$main"
 }
 
-# serve <docs|bitrix-env> — процесс на раскладке сценария: прежний процесс
-# останавливается SIGTERM, у bitrix-env в conf.d кладётся фрагмент. Готовность
-# — /readyz служебного слушателя (127.0.0.1:9090): его адрес открывается после
-# слушателей маршрутов, и 200 значит, что те уже принимают соединения, а
-# хранилище открыто.
 serve() {
-  # Прежний процесс ждут не дольше 10 с: остановка укладывается в
-  # server.shutdown_timeout (5s в этом запуске), а зависший процесс иначе
-  # держал бы прогон вечно.
   docker exec "$c" sh -c 'if [ -f /tmp/push.pid ]; then pid=$(cat /tmp/push.pid); kill "$pid"; i=0
     while kill -0 "$pid" 2>/dev/null; do i=$((i + 1)); [ "$i" -le 100 ] || exit 1; sleep 0.1; done
     rm -f /tmp/push.pid; fi' || fail "[$1] прежний сервер не остановился за 10 с"
@@ -175,8 +124,7 @@ echo "nginx: $(docker exec "$c" nginx -v 2>&1)"
 sign() { printf '%s' "$1" | openssl dgst -sha1 -hmac "$key" | awk '{print $NF}'; }
 ws=(-H 'Upgrade: websocket' -H 'Connection: Upgrade' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Sec-WebSocket-Version: 13')
 
-# call <метод> <url> [аргументы curl] — код, заголовки и тело ответа из
-# контейнера. --path-as-is: иначе curl сам нормализует «..» и обхода не будет.
+# Без --path-as-is curl нормализует «..» до проверки обхода.
 call() {
   local method=$1 url=$2
   shift 2

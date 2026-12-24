@@ -11,11 +11,6 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Недоступный при старте сервис порта старт не останавливает — ни у
-// хранилища, ни у присутствия, ни у шины (ADR-0035): процесс поднимает
-// слушатели, /healthz отвечает 200, а /readyz — 503, пока недоступно
-// хранилище. Правило одно для всех драйверов: иначе одно и то же событие
-// давало бы два разных исхода в зависимости от СУБД.
 func TestUnreachableServicesDoNotStopStartup(t *testing.T) {
 	for name, drivers := range map[string][3]config.Driver{
 		"postgres": {
@@ -36,10 +31,7 @@ func TestUnreachableServicesDoNotStopStartup(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := runConfig(t, "127.0.0.1:0")
-			// Срок операции короче умолчания: старт ждёт первую попытку связи
-			// с хранилищем и первую публикацию записи процесса не дольше
-			// op_timeout, а go-redis до отказа повторяет и подключение, и
-			// команду.
+			// go-redis повторяет подключение и команды, поэтому срок операции укорочен.
 			for i := range drivers {
 				drivers[i].OpTimeout = config.Duration(300 * time.Millisecond)
 			}

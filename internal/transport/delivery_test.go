@@ -25,16 +25,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Доставка без потерь на настоящих транспортах: клиент long-polling и
-// WebSocket по правилам pull.js получает всё, что легло в историю после его
-// курсора (FR-14). Окна «запись отложена» и «разослан позже следующего», в
-// которых сохранённое сообщение пропадало бы, закрывает конвейер арендатора:
-// запись до рассылки и рассылка в порядке mid (ADR-0039). Близнецы этих
-// случаев на уровне ядра — internal/push/delivery_test.go.
-
-// hookStore — memory.Store с задвижками: следующий Commit можно задержать до
-// записи партии в историю и после неё, следующее чтение Since — до выборки и
-// после неё.
 type hookStore struct {
 	push.Store
 	mu         sync.Mutex
@@ -48,13 +38,10 @@ type hookStore struct {
 	readHeld   chan struct{}
 	committed  atomic.Int64
 
-	// lastRefs — каналы последнего вызова LastID.
 	lastRefs []channel.Ref
-	// lastRead закрывается, когда следующий вызов LastID прочитал историю.
 	lastRead chan struct{}
 }
 
-// watchLastID — сигнал, что следующий вызов LastID прочитал историю.
 func (s *hookStore) watchLastID() <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -62,8 +49,7 @@ func (s *hookStore) watchLastID() <-chan struct{} {
 	return s.lastRead
 }
 
-// gateStored задерживает следующую запись после того, как она легла в
-// историю: докачка её видит, а рассылки ещё не было.
+// gateStored задерживает следующую фиксацию после записи, но до рассылки.
 func (s *hookStore) gateStored() (held <-chan struct{}, release func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -72,7 +58,7 @@ func (s *hookStore) gateStored() (held <-chan struct{}, release func()) {
 	return entered, sync.OnceFunc(func() { close(hold) })
 }
 
-// gateSince задерживает следующее чтение истории после выборки.
+// gateSince задерживает следующее чтение после выборки.
 func (s *hookStore) gateSince() (held <-chan struct{}, release func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -81,8 +67,7 @@ func (s *hookStore) gateSince() (held <-chan struct{}, release func()) {
 	return entered, sync.OnceFunc(func() { close(hold) })
 }
 
-// gateRead задерживает следующее чтение истории до выборки: всё, что
-// зафиксируется за время задержки, в неё попадёт.
+// gateRead задерживает следующее чтение до выборки.
 func (s *hookStore) gateRead() (held <-chan struct{}, release func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -144,8 +129,7 @@ func newHookStore(l config.Limits) *hookStore {
 	})}
 }
 
-// gateCommit задерживает следующую фиксацию до того, как партия легла в
-// историю.
+// gateCommit задерживает следующую фиксацию до записи.
 func (s *hookStore) gateCommit() (held <-chan struct{}, release func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -176,17 +160,13 @@ func (s *hookStore) Commit(ctx context.Context, tenant string, drafts []push.Dra
 	return ids, err
 }
 
-// waitCommitted дожидается фиксации, начатой после отметки before.
 func (s *hookStore) waitCommitted(t *testing.T, before int64) {
 	t.Helper()
 	require.Eventuallyf(t, func() bool { return s.committed.Load() > before }, 2*time.Second, time.Millisecond,
 		"фиксация партии обязана состояться")
 }
 
-// publishAsync публикует в своей горутине: издатель может стоять на задвижке
-// хранилища, и тест не должен стоять вместе с ним. Запрос собирается, а исход
-// проверяется в горутине теста: require из чужой горутины тест не
-// останавливает (FailNow обязан звать тот, кто его запустил).
+// publishAsync возвращает ошибку для проверки в горутине теста: require здесь нельзя.
 func (h *harness) publishAsync(t *testing.T, hexChannel, body string) <-chan error {
 	t.Helper()
 	req := h.publishRequest(t, hexChannel, body)
@@ -198,10 +178,7 @@ func (h *harness) publishAsync(t *testing.T, hexChannel, body string) <-chan err
 	return done
 }
 
-// giveRegistration ждёт, пока подписка с курсором встанет в реестр, но
-// ограниченное время. Подписка, не ждущая партии, встаёт сразу; подписка,
-// ждущая партию, которую тест держит на задвижке, не встанет, пока партию не
-// отпустят (ADR-0040), и ожидание кончается по сроку.
+// Подписка ждёт удерживаемую партию; ожидание регистрации ограничено (ADR-0040).
 func giveRegistration(registered func() bool) {
 	for deadline := time.Now().Add(200 * time.Millisecond); time.Now().Before(deadline); {
 		if registered() {
@@ -223,10 +200,6 @@ func hookHarness(t *testing.T) (*harness, *hookStore) {
 	return h, st
 }
 
-// Окно «запись отложена»: клиент long-polling переподключается, пока запись B
-// ещё не легла в историю. Если рассылка B его не застаёт и докачка тоже,
-// следующее живое C сдвигает курсор за B, и B теряется. Клиент получает всё,
-// что лежит в истории после его курсора.
 func TestLongPollGetsMessageWhoseWriteIsPending(t *testing.T) {
 	h, st := hookHarness(t)
 	seed := h.publish(t, chanPrivate, `"seed"`, 3600)
@@ -267,12 +240,7 @@ func TestLongPollGetsMessageWhoseWriteIsPending(t *testing.T) {
 	assert.Equalf(t, stored, received, "клиент обязан получить всё, что лежит в истории после его курсора")
 }
 
-// Окно «разослан позже следующего»: два издателя, A получил mid₁ раньше B
-// (mid₂), но рассылается позже. Если B обгоняет A, long-polling отвечает
-// одним B, курсор становится mid₂, A пролетает мимо реестра, и докачка с mid₂
-// его не вернёт. Клиент получает и A, и B. Задвижка A снимается по таймеру:
-// при упорядоченной доставке (ADR-0039) B не может обогнать A, и тест не ждёт
-// вечно.
+// Таймер отпускает A: при упорядоченной доставке B не обгонит его (ADR-0039).
 func TestLongPollGetsMessageWithSmallerMidBroadcastLater(t *testing.T) {
 	h, st := hookHarness(t)
 	seed := h.publish(t, chanPrivate, `"seed"`, 3600)
@@ -302,9 +270,6 @@ func TestLongPollGetsMessageWithSmallerMidBroadcastLater(t *testing.T) {
 	assert.ElementsMatchf(t, stored, received, "клиент обязан получить и A, и B")
 }
 
-// Окно «запись отложена» для WebSocket: подключение с курсором, пока запись B
-// отложена. Подписчик читает до живого C, и всё, что лежит в истории после
-// курсора, к этому моменту приходит докачкой или живьём.
 func TestWebSocketGetsMessageWhoseWriteIsPending(t *testing.T) {
 	var st *hookStore
 	h := newWSHarness(t, func(o *tuning) {
@@ -340,14 +305,7 @@ func TestWebSocketGetsMessageWhoseWriteIsPending(t *testing.T) {
 	assert.Equalf(t, stored, received, "WebSocket-клиент обязан получить B — докачкой или живьём")
 }
 
-// Сквозная проверка без задвижек на хранилищах memory и sqlite: конкурентные
-// издатели POST /pub/ (как PHP-воркеры) и клиент long-polling по правилу
-// pull.js, у которого курсор равен mid последнего события ответа. Проверка
-// стохастическая: оба окна ловятся не в каждом раунде, поэтому раундов десять.
-//
-// Таймаут опроса PollTimeout — 50 мс: он нужен только хвосту раунда, двум
-// пустым опросам после издателей, а пока издатели работают, опрос завершают
-// живые сообщения. Больший таймаут только удлиняет ожидание пустых опросов.
+// Проверка стохастическая: окно гонки возникает не в каждом раунде.
 func TestLongPollLosesNothingUnderConcurrentPublishers(t *testing.T) {
 	for _, storeName := range []string{"memory", "sqlite"} {
 		t.Run(storeName, func(t *testing.T) {
@@ -375,9 +333,6 @@ func TestLongPollLosesNothingUnderConcurrentPublishers(t *testing.T) {
 	}
 }
 
-// longPollRound — один раунд: опорное сообщение даёт курсор, издатели
-// публикуют, клиент опрашивает, пока издатели не закончат и два опроса подряд
-// не вернутся пустыми. Возвращает тела, которые до клиента не дошли.
 func longPollRound(t *testing.T, h *harness, hexCh string, publishers, perPublisher int) []string {
 	t.Helper()
 	cursor := h.publish(t, hexCh, `"seed"`, 3600).String()
@@ -391,8 +346,7 @@ func longPollRound(t *testing.T, h *harness, hexCh string, publishers, perPublis
 		for {
 			resp := h.do(get(t, subscribeTarget(t, hexCh, "mid="+cursor)))
 			if resp.StatusCode == http.StatusOK {
-				// Тело — без хелпера body: его require вне горутины теста
-				// не останавливает тест.
+				// body вызывает require, который нельзя использовать из горутины опроса.
 				raw, err := io.ReadAll(resp.Body)
 				_ = resp.Body.Close()
 				if err != nil {
@@ -434,8 +388,7 @@ func longPollRound(t *testing.T, h *harness, hexCh string, publishers, perPublis
 				req := post(t, publishTarget(hexCh), fmt.Sprintf(`"p%d-%d"`, p, i))
 				req.Header.Set("Message-Expiry", "3600")
 				_ = h.do(req).Body.Close()
-				// Разный темп издателей — как у воркеров PHP разной загрузки:
-				// без него публикации шли бы пачками, и окна совпадали бы реже.
+				// Разный темп издателей повышает вероятность попадания в окна гонки.
 				time.Sleep(time.Duration((p*7+i*3)%5) * time.Millisecond)
 			}
 		}()

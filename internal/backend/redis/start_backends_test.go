@@ -19,9 +19,6 @@ import (
 	"bsetup-push/internal/backend/storestress"
 )
 
-// Недоступный при старте сервер Redis старт хранилища не останавливает: оно
-// собирается, отказывает на операциях и проверке готовности, а политику
-// вытеснения проверяет при первой удачной связи (ADR-0035).
 func TestUnreachableRedisAtStartupIsCheckedOnFirstContact(t *testing.T) {
 	px := newProxy(t, requireDSN(t))
 	px.Break()
@@ -45,9 +42,6 @@ func TestUnreachableRedisAtStartupIsCheckedOnFirstContact(t *testing.T) {
 	assert.NoErrorf(t, err, "выдача mid после восстановления связи обязана проходить")
 }
 
-// Политика allkeys-* даёт отказ при старте, если сервер Redis доступен, и отказ
-// порта до перезапуска, если она обнаружилась при первой связи после старта
-// (ADR-0035). Нужен отдельный сервер с этой политикой (TEST_REDIS_LRU_DSN).
 func TestEvictingPolicyIsRefusedAtStartupAndOnFirstContact(t *testing.T) {
 	dsn := os.Getenv("TEST_REDIS_LRU_DSN")
 	if dsn == "" {
@@ -81,10 +75,6 @@ func TestEvictingPolicyIsRefusedAtStartupAndOnFirstContact(t *testing.T) {
 		"отказ политики запоминается до перезапуска, а не выясняется у Redis заново")
 }
 
-// Политика вытеснения, которую нельзя прочитать (CONFIG запрещён списком
-// доступа, как у облачных Redis), работе не мешает: хранилище пишет
-// предупреждение в лог, шина — запись info: вытеснение её потока и так
-// оставит свою запись warn (ADR-0080, решение (г)).
 func TestUnreadablePolicyIsWarnedAbout(t *testing.T) {
 	dsn := requireDSN(t)
 	raw := rawClient(t)

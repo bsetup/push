@@ -10,15 +10,11 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Секреты публикации basic-арендаторов: знаки из [A-Za-z0-9._~-], не короче
-// config.minPublishSecretBytes, у каждого свой (ADR-0075, п. 4).
 var (
 	secretA   = strings.Repeat("a", 40)
 	secretOff = strings.Repeat("o", 40)
 )
 
-// basicUnion — обычный режим с basic-арендатором в союзе: логин Basic —
-// селектор (ADR-0075, п. 5). a — basic, b — network, off — отключённый basic.
 func basicUnion(t *testing.T) *Registry {
 	t.Helper()
 	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
@@ -59,10 +55,6 @@ func checkResolve(t *testing.T, r *Registry, cases []resolveCase) {
 	}
 }
 
-// Префикс пути — первый признак (ADR-0078): арендатор префикса обязан быть
-// включён, предъявленный clientId — его, логин — его id; Host при префиксе не
-// учитывается, а неизвестный префикс не откатывается ни на Host, ни на
-// единственного.
 func TestResolveByPrefix(t *testing.T) {
 	checkResolve(t, basicUnion(t), []resolveCase{
 		{name: "префикс", sel: Selector{Prefix: "a"}, wantID: "a"},
@@ -84,9 +76,6 @@ func TestResolveByPrefix(t *testing.T) {
 	})
 }
 
-// Префикс определяет арендатора до ветки единственного: единственный не
-// обслуживает запрос, назвавший префиксом другого или предъявивший чужой
-// clientId при своём префиксе.
 func TestResolvePrefixPrecedesSingleTenant(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
 		{ID: "solo", Key: "key-solo", ClientID: "client-solo", Enabled: true},
@@ -105,11 +94,6 @@ func TestResolvePrefixPrecedesSingleTenant(t *testing.T) {
 	})
 }
 
-// Логин Basic — селектор по id наравне с clientId, когда в союзе есть
-// basic-арендатор (ADR-0075, п. 6): неизвестный или отключённый — 4036,
-// логин и clientId разных арендаторов — 4036, Host при логине не
-// учитывается. Без логина арендатора находят clientId, затем Host, и
-// basic-арендатора тоже: проверку выберет его способ (AuthorizePublisher).
 func TestResolveByBasicLogin(t *testing.T) {
 	checkResolve(t, basicUnion(t), []resolveCase{
 		{name: "логин", sel: Selector{User: "a"}, wantID: "a"},
@@ -126,8 +110,6 @@ func TestResolveByBasicLogin(t *testing.T) {
 	})
 }
 
-// Единственный basic-арендатор не обслуживает «любой запрос», если тот назвал
-// логином другого (FR-42, ADR-0075, п. 6); без логина — обслуживает.
 func TestResolveSingleBasicTenantRefusesForeignLogin(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
 		{ID: "solo", Key: "key-solo", Enabled: true, PublishAuth: config.PublishAuthBasic, PublishSecret: secretA},
@@ -141,9 +123,6 @@ func TestResolveSingleBasicTenantRefusesForeignLogin(t *testing.T) {
 	})
 }
 
-// Без basic-арендатора в союзе логин не учитывается: однопортальная установка
-// за nginx с auth_basic и порталы с network не меняются (FR-42, ADR-0075, п. 5
-// и сценарий 1).
 func TestResolveIgnoresLoginWithoutBasicTenant(t *testing.T) {
 	single := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
 		{ID: "solo", Key: "key-solo", Enabled: true},
@@ -162,11 +141,6 @@ func TestResolveIgnoresLoginWithoutBasicTenant(t *testing.T) {
 	})
 }
 
-// Логин — селектор, если в союзе есть basic-арендатор, отключённый тоже
-// (ADR-0075, п. 5): признак считает союз, как правило явного объявления, и
-// отключение арендатора не меняет того, как находят соседей. Здесь basic —
-// только отключённый: неизвестный логин всё равно 4036, а не «логина нет» с
-// откатом на clientId соседа.
 func TestResolveCountsDisabledBasicTenantForLogins(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
 		{ID: "a", Key: "key-a", ClientID: "client-a", Enabled: true, PublishAuth: network},
@@ -189,13 +163,8 @@ func TestResolveCountsDisabledBasicTenantForLogins(t *testing.T) {
 	})
 }
 
-// cloudKey — ключ облачного арендатора: не короче config.MinKeyBytes и свой у
-// каждого (ADR-0076, п. 2).
 func cloudKey(id string) string { return id + "-" + strings.Repeat("k", 40) }
 
-// Облачный режим (ADR-0076, п. 5): предъявленный clientId обязан совпасть с
-// арендатором и при единственном арендаторе; без clientId — Host, затем
-// единственный; Authorization не учитывается.
 func TestResolveCloudModeRequiresKnownClientID(t *testing.T) {
 	single := NewRegistry(Default{CloudMode: true, Algo: "sha1"}, NewConfigSource([]config.Tenant{
 		{ID: "solo", Key: cloudKey("solo"), ClientID: strings.Repeat("1", 32), Enabled: true},
@@ -226,10 +195,6 @@ func TestResolveCloudModeRequiresKnownClientID(t *testing.T) {
 	})
 }
 
-// Known отвечает маршрутизатору, называет ли сегмент пути арендатора
-// действующего снимка — отключённого тоже: его префикс получает 4036, а не
-// 404 (ADR-0078). Регистр различается, удалённый перезагрузкой — неизвестен.
-// Тест убивает мутанта T14-known-skips-disabled.
 func TestKnownNamesEveryTenantOfSnapshot(t *testing.T) {
 	src := NewConfigSource([]config.Tenant{
 		{ID: "a", Key: "key-a", Enabled: true, PublishAuth: network},
@@ -250,8 +215,6 @@ func TestKnownNamesEveryTenantOfSnapshot(t *testing.T) {
 	assert.Falsef(t, r.Known("a"), "удалённый перезагрузкой арендатор неизвестен")
 }
 
-// Отказ по логину не цитирует логин: рядом с ним в адресе публикации пароль,
-// и перепутанные поля отдали бы секрет журналу (NFR-22).
 func TestLoginRefusalDoesNotQuoteLogin(t *testing.T) {
 	_, err := basicUnion(t).Resolve(t.Context(), Selector{User: secretA})
 

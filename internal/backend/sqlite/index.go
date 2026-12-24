@@ -6,15 +6,11 @@ import (
 	"bsetup-push/internal/channel"
 )
 
-// indexKey — ключ индекса канала в том виде, в каком он ложится в таблицу.
 type indexKey struct {
 	public  bool
 	channel string
 }
 
-// indexKeys раскладывает получателей по ключам индекса: приватный ключ — если
-// приватная часть есть, публичный — если объявлен публичный псевдоним. Ref без
-// единого идентификатора — ошибка вызывающего кода, а не пустая работа.
 func indexKeys(rcpt []channel.Ref) ([]indexKey, error) {
 	keys := make([]indexKey, 0, len(rcpt))
 	for i, r := range rcpt {

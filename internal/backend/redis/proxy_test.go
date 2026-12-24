@@ -15,13 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// proxy — посредник в процессе теста между драйвером и сервером Redis: рвёт и
-// восстанавливает связь без прав root. Сам сервер остановить нельзя, он общий
-// на весь прогон, а сценарий деградации шины (site/content/docs/architecture/failures.md §9) без
-// обрыва не проверить.
-//
-// Разрыв воспроизводит исчезнувший маршрут: открытые соединения закрываются,
-// новые принимаются и тут же закрываются.
+// Redis общий для прогона, поэтому связь рвёт посредник.
 type proxy struct {
 	target string
 	ln     net.Listener
@@ -31,18 +25,13 @@ type proxy struct {
 	broken bool
 	conns  []net.Conn
 
-	// frozen держит данные в посреднике, не закрывая соединений: так
-	// выглядит замёрзший сервер Redis, у которого TCP жив, а ответа нет.
-	// Пересылка каждого куска берёт его на чтение, Freeze — на запись.
+	// frozen задерживает пересылку, не закрывая TCP.
 	frozen   sync.RWMutex
 	isFrozen bool
 
-	// accepted — сколько соединений посредник принял: так снаружи видно,
-	// сколько соединений открыл пул драйвера.
 	accepted atomic.Int64
 
-	// freezeOnAnchor — заморозка на первой записи якоря шины, до её
-	// пересылки: соединение чтения установлено, а ответа на якорь нет.
+	// Заморозка до пересылки первой записи якоря шины.
 	freezeOnAnchor atomic.Bool
 }
 
@@ -64,8 +53,6 @@ func newProxy(t *testing.T, dsn string) *proxy {
 	return p
 }
 
-// Freeze останавливает пересылку в обе стороны, оставляя соединения
-// открытыми.
 func (p *proxy) Freeze() {
 	p.frozen.Lock()
 	p.mu.Lock()
@@ -73,7 +60,6 @@ func (p *proxy) Freeze() {
 	p.mu.Unlock()
 }
 
-// Thaw возобновляет пересылку; повторный вызов безвреден.
 func (p *proxy) Thaw() {
 	p.mu.Lock()
 	was := p.isFrozen
@@ -84,12 +70,10 @@ func (p *proxy) Thaw() {
 	}
 }
 
-// dsn — адрес, который видит драйвер вместо настоящего Redis.
 func (p *proxy) dsn() string {
 	return fmt.Sprintf("redis://%s/%d", p.ln.Addr().String(), p.db)
 }
 
-// Break рвёт связь: открытые соединения закрываются, новые не обслуживаются.
 func (p *proxy) Break() {
 	p.mu.Lock()
 	p.broken = true
@@ -102,7 +86,6 @@ func (p *proxy) Break() {
 	}
 }
 
-// Repair возвращает связь: следующая попытка подключения проходит насквозь.
 func (p *proxy) Repair() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -126,8 +109,6 @@ func (p *proxy) serve() {
 	}
 }
 
-// connect открывает связь до Redis, если она сейчас разрешена, и берёт обе
-// стороны на учёт, чтобы разрыв закрыл их.
 func (p *proxy) connect(client net.Conn) (net.Conn, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -142,7 +123,6 @@ func (p *proxy) connect(client net.Conn) (net.Conn, error) {
 	return upstream, nil
 }
 
-// pipe пересылает данные кусками, каждый — под разрешением заморозки.
 func (p *proxy) pipe(dst, src net.Conn) {
 	defer func() { _ = dst.Close() }()
 	buf := make([]byte, 32<<10)

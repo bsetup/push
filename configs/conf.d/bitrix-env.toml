@@ -1,24 +1,10 @@
-# conf.d/bitrix-env.toml — топология портов bitrix-env поверх конфигурации пакета.
-#
-# Образец фрагмента: скопируйте его в /etc/bsetup-pushd/conf.d/ и перезапустите
-# сервис — systemctl restart bsetup-pushd (site/content/docs/deployment/migration.md). Порты — те,
-# что слушает push-server-multi с /etc/sysconfig/push-server-multi
-# (BASE_SUB=801, ID_SUB=5, BASE_PUB=901, ID_PUB=1): шесть sub на 8010–8015
-# (upstream nodejs_sub nginx bitrix-env) и два pub+rest на 9010–9011 (upstream
-# nodejs_pub). У оригинала это восемь процессов Node, здесь — один процесс с
-# восемью слушателями (FR-46). Слушатели фрагмента заменяют слушателей
-# основного файла целиком, поэтому его пара 8010 и 9010 названа здесь снова.
-#
-# Адрес слушателей — WS_HOST из /etc/sysconfig/push-server-multi: его слушают
-# все восемь процессов Node. Умолчание оригинала — 127.0.0.1, оно же здесь.
-# Если роль bitrix-env переписала WS_HOST на внутренний адрес хоста, nginx
-# ходит на upstream'ы по нему: в своей копии замените 127.0.0.1 в адресах
-# слушателей на WS_HOST и допишите "WS_HOST/32" в trusted_proxies. nginx
-# приходит к процессу с этого адреса, а адрес клиента из X-Forwarded-For
-# процесс берёт только у доверенного прокси. О pub вне loopback с выключенным
-# ограничителем частоты публикации валидатор предупреждает (NFR-35): в
-# закрытой сети это можно принять, иначе включите в [limits]
-# rate_limit_enabled с rate_limit_pub_rps.
+# Скопируйте фрагмент в /etc/bsetup-pushd/conf.d/ и перезапустите bsetup-pushd.
+# Список слушателей заменяет список основного файла целиком.
+# Если WS_HOST изменён на внутренний адрес, замените 127.0.0.1 в слушателях
+# на WS_HOST и добавьте "WS_HOST/32" в trusted_proxies для X-Forwarded-For.
+# О pub вне loopback с выключенным ограничителем публикаций валидатор предупреждает:
+# в закрытой сети это можно принять, иначе включите в [limits]
+# rate_limit_enabled и rate_limit_pub_rps.
 
 [[listener]]
 address = "127.0.0.1:8010"

@@ -7,10 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Годность id арендатора как префикса /<id>/ при путях [paths] (ADR-0078, см.
-// CheckPrefixID): конфликтный id отвергается отказом с id, путём и ссылкой на
-// решение, остальные принимаются, в том числе отличающиеся регистром или
-// длиной сегмента.
 func TestCheckPrefixID(t *testing.T) {
 	bitrix := defaults().Paths
 	pushPaths := Paths{Sub: "/push/sub/", SubWS: "/push/subws/", Pub: "/push/pub/", Rest: "/push/rest/"}

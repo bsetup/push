@@ -17,15 +17,6 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Записи об отказах на недоверенных путях прореживаются (logrepeat). Любой
-// пользователь портала владеет подписанным каналом своей сессии, и один
-// подписанный клиент иначе за секунду выбирал бы предел journald
-// (RateLimitBurst 10 000 за 30 с), а журнал терял бы до конца окна все записи
-// службы, в том числе настоящие отказы. Журнал получает одну запись на окно по
-// арендатору и маршруту, следующая называет пропущенные атрибутом suppressed,
-// метрика считает каждое событие.
-
-// clock — часы прореживателя теста: окно сдвигается вручную.
 type clock struct {
 	mu  sync.Mutex
 	now time.Time
@@ -43,15 +34,12 @@ func (c *clock) advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-// withClock ставит прореживателю сервера стенда ручные часы.
 func withClock(h *harness) *clock {
 	c := &clock{now: time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)}
 	h.server.repeats = logrepeat.New(logrepeat.DefaultWindow, c.read)
 	return c
 }
 
-// assertThinned проверяет поток событий: одна запись msg на окно, а первая
-// запись следующего окна называет пропущенные — suppressed = events - 1.
 func assertThinned(t *testing.T, h *harness, msg string, events int, next func()) {
 	t.Helper()
 	require.Equalf(t, 1, h.logs.count(msg),
@@ -69,8 +57,6 @@ func assertThinned(t *testing.T, h *harness, msg string, events int, next func()
 		"запись следующего окна называет пропущенные в прошлом: %v", h.logs.all())
 }
 
-// Текстовые кадры клиента вне binaryMode не обрабатываются (websocket.js:23-26):
-// журнал получает одну запись на окно, метрика считает каждый кадр.
 func TestTextFramesOutsideBinaryModeAreThinnedButEachIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newWSHarness(t, withMetrics(spy))
@@ -91,9 +77,6 @@ func TestTextFramesOutsideBinaryModeAreThinnedButEachIsCounted(t *testing.T) {
 	})
 }
 
-// /rest/ без публичного канала даёт 4012 до чтения тела. Отказ виден журналу
-// одной записью на окно: маршрут открыт наружу (site/content/docs/deployment/nginx.md), и
-// подписи ему не нужно.
 func TestRestWithoutPublicChannelIsThinnedButEachIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))
@@ -116,10 +99,6 @@ func TestRestWithoutPublicChannelIsThinnedButEachIsCounted(t *testing.T) {
 	})
 }
 
-// Неразобранный курсор даёт подписку без курсора, как у оригинала, и запись
-// warn. Значение в записи обрезано до maxLoggedPath байт, а длина называется
-// целиком: курсор присылает клиент, и его длину ограничивает только
-// server.max_header_bytes.
 func TestUnparsableCursorIsThinnedTruncatedAndCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy), func(o *tuning) { o.PollTimeout = time.Millisecond })
@@ -150,8 +129,6 @@ func TestUnparsableCursorIsThinnedTruncatedAndCounted(t *testing.T) {
 	})
 }
 
-// У WebSocket тот же курсор прореживается той же записью: маршрут подписки
-// один, транспорта два.
 func TestUnparsableWebSocketCursorIsThinnedAndCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newWSHarness(t, withMetrics(spy))
@@ -168,11 +145,6 @@ func TestUnparsableWebSocketCursorIsThinnedAndCounted(t *testing.T) {
 		"%d апгрейдов с неразобранным курсором — одна запись на окно, лог: %v", dials, h.logs.all())
 }
 
-// Смешанный батч из публикации и channelStats, исполнение которого отказало,
-// отвечает 500, а в журнал отказ пишет ядро, прореженно по арендатору;
-// обработчик повторяет его только на уровне debug. Иначе каждый такой запрос
-// давал бы запись error «запрос не обслужен» сверх записи ядра на маршруте
-// /rest/, открытом наружу.
 func TestMixedBatchExecutionFailureIsNotLoggedTwice(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) {
 		o.Store = &brokenStore{Store: memory.NewStore(memory.StoreOptions{})}

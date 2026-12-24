@@ -12,12 +12,6 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Префикс пути /<id>/ называет арендатора (FR-65, ADR-0078). Пути маршрутов —
-// по умолчанию: префикс стоит перед ними целиком.
-
-// prefixTenants — арендаторы случаев префикса: portal-a и portal-b различимы
-// и по clientId, и по Host, portal-off отключён. Способ защиты публикации
-// объявлен у каждого (FR-62).
 func prefixTenants(t testing.TB) func(*tuning) {
 	t.Helper()
 	return func(o *tuning) {
@@ -39,8 +33,6 @@ func prefixTenantList(extra ...config.Tenant) []config.Tenant {
 	}, extra...)
 }
 
-// subscriberAt паркует long-poll запросом r и дожидается, пока подписка встанет
-// в реестр соединений.
 func (h *harness) subscriberAt(t *testing.T, r *http.Request) <-chan *http.Response {
 	t.Helper()
 	before := h.core.Hub().Channels()
@@ -51,10 +43,6 @@ func (h *harness) subscriberAt(t *testing.T, r *http.Request) <-chan *http.Respo
 	return done
 }
 
-// Публикация по префиксу доходит до подписчика арендатора префикса и только до
-// него: ни clientId, ни Host у публикации нет, а при двух арендаторах без
-// префикса она получила бы 4025. Сосед на том же канале получает ответ по
-// таймауту.
 func TestPrefixNamesTenantOfPublication(t *testing.T) {
 	h := newFullHarness(t, prefixTenants(t))
 	toA := h.subscriberAt(t, get(t, subscribeTarget(t, chanPrivate, "clientId=a")))
@@ -70,8 +58,6 @@ func TestPrefixNamesTenantOfPublication(t *testing.T) {
 		"соседу на том же канале не доставлено: его опрос отвечает по таймауту")
 }
 
-// Long-polling по префиксу — тот же маршрут sub: ответ по таймауту несёт
-// Access-Control-Expose-Headers, как без префикса (site/content/docs/compatibility/requests.md §2.3).
 func TestPrefixLongPollingCarriesCursorHeader(t *testing.T) {
 	h := newFullHarness(t, prefixTenants(t))
 
@@ -82,9 +68,6 @@ func TestPrefixLongPollingCarriesCursorHeader(t *testing.T) {
 		"ответ опроса по префиксу несёт заголовок курсора")
 }
 
-// Preflight по префиксу отвечает 200 до определения арендатора, отключённому
-// тоже (FR-19, ADR-0078, п. 3). Неизвестный префикс — 404 роутера с CORS, как
-// любой путь без маршрута.
 func TestPrefixPreflightAnswersBeforeTenant(t *testing.T) {
 	h := newFullHarness(t, prefixTenants(t))
 
@@ -102,9 +85,6 @@ func TestPrefixPreflightAnswersBeforeTenant(t *testing.T) {
 	assert.Emptyf(t, body(t, resp), "тело 404 пустое")
 }
 
-// Префикс срезается, только если за известным id идёт «/»; срез один, id
-// сравнивается с учётом регистра (ADR-0078, п. 3). Запрос, остаток которого не
-// совпал с маршрутом, получает 404 роутера, как у оригинала.
 func TestPrefixWithoutRouteIsNotFound(t *testing.T) {
 	h := newFullHarness(t, prefixTenants(t))
 
@@ -126,16 +106,11 @@ func TestPrefixWithoutRouteIsNotFound(t *testing.T) {
 	}
 }
 
-// knowsAnySegment — реестр, признающий арендатором любой сегмент пути.
-// Каноничность проверяется по полному пути до среза (ADR-0078, п. 2), и это
-// правило не вправе опираться на грамматику id: срез раньше проверки сделал бы
-// /../bitrix/pub/ и /%41/bitrix/pub/ каноничными.
+// Любой сегмент известен, чтобы проверить каноничность независимо от грамматики id.
 type knowsAnySegment struct{ tenant.KeyResolver }
 
 func (knowsAnySegment) Known(string) bool { return true }
 
-// Неканонический путь отвергается по полному пути, вместе с префиксом: 400 с
-// пустым телом до среза и до определения арендатора (ADR-0033, ADR-0078).
 func TestCanonicalFormIsCheckedOnFullPathBeforePrefix(t *testing.T) {
 	targets := []string{
 		"/portal-a//bitrix/pub/",
@@ -164,8 +139,6 @@ func TestCanonicalFormIsCheckedOnFullPathBeforePrefix(t *testing.T) {
 	}
 }
 
-// Срез меняет только путь: query читается между первым и вторым «?», и
-// clientId за вторым «?» не виден (site/content/docs/compatibility/requests.md §2.1).
 func TestPrefixKeepsQuery(t *testing.T) {
 	h := newFullHarness(t, prefixTenants(t))
 
@@ -175,8 +148,6 @@ func TestPrefixKeepsQuery(t *testing.T) {
 	assert.NotContainsf(t, body(t, resp), "4036", "расхождения префикса и clientId нет")
 }
 
-// Предъявленный clientId обязан принадлежать арендатору префикса: чужой или
-// неизвестный — 4036, без отката (ADR-0078, п. 5).
 func TestPrefixMustAgreeWithClientID(t *testing.T) {
 	h := newFullHarness(t, prefixTenants(t))
 
@@ -188,8 +159,6 @@ func TestPrefixMustAgreeWithClientID(t *testing.T) {
 	}
 }
 
-// Host при префиксе не учитывается: подписка /portal-a/… с Host соседа —
-// подписка portal-a, и публикация portal-a до неё доходит.
 func TestPrefixOutranksHostHeader(t *testing.T) {
 	h := newFullHarness(t, prefixTenants(t))
 	r := get(t, "/portal-a"+subscribeTarget(t, chanPrivate))
@@ -204,9 +173,6 @@ func TestPrefixOutranksHostHeader(t *testing.T) {
 	assert.Equalf(t, `{"n":1}`, got[0].Text, "доставлено сообщение portal-a")
 }
 
-// Единственный арендатор обслуживает любой запрос без префикса, но запрос со
-// своим префиксом и чужим clientId — 4036: префикс раньше ветки единственного
-// (ADR-0078, п. 5; уточнение FR-42).
 func TestSingleTenantChecksClientIDUnderPrefix(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -217,8 +183,6 @@ func TestSingleTenantChecksClientIDUnderPrefix(t *testing.T) {
 	assert.Equalf(t, http.StatusNotModified, status(t, served), "без префикса единственный обслуживает любой clientId")
 }
 
-// Отключённый арендатор по префиксу — 4036 на каждом маршруте, а не 404: его
-// префикс срезается, а определение арендатора отказывает.
 func TestDisabledTenantByPrefixAnswers4036(t *testing.T) {
 	h := newFullHarness(t, prefixTenants(t))
 
@@ -234,9 +198,6 @@ func TestDisabledTenantByPrefixAnswers4036(t *testing.T) {
 	}
 }
 
-// Маршрутизатор спрашивает действующий снимок на каждом запросе: арендатор,
-// добавленный перезагрузкой, доступен по префиксу без перезапуска, удалённый —
-// снова 404.
 func TestPrefixFollowsTenantReload(t *testing.T) {
 	src := tenant.NewConfigSource(prefixTenantList())
 	reg := tenant.NewRegistry(tenant.Default{Algo: "sha1"}, src)

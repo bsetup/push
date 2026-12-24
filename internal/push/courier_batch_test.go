@@ -14,12 +14,6 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// Отправитель в шину забирает из очереди все готовые конверты и отправляет их
-// одной операцией, в порядке mid (ADR-0053, см. шапку courier.go).
-
-// queueBehindStuckBus публикует одно сообщение, дожидается, пока его конверт
-// повиснет в шине, и публикует ещё n: их конверты копятся в очереди
-// отправителя.
 func queueBehindStuckBus(t *testing.T, core *Core, bus *stuckBus, n int) {
 	t.Helper()
 	err := outcome(t, runAsync(context.Background(), core, publishBatch(t, 1, 1)), 2*time.Second,
@@ -33,8 +27,6 @@ func queueBehindStuckBus(t *testing.T, core *Core, bus *stuckBus, n int) {
 	}
 }
 
-// Конверты, накопившиеся, пока шина отвечала на прошлую пачку, уходят одной
-// пачкой, и порядок mid внутри неё — порядок рассылки (I1).
 func TestCourierSendsQueuedEnvelopesAsOneBatchInMidOrder(t *testing.T) {
 	bus := newStuckBus(t)
 	core := newCore(t, Options{Bus: bus})
@@ -55,9 +47,6 @@ func TestCourierSendsQueuedEnvelopesAsOneBatchInMidOrder(t *testing.T) {
 	}
 }
 
-// failingAfterStuckBus — шина, которая висит на первой пачке, пока её не
-// отпустят, затем отказывает failures попыткам подряд и принимает остальные.
-// Размер каждой попытки запоминается.
 type failingAfterStuckBus struct {
 	*stuckBus
 	mu       sync.Mutex
@@ -91,10 +80,6 @@ func (b *failingAfterStuckBus) sizes() []int {
 	return append([]int(nil), b.attempts...)
 }
 
-// Отказ пачки — один отказ драйвера, сколько бы в ней ни было конвертов и
-// сколько бы попыток она ни заняла: пачка — одна операция, повторённая до
-// успеха. Попытки сверх первой считает свой счётчик, а журнал получает одну
-// запись на окно (logrepeat).
 func TestFailedBatchIsCountedOnceAndEachRetry(t *testing.T) {
 	const queued, failed = 10, 3
 	bus := &failingAfterStuckBus{stuckBus: newStuckBus(t), failures: failed}
@@ -127,8 +112,6 @@ func TestFailedBatchIsCountedOnceAndEachRetry(t *testing.T) {
 		"три отказа подряд — одна запись в журнале, журнал: %s", sink.String())
 }
 
-// Глубина очереди шины видна метрикой по арендатору, считая отправляемую
-// пачку: отставание шины заметно раньше, чем очередь переполнится.
 func TestBusQueueDepthIsObservable(t *testing.T) {
 	bus := newStuckBus(t)
 	spy := &metricsSpy{}

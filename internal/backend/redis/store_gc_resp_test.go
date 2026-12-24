@@ -17,7 +17,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// commandLog — команды, которые поддельный сервер получил, по порядку.
 type commandLog struct {
 	mu   sync.Mutex
 	seen [][]string
@@ -29,21 +28,18 @@ func (l *commandLog) add(args []string) {
 	l.seen = append(l.seen, args)
 }
 
-// reset забывает полученное: журнал начинается заново.
 func (l *commandLog) reset() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.seen = nil
 }
 
-// all — полученные команды по порядку.
 func (l *commandLog) all() [][]string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return slices.Clone(l.seen)
 }
 
-// named — команды с именем name (в любом регистре).
 func (l *commandLog) named(name string) [][]string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -56,8 +52,6 @@ func (l *commandLog) named(name string) [][]string {
 	return out
 }
 
-// scriptReply — ответ поддельного сервера на скрипт партии: EVALSHA не знает
-// скрипта, EVAL отвечает первой секундой и счётчиком.
 func scriptReply(args []string) (string, bool) {
 	switch {
 	case strings.EqualFold(args[0], "evalsha"):
@@ -68,22 +62,13 @@ func scriptReply(args []string) (string, bool) {
 	return "", false
 }
 
-// commitDrafts — партия из одного сообщения со сроком в минуту.
 func commitDrafts(t *testing.T) []push.Draft {
 	t.Helper()
 	ref := channel.Ref{Private: parseID(t, "aa000000000000000000000000000001")}
 	return []push.Draft{{Message: &pb.OutgoingMessage{Body: "тело", Expiry: 60}, Rcpt: []channel.Ref{ref}}}
 }
 
-// Партия — один скрипт, и ничего больше на её пути к Redis нет (ADR-0082):
-// учёт арендаторов для сборщика мусора — в памяти процесса. Иначе узел,
-// зависший на постороннем для партии ключе, съедал бы срок операции, который
-// ядро даёт партии целиком, и партия, не отправленная вовсе, получала бы
-// неизвестный исход. Сервер отвечает на всё, кроме скрипта, подготовки
-// соединения и PING, через полторы секунды при сроке операции в секунду.
-// Журнал сервера начинается после сборки хранилища: PING первой связи —
-// не путь партии, а на пути партии PING так же лишний — у Redis Cluster он
-// уходит на случайный узел.
+// PING при сборке — не часть пути партии.
 func TestCommitSendsNothingButTheScript(t *testing.T) {
 	var log commandLog
 	addr := startRESPServer(t, &respServer{own: func(args []string) (string, bool) {
@@ -118,10 +103,6 @@ func TestCommitSendsNothingButTheScript(t *testing.T) {
 	}
 }
 
-// gcServer — поддельный сервер RESP для сборщика мусора: реестр тел
-// арендатора broken испорчен (WRONGTYPE), реестр тел любого другого
-// арендатора при первом чтении называет одно протухшее тело, реестры
-// индексов пусты; скрипт партии отвечает выдачей. Сервер пишет все команды.
 func gcServer(t *testing.T, log *commandLog) string {
 	t.Helper()
 	var mu sync.Mutex
@@ -154,8 +135,6 @@ func gcServer(t *testing.T, log *commandLog) string {
 	}})
 }
 
-// gcStore — хранилище на поддельном сервере с управляемыми часами: сроки
-// message_ttl час и channel_ttl два часа, срок реестров — три часа.
 func gcStore(t *testing.T, addr string, clock *fixedClock) *Store {
 	t.Helper()
 	st, err := NewStore(t.Context(), StoreOptions{
@@ -167,7 +146,6 @@ func gcStore(t *testing.T, addr string, clock *fixedClock) *Store {
 	return st
 }
 
-// visits — сколько раз сборщик читал реестр тел арендатора.
 func visits(log *commandLog, tenant string) int {
 	n := 0
 	for _, args := range log.named("zrange") {
@@ -178,10 +156,6 @@ func visits(log *commandLog, tenant string) int {
 	return n
 }
 
-// Испорченный реестр одного арендатора обход остальных не прерывает (ADR-0082):
-// в Redis Cluster слоты арендаторов — на разных мастерах, и отказ одного не
-// повод копить историю остальных. Отказ называет арендатора, а тело здорового
-// арендатора удалено. Обход идёт по порядку имён: испорченный — первым.
 func TestCollectGarbageGoesOnPastBrokenTenant(t *testing.T) {
 	var log commandLog
 	clock := &fixedClock{at: time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)}
@@ -199,9 +173,6 @@ func TestCollectGarbageGoesOnPastBrokenTenant(t *testing.T) {
 	assert.Positivef(t, visits(&log, "healthy"), "здоровый арендатор обойдён после испорченного")
 }
 
-// Сборщик обходит арендатора, которому процесс писал, пока записанное может
-// быть живо, — срок реестров, три часа от последней партии, — и обходит
-// последний раз после его истечения, а затем больше не обходит (ADR-0082).
 func TestCollectGarbageVisitsTenantUntilItsHistoryExpires(t *testing.T) {
 	var log commandLog
 	clock := &fixedClock{at: time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)}
@@ -224,8 +195,6 @@ func TestCollectGarbageVisitsTenantUntilItsHistoryExpires(t *testing.T) {
 	assert.Equalf(t, 2, visits(&log, "portal"), "арендатор с истёкшей историей больше не обходится")
 	assert.Emptyf(t, st.writtenTenants(), "список сборщика не растёт арендаторами с истёкшей историей")
 
-	// Новая партия продлевает горизонт: через 3 ч + 1 с после первой из двух
-	// партий (вторая — через 2 ч) арендатор обходится и остаётся в списке.
 	_, err = st.Commit(t.Context(), "portal", commitDrafts(t))
 	require.NoErrorf(t, err, "партия фиксируется")
 	clock.advance(2 * time.Hour)
@@ -238,9 +207,6 @@ func TestCollectGarbageVisitsTenantUntilItsHistoryExpires(t *testing.T) {
 	assert.Equalf(t, []string{"portal"}, st.writtenTenants(), "срок его истории отсчитывается от последней партии")
 }
 
-// Список сборщика — по порядку имён, сколько бы арендаторов ни было и в каком
-// бы порядке им ни писали: порядок обхода от прохода к проходу один, и
-// отказ одного арендатора виден на одном и том же месте.
 func TestWrittenTenantsAreSorted(t *testing.T) {
 	st := layoutStore()
 	st.written = map[string]time.Time{}
@@ -255,10 +221,6 @@ func TestWrittenTenantsAreSorted(t *testing.T) {
 	assert.Equalf(t, want, st.writtenTenants(), "список сборщика — по порядку имён")
 }
 
-// Метка вызова партии — всегда новая (callToken): на ней держится отказ
-// партии при переносе слота до исполнения скрипта (ADR-0082, п. 10) и ответ
-// повторного прогона первому (ADR-0059). Метка — в KEYS[4], в слоте
-// арендатора.
 func TestCommitCallKeyIsAlwaysNew(t *testing.T) {
 	st := layoutStore()
 	first, _, err := st.commitArgs("portal", commitDrafts(t))
@@ -274,9 +236,6 @@ func TestCommitCallKeyIsAlwaysNew(t *testing.T) {
 	assert.NotEqualf(t, first[3], second[3], "метки двух вызовов различны")
 }
 
-// Реестры сборщика живут дольше всего, что в них записано: срок — наибольший
-// из горизонтов (здесь channel_ttl, два часа) и час запаса на расхождение
-// часов Redis и драйвера (ADR-0082). Срок задаёт скрипту партии ARGV[7].
 func TestRegistriesOutliveEverythingTheyList(t *testing.T) {
 	_, args, err := layoutStore().commitArgs("portal", commitDrafts(t))
 	require.NoError(t, err)
@@ -284,8 +243,6 @@ func TestRegistriesOutliveEverythingTheyList(t *testing.T) {
 	assert.Equalf(t, int64(3*60*60*1000), args[6], "срок реестров в мс — 2 ч горизонта и час запаса")
 }
 
-// fixedClock — управляемые часы теста. Читает их и горутина драйвера, поэтому
-// доступ под мьютексом: тесты гоняются с -race.
 type fixedClock struct {
 	mu sync.Mutex
 	at time.Time

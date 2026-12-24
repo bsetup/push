@@ -13,9 +13,6 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Проверка батча отделена от исполнения и ни одного драйвера не касается: на
-// этом строится ACK приёма до публикации (ADR-0004, site/content/docs/compatibility/routes.md
-// §1.4).
 func TestPrepareChecksBatchWithoutTouchingDrivers(t *testing.T) {
 	store := newFakeStore()
 	h := hub.New(hub.Options{})
@@ -34,12 +31,6 @@ func TestPrepareChecksBatchWithoutTouchingDrivers(t *testing.T) {
 	assert.Equalf(t, "тело", receive(t, conn).GetBody(), "исполнение плана обязано доставить сообщение")
 }
 
-// Ни одна проверка батча не обращается к портам — ни на принятом батче, ни на
-// отвергнутом, ни у доверенного, ни у недоверенного источника: отказ обязан
-// случиться до первой записи, а ACK приёма — до публикации (ADR-0004). Шпион
-// считает обращения, а не их последствия: пустая партия Commit и чтение
-// присутствия следов в хранилище не оставляют. Тест убивает мутанта
-// S01-prepare-touches-store.
 func TestPrepareTouchesNoPort(t *testing.T) {
 	tests := map[string]struct {
 		trust Trust
@@ -71,9 +62,6 @@ func TestPrepareTouchesNoPort(t *testing.T) {
 	}
 }
 
-// Есть ли по батчу чем ответить — свойство состава команд, а не результата
-// исполнения: ответ имеет channelStats, публикация — нет
-// (site/content/docs/compatibility/routes.md §1.4).
 func TestPlanKnowsWhetherBatchHasAnswer(t *testing.T) {
 	tests := map[string]struct {
 		batch *pb.RequestBatch
@@ -98,8 +86,6 @@ func TestPlanKnowsWhetherBatchHasAnswer(t *testing.T) {
 	}
 }
 
-// Отказ случается на проверке, а не на исполнении: транспорт обязан успеть
-// отдать код отказа вместо ACK приёма.
 func TestPrepareRejectsBeforeExecution(t *testing.T) {
 	tests := map[string]struct {
 		trust Trust
@@ -146,9 +132,6 @@ func TestPrepareRejectsBeforeExecution(t *testing.T) {
 	}
 }
 
-// Отсутствие публичного канала соединения проверяется раньше пустого батча:
-// оригинал отвечает 4012 ещё до разбора тела, и приёмочный вектор шлёт на
-// /rest/ неразбираемое тело, ожидая 4012 (site/content/docs/compatibility/errors.md §5.2).
 func TestMissingPublicChannelOutranksEmptyBatch(t *testing.T) {
 	core := newCore(t, Options{})
 
@@ -158,8 +141,6 @@ func TestMissingPublicChannelOutranksEmptyBatch(t *testing.T) {
 		"отсутствие публичного канала соединения отвечает раньше пустого батча")
 }
 
-// Успешная проверка не обещает успешного исполнения: выдача mid может отказать
-// уже после того, как ACK приёма ушёл издателю (ADR-0004).
 func TestRunFailsAfterSuccessfulPrepare(t *testing.T) {
 	store := newFakeStore()
 	store.commitErr = errors.New("хранилище недоступно")

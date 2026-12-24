@@ -10,9 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// FR-50: inspect показывает список арендаторов, и показывать он обязан весь
-// союз источников. Определение арендатора по clientId и Host на этот вопрос не
-// отвечает: арендатор без обоих признаков ни одним из них не находится.
 func TestAllReturnsEveryTenantOfEverySource(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"},
 		NewConfigSource([]config.Tenant{
@@ -33,9 +30,6 @@ func TestAllReturnsEveryTenantOfEverySource(t *testing.T) {
 		"весь союз источников в порядке идентификатора: %v", ids)
 }
 
-// Отключённый арендатор из списка не пропадает: диагностика начинается с
-// вопроса «почему этот портал получает 4036», и ответ на него — строка со
-// снятым признаком включённости.
 func TestAllKeepsDisabledTenant(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
 		{ID: "живой", Key: "key-a", Enabled: true, PublishAuth: network},
@@ -49,9 +43,6 @@ func TestAllKeepsDisabledTenant(t *testing.T) {
 	assert.Falsef(t, all[0].Enabled, "признак включённости обязан доезжать до выдачи: %+v", all[0])
 }
 
-// Алгоритм арендатора без собственного algo в списке — общий security.algo,
-// которым реестр и проверяет его подписи: inspect показывает действующий
-// алгоритм.
 func TestAllShowsInheritedAlgo(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha256"}, NewConfigSource([]config.Tenant{
 		{ID: "default", Key: "ключ", Enabled: true},
@@ -65,15 +56,12 @@ func TestAllShowsInheritedAlgo(t *testing.T) {
 	assert.Equalf(t, "sha256", all[0].Algo, "алгоритм арендатора без своего берётся из [security]")
 }
 
-// До первой загрузки снимка нет, и All возвращает пустой список.
 func TestAllOnUnloadedRegistryIsEmpty(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"})
 
 	assert.Emptyf(t, r.All(), "незагруженный реестр обязан отдавать пустой список")
 }
 
-// staticSource — источник-двойник вместо таблицы БД: второй источник проверяет,
-// что All собирает союз источников.
 type staticSource []Tenant
 
 func (s staticSource) Load(context.Context) ([]Tenant, error) { return s, nil }

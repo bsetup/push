@@ -15,18 +15,8 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Решения о потоке шины проверяются без сервера Redis: страница XRANGE здесь
-// — срез записей, какой вернул бы go-redis (ADR-0080). Живой поток — в
-// bus_resume_test.go (тег backends).
-
 const streamOwn = "host-b-1-b"
 
-// Непрерывность доказывает только сама позиция в начале страницы: обрезка
-// снимает голову потока, и пока позиция на месте, всё за ней тоже. Пустая
-// страница или страница, начатая с другой записи, — позиция пропала, и записи
-// за ней могли пропасть вместе с ней. Другая запись — и та, что лишь носит ID
-// позиции: поток, заведённый заново после потери данных по отстающим часам
-// Redis, выдаёт прежние ID.
 func TestStreamContinuityIsProvenByPositionItself(t *testing.T) {
 	cases := map[string]struct {
 		page  []goredis.XMessage
@@ -57,10 +47,6 @@ func TestStreamContinuityIsProvenByPositionItself(t *testing.T) {
 	}
 }
 
-// Дочитывание берёт в пачку только чужие конверты в порядке потока: якоря и
-// собственные конверты процесса пропускаются (FR-38), неразборчивая запись —
-// отказом для журнала, а позиция идёт по каждой разобранной записи, какой бы
-// она ни была. Страница короче полной — поток дочитан.
 func TestStreamBacklogTakesForeignEnvelopesInOrder(t *testing.T) {
 	bl := &backlog{origin: streamOwn, limit: replayLimit{envelopes: 10, bytes: 1 << 20}}
 	page := []goredis.XMessage{
@@ -84,8 +70,6 @@ func TestStreamBacklogTakesForeignEnvelopesInOrder(t *testing.T) {
 	assert.Containsf(t, bad[1].Error(), "1-6", "отказ называет запись: %v", bad[1])
 }
 
-// Полная страница — за ней может быть ещё, и дочитывание идёт дальше от её
-// последней записи; позиция, которой нет в начале страницы, — Resync.
 func TestStreamBacklogPagesAndLosesPosition(t *testing.T) {
 	bl := &backlog{origin: streamOwn, limit: replayLimit{envelopes: readCount * 2, bytes: 1 << 30}}
 	page := []goredis.XMessage{anchorAt("1-0")}
@@ -103,9 +87,6 @@ func TestStreamBacklogPagesAndLosesPosition(t *testing.T) {
 	assert.Equalf(t, pageLost, verdict, "пустая страница — позиции нет")
 }
 
-// Пачка больше потолка — Resync (ADR-0080, решение (е)): потолок по числу
-// конвертов и по байтам, каждый сам по себе. Ровно потолок — ещё пачка;
-// собственные конверты в счёт не идут.
 func TestStreamBacklogCeiling(t *testing.T) {
 	foreign := func(id, body string) goredis.XMessage { return envelopeAt(t, id, "host-a-1-a", body) }
 	size := len(mustEncode(t, streamEnvelope("host-a-1-a", "ровно")))
@@ -153,9 +134,6 @@ func TestStreamBacklogCeiling(t *testing.T) {
 	}
 }
 
-// Порог обрезки считается по часам Redis — от миллисекунд ID последней
-// записи процесса — за вычетом срока хранения. Записей ещё не было или срок
-// длиннее часов — порога нет.
 func TestStreamTrimThresholdFollowsRedisClock(t *testing.T) {
 	assert.Equalf(t, "1785239700000", trimBelow(1785240000000, 5*time.Minute),
 		"порог — часы Redis минус срок хранения")
@@ -169,12 +147,6 @@ func TestStreamTrimThresholdFollowsRedisClock(t *testing.T) {
 	assert.Falsef(t, ok, "строка без дефиса — не ID записи потока")
 }
 
-// Нижняя граница bus.retention в config — потолок одной паузы
-// переподключения драйвера (ADR-0080), санитарный минимум: при сроке короче
-// поток обрезал бы позицию процесса, пока тот ждёт одну паузу. Граница
-// объявлена в config ради отказа при старте, а паузу держит драйвер, и разъезд
-// значений этот тест называет прямо. Умолчание драйвера — срок, который
-// валидатор принял бы.
 func TestMinBusRetentionIsReconnectCeiling(t *testing.T) {
 	assert.Equalf(t, defaultReconnectMaxDelay, config.MinBusRetention,
 		"нижняя граница bus.retention обязана совпадать с потолком паузы переподключения шины")
@@ -183,12 +155,10 @@ func TestMinBusRetentionIsReconnectCeiling(t *testing.T) {
 		defaultRetention, config.MinBusRetention)
 }
 
-// anchorAt — якорь процесса в потоке под указанным ID.
 func anchorAt(id string) goredis.XMessage {
 	return goredis.XMessage{ID: id, Values: map[string]any{fieldAnchor: streamOwn}}
 }
 
-// envelopeAt — запись потока с конвертом издателя origin.
 func envelopeAt(t *testing.T, id, origin, body string) goredis.XMessage {
 	t.Helper()
 	raw := mustEncode(t, streamEnvelope(origin, body))
@@ -211,7 +181,6 @@ func ids(page []goredis.XMessage) []string {
 	return out
 }
 
-// bodies — тела конвертов по порядку.
 func bodies(envs []push.Envelope) []string {
 	out := make([]string, 0, len(envs))
 	for _, env := range envs {

@@ -13,9 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// stallProxy глушит запрос версии схемы: startup, аутентификация и Ping идут
-// насквозь, а кадр с текстом запроса к schema_version теряется — так ведёт
-// себя PostgreSQL, замолчавший после удачного Ping.
+// Пропускает Ping, но глушит запрос schema_version.
 type stallProxy struct {
 	armed   atomic.Bool
 	stalled chan struct{}
@@ -48,8 +46,6 @@ func (p *stallProxy) forward(client, server net.Conn, closePair func()) {
 			if !ok {
 				return
 			}
-			// Запрос версии схемы теряется целиком: Parse уходит в никуда, и
-			// ответа на него не будет никогда; остальное идёт как обычно.
 			if bytes.Contains(frame, []byte("schema_version")) && p.armed.CompareAndSwap(true, false) {
 				hold.Store(true)
 				close(p.stalled)
@@ -66,8 +62,7 @@ func (p *stallProxy) forward(client, server net.Conn, closePair func()) {
 		if !ok {
 			return
 		}
-		// После перехвата ответы читаются и выбрасываются: соединение живо,
-		// ответ не приходит — клиент и ждёт сверку схемы вечно.
+		// После перехвата соединение остаётся живым, но ответа нет.
 		if !hold.Load() {
 			if _, err := client.Write(frame); err != nil {
 				return
@@ -76,12 +71,6 @@ func (p *stallProxy) forward(client, server net.Conn, closePair func()) {
 	}
 }
 
-// Сверка схемы на чтение ограничена сроком операции (правило «у каждого
-// внешнего вызова — срок», docs/go-skills.md): inspect открывает базу с
-// context.Background, и PostgreSQL, замолчавший на запросе версии после
-// удачного Ping, держал бы его вечно. Конструктор обязан вернуться за
-// op_timeout с запасом; на невыправленном коде горутина-клиент виснет, тест
-// умирает по сторожу, а уборка прокси рвёт зависшее соединение.
 func TestReadOnlySchemaCheckBoundedByOpTimeout(t *testing.T) {
 	const opTimeout = time.Second
 	dsn := freshPostgres(t)

@@ -1,37 +1,22 @@
 #!/usr/bin/env bash
-# release.sh — выпуск из тега (ADR-0047): make release.
-#
-#   scripts/release.sh            # полный набор выпуска в dist/release/<версия>/
-#   scripts/release.sh version    # версия выпуска: тег vX.Y.Z[-пре] на HEAD без «v»
-#   RELEASE_TAG=v1.0.0 make release   # тег явно — если их на HEAD несколько
-#
-# Версия выпуска берётся только из тега на HEAD и только на чистом дереве:
-# бинарь, пакеты и образ получают одну и ту же строку (NFR-30), а выпуск
-# собирается из того, что лежит в теге. Неотслеживаемый файл тоже делает
-# дерево грязным: контекст сборки образа (COPY . .) унёс бы его в слой. После
-# приёмки кандидата без правок на тот же коммит ставится тег выпуска, и тегов
-# версии на HEAD становится два: тогда выпуск называет свой тег RELEASE_TAG
-# (в CI — имя тега, по которому он запущен).
+# Неотслеживаемые файлы попадают в контекст сборки образа (COPY . .).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 die() { echo "release: $*" >&2; exit 1; }
-# Ни одного молчаливого отказа: упавшая команда под set -e называет себя.
 trap 'echo "release: отказ в строке $LINENO: $BASH_COMMAND" >&2' ERR
 
-# semver без метаданных сборки, пререлиз — с буквы. «+» в версии dpkg законен,
-# но версию образа и тег реестра он ломает. Пререлиз с цифры (v1.0.0-1) дал
-# бы версию dpkg 1.0.0-1-1~bookworm1 — старше выпуска 1.0.0-1~bookworm1.
+# «+» ломает тег образа; пререлиз с цифры делает версию dpkg
+# старше выпуска (1.0.0-1-1~bookworm1 > 1.0.0-1~bookworm1).
 semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[A-Za-z][0-9A-Za-z-]*(\.[0-9A-Za-z-]+)*)?$'
 
 release_version() {
   git rev-parse --git-dir >/dev/null 2>&1 || die "каталог $root — не репозиторий git"
 
-  # Функция работает и в подстановке команды (version=$(release_version)),
-  # а там set -e не действует ни в bash 3.2, ни в 5.x: каждая команда
-  # отказывает явно, иначе упавший git status выглядел бы чистым деревом.
+  # В подстановке команды set -e не действует: отказ git status иначе
+  # выглядел бы чистым деревом.
   local dirty
   dirty=$(git status --porcelain --untracked-files=normal) || die "git status не выполнился — чистоту дерева проверить нечем"
   [ -z "$dirty" ] || die "дерево не чистое — выпуск собирается только из закоммиченного:
@@ -69,9 +54,8 @@ esac
 
 version=$(release_version)
 
-# Связанное рабочее дерево (git worktree): .git в нём — файл, и
-# cyclonedx-gomod, читающий репозиторий сам (go-git), отказывает «git: object
-# not found» уже после сборки бинарей и пакетов. Отказ — до сборки.
+# cyclonedx-gomod через go-git отказывает в связанном worktree
+# с «git: object not found»; проверяем до сборки.
 git_dir=$(cd "$(git rev-parse --git-dir)" && pwd -P) || die "git rev-parse --git-dir не выполнился"
 common_dir=$(cd "$(git rev-parse --git-common-dir)" && pwd -P) || die "git rev-parse --git-common-dir не выполнился"
 [ "$git_dir" = "$common_dir" ] ||
@@ -86,9 +70,8 @@ echo "release: выпуск $version, коммит $revision, SOURCE_DATE_EPOCH=
 
 rm -rf "$out"
 mkdir -p "$out"
-# Образ выпуска собирается без кеша: слой из кеша несёт mtime той сборки, что
-# его положила (rewrite-timestamp срезает только время новее
-# SOURCE_DATE_EPOCH), и архив зависел бы от истории сборок на машине.
+# Кешированный слой может иметь mtime старше SOURCE_DATE_EPOCH:
+# rewrite-timestamp его не меняет, и архив зависит от истории сборок.
 make --no-print-directory VERSION="$version" SOURCE_DATE_EPOCH="$sde" REVISION="$revision" \
   DOCKER_BUILD_FLAGS="--no-cache" build/linux package/deb sbom package/oci
 
@@ -96,9 +79,8 @@ for arch in "${archs[@]}"; do
   cp "dist/bsetup-pushd-linux-$arch" "$out/bsetup-pushd-$version-linux-$arch"
   cp "dist/bsetup-pushd-$version-linux-$arch.cdx.json" "$out/"
 done
-# Имя пакета в выпуске — без «~» версии dpkg: GitHub переименовывает файлы со
-# служебными символами при загрузке, и SHA256SUMS разошёлся бы с выложенным.
-# Версию dpkg внутри пакета это не трогает.
+# GitHub переименовывает файлы с «~», из-за чего SHA256SUMS
+# не совпал бы с опубликованными файлами.
 for dist in "${dists[@]}"; do
   debversion=$(bash build/package/deb/build.sh debversion --version "$version" --dist "$dist")
   for arch in "${archs[@]}"; do
@@ -108,12 +90,8 @@ done
 cp "dist/bsetup-pushd-$version-oci.tar" "$out/"
 cp THIRD_PARTY_LICENSES "$out/"
 
-# Проверка набора: версия у бинаря, пакетов и образа — тег. Бинарь этой
-# архитектуры запускается в контейнере без сети (сам файл уходит туда через
-# stdin, монтировать нечего). Пакеты и образ обеих архитектур несут этот
-# бинарь: сверяется sha256, а значит, и версия. Результат каждой команды
-# присваивается переменной: отказ команды останавливает выпуск, а не
-# превращается в пустой цикл проверок.
+# Бинарь передаётся контейнеру по stdin: монтировать нечего.
+# Присваивание результата команды не даёт её отказу стать пустым циклом.
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 digest() { sha256 "$1" | cut -d' ' -f1; }
 fail=0
@@ -140,8 +118,6 @@ for dist in "${dists[@]}"; do
   done
 done
 
-# Образ: ровно две платформы, у каждой — метка версии тега, метка ревизии
-# коммита тега и бинарь выпуска своей архитектуры.
 inspected=$(go run ./scripts/oci inspect "$out/bsetup-pushd-$version-oci.tar") ||
   die "scripts/oci inspect не прочитал архив образа — образ не проверен"
 check "платформы образа" "$(cut -d' ' -f1 <<<"$inspected" | sort | tr '\n' ' ')" "linux/amd64 linux/arm64 "
@@ -152,9 +128,7 @@ while read -r plat labels; do
   check "образ $plat: бинарь образа — бинарь выпуска" "$(sed -n 's/.*binary=\([0-9a-f]*\).*/\1/p' <<<"$labels")" \
     "$(digest "$out/bsetup-pushd-$version-linux-$arch")"
 done <<<"$inspected"
-# SBOM: версия основного компонента — тег выпуска, платформа — своя. Генератор
-# берёт версию из git сам (cyclonedx-gomod, go-git), и SBOM чужого коммита
-# или чужой платформы иначе ушёл бы в выпуск незамеченным.
+# cyclonedx-gomod через go-git сам берёт версию из git.
 for arch in "${archs[@]}"; do
   sbom=$(go run ./scripts/sbom inspect "$out/bsetup-pushd-$version-linux-$arch.cdx.json") ||
     die "scripts/sbom inspect не прочитал SBOM linux/$arch — SBOM не проверен"

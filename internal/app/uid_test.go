@@ -10,8 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// uid начинается с hostname и pid: по ним оператор в выводе inspect -processes
-// опознаёт хост и процесс без расшифровки случайной строки (ADR-0019).
 func TestProcessUIDStartsWithHostnameAndPid(t *testing.T) {
 	host, err := os.Hostname()
 	require.NoErrorf(t, err, "os.Hostname обязан работать в тестовом окружении")
@@ -23,8 +21,6 @@ func TestProcessUIDStartsWithHostnameAndPid(t *testing.T) {
 	assert.Truef(t, strings.HasPrefix(uid, prefix), "uid %q обязан начинаться с %q", uid, prefix)
 }
 
-// Случайный суффикс — 4 байта в hex: он различает процессы при
-// переиспользовании pid после быстрого рестарта (ADR-0019).
 func TestProcessUIDEndsWithRandomHexSuffix(t *testing.T) {
 	uid, err := newProcessUID("")
 	require.NoError(t, err)
@@ -42,9 +38,6 @@ func TestProcessUIDsDifferBetweenCalls(t *testing.T) {
 		"hostname и pid у двух вызовов одинаковы — различие обязан давать случайный суффикс")
 }
 
-// instance_suffix — читаемая метка в дополнение к случайному суффиксу, а не
-// его замена: фиксированная метка вместо случайности вернула бы коллизию uid
-// при быстром рестарте с тем же pid (ADR-0019, site/content/docs/configuration/params.md).
 func TestInstanceSuffixLabelsUIDWithoutDroppingRandomPart(t *testing.T) {
 	uid, err := newProcessUID("blue")
 	require.NoError(t, err)

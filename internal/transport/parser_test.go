@@ -14,24 +14,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// rawReply — ответ живого слушателя на запрос, отправленный байтами как есть:
-// net/http-клиент не пошлёт ни строчный метод, ни байт вне ASCII в пути, а
-// разборщик сервера должен увидеть их.
+// net/http-клиент не отправляет строчный метод и не-ASCII байты пути.
 type rawReply struct {
 	resp *http.Response
 	body string
 	conn net.Conn
 }
 
-// closed сообщает, закрыл ли сервер соединение после ответа. Соединение,
-// оставленное открытым, отвечает только по сроку чтения, поэтому спрашивается
-// это лишь там, где закрытие ожидается.
+// Для незакрытого соединения чтение ждёт до срока, поэтому вызывать лишь при ожидаемом закрытии.
 func (r rawReply) closed() bool {
 	_, err := r.conn.Read(make([]byte, 1))
 	return errors.Is(err, io.EOF)
 }
 
-// rawConn — соединение с живым слушателем со сроком в пять секунд.
 func rawConn(t *testing.T, h http.Handler) net.Conn {
 	t.Helper()
 	srv := httptest.NewServer(h)
@@ -44,7 +39,6 @@ func rawConn(t *testing.T, h http.Handler) net.Conn {
 	return conn
 }
 
-// exchange отправляет запрос байтами и читает ответ.
 func exchange(t *testing.T, h http.Handler, request string) rawReply {
 	t.Helper()
 	conn := rawConn(t, h)
@@ -58,11 +52,6 @@ func exchange(t *testing.T, h http.Handler, request string) rawReply {
 	return rawReply{resp: resp, body: string(raw), conn: conn}
 }
 
-// Запрос, который разборщик Node не принимает, отвергается до роутера тем же
-// ответом, что у разборщика HTTP Node (llhttp): 400 без тела и без CORS, с
-// закрытием соединения (_http_server.js, badRequestResponse). Метод Node знает
-// только из своего списка и только в верхнем регистре, а в request-target
-// допускает лишь видимые символы ASCII; net/http терпимее в обоих местах.
 func TestRequestNodeWouldNotParseGetsBareBadRequest(t *testing.T) {
 	h := newFullHarness(t)
 	query := "?CHANNEL_ID=" + channelID(t, chanPrivate)
@@ -87,8 +76,6 @@ func TestRequestNodeWouldNotParseGetsBareBadRequest(t *testing.T) {
 	}
 }
 
-// Метод из списка Node, которого нет в ключе ни одного маршрута, разборщик
-// пропускает, а роутер отвечает обычным 404 — как Router.match оригинала.
 func TestKnownMethodWithoutRouteGetsNotFound(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -102,9 +89,6 @@ func TestKnownMethodWithoutRouteGetsNotFound(t *testing.T) {
 	}
 }
 
-// Отказ разборщика не молчит (NFR-13): запись в журнале с причиной одна на
-// окно, потому что сканер шлёт такие запросы потоком (logrepeat); счётчик
-// считает каждый отказ с причиной: метод, request-target или CONNECT.
 func TestUnparsableRequestIsLoggedAndCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))
@@ -128,10 +112,6 @@ func TestUnparsableRequestIsLoggedAndCounted(t *testing.T) {
 		spy.unparsableReasons(), "каждый отказ разборщика считается метрикой со своей причиной")
 }
 
-// CONNECT Node передаёт событию connect, а без его обработчика рвёт
-// соединение без ответа, в любой форме request-target (_http_server.js,
-// onParserExecuteCommon; сверено с Node 22). net/http отдал бы CONNECT
-// роутеру: путь дал бы 404, authority-form — 400 неканонического пути.
 func TestConnectIsClosedWithoutAnswer(t *testing.T) {
 	h := newFullHarness(t)
 

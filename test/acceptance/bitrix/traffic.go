@@ -24,8 +24,6 @@ type trafficOptions struct {
 	restarts   int
 }
 
-// runTraffic — клиенты всех видов под непрерывными хитами PHP, пока не
-// появится файл stop; затем ожидание доставки и итог.
 func runTraffic(o options, t trafficOptions) int {
 	shared := fmt.Sprintf("%032x", rand.Uint64()) //nolint:gosec // G404: общий канал прогона, не секрет
 	stop := make(chan struct{})
@@ -52,8 +50,7 @@ func runTraffic(o options, t trafficOptions) int {
 
 	l := newLedger(watchWindow(t.window, stop))
 	pub := newPHP(o)
-	// Опорное событие в общий канал: пока его не увидели все, подписки нет.
-	// В учёт оно не идёт: клиент, вставший в реестр позже, его и не ждёт.
+	// Опорное событие не учитывается: поздний подписчик его не ждёт.
 	for attempt := 0; ; attempt++ {
 		seed := newEvent([]string{shared}, fmt.Sprintf("seed-%d", attempt), 0)
 		_, _, _ = pub.sendProtobuf([]event{seed})
@@ -108,9 +105,6 @@ func runTraffic(o options, t trafficOptions) int {
 	return report(clients, l, t, reloadWin)
 }
 
-// hit — один хит портала одной из форм: [100+50] и [60+60] одним Request,
-// текстовый путь по nginx_command_per_hit, событие общего канала. Получатели —
-// клиенты стенда вперемешку с офлайн-каналами до нужного числа.
 func hit(p *php, l *ledger, clients []*client, privOf func(*client) string, shared, id string, expiry uint32) {
 	pick := func(n int, idx []int) ([]string, map[string]int) {
 		owner := map[string]int{}
@@ -134,17 +128,17 @@ func hit(p *php, l *ledger, clients []*client, privOf func(*client) string, shar
 	other := all[len(all)/2:]
 
 	switch rand.IntN(4) { //nolint:gosec // G404: форма хита
-	case 0: // одно событие на 150 получателей → [100+50] в одном Request
+	case 0:
 		chans, owner := pick(150, all)
 		protobuf(p, l, "protobuf [100+50]", []event{newEvent(chans, id, expiry)}, owner)
-	case 1: // два события по 60 → [60+60] в одном Request
+	case 1:
 		a, ownA := pick(60, half)
 		b, ownB := pick(60, other)
 		for k, v := range ownB {
 			ownA[k] = v
 		}
 		protobuf(p, l, "protobuf [60+60]", []event{newEvent(a, id+"a", expiry), newEvent(b, id+"b", expiry)}, ownA)
-	case 2: // текстовый путь: 150 каналов → два POST по nginx_command_per_hit
+	case 2:
 		chans, owner := pick(150, all)
 		e := newEvent(chans, id, expiry)
 		groups, accepted := p.sendText(e)
@@ -154,18 +148,15 @@ func hit(p *php, l *ledger, clients []*client, privOf func(*client) string, shar
 				l.accept(id, recipients(chs, owner))
 			}
 		}
-	default: // событие общего канала — всем клиентам
+	default:
 		owner := map[string]int{}
 		protobuf(p, l, "protobuf общий", []event{newEvent([]string{shared}, id, expiry)}, owner)
-		// Общий канал не принадлежит одному клиенту: принятое — всем.
 		if accepted, ok := l.taken(id); ok && accepted {
 			l.accept(id, allOf(clients))
 		}
 	}
 }
 
-// protobuf отправляет хит и записывает принятое: получатели сообщения —
-// владельцы его каналов среди клиентов стенда.
 func protobuf(p *php, l *ledger, kind string, events []event, owner map[string]int) {
 	accepted, reqs, err := p.sendProtobuf(events)
 	if err != nil {

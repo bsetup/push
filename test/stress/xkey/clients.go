@@ -16,7 +16,6 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// delivered — что увидел клиент: тела, повторы и mid в порядке доставки.
 type delivered struct {
 	mu       sync.Mutex
 	bodies   map[string]int
@@ -52,7 +51,6 @@ func (d *delivered) has(b string) bool {
 	return d.bodies[b] > 0
 }
 
-// score — итог клиента: потери (и первые пять потерянных), инверсии, повторы.
 type score struct {
 	lost, inverted, dups int
 	missing              []string
@@ -73,15 +71,13 @@ func (d *delivered) score(want []string) score {
 	return s
 }
 
-// resp — ответ long-polling с событиями: курсор запроса и что пришло.
 type resp struct {
 	cursor string
 	mids   []string
 	bodies []string
 }
 
-// poller — клиент long-polling по правилу pull.js: курсор — mid последнего
-// события ответа, на 304 — Last-Message-Id.
+// poller следует правилу курсора pull.js.
 type poller struct {
 	url    string
 	client *http.Client
@@ -144,8 +140,6 @@ func (p *poller) take(status int, fr []protocol.LegacyFrame, hdr string) {
 	}
 }
 
-// run опрашивает, пока после конца публикаций (published) не наступит тишина
-// (quiet); висящий опрос после конца публикаций ждёт не дольше двух секунд.
 func (p *poller) run(published <-chan struct{}, quiet func() bool) {
 	for {
 		select {
@@ -173,7 +167,6 @@ func (p *poller) run(published <-chan struct{}, quiet func() bool) {
 	}
 }
 
-// wsClient — подписчик WebSocket; немой (count = false) только читает.
 type wsClient struct {
 	d    delivered
 	conn *websocket.Conn
@@ -219,7 +212,6 @@ func startWS(base, channelID string, count bool) *wsClient {
 	return c
 }
 
-// waitFor ждёт, пока подписчик получит всё опубликованное, не дольше limit.
 func (c *wsClient) waitFor(want []string, limit time.Duration) {
 	deadline := time.After(limit)
 	for {

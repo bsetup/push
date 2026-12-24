@@ -14,13 +14,9 @@ import (
 	"bsetup-push/internal/hub"
 )
 
-// peerOther — uid другого инстанса в реестре процессов.
 const peerOther = "host-b-11111-0badc0de"
 
-// resyncStand — ядро с приёмом с шины, одной локальной подпиской и реестром
-// процессов. Поток шины без буфера: отправка следующего конверта завершается,
-// только когда ядро разобрало предыдущий: так тест знает, что отметка разрыва
-// учтена.
+// Небуферизованный поток позволяет синхронизировать обработку отметок.
 type resyncStand struct {
 	core     *Core
 	bus      *fakeBus
@@ -55,7 +51,6 @@ func newResyncStand(t *testing.T) *resyncStand {
 	return s
 }
 
-// registry кладёт в реестр процессов живые записи uids — и только их.
 func (s *resyncStand) registry(uids ...string) {
 	s.presence.mu.Lock()
 	defer s.presence.mu.Unlock()
@@ -65,31 +60,23 @@ func (s *resyncStand) registry(uids ...string) {
 	}
 }
 
-// failPresence ломает порт присутствия: каждое его чтение отказывает.
 func (s *resyncStand) failPresence(err error) {
 	s.presence.mu.Lock()
 	defer s.presence.mu.Unlock()
 	s.presence.err = err
 }
 
-// observe — то, что процесс делает после каждой публикации своей записи:
-// читает реестр и запоминает, были ли в нём другие инстансы.
 func (s *resyncStand) observe(t *testing.T) {
 	t.Helper()
 	s.core.RefreshPeers(t.Context())
 }
 
-// breakBus ставит в поток отметку разрыва и дожидается, пока ядро её учтёт:
-// следующий конверт (собственный, ядро его пропускает) принимается только
-// после разбора отметки.
 func (s *resyncStand) breakBus(t *testing.T) {
 	t.Helper()
 	s.bus.stream <- Envelope{Broken: true}
 	s.bus.stream <- Envelope{Origin: testOrigin}
 }
 
-// resync ставит в поток шины отметку восстановления, ждёт записи о ней и
-// отдаёт журнал с этой записи.
 func (s *resyncStand) resync(t *testing.T) string {
 	t.Helper()
 	const record = "подписка на шину восстановлена"
@@ -102,7 +89,6 @@ func (s *resyncStand) resync(t *testing.T) string {
 	return s.sink.String()[before:]
 }
 
-// requireDropped ждёт снятия соединения причиной восстановления шины.
 func (s *resyncStand) requireDropped(t *testing.T, log string) {
 	t.Helper()
 	select {
@@ -114,8 +100,6 @@ func (s *resyncStand) requireDropped(t *testing.T, log string) {
 	assert.Containsf(t, log, "level=WARN", "снятие соединений — запись warn: %s", log)
 }
 
-// Другой инстанс в реестре сейчас: его конверты за разрыв сюда не пришли, и
-// соединения снимаются (peers.go, ADR-0044).
 func TestResyncWithAnotherInstanceDropsLocalConnections(t *testing.T) {
 	s := newResyncStand(t)
 	s.registry(testOrigin)
@@ -129,11 +113,6 @@ func TestResyncWithAnotherInstanceDropsLocalConnections(t *testing.T) {
 	assert.Containsf(t, log, "instances=1", "запись называет число других инстансов: %s", log)
 }
 
-// Другой инстанс был в реестре при последнем чтении до разрыва, а сейчас в
-// реестре только этот процесс: запись соседа могла истечь за время сбоя (она
-// живёт online_ttl + online_delta), а своя уже обновиться. Сосед мог
-// публиковать, поэтому соединения снимаются. Чтение реестра в разрыве знания
-// «до разрыва» не меняет (peers.go).
 func TestResyncAfterPeerSeenBeforeBreakDropsLocalConnections(t *testing.T) {
 	s := newResyncStand(t)
 	s.registry(testOrigin, peerOther)
@@ -148,9 +127,6 @@ func TestResyncAfterPeerSeenBeforeBreakDropsLocalConnections(t *testing.T) {
 	assert.Containsf(t, log, "до разрыва", "запись называет причину — сосед был до разрыва: %s", log)
 }
 
-// Реестр без собственной записи процесса ненадёжен: так выглядит Redis,
-// перезапущенный без персистентности (peers.go). Пустой реестр отвечает без
-// ошибки, и «других нет» в нём ничего не доказывает. Соединения снимаются.
 func TestResyncWithRegistryLackingOwnRecordDropsLocalConnections(t *testing.T) {
 	s := newResyncStand(t)
 	s.registry(testOrigin)
@@ -164,8 +140,6 @@ func TestResyncWithRegistryLackingOwnRecordDropsLocalConnections(t *testing.T) {
 	assert.Containsf(t, log, "нет записи этого процесса", "запись называет причину — реестр без своей записи: %s", log)
 }
 
-// Без знания о реестре до разрыва — процесс его не прочитал или прочитал без
-// своей записи — одиночество не доказано, и соединения снимаются.
 func TestResyncWithoutKnowledgeBeforeBreakDropsLocalConnections(t *testing.T) {
 	for name, before := range map[string][]string{
 		"реестр до разрыва не читался":           nil,
@@ -188,11 +162,6 @@ func TestResyncWithoutKnowledgeBeforeBreakDropsLocalConnections(t *testing.T) {
 	}
 }
 
-// Один инстанс — доказанно: свой в реестре был и до разрыва, и есть сейчас,
-// других не было и нет. Чужих конвертов за разрыв не было, и закрытие
-// соединений гнало бы всех клиентов на переподключение и докачку без нужды.
-// Так выглядит режим single (шина redis при одном процессе) при обычном
-// сетевом сбое.
 func TestResyncOfSingleInstanceKeepsConnections(t *testing.T) {
 	s := newResyncStand(t)
 	s.registry(testOrigin)
@@ -207,8 +176,6 @@ func TestResyncOfSingleInstanceKeepsConnections(t *testing.T) {
 	assert.Containsf(t, log, "соединения не закрываются", "запись называет, что соединения оставлены: %s", log)
 }
 
-// Реестр не прочитан: признаков одиночества нет, и соединения снимаются
-// (peers.go). Отказ чтения считается метрикой драйвера присутствия.
 func TestResyncWithUnreadableRegistryDropsLocalConnections(t *testing.T) {
 	s := newResyncStand(t)
 	s.registry(testOrigin)
@@ -224,9 +191,6 @@ func TestResyncWithUnreadableRegistryDropsLocalConnections(t *testing.T) {
 	assert.Containsf(t, failures, DriverPresence+"/processes", "отказ чтения реестра обязан считаться: %v", failures)
 }
 
-// Отказ чтения реестра после публикации своей записи виден: запись warn
-// (прореживается) и счётчик отказов драйвера присутствия. Знание о других
-// инстансах при этом остаётся прежним — отказ не доказывает одиночества.
 func TestRefreshPeersFailureIsLoggedAndCounted(t *testing.T) {
 	s := newResyncStand(t)
 	s.registry(testOrigin, peerOther)
@@ -246,11 +210,6 @@ func TestRefreshPeersFailureIsLoggedAndCounted(t *testing.T) {
 	s.requireDropped(t, s.resync(t))
 }
 
-// Восстановление размораживает знание: после первого разрыва процесс снова
-// учится у реестра. Два цикла: одиночка — разрыв — соединения оставлены;
-// появился сосед — перечитывание — разрыв — в реестре только свой (запись
-// соседа истекла за сбой) — соединения сняты. Без размораживания второе
-// перечитывание пропадало бы, и второй разрыв молча решил бы «я один».
 func TestResyncThawsKnowledgeForNextBreak(t *testing.T) {
 	s := newResyncStand(t)
 	s.registry(testOrigin)
@@ -271,8 +230,6 @@ func TestResyncThawsKnowledgeForNextBreak(t *testing.T) {
 	assert.Containsf(t, second, "до разрыва", "второй разрыв снимает соединения — сосед был до него: %s", second)
 }
 
-// holdNextRead останавливает следующее чтение реестра процессов до чтения и
-// отдаёт канал, сообщающий о входе в него, и функцию, отпускающую его.
 func (s *resyncStand) holdNextRead() (entered <-chan struct{}, release func()) {
 	in, out := make(chan struct{}), make(chan struct{})
 	var once bool
@@ -289,13 +246,6 @@ func (s *resyncStand) holdNextRead() (entered <-chan struct{}, release func()) {
 	return in, func() { close(out) }
 }
 
-// Перечитывание реестра, застигнутое разрывом, знания не меняет: неизвестно,
-// что оно прочитало, реестр до разрыва или уже стёртый тем же сбоем. Знание
-// меняет только чтение, не пересёкшее ни разрыва, ни восстановления (поколение
-// знания при нём не менялось, peers.go). Два случая: чтение началось до
-// разрыва и закончилось после восстановления, и чтение началось в разрыве. В
-// обоих реестр читается стёртым, с одной своей записью, и будь такое чтение
-// принято, следующий разрыв решил бы «я один», хотя сосед был.
 func TestRefreshSpanningBreakDoesNotChangeKnowledge(t *testing.T) {
 	for name, startDuringBreak := range map[string]bool{
 		"чтение началось до разрыва": false,
@@ -342,9 +292,6 @@ func TestRefreshSpanningBreakDoesNotChangeKnowledge(t *testing.T) {
 	}
 }
 
-// Перечитывание сразу после удачной публикации своей записи, не нашедшее её,
-// знания не меняет — и не молчит: реестр, вероятно, стёрт, и это запись warn
-// (прореживается).
 func TestRefreshWithoutOwnRecordIsLogged(t *testing.T) {
 	s := newResyncStand(t)
 	s.registry(peerOther)

@@ -9,27 +9,16 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Часть контракта, которой нужен разрыв связи шины с её транспортом.
-// Разорвать связь умеет не всякая фабрика: у драйвера redis это посредник
-// между процессом и сервером в тестах драйвера, у будущего драйвера — что-то
-// своё. Поэтому разрыв — необязательная возможность фабрики, а не часть
-// Factory: драйвер, умеющий его, вызывает RunBreaks рядом с Run. Сама
-// проверка — свойство порта (push.Bus, отметки Broken и Resumed), а не
-// драйвера, и потому живёт здесь.
+// RunBreaks отдельно: не всякая фабрика умеет разрывать транспорт.
 
-// Link — связь одной шины с транспортом: Break рвёт её (открытые соединения
-// закрываются, новые не устанавливаются), Repair возвращает.
+// Break закрывает существующие соединения и не допускает новых до Repair.
 type Link interface {
 	Break()
 	Repair()
 }
 
-// BreakFactory открывает шину инстанса со своей связью, которую контракт
-// рвёт; остальное — как у Factory.
 type BreakFactory func(t *testing.T, o Options) (push.Bus, Link)
 
-// RunBreaks прогоняет часть контракта порта Bus, которой нужен разрыв связи
-// (NFR-10).
 func RunBreaks(t *testing.T, newBus BreakFactory) {
 	t.Helper()
 
@@ -38,10 +27,6 @@ func RunBreaks(t *testing.T, newBus BreakFactory) {
 	})
 }
 
-// Конверты, опубликованные соседом, пока связь подписчика порвана, приходят
-// после восстановления пачкой в отметке Resumed — в порядке публикации и с
-// номерами (ADR-0080, FR-66). Отметке предшествует Broken, одна на разрыв; за
-// ней поток идёт живыми конвертами.
 func testMissedArriveAfterResumed(t *testing.T, newBus BreakFactory) {
 	a, _ := newBus(t, Options{Origin: originA})
 	b, link := newBus(t, Options{Origin: originB})

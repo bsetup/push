@@ -16,29 +16,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fragmentMark — первая строка блока ```toml, который показывает часть
-// конфигурации, а не файл целиком. Такой блок дописывается к
-// минимальной конфигурации и проверяется вместе с ней.
 const fragmentMark = "# фрагмент"
 
-// confDMark — начало первой строки блока ```toml, который показывает фрагмент
-// conf.d целиком: за меткой до пробела — имя файла. Такой блок кладётся в
-// conf.d рядом с минимальным основным файлом, включающим conf.d/*.toml, и
-// проверяется через include — так, как его прочитает процесс (ADR-0068).
 const confDMark = "# conf.d/"
 
-// tenantsDMark — то же для файла арендаторов: блок кладётся в tenants.d
-// рядом с минимальным основным файлом без арендаторов, включающим
-// tenants.d/*.toml ключом [tenants] include (FR-56).
 const tenantsDMark = "# tenants.d/"
 
-// docBlock — блок ```toml документации и место, где он стоит.
 type docBlock struct {
 	where string
 	body  string
 }
 
-// readTOMLBlocks читает корневые Markdown-файлы и оба дерева документации.
 func readTOMLBlocks(root string) ([]docBlock, error) {
 	entries, dirErr := os.ReadDir(root)
 	if dirErr != nil {
@@ -142,19 +130,6 @@ func TestReadTOMLBlocksRefusesMissingDocsDirectory(t *testing.T) {
 	}
 }
 
-// Каждый блок ```toml документации — обещание читателю, что его можно взять в
-// работу как есть: пример с несуществующим ключом config отвергает, а цитата
-// пресета с ключом-плейсхолдером поднимает процесс с общеизвестным ключом.
-// Поэтому каждый блок проходит подкоманду config: полный — как есть,
-// фрагмент (первая строка «# фрагмент») — дописанным к минимальной
-// конфигурации, фрагмент conf.d (первая строка «# conf.d/<имя>.toml») и файл
-// арендаторов («# tenants.d/<имя>.toml») — файлом, который включает
-// минимальная конфигурация. Файл облачного арендатора (слово «облачный» в
-// первой строке или client_id из 32 знаков 0-9a-f) проходит config в облачном
-// режиме. Значений ключей и секретов публикации в блоках нет: ключи
-// арендаторов и секреты basic-арендаторов приходят переменными, как у
-// шаблонов без ключа (ADR-0006, ADR-0075). Пары TLS самоподписанные, config
-// их загружает (FR-51).
 func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 	blocks, err := readTOMLBlocks(filepath.Join("..", ".."))
 	require.NoErrorf(t, err, "чтение блоков TOML из документации")
@@ -191,9 +166,6 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 			_, err := toml.Decode(src, &doc)
 			require.NoErrorf(t, err, "блок %s обязан быть TOML:\n%s", block.where, src)
 
-			// Ключ подписи в документе не пишется: значение, переписанное из
-			// примера, — общеизвестный ключ. Блок берёт его из окружения, как
-			// пресеты (ADR-0006).
 			for _, tn := range doc.Tenant {
 				assert.Emptyf(
 					t,
@@ -202,19 +174,11 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 					block.where,
 					tn.ID,
 				)
-				// Секрет публикации — пароль Basic в адресе портала: значение,
-				// переписанное из примера, открыло бы публикацию любому, кто
-				// читал документ (ADR-0075).
 				assert.Emptyf(t, tn.PublishSecret,
 					"блок %s показывает значение секрета публикации арендатора %q — секрет задаётся переменной "+
 						"или файлом", block.where, tn.ID)
-				// Имя переменной — id в верхнем регистре, «.» и «-» — «_»
-				// (ADR-0066); тест строит его сам, как оператор по документу.
 				name := strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(tn.ID))
-				// Блок называет key_file путём, которого на машине теста нет. Путь
-				// заменяет переменная _KEY_FILE с файлом теста; значение и файл
-				// вместе дают отказ, поэтому переменной _KEY у такого арендатора
-				// нет.
+				// Путь key_file из примера заменяется временным: вместе с _KEY он недопустим.
 				key := "ключ-арендатора-" + tn.ID
 				if tn.KeyFile != "" {
 					file := filepath.Join(t.TempDir(), "sign-key")
@@ -223,11 +187,7 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 				} else {
 					t.Setenv("BSPUSH_TENANT_"+name+"_KEY", key)
 				}
-				// Секрет basic-арендатора приходит переменной: из допустимых
-				// знаков, не короче minPublishSecretBytes (internal/config) и свой
-				// у каждого арендатора. Путь файла секрета из блока заменяет
-				// переменная с файлом теста: файла, названного документом, на
-				// машине теста нет.
+				// Путь секрета из примера заменяется временным файлом теста.
 				secret := "publish-secret-of-" + name + "-0123456789abcdef"
 				switch {
 				case tn.PublishSecretFile != "":
@@ -254,11 +214,6 @@ func TestEveryTOMLBlockOfDocumentationPassesConfig(t *testing.T) {
 	}
 }
 
-// completeFragment дописывает фрагмент до конфигурации, которую config
-// проверяет целиком. Обычно фрагменту недостаёт пути к базе, без которого
-// пресет standalone не стартует, и арендатора: при источнике арендаторов
-// config без [[tenant]] нет ни одного ключа подписи (ADR-0067). Ключ
-// арендатора, как и у арендаторов самого блока, приходит переменной.
 func completeFragment(t *testing.T, src string) string {
 	t.Helper()
 	var tables struct {
@@ -277,9 +232,6 @@ func completeFragment(t *testing.T, src string) string {
 	return src
 }
 
-// writeConfD кладёт блок-фрагмент conf.d в каталог conf.d рядом с минимальной
-// конфигурацией, которая его включает, и возвращает путь основного файла.
-// Арендатор основного файла — default, ключ ему задаёт переменная.
 func writeConfD(t *testing.T, src string) string {
 	t.Helper()
 	mainSrc := completeFragment(t, "include = [\"conf.d/*.toml\"]\n")
@@ -292,26 +244,12 @@ func writeConfD(t *testing.T, src string) string {
 	_, err := toml.Decode(src, &frag)
 	require.NoErrorf(t, err, "фрагмент обязан быть TOML:\n%s", src)
 	if frag.Server.CloudMode {
-		// Облачный режим без client_id у арендатора не стартует (ADR-0076), а
-		// default основного файла, создаваемый установкой пакета, его не имеет:
-		// в облачном режиме default заменяют порталом с хешем лицензии. Тест
-		// даёт ему любой хеш из 32 знаков, кроме хеша DEMO.
 		mainSrc = strings.Replace(mainSrc, `id = "default"`,
 			"id = \"default\"\nclient_id = \"0123456789abcdef0123456789abcdef\"", 1)
 	}
 	return writeIncluded(t, src, "conf.d", mainSrc)
 }
 
-// writeTenantsD кладёт блок — файл арендаторов — в каталог tenants.d рядом с
-// минимальной конфигурацией, которая его включает, и возвращает путь
-// основного файла. Своих арендаторов у основного файла нет: конфигурация
-// проходит config только с арендаторами блока, а их ключи задают переменные.
-// Блок облачного арендатора проходит config в облачном режиме: об облачном
-// арендаторе говорит слово «облачный» в первой строке или client_id из 32
-// знаков 0-9a-f. Правила облачного арендатора (ключ не короче config.MinKeyBytes,
-// client_id не DEMO, id для префикса пути, без publish_auth) в обычном режиме
-// не действуют, и без облачного режима блок проверялся бы не теми правилами,
-// по которым его прочтёт процесс.
 func writeTenantsD(t *testing.T, src string) string {
 	t.Helper()
 	var frag struct {
@@ -334,15 +272,8 @@ func writeTenantsD(t *testing.T, src string) string {
 	return writeIncluded(t, src, "tenants.d", mainSrc)
 }
 
-// cloudClientIDRe — client_id облачного арендатора: хеш лицензии портала.
 var cloudClientIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-// writeWithTenantFile пишет блок основным файлом и возвращает его путь. Блок,
-// который берёт порталы из файлов [tenants] include и своих [[tenant]] не
-// объявляет, как conffile пакета, получает рядом default.toml с порталом
-// default в каталоге первого шаблона, как у postinst; ключ ему задаёт
-// переменная. Каталоги всех шаблонов заводятся: пустой каталог — норма
-// установки. Иной блок пишется как есть.
 func writeWithTenantFile(t *testing.T, src string) string {
 	t.Helper()
 	var doc struct {
@@ -374,9 +305,6 @@ func writeWithTenantFile(t *testing.T, src string) string {
 	return mainPath
 }
 
-// writeIncluded кладёт блок файлом каталога dir — имя файла называет первая
-// строка блока — рядом с основным файлом mainSrc и возвращает путь
-// основного файла.
 func writeIncluded(t *testing.T, src, dir, mainSrc string) string {
 	t.Helper()
 	first, _, _ := strings.Cut(src, "\n")

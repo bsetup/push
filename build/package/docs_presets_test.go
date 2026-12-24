@@ -10,7 +10,6 @@ import (
 
 const publicDocsRoot = "../../site/content/docs"
 
-// readDoc — документ по пути относительно каталога пакета.
 func readDoc(t *testing.T, name string) string {
 	t.Helper()
 	body, err := os.ReadFile(name)

@@ -11,8 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// handshakeWith — запрос апгрейда на верный путь с верным ключом и заданными
-// строками заголовков версии и подпротокола.
 func handshakeWith(target string, lines ...string) string {
 	proto := "HTTP/1.1"
 	if len(lines) > 0 && strings.HasPrefix(lines[0], "HTTP/") {
@@ -28,15 +26,7 @@ func handshakeWith(target string, lines ...string) string {
 	return req.String()
 }
 
-// Апгрейд, прошедший проверки метода, протокола, ключа, версии и пути,
-// ws.Server.handleUpgrade принимает с любой записью версии, которую Number()
-// JS читает как 8 или 13, и по HTTP/1.0. Библиотека WebSocket сама знает
-// только «13» и HTTP/1.1 (см. acceptable). Подпротокол ws разбирает
-// своей грамматикой (subprotocol.js): неразборный даёт 400 «Invalid
-// Sec-WebSocket-Protocol header» после проверки пути, разборный — 101 с первым
-// предложенным подпротоколом в ответе (completeUpgrade без handleProtocols).
-// Векторы сняты с Node 22 и ws 8.18.3, версией из package-lock.json
-// оригинала.
+// Векторы сняты с Node 22 и ws 8.18.3 из package-lock.json оригинала.
 func TestHandshakeAcceptsVersionsAndSubprotocolsLikeWS(t *testing.T) {
 	h := newFullHarness(t)
 	query := "?CHANNEL_ID=" + channelID(t, chanPrivate)
@@ -76,9 +66,7 @@ func TestHandshakeAcceptsVersionsAndSubprotocolsLikeWS(t *testing.T) {
 			assert.Equalf(t, tt.protocol, got.resp.Header.Get("Sec-WebSocket-Protocol"),
 				"подпротокол ответа — первый предложенный, как у ws")
 			if tt.status == http.StatusSwitchingProtocols {
-				// Строку статуса net/http пишет версией запроса, ws — всегда
-				// HTTP/1.1; клиент WebSocket смотрит на код и заголовки
-				// (ADR-0052).
+				// net/http пишет версию запроса; ws всегда отвечает HTTP/1.1 (ADR-0052).
 				wantProto := "HTTP/1.1"
 				if strings.HasPrefix(tt.lines[0], "HTTP/") {
 					wantProto = tt.lines[0]
@@ -92,10 +80,6 @@ func TestHandshakeAcceptsVersionsAndSubprotocolsLikeWS(t *testing.T) {
 	}
 }
 
-// Рукопожатие, которое ws принял бы, даёт рабочую сессию, а не только строку
-// 101: на версии 8 и после апгрейда по HTTP/1.0 клиентский ping получает pong
-// с той же нагрузкой (RFC 6455 §5.5.2). Кадры версий 8 и 13 одни, и библиотека
-// ведёт сессию так же, как на «13» и HTTP/1.1.
 func TestUpgradedSessionWorksOnVersion8AndHTTP10(t *testing.T) {
 	h := newFullHarness(t)
 	path := "/bitrix/subws/?CHANNEL_ID=" + channelID(t, chanPrivate)
@@ -116,7 +100,6 @@ func TestUpgradedSessionWorksOnVersion8AndHTTP10(t *testing.T) {
 			require.NoErrorf(t, err, "ответ на рукопожатие читается")
 			require.Equalf(t, http.StatusSwitchingProtocols, resp.StatusCode, "апгрейд принят")
 
-			// Кадр клиента маскируется (RFC 6455 §5.3): ping с нагрузкой «ws».
 			mask := [4]byte{1, 2, 3, 4}
 			frame := []byte{0x89, 0x80 | 2, mask[0], mask[1], mask[2], mask[3], 'w' ^ mask[0], 's' ^ mask[1]}
 			_, err = conn.Write(frame)

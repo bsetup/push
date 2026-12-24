@@ -1,7 +1,3 @@
-// Package presencetest — контрактный набор тестов порта Presence, единый для
-// всех драйверов (NFR-10). Драйвер объявляет у себя один тест, вызывающий Run
-// со своей фабрикой, и добавляет рядом только то, что специфично для него.
-// Имя пакета без суффикса _test объяснено в docs/development/testing.md §5.
 package presencetest
 
 import (
@@ -15,38 +11,29 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Options — то, чем контракт управляет в драйвере: часы и две составляющие
-// срока жизни метки. Часы обязаны быть подменяемыми — иначе протухание метки
-// проверялось бы двухминутным ожиданием.
 type Options struct {
 	Now         func() time.Time
 	OnlineTTL   time.Duration
 	OnlineDelta time.Duration
 }
 
-// Factory открывает драйвер Presence без меток и записей процессов на заданных
-// настройках и сама регистрирует освобождение ресурсов через t.Cleanup.
+// Factory открывает пустой драйвер и регистрирует освобождение
+// ресурсов через t.Cleanup.
 type Factory func(t *testing.T, o Options) push.Presence
 
-// base — точка отсчёта управляемых часов.
 var base = time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
 
 const (
-	// Идентификаторы каналов контракта: настоящие порождаются как md5,
-	// контракту важна только различимость.
 	chanA   = "aa000000000000000000000000000001"
 	chanB   = "bb000000000000000000000000000002"
 	chanPub = "cc000000000000000000000000000003"
 	tenantA = "portal-a"
 	tenantB = "portal-b"
 
-	// Умолчания online_ttl и online_delta (FR-33): метка живёт online_ttl +
-	// online_delta.
 	onlineTTL   = 120 * time.Second
 	onlineDelta = 10 * time.Second
 )
 
-// Run прогоняет контракт порта Presence поверх фабрики драйвера (NFR-10).
 func Run(t *testing.T, newPresence Factory) {
 	t.Helper()
 
@@ -66,8 +53,6 @@ func Run(t *testing.T, newPresence Factory) {
 	t.Run("снятая запись процесса исчезает сразу", func(t *testing.T) { testProcessRemoved(t, newPresence) })
 }
 
-// clock — управляемые часы драйвера. Читают их горутины драйвера, поэтому
-// доступ под мьютексом: контрактный набор гоняется с -race.
 type clock struct {
 	mu sync.Mutex
 	at time.Time
@@ -87,12 +72,10 @@ func (c *clock) Advance(d time.Duration) {
 	c.at = c.at.Add(d)
 }
 
-// options собирает настройки по умолчанию (FR-33).
 func (c *clock) options() Options {
 	return Options{Now: c.Now, OnlineTTL: onlineTTL, OnlineDelta: onlineDelta}
 }
 
-// online — короткая форма запроса присутствия по одному каналу.
 func online(t *testing.T, p push.Presence, tenant string, rcpt ...channel.Ref) []bool {
 	t.Helper()
 	got, err := p.Online(t.Context(), tenant, rcpt)
@@ -101,13 +84,11 @@ func online(t *testing.T, p push.Presence, tenant string, rcpt ...channel.Ref) [
 	return got
 }
 
-// touch — короткая форма отметки присутствия.
 func touch(t *testing.T, p push.Presence, tenant string, rcpt ...channel.Ref) {
 	t.Helper()
 	require.NoErrorf(t, p.Touch(t.Context(), tenant, rcpt), "Touch(%q) обязан пройти", tenant)
 }
 
-// privateRef — канал без публичной части.
 func privateRef(t *testing.T, hexID string) channel.Ref {
 	t.Helper()
 	id, err := channel.ParseID(hexID)
@@ -115,8 +96,6 @@ func privateRef(t *testing.T, hexID string) channel.Ref {
 	return channel.Ref{Private: id}
 }
 
-// publicRef — канал, названный публичным идентификатором: приватной части у
-// такого адреса нет (ChannelId.isPrivate = false оригинала).
 func publicRef(t *testing.T, hexID string) channel.Ref {
 	t.Helper()
 	id, err := channel.ParseID(hexID)
@@ -124,7 +103,6 @@ func publicRef(t *testing.T, hexID string) channel.Ref {
 	return channel.Ref{Public: id, HasPublic: true}
 }
 
-// pairRef — канал подписки с публичным псевдонимом: две части одной метки.
 func pairRef(t *testing.T, privateHex, publicHex string) channel.Ref {
 	t.Helper()
 	ref := privateRef(t, privateHex)

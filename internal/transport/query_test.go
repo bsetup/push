@@ -9,13 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Параметры запроса читаются так же, как у оригинала:
-// new URLSearchParams(request.url.split('?')[1]) (connection.js:24-25).
-// Query лежит между первым и вторым «?», пары разделяет «&», «+» — пробел,
-// битая последовательность «%» остаётся как есть, «;» не разделитель, а
-// невалидный после раскодирования UTF-8 заменяется на U+FFFD. Ожидания сняты с
-// URLSearchParams Node 22; url.ParseQuery расходится с ним в каждой строке,
-// помеченной «Go:».
+// Ожидания сняты с URLSearchParams Node 22; «Go:» отмечает расхождение Go.
 func TestSearchParamsFollowURLSearchParams(t *testing.T) {
 	for _, tt := range []struct {
 		name, target, key string
@@ -54,9 +48,6 @@ func TestSearchParamsFollowURLSearchParams(t *testing.T) {
 	}
 }
 
-// Второй «?» в URL подписки обрывает query: CHANNEL_ID читается до него, как у
-// оригинала, и подписка обслуживается. url.ParseQuery склеил бы хвост с
-// каналом, и подпись не сошлась бы (4010).
 func TestSubscriptionReadsQueryUpToSecondQuestionMark(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -66,9 +57,6 @@ func TestSubscriptionReadsQueryUpToSecondQuestionMark(t *testing.T) {
 		"CHANNEL_ID читается до второго «?», и подписка обслуживается до таймаута")
 }
 
-// Битая последовательность «%» в первом mid: оригинал берёт первое значение
-// как есть, и оно не проходит регулярку курсора — запрос обслуживается без
-// курсора. url.ParseQuery выбросил бы такую пару, и курсором стал бы второй mid.
 func TestFirstCursorWithBrokenPercentMeansNoCursor(t *testing.T) {
 	h := newFullHarness(t)
 	first := h.publish(t, chanPrivate, `{"n":1}`, 60)

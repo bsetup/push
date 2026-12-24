@@ -14,18 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Подкоманда config зовётся из ExecStartPre юнита, и всё напечатанное в обоих
-// потоках systemd уносит в journald на каждом старте. Ни одна форма строки
-// подключения из internal/config/testdata/hostile/dsn.txt не выходит оттуда с
-// паролем ни на одном из трёх путей, где config её показывает: адрес Store,
-// адрес присутствия в отказе валидатора и адрес базы арендаторов (NFR-22).
 func TestConfigPrintsNoPasswordOfAuditForms(t *testing.T) {
 	for i, f := range auditDSN(t) {
 		cases := map[string]string{
 			"store": oneTenant + "[store]\ndriver = \"" + f.driver + "\"\n",
-			// Режим cluster не принимает присутствие на файле SQLite и
-			// называет в отказе сам адрес; форма ключ=значение — адрес
-			// PostgreSQL (config.SQLDialect), и отказ её не цитирует.
 			"presence": "[server]\nmode = \"cluster\"\n" + oneTenant + "[store]\ndriver = \"redis\"\n" +
 				"dsn = \"redis://127.0.0.1:1/0\"\n[bus]\ndsn = \"redis://127.0.0.1:1/0\"\n[presence]\ndriver = \"sql\"\n",
 			"арендаторы": "[store]\ndsn = \"/tmp/s.db\"\n[tenants]\nsource = \"sql\"\n",
@@ -37,8 +29,7 @@ func TestConfigPrintsNoPasswordOfAuditForms(t *testing.T) {
 		}
 
 		for where, src := range cases {
-			// Имя подтеста — без маркера секрета: каталог теста назван по
-			// подтесту, а путь файла config печатает (FR-49).
+			// Имя подтеста попадает в печатаемый путь и не должно содержать секрет.
 			t.Run(fmt.Sprintf("%s %s %d", where, f.driver, i), func(t *testing.T) {
 				t.Setenv(env[where], f.dsn)
 				var out, errOut bytes.Buffer
@@ -53,7 +44,6 @@ func TestConfigPrintsNoPasswordOfAuditForms(t *testing.T) {
 	}
 }
 
-// auditForm — форма строки подключения из набора враждебных строк.
 type auditForm struct{ driver, dsn, secret string }
 
 func auditDSN(t *testing.T) []auditForm {
@@ -73,16 +63,12 @@ func auditDSN(t *testing.T) []auditForm {
 	return out
 }
 
-// inspect печатает отказ драйвера в stderr, а оператор зовёт его на живой
-// установке. Ни одна форма строки подключения из набора враждебных строк не
-// выходит оттуда с паролем (NFR-22).
 func TestInspectPrintsNoPasswordOfAuditForms(t *testing.T) {
 	isolateEnvironment(t)
 	for _, f := range auditDSN(t) {
 		t.Run(f.driver+" "+f.secret, func(t *testing.T) {
 			t.Setenv("BSPUSH_STORE_DSN", f.dsn)
-			// Срок операции короткий: go-redis повторяет подключение к
-			// недоступному адресу до срока, а ждать его незачем.
+			// go-redis повторяет подключение до истечения срока операции.
 			path := writeConfig(t, oneTenant+"[store]\ndriver = \""+f.driver+"\"\nop_timeout = \"300ms\"\n")
 			var out, errOut bytes.Buffer
 
@@ -95,12 +81,6 @@ func TestInspectPrintsNoPasswordOfAuditForms(t *testing.T) {
 	}
 }
 
-// serve пишет отказ драйвера в журнал, то есть в journald на каждом старте
-// юнита. Тест проверяет, что хвост пароля из строки с «@» туда не попадает:
-// pgx режет учётные данные PostgreSQL по первому «@», и хвост оказался бы
-// именем хоста в отказе подключения. Строки того же вида у mysql:// и redis://
-// хвоста не дают, потому что их разборщики режут по последнему «@»; они
-// проверяются рядом.
 func TestServePrintsNoPasswordTailOfDSNWithAtInPassword(t *testing.T) {
 	isolateEnvironment(t)
 	for _, f := range auditDSN(t) {
@@ -131,8 +111,6 @@ address = "127.0.0.1:0"
 			done := make(chan int, 1)
 			go func() { done <- run([]string{"serve", "-config", path}, out, errOut) }()
 
-			// Строку, граница пароля в которой неизвестна, serve отвергает до
-			// старта; иначе он стартует, и отказ драйвера — в журнале.
 			exited := false
 			require.Eventuallyf(t, func() bool {
 				select {
@@ -160,12 +138,6 @@ address = "127.0.0.1:0"
 	}
 }
 
-// config отказывает там же, где откажет разбор строки подключения у драйвера:
-// config зовётся из ExecStartPre, и строка, которую serve отвергнет при
-// старте, иначе давала зелёную проверку и юнит в перезапусках. Отказ —
-// постоянным текстом, без строки и её фрагментов (NFR-22). Строки, которые
-// драйвер разбирает (mysql:// и redis:// режут учётные данные по последнему
-// «@»), config пропускает.
 func TestConfigRefusesDSNThatDriverRefusesToParse(t *testing.T) {
 	isolateEnvironment(t)
 	for _, f := range []struct {

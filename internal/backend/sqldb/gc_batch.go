@@ -8,12 +8,6 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// Порции сборщика мусора (ADR-0036): выборка кандидатов и границы порции
-// неблокирующим чтением, удаление короткой транзакцией READ COMMITTED. Правила
-// сборщика — в gc.go.
-
-// candidates читает порцию ключей обычным, неблокирующим чтением: строка —
-// значения колонок ключа в порядке запроса.
 func (s *Store) candidates(ctx context.Context, width int, query string, args ...any) ([][]any, error) {
 	ctx, cancel := context.WithTimeout(ctx, gcBatchTimeout)
 	defer cancel()
@@ -39,11 +33,6 @@ func (s *Store) candidates(ctx context.Context, width int, query string, args ..
 	return out, rows.Err()
 }
 
-// boundary находит границу порции, то есть наибольшее значение среди gcBatch
-// первых по индексу. Чтение обычное, неблокирующее: чужая незафиксированная
-// строка ему не видна и не помеха. Пустая выборка даёт границу NULL: удалять
-// нечего, и холостой проход не исполняет ни одного DELETE. full — порция
-// полная, и за ней может быть следующая.
 func (s *Store) boundary(ctx context.Context, dst any, query string, limit any) (full bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, gcBatchTimeout)
 	defer cancel()
@@ -55,8 +44,6 @@ func (s *Store) boundary(ctx context.Context, dst any, query string, limit any) 
 	return n == gcBatch, nil
 }
 
-// deleteUpTo удаляет порцию одной короткой транзакцией READ COMMITTED и
-// отвечает, сколько удалено.
 func (s *Store) deleteUpTo(ctx context.Context, stage, stmt string, bound any) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, gcBatchTimeout)
 	defer cancel()
@@ -79,16 +66,13 @@ func (s *Store) deleteUpTo(ctx context.Context, stage, stmt string, bound any) (
 	return int(n), tx.Commit()
 }
 
-// hold — шов теста внутри открытой транзакции сборщика (gcHold); channel —
-// канал, чью строку реестра транзакция удаляет, на стадии «каналы».
 func (s *Store) hold(stage, channel string) {
 	if s.gcHold != nil {
 		s.gcHold(stage, channel)
 	}
 }
 
-// text — строковое значение колонки, прочитанной в any: MySQL отдаёт текст
-// байтами, PostgreSQL — строкой.
+// MySQL отдаёт текст байтами, PostgreSQL — строкой.
 func text(v any) string {
 	if b, ok := v.([]byte); ok {
 		return string(b)
@@ -97,9 +81,6 @@ func text(v any) string {
 	return s
 }
 
-// horizon — граница диапазона сборщика, как memory.horizon (ADR-0008), но mid
-// возвращается строкой в том виде, в каком он лежит в колонке. До эпохи Unix
-// границы нет: правило пропускается.
 func horizon(at time.Time) (string, bool) {
 	id, err := protocol.NewMessageID(at, 0)
 	if err != nil {

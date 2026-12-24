@@ -13,11 +13,6 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// Соединение любого вида уносит с собой всё, что под него завели: после
-// cycles циклов «открыть, обслужить, закрыть» число горутин процесса
-// возвращается к исходному. Проверяются пути ухода соединения: штатное
-// закрытие клиентом, обрыв без кадра закрытия, вытеснение 4029, переполнение
-// буфера писателя, таймаут, ответ и уход клиента long-polling.
 func TestConnectionLifecyclesLeaveNoGoroutines(t *testing.T) {
 	gate := newWriteGate()
 	h := newWSHarnessOn(t, gate, func(o *tuning) {
@@ -29,7 +24,6 @@ func TestConnectionLifecyclesLeaveNoGoroutines(t *testing.T) {
 	empty := func() bool { return h.core.Hub().Channels() == 0 }
 
 	cycle := func() {
-		// WebSocket: сообщение и штатное закрытие клиентом.
 		c := h.mustDial(t, wsTarget(t, chanOther))
 		h.awaitSubscribed(t, 1)
 		h.publishFast(t, chanOther, `"x"`)
@@ -38,13 +32,11 @@ func TestConnectionLifecyclesLeaveNoGoroutines(t *testing.T) {
 		_ = c.Close(websocket.StatusNormalClosure, "")
 		require.Eventuallyf(t, empty, wsWait, time.Millisecond, "закрытое клиентом соединение обязано уйти из реестра")
 
-		// WebSocket: обрыв клиентом без кадра закрытия.
 		c = h.mustDial(t, wsTarget(t, chanOther))
 		h.awaitSubscribed(t, 1)
 		_ = c.CloseNow()
 		require.Eventuallyf(t, empty, wsWait, time.Millisecond, "оборванное соединение обязано уйти из реестра")
 
-		// WebSocket: вытеснение лимитом соединений канала (4029).
 		old := h.mustDial(t, subscribeTargetWS(pair))
 		h.awaitSubscribed(t, 1)
 		fresh := h.mustDial(t, subscribeTargetWS(pair))
@@ -52,7 +44,6 @@ func TestConnectionLifecyclesLeaveNoGoroutines(t *testing.T) {
 		_ = fresh.Close(websocket.StatusNormalClosure, "")
 		require.Eventuallyf(t, empty, wsWait, time.Millisecond, "вытесненное и закрытое соединения обязаны уйти из реестра")
 
-		// WebSocket: переполнение буфера писателя (ADR-0005).
 		c = h.mustDial(t, wsTarget(t, chanOther))
 		h.awaitSubscribed(t, 1)
 		gate.block()
@@ -63,7 +54,6 @@ func TestConnectionLifecyclesLeaveNoGoroutines(t *testing.T) {
 		gate.release()
 		_ = c.CloseNow()
 
-		// Long-polling: таймаут опроса, ответ с данными, уход клиента.
 		_ = h.do(get(t, subscribeTarget(t, chanOther))).Body.Close()
 		done := h.subscriber(t, chanOther)
 		h.publishFast(t, chanOther, `"z"`)
@@ -81,8 +71,7 @@ func TestConnectionLifecyclesLeaveNoGoroutines(t *testing.T) {
 		require.Eventuallyf(t, empty, wsWait, time.Millisecond, "ушедший клиент long-polling обязан уйти из реестра")
 	}
 
-	// Прогрев: пулы, таймеры рантайма и горутины слушателя заводятся первым
-	// циклом и живут дальше — они базой и считаются.
+	// Первый цикл прогревает пулы и горутины до измерения базы.
 	cycle()
 	base := runtime.NumGoroutine()
 
@@ -98,8 +87,7 @@ func TestConnectionLifecyclesLeaveNoGoroutines(t *testing.T) {
 		10*time.Millisecond,
 	)
 	if !settled {
-		// Сообщение собирается после ожидания: аргументы Eventually
-		// вычисляются до него, и фактического числа горутин в них не было бы.
+		// Аргументы Eventually вычисляются до ожидания и дали бы устаревшее число.
 		t.Fatalf("после %d циклов по шесть соединений число горутин обязано вернуться к базе %d, а не расти: сейчас %d",
 			cycles, base, runtime.NumGoroutine())
 	}

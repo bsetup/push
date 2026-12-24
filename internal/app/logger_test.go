@@ -15,7 +15,6 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Лог в format = "json" даёт валидный JSON на каждую строку.
 func TestJSONFormatGivesValidJSONPerLine(t *testing.T) {
 	var buf bytes.Buffer
 	logger, closeLog, err := newLogger(config.Log{Level: "info", Format: "json"}, &buf)
@@ -82,8 +81,6 @@ func TestDebugLevelPassesDebugRecords(t *testing.T) {
 	assert.Containsf(t, buf.String(), "подробность", "log.level = debug обязан пропускать Debug-записи")
 }
 
-// Непустой log.file дублирует поток: stdout остаётся для systemd/докера,
-// файл — для logrotate (site/content/docs/configuration/params.md).
 func TestLogFileDuplicatesStream(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pushd.log")
 	var buf bytes.Buffer
@@ -99,8 +96,6 @@ func TestLogFileDuplicatesStream(t *testing.T) {
 	assert.Containsf(t, buf.String(), "в обе стороны", "stdout обязан получить ту же запись")
 }
 
-// Неоткрываемый log.file — отказ при старте: процесс не пишет молча только в
-// stdout (NFR-13).
 func TestUnopenableLogFileFailsFast(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "нет-такого-каталога", "pushd.log")
 

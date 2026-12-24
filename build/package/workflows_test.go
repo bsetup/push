@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// workflowFiles — все workflow-файлы GitHub Actions проекта.
 var workflowFiles = []string{"ci.yml", "nightly.yml", "release.yml"}
 
 func readWorkflow(t *testing.T, name string) string {
@@ -21,8 +20,6 @@ func readWorkflow(t *testing.T, name string) string {
 	return string(body)
 }
 
-// jobBlock — строки одного job'а: от «  job:» до следующего ключа того же
-// уровня.
 func jobBlock(t *testing.T, workflow, job string) []string {
 	t.Helper()
 	var block []string
@@ -40,8 +37,6 @@ func jobBlock(t *testing.T, workflow, job string) []string {
 	return block
 }
 
-// jobRuns — однострочные команды шагов run: одного job'а в порядке
-// объявления (форма, которую повторяет scripts/ci-local.sh).
 func jobRuns(t *testing.T, workflow, job string) []string {
 	t.Helper()
 	var runs []string
@@ -53,7 +48,6 @@ func jobRuns(t *testing.T, workflow, job string) []string {
 	return runs
 }
 
-// makeVariable — значение переменной Makefile (одна строка).
 func makeVariable(t *testing.T, name string) string {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join("..", "..", "Makefile"))
@@ -63,11 +57,6 @@ func makeVariable(t *testing.T, name string) string {
 	return m[1]
 }
 
-// Пакеты базы образа сканируются без порога по степени: у записи об
-// уязвимости вроде DSA-6572-1 в ca-certificates степень UNKNOWN, и гейт trivy с
-// порогом HIGH,CRITICAL её не видит. Ночью сканируется образ рабочего дерева,
-// при выпуске каждая платформа архива. Исправленная уязвимость базы даёт
-// красный прогон и повод поднять digest.
 func TestImageBaseIsScannedWithoutSeverityThreshold(t *testing.T) {
 	base := makeVariable(t, "TRIVY_BASE")
 	assert.NotContainsf(t, base, "--severity", "скан базы без порога по степени: %s", base)
@@ -83,8 +72,6 @@ func TestImageBaseIsScannedWithoutSeverityThreshold(t *testing.T) {
 	assert.Containsf(t, release, "make scan/oci/base", "выпуск не выходит с исправленной уязвимостью базы")
 }
 
-// Токен checkout не остаётся в .git/config на время
-// сборки — job'ам после checkout git с правами не нужен.
 func TestCheckoutKeepsNoCredentials(t *testing.T) {
 	for _, name := range workflowFiles {
 		lines := strings.Split(readWorkflow(t, name), "\n")
@@ -111,14 +98,8 @@ func TestCheckoutKeepsNoCredentials(t *testing.T) {
 	}
 }
 
-// standFiles — файлы compose стендов, которые поднимают цели make в CI.
 var standFiles = []string{"test/redis-ha/compose.yaml", "test/sql-ha/compose.yaml"}
 
-// Образы сервисов закреплены по digest — тег redis:7 плавает, и прогон одного
-// коммита шёл бы на разных сборках СУБД. Тот же образ назван в реестре
-// зависимостей дословно, вместе с digest; scripts/ci-local.sh читает образ из
-// самого workflow. Стенды compose целей make (make test/redis-ha,
-// make test/sql-ha) — тем же правилом.
 func TestServiceImagesArePinnedByDigest(t *testing.T) {
 	const registry = "../../docs/dependencies/tools.md"
 	deps := readDoc(t, registry)
@@ -149,9 +130,6 @@ func TestServiceImagesArePinnedByDigest(t *testing.T) {
 	assert.Positivef(t, images, "в workflow не найдено ни одного образа сервиса — разбор сломан")
 }
 
-// Порядок в release.yml: черновик GitHub Release, образ под тегом версии,
-// публикация черновика, тег latest. Образ в ghcr.io раньше черновика остался
-// бы опубликованным без выпуска, если job упадёт после его выкладки.
 func TestReleasePublishesTheImageAfterTheDraft(t *testing.T) {
 	body := strings.Join(jobBlock(t, readWorkflow(t, "release.yml"), "release"), "\n")
 

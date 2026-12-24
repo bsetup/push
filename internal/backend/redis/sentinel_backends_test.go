@@ -19,24 +19,14 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Драйвер на Redis Sentinel (ADR-0081). Стенд — make test/redis-ha
-// (test/redis-ha/run.sh): мастер, реплика и три Sentinel с разными паролями
-// у Redis с данными и у Sentinel; адрес — в TEST_REDIS_SENTINEL_DSN. Тесты
-// переключения меняют мастера стенда и идут только там, а не на общем Redis
-// job backends.
-
-// sentinelEnv — переменная с адресом стенда Sentinel (docs/development/testing.md §5).
 const sentinelEnv = "TEST_REDIS_SENTINEL_DSN"
 
-// sentinelStand — стенд глазами теста: адрес драйвера и клиент данных через
-// Sentinel в обход драйвера.
 type sentinelStand struct {
 	dsn  string
 	opt  *goredis.FailoverOptions
 	data *goredis.Client
 }
 
-// newSentinelStand отдаёт стенд или пропускает тест без адреса.
 func newSentinelStand(t *testing.T) *sentinelStand {
 	t.Helper()
 	dsn := os.Getenv(sentinelEnv)
@@ -52,8 +42,6 @@ func newSentinelStand(t *testing.T) *sentinelStand {
 	return &sentinelStand{dsn: dsn, opt: opt, data: data}
 }
 
-// Драйвер проходит контрактный набор порта Store (NFR-10) через Sentinel: тот
-// же скрипт партии, та же раскладка ключей, другой клиент.
 func TestSentinelStoreSatisfiesPortContract(t *testing.T) {
 	stand := newSentinelStand(t)
 	var seq atomic.Int64
@@ -70,8 +58,6 @@ func TestSentinelStoreSatisfiesPortContract(t *testing.T) {
 	})
 }
 
-// Драйвер проходит контрактный набор порта Bus через Sentinel: публикация и
-// чтение потока — клиенты failover, у чтения свой на одно соединение.
 func TestSentinelBusSatisfiesPortContract(t *testing.T) {
 	stand := newSentinelStand(t)
 
@@ -84,7 +70,6 @@ func TestSentinelBusSatisfiesPortContract(t *testing.T) {
 	})
 }
 
-// Драйвер проходит контрактный набор порта Presence через Sentinel.
 func TestSentinelPresenceSatisfiesPortContract(t *testing.T) {
 	stand := newSentinelStand(t)
 
@@ -102,7 +87,6 @@ func TestSentinelPresenceSatisfiesPortContract(t *testing.T) {
 	})
 }
 
-// sentinel — клиент первого Sentinel адреса, с учётными данными Sentinel.
 func (s *sentinelStand) sentinel(t *testing.T) *goredis.SentinelClient {
 	t.Helper()
 	c := goredis.NewSentinelClient(&goredis.Options{
@@ -112,7 +96,6 @@ func (s *sentinelStand) sentinel(t *testing.T) *goredis.SentinelClient {
 	return c
 }
 
-// node — клиент узла с данными по его адресу, с учётными данными Redis.
 func (s *sentinelStand) node(t *testing.T, addr string) *goredis.Client {
 	t.Helper()
 	c := goredis.NewClient(&goredis.Options{Addr: addr, Username: s.opt.Username, Password: s.opt.Password})
@@ -120,7 +103,6 @@ func (s *sentinelStand) node(t *testing.T, addr string) *goredis.Client {
 	return c
 }
 
-// master — адрес мастера, как его называет Sentinel.
 func (s *sentinelStand) master(t *testing.T) string {
 	t.Helper()
 	addr, err := s.sentinel(t).GetMasterAddrByName(t.Context(), s.opt.MasterName).Result()
@@ -128,11 +110,7 @@ func (s *sentinelStand) master(t *testing.T) string {
 	return addr[0] + ":" + addr[1]
 }
 
-// synced ждёт, пока реплика подтвердит всё записанное на мастере: запись и
-// WAIT идут одним соединением, а репликация — одним упорядоченным потоком,
-// и подтверждение поздней записи подтверждает все ранние. Реплика, только
-// что пониженная из мастеров, сначала догоняет нового мастера целиком, и
-// WAIT повторяется, пока она не подтвердит.
+// WAIT подтверждает записи своего соединения в порядке репликации.
 func (s *sentinelStand) synced(t *testing.T, master *goredis.Client) {
 	t.Helper()
 	require.Eventuallyf(t, func() bool {
@@ -146,18 +124,12 @@ func (s *sentinelStand) synced(t *testing.T, master *goredis.Client) {
 	}, 60*time.Second, 100*time.Millisecond, "реплика обязана подтвердить записанное до переключения")
 }
 
-// failover переключает мастера командой SENTINEL FAILOVER и ждёт, пока
-// Sentinel назовёт новый, а прежний станет репликой: запись на прежний мастер
-// в окне до его понижения потерялась бы при асинхронной репликации — это
-// остаточный случай ADR-0081, а не предмет тестов. Отвечает адресами
-// прежнего и нового мастера.
+// До понижения старого мастера запись могла бы потеряться (ADR-0081).
 func (s *sentinelStand) failover(t *testing.T) (from, to string) {
 	t.Helper()
 	watch := s.sentinel(t)
 	from = s.master(t)
-	// Sentinel отвечает NOGOODSLAVE, пока не увидел реплику годной (сведения
-	// о ней он обновляет раз в 10 с), и INPROG, пока идёт прошлое
-	// переключение.
+	// Sentinel временно отвечает NOGOODSLAVE или INPROG.
 	require.Eventuallyf(t, func() bool {
 		return watch.Failover(t.Context(), s.opt.MasterName).Err() == nil
 	}, 60*time.Second, 200*time.Millisecond, "Sentinel обязан принять SENTINEL FAILOVER")

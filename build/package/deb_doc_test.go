@@ -13,10 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Пакет несёт copyright в машиночитаемом формате DEP-5: lintian и инструменты
-// аудита лицензий читают его как данные. Текст MIT в нём дословно совпадает с
-// LICENSE репозитория (в форме поля DEP-5: отступ в пробел, пустая строка —
-// «.»): второе изложение тех же условий разошлось бы с первым.
 func TestPackageShipsCopyrightInDEP5(t *testing.T) {
 	dest := stage(t, "trixie", "arm64")
 	paragraphs := dep5(t, string(readTree(t, dest, "/usr/share/doc/bsetup-pushd/copyright")))
@@ -46,8 +42,6 @@ func TestPackageShipsCopyrightInDEP5(t *testing.T) {
 	assert.Truef(t, text, "в copyright нет отдельного абзаца License: MIT с текстом лицензии")
 }
 
-// Тексты лицензий вкомпилированных модулей едут в пакете рядом с
-// copyright — тот же файл, что в корне репозитория и в выпуске.
 func TestPackageShipsThirdPartyLicenses(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 

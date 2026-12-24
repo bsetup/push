@@ -14,10 +14,7 @@ import (
 
 var maintainerScripts = []string{"/DEBIAN/postinst", "/DEBIAN/prerm", "/DEBIAN/postrm"}
 
-// commands оставляет от скрипта только исполняемую часть: без комментариев и
-// без тел heredoc. Инструкция, которую postinst печатает администратору,
-// законно называет и systemctl enable, и путь к конфигу — спрашивать с неё
-// как с кода значило бы запрещать понятный текст ради формы проверки.
+// Heredoc содержит инструкции оператору, а не исполняемые команды.
 func commands(script string) string {
 	var kept []string
 	delimiter := ""
@@ -39,9 +36,6 @@ func commands(script string) string {
 	return strings.Join(kept, "\n")
 }
 
-// caseBranch возвращает тело ветки case по её метке. Метка ищется среди
-// альтернатив (`remove|deconfigure)`), потому что ветка одна на несколько
-// аргументов dpkg, а спрашивают о каждом по отдельности.
 func caseBranch(t *testing.T, script, label string) string {
 	t.Helper()
 
@@ -88,13 +82,9 @@ func TestMaintainerScriptsAreExecutablePosixShell(t *testing.T) {
 	}
 }
 
-// systemdGuard — проверка живого systemd в условии if.
 const systemdGuard = "[ -d /run/systemd/system ]"
 
-// unguardedSystemdCalls — строки скрипта, которые зовут systemctl,
-// deb-systemd-invoke или systemd-run вне проверки живого systemd: ни в той же
-// строке, ни в ветке then охватывающего if с ней. Ветка else такого if — уже
-// без systemd.
+// Ветка else проверки живого systemd не охраняет вызовы.
 func unguardedSystemdCalls(script string) []string {
 	var frames []bool // охраняет ли текущая ветка каждого открытого if
 	var bad []string
@@ -121,11 +111,6 @@ func unguardedSystemdCalls(script string) []string {
 	return bad
 }
 
-// В контейнере или chroot systemd нет, а установка пакета проходит: dpkg -i
-// там делают при сборке образов. systemctl, deb-systemd-invoke и systemd-run
-// зовутся только при живом systemd; deb-systemd-helper зовётся всегда:
-// ссылки автозапуска и своё состояние он ведёт и без systemd, и сервис образа
-// поднимется на первой загрузке.
 func TestMaintainerScriptsCallSystemctlOnlyWhenSystemdIsRunning(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 
@@ -139,7 +124,6 @@ func TestMaintainerScriptsCallSystemctlOnlyWhenSystemdIsRunning(t *testing.T) {
 			}
 		}
 	}
-	// Проверка проверки: вызов в ветке else охраняющего if — вне охраны.
 	assert.Equalf(t, []string{"systemctl daemon-reload"},
 		unguardedSystemdCalls("if [ -d /run/systemd/system ]; then\n:\nelse\nsystemctl daemon-reload\nfi"),
 		"ветка else проверки живого systemd — без systemd")
@@ -158,17 +142,6 @@ func TestMaintainerScriptsRefuseUnknownArgument(t *testing.T) {
 	}
 }
 
-// Запуском и остановкой юнита maintainer-скрипты управляют через
-// deb-systemd-invoke, автозапуском через deb-systemd-helper, как
-// dh_installsystemd: первый уважает policy-rc.d, второй отключение
-// администратором. Оба из init-system-helpers, пакета Essential: yes в
-// bookworm и trixie, поэтому зависимость сверх passwd не нужна. systemctl
-// остаётся для daemon-reload и is-active. is-active только спрашивает: он не
-// меняет состояния юнита, и policy-rc.d, который решает о действиях со
-// службой, его не касается. По нему postinst узнаёт, работает ли сервис после
-// запуска (deb-systemd-invoke start отвечает 0 и на запрет policy-rc.d, и на
-// отключённый юнит), и решает, проверять ли на апгрейде конфигурацию новым
-// бинарём: перед перезапуском проверяется только работающий сервис (ADR-0074).
 func TestMaintainerScriptsStartAndStopThroughDebSystemdInvoke(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 
@@ -189,11 +162,7 @@ func TestMaintainerScriptsStartAndStopThroughDebSystemdInvoke(t *testing.T) {
 		"апгрейд подхватывает бинарь через deb-systemd-invoke")
 }
 
-// lintian ищет systemctl в начале команды по всему тексту скрипта, включая
-// инструкцию администратору в heredoc; подавлять тег ради текста значило бы
-// спрятать и будущий настоящий вызов. Тест повторяет правило lintian 2.122
-// дословно: ни одна строка скрипта не начинается с systemctl, кроме
-// daemon-reload.
+// Lintian проверяет строки heredoc как команды, включая инструкции оператору.
 func TestNoScriptLineLooksLikeASystemctlCallToLintian(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 	lintianRule := regexp.MustCompile(`^(?:.+;)?\s*systemctl\b`)
@@ -207,11 +176,7 @@ func TestNoScriptLineLooksLikeASystemctlCallToLintian(t *testing.T) {
 	}
 }
 
-// lintian ищет и конструкции bash построчно, не различая тела heredoc: «[[» в
-// строке скрипта вне кавычек — possible-bashism-in-maintainer-script, отказ
-// make lint/deb. Таблица TOML файла портала, которую пишет postinst, поэтому
-// печатается строкой в кавычках. Строки комментариев lintian пропускает, а
-// строки в кавычках вырезает до проверки — так же здесь.
+// Lintian видит [[ даже в heredoc, поэтому таблица TOML печатается в кавычках.
 func TestNoScriptLineLooksLikeABashTestToLintian(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 	single := regexp.MustCompile(`'[^']*'`)

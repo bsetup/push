@@ -14,20 +14,7 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// handleCommands — приём команд protobuf: маршрут /rest/ целиком и /pub/ в
-// режиме binaryMode=true. Маршруты отличаются только доверенностью и источником
-// отправителя (FR-08, FR-12); формат тела, порядок проверок и форма ответа у
-// них общие (site/content/docs/compatibility/routes.md §1.4, §1.6).
-//
-// Порядок повторяет оригинал: размер тела (413) → публичный канал соединения
-// (4012) → разбор тела (4013) → модель доверия и лимиты (4014–4021). Публичный
-// канал проверяется до чтения тела: ответ ясен из query, и тело недоверенного
-// клиента незачем читать ради отказа (ADR-0045, п. 2). Объявленную длину
-// сверх предела проверяет обвязка, и 413 идёт раньше. Тело без объявленной
-// длины у соединения без публичного канала получает 4012, не будучи
-// прочитанным, а у оригинала оно дочиталось бы до 413. У /pub/ облачного
-// режима между чтением тела и разбором стоит подпись кадра (4026), как у
-// оригинала в cloudMode (routing.js:97).
+// Публичный канал проверяется до чтения тела недоверенного клиента (ADR-0045).
 func (s *Server) handleCommands(w http.ResponseWriter, rq *request) error {
 	sender, err := s.senderOf(rq)
 	if err != nil {
@@ -36,13 +23,8 @@ func (s *Server) handleCommands(w http.ResponseWriter, rq *request) error {
 
 	body, err := s.readBody(w, rq.http)
 	if err != nil {
-		// Тело переросло предел или не дочитано в срок: отказ транспортный,
-		// его отображает failRequest (FR-20).
 		return err
 	}
-	// Публикация /pub/ облачного режима подписана над сырыми байтами кадра —
-	// сверка до разбора (ADR-0076, п. 6). /rest/ и кадры WebSocket тела не
-	// подписывают: их проверяют подписи каналов.
 	if rq.trust == push.Trusted {
 		if err = tenant.VerifyPublication(rq.tenant, rq.signature, body); err != nil {
 			return err
@@ -51,8 +33,6 @@ func (s *Server) handleCommands(w http.ResponseWriter, rq *request) error {
 
 	batch := &pb.RequestBatch{}
 	if err = protocol.DecodeFrame(body, batch); err != nil {
-		// Само тело в текст ошибки не попадает: оно принадлежит порталу
-		// (NFR-22), и ошибка protobuf его не содержит.
 		return fmt.Errorf("%w: %v", push.ErrWrongRequestData, err)
 	}
 
@@ -67,27 +47,18 @@ func (s *Server) handleCommands(w http.ResponseWriter, rq *request) error {
 	}
 	s.warnNotJSON(rq, plan.NotJSON())
 
-	// Чем отвечать, решает состав батча, а не маршрут: у команд с ответом это
-	// кадр ResponseBatch после исполнения, у публикации — подтверждение приёма
-	// до него (ADR-0004, ADR-0022).
 	if plan.HasAnswer() {
 		return answer(w, rq, plan)
 	}
 	return acknowledge(w, rq, plan)
 }
 
-// answer исполняет батч и отдаёт кадр ответа. Ожидание отменяет уход клиента:
-// ответ ещё не отправлен, и ушедшему писать некому. Остановка процесса его не
-// отменяет (workContext). Публикующая часть батча от отмены не зависит: она
-// уже в конвейере арендатора и исполнится без ожидающего (ADR-0039).
 func answer(w http.ResponseWriter, rq *request, plan *push.Plan) error {
 	ctx, cancel := workContext(rq.http)
 	defer cancel()
 	batch, err := plan.Run(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
-			// Клиент ушёл, не дождавшись ответа: это не отказ процесса, и
-			// запись уровня error лгала бы журналу.
 			rq.log.Debug("клиент ушёл до ответа на батч", slog.Any("error", err))
 			return nil
 		}
@@ -98,35 +69,20 @@ func answer(w http.ResponseWriter, rq *request, plan *push.Plan) error {
 	if err != nil {
 		return err
 	}
-	// Раз план объявил ответ, клиент ждёт кадр ResponseBatch, а не
-	// подтверждение приёма.
 	writeFrame(w, data)
 	return nil
 }
 
-// acknowledge подтверждает приём и лишь затем исполняет батч. Порядок — из
-// оригинала: connection.close(200) стоит после проверки сообщений и до
-// публикации (ADR-0004).
 func acknowledge(w http.ResponseWriter, rq *request, plan *push.Plan) error {
 	ackReceipt(w, rq.log)
 
-	// Ожидание идёт на контексте без отмены: издатель уходит сразу за ответом,
-	// а остановка ждёт начатые запросы, и с ними их публикации (см.
-	// workContext, Core.execute, ADR-0039).
 	if _, err := plan.Run(context.WithoutCancel(rq.http.Context())); err != nil {
-		// Ответ уже ушёл, второго статуса в него не вписать: отказ виден только
-		// в логе (NFR-13).
 		publishFailed(rq.log, err)
 	}
 	return nil
 }
 
-// publishFailed пишет отказ публикации, о котором издатель уже не узнает:
-// ответ ушёл до исполнения (ADR-0004, см. publicationRefused) или не
-// предусмотрен (WebSocket). Отказ исполнения ядро записало само, одной
-// записью на окно по арендатору, и запрос добавляет к ней свой request_id на
-// уровне debug. Отказ, известный лишь здесь (неразобранный CHANNEL_ID
-// текстовой публикации), — запись уровня error (NFR-13).
+// publishFailed не повторяет error ядра для ErrNotExecuted.
 func publishFailed(log *slog.Logger, err error) {
 	if errors.Is(err, push.ErrNotExecuted) {
 		log.Debug("публикация не состоялась", slog.Any("error", err))
@@ -135,17 +91,6 @@ func publishFailed(log *slog.Logger, err error) {
 	log.Error("публикация не состоялась", slog.Any("error", err))
 }
 
-// senderOf — публичный канал соединения, который процесс подставит в Sender.id
-// недоверенного источника (FR-12). Доверенному он не нужен: отправителем
-// становится BACKEND, а CHANNEL_ID на бинарной публикации не читается:
-// получатели приходят полем сообщения.
-//
-// Отсутствие публичного канала — отказ 4012, и он обязан случиться раньше
-// разбора тела: у оригинала эта проверка стоит до декодирования, и приёмочный
-// вектор шлёт на /rest/ заведомо неразбираемое тело, ожидая 4012
-// (site/content/docs/compatibility/errors.md §5.2). Сюда же сходится всякая беда с CHANNEL_ID:
-// список, не прошедший грамматику или подпись, отбрасывается целиком (FR-03), и
-// публичного канала после этого нет (site/content/docs/compatibility/requests.md §3.5).
 func (s *Server) senderOf(rq *request) (channel.ID, error) {
 	if rq.trust == push.Trusted {
 		return channel.ID{}, nil
@@ -159,12 +104,6 @@ func (s *Server) senderOf(rq *request) (channel.ID, error) {
 		err = errors.New("публичной части нет ни у одного канала списка")
 	}
 
-	// Код отказа причины не несёт, а failCode пишет коды на уровне debug: без
-	// этой записи 4012 не оставил бы в журнале следа (NFR-13). Идентификаторы
-	// каналов в неё не идут: знание приватного id равно праву читать канал
-	// (NFR-22), и ParseChannelID их в текст ошибки не кладёт. Маршрут открыт
-	// наружу и подписи не требует, поэтому журнал получает одну запись на окно
-	// по арендатору, а метрика считает каждый отказ.
 	s.metrics.ClientInputRejected(InputNoPublicChannel)
 	s.repeats.Log(rq.http.Context(), rq.log, slog.LevelWarn, "rest-4012/"+rq.tenant.ID,
 		"публичный канал соединения не определён", slog.Any("error", err))

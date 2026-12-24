@@ -8,30 +8,21 @@ import (
 	"strings"
 )
 
-// patternKey — ключ шаблонов файлов и то, что читается из найденных им
-// файлов: сообщения называют ключ, а предупреждение об отсутствующем каталоге
-// — ещё и то, чего конфигурация без него не получит.
 type patternKey struct {
 	name, reads string
-	// self — отказ, когда шаблон нашёл сам основной файл.
+
 	self string
 }
 
 var (
-	// includeKey — фрагменты общих настроек (FR-55).
 	includeKey = patternKey{"include", "фрагменты", "основной файл не включается сам в себя"}
-	// tenantsIncludeKey — файлы арендаторов (FR-56).
+
 	tenantsIncludeKey = patternKey{"tenants.include", "арендаторы", "основной файл не бывает файлом арендаторов"}
 )
 
-// expand раскрывает шаблоны key основного файла name в пути fsys: в порядке
-// шаблонов, внутри шаблона — по возрастанию имени. Файл, найденный дважды, и
-// сам основной файл — отказ: слой, наложенный второй раз, менял бы порядок
-// незаметно для читающего список, а арендаторы файла, прочитанного дважды,
-// совпали бы id сами с собой.
 func (l loader) expand(name string, key patternKey, patterns []string) ([]string, []string, error) {
 	var paths, warnings []string
-	from := map[string]string{} // путь → шаблон, которым он найден
+	from := map[string]string{}
 	for _, pattern := range patterns {
 		found, warning, err := l.expandPattern(path.Dir(name), key, pattern)
 		if warning != "" {
@@ -55,14 +46,8 @@ func (l loader) expand(name string, key patternKey, patterns []string) ([]string
 	return paths, warnings, nil
 }
 
-// expandPattern раскрывает один шаблон, относительный — от каталога dir.
-// Подстановка (*, ?, [) допустима только в последнем элементе пути, каталог
-// шаблона пишется буквально. Нет каталога — предупреждение, а не отказ:
-// контейнер без смонтированного каталога фрагментов обязан стартовать. Нет
-// файла, названного буквально, — отказ: его ждут. Из каталога берутся только
-// обычные файлы (симлинк разыменовывается) с именем не на «.»: скрытые файлы
-// редакторов слоями не становятся. Обход свой, а не fs.Glob: тот молча
-// пропускает каталог, который не прочитать.
+// Отсутствие каталога допустимо для контейнера без смонтированных фрагментов.
+// fs.Glob не подходит: он молча пропускает нечитаемый каталог.
 func (l loader) expandPattern(dir string, key patternKey, pattern string) ([]string, string, error) {
 	if pattern == "" {
 		return nil, "", errors.New("пустой шаблон")
@@ -71,8 +56,7 @@ func (l loader) expandPattern(dir string, key patternKey, pattern string) ([]str
 	if !path.IsAbs(full) {
 		full = path.Join(dir, full)
 	}
-	// Корень fsys — предел: «..» выше него остаются в нём, как «/..» в
-	// файловой системе.
+	// path.Clean удерживает «..» внутри корня fsys.
 	full = strings.TrimPrefix(path.Clean("/"+full), "/")
 	if full == "" {
 		full = "."
@@ -117,7 +101,6 @@ func (l loader) expandPattern(dir string, key patternKey, pattern string) ([]str
 	return found, "", nil
 }
 
-// regular проверяет, что по пути — обычный файл; симлинк разыменовывается.
 func (l loader) regular(name string) error {
 	info, err := fs.Stat(l.fsys, name)
 	switch {
@@ -135,18 +118,15 @@ func (l loader) regular(name string) error {
 	return nil
 }
 
-// isLink — симлинк ли сам путь, без разыменования. fsys без ReadLinkFS
-// ссылок не различает — тогда путь считается не ссылкой.
+// Без ReadLinkFS файловая система не различает ссылки.
 func (l loader) isLink(name string) bool {
 	info, err := fs.Lstat(l.fsys, name)
 	return err == nil && info.Mode()&fs.ModeSymlink != 0
 }
 
-// hasMeta — есть ли в элементе пути подстановка path.Match.
 func hasMeta(s string) bool { return strings.ContainsAny(s, `*?[\`) }
 
-// pathCause — причина отказа файловой системы без её пути: путь fsys у Load
-// записан без «/» в начале, и сообщение называет файл само.
+// Сообщение уже называет файл, а путь fsys не содержит начального «/».
 func pathCause(err error) error {
 	var pe *fs.PathError
 	if errors.As(err, &pe) {

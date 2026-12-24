@@ -7,14 +7,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Восстановление чтения после разрыва (ADR-0080): пропущенное за разрыв
-// дочитывается от позиции и уходит в поток одной отметкой Resumed, а без
-// доказанной непрерывности — отметка Resync и новая позиция-якорь.
-
-// resume дочитывает поток от позиции pos страницами (backlog.take) и ставит
-// отметку: Resumed с пропущенным, если непрерывность доказана и пачка не
-// больше потолка, иначе Resync. Отвечает новой позицией; отказ чтения —
-// разрыв продолжается, и следующая попытка начнёт с той же pos.
 func (b *Bus) resume(ctx context.Context, src source, pos position, stream chan<- push.Envelope) (position, error) {
 	if pos.id == "" {
 		return b.resync(ctx, src, stream, "позиции в потоке нет: подписка не установилась")
@@ -46,11 +38,7 @@ func (b *Bus) resume(ctx context.Context, src source, pos position, stream chan<
 	}
 }
 
-// resync ставит новую позицию — свой якорь — и отметку Resync: пропущенное за
-// разрыв не дочитано, и что делать с соединениями, решает ядро (peers.go,
-// ADR-0044). Записи между старой позицией и якорем не отдаются. Запись
-// журнала — раньше отметки: причина в журнале встаёт перед записью ядра о
-// снятых соединениях.
+// Запись о причине должна опередить сообщение ядра о снятии соединений.
 func (b *Bus) resync(ctx context.Context, src source, stream chan<- push.Envelope, reason string) (position, error) {
 	pos, err := src.anchor(ctx)
 	if err != nil {

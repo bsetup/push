@@ -11,11 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// hexKey — ключ, который пишет postinst: 32 байта в 64 знаках hex.
 var hexKey = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// generatedKey — key портала default из файла, который создал postinst.
-// Конфигурация собирается вместе с conffile пакета так, как её соберёт сервер.
 func generatedKey(t *testing.T, m *maintainer) string {
 	t.Helper()
 	cfg, warnings, err := load(os.DirFS(m.root), nil)
@@ -31,11 +28,6 @@ func generatedKey(t *testing.T, m *maintainer) string {
 	return cfg.TenantList[0].Key
 }
 
-// Типовая установка работает сразу (NFR-34, ADR-0073): первая установка
-// создаёт tenants.d/default.toml с порталом default и случайным ключом —
-// файл 0640 root:bsetup-pushd, записанный во временный рядом и
-// переименованный, без временных остатков. Апгрейд файл портала не создаёт:
-// порталы на апгрейде ведёт администратор.
 func TestPostinstGeneratesDefaultTenantOnlyOnFirstInstall(t *testing.T) {
 	m := newMaintainer(t).file(installedConfig, readSource(t, conffileSource))
 
@@ -72,11 +64,6 @@ func TestPostinstGeneratesDefaultTenantOnlyOnFirstInstall(t *testing.T) {
 	assert.Emptyf(t, r.out, "апгрейд молчит:\n%s", r.out)
 }
 
-// Существующий файл портала не перезаписывается никогда. Любой файл
-// tenants.d/*.toml означает, что порталы уже есть, даже при первой установке
-// (каталог заполнил администратор или остался от предыдущей установки).
-// Скрытый файл и файл не на .toml порталом не считаются: их не читает и сервер.
-// О случайном ключе установка говорит, только если создала его сама.
 func TestPostinstDoesNotOverwriteExistingTenantFiles(t *testing.T) {
 	const own = "[[tenant]]\nid = \"default\"\nkey = \"ключ-портала-который-вписал-администратор\"\n"
 	for name, c := range map[string]struct {
@@ -111,9 +98,6 @@ func TestPostinstDoesNotOverwriteExistingTenantFiles(t *testing.T) {
 	}
 }
 
-// Ключ — 32 байта /dev/urandom через od из coreutils (Essential), а не
-// openssl, которого в минимальной системе нет: 64 знака hex, у каждой
-// установки свой.
 func TestGeneratedKeyIs64HexFromURandom(t *testing.T) {
 	keys := map[string]bool{}
 	for range 2 {
@@ -133,9 +117,6 @@ func TestGeneratedKeyIs64HexFromURandom(t *testing.T) {
 	assert.Lenf(t, keys, 2, "две установки — два разных ключа: %v", keys)
 }
 
-// Ключ, которого od не отдал целиком, проваливает установку: ключ короче 32
-// байт проще подобрать, а пустой сервер отвергнет при старте. Ни файла портала,
-// ни временного файла не остаётся.
 func TestPostinstRefusesAGeneratedKeyThatIsNotSixtyFourHex(t *testing.T) {
 	for name, out := range map[string]string{
 		"короче 64 знаков": "00 11 22 33",
@@ -155,11 +136,6 @@ func TestPostinstRefusesAGeneratedKeyThatIsNotSixtyFourHex(t *testing.T) {
 	}
 }
 
-// Совет второму порталу в поставке — шапка tenants.d/default.toml, вывод
-// установки и образец tenants.d/example.toml — посылает браузер к hosts или
-// префиксу пути, а client_id называет только публикацией: браузер обычного
-// режима clientId не предъявляет (FR-64). Совет «hosts или client_id» увёл бы
-// администратора к конфигурации, где подписки портала получают 4025.
 func TestTenantAdviceSendsBrowsersToHostsNotClientID(t *testing.T) {
 	m := newMaintainer(t).file(installedConfig, readSource(t, conffileSource))
 	r := m.firstInstall()

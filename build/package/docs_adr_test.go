@@ -11,32 +11,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// indexRowRe — строка индекса docs/adr/README.md вида
-// «| NNNN | [Заголовок](файл) | Суть |».
 var indexRowRe = regexp.MustCompile(`^\| (\d{4}) \| \[(.*?)\]\(([^)\s]+)\) \| (.*) \|$`)
 
-// amendedRe — признак правки принятой записи в строке статуса: решение
-// уточнено, дополнено, заменено (и частично), снято другой записью, или
-// поправка. Действительный залог («уточняет», «заменяет») — это то, что запись
-// делает с другими, а не то, что сделали с ней.
+// Причастие относится к правке записи; действительный залог — к её действию.
 var amendedRe = regexp.MustCompile(`(?i)уточнен|уточнён|дополнен|заменен|заменён|снят|поправк`)
 
-// statusLinkRe — ссылка на запись в строке статуса; adrRe — номер записи в
-// тексте после замены ссылок; clauseRe — граница предложения или части,
-// разделённой «;» (точка внутри `Store.Commit` границей не считается).
 var (
 	statusLinkRe = regexp.MustCompile(`\[(ADR-\d{4})\]\([^)]*\)`)
 	adrRe        = regexp.MustCompile(`ADR-\d{4}`)
 	clauseRe     = regexp.MustCompile(`; |\. `)
 )
 
-// Индекс ADR отражает правки записей: заголовок в индексе совпадает с
-// заголовком записи, а запись, уточнённая другими или с поправками, несёт
-// пометку в строке индекса. Правило docs/adr/README.md: у принятой записи
-// меняются строка статуса и раздел «Поправки», и индекс показывает это жирной
-// пометкой в начале «Сути». Тест держит обе стороны: у каждой записи ровно
-// одна строка с её заголовком, у исправленной есть пометка, а пометка без
-// правки — ошибка.
 func TestADRIndexMatchesRecords(t *testing.T) {
 	dir := filepath.Join("..", "..", "docs", "adr")
 	index, err := os.ReadFile(filepath.Join(dir, "README.md"))
@@ -99,10 +84,7 @@ func TestADRIndexMatchesRecords(t *testing.T) {
 	}
 }
 
-// amendedBy — записи, которые по строке статуса правили эту: номера ADR,
-// названные в части статуса после причастия правки («уточнено ADR-0040»).
-// Номера до причастия — то, что делает сама запись («уточняет ADR-0006: …
-// снят тем, что»), и в пометку они не входят.
+// Номера до причастия описывают действие записи и не входят в её поправки.
 func amendedBy(status string) []string {
 	status = statusLinkRe.ReplaceAllString(strings.ReplaceAll(status, "\n", " "), "$1")
 	var adrs []string
@@ -116,7 +98,6 @@ func amendedBy(status string) []string {
 	return adrs
 }
 
-// markOf — жирная пометка в начале «Сути» строки индекса.
 func markOf(body string) (string, bool) {
 	rest, ok := strings.CutPrefix(body, "**")
 	if !ok {
@@ -126,7 +107,6 @@ func markOf(body string) (string, bool) {
 	return mark, ok
 }
 
-// statusOf — абзац «**Статус:**» записи: от метки до первой пустой строки.
 func statusOf(text string) string {
 	_, status, ok := strings.Cut(text, "**Статус:**")
 	if !ok {

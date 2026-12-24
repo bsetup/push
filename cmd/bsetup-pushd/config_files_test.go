@@ -11,9 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// writeTree раскладывает файлы конфигурации в свежем каталоге: пары «путь
-// относительно каталога — содержимое». Возвращает каталог; основной файл в
-// нём — config.toml.
 func writeTree(t *testing.T, files ...string) string {
 	t.Helper()
 	root := t.TempDir()
@@ -25,15 +22,9 @@ func writeTree(t *testing.T, files ...string) string {
 	return root
 }
 
-// includeBoth — начало основного файла, включающего фрагменты conf.d и файлы
-// арендаторов tenants.d, как conffile пакета.
 const includeBoth = "include = [\"conf.d/*.toml\"]\n[tenants]\ninclude = [\"tenants.d/*.toml\"]\n" +
 	"[store]\ndriver = \"memory\"\n"
 
-// FR-49: config называет каждый прочитанный файл в порядке чтения — основной,
-// фрагменты, файлы арендаторов. Фрагмент, не подошедший под шаблон
-// (conf.d/30-debug.conf), не прочитан, и список это показывает: по самой
-// конфигурации о нём узнали бы лишь по тому, что его настройка не действует.
 func TestConfigPrintsFilesRead(t *testing.T) {
 	isolateEnvironment(t)
 	root := writeTree(t,
@@ -58,10 +49,6 @@ func TestConfigPrintsFilesRead(t *testing.T) {
 		"файлы обязаны печататься все и в порядке чтения — после подтверждения и до режима: %q", out.String())
 }
 
-// FR-49: строка арендатора называет файл, который его объявил, а у арендатора
-// с key_file — ещё и путь файла ключа; затем способ защиты публикации
-// (ADR-0075); выключенный помечен. Ключа нет ни в одной строке вывода — ни
-// записанного в key, ни прочитанного из файла (NFR-22).
 func TestConfigPrintsTenantOrigins(t *testing.T) {
 	isolateEnvironment(t)
 	keyFile := filepath.Join(t.TempDir(), "portal-b")
@@ -93,11 +80,6 @@ func TestConfigPrintsTenantOrigins(t *testing.T) {
 		"ключ подписи не должен появляться в выводе (NFR-22), stdout: %q, stderr: %q", out.String(), errOut.String())
 }
 
-// FR-49: способ защиты публикации печатается в итоговом виде: network у
-// единственного арендатора без поля publish_auth, basic с путём файла секрета
-// у арендатора с publish_secret_file. Самого секрета в выводе нет (NFR-22).
-// Арендатор облачного режима строки о публикации не получает: публикацию там
-// проверяет подпись (ADR-0076).
 func TestConfigPrintsPublishAuthAndSecretFile(t *testing.T) {
 	isolateEnvironment(t)
 	root := writeTree(t, "config.toml", includeBoth, "tenants.d/default.toml", oneTenant)
@@ -140,10 +122,6 @@ func TestConfigPrintsPublishAuthAndSecretFile(t *testing.T) {
 	assert.NotContainsf(t, out.String(), "cloud-key-of-portal-c", "ключ подписи не появляется в выводе (NFR-22)")
 }
 
-// При tenants.source = "sql" арендаторов даёт только таблица: [[tenant]]
-// основного файла не действуют, а файлы арендаторов не читаются. config не
-// печатает ни тех, ни других, чтобы строка арендатора не читалась как
-// действующий портал, и не открывает базу арендаторов.
 func TestConfigPrintsNoTenantsUnderSQLSource(t *testing.T) {
 	isolateEnvironment(t)
 	db := filepath.Join(t.TempDir(), "tenants.db")
@@ -164,12 +142,8 @@ func TestConfigPrintsNoTenantsUnderSQLSource(t *testing.T) {
 	assert.NoFileExistsf(t, db, "config базу арендаторов не открывает")
 }
 
-// Отказ называет файл, в котором его причина: файлов в конфигурации много,
-// и без имени причину пришлось бы искать по всем. При отказе код выхода —
-// exitFail, а stdout пуст.
 func TestConfigRefusalNamesTheFile(t *testing.T) {
 	cases := map[string]struct {
-		// want — ожидаемый отказ; %s в нём — путь файла file.
 		file, src, want string
 	}{
 		"фрагмент": {

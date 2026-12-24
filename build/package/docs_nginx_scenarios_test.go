@@ -11,10 +11,8 @@ import (
 )
 
 var (
-	// proxyTargetRe — адрес proxy_pass: хост или имя upstream'а, затем путь (URI).
 	proxyTargetRe = regexp.MustCompile(`proxy_pass\s+https?://([^/\s;]+)(/\S*)?;`)
-	// publishLocationRe — location, до которого доходят публикации: pub или rest
-	// отдельным словом пути или в регулярном выражении.
+
 	publishLocationRe = regexp.MustCompile(`\b(pub|rest)\b`)
 )
 
@@ -23,15 +21,7 @@ const (
 	clusterDoc      = "deployment/cluster.md"
 )
 
-// scenarioNginxViolations — нарушения в образцах nginx и число проксирующих
-// location. Правила те же, что проверяет
-// TestDeploymentNginxBlocksKeepTheTrustBoundary. Для префиксного location
-// сверх того хвост пути proxy_pass совпадает с путём location: nginx подменяет
-// совпавшую часть пути этим URI, и опечатка в нём (subws вместо sub) отправила
-// бы подписку на чужой маршрут. Регулярный location — исключение из правила
-// «proxy_pass с путём»: nginx запрещает URI в proxy_pass такого location и
-// отдаёт серверу сырой путь; неканонический путь сервер отвергает сам, `400`
-// (ADR-0033).
+// Nginx запрещает URI в proxy_pass регулярного location (ADR-0033).
 func scenarioNginxViolations(t *testing.T, blocks map[string]string) (violations []string, proxied int) {
 	t.Helper()
 	for head, block := range blocks {
@@ -73,7 +63,6 @@ func scenarioNginxViolations(t *testing.T, blocks map[string]string) (violations
 	return violations, proxied
 }
 
-// Образцы для нескольких порталов и кластера сверяются без контейнера.
 func TestDeploymentScenarioNginxBlocksKeepTheTrustBoundary(t *testing.T) {
 	blocks := nginxBlocksFromDoc(t, multitenancyDoc)
 	require.Lenf(t, blocks, 2, "блоки nginx в %s", multitenancyDoc)
@@ -98,8 +87,6 @@ func TestClusterNginxRoutesPublishAndRESTToOneUpstream(t *testing.T) {
 
 	for _, path := range []string{"/pub/", "/rest/", "/portal-a/pub/", "/portal-a/rest/"} {
 		t.Run(path, func(t *testing.T) {
-			// В этом образце регулярные location проверяются по порядку,
-			// а непринятый путь попадает в префиксный location /.
 			var upstream string
 			for _, loc := range locations {
 				where := strings.TrimSpace(loc[1])
@@ -112,7 +99,6 @@ func TestClusterNginxRoutesPublishAndRESTToOneUpstream(t *testing.T) {
 						continue
 					}
 				case where == "/":
-					// nginx использует префикс только без совпадения регулярного location.
 				default:
 					t.Fatalf("проверка не поддерживает location %s в %s", where, clusterDoc)
 				}
@@ -128,8 +114,6 @@ func TestClusterNginxRoutesPublishAndRESTToOneUpstream(t *testing.T) {
 	}
 }
 
-// Проверка ловит ошибку копирования: location подписки, отправленный на
-// маршрут subws вместо sub.
 func TestScenarioNginxRulesCatchWrongProxyPassTail(t *testing.T) {
 	blocks := nginxBlocksFromDoc(t, multitenancyDoc)
 	const good = "proxy_pass http://127.0.0.1:880/portal-a/bitrix/sub/;"

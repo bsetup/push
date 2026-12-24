@@ -10,8 +10,7 @@ import (
 	"strings"
 )
 
-// allowed — лицензии, разрешённые docs/dependencies.md §7. Значение — нужна
-// ли ссылка на исходный код (копилефт уровня файла, MPL-2.0 §3.2).
+// allowed: значение указывает, нужна ли ссылка на исходный код.
 var allowed = map[string]bool{
 	"MIT":          false,
 	"ISC":          false,
@@ -21,12 +20,9 @@ var allowed = map[string]bool{
 	"MPL-2.0":      true,
 }
 
-// noticeName — уведомления рядом с лицензией: NOTICE (Apache-2.0 §4(d)) и
-// лицензии встроенного в модуль чужого кода (LICENSE-3RD-PARTY.md,
-// LICENSE-SQLITE…).
+// Уведомления включают NOTICE и лицензии встроенного чужого кода.
 var noticeName = regexp.MustCompile(`(?i)^(notice(\.(txt|md))?|(licen[sc]e|copying)[-_].+)$`)
 
-// noticeFiles — файлы уведомлений в каталоге лицензии, кроме неё самой.
 func noticeFiles(license string) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Dir(license))
 	if err != nil {
@@ -43,8 +39,6 @@ func noticeFiles(license string) ([]string, error) {
 	return found, nil
 }
 
-// sourceArchive — архив исходного кода модуля указанной версии в зеркале
-// модулей Go: он неизменяем и сверяется с go.sum.
 func sourceArchive(module, version string) string {
 	var b strings.Builder
 	for _, r := range module {

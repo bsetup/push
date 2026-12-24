@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// journal — журнал случая: записи в JSON по одной на строку.
 type journal struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -47,7 +46,6 @@ func (j *journal) records(t *testing.T) []map[string]any {
 	return out
 }
 
-// clock — часы случая, переводимые вручную.
 type clock struct {
 	mu  sync.Mutex
 	now time.Time
@@ -67,8 +65,6 @@ func (c *clock) advance(d time.Duration) {
 
 func newClock() *clock { return &clock{now: time.Date(2026, time.October, 20, 12, 0, 0, 0, time.UTC)} }
 
-// Повторяющийся отказ оставляет в журнале одну запись на окно: из пятидесяти
-// отказов одного ключа проходит первый (NFR-13, см. doc пакета).
 func TestRepeatsInsideWindowAreSuppressed(t *testing.T) {
 	var j journal
 	c := newClock()
@@ -85,8 +81,6 @@ func TestRepeatsInsideWindowAreSuppressed(t *testing.T) {
 	assert.NotContainsf(t, got[0], "suppressed", "первой записи окна нечего сообщать о подавленных: %v", got[0])
 }
 
-// Первая запись следующего окна называет число подавленных повторов: по журналу
-// видно, что отказ продолжался и как часто. Каждое событие считает метрика.
 func TestFirstRecordAfterWindowCarriesSuppressedCount(t *testing.T) {
 	var j journal
 	c := newClock()
@@ -106,8 +100,6 @@ func TestFirstRecordAfterWindowCarriesSuppressedCount(t *testing.T) {
 		"первая запись нового окна обязана назвать шесть подавленных повторов прошлого, получено %v", got[1])
 }
 
-// Ключи прореживаются независимо: отказ хранилища одного арендатора не
-// заглушает отказ другого и тем более запись о другом отказе.
 func TestKeysAreIndependent(t *testing.T) {
 	var j journal
 	r := New(time.Minute, newClock().Now)
@@ -126,8 +118,6 @@ func TestKeysAreIndependent(t *testing.T) {
 		"каждый ключ обязан пройти первой записью своего окна")
 }
 
-// Запись отключённого уровня не считается: подавленными называются только
-// записи, которые иначе попали бы в журнал.
 func TestDisabledLevelIsNotCounted(t *testing.T) {
 	var j journal
 	c := newClock()
@@ -143,8 +133,6 @@ func TestDisabledLevelIsNotCounted(t *testing.T) {
 	assert.NotContainsf(t, got[0], "suppressed", "отключённый уровень подавленным не считается: %v", got[0])
 }
 
-// Нулевой указатель — прореживатель, который не прореживает: компонент,
-// собранный без него, пишет каждую запись.
 func TestNilRepeatsLogsEverything(t *testing.T) {
 	var j journal
 	var r *Repeats
@@ -156,9 +144,6 @@ func TestNilRepeatsLogsEverything(t *testing.T) {
 	assert.Lenf(t, j.records(t), 3, "без прореживателя каждая запись обязана дойти до журнала")
 }
 
-// Число ключей ограничено maxKeys: ключи сверх предела делят общее окно others
-// и прореживаются вместе, память не растёт с каждым новым ключом. Когда окна
-// старых ключей кончаются, их место освобождается под новые.
 func TestKeyCountIsBounded(t *testing.T) {
 	var j journal
 	c := newClock()
@@ -172,7 +157,6 @@ func TestKeyCountIsBounded(t *testing.T) {
 	assert.Lenf(t, j.records(t), maxKeys+1,
 		"каждый заведённый ключ проходит первой записью, а сто ключей сверх предела — одной на всех")
 
-	// Окна старых ключей закончились — их место освобождается под новые.
 	c.advance(2 * time.Minute)
 	r.Log(t.Context(), log, slog.LevelWarn, "свежий", "отказ")
 	r.Log(t.Context(), log, slog.LevelWarn, "свежий", "отказ")
@@ -180,9 +164,6 @@ func TestKeyCountIsBounded(t *testing.T) {
 		"после уборки отживших окон новый ключ заводится своим: второй его повтор подавлен")
 }
 
-// Заполненная таблица убирается не чаще раза в окно (см. поле swept): поток
-// новых ключей внутри окна новых проходов не вызывает. Тест считает проходы
-// уборки (passes), а не время.
 func TestFullTableSweepsAtMostOncePerWindow(t *testing.T) {
 	var j journal
 	c := newClock()
@@ -211,9 +192,6 @@ func TestFullTableSweepsAtMostOncePerWindow(t *testing.T) {
 	assert.Lessf(t, r.size(), maxKeys, "уборка после окна освобождает место отжившими ключами")
 }
 
-// Атрибуты записи принадлежат вызывающему: Log дописывает к ним число
-// подавленных, а append в запас ёмкости его среза (attrs...) переписал бы чужой
-// массив.
 func TestLogDoesNotWriteIntoCallersAttributes(t *testing.T) {
 	var j journal
 	c := newClock()
@@ -231,15 +209,11 @@ func TestLogDoesNotWriteIntoCallersAttributes(t *testing.T) {
 	got := j.records(t)
 	require.Lenf(t, got, 2, "окно и следующее за ним — две записи, журнал: %v", got)
 	require.EqualValuesf(t, 2, got[1]["suppressed"], "запись нового окна называет подавленные: %v", got[1])
-	// Ёмкость 2 задана make(…, 1, 2) выше; тест читает запас за длиной среза.
 	spare := owned[:2][1]
 	assert.Equalf(t, slog.Attr{}, spare,
 		"запас ёмкости среза вызывающего обязан остаться нетронутым, а в нём %v", spare)
 }
 
-// В один прореживатель пишут горутины всех потребителей компонента: ни одно
-// событие не теряется из счёта (проходит или подавлено), а окно пропускает одну
-// запись. Гонки ловит детектор.
 func TestRepeatsAreExactUnderConcurrentUse(t *testing.T) {
 	const (
 		writers = 8

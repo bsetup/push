@@ -10,22 +10,10 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Выдача mid партией (ADR-0002, ADR-0040). Секунду и счётчик выдаёт хранилище
-// одной атомарной операцией; здесь — то, что у всех хранилищ общее: проверка
-// выданного, сборка mid подряд и проводное представление сообщения с ним.
-
-// ErrCounterExhausted — счётчик арендатора вышел за шестнадцать цифр
-// (ADR-0020). Партия не фиксируется, и следующая попытка упрётся в тот же
-// предел, а не получит испорченный mid.
 var ErrCounterExhausted = errors.New("счётчик арендатора исчерпан")
 
-// ErrCounterCorrupted — хранилище выдало значение счётчика, которого при
-// приращении на размер партии быть не может.
 var ErrCounterCorrupted = errors.New("счётчик арендатора испорчен")
 
-// IssueRange — mid партии из n сообщений: секунда sec и счётчики
-// first…first+n−1 подряд, в порядке партии. Отказ называет вышедшее за
-// разряд значение — без него причину не отличить от отказа хранилища.
 func IssueRange(sec, first int64, n int) ([]MessageID, error) {
 	if n < 1 {
 		return nil, fmt.Errorf("партия из %d сообщений", n)
@@ -48,11 +36,7 @@ func IssueRange(sec, first int64, n int) ([]MessageID, error) {
 	return ids, nil
 }
 
-// EncodeIssued — сообщение с выданным mid в проводном виде: id — сам mid,
-// created — его секунды (других часов у сообщения нет, ADR-0002), expiry —
-// срок, уже ограниченный хранилищем (FR-29); тело и отправитель — как есть.
-// Так сообщение лежит в истории и так уходит докачкой; исходное сообщение не
-// меняется — оно принадлежит вызывающему.
+// EncodeIssued не изменяет сообщение вызывающего.
 func EncodeIssued(id MessageID, msg *pb.OutgoingMessage, expiry uint32) ([]byte, error) {
 	body, err := proto.Marshal(&pb.OutgoingMessage{
 		Id:      id.Bytes(),

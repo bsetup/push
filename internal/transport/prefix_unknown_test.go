@@ -8,17 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Неизвестный префикс (ADR-0078, п. 4): ответ — обычный 404 или отказ
-// рукопожатия, а опечатка в shared_server_address или path_to_* видна
-// счётчиком и прореженной записью.
-
 const msgUnknownPrefix = "префикс пути не называет ни одного арендатора"
 
-// Сегмент, похожий на id, при остатке-маршруте даёт 404 и учитывается: счётчик
-// видит каждый запрос, журнал получает одну запись на окно по постоянному ключу
-// (logrepeat), сколько бы разных сегментов ни пришло. Остаток без маршрута,
-// сегмент не по грамматике id и срезанный известный префикс опечаткой не
-// считаются.
 func TestUnknownPrefixIsCountedAndWarnedOnce(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, prefixTenants(t), withMetrics(spy))
@@ -27,8 +18,7 @@ func TestUnknownPrefixIsCountedAndWarnedOnce(t *testing.T) {
 		get(t, "/portal-x/bitrix/pub/?CHANNEL_ID="+chanPrivate),
 		get(t, "/portal-y"+subscribeTarget(t, chanPrivate)),
 		optionsRequest(t, "/portal-z/bitrix/subws/"),
-		// Не опечатка префикса: остатка-маршрута нет, сегмент не id, срезан
-		// известный префикс.
+		// Нет остатка-маршрута, сегмент не id либо известный префикс уже срезан.
 		get(t, "/portal-x/foo"),
 		post(t, "/portal-x/bitrix/sub/", ""),
 		get(t, "/-x/bitrix/pub/"),
@@ -47,9 +37,6 @@ func TestUnknownPrefixIsCountedAndWarnedOnce(t *testing.T) {
 		"записи прореживаются одним ключом: сегмент в ключ не входит, лог: %v", h.logs.all())
 }
 
-// Апгрейд на неизвестный префикс с остатком-путём WebSocket тоже учитывается:
-// в облачном режиме браузер портала с опечаткой в адресе стучится сюда
-// (ADR-0078, п. 4).
 func TestUnknownPrefixOfUpgradeIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, prefixTenants(t), withMetrics(spy))

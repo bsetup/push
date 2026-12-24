@@ -17,19 +17,12 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Отказы, которые процесс переживает, не молчат (NFR-13): у каждого есть
-// запись в журнале, счётчик или то и другое. Таблица отказов с тестом на
-// строку — docs/requirements/traceability/failures.md, «Отказы и их следы (NFR-13)».
-
-// failingSource — источник арендаторов, который не отвечает.
 type failingSource struct{}
 
 func (failingSource) Load(context.Context) ([]tenant.Tenant, error) {
 	return nil, errors.New("база арендаторов недоступна")
 }
 
-// Отказ перезагрузки арендаторов виден: запись error и счётчик отказов драйвера
-// tenants/reload (NFR-13).
 func TestTenantReloadFailureIsLoggedAndCounted(t *testing.T) {
 	m := stats.NewMetrics()
 	out := &syncBuffer{}
@@ -58,15 +51,11 @@ func TestTenantReloadFailureIsLoggedAndCounted(t *testing.T) {
 		return strings.Contains(out.String(), "перезагрузка арендаторов не удалась")
 	},
 		2*time.Second, 5*time.Millisecond) {
-		// Журнал собирается после ожидания: аргументы Eventuallyf вычисляются
-		// до него, и в сообщении был бы журнал на момент вызова.
+		// Аргументы Eventuallyf вычисляются до ожидания, поэтому журнал читается после него.
 		t.Fatalf("отказ перезагрузки арендаторов обязан оставить запись, журнал: %s", out.String())
 	}
 }
 
-// Разрыв подписки шины виден и записью, и счётчиком разрывов: таблица фабрик
-// заводит шов драйвера на метрику процесса (NFR-16). Redis для этого не нужен
-// — достаточно закрытого порта.
 func TestBusDisconnectIsLoggedAndCounted(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoErrorf(t, err, "тесту нужен свободный порт")
@@ -92,9 +81,6 @@ func TestBusDisconnectIsLoggedAndCounted(t *testing.T) {
 	assert.Containsf(t, out.String(), "связь с шиной потеряна", "разрыв шины обязан оставить запись")
 }
 
-// Каждый шаг остановки, не уложившийся в срок или отказавший (сессии,
-// публикации, фоновые циклы, снятие записи процесса, закрытие драйвера),
-// оставляет запись error, а остановка доходит до конца (см. stopper.run).
 func TestStopperLogsEveryUnfinishedStep(t *testing.T) {
 	out := &syncBuffer{}
 	stuck := make(chan struct{})

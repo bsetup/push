@@ -12,20 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Постоянное время сравнения (FR-07, NFR-19) фиксируется статически: подписи
-// сравниваются только через hmac.Equal. Тест разбирает исходники пакета в
-// синтаксическое дерево, чтобы «оптимизация» сравнения упала здесь, а не
-// дожидалась ревью:
-//
-//   - == и != допустимы, только если одна сторона — литерал, nil, составной
-//     литерал (ID{}) или len/cap: проверка на пустоту и длину подписей не
-//     сравнивает, == двух вычисленных строк или срезов — сравнивает;
-//   - switch с выражением допустим только с литералами в case: иначе это то
-//     же ==;
-//   - функции сравнения не за постоянное время запрещены по имени.
-//
-// Проверка идёт по структуре дерева, а не по слову «sig»: регулярка по слову
-// обходилась бы переименованием переменной (саботаж S03).
+// Статический страж допускает сравнение только с простым операндом.
 func TestSignatureComparisonIsConstantTime(t *testing.T) {
 	files := packageFiles(t)
 	require.NotEmptyf(t, files, "исходники пакета должны находиться рядом с тестом")
@@ -72,8 +59,6 @@ func TestSignatureComparisonIsConstantTime(t *testing.T) {
 	assert.Truef(t, hmacEqualSeen, "в пакете обязано существовать сравнение через hmac.Equal")
 }
 
-// trivialOperand — сторона сравнения, с которой == не сравнивает подписи:
-// литерал, nil, составной литерал или длина.
 func trivialOperand(e ast.Expr) bool {
 	switch e := e.(type) {
 	case *ast.BasicLit, *ast.CompositeLit:
@@ -89,7 +74,6 @@ func trivialOperand(e ast.Expr) bool {
 	return false
 }
 
-// calleeName — имя вызываемой функции: «len» или «пакет.Функция».
 func calleeName(call *ast.CallExpr) string {
 	switch fn := call.Fun.(type) {
 	case *ast.Ident:
@@ -109,7 +93,6 @@ type sourceFile struct {
 
 func (f sourceFile) position(n ast.Node) string { return f.fset.Position(n.Pos()).String() }
 
-// packageFiles — разобранные исходники пакета без тестов.
 func packageFiles(t *testing.T) []sourceFile {
 	t.Helper()
 	paths, err := filepath.Glob("*.go")
@@ -128,8 +111,6 @@ func packageFiles(t *testing.T) []sourceFile {
 	return files
 }
 
-// Секреты не попадают в тексты ошибок (NFR-22), а приватный идентификатор
-// канала — эквивалент права на чтение, поэтому и он в ошибках запрещён.
 func TestErrorsCarryNeitherKeyNorChannelIDs(t *testing.T) {
 	_, err := NewVerifier("md5", []byte(labKey))
 	require.Error(t, err)

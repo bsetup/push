@@ -9,10 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Простаивающие соединения пула остаются открытыми до предела maxIdleConns:
-// database/sql по умолчанию держит два, и волна докачки из десятков читателей
-// каждый раз закрывала бы остальные и открывала заново, с прагмами и пустым
-// кэшем страниц. Пул из трёх соединений держит все три.
 func TestPoolKeepsWarmConnectionsAfterBurst(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
 	seed, err := NewStore(t.Context(), path, Options{})

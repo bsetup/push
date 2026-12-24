@@ -16,23 +16,13 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Лайфсайкл слушателей: открытие адресов, сборка http.Server и закрытие
-// драйверов на остановке (shelf).
-
-// closeDriver закрывает драйвер порта. Неудача закрытия — запись в журнал,
-// остановка остаётся плановой (см. stopper.run). Им закрывает свои драйверы
-// inspect; serve закрывает их в сроке остановки (shelf).
 func closeDriver(logger *slog.Logger, port string, drv io.Closer) {
 	if err := drv.Close(); err != nil {
 		logger.Error("драйвер не закрылся", slog.String("port", port), slog.Any("error", err))
 	}
 }
 
-// shelf — то, что процесс закрывает на выходе: драйверы портов и база
-// арендаторов. Закрытие идёт в сроке остановки и до записи «остановка
-// завершена»: sql.DB.Close ждёт начатые запросы, и драйвер за
-// полуоткрытым TCP держал бы процесс без срока. Неудача закрытия — запись в
-// журнал, остановка остаётся плановой (см. stopper.run).
+// sql.DB.Close может ждать запросы без срока, поэтому закрытие ограничено.
 type shelf struct {
 	log    *slog.Logger
 	items  []shelved
@@ -48,9 +38,7 @@ func (s *shelf) put(name string, closeFn func() error) {
 	s.items = append(s.items, shelved{name: name, close: closeFn})
 }
 
-// close закрывает всё разом и ждёт не дольше ctx: драйверы друг от друга не
-// зависят, и зависший не должен оставлять незакрытыми остальных. Повторный
-// вызов ничего не делает.
+// Независимые драйверы закрываются параллельно, чтобы один не задержал остальные.
 func (s *shelf) close(ctx context.Context) {
 	if s == nil || s.closed {
 		return
@@ -71,9 +59,7 @@ func (s *shelf) close(ctx context.Context) {
 		select {
 		case <-done[i]:
 		case <-ctx.Done():
-			// Срок вышел, пока ждали зависшего соседа: закрывшийся к этому
-			// моменту драйвер отказом не считается — select из двух готовых
-			// случаев выбирает наугад.
+			// select выбирает случайно, если срок и закрытие готовы одновременно.
 			select {
 			case <-done[i]:
 			default:
@@ -83,26 +69,17 @@ func (s *shelf) close(ctx context.Context) {
 	}
 }
 
-// closeWithin закрывает всё в сроке timeout: так закрывается собранное при
-// отказе старта, у которого общего срока остановки ещё нет.
 func (s *shelf) closeWithin(timeout time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	s.close(ctx)
 }
 
-// liveServers — поднятые серверы процесса, разделённые по шагу остановки, и
-// канал их неожиданных отказов.
 type liveServers struct {
 	early, late []*http.Server
 	errs        chan error
 }
 
-// startServers поднимает служебный слушатель и [[listener]]. Слушатели
-// делятся на закрываемые первым шагом остановки и закрываемые вместе с
-// отменой запросов: слушатель с маршрутом pub принимает публикации портала до
-// конца паузы — подписчики ещё подключены, и сообщение, опубликованное в
-// паузе, доходит до них.
 func startServers(requests context.Context, cfg config.Config, logger *slog.Logger, errs serverErrors,
 	observer http.Handler, serviceListener net.Listener, listeners []net.Listener, handlers []http.Handler) liveServers {
 	up := liveServers{errs: make(chan error, len(listeners)+1)}
@@ -130,8 +107,6 @@ func startServers(requests context.Context, cfg config.Config, logger *slog.Logg
 	return up
 }
 
-// serve запускает сервер на слушателе. Неожиданный отказ уходит в errs;
-// закрытие по Shutdown отказом не считается и молчит.
 func serve(srv *http.Server, ln net.Listener, errs chan<- error) {
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -140,16 +115,7 @@ func serve(srv *http.Server, ln net.Listener, errs chan<- error) {
 	}()
 }
 
-// newObservabilityServer собирает http.Server служебного слушателя.
-// WriteTimeout здесь допустим: long-polling на служебной поверхности не живёт
-// (site/content/docs/architecture/delivery.md §8). Остальные пределы те же,
-// что у [[listener]], из [server]: соединение, оставленное открытым после
-// ответа, без IdleTimeout держалось бы без срока, а заголовки без MaxHeaderBytes
-// принимались бы до мегабайта. Своих ключей у служебного слушателя нет: эти
-// три предела не
-// зависят от того, что за ними обслуживается. Число значений заголовков —
-// умолчание net/http (http.DefaultMaxHeaderValueCount): служебную поверхность
-// читают Prometheus, пробы и эксплуатант, контракта клиента оригинала у неё нет.
+// WriteTimeout допустим: на служебном слушателе нет long-polling.
 func newObservabilityServer(cfg config.Server, errorLog *log.Logger, handler http.Handler) *http.Server {
 	return &http.Server{
 		Handler:           handler,
@@ -161,10 +127,7 @@ func newObservabilityServer(cfg config.Server, errorLog *log.Logger, handler htt
 	}
 }
 
-// listenObservability открывает служебный адрес. При пустом address возвращает
-// nil, nil: служебного слушателя нет, и процесс, которому наблюдаемость не
-// нужна, не занимает под неё порт. Занятый адрес — отказ при старте, как и у
-// [[listener]]: тихо остаться без метрик хуже, чем не запуститься.
+// Пустой address означает отсутствие слушателя: возвращается nil, nil.
 func listenObservability(ctx context.Context, address string) (net.Listener, error) {
 	if address == "" {
 		return nil, nil
@@ -176,13 +139,7 @@ func listenObservability(ctx context.Context, address string) (net.Listener, err
 	return ln, nil
 }
 
-// listen поднимает все адреса из [[listener]] до начала обслуживания: если
-// хоть один занят, процесс отказывает сразу и целиком: «явный отказ при
-// старте вместо неработающей конфигурации» (site/content/docs/architecture/failures.md §9). Порт
-// ниже 1024 без права — отказ с подсказкой дроп-ина (privilegedPortHint). Пары
-// TLS к этому моменту прочитаны (loadListenerCerts): слушатель с TLS
-// обслуживает рукопожатия парой своего держателя. ctx ограничивает разрешение
-// адреса, а не жизнь слушателя (net.ListenConfig.Listen).
+// ctx ограничивает разрешение адреса, а не жизнь слушателя.
 func listen(ctx context.Context, cfgs []config.Listener, certs *listenerCerts) ([]net.Listener, error) {
 	var netCfg net.ListenConfig
 	listeners := make([]net.Listener, 0, len(cfgs))
@@ -202,22 +159,9 @@ func listen(ctx context.Context, cfgs []config.Listener, certs *listenerCerts) (
 	return listeners, nil
 }
 
-// newServer собирает http.Server слушателя с таймаутами из [server].
-// WriteTimeout не задаётся и появляться не должен: таймаут ограничивает весь
-// цикл записи ответа и оборвал бы long-polling, который держит соединение
-// открытым на срок transport.defaultPollTimeout (site/content/docs/architecture/delivery.md §8).
-//
-// requests — общий предок контекстов всех запросов слушателя: его отмена
-// доходит до припаркованного long-polling и позволяет остановке уложиться в
-// server.shutdown_timeout. Он стоит первым параметром, хотя это не контекст
-// самого вызова: линтер требует такого порядка, а второго контекста у функции
-// нет.
-//
-// Общий обработчик «OPTIONS *» выключен: иначе net/http отвечает на такой
-// запрос 200 сам, не показывая его роутеру, а оригинал отдаёт его своему
-// роутеру и получает 404 (routing.js:258-269; ADR-0033).
-//
-// Заголовки ограничены только байтами (headerValueLimit).
+// WriteTimeout оборвал бы long-polling (ADR-0007).
+// Общий OPTIONS * отключён: оригинал передаёт запрос роутеру
+// и отвечает 404 (ADR-0033).
 func newServer(requests context.Context, cfg config.Server, errorLog *log.Logger, handler http.Handler) *http.Server {
 	return &http.Server{
 		Handler:                      handler,
@@ -231,17 +175,9 @@ func newServer(requests context.Context, cfg config.Server, errorLog *log.Logger
 	}
 }
 
-// headerReadSlop — запас буфера, который net/http читает сверх MaxHeaderBytes
-// (site/content/docs/configuration/params.md, server.max_header_bytes).
+// net/http читает сверх MaxHeaderBytes ещё запас буфера.
 const headerReadSlop = 4 << 10
 
-// headerValueLimit — предел числа значений заголовков клиентского слушателя.
-// С Go 1.27 net/http по умолчанию отвергает 431 запрос больше чем с
-// http.DefaultMaxHeaderValueCount значениями заголовков, даже уложившийся в
-// server.max_header_bytes, а Node такой запрос принимал
-// (site/content/docs/compatibility/routes.md §1.2). Каждое значение занимает
-// в прочитанном хотя бы один байт, а net/http читает заголовки не больше
-// MaxHeaderBytes с запасом буфера (headerReadSlop). Поэтому предел числа не
-// срабатывает раньше
-// байтового: решают байты, как до Go 1.27.
+// Лимит значений не должен сработать раньше байтового предела:
+// оригинал принимал такие заголовки (compatibility/routes.md §1.2).
 func headerValueLimit(maxHeaderBytes int) int { return maxHeaderBytes + headerReadSlop }

@@ -17,8 +17,6 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Предел размера тела — тоже поарендный ключ (FR-44): транспорт спрашивает его
-// у ядра, потому что правило наследования лимитов принадлежит ядру (NFR-12).
 func TestMaxPayloadPrefersTenantValue(t *testing.T) {
 	core := newCore(t, Options{})
 
@@ -31,11 +29,6 @@ func TestMaxPayloadPrefersTenantValue(t *testing.T) {
 		"собственный предел арендатора обязан действовать (FR-44)")
 }
 
-// Лимиты (FR-34, ADR-0032): сообщения считаются суммой по RequestBatch, а
-// каналы на каждый список отдельно (получатели одного IncomingMessage, каналы
-// одного channelStats), как у оригинала (application.js:429-436). Сумма
-// получателей по батчу ограничена произведением двух пределов: без него
-// отправитель раздувал бы батч дроблением channelStats на множество Request.
 func TestBatchLimitsAreCountedOverWholeBatch(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -119,8 +112,6 @@ func TestBatchLimitsAreCountedOverWholeBatch(t *testing.T) {
 	}
 }
 
-// Лимиты — поарендные (FR-44): арендатор со своим значением упирается в него,
-// а не в общее.
 func TestLimitsComeFromTenant(t *testing.T) {
 	tight := testLimits()
 	tight.MaxMessagesPerRequest = 1
@@ -144,8 +135,6 @@ func TestLimitsComeFromTenant(t *testing.T) {
 		tight.MaxMessagesPerRequest, testLimits().MaxMessagesPerRequest)
 }
 
-// Батч без единого Request или Request без команды разбирать нечего: 4013
-// «Wrong Request Data.»
 func TestBatchWithoutRequestsIsRejected(t *testing.T) {
 	tests := map[string]*pb.RequestBatch{
 		"батча нет":      nil,
@@ -159,15 +148,11 @@ func TestBatchWithoutRequestsIsRejected(t *testing.T) {
 
 			_, err := core.Publish(t.Context(), request(t, Trusted, b))
 
-			// Request без команды у оригинала — тот же 4013, что и пустой
-			// батч: команда undefined (application.js:318-327).
 			assert.Equalf(t, protocol.CodeWrongRequestData, codeOf(t, err), "обязан быть код 4013")
 		})
 	}
 }
 
-// Пустой список получателей — 4017 «No channels found.»: подтверждено стендом
-// на всех транспортах.
 func TestMessageWithoutReceiversIsRejected(t *testing.T) {
 	tests := map[string]*pb.Request{
 		"сообщение без получателей": incoming(message("тело", 60)),
@@ -185,15 +170,6 @@ func TestMessageWithoutReceiversIsRejected(t *testing.T) {
 	}
 }
 
-// PHP-модуль pull кладёт все события хита в один Request: событие режется на
-// сообщения по опции модуля limit_max_channels_per_request получателей, и до
-// limit_max_messages_per_request сообщений идут одним IncomingMessagesRequest
-// (pull 26.100, default_option.php:39-40, lib/protobuftransport.php:243-313).
-// Оригинал проверяет лимит каналов
-// на каждое сообщение (application.js:407-414), поэтому хит [100+50] или
-// [60+60] получателей им принимается. С лимитом суммой по батчу такой хит
-// получал бы 4018, а PHP ответа не читает, и события хита терялись бы молча
-// (ADR-0032).
 func TestPHPHitWithManyReceiversInOneRequestIsAccepted(t *testing.T) {
 	tests := map[string][]int{
 		"событие на 150 получателей: [100+50]": {100, 50},
@@ -216,12 +192,6 @@ func TestPHPHitWithManyReceiversInOneRequestIsAccepted(t *testing.T) {
 	}
 }
 
-// Сумма получателей и каналов по батчу ограничена произведением двух пределов
-// (ADR-0032): сообщений в батче не больше max_messages_per_request, и у каждого
-// не больше max_channels_per_request получателей, а channelStats сообщением не
-// считается, поэтому без общего предела батч из тысячи channelStats по сто
-// каналов прошёл бы целиком. Пределы здесь арендатора: два сообщения по три
-// получателя дают ровно шесть, седьмой канал любой команды отвергается.
 func TestBatchChannelTotalIsBoundedByProductOfLimits(t *testing.T) {
 	own := testLimits()
 	own.MaxMessagesPerRequest = 2
@@ -269,9 +239,6 @@ func TestBatchChannelTotalIsBoundedByProductOfLimits(t *testing.T) {
 	}
 }
 
-// Произведение пределов, не умещающееся в int, не отказывает всем публикациям:
-// валидатор конфигурации ограничивает пределы только снизу, а переполнение
-// дало бы отрицательную границу и 4018 на первом получателе.
 func TestBatchChannelTotalSurvivesHugeLimits(t *testing.T) {
 	own := testLimits()
 	own.MaxMessagesPerRequest = math.MaxInt/2 + 1
@@ -284,9 +251,6 @@ func TestBatchChannelTotalSurvivesHugeLimits(t *testing.T) {
 	require.NoErrorf(t, err, "сообщение с одним получателем при огромных пределах обязано приниматься")
 }
 
-// Лимит каналов на запрос — поарендный (FR-44): собственное значение
-// арендатора сильнее общего. Тест убивает мутанта
-// P03-tenant-channels-limit-ignored.
 func TestTenantChannelLimitApplies(t *testing.T) {
 	own := testLimits()
 	own.MaxChannelsPerRequest = 1
@@ -299,9 +263,6 @@ func TestTenantChannelLimitApplies(t *testing.T) {
 		"второй получатель при собственном лимите арендатора в один канал обязан давать 4018")
 }
 
-// Потолок expiry — тоже поарендный (FR-29, FR-44): сообщение арендатора с
-// message_ttl в минуту уходит подписчику с expiry не больше минуты. Только этот
-// тест убивает мутанта P04-tenant-ttl-ignored.
 func TestTenantMessageTTLCapsExpiry(t *testing.T) {
 	own := testLimits()
 	own.MessageTTL = config.Duration(time.Minute)
@@ -318,9 +279,6 @@ func TestTenantMessageTTLCapsExpiry(t *testing.T) {
 		"expiry сообщения обязан упираться в message_ttl арендатора, а не в общий")
 }
 
-// --- вспомогательное ---
-
-// channelHex — различимые идентификаторы каналов для проверок лимитов.
 func channelHex(i int) string { return fmt.Sprintf("%032x", i+1) }
 
 func messages(t *testing.T, count int) []*pb.IncomingMessage {

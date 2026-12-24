@@ -11,76 +11,41 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Отказы разбора TOML. Разборщик цитирует то, чего не разобрал: ключ подписи
-// без кавычек — «expected value but found "<начало ключа>" instead», длинное
-// число — «… is out of range for int64», а незакрытая многострочная строка
-// `"""` с неверной escape-последовательностью — весь хвост файла от `"""`,
-// с ключами арендаторов и паролями строк подключения. Ключи лежат в файлах
-// конфигурации, а текст отказа уходит в журнал юнита и в вывод config:
-// секрета в нём быть не должно (NFR-22). Поэтому текст разборщика остаётся
-// только там, где он не цитирует секрета. Правило — список разрешённого, а не
-// запрещённого: опечатку в имени ключа (KEY, kye) запретный список пропустил
-// бы.
+// Разборщик может цитировать секреты; разрешаем только известные безопасные отказы.
 
-// secretFields — ключи схемы, значение которых — секрет или содержит его:
-// ключ подписи арендатора, секрет публикации (пароль Basic, ADR-0075),
-// диагностический ключ и строки подключения с паролем. key_file и
-// publish_secret_file — пути, но на их место по ошибке вписывают сам секрет:
-// ключ подписи портала у tenant[].key_file, содержимое PEM у
-// listener[].tls.key_file, пароль у tenant[].publish_secret_file.
+// В поле пути по ошибке может оказаться сам секрет.
 var secretFields = []string{"key", "key_file", "publish_secret", "publish_secret_file", "test_key", "dsn"}
 
-// plainFields — имена ключей и таблиц схемы, кроме секретных: теги toml
-// Config. Отказ о значении такого ключа текст разборщика сохраняет. Набор
-// выводится из тегов через reflect, чтобы новый ключ схемы не требовал второй
-// записи.
+// Список из TOML-тегов автоматически учитывает новые ключи схемы.
 var plainFields = schemaFields(reflect.TypeFor[Config]())
 
-// secretAssignment — присваивание секретному ключу на строке файла: отказ на
-// такой строке цитирует её, какой бы ключ разборщик ни назвал последним.
-// Длинные имена — первыми: в отказе называется ключ строки целиком.
+// Длинные имена первыми: отказу нужен полный ключ строки.
 var secretAssignment = regexp.MustCompile(
 	`(?:^|[\s{,.])["']?(publish_secret_file|publish_secret|key_file|key|test_key|dsn)["']?\s*=`)
 
-// parseError оборачивает отказ разбора TOML файла src. Текст разборщика
-// остаётся в двух случаях. Первый — отказ о повторном ключе («Key '…' has
-// already been defined»): значения он не цитирует. Второй — отказ о значении
-// известного несекретного ключа (или о первой записи файла, где ключа ещё
-// нет), если в пути ключа нет секретного элемента, отказ не о
-// escape-последовательности, не цитирует нескольких строк и стоит не на
-// строке с секретным ключом. Иначе остаются строка, столбец и ключ. Отказ
-// типа значения («incompatible types …») значения не цитирует и остаётся как
-// есть.
 func parseError(src []byte, err error) error {
 	var pe toml.ParseError
 	if !errors.As(err, &pe) {
 		return fmt.Errorf("разбор TOML: %w", err)
 	}
-	// Копия без исходного текста: ParseError хранит файл целиком, и
-	// ErrorWithPosition напечатал бы его строки, секретные тоже.
+	// ErrorWithPosition иначе напечатал бы исходные строки с секретами.
 	bare := toml.ParseError{Message: pe.Message, Usage: pe.Usage, Position: pe.Position, LastKey: pe.LastKey}
 	secret := secretAssignment.FindStringSubmatch(sourceLine(src, pe.Position.Line))
-	// Отказ о \x, \u, \U цитирует строку от её начала, сколько бы она ни
-	// тянулась, с тем, что проглотила незакрытая """. На одной строке тоже:
-	// во встроенной таблице за ней идёт 'key' = "…".
+	// Отказ о escape цитирует строку целиком, включая возможный секрет.
 	escape := strings.Contains(pe.Message, "hexadecimal digits after")
-	// '\n' — один знак, который цитирует отказ заголовка или имени ключа, а
-	// не проглоченная строка.
+	// Цитируемый знак перевода строки — не многострочное значение.
 	multiline := strings.Contains(pe.Message, "\n") ||
 		strings.Contains(strings.ReplaceAll(pe.Message, `'\n'`, ""), `\n`) || strings.Contains(pe.Message, `"""`)
 	secretPath := slices.ContainsFunc(strings.Split(pe.LastKey, "."), func(e string) bool {
 		return slices.Contains(secretFields, strings.Trim(e, `"'`))
 	})
-	// Пустой LastKey — отказ первой записи файла: заголовка или имени ключа,
-	// он цитирует один знак.
+	// Пустой LastKey означает отказ первой записи, который цитирует один знак.
 	plain := pe.LastKey == "" || plainFields[lastElement(pe.LastKey)]
 	if strings.HasPrefix(pe.Message, "Key '") || plain && !secretPath && !escape && !multiline && secret == nil {
 		return fmt.Errorf("разбор TOML: %w", bare)
 	}
 
-	// Ключ — тот, чьё значение не разобрано (LastKey). Только отказ после
-	// разобранного значения на строке с секретом называет ключ строки:
-	// разборщик тогда последним называет таблицу.
+	// После разобранного значения LastKey может называть таблицу, а не секретный ключ.
 	key := pe.LastKey
 	if !secretPath && !escape && !multiline && secret != nil {
 		key = secret[1]
@@ -102,12 +67,10 @@ func parseError(src []byte, err error) error {
 		"в нём может быть секрет (NFR-22)%s", where, hint)
 }
 
-// lastElement — последний элемент пути ключа, как его называет разборщик.
 func lastElement(path string) string {
 	return strings.Trim(path[strings.LastIndex(path, ".")+1:], `"'`)
 }
 
-// sourceLine — строка n файла src, считая с единицы; нет такой — пусто.
 func sourceLine(src []byte, n int) string {
 	lines := strings.Split(string(src), "\n")
 	if n < 1 || n > len(lines) {
@@ -116,8 +79,6 @@ func sourceLine(src []byte, n int) string {
 	return lines[n-1]
 }
 
-// schemaFields собирает имена тегов toml типа t и вложенных в него таблиц и
-// массивов таблиц, кроме секретных.
 func schemaFields(t reflect.Type) map[string]bool {
 	fields := map[string]bool{}
 	var walk func(reflect.Type)
@@ -144,12 +105,7 @@ func schemaFields(t reflect.Type) map[string]bool {
 	return fields
 }
 
-// tenantTableHint дополняет отказ разбора файла, который объявляет
-// арендаторов, — основного или файла арендаторов — подсказкой, если tenant в
-// нём таблица, а не массив таблиц: [tenant] вместо [[tenant]] или одиночный
-// [tenant.limits]. Текст разборщика об этом — «incompatible types …
-// destination has type slice» — ошибку записи не называет. Фрагменту
-// подсказка не даётся: [[tenant]] в нём не допускается.
+// Разборщик сообщает destination has type slice, но не называет ошибку [tenant].
 func tenantTableHint(src []byte, err error) error {
 	var table map[string]any
 	if _, decodeErr := toml.Decode(string(src), &table); decodeErr != nil {

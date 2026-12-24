@@ -19,16 +19,13 @@ import (
 	"bsetup-push/internal/backend/memory"
 )
 
-// Коды управляющих кадров (RFC 6455 §5.5).
 const (
 	opClose = 0x8
 	opPing  = 0x9
 	opPong  = 0xA
 )
 
-// rawWS — WebSocket-клиент на голом сокете. Клиентская библиотека шлёт pong
-// только в ответ на ping, а RFC 6455 §5.5.3 разрешает клиенту и незапрошенный
-// pong — его этот клиент и шлёт.
+// Клиент библиотеки не отправляет незапрошенный pong (RFC 6455 §5.5.3).
 type rawWS struct {
 	conn net.Conn
 	br   *bufio.Reader
@@ -37,8 +34,6 @@ type rawWS struct {
 	mu sync.Mutex
 }
 
-// dialRaw проходит рукопожатие на слушателе стенда и отдаёт клиента после
-// ответа 101.
 func dialRaw(t *testing.T, h *wsHarness, target string) *rawWS {
 	t.Helper()
 	conn, err := net.Dial("tcp", h.srv.Listener.Addr().String())
@@ -55,8 +50,7 @@ func dialRaw(t *testing.T, h *wsHarness, target string) *rawWS {
 	return &rawWS{conn: conn, br: br}
 }
 
-// send пишет кадр клиента: FIN и маска (RFC 6455 §5.3). Нагрузка управляющего
-// кадра — не больше 125 байт.
+// send поддерживает управляющие кадры длиной до 125 байт.
 func (c *rawWS) send(op byte, payload []byte) error {
 	mask := [4]byte{0x5a, 0xa5, 0x3c, 0xc3}
 	frame := append([]byte{0x80 | op, 0x80 | byte(len(payload))}, mask[:]...)
@@ -69,7 +63,6 @@ func (c *rawWS) send(op byte, payload []byte) error {
 	return err
 }
 
-// next читает кадр сервера: без маски, длина — семь бит, 16 или 64.
 func (c *rawWS) next() (byte, []byte, error) {
 	var head [2]byte
 	if _, err := io.ReadFull(c.br, head[:]); err != nil {
@@ -95,9 +88,7 @@ func (c *rawWS) next() (byte, []byte, error) {
 	return head[0] & 0x0f, payload, err
 }
 
-// roundTrip шлёт ping клиента и ждёт парного pong. Кадры клиента сервер читает
-// по порядку, поэтому к ответу всё отправленное раньше прочитано, и колбэк pong
-// по каждому уже отработал.
+// Ответ на ping подтверждает обработку всех предыдущих кадров клиента.
 func (c *rawWS) roundTrip(t *testing.T) {
 	t.Helper()
 	const mark = "sync"
@@ -111,8 +102,6 @@ func (c *rawWS) roundTrip(t *testing.T) {
 	}
 }
 
-// answerPings отвечает на ping сервера в фоне, как ответил бы user agent, и
-// считает ответы. Горутина кончается с соединением, и тест её дожидается.
 func (c *rawWS) answerPings(t *testing.T) *atomic.Int64 {
 	t.Helper()
 	answered := new(atomic.Int64)
@@ -140,32 +129,24 @@ func (c *rawWS) answerPings(t *testing.T) *atomic.Int64 {
 	return answered
 }
 
-// newCountingPresence — шпион Touch поверх memory-присутствия на умолчаниях.
 func newCountingPresence() *countingPresence {
 	return &countingPresence{Presence: memory.NewPresence(memory.PresenceOptions{
 		OnlineTTL: testLimits().OnlineTTL.Duration(), OnlineDelta: testLimits().OnlineDelta.Duration(),
 	})}
 }
 
-// awaitSubscriptionTouch ждёт меток, которые ставит сама подписка: дальше
-// каждое продление — от pong.
+// Начальная метка принадлежит подписке, а последующие — pong.
 func awaitSubscriptionTouch(t *testing.T, presence *countingPresence) {
 	t.Helper()
 	require.Eventuallyf(t, func() bool { return len(presence.calls()) == 1 }, wsWait, time.Millisecond,
 		"подписка обязана поставить метки присутствия один раз")
 }
 
-// Срок продления меток незапрошенным pong — 30 секунд (см.
-// defaultPongRenewal, ADR-0055).
 func TestUnsolicitedPongRenewalIsThirtySeconds(t *testing.T) {
 	assert.Equalf(t, 30*time.Second, defaultPongRenewal,
 		"срок продления меток незапрошенным pong — 30 секунд (ADR-0055)")
 }
 
-// Поток незапрошенных pong продлевает метки присутствия не чаще раза в
-// defaultPongRenewal (ADR-0055). Метки уже поставила подписка, и тысяча pong
-// подряд продлевает их не больше одного раза; каждый pong, не продливший
-// метки, считает метрика.
 func TestUnsolicitedPongFloodRenewsPresenceAtMostOnce(t *testing.T) {
 	presence := newCountingPresence()
 	spy := &metricsSpy{}
@@ -186,10 +167,6 @@ func TestUnsolicitedPongFloodRenewsPresenceAtMostOnce(t *testing.T) {
 		"каждый pong, не продливший метки, обязан считаться метрикой")
 }
 
-// Первый pong после ping сервера продлевает метки вне срока продления,
-// что бы клиент ни слал между ping (ADR-0055). При умолчаниях метка живёт
-// дольше периода ping только на online_delta: незапрошенный pong, продливший
-// её незадолго до ping, не должен отнимать продление у штатного цикла.
 func TestServerPingRenewsPresenceAmidPongFlood(t *testing.T) {
 	presence := newCountingPresence()
 	h := newWSHarness(t, func(o *tuning) {
@@ -200,18 +177,13 @@ func TestServerPingRenewsPresenceAmidPongFlood(t *testing.T) {
 	pings := c.answerPings(t)
 	awaitSubscriptionTouch(t, presence)
 
-	// Незапрошенный pong — на каждом опросе. Срок defaultPongRenewal за тест
-	// не истекает ни разу, и продлить метки может только ping сервера.
+	// Срок defaultPongRenewal за тест не истекает.
 	require.Eventuallyf(t, func() bool {
 		_ = c.send(opPong, []byte("сам"))
 		return pings.Load() >= 3 && len(presence.calls()) >= 4
 	}, wsWait, time.Millisecond, "каждый ping сервера обязан продлевать метки и среди незапрошенных pong")
 }
 
-// Незапрошенный pong продлевает метки снова, когда срок продления прошёл, и не
-// чаще: между продлениями не меньше срока (ADR-0055). Срок сокращён швом
-// сервера (pongRenewal); значение defaultPongRenewal закрепляет
-// TestUnsolicitedPongRenewalIsThirtySeconds.
 func TestUnsolicitedPongRenewsPresenceOncePerRenewalPeriod(t *testing.T) {
 	const renewal = 100 * time.Millisecond
 	presence := newCountingPresence()
@@ -233,17 +205,12 @@ func TestUnsolicitedPongRenewsPresenceOncePerRenewalPeriod(t *testing.T) {
 		"за %s незапрошенные pong продлили метки %d раз — чаще раза в %s", elapsed, renewed, renewal)
 }
 
-// Записи, между которыми встаёт readerHold.
 const (
 	msgReadStopped = "чтение соединения прекращено"
 	msgPongMissing = "pong не пришёл к следующему ping: соединение обрывается"
 )
 
-// readerHold задерживает читателя на записи о конце чтения: до записи об
-// отсутствии pong, а если её нет, на срок hold. Сессия отменяется, когда
-// читатель вернулся, и задержка растягивает окно, в котором горутина ping
-// уже видит закрытое соединение, а отмены сессии ещё нет. Без задержки это
-// окно длится микросекунды, и тест ловил бы дефект не на каждом прогоне.
+// Задержка расширяет окно между закрытием соединения и отменой сессии.
 type readerHold struct {
 	slog.Handler
 	hold   time.Duration
@@ -281,11 +248,6 @@ func (h readerHold) WithGroup(name string) slog.Handler {
 	return h
 }
 
-// Закрытие соединения клиентом, пока ping сервера ждёт pong, не оставляет
-// записи «pong не пришёл»: ping обрывается закрытым соединением
-// (net.ErrClosed), а не истёкшим сроком, и горутина ping не принимает такой
-// обрыв за молчащего клиента. Окно между закрытием и отменой сессии
-// растягивает readerHold.
 func TestPeerCloseDuringPingWaitIsNotMissingPong(t *testing.T) {
 	h := newWSHarness(t, func(o *tuning) {
 		o.PingInterval = 100 * time.Millisecond
@@ -294,7 +256,6 @@ func TestPeerCloseDuringPingWaitIsNotMissingPong(t *testing.T) {
 	c := dialRaw(t, h, wsTarget(t, chanPrivate))
 	h.awaitSubscribed(t, 1)
 
-	// Ping сервера — без ответа: дальше pong ждёт горутина ping.
 	for {
 		op, _, err := c.next()
 		require.NoErrorf(t, err, "ping сервера обязан прийти")

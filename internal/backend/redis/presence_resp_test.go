@@ -13,12 +13,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Уборка мёртвой записи процесса — один условный скрипт (FR-40), как партия и
-// сборщик мусора (ADR-0082): между выборкой (SMEMBERS+MGET) и удалением
-// запись успевает перепубликоваться (PublishStats), и безусловные SREM+DEL
-// уносили бы свежую запись живого процесса. Поддельный сервер отдаёт одну
-// протухшую запись; журнал команд обязан показать EVAL со значением,
-// которое видела выборка, и не показать безусловных DEL/SREM.
 func TestProcessCleanupIsOneConditionalScript(t *testing.T) {
 	uid := "host-1-84213-9f2c7a1b"
 	stale, err := json.Marshal(push.ProcessStats{UID: uid, PID: 84213, At: time.Unix(0, 0)})

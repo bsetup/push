@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Записи шины о политике вытеснения Redis (bus_policy.go).
 const (
 	evictingBusPolicyRecord = "maxmemory-policy Redis шины вытесняет любые ключи, и поток шины тоже: " +
 		"каждое вытеснение — Resync; в кластере — переподключение клиентов"
@@ -18,9 +17,6 @@ const (
 		"при maxmemory-policy allkeys-* каждое вытеснение потока шины — Resync; в кластере — переподключение клиентов"
 )
 
-// Любые ключи под давлением памяти вытесняет только семейство allkeys-*:
-// noeviction и volatile-* ключей без срока — счётчика mid хранилища, потока
-// шины — не трогают (политики — из документации maxmemory-policy Redis 7).
 func TestPolicyEvictsAnyKeyOnlyUnderAllkeys(t *testing.T) {
 	for policy, want := range map[string]bool{
 		"allkeys-lru":     true,
@@ -36,12 +32,6 @@ func TestPolicyEvictsAnyKeyOnlyUnderAllkeys(t *testing.T) {
 	}
 }
 
-// Шина судит о политике вытеснения записью в журнал, а не отказом (ADR-0080,
-// решение (г)): allkeys-* — warn с политикой и советом, политика, которую
-// Redis не отдал, — info, годная — ничего. Пишет она только о новом ответе:
-// соединений в пуле десятки, и ответ, уже записанный, повторно не пишется.
-// Отказ связи ответом не считается: соединение отвергается, и проверку
-// повторит следующее.
 func TestBusPolicyIsWarnedOnlyWhenItEvictsAnyKey(t *testing.T) {
 	hidden := fmt.Errorf("%w: NOPERM User bspush has no permissions to run the 'config|get' command",
 		errPolicyHidden)
@@ -49,8 +39,8 @@ func TestBusPolicyIsWarnedOnlyWhenItEvictsAnyKey(t *testing.T) {
 		name   string
 		policy string
 		err    error
-		stale  bool   // ответ уже записан
-		record string // "" — записи нет
+		stale  bool
+		record string
 		level  string
 	}{
 		{name: "allkeys-lru", policy: "allkeys-lru", record: evictingBusPolicyRecord, level: "WARN"},
@@ -92,8 +82,7 @@ func TestBusPolicyIsWarnedOnlyWhenItEvictsAnyKey(t *testing.T) {
 	}
 }
 
-// answer — последний ответ мастера Redis о политике, запомненный проверкой:
-// политика или hiddenPolicy; known — ответ был.
+// known означает полученный ответ; скрытая политика обозначена hiddenPolicy.
 func (c *policyCheck) answer() (seen string, known bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

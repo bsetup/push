@@ -13,13 +13,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Реестр процессов (FR-40): запись этого процесса и выдача живых с вычисткой
-// мёртвых. Читают его восстановление шины (ADR-0044) и inspect -processes.
-// Метки присутствия каналов — в presence.go.
-
-// PublishStats публикует запись этого процесса, проставляя ей время по часам
-// драйвера: по нему же запись потом признают мёртвой, и брать его из двух
-// разных источников нельзя.
 func (p *Presence) PublishStats(ctx context.Context, s push.ProcessStats) error {
 	ctx, cancel := p.pool.op(ctx)
 	defer cancel()
@@ -34,8 +27,7 @@ func (p *Presence) PublishStats(ctx context.Context, s push.ProcessStats) error 
 	pipe := p.client.Pipeline()
 	pipe.Set(ctx, p.processKey(s.UID), raw, p.ttl)
 	pipe.SAdd(ctx, index, s.UID)
-	// Срок индекса продлевается вместе с записью: иначе кластер, остановленный
-	// целиком, оставил бы в хранилище множество uid'ов навсегда.
+	// TTL индекса убирает uid после полной остановки кластера.
 	pipe.Expire(ctx, index, p.ttl)
 	if _, err := pipe.Exec(ctx); err != nil {
 		return fmt.Errorf("публикация записи процесса %q: %w", s.UID, err)
@@ -43,13 +35,8 @@ func (p *Presence) PublishStats(ctx context.Context, s push.ProcessStats) error 
 	return nil
 }
 
-// Processes отдаёт живые записи, вычищая мёртвые прямо на чтении (FR-40).
-// Присутствие на чтение (inspect, ADR-0041) мёртвых не вычищает: мёртвыми их
-// признают его собственные часы, и inspect с убежавшими часами стёр бы записи
-// живых процессов.
-//
-// Список uid'ов ведётся отдельным множеством: SCAN по образцу обходил бы всё
-// пространство ключей сервера Redis, общего с хранилищем (ADR-0025).
+// Processes не удаляет записи в режиме inspect: его часы могут
+// опережать часы живых процессов.
 func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
 	ctx, cancel := p.pool.op(ctx)
 	defer cancel()
@@ -78,9 +65,8 @@ func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
 	for i, v := range values {
 		s, ok := decodeProcess(v)
 		if !ok || !s.At.Add(p.ttl).After(now) {
-			// Отсутствовавший ключ — пустая строка в ARGV: GET в скрипте его
-			// всё равно не найдёт, а хранившаяся пустая строка — битая запись,
-			// её удаление совпадает с классификацией.
+			// Отсутствующий ключ передаётся как пустая строка; пустое
+			// сохранённое значение — тоже мёртвая запись.
 			raw, _ := v.(string)
 			dead = append(dead, uids[i])
 			observed = append(observed, raw)
@@ -95,15 +81,10 @@ func (p *Presence) Processes(ctx context.Context) ([]push.ProcessStats, error) {
 		p.forget(ctx, index, dead, observed)
 	}
 
-	// Порядок — по uid: порядок выдачи порт не задаёт, а устойчивый ответ
-	// читать и сравнивать проще, чем случайный.
 	slices.SortFunc(out, func(a, b push.ProcessStats) int { return strings.Compare(a.UID, b.UID) })
 	return out, nil
 }
 
-// RemoveStats снимает запись процесса uid из индекса и хранилища одним
-// конвейером: штатно остановленный процесс уходит из выдачи сразу.
-// Записи нет — не отказ: SREM и DEL отсутствующего ничего не меняют.
 func (p *Presence) RemoveStats(ctx context.Context, uid string) error {
 	ctx, cancel := p.pool.op(ctx)
 	defer cancel()
@@ -117,18 +98,10 @@ func (p *Presence) RemoveStats(ctx context.Context, uid string) error {
 	return nil
 }
 
-// forgetScript вычищает мёртвые записи процессов с перепроверкой значения.
-// Выборка (SMEMBERS+MGET) и затем безусловные SREM+DEL теряли бы запись,
-// успевшую между ними перепубликоваться (PublishStats): DEL уносил бы и
-// свежую запись живого процесса. Redis исполняет скрипт атомарно — так же,
-// как скрипты партии и сборщика мусора (dropSilentScript, ADR-0082).
-// KEYS[1] — индекс, остальные — записи выборки; ARGV[1..n] — uid'ы для SREM,
-// ARGV[n+1..2n] — наблюдённые значения из MGET ("" — отсутствовавший ключ).
-// Ключ отсутствует — из индекса uid снимается; значение совпало — запись и
-// индекс убираются; значение изменилось — запись перепубликовали, она жива.
-// Отвечает числом убранных записей. Исходник записан одной строкой: разбор
-// команд поддельного сервера теста построчный, и аргументы EVAL остаются
-// разобраны точно (presence_resp_test.go).
+// forgetScript атомарно сверяет значение: иначе уборка потеряла бы
+// запись, обновлённую после выборки.
+// Lua записан одной строкой для построчного RESP-парсера теста
+// (presence_resp_test.go).
 var forgetScript = goredis.NewScript("local n = #KEYS - 1 local removed = 0 " +
 	"for i = 1, n do local cur = redis.call('GET', KEYS[i+1]) " +
 	"if not cur then redis.call('SREM', KEYS[1], ARGV[i]) removed = removed + 1 " +
@@ -136,10 +109,8 @@ var forgetScript = goredis.NewScript("local n = #KEYS - 1 local removed = 0 " +
 	"redis.call('SREM', KEYS[1], ARGV[i]) removed = removed + 1 " +
 	"end end return removed")
 
-// forget убирает мёртвые записи из индекса и хранилища, сверяя удаляемое со
-// значением, которое видела выборка: запись, перепубликованная после выборки,
-// остаётся. Отказ уборки не отменяет ответ: выдача уже собрана, а неубранная
-// запись протухнет по TTL.
+// forget не отменяет ответ при ошибке: оставшиеся записи
+// протухнут по TTL.
 func (p *Presence) forget(ctx context.Context, index string, dead, observed []string) {
 	if len(dead) == 0 {
 		return
@@ -163,8 +134,6 @@ func (p *Presence) forget(ctx context.Context, index string, dead, observed []st
 	p.log.Info("записи мёртвых процессов вычищены", slog.Any("uids", dead))
 }
 
-// decodeProcess разбирает запись процесса. Отсутствие ключа и битая запись —
-// одно и то же для вызывающего: такой процесс считается мёртвым.
 func decodeProcess(v any) (push.ProcessStats, bool) {
 	raw, ok := v.(string)
 	if !ok {
@@ -177,9 +146,6 @@ func decodeProcess(v any) (push.ProcessStats, bool) {
 	return s, true
 }
 
-// processKey — запись одного процесса. Записи и индекс — в слоте {proc}
-// (keys.go): Processes читает записи одним MGET по uid'ам индекса.
 func (p *Presence) processKey(uid string) string { return p.prefix + ":{proc}:uid:" + uid }
 
-// processIndexKey — множество uid'ов процессов, публиковавших записи.
 func processIndexKey(prefix string) string { return prefix + ":{proc}" }

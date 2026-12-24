@@ -9,9 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Симлинк в каталоге файлов арендаторов разыменовывается: файл портала,
-// общий для нескольких установок, кладут ссылкой. Арендатор помнит абсолютный
-// путь ссылки в tenants.d, тот, что эксплуатант видит в каталоге.
 func TestTenantFileSymlinkIsFollowed(t *testing.T) {
 	root := t.TempDir()
 	writeFiles(t, root,
@@ -30,9 +27,6 @@ func TestTenantFileSymlinkIsFollowed(t *testing.T) {
 	assert.Equalf(t, link, origin, "файл арендатора — ссылка в tenants.d, а не её цель")
 }
 
-// Ошибки арендатора файла у Load называют файл абсолютным путём, который
-// эксплуатант откроет сам, а относительный шаблон отсчитывается от каталога
-// основного файла, а не от рабочего каталога.
 func TestTenantFileErrorsNameAbsolutePath(t *testing.T) {
 	root := t.TempDir()
 	writeFiles(t, root,
@@ -50,9 +44,6 @@ func TestTenantFileErrorsNameAbsolutePath(t *testing.T) {
 		"отказ называет абсолютный путь файла из каталога основного файла: %v", err)
 }
 
-// Каталог файлов арендаторов, который нельзя прочитать, отвергается, а не
-// читается как пустой набор: иначе сервис стартовал бы без порталов, которые
-// положил эксплуатант, и не сказал бы об этом.
 func TestUnreadableTenantDirectoryIsRefused(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root читает каталог без прав, отказа не будет")
@@ -64,8 +55,7 @@ func TestUnreadableTenantDirectoryIsRefused(t *testing.T) {
 	)
 	dir := filepath.Join(root, "etc", "tenants.d")
 	require.NoErrorf(t, os.Chmod(dir, 0o000), "права каталога")
-	// Каталогу без бита x TempDir не удалить; 0o750 — права каталога из
-	// writeFiles.
+	// Без бита x TempDir не удалить.
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o750) }) //nolint:gosec // G302: каталог, а не файл
 
 	_, _, err := Load(filepath.Join(root, "etc", "config.toml"))

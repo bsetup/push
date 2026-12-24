@@ -15,21 +15,12 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// Журнал отказов ядра прореживается (logrepeat), метрики считают каждое
-// событие. Текст ошибки не повторяет одно и то же дважды.
-
-// failingStore отказывает каждой фиксации так же, как отказывают драйверы:
-// их текст сам называет операцию и арендатора.
 type failingStore struct{ *fakeStore }
 
 func (s *failingStore) Commit(_ context.Context, tn string, _ []Draft) ([]protocol.MessageID, error) {
 	return nil, fmt.Errorf("запись партии арендатора %q: диск полон", tn)
 }
 
-// Хранилище, отказывающее каждой публикации, оставляет в журнале одну запись
-// на окно, а метрика считает каждую потерянную публикацию (NFR-13). Текст
-// ошибки в записи не повторяет арендатора: его называет драйвер, а атрибутом
-// он уже назван.
 func TestStoreOutageIsLoggedOnceButEachLossIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	sink := &logSink{}
@@ -51,10 +42,6 @@ func TestStoreOutageIsLoggedOnceButEachLossIsCounted(t *testing.T) {
 		"текст ошибки не повторяет арендатора дважды — его называет драйвер, журнал: %s", log)
 }
 
-// Лежащая шина отказывает каждой попытке: журнал получает одну запись на окно,
-// отказ драйвера считается один раз на пачку, а каждая следующая попытка —
-// счётчиком повторов. Конверты при этом не теряются: поднятая шина получает
-// все.
 func TestBusOutageIsLoggedOnceButEachRetryIsCounted(t *testing.T) {
 	bus := newOutageBus()
 	spy := &metricsSpy{}
@@ -80,8 +67,6 @@ func TestBusOutageIsLoggedOnceButEachRetryIsCounted(t *testing.T) {
 		"%d отказов шины подряд обязаны дать одну запись, журнал: %s", retries+1, log)
 }
 
-// Полная очередь шины отбрасывает конверт за конвертом: журнал получает одну
-// запись на окно, счётчик неотправленных — каждый отброшенный.
 func TestFullBusQueueDropsAreLoggedOnceButEachIsCounted(t *testing.T) {
 	bus := newStuckBus(t)
 	spy := &metricsSpy{}
@@ -104,9 +89,7 @@ func TestFullBusQueueDropsAreLoggedOnceButEachIsCounted(t *testing.T) {
 		"%d отброшенных конвертов обязаны дать одну запись, журнал: %s", publications-1, sink.String())
 }
 
-// socketTimeoutStore висит до срока операции и отвечает, как go-redis с
-// ContextTimeoutEnabled: сетевым таймаутом сокета вместо ошибки контекста.
-// Драйвер помечает такой отказ неизвестным исходом (ErrUncertain).
+// go-redis может вернуть сетевой таймаут вместо ошибки контекста.
 type socketTimeoutStore struct{ *pickyStore }
 
 func (s *socketTimeoutStore) Commit(ctx context.Context, tn string, drafts []Draft) ([]protocol.MessageID, error) {
@@ -121,10 +104,6 @@ func (s *socketTimeoutStore) Commit(ctx context.Context, tn string, drafts []Dra
 	return s.pickyStore.Commit(ctx, tn, drafts)
 }
 
-// Повтор, оборванный исчерпанным бюджетом, журнал называет бюджетом, чем бы ни
-// ответил драйвер: go-redis отдаёт на сроке сетевой таймаут сокета, а не
-// context.DeadlineExceeded, и запись не говорит «хранилище не отвечает», когда
-// повтор остановил бюджет.
 func TestRetryCutByBudgetIsNamedBudgetOnSocketTimeout(t *testing.T) {
 	const opTimeout = 200 * time.Millisecond
 	store := &socketTimeoutStore{pickyStore: &pickyStore{fakeStore: newFakeStore(), slow: 150 * time.Millisecond}}

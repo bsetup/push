@@ -10,17 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// refusedBind — отказ bind так, как его отдаёт net.ListenConfig.Listen:
-// ошибка системного вызова в net.OpError.
 func refusedBind(errno syscall.Errno) error {
 	return &net.OpError{Op: "listen", Net: "tcp", Err: os.NewSyscallError("bind", errno)}
 }
 
-// Порт ниже 1024, не открытый за нехваткой прав, — отказ с подсказкой
-// дроп-ина CAP_NET_BIND_SERVICE: юнит пакета этого права не имеет (NFR-36),
-// и без подсказки «permission denied» читается как поломка пакета. Занятый
-// порт и порт от 1024 подсказки не получают — дело не в праве. Сам отказ
-// остаётся в цепочке: errors.Is видит EACCES и с подсказкой.
 func TestListenRefusalOnPrivilegedPortSuggestsDropIn(t *testing.T) {
 	cases := map[string]struct {
 		address string

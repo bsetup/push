@@ -20,15 +20,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Перенос слота арендатора на другой мастер (ADR-0082): пока слот в
-// состоянии MIGRATING, скрипт партии с ключами, часть которых есть на узле, а
-// часть — нет (метка вызова всегда новая), Redis отвергает до исполнения
-// ответом TRYAGAIN. Отказ определённый, и записано ничего: ни счётчик, ни
-// тела. Арендатор того же слота без единого ключа получает ASK, но и новый
-// мастер с ASKING отвечает TRYAGAIN: ключей у скрипта несколько, а части из
-// них нет. Так до тел, не объявленных в KEYS, перенос не доходит ни на одном
-// узле. После переноса ключей и смены хозяина слота партии фиксируются на
-// новом мастере, mid растут дальше, история цела.
 func TestRedisClusterSlotMigrationRefusesBatchWithoutWriting(t *testing.T) {
 	stand := newClusterStand(t)
 	stand.requireReplicas(t)
@@ -97,7 +88,6 @@ func TestRedisClusterSlotMigrationRefusesBatchWithoutWriting(t *testing.T) {
 	assert.Equalf(t, []string{"до переноса", "после переноса"}, bodiesOf(history), "история цела и без пропуска")
 }
 
-// tenantInSlot — имя арендатора, чей хеш-тег попадает в слот slot.
 func tenantInSlot(slot int) string {
 	for i := 0; ; i++ {
 		if name := "fresh-" + strconv.Itoa(i); keySlot("{"+name+"}") == slot {
@@ -106,7 +96,6 @@ func tenantInSlot(slot int) string {
 	}
 }
 
-// otherMaster — адрес мастера кластера, кроме master.
 func (s *clusterStand) otherMaster(t *testing.T, master string) string {
 	t.Helper()
 	shards, err := s.data.ClusterShards(t.Context()).Result()
@@ -120,10 +109,7 @@ func (s *clusterStand) otherMaster(t *testing.T, master string) string {
 	return ""
 }
 
-// finishMigration переносит ключи слота с прежнего мастера на новый
-// (MIGRATE) и отдаёт слот новому на обоих узлах; повторный вызов ничего не
-// меняет. Контекст — context.Background(): на t.Cleanup контекст теста
-// отменён.
+// При t.Cleanup контекст теста уже отменён.
 func (s *clusterStand) finishMigration(
 	t *testing.T, slot int, source, target *goredis.Client, dst, dstID string,
 ) {
@@ -148,7 +134,6 @@ func (s *clusterStand) finishMigration(
 	}
 }
 
-// bodiesOf — тела сообщений по порядку.
 func bodiesOf(msgs []*pb.OutgoingMessage) []string {
 	out := make([]string, len(msgs))
 	for i, m := range msgs {

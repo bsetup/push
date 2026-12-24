@@ -1,7 +1,3 @@
-# stage.sh — раскладка дерева DEB-пакета bsetup-pushd (ADR-0030). Не
-# запускается сам: его подключает build.sh, и stage_tree пользуется
-# переменными, которые тот вычислил: pkg, root, binary, version, debversion,
-# dist, arch, maintainer и sde (момент сборки).
 # shellcheck shell=bash
 
 md5_of() {
@@ -18,7 +14,7 @@ stage_tree() {
   rm -rf "$tree"
   mkdir -p "$tree"
 
-  install_file() { # <источник> <путь в пакете> <права>
+  install_file() {
     local src="$1" dst="$2" mode="$3"
     mkdir -p "$(dirname "$tree$dst")"
     cp "$src" "$tree$dst"
@@ -31,12 +27,7 @@ stage_tree() {
   install_file "$pkg/logrotate/bsetup-pushd"         /etc/logrotate.d/bsetup-pushd                    0644
   install_file "$pkg/deb/lintian-overrides"          /usr/share/lintian/overrides/bsetup-pushd        0644
 
-  # Пресеты и образцы едут все, какие есть в репозитории, а не выбранный
-  # список: забытый в списке файл обнаружился бы на чужой машине, где его
-  # нечем заменить. Кроме dev.toml — конфигурации make run с общеизвестным
-  # ключом подписи и pprof: conffile отсылает администратора в examples/, ей
-  # там не место. Образцы фрагмента conf.d и файла арендаторов tenants.d — не
-  # conffile'ы: их копируют в /etc/bsetup-pushd, а не правят на месте.
+  # dev.toml содержит общеизвестный ключ и pprof, поэтому не поставляется как пример.
   local preset sample dir
   for preset in "$root"/configs/*.toml; do
     [ "$(basename "$preset")" = dev.toml ] && continue
@@ -49,9 +40,6 @@ stage_tree() {
     done
   done
 
-  # copyright — DEP-5: заголовок с отсылкой к лицензиям вкомпилированных
-  # модулей, абзац исходников bsetup-pushd и текст MIT из LICENSE в форме поля
-  # (отступ в пробел, пустая строка — «.»). Copyright берётся из LICENSE же.
   local holder
   holder=$(sed -n 's/^Copyright (c) //p' "$root/LICENSE" | head -1)
   [ -n "$holder" ] || die "в LICENSE нет строки «Copyright (c) …»"
@@ -63,9 +51,7 @@ stage_tree() {
   } > "$tree/usr/share/doc/bsetup-pushd/copyright"
   chmod 0644 "$tree/usr/share/doc/bsetup-pushd/copyright"
 
-  # THIRD_PARTY_LICENSES — тексты лицензий всего, что вкомпилировано в
-  # бинарь; его собирает make licenses. Не сжат, как и copyright: это
-  # юридические уведомления, и в образе без gzip их тоже читают как есть.
+  # Уведомления не сжимаются: в образе без gzip их читают как есть.
   install_file "$root/THIRD_PARTY_LICENSES"         /usr/share/doc/bsetup-pushd/THIRD_PARTY_LICENSES 0644
 
   {
@@ -77,13 +63,8 @@ stage_tree() {
   } | gzip -9n > "$tree/usr/share/doc/bsetup-pushd/changelog.Debian.gz"
   chmod 0644 "$tree/usr/share/doc/bsetup-pushd/changelog.Debian.gz"
 
-  # Installed-Size считается до появления DEBIAN: служебные файлы в занятое
-  # пакетом место не входят (Debian Policy §5.6.20). Счёт — как у
-  # dpkg-gencontrol: килобайты размера файла с округлением вверх и единица на
-  # каталог. `du` не годится: занятые блоки зависят от файловой системы.
-  # Перечень — во временный файл, а не подстановкой процесса: её код выхода
-  # bash не проверяет и под set -euo pipefail, и отказавший find дал бы
-  # Installed-Size из того, что успело прочитаться.
+  # du зависит от файловой системы; process substitution скрывает ошибку find
+  # даже при set -euo pipefail.
   local size=0 entry bytes listing
   listing=$(mktemp)
   find "$tree" -mindepth 1 -print0 >"$listing" || { rm -f "$listing"; die "перечень дерева не прочитан — Installed-Size не посчитать"; }
@@ -116,8 +97,7 @@ stage_tree() {
     chmod 0755 "$tree/DEBIAN/$script"
   done
 
-  # md5sums нужен dpkg --verify. Conffiles в него не попадают: их правит
-  # администратор, и проверка обязана молчать на изменённом конфиге.
+  # Изменённые администратором conffiles не должны проваливать dpkg --verify.
   local rel
   ( cd "$tree"
     find . -type f ! -path './DEBIAN/*' | sed 's|^\./||' | LC_ALL=C sort | while read -r rel; do
@@ -127,8 +107,6 @@ stage_tree() {
   ) > "$tree/DEBIAN/md5sums"
   chmod 0644 "$tree/DEBIAN/md5sums"
 
-  # mtime каждого файла и каталога — момент сборки, а не время раскладки:
-  # иначе два запуска на одном коммите дают разные архивы.
   local stamp
   stamp=$(date_of '+%Y%m%d%H%M.%S')
   find "$tree" -exec env TZ=UTC touch -h -t "$stamp" {} +

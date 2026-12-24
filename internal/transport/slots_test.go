@@ -22,15 +22,8 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Предел одновременных соединений подписки (ADR-0056): limits.max_connections
-// мест на процесс и limits.max_connections_per_addr — на адрес клиента. Место
-// держит подписка любого транспорта всё время, пока работает её обработчик;
-// сверх предела — 4029 → HTTP 429, у WebSocket до апгрейда, тем же ответом,
-// что у ограничителя частоты.
-
 const slotRefusedMsg = "соединение подписки отклонено: заняты все места предела соединений"
 
-// withSlots задаёт пределы мест процесса и адреса; ноль — без предела.
 func withSlots(process, addr int) func(*tuning) {
 	return func(o *tuning) {
 		o.MaxConnections = process
@@ -38,28 +31,20 @@ func withSlots(process, addr int) func(*tuning) {
 	}
 }
 
-// longPoll — опрос, который не кончится таймаутом сам за время случая:
-// место он отдаёт только уходом клиента.
 func longPoll(o *tuning) { o.PollTimeout = time.Minute }
 
-// fromAddr — тот же запрос с адреса клиента addr: IPv4 или IPv6 — пиру
-// IPv6 net/http пишет адрес в квадратных скобках.
 func fromAddr(r *http.Request, addr string) *http.Request {
 	r.RemoteAddr = net.JoinHostPort(addr, "5555")
 	return r
 }
 
-// xff — заголовок доверенного прокси, называющий адрес клиента.
 func xff(addr string) http.Header {
 	h := http.Header{}
 	h.Set("X-Forwarded-For", addr)
 	return h
 }
 
-// park паркует long-poll на приватном канале hexChannel с адреса addr и ждёт,
-// пока подписка встанет в реестр: место к этому моменту уже занято. Канал у
-// каждого опроса случая свой — по числу каналов реестра видно, что опрос встал.
-// Возвращённая функция уводит клиента.
+// Каждому опросу нужен свой канал: регистрация определяется по числу каналов.
 func park(t *testing.T, h *harness, hexChannel, addr string) context.CancelFunc {
 	t.Helper()
 	ctx, leave := context.WithCancel(t.Context())
@@ -77,8 +62,6 @@ func park(t *testing.T, h *harness, hexChannel, addr string) context.CancelFunc 
 	return leave
 }
 
-// admitted отвечает, получил ли запрос место: подписка на неразбираемый
-// CHANNEL_ID отвечает 4010 сразу после допуска, а без места — 4029.
 func admitted(t *testing.T, h *harness, addr string) bool {
 	t.Helper()
 	resp := h.do(fromAddr(get(t, "/bitrix/sub/?CHANNEL_ID=broken"), addr))
@@ -89,9 +72,7 @@ func admitted(t *testing.T, h *harness, addr string) bool {
 	return status == http.StatusBadRequest
 }
 
-// refusedPoll прогоняет опрос, которому места быть не должно. Срок — на
-// случай, когда место всё же нашлось: опрос тогда паркуется на минуту, и
-// тест упал бы через неё, а не сразу.
+// Срок не даёт неожиданно допущенному опросу ждать минуту.
 func refusedPoll(t *testing.T, h *harness, r *http.Request) *http.Response {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(r.Context(), wsWait)
@@ -99,8 +80,6 @@ func refusedPoll(t *testing.T, h *harness, r *http.Request) *http.Response {
 	return h.do(r.WithContext(ctx))
 }
 
-// assertSlotRefused — ответ на подписку без места: 4029 → HTTP 429 и тело
-// кода дословно, как у ограничителя частоты (FR-25, ADR-0018).
 func assertSlotRefused(t *testing.T, resp *http.Response) {
 	t.Helper()
 	require.NotNilf(t, resp, "отказ в месте обязан прийти обычным ответом HTTP")
@@ -109,9 +88,6 @@ func assertSlotRefused(t *testing.T, resp *http.Response) {
 		"тело отказа — «<код>: <текст>» дословно, тот же ответ, что у ограничителя частоты")
 }
 
-// Опрос сверх предела процесса получает 4029 и в реестр не встаёт, а запись в
-// журнале и метрика называют предел — эксплуатанту видно, какой из двух
-// упёрся.
 func TestLongPollBeyondProcessLimitIsRefused(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withSlots(2, 0), withMetrics(spy), longPoll)
@@ -131,8 +107,6 @@ func TestLongPollBeyondProcessLimitIsRefused(t *testing.T) {
 	assert.Equalf(t, "192.0.2.44", rec["client"], "запись называет адрес клиента")
 }
 
-// Предел адреса отказывает только своему адресу: соседний адрес получает
-// место, пока у процесса оно есть.
 func TestLongPollBeyondAddrLimitIsRefusedOnlyForThatAddr(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withSlots(0, 1), withMetrics(spy), longPoll)
@@ -145,11 +119,6 @@ func TestLongPollBeyondAddrLimitIsRefusedOnlyForThatAddr(t *testing.T) {
 	park(t, h, chanOther, "198.51.100.9")
 }
 
-// WebSocket сверх предела отвергается до апгрейда, обычным ответом HTTP — как
-// ограничитель частоты, 4001 и отказ арендатора: клиент не видит события
-// open, и pull.js не обнуляет счётчик попыток, отступая растущей паузой.
-// Место одно на оба транспорта, а соединение, занявшее его, отказ соседа не
-// задевает.
 func TestWebSocketBeyondProcessLimitIsRefusedBeforeUpgrade(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newWSHarness(t, withSlots(1, 0), withMetrics(spy))
@@ -175,8 +144,6 @@ func TestWebSocketBeyondProcessLimitIsRefusedBeforeUpgrade(t *testing.T) {
 	assert.Containsf(t, string(frame), `{"n":1}`, "до соединения дошло опубликованное сообщение")
 }
 
-// Адрес WebSocket-клиента — тот же, что у ограничителя частоты: за доверенным
-// прокси — из X-Forwarded-For (clientKey).
 func TestWebSocketBeyondAddrLimitIsRefusedOnlyForThatAddr(t *testing.T) {
 	h := newWSHarness(t, withSlots(0, 1), func(o *tuning) { o.TrustedProxies = []string{"127.0.0.0/8"} })
 	_, resp, err := h.dial(t, wsTarget(t, chanPrivate), xff("203.0.113.7"))
@@ -193,8 +160,6 @@ func TestWebSocketBeyondAddrLimitIsRefusedOnlyForThatAddr(t *testing.T) {
 	assert.Equalf(t, http.StatusSwitchingProtocols, resp.StatusCode, "апгрейд другого адреса отвечает 101")
 }
 
-// Без ключей предела нет (умолчание, ADR-0056): соединения одного адреса не
-// отвергаются, и учёт не заводит ни счётчика, ни записей адресов.
 func TestDisabledConnectionLimitsRefuseNothing(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newWSHarness(t, withMetrics(spy), longPoll)
@@ -211,9 +176,6 @@ func TestDisabledConnectionLimitsRefuseNothing(t *testing.T) {
 	assert.Zerof(t, h.server.slots.addrs(), "выключенный предел адреса записей не заводит")
 }
 
-// Место освобождает возврат обработчика, каким бы путём соединение ни ушло
-// (ADR-0056, п. 2): утечка на любом пути оставила бы процесс без мест, и
-// следующий шаг ответил бы 4029.
 func TestConnectionSlotIsReleasedWhenConnectionEnds(t *testing.T) {
 	gate := newWriteGate()
 	h := newWSHarnessOn(t, gate, withSlots(1, 1), func(o *tuning) {
@@ -269,8 +231,6 @@ func TestConnectionSlotIsReleasedWhenConnectionEnds(t *testing.T) {
 	freed("отказ подписки опроса")
 }
 
-// Остановка процесса закрывает WebSocket и отпускает опрос: места обоих
-// свободны, как только обработчики вернулись.
 func TestConnectionSlotIsReleasedOnShutdown(t *testing.T) {
 	h := newWSHarness(t, withSlots(2, 0), longPoll)
 	c := h.mustDial(t, wsTarget(t, chanPrivate))
@@ -298,15 +258,12 @@ func TestConnectionSlotIsReleasedOnShutdown(t *testing.T) {
 	assert.Truef(t, admitted(t, h.harness, "203.0.113.7"), "после остановки соединений место свободно")
 }
 
-// panickingStore — хранилище, падающее в чтении истории: паника драйвера
-// уходит из обработчика к net/http (push.Core.catchUp).
 type panickingStore struct{ push.Store }
 
 func (panickingStore) Since(context.Context, string, []channel.Ref, protocol.MessageID) ([]*pb.OutgoingMessage, error) {
 	panic("драйвер упал в чтении истории")
 }
 
-// Паника обработчика место не уносит: его освобождает отложенный вызов.
 func TestConnectionSlotIsReleasedWhenHandlerPanics(t *testing.T) {
 	h := newFullHarness(t, withSlots(1, 1), func(o *tuning) {
 		o.Store = panickingStore{Store: memory.NewStore(memory.StoreOptions{
@@ -327,8 +284,6 @@ func TestConnectionSlotIsReleasedWhenHandlerPanics(t *testing.T) {
 	assert.Truef(t, admitted(t, h, "203.0.113.7"), "следующая подписка того же адреса получает место")
 }
 
-// Карта адресов помнит только адреса с живыми соединениями: запись уходит с
-// последним местом адреса, и поток разных адресов память не копит.
 func TestAddressSlotsForgetAddressesWithoutConnections(t *testing.T) {
 	h := newFullHarness(t, withSlots(0, 1), longPoll)
 	leave := park(t, h, chanPrivate, "203.0.113.7")
@@ -345,9 +300,6 @@ func TestAddressSlotsForgetAddressesWithoutConnections(t *testing.T) {
 		"последнее место адреса уносит его запись, в карте: %d", h.server.slots.addrs())
 }
 
-// Поток отказов одного предела: журнал получает одну запись на окно, метрика
-// считает каждый (NFR-13, logrepeat). Клиент, переподключающийся по кругу,
-// иначе выбирал бы предел journald.
 func TestConnectionRefusalsAreThinnedButEachIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withSlots(1, 0), withMetrics(spy), longPoll)
@@ -366,10 +318,6 @@ func TestConnectionRefusalsAreThinnedButEachIsCounted(t *testing.T) {
 	})
 }
 
-// Параллельный допуск не превышает ни одного предела: место процесса берётся
-// сравнением с обменом, место адреса — под блокировкой его шарда. Пока никто
-// не освобождает мест, допускается столько попыток, сколько есть мест: не
-// больше и не меньше; освобождённые места возвращают учёт к нулю.
 func TestParallelAdmissionNeverExceedsLimits(t *testing.T) {
 	cases := []struct {
 		name          string

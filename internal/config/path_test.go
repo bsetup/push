@@ -7,10 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Путь маршрута в [paths] должен быть каноническим (ADR-0033): роутер отвергает
-// каждый запрос, чей путь содержит «%», «\», «//» или сегменты «.» и «..», и
-// маршрут на таком пути был бы недостижим: слушатель выглядел бы рабочим, а
-// маршрут молчал бы.
 func TestNonCanonicalRoutePathIsRejected(t *testing.T) {
 	for _, path := range []string{
 		"/bitrix/../pub/",
@@ -32,8 +28,6 @@ func TestNonCanonicalRoutePathIsRejected(t *testing.T) {
 	}
 }
 
-// Канонические пути, включая точку внутри сегмента, проходят: правило режет
-// формы, которые прокси читает иначе, чем роутер, а не любые точки.
 func TestCanonicalRoutePathIsAccepted(t *testing.T) {
 	for _, path := range []string{"/bitrix/pub/", "/.well-known/pub/", "/bitrix/pub.v2/", "/bitrix/pub"} {
 		t.Run(path, func(t *testing.T) {
@@ -46,8 +40,6 @@ func TestCanonicalRoutePathIsAccepted(t *testing.T) {
 	}
 }
 
-// CheckPath — одно правило на роутер и валидатор; каждая причина отказа
-// называется своей фразой, чтобы эксплуатант видел, что чинить.
 func TestCheckPathNamesEachDefect(t *testing.T) {
 	for path, want := range map[string]string{
 		"bitrix/pub/":    "слэша",

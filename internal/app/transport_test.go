@@ -20,11 +20,6 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// bitrixEnvConfig собирает конфигурацию пакета с фрагментом bitrix-env в
-// conf.d так же, как это сделает процесс на машине bitrix-env:
-// /etc/bsetup-pushd/config.toml пакета, conf.d/bitrix-env.toml из образцов и
-// tenants.d/default.toml с порталом default. Ключ портала — переменной
-// окружения, подставленной явно, а не прочитанной из процесса.
 func bitrixEnvConfig(t *testing.T) config.Config {
 	t.Helper()
 	read := func(parts ...string) []byte {
@@ -48,9 +43,6 @@ func bitrixEnvConfig(t *testing.T) config.Config {
 	return cfg
 }
 
-// Фрагмент bitrix-env объявляет восемь слушателей на портах оригинала: шесть
-// под подписку и два под публикацию и rest. Все слушают WS_HOST оригинала, по
-// умолчанию 127.0.0.1 (FR-46, site/content/docs/compatibility/routes.md §1.1).
 func TestBitrixEnvFragmentDeclaresEightListeners(t *testing.T) {
 	cfg := bitrixEnvConfig(t)
 
@@ -68,10 +60,7 @@ func TestBitrixEnvFragmentDeclaresEightListeners(t *testing.T) {
 	}, got, "топология портов фрагмента bitrix-env принадлежит контракту развёртывания")
 }
 
-// Та же конфигурация, поднятая по-настоящему: на sub-слушателях недоступны pub и
-// rest, а на pub-слушателях — sub (FR-46). Адреса подменяются свободными
-// портами: занимать 8010–9011 на машине разработчика тест не вправе, а
-// проверяемое свойство — набор маршрутов на слушателе, а не номер порта.
+// Свободные порты не занимают порты bitrix-env на машине разработчика.
 func TestRunServesBitrixEnvRoutesPerListener(t *testing.T) {
 	cfg := bitrixEnvConfig(t)
 	for i := range cfg.Listeners {
@@ -91,8 +80,7 @@ func TestRunServesBitrixEnvRoutesPerListener(t *testing.T) {
 		address, _ := rec["address"].(string)
 		routes := stringsOf(rec["routes"])
 		t.Run(strings.Join(routes, "+"), func(t *testing.T) {
-			// Метод значим: он входит в ключ роутера, и чужой метод дал бы
-			// 404 независимо от набора маршрутов слушателя.
+			// Неправильный метод дал бы 404 независимо от маршрутов слушателя.
 			for _, p := range []struct{ path, route, method string }{
 				{"/bitrix/sub/", config.RouteSub, http.MethodGet},
 				{"/bitrix/subws/", config.RouteSub, http.MethodGet},
@@ -115,10 +103,7 @@ func TestRunServesBitrixEnvRoutesPerListener(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// Та же конфигурация на своих портах 8010–8012 и 9010–9011 (FR-46). Порты
-// выше 1024 прав не требуют, но занять их на машине разработчика может кто
-// угодно: тогда случай пропускается, а не падает, потому что утверждение о
-// фрагменте от занятости чужого порта не меняется.
+// Занятый чужим процессом порт не означает ошибку конфигурации.
 func TestRunBindsBitrixEnvFragmentPorts(t *testing.T) {
 	cfg := bitrixEnvConfig(t)
 	cfg.Store = config.Driver{Name: config.DriverSQLite, DSN: filepath.Join(t.TempDir(), "store.db")}
@@ -164,16 +149,9 @@ func TestRunBindsBitrixEnvFragmentPorts(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// Припаркованный long-poll держит соединение на срок
-// transport.defaultPollTimeout, дольше server.shutdown_timeout. Остановка
-// укладывается в свой таймаут: контекст запросов отменяется до Shutdown, и
-// опрос отвечает сразу.
 func TestRunStopsWhileLongPollIsParked(t *testing.T) {
 	cfg := runConfig(t, "127.0.0.1:0")
-	// Таймаут остановки заметно короче срока опроса: без отмены контекста
-	// запросов Shutdown упрётся в срок опроса. Пауза перед закрытием
-	// укорочена по той же причине: проверяется, что опрос не задерживает
-	// остановку, а не длительность самой паузы (ADR-0007).
+	// Таймаут остановки короче опроса, чтобы выявить отсутствие отмены.
 	cfg.Server.ShutdownTimeout = config.Duration(2 * time.Second)
 	cfg.Server.ShutdownDelay = config.Duration(100 * time.Millisecond)
 
@@ -185,8 +163,6 @@ func TestRunStopsWhileLongPollIsParked(t *testing.T) {
 	address, _ := logRecord(t, out.String(), "слушатель поднят")["address"].(string)
 	require.NotEmptyf(t, address, "запись о слушателе обязана нести фактический адрес")
 
-	// Подписка без CHANNEL_ID отвечает сразу, поэтому опрос идёт с настоящим
-	// каналом: он паркуется на срок transport.defaultPollTimeout.
 	client := testClient(t)
 	sent := make(chan struct{})
 	poll := make(chan int, 1)
@@ -214,9 +190,7 @@ func TestRunStopsWhileLongPollIsParked(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("запрос long-polling не ушёл на сервер за три секунды")
 	}
-	// Ожидание одновременно утверждение и точка синхронизации: опрос паркуется,
-	// а не отвечает сразу (FR-13), и к моменту остановки он у процесса, иначе
-	// тест проверял бы обрыв неустановленного соединения.
+	// Остановка после парковки не проверяет обрыв неустановленного соединения.
 	require.Neverf(t, func() bool { return len(poll) > 0 || len(pollErr) > 0 },
 		300*time.Millisecond, 20*time.Millisecond, "long-poll обязан ждать, а не отвечать немедленно")
 
@@ -231,9 +205,6 @@ func TestRunStopsWhileLongPollIsParked(t *testing.T) {
 
 	select {
 	case code := <-poll:
-		// Припаркованный опрос узнаёт об остановке тем же предупреждением, что
-		// и WebSocket: SERVER_RESTART для него обычное сообщение, и ответ на
-		// него 200, а не 304 (ADR-0007, site/content/docs/compatibility/websocket.md §10).
 		assert.Equalf(t, http.StatusOK, code, "прерванный остановкой опрос обязан получить предупреждение")
 	case err := <-pollErr:
 		t.Fatalf("припаркованный опрос обязан быть обслужен, а не оборван: %v", err)
@@ -242,10 +213,6 @@ func TestRunStopsWhileLongPollIsParked(t *testing.T) {
 	}
 }
 
-// Пустой ключ подписи и ни одного арендатора — отказ при старте, а не
-// случайный ключ в памяти (ADR-0006, ADR-0067, NFR-18). Реестр арендаторов
-// загружается до открытия портов, и конфигурацию, собранную мимо валидатора,
-// он отвергает так же.
 func TestRunFailsWithoutSigningKey(t *testing.T) {
 	for name, c := range map[string]struct {
 		tenants []config.Tenant
@@ -266,17 +233,11 @@ func TestRunFailsWithoutSigningKey(t *testing.T) {
 	}
 }
 
-// parkedChannel — подписанный CHANNEL_ID для ключа «k» из runConfig: подпись
-// схемы №1, HMAC-SHA1 от ASCII-записи идентификатора канала.
+// Подписанный канал для ключа «k» из runConfig.
 const parkedChannel = "aa000000000000000000000000000001.d9b23bd4fd20191425f35ac14f06d9d10e820be6"
 
-// testClient — HTTP-клиент тестов пакета со своим транспортом без keep-alive.
-// Общий транспорт открывает соединение впрок, когда второй запрос приходит
-// раньше, чем первый вернул своё в пул; неиспользованное, оно висит у
-// процесса в состоянии StateNew, и http.Server.Shutdown ждёт такое до пяти
-// секунд, столько же, сколько waitDone отводит на всю остановку. Без
-// keep-alive соединение закрывается вместе с ответом, а пул закрывается и на
-// t.Cleanup, если тест забыл закрыть тело ответа.
+// Транспорт может открыть соединение впрок; Shutdown ждёт его в StateNew.
+// Поэтому тестовый клиент отключает keep-alive.
 func testClient(t *testing.T) *http.Client {
 	t.Helper()
 	transport := &http.Transport{DisableKeepAlives: true}
@@ -284,9 +245,6 @@ func testClient(t *testing.T) *http.Client {
 	return &http.Client{Transport: transport}
 }
 
-// probe выполняет запрос заданным методом и возвращает статус ответа. Пул
-// клиента закрывается до возврата: следующий шаг теста — часто остановка, и
-// к ней у сервера не должно остаться ни одного соединения этого запроса.
 func probe(t *testing.T, method, url string) int {
 	t.Helper()
 	client := testClient(t)
@@ -299,7 +257,6 @@ func probe(t *testing.T, method, url string) int {
 	return resp.StatusCode
 }
 
-// logRecords находит в json-логе все записи с заданным msg.
 func logRecords(t *testing.T, logText, msg string) []map[string]any {
 	t.Helper()
 	var found []map[string]any
@@ -333,13 +290,7 @@ func contains(list []string, want string) bool {
 	return false
 }
 
-// «OPTIONS *» доходит до роутера и получает его 404 (text/plain и разрешающий
-// заголовок CORS), как у оригинала: Node отдаёт такой запрос обработчику
-// request, Router.match("OPTIONS", "*") не находит маршрута, и
-// routing.processRequest отвечает 404 (routing.js:258-269, ADR-0033). net/http
-// по умолчанию перехватывает «OPTIONS *» своим обработчиком и отвечает 200, не
-// показывая запрос роутеру. Рекордер этого не видит, поэтому проверка идёт на
-// живом слушателе.
+// Только живой сервер выявляет перехват OPTIONS * в net/http.
 func TestListenerAnswersOptionsStarWithRouterNotFound(t *testing.T) {
 	out := &syncBuffer{}
 	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), nil, out)

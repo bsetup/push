@@ -1,18 +1,13 @@
 version: "2"
 
 issues:
-  # Умолчания v2 (50 на линтер, 3 одинаковых) молча режут вывод, и итог
-  # «3 issues» считает только показанное. Нужен весь список (NFR-13).
+  # Лимиты по умолчанию скрывают замечания и искажают итог (NFR-13).
   max-issues-per-linter: 0
   max-same-issues: 0
 
 run:
   timeout: 5m
   tests: true
-  # Файлы за тегами иначе не линтуются: backends (живые redis/mysql/postgres),
-  # harness (харнессы test/), load (нагрузочный сценарий). Тег race не нужен:
-  # под ним только константы режима -race (raceBuild, raceDetector), парные
-  # с !race.
   build-tags:
     - backends
     - harness
@@ -30,7 +25,6 @@ linters:
     - revive
     - gosec
     - unparam
-    # Корректность и ресурсы.
     - errorlint
     - nilerr
     - copyloopvar
@@ -47,13 +41,11 @@ linters:
     - noctx
     - containedctx
     - exhaustive
-    # Логи и тесты.
     - sloglint
     - loggercheck
     - usetesting
     - tparallel
     - testifylint
-    # Стиль и современность.
     - unconvert
     - usestdlibvars
     - exptostd
@@ -65,99 +57,58 @@ linters:
     - perfsprint
     - goconst
     - nolintlint
-    # Прямое поле protobuf-сообщения вместо геттера паникует на nil-сообщении;
-    # доменный тип проекта — сгенерированный (ADR-0013), геттеры безопасны
-    # на nil.
     - protogetter
 
   settings:
     nolintlint:
-      # Директива — только с именем линтера и причиной после `//`; мёртвая
-      # (линтер на неё не срабатывает) отказывает: подавка, которая ничего не
-      # подавляет, прячет, что код или версия линтера уехали.
       allow-unused: false
       require-explanation: true
       require-specific: true
     goconst:
-      # При умолчании (3 вхождения) срабатывает на тройных повторах (`true`,
-      # `pipe`, `HTTP/1.1`, имена драйверов), где константа не добавила бы
-      # ясности. Порог 4 ловит повтор вроде адреса пира в тестах transport
-      # (testPeerAddr).
       min-len: 3
       min-occurrences: 4
-      # goconst 1.11 (golangci-lint v2.15.0, Go 1.27) ищет строки и в составных
-      # литералах. Почти все такие попадания — строки таблиц тестов, где повтор
-      # нужен (Angry Tests: таблица читается без поиска констант); остальные —
-      # имена меток метрик (stats/metrics.go, метка "tenant") и тела фикстур
-      # storetest/gc.go. Call — умолчание; CompositeLit добавлен, чтобы
-      # таблицы тестов не давали попаданий. Исключение прячет и места вне
-      # тестов (повтор имени метки и тел фикстур): константа там ясности не
-      # добавит.
+      # CompositeLit исключён ради читаемости таблиц тестов; исключение также
+      # затрагивает метки метрик и тела фикстур вне тестов.
       exclude-types: [Call, CompositeLit]
     testifylint:
-      # Правило проекта (docs/development/testing.md §5): ассершны — с информативными
-      # *f-сообщениями. require-f-funcs требует лишь *f-форму, когда сообщение
-      # передано (NoError с сообщением -> NoErrorf); голый require.NoError(t, err)
-      # без сообщения он пропускает, наличие сообщения держит ревью.
+      # require-f-funcs не требует самого сообщения; его наличие проверяет ревью.
       formatter:
         require-f-funcs: true
-      # encoded-compare (Equal → JSONEq) выключен: тела ответов и кадры — побайтный
-      # контракт (site/content/docs/compatibility/formats.md; порядок ключей и пробелы видит клиент), а JSONEq
-      # их игнорирует: замена на него ослабила бы проверки.
+      # JSONEq игнорирует порядок ключей и пробелы, значимые в проводном контракте.
       disable:
         - encoded-compare
     sloglint:
-      # Только типизированные атрибуты (slog.String, slog.Any): пара «ключ,
-      # значение» подряд при нечётном числе аргументов даёт !BADKEY, а
-      # атрибут проверяется компилятором. `context: scope` не включаем:
-      # контекстного Handler в проекте нет, призывы к *Context были бы шумом.
+      # Парные аргументы могут дать !BADKEY; типизированные атрибуты проверяет компилятор.
+      # context: scope не включён: контекстного Handler в проекте нет.
       attr-only: true
     errorlint:
-      # `fmt.Errorf("%w: …: %v", Sentinel, cause)` — образец проекта: причина
-      # под сентинелом идёт текстом, а код отказа достаёт protocol.CodeOf
-      # (сперва errors.As по Coded, потом errors.Is по таблице). `%w: %w` код
-      # не меняет, а потребителя errors.Is(err, context.*) за такими ошибками
-      # нет. Проверка comparison и type assertion остаётся включённой.
+      # Причина ошибки под sentinel передаётся текстом; дополнительных потребителей
+      # errors.Is для неё нет, а protocol.CodeOf определяет код по sentinel.
       errorf: false
     exhaustive:
-      # switch с default считается исчерпывающим: default в проекте — ветка
-      # «прочие» (HTTPStatus: прочие коды → 400).
       default-signifies-exhaustive: true
     errcheck:
-      # Утверждение типа без проверки паникует: то, что не может быть иначе,
-      # проверяется ради ясного отказа, а не паники. check-blank не включаем:
-      # `_ = x.Close()` стоит на путях, где ошибку некуда деть.
+      # check-blank не включён: ошибки Close на некоторых путях некуда деть.
       check-type-assertions: true
-      # Вывод CLI в stdout/stderr: ошибку записи туда некуда сообщить, кроме
-      # тех же stdout/stderr. Прямой fmt.Fprint* в файлы и сокеты в проекте
-      # не используется — туда пишут кодеки и http, у которых ошибки проверяются.
+      # Исключённые fmt.Fprint* используются для stdout/stderr CLI, не файлов и сокетов.
       exclude-functions:
         - fmt.Fprint
         - fmt.Fprintf
         - fmt.Fprintln
     govet:
-      # Все анализаторы go vet, включая shadow и nilness. fieldalignment
-      # выключен: порядок полей в проекте задают смысл и читаемость, а не
-      # выигрыш в байтах.
+      # fieldalignment выключен: читаемый порядок полей важнее экономии памяти.
       enable-all: true
       disable:
         - fieldalignment
     revive:
-      # В golangci-lint v2 список rules заменяет набор revive по умолчанию.
-      # Список только из выключаемых правил включил бы их одни, поэтому набор
-      # по умолчанию выписан явно, а ненужное помечено disabled: true
-      # (docs/development/README.md §1).
+      # В golangci-lint v2 rules заменяет набор revive по умолчанию.
       rules:
-        # Требования к именам и обязательные комментарии к экспортированным
-        # именам отключены: документация живёт в CLAUDE.md, docs/ и точечных
-        # doc-комментариях.
         - name: var-naming
           disabled: true
         - name: package-comments
           disabled: true
         - name: exported
           disabled: true
-        # Остальной набор по умолчанию.
         - name: blank-imports
         - name: context-as-argument
         - name: context-keys-type
@@ -181,39 +132,23 @@ linters:
 
   exclusions:
     rules:
-      # unparam в тестах: «всегда получает одно значение» на хелперах (общие
-      # фикстуры с параметрами про запас) — шум.
       - path: _test\.go
         linters:
           - unparam
-      # bodyclose и noctx в тестах: ложные или безвредные срабатывания —
-      # httptest.ResponseRecorder.Result() (h.do: тело в памяти) и
-      # http.ReadResponse по сырому соединению, закрываемому тестом;
-      # websocket.Dial и Hijack, где тело не открывается; http.Get к
-      # httptest-серверам без контекста. В рабочем коде и харнессах оба
-      # линтера действуют.
+      # В тестах тело может быть в памяти или соединение закрывается тестом;
+      # локальные httptest-серверы вызываются без контекста.
       - path: _test\.go
         linters:
           - bodyclose
           - noctx
-      # gosec в тестах: временные каталоги (t.TempDir), свои бинари и
-      # фиктивные ключи — G101/G115/G204/G301/G304/G306 там шум.
-      # Коды G122, G404, G602, G702 и G703 там тоже шум:
-      # G702/G703 (taint) видят внедрение в путях из t.TempDir и файлов
-      # репозитория и в повторном запуске своего бинаря os.Args[0]; G122 —
-      # обход своего временного каталога; G404 — math/rand для порядка и
-      # перемешивания, не для секретов; G602 — индекс по длине, которую тест
-      # выверяет сам. Остальные коды (G112, G202, G302 и прочее редкое) в
-      # тестах действуют.
+      # Тесты используют временные файлы, свои бинари и фиктивные ключи;
+      # math/rand нужен для порядка, не секретов, индекс проверяется тестом.
+      # Taint-срабатывания на t.TempDir, файлах репозитория и os.Args[0] ложные.
       - path: _test\.go
         linters:
           - gosec
         text: 'G(101|115|122|204|301|304|306|404|602|702|703)'
-      # Инструменты scripts/ и харнессы test/ правилом не исключаются: там
-      # каждое срабатывание gosec подавлено по месту директивой с причиной
-      # (G204, G404, G703), и общее правило сделало бы их мёртвыми,
-      # спрятав причины.
-      # Сгенерированный protobuf.
+      # scripts/ и test/ используют локальные подавления gosec с причинами.
       - path: internal/protocol/pb/
         linters:
           - revive
@@ -225,12 +160,6 @@ formatters:
   enable:
     - gofmt
     - goimports
-    # Строки кода не длиннее 120 знаков: golines переносит вызовы и
-    # литералы, `make lint` держит правило. Таб считается одним знаком, а не
-    # шириной на экране: отступ в проекте — табы. Комментарии, теги структур и
-    # цепочки через точку форматтер не трогает, комментарий правится словами.
-    # Строка-литерал длиннее предела остаётся как есть: разрез "…"+"…" ломает
-    # поиск текста.
     - golines
   settings:
     golines:
@@ -240,7 +169,5 @@ formatters:
       reformat-tags: false
       chain-split-dots: false
   exclusions:
-    # Сгенерированный protobuf (make proto): правка руками перетёрлась бы
-    # следующей генерацией.
     paths:
       - internal/protocol/pb/

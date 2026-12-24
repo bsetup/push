@@ -19,10 +19,6 @@ import (
 	"bsetup-push/internal/channel"
 )
 
-// Недоступная при старте СУБД старт не останавливает: хранилище и присутствие
-// собираются, отказывают на операциях и проверке готовности, а связь и
-// миграцию схемы исполняют при первой удачной связи (ADR-0035), как драйвер
-// redis.
 func TestUnreachableDatabaseIsPreparedOnFirstContact(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -53,9 +49,6 @@ func TestUnreachableDatabaseIsPreparedOnFirstContact(t *testing.T) {
 	}
 }
 
-// Отказ конфигурации, найденный после старта, становится ответом порта до
-// перезапуска: работать с такой базой нельзя, и спрашивать её снова незачем
-// (ADR-0035).
 func TestRefusalFoundAfterStartupIsKept(t *testing.T) {
 	cfg, err := gomysql.ParseDSN(freshMySQL(t))
 	require.NoErrorf(t, err, "строка подключения обязана разбираться")
@@ -80,15 +73,13 @@ func TestRefusalFoundAfterStartupIsKept(t *testing.T) {
 	}, 10*time.Second, 50*time.Millisecond, "пустая схема без прав на DDL обязана дать отказ конфигурации")
 	require.ErrorContainsf(t, first, "прав на DDL", "отказ обязан называть причину: %v", first)
 
-	// Связь рвётся: драйвер, спросив СУБД снова, ответил бы недоступностью, а
-	// не тем же отказом.
+	// Обрыв отличает сохранённый отказ от нового сетевого.
 	fw.cut()
 	assert.Equalf(t, first, st.Ping(t.Context()),
 		"отказ конфигурации запоминается до перезапуска, а не выясняется у СУБД заново")
 }
 
-// forwarder — TCP-посредник между драйвером и СУБД: начинает в разрыве
-// (соединения принимаются и тут же закрываются) и умеет связь восстановить.
+// forwarder начинает с разорванной связью.
 type forwarder struct {
 	dsn    string
 	target string
@@ -127,7 +118,6 @@ func (f *forwarder) repair() {
 	f.broken = false
 }
 
-// cut рвёт связь: открытые соединения закрываются, новые не обслуживаются.
 func (f *forwarder) cut() {
 	f.mu.Lock()
 	f.broken = true
@@ -170,11 +160,6 @@ func relay(dst, src net.Conn) {
 	_ = dst.Close()
 }
 
-// Версия пишется после каждого шага миграции: у MySQL DDL фиксируется сам, и
-// оборванная на втором шаге миграция, записывай она версию только в конце,
-// на следующем старте повторила бы и первый шаг — а его выражения повтора не
-// обязаны выдерживать. У PostgreSQL миграция — одна транзакция: обрыв
-// откатывает её целиком, и повтор начинается с нуля (ADR-0034).
 func TestMigrationRecordsEachStepAndResumesAfterFailure(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -196,8 +181,7 @@ func TestMigrationRecordsEachStepAndResumesAfterFailure(t *testing.T) {
 				require.Errorf(t, err, "%s: оборванная миграция откатывается целиком, версии нет (получено %d)", driver, v)
 			}
 
-			// Первый шаг повтора не выдерживает: таблица уже есть. Повторить
-			// его могла бы только миграция, не записавшая версию после него.
+			// Повтор первого шага отказал бы: таблица уже существует.
 			fixed := [][]string{
 				{`CREATE TABLE step_one (id INT)`},
 				{`CREATE TABLE IF NOT EXISTS step_two (id INT)`},

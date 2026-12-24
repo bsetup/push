@@ -11,8 +11,6 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// FR-28: сообщение с expiry = 0 получает mid и уходит живым подписчикам, но в
-// хранилище не попадает — ни телом, ни ссылкой в индексе.
 func testCommitEphemeral(t *testing.T, newStore Factory) {
 	clk := newClock()
 	st := newStore(t, clk.options())
@@ -30,9 +28,6 @@ func testCommitEphemeral(t *testing.T, newStore Factory) {
 	assert.Truef(t, last.IsZero(), "эфемерное сообщение не сдвигает последний mid канала: получено %s", last)
 }
 
-// FR-29: expiry ограничивается сверху limits.message_ttl. Ограниченное
-// значение и хранится, и возвращается: выдача совпадает с тем, что хранилище
-// удержит на деле.
 func testCommitClampsExpiry(t *testing.T, newStore Factory) {
 	clk := newClock()
 	opts := clk.options()
@@ -62,8 +57,6 @@ func testCommitClampsExpiry(t *testing.T, newStore Factory) {
 	assert.Emptyf(t, got, "за потолком message_ttl не остаётся ничего: срезанный expiry обязан быть настоящим")
 }
 
-// Публикация без получателей — тихий выход оригинала: ни тела, ни ссылок, но
-// и не ошибка (site/content/docs/compatibility/routes.md §1.4).
 func testCommitWithoutReceivers(t *testing.T, newStore Factory) {
 	clk := newClock()
 	st := newStore(t, clk.options())

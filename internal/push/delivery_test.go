@@ -17,25 +17,13 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Доставка без потерь глазами клиента long-polling: всё, что опубликовано с
-// expiry > 0 и легло в историю, клиент с курсором получает живьём или
-// докачкой (FR-14). Два теста ниже проверяют окна, в которых сохранённое
-// сообщение могло бы пропасть молча: порядок «запись, затем рассылка»
-// (ADR-0039) их закрывает. Третий проверяет, что партия, видимая в истории до
-// рассылки, не приходит клиенту повтором (ADR-0040).
-
-// storedMessage — запись истории, как её видит фейковое хранилище.
 type storedMessage struct {
 	id   protocol.MessageID
 	msg  *pb.OutgoingMessage
 	rcpt []channel.Ref
 }
 
-// historyStore — хранилище с настоящей семантикой истории (Since отдаёт
-// записанное строго после курсора) и задвижками: фиксацию можно задержать
-// до того, как партия легла в историю, и после. Живой драйвер здесь не
-// годится: internal/backend импортирует этот пакет, и тест замкнул бы импорт в
-// цикл.
+// historyStore заменяет драйвер, импорт которого создал бы цикл пакетов.
 type historyStore struct {
 	mu      sync.Mutex
 	counter uint64
@@ -51,8 +39,7 @@ type historyStore struct {
 	readHeld   chan struct{}
 }
 
-// gateRead задерживает следующее чтение истории до выборки: всё, что
-// запишется за время задержки, в неё попадёт.
+// gateRead задерживает чтение до выборки.
 func (s *historyStore) gateRead() (held <-chan struct{}, release func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -61,8 +48,7 @@ func (s *historyStore) gateRead() (held <-chan struct{}, release func()) {
 	return entered, sync.OnceFunc(func() { close(hold) })
 }
 
-// gateStored задерживает следующую фиксацию уже после того, как партия
-// легла в историю: сообщения видны докачке, а рассылки ещё не было.
+// gateStored задерживает фиксацию после записи, до рассылки.
 func (s *historyStore) gateStored() (held <-chan struct{}, release func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -71,8 +57,7 @@ func (s *historyStore) gateStored() (held <-chan struct{}, release func()) {
 	return entered, sync.OnceFunc(func() { close(hold) })
 }
 
-// gateSince задерживает следующее чтение истории после того, как выборка
-// сделана: всё, что запишется за время задержки, в неё уже не попадёт.
+// gateSince задерживает чтение после выборки.
 func (s *historyStore) gateSince() (held <-chan struct{}, release func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -81,9 +66,7 @@ func (s *historyStore) gateSince() (held <-chan struct{}, release func()) {
 	return entered, sync.OnceFunc(func() { close(hold) })
 }
 
-// gateCommit задерживает следующую фиксацию до того, как партия легла в
-// историю: held закрывается, когда издатель стоит на задвижке, release его
-// отпускает.
+// gateCommit задерживает фиксацию до записи в историю.
 func (s *historyStore) gateCommit() (held <-chan struct{}, release func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -113,8 +96,6 @@ func (s *historyStore) Commit(_ context.Context, _ string, drafts []Draft) ([]pr
 		}
 		ids[i] = id
 		if d.Message.GetExpiry() > 0 {
-			// История хранит своё представление сообщения: mid и created
-			// выданы, остальное — копия черновика.
 			msg := &pb.OutgoingMessage{Id: id.Bytes(), Body: d.Message.GetBody(), Expiry: d.Message.GetExpiry(),
 				Created: createdSeconds(id), Sender: d.Message.GetSender()}
 			s.stored = append(s.stored, storedMessage{id: id, msg: msg, rcpt: slices.Clone(d.Rcpt)})
@@ -185,7 +166,6 @@ func (s *historyStore) LastID(_ context.Context, _ string, refs []channel.Ref) (
 	return last, nil
 }
 
-// storedBodies — тела сообщений истории в порядке записи.
 func (s *historyStore) storedBodies() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -196,7 +176,6 @@ func (s *historyStore) storedBodies() []string {
 	return out
 }
 
-// addressed — адресовано ли сообщение хотя бы одному каналу подписки.
 func addressed(rcpt, refs []channel.Ref) bool {
 	for _, r := range rcpt {
 		for _, s := range refs {
@@ -208,7 +187,6 @@ func addressed(rcpt, refs []channel.Ref) bool {
 	return false
 }
 
-// deliveryRig — ядро на historyStore и приватный канал подписчика.
 type deliveryRig struct {
 	core  *Core
 	store *historyStore
@@ -221,22 +199,17 @@ func newDeliveryRig(t *testing.T) *deliveryRig {
 	return &deliveryRig{core: newCore(t, Options{Store: st}), store: st, refs: deliveryRefs(t)}
 }
 
-// deliveryRefs — подписка на приватный канал, в который публикует rig.
 func deliveryRefs(t *testing.T) []channel.Ref {
 	t.Helper()
 	return []channel.Ref{ref(t, chanPrivate)}
 }
 
-// publish — публикация так, как её делает PHP-модуль на доверенном маршруте:
-// одно сообщение приватному каналу, expiry > 0 — то есть с записью в историю.
 func (r *deliveryRig) publish(t *testing.T, body string) {
 	t.Helper()
 	require.NoErrorf(t, r.send(r.request(t, body)), "публикация %s обязана приниматься", body)
 }
 
-// request — запрос публикации одного сообщения с записью в историю. Собирается
-// в горутине теста: require из чужой горутины не останавливает тест
-// (FailNow обязан звать тот, кто его запустил).
+// request собирается в горутине теста: хелперы используют require.
 func (r *deliveryRig) request(t *testing.T, body string) PublishRequest {
 	t.Helper()
 	return PublishRequest{Tenant: testTenant(t), Trust: Trusted,
@@ -248,9 +221,7 @@ func (r *deliveryRig) send(req PublishRequest) error {
 	return err
 }
 
-// publishAsync — публикация в своей горутине: издатель может стоять на
-// задвижке хранилища, и тест не должен стоять вместе с ним. Исход приходит
-// каналом и проверяется в горутине теста.
+// publishAsync позволяет управлять задвижкой, пока издатель ждёт фиксацию.
 func (r *deliveryRig) publishAsync(t *testing.T, body string) <-chan error {
 	t.Helper()
 	req := r.request(t, body)
@@ -259,7 +230,6 @@ func (r *deliveryRig) publishAsync(t *testing.T, body string) <-chan error {
 	return done
 }
 
-// waitStored дожидается, пока в истории окажутся все названные тела.
 func (r *deliveryRig) waitStored(t *testing.T, bodies ...string) {
 	t.Helper()
 	require.Eventuallyf(t, func() bool {
@@ -273,8 +243,6 @@ func (r *deliveryRig) waitStored(t *testing.T, bodies ...string) {
 	}, 2*time.Second, time.Millisecond, "история обязана получить %v", bodies)
 }
 
-// subscribe — подписка с курсором (nil — без курсора); накопленное докачкой
-// сразу идёт в got.
 func (r *deliveryRig) subscribe(t *testing.T, cursor *protocol.MessageID, got map[string]bool) *Subscription {
 	t.Helper()
 	sub, err := r.core.Subscribe(
@@ -288,10 +256,6 @@ func (r *deliveryRig) subscribe(t *testing.T, cursor *protocol.MessageID, got ma
 	return sub
 }
 
-// await дожидается подписки, начатой subscribeAsync, и складывает её
-// докачку в got. Подписка с курсором ждёт партию, которую конвейер
-// исполняет сейчас (ADR-0040), поэтому тест, держащий партию на задвижке,
-// подписывается в своей горутине.
 func (r *deliveryRig) await(t *testing.T, pending <-chan subscribed, got map[string]bool) *Subscription {
 	t.Helper()
 	res := <-pending
@@ -303,10 +267,8 @@ func (r *deliveryRig) await(t *testing.T, pending <-chan subscribed, got map[str
 	return sub
 }
 
-// giveRegistration даёт подписке, начатой subscribeAsync, встать в реестр:
-// подписка, не ждущая партии, встаёт сразу, а ждущая — не встанет, пока
-// партию держат, и тогда ожидание кончается по сроку. Больше в реестре этого
-// стенда никого нет.
+// giveRegistration ждёт регистрации до срока: подписка может ждать партию,
+// которую тест удерживает на задвижке.
 func (r *deliveryRig) giveRegistration() {
 	for deadline := time.Now().Add(200 * time.Millisecond); time.Now().Before(deadline); {
 		if r.core.Hub().Channels() > 0 {
@@ -316,8 +278,6 @@ func (r *deliveryRig) giveRegistration() {
 	}
 }
 
-// nextLive забирает очередное живое сообщение соединения или nil по истечении
-// limit.
 func nextLive(sub *Subscription, limit time.Duration) *pb.OutgoingMessage {
 	if got := awaitOut(sub.Conn, limit); got != nil {
 		return got.Message
@@ -325,8 +285,6 @@ func nextLive(sub *Subscription, limit time.Duration) *pb.OutgoingMessage {
 	return nil
 }
 
-// awaitOut ждёт очередное сообщение в очереди соединения не дольше limit;
-// nil — не пришло.
 func awaitOut(conn *hub.Conn, limit time.Duration) *protocol.Outgoing {
 	deadline := time.After(limit)
 	for {
@@ -348,10 +306,6 @@ func midOf(t *testing.T, m *pb.OutgoingMessage) protocol.MessageID {
 	return id
 }
 
-// Клиент переподключается с курсором, пока запись B ещё не легла в историю, и
-// получает B: подписка ждёт партию B (settle, ADR-0040) и читает историю с
-// записанным B, поэтому B доходит до клиента раньше, чем живое C уводит курсор
-// за него.
 func TestCursorSubscriberGetsMessageWhoseWriteIsPending(t *testing.T) {
 	r := newDeliveryRig(t)
 	got := map[string]bool{}
@@ -387,11 +341,6 @@ func TestCursorSubscriberGetsMessageWhoseWriteIsPending(t *testing.T) {
 	require.Truef(t, got[`"B"`], "B (expiry > 0, лежит в истории) обязан дойти до клиента с курсором; получено: %v", got)
 }
 
-// Сообщение с меньшим mid не приходит после сообщения с большим: A получает
-// mid₁ раньше, чем B получает mid₂, и рассылается раньше (I1). Long-polling
-// отвечает первым пришедшим сообщением и переподключается с его mid; если бы
-// первым пришёл B, A разошёлся бы в реестр, где клиента уже нет, а докачка с
-// курсором mid₂ не вернула бы mid₁ никогда.
 func TestMessageWithSmallerMidIsNotDeliveredAfterLargerOne(t *testing.T) {
 	r := newDeliveryRig(t)
 	got := map[string]bool{}
@@ -408,9 +357,7 @@ func TestMessageWithSmallerMidIsNotDeliveredAfterLargerOne(t *testing.T) {
 	<-held
 	doneB := r.publishAsync(t, `"B"`)
 
-	// Первым приходит то, что разослано первым. Пока A стоит на задвижке,
-	// упорядоченная доставка не разошлёт и B — тогда A отпускается, и
-	// первым приходит он; без упорядочивания первым приходит B.
+	// До освобождения A проверяем, не обогнала ли его рассылка B.
 	first := nextLive(sub, 300*time.Millisecond)
 	if first == nil {
 		release()
@@ -432,15 +379,8 @@ func TestMessageWithSmallerMidIsNotDeliveredAfterLargerOne(t *testing.T) {
 		"и A, и B лежат в истории и обязаны дойти до клиента; получено: %v", got)
 }
 
-// Партия видна в истории целиком, а расходится по сообщению: между
-// фиксацией и рассылкой её сообщения видны чтению истории (ADR-0040).
-// Клиент, получивший курсор последнего mid партии в этом окне,
-// переподключается с ним и не получает живьём начало той же партии: mid
-// меньше курсора, для клиента это повтор (см. settle). Курсор здесь
-// читается прямо из хранилища, без ожидания партии: клиент приносит его с
-// другого инстанса кластера, а докачка и Last-Message-Id ответа по таймауту
-// этого процесса такого курсора не отдадут. Курсор в множестве Seen покрывает
-// одно сообщение, у партии их несколько.
+// Курсор читается прямо из хранилища: клиент может получить его от другого
+// инстанса, пока партия ещё не разослана здесь.
 func TestReconnectAfterReadingPartitionFromHistoryGetsNoEarlierLive(t *testing.T) {
 	r := newDeliveryRig(t)
 

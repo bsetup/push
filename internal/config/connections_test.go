@@ -12,13 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Пределы одновременных соединений подписки — limits.max_connections и
-// limits.max_connections_per_addr (ADR-0056): ноль — без предела и умолчание,
-// значение одно на процесс.
-
-// Без ключей в файле предела нет ни на процесс, ни на адрес: у оригинала его
-// не было, и включение защиты при миграции меняло бы принимаемый трафик без
-// решения эксплуатанта. Тот же довод у ограничителя частоты (ADR-0018).
 func TestConnectionLimitsAreOffByDefault(t *testing.T) {
 	cfg, _, err := Parse([]byte(minimalSrc), noEnv)
 	require.NoErrorf(t, err, "минимальный конфиг обязан разбираться: %v", err)
@@ -27,8 +20,6 @@ func TestConnectionLimitsAreOffByDefault(t *testing.T) {
 	assert.Zerof(t, cfg.Limits.MaxConnectionsPerAddr, "limits.max_connections_per_addr по умолчанию — 0, без предела")
 }
 
-// Ключи задаются файлом и перекрываются окружением, как любой ключ [limits]
-// (site/content/docs/configuration/params.md, раздел «Переменные окружения»).
 func TestConnectionLimitsComeFromFileAndEnv(t *testing.T) {
 	src := minimalSrc + "[limits]\nmax_connections = 5000\nmax_connections_per_addr = 50\n"
 
@@ -46,8 +37,6 @@ func TestConnectionLimitsComeFromFileAndEnv(t *testing.T) {
 	assert.Equalf(t, 70, cfg.Limits.MaxConnectionsPerAddr, "BSPUSH_LIMITS_MAX_CONNECTIONS_PER_ADDR перекрывает файл")
 }
 
-// Отрицательный предел отвергается как опечатка: «без предела» записывается
-// нулём. Отказ при старте называет ключ и значение.
 func TestNegativeConnectionLimitsAreRejected(t *testing.T) {
 	cases := map[string]struct{ src, want string }{
 		"max_connections < 0":          {"[limits]\nmax_connections = -1\n", "limits.max_connections = -1"},
@@ -67,9 +56,6 @@ func TestNegativeConnectionLimitsAreRejected(t *testing.T) {
 	assert.Containsf(t, err.Error(), "limits.max_connections = -5", "отказ обязан называть ключ и значение: %v", err)
 }
 
-// Места считаются на процесс и на адрес клиента. Поарендное значение
-// принималось бы и не действовало, поэтому оно отвергается из файла и из
-// окружения, как поарендные сроки.
 func TestTenantConnectionLimitsAreRejected(t *testing.T) {
 	for _, key := range []string{"max_connections", "max_connections_per_addr"} {
 		t.Run("файл "+key, func(t *testing.T) {
@@ -95,9 +81,6 @@ func TestTenantConnectionLimitsAreRejected(t *testing.T) {
 	assert.Equalf(t, 100, cfg.TenantList[0].Limits.MaxConnections, "общий предел наследуется как есть")
 }
 
-// Предел адреса, не меньший предела процесса, не действует: один адрес не
-// займёт больше мест, чем есть у процесса. Конфигурация рабочая, но почти
-// наверняка не та, что задумана, поэтому это предупреждение, а не отказ.
 func TestConnectionLimitPerAddrNotBelowProcessIsWarned(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -120,20 +103,14 @@ func TestConnectionLimitPerAddrNotBelowProcessIsWarned(t *testing.T) {
 	}
 }
 
-// addrLimitBehindProxy — признак предупреждения о пределе адреса без
-// доверенных прокси.
 const addrLimitBehindProxy = "при пустом security.trusted_proxies"
 
-// Предел адреса при пустом security.trusted_proxies даёт предупреждение: за
-// обратным прокси у всех клиентов один адрес, адрес прокси, и предел адреса
-// становится пределом всего портала (ADR-0056, «Последствия»). Отказа нет: на
-// прямом слушателе без прокси доверенные сети не нужны.
 func TestConnectionLimitPerAddrWithoutTrustedProxiesIsWarned(t *testing.T) {
 	cases := []struct {
 		name    string
 		proxies string
 		perAddr int
-		want    string // подстрока предупреждения; пусто — предупреждения нет
+		want    string
 	}{
 		{"предел адреса без доверенных прокси", "[]", 50, "limits.max_connections_per_addr = 50 " + addrLimitBehindProxy},
 		{"предел адреса за доверенным прокси", `["127.0.0.1/32"]`, 50, ""},
@@ -157,17 +134,10 @@ func TestConnectionLimitPerAddrWithoutTrustedProxiesIsWarned(t *testing.T) {
 	}
 }
 
-// Поставляемые пресеты предел адреса не включают (ADR-0056) и о нём не
-// предупреждают. Включивший его переменной окружения получает предупреждение
-// там, где доверенных прокси нет (standalone, single, dev), и не получает за
-// сетью прокси (cluster) и за доверенным nginx (conffile пакета с фрагментом
-// bitrix-env).
 func TestShippedPresetsWarnAboutAddrLimitOnlyWithoutTrustedProxies(t *testing.T) {
-	// Ожидание записано по имени пресета, а не выведено из его trusted_proxies:
-	// иначе тест повторял бы проверку валидатора и не держал обещание выше.
-	// Новый пресет без строки здесь — провал: его ожидание решается явно.
+	// Ожидания заданы по пресетам, а не вычислены валидатором.
 	warnsWithAddrLimit := map[string]bool{
-		"cluster.toml":    false, // доверенная сеть прокси 10.0.0.0/8
+		"cluster.toml":    false,
 		"dev.toml":        true,
 		"single.toml":     true,
 		"standalone.toml": true,
@@ -202,8 +172,6 @@ func TestShippedPresetsWarnAboutAddrLimitOnlyWithoutTrustedProxies(t *testing.T)
 		})
 	}
 
-	// Фрагмент bitrix-env — не пресет: его собирает LoadFS поверх conffile
-	// пакета, и доверенный nginx на 127.0.0.1 приходит из них же.
 	t.Run("conffile пакета с фрагментом bitrix-env", func(t *testing.T) {
 		conffile, err := os.ReadFile(filepath.Join("..", "..", "build", "package", "config", "config.toml"))
 		require.NoErrorf(t, err, "conffile пакета обязан читаться")

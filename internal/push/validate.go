@@ -11,31 +11,22 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Plan — проверенный батч, готовый к исполнению. Двухфазная форма нужна ради
-// порядка операций: транспорт обязан отдать ACK приёма после проверки батча и
-// до публикации (ADR-0004, site/content/docs/compatibility/routes.md §1.4). Можно ли отвечать ACK,
-// решает состав команд, и это правило ядра, а не транспорта (NFR-12).
+// Plan разделяет проверку и исполнение, чтобы транспорт ответил ACK
+// между ними (ADR-0004).
 type Plan struct {
 	core *Core
 	req  PublishRequest
 	cmds []command
 
-	// notJSON — сколько сообщений батча несут тело не одним JSON-значением;
-	// бывают только у доверенного источника (ADR-0057).
 	notJSON int
 }
 
-// Prepare проверяет батч целиком и ни одного драйвера не касается: модель
-// доверия (FR-08–FR-12), лимиты (FR-34, ADR-0032) и тела недоверенной
-// публикации (ADR-0057). Отказ здесь случается до первой записи — и до того,
-// как транспорт ответил приёмом.
 func (c *Core) Prepare(req PublishRequest) (*Plan, error) {
 	if req.Tenant == nil {
 		return nil, errors.New("арендатор запроса не определён")
 	}
-	// Публичный канал соединения проверяется раньше пустоты батча: оригинал
-	// отвечает 4012 ещё до разбора тела (site/content/docs/compatibility/errors.md §5.2), и на
-	// /rest/ с неразбираемым телом порядок тот же.
+	// Оригинал отвечает 4012 до проверки тела
+	// (site/content/docs/compatibility/errors.md §5.2).
 	if req.Trust == Untrusted && req.Sender.IsZero() {
 		return nil, fmt.Errorf("%w: недоверенное соединение обязано иметь публичный канал", ErrPublicChannelRequired)
 	}
@@ -54,11 +45,6 @@ func (c *Core) Prepare(req PublishRequest) (*Plan, error) {
 	return &Plan{core: c, req: req, cmds: cmds, notJSON: notJSON}, nil
 }
 
-// HasAnswer сообщает, есть ли по батчу чем ответить. Свойство состава команд, а
-// не результата исполнения: ответ имеет channelStats, публикация не имеет —
-// издатель узнаёт об успехе только по коду HTTP (ADR-0004). Других команд с
-// ответом проверенный батч не несёт: serverStats отвергается при проверке
-// (ADR-0064).
 func (p *Plan) HasAnswer() bool {
 	for _, cmd := range p.cmds {
 		if cmd.request.GetChannelStats() != nil {
@@ -68,45 +54,27 @@ func (p *Plan) HasAnswer() bool {
 	return false
 }
 
-// Run исполняет проверенный батч и ждёт исполнения его публикаций. Отказать
-// здесь может только конвейер арендатора (ErrNotExecuted): остальное
-// проверено в Prepare. Отмена ctx прерывает ожидание, но не исполнение (см.
-// Core.execute, ADR-0039).
 func (p *Plan) Run(ctx context.Context) (*pb.ResponseBatch, error) {
 	return p.core.execute(ctx, p.req, p.cmds)
 }
 
-// command — разобранный элемент батча. Разбор идёт до исполнения целиком:
-// число сообщений и сумма каналов считаются по батчу, и отказ обязан
-// случиться до записи первого сообщения (ADR-0032). Заодно это избавляет от
-// второй проверки подписей — HMAC на каждого получателя считается ровно один
-// раз.
 type command struct {
 	request  *pb.Request
 	messages []outgoing
 	channels []channel.Ref
 }
 
-// outgoing — сообщение вместе с разобранными получателями.
 type outgoing struct {
 	src  *pb.IncomingMessage
 	rcpt []channel.Ref
 }
 
-// channelSource — то общее, что есть у Receiver и ChannelId: оба несут id,
-// признак приватности и подпись, и проверяются одинаково — у оригинала это
-// один и тот же validateChannels и для публикации, и для channelStats.
 type channelSource interface {
 	GetId() []byte
 	GetIsPrivate() bool
 	GetSignature() []byte
 }
 
-// plan разбирает и проверяет батч целиком: модель доверия (FR-08–FR-11) и
-// лимиты (FR-34, ADR-0032). Пределов три: сообщений — суммой по батчу, каналов
-// — на каждый список (получатели одного IncomingMessage, каналы одного
-// channelStats), как у оригинала, и суммы каналов по батчу — произведением
-// первых двух.
 func (c *Core) plan(req PublishRequest) ([]command, error) {
 	limits := c.limitsOf(req.Tenant)
 	var (
@@ -122,11 +90,8 @@ func (c *Core) plan(req PublishRequest) ([]command, error) {
 
 		switch body := r.GetCommand().(type) {
 		case *pb.Request_IncomingMessages:
-			// Число сообщений — раньше их получателей: validateMessages
-			// оригинала сравнивает messages.length с пределом до цикла
-			// validateChannels (application.js:399-414). Сумма по батчу
-			// (ADR-0032) растёт запросом целиком, поэтому первый Request
-			// решает так же, как у оригинала.
+			// Оригинал проверяет число сообщений до каналов
+			// (application.js:399-414).
 			msgs := body.IncomingMessages.GetMessages()
 			messages += len(msgs)
 			if messages > limits.MaxMessagesPerRequest {
@@ -150,22 +115,14 @@ func (c *Core) plan(req PublishRequest) ([]command, error) {
 			cmd.channels = refs
 
 		case *pb.Request_ServerStats:
-			// serverStats недоступен никому, как и registration: отвечать
-			// команде нечем (ADR-0064), а поле в схеме сохранено ради
-			// побайтового соответствия .proto (site/content/docs/compatibility/formats.md §7.3).
 			return nil, fmt.Errorf("%w: команда serverStats не реализована", ErrCommandNotAllowed)
 
 		case *pb.Request_Registration:
-			// registration недоступен никому, а не только недоверенному:
-			// обработчика этой команды у нас нет, а поле в схеме сохранено по
-			// той же причине, что у serverStats.
 			return nil, fmt.Errorf("%w: команда registration не реализована", ErrCommandNotAllowed)
 
 		default:
-			// Пустой oneof: protobufjs отдаёт команду undefined, и оригинал
-			// отвечает на неё тем же 4013, что на неразобранное тело
-			// (application.js:318-327), а не 4015: тот у него только у
-			// команды-строки без обработчика.
+			// Пустой oneof даёт 4013, как undefined у оригинала
+			// (application.js:318-327).
 			return nil, fmt.Errorf("%w: oneof command не заполнен", ErrWrongRequestData)
 		}
 
@@ -177,11 +134,7 @@ func (c *Core) plan(req PublishRequest) ([]command, error) {
 	return cmds, nil
 }
 
-// batchChannelLimit — предел суммы каналов по батчу: сообщений в нём не больше
-// max_messages_per_request, у каждого не больше max_channels_per_request
-// получателей, и тот же потолок распространяется на каналы channelStats,
-// которые сообщениями не считаются (ADR-0032). Произведение, не умещающееся в
-// int, означает «без предела» — переполнение превратило бы его в отказ всему.
+// Переполнение произведения означает отсутствие предела (ADR-0032).
 func batchChannelLimit(l config.Limits) int {
 	m, ch := l.MaxMessagesPerRequest, l.MaxChannelsPerRequest
 	if m > 0 && ch > math.MaxInt/m {
@@ -190,24 +143,9 @@ func batchChannelLimit(l config.Limits) int {
 	return m * ch
 }
 
-// validateChannels проверяет список каналов по модели доверия и переводит его
-// в адреса. Проверки идут в том же порядке, что у оригинала: пустой список,
-// длина списка против max_channels_per_request, затем каждый канал по
-// отдельности — у доверенного длина идентификатора (4019), у недоверенного
-// приватность (4020) и подпись (4021) (application.js:429-470).
-//
-// Отказ называет канал номером в списке, а не идентификатором: знание
-// приватного id равно праву читать канал (NFR-22), а текст отказа уходит в
-// журнал (debug общей точки отображения). Публичный id не секрет, но канал,
-// который клиент назвал публичным, на деле может быть чужим приватным, и
-// номер нужен обоим отказам одинаково.
-//
-// Длина идентификатора у недоверенного проверяется последней, а у оригинала
-// её проверки нет (application.js:441-466): канал с сошедшейся подписью и
-// идентификатором не в 16 байт он принял бы, а у нас канал — 16 байт, и
-// такой нечем представить. Подписать такой идентификатор может только
-// портал, настоящих он не выдаёт; всё прочее отвечает тем же кодом, что у
-// оригинала.
+// Ошибка называет номер канала, не id: даже публичный id может быть
+// чужим приватным (NFR-22). Длину недоверенного id проверяем дополнительно:
+// оригинал её не проверяет (application.js:441-466).
 func validateChannels[T channelSource](req PublishRequest, list []T, limit int) ([]channel.Ref, error) {
 	if len(list) == 0 {
 		return nil, fmt.Errorf("%w: список каналов пуст", ErrNoChannels)
@@ -235,10 +173,6 @@ func validateChannels[T channelSource](req PublishRequest, list []T, limit int) 
 	return refs, nil
 }
 
-// refOf — адрес канала так, как его понимают Store, Presence и hub: приватный
-// получатель адресуется приватной частью Ref, публичный — публичной. Одна
-// часть, а не две: Receiver.isPrivate оригинала — это выбор пространства, а не
-// пара идентификаторов.
 func refOf(id channel.ID, private bool) channel.Ref {
 	if private {
 		return channel.Ref{Private: id}

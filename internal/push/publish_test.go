@@ -16,8 +16,6 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Публикация доходит до локальных подписчиков через реестр соединений и несёт
-// идентификатор, выданный хранилищем: клиент получит его как курсор докачки.
 func TestPublishDeliversToLocalSubscribers(t *testing.T) {
 	h := hub.New(hub.Options{})
 	core := newCore(t, Options{Hub: h})
@@ -35,9 +33,6 @@ func TestPublishDeliversToLocalSubscribers(t *testing.T) {
 		"created обязан совпадать со временем создания, зашитым в mid (%s)", id)
 }
 
-// Конверт на шину несёт uid издателя, арендатора и получателей: приёмник
-// резолвит их по своей карте трансляции и отбрасывает собственные публикации
-// (FR-37, FR-38).
 func TestPublishSendsEnvelopeToBus(t *testing.T) {
 	bus := newFakeBus()
 	core := newCore(t, Options{Bus: bus})
@@ -45,8 +40,6 @@ func TestPublishSendsEnvelopeToBus(t *testing.T) {
 	_, err := core.Publish(t.Context(), request(t, Trusted,
 		batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))))
 	require.NoErrorf(t, err, "публикация обязана пройти")
-	// Конверт уходит своей горутиной отправителя (ADR-0039); Drain дожидается
-	// его, как и остановка процесса.
 	require.NoErrorf(t, core.Drain(t.Context()), "очередь шины обязана опустеть")
 
 	sent := bus.envelopes()
@@ -56,11 +49,6 @@ func TestPublishSendsEnvelopeToBus(t *testing.T) {
 	assert.Equalf(t, []channel.Ref{ref(t, chanPrivate)}, sent[0].Rcpt, "конверт обязан нести получателей как есть")
 }
 
-// Сообщение расходится подписчикам только после того, как легло в историю
-// (I1, ADR-0039): клиент, переподключившийся с курсором между рассылкой и
-// записью, иначе не получил бы его ни живьём, ни докачкой. Ответ
-// издателю это не задерживает — его транспорт отдаёт до исполнения
-// (ADR-0004), а возврат Publish означает «исполнено».
 func TestPublishBroadcastsOnlyAfterCommitCompletes(t *testing.T) {
 	store := newFakeStore()
 	store.gate = make(chan struct{})
@@ -91,9 +79,6 @@ func TestPublishBroadcastsOnlyAfterCommitCompletes(t *testing.T) {
 	assert.Equalf(t, "тело", receive(t, conn).GetBody(), "после записи сообщение уходит подписчику")
 }
 
-// expiry ограничивается сверху message_ttl (FR-29) и в том, что уходит живым
-// подписчикам, и в том, что ложится в хранилище: выдача совпадает с тем, что
-// хранилище удержит.
 func TestPublishClampsExpiryToMessageTTL(t *testing.T) {
 	store := newFakeStore()
 	h := hub.New(hub.Options{})
@@ -110,8 +95,6 @@ func TestPublishClampsExpiryToMessageTTL(t *testing.T) {
 	assert.Equalf(t, day, store.appends()[0].msg.GetExpiry(), "в хранилище ложится тот же ограниченный expiry")
 }
 
-// Эфемерное сообщение доставляется живым подписчикам и получает mid, но в
-// хранилище не попадает (FR-28).
 func TestPublishSkipsStorageForEphemeralMessage(t *testing.T) {
 	store := newFakeStore()
 	h := hub.New(hub.Options{})
@@ -123,8 +106,7 @@ func TestPublishSkipsStorageForEphemeralMessage(t *testing.T) {
 		message("обычное", 60, privateReceiver(t, chanPrivate)),
 	))))
 	require.NoErrorf(t, err, "публикация обязана пройти")
-	// Возврат Publish означает «группа исполнена»: проверка «эфемерное не
-	// записано» не может пройти оттого, что его запись просто не успела.
+	// Publish возвращается после исполнения группы, а не только её приёма.
 
 	assert.Equalf(t, "эфемерное", receive(t, conn).GetBody(), "эфемерное сообщение доставляется живым подписчикам")
 	assert.Equalf(t, "обычное", receive(t, conn).GetBody(), "порядок доставки сохраняется")
@@ -134,8 +116,6 @@ func TestPublishSkipsStorageForEphemeralMessage(t *testing.T) {
 	assert.Equalf(t, "обычное", written[0].msg.GetBody(), "сообщение с expiry = 0 в хранилище не попадает")
 }
 
-// Отказ выдачи идентификатора — отказ публикации: mid входит во внешний
-// контракт как курсор докачки, и сообщение без него клиенту бесполезно.
 func TestPublishFailsWhenIDCannotBeIssued(t *testing.T) {
 	store := newFakeStore()
 	store.commitErr = errors.New("счётчик арендатора исчерпан")
@@ -149,8 +129,6 @@ func TestPublishFailsWhenIDCannotBeIssued(t *testing.T) {
 	assert.Emptyf(t, store.appends(), "отказавшая партия в историю не ложится")
 }
 
-// channelStats отвечает по каждому каналу в порядке запроса и повторяет его
-// признак приватности (site/content/docs/compatibility/formats.md §7.2).
 func TestChannelStatsAnswersFromPresence(t *testing.T) {
 	presence := newFakePresence()
 	presence.markOnline(t, chanPrivate)
@@ -172,8 +150,6 @@ func TestChannelStatsAnswersFromPresence(t *testing.T) {
 	assert.Truef(t, stats[1].GetIsPrivate(), "признак приватности обязан повторять запрос")
 }
 
-// Недоступный Presence не роняет запрос: channelStats отвечает «никто не
-// онлайн» (site/content/docs/architecture/failures.md §9).
 func TestChannelStatsAnswersOfflineWhenPresenceFails(t *testing.T) {
 	presence := newFakePresence()
 	presence.err = errors.New("реестр присутствия недоступен")
@@ -187,17 +163,12 @@ func TestChannelStatsAnswersOfflineWhenPresenceFails(t *testing.T) {
 	assert.Falsef(t, stats[0].GetIsOnline(), "при недоступном Presence канал отвечает «не в сети»")
 }
 
-// shortPresence — драйвер присутствия, ответивший короче запроса: так ведёт
-// себя сломанный или чужой драйвер.
 type shortPresence struct{ *fakePresence }
 
 func (shortPresence) Online(context.Context, string, []channel.Ref) ([]bool, error) {
 	return []bool{}, nil
 }
 
-// Ответ Presence короче списка каналов не роняет запрос, а читается как
-// «никто не онлайн» — так же, как отказ драйвера. Только этот тест убивает
-// мутанта P08-presence-short-answer-panics.
 func TestShortPresenceAnswerReadsAsOffline(t *testing.T) {
 	core := newCore(t, Options{Presence: shortPresence{newFakePresence()}})
 
@@ -213,7 +184,6 @@ func TestShortPresenceAnswerReadsAsOffline(t *testing.T) {
 	assert.Falsef(t, stats[0].GetIsOnline(), "при коротком ответе Presence канал отвечает «не в сети»")
 }
 
-// receive достаёт очередное сообщение соединения.
 func receive(t *testing.T, conn *hub.Conn) *pb.OutgoingMessage {
 	t.Helper()
 	got := awaitOut(conn, 2*time.Second)

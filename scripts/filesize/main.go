@@ -1,10 +1,3 @@
-// Command filesize проверяет NFR-03: файл уровня пакета держится в пределах
-// limit строк. Проверка входит в make audit, который идёт и перед коммитом, и
-// в CI, поэтому переросший файл валит аудит так же, как упавший тест.
-//
-// Под проверку попадают .go-файлы рабочего кода. Тесты не проверяются:
-// табличный тест растёт строками таблицы, а не сущностями. Сгенерированный код
-// не проверяется: его не правят руками.
 package main
 
 import (
@@ -18,15 +11,8 @@ import (
 	"strings"
 )
 
-// limit — порог NFR-03. Требование говорит «примерно 250 строк»; запас до
-// трёхсот оставлен под комментарии, объясняющие решение (NFR-06).
 const limit = 300
 
-// exceptions — файлы, уже переросшие предел, и причина, по которой каждый
-// пока не разрезан: что мешает резать сейчас и чем снимается запись. Запись
-// без причины — ошибка. Список только убывает: запись о файле, вернувшемся в
-// предел или исчезнувшем, тоже ошибка, поэтому файл уходит отсюда тем же
-// коммитом, что и разрезание.
 var exceptions = map[string]string{}
 
 func main() {
@@ -44,9 +30,6 @@ func main() {
 	}
 }
 
-// check обходит дерево и возвращает нарушения. Сначала, в порядке путей, идут
-// переросшие файлы и записи списка исключений (без причины или о файле,
-// вернувшемся в предел), затем записи о файлах, которых больше нет.
 func check(fsys fs.FS, limit int, exceptions map[string]string) ([]string, error) {
 	var problems []string
 	seen := map[string]bool{}
@@ -106,18 +89,12 @@ func check(fsys fs.FS, limit int, exceptions map[string]string) ([]string, error
 	return problems, nil
 }
 
-// skipDir — каталоги, где рабочего кода проекта нет: служебные скрытые,
-// тестовые данные и артефакты сборки.
 func skipDir(name string) bool {
 	return strings.HasPrefix(name, ".") || name == "testdata" || name == "vendor" || name == "bin" || name == "dist"
 }
 
-// generatedRe — заголовок сгенерированного файла по соглашению Go
-// (go help generate).
 var generatedRe = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$`)
 
-// isGenerated ищет заголовок только до первой строки, не являющейся
-// комментарием: маркер после объявления пакета файл генерированным не делает.
 func isGenerated(data []byte) bool {
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	for sc.Scan() {
@@ -134,8 +111,6 @@ func isGenerated(data []byte) bool {
 	return false
 }
 
-// countLines считает строки так же, как редактор: хвост без перевода строки —
-// тоже строка.
 func countLines(data []byte) int {
 	n := bytes.Count(data, []byte{'\n'})
 	if len(data) > 0 && data[len(data)-1] != '\n' {

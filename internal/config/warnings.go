@@ -5,9 +5,6 @@ import (
 	"net"
 )
 
-// Предупреждения валидатора: сочетания, которые работают, но почти наверняка
-// означают ошибку эксплуатанта.
-
 func (c Config) collectWarnings() []string {
 	var w []string
 	add := func(format string, args ...any) { w = append(w, fmt.Sprintf(format, args...)) }
@@ -26,9 +23,6 @@ func (c Config) collectWarnings() []string {
 	if c.Server.Mode == ModeSingle && c.Presence.Name == DriverMemory {
 		add("режим single с presence.driver = \"memory\": не соответствует смыслу режима, хотя корректно для одного процесса")
 	}
-	// У single шина на Redis — умолчание самого режима: задел на переход к
-	// cluster без правки конфигурации шины, и предупреждать о ней значило бы
-	// спорить с пресетом. У standalone её называют явно.
 	if c.Server.Mode == ModeStandalone && c.Bus.Name == DriverRedis {
 		add("режим standalone с bus.driver = \"redis\": внешняя шина не даёт выигрыша при одном процессе — " +
 			"задел на несколько инстансов даёт режим single")
@@ -40,8 +34,6 @@ func (c Config) collectWarnings() []string {
 		add("limits.max_connections_per_addr = %d не меньше limits.max_connections = %d: предел адреса не действует — "+
 			"один адрес и так не займёт больше мест, чем есть у процесса (ADR-0056)", l.MaxConnectionsPerAddr, l.MaxConnections)
 	}
-	// Отказом это не сделано: на прямом слушателе без прокси доверенные сети
-	// не нужны, и такая конфигурация верна.
 	if n := c.Limits.MaxConnectionsPerAddr; n > 0 && len(c.Security.TrustedProxies) == 0 {
 		add("limits.max_connections_per_addr = %d при пустом security.trusted_proxies: за обратным прокси все клиенты "+
 			"приходят с его адреса, и предел адреса становится пределом всего портала — впишите адрес прокси в "+
@@ -52,8 +44,6 @@ func (c Config) collectWarnings() []string {
 		add("observability.pprof_enabled = true при пустом observability.address: профилировщик не поднимется: " +
 			"служебный слушатель не задан")
 	}
-	// При source = "sql" в TenantList — только арендаторы основного файла:
-	// файлы арендаторов тогда не читаются, о них предупреждает загрузка.
 	if c.Tenants.Source == TenantSourceSQL && len(c.TenantList) > 0 {
 		main := ""
 		if file := c.TenantList[0].Origin(); file != "" {
@@ -76,11 +66,6 @@ func (c Config) collectWarnings() []string {
 	return w
 }
 
-// shortSigningKeys предупреждает о ключах портала короче MinKeyBytes
-// (IsShortSigningKey). Отказом это не сделано: ключ задаёт портал
-// (pull.signature_key), и процесс, не принявший его, не обслуживал бы портал
-// (ADR-0060). Ключ, который не действует ([[tenant]] при source = "sql"), о
-// длине не предупреждает: о нём уже сказано.
 func (c Config) shortSigningKeys(add reporter) {
 	advice := fmt.Sprintf(
 		"подпись коротким ключом подбирается быстрее — задайте на портале случайный ключ не короче %d байт "+
@@ -97,11 +82,6 @@ func (c Config) shortSigningKeys(add reporter) {
 	}
 }
 
-// unreachableTenants предупреждает о достижимости арендаторов файлов по
-// правилам FR-64 (ReachWarnings): арендатор без hosts среди нескольких
-// обычных, не-латинский id без hosts, network рядом с basic. При source =
-// "sql" арендаторы файла не действуют; союз с таблицей при "both" видит
-// только реестр — он предупреждает о том же при загрузке.
 func (c Config) unreachableTenants(add reporter) {
 	if c.Tenants.Source == TenantSourceSQL {
 		return
@@ -112,11 +92,7 @@ func (c Config) unreachableTenants(add reporter) {
 	}
 }
 
-// trustEveryForwardedFor предупреждает о сети /0 в trusted_proxies: заголовку
-// X-Forwarded-For тогда верят от любого пира, и адрес в журнале, ключ
-// ограничителя частоты и предел соединений адреса выбирает сам клиент.
-// Отказом это не сделано: как и широкая сеть пресета cluster, это решение
-// эксплуатанта.
+// Широкая доверенная сеть — решение эксплуатанта, а не ошибка конфигурации.
 func (c Config) trustEveryForwardedFor(add reporter) {
 	for _, s := range c.Security.TrustedProxies {
 		if _, n, err := net.ParseCIDR(s); err == nil {

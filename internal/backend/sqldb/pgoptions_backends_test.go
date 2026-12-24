@@ -11,12 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Параметр, заданный оператором строкой options в адресе или переменной
-// PGOPTIONS, драйвер своим умолчанием не перекрывает (см. pgParamSet):
-// PostgreSQL применяет отдельные параметры стартового пакета после options, и
-// умолчание драйвера молча победило бы волю оператора. Формы — `-c
-// имя=значение`, `-cимя=значение`, `--имя=значение`, дефис в имени равен
-// подчёркиванию, пробел в значении экранируется «\».
 func TestStartupOptionsAreNotOverriddenByDriverDefaults(t *testing.T) {
 	cases := map[string]struct {
 		options, env string

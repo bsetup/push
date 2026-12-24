@@ -9,17 +9,7 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// handleChannelStats — присутствие каналов: GET /pub/ (FR-52,
-// site/content/docs/compatibility/routes.md §1.4). Маршрут доверенный, поэтому подпись приватного
-// канала на нём не проверяется (§3.5).
-//
-// Запрос собирается той же командой channelStats, что приходит протобуфом:
-// у оригинала оба пути сходятся в Application.getChannelStats
-// (routing.js:132-159), и здесь сходятся тоже — иначе проверки каналов и лимит
-// max_channels_per_request пришлось бы описывать во второй раз (NFR-12).
 func (s *Server) handleChannelStats(w http.ResponseWriter, rq *request) error {
-	// Чтение присутствия отменяет уход клиента, но не остановка процесса:
-	// иначе запрос, застигнутый ею, получил бы «все не в сети» (workContext).
 	ctx, cancel := workContext(rq.http)
 	defer cancel()
 	batch, err := s.core.Publish(ctx, push.PublishRequest{
@@ -35,21 +25,11 @@ func (s *Server) handleChannelStats(w http.ResponseWriter, rq *request) error {
 		return err
 	}
 	if len(batch.GetResponses()) != 1 {
-		// Недостижимо: у команды channelStats ответ есть всегда. Молчаливого
-		// пустого тела на этом маршруте всё же быть не должно (NFR-13).
 		return errors.New("ответ команды channelStats не собран")
 	}
 	return writeResponse(w, rq, batch.GetResponses()[0])
 }
 
-// statsChannels — каналы запроса. Спрашивается только приватная часть: пара
-// private:public даёт один ChannelId с isPrivate = true, а не два
-// (routing.js:149-155).
-//
-// Список, не прошедший грамматику или подпись пары, схлопывается в пустой, а не
-// в отказ разбора: у оригинала parseChannels возвращает [] на любой беде
-// (connection.js:82-115), и отвечает поэтому 4017 «каналов нет», а не 4010.
-// Молчать о самой беде всё же нельзя (NFR-13).
 func statsChannels(rq *request) []*pb.ChannelId {
 	refs, err := rq.tenant.Verifier().ParseChannelID(rq.query.Get(paramChannelID), false)
 	if err != nil {

@@ -1,23 +1,6 @@
 //go:build harness
 
-// Command lp — стресс доставки на живом процессе: клиенты long-polling по
-// правилу pull.js (курсор — mid последнего события ответа, на 304 —
-// Last-Message-Id) и подписчики WebSocket на одном канале против нескольких
-// параллельных издателей POST /pub/, как воркеры PHP. Итог по каждому
-// клиенту — сколько опубликованных с expiry > 0 сообщений до него не дошло и
-// сколько раз он получил mid меньше уже полученного (инверсия). Ненулевой
-// итог — код выхода 1.
-//
-// Рабочий прогон — N клиентов long-polling, M подписчиков WebSocket, восемь
-// издателей и не меньше тысячи сообщений. С -channels 2 клиенты подписаны на
-// два канала сразу, а издатели публикуют в них по очереди: у SQL-драйверов и
-// Redis выборка по ключам идёт без общей транзакции, и докачка обязана это
-// пережить (ADR-0039); с -wsreconnect подписчики WebSocket переподключаются с
-// курсором по правилу pull.js. Собирается с тегом harness (make build/harness),
-// запускается против процесса, поднятого make run:
-//
-//	go run -tags harness ./test/stress/lp -base http://127.0.0.1:8080 \
-//	    -clients 4 -ws 4 -pubs 8 -per 125 -rounds 1 -channels 2 -wsreconnect 400ms -jitter 50
+// Command lp проверяет докачку при раздельном чтении ключей (ADR-0039).
 package main
 
 import (
@@ -48,8 +31,6 @@ type config struct {
 	every    time.Duration
 }
 
-// tally — итог одного клиента: сколько опубликованного не дошло и сколько
-// раз mid пошёл назад.
 type tally struct {
 	lost       int
 	inversions int
@@ -101,9 +82,6 @@ func main() {
 	}
 }
 
-// round — один канал: подписчики WebSocket встают первыми, опорное сообщение
-// даёт курсор клиентам long-polling, издатели публикуют, клиенты опрашивают
-// до полуторасекундной тишины после конца публикаций.
 func round(c config, r int) (lp, ws tally) {
 	var chans, signed []string
 	for range c.channels {
@@ -148,7 +126,7 @@ func round(c config, r int) (lp, ws tally) {
 		go func() {
 			defer wg.Done()
 			pub := newPublisher(c, chans...)
-			pub.next = p // издатели начинают с разных каналов
+			pub.next = p
 			for i := range c.per {
 				pub.post(fmt.Sprintf(`"p%d-%d"`, p, i))
 				mu.Lock()
@@ -196,8 +174,7 @@ func round(c config, r int) (lp, ws tally) {
 	return lp, ws
 }
 
-// seed — опорное сообщение: клиенты long-polling подписаны без курсора и
-// получают его живьём, его mid и становится их курсором.
+// seed даёт long-polling клиентам начальный курсор.
 func seed(c config, ch string, pollers []*poller) {
 	var wg sync.WaitGroup
 	for _, p := range pollers {
@@ -217,7 +194,6 @@ func seed(c config, ch string, pollers []*poller) {
 	}
 }
 
-// delivered — что увидел клиент: тела по разу и mid в порядке доставки.
 type delivered struct {
 	mu       sync.Mutex
 	bodies   map[string]bool

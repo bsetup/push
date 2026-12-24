@@ -17,7 +17,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// gcClock — часы теста, переводимые вручную.
 type gcClock struct {
 	mu sync.Mutex
 	at time.Time
@@ -42,9 +41,6 @@ func gcDraft(t *testing.T, i int, expiry uint32) push.Draft {
 	return push.Draft{Message: &pb.OutgoingMessage{Body: `{"n":1}`, Expiry: expiry}, Rcpt: []channel.Ref{{Private: id}}}
 }
 
-// Сборщик мусора удаляет порциями и между порциями освобождает очередь записи:
-// публикация, пришедшая посреди большой уборки, ждёт одну порцию, а не весь
-// проход (см. Store.CollectGarbage).
 func TestCollectGarbageFreesWriteQueueBetweenPortions(t *testing.T) {
 	t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	clock := &gcClock{at: t0}
@@ -68,8 +64,6 @@ func TestCollectGarbageFreesWriteQueueBetweenPortions(t *testing.T) {
 		if pauses != 1 {
 			return
 		}
-		// Посреди уборки: очередь записи свободна, публикация проходит в
-		// срок операции, а протухшее ещё не убрано целиком.
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		_, commitErr := st.Commit(ctx, "portal", []push.Draft{gcDraft(t, 0, 3600)})
@@ -86,11 +80,6 @@ func TestCollectGarbageFreesWriteQueueBetweenPortions(t *testing.T) {
 	assert.GreaterOrEqualf(t, pauses, expired/100, "уборка шла порциями по %d: пауз %d", 100, pauses)
 }
 
-// Канал, в который написали между выборкой каналов без активности и их
-// удалением, сохраняет индекс целиком: удаление перепроверяет последний mid
-// канала под очередью записи (см. Store.dropIdleChannels). Без перепроверки
-// свежая ссылка ушла бы вместе со старыми, и докачка потеряла бы только что
-// записанное сообщение.
 func TestCollectGarbageKeepsChannelRevivedBetweenSelectionAndDrop(t *testing.T) {
 	t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	clock := &gcClock{at: t0}
@@ -121,13 +110,6 @@ func TestCollectGarbageKeepsChannelRevivedBetweenSelectionAndDrop(t *testing.T) 
 	assert.Lenf(t, got, 2, "оживший канал сохраняет индекс целиком: и старую ссылку, и только что записанную")
 }
 
-// Ссылки индекса проходятся порциями и тогда, когда протухшего среди них нет:
-// порция под очередью записи смотрит не больше gcPortion строк индекса, и
-// хвост прохода не держит очередь на просмотре всей таблицы (см.
-// Store.dropStaleRefs). Последняя, неполная порция, искавшая протухшее по всей
-// таблице одним выражением под очередью, задерживала бы публикации тем дольше,
-// чем больше таблица, а отказ этой порции по сроку операции оставлял бы
-// неубранными индексы каналов без активности.
 func TestCollectGarbageScansIndexInPortions(t *testing.T) {
 	t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	clock := &gcClock{at: t0}
@@ -158,10 +140,7 @@ func TestCollectGarbageScansIndexInPortions(t *testing.T) {
 	assert.Lenf(t, got, live/20, "ссылки канала на месте: сборщик ничего живого не тронул")
 }
 
-// Ссылки старше message_ttl уходят все: окна прохода (см. Store.dropStaleRefs)
-// смыкаются без зазоров. Тела за этими ссылками уже удалены, а Since пропускает
-// ссылку без тела, поэтому пропущенное окно докачке не видно, а видно только
-// по растущей таблице. Тест считает строки в ней.
+// Since пропускает ссылки без тела, поэтому считаем строки индекса.
 func TestCollectGarbageRemovesEveryStaleRef(t *testing.T) {
 	t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	clock := &gcClock{at: t0}
@@ -170,8 +149,7 @@ func TestCollectGarbageRemovesEveryStaleRef(t *testing.T) {
 	require.NoErrorf(t, err, "хранилище sqlite обязано открываться")
 	t.Cleanup(func() { _ = st.Close() })
 
-	// 99 ссылок — rowid с 1 по 99, порция 7: последнее окно начинается на
-	// последней строке и состоит из неё одной.
+	// При порции 7 последнее окно содержит только 99-ю ссылку.
 	const stale = 99
 	drafts := make([]push.Draft, 0, stale)
 	for i := range stale {

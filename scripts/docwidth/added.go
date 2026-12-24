@@ -6,18 +6,12 @@ import (
 	"strings"
 )
 
-// change — Markdown-файл, изменённый от базы: буква статуса git (A, M, R, C),
-// путь в рабочем дереве и, у переименования и копии, прежний путь.
 type change struct {
 	status    byte
 	old, path string
 }
 
-// addedLines — новые строки Markdown от base до рабочего дерева. Имена
-// файлов берутся из вывода -z (пробелы, кавычки и иные знаки в имени не
-// портят разбор), а из самих диффов читаются только заголовки фрагментов —
-// префиксы путей и прочие настройки diff пользователя на разбор не влияют.
-// Новый, скопированный и неотслеживаемый файл новы целиком.
+// Новый, скопированный и неотслеживаемый файл проверяется целиком.
 func addedLines(ctx context.Context, base string) (map[string]lineSet, error) {
 	status, err := git(ctx, "diff", "--name-status", "-z", "-M", "--diff-filter=AMRC", base, "--", "*.md")
 	if err != nil {
@@ -57,8 +51,6 @@ func addedLines(ctx context.Context, base string) (map[string]lineSet, error) {
 	return added, nil
 }
 
-// parseNameStatus разбирает git diff --name-status -z: статус и путь, у
-// переименования и копии — два пути, прежний и новый; поля разделены NUL.
 func parseNameStatus(out string) ([]change, error) {
 	fields := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
 	var changes []change

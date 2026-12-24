@@ -14,16 +14,11 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Адреса источников запроса: ограничитель считает частоту по паре
-// (арендатор, адрес), и тестам важна только их различимость.
 const (
 	clientA = "10.0.0.1"
 	clientB = "10.0.0.2"
 )
 
-// rateClock — управляемые часы ограничителя. Проверять восполнение корзины
-// ожиданием реальной секунды означало бы платить секундой за каждое
-// утверждение.
 type rateClock struct {
 	mu sync.Mutex
 	at time.Time
@@ -43,7 +38,6 @@ func (c *rateClock) Advance(d time.Duration) {
 	c.at = c.at.Add(d)
 }
 
-// rateLimits — лимиты с включённым ограничителем и заданными порогами.
 func rateLimits(pubRPS, pubBurst, subRPS, subBurst int) config.Limits {
 	l := testLimits()
 	l.RateLimitEnabled = true
@@ -52,7 +46,6 @@ func rateLimits(pubRPS, pubBurst, subRPS, subBurst int) config.Limits {
 	return l
 }
 
-// allowed — сколько запросов подряд ограничитель пропустил, прежде чем отказать.
 func allowed(t *testing.T, core *Core, tn *tenant.Tenant, class RateClass, client string, attempts int) int {
 	t.Helper()
 	passed := 0
@@ -73,9 +66,6 @@ func allowed(t *testing.T, core *Core, tn *tenant.Tenant, class RateClass, clien
 	return passed
 }
 
-// Умолчание — выключенный ограничитель (FR-36, ADR-0018): у оригинала
-// maxRequestsPerSecond объявлен, но не читается, и включение защиты в момент
-// миграции меняло бы принимаемый трафик без решения эксплуатанта.
 func TestRateLimitIsOffByDefault(t *testing.T) {
 	const attempts = 1000
 
@@ -89,10 +79,6 @@ func TestRateLimitIsOffByDefault(t *testing.T) {
 			"выключенный ограничитель не действует ни на одном классе маршрутов")
 	})
 
-	// Пороги без выключателя не действуют, о чём предупреждает валидатор
-	// конфигурации («значения игнорируются»). Без этого случая «выключено»
-	// неотличимо от «порог не задан», и проверка проходила бы вхолостую при
-	// любом обращении с выключателем.
 	t.Run("пороги заданы, выключатель нет", func(t *testing.T) {
 		limits := rateLimits(5, 1, 5, 1)
 		limits.RateLimitEnabled = false
@@ -106,8 +92,6 @@ func TestRateLimitIsOffByDefault(t *testing.T) {
 	})
 }
 
-// Включённый ограничитель пропускает всплеск размером burst и отказывает
-// следующему запросу кодом 4029 → HTTP 429 (site/content/docs/configuration/params.md).
 func TestRateLimitRefusesBeyondBurst(t *testing.T) {
 	const burst = 3
 	core := newCore(t, Options{Limits: rateLimits(5, burst, 5, burst), Now: newRateClock().Now})
@@ -117,8 +101,6 @@ func TestRateLimitRefusesBeyondBurst(t *testing.T) {
 		"всплеск в %d запросов обязан пройти целиком, а %d-й — получить отказ", burst, burst+1)
 }
 
-// Корзина восполняется временем: через 1/rps появляется ровно один токен.
-// Иначе ограничитель был бы не token bucket, а разовой квотой на весь процесс.
 func TestRateLimitRefillsOverTime(t *testing.T) {
 	const rps = 4
 	c := newRateClock()
@@ -133,8 +115,6 @@ func TestRateLimitRefillsOverTime(t *testing.T) {
 		"через 1/rps (%s) обязан восполниться ровно один токен", time.Second/rps)
 }
 
-// Восполнение упирается в burst: простоявшая сутки корзина не даёт накопить
-// суточную квоту и выпустить её одним залпом.
 func TestRateLimitRefillStopsAtBurst(t *testing.T) {
 	const burst = 2
 	c := newRateClock()
@@ -149,9 +129,6 @@ func TestRateLimitRefillStopsAtBurst(t *testing.T) {
 		"сутки простоя обязаны восполнить корзину не выше burst = %d", burst)
 }
 
-// У классов маршрутов свои пороги и свой счёт: /pub/ — доверенный внутренний
-// трафик, /sub/ и /rest/ обращены к браузеру, уместные частоты у них разные
-// (ADR-0018).
 func TestRateLimitCountsClassesApart(t *testing.T) {
 	core := newCore(t, Options{Limits: rateLimits(5, 1, 5, 3), Now: newRateClock().Now})
 	tn := testTenant(t)
@@ -162,8 +139,6 @@ func TestRateLimitCountsClassesApart(t *testing.T) {
 		"исчерпание корзины pub не должно отражаться на sub: пороги и счёт у классов раздельные")
 }
 
-// Счёт идёт по источнику запроса: всплеск одного клиента не отражается на
-// остальных — иначе один шумный адрес отключал бы весь портал.
 func TestRateLimitCountsClientsApart(t *testing.T) {
 	core := newCore(t, Options{Limits: rateLimits(5, 2, 5, 2), Now: newRateClock().Now})
 	tn := testTenant(t)
@@ -174,8 +149,6 @@ func TestRateLimitCountsClientsApart(t *testing.T) {
 		"клиент %s не должен расплачиваться за всплеск клиента %s", clientB, clientA)
 }
 
-// Частота считается поарендно (FR-44): одинаковый адрес у двух порталов — два
-// независимых счёта, как и всё остальное в мультиарендной установке (FR-43).
 func TestRateLimitCountsTenantsApart(t *testing.T) {
 	core := newCore(t, Options{Limits: rateLimits(5, 2, 5, 2), Now: newRateClock().Now})
 	first, second := twoTenants(t)
@@ -186,8 +159,6 @@ func TestRateLimitCountsTenantsApart(t *testing.T) {
 		"арендатор %q не должен расплачиваться за всплеск арендатора %q", second.ID, first.ID)
 }
 
-// Пороги переопределяются поарендно (FR-44), как и остальные лимиты: арендатор
-// со своим значением упирается в него, а не в общее.
 func TestRateLimitThresholdsComeFromTenant(t *testing.T) {
 	tight := testLimits()
 	tight.RateLimitPubBurst = 1
@@ -207,8 +178,6 @@ func TestRateLimitThresholdsComeFromTenant(t *testing.T) {
 		"burst арендатора (%d) обязан действовать вместо общего (%d)", tight.RateLimitPubBurst, 4)
 }
 
-// Арендатор может включить ограничитель себе, даже когда общий выключен:
-// tenant[].limits переопределяет разрешённые ключи [limits] (site/content/docs/configuration/params.md).
 func TestRateLimitEnabledByTenantAlone(t *testing.T) {
 	own := testLimits()
 	own.RateLimitEnabled = true
@@ -229,9 +198,6 @@ func TestRateLimitEnabledByTenantAlone(t *testing.T) {
 		"арендатор обязан уметь включить ограничитель себе при общем rate_limit_enabled = false")
 }
 
-// Включённый ограничитель без порога не ограничивает ничего: ноль означает «не
-// задано», а не «ноль запросов в секунду». Класс с незаданным rps остаётся
-// свободным, даже когда соседний ограничен.
 func TestRateLimitWithoutThresholdLimitsNothing(t *testing.T) {
 	core := newCore(t, Options{Limits: rateLimits(0, 0, 5, 1), Now: newRateClock().Now})
 	tn := testTenant(t)
@@ -243,8 +209,6 @@ func TestRateLimitWithoutThresholdLimitsNothing(t *testing.T) {
 		"незаданный порог одного класса не отменяет заданный порог другого")
 }
 
-// Незаданный burst берётся из rps: корзина нулевой ёмкости отклоняла бы всё,
-// и включение ограничителя одним лишь rps отключало бы портал целиком.
 func TestRateLimitBurstDefaultsToRPS(t *testing.T) {
 	const rps = 3
 	core := newCore(t, Options{Limits: rateLimits(rps, 0, rps, 0), Now: newRateClock().Now})
@@ -254,9 +218,6 @@ func TestRateLimitBurstDefaultsToRPS(t *testing.T) {
 		"при незаданном burst ёмкость корзины — секундная норма rps = %d, а не ноль", rps)
 }
 
-// Корзины не копятся вечно: адресов у интернет-портала больше, чем памяти у
-// процесса. Восполнившаяся до края корзина неотличима от новой, поэтому её
-// удаление не меняет ни одного решения ограничителя.
 func TestRateLimitForgetsIdleClients(t *testing.T) {
 	const (
 		sweepAt = 8
@@ -280,9 +241,6 @@ func TestRateLimitForgetsIdleClients(t *testing.T) {
 	assert.LessOrEqualf(t, l.size(), 1, "восполнившиеся корзины обязаны выбывать: их хранение — чистый рост памяти")
 }
 
-// Уборка выносит только восполнившиеся корзины. Исчерпанная обязана пережить
-// её: иначе шумный клиент обходил бы ограничитель, дождавшись, пока чужие
-// подключения дотолкают реестр до порога уборки.
 func TestRateLimitKeepsSpentBucketsThroughSweep(t *testing.T) {
 	const (
 		sweepAt = 4
@@ -298,7 +256,6 @@ func TestRateLimitKeepsSpentBucketsThroughSweep(t *testing.T) {
 	}
 	require.Falsef(t, l.allow(spent, rps, burst), "корзина клиента %s обязана исчерпаться", clientA)
 
-	// Чужие подключения дотягивают реестр до порога уборки, не сдвигая часов.
 	for i := range sweepAt {
 		require.Truef(t, l.allow(rateKey{tenant: "portal-a", client: fmt.Sprintf("10.0.4.%d", i)}, rps, burst),
 			"первый запрос клиента №%d обязан проходить", i)
@@ -308,8 +265,6 @@ func TestRateLimitKeepsSpentBucketsThroughSweep(t *testing.T) {
 		"исчерпанная корзина обязана пережить уборку: выносится только восполнившаяся до края")
 }
 
-// Ограничитель зовут из горутин всех соединений сразу — гонок в нём быть не
-// должно (NFR-02). Проверка имеет смысл только под -race.
 func TestRateLimitUnderConcurrentCalls(t *testing.T) {
 	const (
 		callers = 16
@@ -332,11 +287,6 @@ func TestRateLimitUnderConcurrentCalls(t *testing.T) {
 	wg.Wait()
 }
 
-// Уборка корзин не превращает каждый новый источник в проход по всему
-// реестру: порог следующей уборки вдвое больше оставшихся корзин (next), и при
-// потоке новых адресов, ни один из которых не успел восполниться, на 32 тысячи
-// источников проходов единицы (log₂ от 32 тысяч на defaultSweepAt), а не
-// десятки тысяч. Тест считает проходы уборки, а не время.
 func TestRateLimitSweepCostDoesNotGrowWithBucketCount(t *testing.T) {
 	clock := time.Unix(1_800_000_000, 0)
 	l := newLimiter(func() time.Time { return clock })
@@ -351,7 +301,6 @@ func TestRateLimitSweepCostDoesNotGrowWithBucketCount(t *testing.T) {
 		"на %d новых источников проходов уборки — единицы, а не по проходу на каждый: %d", sources, l.sweepCount())
 }
 
-// twoTenants — два арендатора одного реестра, различимые по clientId.
 func twoTenants(t *testing.T) (*tenant.Tenant, *tenant.Tenant) {
 	t.Helper()
 	reg := tenant.NewRegistry(

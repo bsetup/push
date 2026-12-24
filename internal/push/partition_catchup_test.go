@@ -16,19 +16,8 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Партия конвейера видна в истории раньше, чем разослана (ADR-0040, см.
-// settle), и видна выборке подписки не обязательно целиком: sqlite и sqldb
-// читают ключи подписки отдельными запросами, без общего снимка. Сообщение
-// партии, которое выборка не увидела, приходит соединению рассылкой и должно
-// попасть в докачку, а не в буфер соединения после ответа (см. catchUp).
-//
-// Тесты идут в пузыре synctest: synctest.Wait дожидается, пока подписка
-// продвинется настолько, насколько может без рассылки партии, и лишь потом
-// партию отпускают. Без этого «подписка ответила раньше рассылки» зависело бы
-// от планировщика.
+// synctest.Wait устраняет зависимость порядка от планировщика.
 
-// perKeyStore — historyStore, читающий ключи подписки по одному, как sqlite и
-// sqldb, с задвижкой между первым и вторым ключом.
 type perKeyStore struct {
 	*historyStore
 
@@ -37,9 +26,6 @@ type perKeyStore struct {
 	entered chan struct{}
 }
 
-// gateBetweenKeys задерживает следующее чтение истории после первого ключа
-// подписки: всё, что зафиксируется за время задержки, видно в остальных
-// ключах и не видно в первом.
 func (s *perKeyStore) gateBetweenKeys() (held <-chan struct{}, release func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -70,8 +56,6 @@ func (s *perKeyStore) Since(
 	return out, nil
 }
 
-// partitionRig — ядро на истории, читающей ключи по одному, и подписка на два
-// канала A и B, как у pull.js с личным и общим каналом пользователя.
 type partitionRig struct {
 	core  *Core
 	store *perKeyStore
@@ -85,8 +69,6 @@ func newPartitionRig(t *testing.T) *partitionRig {
 		refs: []channel.Ref{ref(t, chanPrivate), ref(t, chanOther)}}
 }
 
-// seed публикует опорное сообщение и возвращает курсор клиента, получившего
-// его.
 func (r *partitionRig) seed(t *testing.T) protocol.MessageID {
 	t.Helper()
 	_, err := r.core.Publish(context.Background(), PublishRequest{Tenant: testTenant(t), Trust: Trusted,
@@ -97,7 +79,6 @@ func (r *partitionRig) seed(t *testing.T) protocol.MessageID {
 	return cursor
 }
 
-// subscribeAsync — подписка с курсором в своей горутине.
 func (r *partitionRig) subscribeAsync(t *testing.T, cursor protocol.MessageID) <-chan subscribed {
 	t.Helper()
 	req := SubscribeRequest{Tenant: testTenant(t), Refs: r.refs, Cursor: &cursor}
@@ -109,8 +90,6 @@ func (r *partitionRig) subscribeAsync(t *testing.T, cursor protocol.MessageID) <
 	return done
 }
 
-// publishAsync — батч издателя в своей горутине: конвейер стоит на задвижке
-// хранилища, и тест не должен стоять вместе с ним.
 func (r *partitionRig) publishAsync(t *testing.T, msgs ...*pb.IncomingMessage) <-chan error {
 	t.Helper()
 	req := PublishRequest{Tenant: testTenant(t), Trust: Trusted, Batch: batch(incoming(msgs...))}
@@ -122,10 +101,7 @@ func (r *partitionRig) publishAsync(t *testing.T, msgs ...*pb.IncomingMessage) <
 	return done
 }
 
-// crossKeyPartition — подписка прочитала ключ A, затем партия [m → A, n → B]
-// легла в историю, затем подписка прочитала ключ B: выборка видит n и не
-// видит m. Рассылку партии отпускают, когда подписка продвинулась настолько,
-// насколько может без неё.
+// Между чтением A и B партия записывает m в A и n в B.
 func (r *partitionRig) crossKeyPartition(t *testing.T) *Subscription {
 	t.Helper()
 	cursor := r.seed(t)
@@ -151,9 +127,6 @@ func (r *partitionRig) crossKeyPartition(t *testing.T) *Subscription {
 	return got.sub
 }
 
-// longPoll — что получит клиент long-polling: непустая докачка уходит ответом
-// целиком и соединение снимается (handler_sub.go), следующий опрос — с
-// курсором последнего события ответа и читает историю после него.
 func (r *partitionRig) longPoll(t *testing.T, sub *Subscription) (bodies []string, next protocol.MessageID) {
 	t.Helper()
 	r.core.Unsubscribe(sub.Conn)
@@ -164,9 +137,6 @@ func (r *partitionRig) longPoll(t *testing.T, sub *Subscription) (bodies []strin
 	return append(bodies, bodiesOf(r.store.sinceInHistory(r.refs, next))...), next
 }
 
-// Межключевой вариант: m легло в историю до того, как выборка дочитала ключ B,
-// и разослано после её возврата. Ответ long-polling — [m, n]: ответ [n] увёл
-// бы курсор клиента на mid n > mid m, и m не пришло бы никогда.
 func TestLongPollGetsPartitionSeenAcrossKeysWhole(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newPartitionRig(t)
@@ -178,10 +148,6 @@ func TestLongPollGetsPartitionSeenAcrossKeysWhole(t *testing.T) {
 	})
 }
 
-// Тот же механизм у WebSocket дал бы инверсию, а не потерю: докачка [n] ушла бы
-// первым кадром, живое m — следом из буфера соединения, и курсор сессии
-// pull.js откатился бы с n на m. Клиент видит то, что увидит писатель
-// WebSocket: докачку, затем живое без уже отданного (ws_writer.go).
 func TestWebSocketCursorGetsPartitionSeenAcrossKeysInMidOrder(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newPartitionRig(t)
@@ -193,11 +159,6 @@ func TestWebSocketCursorGetsPartitionSeenAcrossKeysInMidOrder(t *testing.T) {
 	})
 }
 
-// На одном канале и любом драйвере: партия [e (expiry 0), s] видна в
-// истории своим s раньше, чем разослано e. Выборка отдаёт [s], а e — живое,
-// разосланное соединению, уже стоявшему в реестре. В буфере после ответа
-// long-polling оно выбросилось бы вместе с соединением: в истории e нет, и оно
-// потерялось бы. Ответ long-polling — [e, s].
 func TestLongPollGetsEphemeralMessageOfPartitionSeenInHistory(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newDeliveryRig(t)
@@ -231,10 +192,6 @@ func TestLongPollGetsEphemeralMessageOfPartitionSeenInHistory(t *testing.T) {
 	})
 }
 
-// Подписка, ушедшая, пока ждала партию, видимую в своей выборке (клиент ушёл
-// или процесс останавливается), отказывает тем же кодом 4011, что и ожидание
-// партии перед регистрацией; соединение, вставшее в реестр до чтения истории,
-// из реестра снимается.
 func TestSubscriptionLeavingWhileWaitingForPartitionSeenInHistoryIsCode4011(t *testing.T) {
 	r := newDeliveryRig(t)
 	r.publish(t, `"seed"`)
@@ -267,10 +224,6 @@ func TestSubscriptionLeavingWhileWaitingForPartitionSeenInHistoryIsCode4011(t *t
 	require.NoErrorf(t, <-pub, "публикация B обязана приниматься")
 }
 
-// Последний mid каналов, курсор, который long-polling без курсора отдаёт по
-// таймауту, читается как докачка: LastID дожидается партии, видимой в чтении
-// (settle). К возврату её сообщения уже в очереди соединения, стоящего в
-// реестре, и опрос отдаёт их, а не курсор за ними.
 func TestLastIDWaitsForPartitionSeenInRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newDeliveryRig(t)
@@ -287,8 +240,7 @@ func TestLastIDWaitsForPartitionSeenInRead(t *testing.T) {
 			id  protocol.MessageID
 			err error
 		}
-		// Арендатор резолвится в горутине теста: require внутри testTenant
-		// из чужой горутины тест не останавливает (FailNow).
+		// testTenant вызывает require, поэтому вызываем его в горутине теста.
 		tn := testTenant(t)
 		done := make(chan read, 1)
 		go func() {
@@ -311,10 +263,6 @@ func TestLastIDWaitsForPartitionSeenInRead(t *testing.T) {
 	})
 }
 
-// Чтение, не дождавшееся партии (клиент ушёл, процесс останавливается),
-// отказывает тем же кодом 4011, что и отказ чтения, но прочитанный mid
-// возвращается вместе с отказом: на остановке транспорт отдаёт его, а не
-// пустой курсор.
 func TestLastIDLeavingWhileWaitingForPartitionIsCode4011(t *testing.T) {
 	r := newDeliveryRig(t)
 	stored, release := r.store.gateStored()

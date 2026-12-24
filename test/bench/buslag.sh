@@ -1,20 +1,5 @@
 #!/usr/bin/env bash
-# buslag.sh — задержка межинстансной шины (site/content/docs/deployment/capacity.md): два
-# инстанса cluster на общем Redis и харнесс test/stress/buslag в контейнерах
-# одной сети Linux Docker этой машины (на macOS это виртуальная машина Docker
-# Desktop). Издатели шлют на первый инстанс как можно быстрее, подписчики
-# WebSocket одного канала стоят на обоих; харнесс печатает темп публикации,
-# сколько получил каждый подписчик и задержку второго инстанса относительно
-# первого. Каждый прогон — на свежих процессах и пустом Redis.
-#
-#   test/bench/buslag.sh                    # бинарь — из рабочего дерева
-#   BSPUSH_BENCH_BINARY=dist/bsetup-pushd-linux-arm64 test/bench/buslag.sh
-#   BSPUSH_BUSLAG_RUNS="8x3000 16x4000" test/bench/buslag.sh   # издатели x сообщений
-#
-# Контейнеры ${BSPUSH_CI_PREFIX:-bspush-buslag}-{a,b,load,redis} и сеть
-# ${…}-net удаляются при любом исходе, тома — вместе с контейнерами (-v).
-# Прогон, в котором второй инстанс получил не всё, — FAIL и ненулевой код в
-# конце.
+# BSPUSH_BUSLAG_RUNS задаёт пары «издатели x сообщений», например "8x3000 16x4000".
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -73,7 +58,6 @@ format = "json"
 address = "0.0.0.0:9090"
 EOF
 
-# server <контейнер> — свежий процесс cluster на общем Redis.
 server() {
   docker rm -fv "$1" >/dev/null 2>&1 || true
   docker create --name "$1" --network "$net" "$base" /opt/bsetup-pushd serve -config /opt/push.toml >/dev/null

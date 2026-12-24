@@ -14,77 +14,41 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Default — с чем строится реестр: режим процесса, пути маршрутов, общие
-// параметры арендаторов из [security] и журнал. Ключа подписи среди них нет:
-// он у каждого арендатора свой, и арендаторы только явные (ADR-0067).
 type Default struct {
-	// CloudMode — server.cloud_mode: облачный режим процесса (ADR-0076). Он
-	// выбирает правила защиты публикации, которыми реестр проверяет союз
-	// источников, и делает предъявленный clientId обязательным к совпадению
-	// и при единственном арендаторе.
 	CloudMode bool
 
-	// Paths — пути маршрутов работающего процесса: id арендатора не должен
-	// совпадать с их началом, иначе префикс /<id>/ не отличить от маршрута
-	// (ADR-0078). Нулевое значение — проверяется только резерв путей
-	// оригинала.
+	// Paths: при нулевом значении проверяются только пути оригинала.
 	Paths config.Paths
 
-	// Algo — алгоритм арендатора без собственного.
 	Algo string
 
-	// TestKey — диагностический ключ (FR-53). Общий для всех арендаторов, а не
-	// свой у каждого: им подписывает запросы нагрузочный стенд, и к порталу он
-	// отношения не имеет (site/content/docs/configuration/params.md).
 	TestKey Secret
 
-	// Logger — журнал реестра: предупреждения о союзе арендаторов, которые
-	// видны только ему (unreachable.go). nil — slog.Default().
+	// Logger: nil означает slog.Default().
 	Logger *slog.Logger
 }
 
-// snapshot — неизменяемый результат одной загрузки. single заполнен при
-// единственном арендаторе: без префикса и логина он определяется при любых
-// признаках запроса (site/content/docs/compatibility/requests.md §4.4), а в облачном режиме
-// предъявленный clientId обязан совпасть (ADR-0076).
 type snapshot struct {
 	single     *Tenant
 	byClientID map[string]*Tenant
 	byHost     map[string]*Tenant
 
-	// byID — все арендаторы по id, отключённые тоже: запрос с префиксом
-	// отключённого получает 4036, а не 404 (ADR-0078).
 	byID map[string]*Tenant
 
-	// cloud — облачный режим процесса (Default.CloudMode).
 	cloud bool
 
-	// logins — в союзе есть basic-арендатор, отключённый тоже: только тогда
-	// логин Basic — селектор арендатора (ADR-0075, п. 5). Иначе он
-	// игнорируется, и однопортальная установка за nginx с auth_basic не
-	// меняется. В облачном режиме basic-арендаторов не бывает (правила режима,
-	// checkPublishAuth), и Authorization там не учитывается.
 	logins bool
 
-	// list — весь союз источников в порядке идентификатора. Определение
-	// арендатора им не пользуется: по нему идут перечисление (FR-50) и
-	// warnReach, а у карт снимка порядка нет.
 	list []Tenant
 }
 
-// Registry — снимок арендаторов из всех источников с определением арендатора
-// по признакам запроса (resolve.go). Реализует KeyResolver. Resolve работает
-// по атомарно подменяемому снимку: фоновая перезагрузка не останавливает
-// обслуживание запросов.
 type Registry struct {
 	def     Default
 	sources []Source
 	snap    atomic.Pointer[snapshot]
 	log     *slog.Logger
 
-	// mu охраняет warned — ключи «арендатор/причина» предупреждений о
-	// достижимости, которые уже записаны (unreachable.go): Reload зовут цикл
-	// перезагрузки, старт и тесты.
+	// mu охраняет warned.
 	mu     sync.Mutex
 	warned map[string]bool
 }
@@ -97,17 +61,10 @@ func NewRegistry(def Default, sources ...Source) *Registry {
 	return &Registry{def: def, sources: sources, log: log}
 }
 
-// FromConfig собирает реестр из разобранной конфигурации: [[tenant]] как
-// источник, [security] — как общие параметры арендаторов.
 func FromConfig(cfg config.Config) *Registry {
 	return NewRegistry(DefaultFromConfig(cfg), NewConfigSource(cfg.TenantList))
 }
 
-// DefaultFromConfig — режим, пути и общие параметры арендаторов из
-// конфигурации. Отдельно от FromConfig потому, что источников у реестра
-// бывает несколько: при tenants.source ∈ {sql, both} набор собирает DI-корень,
-// а общие параметры должны быть теми же. Пути итоговые: в облачном режиме
-// config уже подставил корневые умолчания.
 func DefaultFromConfig(cfg config.Config) Default {
 	return Default{
 		CloudMode: cfg.Server.CloudMode,
@@ -117,19 +74,8 @@ func DefaultFromConfig(cfg config.Config) Default {
 	}
 }
 
-// Reload перечитывает все источники и атомарно подменяет снимок; при любой
-// ошибке действующим остаётся снимок, бывший до вызова. Правила отбраковки
-// берутся из валидатора конфига (site/content/docs/configuration/validation.md): правила id, ключа,
-// префикса пути и защиты публикации. Применяются они к союзу всех источников:
-// конфиг и БД по отдельности могут быть корректны и всё равно конфликтовать
-// между собой (FR-62). Пустой союз — отказ (ADR-0067): без арендатора нет
-// ключа подписи, и снимок, отвечающий отказом на каждый запрос, хуже
-// действующего.
-//
-// Параллельные вызовы безопасны (снимок подменяется атомарно), но порядок
-// между ними не определён: действующим остаётся снимок того, кто закончил
-// последним. Сериализация не нужна: Reload зовёт одна горутина процесса, по
-// SIGHUP и по расписанию перечитывания таблицы (FR-57).
+// Reload при ошибке сохраняет предыдущий снимок.
+// При параллельных вызовах действует последний сохранённый снимок.
 func (r *Registry) Reload(ctx context.Context) error {
 	var loaded []Tenant
 	for _, src := range r.sources {
@@ -153,16 +99,10 @@ func (r *Registry) Reload(ctx context.Context) error {
 	return nil
 }
 
-// errNoTenants — ни один источник не дал арендатора. Выход назван по
-// источникам: при tenants.source = "sql" арендаторы файла не читаются, и
-// совет объявить [[tenant]] там увёл бы не туда.
 var errNoTenants = errors.New("ни один источник не дал арендатора: добавьте строку в таблицу tenants, а при " +
 	"tenants.source = \"config\" или \"both\" — [[tenant]] в основной файл конфигурации или в файл арендаторов " +
 	"из [tenants] include (tenants.d); без арендатора нет ключа подписи (NFR-18, ADR-0067)")
 
-// build проверяет союз арендаторов и строит каждому Verifier. Идентификаторы
-// арендаторов, clientId и хосты в ошибках допустимы: секреты здесь только ключ
-// и секрет публикации (NFR-22).
 func (r *Registry) build(loaded []Tenant) (*snapshot, error) {
 	snap := &snapshot{
 		byClientID: map[string]*Tenant{},
@@ -173,16 +113,12 @@ func (r *Registry) build(loaded []Tenant) (*snapshot, error) {
 
 	for i := range loaded {
 		t := &loaded[i]
-		// Арендатор называется по id, а без id — причиной: номер в союзе
-		// источников оператору ничего не говорит (ADR-0066).
 		if t.ID == "" {
 			return nil, errors.New("у арендатора не задан id (FR-43)")
 		}
 		if err := config.CheckTenantID(t.ID); err != nil {
 			return nil, fmt.Errorf("арендатор %q: %w (FR-43)", t.ID, err)
 		}
-		// Строки таблицы валидатор не видит: путь вида /<id>/… не должен
-		// совпасть с маршрутом и при арендаторе из БД (ADR-0078).
 		if err := config.CheckPrefixID(t.ID, r.def.Paths); err != nil {
 			return nil, fmt.Errorf("арендатор %q: %w", t.ID, err)
 		}
@@ -190,7 +126,6 @@ func (r *Registry) build(loaded []Tenant) (*snapshot, error) {
 			return nil, fmt.Errorf("арендатор %q объявлен дважды: нарушает изоляцию по tenant_id (FR-43)", t.ID)
 		}
 		snap.byID[t.ID] = t
-		// Текст отказа CheckSigningKey ключ не цитирует (NFR-22).
 		if err := config.CheckSigningKey(string(t.Key)); err != nil {
 			return nil, fmt.Errorf("арендатор %q: %w (ADR-0006)", t.ID, err)
 		}
@@ -202,12 +137,8 @@ func (r *Registry) build(loaded []Tenant) (*snapshot, error) {
 		if err != nil {
 			return nil, fmt.Errorf("арендатор %q: %w", t.ID, err)
 		}
-		// Диагностический ключ достаётся каждому арендатору: он общий и живёт
-		// в [security], а не в записи портала (FR-53).
 		t.verifier = v.WithTestKey(r.def.TestKey.Bytes())
-		// Подпись публикации облачного арендатора сверяет тот же ключ без
-		// диагностического: общий test_key открывал бы публикацию в любого
-		// облачного арендатора (ADR-0076, п. 6).
+		// Общий test_key не должен разрешать публикацию любому арендатору.
 		if r.def.CloudMode {
 			t.publisher = v
 		}
@@ -244,18 +175,12 @@ func (r *Registry) build(loaded []Tenant) (*snapshot, error) {
 	return snap, nil
 }
 
-// All — весь союз источников в порядке идентификатора: список арендаторов
-// подкоманды inspect (FR-50). Отдаёт копии, а не указатели снимка: у читателя
-// нет причин править действующий арендатор, а у правки не было бы ни
-// блокировки, ни срока жизни.
 func (r *Registry) All() []Tenant {
 	snap := r.snap.Load()
 	if snap == nil {
 		return nil
 	}
-	// Копия поэлементная: срез Hosts у элемента — тот же массив, на который
-	// смотрит действующий арендатор, и правка его у читателя
-	// переписала бы хосты живого арендатора.
+	// Hosts тоже копируется: его массив принадлежит действующему снимку.
 	all := slices.Clone(snap.list)
 	for i := range all {
 		all[i].Hosts = slices.Clone(all[i].Hosts)

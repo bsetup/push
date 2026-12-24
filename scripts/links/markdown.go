@@ -7,7 +7,6 @@ import (
 	"unicode"
 )
 
-// link — ссылка документа: строка (с единицы) и цель как записана.
 type link struct {
 	line   int
 	target string
@@ -21,8 +20,6 @@ var (
 	textLinkRe   = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
 )
 
-// links — ссылки документа вне блоков кода и вне `кода` в строке: пример
-// команды или конфигурации ссылкой документа не считается.
 func links(src string) []link {
 	var out []link
 	for n, line := range proseLines(src) {
@@ -38,9 +35,7 @@ func links(src string) []link {
 	return out
 }
 
-// headingAnchors — якоря заголовков документа так, как их строит GitHub:
-// нижний регистр, без знаков препинания (кроме «-» и «_»), пробелы — «-»,
-// повтор того же якоря получает суффикс «-1», «-2».
+// headingAnchors воспроизводит правила якорей GitHub.
 func headingAnchors(src string) []string {
 	var anchors []string
 	seen := map[string]int{}
@@ -50,7 +45,6 @@ func headingAnchors(src string) []string {
 		if inCode || m == nil {
 			continue
 		}
-		// Текст `кода` в заголовке входит в якорь, сами кавычки — нет.
 		slug := slugify(strings.ReplaceAll(textLinkRe.ReplaceAllString(m[1], "$1"), "`", ""))
 		if n := seen[slug]; n > 0 {
 			anchors = append(anchors, fmt.Sprintf("%s-%d", slug, n))
@@ -76,8 +70,6 @@ func slugify(heading string) string {
 	return b.String()
 }
 
-// proseLines — строки документа, где блоки кода заменены пустыми строками, а
-// `код` в строке вырезан; номера строк сохраняются.
 func proseLines(src string) []string {
 	lines := strings.Split(src, "\n")
 	for i, inCode := range codeMask(lines) {
@@ -90,8 +82,6 @@ func proseLines(src string) []string {
 	return lines
 }
 
-// codeMask отмечает строки блоков кода — от открывающей ``` или ~~~ (в том
-// числе с отступом элемента списка) до закрывающей той же длины или длиннее.
 func codeMask(lines []string) []bool {
 	mask := make([]bool, len(lines))
 	fence := ""
@@ -115,8 +105,6 @@ func codeMask(lines []string) []bool {
 	return mask
 }
 
-// stripCodeSpans вырезает `код` строки: серия из n обратных кавычек
-// закрывается ближайшей серией той же длины, незакрытая остаётся текстом.
 func stripCodeSpans(line string) string {
 	var b strings.Builder
 	for i := 0; i < len(line); {
@@ -140,7 +128,6 @@ func stripCodeSpans(line string) string {
 	return b.String()
 }
 
-// closingRun — смещение серии ровно из n обратных кавычек в s или -1.
 func closingRun(s string, n int) int {
 	for i := 0; i < len(s); {
 		if s[i] != '`' {

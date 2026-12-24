@@ -7,18 +7,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// cloudMain — основной файл облачного режима с облачным арендатором default;
-// extra дописывается в конец.
 const cloudMain = "[server]\ncloud_mode = true\n[store]\ndsn = \"/tmp/s.db\"\n" +
 	"[[tenant]]\nid = \"default\"\nkey = \"" + key32 + "\"\nclient_id = \"" + cloudClientA + "\"\n"
 
-// rootPaths — пути облачного режима по умолчанию: адреса портал строит от
-// корня — https://<shared_server_address>/pub/ (ADR-0076).
 var rootPaths = Paths{Sub: "/sub/", SubWS: "/subws/", Pub: "/pub/", Rest: "/rest/"}
 
-// Облачный режим меняет умолчание путей на корневые, как пресет server.mode,
-// и только у ключей, не заданных ни файлом, ни переменной. Обычный режим
-// остаётся на /bitrix/. Режим включает и переменная BSPUSH_SERVER_CLOUD_MODE.
 func TestCloudModeDefaultsPathsToRoot(t *testing.T) {
 	cases := []struct {
 		name string
@@ -66,8 +59,6 @@ func TestCloudModeDefaultsPathsToRoot(t *testing.T) {
 	assert.Equalf(t, defaults().Paths, cfg.Paths, "обычный режим — пути /bitrix/")
 }
 
-// Смена режима — перезапуск, как у прочего [server] (ADR-0076): перечитывание
-// называет и раздел server, и раздел paths, умолчание которого сменил режим.
 func TestCloudModeChangeRequiresRestart(t *testing.T) {
 	running, _, err := Parse(
 		[]byte(defaultTenant(key32)+"client_id = \""+cloudClientA+"\"\n[store]\ndsn = \"/tmp/s.db\"\n"),

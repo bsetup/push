@@ -1,9 +1,4 @@
-# scenarios.sh — сценарии test/nginx/run.sh: подключается им (source) и
-# пользуется его serve, use, call, code, body, expect, sign, ws, secret и fail.
 
-# refused <что> <ответ call> — отказ самого процесса: 400 с его CORS-заголовком
-# (у собственного 400 nginx его нет) и пустым телом (у прикладного 40xx оно
-# есть — «4017: …» значило бы, что запрос дошёл до маршрута).
 refused() {
   local what=$1 out=$2
   [ "$(code "$out")" = 400 ] || fail "$what: код $(code "$out") вместо 400; ответ:\n$out"
@@ -12,8 +7,6 @@ refused() {
   echo "nginx: $what → 400 от сервера"
 }
 
-# coded <что> <код> <ответ call> — прикладной отказ процесса: 400 и код в
-# начале тела («4026: …»), то есть запрос дошёл до маршрута и отвергнут им.
 coded() {
   local what=$1 want=$2 out=$3
   [ "$(code "$out")" = 400 ] || fail "$what: код $(code "$out") вместо 400; ответ:\n$out"
@@ -21,8 +14,6 @@ coded() {
   echo "nginx: $what → 400 $want"
 }
 
-# delivered <что> <ответ call> <команда> — ответ long-poll с публикацией PHP
-# и без сообщений обхода.
 delivered() {
   local what=$1 out=$2 command=$3
   expect "$what" 200 "$out"
@@ -30,7 +21,6 @@ delivered() {
   if grep -q 'обход' <<<"$out"; then fail "$what: в канале сообщение обхода — его опубликовал доверенный маршрут:\n$out"; fi
 }
 
-# upgraded <что> <url> — апгрейд pull.js даёт 101.
 upgraded() {
   local out
   out=$(call GET "$2" --max-time 2 "${ws[@]}" || true)
@@ -44,18 +34,12 @@ scenario_docs() {
   local ids portal=https://127.0.0.1 out
   ids="$priv.$(sign "$priv")%2F$other.$(sign "$other")"
 
-  # Обходы на домене портала: путь в proxy_pass — nginx передаёт процессу
-  # нормализованный /bitrix/rest/, и POST получает отказ недоверенного
-  # маршрута (4012), а не 200 доверенной публикации.
   for path in "/bitrix/pub/../rest/" "/bitrix/pub/%2e%2e/rest/" "/bitrix/pub//../../bitrix/rest/"; do
     out=$(call POST "$portal$path?CHANNEL_ID=$priv" -H 'message-expiry: 3600' --data-binary '{"probe":"обход"}')
     expect "[docs] POST $path" 400 "$out"
     grep -q '^4012: ' <<<"$(body "$out")" || fail "[docs] POST $path: не отказ /bitrix/rest/ — куда ушёл запрос?\n$out"
   done
 
-  # PHP публикует во внутренний блок: «/» в CHANNEL_ID как есть; логин и
-  # пароль портала basic — из userinfo path_to_publish, nginx передаёт
-  # Authorization как есть (ADR-0075).
   out=$(call POST "http://127.0.0.1:8895/bitrix/pub/?CHANNEL_ID=$priv/$other" -u "default:$secret" \
     -H 'message-expiry: 3600' --data-binary '{"module_id":"probe","command":"docs26","params":{}}')
   expect "[docs] POST :8895/bitrix/pub/ (PHP) с логином и паролем" 200 "$out"
@@ -66,7 +50,6 @@ scenario_docs() {
   coded "[docs] POST :8895/bitrix/pub/ с неизвестным логином" 4036 \
     "$(call POST "http://127.0.0.1:8895/bitrix/pub/?CHANNEL_ID=$priv" -u "portal-x:$secret" --data-binary '{"probe":"чужой логин"}')"
 
-  # pull.js: encodeURIComponent — «%2F» в query; домен портала и мобильные порты.
   local cursor="mid=00000000010000000000000000&revision=19"
   delivered "[docs] GET /bitrix/sub/ домена портала" "$(call GET "$portal/bitrix/sub/?CHANNEL_ID=$ids&$cursor" --max-time 50)" docs26
   upgraded "[docs] апгрейд /bitrix/subws/ домена портала" "$portal/bitrix/subws/?CHANNEL_ID=$ids&revision=19"
@@ -79,11 +62,7 @@ scenario_docs() {
   expect "[docs] GET :8893/ — остальное запрещено" 403 "$(call GET "http://127.0.0.1:8893/")"
   expect "[docs] GET :8895/ — остальное запрещено" 403 "$(call GET "http://127.0.0.1:8895/")"
 
-  # nginx без Host портала дописывает префикс /default/ сам — proxy_pass с
-  # путём (ADR-0078, п. 8). Запрос доходит до арендатора префикса: подписка
-  # получает публикацию, апгрейд — 101, а clientId, которого у default нет,
-  # с префиксом — 4036, тогда как без префикса единственный арендатор
-  # обслужил бы любой clientId. Значит, префикс дошёл до процесса.
+  # Без префикса единственный арендатор принял бы чужой clientId; 4036 доказывает прохождение префикса.
   delivered "[docs] GET :8896/bitrix/sub/ — префикс из proxy_pass" \
     "$(call GET "http://127.0.0.1:8896/bitrix/sub/?CHANNEL_ID=$ids&$cursor" --max-time 50)" docs26
   upgraded "[docs] апгрейд :8896/bitrix/subws/ — префикс из proxy_pass" "http://127.0.0.1:8896/bitrix/subws/?CHANNEL_ID=$ids&revision=19"
@@ -92,18 +71,13 @@ scenario_docs() {
   coded "[docs] GET :8896/bitrix/sub/ с чужим clientId — арендатор префикса не тот" 4036 \
     "$(call GET "http://127.0.0.1:8896/bitrix/sub/?CHANNEL_ID=$ids&clientId=portal-x&$cursor" --max-time 50)"
 
-  # X-Forwarded-For: клиент с 127.0.0.2 (не в trusted_proxies пакета) — его
-  # адрес процесс обязан увидеть в цепочке от nginx; без заголовка он увидел бы
-  # адрес nginx, 127.0.0.1. Запись об отказе v5 несёт адрес клиента.
   out=$(call GET "$portal/bitrix/sub/?CHANNEL_ID=$ids&token=x26" --interface 127.0.0.2)
   expect "[docs] GET /bitrix/sub/?token= с 127.0.0.2" 400 "$out"
   docker exec "$c" grep -q '"client":"127\.0\.0\.2"' /tmp/push.log ||
     fail "[docs] сервер не увидел адреса клиента 127.0.0.2 — nginx не передал X-Forwarded-For"
   echo "nginx: [docs] X-Forwarded-For — сервер видит адрес клиента, а не nginx"
 
-  # Тело сверх max_payload отвергает процесс: 413 с его CORS, а не nginx своим
-  # 413 в HTML. Длину процесс проверяет раньше пароля, и 413 приходит и без
-  # логина.
+  # Сервер проверяет длину до пароля; CORS отличает его 413 от HTML-ответа nginx.
   docker exec "$c" sh -c 'head -c 1048577 /dev/zero | tr "\000" a > /tmp/big'
   out=$(call POST "http://127.0.0.1:8895/bitrix/pub/?CHANNEL_ID=$priv" -H 'message-expiry: 3600' --data-binary @/tmp/big)
   expect "[docs] POST :8895/bitrix/pub/ на max_payload + 1 байт" 413 "$out"
@@ -141,14 +115,8 @@ scenario_bitrix_env() {
   upgraded "[bitrix-env] апгрейд /bitrix/subws/ портала" "http://127.0.0.1/bitrix/subws/?CHANNEL_ID=$ids&revision=19"
   upgraded "[bitrix-env] апгрейд :8894/bitrix/subws/ (TLS)" "https://127.0.0.1:8894/bitrix/subws/?CHANNEL_ID=$ids&revision=19"
 
-  # X-Forwarded-For за nginx роли (site/content/docs/deployment/migration.md): s1.conf выставляет
-  # заголовок на уровне server, и /bitrix/rest/ на 80 его наследует: процесс
-  # видит настоящий адрес клиента. location /bitrix/subws/ задаёт свои
-  # proxy_set_header и серверные не наследует, а у 8893/8894 серверных нет
-  # вовсе: nginx передаёт заголовок клиента как есть, и адрес в журнале и ключ
-  # ограничителя частоты выбирает клиент. Клиент — 127.0.0.2 с подложным
-  # 203.0.113.7; каждая проверка — на своём ключе прореживания журнала
-  # (v5/rest, v5/sub/websocket, handshake).
+  # location с proxy_set_header не наследует заголовки server; на 8893/8894 их вовсе нет.
+  # Проверки используют разные ключи прореживания журнала: v5/rest, v5/sub/websocket и handshake.
   local spoof=203.0.113.7
   call POST "http://127.0.0.1/bitrix/rest/?CHANNEL_ID=$priv&token=x26" --interface 127.0.0.2 \
     -H "X-Forwarded-For: $spoof" --data-binary x >/dev/null
@@ -162,8 +130,6 @@ scenario_bitrix_env() {
   seen '"msg":"апгрейд WebSocket отклонён"' "$spoof" "[bitrix-env] X-Forwarded-For: :8893 — заголовок клиента как есть"
 }
 
-# seen <признак записи> <адрес> <что> — в журнале процесса есть запись с
-# признаком, где клиент — этот адрес.
 seen() {
   local mark=$1 addr=$2 what=$3 line
   line=$(docker exec "$c" grep -F "$mark" /tmp/push.log | tail -1)

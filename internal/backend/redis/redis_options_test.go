@@ -10,11 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Срок чтения и записи соединения не короче op_timeout и умолчания go-redis
-// (defaultReadTimeout): ответ скрипта партии, который go-redis не повторяет
-// (ADR-0059), не обрывается раньше срока операции, иначе исход партии
-// неизвестен (см. newClient). Срок read_timeout из адреса — выбор эксплуатанта
-// и не меняется.
 func TestConnectionTimeoutsCoverOpTimeout(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -47,8 +42,6 @@ func TestConnectionTimeoutsCoverOpTimeout(t *testing.T) {
 	}
 }
 
-// clientView — то, что тесты смотрят у клиента любого вида: у одного узла и
-// Sentinel — Options, у Redis Cluster — ClusterOptions.
 type clientView struct {
 	read, write time.Duration
 	pool        int

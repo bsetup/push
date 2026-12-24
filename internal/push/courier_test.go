@@ -14,12 +14,7 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// Шина отделена от конвейера публикаций (шапка courier.go, ADR-0039):
-// зависшая шина не задерживает ни записи, ни локальной доставки, и отказ шины
-// не выводит узел из строя (ADR-0027).
-
-// stuckBus — шина, публикация которой висит, пока тест её не отпустит (или
-// не истечёт срок): так выглядит Redis за полуоткрытым TCP.
+// Зависшая публикация моделирует Redis за полуоткрытым TCP.
 type stuckBus struct {
 	*fakeBus
 	release chan struct{}
@@ -49,9 +44,6 @@ func (b *stuckBus) Publish(ctx context.Context, envs ...Envelope) error {
 	return b.fakeBus.Publish(ctx, envs...)
 }
 
-// Зависшая шина не держит ни запись, ни локальную доставку: публикации
-// исполняются, подписчик их получает, история их хранит — пока первый конверт
-// всё ещё висит в шине.
 func TestHangingBusDoesNotHoldLocalDeliveryOrStore(t *testing.T) {
 	bus := newStuckBus(t)
 	store := newFakeStore()
@@ -74,8 +66,6 @@ func TestHangingBusDoesNotHoldLocalDeliveryOrStore(t *testing.T) {
 	assert.Lenf(t, bus.envelopes(), 5, "все пять конвертов уходят на шину, когда она оживает")
 }
 
-// Конверты уходят на шину в порядке mid при нескольких издателях сразу: I1
-// держится и для шины — приёмник в другом инстансе рассылает в том же порядке.
 func TestBusReceivesEnvelopesInMidOrder(t *testing.T) {
 	bus := newFakeBus()
 	core := newCore(t, Options{Bus: bus})
@@ -121,9 +111,6 @@ func TestBusReceivesEnvelopesInMidOrder(t *testing.T) {
 	}
 }
 
-// Очередь шины ограничена: при зависшей шине сверх предела (BusQueueMessages)
-// конверт не уходит никому, и об этом остаются запись error и счётчик
-// неотправленных конвертов. Запись и локальная доставка при этом не меняются.
 func TestFullBusQueueDropsEnvelopeLoudly(t *testing.T) {
 	bus := newStuckBus(t)
 	spy := &metricsSpy{}
@@ -154,9 +141,7 @@ func TestFullBusQueueDropsEnvelopeLoudly(t *testing.T) {
 		"исход публикации — запись и локальная доставка — отказом шины не меняется")
 }
 
-// Очередь шины ограничена и байтами тел: defaultBusQueueMessages конвертов по
-// max_payload занимали бы гигабайты, и предел по числу от этого не спасает.
-// Поэтому есть предел в байтах, defaultBusQueueBytes.
+// Предел числа конвертов не ограничивает достаточно память при больших телах.
 func TestBusQueueIsBoundedByBytes(t *testing.T) {
 	bus := newStuckBus(t)
 	spy := &metricsSpy{}
@@ -178,9 +163,6 @@ func TestBusQueueIsBoundedByBytes(t *testing.T) {
 		"байт сверх предела очереди шины — конверт не отправлен по причине overflow, получено %v", unsent)
 }
 
-// Остановка ждёт и очередь шины в пределах своего срока: конверт, ещё не
-// ушедший на шину, терялся бы с закрытием драйвера. Не дождавшись к сроку,
-// отказ называет очередь шины; что тогда с конвертами — courier_drain_test.go.
 func TestDrainWaitsForBusQueueWithinDeadline(t *testing.T) {
 	bus := newStuckBus(t)
 	core := newCore(t, Options{Bus: bus})
@@ -213,11 +195,7 @@ func countOf(list []string, want string) int {
 	return n
 }
 
-// Паника драйвера шины не роняет процесс и не клинит отправителя. Пачку,
-// упавшую с паникой, отправитель не повторяет: паника может повториться на
-// каждой попытке, и повтор держал бы очередь арендатора. Пачка сбрасывается —
-// отказ драйвера и каждый её конверт считаются, номера израсходованы, — и
-// следующий конверт уходит.
+// Повтор паники может навсегда заблокировать очередь арендатора.
 func TestPanickingBusDoesNotStopCourier(t *testing.T) {
 	bus := &secondBatchBus{stuckBus: newStuckBus(t), second: func() error { panic("шина сломалась") }}
 	spy := &metricsSpy{}

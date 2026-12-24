@@ -20,10 +20,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Уведомления systemd (NFR-31, ADR-0071) проверяются своим сокетом в роли
-// systemd: notifySink принимает датаграммы так же, как сокет NOTIFY_SOCKET.
-
-// notifySink — сокет «systemd» теста.
 type notifySink struct {
 	addr string
 	conn net.PacketConn
@@ -32,7 +28,6 @@ type notifySink struct {
 	got []string
 }
 
-// listenNotify слушает датаграммы на адресе addr: путь или «@имя».
 func listenNotify(t *testing.T, addr string) *notifySink {
 	t.Helper()
 	var lc net.ListenConfig
@@ -42,14 +37,11 @@ func listenNotify(t *testing.T, addr string) *notifySink {
 	return &notifySink{addr: addr, conn: conn}
 }
 
-// newNotifySink — сокет «systemd» в коротком временном каталоге.
 func newNotifySink(t *testing.T) *notifySink {
 	t.Helper()
 	return listenNotify(t, filepath.Join(socketDir(t), "notify"))
 }
 
-// socketDir — короткий временный каталог под сокет: путь сокета Unix на macOS
-// не длиннее 104 байт, а t.TempDir() с именем теста его превышает.
 func socketDir(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "ntf") //nolint:usetesting // t.TempDir() длиннее предела пути сокета macOS
@@ -58,11 +50,7 @@ func socketDir(t *testing.T) string {
 	return dir
 }
 
-// messages — датаграммы, дошедшие до сокета к этому вызову, по порядку.
-// Отправка в сокет Unix кладёт датаграмму в очередь до возврата, поэтому
-// отправленное до вызова читается без ожидания. Срок чтения один на вызов:
-// продление по таймеру шлёт чаще, и срок на каждую датаграмму не истекал бы
-// никогда.
+// Общий срок чтения не продлевается: датаграммы могут приходить непрерывно.
 func (s *notifySink) messages() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -80,7 +68,6 @@ func (s *notifySink) messages() []string {
 	return slices.Clone(s.got)
 }
 
-// count — сколько дошедших датаграмм начинается с prefix.
 func (s *notifySink) count(prefix string) int {
 	n := 0
 	for _, m := range s.messages() {
@@ -91,7 +78,6 @@ func (s *notifySink) count(prefix string) int {
 	return n
 }
 
-// notifierFor — notifier с адресом сокета addr и журналом в out.
 func notifierFor(addr string, out *syncBuffer) *notifier {
 	return newNotifier(func(name string) string {
 		if name == "NOTIFY_SOCKET" {
@@ -101,8 +87,6 @@ func notifierFor(addr string, out *syncBuffer) *notifier {
 	}, slog.New(slog.NewJSONHandler(out, nil)))
 }
 
-// Без NOTIFY_SOCKET — Docker, тесты, запуск руками — уведомлять некого: ни
-// отправки, ни записи об её отказе.
 func TestNotifyWithoutSocketDoesNothing(t *testing.T) {
 	out := &syncBuffer{}
 
@@ -111,8 +95,6 @@ func TestNotifyWithoutSocketDoesNothing(t *testing.T) {
 	assert.Emptyf(t, out.String(), "без сокета уведомлений журнал молчит")
 }
 
-// Без NOTIFY_SOCKET долгий шаг старта исполняется как есть, и его отказ
-// доходит до вызывающего.
 func TestExtendWhileWithoutSocketJustRunsTheStep(t *testing.T) {
 	out := &syncBuffer{}
 	failed := errors.New("хранилище не открылось")
@@ -132,8 +114,6 @@ func TestNotifySendsDatagramToPathSocket(t *testing.T) {
 		"READY=1 обязан дойти одной датаграммой со сброшенной строкой Status")
 }
 
-// Абстрактный сокет («@» в NOTIFY_SOCKET) systemd даёт в контейнерах и
-// вложенных менеджерах; ведущий «@» Go на Linux переводит в NUL сам.
 func TestNotifyReachesAbstractSocket(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skipf("абстрактные сокеты Unix есть только в Linux, а не в %s", runtime.GOOS)
@@ -147,8 +127,6 @@ func TestNotifyReachesAbstractSocket(t *testing.T) {
 		"уведомление обязано дойти до абстрактного сокета %s", sink.addr)
 }
 
-// Отказ отправки процесс не останавливает и не молчит (NFR-31, NFR-13): запись
-// error называет сокет и само уведомление.
 func TestNotifyFailureIsLogged(t *testing.T) {
 	out := &syncBuffer{}
 	gone := filepath.Join(socketDir(t), "gone")
@@ -162,17 +140,12 @@ func TestNotifyFailureIsLogged(t *testing.T) {
 	assert.Equalf(t, "READY=1\nSTATUS=", recs[0]["state"], "запись называет уведомление")
 }
 
-// Пока идёт долгий шаг старта — миграция схемы бывает дольше срока старта
-// юнита, — срок продлевается: сразу, затем раз в период и ещё раз с концом
-// шага, которое убирает строку Status. После него продлений нет.
 func TestExtendWhileExtendsUntilStepEnds(t *testing.T) {
 	sink := newNotifySink(t)
 	n := notifierFor(sink.addr, &syncBuffer{})
 	n.every, n.extend = 5*time.Millisecond, 30*time.Millisecond
 
 	err := n.extendWhile(t.Context(), statusOpeningPorts, func() error {
-		// Медленное открытие: шаг длится, пока не придут три продления по
-		// таймеру — и не дольше трёх секунд.
 		require.Eventuallyf(t, func() bool { return sink.count("EXTEND_TIMEOUT_USEC=") >= 3 },
 			3*time.Second, time.Millisecond, "продления по таймеру обязаны приходить, пока шаг идёт")
 		return nil
@@ -192,8 +165,6 @@ func TestExtendWhileExtendsUntilStepEnds(t *testing.T) {
 		"после конца шага продление прекращается: горутина продления вызова не переживает")
 }
 
-// STOPPING=1 — последнее уведомление: READY=1 или RELOADING=1 перечитывания,
-// которое пришлось на остановку, сказали бы systemd неправду.
 func TestNotifyAfterStoppingSendsNothing(t *testing.T) {
 	cases := map[string]func(n *notifier){
 		"READY=1":     func(n *notifier) { n.ready("") },
@@ -213,16 +184,13 @@ func TestNotifyAfterStoppingSendsNothing(t *testing.T) {
 	}
 }
 
-// Последнее продление уходит до возврата extendWhile, а не после: иначе оно
-// пришло бы в systemd после READY=1 или STOPPING=1. Отправку, застрявшую на
-// время, изображает шов post, а часы пузыря synctest — виртуальные.
 func TestExtendWhileReturnsAfterItsLastExtension(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := notifierFor("/run/systemd/notify", &syncBuffer{})
 		release := make(chan struct{})
 		n.post = func(state string) error {
 			if strings.HasPrefix(state, "STATUS=\n") {
-				<-release // последнее продление застряло в отправке
+				<-release
 			}
 			return nil
 		}
@@ -243,27 +211,23 @@ func TestExtendWhileReturnsAfterItsLastExtension(t *testing.T) {
 	})
 }
 
-// Сокет каждого уведомления закрывается сразу: продление раз в extendEvery на
-// долгой миграции иначе копило бы дескрипторы до сборки мусора.
 func TestNotifyClosesItsSocketAfterEachSend(t *testing.T) {
 	sink := newNotifySink(t)
 	n := notifierFor(sink.addr, &syncBuffer{})
-	// Сборщик мусора закрыл бы брошенные сокеты сам и спрятал бы утечку.
+	// GC закрывает брошенные сокеты и скрыл бы утечку.
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	before := openFiles(t)
 
 	for i := range 60 {
 		n.ready("")
 		if i%5 == 4 {
-			sink.messages() // очередь сокета-приёмника не переполняется
+			sink.messages() // Освобождаем очередь приёмника, чтобы она не переполнилась.
 		}
 	}
 
 	assert.Lessf(t, openFiles(t)-before, 10, "60 уведомлений не оставляют открытых сокетов")
 }
 
-// openFiles — число открытых дескрипторов процесса: /dev/fd есть и в Linux, и
-// в macOS.
 func openFiles(t *testing.T) int {
 	t.Helper()
 	fds, err := os.ReadDir("/dev/fd")
@@ -271,9 +235,6 @@ func openFiles(t *testing.T) int {
 	return len(fds)
 }
 
-// Адрес NOTIFY_SOCKET вне сокетов Unix (`vsock:` виртуальной машины) клиент
-// уведомлений не обслуживает. systemd тогда не дождётся READY=1 и
-// оборвёт старт по сроку, поэтому причина попадает в журнал с первой секунды.
 func TestNotifySocketThatIsNotUnixIsLogged(t *testing.T) {
 	out := &syncBuffer{}
 

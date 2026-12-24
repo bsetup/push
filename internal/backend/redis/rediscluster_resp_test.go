@@ -16,13 +16,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Скрипт партии на клиенте Redis Cluster — та же одна попытка (ADR-0059,
-// ADR-0082). MOVED и ASK — ответ узла, на котором скрипт не исполнялся:
-// клиент переходит на названный узел, и это безопасно — исход определяет
-// узел, исполнивший скрипт. Обрыв после отправки на новом узле —
-// неизвестный исход, и второй отправки скрипта нет (max_retries=3). Узлы —
-// поддельные серверы RESP: первый держит по CLUSTER SLOTS все слоты и на
-// скрипт отвечает переадресацией, второй исполняет скрипт или рвёт связь.
 func TestRedisClusterScriptFollowsRedirectButNotBreak(t *testing.T) {
 	for name, c := range map[string]struct {
 		redirect string
@@ -34,7 +27,6 @@ func TestRedisClusterScriptFollowsRedirectButNotBreak(t *testing.T) {
 		"ASK, затем обрыв":   {redirect: "ASK", drop: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			// sent — сколько раз скрипт дошёл до второго узла.
 			var sent atomic.Int32
 			target := startRESPServer(t, &respServer{
 				drop: func(a []string) bool {
@@ -91,12 +83,10 @@ func TestRedisClusterScriptFollowsRedirectButNotBreak(t *testing.T) {
 	}
 }
 
-// isScript — команда скрипта: EVALSHA или EVAL.
 func isScript(a []string) bool {
 	return strings.EqualFold(a[0], "evalsha") || strings.EqualFold(a[0], "eval")
 }
 
-// clusterSlots — ответ CLUSTER SLOTS: все слоты — на узле addr.
 func clusterSlots(addr string) string {
 	host, port, _ := net.SplitHostPort(addr)
 	id := strings.Repeat("a", 40)

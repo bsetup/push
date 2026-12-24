@@ -1,17 +1,3 @@
-// Command licenses собирает THIRD_PARTY_LICENSES: тексты лицензий и
-// уведомлений всего, что вкомпилировано в бинарь bsetup-pushd:
-//
-//	go run ./scripts/licenses -tool bin/tools/go-licenses -out THIRD_PARTY_LICENSES
-//
-// Состав и лицензии библиотек определяет go-licenses (закреплённая версия
-// ставится make licenses). Состав зависит от платформы, поэтому go-licenses
-// запускается отдельно для каждой платформы поставки. Сверх того, что
-// go-licenses отдаёт сам, команда кладёт рядом с лицензией уведомления из
-// того же каталога (NOTICE по Apache-2.0 §4(d); LICENSE-3RD-PARTY и подобные
-// содержат код, встроенный в модуль), ссылку на исходный код модулей под
-// MPL-2.0 (§3.2) и лицензию стандартной библиотеки Go, которая тоже
-// вкомпилирована в статический бинарь. Лицензия вне разрешённых
-// docs/dependencies.md §7 — отказ.
 package main
 
 import (
@@ -29,15 +15,12 @@ import (
 	"strings"
 )
 
-// library — запись отчёта go-licenses: библиотека — каталог с файлом
-// лицензии, обычно корень модуля.
 type library struct {
 	Name, Version, License, URL, Path string
-	// Module — модуль, которому библиотека принадлежит.
+
 	Module string
 }
 
-// template — отчёт go-licenses построчно, поля через табуляцию.
 const template = "{{range .}}{{.Name}}\t{{.Version}}\t{{.LicenseName}}\t{{.LicenseURL}}\t{{.LicensePath}}\n{{end}}"
 
 func main() {
@@ -47,8 +30,6 @@ func main() {
 	platforms := flag.String("platforms", "linux/amd64,linux/arm64", "платформы поставки")
 	flag.Parse()
 
-	// Ctrl-C обрывает и дочерние go и go-licenses: контекст привязан к
-	// командам.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	err := run(ctx, *tool, *out, *pkg, strings.Split(*platforms, ","))
 	stop()
@@ -91,11 +72,9 @@ func run(ctx context.Context, tool, out, pkg string, platforms []string) error {
 	if err := render(&buf, libs, std, os.ReadFile, noticeFiles); err != nil {
 		return err
 	}
-	// Файл репозитория и поставки: его читают все, кто получил бинарь.
 	return os.WriteFile(out, buf.Bytes(), 0o644) //nolint:gosec // G306: файл лицензий публичен по назначению
 }
 
-// report — библиотеки, вкомпилированные в pkg на платформе, с модулем каждой.
 func report(ctx context.Context, tool, pkg, goos, goarch string) ([]library, error) {
 	tpl, err := os.CreateTemp("", "licenses-*.tpl")
 	if err != nil {
@@ -150,7 +129,6 @@ func report(ctx context.Context, tool, pkg, goos, goarch string) ([]library, err
 	return libs, scanner.Err()
 }
 
-// moduleList — пути модулей, вкомпилированных в pkg.
 func moduleList(ctx context.Context, pkg string, env []string) ([]string, error) {
 	cmd := exec.CommandContext( //nolint:gosec // G204: пакет задаёт Makefile, команда — go list
 		ctx,
@@ -173,7 +151,6 @@ func moduleList(ctx context.Context, pkg string, env []string) ([]string, error)
 	return strings.Fields(string(out)), nil
 }
 
-// moduleOf — самый длинный путь модуля, префиксом которого служит name.
 func moduleOf(name string, modules []string) string {
 	best := ""
 	for _, m := range modules {
@@ -184,7 +161,6 @@ func moduleOf(name string, modules []string) string {
 	return best
 }
 
-// stdlibInfo — версия тулчейна и текст лицензии стандартной библиотеки.
 type stdlibInfo struct{ Version, Text string }
 
 func stdlib(ctx context.Context) (stdlibInfo, error) {

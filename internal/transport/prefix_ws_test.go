@@ -9,11 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Апгрейд WebSocket по префиксу (FR-65, ADR-0078): путь сравнивается точно, по
-// остатку после среза; рукопожатию запрос виден таким же, как без префикса.
-
-// Апгрейд /<id>/bitrix/subws/ даёт 101, и соединение принадлежит арендатору
-// префикса: публикация по тому же префиксу до него доходит.
 func TestPrefixWebSocketBelongsToTenantOfPrefix(t *testing.T) {
 	h := newWSHarness(t, prefixTenants(t))
 
@@ -30,9 +25,6 @@ func TestPrefixWebSocketBelongsToTenantOfPrefix(t *testing.T) {
 	assert.Equalf(t, `{"n":1}`, got[0].Text, "тело доходит тем же, каким пришло")
 }
 
-// Апгрейд мимо точного пути — сырой 400 библиотеки ws и с префиксом: остаток
-// с суффиксом, путь long-polling, неизвестный префикс, префикс без маршрута,
-// двойной префикс и id в другом регистре (site/content/docs/compatibility/routes.md §1.2).
 func TestPrefixUpgradeIsExactOnRemainder(t *testing.T) {
 	h := newFullHarness(t, prefixTenants(t))
 	query := "?CHANNEL_ID=" + channelID(t, chanPrivate)
@@ -56,8 +48,6 @@ func TestPrefixUpgradeIsExactOnRemainder(t *testing.T) {
 	}
 }
 
-// Запись об отказе рукопожатия называет исходный путь вместе со срезанным
-// префиксом (loggedPath, ADR-0078, п. 3).
 func TestPrefixUpgradeRefusalRecordsOriginalPath(t *testing.T) {
 	h := newFullHarness(t, prefixTenants(t))
 
@@ -69,8 +59,6 @@ func TestPrefixUpgradeRefusalRecordsOriginalPath(t *testing.T) {
 	assert.Equalf(t, "/portal-a/bitrix/subws/x", rec["path"], "запись называет путь с префиксом: %v", rec)
 }
 
-// Запись об отказе обрезает путь клиента до maxLoggedPath байт, и восстановленный
-// вместе с префиксом тоже.
 func TestPrefixUpgradeRefusalClipsLongPath(t *testing.T) {
 	h := newFullHarness(t, prefixTenants(t))
 	target := "/portal-a/bitrix/subws/" + strings.Repeat("x", 2*maxLoggedPath)
@@ -84,8 +72,6 @@ func TestPrefixUpgradeRefusalClipsLongPath(t *testing.T) {
 	assert.Equalf(t, target[:maxLoggedPath], path, "путь записи — начало исходного, не длиннее %d байт", maxLoggedPath)
 }
 
-// Отключённый арендатор по префиксу — 4036 и на апгрейде: рукопожатие прошло,
-// отказывает определение арендатора, соединения нет.
 func TestDisabledTenantByPrefixRefusesWebSocket(t *testing.T) {
 	h := newWSHarness(t, prefixTenants(t))
 

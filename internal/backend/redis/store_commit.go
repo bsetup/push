@@ -18,11 +18,8 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Commit выдаёт партии последовательные mid и записывает её сообщения одним
-// скриптом (store_commit_script.go, ADR-0040). Тела кодируются здесь, до
-// скрипта: тело, которое нельзя закодировать, отказывает партии раньше, чем
-// Redis увидит хоть одну команду. Хранимое тело — без mid и created: их
-// выдаёт скрипт, а выборка ставит их обратно по mid из ключа тела (Since).
+// Commit хранит тело без mid и created: скрипт выдаёт их,
+// а Since восстанавливает по ключу тела.
 func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) ([]protocol.MessageID, error) {
 	if len(drafts) == 0 {
 		return nil, nil
@@ -36,8 +33,6 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 		return nil, fmt.Errorf("запись партии арендатора %q: %w", tenant, err)
 	}
 	defer cancel()
-	// Отметка для сборщика мусора — в памяти процесса: на пути партии к Redis
-	// нет ничего, кроме скрипта (store_tenants.go).
 	s.note(tenant)
 
 	raw, err := s.commit.Run(ctx, onceScripter{s.client}, keys, args...).Result()
@@ -46,24 +41,17 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 	}
 	sec, first, err := scriptAnswer(raw)
 	if err != nil {
-		// Скрипт дошёл до конца, а ответ не разобран: партия записана, но
-		// mid её неизвестны.
 		return nil, fmt.Errorf("%w: запись партии арендатора %q: %w", push.ErrUncertain, tenant, err)
 	}
 	ids, err := protocol.IssueRange(sec, first, len(drafts))
 	if err != nil {
-		// Скрипт отработал, а выданное не собирается в mid: партия записана,
-		// но разослать её нечем.
 		return nil, fmt.Errorf("%w: выдача mid арендатору %q: %w", push.ErrUncertain, tenant, err)
 	}
 	return ids, nil
 }
 
-// commitArgs собирает KEYS и ARGV скрипта партии. Индексы каналов идут в KEYS
-// без повторов, сообщения ссылаются на них номерами; канал, названный
-// получателем дважды, второй ссылки не получает — семантика множества, как у
-// ZADD оригинала. Сообщения без срока (FR-28) и без получателей в скрипт не
-// попадают: mid им выдаёт размер партии, а писать нечего.
+// commitArgs исключает повторные ссылки на канал, как ZADD оригинала.
+// Сообщения без срока или получателей получают mid, но не записываются.
 func (s *Store) commitArgs(tenant string, drafts []push.Draft) ([]string, []any, error) {
 	token, err := callToken()
 	if err != nil {
@@ -88,8 +76,6 @@ func (s *Store) commitArgs(tenant string, drafts []push.Draft) ([]string, []any,
 		if d.Message.GetExpiry() == 0 || len(refs) == 0 {
 			continue
 		}
-		// Не protocol.EncodeIssued: mid выдаёт скрипт, и тело хранится без
-		// id и created — их ставит Since по ключу тела.
 		expiry := min(d.Message.GetExpiry(), s.messageTTLSeconds)
 		body, err := proto.Marshal(
 			&pb.OutgoingMessage{Body: d.Message.GetBody(), Expiry: expiry, Sender: d.Message.GetSender()},
@@ -118,17 +104,9 @@ func (s *Store) commitArgs(tenant string, drafts []push.Draft) ([]string, []any,
 	return keys, args, nil
 }
 
-// classify отделяет отказ, после которого партия могла остаться
-// зафиксированной, от отказа, после которого её нет. Если Redis ответил
-// отказом, скрипт до конца не дошёл. BSPUSH-REFUSED не записал ничего.
-// BSPUSH-PARTIAL записал начало, но mid партии сгорели вместе со строкой
-// счётчика, и повтор безопасен (см. commitSource). Прочие ответы (BUSY,
-// LOADING, READONLY) значат, что скрипт не исполнялся. Если соединение не
-// установлено, отвергнуто проверкой политики вытеснения (store_check.go) или
-// оборвалось на своей подготовке (prepareError, policy.go), команда не
-// уходила. Остальное — обрыв или срок после отправки:
-// ответ мог потеряться после того, как скрипт отработал (ADR-0040). Судить так
-// по одной ошибке можно, потому что попытка одна (onceScripter, ADR-0059).
+// classify считает BSPUSH-PARTIAL безопасным для повтора: счётчик уже
+// поглотил mid (commitSource). Ошибку связи можно классифицировать только
+// при одной попытке отправки (onceScripter, ADR-0059).
 func classify(err error) error {
 	var reply goredis.Error
 	var op *net.OpError
@@ -145,9 +123,7 @@ func classify(err error) error {
 	}
 }
 
-// callToken — метка одного вызова Commit: повторный прогон скрипта того же
-// вызова получает по ней ответ первого прогона (ADR-0059,
-// store_commit_script.go).
+// callToken позволяет повторному запуску вернуть прежний результат (ADR-0059).
 func callToken() (string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
@@ -156,10 +132,7 @@ func callToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// scriptAnswer разбирает ответ скрипта партии: секунду целым и первое значение
-// счётчика строкой цифр — числа Lua не держат шестнадцать цифр точно. Форма
-// ответа Lua приходит нетипизированной, и молча принять от неё что угодно
-// значило бы выдать mid из нулей.
+// scriptAnswer читает счётчик строкой: Lua не хранит 16 цифр точно.
 func scriptAnswer(raw any) (sec, first int64, err error) {
 	pair, ok := raw.([]any)
 	if !ok || len(pair) != 2 {

@@ -9,18 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// etcDir — каталог основного файла в тестовых файловых системах: тот же, что
-// у пакета, чтобы пути в ожиданиях читались как настоящие.
 const etcDir = "etc/bsetup-pushd/"
 
-// mainFile — путь основного файла в тестовых файловых системах.
 const mainFile = etcDir + "config.toml"
 
-// includeConfD — include основного файла, как в conffile пакета.
 const includeConfD = "include = [\"conf.d/*.toml\"]\n"
 
-// layout строит файловую систему из пар «путь от каталога основного файла —
-// содержимое».
 func layout(pairs ...string) fstest.MapFS {
 	fsys := fstest.MapFS{}
 	for i := 0; i+1 < len(pairs); i += 2 {
@@ -29,10 +23,6 @@ func layout(pairs ...string) fstest.MapFS {
 	return fsys
 }
 
-// Таблица фрагмента сливается с таблицей основного файла по ключам: ключ,
-// которого фрагмент не называет, остаётся из основного, иначе фрагмент ради
-// одного ключа повторял бы всю секцию. Встроенная таблица сливается так же.
-// Арендатор наследует уже слитые [limits] (FR-44).
 func TestFragmentTablesMergeKeyByKey(t *testing.T) {
 	fsys := layout(
 		"config.toml", includeConfD+
@@ -66,11 +56,7 @@ func TestFragmentTablesMergeKeyByKey(t *testing.T) {
 	assert.Equalf(t, []string{mainFile, etcDir + "conf.d/50-tuning.toml"}, cfg.Files(), "прочитанные файлы по порядку")
 }
 
-// Массив из фрагмента заменяет массив основного файла целиком: у элементов
-// массива нет имён, и [[listener]], слитый по номеру, собрал бы слушателя из
-// двух файлов: TLS слушателя основного файла достался бы слушателю фрагмента.
-// Сертификата из основного файла нет на диске, поэтому просочившийся TLS
-// отвергнет валидатор.
+// Сертификата нет: просочившийся TLS заставит валидатор отказать.
 func TestFragmentArraysReplaceMainArraysWholesale(t *testing.T) {
 	fsys := layout(
 		"config.toml", includeConfD+
@@ -95,9 +81,6 @@ func TestFragmentArraysReplaceMainArraysWholesale(t *testing.T) {
 	assert.Emptyf(t, cfg.Observability.PprofAllow, "пустой список фрагмента тоже заменяет список основного")
 }
 
-// Пресет режима подставляет драйвер только там, где его не назвал ни один
-// файл: драйвер из фрагмента сильнее пресета, а режим из фрагмента выбирает
-// пресет для драйверов, которых не назвал никто.
 func TestFragmentDriverBeatsModePreset(t *testing.T) {
 	fsys := layout(
 		"config.toml", includeConfD+"[server]\nmode = \"standalone\"\n[store]\ndsn = \"/tmp/s.db\"\n"+defaultTenant(key32),
@@ -114,11 +97,6 @@ func TestFragmentDriverBeatsModePreset(t *testing.T) {
 	assert.Equalf(t, DriverSQLite, cfg.Store.Name, "store.driver — пресет single")
 }
 
-// Окружение накладывается на уже слитую конфигурацию: индекс слушателя —
-// номер в итоговом массиве, то есть во фрагменте, заменившем массив
-// основного файла, а переменная слушателя, которого после слияния нет, не
-// действует и вызывает предупреждение. Арендатора основного файла
-// переменные находят по id, его лимиты наследуют [limits] фрагмента.
 func TestEnvironmentAddressesMergedConfiguration(t *testing.T) {
 	fsys := layout(
 		"config.toml", includeConfD+"[store]\ndsn = \"/tmp/s.db\"\n"+
@@ -148,8 +126,6 @@ func TestEnvironmentAddressesMergedConfiguration(t *testing.T) {
 	assert.Equalf(t, time.Hour, tn.Limits.MessageTTL.Duration(), "собственный лимит арендатора — из окружения")
 }
 
-// include задаёт только файл: окружение набора файлов не меняет, и
-// BSPUSH_INCLUDE — переменная, не соответствующая ни одному ключу.
 func TestIncludeIsNotSetByEnvironment(t *testing.T) {
 	vars := []string{"BSPUSH_INCLUDE", "conf.d/*.toml"}
 	fsys := layout(
@@ -166,9 +142,6 @@ func TestIncludeIsNotSetByEnvironment(t *testing.T) {
 		"о переменной include предупреждение: %q", warnings)
 }
 
-// Parse разбирает содержимое без файловой системы, и фрагментов ему читать
-// неоткуда: include отвергается, а не пропускается молча, потому что
-// пропущенный фрагмент оставил бы конфигурацию без его настроек.
 func TestParseRefusesInclude(t *testing.T) {
 	for name, include := range map[string]string{
 		"шаблон":        includeConfD,
@@ -183,7 +156,6 @@ func TestParseRefusesInclude(t *testing.T) {
 	}
 }
 
-// environ строит перечень окружения «имя=значение» из пар.
 func environ(pairs ...string) []string {
 	out := make([]string, 0, len(pairs)/2)
 	for i := 0; i+1 < len(pairs); i += 2 {

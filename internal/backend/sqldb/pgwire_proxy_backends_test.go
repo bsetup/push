@@ -20,17 +20,12 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// commitProxy теряет один ответ сервера, но принимает и следующее соединение:
-// ошибочный повтор после обрыва должен дойти до СУБД и оставить вторую копию.
+// Ошибочный повтор должен дойти до СУБД и оставить вторую копию.
 type commitProxy struct {
 	armed atomic.Bool
 	lost  chan struct{}
 }
 
-// proxyServer — каркас прокси до живого PostgreSQL: слушает локальный порт,
-// принимает подключения клиента и соединяет их с исходным сервером, а парой
-// управляет переданный обработчик. Убирает за собой сам: отмена контекста
-// рвёт соединения, чтобы зависший на прокси тест не оставлял горутин.
 type proxyServer struct {
 	upstream string
 	url      string
@@ -71,8 +66,6 @@ func newProxyServer(t *testing.T, dsn string) *proxyServer {
 	return s
 }
 
-// serve принимает подключения до отмены контекста; handle ведёт пару
-// соединений и получает closePair для разрыва обеих сторон.
 func (s *proxyServer) serve(handle func(client, server net.Conn, closePair func())) {
 	s.wg.Go(func() {
 		for {
@@ -105,8 +98,7 @@ func newCommitProxy(t *testing.T, dsn string) (*commitProxy, string) {
 }
 
 func (p *commitProxy) forward(client, server net.Conn, closePair func()) {
-	// Только у первого пакета нет байта типа. Длина включает собственные
-	// четыре байта, но не тип; TCP может разбить кадр на несколько чтений.
+	// Только первый пакет PostgreSQL не имеет байта типа.
 	startup, ok := readProxyFrame(client, false)
 	if !ok {
 		return

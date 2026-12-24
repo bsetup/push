@@ -7,18 +7,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// twoListeners — конфигурация с двумя слушателями на названных адресах.
 func twoListeners(a, b string) string {
 	return oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[observability]\naddress=\"\"\n" +
 		"[[listener]]\naddress=\"" + a + "\"\nroutes=[\"sub\"]\n" +
 		"[[listener]]\naddress=\"" + b + "\"\nroutes=[\"sub\"]\n"
 }
 
-// Конфликт биндинга виден без сети: литералы IP приводятся к одному виду,
-// localhost означает петлевые адреса, а wildcard занимает порт на всех адресах
-// обоих семейств, потому что net.Listen на 0.0.0.0 открывает сокет двойного
-// стека. Остальные имена не разрешаются, чтобы проверка конфигурации (FR-49)
-// не зависела от DNS установки, и сравниваются строкой без учёта регистра.
 func TestListenerAddressesConflictAfterNormalization(t *testing.T) {
 	cases := []struct {
 		a, b     string
@@ -53,9 +47,6 @@ func TestListenerAddressesConflictAfterNormalization(t *testing.T) {
 	}
 }
 
-// Адрес — host:port с числовым портом от 0 до 65535 и хостом, заданным
-// IP-литералом или именем по правилам DNS. Имя службы вместо порта
-// net.Listen смотрел бы в /etc/services, а хост с пробелом отдал бы резолверу.
 func TestListenerAddressGrammar(t *testing.T) {
 	rejected := map[string]string{
 		"127.0.0.1:http":   "не число",
@@ -87,8 +78,6 @@ func TestListenerAddressGrammar(t *testing.T) {
 	}
 }
 
-// Адрес служебного слушателя проверяется как остальные: неразбираемый
-// отвергается, пустой означает отсутствие служебного слушателя.
 func TestObservabilityAddressIsChecked(t *testing.T) {
 	src := oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n[observability]\naddress=\"9090\"\n"
 
@@ -101,8 +90,6 @@ func TestObservabilityAddressIsChecked(t *testing.T) {
 	require.NoErrorf(t, err, "пустой observability.address — служебного слушателя нет, это не ошибка")
 }
 
-// Маршрут, повторённый в routes одного слушателя, отвергается как опечатка;
-// один маршрут на нескольких слушателях допустим (фрагмент bitrix-env).
 func TestRepeatedRouteWithinListenerIsRejected(t *testing.T) {
 	src := oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n" +
 		"[[listener]]\naddress=\"127.0.0.1:0\"\nroutes=[\"sub\",\"pub\",\"sub\"]\n"

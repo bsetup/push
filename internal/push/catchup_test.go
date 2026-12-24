@@ -15,12 +15,9 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// I2 (ADR-0039): подписка встаёт в реестр раньше, чем читает историю
-// (см. Subscribe).
-
-// subscribeAsync — подписка с курсором в своей горутине: чтение истории стоит
-// на задвижке, и тест не должен стоять вместе с ним. Запрос собирается в
-// горутине теста: require из чужой горутины тест не останавливает.
+// subscribeAsync запускает подписку отдельно: она может ждать задвижку истории
+// или удерживаемую текущую партию, а тест управляет регистрацией.
+// Запрос собирается в горутине теста: require нельзя вызывать из рабочей горутины.
 func (r *deliveryRig) subscribeAsync(t *testing.T, cursor protocol.MessageID) <-chan subscribed {
 	t.Helper()
 	req := SubscribeRequest{Tenant: testTenant(t), Refs: r.refs, Cursor: &cursor}
@@ -37,7 +34,6 @@ type subscribed struct {
 	err error
 }
 
-// lastStored — курсор клиента, получившего всё записанное.
 func (r *deliveryRig) lastStored(t *testing.T) protocol.MessageID {
 	t.Helper()
 	id, err := r.core.LastID(context.Background(), testTenant(t), r.refs)
@@ -45,8 +41,6 @@ func (r *deliveryRig) lastStored(t *testing.T) protocol.MessageID {
 	return id
 }
 
-// received — тела, которые клиент увидит: докачка, затем живое из буфера
-// соединения без тех копий, которые подписка уже отдала.
 func received(sub *Subscription) []string {
 	var out []string
 	for _, m := range sub.Backlog {
@@ -60,9 +54,6 @@ func received(sub *Subscription) []string {
 	return out
 }
 
-// Сообщение, записанное и разосланное, пока подписка читала историю, доходит
-// до клиента. Выборка его уже не видит, а рассылка находит соединение в
-// реестре, потому что оно встало туда до чтения (I2).
 func TestSubscriberGetsMessagePublishedWhileHistoryIsRead(t *testing.T) {
 	r := newDeliveryRig(t)
 	r.publish(t, `"A"`)
@@ -82,18 +73,8 @@ func TestSubscriberGetsMessagePublishedWhileHistoryIsRead(t *testing.T) {
 		"B записан после выборки истории, но обязан дойти до клиента ровно один раз")
 }
 
-// Долгое чтение истории не переполняет буфер писателя: живые сообщения,
-// пришедшие за это время, копятся в подписке и уходят клиенту следом за
-// докачкой, в порядке mid, а соединение остаётся живым (ADR-0005, ADR-0039).
-//
-// Сборщик — горутина, и его отставание, как и писателя транспорта, ограничено
-// буфером соединения: без сборщика буфер в четыре сообщения переполняется на
-// пятом при любом планировании. Поэтому публикации идут очередями по размеру
-// буфера, и между очередями synctest.Wait дожидается, пока все горутины пузыря
-// встанут: сборщик к этому времени забрал разосланное и снова ждёт. Без этого
-// тест зависел бы от планировщика: издатель и конвейер передают друг другу
-// процессор через runnext, и сборщик может не получить его пять рассылок
-// подряд.
+// Между порциями ждём сборщик: без этого планировщик может не запустить его
+// до переполнения буфера и тест станет недетерминированным.
 func TestSlowHistoryReadDoesNotOverflowWriterBuffer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const buffer = 4
@@ -128,13 +109,6 @@ func TestSlowHistoryReadDoesNotOverflowWriterBuffer(t *testing.T) {
 	})
 }
 
-// Сообщение, которое подписка увидела и в истории, и в живом потоке, клиент
-// получает один раз: живая копия того, что ушло докачкой, отбрасывается по
-// точному множеству mid докачки. Живая копия сообщения курсора отбрасывается
-// так же: оно у клиента уже есть. Подписка встаёт в реестр до начала партии B
-// и читает историю, когда B уже в ней, но ещё не разослан; ответа подписки
-// нет, пока партию B не разошлют (settle, ADR-0040), и живая копия B приходит
-// ей во время сбора.
 func TestMessageInBacklogAndLiveStreamIsSeenOnce(t *testing.T) {
 	r := newDeliveryRig(t)
 	r.publish(t, `"A"`)
@@ -162,7 +136,6 @@ func TestMessageInBacklogAndLiveStreamIsSeenOnce(t *testing.T) {
 		"живая копия сообщения курсора у клиента уже есть")
 }
 
-// Без курсора отбрасывать нечего: всё живое — новое.
 func TestSubscriptionWithoutCursorSeesNothing(t *testing.T) {
 	r := newDeliveryRig(t)
 	r.publish(t, `"A"`)
@@ -174,9 +147,6 @@ func TestSubscriptionWithoutCursorSeesNothing(t *testing.T) {
 		"без курсора и докачки ни одно живое сообщение не считается отданным")
 }
 
-// Нулевой mid — курсор, а не отсутствие курсора: у оригинала любой mid,
-// прошедший регулярку ^[0-9]{26}$, запрашивает историю после себя
-// (connection.js:53-54), и двадцать шесть нулей запрашивают её с начала.
 func TestZeroCursorReadsHistoryFromTheBeginning(t *testing.T) {
 	r := newDeliveryRig(t)
 	r.publish(t, `"A"`)
@@ -189,9 +159,6 @@ func TestZeroCursorReadsHistoryFromTheBeginning(t *testing.T) {
 	assert.Equalf(t, map[string]bool{`"A"`: true, `"B"`: true}, got, "нулевой курсор докачивает всю историю канала")
 }
 
-// Отказ чтения истории снимает уже зарегистрированное соединение: клиент
-// получает 4011 и переподключится, а в реестре не должно остаться соединения,
-// которое никто не читает.
 func TestFailedHistoryReadRemovesRegisteredConnection(t *testing.T) {
 	store := newFakeStore()
 	store.sinceErr = assert.AnError
@@ -218,11 +185,7 @@ func assertAscending(t *testing.T, msgs []*pb.OutgoingMessage) {
 	}
 }
 
-// broadcastingStore — история, во время чтения которой расходятся живые
-// сообщения: Since синхронно рассылает live через реестр, делает during и
-// отдаёт out, не дожидаясь, соберёт ли подписка разосланное. Так выглядит
-// запись, разосланная между чтениями двух ключей подписки: SQL-драйверы и
-// Redis читают ключи без общей транзакции.
+// broadcastingStore моделирует доставку между чтениями ключей без общей транзакции.
 type broadcastingStore struct {
 	*fakeStore
 	hub    *hub.Hub
@@ -248,7 +211,6 @@ func (s *broadcastingStore) Since(
 	return s.out, nil
 }
 
-// numbered — сообщение с mid номер n от часов теста.
 func numbered(t *testing.T, n uint64, body string) *pb.OutgoingMessage {
 	t.Helper()
 	id, err := protocol.NewMessageID(base, n)
@@ -264,12 +226,7 @@ func backlogBodies(sub *Subscription) []string {
 	return out
 }
 
-// Сообщение, разосланное во время чтения истории и в выборку не попавшее,
-// входит в докачку и встаёт в ней по возрастанию mid. Long-polling с непустой
-// докачкой отвечает только ею и снимает соединение: оставшееся в буфере
-// пропало бы, а курсор клиента ушёл бы за него (m5 > m3). Сбор не зависит от
-// того, успела ли горутина сборщика встать в ожидание; сценарий повторяется
-// пятьдесят раз ради случайного выбора select.
+// Повторяем сценарий ради разных исходов select сборщика.
 func TestMessageBroadcastDuringHistoryReadJoinsBacklog(t *testing.T) {
 	for i := range 50 {
 		h := hub.New(hub.Options{})
@@ -289,8 +246,6 @@ func TestMessageBroadcastDuringHistoryReadJoinsBacklog(t *testing.T) {
 	}
 }
 
-// liveRun — n живых сообщений с mid подряд, начиная с 10: так их и рассылает
-// конвейер одного процесса (I1).
 func liveRun(t *testing.T, n int) []*pb.OutgoingMessage {
 	t.Helper()
 	out := make([]*pb.OutgoingMessage, 0, n)
@@ -308,8 +263,6 @@ func bodiesOf(msgs []*pb.OutgoingMessage) []string {
 	return out
 }
 
-// Ровно catchUpLimit живых сообщений за время чтения истории собираются
-// целиком, без обрезки и без следа в метриках (ADR-0039).
 func TestCatchUpOfExactlyLimitLiveMessagesIsWhole(t *testing.T) {
 	h := hub.New(hub.Options{})
 	live := liveRun(t, 1000)
@@ -333,12 +286,6 @@ func TestCatchUpOfExactlyLimitLiveMessagesIsWhole(t *testing.T) {
 	assert.Emptyf(t, spy.truncations(), "ровно на пределе обрезки нет")
 }
 
-// Сверх catchUpLimit подписка не отказывает: докачка обрезается по
-// собранному префиксу (trim, ADR-0039). Живое приходит в порядке mid (I1), и
-// собранное — полный префикс до X, наибольшего собранного mid. История с mid
-// больше X из ответа уходит, клиент получит её следующим запросом по курсору
-// X; несобранное живое остаётся в буфере соединения. Обрезка видна: warn и
-// счётчик.
 func TestCatchUpBeyondLimitIsTrimmedToCollectedPrefix(t *testing.T) {
 	h := hub.New(hub.Options{})
 	live := liveRun(t, 1001)
@@ -365,9 +312,6 @@ func TestCatchUpBeyondLimitIsTrimmedToCollectedPrefix(t *testing.T) {
 	assert.Containsf(t, sink.String(), "докачка обрезана", "обрезка оставляет запись в журнале")
 }
 
-// Соединение, снятое переполнением буфера во время чтения истории, даёт тот
-// же префикс (trim): всё, что попало в буфер до переполнения, собрано, а
-// потерянное переполнением имеет mid больше собранного (ADR-0005).
 func TestCatchUpWithOverflowedConnectionIsTrimmedToCollectedPrefix(t *testing.T) {
 	h := hub.New(hub.Options{BufferBytes: 300})
 	live := liveRun(t, 1002)
@@ -389,9 +333,6 @@ func TestCatchUpWithOverflowedConnectionIsTrimmedToCollectedPrefix(t *testing.T)
 	assert.Equalf(t, []string{CatchUpOverflow}, spy.truncations(), "обрезка по переполнению считается")
 }
 
-// Соединение, вытесненное лимитом канала, пока подписка читала историю,
-// получает 4029, как и вытесненное после подписки (FR-35). Докачка снятому
-// соединению не отдаётся: разосланное после вытеснения до него не дошло.
 func TestCatchUpOfEvictedConnectionFailsWithTooManyConnections(t *testing.T) {
 	tight := testLimits()
 	tight.MaxConnPerChannel = 1
@@ -410,21 +351,12 @@ func TestCatchUpOfEvictedConnectionFailsWithTooManyConnections(t *testing.T) {
 	assert.Equalf(t, []string{CatchUpEvicted}, spy.truncations(), "отказ вытесненной подписке считается")
 }
 
-// Соединение, снятое восстановлением шины, пока подписка читала историю,
-// докачки не получает: ни выборки, ни живого, собранного из его очереди
-// (hub.ReasonResync, ADR-0044). Клиент переподключится со своим курсором, и
-// отданным считается только курсор. Пустую докачку считает счётчик обрезок,
-// а своей записи журнала у неё нет: о снятии пишет восстановление шины.
 func TestCatchUpOfResyncedConnectionGivesNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		gate func(*historyStore) (<-chan struct{}, func())
 	}{
-		// B разослан после выборки и собран из очереди соединения.
 		{"B после выборки", (*historyStore).gateSince},
-		// B прочитан выборкой и собран из очереди. Выборка снятому
-		// соединению не отдаётся: в ней бывает конец партии, начало которой
-		// лежит только в собранном (ADR-0044).
 		{"B в выборке", (*historyStore).gateRead},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -463,12 +395,6 @@ func TestCatchUpOfResyncedConnectionGivesNothing(t *testing.T) {
 	}
 }
 
-// Обрезка на настоящем конвейере: за время чтения истории проходит 1005
-// публикаций, выборка видит их все (читает после задвижки), сбор упирается в
-// catchUpLimit. Докачка — ровно catchUpLimit сообщений, а докачка вместе с
-// несобранным из буфера соединения (без отданного) даёт каждое сообщение по
-// разу и по порядку, как их увидит WebSocket. Без потерь это держится на I1:
-// всё несобранное лежит в буфере и больше X.
 func TestTrimmedCatchUpOnRealLineDeliversEverythingOnce(t *testing.T) {
 	st := &historyStore{}
 	spy := &metricsSpy{}
@@ -498,10 +424,6 @@ func TestTrimmedCatchUpOnRealLineDeliversEverythingOnce(t *testing.T) {
 	assert.Equalf(t, []string{CatchUpLimit}, spy.truncations(), "обрезка по пределу считается")
 }
 
-// Подписка, ушедшая, пока ждала партию конвейера (settle, ADR-0040),
-// отказывает кодом 4011, как чтение истории, которое ждёт за ней: уход
-// клиента или остановка процесса не сбой сервера. В реестре такой подписки
-// нет.
 func TestSubscriptionLeavingWhileWaitingForPartitionIsCode4011(t *testing.T) {
 	r := newDeliveryRig(t)
 	r.publish(t, `"A"`)
@@ -524,9 +446,7 @@ func TestSubscriptionLeavingWhileWaitingForPartitionIsCode4011(t *testing.T) {
 	require.NoErrorf(t, <-doneB, "публикация B обязана приниматься")
 }
 
-// assertSameSequence сравнивает длинные последовательности тел: длину и первое
-// расхождение с соседями. Целиком тысяча строк в сообщении assert.Equal
-// утопила бы единственное отличие.
+// assertSameSequence показывает первое расхождение, не выводя всю последовательность.
 func assertSameSequence(t *testing.T, want, got []string, what string) {
 	t.Helper()
 	for i := range min(len(want), len(got)) {

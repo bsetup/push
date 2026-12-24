@@ -9,10 +9,7 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// portSpy считает обращения ядра к трём портам — любым методом, с любым
-// исходом. Нужен там, где свойство — «ни одного обращения», и проверять его
-// последствиями (записи, метки) значит пропустить обращение без последствий:
-// пустую партию или чтение присутствия.
+// Вызовы без побочных эффектов нельзя обнаружить по состоянию портов.
 type portSpy struct {
 	store, presence, bus atomic.Int64
 }
@@ -91,7 +88,6 @@ func (b spyBus) Subscribe(ctx context.Context) (<-chan Envelope, error) {
 	return b.Bus.Subscribe(ctx)
 }
 
-// spiedOptions — порты ядра за шпионом.
 func spiedOptions(spy *portSpy) Options {
 	return Options{
 		Store:    spyStore{Store: newFakeStore(), spy: spy},

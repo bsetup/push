@@ -26,8 +26,7 @@ func bodyOf(tag string, size int) string {
 	return head + strings.Repeat("x", max(0, size-len(head)-len(tail))) + tail
 }
 
-// broadcast — N подписчиков одного канала (приватного: предел соединений на
-// канал — только у публичных, FR-35), публикация — время до каждого.
+// Приватный канал не ограничен числом соединений публичного (FR-35).
 func broadcast(o options) {
 	priv := fmt.Sprintf("%032x", rand.Uint64()) //nolint:gosec // G404: канал замера
 	ch := signed(o.key, priv)
@@ -89,8 +88,6 @@ func broadcast(o options) {
 	}
 }
 
-// slow — медленные клиенты под всплеском: пик RSS процесса и закрытия по
-// переполнению буфера писателя (ADR-0043).
 func slow(o options) {
 	priv := fmt.Sprintf("%032x", rand.Uint64()) //nolint:gosec // G404: канал замера
 	ch := signed(o.key, priv)
@@ -147,12 +144,9 @@ func slow(o options) {
 	}
 }
 
-// wave — волна переподключений с докачкой: M сообщений в канал, затем N
-// WebSocket разом с курсором до них.
 func wave(o options) {
 	priv := fmt.Sprintf("%032x", rand.Uint64()) //nolint:gosec // G404: канал замера
 	ch := signed(o.key, priv)
-	// Курсор — mid опорного сообщения: его получает живой подписчик.
 	c, r, err := openWS(dialer(0), o.sub, ch, "")
 	if err != nil {
 		log.Fatal(err)

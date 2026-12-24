@@ -1,14 +1,5 @@
 #!/usr/bin/env bash
-# lintian.sh — lintian по пакетам bsetup-pushd (make lint/deb, job deb в CI).
-#
-#   test/acceptance/lintian.sh dist/bsetup-pushd_<версия>_<арх>.deb ...
-#
-# Отказ — любое замечание уровня error или warning сверх подавленных файлом
-# /usr/share/lintian/overrides/bsetup-pushd самого пакета
-# (docs/development/release.md). lintian ставится в образ из сети при его сборке; прогон — во
-# временном контейнере ${BSPUSH_CI_PREFIX:-bspush-ci}-lintian без сети и не от
-# root, пакеты приезжают архивом через stdin (монтирование каталога вне
-# расшаренных в Docker на macOS приезжает пустым).
+# Архив через stdin: каталоги вне расшаренных Docker на macOS монтируются пустыми.
 set -euo pipefail
 
 [ $# -gt 0 ] || { echo "lintian.sh: не названо ни одного пакета" >&2; exit 2; }

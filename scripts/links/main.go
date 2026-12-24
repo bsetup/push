@@ -1,10 +1,4 @@
-// Command links проверяет ссылки документации без сети: у каждой
-// относительной ссылки Markdown есть файл или каталог, на который она
-// указывает, у ссылки с якорем — заголовок с таким якорем в целевом
-// документе, а внешний адрес записан как URL http(s) и ведёт на домен из
-// списка ниже. Существование внешних страниц не проверяется: сеть в make
-// audit не нужна, а чужой сайт, отвечающий раз в сутки ошибкой, делал бы
-// гейт плавающим. Битая ссылка — отказ make audit.
+// Внешние страницы не проверяются по сети: это сделало бы audit нестабильным.
 package main
 
 import (
@@ -17,20 +11,15 @@ import (
 	"strings"
 )
 
-// externalHosts — домены, на которые документация вправе ссылаться. Домен вне
-// списка — отказ: опечатка в адресе или ссылка на случайную страницу иначе
-// видна только читателю. Новый домен добавляется правкой этого списка.
 var externalHosts = []string{
-	"go.dev",                    // спецификация Go, Effective Go
-	"pkg.go.dev",                // документация модулей
-	"github.com",                // репозиторий проекта и зависимостей
-	"raw.githubusercontent.com", // тексты руководств стиля (CLAUDE.md, docs/development/style.md)
-	"www.alexedwards.net",       // статьи Alex Edwards (docs/development/style.md §9)
-	"datatracker.ietf.org",      // RFC
+	"go.dev",
+	"pkg.go.dev",
+	"github.com",
+	"raw.githubusercontent.com",
+	"www.alexedwards.net",
+	"datatracker.ietf.org",
 }
 
-// skipDirs — каталоги, где Markdown не документация проекта: служебные
-// каталоги инструментов, артефакты сборки и данные разработки.
 var skipDirs = []string{".git", ".superpowers", ".claude", ".cache", ".idea", "bin", "dist", "data", "node_modules"}
 
 func main() {
@@ -48,7 +37,6 @@ func main() {
 	}
 }
 
-// check возвращает битые ссылки всех документов Markdown дерева.
 func check(fsys fs.FS) ([]string, error) {
 	var docs []string
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
@@ -95,7 +83,6 @@ func check(fsys fs.FS) ([]string, error) {
 	return problems, nil
 }
 
-// checkLink — причина, по которой ссылка битая, или пустая строка.
 func checkLink(fsys fs.FS, doc, target string, anchorsOf func(string) ([]string, error)) string {
 	if strings.Contains(target, "://") || strings.HasPrefix(target, "mailto:") {
 		return checkExternal(target)
@@ -131,8 +118,6 @@ func checkLink(fsys fs.FS, doc, target string, anchorsOf func(string) ([]string,
 	return ""
 }
 
-// checkExternal проверяет внешний адрес без обращения к сети: форму URL и
-// домен из списка externalHosts.
 func checkExternal(target string) string {
 	u, err := url.Parse(target)
 	if err != nil {

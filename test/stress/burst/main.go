@@ -1,21 +1,6 @@
 //go:build harness
 
-// Command burst — всплеск одному подписчику: один запрос PHP-формы
-// (RequestBatch из N сообщений одному каналу, binaryMode) против одного
-// быстрого подписчика WebSocket на localhost, -rounds раз на свежем
-// соединении. Печатает, сколько раундов кончились закрытием соединения
-// процессом и с каким кодом, и сколько сообщений дошло; хоть одно закрытие или
-// недошедшее сообщение — код выхода 1.
-//
-// Харнесс держит регрессию: партия конвейера рассылается подряд, и очередь
-// соединения не должна закрывать исправный WebSocket кодом 1013 на запросе из
-// -n сообщений (ADR-0043), а эфемерные сообщения всплеска не должны теряться
-// насовсем. С -extra после закрытия в канал публикуется ещё столько
-// сообщений, и клиент переподключается с курсором — mid последнего
-// полученного, как session.mid у pull.js. Собирается с тегом harness
-// (make build/harness):
-//
-//	go run -tags harness ./test/stress/burst -base http://127.0.0.1:8080 -n 100 -rounds 20 [-expiry 0]
+// Command burst проверяет, что всплеск не закрывает исправный WebSocket (ADR-0043).
 package main
 
 import (
@@ -114,8 +99,6 @@ func dial(target string) *websocket.Conn {
 	return conn
 }
 
-// readAll читает кадры до полуторасекундной тишины или закрытия и говорит,
-// чем кончилось: «тишина» — всё дошло и соединение живо.
 func readAll(conn *websocket.Conn, each func(protocol.LegacyFrame)) string {
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
@@ -141,7 +124,6 @@ func readAll(conn *websocket.Conn, each func(protocol.LegacyFrame)) string {
 	}
 }
 
-// batchOf — запрос PHP-формы: n сообщений одному приватному каналу.
 func batchOf(ch string, r, n int, expiry uint32) []byte {
 	id, _ := hex.DecodeString(ch)
 	msgs := make([]*pb.IncomingMessage, 0, n)

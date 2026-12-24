@@ -15,7 +15,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Драйвер проходит общий контрактный набор порта Store (NFR-10).
 func TestStoreSatisfiesPortContract(t *testing.T) {
 	storetest.Run(t, func(t *testing.T, o storetest.Options) storetest.Store {
 		st := NewStore(StoreOptions{Now: o.Now, MessageTTL: o.MessageTTL, ChannelTTL: o.ChannelTTL})
@@ -24,9 +23,6 @@ func TestStoreSatisfiesPortContract(t *testing.T) {
 	})
 }
 
-// Нулевые StoreOptions дают часы процесса и горизонт сообщений в сутки
-// (message_ttl, FR-33; см. defaultTTL). Тест проверяет их по видимому
-// поведению: времени в mid и срезанному expiry.
 func TestNewStoreDefaultsToProcessClockAndDayHorizon(t *testing.T) {
 	st := NewStore(StoreOptions{})
 	ref := channel.Ref{Private: mustChannelID(t, "aa000000000000000000000000000001")}
@@ -46,11 +42,7 @@ func TestNewStoreDefaultsToProcessClockAndDayHorizon(t *testing.T) {
 		"горизонт по умолчанию — сутки (FR-33), и expiry обязан быть срезан до него")
 }
 
-// Счётчик арендатора упёрся в 16 цифр: Commit отвечает ошибкой вместо
-// испорченного mid (ADR-0020). Партия, не помещающаяся в остаток, не
-// фиксируется, а меньшая проходит (ADR-0040). До предела 10¹⁶ публикаций, а
-// счётчик у драйвера в памяти снаружи не выставить, поэтому тест задаёт
-// состояние арендатора напрямую.
+// До предела счётчика нельзя дойти разумным числом публикаций.
 func TestCommitRefusesExhaustedTenantCounter(t *testing.T) {
 	st := NewStore(StoreOptions{})
 	td := st.tenantLocked("portal-a")
@@ -77,18 +69,13 @@ func mustChannelID(t *testing.T, hexID string) channel.ID {
 	return id
 }
 
-// Драйверы в памяти доступны всегда: Ping хранилища, шины и присутствия
-// возвращает nil, и /readyz (NFR-17) видит в них доступные порты.
 func TestMemoryDriversReportThemselvesAvailable(t *testing.T) {
 	require.NoErrorf(t, NewStore(StoreOptions{}).Ping(t.Context()), "хранилище в памяти доступно всегда")
 	require.NoErrorf(t, NewBus().Ping(t.Context()), "шина в памяти доступна всегда")
 	require.NoErrorf(t, NewPresence(PresenceOptions{}).Ping(t.Context()), "присутствие в памяти доступно всегда")
 }
 
-// Запись о недекодируемом сообщении докачки идёт вне замка хранилища: тот же
-// замок держит публикации, а обработчик журнала — чужой код. Испорченное
-// сообщение пропускается, целое отдаётся. Порчу тела тест выставляет
-// напрямую: через публичный API сохранённое сообщение не испортить.
+// Через публичный API нельзя испортить сохранённое тело.
 func TestSinceDecodesAndLogsOutsideStoreLock(t *testing.T) {
 	h := &lockProbe{}
 	st := NewStore(StoreOptions{Logger: slog.New(h)})

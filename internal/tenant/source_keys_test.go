@@ -14,9 +14,6 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// recorder собирает записи журнала источника: JSON-хендлер в буфер, затем
-// разбор по строкам. Своего хендлера не пишем — формат записи тот, что видит
-// эксплуатант.
 type recorder struct{ buf bytes.Buffer }
 
 func (r *recorder) logger() *slog.Logger { return slog.New(slog.NewJSONHandler(&r.buf, nil)) }
@@ -35,9 +32,6 @@ func (r *recorder) records(t *testing.T) []map[string]any {
 	return out
 }
 
-// Ключи арендаторов из таблицы валидатор конфигурации не видит, и о ключе
-// короче config.MinKeyBytes (ADR-0060) предупреждает источник. Граница — в
-// байтах: 31 предупреждает, 32 и 33 — нет; кириллица весит вдвое.
 func TestSQLSourceWarnsAboutShortKeyFromTable(t *testing.T) {
 	cases := []struct {
 		name string
@@ -73,10 +67,6 @@ func TestSQLSourceWarnsAboutShortKeyFromTable(t *testing.T) {
 	}
 }
 
-// Цикл перезагрузки читает таблицу каждые tenants.reload_interval, а
-// предупреждение пишется один раз на арендатора и смену ключа: повторное чтение
-// того же слабого ключа записи не добавляет. Ключ, ставший длинным,
-// забывается, и вернувшийся слабый предупредит снова.
 func TestSQLSourceWarnsOncePerTenantAndKeyChange(t *testing.T) {
 	weak := strings.Repeat("a", 20)
 	table := &fakeTable{}
@@ -108,10 +98,6 @@ func TestSQLSourceWarnsOncePerTenantAndKeyChange(t *testing.T) {
 		"второй арендатор с тем же слабым ключом — своё предупреждение, не одно на ключ")
 }
 
-// Отключённый арендатор не обслуживается и его ключ не действует: предупреждения
-// о нём нет, как у ключей файла (ADR-0060). Ключ, который отвергают правила
-// ADR-0006 (пустой, из пробелов, плейсхолдер), о длине не предупреждает: о нём
-// скажет отказ загрузки.
 func TestSQLSourceDoesNotWarnAboutUnusedOrRejectedKeys(t *testing.T) {
 	table := &fakeTable{}
 	table.set(

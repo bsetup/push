@@ -9,15 +9,12 @@ import (
 	"bsetup-push/internal/app"
 )
 
-// flagSet — флаги подкоманды вместе с общим -config (у version его нет).
 type flagSet struct {
 	*flag.FlagSet
 	config *string
 }
 
-// newFlagSet заводит набор флагов подкоманды. Подсказку печатает parseFlags, и
-// Usage пакета flag пуст: на -h подсказка уходит в stdout с нулевым кодом, на
-// ошибку — в stderr.
+// Usage пуст: parseFlags направляет подсказку на -h в stdout, при ошибке — в stderr.
 func newFlagSet(name string, stderr io.Writer, withConfig bool) *flagSet {
 	fs := &flagSet{FlagSet: flag.NewFlagSet(name, flag.ContinueOnError)}
 	fs.SetOutput(stderr)
@@ -33,7 +30,6 @@ func configFlags(stderr io.Writer) *flagSet  { return newFlagSet("config", stder
 func reloadFlags(stderr io.Writer) *flagSet  { return newFlagSet("reload", stderr, true) }
 func versionFlags(stderr io.Writer) *flagSet { return newFlagSet("version", stderr, false) }
 
-// inspectFlags — флаги inspect, разобранные в o.
 func inspectFlags(stderr io.Writer, o *app.InspectOptions) *flagSet {
 	fs := newFlagSet("inspect", stderr, true)
 	fs.StringVar(&o.Tenant, "tenant", "", "идентификатор арендатора (обязателен вместе с -channel)")
@@ -46,7 +42,6 @@ func inspectFlags(stderr io.Writer, o *app.InspectOptions) *flagSet {
 	return fs
 }
 
-// subcommandFlags — флаги подкоманды по имени для help; nil — такой нет.
 func subcommandFlags(name string, stderr io.Writer) *flagSet {
 	switch name {
 	case "serve":
@@ -63,11 +58,7 @@ func subcommandFlags(name string, stderr io.Writer) *flagSet {
 	return nil
 }
 
-// parseFlags разбирает флаги подкоманды. При ok = false продолжать нельзя, а
-// code — код выхода: на -h подсказка в stdout и ноль, на неизвестный флаг и
-// лишний позиционный аргумент — ошибка командной строки. Лишний аргумент не
-// пропускается молча: «config -config a.toml b.toml» иначе проверял бы один
-// первый файл.
+// parseFlags: при ok = false code содержит код выхода, включая успешный -h.
 func parseFlags(fs *flagSet, args []string, stdout, stderr io.Writer) (code int, ok bool) {
 	err := fs.Parse(args)
 	switch {
@@ -85,7 +76,6 @@ func parseFlags(fs *flagSet, args []string, stdout, stderr io.Writer) (code int,
 	return exitOK, true
 }
 
-// printFlags печатает подсказку по флагам подкоманды.
 func printFlags(fs *flagSet, w io.Writer) {
 	fmt.Fprintf(w, "использование: bsetup-pushd %s [флаги]\n", fs.Name())
 	out := fs.Output()

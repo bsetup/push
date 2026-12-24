@@ -32,12 +32,6 @@ func TestControlNamesDistributionRevisionAndArchitecture(t *testing.T) {
 	}
 }
 
-// NFR-28: установка не требует доступа в сеть. Единственная зависимость —
-// passwd: из него postinst берёт useradd. Пакет adduser зависимостью не
-// годится: в Debian 13 его в базовой установке нет, и dpkg -i без сети на
-// чистой системе отказал бы; passwd там есть, у него Priority: required.
-// Бинарь собран с CGO_ENABLED=0 и не тянет ни libsqlite3, ни клиентских
-// библиотек СУБД.
 func TestControlDependsOnPasswdAndNothingElse(t *testing.T) {
 	fields := controlFields(t, stage(t, "bookworm", "amd64"))
 
@@ -61,10 +55,6 @@ func TestControlCarriesSizeMaintainerAndDescription(t *testing.T) {
 		"Description обязан иметь развёрнутую часть, а не только однострочную аннотацию")
 }
 
-// Версию пакета скрипт выводит из версии продукта, вшитой в бинарь (ADR-0047).
-// Пререлиз semver становится «~»: иначе dpkg считал бы 1.0.0-rc.1 новее 1.0.0,
-// и апгрейд с кандидата на выпуск был бы понижением. Dev-сборка из хеша коммита
-// получает «0~»: версия dpkg начинается с цифры и не обгоняет настоящие выпуски.
 func TestDebVersionDerivesFromTheProductVersion(t *testing.T) {
 	for _, tc := range []struct {
 		version, dist, want string
@@ -73,7 +63,6 @@ func TestDebVersionDerivesFromTheProductVersion(t *testing.T) {
 		{"1.0.0", "trixie", "1.0.0-1~trixie1"},
 		{"1.0.0-rc.1", "bookworm", "1.0.0~rc.1-1~bookworm1"},
 		{"1.0.0-rc.1", "trixie", "1.0.0~rc.1-1~trixie1"},
-		// git describe после кандидата и после выпуска
 		{"1.0.0-rc.1-3-gabc1234", "bookworm", "1.0.0~rc.1-3-gabc1234-1~bookworm1"},
 		{"1.0.0-3-gabc1234", "bookworm", "1.0.0-3-gabc1234-1~bookworm1"},
 		{"70a24d4-dirty", "bookworm", "0~70a24d4-dirty-1~bookworm1"},
@@ -89,8 +78,6 @@ func TestDebVersionDerivesFromTheProductVersion(t *testing.T) {
 	}
 }
 
-// debversion и раскладка считают версию одним кодом: строка, которую печатает
-// debversion, совпадает с версией в DEBIAN/control.
 func TestDebversionPrintsWhatControlCarries(t *testing.T) {
 	for _, dist := range []string{"bookworm", "trixie"} {
 		t.Run(dist, func(t *testing.T) {
@@ -110,10 +97,7 @@ func TestStagingRefusesUnknownDistributionArchitectureOrBinary(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "bsetup-pushd")
 	require.NoError(t, os.WriteFile(binary, fakeELF("amd64"), 0o755))
 
-	// Отказ проверяется и по коду выхода, и по тексту: «упало где-то дальше по
-	// скрипту» — не то же самое, что «отказано с объяснением». Без второй
-	// половины проверки снятая проверка аргумента выглядит исправной, потому
-	// что раскладка всё равно спотыкается на первом же копировании.
+	// Без проверки текста сбой копирования скрыл бы пропущенную проверку аргумента.
 	for _, tc := range []struct {
 		name, says string
 		args       []string

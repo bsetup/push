@@ -14,18 +14,12 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Буфер писателя ограничен только байтами, числа мест у очереди нет
-// (ADR-0043 и поправка к нему).
-
-// sized — сообщение, чья цена в буфере писателя ровно size байт; size не
-// меньше цены пустого сообщения.
+// sized требует size не меньше цены пустого сообщения.
 func sized(size int64) *pb.OutgoingMessage {
 	body := size - protocol.NewOutgoing(&pb.OutgoingMessage{}).Size()
 	return &pb.OutgoingMessage{Body: strings.Repeat("x", int(body))}
 }
 
-// Сообщения копятся, пока их цена в сумме не превысит предел; сообщение,
-// которое его превысило бы, закрывает соединение переполнением.
 func TestBufferIsBoundedByBytes(t *testing.T) {
 	h := New(Options{BufferBytes: 2000})
 	rcpt := []channel.Ref{privateRef(t, privA)}
@@ -40,8 +34,6 @@ func TestBufferIsBoundedByBytes(t *testing.T) {
 	assert.Equalf(t, ReasonOverflow, c.Reason(), "сообщение сверх предела закрывает соединение переполнением")
 }
 
-// Пустой буфер принимает и сообщение крупнее предела: иначе такое сообщение
-// не дошло бы ни до кого, сколько бы клиент ни читал.
 func TestEmptyBufferAcceptsMessageLargerThanLimit(t *testing.T) {
 	h := New(Options{BufferBytes: 100})
 	rcpt := []channel.Ref{privateRef(t, privA)}
@@ -53,7 +45,6 @@ func TestEmptyBufferAcceptsMessageLargerThanLimit(t *testing.T) {
 	assert.Equalf(t, ReasonOverflow, c.Reason(), "второе сообщение переполняет буфер")
 }
 
-// Отданное писателем освобождает буфер: предел действует на неотданное.
 func TestReleasedBytesFreeTheBuffer(t *testing.T) {
 	h := New(Options{BufferBytes: 1000})
 	rcpt := []channel.Ref{privateRef(t, privA)}
@@ -66,8 +57,6 @@ func TestReleasedBytesFreeTheBuffer(t *testing.T) {
 	assert.Equalf(t, ReasonActive, c.Reason(), "отданные сообщения не копятся в буфере")
 }
 
-// Переполнение отменяет контекст соединения: по нему писатель обрывает
-// запись, начатую до переполнения (ADR-0043).
 func TestOverflowCancelsConnectionContext(t *testing.T) {
 	h := New(Options{BufferBytes: 300})
 	rcpt := []channel.Ref{privateRef(t, privA)}
@@ -85,11 +74,7 @@ func TestOverflowCancelsConnectionContext(t *testing.T) {
 	assert.Equalf(t, ReasonOverflow, c.Reason(), "причина известна к отмене контекста")
 }
 
-// Соединение, переполнившееся, пока Add подключал его каналы по одному, не
-// попадает в оставшиеся списки (см. attach): закрытое соединение
-// засчиталось бы в max_conn_per_channel и вытеснило живое. Окно ставит точка
-// остановки attachPause между объявлением псевдонима второго канала и
-// членством в нём.
+// attachPause останавливает подключение второго канала до добавления в список.
 func TestConnectionClosedWhileAttachingStaysOutOfRemainingChannels(t *testing.T) {
 	const limit = 1
 	h := New(Options{})
@@ -102,8 +87,6 @@ func TestConnectionClosedWhileAttachingStaysOutOfRemainingChannels(t *testing.T)
 		if calls != 2 {
 			return
 		}
-		// Первый канал подключён, второй — ещё нет: соединение уже в
-		// реестре, и рассылка может его переполнить.
 		h.shards[mustRef(t, privA)[0]].mu.RLock()
 		list := h.shards[mustRef(t, privA)[0]].conns[key{tenant: tenantA, id: mustRef(t, privA)}]
 		h.shards[mustRef(t, privA)[0]].mu.RUnlock()
@@ -129,9 +112,6 @@ func mustRef(t *testing.T, hexID string) channel.ID {
 	return id
 }
 
-// Запись о переполнении не называет прикладного кода: у переполнения его нет,
-// а код закрытия выбирает транспорт (drop). Запись о вытеснении называет
-// code=4029.
 func TestOverflowRecordCarriesNoApplicationCode(t *testing.T) {
 	var out strings.Builder
 	h := New(Options{BufferBytes: 300, Logger: slog.New(slog.NewTextHandler(&out, nil))})
@@ -151,9 +131,6 @@ func TestOverflowRecordCarriesNoApplicationCode(t *testing.T) {
 	assert.Containsf(t, out.String(), "code=4029", "у вытеснения прикладной код есть: %s", out.String())
 }
 
-// Resync снимает все соединения процесса, каждое один раз, на всех
-// арендаторах и каналах, причиной ReasonResync (ADR-0044). Записи на
-// соединение нет (drop): о снятии одной записью сообщает приём с шины.
 func TestResyncDropsEveryConnectionOnce(t *testing.T) {
 	var out strings.Builder
 	h := New(Options{Logger: slog.New(slog.NewTextHandler(&out, nil))})
@@ -177,10 +154,6 @@ func TestResyncDropsEveryConnectionOnce(t *testing.T) {
 	assert.Zerof(t, h.Resync(), "снимать больше нечего")
 }
 
-// ResyncTenant снимает соединения одного арендатора, каждое один раз, причиной
-// ReasonResync, — и только их: издатель потерял конверты этого арендатора, а
-// соединения остальных получили всё (ADR-0080). Каналы у арендаторов те же:
-// изоляция держится на ключе реестра, а не на идентификаторе канала (FR-43).
 func TestResyncTenantKeepsOtherTenants(t *testing.T) {
 	var out strings.Builder
 	h := New(Options{Logger: slog.New(slog.NewTextHandler(&out, nil))})
@@ -201,9 +174,6 @@ func TestResyncTenantKeepsOtherTenants(t *testing.T) {
 	assert.Zerof(t, h.ResyncTenant(tenantA), "снимать у арендатора больше нечего")
 }
 
-// Тысяча мелких сообщений (push.partMessages, партия конвейера, ADR-0040),
-// ещё никем не вычитанных, не закрывает соединение: очередь ограничена только
-// байтами (поправка ADR-0043), и всё доходит целиком и по порядку.
 func TestPartitionSizedBurstFitsWhileBytesFit(t *testing.T) {
 	h := New(Options{})
 	rcpt := []channel.Ref{privateRef(t, privA)}
@@ -220,10 +190,6 @@ func TestPartitionSizedBurstFitsWhileBytesFit(t *testing.T) {
 	}
 }
 
-// Очередь, выросшая под всплеск, опустев, отпускает свой массив: соединение,
-// получившее партию в тысячу сообщений, иначе держало бы массив указателей до
-// конца жизни. Малый массив (retainedQueue) остаётся: поток по сообщению не
-// выделяет его на каждой доставке.
 func TestDrainedQueueReleasesBurstArray(t *testing.T) {
 	h := New(Options{})
 	rcpt := []channel.Ref{privateRef(t, privA)}
@@ -247,10 +213,6 @@ func TestDrainedQueueReleasesBurstArray(t *testing.T) {
 	)
 }
 
-// Сигнал Ready с одним местом не теряет сообщений. Потребитель, который ждёт
-// его перед каждым Take, как писатель WebSocket, получает всё, сколько бы
-// сообщений ни пришло под одним взводом: Take, оставив в очереди ещё, взводит
-// сигнал снова.
 func TestReadySignalsEveryQueuedMessage(t *testing.T) {
 	h := New(Options{})
 	rcpt := []channel.Ref{privateRef(t, privA)}
@@ -273,11 +235,6 @@ func TestReadySignalsEveryQueuedMessage(t *testing.T) {
 	}
 }
 
-// Потребитель, постоянно отстающий на несколько сообщений (писатель
-// WebSocket, который не успевает обнулить очередь), не растит массив очереди:
-// прочитанный префикс сдвигается (compact), и размер массива задаёт длина
-// очереди независимо от числа сообщений потока. Предел max_buffer_bytes такой
-// рост не ограничивает.
 func TestLaggingConsumerKeepsQueueArrayBounded(t *testing.T) {
 	for _, lag := range []int{1, 100} {
 		h := New(Options{})
@@ -302,8 +259,6 @@ func TestLaggingConsumerKeepsQueueArrayBounded(t *testing.T) {
 	}
 }
 
-// Массив, выросший под всплеск, сжимается, когда отставание сократилось, хотя
-// очередь так и не опустела.
 func TestQueueArrayShrinksAfterBurstWithoutEmptying(t *testing.T) {
 	h := New(Options{})
 	rcpt := []channel.Ref{privateRef(t, privA)}

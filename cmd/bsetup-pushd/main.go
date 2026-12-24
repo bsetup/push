@@ -1,10 +1,3 @@
-// Command bsetup-pushd — совместимая замена push-сервера Bitrix.
-//
-// Подкоманды: serve — запуск процесса, inspect — чтение состояния через порты
-// рантайма, config — разбор и валидация конфигурации без открытия сети,
-// reload — перечитывание конфигурации работающим serve из ExecReload юнита,
-// version — версия сборки. Управления арендаторами из CLI нет
-// (site/content/docs/architecture/README.md §6). help и -h печатают подсказку.
 package main
 
 import (
@@ -20,8 +13,6 @@ import (
 	"bsetup-push/internal/version"
 )
 
-// Коды выхода. Ошибка в командной строке отличается от отказа: первую чинят
-// в вызове, второй — в конфигурации или окружении.
 const (
 	exitOK    = 0
 	exitFail  = 1
@@ -32,8 +23,6 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-// run — тестируемое ядро команды: разбирает подкоманду и возвращает код
-// выхода процесса, не трогая глобального состояния.
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		usage(stderr)
@@ -77,8 +66,6 @@ func usage(w io.Writer) {
 `)
 }
 
-// cmdHelp печатает подсказку в stdout: о программе целиком или о флагах
-// одной подкоманды. Просьба о подсказке — не ошибка, код выхода нулевой.
 func cmdHelp(args []string, stdout, stderr io.Writer) int {
 	switch len(args) {
 	case 0:
@@ -99,7 +86,6 @@ func cmdHelp(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-// cmdVersion — NFR-30: версия сборки. Флагов у подкоманды нет, кроме -h.
 func cmdVersion(args []string, stdout, stderr io.Writer) int {
 	if code, ok := parseFlags(versionFlags(stderr), args, stdout, stderr); !ok {
 		return code
@@ -108,11 +94,7 @@ func cmdVersion(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-// loadConfig разбирает флаги подкоманды и конфигурацию. При отказе она сама
-// печатает предупреждения валидатора вместе с ошибкой: причина отказа бывает
-// видна только из них (опечатка в имени переменной BSPUSH_, config.LoadFS).
-// При успехе предупреждения возвращаются: config, inspect и reload печатают их
-// сами, serve отдаёт их журналу Run.
+// При отказе печатаются и предупреждения: в них может быть причина отказа.
 func loadConfig(fs *flagSet, args []string, stdout, stderr io.Writer) (config.Config, []string, int, bool) {
 	if code, ok := parseFlags(fs, args, stdout, stderr); !ok {
 		return config.Config{}, nil, code, false
@@ -136,19 +118,6 @@ func printWarnings(w io.Writer, warnings []string) {
 	}
 }
 
-// cmdServe — то же, что config, плюс запуск: предупреждения уходят в журнал
-// внутри app.Run, сигналы и мягкая остановка — там же. SIGHUP перечитывает тот
-// же файл с окружением-снимком переменных BSPUSH_ на момент старта; свежее
-// приносит подкоманда reload через RUNTIME_DIRECTORY (FR-57). Пару TLS
-// перечитывает сам слушатель своим итогом, и загрузчик перечитывания её не
-// проверяет (config.ReloadEnv, FR-63).
-//
-// SIGHUP перехватывается до разбора конфигурации (перехват и буфер — см.
-// app.catchHangups): kill -HUP или docker kill -s HUP может прийти, пока
-// процесс ещё читает файлы. systemctl reload до READY=1 юнита Type=notify
-// systemd сливает с запуском и сигнала не шлёт. После возврата Run сигнал
-// игнорируется. Окружение процесса уходит в Run целиком: из него Run берёт и
-// NOTIFY_SOCKET.
 func cmdServe(args []string, stdout, stderr io.Writer) int {
 	hangups := make(chan os.Signal, 1)
 	signal.Notify(hangups, syscall.SIGHUP)

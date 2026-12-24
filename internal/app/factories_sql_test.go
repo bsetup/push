@@ -24,9 +24,6 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Три записи таблицы фабрик Store требуют живого сервиса. Тест проверяет
-// сборку и проводку настроек: горизонты из [limits] доезжают до драйвера, что
-// видно по срезанному потолку expiry (FR-29).
 func TestStoreFactoriesWithLiveServices(t *testing.T) {
 	deps := driverDeps{
 		Limits: config.Limits{
@@ -50,8 +47,7 @@ func TestStoreFactoriesWithLiveServices(t *testing.T) {
 			require.NoErrorf(t, err, "фабрика драйвера %q обязана собрать хранилище", name)
 			t.Cleanup(func() { require.NoErrorf(t, st.Close(), "закрытие драйвера %q", name) })
 
-			// Арендатор у каждого прогона свой: тестовая база живёт дольше
-			// одного запуска, и чужая история сбивала бы выдачу.
+			// Уникальный арендатор изолирует прогон от остатков общей базы.
 			tenant := "portal-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 			ref := channel.Ref{Private: mustChannelID(t, "aa000000000000000000000000000001")}
 			ids, err := st.Commit(t.Context(), tenant, []push.Draft{{
@@ -70,9 +66,6 @@ func TestStoreFactoriesWithLiveServices(t *testing.T) {
 	}
 }
 
-// Драйвер присутствия sql — одна запись таблицы на все SQL-диалекты: диалект
-// выбирает строка подключения. Срок метки берётся из [limits], что видно по
-// протуханию метки, как у memory в TestBusAndPresenceFactoriesBuildWorkingDrivers.
 func TestPresenceFactoryWithLiveSQL(t *testing.T) {
 	deps := driverDeps{
 		Limits: config.Limits{
@@ -107,10 +100,6 @@ func TestPresenceFactoryWithLiveSQL(t *testing.T) {
 	}
 }
 
-// Все три SQL-потребителя принимают PostgreSQL в форме ключ=значение: Store и
-// Presence собираются фабриками, база арендаторов открывается openTenantDB в
-// записи и на чтение. Строка передаётся как есть, а не переписывается обратно
-// в URL, — иначе тест проверял бы другую форму.
 func TestSQLConsumersAcceptPostgresKeyValue(t *testing.T) {
 	base := requireDSNEnv(t, "TEST_POSTGRES_DSN")
 	schema := "bspush_kv_" + strconv.FormatInt(time.Now().UnixNano(), 36)
@@ -188,9 +177,6 @@ func TestSQLConsumersAcceptPostgresKeyValue(t *testing.T) {
 	require.NoErrorf(t, ro.Close(), "закрытие базы арендаторов на чтение")
 }
 
-// postgresKeyValueDSN собирает адрес libpq из URL тестовой СУБД и схемы
-// прогона; значения экранируются по правилам ключ=значение (одинарные кавычки
-// и обратная косая — с обратной косой).
 func postgresKeyValueDSN(t *testing.T, base, schema string) string {
 	t.Helper()
 	u, err := url.Parse(base)

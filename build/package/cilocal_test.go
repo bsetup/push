@@ -11,9 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ciLocal запускает scripts/ci-local.sh на подменном ci.yml: скрипт читает
-// workflow из корня своего дерева, поэтому копия скрипта кладётся в
-// временный корень рядом с ним.
+// Скрипт ищет workflow относительно своего корня.
 func ciLocal(t *testing.T, workflow string, job string) (string, error) {
 	t.Helper()
 	root := t.TempDir()
@@ -32,9 +30,6 @@ func ciLocal(t *testing.T, workflow string, job string) (string, error) {
 
 const ciHead = "name: ci\non: push\njobs:\n"
 
-// Форма, которой разбор не знает, даёт отказ с объяснением: многострочный
-// «run: |», «- run:» без name, переменная окружения с многострочным значением,
-// job без шагов. Иначе пропущенный шаг оставил бы job зелёным без исполнения.
 func TestCILocalRefusesWhatItCannotParse(t *testing.T) {
 	for _, tc := range []struct{ name, job, says string }{
 		{"многострочный run", "  j:\n    runs-on: x\n    steps:\n      - name: a\n        run: |\n          echo один\n", "не в форме «        run: команда»"},
@@ -52,7 +47,6 @@ func TestCILocalRefusesWhatItCannotParse(t *testing.T) {
 	}
 }
 
-// Положительный случай: каждый шаг исполняется по порядку, с окружением job'а.
 func TestCILocalRunsEveryStepWithJobEnvironment(t *testing.T) {
 	job := "  j:\n    runs-on: x\n    env:\n      WORD: слово\n    steps:\n      - uses: actions/checkout@v4\n" +
 		"      - name: a\n        run: echo \"первый $WORD\"\n      - name: b\n        run: echo второй\n"
@@ -65,9 +59,6 @@ func TestCILocalRunsEveryStepWithJobEnvironment(t *testing.T) {
 	assert.Containsf(t, out, "все job'ы зелёные: j", "итог прогона:\n%s", out)
 }
 
-// scripts/ci-local.sh без аргументов повторяет каждый job ci.yml: job,
-// заведённый в workflow и забытый в списке скрипта, локально не гонялся бы, а
-// итог показывал бы «все job'ы зелёные».
 func TestCILocalRunsEveryJobOfCIByDefault(t *testing.T) {
 	workflow, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "ci.yml"))
 	require.NoErrorf(t, err, ".github/workflows/ci.yml обязан читаться")

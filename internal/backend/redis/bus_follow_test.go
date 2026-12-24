@@ -17,13 +17,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Правила чтения шины без сервера (ADR-0080, п. 8): позиция идёт только
-// чтением, подписка без позиции кончается Resync, «сервер не ответил» — только
-// по истечении срока, отпечаток и якоря различимы.
-
-// Позиция идёт за прочитанным, а не за якорем тишины: чужая запись e, вставшая
-// в поток между сроком ожидания и якорем, читается следующей страницей, а не
-// остаётся позади. За ней — f, пришедшая после якоря, ровно один раз.
 func TestStreamSilenceAnchorIsReadNotAssigned(t *testing.T) {
 	b := newOfflineBus(t, BusOptions{})
 	a0, a3 := anchorAt("1-0"), anchorAt("3-0")
@@ -59,9 +52,6 @@ func TestStreamSilenceAnchorIsReadNotAssigned(t *testing.T) {
 		"следующая запись приходит один раз: позиция идёт за прочитанным")
 }
 
-// Подписка, не установленная с первой попытки, позиции не имеет: после
-// разрыва — Broken, затем Resync от первого якоря и живые конверты. Читать
-// поток от пустой позиции нельзя — Redis такое начало отвергает.
 func TestStreamWithoutPositionResyncs(t *testing.T) {
 	b := newOfflineBus(t, BusOptions{})
 	fresh := anchorAt("3-0")
@@ -86,10 +76,6 @@ func TestStreamWithoutPositionResyncs(t *testing.T) {
 	assert.Equalf(t, "живой", nextOf(t, stream).Message.GetBody(), "после Resync — записи за первым якорем")
 }
 
-// «Сервер не ответил дольше срока» — только когда срок ожидания вышел:
-// истёк срок контекста или сокета, ожидание длилось не меньше ReadIdle, и это
-// не подключение. Обрыв связи, отмена при остановке и таймаут подключения
-// названы своими причинами (site/content/docs/deployment/monitoring.md).
 func TestStreamWaitFailureNamesSilenceOnlyAfterDeadline(t *testing.T) {
 	const idle = 30 * time.Second
 	readTimeout := &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}
@@ -123,9 +109,6 @@ func TestStreamWaitFailureNamesSilenceOnlyAfterDeadline(t *testing.T) {
 	}
 }
 
-// Отпечаток записи не зависит от порядка обхода map: поля идут по именам, и
-// у записи с двумя полями он один и тот же на каждом вызове. Значения,
-// переставленные между полями, — другая запись.
 func TestStreamDigestFollowsFieldNames(t *testing.T) {
 	values := map[string]any{fieldEnvelope: "конверт", fieldAnchor: "host-a-1-a 1", "zz": "третье"}
 	want := digest(values)
@@ -140,9 +123,6 @@ func TestStreamDigestFollowsFieldNames(t *testing.T) {
 	assert.Truef(t, ok, "запись с двумя полями доказывает непрерывность от себя самой")
 }
 
-// Якоря одного процесса различимы: значение — uid и номер якоря. Якорь,
-// заведённый заново в потоке после потери данных, не совпадёт с прежним по
-// отпечатку, даже попав в тот же ID.
 func TestStreamAnchorsOfOneProcessDiffer(t *testing.T) {
 	b := newOfflineBus(t, BusOptions{})
 
@@ -153,7 +133,6 @@ func TestStreamAnchorsOfOneProcessDiffer(t *testing.T) {
 		"значение якоря начинается с uid процесса: %q, %q", first, second)
 }
 
-// anchorOf — значение якоря принадлежит процессу origin: «<uid> <номер>».
 func anchorOf(value any, origin string) bool {
 	s, ok := value.(string)
 	return ok && strings.HasPrefix(s, origin+" ")

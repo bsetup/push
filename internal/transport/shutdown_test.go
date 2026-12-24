@@ -13,10 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Остановка процесса дожидается живых WebSocket-сессий. http.Server.Shutdown
-// их не ждёт: соединение перехвачено (hijacked), и сервер про него не знает.
-// Вернуться из Run раньше, чем писатель отправил кадр закрытия, значит
-// оборвать связь вместо 1001 (ADR-0007).
 func TestWaitSessionsBlocksWhileWebSocketIsAlive(t *testing.T) {
 	h := newWSHarness(t)
 	c := h.mustDial(t, wsTarget(t, chanPrivate))
@@ -34,8 +30,6 @@ func TestWaitSessionsBlocksWhileWebSocketIsAlive(t *testing.T) {
 		"после ухода клиента ожидание обязано завершиться без срыва срока")
 }
 
-// Процесс без соединений не задерживает остановку: WaitSessions возвращается
-// сразу.
 func TestWaitSessionsReturnsImmediatelyWithoutSessions(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -43,33 +37,19 @@ func TestWaitSessionsReturnsImmediatelyWithoutSessions(t *testing.T) {
 		"ожидание без живых сессий обязано возвращаться сразу")
 }
 
-// Запись в сокет ограничена по времени: клиент, переставший читать, набивает
-// окно TCP, и без срока писатель завис бы на Write навсегда вместе с
-// соединением, его буфером и сессией. Переполнение буфера (ADR-0005) этот
-// случай не ловит: очередь пуста, потому что сообщение уже забрал писатель.
-//
-// Наблюдается это со стороны клиента: замок теста держит запись ниже
-// библиотеки, в самом net.Conn, и вернуться из Write сервер не может, но по
-// истечении срока рвёт соединение, и клиент видит обрыв, а не тишину.
-//
-// Клиент, переставший читать, виден эксплуатанту: запись warn и счётчик
-// bsetup_push_websocket_errors_total{op="write"}.
 func TestWriterGivesUpOnStuckSocket(t *testing.T) {
 	gate := newWriteGate()
 	spy := &metricsSpy{}
 	h := newWSHarnessOn(t, gate, withMetrics(spy), func(o *tuning) { o.WSWriteTimeout = 100 * time.Millisecond })
 	c := h.mustDial(t, wsTarget(t, chanPrivate))
 
-	// Подписка должна дойти до реестра: иначе публикация никого не найдёт, и
-	// писатель не дойдёт до записи.
 	require.Eventuallyf(t, func() bool { return h.core.Hub().Channels() == 1 }, wsWait, time.Millisecond,
 		"соединение обязано зарегистрироваться в реестре")
 
 	gate.block()
 	h.publishFast(t, chanPrivate, "клиент это уже не прочитает")
 
-	// Срок чтения заведомо больше срока записи: иначе «сервер не оборвал связь»
-	// было бы неотличимо от «тест не дождался».
+	// Срок чтения больше срока записи, чтобы различить таймауты клиента и сервера.
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	_, _, err := c.Read(ctx)
@@ -77,8 +57,7 @@ func TestWriterGivesUpOnStuckSocket(t *testing.T) {
 	require.Errorf(t, err, "сервер обязан оборвать соединение, в которое не смог записать за отведённый срок")
 	require.NotErrorIsf(t, err, context.DeadlineExceeded,
 		"обрыв обязан прийти от сервера по его сроку записи, а не по сроку ожидания теста: %v", err)
-	// Замок держит Write ниже библиотеки, и вернуться из него писатель может
-	// только после снятия замка — тогда он и пишет, почему кадр не ушёл.
+	// Заблокированный Write возвращается и пишет отказ только после release.
 	gate.release()
 	require.Eventuallyf(t, func() bool {
 		_, ok := h.logs.find("клиент не читает: кадр не записан в отведённый срок, соединение обрывается")
@@ -87,10 +66,6 @@ func TestWriterGivesUpOnStuckSocket(t *testing.T) {
 	assert.Containsf(t, spy.websocketFailures(), wsOpWrite, "отказ записи по сроку обязан считаться метрикой")
 }
 
-// Сессия встаёт на учёт до ответа 101. Иначе остановка, у которой
-// http.Server.Shutdown уже вернулся (соединение перехвачено), не видела бы
-// сессию между 101 и учётом и завершала бы процесс, не дождавшись её кадра
-// закрытия. Окно задаёт точка остановки acceptPause сразу за апгрейдом.
 func TestSessionIsCountedBeforeUpgradeAnswer(t *testing.T) {
 	h := newWSHarness(t)
 	upgraded := make(chan struct{})
@@ -119,11 +94,7 @@ func TestSessionIsCountedBeforeUpgradeAnswer(t *testing.T) {
 		"сессия, уже ответившая 101, обязана быть на учёте: остановка ждёт её кадра закрытия")
 }
 
-// Закрытие не ждёт ответного кадра молчащего клиента дольше короткого срока:
-// библиотека ждёт его до пяти секунд, и остановка с таким клиентом
-// затягивалась бы на них сверх server.shutdown_delay. Клиент здесь — голый
-// сокет после рукопожатия, который ничего не читает и на закрытие не
-// отвечает.
+// Голый сокет не отвечает на close автоматически, в отличие от клиента библиотеки.
 func TestWebSocketCloseDoesNotWaitForSilentPeer(t *testing.T) {
 	h := newWSHarness(t)
 	c, err := net.Dial("tcp", h.srv.Listener.Addr().String())
@@ -143,7 +114,6 @@ func TestWebSocketCloseDoesNotWaitForSilentPeer(t *testing.T) {
 		"закрытие с молчащим клиентом обязано уложиться в короткий срок, а не в пять секунд библиотеки")
 }
 
-// upgradeRaw проходит рукопожатие вручную и ничего больше не читает.
 func upgradeRaw(c net.Conn, host, target string) error {
 	request := "GET " + target + " HTTP/1.1\r\nHost: " + host + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
 		"Sec-WebSocket-Key: AQIDBAUGBwgJCgsMDQ4PEC==\r\nSec-WebSocket-Version: 13\r\n\r\n"

@@ -8,9 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Отказы и предупреждения называют арендатора по id: так его называет
-// эксплуатант и так его адресует окружение. Порядковый номер сдвигается, когда
-// арендатора добавляют или убирают, и указывал бы на соседа (ADR-0066).
 func TestTenantErrorsNameIDNotIndex(t *testing.T) {
 	src := `
 [server]
@@ -77,8 +74,6 @@ client_id = "c"
 	}
 }
 
-// Арендатор без id называется причиной, а не номером и не пустой строкой;
-// переменной окружения ему не подсказывают: без годного id её нет.
 func TestTenantWithoutIDIsRefusedWithReason(t *testing.T) {
 	cases := map[string]string{
 		"ключа id нет":       "",

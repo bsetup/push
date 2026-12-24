@@ -28,8 +28,6 @@ func dirListing(t *testing.T, dir string) []string {
 	return names
 }
 
-// Присутствие на чтение (inspect, ADR-0041) поверх файла SQLite базы не
-// заводит: файла нет — отказ, и ничего не создано.
 func TestReadOnlyPresenceRefusesMissingFile(t *testing.T) {
 	dir := t.TempDir()
 
@@ -40,9 +38,6 @@ func TestReadOnlyPresenceRefusesMissingFile(t *testing.T) {
 	assert.Emptyf(t, dirListing(t, dir), "ни каталога, ни файла")
 }
 
-// Присутствие на чтение читает метки и записи процессов, заведённые процессом
-// serve, ничего не меняя: ни мёртвых записей не вычищает, ни файлов рядом с
-// базой не оставляет.
 func TestReadOnlyPresenceReadsWithoutChangingAnything(t *testing.T) {
 	dir := t.TempDir()
 	dsn := filepath.Join(dir, "presence.db")
@@ -83,7 +78,6 @@ func TestReadOnlyPresenceReadsWithoutChangingAnything(t *testing.T) {
 	assert.Equalf(t, 1, n, "мёртвую запись на чтение не вычищают — это работа сервера")
 }
 
-// Арендаторы на чтение: таблицу не заводит, файла без схемы не меняет.
 func TestReadOnlyTenantSchemaIsCheckedNotCreated(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "tenants.db")
 	require.NoError(t, os.WriteFile(dsn, nil, 0o600))
@@ -99,8 +93,6 @@ func TestReadOnlyTenantSchemaIsCheckedNotCreated(t *testing.T) {
 	assert.Zerof(t, info.Size(), "файл без схемы остаётся нетронутым")
 }
 
-// Присутствие на чтение схему не мигрирует: файл без схемы даёт отказ, потому
-// что подкоманда inspect только читает.
 func TestReadOnlyPresenceRefusesFileWithoutSchema(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "presence.db")
 	require.NoError(t, os.WriteFile(dsn, nil, 0o600))

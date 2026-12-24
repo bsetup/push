@@ -9,13 +9,11 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// incoming — событие после кодека: mid и тело (text).
 type incoming struct {
 	mid  string
 	text string
 }
 
-// decode — LegacyCodec или ProtobufCodec клиента: события ответа или кадра.
 func decode(raw []byte, binary bool) ([]incoming, error) {
 	var out []incoming
 	if !binary {

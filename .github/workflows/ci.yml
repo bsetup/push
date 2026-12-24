@@ -1,7 +1,4 @@
-# CI повторяет цели Makefile, которые гоняются локально перед коммитом
-# (NFR-01). Тот же набор job'ов поднимается на этой машине скриптом
-# scripts/ci-local.sh: образы сервисов, их окружение и адреса TEST_*_DSN он
-# читает отсюда, поэтому расходиться им негде.
+# scripts/ci-local.sh читает образы, окружение и TEST_*_DSN отсюда.
 name: ci
 
 on:
@@ -26,22 +23,18 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          # Тот же патч, что в go.mod (toolchain) и Makefile (GOTOOLCHAIN).
           go-version: "1.27.4"
       - name: make audit
         run: make audit
       - name: make build/harness
         run: make build/harness
-      # Воспроизводимость SBOM выпуска: два make sbom с разными кешами модулей
-      # дают одинаковые байты.
       - name: make test/sbom
         run: make test/sbom
       - name: make lint/workflows
         run: make lint/workflows
 
-  # nginx перед процессом (ADR-0033): конфиг из site/content/docs/deployment/nginx.md и
-  # конфиг роли bitrix-env — nginx -t, граница доверия и клиенты; процесс на
-  # конфиге пакета в том же контейнере.
+  # nginx перед процессом (ADR-0033): site/content/docs/deployment/nginx.md
+  # и конфиг роли bitrix-env.
   nginx:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -55,10 +48,7 @@ jobs:
       - name: make test/nginx
         run: make test/nginx
 
-  # Compose из site/content/docs/deployment/docker.md: файлы извлекаются из документа,
-  # docker compose config, сборка образа, up, проба /healthz, публикация на
-  # 127.0.0.1:9010 и доставка подписчику на 8080. Проект compose снимается с
-  # томами при любом исходе (test/compose/run.sh).
+  # Файлы Compose извлекаются из site/content/docs/deployment/docker.md (test/compose/run.sh).
   compose:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -69,12 +59,6 @@ jobs:
       - name: make test/compose
         run: make test/compose
 
-  # Драйвер redis на Redis Sentinel (ADR-0081) и Redis Cluster (ADR-0082):
-  # стенд compose — мастер, реплика и три Sentinel, кластер из трёх мастеров с
-  # репликами, все на образе redis:7 с тем же digest, что у job backends, — и
-  # тесты драйвера, собранные под Linux, в контейнере сети стенда:
-  # контрактные наборы и переключение мастера трижды подряд. Проект compose
-  # снимается с томами при любом исходе (test/redis-ha/run.sh).
   redis-ha:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -88,15 +72,8 @@ jobs:
       - name: make test/redis-ha
         run: make test/redis-ha
 
-  # PostgreSQL 16 primary/standby (ADR-0083): стенд compose с физической
-  # потоковой репликацией и синхронным подтверждением на образе postgres:16 с
-  # тем же digest, что у job backends и в docs/dependencies/tools.md §5.1, — и тест
-  # test/sql-ha на хосте с -race: выбор writer обеими формами многоадресного
-  # DSN, молчащий первый адрес, затем фенсинг primary, promotion standby и
-  # восстановление прежних пулов и живого процесса serve без пересоздания
-  # (NFR-39). PostgreSQL не объявляет клиенту внутренние адреса сети, поэтому
-  # опубликованных портов хватает и контейнер тестов не нужен. Проект compose
-  # снимается с томами при любом исходе (test/sql-ha/run.sh).
+  # ADR-0083, NFR-39: тест на хосте, потому что PostgreSQL не объявляет
+  # клиенту внутренние адреса сети; опубликованных портов достаточно.
   sql-ha:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -110,13 +87,6 @@ jobs:
       - name: make test/sql-ha
         run: make test/sql-ha
 
-  # Поставка: lintian по пакетам и жизненный цикл .deb под systemd без сети
-  # на Debian 12 и 13. Цикл: установка, отказ без ключа, песочница и пробы,
-  # перечитывание (новый портал, битый файл, ключ из /etc/default), апгрейды
-  # (conffile с вопросом и без, отвергнутая конфигурация, отказ перезапуска,
-  # policy-rc.d, отключённый юнит), remove, purge (docs/development/release.md).
-  # Контейнеры поднимают сами цели (test/acceptance/*.sh) и убирают их с
-  # томами.
   deb:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -132,10 +102,6 @@ jobs:
       - name: make test/deb
         run: make test/deb
 
-  # Образ: сборка под платформу раннера, проверка запуском, trivy; затем
-  # архив OCI linux/amd64 и linux/arm64 (кросс-компиляция, без эмуляции) и
-  # trivy по каждой платформе. Экспорт OCI нескольких платформ требует
-  # builder'а docker-container: его заводит setup-buildx-action.
   image:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -148,10 +114,7 @@ jobs:
           go-version: "1.27.4"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          # BuildKit закреплён по digest: порядок и сжатие слоёв архива OCI
-          # пишет он, а плавающий moby/buildkit:buildx-stable-1, который
-          # действие берёт по умолчанию, дал бы при повторной сборке тега
-          # другие байты (ADR-0047).
+          # Плавающий BuildKit меняет байты OCI при повторной сборке (ADR-0047).
           driver-opts: image=moby/buildkit:v0.33.1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
       - name: make package/docker
         run: make package/docker
@@ -164,14 +127,6 @@ jobs:
       - name: make scan/oci
         run: make scan/oci
 
-  # Стенд приёмки: машина bitrix-env без живого портала — пакет .deb под
-  # systemd с фрагментом bitrix-env (site/content/docs/deployment/migration.md), nginx роли
-  # push-server с upstream'ами на hostname push-сервера, векторы smoke.py и
-  # binary_mode.py стенда оригинала, издатель PHP-формой и клиенты pull.js.
-  # Под их трафиком проверяются перечитывание без обрывов подписки, мягкая
-  # остановка и апгрейд пакета. Единственная сквозная проверка связки, на
-  # которой стоит замена; проект compose снимается с томами при любом исходе
-  # (test/acceptance/stand/run.sh).
   acceptance:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -185,10 +140,6 @@ jobs:
       - name: make test/acceptance
         run: make test/acceptance
 
-  # Живые драйверы. Образы сервисов закреплены по digest: тег плавает, и
-  # прогон одного коммита шёл бы на разных сборках СУБД. Те же ссылки
-  # записаны в docs/dependencies/tools.md §5.1, ci-local.sh берёт их отсюда. Драйвер
-  # redis на одноузловом Redis Cluster — отдельным шагом своей цели.
   backends:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -202,10 +153,8 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
-      # Второй Redis — с политикой вытеснения allkeys-lru: его ждут проверки
-      # отказа хранилища и предупреждения шины на такой политике. Команду
-      # запуска service-контейнеру GitHub Actions задать нельзя, поэтому
-      # политику выставляет проверка готовности — до первого шага и повторно.
+      # GitHub Actions не задаёт команду запуска service-контейнера, поэтому
+      # политика allkeys-lru выставляется проверкой готовности.
       redis-lru:
         image: redis:7@sha256:44960b3100c48159a66d28c18b0588c193492e25f7551d60e51dd464fc3eca5b
         ports:
@@ -241,10 +190,6 @@ jobs:
           --health-timeout 5s
           --health-retries 30
     env:
-      # TEST_*_DSN — пространство имён, отдельное от BSPUSH_*: это адреса
-      # тестовых серверов, и конфигурацию они не переопределяют
-      # (docs/development/testing.md §5). MySQL — под root: тесты заводят базу на
-      # каждый прогон контракта.
       TEST_REDIS_DSN: redis://127.0.0.1:6379/0
       TEST_REDIS_LRU_DSN: redis://127.0.0.1:6380/0
       TEST_MYSQL_DSN: root:rootpw@tcp(127.0.0.1:3306)/bspush
@@ -258,8 +203,5 @@ jobs:
           go-version: "1.27.4"
       - name: make test/backends
         run: make test/backends
-      # Одноузловой Redis Cluster: service-контейнеру GitHub Actions команду
-      # запуска (--cluster-enabled yes) задать нельзя, поэтому контейнер
-      # поднимает и снимает сама цель (test/redis-cluster/run.sh).
       - name: make test/redis-cluster
         run: make test/redis-cluster

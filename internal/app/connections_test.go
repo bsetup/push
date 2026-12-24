@@ -16,10 +16,6 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// limits.max_connections доходит от конфигурации до транспорта (ADR-0056):
-// WebSocket занимает единственное место процесса, и опрос того же процесса
-// получает 4029 → HTTP 429 сразу, не дожидаясь срока long-polling
-// (transport.defaultPollTimeout); отказ считает метрика процесса.
 func TestRunAppliesConnectionLimitFromConfig(t *testing.T) {
 	cfg := runConfig(t, "127.0.0.1:0")
 	cfg.Limits.MaxConnections = 1
@@ -60,10 +56,7 @@ func TestRunAppliesConnectionLimitFromConfig(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// limits.online_ttl доходит от конфигурации до транспорта (ADR-0079): ping
-// идёт раз в online_ttl, когда тот короче transport.defaultPingInterval. Срок
-// задан в собранной конфигурации мимо валидатора: с его границей
-// config.MinOnlineTTL первого ping пришлось бы ждать десятки секунд.
+// TTL задан ниже минимума валидатора, чтобы не ждать десятки секунд.
 func TestRunPingsWebSocketEveryOnlineTTL(t *testing.T) {
 	cfg := runConfig(t, "127.0.0.1:0")
 	cfg.Limits.OnlineTTL = config.Duration(200 * time.Millisecond)
@@ -84,7 +77,7 @@ func TestRunPingsWebSocketEveryOnlineTTL(t *testing.T) {
 		}})
 	require.NoErrorf(t, err, "апгрейд обязан проходить")
 	require.Equalf(t, http.StatusSwitchingProtocols, resp.StatusCode, "апгрейд отвечает 101")
-	// Ping клиент библиотеки разбирает только в цикле чтения.
+	// Клиент обрабатывает ping только во время чтения.
 	go func() {
 		for {
 			if _, _, err := conn.Read(t.Context()); err != nil {

@@ -1,9 +1,5 @@
-# checks.sh — проверки стенда приёмки: подключается run.sh (source) и
-# пользуется его on, ok, fail, check, eventually, client, key и версиями.
 
-# call <метод> <url> [аргументы curl] — код, заголовки и тело ответа из
-# контейнера-клиента. --path-as-is: иначе curl сам нормализует «..», и обхода
-# не будет.
+# --path-as-is: иначе curl нормализует «..» до отправки обхода.
 call() {
   local method=$1 url=$2
   shift 2
@@ -14,10 +10,8 @@ code() { head -1 <<<"$1"; }
 body() { sed -n '/^---$/,$p' <<<"$1" | tail -n +2; }
 expect() { if [ "$(code "$3")" = "$2" ]; then ok "$1 → $2"; else fail "$1: код $(code "$3") вместо $2"; fi; }
 
-# vectors — smoke.py и binary_mode.py стенда оригинала через nginx: их имена
-# (nginx:8895, push-sub:8010) и ключ (/cfg/sub-8010.json) — те же, что на
-# стенде оригинала. Скрипты не правлены, кроме вектора 1 smoke.py:
-# маршрута /server-stat/ нет, и он ждёт 404 роутера (ADR-0064).
+# В smoke.py изменён только вектор 1: /server-stat/ отсутствует и ожидается
+# 404 роутера (ADR-0064); binary_mode.py — вектор оригинала.
 vectors() {
   local name out
   for name in smoke binary_mode; do
@@ -30,8 +24,6 @@ vectors() {
   done
 }
 
-# refused <что> <ответ call> — отказ самого процесса: 400 с его CORS-заголовком
-# (у собственного 400 nginx его нет) и пустым телом (у прикладного 40xx оно есть).
 refused() {
   local what=$1 out=$2
   if [ "$(code "$out")" = 400 ] && grep -qi '^Access-Control-Allow-Origin: \*' <<<"$out" && [ -z "$(body "$out")" ]; then
@@ -41,9 +33,7 @@ refused() {
   fi
 }
 
-# bypass — обходы «..» к доверенной публикации через nginx bitrix-env:
-# regex-location без пути в proxy_pass передают сырой request-target, и
-# отвергнуть его обязан сам процесс (ADR-0033).
+# Regex-location без пути в proxy_pass передаёт сырой request-target (ADR-0033).
 bypass() {
   local priv=ee000000000000000000000000000027 base path out
   for base in http://nginx http://nginx:8893 https://nginx:8894; do
@@ -54,25 +44,18 @@ bypass() {
   out=$(call GET "http://nginx/bitrix/pub/../subws/?CHANNEL_ID=$priv" -H 'Upgrade: websocket' -H 'Connection: Upgrade' \
     -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Sec-WebSocket-Version: 13')
   if [ "$(code "$out")" = 400 ] && [ "$(body "$out")" = "Bad Request" ]; then ok "апгрейд /bitrix/pub/../subws/ → сырой 400"; else fail "апгрейд по обходу: $(code "$out")"; fi
-  # Публикации обхода не было: подписка с курсором с начала истории не
-  # получает ничего и паркуется — за три секунды ответа нет.
+  # Пустая история паркует подписку; curl истекает без ответа.
   local sig
   sig=$(printf %s "$priv" | openssl dgst -sha1 -hmac "$key" | awk '{print $NF}')
   check "публикации обхода в канале нет: докачка с начала истории пуста" client \
     "test \"\$(curl -s -m 3 -o /dev/null -w '%{http_code}' 'http://nginx/bitrix/sub/?CHANNEL_ID=$priv.$sig&mid=00000000000000000000000000')\" = 000"
 }
 
-# mobile — мобильные порты 8893/8894: подписка доходит (её гоняет трафик), остальное — 403.
 mobile() {
   expect "GET :8893/ — остальное запрещено" 403 "$(call GET http://nginx:8893/)"
   expect "GET :8894/bitrix/pub/ (TLS)" 403 "$(call GET https://nginx:8894/bitrix/pub/)"
 }
 
-# reload — systemctl reload под трафиком (ADR-0070): портал default получает
-# name, процесс применяет набор без перезапуска. Окно перечитывания
-# отмечается файлом /tmp/traffic.reload в клиенте: пока он есть (и три секунды
-# после), обрыв подписки — дефект. Окна перезапуска здесь нет, поэтому
-# недоступность процесса для издателя тоже дефект. Итог окна — в отчёте трафика.
 reload() {
   local pid before last="journalctl -u bsetup-pushd -o cat --no-pager | grep '\"msg\":\"конфигурация перечитана\"'"
   pid=$(on push 'systemctl show -p MainPID --value bsetup-pushd')
@@ -91,26 +74,11 @@ reload() {
   on client 'rm -f /tmp/traffic.reload'
 }
 
-# traffic — клиенты pull.js под публикациями PHP-формой; под ними —
-# перечитывание без переподключений, мягкая остановка с паузой и стартом,
-# затем апгрейд пакета (try-restart postinst).
-# Окно перезапуска отмечается файлом /tmp/traffic.window в клиенте: только в
-# нём (и три секунды после) недоступность процесса законна; отказ 4xx на хит
-# портала — отказ прогона в любой момент. Окно закрывается не по /readyz:
-# upstream, отказавший при остановке, nginx выводит из ротации на
-# fail_timeout (у роли bitrix-env это умолчание, 10 с), и состояние у каждого
-# воркера своё (zone в upstream'ах роли нет): один воркер уже пропускает,
-# другой ещё отвечает 502. Окно длится до /readyz, пока nginx не пропустит
-# пробу, и ещё fail_timeout; у оригинала за тем же nginx так же.
-# Источник 10 — умолчание nginx, а не конфиг роли: шаблон роли push-server
-# bitrix-env etc/ansible/roles/push-server/templates/nginx-rtc-im_settings.conf.j2
-# (у нас — test/nginx/bitrix-env.conf) пишет в upstream nodejs_pub директивы
-# «server {{ rtc_upstream }}:9010;» и «…:9011;» без max_fails и fail_timeout,
-# и действует умолчание директивы server модуля ngx_http_upstream_module:
-# max_fails=1, fail_timeout=10s. Если роль задаст их явно, менять здесь.
+# Недоступность допускается только в окне перезапуска и три секунды после;
+# 4xx недопустим всегда. /readyz недостаточно: nginx исключает упавший
+# upstream независимо у каждого воркера. Ждём пробу и ещё fail_timeout.
+# 10 с — умолчание nginx: test/nginx/bitrix-env.conf его не переопределяет.
 nginx_fail_timeout=10
-# Проба — статистика присутствия приватного канала на доверенном /bitrix/pub/
-# через 8895: тот же upstream nodejs_pub, и 200 отдаёт только сам процесс.
 probe_channel=ee000000000000000000000000000095
 reopened() {
   local t0=$SECONDS

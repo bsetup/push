@@ -9,33 +9,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Векторы схем №3–№5. Схема №3 подтверждена живым стендом через
-// binary_mode.py; №4 и №5 сверяются формулой модуля pull — hash_hmac над
-// сырыми байтами (site/content/docs/compatibility/requests.md §3.3). Шестнадцатеричные константы
-// посчитаны вне Go командой openssl, которая даёт тот же hash_hmac; команда
-// стоит у каждой константы.
+// Схема №3 подтверждена стендом; №4–5 сверены с pull и openssl.
 const (
 	// HMAC-SHA1(labKey, "public:"+labPub) — схема №3, публичный получатель.
 	labSigPublic = "b74f186ccb14886970ad6289649f679d10726e72"
-	// HMAC-SHA1(labKey, labBody) — схема №4, тело запроса как есть:
-	//   printf %s "$BODY" | openssl dgst -sha1 -hmac "$KEY"
+	// HMAC-SHA1(labKey, labBody), схема №4.
 	labBody    = `{"module_id":"im","command":"ping","params":{"n":1}}`
 	labSigBody = "43d38131bc5db4c4ed1ae3a10fc94aba6558c8fd"
-	// HMAC-SHA256(labKey, labBody):
-	//   printf %s "$BODY" | openssl dgst -sha256 -hmac "$KEY"
+	// HMAC-SHA256(labKey, labBody).
 	labSigBody256 = "e6a2b023585abd2ceefb3f676631c250d69d8a3d936b4a448414a42d87360315"
-	// HMAC-SHA1(labKey, labQuery()) — схема №5, значение CHANNEL_ID до разбора:
-	//   printf %s "$CHANNEL_ID" | openssl dgst -sha1 -hmac "$KEY"
+	// HMAC-SHA1(labKey, labQuery()), схема №5.
 	labSigQuery = "1b960e174d6dec38681b134519b478bac7575abd"
-	// HMAC-SHA256(labKey, labQuery()):
-	//   printf %s "$CHANNEL_ID" | openssl dgst -sha256 -hmac "$KEY"
+	// HMAC-SHA256(labKey, labQuery()).
 	labSigQuery256 = "b7b4093e7b4cd4dcf940e2e72851d61f9c7267b682c1125135a9eba20c69e9aa"
-	// HMAC-SHA1("диагностический ключ стенда", labBody) — тело, подписанное
-	// security.test_key:
-	//   printf %s "$BODY" | openssl dgst -sha1 -hmac 'диагностический ключ стенда'
+	// HMAC-SHA1 диагностического ключа и labBody.
 	labSigBodyByTestKey = "a2b47101b3c841cb2dbae9f8ea86db1ebf9c4dff"
-	// HMAC-SHA1(labKey, "") — схема №5 без CHANNEL_ID, пустая строка:
-	//   printf '' | openssl dgst -sha1 -hmac "$KEY"
+	// HMAC-SHA1(labKey, ""), схема №5.
 	labSigEmpty = "9ff414ed049dc409dfbc405ca599a1b106b7f7f3"
 )
 
@@ -48,8 +37,6 @@ func rawSig(t *testing.T, sigHex string) []byte {
 	return raw
 }
 
-// Схема №3: подписывается ASCII-строка "public:"+hex(id), подпись приходит
-// сырыми байтами из protobuf, а не hex-строкой (site/content/docs/compatibility/requests.md §3.4).
 func TestVerifyPublicReceiver(t *testing.T) {
 	v := labVerifier(t)
 	parsed, err := ParseID(labPub)
@@ -67,8 +54,6 @@ func TestVerifyPublicReceiver(t *testing.T) {
 		"подпись другой схемы (пары) не должна подходить публичному получателю")
 }
 
-// Схема №4: подписываются сырые байты тела запроса, пустое тоже; подпись —
-// hex-строка из query в формате hash_hmac (ADR-0076, п. 6).
 func TestVerifyBody(t *testing.T) {
 	v := labVerifier(t)
 
@@ -80,9 +65,6 @@ func TestVerifyBody(t *testing.T) {
 	assert.Truef(t, v.VerifyBody(nil, labSigEmpty), "пустое тело подписывается, как любое другое")
 }
 
-// Схема №5: подписывается значение query-параметра CHANNEL_ID целиком, как
-// строка, до разбора на элементы — включая точки и подписи внутри; у
-// отсутствующего параметра — пустая строка.
 func TestVerifyQuery(t *testing.T) {
 	v := labVerifier(t)
 
@@ -92,9 +74,6 @@ func TestVerifyQuery(t *testing.T) {
 	assert.Truef(t, v.VerifyQuery("", labSigEmpty), "отсутствующий CHANNEL_ID подписывается как пустая строка")
 }
 
-// Схемы №4 и №5 — алгоритмом арендатора, а не только sha1, как у оригинала с
-// его ^[a-f0-9]{40}$ (ADR-0076): подпись sha256 сходится на sha256 и не
-// сходится на sha1, где её длина — не длина дайджеста.
 func TestPublicationSchemesFollowTenantAlgorithm(t *testing.T) {
 	v256, err := NewVerifier("sha256", []byte(labKey))
 	require.NoErrorf(t, err, "sha256 — допустимый алгоритм")
@@ -106,10 +85,6 @@ func TestPublicationSchemesFollowTenantAlgorithm(t *testing.T) {
 	assert.Falsef(t, v256.VerifyBody([]byte(labBody), labSigBody), "подпись sha1 не сходится на sha256")
 }
 
-// Формат подписи публикации — запись hash_hmac: строчные hex-цифры, два
-// знака на байт дайджеста алгоритма. Верхний регистр верной подписи, подпись
-// длины чужого алгоритма и не hex — не тот формат, и подпись с ними не
-// сходится, даже когда байты после декодирования совпали бы.
 func TestPublicationSignatureFormatIsStrict(t *testing.T) {
 	v := labVerifier(t)
 	v256, err := NewVerifier("sha256", []byte(labKey))
@@ -149,9 +124,6 @@ func TestPublicationSignatureFormatIsStrict(t *testing.T) {
 		"верная подпись CHANNEL_ID в верхнем регистре не сходится")
 }
 
-// Диагностический ключ подпись публикации не проходит (ADR-0076, п. 6): он
-// открывал бы публикацию в любого облачного арендатора. Подписи каналов у
-// того же проверяющего он проходит (FR-53).
 func TestPublicationSchemesIgnoreTestKey(t *testing.T) {
 	const diagKey = "диагностический ключ стенда"
 	v := labVerifier(t).WithTestKey([]byte(diagKey))
@@ -166,8 +138,6 @@ func TestPublicationSchemesIgnoreTestKey(t *testing.T) {
 	assert.NoErrorf(t, err, "подпись канала диагностическим ключом принимается, как прежде (FR-53)")
 }
 
-// Алгоритм задаётся конфигом за арендатора (FR-04); длины подписей sha256/384/512
-// укладываются в диапазон 32–128 hex-символов грамматики.
 func TestVerifierAlgorithms(t *testing.T) {
 	cases := map[string]string{
 		"sha256": "504925725e53b920374bfd72ffaec80c6a90b71f3ff4062c5cadd8b067885ddf",
@@ -196,9 +166,6 @@ func TestNewVerifierRejectsUnknownAlgo(t *testing.T) {
 	}
 }
 
-// Главная ловушка портирования (FR-04): ключ, целиком состоящий из
-// hex-символов, всё равно остаётся байтами строки — hex-декодирование ключа
-// дало бы другой HMAC и молчаливую несовместимость с PHP-модулем.
 func TestKeyIsUsedAsRawStringBytes(t *testing.T) {
 	v, err := NewVerifier("sha1", []byte("aabbccdd"))
 	require.NoError(t, err)

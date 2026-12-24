@@ -19,9 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// treeDigest — отпечаток дерева: путь, тип, права, mtime и содержимое каждой
-// записи. Совпадение отпечатков двух раскладок — то, из чего dpkg-deb
-// собирает одинаковые байты.
 func treeDigest(t *testing.T, dest string) map[string]string {
 	t.Helper()
 
@@ -55,8 +52,6 @@ func shell(t *testing.T, script string) *exec.Cmd {
 	return exec.Command("sh", "-c", script)
 }
 
-// mtime файлов дерева равен SOURCE_DATE_EPOCH, а не времени раскладки: иначе
-// два запуска на одном коммите дают разные архивы dpkg-deb.
 func TestStagedTreeIsStampedWithSourceDateEpoch(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 
@@ -87,9 +82,7 @@ func TestChangelogIsDatedBySourceDateEpoch(t *testing.T) {
 		"gzip без имени и времени (-n), иначе архив меняется с каждой сборкой: %q, %v", reader.Name, reader.ModTime)
 }
 
-// Двойная раскладка одного коммита — одинаковые деревья: те же права, mtime и
-// содержимое. Отдельно от umask: у разработчика с umask 002 каталоги иначе
-// получали бы 0775, и пакет зависел бы от настроек его оболочки.
+// При umask 002 каталоги иначе получили бы 0775, и пакет зависел бы от оболочки.
 func TestStagingTwiceGivesTheSameTreeWhateverTheUmask(t *testing.T) {
 	first, out, err := stageWith(t, "bookworm", "arm64", fakeELF("arm64"))
 	require.NoErrorf(t, err, "первая раскладка:\n%s", out)
@@ -107,9 +100,6 @@ func TestStagingTwiceGivesTheSameTreeWhateverTheUmask(t *testing.T) {
 		"две раскладки одного коммита обязаны совпадать — права, mtime и содержимое")
 }
 
-// Installed-Size — сумма размеров файлов в килобайтах с округлением вверх и по
-// единице на каталог, как считает dpkg-gencontrol, а не `du`: занятые блоки
-// зависят от файловой системы, и пакет с APFS отличался бы от пакета с ext4.
 func TestInstalledSizeCountsFileSizesNotDiskBlocks(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 
@@ -137,9 +127,6 @@ func TestInstalledSizeCountsFileSizesNotDiskBlocks(t *testing.T) {
 		"Installed-Size обязан считаться по размерам файлов, а не по занятым блокам")
 }
 
-// Архитектура в control задаётся флагом, а бинарь подаётся любой: без сверки
-// пакет arm64 с бинарём amd64 собрался бы молча. Раскладка сверяет заголовок
-// ELF и отказывает при расхождении.
 func TestStagingRefusesBinaryOfAnotherArchitecture(t *testing.T) {
 	for _, tc := range []struct {
 		name, arch, says string
@@ -159,11 +146,6 @@ func TestStagingRefusesBinaryOfAnotherArchitecture(t *testing.T) {
 	}
 }
 
-// Раскладка пишет перечень файлов для Installed-Size во временный файл и не
-// читает его подстановкой процесса: код её выхода bash не проверяет даже под
-// set -euo pipefail (см. deb/stage.sh). Подменный find, который отказывает на
-// этом перечне, останавливает раскладку с сообщением, называющим
-// Installed-Size.
 func TestStagingRefusesWhenTheSizeListingFails(t *testing.T) {
 	realFind, err := exec.LookPath("find")
 	require.NoErrorf(t, err, "find обязан быть в системе")

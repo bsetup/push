@@ -10,12 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Access-Control-Expose-Headers: Last-Message-Id принадлежит всем ответам
-// маршрута подписки (site/content/docs/compatibility/requests.md §2.3), в том числе отказам обвязки
-// запроса до обработчика: признак v5 (4001), арендатор (4025/4036), частота
-// (4029), размер тела (413) и обёртка мест соединений (4029). Курсора в
-// отказах нет и клиенту заголовок ничего не открывает, но контракт исключения
-// для них не делает.
 func TestSubscribeChainRefusalsCarryExposeHeaders(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
@@ -81,8 +75,6 @@ func TestSubscribeChainRefusalsCarryExposeHeaders(t *testing.T) {
 	}
 }
 
-// Отказ в месте соединения отвечает из обёртки мест до обработчика подписки и
-// тоже несёт заголовок маршрута.
 func TestSubscribeSlotRefusalCarriesExposeHeaders(t *testing.T) {
 	h := newFullHarness(t, withSlots(1, 0), longPoll)
 	park(t, h, chanPrivate, "203.0.113.7")
@@ -94,8 +86,6 @@ func TestSubscribeSlotRefusalCarriesExposeHeaders(t *testing.T) {
 		"заголовок принадлежит и отказу в месте соединения")
 }
 
-// Апгрейд WebSocket — не ответ long-polling: его отказ до 101 заголовка не
-// несёт, как и сам 101 (site/content/docs/compatibility/requests.md §2.3).
 func TestWebSocketRefusalBeforeUpgradeHasNoExposeHeaders(t *testing.T) {
 	h := newWSHarness(t)
 

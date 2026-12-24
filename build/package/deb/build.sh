@@ -1,26 +1,8 @@
 #!/usr/bin/env bash
-# Сборка DEB-пакета bsetup-pushd для Debian 12 (bookworm) и Debian 13 (trixie).
-#
-# Пакет собирается dpkg-deb из подготовленного дерева, а не dpkg-buildpackage
-# из исходного пакета Debian (ADR-0030): Go 1.27 в этих дистрибутивах нет, и
-# Build-Depends на golang-go был бы неудовлетворим. Раскладка (подкоманда
-# stage) обходится без dpkg, поэтому состав пакета проверяют тесты Go в
-# make audit.
-#
-#   build.sh stage --dest <каталог> --version <версия> --dist <кодовое имя> \
-#                  --arch <amd64|arm64> --binary <файл>
-#   build.sh deb   --out  <каталог> ... то же самое
-#   build.sh debversion --version <версия> --dist <кодовое имя>
-#
-# Переменные окружения: SOURCE_DATE_EPOCH (момент сборки, по умолчанию —
-# время коммита HEAD), DEB_REVISION и DEB_DIST_REVISION (по умолчанию 1),
-# DEB_MAINTAINER, DEB_SEAL (docker — dpkg-deb закреплённого образа, по
-# умолчанию; local — системный), DEB_BUILDER_IMAGE (образ вместо
-# закреплённого), BSPUSH_CI_PREFIX (префикс имени контейнера запечатывания).
+# Исходный пакет требует недоступный в Debian Go 1.27 (ADR-0030).
 
 set -euo pipefail
-# Права каталогов дерева не зависят от umask того, кто собирает: под umask 002
-# они вышли бы 0775, и пакет зависел бы от настроек оболочки.
+# При umask 002 каталоги получили бы 0775 и сборка зависела бы от оболочки.
 umask 022
 
 pkg="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -63,9 +45,6 @@ while [ $# -gt 0 ]; do
   shift 2
 done
 
-# Пакет запечатывает dpkg-deb из образа его дистрибутива, закреплённого по
-# digest: у разработчика и в CI dpkg один, и пакет одного коммита совпадает
-# байт в байт (ADR-0047).
 case "$dist" in
   bookworm) image="debian:12-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587" ;;
   trixie)   image="debian:13-slim@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f" ;;
@@ -75,8 +54,6 @@ image="${DEB_BUILDER_IMAGE:-$image}"
 
 [ -n "$version" ] || die "не задана --version"
 
-# Архитектура и бинарь нужны только раскладке: debversion печатает версию
-# пакета без них.
 if [ "$command" != "debversion" ]; then
   case "$arch" in
     amd64) machine=3e00 ;;  # EM_X86_64
@@ -86,8 +63,6 @@ if [ "$command" != "debversion" ]; then
 
   [ -f "$binary" ] || die "бинаря «${binary}» нет или это не файл"
 
-  # Архитектура пакета задаётся флагом, а бинарь подаётся любой: без сверки
-  # заголовка ELF пакет arm64 с бинарём amd64 собрался бы молча.
   header=$(od -An -v -tx1 -N20 "$binary" | tr -d ' \n')
   [ "${header:0:8}" = 7f454c46 ] || die "бинарь «${binary}» — не ELF"
   [ "${header:8:4}" = 0201 ] || die "бинарь «${binary}» — не ELF64 little-endian"
@@ -98,15 +73,10 @@ if [ "$command" != "debversion" ]; then
   [[ $sde =~ ^[0-9]+$ ]] || die "SOURCE_DATE_EPOCH=«${sde}» — не число секунд"
 fi
 
-# date_of <формат> — момент сборки в UTC: date GNU (-d @N) или BSD (-r N).
 date_of() { LC_ALL=C TZ=UTC date -u -d "@$sde" "$1" 2>/dev/null || LC_ALL=C TZ=UTC date -u -r "$sde" "$1"; }
 
-# Апстрим-версия пакета выводится из версии продукта — той же строки, что
-# вшита в бинарь (ADR-0047). У пререлиза semver (1.0.0-rc.1) «-» становится
-# «~»: dpkg сортирует «~» раньше пустоты, и кандидат на выпуск младше
-# выпуска, а с «-» был бы старше. Версия не вида X.Y.Z (dev-сборка из хеша
-# коммита) получает «0~»: версия dpkg обязана начинаться с цифры и не может
-# обгонять настоящие выпуски.
+# dpkg сортирует «~» раньше выпуска; dev-версия должна начинаться с цифры
+# и оставаться младше выпусков.
 [[ $version =~ ^[0-9A-Za-z.~+-]+$ ]] ||
   die "версия «${version}» содержит символы вне версии dpkg (допустимы буквы, цифры и . + ~ -)"
 upstream="$version"
@@ -116,13 +86,9 @@ elif ! [[ $upstream =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
   upstream="0~$upstream"
 fi
 
-# Ревизия несёт кодовое имя дистрибутива: апстрим один, пакета два, и версия
-# trixie обязана быть старше версии bookworm при апгрейде дистрибутива —
-# «~» сортируется раньше пустоты, а bookworm лексикографически раньше trixie.
+# trixie сортируется после bookworm, чтобы обновление дистрибутива обновило пакет.
 debversion="$upstream-$revision~$dist$distrevision"
 
-# Раскладка дерева — отдельным файлом: функция stage_tree читает переменные,
-# вычисленные выше (версии, архитектура, бинарь, момент сборки).
 # shellcheck source=build/package/deb/stage.sh
 . "$pkg/deb/stage.sh"
 
@@ -154,9 +120,7 @@ case "$command" in
       docker)
         command -v docker >/dev/null 2>&1 ||
           die "нет docker — запечатать пакет нечем (DEB_SEAL=local — системный dpkg-deb)"
-        # Дерево уходит в контейнер архивом через stdin, а не монтированием:
-        # каталог вне расшаренных в Docker на macOS приезжает в контейнер
-        # пустым. Без сети: dpkg-deb она не нужна.
+        # На macOS нерасшаренный каталог Docker монтирует пустым.
         COPYFILE_DISABLE=1 tar -C "$tmp/tree" --no-xattrs -cf - . |
           docker run --rm -i --network none --name "${BSPUSH_CI_PREFIX:-bspush}-deb-seal-$$" \
             -e SOURCE_DATE_EPOCH="$sde" "$image" sh -c '

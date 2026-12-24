@@ -1,45 +1,25 @@
 #!/bin/sh
-# postrm пакета bsetup-pushd.
-#
-# Учётная запись не удаляется ни при удалении, ни при вычистке: за ней могут
-# остаться файлы вне каталогов пакета, а освобождённый uid достался бы
-# следующему системному пользователю вместе с ними.
-#
-# Состояние юнита ведёт deb-systemd-helper по правилам dh_installsystemd. При
-# удалении юнит маскируется, а ссылки автозапуска остаются: повторная
-# установка возвращает их и запускает сервис. По маске postinst узнаёт
-# повторную установку. При вычистке ссылки и состояние снимаются.
-# deb-systemd-helper работает и без живого systemd.
+# UID сохраняется: вне пакета могут остаться принадлежащие ему файлы.
 
 set -e
 
 case "$1" in
   purge)
-    # Полное удаление — единственный случай, когда история переписки, логи,
-    # фрагменты и порталы с их ключами уходят вместе с пакетом. Основной
-    # файл и logrotate вычищает сам dpkg: они объявлены conffiles; conf.d и
-    # tenants.d — каталоги администратора, их dpkg не знает.
-    # /etc/default/bsetup-pushd пакет не ставит и не трогает: его заводит
-    # администратор.
+    # При purge удаляются и ключи порталов; /etc/default принадлежит администратору.
     rm -rf /etc/bsetup-pushd/conf.d /etc/bsetup-pushd/tenants.d
     rm -rf /var/lib/bsetup-pushd /var/log/bsetup-pushd
-    # Каталог — только пустой: файлы, которые администратор положил рядом
-    # сам, остаются вместе с ним.
     if [ -d /etc/bsetup-pushd ] && [ -z "$(ls -A /etc/bsetup-pushd)" ]; then
       rmdir /etc/bsetup-pushd
     fi
     deb-systemd-helper purge bsetup-pushd.service >/dev/null
     deb-systemd-helper unmask bsetup-pushd.service >/dev/null
-    # systemctl зовётся только при живом systemd: в контейнере и chroot его нет.
     if [ -d /run/systemd/system ]; then
       systemctl daemon-reload
     fi
     ;;
 
   remove)
-    # Пакет снимают и ставят обратно — данные, фрагменты и порталы остаются
-    # на месте. Маска не даёт поднять сервис без файла юнита; systemd
-    # узнаёт, что юнита нет.
+    # Маска предотвращает запуск сервиса без файла юнита.
     deb-systemd-helper mask bsetup-pushd.service >/dev/null
     if [ -d /run/systemd/system ]; then
       systemctl daemon-reload

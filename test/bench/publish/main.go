@@ -1,17 +1,7 @@
 //go:build harness
 
-// Command publish — пропускная способность публикации, измеренная доставкой:
-// c параллельных издателей POST /pub/ в течение d, каждый со своим
-// соединением, по channels каналов; на каждом канале — подписчик WebSocket.
-// Печатает и принятые публикации в секунду, и доставленные подписчикам.
-//
-// Метрикой служат доставленные: ответ издателю уходит до исполнения
-// публикации (ADR-0004), и число принятых запросов не говорит о том, сколько
-// сообщений дошло. Доставленные считаются от старта издателей до последней
-// доставки; ждут их, пока не придут все принятые или не наступит трёхсекундная
-// тишина. Собирается с тегом harness (make build/harness):
-//
-//	go run -tags harness ./test/bench/publish -base http://127.0.0.1:8080 -c 50 -d 10s
+// Доставки, а не ответы издателям, отражают исполненные публикации:
+// ответ уходит до исполнения (ADR-0004).
 package main
 
 import (
@@ -36,7 +26,6 @@ import (
 
 const channels = 100
 
-// counter — доставки подписчикам и момент последней.
 type counter struct {
 	n    atomic.Int64
 	mu   sync.Mutex
@@ -117,10 +106,8 @@ func main() {
 		got.n.Load(), elapsed.Round(time.Millisecond), float64(got.n.Load())/elapsed.Seconds())
 }
 
-// channelOf — приватный канал номер i.
 func channelOf(i int) string { return fmt.Sprintf("%032x", i+1) }
 
-// subscribe подключает подписчика WebSocket к каналу и считает его доставки.
 func subscribe(base, key, ch string, got *counter) *websocket.Conn {
 	mac := hmac.New(sha1.New, []byte(key))
 	mac.Write([]byte(ch))

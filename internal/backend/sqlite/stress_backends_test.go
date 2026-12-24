@@ -1,8 +1,6 @@
 //go:build backends
 
-// Нагрузочные и отказные проверки sqlite. Живого сервиса им не нужно, но за
-// тегом backends они по той же причине, что и тесты сетевых драйверов: секунды
-// нагрузки в обычном make test не нужны.
+// Нагрузочные тесты требуют времени, хотя живые сервисы не нужны.
 package sqlite
 
 import (
@@ -31,8 +29,6 @@ func openStress(t *testing.T, path string, now func() time.Time) *Store {
 	return st
 }
 
-// Два пула на одном файле, как два процесса, выдают mid без повторов и в
-// порядке счётчика (FR-27, FR-32): арбитром служит блокировка файла sqlite.
 func TestTwoPoolsOnOneFileIssueOrderedIDs(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
 	a := openStress(t, path, nil)
@@ -41,18 +37,12 @@ func TestTwoPoolsOnOneFileIssueOrderedIDs(t *testing.T) {
 	storestress.ConcurrentCommit(t, []storestress.Store{a, b}, "portal", 16, 100)
 }
 
-// Партии двух пулов одного файла видны читателю третьего целиком и по
-// порядку mid: у каждого пула своя очередь записи, и порядок между ними держит
-// блокировка записи SQLite на всю транзакцию партии (ADR-0040).
 func TestPartitionsOfTwoPoolsOnOneFileAreVisibleAsWhole(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
 	a, b, reader := openStress(t, path, nil), openStress(t, path, nil), openStress(t, path, nil)
 	storestress.VisibleAcrossPools(t, []storestress.Store{a, b}, reader, "portal")
 }
 
-// 64 издателя на двух пулах одного файла при параллельном чтении и
-// переоткрытии базы не получают отказов: ожидание блокировки укладывается в
-// busy_timeout.
 func TestPublishersOnTwoPoolsNeverFail(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
 	a := openStress(t, path, nil)
@@ -65,9 +55,7 @@ func TestPublishersOnTwoPoolsNeverFail(t *testing.T) {
 		failed    atomic.Int64
 		first     atomic.Value
 	)
-	// Издатели останавливаются через две секунды, а не держат нагрузку до
-	// конца: ожидание, начатое до этого момента, дослуживается очередью,
-	// которая больше не растёт, и в busy_timeout укладывается.
+	// После остановки издателей очередь перестаёт расти и успевает опустеть.
 	deadline := time.Now().Add(2 * time.Second)
 	for w := range 64 {
 		st := a
@@ -113,9 +101,6 @@ func TestPublishersOnTwoPoolsNeverFail(t *testing.T) {
 	assert.Zerof(t, readFailures, "чтение и переоткрытие базы под нагрузкой не должны отказывать")
 }
 
-// Сборщик мусора на крупной истории удаляет протухшую половину и не мешает
-// публикациям, идущим в это время из другого пула (ADR-0008, см.
-// Store.CollectGarbage).
 func TestCollectGarbageOnLargeHistory(t *testing.T) {
 	const n, channels = 10_000, 1_000
 	t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
@@ -123,9 +108,6 @@ func TestCollectGarbageOnLargeHistory(t *testing.T) {
 	clock := storestress.NewClock(t0)
 	st := openStress(t, path, clock.Now)
 
-	// История заполняется одним писателем: тесту нужна большая история, а
-	// не конкурентная запись; голодание писателей проверяет
-	// TestConcurrentWritersOnOnePoolNeverStarve.
 	storestress.Fill(t, st, "portal", n/2, channels, 1, 86400, 0)
 	clock.Set(t0.Add(20 * time.Hour))
 	storestress.Fill(t, st, "portal", n/2, channels, 1, 86400, 0)
@@ -155,29 +137,19 @@ func TestCollectGarbageOnLargeHistory(t *testing.T) {
 	assert.GreaterOrEqualf(t, left, n/2, "свежая половина истории обязана уцелеть")
 }
 
-// Несколько писателей одного процесса на одном файле не голодают дольше
-// busy_timeout: очередь записи отдаёт файл по порядку прихода (см.
-// Store.writer), и ни одна публикация не заканчивается SQLITE_BUSY после
-// полного busy_timeout.
 func TestConcurrentWritersOnOnePoolNeverStarve(t *testing.T) {
 	st := openStress(t, filepath.Join(t.TempDir(), "store.db"), nil)
 
 	storestress.Fill(t, st, "portal", 10_000, 1_000, 4, 86400, 0)
 }
 
-// Писатели одного процесса не встречаются внутри SQLite: запись ждёт очереди
-// процесса, а не обработчика занятости. Чтобы встреча была видна сразу,
-// busy_timeout здесь — 20 мс: два писателя, столкнувшиеся на блокировке файла,
-// получили бы SQLITE_BUSY почти на каждой публикации, а с очередью не
-// получают.
+// Короткий busy_timeout обнаруживает встречу писателей внутри SQLite.
 func TestWritersOfOnePoolNeverMeetInsideSQLite(t *testing.T) {
 	st := openStress(t, filepath.Join(t.TempDir(), "store.db")+"?_pragma=busy_timeout(20)", nil)
 
 	storestress.Fill(t, st, "portal", 2000, 100, 8, 86400, 0)
 }
 
-// Файл, в который процесс не может писать, даёт отказ при старте, а не
-// процесс, который отвечает на /readyz и теряет каждую публикацию.
 func TestReadOnlyDatabaseFailsAtStartup(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("под root права файла запись не ограничивают")
@@ -200,8 +172,6 @@ func TestReadOnlyDatabaseFailsAtStartup(t *testing.T) {
 	require.Errorf(t, err, "база только для чтения обязана отвергаться при старте пробной записью")
 }
 
-// Испорченные страницы в середине базы дают отказ при старте, а не процесс,
-// который стартует и отказывает потом на чтении истории.
 func TestCorruptedPagesFailAtStartup(t *testing.T) {
 	path := corruptedDatabase(t)
 
@@ -214,10 +184,6 @@ func TestCorruptedPagesFailAtStartup(t *testing.T) {
 	assert.ErrorContainsf(t, err, "повреждена", "отказ обязан называть причину: %v", err)
 }
 
-// quick_check читает базу целиком, поэтому по умолчанию идёт только у
-// небольшого файла (см. quickCheckLimit): иначе старт большой базы длился бы
-// дольше TimeoutStartSec. Флаг _quick_check в строке подключения включает
-// проверку для файла любого размера или выключает её.
 func TestQuickCheckRunsBySizeOrByFlag(t *testing.T) {
 	path := corruptedDatabase(t)
 	start := func(dsn string) error {
@@ -237,8 +203,6 @@ func TestQuickCheckRunsBySizeOrByFlag(t *testing.T) {
 	require.Errorf(t, start(path+"?_quick_check=1"), "_quick_check=1 проверяет файл любого размера")
 }
 
-// corruptedDatabase — файл базы с историей и испорченными страницами в
-// середине.
 func corruptedDatabase(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "corrupt.db")
@@ -262,9 +226,6 @@ func corruptedDatabase(t *testing.T) string {
 	return path
 }
 
-// Файл, который не база sqlite, отвергается при старте: контроль к
-// TestReadOnlyDatabaseFailsAtStartup и TestCorruptedPagesFailAtStartup. Отказ
-// явный, а не пустая база поверх чужого файла.
 func TestGarbageFileFailsAtStartup(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "garbage.db")
 	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("garbage!", 1024)), 0o600))

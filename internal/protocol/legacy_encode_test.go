@@ -13,10 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Эталон снят с живого стенда (site/content/docs/compatibility/formats.md §6.2): публикация
-// {"module_id":"im",…} с message-expiry: 3600 даёт подписчику эту строку.
-// Момент отдачи — 1785874990039 мс: время даёт поле time, последние три цифры
-// миллисекунд — поле tag.
+// Эталон снят со стенда: site/content/docs/compatibility/formats.md §6.2.
 const (
 	labBody     = `{"module_id":"im","command":"ping","params":{"n":1}}`
 	labDelivery = 1785874990039
@@ -28,8 +25,6 @@ func fixedClock(ms int64) func() time.Time {
 	return func() time.Time { return time.UnixMilli(ms) }
 }
 
-// steppingClock отдаёт каждый следующий вызов на шаг позже: по нему видно,
-// что кодек читает часы на каждое сообщение, как оригинал (LegacyEncoder.Now).
 func steppingClock(startMS, stepMS int64) func() time.Time {
 	calls := int64(0)
 	return func() time.Time {
@@ -46,9 +41,6 @@ func labMessage(t *testing.T) LegacyMessage {
 	return LegacyMessage{ID: id, Body: labBody}
 }
 
-// FR-22: обрамление, состав и порядок полей обязаны совпасть с эталоном стенда
-// байт-в-байт. Любая перестановка полей, лишний пробел или экранирование тела
-// ломают разбор на браузерном клиенте.
 func TestEncodeLegacyMatchesStandCaptureByteForByte(t *testing.T) {
 	enc := LegacyEncoder{Now: fixedClock(labDelivery)}
 
@@ -59,11 +51,7 @@ func TestEncodeLegacyMatchesStandCaptureByteForByte(t *testing.T) {
 	assert.Truef(t, strings.HasSuffix(got, "#!NGINXNME!#"), "кадр заканчивается закрывающим маркером")
 }
 
-// Те же утверждения, что проверяет smoke.py стенда оригинала (шаг 5 скрипта),
-// но на нашем кодировщике: обрамление, внутренность как валидный JSON, набор
-// полей, mid из 26 десятичных цифр, channel — литерал «-». Это приёмочная
-// проверка стенда, снятая с оригинала и направленная на порт
-// (site/content/docs/compatibility/evidence.md §11).
+// Проверки smoke.py стенда оригинала: site/content/docs/compatibility/evidence.md §11.
 func TestEncodeLegacySatisfiesSmokeScriptAssertions(t *testing.T) {
 	enc := LegacyEncoder{Now: fixedClock(labDelivery)}
 
@@ -89,9 +77,6 @@ func TestEncodeLegacySatisfiesSmokeScriptAssertions(t *testing.T) {
 	assert.InDeltaf(t, float64(labMIDCounter), obj["id"], 0, "id — число, а не строка")
 }
 
-// FR-22: несколько сообщений конкатенируются без разделителя — границей служат
-// сами маркеры. Между закрывающим и следующим открывающим не должно быть ни
-// одного байта.
 func TestEncodeLegacyConcatenatesWithoutSeparator(t *testing.T) {
 	first := labMessage(t)
 	second, err := NewMessageID(time.Unix(labMIDCreated, 0), 4)
@@ -108,8 +93,6 @@ func TestEncodeLegacyConcatenatesWithoutSeparator(t *testing.T) {
 		"первый кадр обязан совпадать с одиночным эталоном: пачка не меняет кодирование элемента")
 }
 
-// Сообщений нет — тело пустое, без маркеров: оригинал возвращает "" из цикла,
-// который ни разу не выполнился.
 func TestEncodeLegacyOfNothingIsEmpty(t *testing.T) {
 	enc := LegacyEncoder{Now: fixedClock(labDelivery)}
 
@@ -117,11 +100,6 @@ func TestEncodeLegacyOfNothingIsEmpty(t *testing.T) {
 	assert.Emptyf(t, enc.Encode([]LegacyMessage{}...), "пустой срез сообщений — тоже пустая строка")
 }
 
-// FR-23, ADR-0017: text подставляется сырым. Экранирование превратило бы
-// подготовленный вызывающей стороной JSON в строку с JSON внутри и сломало бы
-// клиента, который ожидает значение, а не строку. Замены ADR-0062 (маркер,
-// перевод строки, U+2028/U+2029) проверяет legacy_escape_test.go; прочее
-// тело, в том числе решётка и тире не у маркера, не меняется ни на байт.
 func TestEncodeLegacyInsertsBodyRaw(t *testing.T) {
 	id, err := ParseMessageID(labMID)
 	require.NoError(t, err)
@@ -152,9 +130,6 @@ func TestEncodeLegacyInsertsBodyRaw(t *testing.T) {
 	}
 }
 
-// FR-23: тело, не разбираемое как JSON, доставляется всё равно: кодировщик
-// тело не разбирает, проверка с записью в журнал делается при публикации
-// (ValidLegacyBody).
 func TestEncodeLegacyDeliversBodyThatIsNotJSON(t *testing.T) {
 	id, err := ParseMessageID(labMID)
 	require.NoError(t, err)
@@ -164,9 +139,6 @@ func TestEncodeLegacyDeliversBodyThatIsNotJSON(t *testing.T) {
 	assert.Containsf(t, got, `"text":не json}`, "сообщение обязано быть доставлено как есть")
 }
 
-// Поля tag и time берутся из момента отдачи, а не публикации, и часы читаются
-// на каждое сообщение отдельно. Время печатается в UTC независимо от зоны
-// часов; tag — ровно три цифры, с ведущими нулями.
 func TestEncodeLegacyTagAndTimeComeFromDeliveryMoment(t *testing.T) {
 	id, err := ParseMessageID(labMID)
 	require.NoError(t, err)
@@ -217,8 +189,6 @@ func TestEncodeLegacyTagAndTimeComeFromDeliveryMoment(t *testing.T) {
 	})
 }
 
-// Поток докачки из сотни сообщений собирается одним выделением памяти точного
-// размера (почему — EncodeBytes).
 func TestEncodeBytesAllocatesTheStreamOnce(t *testing.T) {
 	msgs := make([]LegacyMessage, 100)
 	for i := range msgs {

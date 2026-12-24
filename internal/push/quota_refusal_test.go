@@ -12,13 +12,6 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// След отказа квоты недоверенных (ADR-0054): запись в журнале, прореженная
-// раздельно по источникам, и счётчики — publish_total{overflow} для всякого
-// отказа и свой счётчик только для отказа квоты. Сама квота — в
-// quota_test.go.
-
-// Отказ публикации портала журнал называет и посреди потока отказов
-// браузерам: окно прореживания у источников раздельное (refuse, ADR-0054).
 func TestTrustedRefusalIsLoggedAmidUntrustedRefusals(t *testing.T) {
 	store := newGatedNext(t)
 	spy := &metricsSpy{}
@@ -53,8 +46,6 @@ func TestTrustedRefusalIsLoggedAmidUntrustedRefusals(t *testing.T) {
 	}
 }
 
-// groupOfTwo — группа из двух сообщений источника trust: портала — приватному
-// каналу, браузера — публичному с подписью.
 func groupOfTwo(t *testing.T, trust Trust) PublishRequest {
 	t.Helper()
 	receiver := func() *pb.Receiver { return privateReceiver(t, chanPrivate) }
@@ -67,16 +58,11 @@ func groupOfTwo(t *testing.T, trust Trust) PublishRequest {
 	)))
 }
 
-// Отказ квоты недоверенных считают две серии: publish_total{overflow} — как
-// всякий отказ до выдачи mid, и свой счётчик — только его, по сообщению
-// группы. Отказ порталу при полной очереди свой счётчик не трогает:
-// по нему эксплуатант отличает «браузеры упёрлись в свою половину» от
-// «очередь арендатора забита целиком», а панели по overflow видят оба.
 func TestUntrustedQuotaRefusalIsCountedApartFromFullQueue(t *testing.T) {
 	cases := []struct {
 		name      string
 		trust     Trust
-		untrusted int // отказов квоты недоверенных: по сообщению отвергнутой группы
+		untrusted int
 	}{
 		{name: "квота недоверенных", trust: Untrusted, untrusted: 2},
 		{name: "полная очередь у портала", trust: Trusted, untrusted: 0},

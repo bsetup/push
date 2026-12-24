@@ -6,16 +6,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Перечитывание по SIGHUP: конфигурации (FR-57, ADR-0070) и, независимо от
-// неё, пар TLS слушателей (FR-63, ADR-0077). Итог каждого перечитывания —
-// запись в журнале, а счётчик нужен тревоге: systemctl reload может вернуться
-// до того, как процесс применит набор (ADR-0071), и отказ, случившийся уже в
-// процессе, оператор иначе увидит только в журнале.
-
-// Значения метки result у bsetup_push_config_reloads_total и
-// bsetup_push_tls_reloads_total: перечитывание применено (арендаторы свежего
-// набора действуют, пара по действующему пути прочитана) или отвергнуто, и
-// остаются действующими набор и пара, бывшие до него.
 const (
 	ReloadApplied = "applied"
 	ReloadRefused = "refused"
@@ -45,15 +35,10 @@ func newTLSNotAfter() *prometheus.GaugeVec {
 	}, []string{"listener"})
 }
 
-// ConfigReloaded считает перечитывание конфигурации по итогу: ReloadApplied
-// или ReloadRefused.
 func (m *Metrics) ConfigReloaded(result string) { m.configReloads.WithLabelValues(result).Inc() }
 
-// TLSReloaded считает перечитывание пары TLS одного слушателя по итогу:
-// ReloadApplied или ReloadRefused.
 func (m *Metrics) TLSReloaded(result string) { m.tlsReloads.WithLabelValues(result).Inc() }
 
-// TLSCertNotAfter ставит срок действия сертификата слушателя listener.
 func (m *Metrics) TLSCertNotAfter(listener string, notAfter time.Time) {
 	m.tlsNotAfter.WithLabelValues(listener).Set(float64(notAfter.Unix()))
 }

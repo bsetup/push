@@ -13,9 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Миграция, отказавшая до фиксации, откатывается целиком, база остаётся такой
-// же, как в копии, и копия этой попытки удаляется: иначе каждый перезапуск
-// после отказа оставлял бы рядом с базой ещё одну копию.
 func TestFailedMigrationRemovesItsCopy(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.db")
 	db := notesAtFirstVersion(t, path, 1)
@@ -31,8 +28,6 @@ func TestFailedMigrationRemovesItsCopy(t *testing.T) {
 		"удаление копии обязано остаться в журнале: %s", &logged)
 }
 
-// VACUUM INTO читает базу целиком и испорченную не копирует: миграция
-// отказывает, и рядом с базой не остаётся неполной копии.
 func TestCorruptDatabaseRefusesMigrationWithoutCopy(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.db")
 	corruptNotesTable(t, path)
@@ -49,9 +44,7 @@ func TestCorruptDatabaseRefusesMigrationWithoutCopy(t *testing.T) {
 	assert.Equalf(t, 1, schemaVersion(t, db), "схема без копии обязана остаться прежней версии")
 }
 
-// corruptNotesTable заводит схему заметок первой версии и забивает корневую
-// страницу таблицы notes байтами 0xFF. База закрывается до порчи: журнал WAL
-// переносится в файл, и страница лежит в нём, а не в -wal.
+// Закрытие переносит журнал WAL в файл до порчи страницы.
 func corruptNotesTable(t *testing.T, path string) {
 	t.Helper()
 	db, err := Open(t.Context(), path, Pool{})
@@ -76,7 +69,6 @@ func corruptNotesTable(t *testing.T, path string) {
 	require.NoErrorf(t, f.Close(), "файл базы обязан закрываться")
 }
 
-// Копия получает права файла базы и не шире (ADR-0072).
 func TestCopyIsNoWiderThanDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.db")
 	db := notesAtFirstVersion(t, path, 1)
@@ -94,9 +86,6 @@ func TestCopyIsNoWiderThanDatabase(t *testing.T) {
 		"копия обязана получать права базы (umask теста не уже 027): %v", info.Mode())
 }
 
-// Хранилище пишет о копии в свой журнал: логгер из Options доходит до
-// миграции. Второго шага у схемы хранилища нет, поэтому старую схему
-// изображает текущая, а новую — она же с одной добавленной колонкой.
 func TestStoreMigrationCopyGoesToStoreLog(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
 	st, err := NewStore(t.Context(), path, Options{})

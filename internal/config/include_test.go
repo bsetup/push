@@ -9,14 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// baseMain — основной файл с include = ["conf.d/*.toml"], путём к базе и
-// арендатором с ключом полной длины: предупреждений у него нет.
 const baseMain = includeConfD + "[store]\ndsn = \"/tmp/s.db\"\n" + "[[tenant]]\nid = \"default\"\nkey = \"" + key32 + "\"\n"
 
-// Фрагменты одного шаблона накладываются по возрастанию имени, байтово и без
-// чисел: «10-» раньше «2-», а «2-» раньше «20-». Шаблоны идут в порядке списка
-// include: файлы второго шаблона накладываются после всех файлов первого,
-// какими бы ни были их имена.
 func TestIncludeOrderIsLexical(t *testing.T) {
 	fsys := layout(
 		"config.toml", "include = [\"conf.d/*.toml\", \"local.d/*.toml\"]\n"+baseMain[len(includeConfD):],
@@ -38,8 +32,6 @@ func TestIncludeOrderIsLexical(t *testing.T) {
 	assert.Equalf(t, "debug", cfg.Log.Level, "local.d — после conf.d, хотя 00-z.toml раньше 10-a.toml по имени")
 }
 
-// Каталог фрагментов без подходящих файлов допустим: так conf.d выглядит
-// сразу после установки.
 func TestIncludeGlobWithoutMatchesIsAccepted(t *testing.T) {
 	for name, fsys := range map[string]fstest.MapFS{
 		"пустой каталог": {
@@ -58,9 +50,6 @@ func TestIncludeGlobWithoutMatchesIsAccepted(t *testing.T) {
 	}
 }
 
-// Отсутствие каталога шаблона даёт предупреждение, а не отказ: контейнер без
-// смонтированного каталога фрагментов стартует, а эксплуатант узнаёт, что
-// фрагменты из него не читаются.
 func TestMissingIncludeDirectoryIsWarned(t *testing.T) {
 	cfg, warnings, err := LoadFS(layout("config.toml", baseMain), mainFile, noEnv, nil)
 
@@ -71,12 +60,9 @@ func TestMissingIncludeDirectoryIsWarned(t *testing.T) {
 	assert.Equalf(t, []string{mainFile}, cfg.Files(), "прочитан только основной файл")
 }
 
-// literalMain — основной файл, включающий extra.toml буквально.
 const literalMain = "include = [\"extra.toml\"]\n" + "[store]\ndsn = \"/tmp/s.db\"\n" +
 	"[[tenant]]\nid = \"default\"\nkey = \"" + key32 + "\"\n"
 
-// Файл, названный буквально, обязателен: без него отказ, в отличие от
-// каталога шаблона, чьё отсутствие даёт предупреждение.
 func TestLiteralIncludeMustExist(t *testing.T) {
 	_, _, err := LoadFS(layout("config.toml", literalMain), mainFile, noEnv, nil)
 
@@ -85,7 +71,6 @@ func TestLiteralIncludeMustExist(t *testing.T) {
 		"отказ называет основной файл, шаблон и путь: %v", err)
 }
 
-// Буквально названный файл накладывается на основной файл как фрагмент.
 func TestLiteralIncludeIsApplied(t *testing.T) {
 	fsys := layout("config.toml", literalMain, "extra.toml", "[log]\nlevel = \"warn\"\n")
 
@@ -95,8 +80,6 @@ func TestLiteralIncludeIsApplied(t *testing.T) {
 	assert.Equalf(t, "warn", cfg.Log.Level, "буквальный фрагмент наложен")
 }
 
-// Каталог в буквальном пути отвергается с подсказкой: файлы каталога
-// включает шаблон.
 func TestLiteralIncludeOfDirectoryIsRefused(t *testing.T) {
 	fsys := layout("config.toml", literalMain, "extra.toml/a.toml", "")
 
@@ -107,10 +90,6 @@ func TestLiteralIncludeOfDirectoryIsRefused(t *testing.T) {
 		"отказ называет каталог и выход: %v", err)
 }
 
-// Подстановка допустима только в имени файла: каталог шаблона пишется
-// буквально, иначе о его отсутствии нельзя было бы предупредить, а набор
-// файлов зависел бы от каталогов, о которых эксплуатант не думал. Пустой
-// шаблон и шаблон, который path.Match не разбирает, тоже отвергаются.
 func TestWildcardOutsideFileNameIsRefused(t *testing.T) {
 	for pattern, want := range map[string]string{
 		"*/a.toml":           "подстановка допустима только в имени файла",
@@ -131,9 +110,6 @@ func TestWildcardOutsideFileNameIsRefused(t *testing.T) {
 	}
 }
 
-// Скрытые файлы редакторов (.name.swp, .hidden.toml) и копии dpkg
-// (.dpkg-old, .dpkg-dist) слоями не становятся: первые отсеивает точка в
-// начале имени, вторые — шаблон *.toml.
 func TestDotfilesAndNonTOMLAreNotIncluded(t *testing.T) {
 	broken := "[log]\nlevel = \"error\"\n"
 	fsys := layout(
@@ -153,9 +129,6 @@ func TestDotfilesAndNonTOMLAreNotIncluded(t *testing.T) {
 	assert.Equalf(t, "warn", cfg.Log.Level, "уровень — из a.toml, посторонние файлы не наложены")
 }
 
-// Шаблон, совпавший не с обычным файлом (каталогом, именованным каналом,
-// ссылкой в никуда), отвергается: молча пропущенное совпадение скрыло бы
-// ошибку раскладки.
 func TestIncludeMatchingNonRegularFileIsRefused(t *testing.T) {
 	for name, c := range map[string]struct {
 		entry *fstest.MapFile
@@ -178,9 +151,6 @@ func TestIncludeMatchingNonRegularFileIsRefused(t *testing.T) {
 	}
 }
 
-// Отказ вызывает файл, найденный двумя шаблонами, и основной файл, найденный
-// шаблоном: слой, наложенный второй раз, менял бы порядок незаметно для
-// читающего список.
 func TestIncludeOfTheSameFileTwiceIsRefused(t *testing.T) {
 	rest := baseMain[len(includeConfD):]
 	for name, c := range map[string]struct{ include, want string }{
@@ -199,8 +169,6 @@ func TestIncludeOfTheSameFileTwiceIsRefused(t *testing.T) {
 	}
 }
 
-// Порядок слоёв задаёт один список, include основного файла (fragmentKeys),
-// поэтому include во фрагменте отвергается.
 func TestIncludeInsideFragmentIsRefused(t *testing.T) {
 	fsys := layout(
 		"config.toml", baseMain,
@@ -215,10 +183,6 @@ func TestIncludeInsideFragmentIsRefused(t *testing.T) {
 		"отказ называет фрагмент и причину: %v", err)
 }
 
-// Арендаторы объявляются в основном файле или в файлах арендаторов:
-// [[tenant]] из фрагмента заменил бы арендаторов основного файла целиком
-// (fragmentKeys). Частая причина отказа: файл портала в conf.d, подключённый и
-// include, и tenants.include; отказ подсказывает убрать его из include.
 func TestTenantArrayInFragmentIsRefused(t *testing.T) {
 	for name, fragment := range map[string]string{
 		"[[tenant]]":    "[[tenant]]\nid = \"other\"\nkey = \"" + key32 + "\"\nhosts = [\"other.example\"]\n",
@@ -238,8 +202,6 @@ func TestTenantArrayInFragmentIsRefused(t *testing.T) {
 	}
 }
 
-// Каждый файл разбирается строго сам по себе, и отказ называет файл: в
-// слитой конфигурации номер строки и сам файл уже не найти.
 func TestFragmentErrorsNameTheFile(t *testing.T) {
 	for name, c := range map[string]struct{ fragment, want string }{
 		"синтаксис":        {"[server\n", "разбор TOML"},
@@ -258,8 +220,6 @@ func TestFragmentErrorsNameTheFile(t *testing.T) {
 	}
 }
 
-// Отказ разбора основного файла тоже называет файл: с фрагментами основной
-// файл — один из нескольких.
 func TestMainFileErrorsNameTheFile(t *testing.T) {
 	_, _, err := LoadFS(layout("config.toml", "[server\n"), mainFile, noEnv, nil)
 

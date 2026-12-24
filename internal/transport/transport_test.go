@@ -26,29 +26,18 @@ import (
 )
 
 const (
-	// Идентификаторы каналов: настоящие порождаются как md5, тестам важна
-	// только различимость.
 	chanPrivate = "aa000000000000000000000000000001"
 	chanPublic  = "bb000000000000000000000000000002"
 	chanOther   = "cc000000000000000000000000000003"
 
-	// Ключ подписи арендатора: байты строки как есть, без hex-декодирования
-	// (FR-04).
 	testKey = "ключ подписи стенда"
 
-	// testPeerAddr — адрес пира запроса (TEST-NET-3, RFC 5737): без него
-	// RemoteAddr пуст и адрес источника не определяется.
 	testPeerAddr = "203.0.113.7:5555"
 
-	// testPoll — таймаут long-polling в тестах. Умолчание defaultPollTimeout
-	// проверяет TestDefaultPollTimeoutIsFortySeconds: ждать его по-настоящему
-	// в каждом случае означало бы долгий прогон пакета.
 	testPoll = 150 * time.Millisecond
 )
 
-// testPaths повторяет умолчания [paths] дословно, как testLimits в
-// internal/push выписывает умолчания FR-33: если умолчание изменится, тест
-// скажет об этом прямо, а не подстроится.
+// Значения выписаны отдельно от defaults, чтобы тест не подстраивался под них.
 func testPaths() config.Paths {
 	return config.Paths{
 		Sub:   "/bitrix/sub/",
@@ -75,9 +64,6 @@ func allRoutes() []string {
 	return []string{config.RouteSub, config.RoutePub, config.RouteRest}
 }
 
-// harness — транспорт, собранный так же, как его собирает internal/app, плюс
-// доступ к ядру: тесту нужно публиковать сообщения тем же путём, каким это
-// делает маршрут /pub/.
 type harness struct {
 	server  *Server
 	handler http.Handler
@@ -86,41 +72,22 @@ type harness struct {
 	logs    *logBuffer
 }
 
-// tuning — настройки случая: зависимости транспорта плюс лимиты, на которых
-// собираются ядро и реестр арендаторов. Лимиты живут здесь, а не в Options:
-// поарендный предел транспорт спрашивает у ядра (NFR-12). Исключение — места
-// соединений процесса и адреса: они не поарендные, ядро соединения до
-// подписки не видит, и транспорт получает их полями Options (ADR-0056).
 type tuning struct {
 	Options
 	Limits config.Limits
 
-	// BufferBytes — предел буфера писателя в байтах (server.max_buffer_bytes,
-	// ADR-0043); ноль — умолчание реестра, мегабайт. Переполнение проверяется
-	// малым пределом: гонять мегабайт ради одного утверждения незачем.
 	BufferBytes int64
 
-	// Presence — драйвер присутствия. Подменяется случаю, которому нужно
-	// увидеть сами вызовы Touch, а не их последствия.
 	Presence push.Presence
 
-	// Store — хранилище. Подменяется случаю про порядок операций: ему нужен
-	// инструментированный Commit, а остальным — обычный memory.
 	Store push.Store
 
-	// Bus — шина. Подменяется случаю, поток шины которому подаёт сам тест;
-	// остальным хватает local.
 	Bus push.Bus
 
-	// Now — часы ограничителя частоты. Замёрзшие часы нужны случаю, которому
-	// корзина не должна восполняться посреди проверки; nil — системные.
+	// Now — часы ограничителя; nil выбирает системные.
 	Now func() time.Time
 }
 
-// newHarness поднимает слушатель с набором маршрутов routes. Ядро собирается
-// после применения tune: так случай может задать собственные лимиты, и они
-// дойдут и до ядра, и до реестра арендаторов — иначе поарендный предел
-// проверялся бы против чужого значения.
 func newHarness(t testing.TB, routes []string, tune ...func(*tuning)) *harness {
 	t.Helper()
 	logs := newLogBuffer()
@@ -136,9 +103,7 @@ func newHarness(t testing.TB, routes []string, tune ...func(*tuning)) *harness {
 		f(&o)
 	}
 	if o.Tenants == nil {
-		// Реестр строится после tune и на тех же лимитах, что и ядро:
-		// единственный арендатор наследует секцию [limits] целиком, и
-		// собранный заранее реестр нёс бы лимиты, которых случай не задавал.
+		// Реестр строится после tune, чтобы наследовать те же лимиты, что ядро.
 		o.Tenants = testTenants(t, o.Limits)
 	}
 	if o.Core == nil {
@@ -154,10 +119,6 @@ func newHarness(t testing.TB, routes []string, tune ...func(*tuning)) *harness {
 	return &harness{server: srv, handler: h, core: o.Core, tenants: reg, logs: logs}
 }
 
-// newCore собирает ядро так же, как internal/app, с подменяемыми зависимостями:
-// случаю про порядок операций нужен инструментированный Store, случаю про
-// присутствие — свой Presence, случаю про поток шины — своя Bus, а остальным
-// хватает memory.
 func newCore(o *tuning) *push.Core {
 	presence := o.Presence
 	if presence == nil {
@@ -187,21 +148,17 @@ func newCore(o *tuning) *push.Core {
 	})
 }
 
-// newFullHarness — слушатель со всеми тремя маршрутами, как в пресете
-// standalone.
 func newFullHarness(t testing.TB, tune ...func(*tuning)) *harness {
 	t.Helper()
 	return newHarness(t, allRoutes(), tune...)
 }
 
-// do прогоняет запрос через обработчик слушателя.
 func (h *harness) do(r *http.Request) *http.Response {
 	rec := httptest.NewRecorder()
 	h.handler.ServeHTTP(rec, r)
 	return rec.Result()
 }
 
-// tenantOf резолвит арендатора так же, как это делает транспорт.
 func (h *harness) tenantOf(t *testing.T, clientID, host string) *tenant.Tenant {
 	t.Helper()
 	tn, err := h.tenants.Resolve(t.Context(), tenant.Selector{ClientID: clientID, Host: host})
@@ -209,18 +166,13 @@ func (h *harness) tenantOf(t *testing.T, clientID, host string) *tenant.Tenant {
 	return tn
 }
 
-// publish отправляет сообщение в приватный канал доверенным источником, тем же
-// путём, что маршрут /pub/, и возвращает mid после записи в хранилище. Publish
-// ждёт исполнения своей группы (ADR-0039), и к его возврату запись состоялась.
-// Mid берётся из истории: это LastID, ставший больше значения до публикации,
-// поэтому у сообщения должен быть expiry > 0.
+// mid берётся из истории, поэтому сообщение должно иметь expiry > 0.
 func (h *harness) publish(t *testing.T, hexChannel, body string, expiry uint32) protocol.MessageID {
 	t.Helper()
 	tn := h.tenantOf(t, "", "")
 	refs := []channel.Ref{{Private: mustID(t, hexChannel)}}
 
-	// Ждать «непустой mid» нельзя: у канала с историей он непуст и до
-	// публикации, и тест получил бы идентификатор предыдущего сообщения.
+	// Непустой mid мог принадлежать предыдущему сообщению.
 	before, err := h.core.LastID(t.Context(), tn, refs)
 	require.NoErrorf(t, err, "последний идентификатор канала %s обязан читаться", hexChannel)
 
@@ -248,16 +200,13 @@ func (h *harness) publish(t *testing.T, hexChannel, body string, expiry uint32) 
 	return last
 }
 
-// publishFast публикует, не дожидаясь записи в хранилище: случаю про
-// коалесцирование важна частота публикаций, а не история, и ожидание записи
-// растянуло бы её за пределы окна.
+// Ожидание истории растянуло бы публикации за окно коалесцирования.
 func (h *harness) publishFast(t *testing.T, hexChannel, body string) {
 	t.Helper()
 	_, err := h.core.Publish(t.Context(), h.publishRequest(t, hexChannel, body))
 	require.NoErrorf(t, err, "публикация в канал %s обязана проходить", hexChannel)
 }
 
-// publishRequest — доверенная публикация одного сообщения с записью в историю.
 func (h *harness) publishRequest(t *testing.T, hexChannel, body string) push.PublishRequest {
 	t.Helper()
 	return push.PublishRequest{
@@ -275,10 +224,6 @@ func (h *harness) publishRequest(t *testing.T, hexChannel, body string) push.Pub
 	}
 }
 
-// testTenants — реестр арендаторов тем же путём, каким его собирает
-// internal/app: через конфигурацию, а не сборкой структуры руками. Без
-// tenants — единственный арендатор default с ключом testKey и лимитами limits:
-// однопортальная установка (ADR-0067).
 func testTenants(t testing.TB, limits config.Limits, tenants ...config.Tenant) *tenant.Registry {
 	t.Helper()
 	if len(tenants) == 0 {
@@ -293,8 +238,6 @@ func testTenants(t testing.TB, limits config.Limits, tenants ...config.Tenant) *
 	return reg
 }
 
-// get — GET-запрос с адресом пира: без него RemoteAddr пуст и адрес источника
-// не определяется.
 func get(t *testing.T, target string) *http.Request {
 	t.Helper()
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
@@ -302,21 +245,16 @@ func get(t *testing.T, target string) *http.Request {
 	return r
 }
 
-// subscribeTarget — путь подписки на приватный канал с подписью схемы №1.
 func subscribeTarget(t *testing.T, hexChannel string, query ...string) string {
 	t.Helper()
 	return subscribeTargetRaw(channelID(t, hexChannel), query...)
 }
 
-// subscribeTargetRaw — путь подписки на готовое значение CHANNEL_ID: пара
-// private:public собирается иначе, чем одиночный приватный канал.
 func subscribeTargetRaw(channelID string, query ...string) string {
 	return strings.Join(append([]string{"/bitrix/sub/?CHANNEL_ID=" + channelID}, query...), "&")
 }
 
-// signPrivate — подпись приватного канала, схема №1: HMAC от ASCII-записи
-// идентификатора. Тест считает её сам, а не через channel.Verifier: иначе он
-// проверял бы реализацию самой собой.
+// Подпись вычисляется независимо от channel.Verifier, чтобы не проверять код им самим.
 func signPrivate(t *testing.T, hexID string) string {
 	t.Helper()
 	mac := hmac.New(sha1.New, []byte(testKey))
@@ -324,16 +262,11 @@ func signPrivate(t *testing.T, hexID string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// channelID — значение query-параметра CHANNEL_ID для подписки на приватный
-// канал: маршрут sub требует подписи (site/content/docs/compatibility/requests.md §3.5).
 func channelID(t *testing.T, hexID string) string {
 	t.Helper()
 	return hexID + "." + signPrivate(t, hexID)
 }
 
-// channelPair — значение CHANNEL_ID для пары private:public со схемой подписи
-// №2. Эта подпись обязательна всегда, вне зависимости от доверенности маршрута
-// (FR-06, site/content/docs/compatibility/requests.md §3.5).
 func channelPair(t *testing.T, privHex, pubHex string) string {
 	t.Helper()
 	mac := hmac.New(sha1.New, []byte(testKey))
@@ -355,9 +288,6 @@ func mustID(t *testing.T, hexID string) channel.ID {
 	return id
 }
 
-// logBuffer собирает записи журнала транспорта: часть требований проверяется
-// по журналу, например запись об отклонённом признаке v5 (FR-48) и request_id
-// (NFR-15).
 type logBuffer struct {
 	mu      sync.Mutex
 	records []map[string]any
@@ -378,7 +308,6 @@ func (b *logBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// find возвращает первую запись с сообщением msg.
 func (b *logBuffer) find(msg string) (map[string]any, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -390,7 +319,6 @@ func (b *logBuffer) find(msg string) (map[string]any, bool) {
 	return nil, false
 }
 
-// count — число записей с сообщением msg.
 func (b *logBuffer) count(msg string) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -409,6 +337,4 @@ func (b *logBuffer) all() []map[string]any {
 	return append([]map[string]any(nil), b.records...)
 }
 
-// discardLogger — логгер, ничего не пишущий: реестр соединений сообщает о
-// закрытии не по воле клиента (NFR-13), и в тестах эти записи только шумят.
 func discardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }

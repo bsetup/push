@@ -2,34 +2,19 @@ package config
 
 import "strings"
 
-// Адресация арендатора окружением (ADR-0066). Переменная находит арендатора
-// по id, а не по месту в файле: порядковый номер сдвигается, когда
-// арендатора добавляют или убирают, и ключ одного портала молча доставался
-// бы другому. Окружение арендаторов не создаёт, а только переопределяет
-// объявленных в файле. id окружением не переопределяется: по нему переменная
-// арендатора и находит.
+// Индекс арендатора меняется при добавлении или удалении соседа (ADR-0066).
 
-// envIDReplacer заменяет знаки id, которых в имени переменной не бывает.
 var envIDReplacer = strings.NewReplacer(".", "_", "-", "_")
 
-// envID — id в имени переменной арендатора: «.» и «-» заменены на «_»;
-// верхний регистр, как всему имени, даёт envName.
 func envID(id string) string { return envIDReplacer.Replace(id) }
 
-// tenantEnvName — имя переменной поля арендатора: BSPUSH_TENANT_<ID>_<ПУТЬ>.
 func tenantEnvName(id string, path ...string) string {
 	return envName(append([]string{"tenant", envID(id)}, path...)...)
 }
 
-// envAddressable отвечает, адресует ли окружение арендатора. Арендатора без
-// id или с негодным id отвергает валидатор, и имя переменной из такого id —
-// BSPUSH_TENANT__KEY — ни действовать, ни служить подсказкой не может.
 func envAddressable(id string) bool { return CheckTenantID(id) == nil }
 
-// tenantBindings — переменные полей арендатора, кроме лимитов: лимиты
-// собирает наследование после общих [limits] (inherit.go). Поле,
-// переопределяемое окружением, добавляется сюда одной строкой — и с ней
-// попадает в проверку совпадений имён и в список известных переменных.
+// Лимиты собираются после общих [limits] при наследовании.
 func tenantBindings(t *Tenant) []binding {
 	if !envAddressable(t.ID) {
 		return nil
@@ -51,8 +36,6 @@ func tenantBindings(t *Tenant) []binding {
 	}
 }
 
-// tenantLimitBindings — переменные лимитов арендатора
-// BSPUSH_TENANT_<ID>_LIMITS_*: набор ключей тот же, что у [limits] (FR-44).
 func tenantLimitBindings(t *Tenant) []limitBinding {
 	if !envAddressable(t.ID) {
 		return nil
@@ -60,7 +43,6 @@ func tenantLimitBindings(t *Tenant) []limitBinding {
 	return limitBindings(&t.Limits, "tenant", envID(t.ID), "limits")
 }
 
-// tenantEnvNames — имена всех переменных арендатора.
 func tenantEnvNames(t *Tenant) []string {
 	var names []string
 	for _, b := range tenantBindings(t) {
@@ -72,14 +54,6 @@ func tenantEnvNames(t *Tenant) []string {
 	return names
 }
 
-// checkTenantEnv отвергает арендаторов, у которых совпало имя хотя бы одной
-// переменной: такая переменная задала бы значение обоим, и ключ одного
-// портала молча стал бы ключом другого. Совпадают id, различимые только
-// регистром, «.», «-» и «_» (portal-a и portal_a), и id, один из которых
-// продолжает другой именем поля (x и x_limits_rate_limit дают
-// BSPUSH_TENANT_X_LIMITS_RATE_LIMIT_ENABLED). Пара называется один раз:
-// переменной ключа подписи, если совпала и она (это самая дорогая ошибка),
-// иначе первым совпавшим именем. Одинаковые id — свой отказ (checkTenants).
 func (c Config) checkTenantEnv(add reporter) {
 	type clash struct {
 		first, second int
@@ -87,7 +61,7 @@ func (c Config) checkTenantEnv(add reporter) {
 	}
 	var clashes []clash
 	owner := map[string]int{}
-	found := map[[2]int]int{} // пара арендаторов → её место в clashes
+	found := map[[2]int]int{}
 	for i := range c.TenantList {
 		key := tenantEnvName(c.TenantList[i].ID, "key")
 		for _, name := range tenantEnvNames(&c.TenantList[i]) {

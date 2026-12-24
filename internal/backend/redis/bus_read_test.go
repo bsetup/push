@@ -17,15 +17,8 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Цикл чтения шины на подставном источнике (source) — без сервера Redis.
-// Ветки, которые на живом Redis видны только за тегом backends
-// (bus_resume_test.go), проверяются и здесь: мутанты драйвера make mutate
-// гоняет без тега.
+// Мутации запускаются без backends, поэтому чтение проверяется и здесь.
 
-// Позиция, пропавшая из потока при живой связи — ключ стёрт или вытеснен,
-// поток обрезан за неё, — разрыв: Broken, затем Resync от нового якоря, и
-// только потом живые конверты. Записи за пропавшей позицией не отдаются: их
-// непрерывность не доказана (ADR-0080, п. 8).
 func TestStreamLostPositionWithoutBreakIsResync(t *testing.T) {
 	b := newOfflineBus(t, BusOptions{})
 	lost, fresh := anchorAt("1-0"), anchorAt("3-0")
@@ -55,9 +48,6 @@ func TestStreamLostPositionWithoutBreakIsResync(t *testing.T) {
 		"после Resync — записи за новым якорем; запись за пропавшей позицией не отдаётся")
 }
 
-// Пропущенное больше одной страницы дочитывается целиком: каждая следующая
-// страница — от последней записи предыдущей. Пачка Resumed несёт всё по
-// порядку, позиция — последняя запись.
 func TestStreamResumeReadsEveryPage(t *testing.T) {
 	b := newOfflineBus(t, BusOptions{})
 	const total = 2*readCount + 50
@@ -92,9 +82,6 @@ func TestStreamResumeReadsEveryPage(t *testing.T) {
 	assert.Equalf(t, positionOf(entries[total]), pos, "позиция после дочитывания — последняя запись потока")
 }
 
-// Порог обрезки следует за последним ответом Redis, а не за наибольшим:
-// поток, потерянный при часах Redis, отстающих от прежних ID больше срока
-// хранения, иначе резался бы порогом выше всех своих ID (ADR-0080, п. 8).
 func TestStreamTrimFollowsLatestRedisClock(t *testing.T) {
 	b := newOfflineBus(t, BusOptions{Retention: time.Minute})
 
@@ -105,12 +92,7 @@ func TestStreamTrimFollowsLatestRedisClock(t *testing.T) {
 		"порог — часы последнего ответа Redis минус срок хранения, а не прежний наибольший ID")
 }
 
-// scripted — подставной источник чтения: страницы по сценарию — по началу
-// страницы и номеру вызова с этим началом, — якоря и ответы ожидания по
-// очереди; кончились ответы ожидания — ждёт отмены контекста. Пустое начало
-// он отвергает, как Redis (TestStreamRangeFromEmptyIDIsRefused, backends).
-// Страниц он отдаёт не больше pageBudget: цикл, застрявший на одной позиции,
-// получает отказ чтения, а не крутится до таймаута прогона.
+// pageBudget прерывает цикл, застрявший на одной позиции.
 type scripted struct {
 	pages func(from string, call int) []goredis.XMessage
 
@@ -164,8 +146,6 @@ func (s *scripted) anchor(context.Context) (position, error) {
 	return pos, nil
 }
 
-// newOfflineBus — шина процесса streamOwn без сервера: адрес не отвечает, а
-// тест ходит в поток подставным источником.
 func newOfflineBus(t *testing.T, o BusOptions) *Bus {
 	t.Helper()
 	o.DSN, o.Origin, o.ReconnectDelay = "redis://127.0.0.1:1/0", streamOwn, time.Millisecond
@@ -176,7 +156,6 @@ func newOfflineBus(t *testing.T, o BusOptions) *Bus {
 	return b
 }
 
-// nextOf ждёт элемент потока не дольше пяти секунд.
 func nextOf(t *testing.T, stream <-chan push.Envelope) push.Envelope {
 	t.Helper()
 	select {

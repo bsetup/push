@@ -2,16 +2,7 @@ package sqldb
 
 import "strings"
 
-// Параметры сессии PostgreSQL, которые оператор уже задал сам. Разбор строки
-// options стартового пакета — своя грамматика.
-
-// pgParamSet отвечает, задал ли оператор параметр сессии name: отдельным
-// параметром строки подключения или строкой options (в адресе либо
-// переменной PGOPTIONS — pgx кладёт её туда же). Умолчание драйвера в таком
-// случае не ставится: PostgreSQL применяет отдельные параметры стартового
-// пакета после options (process_startup_options), и умолчание молча
-// перекрыло бы заданное оператором. Имена параметров PostgreSQL не различают
-// регистра.
+// Параметры пакета перекрывают options PostgreSQL, включая PGOPTIONS.
 func pgParamSet(params map[string]string, name string) bool {
 	for key := range params {
 		if strings.EqualFold(key, name) {
@@ -21,9 +12,6 @@ func pgParamSet(params map[string]string, name string) bool {
 	return pgOptionsSet(params["options"], name)
 }
 
-// pgOptionsSet отвечает, называет ли строка options параметр name. Формы те
-// же, что у сервера: `-c имя=значение`, `-cимя=значение`, `--имя=значение`;
-// дефис в имени равен подчёркиванию (ParseLongOption).
 func pgOptionsSet(options, name string) bool {
 	words := pgSplitOptions(options)
 	for i := 0; i < len(words); i++ {
@@ -47,8 +35,6 @@ func pgOptionsSet(options, name string) bool {
 	return false
 }
 
-// pgSplitOptions делит строку options на слова, как pg_split_opts: пробельный
-// знак разделяет, «\» экранирует следующий знак.
 func pgSplitOptions(s string) []string {
 	var (
 		words   []string

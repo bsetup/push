@@ -13,8 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Режим — пресет трёх драйверов, а не отдельная ветка поведения
-// (site/content/docs/architecture/state.md §3.1): не заданные явно драйверы берутся из пресета.
 func TestModePresetFillsDriversWhenNotSet(t *testing.T) {
 	cases := []struct {
 		mode                 string
@@ -42,8 +40,6 @@ func TestModePresetFillsDriversWhenNotSet(t *testing.T) {
 	}
 }
 
-// Точечно заданный драйвер сильнее пресета — иначе режим переставал бы быть
-// набором умолчаний и становился жёсткой связкой.
 func TestExplicitDriverBeatsModePreset(t *testing.T) {
 	src := `
 [server]
@@ -66,7 +62,6 @@ driver = "memory"
 	assert.Equalf(t, DriverMemory, cfg.Presence.Name, "явный presence.driver должен пережить пресет single")
 }
 
-// Значения из файла перекрывают умолчания схемы — слой 3 приоритета.
 func TestFileValuesOverrideSchemaDefaults(t *testing.T) {
 	src := `
 [server]
@@ -104,9 +99,6 @@ format = "text"
 	assert.Equalf(t, "text", cfg.Log.Format, "log.format из файла")
 }
 
-// Опечатка в имени ключа отвергается, а не игнорируется: молча
-// проигнорированный ключ — настройка, которая не работает, хотя эксплуатант
-// уверен в обратном.
 func TestUnknownKeyIsRejected(t *testing.T) {
 	src := "[server]\nmode = \"standalone\"\nmodee = \"typo\"\n" + oneTenant + "[store]\ndsn = \"/tmp/s.db\"\n"
 
@@ -116,33 +108,19 @@ func TestUnknownKeyIsRejected(t *testing.T) {
 	assert.Containsf(t, err.Error(), "modee", "ошибка обязана называть виновный ключ, иначе её нечем чинить: %v", err)
 }
 
-// TOML-файл со сломанным синтаксисом отвергается ошибкой разбора.
 func TestBrokenTOMLIsRejected(t *testing.T) {
 	_, _, err := Parse([]byte("[server\nmode = "), noEnv)
 
 	require.Errorf(t, err, "битый TOML обязан отклоняться")
 }
 
-// Доверенный маршрут pub защищён только сетевой изоляцией (NFR-21): подписи и
-// ключа у публикующего он не спрашивает. Поэтому конфигурации, которые
-// человек получает без правок (умолчание без [[listener]], пресеты standalone
-// и single, conffile пакета и он же с фрагментом bitrix-env), держат pub и
-// rest на loopback. rest идёт с pub: в nginx из site/content/docs/deployment/nginx.md он
-// проксируется в тот же upstream.
-//
-// Наружу подписку открывают умолчание и пресеты, их запускают и без nginx. У
-// пакета наружу не слушает никто: перед ним nginx этой машины, и браузер
-// приходит к слушателям через него. Фрагмент bitrix-env слушает WS_HOST
-// оригинала (по умолчанию 127.0.0.1), внутренний адрес эксплуатант задаёт в
-// копии фрагмента. Конфигурация образа своя, build/package/config/docker.toml:
-// всё в ней слушает адреса контейнера, а публикацию закрывает публикация порта
-// на 127.0.0.1 хоста; её держит
-// build/package.TestImageHasItsOwnConfigWithPublicationOpenInsideTheContainer.
+// Образ проверяется отдельно: порт публикации привязан к loopback хоста.
+// См. build/package.TestImageHasItsOwnConfigWithPublicationOpenInsideTheContainer.
 func TestShippedConfigurationsKeepTrustedRoutesOnLoopback(t *testing.T) {
 	vars := []string{"BSPUSH_TENANT_DEFAULT_KEY", "k", "BSPUSH_STORE_DSN", "/tmp/s.db"}
 	type shipped struct {
 		cfg     Config
-		outward bool // подписка слушает не только loopback
+		outward bool
 	}
 	sources := map[string]shipped{}
 	parse := func(name string, src []byte, outward bool) {
@@ -192,11 +170,6 @@ func TestShippedConfigurationsKeepTrustedRoutesOnLoopback(t *testing.T) {
 	}
 }
 
-// Доверенный прокси вправе назвать адрес клиента, и клиент из доверенной сети
-// подменяет X-Forwarded-For, а с ним адрес в журнале, ключ ограничителя
-// частоты и предел соединений на адрес. Пресет, доверяющий сети шире одного
-// адреса (в cluster 10.0.0.0/8), говорит над списком, что в нём место адресам
-// прокси, а не всей сети.
 func TestShippedPresetsWarnAboutWideTrustedProxyNetworks(t *testing.T) {
 	presets, err := filepath.Glob(filepath.Join("..", "..", "configs", "*.toml"))
 	require.NoError(t, err)

@@ -7,27 +7,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// declared — [[tenant]] с id, ключом полной длины, хостом <id>.example и
-// явным способом защиты публикации auth.
 func declared(id, auth string) string {
 	return undeclaredPortal(id) + "publish_auth = \"" + auth + "\"\n"
 }
 
-// undeclaredMark — начало отказа арендатору без publish_auth среди нескольких.
 const undeclaredMark = "publish_auth не объявлен — при двух и более арендаторах способ защиты публикации " +
 	"объявляется у каждого"
 
-// Второй портал рядом с первым требует объявить способ защиты публикации у
-// обоих (FR-62, ADR-0075): network между порталами одной машины молча
-// открывал бы публикацию каждого соседу. Правило считает весь набор файлов,
-// основной и файлы арендаторов, включая отключённых, а отказ называет каждого
-// необъявленного по id и файлу. Единственный арендатор без поля принимается:
-// это однопортальная установка.
 func TestSeveralTenantsMustDeclarePublishAuth(t *testing.T) {
 	cases := []struct {
 		name  string
 		files []string
-		want  []string // пусто — принимается
+		want  []string
 	}{
 		{name: "единственный без поля", files: []string{"tenants.d/a.toml", undeclaredPortal("a")}},
 		{name: "оба объявлены", files: []string{
@@ -70,9 +61,6 @@ func TestSeveralTenantsMustDeclarePublishAuth(t *testing.T) {
 	}
 }
 
-// Способ, секрет и путь файла секрета задаются и переменными
-// BSPUSH_TENANT_<ID>_PUBLISH_*: арендатора они находят по id (ADR-0066), и
-// необъявленный в файле способ объявляет переменная.
 func TestPublishAuthComesFromTenantEnv(t *testing.T) {
 	vars := []string{
 		"BSPUSH_TENANT_A_PUBLISH_AUTH", PublishAuthNetwork,
@@ -102,9 +90,6 @@ func TestPublishAuthComesFromTenantEnv(t *testing.T) {
 	}
 }
 
-// Валидатор применяет правило префикса пути (ADR-0078): id, при котором /<id>/
-// совпадает с началом пути из [paths] или сегментом маршрута оригинала,
-// отвергается при старте; отказ называет арендатора, id и путь.
 func TestValidatorRefusesPrefixIDClashingWithPaths(t *testing.T) {
 	for name, c := range map[string]struct{ src, want string }{
 		"default при путях по умолчанию": {defaultTenant(key32) + "[store]\ndsn = \"/tmp/s.db\"\n", ""},
@@ -131,11 +116,6 @@ func TestValidatorRefusesPrefixIDClashingWithPaths(t *testing.T) {
 	}
 }
 
-// Перечитывание проверяет свежих арендаторов правилами режима и префикса
-// против настроек работающего процесса (FR-57, FR-62): id, неотличимый от
-// маршрута по путям работающего процесса, отвергается, хотя свежий набор с
-// другими путями его принял бы, а набор с необъявленным способом до
-// работающего процесса не доходит.
 func TestReloadChecksPublishAuthAndPrefixAgainstRunningSettings(t *testing.T) {
 	running := loaded(t, "config.toml", tenantsMain+"[paths]\npub = \"/push/pub/\"\n",
 		"tenants.d/a.toml", portal("a"))
@@ -162,9 +142,6 @@ func TestReloadChecksPublishAuthAndPrefixAgainstRunningSettings(t *testing.T) {
 	})
 }
 
-// При tenants.source = "sql" арендаторы основного файла не действуют: их
-// заменяет таблица, и правило объявления их не считает. Строки таблицы
-// проверяет реестр (ADR-0075).
 func TestPublishAuthIsNotCheckedForIgnoredMainTenants(t *testing.T) {
 	src := "[store]\ndsn = \"/tmp/s.db\"\n[tenants]\nsource = \"sql\"\ndsn = \"/tmp/t.db\"\n" + undeclaredPortal(
 		"a",

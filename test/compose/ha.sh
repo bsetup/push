@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# make test/compose-ha — проверка файлов из site/content/docs/deployment/compose-ha.md.
 set +x
 set -euo pipefail
 
@@ -9,7 +8,6 @@ doc="$root/site/content/docs/deployment/compose-ha.md"
 
 fail() { printf 'compose-ha: ОТКАЗ: %s\n' "$*" >&2; exit 1; }
 
-# timeout есть в Linux и свежей macOS, gtimeout — вариант coreutils на macOS.
 timer=$(command -v timeout || command -v gtimeout) || fail 'нужен timeout или gtimeout'
 for port in 18080 18082 19010 19091 19092; do
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
@@ -135,7 +133,6 @@ channel=ab000000000000000000000000000035
 signature=$(printf '%s' "$channel" | openssl dgst -sha1 -hmac "$key" | awk '{print $NF}')
 pub="http://127.0.0.1:19010/bitrix/pub/?CHANNEL_ID=$channel"
 
-# Только один POST после регистрации long-poll, даже при неясном результате запроса.
 delivery() {
   local port=$1 marker=$2 code
   curl --disable --noproxy '*' -sS --max-time 60 -o poll.json -w '%{http_code}' \

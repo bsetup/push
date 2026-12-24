@@ -11,10 +11,6 @@ import (
 
 const lintianOverrides = "/usr/share/lintian/overrides/bsetup-pushd"
 
-// acceptedLintianTags — замечания lintian, с которыми пакет живёт, и причина
-// каждого. Подавление без причины прячет и следующее, настоящее замечание того
-// же тега, поэтому над каждой строкой подавления стоит комментарий-обоснование,
-// а список тегов закрыт: новый тег требует решения.
 var acceptedLintianTags = map[string]string{
 	"statically-linked-binary": "бинарь статический по построению (NFR-27)",
 	"no-manual-page":           "справка — bsetup-pushd -h и docs/",
@@ -37,8 +33,6 @@ func TestLintianOverridesAreJustifiedAndClosed(t *testing.T) {
 		tag := strings.Fields(rest)[0]
 		_, accepted := acceptedLintianTags[tag]
 		assert.Truef(t, accepted, "тег %q не входит в принятые сознательно — это новое решение: %q", tag, line)
-		// Над подавлением — комментарий с причиной; соседние подавления одного
-		// решения делят один комментарий.
 		above := i - 1
 		for above >= 0 && strings.HasPrefix(lines[above], "bsetup-pushd: ") {
 			above--

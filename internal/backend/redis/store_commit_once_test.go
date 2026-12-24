@@ -16,10 +16,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Скрипт партии исполнился, а ответ потерян вместе со связью, и сервер Redis
-// сразу пропал: партия записана, и Commit отвечает push.ErrUncertain, а не
-// отказом подключения (ADR-0040, ADR-0059, см. onceScripter). Отказ
-// подключения, когда команда не уходила, остаётся определённым.
 func TestCommitWithLostReplyIsUncertain(t *testing.T) {
 	cut := newReplyCutter(t, requireDSN(t))
 	st := openStress(t, StoreOptions{DSN: cut.dsn()})
@@ -41,9 +37,7 @@ func TestCommitWithLostReplyIsUncertain(t *testing.T) {
 	assert.NotErrorIsf(t, err, push.ErrUncertain, "отказ подключения — команда не уходила, исход определённый: %v", err)
 }
 
-// replyCutter — посредник до Redis: по сигналу он рвёт связь на первом
-// ответе-массиве (ответе скрипта партии; отказы вроде NOSCRIPT пропускает) и
-// закрывает слушатель, так что новое подключение получает отказ.
+// Ответ-массив — результат скрипта; ошибки вроде NOSCRIPT пропускаются.
 type replyCutter struct {
 	ln     net.Listener
 	target string
@@ -71,7 +65,6 @@ func (c *replyCutter) dsn() string {
 	return "redis://" + c.ln.Addr().String() + "/" + strconv.Itoa(c.db)
 }
 
-// cut закрывает слушатель и все соединения.
 func (c *replyCutter) cut() {
 	c.once.Do(func() {
 		_ = c.ln.Close()
@@ -102,8 +95,6 @@ func (c *replyCutter) serve() {
 	}
 }
 
-// forward пересылает куски; ответы сервера (replies) под сигналом проверяются
-// на ответ-массив.
 func (c *replyCutter) forward(dst, src net.Conn, replies bool) {
 	buf := make([]byte, 32<<10)
 	for {

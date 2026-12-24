@@ -12,22 +12,12 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Чтение таблицы арендаторов, не получившее ответа (таблица под ALTER TABLE,
-// оборванная сеть), заканчивается отказом за loadTimeout. Сроки драйверов
-// единого предела не дают: у MySQL это ReadTimeout пула (не короче ioTimeout
-// драйвера sqldb), у PostgreSQL lock_timeout обрывает только ожидание
-// блокировки, а при обрыве сети срока чтения у pgx нет. Тем же чтением реестр
-// загружается при старте и в inspect, и без общего срока процесс ждал бы до
-// открытия портов без единой записи (NFR-13).
 func TestSQLSourceLoadGivesUpOnHangingRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		table := &fakeTable{hang: true}
 		src := NewSQLSource(table.open(t), config.Limits{}, nil)
 
-		// Контекст вызывающего срока не имеет — как при старте и в inspect.
-		// Отмена в конце теста нужна, чтобы зависшая загрузка (на коде без
-		// срока) не оставила горутину и тест упал сообщением, а не взаимной
-		// блокировкой пузыря.
+		// Отмена освобождает зависшее чтение при провале теста.
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		type result struct {
@@ -41,7 +31,6 @@ func TestSQLSourceLoadGivesUpOnHangingRead(t *testing.T) {
 			done <- result{tenants, err}
 		}()
 
-		// Часы пузыря — виртуальные: срок проходит мгновенно.
 		time.Sleep(loadTimeout + time.Second)
 		synctest.Wait()
 
@@ -59,9 +48,6 @@ func TestSQLSourceLoadGivesUpOnHangingRead(t *testing.T) {
 	})
 }
 
-// Срок вызывающего, более близкий, чем loadTimeout, остаётся в силе: цикл
-// перезагрузки ставит срок tenants.reload_interval, и источник
-// его не удлиняет.
 func TestSQLSourceLoadKeepsCallerEarlierDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		table := &fakeTable{hang: true}

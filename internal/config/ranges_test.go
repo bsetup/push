@@ -10,11 +10,6 @@ import (
 
 const rangesBase = oneTenant + "[store]\ndsn=\"/tmp/s.db\"\n"
 
-// Знак и диапазон каждого числа и каждой длительности, кроме пределов [limits],
-// которые закрывают TestNonPositiveLimitsAreRejected и враждебные
-// конфигурации: ноль и отрицательное значение отвергаются, потому что «без
-// предела» они не означают, а без проверки молча подменялись бы умолчанием
-// или выключали бы предел.
 func TestServerDriverAndTenantSourceRangesAreChecked(t *testing.T) {
 	cases := map[string]struct{ src, want string }{
 		"idle_timeout = 0s":           {"[server]\nidle_timeout=\"0s\"\n", "server.idle_timeout = 0s"},
@@ -40,8 +35,7 @@ func TestServerDriverAndTenantSourceRangesAreChecked(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			getenv := noEnv
 			if c.src == "" {
-				// [store] уже объявлен базой, и второй раз таблицу TOML не
-				// открыть — срок операции приходит окружением.
+				// [store] уже объявлен в rangesBase; повторная таблица запрещена TOML.
 				getenv = env("BSPUSH_STORE_OP_TIMEOUT", "0s")
 			}
 			_, _, err := Parse([]byte(rangesBase+c.src), getenv)
@@ -52,10 +46,6 @@ func TestServerDriverAndTenantSourceRangesAreChecked(t *testing.T) {
 	}
 }
 
-// Границы включительные там, где ноль осмыслен: пауза остановки в ноль
-// означает «без паузы», нулевой порог частоты — умолчание ограничителя, а
-// reload_interval при source = "config" не читается. Срок в одну секунду —
-// нижняя допустимая граница message_ttl и channel_ttl.
 func TestMeaningfulZeroesAreAccepted(t *testing.T) {
 	for name, src := range map[string]string{
 		"shutdown_delay = 0s":             "[server]\nshutdown_delay=\"0s\"\n",
@@ -72,10 +62,6 @@ func TestMeaningfulZeroesAreAccepted(t *testing.T) {
 	}
 }
 
-// limits.online_ttl не короче ожидания long-polling (ADR-0079): метку опроса
-// продлевает только подписка, и при сроке короче ожидания метка живого клиента
-// истекала бы посреди опроса. Отказ называет ключ, значение и причину; сама
-// граница допустима.
 func TestOnlineTTLShorterThanPollWaitIsRejected(t *testing.T) {
 	_, _, err := Parse([]byte(rangesBase+"[limits]\nonline_ttl=\"39s\"\n"), noEnv)
 
@@ -89,12 +75,6 @@ func TestOnlineTTLShorterThanPollWaitIsRejected(t *testing.T) {
 	assert.Equalf(t, 40*time.Second, cfg.Limits.OnlineTTL.Duration(), "limits.online_ttl")
 }
 
-// bus.retention не короче потолка одной паузы переподключения шины
-// (ADR-0080): санитарный минимум — при сроке короче поток обрезал бы позицию
-// процесса, пока тот ждёт одну паузу. Отказ называет ключ, значение и
-// причину; сама граница допустима.
-// База — режим standalone с шиной local: граница проверяется и там, как
-// op_timeout, — негодное значение не ждёт смены драйвера.
 func TestBusRetentionShorterThanReconnectPauseIsRejected(t *testing.T) {
 	_, _, err := Parse([]byte(rangesBase+"[bus]\nretention=\"29s\"\n"), noEnv)
 
@@ -108,8 +88,6 @@ func TestBusRetentionShorterThanReconnectPauseIsRejected(t *testing.T) {
 	assert.Equalf(t, 30*time.Second, cfg.Bus.Retention.Duration(), "bus.retention")
 }
 
-// Пути маршрутов различны попарно: два ключа с одним путём делают маршруты
-// неразличимыми для роутера.
 func TestEqualPathsAreRejected(t *testing.T) {
 	_, _, err := Parse([]byte(rangesBase+"[paths]\nrest=\"/bitrix/pub/\"\n"), noEnv)
 
@@ -123,8 +101,6 @@ func TestEqualPathsAreRejected(t *testing.T) {
 	)
 }
 
-// server.instance_suffix входит в uid процесса — в вывод inspect -processes,
-// ключи Redis и строку таблицы процессов (ADR-0019).
 func TestInstanceSuffixGrammar(t *testing.T) {
 	for _, bad := range []string{"a b", "a/b", "узел", "x\\n", "0123456789012345678901234567890123"} {
 		_, _, err := Parse([]byte(rangesBase+"[server]\ninstance_suffix=\""+bad+"\"\n"), noEnv)
@@ -137,10 +113,6 @@ func TestInstanceSuffixGrammar(t *testing.T) {
 	}
 }
 
-// Буфер писателя не меньше предела тела — общего и каждого арендатора: в
-// меньший буфер сообщение предельного размера не помещалось бы рядом ни с
-// одним другим, и соединение закрывалось бы переполнением буфера (ADR-0043).
-// Потолок ловит опечатку лишним нулём.
 func TestWriterBufferIsCheckedAgainstPayload(t *testing.T) {
 	cases := map[string]struct{ src, want string }{
 		"меньше limits.max_payload": {"[server]\nmax_buffer_bytes=1000\n[limits]\nmax_payload=2000\n",

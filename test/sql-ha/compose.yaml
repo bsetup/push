@@ -1,19 +1,5 @@
-# compose.yaml — стенд PostgreSQL primary/standby для make test/sql-ha
-# (test/sql-ha/run.sh, ADR-0083): физическая потоковая репликация одного
-# primary на один standby. Оба сервера — postgres:16 с тем же digest, что у
-# job backends (.github/workflows/ci.yml, docs/dependencies/tools.md §5.1), новых
-# образов стенд не заводит.
-#
-# bspush/pw — отдельные тестовые учётные данные стенда: официальный entrypoint
-# создаёт bspush суперпользователем этой одноразовой базы, как существующий CI
-# PostgreSQL. Эти права переезжают на standby вместе с basebackup и нужны
-# реплике, чтобы принять promotion и ALTER SYSTEM; требованием к роли
-# production они не являются. Репликация идёт от роли replicator с отдельным
-# тестовым паролем; наружу опубликован только loopback.
-#
-# PGDATA — подкаталог тома: pg_basebackup пишет в пустой каталог, а корень
-# тома занят служебными файлами точки монтирования. Тома именованные и живут
-# внутри проекта compose; run.sh снимает их down -v.
+# Суперпользователь bspush нужен standby для promotion и ALTER SYSTEM, это не требование к production.
+# PGDATA — подкаталог тома: pg_basebackup нужен пустой каталог, корень занят файлами монтирования.
 x-postgres: &postgres
   image: postgres:16@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97
   environment:

@@ -7,29 +7,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Тексты предупреждений FR-64 — общие части, без имени арендатора.
 const (
-	// noHostsWarning — арендатор без hosts: браузеры найдут его только по
-	// префиксу пути.
-	noHostsWarning = "без hosts: при нескольких арендаторах браузеры найдут его только по префиксу пути, иначе 4025"
-	// noBrowserWarning — арендатор без hosts с id не из латинских букв.
-	noBrowserWarning = "без hosts недостижим для браузера"
-	// openToNeighboursWarning — network рядом с basic.
+	noHostsWarning          = "без hosts: при нескольких арендаторах браузеры найдут его только по префиксу пути, иначе 4025"
+	noBrowserWarning        = "без hosts недостижим для браузера"
 	openToNeighboursWarning = "с publish_auth = \"network\" рядом с basic-арендаторами: в него публикует любой"
 )
 
-// defaultWithoutHosts — tenants.d/default.toml, каким его создаёт установка
-// пакета: ключ есть, hosts и client_id нет. publish_auth объявлен, потому что
-// рядом с соседом способ объявляется у каждого (FR-62).
 const defaultWithoutHosts = "[[tenant]]\nid = \"default\"\nkey = \"" + key32 + "\"\npublish_auth = \"network\"\n"
 
-// Единственному арендатору реестр отдаёт любой запрос (FR-42), а при соседях
-// браузер находит арендатора только по Host или по префиксу пути /<id>/
-// (FR-41, FR-65): clientId в обычном режиме называет публикацию портала, а не
-// подписку браузера. default без hosts рядом с файлом второго портала
-// получает 4025 на каждую подписку без префикса, и client_id этого не меняет
-// (FR-64). Сосед считается и отключённый: единственного реестр выбирает из
-// всего списка.
 func TestTenantWithoutHostsAmongSeveralIsWarned(t *testing.T) {
 	cases := map[string]string{
 		"сосед включён":  portal("portal-b"),
@@ -63,10 +48,6 @@ func TestTenantWithoutHostsAmongSeveralIsWarned(t *testing.T) {
 		"client_id называет публикацию, а не браузер: без hosts и он находится только по префиксу: %q", warnings)
 }
 
-// id не из латинских букв в пути приходит закодированным процентами, и
-// префиксом /<id>/ браузер арендатора не назовёт (ADR-0078): без hosts такой
-// арендатор среди нескольких недостижим для браузера. С hosts он достижим,
-// предупреждать не о чем.
 func TestNonLatinTenantWithoutHostsIsUnreachableForBrowsers(t *testing.T) {
 	cases := map[string]struct {
 		hosts string
@@ -91,11 +72,6 @@ func TestNonLatinTenantWithoutHostsIsUnreachableForBrowsers(t *testing.T) {
 	}
 }
 
-// Рядом с basic-арендаторами в network-арендатора публикуют соседние порталы
-// без пароля: предупреждение называет каждого включённого network-арендатора,
-// по одному на арендатора. Отключённый basic-арендатор тоже считается: порталы
-// на машине остаются разделены. Одни network или одни basic предупреждения не
-// дают; отключённого network публикация не достигает (4036).
 func TestNetworkTenantAmongBasicIsWarned(t *testing.T) {
 	basicPortal := func(id, secret string) string {
 		return undeclaredPortal(id) + "publish_auth = \"basic\"\npublish_secret = \"" + secret + "\"\n"
@@ -141,8 +117,6 @@ func TestNetworkTenantAmongBasicIsWarned(t *testing.T) {
 	}
 }
 
-// Облачного арендатора всегда находят clientId и префикс пути (FR-61, FR-65):
-// ни hosts, ни способа публикации у него не спрашивают.
 func TestCloudTenantsAreNotWarnedAboutReach(t *testing.T) {
 	src := cloudMain + "[[tenant]]\nid = \"b\"\nkey = \"" + key32 + "-b\"\nclient_id = \"" + cloudClientB + "\"\n"
 
@@ -154,8 +128,6 @@ func TestCloudTenantsAreNotWarnedAboutReach(t *testing.T) {
 	}
 }
 
-// Единственный арендатор без hosts и client_id — однопортальная установка как
-// есть: ему достаётся любой запрос, предупреждать не о чем.
 func TestSingleTenantWithoutHostsIsNotWarned(t *testing.T) {
 	fsys := layout("config.toml", tenantsMain, "tenants.d/default.toml", defaultWithoutHosts)
 
@@ -165,10 +137,6 @@ func TestSingleTenantWithoutHostsIsNotWarned(t *testing.T) {
 	assert.Falsef(t, hasWarning(warnings, noHostsWarning), "единственному арендатору признаки не нужны: %q", warnings)
 }
 
-// Предупреждение строится по действующим арендаторам итоговой конфигурации.
-// Отключённый не обслуживается (4036), и признаки ему не нужны; hosts,
-// заданные окружением, валидатор видит; при tenants.source = "sql" арендаторы
-// основного файла не действуют, и о них сказано другое предупреждение.
 func TestNoHostsWarningFollowsEffectiveTenants(t *testing.T) {
 	cases := map[string]struct {
 		src    string

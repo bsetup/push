@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# doc_block <абсолютный путь> <язык> <точная первая строка>
 doc_block() {
   DOC_BLOCK_LANGUAGE="$2" DOC_BLOCK_MARKER="$3" awk '
     {

@@ -11,10 +11,6 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Фазз-цели разбора протокола. Обычный go test прогоняет их на затравках;
-// поиском фаззер занимается make fuzz. Оракулы — грамматика ^[0-9]{26}$ и
-// порядок строк, а не сам разбор.
-
 var fuzzMidRe = regexp.MustCompile(`^[0-9]{26}$`)
 
 func signum(x int) int {
@@ -27,10 +23,6 @@ func signum(x int) int {
 	return 0
 }
 
-// Разбор mid принимает строку тогда и только тогда, когда она подходит под
-// ^[0-9]{26}$; mid переживает круги «строка → mid → строка» и «mid → 13 байт
-// → mid», согласован с NewMessageID по частям и сохраняет порядок строк
-// (FR-27).
 func FuzzParseMessageID(f *testing.F) {
 	f.Add("17858749350000000000000003", "17858749350000000000000004")
 	f.Add("0000000000000000000000000a", "")
@@ -66,9 +58,6 @@ func FuzzParseMessageID(f *testing.F) {
 	})
 }
 
-// 13 байт с провода принимаются тогда и только тогда, когда каждый полубайт —
-// десятичная цифра, и печатаются в строку, которая разбирается обратно в тот
-// же mid.
 func FuzzMessageIDFromBytes(f *testing.F) {
 	f.Add([]byte{0x17, 0x85, 0x87, 0x49, 0x35, 0, 0, 0, 0, 0, 0, 0, 0x03})
 	f.Add([]byte{0x1a, 0x85, 0x87, 0x49, 0x35, 0, 0, 0, 0, 0, 0, 0, 0x03})
@@ -100,8 +89,6 @@ func FuzzMessageIDFromBytes(f *testing.F) {
 	})
 }
 
-// Сборка mid принимает части тогда и только тогда, когда они укладываются в
-// 10 и 16 цифр, и раскладывается обратно на те же части (ADR-0002).
 func FuzzNewMessageID(f *testing.F) {
 	f.Add(int64(1785874935), uint64(3))
 	f.Add(int64(9999999999), uint64(9999999999999999))
@@ -131,8 +118,7 @@ func FuzzNewMessageID(f *testing.F) {
 	})
 }
 
-// legacyEscapeOracle — замены ADR-0062, записанные независимо от кодировщика:
-// префикс маркера, U+2028 и U+2029 — их JSON-escape, LF и CR — пробел.
+// legacyEscapeOracle задаёт замены ADR-0062 независимо от кодировщика.
 var legacyEscapeOracle = strings.NewReplacer(
 	"#!NGINXNM", `\`+"u0023!NGINXNM",
 	"\xe2\x80\xa8", `\`+"u2028",
@@ -141,9 +127,6 @@ var legacyEscapeOracle = strings.NewReplacer(
 	"\r", " ",
 )
 
-// Кадр легаси-формата при любом теле ограничен маркерами и разбирается
-// обратно в то же сообщение: маркер внутри тела заменяется (ADR-0062), и text
-// кадра — тело с заменами legacyEscapeOracle.
 func FuzzLegacyRoundTrip(f *testing.F) {
 	f.Add(`{"n":1}`, int64(1785874935), uint64(3), int64(1785874990123))
 	f.Add(`x}`+LegacyEnd+`y`, int64(1), uint64(1), int64(0))
@@ -178,10 +161,6 @@ func FuzzLegacyRoundTrip(f *testing.F) {
 	})
 }
 
-// ADR-0062: кадр с любым телом регулярка клиента находит ровно
-// одним куском, а у тела, которое одно JSON-значение, поле text куска — то же
-// значение. Размер кадра известен заранее точно: поток собирается одним
-// выделением памяти.
 func FuzzLegacyFrameSurvivesClientSplit(f *testing.F) {
 	for _, tt := range legacySplitCases {
 		f.Add(tt.body)
@@ -220,7 +199,6 @@ func FuzzLegacyFrameSurvivesClientSplit(f *testing.F) {
 	})
 }
 
-// Разбор легаси-формата не паникует ни на каком вводе.
 func FuzzDecodeLegacy(f *testing.F) {
 	f.Add(
 		`#!NGINXNMS!#{"id":3,"mid":"17858749350000000000000003","channel":"-","tag":"039","time":"Tue, 04 Aug 2026 20:23:10 GMT","text":{"n":1}}#!NGINXNME!#`,
@@ -232,8 +210,6 @@ func FuzzDecodeLegacy(f *testing.F) {
 	})
 }
 
-// Принятый кадр protobuf перекодируется и разбирается снова: разбор не
-// принимает того, что сам не смог бы выдать.
 func FuzzDecodeFrame(f *testing.F) {
 	f.Add([]byte{0x0a, 0x00})
 

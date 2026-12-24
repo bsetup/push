@@ -11,11 +11,6 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// Сборщик мусора при разных горизонтах (FR-31, ADR-0008): message_ttl четыре
-// часа, channel_ttl час. Канал с продолжающейся перепиской не теряет историю,
-// индекс канала без активности дольше channel_ttl уходит целиком вместе с
-// последним mid, тело живёт до своего expiry, а курсор, выданный до сборки,
-// продолжает работать. Горизонты различимы, только когда они разные.
 func testCollectGarbage(t *testing.T, newStore Factory) {
 	const fourHours = uint32(4 * 3600)
 
@@ -51,9 +46,6 @@ func testCollectGarbage(t *testing.T, newStore Factory) {
 	require.NoError(t, err)
 	assert.Truef(t, lastB.IsZero(), "у вычищенного канала не остаётся и последнего mid: получено %s", lastB)
 
-	// Тело живёт до своего expiry: «old-a» протухает через четыре часа после
-	// создания и исчезает из выдачи до прохода сборщика, а ссылка в индексе
-	// переживает тело, как у оригинала, где MGET пропускает истёкшие ключи.
 	clk.Advance(3 * time.Hour)
 	put(t, st, tenantA, "newer-a", fourHours, refA)
 

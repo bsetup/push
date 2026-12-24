@@ -10,7 +10,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// row — сообщение партии в том виде, в каком оно ляжет в историю.
 type row struct {
 	id        protocol.MessageID
 	body      []byte
@@ -18,11 +17,7 @@ type row struct {
 	keys      []indexKey
 }
 
-// Commit выдаёт партии последовательные mid и записывает её сообщения одной
-// операцией под общим мьютексом: читатель видит партию целиком или не видит
-// её (ADR-0040, контракт push.Store.Commit). Всё, что может отказать (разбор
-// получателей, выдача mid и кодирование тел), делается до первого изменения,
-// поэтому отказ не сдвигает счётчик и не оставляет записей.
+// Проверки и кодирование до изменения обеспечивают атомарный отказ партии.
 func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) ([]protocol.MessageID, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -47,8 +42,6 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 
 	td := s.tenantLocked(tenant)
 	sec := s.second(td)
-	// Исчерпание счётчика (ADR-0020) — отказ: партия не фиксируется, счётчик
-	// не сдвигается, и следующая попытка упрётся в тот же предел.
 	ids, err := protocol.IssueRange(
 		sec,
 		int64(td.counter)+1, //nolint:gosec // счётчик не больше шестнадцати цифр
@@ -59,8 +52,7 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 	}
 	rows := make([]row, 0, len(drafts))
 	for i, d := range drafts {
-		// Без срока (FR-28) или без получателей сообщение получает mid, а в
-		// историю не попадает.
+		// Без срока или получателей сообщение получает mid, но не попадает в историю.
 		if d.Message.GetExpiry() == 0 || len(keys[i]) == 0 {
 			continue
 		}
@@ -83,11 +75,8 @@ func (s *Store) Commit(ctx context.Context, tenant string, drafts []push.Draft) 
 	return ids, nil
 }
 
-// second — секунда mid партии (FR-32, см. push.Store.Commit). Секундная часть
-// замирает на предыдущем максимуме, и перевод часов назад не даёт mid меньше
-// выданного. Свежий счётчик заводится на секунду вперёд: хранилище, очищенное
-// в ту же секунду, что и последняя выдача, иначе выдало бы mid меньше уже
-// разосланных курсоров. Вызывается только под mu.
+// Новому счётчику нужна следующая секунда, чтобы пережить очистку истории.
+// Вызывается под mu.
 func (s *Store) second(td *tenantData) int64 {
 	now := s.now().Unix()
 	sec := max(now, td.lastSec)
@@ -97,8 +86,6 @@ func (s *Store) second(td *tenantData) int64 {
 	return sec
 }
 
-// encode — строка истории: сообщение в проводном виде с выданным mid и срок,
-// срезанный потолком message_ttl (FR-29) и отсчитанный от секунд mid.
 func (s *Store) encode(id protocol.MessageID, msg *pb.OutgoingMessage) (row, error) {
 	expiry := min(msg.GetExpiry(), s.messageTTLSeconds)
 	body, err := protocol.EncodeIssued(id, msg, expiry)

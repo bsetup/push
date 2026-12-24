@@ -12,17 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Query запроса разбирается один раз, в обвязке маршрута, а решения обвязки и
-// обработчика читают разобранное. Разбор строки из уникальных пар стоит памяти,
-// кратной её длине (ADR-0061, причина — takeSubscription), и каждый лишний
-// разбор оплачивает неаутентифицированный запрос до проверки подписи. Цена
-// разбора здесь — выделения одного вызова searchParams на том же запросе;
-// запрос маршрута обязан стоить меньше полутора таких: лишний разбор даёт
-// отношение около двух.
-
-// largeQuery — query не короче size байт из уникальных пар, не задевающих ни
-// одного параметра контракта: подписи в нём нет, и без подписанного канала
-// запрос отвергается.
 func largeQuery(size int) string {
 	var b strings.Builder
 	b.Grow(size + 16)
@@ -37,20 +26,14 @@ func largeQuery(size int) string {
 	return b.String()
 }
 
-// parseCost — выделения одного разбора query запроса r.
 func parseCost(r *http.Request) uint64 {
 	return allocated(func() { _ = searchParams(r) })
 }
 
-// queryCostSize — длина query случаев: достаточно, чтобы разбор затмил
-// постоянные расходы запроса, и немного, чтобы прогон под -race был быстрым.
+// Размер затмевает постоянные расходы и остаётся быстрым под -race.
 const queryCostSize = 256 << 10
 
-// Каждый HTTP-маршрут разбирает query один раз. Отвергаются подписка без
-// канала (4010), /rest/ без публичного канала (4012), текстовая публикация с
-// неразобранным каналом (4010 после подтверждения приёма) и присутствие
-// каналов. Подписка с подписанным каналом и курсором доживает до таймаута
-// опроса: разбор после проверки подписи виден только на ней.
+// Подписанный опрос обнаруживает повторный разбор после проверки подписи.
 func TestRouteParsesQueryOnce(t *testing.T) {
 	query := largeQuery(queryCostSize)
 	for _, tt := range []struct {
@@ -72,6 +55,7 @@ func TestRouteParsesQueryOnce(t *testing.T) {
 
 			spent := allocated(func() { require.NoError(t, h.do(r).Body.Close()) })
 
+			// Два разбора дали бы отношение выделений около двух; порог — полтора.
 			assert.Lessf(t, spent, one*3/2,
 				"запрос с query в %d КиБ выделил %d КиБ при %d КиБ на один разбор: query разбирается больше одного раза",
 				queryCostSize>>10, spent>>10, one>>10)
@@ -79,8 +63,6 @@ func TestRouteParsesQueryOnce(t *testing.T) {
 	}
 }
 
-// Соединение WebSocket с подписанным каналом проходит обвязку, выбор режима,
-// разбор CHANNEL_ID и курсора после апгрейда и разбирает query один раз.
 func TestWebSocketParsesQueryOnce(t *testing.T) {
 	h := newWSHarness(t)
 	target := wsTarget(t, chanPrivate, largeQuery(queryCostSize))
@@ -100,8 +82,6 @@ func TestWebSocketParsesQueryOnce(t *testing.T) {
 		queryCostSize>>10, spent>>10, one>>10)
 }
 
-// BenchmarkRouteLargeQuery — цена отвергнутого запроса без подписи с query в
-// 1 МиБ из уникальных пар; каждый лишний разбор query виден в B/op.
 func BenchmarkRouteLargeQuery(b *testing.B) {
 	query := largeQuery(1 << 20)
 	for _, tt := range []struct{ name, method, target string }{

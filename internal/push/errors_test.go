@@ -10,9 +10,6 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// Ядро отказывает прикладными кодами протокола, и каждый его отказ
-// отображается в код через protocol.CodeOf, как ошибки channel и tenant
-// (NFR-12, см. failCode).
 func TestErrorsCarryProtocolCodes(t *testing.T) {
 	tests := []struct {
 		name string
@@ -45,13 +42,7 @@ func TestErrorsCarryProtocolCodes(t *testing.T) {
 	}
 }
 
-// Разные отказы ядра несут разные коды: одинаковый код у двух ошибок означал
-// бы, что клиент не различает причины, а тест на модель доверия проходит
-// вхолостую.
-//
-// Код 4029 у ErrTooManyRequests общий с вытеснением по max_conn_per_channel
-// (hub.ReasonEvicted), но то причина закрытия соединения, а не ошибка запроса,
-// и клиенту она приходит другим путём.
+// Код 4029 общий с hub.ReasonEvicted, но тот относится к закрытию соединения.
 func TestErrorCodesAreDistinct(t *testing.T) {
 	errs := []error{
 		ErrLastMessages, ErrPublicChannelRequired, ErrWrongRequestData, ErrCommandNotAllowed,

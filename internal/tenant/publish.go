@@ -9,42 +9,24 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// ErrPublishUnauthorized — публикация не доказала права публиковать в
-// найденного арендатора. Протокольный код — 4026 («Wrong request
-// signature.», ADR-0075). Причину отказа несёт PublishRefusal, оборачивающий
-// этот сентинел.
 var ErrPublishUnauthorized = errors.New("публикация не доказала права публиковать в арендатора")
 
-// RefusalReason — причина отказа 4026: значение метки reason счётчика отказов
-// защиты публикации и часть ключа прореживания записи (ADR-0075, п. 12). Набор
-// закрыт: метка не растёт с запросами, а логина и пароля среди значений нет.
+// RefusalReason — закрытый набор значений метки без логинов
+// и паролей (ADR-0075, п. 12).
 type RefusalReason string
 
 const (
-	// ReasonNoPassword — basic-арендатору пароль не предъявлен: нет заголовка
-	// Basic, логин в нём пуст или пуст пароль.
 	ReasonNoPassword RefusalReason = "no_password"
 
-	// ReasonWrongPassword — предъявленный пароль не равен секрету публикации
-	// арендатора.
 	ReasonWrongPassword RefusalReason = "wrong_password"
 
-	// ReasonNoSignature — облачному арендатору подпись не предъявлена:
-	// параметра signature нет или он пуст (ADR-0076, п. 6).
 	ReasonNoSignature RefusalReason = "no_signature"
 
-	// ReasonMalformedSignature — подпись не в записи hash_hmac: не строчные
-	// hex-цифры или не длина дайджеста алгоритма арендатора.
 	ReasonMalformedSignature RefusalReason = "malformed_signature"
 
-	// ReasonWrongSignature — подпись не равна HMAC ключа арендатора над телом
-	// (схема №4) или над CHANNEL_ID (схема №5).
 	ReasonWrongSignature RefusalReason = "wrong_signature"
 )
 
-// PublishRefusal — отказ 4026 с причиной. Оборачивает ErrPublishUnauthorized:
-// код отказа находит errors.Is по сентинелу, причину — один errors.As.
-//
 //nolint:errname // имя закреплено ADR-0075, п. 12: это отказ клиенту с кодом 4026 и причиной, а не сбой процесса
 type PublishRefusal struct {
 	Reason RefusalReason
@@ -56,8 +38,6 @@ func (e PublishRefusal) Error() string {
 
 func (e PublishRefusal) Unwrap() error { return ErrPublishUnauthorized }
 
-// text — причина словами для записи об отказе; причина без своего текста
-// называется значением метки.
 func (r RefusalReason) text() string {
 	switch r {
 	case ReasonNoPassword:
@@ -74,46 +54,23 @@ func (r RefusalReason) text() string {
 	return string(r)
 }
 
-// Credentials — что публикация предъявила в доказательство права публиковать:
-// логин и пароль заголовка Basic доверенного маршрута (ADR-0075, п. 5) и
-// подпись облачного режима (ADR-0076, п. 6). Нет заголовка, он не схемы Basic
-// или логин пуст — «логина нет», пустое User. Пароль — Secret: верный пароль
-// равен секрету публикации, и ни один вывод структуры его не печатает
-// (NFR-22). Что из предъявленного проверять, решает способ найденного
-// арендатора: обычный режим подпись игнорирует, облачный игнорирует Basic.
+// Credentials: пустой User означает отсутствие логина; способ проверки
+// выбирается по арендатору (ADR-0075, ADR-0076).
 type Credentials struct {
 	User     string
 	Password Secret
 
-	// Signature — значение query-параметра signature, первое из повторов, как
-	// у URLSearchParams.get. Пусто — подписи нет.
+	// Signature — первое значение query-параметра signature.
 	Signature string
 
-	// SignsChannelID — подписан CHANNEL_ID, а не тело: так подписывается
-	// GET /pub/ (схема №5), и подпись сверяется до ограничителя частоты
-	// целиком. ChannelID — подписанное значение: CHANNEL_ID раскодированный,
-	// до разбора на каналы; отсутствующий параметр — пустая строка. Подпись
-	// тела POST (схема №4) сверяет VerifyPublication, когда тело прочитано.
+	// SignsChannelID выбирает подпись ChannelID: раскодированного
+	// значения CHANNEL_ID до разбора, пустого при отсутствии параметра.
 	SignsChannelID bool
 	ChannelID      string
 }
 
-// AuthorizePublisher проверяет право публикации в арендатора t, которого
-// нашёл Resolve, до ограничителя частоты и до чтения тела. Проверку выбирает
-// способ защиты самого t, а не предъявленное (ADR-0075, п. 7): портал,
-// назвавший без логина clientId или Host basic-арендатора, получает отказ.
-// network учётных данных не требует; basic требует пароль, равный секрету
-// публикации; облачный арендатор — подпись в записи hash_hmac, а у GET ещё и
-// верную подпись CHANNEL_ID (ADR-0076, п. 6). Иначе — PublishRefusal (4026).
-// Логин здесь не сверяется: при basic-арендаторе в союзе он селектор, и
-// Resolve уже нашёл по нему t или отказал 4036 (ADR-0075, п. 6).
-//
-// Подпись облачного арендатора проверяется раньше выбора по способу (защита в
-// глубину): способа у него нет, а проставленный по ошибке не пропустит
-// публикацию без подписи. Незнакомый способ — отказ без кода протокола, а не
-// пропуск: реестр проставляет способ каждому арендатору обычного режима, а
-// проверяющего подписи публикации — каждому облачному, и незнакомый способ
-// значит, что проверка разошлась с моделью.
+// AuthorizePublisher выбирает защиту по арендатору, не по входу;
+// логин уже проверен Resolve (ADR-0075, п. 6–7).
 func AuthorizePublisher(t *Tenant, c Credentials) error {
 	if t.publisher != nil {
 		return checkSignature(t, c)
@@ -127,11 +84,8 @@ func AuthorizePublisher(t *Tenant, c Credentials) error {
 	return fmt.Errorf("арендатор %q: способ защиты публикации %q проверке не известен", t.ID, t.PublishAuth)
 }
 
-// VerifyPublication сверяет подпись тела публикации облачного арендатора t
-// (схема №4 над сырыми байтами тела, пустого тоже) после чтения тела, до
-// разбора и подтверждения приёма (ADR-0076, п. 6). signature — то же
-// значение, что видела AuthorizePublisher. У арендатора обычного режима тело
-// не подписано, и проверять нечего: публикацию защитил способ до чтения тела.
+// VerifyPublication проверяет сырое тело, включая пустое,
+// до разбора и ACK (ADR-0076, п. 6).
 func VerifyPublication(t *Tenant, signature string, body []byte) error {
 	if t.publisher == nil {
 		return nil
@@ -142,10 +96,6 @@ func VerifyPublication(t *Tenant, signature string, body []byte) error {
 	return nil
 }
 
-// checkSignature — проверка облачного арендатора до тела: подпись есть и
-// записана так, как её пишет PHP; у GET подписан CHANNEL_ID, и подпись
-// сверяется сразу целиком. Сравнение — hmac.Equal внутри channel (NFR-19);
-// подпись диагностическим ключом здесь не проходит.
 func checkSignature(t *Tenant, c Credentials) error {
 	switch {
 	case c.Signature == "":
@@ -158,9 +108,6 @@ func checkSignature(t *Tenant, c Credentials) error {
 	return nil
 }
 
-// checkPassword — проверка basic-арендатора. Пустой пароль отвергается до
-// сравнения, поэтому пустой секрет не совпал бы ни с одним предъявленным;
-// правила режима и так не пропускают пустой секрет basic-арендатора.
 func checkPassword(t *Tenant, c Credentials) error {
 	if c.User == "" || c.Password.Empty() {
 		return PublishRefusal{Reason: ReasonNoPassword}
@@ -171,11 +118,8 @@ func checkPassword(t *Tenant, c Credentials) error {
 	return nil
 }
 
-// sameSecret сравнивает секреты за постоянное время (NFR-19) по SHA-256 обоих
-// значений: subtle.ConstantTimeCompare на значениях разной длины отвечает
-// сразу, а длина секрета переменная, и сравнение самих значений выдало бы её
-// временем ответа (ADR-0075, п. 10). У подписей длину задаёт алгоритм, и там
-// хеш не нужен (ADR-0050).
+// sameSecret сравнивает хеши постоянной длины, чтобы время сравнения
+// не раскрывало длину секрета (ADR-0075, п. 10).
 func sameSecret(presented, secret Secret) bool {
 	got, want := sha256.Sum256(presented.Bytes()), sha256.Sum256(secret.Bytes())
 	return subtle.ConstantTimeCompare(got[:], want[:]) == 1

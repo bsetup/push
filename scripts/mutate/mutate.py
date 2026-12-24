@@ -33,8 +33,6 @@ import subprocess
 import sys
 import tempfile
 
-# Наборы мутантов загружаются как модули Python; кеш байт-кода рядом с ними
-# в дереве репозитория не нужен.
 sys.dont_write_bytecode = True
 
 HERE = os.path.dirname(os.path.abspath(__file__))

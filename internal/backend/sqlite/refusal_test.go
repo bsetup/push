@@ -13,10 +13,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Отказ хранилища называет арендатора, но не канал: ядро пишет текст отказа в
-// журнал на уровне error, а знание идентификатора приватного канала равно
-// праву читать канал (см. channel/parse.go; тот же тест у sqldb —
-// TestReadRefusalsDoNotNameChannel).
 func TestRefusalsDoNotNameChannel(t *testing.T) {
 	private := mustChannelID(t, "aa0000000000000000000000000000a1")
 	public := mustChannelID(t, "bb0000000000000000000000000000b2")
@@ -49,9 +45,7 @@ func TestRefusalsDoNotNameChannel(t *testing.T) {
 	})
 
 	t.Run("запись ссылки партии", func(t *testing.T) {
-		// Отказ вставки ссылки задан триггером на отдельном пуле той же базы:
-		// канал, названный получателем, до ссылки доходит, а сама вставка
-		// отказывает — так же, как отказал бы полный диск.
+		// Триггер имитирует отказ записи ссылки, например при полном диске.
 		db, err := Open(t.Context(), path, Pool{})
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, db.Close()) })

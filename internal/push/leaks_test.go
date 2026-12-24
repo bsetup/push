@@ -15,12 +15,8 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Ресурсы, которые ядро обязано отпустить: массив опустевшей очереди
-// конвейера и отправителя в шину и регистрацию с горутиной сборщика
-// подписки, упавшей с паникой драйвера. Снаружи ни то ни другое не
-// видно ничем, кроме памяти процесса, поэтому тесты смотрят внутрь.
+// Освобождение памяти нельзя проверить через публичный API.
 
-// lineQueue — очередь конвейера арендатора как она есть.
 func (c *Core) lineQueue(tenantID string) []*group {
 	l := c.lineOf(tenantID)
 	l.mu.Lock()
@@ -28,7 +24,6 @@ func (c *Core) lineQueue(tenantID string) []*group {
 	return l.queue
 }
 
-// courierQueue — очередь отправителя в шину арендатора как она есть.
 func (c *Core) courierQueue(tenantID string) []Envelope {
 	k := c.courierOf(tenantID)
 	k.mu.Lock()
@@ -36,9 +31,6 @@ func (c *Core) courierQueue(tenantID string) []Envelope {
 	return k.queue
 }
 
-// Опустевшая очередь конвейера не держит массив, выросший под всплеск:
-// подсрез q[n:] держал бы его целиком у арендатора, который больше не
-// публикует, до конца жизни процесса.
 func TestIdleLineReleasesQueueArrayGrownByBurst(t *testing.T) {
 	store := newGatedNext(t)
 	core := newCore(t, Options{Store: store})
@@ -62,8 +54,6 @@ func TestIdleLineReleasesQueueArrayGrownByBurst(t *testing.T) {
 	assert.Nilf(t, core.lineQueue(tenantID), "опустевшая очередь конвейера не держит массив всплеска")
 }
 
-// То же у отправителя в шину: под висящей шиной его очередь растёт до
-// defaultBusQueueMessages конвертов.
 func TestIdleCourierReleasesQueueArrayGrownByBurst(t *testing.T) {
 	bus := newStuckBus(t)
 	core := newCore(t, Options{Bus: bus})
@@ -77,7 +67,6 @@ func TestIdleCourierReleasesQueueArrayGrownByBurst(t *testing.T) {
 		_, err := core.Publish(t.Context(), publishBatch(t, 1, 1))
 		require.NoErrorf(t, err, "публикация %d обязана исполниться и при висящей шине", i)
 	}
-	// Первый конверт отправитель уже взял, и он висит в шине.
 	require.Lenf(t, core.courierQueue(tenantID), burst, "конверты всплеска обязаны встать в очередь за висящей шиной")
 
 	bus.open()
@@ -86,25 +75,18 @@ func TestIdleCourierReleasesQueueArrayGrownByBurst(t *testing.T) {
 	assert.Nilf(t, core.courierQueue(tenantID), "опустевшая очередь шины не держит массив всплеска")
 }
 
-// panickyHistory — хранилище, чтение истории которого падает с паникой: так
-// выглядит ошибка в драйвере.
 type panickyHistory struct{ *fakeStore }
 
 func (panickyHistory) Since(context.Context, string, []channel.Ref, protocol.MessageID) ([]*pb.OutgoingMessage, error) {
 	panic("чтение истории сломано")
 }
 
-// panickyTouch — присутствие, отметка которого падает с паникой.
 type panickyTouch struct{ *fakePresence }
 
 func (panickyTouch) Touch(context.Context, string, []channel.Ref) error {
 	panic("отметка присутствия сломана")
 }
 
-// Паника драйвера в подписке доходит до вызывающего и не оставляет за собой ни
-// соединения в реестре, ни горутины сборщика живого (см. Subscribe и
-// catchUp). Пузырь synctest дожидается всех своих горутин: оставшаяся — отказ
-// теста.
 func TestDriverPanicInSubscribeLeavesNoConnectionOrCollector(t *testing.T) {
 	cases := []struct {
 		name   string

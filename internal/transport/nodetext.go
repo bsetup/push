@@ -7,20 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-// Строки запроса так, как их получает оригинал: параметры query и тело
-// текстовой публикации. Node отдаёт обработчику JS-строки, и каждое из
-// преобразований ниже видно клиенту — расхождение с ним значит, что тот же
-// запрос у нас и у оригинала обслуживается по-разному.
-
-// searchParams — параметры запроса так, как их читает оригинал:
-// new URLSearchParams(request.url.split('?')[1]) (connection.js:24-25,
-// routing.js:313-314). От url.ParseQuery это отличается трижды, и все три
-// раза видно клиенту: query — часть request-target между первым
-// и вторым «?», а не всё после первого; пара с «;» или битой
-// последовательностью «%» не выбрасывается, а читается как есть (WHATWG
-// application/x-www-form-urlencoded); невалидный после раскодирования UTF-8
-// заменяется на U+FFFD тем же декодером, что и тело (nodeString). Request-
-// target к этому моменту — только видимые символы ASCII (parser.go).
+// searchParams воспроизводит URLSearchParams(request.url.split('?')[1]) оригинала.
 func searchParams(r *http.Request) url.Values {
 	parts := strings.SplitN(target(r), "?", 3)
 	values := url.Values{}
@@ -38,8 +25,6 @@ func searchParams(r *http.Request) url.Values {
 	return values
 }
 
-// formDecode раскодирует имя или значение пары по WHATWG: «+» — пробел,
-// «%» с двумя hex-цифрами — байт, всё прочее — как есть.
 func formDecode(s string) string {
 	if !strings.ContainsAny(s, "+%") {
 		return nodeString([]byte(s))
@@ -74,14 +59,7 @@ func unhex(c byte) byte {
 	return c - '0'
 }
 
-// nodeString — тело запроса строкой так же, как его получает оригинал:
-// requestBody.toString() (routing.js:123) декодирует UTF-8 и заменяет каждую
-// максимальную неполную последовательность на U+FFFD (алгоритм декодера
-// WHATWG). Байты не в UTF-8, оставленные как есть, превратили бы сообщение в
-// «ядовитое»: protobuf не кодирует такую строку, и хранилища на sqlite и
-// redis его не записали бы. strings.ToValidUTF8 сводит в один U+FFFD весь
-// подряд идущий мусор и с оригиналом расходится: «\xc0\xaf» у Node — два
-// U+FFFD.
+// ToValidUTF8 сливает невалидные байты иначе, чем декодер Node.
 func nodeString(b []byte) string {
 	if utf8.Valid(b) {
 		return string(b)
@@ -95,18 +73,12 @@ func nodeString(b []byte) string {
 			b = b[size:]
 			continue
 		}
-		// U+FFFD, записанный в теле, сюда тоже попадает и выходит собой же:
-		// его три байта — целая последовательность.
 		out.WriteRune(utf8.RuneError)
 		b = b[maximalSubpart(b):]
 	}
 	return out.String()
 }
 
-// maximalSubpart — длина максимальной части неполной последовательности в
-// начале b: ведущий байт и продолжения, допустимые на своих местах (у E0, ED,
-// F0, F4 — суженные границы второго байта). Байт, который не может начинать
-// последовательность, — часть длиной один.
 func maximalSubpart(b []byte) int {
 	lo, hi := byte(0x80), byte(0xBF)
 	need := 0

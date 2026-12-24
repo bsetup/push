@@ -12,23 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Постоянное время сравнения секрета публикации (NFR-19, ADR-0075, п. 10)
-// проверяется статически, как у подписей каналов
-// (internal/channel.TestSignatureComparisonIsConstantTime): тест разбирает
-// publish.go в синтаксическое дерево, и «оптимизация» сравнения падает здесь,
-// не дожидаясь ревью. Тест убивает мутанта
-// S06-publish-guard-bypass-array-compare.
-//
-//   - == и != допустимы, только если одна сторона — литерал, nil, составной
-//     литерал, len/cap или константа пакетов tenant и config: сравнение со
-//     способом защиты или причиной отказа секретов не сравнивает, а из двух
-//     вычисленных значений любое может быть секретом, и такое сравнение
-//     запрещено;
-//   - switch с выражением допустим только с такими же значениями в case;
-//   - функции сравнения не за постоянное время запрещены по имени;
-//   - секрет сравнивается subtle.ConstantTimeCompare над sha256.Sum256 обоих
-//     значений: длина секрета переменная, и сравнение самих значений
-//     выдавало бы её временем ответа.
 func TestPublishSecretComparisonIsConstantTime(t *testing.T) {
 	consts := declaredConstants(t, ".", "")
 	for name := range declaredConstants(t, filepath.Join("..", "config"), "config.") {
@@ -81,9 +64,6 @@ func TestPublishSecretComparisonIsConstantTime(t *testing.T) {
 	assert.Truef(t, seen["sha256.Sum256"], "сравниваются SHA-256 значений, а не сами значения переменной длины")
 }
 
-// trivialOperand — сторона сравнения, с которой == не сравнивает секреты:
-// литерал, nil, true/false, составной литерал, длина или объявленная
-// константа.
 func trivialOperand(e ast.Expr, consts map[string]bool) bool {
 	switch e := e.(type) {
 	case *ast.BasicLit, *ast.CompositeLit:
@@ -102,7 +82,6 @@ func trivialOperand(e ast.Expr, consts map[string]bool) bool {
 	return false
 }
 
-// calleeName — имя вызываемой функции: «len» или «пакет.Функция».
 func calleeName(call *ast.CallExpr) string {
 	switch fn := call.Fun.(type) {
 	case *ast.Ident:
@@ -115,9 +94,6 @@ func calleeName(call *ast.CallExpr) string {
 	return ""
 }
 
-// declaredConstants — имена констант, объявленных исходниками каталога dir
-// без тестов, с приставкой prefix. Константа не бывает секретом запроса, и
-// сравнение с ней — не сравнение двух вычисленных значений.
 func declaredConstants(t *testing.T, dir, prefix string) map[string]bool {
 	t.Helper()
 	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))

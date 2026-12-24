@@ -13,9 +13,6 @@ import (
 	"bsetup-push/internal/version"
 )
 
-// NFR-30: подкоманда version печатает версию сборки. Подстановку значения из
-// -ldflags проверяет прогон собранного бинаря (scripts/release.sh,
-// test/acceptance/image.sh): внутри go test версия — запасное значение "dev".
 func TestVersionPrintsBuildVersion(t *testing.T) {
 	var out, errOut bytes.Buffer
 
@@ -25,9 +22,6 @@ func TestVersionPrintsBuildVersion(t *testing.T) {
 	assert.Equalf(t, version.String()+"\n", out.String(), "version обязан печатать ровно версию сборки")
 }
 
-// config на поставляемых standalone.toml и dev.toml завершается без ошибок и
-// печатает режим standalone. Шаблон без ключа проверяется с
-// BSPUSH_TENANT_DEFAULT_KEY: без него он не проходит (ADR-0006).
 func TestShippedConfigsPassConfigSubcommand(t *testing.T) {
 	cases := []struct {
 		file     string
@@ -59,8 +53,6 @@ func TestShippedConfigsPassConfigSubcommand(t *testing.T) {
 	}
 }
 
-// config на configs/dev.toml печатает итоговые драйверы store, bus и presence
-// (FR-49).
 func TestConfigPrintsResolvedDrivers(t *testing.T) {
 	var out, errOut bytes.Buffer
 
@@ -72,8 +64,6 @@ func TestConfigPrintsResolvedDrivers(t *testing.T) {
 	assert.Containsf(t, out.String(), "presence: memory", "итоговый драйвер presence, вывод: %q", out.String())
 }
 
-// mode = "cluster" со store.driver = "sqlite" отклоняется, потому что история
-// осталась бы локальной у каждого процесса; ошибка называет режим и драйвер.
 func TestClusterWithSqliteStoreIsRejected(t *testing.T) {
 	path := writeConfig(t, `
 [server]
@@ -98,7 +88,6 @@ dsn = "redis://h:6379/0"
 	assert.Containsf(t, errOut.String(), "sqlite", "ошибка обязана называть драйвер: %q", errOut.String())
 }
 
-// Предупреждения валидатора не блокируют config, но обязаны быть видны.
 func TestConfigPrintsWarningsWithoutFailing(t *testing.T) {
 	path := writeConfig(t, `
 [server]
@@ -162,10 +151,7 @@ func TestServeFailsOnUnreadableConfig(t *testing.T) {
 	assert.Containsf(t, errOut.String(), "serve", "отказ обязан приходить от serve: %q", errOut.String())
 }
 
-// oneTenant — единственный арендатор с коротким ключом: арендаторы только
-// явные (ADR-0067), и конфигурация без [[tenant]] не проходит config. Таблица
-// TOML идёт первой или перед заголовком другой таблицы: ключи после неё
-// достались бы арендатору.
+// Ключи после oneTenant принадлежат арендатору до следующего заголовка TOML.
 const oneTenant = "[[tenant]]\nid = \"default\"\nkey = \"k\"\n"
 
 func writeConfig(t *testing.T, src string) string {
@@ -175,8 +161,6 @@ func writeConfig(t *testing.T, src string) string {
 	return path
 }
 
-// Просьба о подсказке — не ошибка: -h, --help и help завершаются нулём и
-// печатают подсказку в stdout, откуда её читают через less.
 func TestHelpExitsZero(t *testing.T) {
 	path := writeConfig(t, oneTenant+"[store]\ndriver = \"memory\"\n")
 	cases := map[string]struct {
@@ -205,13 +189,9 @@ func TestHelpExitsZero(t *testing.T) {
 	}
 }
 
-// Лишний позиционный аргумент — опечатка: «config -config a.toml b.toml» при
-// молчаливом пропуске проверял бы только первый файл. Отказ — кодом 2, как у
-// неизвестной подкоманды и флага.
 func TestExtraArgumentsAreRefused(t *testing.T) {
 	path := writeConfig(t, oneTenant+"[store]\ndriver = \"memory\"\n")
-	// serve с лишним аргументом, проглоченным молча, запустился бы; хранилище
-	// на месте каталога валит такой запуск сразу, и тест не повисает.
+	// Негодное хранилище не даст ошибочно запущенному serve повиснуть.
 	broken := writeConfig(
 		t,
 		fmt.Sprintf(oneTenant+"[store]\ndsn = %q\n[observability]\naddress = \"\"\n", t.TempDir()),
@@ -236,7 +216,6 @@ func TestExtraArgumentsAreRefused(t *testing.T) {
 	}
 }
 
-// Неизвестный флаг — тоже ошибка использования, код 2.
 func TestUnknownFlagIsUsageError(t *testing.T) {
 	var out, errOut bytes.Buffer
 

@@ -14,7 +14,6 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// notJSONRecords — записи предупреждения FR-23 в журнале обвязки.
 func notJSONRecords(h *harness) []map[string]any {
 	var found []map[string]any
 	for _, rec := range h.logs.all() {
@@ -25,7 +24,6 @@ func notJSONRecords(h *harness) []map[string]any {
 	return found
 }
 
-// notJSONMessages — батч из n сообщений с телом не JSON к одному получателю.
 func notJSONMessages(n int, rcpt *pb.Receiver) *pb.RequestBatch {
 	msgs := make([]*pb.IncomingMessage, 0, n)
 	for i := range n {
@@ -34,13 +32,8 @@ func notJSONMessages(n int, rcpt *pb.Receiver) *pb.RequestBatch {
 	return incomingBatch(msgs...)
 }
 
-// Предупреждение FR-23 относится к публикуемому: отвергнутый батч не
-// публикуется, и о его телах писать нечего. Проверка тел до модели доверия
-// писала бы запись warn на каждое сообщение батча с неверной подписью, и
-// недоверенный клиент заливал бы журнал, не опубликовав ни одного сообщения.
 func TestRefusedBatchLeavesNoNotJSONWarning(t *testing.T) {
-	// Умолчание limits.max_messages_per_request: на большем числе отказ 4016
-	// случился бы раньше проверки подписей.
+	// При большем числе сообщений лимит 4016 сработал бы до проверки подписи.
 	const messages = 100
 	unsigned := func(t *testing.T) *pb.Receiver { return &pb.Receiver{Id: idBytes(t, chanPublic)} }
 
@@ -71,11 +64,6 @@ func TestRefusedBatchLeavesNoNotJSONWarning(t *testing.T) {
 	})
 }
 
-// Принятые сообщения с телом не JSON предупреждают о себе прореженно: одна
-// запись на батч с их числом, и повторы по арендатору в окне только
-// считаются (logrepeat). Публикация портала, шлющего не JSON потоком, иначе
-// писала бы строку журнала на каждое сообщение. Принимает такие сообщения
-// только доверенный /pub/: недоверенному они отвергаются кодом 4013 (ADR-0057).
 func TestNotJSONWarningIsThinnedPerTenant(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -105,9 +93,6 @@ func TestNotJSONWarningIsThinnedPerTenant(t *testing.T) {
 		"повторы арендатора в окне прореживаются — и с бинарной, и с текстовой /pub/: записей %d", len(notJSONRecords(h)))
 }
 
-// Текстовая публикация с неразобранным CHANNEL_ID не оставляет предупреждения
-// FR-23: публиковать нечего, и запись сбивала бы с толку рядом с записью об
-// отказе. Текстовый /pub/ проверяет тело не раньше разбора получателей.
 func TestRefusedTextPublicationLeavesNoNotJSONWarning(t *testing.T) {
 	h := newFullHarness(t)
 

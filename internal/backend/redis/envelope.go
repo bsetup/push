@@ -12,13 +12,7 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Формат конверта шины — наш собственный: схема межпроцессной шины оригинала
-// во внешний контракт не входит (site/content/docs/compatibility/formats.md §7.3, ADR-0024).
-// Кодирование — правила protobuf, записанные руками через protowire, а не
-// сгенерированные из .proto: каталог api/proto — дословная копия схемы
-// оригинала, и собственному сообщению там не место.
-//
-// Номера полей конверта.
+// Формат конверта шины — ADR-0024.
 const (
 	fieldOrigin  protowire.Number = 1
 	fieldTenant  protowire.Number = 2
@@ -27,15 +21,10 @@ const (
 	fieldSeq     protowire.Number = 5
 )
 
-// refSize — получатель на проводе: 16 байт приватной части, 16 публичной и
-// байт признака наличия публичной. Признак обязателен отдельным байтом:
-// идентификатор из одних нулей — законное значение поля, и «пусто» от него
-// длиной не отличить.
 const refSize = 2*len(channel.ID{}) + 1
 
-// encodeEnvelope собирает конверт для отправки на шину. Отказ возможен только
-// в одном случае: тело сообщения — некорректный UTF-8. Поле body схемы
-// объявлено как string, а тело публикации приходит сырыми байтами запроса.
+// encodeEnvelope может отказать на невалидном UTF-8: тело запроса
+// хранится в protobuf как string.
 func encodeEnvelope(env push.Envelope) ([]byte, error) {
 	body, err := proto.Marshal(env.Message)
 	if err != nil {
@@ -60,17 +49,12 @@ func encodeEnvelope(env push.Envelope) ([]byte, error) {
 	raw = protowire.AppendTag(raw, fieldMessage, protowire.BytesType)
 	raw = protowire.AppendBytes(raw, body)
 	if env.Seq != 0 {
-		// Ноль — «номера нет» (push.Envelope.Seq) и, как у protobuf, не
-		// пишется: конверт без номера остаётся байт в байт прежним.
 		raw = protowire.AppendTag(raw, fieldSeq, protowire.VarintType)
 		raw = protowire.AppendVarint(raw, env.Seq)
 	}
 	return raw, nil
 }
 
-// decodeEnvelope разбирает конверт, пришедший с шины. Поле с неизвестным
-// номером пропускается: расширять формат придётся раньше, чем обновится
-// последний инстанс кластера, и старый приёмник обязан пережить новое поле.
 func decodeEnvelope(raw []byte) (push.Envelope, error) {
 	var (
 		env        push.Envelope
@@ -115,8 +99,6 @@ func decodeEnvelope(raw []byte) (push.Envelope, error) {
 	}
 
 	if !hasMessage {
-		// Приёмник разослал бы соединениям пустоту, и клиент увидел бы
-		// сообщение без тела и без mid — молчаливая порча вместо отказа.
 		return push.Envelope{}, errors.New("разбор конверта: сообщения нет")
 	}
 
@@ -128,7 +110,6 @@ func decodeEnvelope(raw []byte) (push.Envelope, error) {
 	return env, nil
 }
 
-// decodeRef разбирает получателя фиксированной длины.
 func decodeRef(packed []byte) (channel.Ref, error) {
 	if len(packed) != refSize {
 		return channel.Ref{}, fmt.Errorf("разбор получателя конверта: %d байт вместо %d", len(packed), refSize)

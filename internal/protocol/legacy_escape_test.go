@@ -12,15 +12,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// clientSplitRe — регулярка легаси-кодека pull.js
-// (/#!NGINXNMS!#(.*?)#!NGINXNME!#/gm, connector/src/codec/legacy.js) на RE2.
-// Точка JavaScript не совпадает с терминаторами строки (LF, CR, U+2028 и
-// U+2029), поэтому здесь она — класс символов без них.
+// clientSplitRe повторяет connector/src/codec/legacy.js: точка JavaScript
+// не совпадает с LF, CR, U+2028 и U+2029.
 var clientSplitRe = regexp.MustCompile(`#!NGINXNMS!#[^\n\r\x{2028}\x{2029}]*?#!NGINXNME!#`)
 
-// clientSplit режет поток так, как его режет браузерный клиент: совпадение
-// регулярки без двенадцати символов с каждого края (slice(12, -12)); пустой
-// кусок клиент пропускает.
 func clientSplit(stream string) []string {
 	var pieces []string
 	for _, m := range clientSplitRe.FindAllString(stream, -1) {
@@ -31,8 +26,6 @@ func clientSplit(stream string) []string {
 	return pieces
 }
 
-// decodeJSON разбирает одно значение JSON, числа — как есть: сравнение
-// значений не зависит от того, умещается ли число во float64.
 func decodeJSON(data string) (any, error) {
 	dec := json.NewDecoder(strings.NewReader(data))
 	dec.UseNumber()
@@ -43,8 +36,6 @@ func decodeJSON(data string) (any, error) {
 	return v, nil
 }
 
-// clientText — поле text куска кадра так, как его видит клиент после
-// JSON.parse.
 func clientText(piece string) (any, error) {
 	var frame struct {
 		Text json.RawMessage `json:"text"`
@@ -55,9 +46,6 @@ func clientText(piece string) (any, error) {
 	return decodeJSON(string(frame.Text))
 }
 
-// legacySplitCases — тела, которые без замен регулярка клиента режет или
-// теряет, и тела без особых байтов; same — тело подставляется побайтово. Они
-// же — затравки FuzzLegacyFrameSurvivesClientSplit.
 var legacySplitCases = []struct {
 	name string
 	body string
@@ -72,9 +60,6 @@ var legacySplitCases = []struct {
 	{name: "кириллица, тире и решётка не у маркера", body: `{"text":"тире — и хештег #!NGINX #1"}`, same: true},
 }
 
-// ADR-0062: кадр с маркером, переводом строки или U+2028/U+2029 в теле
-// регулярка клиента находит одним куском, и поле text в нём — то же значение,
-// что тело. Тело без особых байтов подставляется побайтово.
 func TestLegacyFrameSurvivesClientSplit(t *testing.T) {
 	id, err := ParseMessageID(labMID)
 	require.NoErrorf(t, err, "mid эталона обязан разбираться")
@@ -100,8 +85,6 @@ func TestLegacyFrameSurvivesClientSplit(t *testing.T) {
 	}
 }
 
-// Докачка отдаёт кадры подряд, без разделителя: экранированный кадр не задевает
-// соседей, и клиент получает каждое сообщение потока по порядку.
 func TestLegacyStreamOfEscapedFramesSplitsPerMessage(t *testing.T) {
 	msgs := make([]LegacyMessage, 0, len(legacySplitCases))
 	for i, tt := range legacySplitCases {
@@ -122,10 +105,7 @@ func TestLegacyStreamOfEscapedFramesSplitsPerMessage(t *testing.T) {
 	}
 }
 
-// ADR-0062: замены — ровно шесть ASCII-символов JSON-escape для решётки маркера
-// и для U+2028/U+2029 и пробел вместо LF и CR; прочие байты тела, в том числе
-// решётка не у маркера, не меняются. Ожидание собрано из ASCII явно: escape,
-// декодированный в сам символ при правке исходника, этот тест ловит.
+// ASCII-ожидание обнаруживает случайное декодирование escape в исходнике.
 func TestLegacyEscapesExactBytes(t *testing.T) {
 	id, err := ParseMessageID(labMID)
 	require.NoErrorf(t, err, "mid эталона обязан разбираться")
@@ -142,10 +122,6 @@ func TestLegacyEscapesExactBytes(t *testing.T) {
 		"рост тела: +5 на маркер, +3 на U+2028 и на U+2029, LF и CR — без роста")
 }
 
-// ADR-0062, «Решение»: тело не JSON (только у доверенного /pub/) замены могут
-// сделать JSON. С сырым LF внутри строки или обратной косой перед маркером
-// либо разделителем строк кадр доходит до клиента с изменённым значением.
-// Тест закрепляет это следствие, а не обещание значения.
 func TestLegacyEscapesMakeSomeBodiesThatAreNotJSONParse(t *testing.T) {
 	id, err := ParseMessageID(labMID)
 	require.NoErrorf(t, err, "mid эталона обязан разбираться")
@@ -174,8 +150,6 @@ func TestLegacyEscapesMakeSomeBodiesThatAreNotJSONParse(t *testing.T) {
 	}
 }
 
-// benchBody — JSON-массив строк ровно в 1 КиБ: элемент item с разделителем sep
-// повторяется, остаток добивается последней строкой из «x».
 func benchBody(b *testing.B, item, sep string) string {
 	b.Helper()
 	const size, frame = 1024, len(`[""]`)
@@ -188,9 +162,6 @@ func benchBody(b *testing.B, item, sep string) string {
 	return body
 }
 
-// BenchmarkEncodeBytes — цена кадра с телом в 1 КиБ: без особых байтов (быстрый
-// путь — проверка и одно копирование) и с ними (копирование кусками между
-// заменами). Замеры — в ADR-0062, «Последствия».
 func BenchmarkEncodeBytes(b *testing.B) {
 	id, err := ParseMessageID(labMID)
 	if err != nil {

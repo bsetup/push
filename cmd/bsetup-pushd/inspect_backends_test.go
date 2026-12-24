@@ -26,8 +26,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// liveDrivers — пара драйверов хранилища и присутствия; env называет
-// переменную со строкой подключения живого сервера.
 type liveDrivers struct {
 	name           string
 	env            string
@@ -35,13 +33,7 @@ type liveDrivers struct {
 	presenceDriver string
 }
 
-// На sqlite, redis, MySQL и PostgreSQL один и тот же вопрос об одном и том же
-// состоянии даёт один и тот же ответ inspect (FR-50). Эталон — файловая пара
-// драйверов sqlite, с ним сравниваются остальные.
-//
-// Данные разведены по случайному каналу на каждый прогон: сервер СУБД у
-// прогона один, пакеты тестов Go идут параллельно, а префикса ключей в
-// конфигурации нет.
+// Случайный канал изолирует параллельные прогоны в общей базе.
 func TestInspectAnswersIdenticallyOnLiveDrivers(t *testing.T) {
 	priv := randomChannelID(t)
 	body := `{"module_id":"pull","command":"одно и то же"}`
@@ -72,8 +64,6 @@ func TestInspectAnswersIdenticallyOnLiveDrivers(t *testing.T) {
 	}
 }
 
-// inspectLive наполняет хранилище и присутствие названных драйверов и
-// возвращает вывод inspect по этому состоянию.
 func inspectLive(t *testing.T, d liveDrivers, storeDSN, presenceDSN, priv, body string) string {
 	t.Helper()
 	id, err := channel.ParseID(priv)
@@ -109,8 +99,6 @@ address = "127.0.0.1:0"
 	return out.String()
 }
 
-// storeWriter — хранилище глазами наполнения: тест кладёт запись тем же
-// драйвером, каким её потом прочитает inspect.
 type storeWriter interface {
 	Commit(ctx context.Context, tenant string, drafts []push.Draft) ([]protocol.MessageID, error)
 	Close() error
@@ -146,7 +134,6 @@ func seedLiveStore(t *testing.T, driver, dsn string, rcpt []channel.Ref, body st
 	require.NoErrorf(t, err, "запись сообщения на %s", driver)
 }
 
-// presenceWriter — присутствие глазами наполнения.
 type presenceWriter interface {
 	Touch(ctx context.Context, tenant string, rcpt []channel.Ref) error
 	Close() error
@@ -175,8 +162,6 @@ func seedLivePresence(t *testing.T, driver, dsn string, rcpt []channel.Ref) {
 	require.NoErrorf(t, pr.Touch(t.Context(), "default", rcpt), "поставить метку присутствия на %s", driver)
 }
 
-// randomChannelID выдаёт канал прогона: 32 hex-символа в нижнем регистре, как
-// того требует грамматика (FR-02).
 func randomChannelID(t *testing.T) string {
 	t.Helper()
 	var raw [16]byte
@@ -185,9 +170,7 @@ func randomChannelID(t *testing.T) string {
 	return hex.EncodeToString(raw[:])
 }
 
-// FR-50: inspect -processes на живом Redis печатает раздел процессов.
-// Сравнивать его пословно с эталоном нельзя: реестр процессов общий, и в нём
-// видны процессы соседних тестов. Поэтому тест проверяет наличие раздела.
+// Общий реестр Redis содержит процессы соседних тестов.
 func TestInspectListsProcessesOnLivePresence(t *testing.T) {
 	dsn := os.Getenv("TEST_REDIS_DSN")
 	if dsn == "" {
@@ -220,9 +203,6 @@ address = "127.0.0.1:0"
 	assert.Containsf(t, out.String(), "процессы: ", "раздел живых процессов обязан присутствовать: %q", out.String())
 }
 
-// inspect открывает присутствие Redis только на чтение (ADR-0041): записи
-// процессов, мёртвые по его часам, он не вычищает — ни из индекса, ни сами
-// ключи. Иначе inspect с убежавшими часами стирал бы записи живых инстансов.
 func TestInspectKeepsProcessRecordsOnLiveRedis(t *testing.T) {
 	dsn := os.Getenv("TEST_REDIS_DSN")
 	if dsn == "" {

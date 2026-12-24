@@ -13,9 +13,6 @@ import (
 	"bsetup-push/internal/backend/storetest"
 )
 
-// Драйвер проходит общий контрактный набор порта Store (NFR-10) на живых MySQL
-// и PostgreSQL. Каждый вызов фабрики получает пустую базу или схему: проверка
-// FR-32 пересоздаёт хранилище с нуля.
 func TestStoreSatisfiesPortContract(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -26,11 +23,7 @@ func TestStoreSatisfiesPortContract(t *testing.T) {
 	}
 }
 
-// Секунду mid выдают часы сервера СУБД, а не вызывающего процесса (ADR-0002):
-// расхождение часов между процессами кластера порядок mid не нарушает, потому
-// что секунду и счётчик выдаёт одна атомарная операция. Контрактный набор
-// подменяет часы полем Options.Now, и боевой путь с пустым полем без этого
-// теста не исполнялся бы.
+// Контрактный набор подменяет часы через Options.Now.
 func TestCommitTakesSecondFromDatabaseClock(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {

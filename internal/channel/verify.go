@@ -10,26 +10,16 @@ import (
 	"hash"
 )
 
-// Verifier проверяет подписи одного арендатора: алгоритм и ключ фиксируются
-// при создании. Ключ — байты строки конфига как есть, без hex-декодирования
-// (FR-04): боевой ключ содержит символы вне hex-алфавита.
 type Verifier struct {
 	algo func() hash.Hash
 	key  []byte
 
-	// size — длина дайджеста алгоритма в байтах: подпись публикации — два
-	// hex-знака на байт (SignatureWellFormed).
 	size int
 
-	// test — диагностический ключ (security.test_key). Подписи каналов он
-	// проходит наравне с ключом арендатора, и подписанный им запрос
-	// помечается диагностическим (Diagnostic, FR-53). Пустой означает
-	// выключенный механизм, а не ключ из пустой строки.
+	// test: пустой ключ отключает диагностику, а не задаёт пустой ключ.
 	test []byte
 }
 
-// Допустимые значения security.algo и tenant[].algo — в справочнике
-// site/content/docs/configuration/params.md.
 var algos = map[string]func() hash.Hash{
 	"sha1":   sha1.New,
 	"sha256": sha256.New,
@@ -37,8 +27,6 @@ var algos = map[string]func() hash.Hash{
 	"sha512": sha512.New,
 }
 
-// NewVerifier создаёт проверяющего для алгоритма algo; ключ в текст ошибки
-// не попадает (NFR-22).
 func NewVerifier(algo string, key []byte) (*Verifier, error) {
 	newHash, ok := algos[algo]
 	if !ok {
@@ -47,10 +35,7 @@ func NewVerifier(algo string, key []byte) (*Verifier, error) {
 	return &Verifier{algo: newHash, key: append([]byte(nil), key...), size: newHash().Size()}, nil
 }
 
-// WithTestKey возвращает копию проверяющего с диагностическим ключом, при
-// пустом ключе — сам v. v не меняется: реестр арендаторов раздаёт
-// верификаторы снимком, и правка на месте меняла бы на ходу уже выданную
-// проверку.
+// WithTestKey не меняет v: реестр уже мог выдать его в снимке.
 func (v *Verifier) WithTestKey(key []byte) *Verifier {
 	if len(key) == 0 {
 		return v
@@ -64,9 +49,6 @@ func (v *Verifier) digest(data []byte) []byte {
 	return mac.Sum(nil)
 }
 
-// validHex проверяет подпись, пришедшую hex-строкой (из URL). Сравнение — за
-// постоянное время (NFR-19): hmac.Equal вместо сравнения строк оригинала, на
-// результат это не влияет (site/content/docs/compatibility/requests.md §3.4).
 func (v *Verifier) validHex(data []byte, sigHex string) bool {
 	want, err := hex.DecodeString(sigHex)
 	if err != nil {
@@ -75,14 +57,9 @@ func (v *Verifier) validHex(data []byte, sigHex string) bool {
 	if hmac.Equal(v.digest(data), want) {
 		return true
 	}
-	// Диагностический ключ проверяется вторым и только если задан. Время
-	// выдаёт лишь исход проверки: сошёлся боевой ключ — HMAC один, иначе два.
-	// Байты подписи оно не выдаёт: обе ветки сравнивают через hmac.Equal
-	// (NFR-19).
 	return v.testValid(data, want)
 }
 
-// testValid проверяет подпись диагностическим ключом (FR-53).
 func (v *Verifier) testValid(data, want []byte) bool {
 	if len(v.test) == 0 {
 		return false

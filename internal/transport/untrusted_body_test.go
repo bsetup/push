@@ -12,13 +12,9 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// forgingBody — тело, которое в легаси-кадре даёт второй ключ mid: кадр
-// становится `{…,"mid":"<настоящий>",…,"text":1,"mid":"9…9"}`.
 const forgingBody = `1,"mid":"99999999999999999999999999"`
 
-// clientMID — mid, который подписчик в текстовом режиме возьмёт из первого
-// кадра ответа: клиент вырезает маркеры и отдаёт остальное JSON.parse, а тот,
-// как и encoding/json, при повторе ключа берёт последний.
+// JSON.parse, как encoding/json, выбирает последнее значение повторённого ключа.
 func clientMID(stream string) string {
 	payload, ok := strings.CutPrefix(stream, protocol.LegacyBegin)
 	if !ok {
@@ -34,7 +30,6 @@ func clientMID(stream string) string {
 	return frame.MID
 }
 
-// assertNotDelivered — опрос подписчика истёк без сообщений.
 func assertNotDelivered(t *testing.T, resp *http.Response) {
 	t.Helper()
 	stream := body(t, resp)
@@ -43,10 +38,6 @@ func assertNotDelivered(t *testing.T, resp *http.Response) {
 		stream, clientMID(stream))
 }
 
-// Тело недоверенной публикации, которое не одно JSON-значение, дописало бы в
-// легаси-кадр подписчика свои ключи: второй mid подменил бы курсор клиента, и
-// докачка от него была бы пуста. Недоверенному такое тело даёт отказ 4013, и
-// сообщение не публикуется (ADR-0057).
 func TestUntrustedBodyThatIsNotOneJSONValueIsRefused(t *testing.T) {
 	t.Run("/rest/", func(t *testing.T) {
 		h := newFullHarness(t)
@@ -73,10 +64,6 @@ func TestUntrustedBodyThatIsNotOneJSONValueIsRefused(t *testing.T) {
 	})
 }
 
-// Недоверенная публикация, тело которой одно JSON-значение, доходит до
-// подписчика сырой (ADR-0017): значение любое, не только объект, и пробелы
-// вокруг него допустимы, как у JSON.parse. Перевод строки в кадре заменяется
-// пробелом: через него не прошла бы регулярка клиента (ADR-0062).
 func TestUntrustedBodyThatIsOneJSONValueIsDeliveredAsIs(t *testing.T) {
 	const object = `{"module_id":"im","command":"ping"}`
 	tests := map[string]struct{ payload, text string }{
@@ -103,9 +90,6 @@ func TestUntrustedBodyThatIsOneJSONValueIsDeliveredAsIs(t *testing.T) {
 	}
 }
 
-// Доверенный /pub/ публикует тело не JSON как есть, с предупреждением FR-23, в
-// обоих режимах (ADR-0017, ADR-0057): канал портала защищён сетевой изоляцией
-// (NFR-21), и содержимое тела решает портал.
 func TestTrustedBodyThatIsNotOneJSONValueIsPublishedAsBefore(t *testing.T) {
 	publications := map[string]func(t *testing.T) *http.Request{
 		"текстовый /pub/": func(t *testing.T) *http.Request {

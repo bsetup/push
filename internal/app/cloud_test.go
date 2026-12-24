@@ -21,11 +21,6 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Облачный портал с префиксом на прямом TLS-слушателе (FR-61, FR-65, FR-51;
-// сценарий 3 ADR-0076): shared_server_address = <хост>/portal-a, и портал
-// строит https://<адрес>/portal-a/pub/, wss://…/portal-a/subws/,
-// https://…/portal-a/rest/. Векторы посчитаны вне Go — openssl считает тот же
-// hash_hmac, что модуль pull; команда — у каждой константы.
 const (
 	cloudKeyA    = "cloud-key-of-portal-a.0123456789abcdef"
 	cloudClientA = "6f1ed002ab5595859014ebf0951522d9"
@@ -42,10 +37,7 @@ const (
 	cloudSigBody = "02cbaa4a57516e429d983b9a303170fa42dfb1dd"
 )
 
-// cloudTLSConfig — облачный процесс с одним TLS-слушателем на все маршруты:
-// портал публикует на тот же внешний адрес, что слушают браузеры. Пауза
-// shutdown_delay нулевая: остановка, заставшая подписку в реестре, иначе
-// ждала бы умолчание ключа, а waitDone отводит на всю остановку 5 секунд.
+// Нулевая shutdown_delay позволяет остановке уложиться в срок waitDone.
 func cloudTLSConfig(t *testing.T, certFile, keyFile string) config.Config {
 	t.Helper()
 	src := fmt.Sprintf(`
@@ -77,8 +69,7 @@ client_id = %q
 	return cfg
 }
 
-// tlsClient — клиент, проверяющий цепочку по-настоящему; без keep-alive, как
-// testClient: остановке не должно достаться соединение, открытое впрок.
+// Keep-alive выключен, чтобы остановка не ждала запасное соединение.
 func tlsClient(t *testing.T, pool *x509.CertPool) *http.Client {
 	t.Helper()
 	transport := &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{
@@ -89,10 +80,6 @@ func tlsClient(t *testing.T, pool *x509.CertPool) *http.Client {
 	return &http.Client{Transport: transport}
 }
 
-// Подписка wss://…/portal-a/subws/?…&clientId=… получает и подписанную
-// публикацию PHP /portal-a/pub/?clientId=…&signature=…, и браузерную
-// публикацию /portal-a/rest/ без clientId; неподписанная публикация на /pub/
-// отвергается с кодом 4026 и статусом 400.
 func TestCloudPortalWithPrefixOverTLS(t *testing.T) {
 	certFile, keyFile, pool := selfSignedCert(t)
 	out := &syncBuffer{}
@@ -140,7 +127,6 @@ func TestCloudPortalWithPrefixOverTLS(t *testing.T) {
 	assert.Equalf(t, http.StatusBadRequest, code, "неподписанная публикация отвергается")
 	assert.Equalf(t, "4026: Wrong request signature.", text, "отказ — 4026")
 
-	// Подписка закрывается до остановки: остановка не встречает подписчика.
 	require.NoError(t, conn.CloseNow())
 	require.Eventuallyf(t, func() bool {
 		return strings.Contains(metricsText(metrics), `bsetup_push_connections{transport="websocket"} 0`)
@@ -149,7 +135,6 @@ func TestCloudPortalWithPrefixOverTLS(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// send — POST с телом; статус и тело ответа.
 func send(t *testing.T, client *http.Client, url, payload string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, strings.NewReader(payload))
@@ -162,7 +147,6 @@ func send(t *testing.T, client *http.Client, url, payload string) (int, string) 
 	return resp.StatusCode, string(raw)
 }
 
-// readText — тело единственного события очередного текстового кадра.
 func readText(t *testing.T, conn *websocket.Conn) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

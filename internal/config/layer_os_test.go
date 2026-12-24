@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// writeFiles кладёт файлы в каталог dir: пары «путь от dir — содержимое».
 func writeFiles(t *testing.T, dir string, pairs ...string) {
 	t.Helper()
 	for i := 0; i+1 < len(pairs); i += 2 {
@@ -19,10 +18,6 @@ func writeFiles(t *testing.T, dir string, pairs ...string) {
 	}
 }
 
-// Относительный шаблон include отсчитывается от каталога основного файла, а
-// не от рабочего каталога: сервис, запущенный из любого каталога, читает
-// одни и те же фрагменты. Files называет файлы абсолютными путями, по которым
-// эксплуатант найдёт их сам.
 func TestRelativeIncludeResolvesAgainstMainFile(t *testing.T) {
 	root := t.TempDir()
 	writeFiles(t, root,
@@ -45,8 +40,6 @@ func TestRelativeIncludeResolvesAgainstMainFile(t *testing.T) {
 	}
 }
 
-// Симлинк в каталоге фрагментов разыменовывается: фрагмент, общий для
-// нескольких установок, кладут ссылкой.
 func TestFragmentSymlinkIsFollowed(t *testing.T) {
 	root := t.TempDir()
 	writeFiles(t, root,
@@ -63,9 +56,6 @@ func TestFragmentSymlinkIsFollowed(t *testing.T) {
 	assert.Equalf(t, "debug", cfg.Log.Level, "фрагмент по ссылке наложен")
 }
 
-// Каталог фрагментов, который нельзя прочитать, отвергается, а не читается
-// как пустой набор: иначе сервис стартовал бы без настроек, которые положил
-// эксплуатант, и не сказал бы об этом.
 func TestUnreadableIncludeDirectoryIsRefused(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root читает каталог без прав, отказа не будет")
@@ -77,8 +67,7 @@ func TestUnreadableIncludeDirectoryIsRefused(t *testing.T) {
 	)
 	confD := filepath.Join(root, "etc", "conf.d")
 	require.NoErrorf(t, os.Chmod(confD, 0o000), "права каталога")
-	// Каталогу без бита x TempDir не удалить; 0o750 — права каталога из
-	// writeFiles.
+	// Без бита x TempDir не удалить.
 	t.Cleanup(func() { _ = os.Chmod(confD, 0o750) }) //nolint:gosec // G302: каталог, а не файл
 
 	_, _, err := Load(filepath.Join(root, "etc", "config.toml"))

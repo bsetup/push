@@ -12,12 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// valueForms — значения во всех записях TOML, которые принимает схема:
-// шестнадцатеричное и восьмеричное целое, литеральная и многострочные строки,
-// кириллица, кавычки, обратная черта и табуляция в строке, пустой массив,
-// встроенные таблицы, массив встроенных таблиц и пустая встроенная таблица.
-// Слитые файлы перекодируются в TOML (encodeMerged), и каждая запись обязана
-// пережить это без потерь.
 const valueForms = `limits = { max_payload = 0x800, message_ttl = '2h' }
 listener = [
   { address = "127.0.0.1:18080", routes = ["sub"] },
@@ -38,20 +32,15 @@ test_key = "диагностический ключ \"в кавычках\" \\ �
 dsn = '/tmp/дом "q".db'
 `
 
-// formsTenant — арендатор к valueForms: во фрагменте арендаторов не бывает, и
-// он живёт в основном файле.
 const formsTenant = "[[tenant]]\nid = \"default\"\nkey = \"" + key32 + "\"\nhosts = []\n" +
 	"[tenant.limits]\nmax_payload = 1024\n"
 
-// presetEnv — ключи арендаторов пресетов и выключенный TLS слушателя cluster:
-// пресеты — шаблоны без ключей, а сертификата cluster на машине теста нет.
+// Сертификата cluster на машине теста нет.
 func presetEnv() func(string) (string, bool) {
 	return env("BSPUSH_TENANT_DEFAULT_KEY", key32, "BSPUSH_TENANT_PORTAL_A_KEY", key32,
 		"BSPUSH_TENANT_PORTAL_B_KEY", key32, "BSPUSH_LISTENER_0_TLS_CERT_FILE", "", "BSPUSH_LISTENER_0_TLS_KEY_FILE", "")
 }
 
-// withoutLayers — конфигурация без следов чтения файлов: include,
-// tenants.include, списка файлов и файлов арендаторов у Parse нет.
 func withoutLayers(cfg Config) Config {
 	cfg.Include, cfg.Tenants.Include, cfg.files = nil, nil, nil
 	for i := range cfg.TenantList {
@@ -60,9 +49,6 @@ func withoutLayers(cfg Config) Config {
 	return cfg
 }
 
-// Конфигурация, собранная из файла, совпадает с разобранной из того же
-// содержимого: перекодирование слитых таблиц не теряет ни одной записи
-// значения, ни у пресетов, ни у редких форм TOML.
 func TestLayersKeepEveryValueForm(t *testing.T) {
 	sources := map[string]string{"формы значений": valueForms + formsTenant}
 	presets, globErr := filepath.Glob(filepath.Join("..", "..", "configs", "*.toml"))
@@ -84,9 +70,6 @@ func TestLayersKeepEveryValueForm(t *testing.T) {
 	}
 }
 
-// Формы значений переживают и слияние: фрагмент с ними, наложенный на
-// основной файл с арендатором, даёт ту же конфигурацию, что их общее
-// содержимое одним файлом.
 func TestFragmentKeepsEveryValueForm(t *testing.T) {
 	want, _, err := Parse([]byte(valueForms+formsTenant), presetEnv())
 	require.NoErrorf(t, err, "формы значений разбираются: %v", err)
@@ -98,10 +81,6 @@ func TestFragmentKeepsEveryValueForm(t *testing.T) {
 	assert.Equalf(t, want, withoutLayers(got), "формы значений во фрагменте расходятся с одним файлом")
 }
 
-// Фазз-цель: конфигурация из одного файла собирается так же, как разобранное
-// содержимое: оба отказывают или оба принимают. Перекодирование слитых таблиц
-// (encodeMerged) стоит на пути каждой загрузки, и запись TOML, которую оно
-// исказило бы, нашлась бы здесь.
 func FuzzLoadFSAgreesWithParse(f *testing.F) {
 	presets, err := filepath.Glob(filepath.Join("..", "..", "configs", "*.toml"))
 	if err != nil {
@@ -121,13 +100,10 @@ func FuzzLoadFSAgreesWithParse(f *testing.F) {
 	f.Fuzz(func(t *testing.T, src string) {
 		want, _, wantErr := Parse([]byte(src), presetEnv())
 		if errors.Is(wantErr, errIncludeWithoutFiles) || errors.Is(wantErr, errTenantsIncludeWithoutFiles) {
-			return // include и tenants.include читает только загрузка: сравнивать не с чем
+			return // Только LoadFS читает include; сравнивать результаты нельзя.
 		}
-		// key_file и publish_secret_file тоже читает только загрузка: Parse их
-		// отвергает всегда, а загрузка принимает, если файл найдётся в fsys
-		// (здесь это сам основной файл). Отказ Parse о файле секрета — строка
-		// списка валидатора, не обёрнутая ошибка, поэтому он узнаётся по
-		// тексту.
+		// Только LoadFS читает файлы секретов, поэтому сравнение неприменимо.
+		// Ошибка Parse не обёрнута, её приходится искать по тексту.
 		for _, kind := range secretKinds {
 			if wantErr != nil && strings.Contains(wantErr.Error(), kind.errWithoutFiles().Error()) {
 				return

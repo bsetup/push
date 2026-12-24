@@ -11,10 +11,6 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Доверие — свойство маршрута, а не сети (FR-08): /pub/ доверенный, /rest/ и
-// кадры WebSocket — нет. Недоверенному доступны только incomingMessages и
-// channelStats (FR-09); registration и serverStats не доступны никому:
-// обработчиков этих команд нет (site/content/docs/compatibility/formats.md §7.3, ADR-0064).
 func TestCommandsAllowedBySourceTrust(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -63,8 +59,6 @@ func TestCommandsAllowedBySourceTrust(t *testing.T) {
 	}
 }
 
-// Приватный канал недоверенному источнику недоступен (FR-10): публиковать в
-// него вправе только доверенный бэкенд.
 func TestUntrustedSourceCannotAddressPrivateChannel(t *testing.T) {
 	core := newCore(t, Options{})
 	b := batch(incoming(message("тело", 60, privateReceiver(t, chanPrivate))))
@@ -75,8 +69,6 @@ func TestUntrustedSourceCannotAddressPrivateChannel(t *testing.T) {
 		"приватный получатель от недоверенного источника обязан давать 4020")
 }
 
-// Каждый публичный канал-получатель недоверенный обязан подписать по схеме №3
-// (FR-10). Верная подпись пропускает публикацию, любая другая — нет.
 func TestUntrustedSourceMustSignEveryPublicReceiver(t *testing.T) {
 	tests := map[string]func(t *testing.T) *pb.Receiver{
 		"верная подпись": func(t *testing.T) *pb.Receiver { return publicReceiver(t, chanPublic) },
@@ -110,9 +102,6 @@ func TestUntrustedSourceMustSignEveryPublicReceiver(t *testing.T) {
 	}
 }
 
-// Подпись и запрет приватного канала проверяются у каждого получателя:
-// подписанный первым получатель не открывает путь неподписанному или
-// приватному следом. Тест убивает мутанта S02-untrusted-sig-first-only-push.
 func TestUntrustedSourceChecksEveryReceiverNotOnlyFirst(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -143,8 +132,6 @@ func TestUntrustedSourceChecksEveryReceiverNotOnlyFirst(t *testing.T) {
 	}
 }
 
-// Доверенному подписи получателей не нужны: проверяется только длина
-// идентификатора, 16 байт (FR-11).
 func TestTrustedSourceNeedsNoReceiverSignature(t *testing.T) {
 	core := newCore(t, Options{})
 	b := batch(incoming(message("тело", 60,
@@ -157,10 +144,6 @@ func TestTrustedSourceNeedsNoReceiverSignature(t *testing.T) {
 	require.NoErrorf(t, err, "доверенному источнику подписи получателей не нужны")
 }
 
-// Идентификатор канала у доверенного должен быть длиной 16 байт, иначе 4019
-// (FR-11).
-// У недоверенного длина проверяется после приватности и подписи, как у
-// оригинала (TestUntrustedChecksPrivacyAndSignatureBeforeIDLength).
 func TestChannelIDMustBeSixteenBytes(t *testing.T) {
 	core := newCore(t, Options{})
 	b := batch(incoming(message("тело", 60, &pb.Receiver{Id: []byte("коротко")})))
@@ -171,9 +154,6 @@ func TestChannelIDMustBeSixteenBytes(t *testing.T) {
 		"идентификатор канала не в 16 байт обязан давать 4019 у доверенного источника")
 }
 
-// Отправителя проставляет сервер, значение из запроса игнорируется всегда
-// (FR-12): доверенный источник — BACKEND без идентификатора, недоверенный —
-// CLIENT с публичным каналом своего соединения.
 func TestSenderIsAlwaysSetByServer(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -195,7 +175,6 @@ func TestSenderIsAlwaysSetByServer(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			bus := newFakeBus()
 			core := newCore(t, Options{Bus: bus})
-			// Отправитель, присланный клиентом, обязан быть выброшен.
 			msg := message(`"тело"`, 60, publicReceiver(t, chanPublic))
 			msg.Sender = &pb.Sender{Type: pb.SenderType_BACKEND, Id: idBytes(t, chanOther)}
 
@@ -212,8 +191,6 @@ func TestSenderIsAlwaysSetByServer(t *testing.T) {
 	}
 }
 
-// Недоверенное соединение обязано иметь публичный канал: без него нечего
-// подставить в Sender.id (4012).
 func TestUntrustedSourceRequiresPublicChannelOfConnection(t *testing.T) {
 	core := newCore(t, Options{})
 	b := batch(incoming(message("тело", 60, publicReceiver(t, chanPublic))))
@@ -224,11 +201,7 @@ func TestUntrustedSourceRequiresPublicChannelOfConnection(t *testing.T) {
 		"недоверенный источник без публичного канала соединения обязан давать 4012")
 }
 
-// --- вспомогательное ---
-
-// request собирает запрос публикации. Недоверенный источник всегда приходит с
-// публичным каналом соединения: без него он не проходит дальше 4012, и все
-// прочие проверки остались бы недостижимыми.
+// Без публичного канала недоверенные запросы не проходят дальше 4012.
 func request(t testing.TB, trust Trust, b *pb.RequestBatch) PublishRequest {
 	t.Helper()
 	req := PublishRequest{Tenant: testTenant(t), Trust: trust, Batch: b}
@@ -253,8 +226,6 @@ func trustedPublish(t *testing.T) *pb.Request {
 	return incoming(message("тело", 60, privateReceiver(t, chanPrivate)))
 }
 
-// untrustedPublish — публикация недоверенного источника. Тело — одно
-// JSON-значение: иное недоверенному отвергается кодом 4013 (ADR-0057).
 func untrustedPublish(t *testing.T) *pb.Request {
 	t.Helper()
 	return incoming(message(`"тело"`, 60, publicReceiver(t, chanPublic)))

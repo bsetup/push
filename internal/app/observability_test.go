@@ -19,12 +19,8 @@ import (
 	"bsetup-push/internal/stats"
 )
 
-// discardLogger — логгер, ничего не пишущий: недоступный драйвер сообщает о
-// себе записью уровня error (NFR-13), и в выводе теста она только шумит.
 func discardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
-// stubProbe — драйвер глазами проверки готовности: отвечает тем, что ему
-// задали, и умеет «восстановиться» посреди теста.
 type stubProbe struct {
 	mu  sync.Mutex
 	err error
@@ -42,7 +38,6 @@ func (p *stubProbe) fail(err error) {
 	p.err = err
 }
 
-// newObservabilityHarness собирает служебный обработчик на заглушках портов.
 func newObservabilityHarness(t *testing.T, cfg config.Observability, p ports) (http.Handler, *stats.Metrics) {
 	t.Helper()
 	m := stats.NewMetrics()
@@ -51,7 +46,6 @@ func newObservabilityHarness(t *testing.T, cfg config.Observability, p ports) (h
 	return h, m
 }
 
-// ask прогоняет запрос через служебный обработчик.
 func ask(t *testing.T, h http.Handler, target string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -59,9 +53,6 @@ func ask(t *testing.T, h http.Handler, target string) *httptest.ResponseRecorder
 	return rec
 }
 
-// /healthz отвечает 200, пока процесс жив, и при недоступном хранилище:
-// перезапуск из-за недоступной СУБД стоил бы живых подписок вдобавок к
-// недоступной истории (NFR-17, ADR-0027).
 func TestHealthzAnswersWhileProcessIsAliveEvenWithoutStore(t *testing.T) {
 	h, _ := newObservabilityHarness(t, config.Observability{}, ports{
 		store:    &stubProbe{err: errors.New("хранилище недоступно")},
@@ -74,9 +65,6 @@ func TestHealthzAnswersWhileProcessIsAliveEvenWithoutStore(t *testing.T) {
 	assert.Equalf(t, http.StatusOK, rec.Code, "/healthz обязан отвечать 200 и при недоступном хранилище")
 }
 
-// /readyz учитывает доступность хранилища и возвращается к 200 сам, без
-// перезапуска: балансировщик обязан вернуть узел в ротацию, как только тот
-// снова может писать историю (NFR-17).
 func TestReadyzFollowsStoreAvailability(t *testing.T) {
 	store := &stubProbe{err: errors.New("хранилище недоступно")}
 	h, _ := newObservabilityHarness(t, config.Observability{}, ports{
@@ -92,10 +80,6 @@ func TestReadyzFollowsStoreAvailability(t *testing.T) {
 	assert.Equalf(t, http.StatusOK, up.Code, "восстановившееся хранилище обязано вернуть готовность")
 }
 
-// Недоступные шина и присутствие готовности не отменяют (ADR-0027): узел
-// продолжает обслуживать своих подписчиков, а шина и присутствие у всех узлов
-// общие, и увод из ротации сразу всех остановил бы доставку целиком. Отказ
-// виден метрикой bsetup_push_driver_up.
 func TestReadyzKeepsNodeWithBrokenBusAndPresence(t *testing.T) {
 	h, _ := newObservabilityHarness(t, config.Observability{}, ports{
 		store:    &stubProbe{},
@@ -117,9 +101,7 @@ func TestReadyzKeepsNodeWithBrokenBusAndPresence(t *testing.T) {
 	)
 }
 
-// barrierProbe — порт, отвечающий только тогда, когда опрошены все порты
-// сразу. Последовательный обход на нём упирается в срок проверки на первом же
-// порту: остальных он не спросит, пока первый не ответит.
+// Последовательный опрос не достигнет барьера до истечения срока.
 type barrierProbe struct {
 	arrived *sync.WaitGroup
 	all     chan struct{}
@@ -143,9 +125,6 @@ func (p *barrierProbe) Ping(ctx context.Context) error {
 	}
 }
 
-// Порты опрашиваются одновременно: медленный драйвер не прибавляет своё
-// ожидание к соседним, и ответ /readyz укладывается в один срок проверки, а не
-// в три подряд.
 func TestReadyzAsksPortsConcurrently(t *testing.T) {
 	probe := newBarrier(3)
 	h, _ := newObservabilityHarness(t, config.Observability{}, ports{
@@ -159,8 +138,6 @@ func TestReadyzAsksPortsConcurrently(t *testing.T) {
 		rec.Body.String())
 }
 
-// Фоновая проверка идёт тем же одновременным обходом: иначе метрика
-// доступности отставала бы на сумму сроков трёх портов.
 func TestBackgroundProbeAsksPortsConcurrently(t *testing.T) {
 	probe := newBarrier(3)
 	m := stats.NewMetrics()
@@ -181,8 +158,6 @@ func TestBackgroundProbeAsksPortsConcurrently(t *testing.T) {
 	}
 }
 
-// Отказ проверки — событие, а не только состояние: по счётчику видно, что
-// драйвер моргал между двумя опросами, а по gauge — нет (NFR-13).
 func TestFailedProbeIsCountedAsDriverError(t *testing.T) {
 	h, _ := newObservabilityHarness(t, config.Observability{}, ports{
 		store:    &stubProbe{err: errors.New("хранилище недоступно")},
@@ -196,8 +171,6 @@ func TestFailedProbeIsCountedAsDriverError(t *testing.T) {
 		"неудачная проверка обязана попадать в счётчик отказов драйвера")
 }
 
-// pprof выключен по умолчанию: дампы кучи и стеков — это содержимое буферов
-// процесса, и включаться такая поверхность обязана осознанно (ADR-0015).
 func TestPprofIsOffUnlessEnabled(t *testing.T) {
 	h, _ := newObservabilityHarness(t, config.Observability{}, ports{
 		store: &stubProbe{}, bus: &stubProbe{}, presence: &stubProbe{},
@@ -208,8 +181,6 @@ func TestPprofIsOffUnlessEnabled(t *testing.T) {
 	assert.Equalf(t, http.StatusNotFound, rec.Code, "выключенный pprof обязан отсутствовать, а не отвечать отказом")
 }
 
-// Включённый pprof обслуживает только адреса из списка, и сопоставление идёт
-// сетями, а не подстрокой (ADR-0015, NFR-20).
 func TestPprofServesOnlyAllowedNetworks(t *testing.T) {
 	h, _ := newObservabilityHarness(t, config.Observability{
 		PprofEnabled: true,
@@ -239,9 +210,6 @@ func TestPprofServesOnlyAllowedNetworks(t *testing.T) {
 	}
 }
 
-// Заголовок X-Forwarded-For доступа к pprof не даёт: список сверяется с
-// адресом пира соединения. Иначе любой, кто достучался до служебного адреса,
-// назначал бы себе разрешённый адрес сам (ADR-0015).
 func TestPprofIgnoresForwardedHeaders(t *testing.T) {
 	h, _ := newObservabilityHarness(t, config.Observability{
 		PprofEnabled: true,
@@ -258,8 +226,6 @@ func TestPprofIgnoresForwardedHeaders(t *testing.T) {
 		"подделанный X-Forwarded-For не должен открывать доступ к дампам процесса")
 }
 
-// Профили лежат под тем же префиксом и обязаны обслуживаться вместе с индексом:
-// без heap и goroutine включённый pprof бесполезен.
 func TestPprofServesProfilesUnderPrefix(t *testing.T) {
 	h, _ := newObservabilityHarness(t, config.Observability{
 		PprofEnabled: true,
@@ -276,8 +242,6 @@ func TestPprofServesProfilesUnderPrefix(t *testing.T) {
 	}
 }
 
-// Неразбираемая сеть в списке — отказ сборки, а не молча пропущенная запись:
-// небезопасная конфигурация не запускается молча (ADR-0015).
 func TestObservabilityRefusesUnparsableAllowlist(t *testing.T) {
 	m := stats.NewMetrics()
 
@@ -290,8 +254,6 @@ func TestObservabilityRefusesUnparsableAllowlist(t *testing.T) {
 	assert.Containsf(t, err.Error(), "localhost", "ошибка обязана называть неразобранную запись: %v", err)
 }
 
-// Служебный слушатель поднимается по-настоящему и отдельно от [[listener]]:
-// адрес виден в логе, и все три пути на нём отвечают (NFR-16, NFR-17).
 func TestRunServesObservabilityEndpoints(t *testing.T) {
 	out := &syncBuffer{}
 	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), nil, out)
@@ -312,9 +274,6 @@ func TestRunServesObservabilityEndpoints(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// Публикация на живом слушателе видна в /metrics процесса. Проверка сквозная:
-// забытая проводка в internal/app выглядела бы как исправная метрика с вечным
-// нулём.
 func TestMetricsReflectRealTraffic(t *testing.T) {
 	cfg := runConfig(t, "127.0.0.1:0")
 	cfg.Listeners[0].Routes = []string{config.RouteSub, config.RoutePub}
@@ -327,8 +286,6 @@ func TestMetricsReflectRealTraffic(t *testing.T) {
 	address, _ := logRecord(t, out.String(), "слушатель поднят")["address"].(string)
 	require.NotEmptyf(t, address, "запись о слушателе обязана нести фактический адрес")
 
-	// Публикация текстом: маршрут доверенный, подпись приватного канала на нём
-	// не проверяется, поэтому CHANNEL_ID достаточно голого.
 	publish, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
 		"http://"+address+"/bitrix/pub/?CHANNEL_ID=aa000000000000000000000000000001",
 		strings.NewReader(`{"module_id":"im"}`))
@@ -351,8 +308,6 @@ func TestMetricsReflectRealTraffic(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// Пустой observability.address означает «служебного слушателя нет»: процесс,
-// которому наблюдаемость не нужна, не обязан занимать под неё порт.
 func TestRunSkipsObservabilityWhenAddressIsEmpty(t *testing.T) {
 	cfg := runConfig(t, "127.0.0.1:0")
 	cfg.Observability.Address = ""
@@ -369,8 +324,6 @@ func TestRunSkipsObservabilityWhenAddressIsEmpty(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// observabilityAddress достаёт из лога фактический адрес служебного слушателя:
-// в тестах он поднимается на свободном порту.
 func observabilityAddress(t *testing.T, out *syncBuffer) string {
 	t.Helper()
 	address, _ := logRecord(t, out.String(), "служебный слушатель поднят")["address"].(string)
@@ -378,7 +331,6 @@ func observabilityAddress(t *testing.T, out *syncBuffer) string {
 	return address
 }
 
-// scrapeMetrics снимает метрики процесса так же, как это сделает Prometheus.
 func scrapeMetrics(t *testing.T, address string) string {
 	t.Helper()
 	rq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+"/metrics", nil)
@@ -391,8 +343,6 @@ func scrapeMetrics(t *testing.T, address string) string {
 	return string(body)
 }
 
-// Тело ответа называет порты и их состояние, но не текст ошибки драйвера: в
-// нём бывает строка подключения, а /readyz читают снаружи процесса (NFR-22).
 func TestReadyzNamesPortsWithoutDriverErrorText(t *testing.T) {
 	const secret = "redis://:пароль@127.0.0.1:6379/0"
 	h, _ := newObservabilityHarness(t, config.Observability{}, ports{
@@ -407,8 +357,6 @@ func TestReadyzNamesPortsWithoutDriverErrorText(t *testing.T) {
 	assert.NotContainsf(t, rec.Body.String(), secret, "текст ошибки драйвера в ответ попадать не должен")
 }
 
-// scrapeHandler снимает метрики без слушателя: их обработчик — часть самих
-// метрик, и поднимать ради утверждения о счётчике служебный порт незачем.
 func scrapeHandler(t *testing.T, m *stats.Metrics) string {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -416,10 +364,6 @@ func scrapeHandler(t *testing.T, m *stats.Metrics) string {
 	return rec.Body.String()
 }
 
-// Доступность драйверов обязана быть видна в /metrics и без внешнего опроса
-// готовности: установка, где /readyz никто не дёргает (systemd плюс Prometheus,
-// без балансировщика), иначе видела бы вечные нули и читала их как «всё
-// недоступно». Первая проверка идёт при старте, дальше — фоновым циклом.
 func TestDriverAvailabilityIsVisibleWithoutReadinessProbe(t *testing.T) {
 	out := &syncBuffer{}
 	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), nil, out)

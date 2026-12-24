@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fencedBlocks — содержимое всех блоков кода документа.
 func fencedBlocks(doc string) []string {
 	var blocks []string
 	var current []string
@@ -30,7 +29,6 @@ func fencedBlocks(doc string) []string {
 	return blocks
 }
 
-// Каждый путь из таблицы состава пакета обязан существовать в собираемом дереве.
 func TestDeploymentDocumentListsEveryPackagedPath(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 
@@ -50,9 +48,6 @@ func TestDeploymentDocumentListsEveryPackagedPath(t *testing.T) {
 				continue
 			}
 			checked++
-			// Строки с пресетами и образцами описывают каталог целиком: имена
-			// файлов в них заменены шаблоном, и сверяется существование
-			// каталога.
 			if strings.Contains(path, "*") {
 				assert.DirExistsf(t, inTree(t, dest, filepath.Dir(path)),
 					"%s обещает пресеты в %s", name, path)
@@ -64,10 +59,6 @@ func TestDeploymentDocumentListsEveryPackagedPath(t *testing.T) {
 	assert.GreaterOrEqualf(t, checked, 6, "в таблице %s найдено всего %d путей", name, checked)
 }
 
-// NFR-21: требование закрыть маршрут публикации от внешней сети зафиксировано
-// в документации, а не подразумевается. Проверять его кодом нечем: маршрут
-// закрывает топология, а не сервер, поэтому проверяется наличие требования в
-// тексте.
 func TestDeploymentDocumentRequiresPubClosedFromExternalNetwork(t *testing.T) {
 	const name = "deployment/nginx.md"
 	doc := readPublicDoc(t, name)

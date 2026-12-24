@@ -9,9 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Отказ загрузки называет негодного арендатора по id, а арендатора без id —
-// причиной: номер в союзе источников (файл, затем таблица) оператору ничего
-// не говорит и сдвигается с каждым добавленным арендатором (ADR-0066).
 func TestReloadNamesBrokenTenantByIDNotPosition(t *testing.T) {
 	cases := map[string]struct {
 		broken config.Tenant

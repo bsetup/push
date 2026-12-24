@@ -24,9 +24,6 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Слушатель с заданным сертификатом принимает HTTPS (FR-51): в bitrix-env TLS
-// терминирует nginx, но процесс, принимающий клиентов напрямую, терминирует
-// его сам.
 func TestRunServesHTTPSOnListenerWithTLS(t *testing.T) {
 	certFile, keyFile, pool := selfSignedCert(t)
 
@@ -42,8 +39,7 @@ func TestRunServesHTTPSOnListenerWithTLS(t *testing.T) {
 	address, _ := logRecord(t, out.String(), "слушатель поднят")["address"].(string)
 	require.NotEmptyf(t, address, "запись о слушателе обязана нести фактический адрес")
 
-	// Без keep-alive по той же причине, что и у testClient: остановке не
-	// должно достаться соединение, открытое впрок.
+	// Без keep-alive по той же причине, что и у testClient.
 	transport := &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{
 		RootCAs:    pool,
 		MinVersion: tls.VersionTLS12,
@@ -62,17 +58,13 @@ func TestRunServesHTTPSOnListenerWithTLS(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// Слушатель без сертификата остаётся открытым HTTP: терминирование TLS
-// необязательно, в bitrix-env его делает nginx (FR-51).
 func TestRunServesPlainHTTPWithoutTLS(t *testing.T) {
 	out := &syncBuffer{}
 	done, cancel := startRun(runConfig(t, "127.0.0.1:0"), nil, out)
 	defer cancel()
 	waitStarted(t, out)
 
-	// Подписка без CHANNEL_ID отвечает 4010 сразу, без парковки опроса на срок
-	// transport.defaultPollTimeout: ответа достаточно как признака, что маршрут
-	// обслуживается по HTTP.
+	// Без CHANNEL_ID подписка отвечает сразу, не паркуя опрос.
 	address, _ := logRecord(t, out.String(), "слушатель поднят")["address"].(string)
 	assert.Equalf(t, http.StatusBadRequest, probe(t, http.MethodGet, "http://"+address+"/bitrix/sub/"),
 		"слушатель без сертификата обязан обслуживать обычный HTTP")
@@ -81,10 +73,6 @@ func TestRunServesPlainHTTPWithoutTLS(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// Слушатель TLS согласует только HTTP/1.1 (ADR-0077, п. 1): оригинал отвечает
-// только по HTTP/1.1, WebSocket живёт на перехвате соединения HTTP/1.1, а срок
-// тела и дочитывание отвергнутого тела (ADR-0045) рассчитаны на соединение
-// HTTP/1.1. Браузер, предложивший h2, получает http/1.1.
 func TestTLSListenerNegotiatesOnlyHTTP11(t *testing.T) {
 	certFile, keyFile, pool := selfSignedCert(t)
 	cfg := runConfig(t, "127.0.0.1:0")
@@ -101,8 +89,6 @@ func TestTLSListenerNegotiatesOnlyHTTP11(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// Нечитаемый сертификат — отказ при старте, а не слушатель, отвергающий каждое
-// соединение: конфигурация с TLS, который не поднялся, неработоспособна целиком.
 func TestRunFailsOnUnreadableCertificate(t *testing.T) {
 	cfg := runConfig(t, "127.0.0.1:0")
 	cfg.Listeners[0].TLS.CertFile = filepath.Join(t.TempDir(), "нет-такого.pem")
@@ -114,10 +100,6 @@ func TestRunFailsOnUnreadableCertificate(t *testing.T) {
 	assert.Containsf(t, err.Error(), "нет-такого.pem", "ошибка обязана называть файл: %v", err)
 }
 
-// Сертификат не от этого ключа — отказ при старте, называющий оба файла:
-// crypto/tls путей в этом отказе не называет, а причина бывает в любом из
-// двух. Отказ файла, которого нет, называет файл сам
-// (TestRunFailsOnUnreadableCertificate).
 func TestRunRefusesMismatchedPairNamingBothFiles(t *testing.T) {
 	certFile, _, _ := selfSignedCert(t)
 	_, keyFile, _ := selfSignedCert(t)
@@ -132,10 +114,6 @@ func TestRunRefusesMismatchedPairNamingBothFiles(t *testing.T) {
 	}
 }
 
-// selfSignedCert выписывает сертификат на 127.0.0.1 и кладёт его парой файлов,
-// как это сделал бы эксплуатант. Пул корней возвращается вместе с ними: клиент
-// теста проверяет цепочку по-настоящему, а не отключает проверку — иначе тест
-// прошёл бы и на слушателе, отдающем что угодно.
 func selfSignedCert(t *testing.T) (certFile, keyFile string, pool *x509.CertPool) {
 	t.Helper()
 	pair := issuePair(t, 1)
@@ -147,20 +125,17 @@ func selfSignedCert(t *testing.T) (certFile, keyFile string, pool *x509.CertPool
 	return certFile, keyFile, rootsOf(t, pair)
 }
 
-// tlsHost — имя в сертификатах теста: клиент, назвавший его, шлёт SNI. Клиент,
-// идущий на IP-адрес без имени, SNI не шлёт — так ходит клиент без SNI.
+// При подключении по IP Go не отправляет SNI.
 const tlsHost = "push.test"
 
-// testPair — пара сертификат и ключ в PEM, как её кладёт эксплуатант.
 type testPair struct {
 	cert, key []byte
-	// serial — серийный номер как его печатает openssl x509 -serial.
+
 	serial   string
 	notAfter time.Time
 }
 
-// issuePair выписывает самоподписанный сертификат с номером serial на tlsHost,
-// 127.0.0.1 и ::1. Срок у каждого номера свой: метрика срока различает пары.
+// Разные сроки сертификатов позволяют различать пары по метрике.
 func issuePair(t *testing.T, serial int64) testPair {
 	t.Helper()
 
@@ -192,7 +167,6 @@ func issuePair(t *testing.T, serial int64) testPair {
 	}
 }
 
-// rootsOf — пул корней, которому доверяют пары pairs.
 func rootsOf(t *testing.T, pairs ...testPair) *x509.CertPool {
 	t.Helper()
 	pool := x509.NewCertPool()
@@ -202,10 +176,7 @@ func rootsOf(t *testing.T, pairs ...testPair) *x509.CertPool {
 	return pool
 }
 
-// handshake проходит рукопожатие со слушателем address и отдаёт серийный номер
-// сертификата, который тот предъявил, и согласованный протокол ALPN.
-// serverName — имя SNI; пусто — без SNI: Go не шлёт его для IP-адреса, а
-// проверяет сертификат по адресу. protos — протоколы ALPN клиента.
+// Пустое serverName отключает SNI при подключении по IP.
 func handshake(t *testing.T, address, serverName string, roots *x509.CertPool, protos ...string) (string, string) {
 	t.Helper()
 	state, err := tryHandshake(t.Context(), address, serverName, roots, protos...)
@@ -232,7 +203,6 @@ func tryHandshake(ctx context.Context, address, serverName string, roots *x509.C
 	return tc.ConnectionState(), nil
 }
 
-// serialOf — серийный номер сертификата как его печатает openssl x509 -serial.
 func serialOf(cert *x509.Certificate) string {
 	return fmt.Sprintf("%02X", cert.SerialNumber)
 }

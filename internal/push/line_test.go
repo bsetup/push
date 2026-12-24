@@ -18,13 +18,6 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Конвейер арендатора (ADR-0039): порядок, предел очереди, сроки операций и
-// исполнение без ожидающего. Порядок «запись, затем рассылка» проверяют
-// TestPublishBroadcastsOnlyAfterCommitCompletes и тесты потерь в
-// delivery_test.go; партии и их исходы (ADR-0040) — partition_test.go,
-// partition_catchup_test.go и тест повтора в delivery_test.go.
-
-// logSink — журнал теста: записи ядра читаются из горутины теста.
 type logSink struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -44,8 +37,6 @@ func (s *logSink) String() string {
 
 func (s *logSink) logger() *slog.Logger { return slog.New(slog.NewTextHandler(s, nil)) }
 
-// hangingStore — хранилище, фиксация которого висит, пока не истечёт
-// контекст: так выглядит СУБД за полуоткрытым TCP с драйвером, уважающим срок.
 type hangingStore struct{ *fakeStore }
 
 func (s *hangingStore) Commit(ctx context.Context, _ string, _ []Draft) ([]protocol.MessageID, error) {
@@ -53,9 +44,6 @@ func (s *hangingStore) Commit(ctx context.Context, _ string, _ []Draft) ([]proto
 	return nil, ctx.Err()
 }
 
-// gatedNext — хранилище, у которого первая фиксация ждёт задвижку: так
-// конвейер арендатора стоит на первой партии, а следующие группы копятся в
-// очереди.
 type gatedNext struct {
 	*fakeStore
 	once    sync.Once
@@ -92,7 +80,6 @@ func (s *gatedNext) nextCalls() int {
 	return s.calls
 }
 
-// publishBatch — батч из n сообщений приватному каналу, каждое по body байт.
 func publishBatch(t *testing.T, n, size int) PublishRequest {
 	t.Helper()
 	msgs := make([]*pb.IncomingMessage, 0, n)
@@ -102,8 +89,6 @@ func publishBatch(t *testing.T, n, size int) PublishRequest {
 	return request(t, Trusted, batch(incoming(msgs...)))
 }
 
-// outcome дожидается исхода публикации не дольше limit: зависание — это
-// отказ теста с объяснением, а не таймаут всего прогона.
 func outcome(t *testing.T, done <-chan error, limit time.Duration, what string) error {
 	t.Helper()
 	select {
@@ -115,7 +100,6 @@ func outcome(t *testing.T, done <-chan error, limit time.Duration, what string) 
 	}
 }
 
-// runAsync исполняет публикацию в своей горутине и отдаёт исход каналом.
 func runAsync(ctx context.Context, core *Core, req PublishRequest) <-chan error {
 	done := make(chan error, 1)
 	go func() {
@@ -125,17 +109,12 @@ func runAsync(ctx context.Context, core *Core, req PublishRequest) <-chan error 
 	return done
 }
 
-// Очередь арендатора ограничена числом сообщений (defaultQueueMessages,
-// ADR-0039): отказ случается до выдачи mid, с записью в журнале и метрикой.
 func TestQueueIsBoundedByMessageCount(t *testing.T) {
 	store := newGatedNext(t)
 	spy := &metricsSpy{}
 	sink := &logSink{}
 	core := newCore(t, Options{Store: store, Metrics: spy, Logger: sink.logger()})
 
-	// Умолчание defaultQueueMessages — десять тысяч сообщений: сто батчей по
-	// сто, первый стоит в конвейере на выдаче mid. Число выписано здесь, чтобы
-	// смена умолчания была видна.
 	const limit = 10_000
 	var waits []<-chan error
 	waits = append(waits, runAsync(context.Background(), core, publishBatch(t, 100, 1)))
@@ -161,9 +140,6 @@ func TestQueueIsBoundedByMessageCount(t *testing.T) {
 	spy.waitQueued(t, testTenant(t).ID, 0)
 }
 
-// Очередь ограничена и байтами тел: defaultQueueMessages сообщений по
-// max_payload занимали бы гигабайты, и предел по числу от этого не спасает.
-// Поэтому есть предел в байтах, defaultQueueBytes.
 func TestQueueIsBoundedByBytes(t *testing.T) {
 	store := newGatedNext(t)
 	spy := &metricsSpy{}
@@ -183,8 +159,6 @@ func TestQueueIsBoundedByBytes(t *testing.T) {
 	require.NoErrorf(t, <-second, "принятая группа обязана исполниться")
 }
 
-// Батч крупнее предела в пустую очередь проходит: иначе такой батч не
-// публиковался бы никогда, а память под него уже занята телом запроса.
 func TestQueueAdmitsOversizedBatchWhenEmpty(t *testing.T) {
 	core := newCore(t, Options{QueueMessages: 2, QueueBytes: 10})
 
@@ -193,10 +167,6 @@ func TestQueueAdmitsOversizedBatchWhenEmpty(t *testing.T) {
 	require.NoErrorf(t, err, "батч крупнее предела в пустую очередь обязан приниматься")
 }
 
-// Зависшее хранилище отказывает за срок операции, и конвейер не встаёт
-// навсегда: следующая публикация того же арендатора тоже получает ответ за
-// срок (ADR-0039). Срок вышел — исход неизвестен: фиксация могла и пройти
-// (ADR-0040).
 func TestHangingStoreFailsWithinOpTimeout(t *testing.T) {
 	const opTimeout = 50 * time.Millisecond
 	spy := &metricsSpy{}
@@ -222,7 +192,6 @@ func TestHangingStoreFailsWithinOpTimeout(t *testing.T) {
 		"фиксация, не уложившаяся в срок, — исход неизвестен у каждого сообщения")
 }
 
-// ctxBus — шина, отказывающая на отменённом контексте, как memory.Bus.
 type ctxBus struct{ *fakeBus }
 
 func (b ctxBus) Publish(ctx context.Context, envs ...Envelope) error {
@@ -232,9 +201,6 @@ func (b ctxBus) Publish(ctx context.Context, envs ...Envelope) error {
 	return b.fakeBus.Publish(ctx, envs...)
 }
 
-// Ожидающий, ушедший до исполнения, исполнение не отменяет (Core.execute,
-// ADR-0039): сообщение уже в очереди. Шина не получает отменённого контекста
-// ожидающего: на нём локальная шина отказала бы ложным ERROR.
 func TestCanceledWaiterDoesNotCancelPublication(t *testing.T) {
 	store := newGatedNext(t)
 	bus := ctxBus{newFakeBus()}
@@ -258,9 +224,6 @@ func TestCanceledWaiterDoesNotCancelPublication(t *testing.T) {
 		"отмена ожидающего не доходит до шины — ложного ERROR быть не должно")
 }
 
-// Батч встаёт в очередь одной группой: его сообщения получают mid подряд и
-// расходятся в порядке батча, и чужая публикация между ними не вклинится
-// (ADR-0039).
 func TestBatchIsIssuedAsOneGroupInBatchOrder(t *testing.T) {
 	store := newGatedNext(t)
 	spy := &metricsSpy{}
@@ -295,9 +258,6 @@ func TestBatchIsIssuedAsOneGroupInBatchOrder(t *testing.T) {
 	assert.Equalf(t, []string{"a1", "a2", "a3", "b1", "b2"}, bodies, "батч доставляется подряд и в своём порядке")
 }
 
-// Drain ждёт группы, чей ожидающий ушёл: остановка закрывает драйверы только
-// после них (ADR-0039), но и ждёт не дольше своего срока. Очередь шины при
-// этом пуста, и записи о её сбросе нет.
 func TestDrainWaitsForOrphanedGroupWithinDeadline(t *testing.T) {
 	store := newGatedNext(t)
 	sink := &logSink{}
@@ -324,8 +284,6 @@ func TestDrainWaitsForOrphanedGroupWithinDeadline(t *testing.T) {
 	assert.Lenf(t, store.appends(), 1, "осиротевшая группа обязана исполниться и лечь в историю")
 }
 
-// panickyStore — хранилище, первая фиксация которого паникует: так выглядит
-// ошибка в драйвере.
 type panickyStore struct {
 	*fakeStore
 	once sync.Once
@@ -336,11 +294,6 @@ func (s *panickyStore) Commit(ctx context.Context, tn string, drafts []Draft) ([
 	return s.fakeStore.Commit(ctx, tn, drafts)
 }
 
-// Паника драйвера в конвейере не роняет процесс и не клинит арендатора:
-// горутина конвейера ловит её сама, группа получает отказ, о панике остаётся
-// запись error со стеком, а следующая публикация того же арендатора проходит.
-// Паника внутри фиксации — исход неизвестен: партия могла и записаться
-// (ADR-0040).
 func TestPanickingStoreDoesNotStopLine(t *testing.T) {
 	spy := &metricsSpy{}
 	sink := &logSink{}

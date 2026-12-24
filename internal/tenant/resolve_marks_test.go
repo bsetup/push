@@ -10,19 +10,13 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// markCase — случай проверки пометок отказа 4036. Пометка задаёт атрибут cause
-// записи о потерянной публикации (ADR-0075, п. 12; ADR-0076, п. 6): логин
-// Basic, учтённый реестром, или облачный clientId. Логин, которого реестр не
-// учёл, отказа не вызывает; 4036 по clientId обычного режима и по отключённому
-// арендатору префикса или хоста пометки не несёт.
 type markCase struct {
 	name string
 	sel  Selector
-	// login и cloud — какую пометку отказ обязан нести; обе false — без пометок.
+
 	login, cloud bool
 }
 
-// checkMarks — каждый селектор отвергается 4036 и несёт только свою пометку.
 func checkMarks(t *testing.T, r *Registry, cases []markCase) {
 	t.Helper()
 	for _, c := range cases {
@@ -36,9 +30,6 @@ func checkMarks(t *testing.T, r *Registry, cases []markCase) {
 	}
 }
 
-// Логин помечает отказ, только когда реестр его учёл и он сам разошёлся с
-// союзом: не называет включённого арендатора, называет не того, кого clientId
-// или префикс пути.
 func TestResolveMarksRefusalsCausedByLogin(t *testing.T) {
 	checkMarks(t, basicUnion(t), []markCase{
 		{name: "неизвестный логин", sel: Selector{User: "nobody"}, login: true},
@@ -56,9 +47,6 @@ func TestResolveMarksRefusalsCausedByLogin(t *testing.T) {
 	})
 }
 
-// Облачный clientId помечает отказ, когда не назвал включённого арендатора или
-// разошёлся с префиксом пути, и при единственном арендаторе тоже. clientId
-// обычного режима — свободной формы и пометки не даёт.
 func TestResolveMarksRefusalsCausedByCloudClientID(t *testing.T) {
 	r := NewRegistry(Default{CloudMode: true, Algo: "sha1"}, NewConfigSource([]config.Tenant{
 		{ID: "a", Key: cloudKeyA, ClientID: cloudClientA, Hosts: []string{"a.example.org"}, Enabled: true},

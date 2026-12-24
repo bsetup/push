@@ -25,8 +25,6 @@ const (
 	cliPriv = "53579c023fc34a1fe22cb57a74ef5ae7"
 )
 
-// seedSQLite кладёт в файл хранилища одинаковые для всех драйверов входные
-// данные: ответы сравниваются на одном и том же состоянии (FR-50).
 func seedSQLite(t *testing.T, dbPath string, bodies ...string) {
 	t.Helper()
 	st, err := sqlite.NewStore(t.Context(), dbPath, sqlite.Options{
@@ -49,8 +47,6 @@ func seedSQLite(t *testing.T, dbPath string, bodies ...string) {
 	}
 }
 
-// FR-50: inspect показывает содержимое канала и историю по конфигурации
-// установки, без запуска процесса.
 func TestInspectShowsChannelAndHistory(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "push.db")
 	seedSQLite(t, dbPath, `{"module_id":"pull","command":"тест"}`)
@@ -75,11 +71,6 @@ address = "127.0.0.1:0"
 	assert.Containsf(t, out.String(), `command\":\"тест`, "тело сообщения из истории: %q", out.String())
 }
 
-// На конфигурациях с разными драйверами один и тот же вопрос об одном и том же
-// состоянии даёт один и тот же ответ (FR-50). Сравнение идёт без сети:
-// присутствие memory против sql поверх файла SQLite. Redis и СУБД
-// сравниваются тем же способом за тегом backends
-// (TestInspectAnswersIdenticallyOnLiveDrivers).
 func TestInspectAnswersIdenticallyOnDifferentDrivers(t *testing.T) {
 	body := `{"module_id":"pull","command":"одно и то же"}`
 	memoryOut := inspectOn(t, `driver = "memory"`, "", body)
@@ -90,12 +81,9 @@ func TestInspectAnswersIdenticallyOnDifferentDrivers(t *testing.T) {
 	assert.Containsf(t, memoryOut, "история: 1", "сравниваться обязан непустой ответ: %q", memoryOut)
 }
 
-// Хранилище memory снаружи не наполнить: состояние живёт в памяти процесса,
-// который его записал. Поэтому сравнение с sqlite идёт на пустом канале, и
-// ответ совпадает дословно, вплоть до формулировки «последний mid: нет».
+// Memory другого процесса недоступна inspect, поэтому сравнивается пустой канал.
 func TestInspectAnswersIdenticallyOnMemoryAndFileStore(t *testing.T) {
 	memoryOut := inspectStore(t, `driver = "memory"`, "")
-	// Базу заводит serve: inspect её только читает (ADR-0041).
 	dbPath := filepath.Join(t.TempDir(), "push.db")
 	seedSQLite(t, dbPath)
 	sqliteOut := inspectStore(t, `driver = "sqlite"`, dbPath)
@@ -105,8 +93,6 @@ func TestInspectAnswersIdenticallyOnMemoryAndFileStore(t *testing.T) {
 	assert.Containsf(t, memoryOut, "последний mid: нет", "сравниваться обязан осмысленный ответ: %q", memoryOut)
 }
 
-// inspectStore прогоняет вопрос о пустом канале на конфигурации с названным
-// драйвером хранилища и возвращает вывод.
 func inspectStore(t *testing.T, storeDriver, storeDSN string) string {
 	t.Helper()
 	dsn := ""
@@ -134,8 +120,6 @@ address = "127.0.0.1:0"
 	return out.String()
 }
 
-// inspectOn прогоняет один и тот же вопрос на конфигурации с названным
-// драйвером присутствия и возвращает вывод.
 func inspectOn(t *testing.T, presenceDriver, presenceDSN, body string) string {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "push.db")
@@ -144,8 +128,6 @@ func inspectOn(t *testing.T, presenceDriver, presenceDSN, body string) string {
 	dsn := ""
 	if presenceDSN != "" {
 		dsn = fmt.Sprintf("dsn = %q", presenceDSN)
-		// Файл присутствия заводит serve: inspect его только читает
-		// (ADR-0041).
 		pr, err := sqldb.NewPresence(t.Context(), sqldb.PresenceOptions{DSN: presenceDSN})
 		require.NoErrorf(t, err, "завести реестр присутствия")
 		require.NoErrorf(t, pr.Close(), "закрыть реестр присутствия")
@@ -174,16 +156,11 @@ address = "127.0.0.1:0"
 	return out.String()
 }
 
-// normalize убирает из вывода то, что задают часы: mid несёт время создания
-// сообщения (ADR-0002), а метки времени печатаются в строках «создано» и
-// «обновлено». Остальное совпадает дословно.
 func normalize(out string) string {
 	out = regexp.MustCompile(`\d{26}`).ReplaceAllString(out, "<mid>")
 	return regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z`).ReplaceAllString(out, "<время>")
 }
 
-// inspect без флагов запроса отказывает и подсказывает флаги: пустая командная
-// строка — опечатка.
 func TestInspectWithoutTargetFails(t *testing.T) {
 	path := writeConfig(t, `
 [[tenant]]
@@ -209,8 +186,6 @@ func TestInspectWithoutConfigFlagFails(t *testing.T) {
 	assert.Containsf(t, errOut.String(), "-config", "отказ обязан называть недостающий флаг: %q", errOut.String())
 }
 
-// Подкоманд пять, и подсказка называет все: подкомандой, которой в подсказке
-// нет, не пользуются (site/content/docs/architecture/README.md §6).
 func TestUsageListsAllSubcommands(t *testing.T) {
 	var out, errOut bytes.Buffer
 
@@ -221,7 +196,6 @@ func TestUsageListsAllSubcommands(t *testing.T) {
 	}
 }
 
-// FR-50: управления арендаторами из CLI нет — inspect только показывает.
 func TestNoTenantMutationSubcommands(t *testing.T) {
 	for _, name := range []string{"tenant-add", "tenant-set", "tenant-remove", "tenant"} {
 		var out, errOut bytes.Buffer
@@ -232,9 +206,6 @@ func TestNoTenantMutationSubcommands(t *testing.T) {
 	}
 }
 
-// inspect на несуществующем пути к базе — ненулевой код и ни одного созданного
-// файла или каталога. Конфигурации — враждебные ins.toml и ins2.toml с путём,
-// перенесённым во временный каталог.
 func TestInspectOnMissingDatabaseFailsAndCreatesNothing(t *testing.T) {
 	for _, name := range []string{"ins.toml", "ins2.toml"} {
 		t.Run(name, func(t *testing.T) {

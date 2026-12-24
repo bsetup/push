@@ -7,22 +7,15 @@ import (
 	"strings"
 )
 
-// envName строит имя переменной окружения из пути ключа: BSPUSH_ плюс сегменты
-// пути в верхнем регистре через подчёркивание. Элемент [[listener]]
-// адресуется индексом на месте имени массива, арендатор — своим id
-// (tenantEnvName, site/content/docs/configuration/params.md, раздел «Переменные окружения»).
 func envName(path ...string) string {
 	return EnvPrefix + strings.ToUpper(strings.Join(path, "_"))
 }
 
-// binding связывает переменную окружения с присваиванием в конфигурацию.
 type binding struct {
 	name string
 	set  func(string) error
 }
 
-// limitBinding — привязка ключа лимитов вместе с его именем в секции: по нему
-// наследование узнаёт, какой ключ арендатор задал сам.
 type limitBinding struct {
 	binding
 	key string
@@ -58,8 +51,6 @@ func duration(dst *Duration) func(string) error {
 	return func(v string) error { return dst.UnmarshalText([]byte(v)) }
 }
 
-// list разбирает список-скаляр: значения через запятую. Пустая строка даёт
-// пустой список — так список можно очистить через окружение.
 func list(dst *[]string) func(string) error {
 	return func(v string) error {
 		if v == "" {
@@ -76,11 +67,6 @@ func list(dst *[]string) func(string) error {
 	}
 }
 
-// applyEnv накладывает переопределения из окружения поверх значений файла
-// (порядок слоёв — в Parse).
-// Ошибка разбора значения возвращается наверх: молча подставленный ноль
-// означал бы, например, нулевой лимит размера тела. Лимиты арендаторов здесь
-// не трогаются: их собирает наследование уже после общих (inherit.go).
 func applyEnv(cfg *Config, getenv func(string) (string, bool)) error {
 	for _, b := range bindings(cfg) {
 		v, ok := getenv(b.name)
@@ -137,10 +123,6 @@ func bindings(c *Config) []binding {
 		bs = append(bs, lb.binding)
 	}
 
-	// Добавить элемент массива через окружение нельзя: слушателей и
-	// арендаторов определяет файл, а слушатели по умолчанию к этому моменту
-	// уже подставлены (assemble). Перебираются только объявленные элементы:
-	// слушатели по индексу, арендаторы по id (ADR-0066).
 	for i := range c.Listeners {
 		idx := strconv.Itoa(i)
 		l := &c.Listeners[i]
@@ -159,8 +141,6 @@ func bindings(c *Config) []binding {
 	return bs
 }
 
-// driverBindings — ключи секции порта: у [store], [bus] и [presence] набор
-// один и тот же.
 func driverBindings(d *Driver, section string) []binding {
 	return []binding{
 		{envName(section, "driver"), str(&d.Name)},
@@ -170,8 +150,6 @@ func driverBindings(d *Driver, section string) []binding {
 	}
 }
 
-// limitBindings переиспользуется для общих [limits] и для лимитов
-// арендатора (tenantLimitBindings) — набор ключей у них один и тот же (FR-44).
 func limitBindings(l *Limits, prefix ...string) []limitBinding {
 	at := func(key string, set func(string) error) limitBinding {
 		return limitBinding{binding{envName(append(append([]string{}, prefix...), key)...), set}, key}
@@ -195,28 +173,15 @@ func limitBindings(l *Limits, prefix ...string) []limitBinding {
 	}
 }
 
-// EnvPrefix — префикс переменных окружения конфигурации. Экспортирован ради
-// снимка окружения, с которым процесс перечитывает конфигурацию (FR-57):
-// снимок отбирает переменные тем же префиксом, что и загрузка.
 const EnvPrefix = "BSPUSH_"
 
-// unknownEnv возвращает предупреждения о переменных BSPUSH_, которые не
-// соответствуют ни одному ключу итоговой конфигурации: опечатка в имени,
-// индекс слушателя или id арендатора, которых нет ни в основном файле, ни во
-// фрагментах, ни в файлах арендаторов, либо попытка переопределить сам id
-// арендатора. Такая переменная не действует, и без предупреждения оператор
-// был бы уверен в обратном.
-// Отказом это не сделано: переменные окружения юнита и контейнера общие, и
-// чужая переменная с тем же префиксом не делает конфигурацию
-// неработоспособной.
+// Чужая переменная с общим префиксом не делает конфигурацию неработоспособной.
 func unknownEnv(cfg Config, environ []string) []string {
 	known := map[string]bool{}
 	for _, b := range bindings(&cfg) {
 		known[b.name] = true
 	}
-	// idVars — BSPUSH_TENANT_<ID>_ID существующих арендаторов: имя верное, но
-	// id окружением не переопределяется, и общая подсказка «id, которого в
-	// конфигурации нет» сбивала бы с толку.
+	// ID нельзя переопределять: подсказка о несуществующем ID здесь неверна.
 	idVars := map[string]bool{}
 	for i := range cfg.TenantList {
 		t := &cfg.TenantList[i]

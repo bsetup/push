@@ -13,12 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Окружение при перечитывании (ADR-0070): окружение работающего процесса
-// снаружи не меняется, поэтому процесс держит снимок переменных BSPUSH_, а
-// свежее приносит подкоманда reload файлом в RUNTIME_DIRECTORY.
-
-// Переменная арендатора, переданная подкомандой reload, действует после
-// SIGHUP: снимок окружения заменён переданным, и clientId портала — новый.
 func TestHangupAppliesTenantEnvFromHandoff(t *testing.T) {
 	p := startReloadable(t, []string{"BSPUSH_TENANT_B_CLIENT_ID=client-old"}, "config.toml", reloadMain,
 		"tenants.d/a.toml", portalFile("a"), "tenants.d/b.toml", portalFile("b"))
@@ -32,10 +26,6 @@ func TestHangupAppliesTenantEnvFromHandoff(t *testing.T) {
 	assert.NoFileExistsf(t, p.handoffPath(), "прочитанная передача удаляется")
 }
 
-// Голый SIGHUP (kill -HUP, docker kill -s HUP) перечитывает файлы с
-// действующим снимком окружения: переменная, заданная при старте, продолжает
-// действовать. В окружении самого теста её нет, и чтение окружения процесса
-// её потеряло бы.
 func TestHangupWithoutHandoffKeepsCurrentEnvironment(t *testing.T) {
 	p := startReloadable(t, []string{"BSPUSH_TENANT_B_CLIENT_ID=client-env"}, "config.toml", reloadMain,
 		"tenants.d/a.toml", portalFile("a"), "tenants.d/b.toml", portalFile("b"))
@@ -47,8 +37,6 @@ func TestHangupWithoutHandoffKeepsCurrentEnvironment(t *testing.T) {
 	assert.Equalf(t, http.StatusOK, p.publish("client-env"), "переменная снимка действует и после перечитывания")
 }
 
-// Общая переменная BSPUSH_, изменённая в переданном окружении, не применяется,
-// и предупреждение «нужен перезапуск» называет её раздел.
 func TestHangupWarnsAboutChangedGlobalEnv(t *testing.T) {
 	p := startReloadable(t, nil, "config.toml", reloadMain,
 		"tenants.d/a.toml", portalFile("a"), "tenants.d/b.toml", portalFile("b"))
@@ -60,11 +48,6 @@ func TestHangupWarnsAboutChangedGlobalEnv(t *testing.T) {
 	assert.Equalf(t, []string{"log"}, stringsOf(warned[0]["sections"]), "предупреждение называет раздел переменной")
 }
 
-// Передача, оставшаяся от прошлого запуска, удаляется при старте: окружение,
-// переданное прошлому процессу, этому никто не передавал, и первый же SIGHUP
-// иначе применил бы его.
-// Так же удаляются забранная, но не удалённая упавшим процессом передача и
-// временный файл подкоманды reload, упавшей посреди записи.
 func TestStaleHandoffIsRemovedAtStart(t *testing.T) {
 	p := newReloadable(t, nil, "config.toml", reloadMain,
 		"tenants.d/a.toml", portalFile("a"), "tenants.d/b.toml", portalFile("b"))
@@ -83,9 +66,6 @@ func TestStaleHandoffIsRemovedAtStart(t *testing.T) {
 		"удаление каждого остатка оставляет запись, журнал: %s", p.out.String())
 }
 
-// Подкоманда reload сразу за стартом: передача свежая, и SIGHUP уже ждёт в
-// буфере, когда процесс проверяет остатки. Её не удаляют — её забирает
-// перечитывание, и переданное окружение действует.
 func TestStartupHangupKeepsFreshHandoff(t *testing.T) {
 	p := newReloadable(t, nil, "config.toml", reloadMain,
 		"tenants.d/a.toml", portalFile("a"), "tenants.d/b.toml", portalFile("b"))
@@ -102,9 +82,6 @@ func TestStartupHangupKeepsFreshHandoff(t *testing.T) {
 	assert.Equalf(t, http.StatusOK, p.publish("client-new"), "переданное окружение действует")
 }
 
-// Битая передача — переменная вне BSPUSH_ — отвергает перечитывание
-// целиком, записью error и счётчиком; сама передача удаляется, чтобы второй
-// SIGHUP не споткнулся о неё же.
 func TestBrokenHandoffIsRefused(t *testing.T) {
 	p := startReloadable(t, nil, "config.toml", reloadMain,
 		"tenants.d/a.toml", portalFile("a"), "tenants.d/b.toml", portalFile("b"))
@@ -119,9 +96,6 @@ func TestBrokenHandoffIsRefused(t *testing.T) {
 	assert.Containsf(t, p.metric(), `bsetup_push_config_reloads_total{result="refused"} 1`, "отказ считается")
 }
 
-// Отвергнутое перечитывание снимок окружения не меняет: переданное в нём
-// окружение не действует, и следующий голый SIGHUP идёт со снимком до отказа:
-// набор применяется, и действует прежний clientId портала.
 func TestRefusedReloadKeepsEnvironmentSnapshot(t *testing.T) {
 	p := startReloadable(t, []string{"BSPUSH_TENANT_B_CLIENT_ID=client-old"}, "config.toml", reloadMain,
 		"tenants.d/a.toml", portalFile("a"), "tenants.d/b.toml", portalFile("b"))
@@ -135,9 +109,7 @@ func TestRefusedReloadKeepsEnvironmentSnapshot(t *testing.T) {
 	assert.Equalf(t, http.StatusBadRequest, p.publish("client-new"), "clientId отвергнутой передачи не действует")
 }
 
-// Остаток передачи, который не удалить, — запись error при старте (NFR-13):
-// перечитывание о него споткнётся. Непустой каталог на месте reload.json не
-// удаляется вызовом удаления файла.
+// Непустой каталог не удаляется как файл даже при запуске от root.
 func TestStaleHandoffThatCannotBeRemovedIsLogged(t *testing.T) {
 	p := newReloadable(t, nil, "config.toml", reloadMain,
 		"tenants.d/a.toml", portalFile("a"), "tenants.d/b.toml", portalFile("b"))

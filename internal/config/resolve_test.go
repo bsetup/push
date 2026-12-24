@@ -9,10 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Итоговый набор (FR-49) — то, откуда процесс будет читать и куда писать.
-// Драйвер, не пользующийся строкой подключения, отдаёт её пустой: адрес,
-// оставшийся в файле без драйвера, которому он нужен, иначе читался бы как
-// действующий.
 func TestResolvedSourcesDropUnusedDSN(t *testing.T) {
 	cfg := Config{
 		Server:   Server{Mode: ModeStandalone},
@@ -29,7 +25,6 @@ func TestResolvedSourcesDropUnusedDSN(t *testing.T) {
 	assert.Emptyf(t, sources[3].DSN, "source = config означает, что база арендаторов не открывается: %+v", sources[3])
 }
 
-// Адрес действующего драйвера печатается, но без пароля (NFR-22).
 func TestResolvedSourcesRedactDSN(t *testing.T) {
 	cfg := Config{
 		Server:   Server{Mode: ModeCluster},
@@ -47,9 +42,6 @@ func TestResolvedSourcesRedactDSN(t *testing.T) {
 	}
 }
 
-// Срок хранения потока печатается у шины redis, которая его держит: у шины
-// local и у других портов его нет, и строка с ним читалась бы как действующая
-// (ADR-0080).
 func TestResolvedSourcesShowRetentionOfRedisBusOnly(t *testing.T) {
 	const dsn = "redis://10.0.0.1:6379/0"
 	cfg := Config{
@@ -70,8 +62,6 @@ func TestResolvedSourcesShowRetentionOfRedisBusOnly(t *testing.T) {
 	}
 }
 
-// Порядок и подписи фиксированы: вывод config читают глазами, и переставленные
-// строки означали бы, что его нельзя сравнить с выводом соседнего узла.
 func TestResolvedSourcesKeepOrder(t *testing.T) {
 	cfg := Config{
 		Store:    Driver{Name: DriverSQLite, DSN: "/var/lib/push.db"},
@@ -92,10 +82,6 @@ func TestResolvedSourcesKeepOrder(t *testing.T) {
 	assert.Equalf(t, []string{DriverSQLite, DriverLocal, DriverMemory, TenantSourceConfig}, names, "имена источников")
 }
 
-// Арендатор в выводе config (FR-49) называет итоговый способ защиты
-// публикации (у единственного арендатора без поля это network) и путь файла
-// секрета, но не сам секрет: в типе его нет (NFR-22). В облачном режиме
-// способа у арендатора нет: публикацию проверяет подпись (ADR-0076).
 func TestResolvedTenantsNamePublishAuthWithoutSecret(t *testing.T) {
 	sole := Config{Tenants: Tenants{Source: TenantSourceConfig}, TenantList: []Tenant{{ID: "default", Enabled: true}}}
 	assert.Equalf(t, PublishAuthNetwork, sole.ResolvedTenants()[0].PublishAuth,

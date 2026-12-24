@@ -12,11 +12,6 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Since отдаёт накопленное строго после курсора: до maxPerKey записей с
-// каждого ключа индекса, затем общий срез в maxTotal самых свежих (пределы
-// докачки — контракт push.Store.Since, FR-30). Срез считается по ссылкам, а не по
-// найденным телам, и дедупликации нет: так делает оригинал, и клиент это
-// видит (site/content/docs/compatibility/routes.md §1.5).
 func (s *Store) Since(
 	ctx context.Context, tenant string, rcpt []channel.Ref, cursor protocol.MessageID,
 ) ([]*pb.OutgoingMessage, error) {
@@ -31,9 +26,7 @@ func (s *Store) Since(
 		return nil, nil
 	}
 
-	// Под замком хранилища только отбор: декодирование до maxTotal тел и
-	// запись в журнал держали бы публикации, идущие через тот же замок, на всё
-	// время докачки волны переподключений.
+	// Декодирование и журналирование вне замка не задерживают публикации.
 	found := s.liveBodies(tenant, keys, cursor)
 	if len(found) == 0 {
 		return nil, nil
@@ -51,16 +44,13 @@ func (s *Store) Since(
 	return out, nil
 }
 
-// liveBody — закодированное тело живого сообщения докачки.
 type liveBody struct {
 	id   protocol.MessageID
 	body []byte
 }
 
-// liveBodies отбирает тела докачки под замком хранилища: до maxPerKey ссылок
-// с каждого ключа, общий срез в maxTotal самых свежих, без протухших. Тело
-// после Commit не меняется: сборщик мусора лишь убирает запись из карты,
-// поэтому читать тело после снятия замка безопасно.
+// liveBodies возвращает неизменяемые после Commit тела:
+// сборщик только удаляет их из карты.
 func (s *Store) liveBodies(tenant string, keys []indexKey, cursor protocol.MessageID) []liveBody {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -89,10 +79,6 @@ func (s *Store) liveBodies(tenant string, keys []indexKey, cursor protocol.Messa
 	out := make([]liveBody, 0, len(ids))
 	for _, id := range ids {
 		rec, ok := td.msgs[id]
-		// Ссылка в индексе переживает тело: сообщение могло протухнуть по
-		// собственному expiry до прихода сборщика мусора к индексу. Такую
-		// ссылку пропускаем молча, как оригинал, где MGET отдаёт null
-		// (storages/redis.js:305).
 		if !ok || !rec.expiresAt.After(now) {
 			continue
 		}
@@ -101,10 +87,7 @@ func (s *Store) liveBodies(tenant string, keys []indexKey, cursor protocol.Messa
 	return out
 }
 
-// LastID отдаёт наибольший mid по всем ключам подписки — значение заголовка
-// Last-Message-Id. Считается по индексу, а не по живым телам: курсор,
-// указывающий на уже протухшее сообщение, работает и дальше, потому что
-// докачка идёт по mid, а не по позиции.
+// LastID использует индекс: курсор работает и после протухания тела.
 func (s *Store) LastID(ctx context.Context, tenant string, rcpt []channel.Ref) (protocol.MessageID, error) {
 	if err := ctx.Err(); err != nil {
 		return protocol.MessageID{}, err

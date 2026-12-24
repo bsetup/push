@@ -26,12 +26,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Тело запроса читается в срок server.read_body_timeout, а там, где ответ ясен
-// до тела, не читается (ADR-0045).
-
-// Тело, которое клиент не досылает, не держит обработчик: по истечении
-// server.read_body_timeout ответ — 408, соединение закрывается, в журнале
-// остаётся запись (ADR-0045, п. 1).
 func TestStalledBodyIsCutByReadDeadline(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) { o.ReadBodyTimeout = 200 * time.Millisecond })
 	srv := httptest.NewServer(h.handler)
@@ -57,14 +51,10 @@ func TestStalledBodyIsCutByReadDeadline(t *testing.T) {
 	assert.Truef(t, found, "отказ оставляет запись в журнале, лог: %v", h.logs.all())
 }
 
-// failingBody — тело, чтение которого обрывается заданной ошибкой.
 type failingBody struct{ err error }
 
 func (b failingBody) Read([]byte) (int, error) { return 0, b.err }
 
-// Чтение тела, оборванное ушедшим клиентом, — уход клиента, а не отказ
-// сервера: в журнале debug, а не error (docs/go-skills.md), метрики нет, а
-// ответ остаётся прежним — 500 с пустым телом (провод не меняется).
 func TestBodyReadPeerGoneIsClientDeparture(t *testing.T) {
 	const (
 		departed = "клиент ушёл, не дочитав тело"
@@ -81,8 +71,6 @@ func TestBodyReadPeerGoneIsClientDeparture(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Уровень debug: журнал случая обязан увидеть и запись ухода
-			// клиента, которую логгер уровня info отбросил бы.
 			logs := newLogBuffer()
 			h := newFullHarness(t, func(o *tuning) {
 				o.Logger = slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -116,10 +104,6 @@ func TestBodyReadPeerGoneIsClientDeparture(t *testing.T) {
 	}
 }
 
-// 413 за тело сверх max_payload отдаёт одни и те же строки заголовков при
-// объявленной длине и при chunked: Connection: close стоит в заголовках
-// ответа, а не дописывается net/http после Content-Length (причина —
-// failRequest).
 func TestBodyOverLimitAnswers413WithSameHeaderLines(t *testing.T) {
 	const limit = 64
 	body := strings.Repeat("x", limit+1)
@@ -164,7 +148,6 @@ func TestBodyOverLimitAnswers413WithSameHeaderLines(t *testing.T) {
 	}
 }
 
-// slowStore задерживает фиксацию партии на delay.
 type slowStore struct {
 	push.Store
 	delay time.Duration
@@ -175,9 +158,6 @@ func (s slowStore) Commit(ctx context.Context, tenantID string, drafts []push.Dr
 	return s.Store.Commit(ctx, tenantID, drafts)
 }
 
-// Батч с публикацией и channelStats, чей ответ ждёт медленного хранилища
-// дольше read_body_timeout, получает ответ: срок чтения тела снят, когда тело
-// прочитано (почему — шапка body.go).
 func TestReadDeadlineIsClearedAfterBody(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) {
 		o.ReadBodyTimeout = 100 * time.Millisecond
@@ -203,7 +183,6 @@ func TestReadDeadlineIsClearedAfterBody(t *testing.T) {
 	assert.NotEmptyf(t, data, "кадр ответа channelStats обязан уйти, а не потеряться с отменённым контекстом")
 }
 
-// countingBody считает чтения тела.
 type countingBody struct {
 	io.Reader
 	reads atomic.Int64
@@ -216,9 +195,6 @@ func (b *countingBody) Read(p []byte) (int, error) {
 
 func (b *countingBody) Close() error { return nil }
 
-// /rest/ без публичного канала соединения отвечает 4012, не читая тела
-// (ADR-0045, п. 2): ответ ясен из query, и читать ради отказа до max_payload
-// байт недоверенного клиента незачем.
 func TestRestRefusesWithoutPublicChannelBeforeReadingBody(t *testing.T) {
 	h := newFullHarness(t)
 	body := &countingBody{Reader: strings.NewReader(strings.Repeat("x", 4096))}
@@ -246,17 +222,11 @@ func bodyText(t *testing.T, resp *http.Response) string {
 	return string(data)
 }
 
-// Тело, которого обработчик не читает (отказ, ясный до тела, запрос мимо
-// маршрутов, отказ апгрейду до 101), net/http дочитывает сам до ответа, до
-// 256 КиБ. read_body_timeout ограничивает и это дочитывание: ответ уходит в
-// срок с тем же кодом, что без тела, и соединение закрывается (boundBody).
 func TestUnreadBodyDoesNotHoldResponse(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) { o.ReadBodyTimeout = 200 * time.Millisecond })
 	srv := httptest.NewServer(h.handler)
 	t.Cleanup(srv.Close)
 
-	// Апгрейд, отвергнутый обвязкой до 101, отвечает обычным статусом HTTP, и
-	// его тело net/http дочитывает так же.
 	upgrade := "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n" +
 		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
 	cases := []struct {
@@ -294,9 +264,6 @@ func TestUnreadBodyDoesNotHoldResponse(t *testing.T) {
 	}
 }
 
-// Срок тела, поставленный апгрейду с телом, в WebSocket-сессию не переходит
-// (boundBody): ping клиента идут втрое дольше read_body_timeout, и каждый
-// получает pong.
 func TestUpgradeWithDeclaredBodyOutlivesBodyDeadline(t *testing.T) {
 	const timeout = 100 * time.Millisecond
 	h := newWSHarness(t, func(o *tuning) { o.ReadBodyTimeout = timeout })

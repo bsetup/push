@@ -9,19 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestPostgresHAFailover — сквозная проверка отказоустойчивости SQL на стенде
-// primary/standby: выбор writer обеими формами многоадресной строки
-// подключения (standby первым, target_session_attrs=read-write), молчащий
-// первый адрес, а затем разрушающее переключение — фенсинг primary,
-// promotion standby и восстановление прежних SQL-пулов и живого процесса без
-// их пересоздания (NFR-39).
 func TestPostgresHAFailover(t *testing.T) {
 	st := requireStand(t)
 	primaryEP := endpointOf(st.primary)
 	standbyEP := endpointOf(st.standby)
 
-	// Стенд обязан быть репликой, а не двумя независимыми серверами: иначе
-	// выбор writer ничего не доказывал бы.
+	// Два независимых сервера вместо primary/standby не доказывают выбор writer.
 	require.Equalf(t, "false", queryScalar(t, st.primary.String(), "SELECT pg_is_in_recovery()"),
 		"экспортированный primary обязан быть вне recovery")
 	require.Equalf(t, "true", queryScalar(t, st.standby.String(), "SELECT pg_is_in_recovery()"),
@@ -64,8 +57,6 @@ func TestPostgresHAFailover(t *testing.T) {
 		},
 	}
 
-	// Standby идёт первым: соединение на него не годится для записи, и pgx
-	// обязан взять следующий адрес по target_session_attrs=read-write.
 	for _, form := range forms {
 		t.Run(form.name, func(t *testing.T) {
 			schema := spaceName()
@@ -75,9 +66,8 @@ func TestPostgresHAFailover(t *testing.T) {
 		})
 	}
 
-	// Молчащий первый адрес — не то же самое, что занятый порт: TCP-сессия
-	// устанавливается, и без connect_timeout=1 чёрный адрес израсходовал бы
-	// весь срок операции до второго. Это проверяется обеими формами DSN.
+	// Молчащий адрес принимает TCP, но без connect_timeout исчерпал бы
+	// весь срок операции до перехода к следующему адресу.
 	t.Run("молчащий первый адрес", func(t *testing.T) {
 		silent := startSilent(t)
 		for _, form := range forms {
@@ -94,7 +84,5 @@ func TestPostgresHAFailover(t *testing.T) {
 		}
 	})
 
-	// Разрушающая часть: фенсинг primary, promotion standby и восстановление
-	// прежних SQL-пулов и живого процесса без их пересоздания (NFR-39).
 	exerciseFailover(t, st)
 }

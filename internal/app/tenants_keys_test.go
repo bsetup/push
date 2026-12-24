@@ -11,15 +11,10 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Ключи арендаторов из таблицы валидатор не видит, и о ключе короче
-// config.MinKeyBytes (ADR-0060) предупреждает источник: в логгер вызывающего,
-// а не в slog.Default(), потому что serve и inspect собирают свои логгеры, и
-// запись мимо них пропала бы из журнала, который читает эксплуатант.
-// Повторная загрузка той же таблицы записи не добавляет.
 func TestLoadTenantsWarnsAboutShortTableKeyInCallersLogger(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "tenants.db")
 	db := openTenantsFile(t, dsn)
-	// Ключ строки таблицы тестового помощника — «ключ», восемь байт.
+	// insertTenantRow задаёт ключ длиной восемь байт.
 	insertTenantRow(t, db, "portal-a", "client-a")
 	insertTenantRow(t, db, "portal-b", "client-b")
 

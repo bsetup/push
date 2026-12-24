@@ -10,16 +10,13 @@ import (
 	"time"
 )
 
-// ledger — что принято процессом: метка события → индексы клиентов, которым
-// оно адресовано. Принятое (200) обязано дойти до каждого из них. Отказ 4xx
-// на хит портала — дефект в любой момент; недоступность (ошибка соединения,
-// 5xx от nginx) законна только в окне перезапуска или апгрейда, которое стенд
-// отмечает файлом (window).
+// Недоступность публикации допустима только в окне перезапуска или апгрейда,
+// отмеченном стендом файлом.
 type ledger struct {
 	mu        sync.Mutex
 	expect    map[string][]int
 	marks     map[string]bool
-	published map[string]bool // события, принятые хотя бы одним POST
+	published map[string]bool
 	posts     int
 	kinds     map[string]int
 	fatal     []string
@@ -31,7 +28,6 @@ func newLedger(w *window) *ledger {
 		kinds: map[string]int{}, window: w}
 }
 
-// mark записывает, принят ли POST с событием id; taken — что записано.
 func (l *ledger) mark(id string, ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -52,7 +48,6 @@ func (l *ledger) accept(id string, clients []int) {
 	l.published[id] = true
 }
 
-// post учитывает исход одного POST издателя.
 func (l *ledger) post(kind string, r outcome) {
 	inWindow := l.window.active()
 	l.mu.Lock()
@@ -75,11 +70,8 @@ func (l *ledger) post(kind string, r outcome) {
 	}
 }
 
-// window — окно перезапуска или апгрейда: файл, который стенд заводит перед
-// systemctl stop и dpkg -i и убирает через fail_timeout nginx после /readyz
-// нового процесса. Upstream, отказавший при остановке, воркер nginx не трогает
-// fail_timeout (у роли bitrix-env это умолчание, 10 с) и отвечает 502. Окно
-// держится ещё три секунды после файла: ответ мог уйти в последний миг.
+// Nginx не обращается к отказавшему upstream до истечения fail_timeout.
+// Окно продлевается на три секунды: ответ мог уйти в последний момент.
 type window struct {
 	path string
 	mu   sync.Mutex
@@ -136,9 +128,8 @@ func (w *window) active() bool {
 	return !w.seen.IsZero() && time.Since(w.seen) < 3*time.Second
 }
 
-// settle ждёт, пока каждое принятое дойдёт до всех своих получателей, но не
-// дольше d. Доставку задерживают переподключение после SERVER_RESTART (15 с) и
-// долгий опрос (transport.defaultPollTimeout).
+// Доставку задерживают переподключение после SERVER_RESTART (15 с)
+// и долгий опрос (transport.defaultPollTimeout).
 func settle(clients []*client, l *ledger, d time.Duration) {
 	until := time.Now().Add(d)
 	for time.Now().Before(until) {

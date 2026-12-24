@@ -6,14 +6,7 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// openBackends открывает драйверы трёх портов и реестр арендаторов. Это долгие
-// шаги старта: миграция схемы хранилища и базы арендаторов идёт здесь и может
-// длиться дольше срока старта юнита, поэтому процесс продлевает срок старта
-// systemd (notifier.extendWhile, ADR-0071). Зависание вне этих шагов systemd
-// ловит по TimeoutStartSec.
-//
-// Всё открытое ложится на полку shelf: при отказе старта закрывается сразу, в
-// остановке — в её сроке (ADR-0042).
+// Миграции могут превысить TimeoutStartSec; extendWhile продлевает срок старта.
 func openBackends(
 	ctx context.Context,
 	cfg config.Config,

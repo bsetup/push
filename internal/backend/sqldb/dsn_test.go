@@ -10,12 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Отказ разбора строки подключения PostgreSQL называет причину и не цитирует
-// пароль (NFR-22). У строки, которая не разобралась, отказ постоянный, но свой
-// у каждой формы: у URL подсказка про экранирование, у ключ=значение про
-// кавычки. Если строка разобралась, а параметр (sslmode, connect_timeout)
-// отвергнут, отказ несёт причину pgx без строки: подсказка про экранирование
-// пароля там сбивала бы (см. postgresRefusal).
 func TestPostgresDSNRefusalNamesItsCause(t *testing.T) {
 	cases := map[string]struct {
 		dsn  string
@@ -55,9 +49,6 @@ func TestPostgresDSNRefusalNamesItsCause(t *testing.T) {
 	}
 }
 
-// Схема адреса не зависит от регистра (RFC 3986 §3.1): Dialect читает
-// Postgres:// как адрес PostgreSQL, а не как путь к файлу SQLite. Ведущий
-// пробел в ключе таблицы тоже проверяется: адрес из файла бывает с ним.
 func TestDialectIgnoresSchemeCase(t *testing.T) {
 	cases := map[string]string{
 		"Postgres://u:pw@h/db":           DriverPostgres,
@@ -79,10 +70,6 @@ func TestDialectIgnoresSchemeCase(t *testing.T) {
 	}
 }
 
-// Адрес со схемой в другом регистре доходит до разборщика драйвера как URL:
-// pgx узнаёт URL только по строчной схеме, а go-sql-driver знает только свою
-// нотацию, поэтому sqldb приводит адрес к виду, который разбирает библиотека
-// (см. mysqlDSN, postgresDSN).
 func TestUppercaseSchemeReachesDriverAsURL(t *testing.T) {
 	_, err := Open(t.Context(), DriverPostgres, "Postgres://u:s3cret@h/db?sslmode=requir", Pool{})
 	require.Errorf(t, err, "sslmode=requir обязан отвергаться")
@@ -101,9 +88,6 @@ func TestUppercaseSchemeReachesDriverAsURL(t *testing.T) {
 	assert.NotContainsf(t, err.Error(), "s3cret", "отказ не цитирует пароль: %v", err)
 }
 
-// Драйвер Presence на адресе Postgres:// не создаёт файлов: адрес не
-// открывается как путь к файлу SQLite, иначе в рабочем каталоге появились бы
-// каталоги «Postgres:/push:<пароль>@…».
 func TestPresenceOnUppercaseSchemeCreatesNoFiles(t *testing.T) {
 	t.Chdir(t.TempDir())
 
@@ -125,8 +109,6 @@ func TestPresenceOnUppercaseSchemeCreatesNoFiles(t *testing.T) {
 	assert.Emptyf(t, names, "адрес PostgreSQL открыт как путь к файлу SQLite (err = %v)", err)
 }
 
-// Форма ключ=значение — адрес PostgreSQL, а не имя файла: драйвер Presence не
-// создаёт в рабочем каталоге каталогов «host=…» и файла с паролем в имени.
 func TestPresenceOnPostgresKeyValueCreatesNoFiles(t *testing.T) {
 	t.Chdir(t.TempDir())
 
@@ -148,10 +130,6 @@ func TestPresenceOnPostgresKeyValueCreatesNoFiles(t *testing.T) {
 	assert.Emptyf(t, names, "адрес PostgreSQL в форме ключ=значение открыт как путь к файлу SQLite (err = %v)", err)
 }
 
-// В значении ключа формы ключ=значение бывает «://» и «@/»: sslrootcert —
-// file:///ca.pem, пароль — a@/b. Строка не URL, и ранний выход postgresDSN не
-// должен считать её URL-адресом: pgx разбирает её сам и отказывает по
-// параметру TLS, а не по границе пароля.
 func TestPostgresKeyValueWithURLValueReachesDriver(t *testing.T) {
 	_, err := Open(t.Context(), DriverPostgres,
 		"host=h user=u password='a@/s3cret' dbname=d sslrootcert=file:///ca.pem sslmode=requir", Pool{})

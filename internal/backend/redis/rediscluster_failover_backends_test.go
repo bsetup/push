@@ -22,15 +22,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Переключение мастера Redis Cluster (CLUSTER FAILOVER на реплике) драйвер
-// переживает без перезапуска (ADR-0082). Переключаются мастер слота
-// арендатора и мастер слота потока шины {bus}. Хранилище фиксирует партии на
-// новом мастере, и mid растут дальше выданных: счётчик реплицирован;
-// история до переключения читается. Шина доставляет конверт, опубликованный
-// после переключения, без повтора; если чтение порвалось — за разрывом
-// Resumed или Resync, а не тишина (ADR-0080). Присутствие ставит метки.
-// Перед переключением реплика подтверждает записанное (WAIT): потеря хвоста
-// при асинхронной репликации — остаточный случай ADR-0081.
 func TestRedisClusterFailoverKeepsDriversWorking(t *testing.T) {
 	stand := newClusterStand(t)
 	stand.requireReplicas(t)
@@ -106,13 +97,7 @@ func TestRedisClusterFailoverKeepsDriversWorking(t *testing.T) {
 	assert.Equalf(t, []bool{true}, online, "метка канала видна на новом мастере")
 }
 
-// Клиент Redis Cluster держит соединения и с репликами (ADR-0082): реплика с
-// allkeys-lru хранилищу не отказ — отвергается только соединение с ней, с
-// записью warn, — а после её повышения хранилище отвергает нового мастера до
-// перезапуска, как за Sentinel (ADR-0081). Политика ставится реплике до
-// сборки хранилища: любое соединение клиента кластера с ней — открытое при
-// чтении раскладки слотов или для Ping через ForEachShard — встречает
-// allkeys-*, и соединения, проверенного с прежней политикой, у клиента нет.
+// Политика задаётся до сборки клиента, чтобы не осталось проверенных соединений.
 func TestRedisClusterFailoverToEvictingReplicaIsCheckedAgain(t *testing.T) {
 	stand := newClusterStand(t)
 	stand.requireReplicas(t)
@@ -151,10 +136,7 @@ func TestRedisClusterFailoverToEvictingReplicaIsCheckedAgain(t *testing.T) {
 	require.NotErrorIsf(t, err, push.ErrUncertain, "скрипт партии не уходил: исход определён: %v", err)
 }
 
-// requireReplicas пропускает тест на кластере без реплик — переключать не на
-// что (одноузловой кластер job backends), — а на кластере с репликами ждёт,
-// пока у каждого мастера будет реплика на связи: после сборки кластера и
-// после переключения она появляется в раскладке не сразу.
+// Реплика появляется в раскладке не сразу после сборки и переключения.
 func (s *clusterStand) requireReplicas(t *testing.T) {
 	t.Helper()
 	shards, err := s.data.ClusterShards(t.Context()).Result()
@@ -180,7 +162,6 @@ func (s *clusterStand) requireReplicas(t *testing.T) {
 	}, failoverRecovery, 100*time.Millisecond, "у каждого мастера кластера обязана быть реплика на связи")
 }
 
-// onlineReplica — адрес реплики шарда на связи или пустая строка.
 func onlineReplica(shard goredis.ClusterShard) string {
 	for _, n := range shard.Nodes {
 		if n.Role == "replica" && n.Health == "online" {
@@ -190,7 +171,6 @@ func onlineReplica(shard goredis.ClusterShard) string {
 	return ""
 }
 
-// shardMaster — адрес мастера шарда или пустая строка.
 func shardMaster(shard goredis.ClusterShard) string {
 	for _, n := range shard.Nodes {
 		if n.Role == "master" {
@@ -200,7 +180,6 @@ func shardMaster(shard goredis.ClusterShard) string {
 	return ""
 }
 
-// node — клиент узла кластера по его адресу, с учётными данными кластера.
 func (s *clusterStand) node(t *testing.T, addr string) *goredis.Client {
 	t.Helper()
 	c := goredis.NewClient(&goredis.Options{Addr: addr, Username: s.opt.Username, Password: s.opt.Password})
@@ -208,10 +187,7 @@ func (s *clusterStand) node(t *testing.T, addr string) *goredis.Client {
 	return c
 }
 
-// masterOf — адрес мастера слота ключа: узел, который CLUSTER SHARDS называет
-// мастером шарда слота и который сам отвечает ROLE master. Узлы узнают о
-// переключении сплетнями кластера не одновременно, и чужой взгляд бывает
-// устаревшим.
+// Взгляды узлов на мастера могут отставать после переключения.
 func (s *clusterStand) masterOf(t *testing.T, key string) string {
 	t.Helper()
 	slot := int64(keySlot(key))
@@ -234,8 +210,7 @@ func (s *clusterStand) masterOf(t *testing.T, key string) string {
 	return master
 }
 
-// replicaOf — адрес реплики мастера master на связи, как её называет сам
-// мастер: он узнаёт реплику первым, когда та подключается к нему.
+// Мастер узнаёт реплику первым при её подключении.
 func (s *clusterStand) replicaOf(t *testing.T, master string) string {
 	t.Helper()
 	node := s.node(t, master)
@@ -256,8 +231,6 @@ func (s *clusterStand) replicaOf(t *testing.T, master string) string {
 	return replica
 }
 
-// role — роль узла по его же ответу ROLE: master или slave; пусто — узел не
-// ответил.
 func (s *clusterStand) role(t *testing.T, addr string) string {
 	c := goredis.NewClient(&goredis.Options{Addr: addr, Username: s.opt.Username, Password: s.opt.Password})
 	defer func() { _ = c.Close() }()
@@ -269,8 +242,6 @@ func (s *clusterStand) role(t *testing.T, addr string) string {
 	return name
 }
 
-// distinctMasters — ключи из keys, чьи слоты на разных мастерах: по одному на
-// мастер, чтобы не переключать один мастер дважды.
 func (s *clusterStand) distinctMasters(t *testing.T, keys ...string) []string {
 	t.Helper()
 	var out []string
@@ -284,18 +255,12 @@ func (s *clusterStand) distinctMasters(t *testing.T, keys ...string) []string {
 	return out
 }
 
-// failover переключает мастер слота ключа командой CLUSTER FAILOVER на его
-// реплике, дождавшись, пока реплика подтвердит записанное (WAIT), и ждёт,
-// пока реплика станет мастером, а прежний мастер — репликой. Отвечает
-// адресами прежнего и нового мастера.
 func (s *clusterStand) failover(t *testing.T, key string) (from, to string) {
 	t.Helper()
 	from = s.masterOf(t, key)
 	to = s.replicaOf(t, from)
 	master, replica := s.node(t, from), s.node(t, to)
-	// WAIT ждёт записи своего соединения: запись в слот ключа и WAIT идут
-	// одним соединением, и подтверждение поздней записи подтверждает все
-	// ранние — репликация идёт одним упорядоченным потоком.
+	// WAIT подтверждает записи своего соединения в порядке репликации.
 	require.Eventuallyf(t, func() bool {
 		conn := master.Conn()
 		defer func() { _ = conn.Close() }()
@@ -305,9 +270,7 @@ func (s *clusterStand) failover(t *testing.T, key string) (from, to string) {
 		acked, err := conn.Do(t.Context(), "WAIT", 1, 1000).Int()
 		return err == nil && acked == 1
 	}, failoverRecovery, 100*time.Millisecond, "реплика %s обязана подтвердить записанное", to)
-	// Ручное переключение Redis отменяет, если не уложилось в свой срок
-	// (5 с): реплика, только что пониженная из мастеров, ещё догоняет нового
-	// мастера. Тогда команда повторяется.
+	// Redis отменяет переключение по сроку, пока реплика догоняет мастер.
 	var sent time.Time
 	require.Eventuallyf(t, func() bool {
 		if s.role(t, to) == "master" {

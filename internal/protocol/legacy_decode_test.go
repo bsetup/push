@@ -26,8 +26,6 @@ func TestDecodeLegacyParsesStandCapture(t *testing.T) {
 	assert.Equalf(t, labBody, frames[0].Text, "поле text обязано вернуться ровно тем, чем было подставлено")
 }
 
-// FR-26: поле id — числовое значение последних 16 цифр mid. У нас это счётчик
-// арендатора, но формула разбора та же, что у оригинала.
 func TestLegacyIDIsNumericValueOfLastSixteenDigits(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -58,10 +56,6 @@ func TestLegacyIDIsNumericValueOfLastSixteenDigits(t *testing.T) {
 	}
 }
 
-// Обратное преобразование обязано быть тождественным на всём, что кодек может
-// произвести, включая тело, не являющееся JSON. Тело с маркером или переводом
-// строки разбирается тоже — в том виде, в каком стоит в кадре: с заменами
-// ADR-0062, а не исходным.
 func TestDecodeLegacyRoundTrip(t *testing.T) {
 	id, err := ParseMessageID(labMID)
 	require.NoError(t, err)
@@ -91,8 +85,6 @@ func TestDecodeLegacyRoundTrip(t *testing.T) {
 	}
 }
 
-// Пустой поток — ноль кадров, а не ошибка: это нормальный ответ на запрос без
-// сообщений.
 func TestDecodeLegacyOfEmptyStreamIsEmpty(t *testing.T) {
 	frames, err := DecodeLegacy("")
 
@@ -100,8 +92,6 @@ func TestDecodeLegacyOfEmptyStreamIsEmpty(t *testing.T) {
 	assert.Emptyf(t, frames, "в пустом теле нет кадров")
 }
 
-// Разбор строг к обрамлению: мусор между кадрами или оборванный кадр означают
-// повреждённый поток, и молчаливо отбрасывать его нельзя (NFR-13).
 func TestDecodeLegacyRejectsMalformedStream(t *testing.T) {
 	tests := []struct {
 		name   string

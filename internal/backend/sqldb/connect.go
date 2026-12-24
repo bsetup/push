@@ -14,14 +14,6 @@ import (
 	"bsetup-push/internal/backend/sqlite"
 )
 
-// Pool — границы работы драйвера с СУБД: срок одной операции порта и предел
-// пула соединений процесса (store.op_timeout, store.max_open_conns и те же
-// ключи у presence). Без них одна зависшая строка счётчика держала бы каждую
-// публикацию без срока, а пул открывал бы по соединению на публикацию — до
-// «Too many connections» у портала на той же СУБД.
-//
-// ReadOnly — подключение только на чтение (inspect, ADR-0041): файл SQLite
-// открывается без создания, схема не мигрирует, а лишь сверяется по версии.
 type Pool struct {
 	OpTimeout    time.Duration
 	MaxOpenConns int
@@ -29,32 +21,18 @@ type Pool struct {
 }
 
 const (
-	// defaultOpTimeout и defaultMaxOpenConns — умолчания ключей op_timeout и
-	// max_open_conns секций порта (config.defaultDriver). Ноль и отрицательное
-	// значение означают «не задано»: нулевой срок отказывал бы каждой операции,
-	// а нулевой предел database/sql понимает как «без предела».
 	defaultOpTimeout    = 5 * time.Second
 	defaultMaxOpenConns = 32
 
-	// ioTimeout — умолчание срока одного чтения или записи сокета MySQL:
-	// страховка от соединения, брошенного сервером без FIN, там, где срока
-	// контекста нет или он длинный. Срок длиннее defaultOpTimeout: порция
-	// сборщика мусора (gcBatchTimeout) и шаг миграции могут идти дольше срока
-	// операции, и такой же срок сокета обрывал бы их на медленном диске.
+	// ioTimeout длиннее срока операции: сборка мусора и миграции могут
+	// работать дольше, но зависший сокет должен получить предел.
 	ioTimeout = 30 * time.Second
 
-	// Простаивающие соединения не держатся вечно: СУБД рвёт их по своему
-	// таймауту, и пул из мёртвых соединений давал бы отказ на первой же
-	// операции после затишья.
 	maxIdleConns    = 10
 	connMaxIdleTime = 5 * time.Minute
 
-	// connMaxLifetime — срок жизни соединения, простаивает оно или нет.
-	// Соединение под нагрузкой не простаивает никогда, и после переключения
-	// СУБД по DNS — старый сервер жив, но только на чтение — процесс держался
-	// бы за старый сервер до перезапуска, отказывая каждой записи. Срок тот
-	// же, что у простоя: пул из defaultMaxOpenConns соединений пересоздаёт
-	// около шести в минуту, это доли процента его работы.
+	// connMaxLifetime позволяет перейти на новый сервер после смены DNS даже
+	// при непрерывной нагрузке на пул.
 	connMaxLifetime = 5 * time.Minute
 )
 
@@ -68,15 +46,10 @@ func (p Pool) withDefaults() Pool {
 	return p
 }
 
-// lockWait — срок ожидания блокировки строки на стороне сервера: на пятую
-// часть короче срока операции. Отменённая клиентом операция закрывает своё
-// соединение, а MySQL продолжает ждать блокировку до innodb_lock_wait_timeout
-// (50 с) — и следующая публикация открывает соединение поверх висящего
-// серверного потока. Сервер, сдающийся раньше клиента, возвращает обычную
-// ошибку, и соединение остаётся в пуле.
+// lockWait меньше срока операции: сервер завершает ожидание блокировки
+// раньше клиента, сохраняя соединение в пуле.
 func (p Pool) lockWait() time.Duration { return p.OpTimeout - p.OpTimeout/5 }
 
-// connect собирает пул соединений диалекта без проверки связи (см. openPool).
 func connect(ctx context.Context, d *dialect, dsn string, p Pool) (*sql.DB, error) {
 	var (
 		db  *sql.DB
@@ -94,9 +67,6 @@ func connect(ctx context.Context, d *dialect, dsn string, p Pool) (*sql.DB, erro
 		}
 		fallthrough
 	default:
-		// Параметры, без которых SQLite ведёт себя неверно под нагрузкой (WAL,
-		// busy_timeout, immediate-транзакции), подставляет драйвер sqlite —
-		// второго описания у них быть не должно.
 		db, err = sqlite.Open(ctx, dsn, sqlite.Pool{OpTimeout: p.OpTimeout, MaxOpenConns: p.MaxOpenConns})
 	}
 	if err != nil {
@@ -109,10 +79,6 @@ func connect(ctx context.Context, d *dialect, dsn string, p Pool) (*sql.DB, erro
 	return db, nil
 }
 
-// mysqlPool открывает пул go-sql-driver/mysql и подставляет сроки, которых нет
-// в строке подключения: подключению — срок операции, чтению и записи сокета —
-// наибольший из ioTimeout и срока операции, ожиданию блокировки строки на
-// сервере — lockWait. Заданное оператором не переопределяется.
 func mysqlPool(dsn string, p Pool) (*sql.DB, error) {
 	target, err := mysqlDSN(dsn)
 	if err != nil {
@@ -135,7 +101,7 @@ func mysqlPool(dsn string, p Pool) (*sql.DB, error) {
 		cfg.Params = map[string]string{}
 	}
 	if _, set := cfg.Params["innodb_lock_wait_timeout"]; !set {
-		// У MySQL срок ожидания блокировки — целые секунды, не меньше одной.
+		// MySQL принимает innodb_lock_wait_timeout в целых секундах от единицы.
 		cfg.Params["innodb_lock_wait_timeout"] = strconv.Itoa(max(1, int(p.lockWait()/time.Second)))
 	}
 	connector, err := gomysql.NewConnector(cfg)
@@ -145,21 +111,9 @@ func mysqlPool(dsn string, p Pool) (*sql.DB, error) {
 	return sql.OpenDB(connector), nil
 }
 
-// postgresPool открывает пул pgx и подставляет параметры, которых нет в строке
-// подключения: подключению — срок операции, ожиданию блокировки на сервере —
-// lockWait. Отменённую по сроку операцию pgx обрывает сроком сокета и
-// закрывает соединение, послав серверу запрос отмены (pgconn, asyncClose):
-// серверный процесс бросает операцию вместе с клиентом. Ожидание, которое
-// сервер обрывает раньше клиента, оставляет соединение в пуле.
-//
-// Уровень изоляции сессии — READ COMMITTED, какой бы ни стоял по умолчанию у
-// сервера, базы или роли: партия держит порядок mid строкой счётчика под
-// блокировкой (ADR-0040), а при REPEATABLE READ и SERIALIZABLE PostgreSQL
-// отвечает отказом 40001 на UPDATE строки, изменённой соседней транзакцией
-// после снимка, и на вставку строки, заведённой соседом после снимка. Повтор
-// при конфликте ограничен (ADR-0084). Уровень и срок, заданные оператором
-// параметром строки подключения или строкой options (в адресе либо PGOPTIONS),
-// не переопределяются (pgParamSet).
+// postgresPool по умолчанию использует READ COMMITTED: более строгая
+// изоляция вызывает конфликты счётчика при конкурентных партиях
+// (ADR-0040, ADR-0084). Настройка оператора не переопределяется.
 func postgresPool(dsn string, p Pool) (*sql.DB, error) {
 	target, err := postgresDSN(dsn)
 	if err != nil {
@@ -167,9 +121,6 @@ func postgresPool(dsn string, p Pool) (*sql.DB, error) {
 	}
 	cfg, err := pgx.ParseConfig(target)
 	if err != nil {
-		// Отказ разбора pgx цитирует фрагменты строки, в том числе хвост
-		// пароля с «?»: в текст не попадает ни строка, ни её часть (NFR-22,
-		// postgresRefusal).
 		return nil, postgresRefusal(err)
 	}
 	if cfg.ConnectTimeout == 0 {

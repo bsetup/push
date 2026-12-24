@@ -15,14 +15,8 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// conffileSource — исходник /etc/bsetup-pushd/config.toml пакета.
 const conffileSource = "config/config.toml"
 
-// conffileKeys — закрытый список ключей conffile пакета и причина каждого.
-// Conffile не правят (ADR-0073): всё, что в нём названо, администратор меняет
-// фрагментом conf.d, а всё, что не названо, приходит умолчанием режима с
-// бинарём — правка умолчаний в новой версии доходит до установок, а не
-// застывает в файле. Новый ключ — новое решение, а не дописанная строка.
 var conffileKeys = map[string]string{
 	"include": "фрагменты conf.d — место правок администратора (ADR-0068)",
 	"listener.address": "пара на loopback под nginx этой машины; порты — upstream'ы nginx " +
@@ -33,7 +27,6 @@ var conffileKeys = map[string]string{
 	"store.dsn":                "база — в StateDirectory юнита; умолчание режима — пустой путь",
 }
 
-// Conffile называет только ключи закрытого списка — и все из них.
 func TestConffileNamesOnlyKeysWithAReason(t *testing.T) {
 	var doc map[string]any
 	md, err := toml.Decode(readSource(t, conffileSource), &doc)
@@ -42,7 +35,7 @@ func TestConffileNamesOnlyKeysWithAReason(t *testing.T) {
 	var keys []string
 	for _, k := range md.Keys() {
 		if kind := md.Type(k...); kind == "Hash" || kind == "ArrayHash" {
-			continue // таблица, а не ключ
+			continue
 		}
 		if name := k.String(); !slices.Contains(keys, name) {
 			keys = append(keys, name)
@@ -54,10 +47,6 @@ func TestConffileNamesOnlyKeysWithAReason(t *testing.T) {
 		"conffile называет только ключи закрытого списка, у каждого — причина")
 }
 
-// Типовая установка (NFR-34): conffile вместе с файлом портала, который создаёт
-// postinst, даёт режим standalone с парой слушателей на loopback под nginx,
-// фрагментами conf.d и порталами tenants.d. Остальное совпадает с пресетом
-// standalone, потому что пакет ставит тот же процесс.
 func TestConffileIsStandaloneWithLoopbackPairAndIncludes(t *testing.T) {
 	fsys := layout(readSource(t, conffileSource), map[string]string{"tenants.d/default.toml": defaultTenantFile(testKey)})
 
@@ -89,15 +78,7 @@ func TestConffileIsStandaloneWithLoopbackPairAndIncludes(t *testing.T) {
 		"кроме слушателей и доверенного nginx conffile даёт ту же конфигурацию, что пресет standalone")
 }
 
-// Conffile не меняется между версиями без решения. Его не правят (правки
-// живут в conf.d и tenants.d), поэтому нетронутый conffile dpkg на апгрейде
-// заменяет молча. Но правивший всё же найдётся: изменённый в пакете conffile,
-// который администратор тоже правил, даёт вопрос dpkg на апгрейде, а без tty
-// отказ установки (site/content/docs/deployment/upgrade.md). Поэтому правка
-// любого из файлов требует решения, а её последствие для апгрейда описывают
-// заметки к выпуску.
-// Суммы: config.toml в редакции ADR-0074 (--collect в команде проверки),
-// logrotate — ADR-0070; термины в обоих — по docs/development/style.md §4.
+// Суммы: config.toml — ADR-0074, logrotate — ADR-0070.
 func TestConffilesStayTheSameBetweenVersions(t *testing.T) {
 	frozen := map[string]string{
 		conffileSource:           "69415d2772a09b833d3aaea69120c689e91ec55ab3c3ec5ae11da5f59aae9977",
@@ -112,8 +93,6 @@ func TestConffilesStayTheSameBetweenVersions(t *testing.T) {
 	}
 }
 
-// Пакет ставит этот conffile и открывает его только группе сервиса, как и
-// каталоги conf.d и tenants.d рядом (site/content/docs/deployment/debian.md).
 func TestPackageInstallsTheMinimalConffile(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 

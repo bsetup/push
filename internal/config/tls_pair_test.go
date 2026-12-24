@@ -11,10 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fifo — именованный канал на месте файла пары: открытие его на чтение ждёт
-// писателя без срока. Уборка открывает канал на запись и будит читателя, если
-// проверка всё же его открыла: иначе горутина проверки осталась бы висеть до
-// конца прогона.
+// Уборка будит читателя FIFO, если проверка открыла его на чтение.
 func fifo(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "fullchain.pem")
@@ -27,8 +24,6 @@ func fifo(t *testing.T) string {
 	return path
 }
 
-// within исполняет check и ждёт его итога не дольше пяти секунд: зависшая
-// проверка — провал теста, а не зависший прогон.
 func within(t *testing.T, what string, check func() error) error {
 	t.Helper()
 	done := make(chan error, 1)
@@ -42,9 +37,6 @@ func within(t *testing.T, what string, check func() error) error {
 	}
 }
 
-// Файл пары, который не обычный файл, отвергается проверкой без чтения: FIFO
-// на месте сертификата или ключа повесил бы подкоманды config и reload и
-// ExecStartPre, а каталог отказывал бы невнятно.
 func TestPairFromNonRegularFileIsRefusedWithoutWaiting(t *testing.T) {
 	cert, key := tlsPair(t)
 	pipe := fifo(t)
@@ -67,10 +59,6 @@ func TestPairFromNonRegularFileIsRefusedWithoutWaiting(t *testing.T) {
 	}
 }
 
-// Перечитывание пару не загружает (ReloadEnv), но предупреждение о хосте
-// облачного арендатора, не покрытом сертификатом (NFR-35), читает её файл и
-// тоже не ждёт FIFO: перечитывание работающего процесса не виснет, а
-// непрочитанная пара предупреждения не даёт.
 func TestCertificateWarningSkipsNonRegularPairWithoutWaiting(t *testing.T) {
 	_, key := tlsPair(t)
 	src := cloudMain + "[[tenant]]\nid = \"b\"\nkey = \"" + key32 + "-b\"\nclient_id = \"" + cloudClientB + "\"\n" +

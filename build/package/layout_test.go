@@ -18,20 +18,13 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// etcDir — каталог конфигурации пакета и образа в файловой системе теста:
-// основной файл, conf.d и tenants.d рядом с ним, как на машине. Путь без «/» в
-// начале, как у fs.FS.
 const etcDir = "etc/bsetup-pushd"
 
-// mainConfig — основной файл раскладки, путь для config.LoadFS.
 const mainConfig = etcDir + "/config.toml"
 
-// testKey — ключ подписи портала в тестах раскладки: не короче
-// config.MinKeyBytes, и предупреждения о коротком ключе (ADR-0060) не мешают
-// проверять остальные.
+// Ключ достаточно длинный, чтобы не создавать предупреждение ADR-0060.
 const testKey = "ключ-подписи-портала-для-тестов-раскладки"
 
-// readSource — поставляемый файл по пути от build/package.
 func readSource(t *testing.T, name string) string {
 	t.Helper()
 	body, err := os.ReadFile(filepath.FromSlash(name))
@@ -39,7 +32,6 @@ func readSource(t *testing.T, name string) string {
 	return string(body)
 }
 
-// readSample — образец configs/ по пути от корня configs.
 func readSample(t *testing.T, name string) string {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join("..", "..", "configs", filepath.FromSlash(name)))
@@ -47,9 +39,6 @@ func readSample(t *testing.T, name string) string {
 	return string(body)
 }
 
-// layout — /etc/bsetup-pushd с основным файлом main и файлами files (путь от
-// etcDir → содержимое). conf.d и tenants.d есть всегда, как после postinst
-// и в образе: пустой каталог — норма, а не предупреждение.
 func layout(main string, files map[string]string) fstest.MapFS {
 	fsys := fstest.MapFS{
 		mainConfig:            {Data: []byte(main), Mode: 0o640},
@@ -62,9 +51,6 @@ func layout(main string, files map[string]string) fstest.MapFS {
 	return fsys
 }
 
-// load собирает раскладку так, как её соберёт сервер, с окружением env:
-// перечень переменных — тот же, по нему приходят предупреждения о
-// неизвестных BSPUSH_*.
 func load(fsys fs.FS, env map[string]string) (config.Config, []string, error) {
 	getenv := func(name string) (string, bool) {
 		v, ok := env[name]
@@ -77,18 +63,11 @@ func load(fsys fs.FS, env map[string]string) (config.Config, []string, error) {
 	return config.LoadFS(fsys, mainConfig, getenv, environ)
 }
 
-// defaultTenantFile — tenants.d/default.toml, как его пишет postinst, но с
-// ключом key вместо случайного.
 func defaultTenantFile(key string) string {
 	return "[[tenant]]\nid = \"default\"\nkey = \"" + key + "\"\n"
 }
 
-// settings — то, что конфигурация задаёт процессу, без сведений о файлах:
-// какие файлы прочитаны и откуда пришёл арендатор, знает только загрузка, а
-// здесь сравнивается поведение — конфигурация, собранная из раскладки, и
-// разобранная из одного файла. Поля названы, как в config.Config: каждое
-// экспортированное поле Config либо сравнивается здесь, либо названо в
-// notCompared с причиной (TestSettingsCoverEveryConfigField).
+// Новые поля config.Config сравниваются здесь или перечисляются в notCompared.
 type settings struct {
 	Server        config.Server
 	Listeners     []config.Listener
@@ -104,7 +83,6 @@ type settings struct {
 	Observability config.Observability
 }
 
-// notCompared — поля config.Config, которых в settings нет, с причиной.
 var notCompared = map[string]string{
 	"Include": "шаблоны фрагментов — устройство раскладки: у конфигурации из одного файла их нет",
 }
@@ -115,8 +93,6 @@ func settingsOf(c config.Config) settings {
 		Store: c.Store, Bus: c.Bus, Presence: c.Presence,
 		Limits: c.Limits, Log: c.Log, Observability: c.Observability,
 	}
-	// Шаблоны файлов арендаторов — устройство раскладки, как Include;
-	// арендаторы из них сравниваются в TenantList.
 	s.Tenants.Include = nil
 	// «Нет доверенных сетей» — и пустой список, и отсутствие ключа.
 	if len(s.Security.TrustedProxies) == 0 {
@@ -128,9 +104,7 @@ func settingsOf(c config.Config) settings {
 	return s
 }
 
-// exported — копия v только с экспортированными полями: неэкспортированные
-// (файл, объявивший арендатора, ключи лимитов, заданные им самим) говорят о
-// загрузке, а не о поведении, и у арендатора из одного файла другие.
+// Неэкспортированные поля описывают загрузку, а не поведение арендатора.
 func exported[T any](v T) T {
 	var out T
 	src, dst := reflect.ValueOf(v), reflect.ValueOf(&out).Elem()
@@ -142,9 +116,6 @@ func exported[T any](v T) T {
 	return out
 }
 
-// Сравнение раскладки с пресетом не теряет настроек молча: новое
-// экспортированное поле config.Config, которого нет ни в settings, ни в
-// notCompared, — провал, пока кто-то не решит, сравнивать ли его.
 func TestSettingsCoverEveryConfigField(t *testing.T) {
 	compared := map[string]bool{}
 	for f := range reflect.TypeFor[settings]().Fields() {
@@ -168,7 +139,6 @@ func TestSettingsCoverEveryConfigField(t *testing.T) {
 	}
 }
 
-// tenantOrigins — id арендатора → файл, который его объявил.
 func tenantOrigins(c config.Config) map[string]string {
 	origins := map[string]string{}
 	for _, t := range c.TenantList {
@@ -177,5 +147,4 @@ func tenantOrigins(c config.Config) map[string]string {
 	return origins
 }
 
-// joined — предупреждения одной строкой для сообщений об отказе.
 func joined(warnings []string) string { return strings.Join(warnings, "\n") }

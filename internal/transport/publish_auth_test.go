@@ -16,14 +16,8 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Защита публикации обычного режима (FR-59, FR-60, ADR-0075): логин Basic
-// доверенного маршрута pub называет арендатора, пароль, равный секрету
-// basic-арендатора, доказывает право публиковать. Проверку выбирает способ
-// найденного арендатора; отказ — 4026, ничего не публикуется и не отдаётся.
-
 const (
-	// Секреты публикации: знаки, которые rawurlencode портала оставляет как
-	// есть, и не короче minPublishSecretBytes из config (ADR-0075, п. 4).
+	// Символы секретов не меняются при rawurlencode портала.
 	secretA   = "publish-secret-of-portal-a.0123456789"
 	secretB   = "publish-secret-of-portal-b.0123456789"
 	secretOff = "publish-secret-of-portal-off.01234567"
@@ -33,9 +27,6 @@ const (
 	bodyClientIDRequired = "4025: Client Id is required."
 )
 
-// basicTenants — арендаторы защиты публикации: portal-a и portal-b — basic со
-// своими секретами, portal-n — network, portal-off — basic и отключён. Все
-// различимы по clientId, включённые — и по Host.
 func basicTenants(t testing.TB) func(*tuning) {
 	t.Helper()
 	return func(o *tuning) {
@@ -60,13 +51,10 @@ func basicTenants(t testing.TB) func(*tuning) {
 	}
 }
 
-// basicAuth — заголовок Authorization, который HttpClient портала собирает из
-// userinfo адреса path_to_publish: base64 от «логин:пароль» (ADR-0075).
 func basicAuth(user, password string) string {
 	return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+password))
 }
 
-// authRefusal — отказ защиты публикации глазами метрики.
 type authRefusal struct {
 	tenant string
 	reason string
@@ -78,16 +66,13 @@ func (m *metricsSpy) PublishAuthRefused(tenant, reason string) {
 	m.auth = append(m.auth, authRefusal{tenant, reason})
 }
 
-// publishAuthRefusals — отказы 4026 по арендатору и причине, в порядке событий.
 func (m *metricsSpy) publishAuthRefusals() []authRefusal {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]authRefusal(nil), m.auth...)
 }
 
-// publication — одна из трёх форм запроса маршрута pub (FR-59): текст и
-// protobuf публикуют в приватный канал с записью в историю, GET спрашивает
-// присутствие. query — признаки арендатора, без «&» в начале.
+// query передаётся без начального «&».
 type publication struct {
 	name  string
 	build func(t *testing.T, query string) *http.Request
@@ -110,8 +95,6 @@ func publicationForms() []publication {
 	}
 }
 
-// stored — есть ли у арендатора clientId в истории канала chanPrivate хоть
-// одно сообщение: публикация с expiry > 0 записывается до конца обработчика.
 func (h *harness) stored(t *testing.T, clientID string) bool {
 	t.Helper()
 	last, err := h.core.LastID(t.Context(), h.tenantOf(t, clientID, ""), []channel.Ref{{Private: mustID(t, chanPrivate)}})
@@ -119,14 +102,13 @@ func (h *harness) stored(t *testing.T, clientID string) bool {
 	return !last.IsZero()
 }
 
-// authCase — предъявление публикации и ожидаемый отказ.
 type authCase struct {
 	name  string
-	query string // признаки арендатора в query; пусто — нет
-	host  string // заголовок Host; пусто — по умолчанию httptest
-	auth  string // заголовок Authorization; пусто — нет
-	want  string // тело ответа
-	// reason — причина 4026, пусто у 4036.
+	query string
+	host  string
+	auth  string
+	want  string
+
 	reason tenant.RefusalReason
 }
 
@@ -162,12 +144,6 @@ func publishAuthCases() []authCase {
 	}
 }
 
-// Каждая форма публикации без верного предъявления получает отказ до
-// обработчика: 4026 — нет пароля или он неверен, 4036 — логин не называет
-// включённого арендатора или расходится с clientId. Ничего не публикуется и не
-// отдаётся; отказ 4026 считается один раз с арендатором и причиной, 4036 с
-// логином — счётчиком отказов определения арендатора, и ни один не уходит в
-// счётчик отвергнутых публикаций.
 func TestPublishAuthGuardsEveryFormOfPublication(t *testing.T) {
 	for _, form := range publicationForms() {
 		for _, c := range publishAuthCases() {
@@ -204,9 +180,6 @@ func TestPublishAuthGuardsEveryFormOfPublication(t *testing.T) {
 	}
 }
 
-// Верное предъявление проходит в каждой форме: публикация — в арендатора
-// логина, и только в него, GET отдаёт присутствие. Арендатор network учётных
-// данных не требует — и не смотрит на посторонние, пустой логин в том числе.
 func TestPublishAuthAdmitsRightPasswordAndNetworkTenant(t *testing.T) {
 	for _, form := range publicationForms() {
 		for name, c := range map[string]struct {
@@ -240,9 +213,6 @@ func TestPublishAuthAdmitsRightPasswordAndNetworkTenant(t *testing.T) {
 	}
 }
 
-// Логин называет арендатора, и Host при нём не учитывается (сценарий 2 из
-// ADR-0075): портал B со своими учётными данными и Host портала A публикует в
-// B, у A пусто.
 func TestLoginOutranksHostOfAnotherTenant(t *testing.T) {
 	h := newFullHarness(t, basicTenants(t))
 	r := post(t, publishTarget(chanPrivate), `{"n":1}`)
@@ -257,9 +227,6 @@ func TestLoginOutranksHostOfAnotherTenant(t *testing.T) {
 	assert.Falsef(t, h.stored(t, "a"), "арендатор Host публикации не получил")
 }
 
-// Единственный basic-арендатор не обслуживает «любой запрос» (уточнение FR-42):
-// неизвестный логин — 4036, без пароля — 4026, свои учётные данные —
-// публикация.
 func TestSingleBasicTenantRefusesForeignLogin(t *testing.T) {
 	single := func(o *tuning) {
 		o.Tenants = testTenants(t, o.Limits, config.Tenant{
@@ -293,9 +260,6 @@ func TestSingleBasicTenantRefusesForeignLogin(t *testing.T) {
 	}
 }
 
-// Однопортальная установка за nginx с auth_basic шлёт Authorization, и он
-// ничего не значит: единственный арендатор без publish_auth публикует
-// (сценарий 1 из ADR-0075, FR-42).
 func TestSingleNetworkTenantIgnoresAuthorization(t *testing.T) {
 	for _, auth := range []string{basicAuth("nginx-user", "nginx-password"), basicAuth("", ""), "Bearer token", "Basic !!!"} {
 		t.Run(auth, func(t *testing.T) {
@@ -312,9 +276,6 @@ func TestSingleNetworkTenantIgnoresAuthorization(t *testing.T) {
 	}
 }
 
-// На недоверенных маршрутах Authorization не читается (ADR-0075, п. 5): логин,
-// не называющий ни одного арендатора, не отказывает подписке и /rest/ кодом
-// 4036, и пароль их не касается.
 func TestBasicIsIgnoredOnUntrustedRoutes(t *testing.T) {
 	h := newFullHarness(t, basicTenants(t))
 	auth := basicAuth("portal-x", secretB)
@@ -331,9 +292,6 @@ func TestBasicIsIgnoredOnUntrustedRoutes(t *testing.T) {
 	assert.Equalf(t, http.StatusOK, resp.StatusCode, "публикация /rest/ принимается, тело: %q", body(t, resp))
 }
 
-// Место 4026 в порядке /pub/ (ADR-0075, п. 9): 413 по объявленной длине, 4001,
-// 4025 и 4036 отвечают раньше; тело без объявленной длины 4026 не читает:
-// чтение застрявшего тела дало бы 408.
 func TestPublishAuthTakesItsPlaceInOrder(t *testing.T) {
 	small := func(o *tuning) { o.Limits.MaxPayload = 64 }
 	for name, c := range map[string]struct {

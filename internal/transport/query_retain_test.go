@@ -11,14 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Подписка берёт из разобранного query CHANNEL_ID и курсор и отпускает его до
-// ожидания (причина — takeSubscription); удерживается только строка запроса,
-// которую держит net/http.
-
-// retainSize — длина query случаев удержания.
 const retainSize = 512 << 10
 
-// heapInUse — живая куча после сборки мусора.
 func heapInUse() uint64 {
 	var m runtime.MemStats
 	runtime.GC()
@@ -27,8 +21,6 @@ func heapInUse() uint64 {
 	return m.HeapAlloc
 }
 
-// WebSocket-сессия с длинным query не держит его разобранным: живая куча после
-// апгрейда выросла меньше чем на 4×retainSize.
 func TestWebSocketSessionDoesNotRetainParsedQuery(t *testing.T) {
 	h := newWSHarness(t)
 	target := wsTarget(t, chanPrivate, largeQuery(retainSize))
@@ -44,8 +36,6 @@ func TestWebSocketSessionDoesNotRetainParsedQuery(t *testing.T) {
 	require.NoError(t, c.Close(websocket.StatusNormalClosure, ""))
 }
 
-// Опрос long-polling, ждущий сообщения, не держит query разобранным: куча
-// выросла меньше чем на 4×retainSize.
 func TestParkedPollDoesNotRetainParsedQuery(t *testing.T) {
 	h := newFullHarness(t, longPoll)
 	ctx, leave := context.WithCancel(t.Context())

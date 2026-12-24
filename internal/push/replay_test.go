@@ -11,10 +11,7 @@ import (
 	"bsetup-push/internal/hub"
 )
 
-// resume ставит в поток шины отметку Resumed с пачкой missed, дожидается,
-// пока ядро её разберёт, и отдаёт журнал с этой отметки. Следующий конверт
-// (собственный, ядро его пропускает) принимается только после разбора
-// отметки.
+// Свой конверт служит барьером обработки отметки.
 func (s *resyncStand) resume(t *testing.T, missed ...Envelope) string {
 	t.Helper()
 	before := len(s.sink.String())
@@ -23,8 +20,6 @@ func (s *resyncStand) resume(t *testing.T, missed ...Envelope) string {
 	return s.sink.String()[before:]
 }
 
-// envelope — конверт издателя origin с сообщением номер n в приватный канал
-// подписки стенда.
 func envelope(t *testing.T, origin string, n uint64, body string) Envelope {
 	t.Helper()
 	return Envelope{
@@ -35,12 +30,6 @@ func envelope(t *testing.T, origin string, n uint64, body string) Envelope {
 	}
 }
 
-// Отметка Resumed размораживает знание о других инстансах, не снимая
-// соединений. Сосед был в реестре до разрыва; после восстановления с
-// доказанной непрерывностью реестр перечитан, и соседа в нём нет. Следующий
-// разрыв, после которого непрерывность не доказана, соединений не снимает:
-// процесс доказанно один. Без размораживания перечитывание пропало бы, и
-// второй разрыв снял бы соединения по знанию, устаревшему на целый разрыв.
 func TestResumedThawsPeerKnowledge(t *testing.T) {
 	s := newResyncStand(t)
 	s.registry(testOrigin, peerOther)
@@ -61,13 +50,6 @@ func TestResumedThawsPeerKnowledge(t *testing.T) {
 	assert.Containsf(t, second, "соединения не закрываются", "второй разрыв — запись info: %s", second)
 }
 
-// Пачка Resumed идёт в порядке потока, а он у разных издателей расходится с
-// порядком mid: mid выдаёт общий счётчик при фиксации, а на шину конверт
-// уходит позже, своей горутиной издателя. Ядро рассылает пачку по
-// возрастанию mid. Long-polling отвечает первым пришедшим сообщением, и
-// клиент переподключается с его mid: первым обязан прийти наименьший
-// пропущенный, иначе меньшие mid пачки клиент не получил бы ни живьём, ни
-// докачкой.
 func TestResumedReplayIsDeliveredInMidOrder(t *testing.T) {
 	s := newResyncStand(t)
 	s.registry(testOrigin, peerOther)
@@ -95,10 +77,6 @@ func TestResumedReplayIsDeliveredInMidOrder(t *testing.T) {
 	assert.Equalf(t, []int{1, 1, 1, 1}, delivered, "каждый конверт пачки считается доставкой, как конверт потока")
 }
 
-// Собственный конверт в пачке Resumed отбрасывается, как и в потоке:
-// локальным соединениям сообщение доставлено при публикации, и второй раз
-// ушло бы тем же сокетам (FR-38). Драйвер отбрасывает такие сам, но ядро на
-// чужую реализацию не полагается.
 func TestResumedReplaySkipsOwnEnvelopes(t *testing.T) {
 	s := newResyncStand(t)
 	s.breakBus(t)
@@ -110,9 +88,6 @@ func TestResumedReplaySkipsOwnEnvelopes(t *testing.T) {
 	assert.Containsf(t, log, "envelopes=1", "запись считает разосланные конверты, без собственного: %s", log)
 }
 
-// Конверт с неразборчивым mid расходится последним в пачке. Опрос
-// long-polling, получивший его первым, ответил бы пустым Last-Message-Id:
-// клиент потерял бы курсор, а с ним и остаток пачки.
 func TestResumedReplayPutsUnreadableMidLast(t *testing.T) {
 	s := newResyncStand(t)
 	s.breakBus(t)
@@ -132,14 +107,6 @@ func TestResumedReplayPutsUnreadableMidLast(t *testing.T) {
 		"разборчивые mid — по возрастанию, неразборчивый — после них")
 }
 
-// Номера пачки Resumed сверяются в порядке потока, до сортировки по mid:
-// издатель нумерует конверты в порядке отправки, а сортировка ставит конверт с
-// неразборчивым mid последним и тем меняет порядок пары. Сверка после
-// сортировки увидела бы на m3 разрыв (ждали номер 2) и сняла бы соединения, а
-// конверт номер 2 отбросила бы повтором. Так же порядок пары меняет откат
-// счётчика хранилища, если mid пошёл назад. Повтор внутри пачки отбрасывается,
-// уцелевшие расходятся по возрастанию mid, и учёт продолжается следующим
-// конвертом.
 func TestResumedReplayChecksSequencesInStreamOrder(t *testing.T) {
 	s := newResyncStand(t)
 	s.feed(t, seqEnvelope(t, peerOther, 1, 1, `"m1"`))
@@ -167,9 +134,6 @@ func TestResumedReplayChecksSequencesInStreamOrder(t *testing.T) {
 	assert.Zerof(t, gaps, "в порядке потока номера пары идут подряд")
 }
 
-// Разрыв номеров внутри пачки Resumed снимает соединения арендатора, как и в
-// потоке, а запись о восстановлении называет число снятых: «соединения
-// остаются» без него читалось бы как «никто не снят».
 func TestResumedReplayCountsConnectionsDroppedByGap(t *testing.T) {
 	s := newResyncStand(t)
 	s.feed(t, seqEnvelope(t, peerOther, 1, 1, `"m1"`))

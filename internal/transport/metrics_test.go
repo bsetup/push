@@ -11,8 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// metricsSpy — метрики глазами транспорта: проверяется, о чём транспорт
-// сообщает. Устройство метрики проверяется в internal/stats.
 type metricsSpy struct {
 	mu         sync.Mutex
 	opened     []string
@@ -37,8 +35,6 @@ func (m *metricsSpy) TenantPrefixUnknown() {
 	m.prefixes++
 }
 
-// unknownPrefixes — сколько запросов пришло с неизвестным префиксом пути при
-// остатке-маршруте (ADR-0078).
 func (m *metricsSpy) unknownPrefixes() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -51,8 +47,6 @@ func (m *metricsSpy) RateLimited(class string) {
 	m.rate = append(m.rate, class)
 }
 
-// rateLimits — отказы ограничителя частоты по классам маршрута, в порядке
-// событий.
 func (m *metricsSpy) rateLimits() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -65,8 +59,6 @@ func (m *metricsSpy) ConnectionRefused(limit string) {
 	m.slots = append(m.slots, limit)
 }
 
-// connectionRefusals — отказы в месте соединения по пределам, в порядке
-// событий (ADR-0056).
 func (m *metricsSpy) connectionRefusals() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -79,7 +71,6 @@ func (m *metricsSpy) PongSkipped() {
 	m.pongs++
 }
 
-// pongsSkipped — сколько pong не продлили метки присутствия (ADR-0055).
 func (m *metricsSpy) pongsSkipped() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -92,7 +83,6 @@ func (m *metricsSpy) ClientInputRejected(reason string) {
 	m.input = append(m.input, reason)
 }
 
-// inputRejections — сколько раз вход клиента отвергнут по причине reason.
 func (m *metricsSpy) inputRejections(reason string) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -105,7 +95,6 @@ func (m *metricsSpy) inputRejections(reason string) int {
 	return n
 }
 
-// refusal — отказ доверенной публикации глазами метрики.
 type refusal struct {
 	tenant string
 	code   int
@@ -193,8 +182,6 @@ func withMetrics(spy *metricsSpy) func(*tuning) {
 	return func(o *tuning) { o.Metrics = spy }
 }
 
-// Соединения различаются по транспорту: резкое падение одного графика при
-// целом втором означает обрыв на стороне nginx, а не общий сбой (NFR-16).
 func TestConnectionsAreReportedByTransport(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))
@@ -207,8 +194,6 @@ func TestConnectionsAreReportedByTransport(t *testing.T) {
 	assert.Equalf(t, []string{TransportPolling}, closed, "завершённый опрос обязан сниматься с учёта")
 }
 
-// Отказ определения арендатора считается по коду (FR-45): 4036 — неизвестный
-// арендатор, 4025 — не определён обязательный идентификатор.
 func TestTenantRejectionsAreCountedByCode(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, twoTenants(t), withMetrics(spy))
@@ -223,8 +208,6 @@ func TestTenantRejectionsAreCountedByCode(t *testing.T) {
 		"оба отказа определения арендатора обязаны считаться под своими кодами, получено %v", rejected)
 }
 
-// Запрос с признаками протокола v5 отвергается и считается: рост этого счётчика
-// означает, что портал настроен на v5, а развёрнут v4 (ADR-0011).
 func TestProtocolV5RejectionIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))
@@ -236,7 +219,6 @@ func TestProtocolV5RejectionIsCounted(t *testing.T) {
 	assert.Equalf(t, 1, v5, "отклонённый запрос протокола v5 обязан попадать в счётчик")
 }
 
-// Обслуженный запрос не попадает в счётчики отказа арендатора и протокола v5.
 func TestServedRequestCountsNoRejection(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))
@@ -249,11 +231,7 @@ func TestServedRequestCountsNoRejection(t *testing.T) {
 	assert.Zerof(t, v5, "обслуженный запрос в отказы протокола v5 попадать не должен")
 }
 
-// Несостоявшийся апгрейд виден счётчиком, а не только записью в журнале: на
-// этой стадии клиенту ответила библиотека, и маршрут ошибку наверх не отдаёт
-// (NFR-13, NFR-16). Сторож рукопожатия отвергает до библиотеки всё, что
-// отверг бы ws, поэтому остаётся отказ перехвата соединения: рекордер
-// перехват не поддерживает.
+// Рекордер не поддерживает Hijack, поэтому создаёт отказ после проверок сторожа.
 func TestFailedWebSocketUpgradeIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))
@@ -265,16 +243,13 @@ func TestFailedWebSocketUpgradeIsCounted(t *testing.T) {
 	rq.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
 	rec := httptest.NewRecorder()
 
-	// Статус 101 библиотека успевает записать до перехвата — несостоявшийся
-	// апгрейд виден только по отказу перехвата.
+	// 101 записан до отказа Hijack, поэтому отказ виден только метрике.
 	h.handler.ServeHTTP(rec, rq)
 
 	assert.Equalf(t, []string{wsOpUpgrade}, spy.websocketFailures(),
 		"отказ апгрейда обязан попадать в счётчик отказов WebSocket")
 }
 
-// Живое WebSocket-соединение считается тем же счётчиком, что и опрос, но под
-// своим транспортом, и снимается с учёта на закрытии.
 func TestWebSocketConnectionIsReportedByTransport(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newWSHarness(t, withMetrics(spy))

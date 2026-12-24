@@ -8,25 +8,15 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// Цена разбора CHANNEL_ID. Значение приходит от клиента до проверки подписи,
-// и до разбора его длину ограничивает только server.max_header_bytes
-// (ADR-0037). Замеры здесь — вход решения ADR-0061.
-
-// defaultHeaderBytes — умолчание server.max_header_bytes (internal/config,
-// ADR-0061): потолок строки запроса, а с ней и значения CHANNEL_ID.
 const defaultHeaderBytes = 64 << 10
 
-// maxHeaderBytes — поднятый эксплуатантом server.max_header_bytes (столбец
-// «1 МиБ» в замерах ADR-0061): цена разбора проверяется и на нём.
 const maxHeaderBytes = 1 << 20
 
-// fillTo повторяет элемент через «/», пока список не дорастёт до limit байт.
 func fillTo(elem string, limit int) string {
 	n := (limit + 1) / (len(elem) + 1)
 	return strings.TrimSuffix(strings.Repeat(elem+"/", n), "/")
 }
 
-// allocated — сколько байт кучи выделил вызов f.
 func allocated(f func()) uint64 {
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
@@ -35,9 +25,6 @@ func allocated(f func()) uint64 {
 	return after.TotalAlloc - before.TotalAlloc
 }
 
-// Число разделителей задаёт клиент, и отказ на первом элементе не платит за
-// них памятью: строка из одних «/» длиной maxHeaderBytes стоит и разбору, и
-// пометке диагностического запроса не больше своей длины.
 func TestSeparatorFloodCostsNoMoreMemoryThanItself(t *testing.T) {
 	raw := strings.Repeat("/", maxHeaderBytes)
 	v := labVerifier(t).WithTestKey([]byte("диагностический ключ стенда"))
@@ -56,10 +43,6 @@ func TestSeparatorFloodCostsNoMoreMemoryThanItself(t *testing.T) {
 		"пометка %d разделителей выделила %d байт: больше самого входа", len(raw), marked)
 }
 
-// Цена разбора: штатный список браузерного клиента и худшие входы на
-// defaultHeaderBytes и maxHeaderBytes. Худшие входы — подписанные элементы,
-// каждый из которых стоит HMAC (приватные короче пар, и их больше), и одни
-// разделители, отвергаемые на первом элементе.
 func BenchmarkParseChannelID(b *testing.B) {
 	v, err := NewVerifier("sha1", []byte(labKey))
 	if err != nil {

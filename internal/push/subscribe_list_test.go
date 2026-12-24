@@ -12,11 +12,6 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// Список каналов подписки: повторы и предел длины (ADR-0037).
-
-// Повтор канала в CHANNEL_ID даёт одну подписку: соединение регистрируется по
-// каналу один раз, получает сообщение один раз и при max_conn_per_channel = 1
-// не вытесняет само себя.
 func TestRepeatedChannelInSubscriptionDoesNotEvictItself(t *testing.T) {
 	tight := testLimits()
 	tight.MaxConnPerChannel = 1
@@ -38,11 +33,6 @@ func TestRepeatedChannelInSubscriptionDoesNotEvictItself(t *testing.T) {
 	}
 }
 
-// Повторы убираются до всех потребителей списка, включая реестр: докачка по
-// повторённому каналу отдала бы сообщение по разу на каждую копию ключа
-// индекса, а отметка присутствия на PostgreSQL отказала бы целиком (INSERT …
-// ON CONFLICT DO UPDATE не трогает одну строку дважды за запрос). Порядок
-// остаётся по первому появлению канала (uniqueRefs).
 func TestRepeatedChannelIsReadAndMarkedOnce(t *testing.T) {
 	store := newFakeStore()
 	presence := newFakePresence()
@@ -63,10 +53,6 @@ func TestRepeatedChannelIsReadAndMarkedOnce(t *testing.T) {
 		"соединение помнит каналы без повторов: по ним же продлевается присутствие на каждом pong")
 }
 
-// Список каналов в CHANNEL_ID длиннее max_channels_per_request отвергается
-// кодом 4018, как любой другой список каналов, и до всякой работы: ни истории,
-// ни реестра, ни присутствия. Предел защищает реестр от O(N) работы под
-// блокировкой шарда при каждом снятии (ADR-0037).
 func TestSubscribeRejectsChannelListBeyondLimit(t *testing.T) {
 	refs := make([]channel.Ref, 14000)
 	for i := range refs {
@@ -93,8 +79,6 @@ func TestSubscribeRejectsChannelListBeyondLimit(t *testing.T) {
 	assert.Zerof(t, core.Hub().Channels(), "отвергнутая подписка не оставляет ни одной записи в реестре")
 }
 
-// Граница включительная, как у остальных списков каналов:
-// max_channels_per_request каналов проходят, на один больше даёт 4018.
 func TestSubscriptionLimitIsInclusive(t *testing.T) {
 	core := newCore(t, Options{})
 	limit := testLimits().MaxChannelsPerRequest
@@ -107,10 +91,6 @@ func TestSubscriptionLimitIsInclusive(t *testing.T) {
 	assert.Equalf(t, protocol.CodeTooManyChannels, codeOf(t, err), "подписка на %d каналов обязана давать 4018", limit+1)
 }
 
-// Предел считается по списку, как его прислал клиент, до удаления повторов:
-// 4018 говорит о длине запроса, а не о числе разных каналов в нём. Иначе
-// предел не ограничивал бы ни разбор, ни проверку подписей элементов, которые
-// транспорт делает до ядра.
 func TestSubscriptionLimitCountsRepeats(t *testing.T) {
 	core := newCore(t, Options{})
 	limit := testLimits().MaxChannelsPerRequest
@@ -125,8 +105,6 @@ func TestSubscriptionLimitCountsRepeats(t *testing.T) {
 		"%d копий одного канала — это список длиннее предела, и он обязан давать 4018", limit+1)
 }
 
-// Предел поарендный (FR-44): ядро берёт max_channels_per_request арендатора, а
-// не общий.
 func TestSubscriptionLimitIsPerTenant(t *testing.T) {
 	own := testLimits()
 	own.MaxChannelsPerRequest = 3
@@ -142,9 +120,6 @@ func TestSubscriptionLimitIsPerTenant(t *testing.T) {
 		"четыре канала при пределе арендатора в три обязаны давать 4018, хотя общий предел — сто")
 }
 
-// Канал без публичной части лимиту соединений не подлежит (FR-35) и себя не
-// вытесняет, но повторы и у него не удваивают доставку: сообщение приходит один
-// раз.
 func TestSubscriptionOfRepeatsOnlyDeliversOnce(t *testing.T) {
 	core := newCore(t, Options{})
 	tn := testTenant(t)
@@ -163,7 +138,6 @@ func TestSubscriptionOfRepeatsOnlyDeliversOnce(t *testing.T) {
 	}
 }
 
-// distinctRefs — n разных приватных каналов.
 func distinctRefs(t *testing.T, n int) []channel.Ref {
 	t.Helper()
 	refs := make([]channel.Ref, n)

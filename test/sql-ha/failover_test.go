@@ -36,43 +36,26 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Разрушающая часть TestPostgresHAFailover: фенсинг primary, promotion
-// standby и восстановление прежних SQL-пулов и живого процесса serve без их
-// пересоздания (NFR-39, ADR-0083). Проверка доказывает работу после
-// переключения, а не нулевой RPO у публикаций с неизвестным исходом в самом
-// окне переключения.
+// Тест не доказывает нулевой RPO для публикаций с неизвестным исходом.
 
 const (
-	// Живой процесс serve: один арендатор default из таблицы, канал
-	// aa…01. Ключ k и способ защиты network заданы заданием шага 4.
 	liveTenant  = "default"
 	liveKey     = "k"
 	liveChannel = "aa000000000000000000000000000001"
 
-	// Арендатор, добавляемый на новом writer после promotion и видимый
-	// после штатного SIGHUP: доказательство перечитывания источника без
-	// перезапуска процесса.
 	reloadedTenant  = "ha-reloaded"
 	reloadedKey     = "k2"
 	reloadedChannel = "aa000000000000000000000000000002"
 
-	// testTenant — арендатор собственных объектов теста: Store, Presence и
-	// базы арендаторов, которые не переоткрываются после переключения.
 	testTenant  = "portal-failover"
 	testKey     = "k-portal-failover"
 	testChannel = "aa000000000000000000000000000011"
 
-	// serveBin — путь собранного бинаря относительно корня репозитория;
-	// его собирает run.sh целью make build перед тестом.
 	serveBin = "bin/bsetup-pushd"
 
-	// opTimeout — срок одной операции на период переключения: каждый вызов
-	// ограничен 1 с, а восстановление пулов проверяется не дольше 10 с.
 	opTimeout = time.Second
 )
 
-// exerciseFailover — фаза переключения: начиная с прогрева собственных пулов
-// и заканчивая доставкой после promotion на прежнюю WS-сессию.
 func exerciseFailover(t *testing.T, st stand) {
 	t.Helper()
 
@@ -86,16 +69,11 @@ func exerciseFailover(t *testing.T, st stand) {
 
 	logger := slog.New(slog.DiscardHandler)
 
-	// До отказа стенд обязан быть синхронной репликой, а не случайным
-	// async-прогоном: иначе сохранность подтверждённых сообщений ничем не
-	// гарантирована, и проверка «история без потерь» ничего не доказывала бы.
+	// Асинхронная реплика не гарантирует сохранность подтверждённых сообщений.
 	require.Equalf(t, "sync", queryScalar(t, st.primary.String(),
 		"SELECT sync_state FROM pg_stat_replication WHERE application_name = 'standby'"),
 		"стенд обязан быть синхронным до переключения")
 
-	// Собственные объекты теста — Store, Presence и база арендаторов — живут
-	// в отдельной схеме и не переоткрываются после переключения. DSN
-	// многоадресный: standby первым, target_session_attrs=read-write.
 	testSchema := spaceName()
 	failoverSchema(t, st.primary.String(), st.standby.String(), testSchema)
 	testDSN := multiHostURL(user, password, database, testSchema, standbyEP, primaryEP)
@@ -133,8 +111,6 @@ func exerciseFailover(t *testing.T, st stand) {
 		tenant.NewSQLSource(tenantDB.DB, config.Limits{}, logger))
 	require.NoErrorf(t, registry.Reload(t.Context()), "реестр теста обязан загрузить арендатора до переключения")
 
-	// Прогрев и сохранение состояния: mid и история, строка арендатора,
-	// метка присутствия и запись процесса.
 	ref := mustChannel(t, testChannel)
 	const beforeBody = "до переключения"
 	beforeIDs, err := store.Commit(t.Context(), testTenant, []push.Draft{{
@@ -156,8 +132,6 @@ func exerciseFailover(t *testing.T, st stand) {
 		UID: testProcUID, PID: 12345, Version: "sql-ha",
 	}), "запись процесса обязана публиковаться до переключения")
 
-	// Живой процесс serve на собственной схеме: один арендатор default уже
-	// в таблице, локальная шина убирает Redis из проверки отказа SQL.
 	serveSchema := spaceName()
 	failoverSchema(t, st.primary.String(), st.standby.String(), serveSchema)
 	prepareTenantRow(t, st.primary, user, password, database, serveSchema, liveTenant, liveKey)
@@ -165,11 +139,8 @@ func exerciseFailover(t *testing.T, st stand) {
 	serveDSN := multiHostURL(user, password, database, serveSchema, standbyEP, primaryEP)
 	proc, subAddr, serviceAddr := startLiveServe(t, serveDSN)
 
-	// Подписка WebSocket и первая публикация; доказательство доставки — кадр
-	// с телом и корректным mid, а не HTTP 200 издателя.
 	conn := dialSubscribe(t, subAddr, liveChannel, liveKey)
-	// Подписка без курсора не докачивает: публикация раньше регистрации в
-	// реестре пропала бы. Ждём счётчик соединений, чтобы не гоняться с 101.
+	// Без курсора публикация до регистрации подписки была бы потеряна.
 	waitWebSocketSubscribed(t, serviceAddr)
 	publishText(t, subAddr, "/bitrix/pub/", liveChannel, liveKey, "before-failover")
 	frame := readFrame(t, conn, 10*time.Second)
@@ -177,17 +148,13 @@ func exerciseFailover(t *testing.T, st stand) {
 	require.Equalf(t, "before-failover", frame[0].body, "кадр обязан нести опубликованное тело")
 	require.Falsef(t, frame[0].mid.IsZero(), "кадр обязан нести корректный mid")
 
-	// Докачка того же сообщения с нулевого курсора.
 	caught := longPoll(t, subAddr, "/bitrix/sub/", liveChannel, liveKey, protocol.MessageID{}.String())
 	require.Lenf(t, caught, 1, "докачка обязана вернуть ровно одно сообщение")
 	require.Equalf(t, frame[0].mid, caught[0].mid, "докачка обязана вернуть тот же mid")
 	require.Equalf(t, "before-failover", caught[0].body, "докачка обязана вернуть то же тело")
 
-	// Фенсинг старого primary: SIGKILL, затем подтверждение остановки.
 	fencePrimary(t, st)
 
-	// Окно без writer: операция старого Store отказывает, /readyz — 503,
-	// /healthz — 200, процесс жив. Сохранённая подписка не пересоздаётся.
 	_, err = store.Commit(t.Context(), testTenant, []push.Draft{{
 		Message: &pb.OutgoingMessage{Body: "не должен записаться", Expiry: 3600},
 		Rcpt:    []channel.Ref{ref},
@@ -199,12 +166,9 @@ func exerciseFailover(t *testing.T, st stand) {
 		"/healthz обязан оставаться 200 при остановленном primary")
 	require.Truef(t, proc.running(), "serve обязан пережить остановку primary")
 
-	// Promotion standby и сброс синхронного ожидания на новом primary.
 	promoteStandby(t, st)
 	resetSyncOn(t, st.standby.String())
 
-	// Без переоткрытия Store/Presence/tenant DB — успешные операции на новом
-	// primary в течение 10 с.
 	const afterBody = "после переключения"
 	var afterMid protocol.MessageID
 	require.Eventuallyf(t, func() bool {
@@ -225,10 +189,7 @@ func exerciseFailover(t *testing.T, st stand) {
 	require.Equalf(t, []protocol.MessageID{beforeMid, afterMid}, mids,
 		"mid истории обязаны идти по возрастанию")
 
-	// Сначала читается реплицированное состояние, до любой записи: метка
-	// присутствия и запись процесса обязаны пережить promotion без пересоздания,
-	// иначе регрессия потери состояния прошла бы мимо проверки, которая сама
-	// пересоздаёт их Touch и PublishStats.
+	// Читать до Touch и PublishStats: они пересоздали бы потерянное состояние.
 	require.Eventuallyf(t, func() bool {
 		online, err := presence.Online(t.Context(), testTenant, []channel.Ref{ref})
 		if err != nil || len(online) != 1 || !online[0] {
@@ -247,16 +208,12 @@ func exerciseFailover(t *testing.T, st stand) {
 	}, 10*time.Second, 200*time.Millisecond,
 		"Presence обязан читать реплицированные метку и запись процесса на новом writer")
 
-	// Запись на новом writer: Touch продлевает метку, PublishStats публикует
-	// запись процесса заново.
 	require.NoErrorf(t, presence.Touch(t.Context(), testTenant, []channel.Ref{ref}),
 		"метка присутствия обязана ставиться на новом writer")
 	require.NoErrorf(t, presence.PublishStats(t.Context(), push.ProcessStats{
 		UID: testProcUID, PID: 12345, Version: "sql-ha",
 	}), "запись процесса обязана публиковаться на новом writer")
 
-	// Новый арендатор на новом writer и успешный Registry.Reload без
-	// переоткрытия базы арендаторов.
 	const reloadedTestTenant = "portal-failover-new"
 	require.Eventuallyf(t, func() bool {
 		_, err := tenantDB.ExecContext(t.Context(),
@@ -269,8 +226,6 @@ func exerciseFailover(t *testing.T, st stand) {
 	}, 10*time.Second, 200*time.Millisecond, "реестр обязан перезагрузиться с новым арендатором на новом writer")
 	require.Lenf(t, registry.All(), 2, "реестр обязан видеть обоих арендаторов")
 
-	// Прежний PID и та же WS-сессия: /readyz возвращается к 200, публикация
-	// after-failover приходит кадром на прежнюю подписку.
 	require.Eventuallyf(t, func() bool {
 		code, err := tryStatus("http://" + serviceAddr + "/readyz")
 		return err == nil && code == http.StatusOK
@@ -284,16 +239,11 @@ func exerciseFailover(t *testing.T, st stand) {
 	require.Positivef(t, afterFrame[0].mid.Compare(frame[0].mid),
 		"mid after-failover обязан быть больше before-failover")
 
-	// Переподключение long-polling с курсором before-failover возвращает
-	// after-failover ровно один раз.
 	recaught := longPoll(t, subAddr, "/bitrix/sub/", liveChannel, liveKey, frame[0].mid.String())
 	require.Lenf(t, recaught, 1, "докачка с курсором before-failover обязана вернуть ровно одно сообщение")
 	require.Equalf(t, "after-failover", recaught[0].body, "докачка обязана вернуть новое тело")
 	require.Equalf(t, afterFrame[0].mid, recaught[0].mid, "докачка обязана вернуть mid after-failover")
 
-	// Источник арендаторов обновляется штатным SIGHUP после изменения строки
-	// на новом primary, без перезапуска: публикация и докачка через префикс
-	// /ha-reloaded/ с ключом k2 — доказательство, а не HTTP 200.
 	insertReloadedTenant(t, st.standby, user, password, database, serveSchema)
 	reloadTenantsViaSighup(t, proc)
 
@@ -304,8 +254,6 @@ func exerciseFailover(t *testing.T, st stand) {
 	require.Equalf(t, "reload-visible", reloaded[0].body, "новый арендатор обязан доставить тело")
 }
 
-// serveConfig — конфигурация живого процесса: single с внешними SQL и
-// локальной шиной, три многоадресных DSN на одну схему, сроки операций 1 с.
 func serveConfig(dsn string) string {
 	return `[server]
 mode = "single"
@@ -342,9 +290,6 @@ address = "127.0.0.1:0"
 `
 }
 
-// repoRoot — корень репозитория по исходному файлу теста: от
-// test/sql-ha/<файл>.go на три каталога вверх. Бинарь serve и compose.yaml
-// адресуются от него, а не от рабочего каталога прогона.
 func repoRoot(t *testing.T) string {
 	t.Helper()
 	if _, file, _, ok := runtime.Caller(0); ok {
@@ -364,8 +309,6 @@ func isRepoRoot(path string) bool {
 	return err == nil
 }
 
-// logBuffer — потокобезопасный буфер вывода serve: журнал пишут горутины
-// процесса, тест читает из своей.
 type logBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -383,7 +326,6 @@ func (b *logBuffer) String() string {
 	return b.buf.String()
 }
 
-// serveProcess — настоящий bin/bsetup-pushd serve в отдельном процессе.
 type serveProcess struct {
 	cmd    *exec.Cmd
 	out    *logBuffer
@@ -391,9 +333,7 @@ type serveProcess struct {
 	err    error
 }
 
-// startServe запускает serve над файлом конфигурации. Процесс не получает
-// собственного Setpgid: он наследует группу тест-бинару, и её целиком убирает
-// runner (run.sh) при таймауте или аварийном выходе.
+// Без Setpgid runner убирает serve вместе с группой теста при аварии.
 func startServe(t *testing.T, cfgPath string) *serveProcess {
 	t.Helper()
 	p := &serveProcess{
@@ -407,8 +347,6 @@ func startServe(t *testing.T, cfgPath string) *serveProcess {
 		p.err = p.cmd.Wait()
 		close(p.exited)
 	}()
-	// Уборка регистрируется сразу после Start: SIGTERM, до 3 с ожидания,
-	// затем Kill и reap. Wait зовётся одним владельцем — горутиной выше.
 	t.Cleanup(p.stop)
 	return p
 }
@@ -441,7 +379,6 @@ func (p *serveProcess) signal(t *testing.T, sig syscall.Signal) {
 	require.NoErrorf(t, p.cmd.Process.Signal(sig), "отправка сигнала %s serve", sig)
 }
 
-// has отвечает, есть ли в журнале запись с сообщением msg.
 func (p *serveProcess) has(msg string) bool {
 	for _, line := range strings.Split(p.out.String(), "\n") {
 		var rec map[string]any
@@ -452,8 +389,6 @@ func (p *serveProcess) has(msg string) bool {
 	return false
 }
 
-// hasContaining отвечает, есть ли запись, чьё сообщение содержит sub. Нужно
-// для отказа перечитывания: его сообщение длиннее одного маркера.
 func (p *serveProcess) hasContaining(sub string) bool {
 	for _, line := range strings.Split(p.out.String(), "\n") {
 		var rec map[string]any
@@ -467,7 +402,6 @@ func (p *serveProcess) hasContaining(sub string) bool {
 	return false
 }
 
-// field — значение атрибута key первой записи с сообщением msg.
 func (p *serveProcess) field(msg, key string) any {
 	for _, line := range strings.Split(p.out.String(), "\n") {
 		var rec map[string]any
@@ -478,7 +412,6 @@ func (p *serveProcess) field(msg, key string) any {
 	return nil
 }
 
-// address ждёт записи msg и возвращает её атрибут address.
 func (p *serveProcess) address(t *testing.T, msg string) string {
 	t.Helper()
 	require.Eventuallyf(t, func() bool {
@@ -489,8 +422,6 @@ func (p *serveProcess) address(t *testing.T, msg string) string {
 	return address
 }
 
-// startLiveServe пишет конфиг, запускает serve и возвращает процесс и адреса
-// слушателя подписки и служебного слушателя.
 func startLiveServe(t *testing.T, dsn string) (*serveProcess, string, string) {
 	t.Helper()
 	cfgPath := filepath.Join(t.TempDir(), "config.toml")
@@ -500,9 +431,6 @@ func startLiveServe(t *testing.T, dsn string) (*serveProcess, string, string) {
 	return p, p.address(t, "слушатель поднят"), p.address(t, "служебный слушатель поднят")
 }
 
-// prepareTenantRow заводит таблицу арендаторов на writer в схеме schema и
-// вставляет включённую строку с ключом key. Живой процесс стартует уже с
-// готовой схемой арендаторов.
 func prepareTenantRow(t *testing.T, primary *url.URL, user, password, database, schema, id, key string) {
 	t.Helper()
 	dsn := multiHostURL(user, password, database, schema, endpointOf(primary))
@@ -516,8 +444,6 @@ func prepareTenantRow(t *testing.T, primary *url.URL, user, password, database, 
 	require.NoErrorf(t, err, "строка арендатора %q обязана вставляться", id)
 }
 
-// insertReloadedTenant вставляет на новом writer арендатора, которого видит
-// SIGHUP: id ha-reloaded, ключ k2, enabled, способ защиты network.
 func insertReloadedTenant(t *testing.T, writer *url.URL, user, password, database, schema string) {
 	t.Helper()
 	dsn := multiHostURL(user, password, database, schema, endpointOf(writer))
@@ -529,10 +455,8 @@ func insertReloadedTenant(t *testing.T, writer *url.URL, user, password, databas
 	require.NoErrorf(t, err, "строка арендатора %q обязана вставляться", reloadedTenant)
 }
 
-// failoverSchema заводит схему на текущем writer до переключения и убирает её
-// с нового writer (standby) после: к моменту уборки старый primary мёртв, и
-// DROP SCHEMA по его адресу отказал бы. Уборка — best effort: при отказе теста
-// до promotion убирать неоткуда, а именованные тома стенда снимает runner.
+// Старый primary недоступен после переключения; схема удаляется на standby.
+// До promotion очистка может отказать; runner удаляет тома стенда.
 func failoverSchema(t *testing.T, createDSN, dropDSN, name string) {
 	t.Helper()
 	db, err := sqldb.Open(t.Context(), sqldb.DriverPostgres, createDSN, sqldb.Pool{OpTimeout: 5 * time.Second})
@@ -553,11 +477,7 @@ func failoverSchema(t *testing.T, createDSN, dropDSN, name string) {
 	})
 }
 
-// reloadTenantsViaSighup перечитывает арендаторов SIGHUP и ждёт успеха. Первое
-// перечитывание после фенсинга может отказать на соединении пула арендаторов,
-// пережившем старый primary: отказ виден записью «перечитывание конфигурации
-// отвергнуто», и повторный SIGHUP перечитывает таблицу новым соединением — как
-// производство следующим SIGHUP или периодом reload_interval.
+// Первое перечитывание может отказать на соединении со старым primary.
 func reloadTenantsViaSighup(t *testing.T, proc *serveProcess) {
 	t.Helper()
 	proc.signal(t, syscall.SIGHUP)
@@ -574,7 +494,6 @@ func reloadTenantsViaSighup(t *testing.T, proc *serveProcess) {
 		"повторный SIGHUP обязан перечитать арендаторов, вывод: %s", proc.out.String())
 }
 
-// fencePrimary останавливает primary сигналом SIGKILL и ждёт подтверждения.
 func fencePrimary(t *testing.T, st stand) {
 	t.Helper()
 	compose := composeArgs(t, st)
@@ -588,7 +507,6 @@ func fencePrimary(t *testing.T, st stand) {
 	}, 10*time.Second, 100*time.Millisecond, "primary обязан остановиться после SIGKILL")
 }
 
-// promoteStandby повышает standby вызовом pg_promote и ждёт выхода из recovery.
 func promoteStandby(t *testing.T, st stand) {
 	t.Helper()
 	db, err := sqldb.Open(t.Context(), sqldb.DriverPostgres, st.standby.String(), sqldb.Pool{OpTimeout: 5 * time.Second})
@@ -606,8 +524,7 @@ func promoteStandby(t *testing.T, st stand) {
 	}, 15*time.Second, 200*time.Millisecond, "standby обязан выйти из recovery после promotion")
 }
 
-// resetSyncOn сбрасывает synchronous_standby_names на новом primary, чтобы
-// последующие записи не ждали реплику, которой у нового primary нет.
+// У нового primary нет реплики, которую могли бы ждать записи.
 func resetSyncOn(t *testing.T, writerDSN string) {
 	t.Helper()
 	db, err := sqldb.Open(t.Context(), sqldb.DriverPostgres, writerDSN, sqldb.Pool{OpTimeout: 5 * time.Second})
@@ -619,13 +536,11 @@ func resetSyncOn(t *testing.T, writerDSN string) {
 	require.NoErrorf(t, err, "reload конфигурации обязан проходить")
 }
 
-// composeArgs — базовая команда compose для стенда.
 func composeArgs(t *testing.T, st stand) []string {
 	t.Helper()
 	return []string{"compose", "-p", st.project, "-f", filepath.Join(repoRoot(t), "test", "sql-ha", "compose.yaml")}
 }
 
-// dockerRun исполняет docker и требует успеха.
 func dockerRun(t *testing.T, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("docker", args...)
@@ -634,7 +549,6 @@ func dockerRun(t *testing.T, args ...string) string {
 	return string(out)
 }
 
-// dockerTry исполняет docker; неуспех — пустая строка.
 func dockerTry(args ...string) string {
 	cmd := exec.Command("docker", args...)
 	out, err := cmd.CombinedOutput()
@@ -644,7 +558,6 @@ func dockerTry(args ...string) string {
 	return string(out)
 }
 
-// tryScalar исполняет запрос без требования успеха: нужен Eventually.
 func tryScalar(dsn, statement string) (string, error) {
 	db, err := sqldb.Open(context.Background(), sqldb.DriverPostgres, dsn, sqldb.Pool{OpTimeout: 3 * time.Second})
 	if err != nil {
@@ -658,23 +571,16 @@ func tryScalar(dsn, statement string) (string, error) {
 	return got, nil
 }
 
-// signPrivate — подпись приватного канала (схема №1): HMAC-SHA1 ключом key от
-// ASCII-записи идентификатора, hex в нижнем регистре.
 func signPrivate(key, hexID string) string {
 	mac := hmac.New(sha1.New, []byte(key))
 	mac.Write([]byte(hexID))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// channelID — значение query-параметра CHANNEL_ID для подписки на приватный
-// канал: идентификатор с подписью.
 func channelID(key, hexID string) string {
 	return hexID + "." + signPrivate(key, hexID)
 }
 
-// publishText публикует тело text в приватный канал с ключом key по пути path
-// (пустой — /bitrix/pub/ без префикса). HTTP 200 — только ACK приёма
-// (ADR-0004), доказательство доставки — кадр на подписке.
 func publishText(t *testing.T, base, path, channelHex, key, body string) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, "http://"+base+path+"?CHANNEL_ID="+channelID(key, channelHex),
@@ -689,14 +595,11 @@ func publishText(t *testing.T, base, path, channelHex, key, body string) {
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "публикация %q обязана отвечать 200", body)
 }
 
-// incoming — сообщение из кадра ResponseBatch: mid и тело.
 type incoming struct {
 	mid  protocol.MessageID
 	body string
 }
 
-// decodeFrame разбирает кадр бинарного режима по образцу
-// test/acceptance/bitrix/codec.go.
 func decodeFrame(raw []byte) ([]incoming, error) {
 	var batch pb.ResponseBatch
 	if err := proto.Unmarshal(raw, &batch); err != nil {
@@ -715,7 +618,6 @@ func decodeFrame(raw []byte) ([]incoming, error) {
 	return out, nil
 }
 
-// dialSubscribe открывает WebSocket-подписку binaryMode на приватный канал.
 func dialSubscribe(t *testing.T, subAddr, channelHex, key string) *websocket.Conn {
 	t.Helper()
 	target := "ws://" + subAddr + "/bitrix/subws/?CHANNEL_ID=" + channelID(key, channelHex) + "&binaryMode=true"
@@ -731,7 +633,6 @@ func dialSubscribe(t *testing.T, subAddr, channelHex, key string) *websocket.Con
 	return conn
 }
 
-// readFrame читает один кадр с подписки и возвращает сообщения.
 func readFrame(t *testing.T, conn *websocket.Conn, timeout time.Duration) []incoming {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -743,8 +644,6 @@ func readFrame(t *testing.T, conn *websocket.Conn, timeout time.Duration) []inco
 	return msgs
 }
 
-// longPoll — один запрос докачки binaryMode с курсором mid и префиксом path
-// (пустой — /bitrix/sub/ без префикса арендатора).
 func longPoll(t *testing.T, subAddr, path, channelHex, key, mid string) []incoming {
 	t.Helper()
 	target := "http://" + subAddr + path + "?CHANNEL_ID=" + channelID(key, channelHex) +
@@ -768,7 +667,6 @@ func longPoll(t *testing.T, subAddr, path, channelHex, key, mid string) []incomi
 	return msgs
 }
 
-// httpStatus возвращает код ответа GET; отказ сети — ошибка теста.
 func httpStatus(t *testing.T, target string) int {
 	t.Helper()
 	client := &http.Client{Timeout: 10 * time.Second}
@@ -778,7 +676,6 @@ func httpStatus(t *testing.T, target string) int {
 	return resp.StatusCode
 }
 
-// tryStatus — код ответа GET без требования успеха: нужен Eventually.
 func tryStatus(target string) (int, error) {
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Get(target)
@@ -789,7 +686,6 @@ func tryStatus(target string) (int, error) {
 	return resp.StatusCode, nil
 }
 
-// fetchBody — тело ответа GET; отказ — ошибка.
 func fetchBody(target string) (string, error) {
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Get(target)
@@ -804,9 +700,6 @@ func fetchBody(target string) (string, error) {
 	return string(raw), nil
 }
 
-// waitWebSocketSubscribed ждёт, пока подписка WebSocket встанет в реестр:
-// счётчик соединений поднимается после регистрации, и публикация до неё не
-// была бы доставлена подписке без курсора.
 func waitWebSocketSubscribed(t *testing.T, serviceAddr string) {
 	t.Helper()
 	require.Eventuallyf(t, func() bool {
@@ -818,7 +711,6 @@ func waitWebSocketSubscribed(t *testing.T, serviceAddr string) {
 	}, 10*time.Second, 50*time.Millisecond, "подписка WebSocket обязана встать в реестр")
 }
 
-// historyOf читает всю историю канала и возвращает тела и mid по порядку.
 func historyOf(
 	ctx context.Context,
 	t *testing.T,

@@ -13,11 +13,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Партия из четырёх черновиков (два обычных, эфемерное и без получателей) и
-// следующая за ней получают последовательные mid без дыр; секунда mid —
-// секунда часов хранилища плюс одна, потому что свежий счётчик заводится
-// вперёд (ADR-0040). В историю попадают только сообщения со сроком (FR-28) и
-// получателями; их id и created — mid и секунды mid (ADR-0002).
 func testCommitIssuesConsecutiveIDs(t *testing.T, newStore Factory) {
 	clk := newClock()
 	st := newStore(t, clk.options())
@@ -58,23 +53,12 @@ func testCommitIssuesConsecutiveIDs(t *testing.T, newStore Factory) {
 	}
 }
 
-// Читатель видит партию целиком или не видит её, и партия соседнего пишущего
-// получает mid только после того, как эта стала видна: mid k в истории
-// означает, что все меньшие mid того же канала уже там. Клиент long-polling
-// берёт курсором последний mid ответа и меньший mid, ставший видимым позже, не
-// докачает (ADR-0039, I1; ADR-0040). Пишущих несколько: выдача mid и запись
-// двумя отдельными шагами при одном пишущем видимости не ломают, а при
-// нескольких ломают.
 func testCommitIsVisibleAsWhole(t *testing.T, newStore Factory) {
 	clk := newClock()
 	st := newStore(t, clk.options())
 	VisibleAsWhole(t, []Store{st}, st, tenantA)
 }
 
-// Партия с телом, которое нельзя закодировать (ядовитое сообщение), отказывает
-// целиком и определённо, без ErrUncertain: mid не выдаются, в историю не
-// попадает ни одна строка, соседи по партии не записываются, счётчик не
-// сдвигается. Повторить соседей по одному — дело ядра (ADR-0040).
 func testCommitFailureLeavesNothing(t *testing.T, newStore Factory) {
 	clk := newClock()
 	st := newStore(t, clk.options())
@@ -82,7 +66,7 @@ func testCommitFailureLeavesNothing(t *testing.T, newStore Factory) {
 
 	ids, err := st.Commit(t.Context(), tenantA, []push.Draft{
 		draft("до", dayExpiry, ref),
-		// Строка protobuf обязана быть UTF-8: такое тело не кодируется.
+		// Protobuf отвергает невалидный UTF-8.
 		draft("\xff яд", dayExpiry, ref),
 		draft("после", dayExpiry, ref),
 	})
@@ -103,8 +87,6 @@ func testCommitFailureLeavesNothing(t *testing.T, newStore Factory) {
 		"отказавшая партия не расходует mid: следующая выдача — %s", next[0])
 }
 
-// Партия из ста сообщений по ста получателям — предел батча PHP и предел
-// каналов на сообщение (ADR-0032) — проходит одной операцией.
 func testCommitLargePartition(t *testing.T, newStore Factory) {
 	const size = 100
 	clk := newClock()
@@ -132,12 +114,10 @@ func testCommitLargePartition(t *testing.T, newStore Factory) {
 	assert.Equalf(t, ids[size-1].String(), last.String(), "последний mid каналов партии — последний mid партии")
 }
 
-// draft — черновик партии.
 func draft(body string, expiry uint32, rcpt ...channel.Ref) push.Draft {
 	return push.Draft{Message: &pb.OutgoingMessage{Body: body, Expiry: expiry}, Rcpt: rcpt}
 }
 
-// commit фиксирует партию и требует успеха.
 func commit(t *testing.T, st Store, tenant string, drafts ...push.Draft) []protocol.MessageID {
 	t.Helper()
 	ids, err := st.Commit(t.Context(), tenant, drafts)

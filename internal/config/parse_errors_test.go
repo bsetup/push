@@ -9,25 +9,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// hiddenDetail — отказ разбора без текста разборщика (NFR-22).
 const hiddenDetail = ": запись не по правилам TOML — текст разборщика не показывается, в нём может быть секрет (NFR-22)"
 
-// escapeHint — подсказка отказа о escape-последовательности: он же — отказ
-// незакрытой строки """, проглотившей следующие.
 const escapeHint = `; неверная escape-последовательность \x, \u или \U либо не закрыта """?`
 
-// secretProbes — значения ключа подписи, которые разборщик TOML цитирует в
-// отказе: ключ без кавычек («expected value but found …») и число вне int64
-// («… is out of range»). secret — то, чего в отказе быть не должно.
 var secretProbes = map[string]struct{ value, secret string }{
 	"ключ без кавычек":    {"supersecretbarekey0123456789abcdef", "supersecretbarekey"},
 	"число вне диапазона": {"12345678901234567890", "1234567890"},
 }
 
-// Отказ разбора значения ключа подписи не показывает значения ни в файле
-// арендаторов, где ключи и лежат, ни в основном файле: текст отказа уходит в
-// журнал юнита и в вывод config (NFR-22, ср. parse_errors.go). Остаются файл,
-// строка, столбец и ключ, по ним значение находят.
 func TestParseErrorOfSigningKeyDoesNotShowTheValue(t *testing.T) {
 	for name, probe := range secretProbes {
 		tenant := "[[tenant]]\nid = \"a\"\nkey=" + probe.value + "\n"
@@ -52,11 +42,6 @@ func TestParseErrorOfSigningKeyDoesNotShowTheValue(t *testing.T) {
 	}
 }
 
-// Незакрытая многострочная строка `"""` несекретного ключа проглатывает
-// следующие строки файла, и неверная escape-последовательность в них
-// заставляет разборщик процитировать весь хвост, с ключами арендаторов,
-// паролями строк подключения и диагностическим ключом. Отказ называет место и
-// подсказывает незакрытую строку, хвоста не показывает.
 func TestUnclosedMultilineStringDoesNotShowFollowingSecrets(t *testing.T) {
 	tenants := "[[tenant]]\nid = \"a\"\nname = \"\"\"Portal\nkey = \"SECRETxyz0123456789abcdef0123456\"\n" +
 		"[[tenant]]\nid = \"b\"\nname = \"C:\\%s\\b\"\n"
@@ -85,10 +70,6 @@ func TestUnclosedMultilineStringDoesNotShowFollowingSecrets(t *testing.T) {
 	}
 }
 
-// Незакрытая """ во встроенной таблице на одной строке: отказ о escape
-// цитирует хвост строки без перевода строки, а секретный ключ за ней записан
-// в одинарных кавычках. Отказ о escape-последовательности текст разборщика
-// не сохраняет: он цитирует строку любой длины.
 func TestUnclosedStringInInlineTableDoesNotShowSecrets(t *testing.T) {
 	for name, c := range map[string]struct{ src, key string }{
 		"ключ арендатора": {"tenant = [{ id = \"a\", name = \"\"\"Portal, 'key' = \"SECRETxyz\", hosts = [\"\\uZZZZ\"] }]\n",
@@ -107,9 +88,6 @@ func TestUnclosedStringInInlineTableDoesNotShowSecrets(t *testing.T) {
 	}
 }
 
-// Секретный элемент в середине пути ключа (key.name, 'key' = { name = … })
-// делает секретом и значение: последний элемент несекретный, но значение
-// лежит под ключом подписи.
 func TestSecretInTheMiddleOfKeyPathDoesNotShowTheValue(t *testing.T) {
 	for name, line := range map[string]string{"key.name": "key.name = SECRETxyz", "'key' = { … }": "'key' = { name = SECRETxyz }"} {
 		t.Run(name, func(t *testing.T) {
@@ -122,9 +100,6 @@ func TestSecretInTheMiddleOfKeyPathDoesNotShowTheValue(t *testing.T) {
 	}
 }
 
-// Ключ, которого в схеме нет, может быть опечаткой в имени ключа подписи (KEY,
-// kye, "key "), поэтому значение не показывается: текст разборщика остаётся
-// только у известных несекретных ключей.
 func TestParseErrorOfMisspelledKeyDoesNotShowTheValue(t *testing.T) {
 	for _, key := range []string{"KEY", "kye", `"key "`} {
 		t.Run(key, func(t *testing.T) {
@@ -140,26 +115,18 @@ func TestParseErrorOfMisspelledKeyDoesNotShowTheValue(t *testing.T) {
 	}
 }
 
-// Секрет — не только ключ подписи: диагностический ключ и строка подключения
-// с паролем тоже. Отказ после разобранного значения на строке с секретом
-// (разборщик тогда последним называет таблицу) называет ключ строки и
-// значения не показывает. Parse без файловой системы ведёт себя так же.
 func TestParseErrorOfOtherSecretsDoesNotShowTheValue(t *testing.T) {
 	for name, c := range map[string]struct{ src, secret, key string }{
 		"security.test_key":  {"[security]\ntest_key=bareTestSecret\n", "bareTestSecret", `ключ "security.test_key"`},
 		"store.dsn":          {"[store]\ndsn=postgres://u:pass@h/db\n", "postgres", `ключ "store.dsn"`},
 		"хвост после ключа":  {oneTenant[:len(oneTenant)-1] + " secrettail\n", "secrettail", `ключ "key"`},
 		"встроенная таблица": {"tenant = [{ id = \"a\", key = inlinesecret }]\n", "inlinesecret", `ключ "tenant.key"`},
-		// key_file — путь, но на его место вписывают сам ключ: ключ портала
-		// без кавычек или содержимое PEM.
 		"tenant.key_file": {"[[tenant]]\nid = \"a\"\nkey_file = barekeyfilesecret\n", "barekeyfilesecret",
 			`ключ "tenant.key_file"`},
 		"listener.tls.key_file": {"[[listener]]\n[listener.tls]\nkey_file = MHcCAQEEIpemsecret\n", "MHcCAQEEIpemsecret",
 			`ключ "listener.tls.key_file"`},
 		"хвост после key_file": {"[[tenant]]\nid = \"a\"\nkey_file = \"/run/secrets/a\" tailsecret\n", "tailsecret",
 			`ключ "key_file"`},
-		// Секрет публикации и путь к нему (ADR-0075) — те же секреты: пароль
-		// Basic, а на месте пути — он сам.
 		"tenant.publish_secret": {"[[tenant]]\nid = \"a\"\npublish_secret = barepublishsecret\n", "barepublishsecret",
 			`ключ "tenant.publish_secret"`},
 		"tenant.publish_secret_file": {"[[tenant]]\nid = \"a\"\npublish_secret_file = barepublishfile\n",
@@ -183,8 +150,6 @@ func TestParseErrorOfOtherSecretsDoesNotShowTheValue(t *testing.T) {
 	}
 }
 
-// Отказ типа значения ключа подписи значения не цитирует, подробность
-// разборщика о типе сохраняется: по типу эксплуатант исправляет запись.
 func TestTypeErrorOfSigningKeyKeepsDetailWithoutValue(t *testing.T) {
 	for name, value := range map[string]string{"число": "7654321", "массив": `["arraysecret"]`} {
 		t.Run(name, func(t *testing.T) {
@@ -201,11 +166,6 @@ func TestTypeErrorOfSigningKeyKeepsDetailWithoutValue(t *testing.T) {
 	}
 }
 
-// Отказ разбора известного несекретного ключа сохраняет текст разборщика
-// целиком: в нём подсказка, что записано не так. Отказ о повторном ключе
-// значения не цитирует, и текст сохраняется тоже. Так же сохраняется текст
-// отказа заголовка первой записи: он цитирует один знак, '\n', а не
-// проглоченную строку.
 func TestParseErrorOfPlainKeysKeepsDetail(t *testing.T) {
 	for name, c := range map[string]struct{ src, want string }{
 		"server.mode": {oneTenant + "[server]\nmode=standalonebare\n",
@@ -224,9 +184,6 @@ func TestParseErrorOfPlainKeysKeepsDetail(t *testing.T) {
 	}
 }
 
-// В цепочке отказа нет исходного текста файла: ParseError разборщика хранит
-// его целиком, и ErrorWithPosition напечатал бы строки с ключами, даже когда
-// сам отказ — о несекретном ключе.
 func TestParseErrorChainDoesNotKeepTheFile(t *testing.T) {
 	_, _, err := Parse([]byte(defaultTenant("chainsecret0123456789abcdef012345")+"[server]\nmode=bare\n"), noEnv)
 
@@ -237,10 +194,6 @@ func TestParseErrorChainDoesNotKeepTheFile(t *testing.T) {
 		pe.ErrorWithPosition())
 }
 
-// [tenant] вместо [[tenant]] — частая описка: такой файл объявляет таблицу, а
-// не арендатора. Отказ файла, который объявляет арендаторов (файла
-// арендаторов или основного), называет описку, текст разборщика идёт после
-// подсказки.
 func TestTenantTableInsteadOfArrayIsHinted(t *testing.T) {
 	table := "[tenant]\nid = \"a\"\nkey = \"" + key32 + "\"\n"
 	for name, c := range map[string]struct {
@@ -263,8 +216,6 @@ func TestTenantTableInsteadOfArrayIsHinted(t *testing.T) {
 	}
 }
 
-// Фрагменту подсказка [[tenant]] не даётся: арендаторы во фрагменте не
-// допускаются, и совет записать их массивом увёл бы не туда.
 func TestTenantTableInFragmentIsNotHinted(t *testing.T) {
 	fsys := layout("config.toml", baseMain, "conf.d/a.toml", "[tenant]\nid = \"a\"\n")
 

@@ -14,8 +14,7 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// fuzzSign — подпись публичного канала по схеме №3, посчитанная мимо
-// Verifier: оракул не должен проверять реализацию ею же.
+// Оракул подписи не должен проверять Verifier им же самим.
 func fuzzSign(id []byte) []byte {
 	m := hmac.New(sha1.New, []byte(testKey))
 	m.Write([]byte("public:" + hex.EncodeToString(id)))
@@ -31,13 +30,7 @@ func fuzzID(f *testing.F, hexID string) []byte {
 	return b
 }
 
-// Фазз-цель: батч, который Prepare пропустил, обязан соблюдать модель доверия,
-// лимиты (FR-08–FR-12, FR-34) и правило тела недоверенной публикации
-// (ADR-0057) целиком, а отказ — нести протокольный код. Обычный go test
-// прогоняет её на затравках; поиском фаззер занимается make fuzz.
-//
-// Лимит каналов здесь — на каждый список получателей, а не на сумму по
-// батчу: это поведение оригинала (application.js:407-414).
+// Лимит каналов действует на каждый список получателей (application.js:407-414).
 func FuzzPrepare(f *testing.F) {
 	pub := fuzzID(f, chanPublic)
 	priv := fuzzID(f, chanPrivate)

@@ -13,48 +13,32 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Строки партии и их запись многострочными INSERT: выражение на таблицу (и на
-// порцию, если строк много) вместо выражения на сообщение, иначе каждое
-// сообщение платило бы сетевым кругом до СУБД.
-
 const (
-	// rowsPerStatement — строк в одном многострочном INSERT: четыре колонки на
-	// строку держат число плейсхолдеров далеко от предела протокола (65 535 у
-	// обоих диалектов).
+	// rowsPerStatement держит число параметров ниже предела протокола 65535.
 	rowsPerStatement = 1000
 
-	// bytesPerStatement — предел суммы тел в одном INSERT сообщений: он далеко
-	// от max_allowed_packet MySQL (64 МиБ по умолчанию, 4 МиБ у старых
-	// установок). Сообщение крупнее предела идёт своим выражением.
+	// bytesPerStatement ограничивает размер INSERT относительно max_allowed_packet MySQL.
 	bytesPerStatement = 1 << 20
 )
 
-// message — строка таблицы messages.
 type message struct {
 	mid       string
 	body      []byte
 	expiresAt int64
 }
 
-// ref — строка индекса канала: ключ и mid.
 type ref struct {
 	key indexKey
 	mid string
 }
 
-// batchRows — строки партии по таблицам.
 type batchRows struct {
 	messages []message
 	refs     []ref
-	// activity — mid последней записи партии в каждый канал, по порядку ключа:
-	// тем же порядком блокировки берёт сборщик мусора (ADR-0036).
+
 	activity []ref
 }
 
-// draftKeys раскладывает получателей каждого черновика по ключам индекса до
-// начала транзакции. Копия есть у каждого драйвера: ключ индекса у каждого
-// свой. Канал, названный получателем дважды, второй ссылки не получает:
-// семантика множества, как у ZADD оригинала.
 func draftKeys(drafts []push.Draft) ([][]indexKey, error) {
 	keys := make([][]indexKey, len(drafts))
 	for i, d := range drafts {
@@ -71,8 +55,6 @@ func draftKeys(drafts []push.Draft) ([][]indexKey, error) {
 	return keys, nil
 }
 
-// rows собирает строки партии. Сообщения без срока (FR-28) и без получателей
-// mid получили, но в историю не попадают, как у оригинала (push.Store.Commit).
 func (s *Store) rows(ids []protocol.MessageID, drafts []push.Draft, keys [][]indexKey) (batchRows, error) {
 	var out batchRows
 	last := map[indexKey]string{}
@@ -80,7 +62,6 @@ func (s *Store) rows(ids []protocol.MessageID, drafts []push.Draft, keys [][]ind
 		if d.Message.GetExpiry() == 0 || len(keys[i]) == 0 {
 			continue
 		}
-		// Срок — под потолком message_ttl (FR-29), отсчёт — от секунд mid.
 		expiry := min(d.Message.GetExpiry(), s.messageTTLSeconds)
 		body, err := protocol.EncodeIssued(ids[i], d.Message, expiry)
 		if err != nil {
@@ -101,14 +82,9 @@ func (s *Store) rows(ids []protocol.MessageID, drafts []push.Draft, keys [][]ind
 	return out, nil
 }
 
-// insert пишет строки партии: тела, реестр активности, ссылки. Реестр идёт
-// до ссылок и в порядке ключа: сборщик мусора берёт блокировки в том же
-// порядке, сначала строку реестра, затем ссылки её канала, и две транзакции
-// не встречаются крест-накрест.
-//
-// Тело вставляется без «пропустить, если есть»: mid только что выдан, и
-// совпадение с уже лежащей строкой означает откатившийся счётчик — молча
-// оставить чужое тело под новым mid хуже, чем отказать.
+// insert берёт блокировки реестра и ссылок в порядке сборщика (ADR-0036).
+// Дубликат mid означает откат счётчика: существующее тело нельзя молча
+// оставить под вновь выданным идентификатором.
 func (s *Store) insert(ctx context.Context, tx *sql.Tx, tenant string, rows batchRows) error {
 	for start := 0; start < len(rows.messages); {
 		end, size := start, 0
@@ -150,7 +126,6 @@ func (s *Store) insert(ctx context.Context, tx *sql.Tx, tenant string, rows batc
 	return nil
 }
 
-// fault — шов теста commitFault.
 func (s *Store) fault(stage string) error {
 	if s.commitFault == nil {
 		return nil
@@ -158,7 +133,6 @@ func (s *Store) fault(stage string) error {
 	return s.commitFault(stage)
 }
 
-// insertRefs пишет строки вида (арендатор, пространство, канал, mid) порциями.
 func (s *Store) insertRefs(ctx context.Context, tx *sql.Tx, tenant, head string, refs []ref, tail string) error {
 	for start := 0; start < len(refs); start += rowsPerStatement {
 		part := refs[start:min(start+rowsPerStatement, len(refs))]
@@ -173,7 +147,6 @@ func (s *Store) insertRefs(ctx context.Context, tx *sql.Tx, tenant, head string,
 	return nil
 }
 
-// execRows исполняет многострочный INSERT из n строк по четыре значения.
 func (s *Store) execRows(ctx context.Context, tx *sql.Tx, head string, n int, tail string, args []any) error {
 	var b strings.Builder
 	b.Grow(len(head) + 14*n + len(tail))
@@ -189,7 +162,6 @@ func (s *Store) execRows(ctx context.Context, tx *sql.Tx, head string, n int, ta
 	return err
 }
 
-// compareKeys — порядок ключей индекса: пространство, затем канал.
 func compareKeys(a, b indexKey) int {
 	return cmp.Or(cmp.Compare(a.publicFlag(), b.publicFlag()), strings.Compare(a.channel, b.channel))
 }

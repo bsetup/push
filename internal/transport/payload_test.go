@@ -17,9 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// countingListener считает, сколько байт сервер прочитал из соединения к
-// началу ответа. Дочитал ли он тело, со стороны клиента видно только по обрыву
-// записи, а тот зависит от размеров буферов ядра.
+// Обрыв записи клиента зависит от буферов ядра и не показывает объём чтения.
 type countingListener struct {
 	net.Listener
 	mu    sync.Mutex
@@ -39,8 +37,6 @@ func (l *countingListener) Accept() (net.Conn, error) {
 	return cc, nil
 }
 
-// readBeforeAnswer — сколько байт сервер прочитал до первого байта ответа на
-// единственном соединении слушателя.
 func (l *countingListener) readBeforeAnswer(t *testing.T) int64 {
 	t.Helper()
 	l.mu.Lock()
@@ -66,10 +62,7 @@ func (c *countingConn) Write(p []byte) (int, error) {
 	return c.Conn.Write(p)
 }
 
-// postOversized отправляет запрос с объявленной длиной тела limit+extra и
-// самим телом, как это делает urllib стенда, и читает ответ. Тело пишется
-// своей горутиной: сервер, не читающий тела, иначе остановил бы запись
-// теста, а не свою.
+// Тело пишется отдельно, чтобы отказ сервера читать его не блокировал тест.
 func postOversized(
 	t *testing.T,
 	h http.Handler,
@@ -98,9 +91,6 @@ func postOversized(
 	return resp, cl, len(head)
 }
 
-// Тело сверх max_payload получает 413 после чтения limit+1 байта тела: сервер
-// читает не меньше limit+1 байт и не всё тело, соединение закрывается
-// (checkPayload, вектор smoke.py №8).
 func TestOversizedBodyIsReadUpToLimitBeforeRefusal(t *testing.T) {
 	const limit = 64 << 10
 	h := newFullHarness(t, func(o *tuning) { o.Limits.MaxPayload = limit })
@@ -123,9 +113,6 @@ func TestOversizedBodyIsReadUpToLimitBeforeRefusal(t *testing.T) {
 	}
 }
 
-// Объявленная длина сверх предела решает раньше 4012 у /rest/ — как у
-// оригинала, где тело копится раньше разбора (ADR-0045, п. 2): соединение без
-// публичного канала получает тот же 413 после тех же limit+1 байт.
 func TestDeclaredOversizeOutranksMissingPublicChannel(t *testing.T) {
 	const limit = 64 << 10
 	h := newFullHarness(t, func(o *tuning) { o.Limits.MaxPayload = limit })
@@ -141,8 +128,6 @@ func TestDeclaredOversizeOutranksMissingPublicChannel(t *testing.T) {
 	assert.GreaterOrEqualf(t, cl.readBeforeAnswer(t), int64(head+limit+1), "413 — после limit+1 байт тела")
 }
 
-// Тело длиной ровно max_payload принимается: 413 даёт тело больше предела
-// (FR-20, routing.js:298).
 func TestBodyOfExactlyLimitIsAccepted(t *testing.T) {
 	const limit = 1024
 	h := newFullHarness(t, func(o *tuning) { o.Limits.MaxPayload = limit })

@@ -11,8 +11,6 @@ import (
 
 func md(text string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(text)} }
 
-// target — документ, на который ссылаются фикстуры: кириллица, `код` и номер
-// раздела в заголовке, повтор заголовка.
 const target = "# Развёртывание\n\n## 5. Интеграция с `nginx`\n\n### Пример\n\n### Пример\n"
 
 func TestWorkingLinksPass(t *testing.T) {
@@ -54,8 +52,6 @@ func TestBrokenLinksAreReported(t *testing.T) {
 	}
 }
 
-// Пример в блоке кода и `ссылка` в строке кода проверку не задевают, даже
-// когда указывают на несуществующий файл.
 func TestLinksInCodeAreIgnored(t *testing.T) {
 	fsys := fstest.MapFS{
 		"README.md": md(
@@ -69,7 +65,6 @@ func TestLinksInCodeAreIgnored(t *testing.T) {
 	assert.Emptyf(t, problems, "ссылок вне кода нет")
 }
 
-// Markdown в служебных каталогах и артефактах сборки не проверяется.
 func TestToolDirectoriesAreSkipped(t *testing.T) {
 	fsys := fstest.MapFS{
 		".superpowers/sdd/plan.md": md("[x](missing.md)\n"),

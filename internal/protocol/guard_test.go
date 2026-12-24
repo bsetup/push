@@ -10,22 +10,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Два инварианта этого пакета не проверяются никаким чёрным ящиком, потому что
-// нарушение обоих даёт правдоподобный и проходящий тест Go ↔ Go, а ломает
-// реальных PHP- и JS-клиентов. Оба закреплены статически — чтением исходников,
-// как и постоянное время сравнения подписи в internal/channel.
+// Go↔Go может пройти при нарушении формата клиентов, поэтому проверяем исходники.
 func TestPackageSourcesKeepWireInvariants(t *testing.T) {
 	sources := packageCode(t)
 	require.NotEmptyf(t, sources, "исходники пакета должны находиться рядом с тестом")
 
 	for name, src := range sources {
-		// FR-21: length-префикса на проводе нет. protodelim его добавляет, и
-		// в этом пакете ему не место.
 		assert.NotContainsf(t, src, "protodelim", "%s: кадр не несёт varint-префикса длины, protodelim здесь запрещён", name)
 
-		// ADR-0017: тело легаси-формата подставляется сырым, меняются в нём
-		// только байты замен ADR-0062. json.Valid допустим: он только решает,
-		// писать ли предупреждение. Сериализация и экранирование тела — нет.
 		assert.NotContainsf(t, src, "json.Marshal", "%s: тело легаси-формата не сериализуется, а копируется (ADR-0017)", name)
 		assert.NotContainsf(
 			t,
@@ -42,8 +34,6 @@ func TestPackageSourcesKeepWireInvariants(t *testing.T) {
 			"зовёт её публикация, один раз на сообщение")
 }
 
-// Тексты кодов — байты внешнего контракта. Собирать их программно нельзя:
-// точка входит в текст конкретного кода и есть не у всех (FR-25).
 func TestCodeTextsAreLiterals(t *testing.T) {
 	src := packageCode(t)["codes.go"]
 	require.NotEmptyf(t, src, "codes.go обязан существовать")
@@ -54,9 +44,7 @@ func TestCodeTextsAreLiterals(t *testing.T) {
 		"текст 4029 обязан храниться литералом без точки — именно так его видит клиент")
 }
 
-// packageCode отдаёт исходники пакета без строчных комментариев: запреты
-// относятся к коду, и комментарий, объясняющий запрет словом protodelim,
-// тест не роняет.
+// packageCode исключает комментарии, чтобы упоминание запрета не роняло тест.
 func packageCode(t *testing.T) map[string]string {
 	t.Helper()
 	paths, err := filepath.Glob("*.go")

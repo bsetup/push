@@ -15,9 +15,6 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// SERVER_RESTART уходит подписчику тем же конвертом, что и обычное сообщение:
-// клиентский JS разбирает его тем же кодом, а команду узнаёт по module_id и
-// command внутри тела (site/content/docs/compatibility/websocket.md §10, ADR-0007).
 func TestBroadcastShutdownSendsRestartCommandToSubscriber(t *testing.T) {
 	h := hub.New(hub.Options{})
 	core := newCore(t, Options{Hub: h})
@@ -35,9 +32,6 @@ func TestBroadcastShutdownSendsRestartCommandToSubscriber(t *testing.T) {
 		"команда эфемерна: докачивать предупреждение об остановке после переподключения бессмысленно (FR-28)")
 }
 
-// Идентификатор команде выдаёт хранилище, как и любому другому сообщению:
-// клиент ведёт по нему курсор сессии, и выдуманный mid сбил бы докачку после
-// переподключения (ADR-0002).
 func TestBroadcastShutdownTakesMessageIDFromStore(t *testing.T) {
 	h := hub.New(hub.Options{})
 	store := newFakeStore()
@@ -55,9 +49,6 @@ func TestBroadcastShutdownTakesMessageIDFromStore(t *testing.T) {
 	assert.Emptyf(t, store.appends(), "эфемерная команда в хранилище не пишется (FR-28)")
 }
 
-// Недоступное хранилище не выдаст mid, и команда такому арендатору не уходит:
-// с выдуманным идентификатором клиент запомнил бы его курсором сессии
-// (NFR-13).
 func TestBroadcastShutdownSkipsTenantWithoutMessageID(t *testing.T) {
 	h := hub.New(hub.Options{})
 	store := newFakeStore()
@@ -74,10 +65,6 @@ func TestBroadcastShutdownSkipsTenantWithoutMessageID(t *testing.T) {
 	assert.Containsf(t, failures, "store/commit", "отказ фиксации обязан считаться, получено %v", failures)
 }
 
-// SERVER_RESTART идёт конвейером арендатора (ADR-0039): его mid больше всех
-// разосланных, и подписчик получает его после всего, что получило mid раньше.
-// Клиент продолжит докачку с mid предупреждения, и сообщение с меньшим mid,
-// разосланное после предупреждения, он не докачал бы.
 func TestBroadcastShutdownMidIsGreaterThanEveryBroadcast(t *testing.T) {
 	store := newGatedNext(t)
 	h := hub.New(hub.Options{})
@@ -112,8 +99,6 @@ func TestBroadcastShutdownMidIsGreaterThanEveryBroadcast(t *testing.T) {
 	assert.Equalf(t, 1, <-warned, "предупреждение доставлено одному соединению")
 }
 
-// Зависшее хранилище не держит остановку дольше её срока: предупреждение,
-// стоящее в конвейере за зависшей публикацией, перестают ждать по ctx.
 func TestBroadcastShutdownGivesUpAtDeadline(t *testing.T) {
 	store := newGatedNext(t)
 	h := hub.New(hub.Options{})

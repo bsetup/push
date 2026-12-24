@@ -14,8 +14,6 @@ import (
 )
 
 const (
-	// Идентификаторы каналов. Настоящие порождаются как md5; реестру важна
-	// только различимость, поэтому они читаемые.
 	privA   = "aa000000000000000000000000000001"
 	privB   = "bb000000000000000000000000000002"
 	pubA    = "cc000000000000000000000000000003"
@@ -23,12 +21,9 @@ const (
 	tenantA = "portal-a"
 	tenantB = "portal-b"
 
-	// noLimit — «лимит соединений на канал не проверяется»: тесты, которым он
-	// не нужен, не должны случайно упереться в него.
 	noLimit = 0
 )
 
-// Сообщение, адресованное приватному каналу подписки, доходит до соединения.
 func TestBroadcastReachesSubscriberOfPrivateChannel(t *testing.T) {
 	h := New(Options{})
 	c := h.Add(tenantA, []channel.Ref{privateRef(t, privA)}, noLimit)
@@ -39,9 +34,6 @@ func TestBroadcastReachesSubscriberOfPrivateChannel(t *testing.T) {
 	assert.Equalf(t, "привет", next(t, c).GetBody(), "подписчик приватного канала обязан получить сообщение")
 }
 
-// Публичный канал — псевдоним приватного: карта трансляции живёт в реестре
-// (site/content/docs/architecture/delivery.md §7.2), поэтому публикация на публичный идентификатор
-// находит соединение, объявившее его при подписке.
 func TestBroadcastToPublicIDTranslatesToPrivateChannel(t *testing.T) {
 	h := New(Options{})
 	c := h.Add(tenantA, []channel.Ref{pairRef(t, privA, pubA)}, noLimit)
@@ -52,8 +44,6 @@ func TestBroadcastToPublicIDTranslatesToPrivateChannel(t *testing.T) {
 	assert.Equalf(t, "через псевдоним", next(t, c).GetBody(), "соединение обязано получить сообщение публичного канала")
 }
 
-// Чужой канал, чужой арендатор и незаявленный публичный идентификатор — три
-// разных способа не получить сообщение (FR-43).
 func TestBroadcastDoesNotLeakBeyondAddressee(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -82,9 +72,6 @@ func TestBroadcastDoesNotLeakBeyondAddressee(t *testing.T) {
 	}
 }
 
-// Порядок доставки одному подписчику сохраняется (NFR-25): в однопоточном
-// оригинале он получался бесплатно, у нас его держит единственный буфер
-// соединения.
 func TestBroadcastKeepsDeliveryOrder(t *testing.T) {
 	h := New(Options{})
 	c := h.Add(tenantA, []channel.Ref{privateRef(t, privA)}, noLimit)
@@ -99,8 +86,6 @@ func TestBroadcastKeepsDeliveryOrder(t *testing.T) {
 	}
 }
 
-// Снятое с учёта соединение перестаёт быть получателем и по приватному
-// каналу, и по псевдониму.
 func TestRemoveStopsDelivery(t *testing.T) {
 	h := New(Options{})
 	c := h.Add(tenantA, []channel.Ref{pairRef(t, privA, pubA)}, noLimit)
@@ -114,15 +99,11 @@ func TestRemoveStopsDelivery(t *testing.T) {
 	assert.Equalf(t, ReasonRemoved, c.Reason(), "снятие с учёта — штатная причина выбытия")
 }
 
-// Запись карты трансляции не переживает последнего подписчика канала:
-// публикация на такой псевдоним не доходит до соединения, которое его не
-// заявляло, хотя приватный канал у них общий.
 func TestTranslationDoesNotOutliveItsSubscriber(t *testing.T) {
 	h := New(Options{})
 	declared := h.Add(tenantA, []channel.Ref{pairRef(t, privA, pubA)}, noLimit)
 	h.Remove(declared)
 
-	// Тот же приватный канал, но псевдоним не заявлен.
 	plain := h.Add(tenantA, []channel.Ref{privateRef(t, privA)}, noLimit)
 
 	sent := h.Broadcast(tenantA, []channel.Ref{publicRef(t, pubA)}, message("по забытому псевдониму"))
@@ -131,9 +112,6 @@ func TestTranslationDoesNotOutliveItsSubscriber(t *testing.T) {
 	assertNothing(t, plain)
 }
 
-// Число каналов с локальными подписчиками уходит в запись процесса полем
-// channels и показывает, что реестр не копит осиротевшие записи снятых
-// соединений.
 func TestChannelsCountsOnlyLiveSubscriptions(t *testing.T) {
 	h := New(Options{})
 	require.Zerof(t, h.Channels(), "пустой реестр не знает ни одного канала")
@@ -152,7 +130,6 @@ func TestChannelsCountsOnlyLiveSubscriptions(t *testing.T) {
 	assert.Zerof(t, h.Channels(), "снятие всех соединений обязано опустошить реестр, а не оставить пустые записи")
 }
 
-// privateRef — подписка или получатель без публичной части.
 func privateRef(t *testing.T, hexID string) channel.Ref {
 	t.Helper()
 	id, err := channel.ParseID(hexID)
@@ -160,8 +137,6 @@ func privateRef(t *testing.T, hexID string) channel.Ref {
 	return channel.Ref{Private: id}
 }
 
-// publicRef — получатель, адресованный публичным идентификатором: приватной
-// части у такого адреса нет (Receiver.isPrivate = false оригинала).
 func publicRef(t *testing.T, hexID string) channel.Ref {
 	t.Helper()
 	id, err := channel.ParseID(hexID)
@@ -169,7 +144,6 @@ func publicRef(t *testing.T, hexID string) channel.Ref {
 	return channel.Ref{Public: id, HasPublic: true}
 }
 
-// pairRef — подписка на канал с публичным псевдонимом.
 func pairRef(t *testing.T, privateHex, publicHex string) channel.Ref {
 	t.Helper()
 	ref := privateRef(t, privateHex)
@@ -182,8 +156,6 @@ func message(body string) *pb.OutgoingMessage { return &pb.OutgoingMessage{Body:
 
 func body(i int) string { return fmt.Sprintf("сообщение %d", i) }
 
-// next достаёт очередное сообщение соединения и проваливает тест, если
-// соединение закрылось или за две секунды ничего не пришло.
 func next(t *testing.T, c *Conn) *pb.OutgoingMessage {
 	t.Helper()
 	deadline := time.After(2 * time.Second)
@@ -204,18 +176,13 @@ func next(t *testing.T, c *Conn) *pb.OutgoingMessage {
 	}
 }
 
-// assertNothing проверяет, что соединению ничего не адресовано. Короткое окно
-// вместо мгновенной проверки: рассылка идёт вне блокировки реестра, и
-// мгновенная проверка пропустила бы доставку, случившуюся на такт позже.
+// Окно ожидания учитывает доставку вне блокировки реестра.
 func assertNothing(t *testing.T, c *Conn) {
 	t.Helper()
 	assert.Neverf(t, func() bool { return c.Queued() > 0 }, 50*time.Millisecond, time.Millisecond,
 		"соединение получило чужое сообщение")
 }
 
-// BroadcastTenant нужна остановке (ADR-0007) и считает соединения:
-// подписчик нескольких каналов получает команду один раз. У Broadcast
-// дедупликации нет, как у оригинала (site/content/docs/compatibility/routes.md §1.5).
 func TestBroadcastTenantReachesEveryConnectionOnce(t *testing.T) {
 	h := New(Options{})
 	many := h.Add(tenantA, []channel.Ref{privateRef(t, privA), pairRef(t, privB, pubB)}, noLimit)
@@ -231,12 +198,7 @@ func TestBroadcastTenantReachesEveryConnectionOnce(t *testing.T) {
 		"соединение, делящее канал с другим, обязано получить свою копию")
 }
 
-// Сообщение одного арендатора не уходит соединениям другого, даже на том же
-// идентификаторе канала: mid арендаторов независимы (ADR-0002), и чужой
-// курсор сбил бы докачку (FR-43). Каналы обоих арендаторов лежат в одном шарде
-// (общий старший байт), и чужой ключ не останавливает обход своих: при восьми
-// своих и восьми чужих ключах порядок обхода карты не спрячет обрыв на первом
-// чужом.
+// Ключи обоих арендаторов в одном шарде проверяют продолжение обхода.
 func TestBroadcastTenantSkipsOtherTenants(t *testing.T) {
 	h := New(Options{})
 	var own, foreign []*Conn
@@ -257,9 +219,6 @@ func TestBroadcastTenantSkipsOtherTenants(t *testing.T) {
 	}
 }
 
-// Арендаторы реестра — те, у кого есть хоть одно соединение, без повторов:
-// остановка собирает по ним предупреждения, и лишний арендатор стоил бы mid,
-// а пропущенный — предупреждения.
 func TestTenantsListsTenantsWithConnections(t *testing.T) {
 	h := New(Options{})
 	h.Add(tenantB, []channel.Ref{privateRef(t, privA), privateRef(t, privB)}, noLimit)
@@ -272,10 +231,6 @@ func TestTenantsListsTenantsWithConnections(t *testing.T) {
 	assert.Equalf(t, []string{tenantB}, h.Tenants(), "арендатор без соединений из списка выбывает")
 }
 
-// Refs отдаёт копию каналов соединения: срез уходит в порты (Presence.Touch на
-// каждом pong, Store.LastID на таймауте long-polling), и драйвер, переставивший
-// или переписавший срез, не меняет каналы, по которым соединение продлевает
-// присутствие.
 func TestRefsHandsOutCopyOfSubscription(t *testing.T) {
 	h := New(Options{})
 	c := h.Add(tenantA, []channel.Ref{pairRef(t, privA, pubA), privateRef(t, privB)}, noLimit)

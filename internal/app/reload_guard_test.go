@@ -18,11 +18,6 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Решения о сбоях горутины перечитывания: паника, отказ реестра, остановка
-// посреди перечитывания, Run без загрузчика.
-
-// loopUnderTest — горутина перечитывания с набором арендаторов set,
-// загрузчиком load и журналом в out. Останавливается вместе с тестом.
 type loopUnderTest struct {
 	hangups chan os.Signal
 	metrics *stats.Metrics
@@ -47,19 +42,13 @@ func startLoop(t *testing.T, running config.Config, set tenantSet,
 	return l
 }
 
-// stop останавливает горутину и ждёт её.
 func (l *loopUnderTest) stop() {
 	l.cancel()
 	<-l.done
 }
 
-// Паника загрузчика (например, на правленом файле) не валит процесс
-// (ADR-0070, п. 10): она оставляет запись, считается отказом, и горутина
-// перечитывания принимает следующий SIGHUP.
 func TestHangupPanicIsRefusedAndLoopGoesOn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		// Арендаторы — только из конфигурации: таблицы и её расписания здесь
-		// нет, перечитывание идёт лишь по SIGHUP.
 		running := bothConfig(t, "portal-a")
 		running.Tenants.Source, running.Tenants.DSN = config.TenantSourceConfig, ""
 		listed := tenant.NewConfigSource(running.TenantList)
@@ -88,8 +77,6 @@ func TestHangupPanicIsRefusedAndLoopGoesOn(t *testing.T) {
 	})
 }
 
-// conflictSource — «таблица» арендаторов, строка которой занимает clientId
-// client-b, пока conflict — истина.
 type conflictSource struct{ conflict atomic.Bool }
 
 func (s *conflictSource) Load(context.Context) ([]tenant.Tenant, error) {
@@ -100,10 +87,6 @@ func (s *conflictSource) Load(context.Context) ([]tenant.Tenant, error) {
 	return []tenant.Tenant{{ID: "portal-db", Key: "k", ClientID: clientID, Enabled: true, PublishAuth: "network"}}, nil
 }
 
-// Набор, который реестр отверг (clientId арендатора файла занят строкой
-// таблицы), источнику возвращается прежним (ADR-0070, п. 5): иначе
-// перечитывание таблицы по расписанию, когда строку поправят, применило бы
-// отвергнутый набор без записи и счётчика перечитывания конфигурации.
 func TestRefusedRegistryReloadRestoresTenantList(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		running := bothConfig(t, "portal-a")
@@ -122,7 +105,7 @@ func TestRefusedRegistryReloadRestoresTenantList(t *testing.T) {
 			"занятый clientId обязан отвергать перечитывание")
 		db.conflict.Store(false)
 
-		time.Sleep(20 * time.Millisecond) // период таблицы — 15 мс
+		time.Sleep(20 * time.Millisecond) // Период опроса таблицы — 15 мс.
 		synctest.Wait()
 
 		var ids []string
@@ -134,8 +117,6 @@ func TestRefusedRegistryReloadRestoresTenantList(t *testing.T) {
 	})
 }
 
-// Перезагрузка реестра, прерванная остановкой процесса посреди SIGHUP, не
-// отказ набора: нет ни записи «отвергнуто», ни приращения счётчика.
 func TestHangupCutByShutdownIsNotARefusal(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		running := bothConfig(t, "portal-a")
@@ -155,16 +136,12 @@ func TestHangupCutByShutdownIsNotARefusal(t *testing.T) {
 	})
 }
 
-// Run без загрузчика конфигурации отказывает при старте (ADR-0070, п. 9):
-// перечитывать было бы нечем, и первый SIGHUP иначе кончился бы паникой.
 func TestRunRefusesToStartWithoutConfigLoader(t *testing.T) {
 	err := Run(t.Context(), runConfig(t, "127.0.0.1:0"), nil, &syncBuffer{}, Reload{})
 
 	require.ErrorIsf(t, err, errNoConfigLoader, "Run без загрузчика обязан отказывать: %v", err)
 }
 
-// panicSource — «таблица» арендаторов, чтение которой падает с паникой, пока
-// panics — истина.
 type panicSource struct{ panics atomic.Bool }
 
 func (s *panicSource) Load(context.Context) ([]tenant.Tenant, error) {
@@ -174,8 +151,6 @@ func (s *panicSource) Load(context.Context) ([]tenant.Tenant, error) {
 	return []tenant.Tenant{{ID: "portal-db", Key: "k", Enabled: true, PublishAuth: "network"}}, nil
 }
 
-// Паника применения арендаторов не стирает отказ пары TLS, случившийся раньше
-// в том же SIGHUP: строка Status называет оба отказа (ADR-0071, ADR-0077).
 func TestPanickedTenantApplyKeepsRefusedTLSPairInStatus(t *testing.T) {
 	running := bothConfig(t, "portal-a")
 	listed := tenant.NewConfigSource(running.TenantList)
@@ -207,10 +182,6 @@ func TestPanickedTenantApplyKeepsRefusedTLSPairInStatus(t *testing.T) {
 		"паника арендаторов сохраняет в Status и их отказ, и уже случившийся отказ пары TLS")
 }
 
-// Паника посреди перезагрузки реестра, после того как источнику положен
-// свежий список, возвращает источнику прежний (ADR-0070, п. 10): иначе
-// перечитывание таблицы по расписанию применило бы набор, перечитывание
-// которого отказало.
 func TestPanicDuringRegistryReloadRestoresTenantList(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		running := bothConfig(t, "portal-a")
@@ -228,7 +199,7 @@ func TestPanicDuringRegistryReloadRestoresTenantList(t *testing.T) {
 			"паника реестра обязана отвергать перечитывание")
 		db.panics.Store(false)
 
-		time.Sleep(20 * time.Millisecond) // период таблицы — 15 мс
+		time.Sleep(20 * time.Millisecond) // Период опроса таблицы — 15 мс.
 		synctest.Wait()
 
 		var ids []string

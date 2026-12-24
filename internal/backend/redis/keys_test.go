@@ -13,14 +13,7 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Раскладка ключей под Redis Cluster (ADR-0082): каждая команда и каждый
-// скрипт драйвера трогает ключи одного слота. Слот здесь считается так же,
-// как его считает Redis Cluster, — без сервера: мутант раскладки убивается
-// обычным прогоном, без тега backends.
-
-// keySlot — слот ключа по спецификации Redis Cluster: CRC16 (XMODEM) хеш-тега
-// — части между первой «{» и первой «}» после неё, если она не пуста, —
-// иначе всего ключа, по модулю 16384.
+// Алгоритм слота взят из спецификации Redis Cluster.
 func keySlot(key string) int {
 	if open := strings.IndexByte(key, '{'); open >= 0 {
 		if size := strings.IndexByte(key[open+1:], '}'); size > 0 {
@@ -41,9 +34,6 @@ func keySlot(key string) int {
 	return int(crc) % 16384
 }
 
-// Вспомогательный keySlot сверен с примерами спецификации Redis Cluster:
-// CRC16 строки «123456789» — 0x31C3, ключи с одним тегом — в одном слоте,
-// пустой тег и «}» без «{» тегом не служат.
 func TestKeySlotFollowsRedisClusterSpec(t *testing.T) {
 	assert.Equalf(t, 0x31C3, keySlot("123456789"), "CRC16 XMODEM вектора спецификации")
 	assert.Equalf(t, keySlot("user1000"), keySlot("{user1000}.following"), "слот ключа с тегом — слот тега")
@@ -53,8 +43,6 @@ func TestKeySlotFollowsRedisClusterSpec(t *testing.T) {
 	assert.NotEqualf(t, keySlot("bar"), keySlot("foo{}{bar}"), "пустой тег не уступает следующему")
 }
 
-// layoutStore — хранилище без клиента: раскладке ключей и аргументам скрипта
-// партии сервер не нужен.
 func layoutStore() *Store {
 	return &Store{
 		prefix: defaultKeyPrefix, pool: newPool(0, 0),
@@ -63,10 +51,6 @@ func layoutStore() *Store {
 	}
 }
 
-// Все ключи партии — счётчик, оба реестра сборщика мусора, метка вызова,
-// индексы каналов и тела, чьи имена складывает скрипт, — в слоте арендатора:
-// Redis Cluster исполняет скрипт только над ключами одного слота (CROSSSLOT).
-// Слот у каждого арендатора свой, а не общий у всех: тег — сам арендатор.
 func TestBatchKeysShareTenantSlot(t *testing.T) {
 	st := layoutStore()
 	first := channel.Ref{Private: parseID(t, "aa000000000000000000000000000001")}
@@ -104,9 +88,6 @@ func TestBatchKeysShareTenantSlot(t *testing.T) {
 	assert.NotEqualf(t, a[2], b[2], "реестр индексов сборщика мусора — у каждого арендатора свой")
 }
 
-// Ключи чтения хранилища и меток присутствия — в слоте арендатора: докачка
-// читает тела одним MGET, метки — одним MGET (Online). Служебные ключи — в
-// своих слотах: реестр процессов (SMEMBERS и MGET записей), поток шины.
 func TestReadAndServiceKeysShareTheirSlots(t *testing.T) {
 	st := layoutStore()
 	p := &Presence{prefix: defaultKeyPrefix}
@@ -128,10 +109,6 @@ func TestReadAndServiceKeysShareTheirSlots(t *testing.T) {
 	assert.Equalf(t, keySlot("{bus}"), keySlot(busStream(defaultKeyPrefix)), "поток шины — тег {bus}")
 }
 
-// Арендатор с именем служебного тега — proc или bus — делит слот со
-// служебными ключами, но не совпадает ни с одним из них: за тегом арендатора
-// идут только его суффиксы (keys.go), а записи процессов — за «uid:». Даже uid,
-// похожий на суффикс арендатора, ключа арендатора не задевает.
 func TestTenantKeysNeverMatchServiceKeys(t *testing.T) {
 	st := layoutStore()
 	p := &Presence{prefix: defaultKeyPrefix}

@@ -17,11 +17,6 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Заголовки запроса к [[listener]] ограничены только байтами —
-// server.max_header_bytes с запасом буфера net/http (headerReadSlop). Запрос
-// с числом строк выше http.DefaultMaxHeaderValueCount принимается, пока
-// укладывается в байты (site/content/docs/compatibility/routes.md §1.2,
-// см. headerValueLimit), а сверх байтов получает 431.
 func TestListenerRefusesHeadersByBytesNotByLineCount(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -44,7 +39,6 @@ func TestListenerRefusesHeadersByBytesNotByLineCount(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			address := serveListener(t, tt.maxBytes)
 			var head strings.Builder
-			// Host — первая строка, остальные — короче некуда: «a:».
 			head.WriteString("GET /healthz HTTP/1.1\r\nHost: probe\r\n")
 			for range tt.lines {
 				head.WriteString("a:\r\n")
@@ -63,8 +57,6 @@ func TestListenerRefusesHeadersByBytesNotByLineCount(t *testing.T) {
 	}
 }
 
-// serveListener поднимает на свободном порту http.Server клиентского
-// слушателя, собранный newServer, как в Run, и отвечает 204 на любой запрос.
 func serveListener(t *testing.T, maxHeaderBytes int) string {
 	t.Helper()
 	srv := newServer(context.Background(), config.Server{
@@ -85,7 +77,6 @@ func serveListener(t *testing.T, maxHeaderBytes int) string {
 	return ln.Addr().String()
 }
 
-// statusOf отправляет запрос как есть и возвращает код ответа.
 func statusOf(t *testing.T, address, request string) int {
 	t.Helper()
 	conn, err := new(net.Dialer).DialContext(t.Context(), "tcp", address)

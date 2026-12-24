@@ -1,23 +1,6 @@
 #!/usr/bin/env bash
-# run.sh — Compose из site/content/docs/deployment/docker.md.
-#
-#   test/compose/run.sh              # make test/compose
-#
-# Файлы compose извлекаются из документа по первой строке-комментарию, а не
-# копируются: правка документа меняет и проверяемый файл, а исчезнувший блок
-# — явный отказ. Для каждого: docker compose config, сборка образа из
-# секции build, up, проба /healthz на 127.0.0.1:9090, затем публикация PHP на
-# 127.0.0.1:9010 и её доставка подписчику на 8080: из истории по курсору и
-# живьём, ожидающему long-poll. Так ловятся ошибки, видимые только при
-# запуске: build: . без Dockerfile в корне, sqlite с адресом Redis, конфиг с
-# публикацией на loopback контейнера.
-#
-# Проект compose — ${BSPUSH_COMPOSE_PROJECT:-bspush-compose}-<сценарий>; он
-# снимается с томами (down -v) при любом исходе. Образ сценарий собирает под
-# своим тегом bsetup-pushd:<проект> и удаляет его после себя: тег
-# bsetup-pushd:local из документа в извлечённом файле подменяется, чтобы не
-# перезаписать образ разработчика. Порты хоста — те, что в документе: 8080,
-# 9010, 9090; занятый порт — отказ до первого контейнера.
+# Файлы извлекаются из site/content/docs/deployment/docker.md, чтобы проверять сам документ.
+# Тег bsetup-pushd:local подменяется, чтобы не перезаписать образ разработчика.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -53,7 +36,6 @@ done
 
 sign() { printf '%s' "$1" | openssl dgst -sha1 -hmac "$BSPUSH_TENANT_DEFAULT_KEY" | awk '{print $NF}'; }
 
-# scenario <имя> <первая строка блока> <канал> — один файл compose целиком.
 scenario() {
   local name=$1 head=$2 priv=$3 compose
   compose=(docker compose -p "$project-$name" -f "$work/compose.yaml" --project-directory "$root")
@@ -62,7 +44,6 @@ scenario() {
 
   "${compose[@]}" config --quiet || fail "[$name] docker compose config отверг файл"
   echo "compose: [$name] docker compose config — файл принят"
-  # Без ключа файл отказывает сразу, а не поднимает процесс с пустым ключом.
   if (unset BSPUSH_TENANT_DEFAULT_KEY; "${compose[@]}" config --quiet >/dev/null 2>&1); then
     fail "[$name] без BSPUSH_TENANT_DEFAULT_KEY файл принимается — ключ обязан быть задан"
   fi
@@ -92,8 +73,7 @@ scenario() {
 
   curl -s --max-time 50 -o "$work/live" "http://127.0.0.1:8080/bitrix/sub/?CHANNEL_ID=$ids&revision=19" &
   local waiter=$! parked=""
-  # Публикация до того, как опрос встал в реестр, ушла бы мимо него: ждём
-  # соединение long-poll по метрике, а не по часам.
+  # Ждём long-poll по метрике: публикация до регистрации прошла бы мимо него.
   for _ in $(seq 1 100); do
     { curl -s http://127.0.0.1:9090/metrics || true; } | grep -q '^bsetup_push_connections{transport="longpoll"} 1$' && { parked=1; break; }
     sleep 0.1

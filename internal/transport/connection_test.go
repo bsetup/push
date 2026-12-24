@@ -13,8 +13,6 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// subscription регистрирует соединение в реестре и заворачивает его так же, как
-// это делает обработчик подписки.
 func subscription(t *testing.T, h *hub.Hub, refs []channel.Ref, maxPerChannel int) (*hub.Conn, *Connection) {
 	t.Helper()
 	conn := h.Add("portal", refs, maxPerChannel)
@@ -26,10 +24,6 @@ func privateRef(t *testing.T, hexID string) channel.Ref {
 	return channel.Ref{Private: mustID(t, hexID)}
 }
 
-// Сообщение, доставленное на границе таймаута, выигрывает у истёкшего
-// контекста. При двух готовых case select выбирает случайно, и без этого
-// правила эфемерное сообщение (expiry = 0, FR-28) было бы потеряно: в
-// хранилище его нет.
 func TestConnectionPrefersPendingMessageOverExpiredContext(t *testing.T) {
 	h := hub.New(hub.Options{Logger: discardLogger()})
 	refs := []channel.Ref{privateRef(t, chanPrivate)}
@@ -47,8 +41,6 @@ func TestConnectionPrefersPendingMessageOverExpiredContext(t *testing.T) {
 	assert.Equalf(t, hub.ReasonActive, reason, "соединение при этом остаётся живым")
 }
 
-// Ожидание без сообщений по истёкшему контексту — таймаут long-polling:
-// причина выбытия остаётся ReasonActive.
 func TestConnectionReturnsNothingOnExpiredContext(t *testing.T) {
 	h := hub.New(hub.Options{Logger: discardLogger()})
 	_, conn := subscription(t, h, []channel.Ref{privateRef(t, chanPrivate)}, 0)
@@ -61,9 +53,6 @@ func TestConnectionReturnsNothingOnExpiredContext(t *testing.T) {
 	assert.Equalf(t, hub.ReasonActive, reason, "истёкший контекст не является причиной выбытия соединения")
 }
 
-// Вытеснение лимитом max_conn_per_channel несёт прикладной код 4029 (FR-35):
-// связь занята более новым соединением, и следующий опрос упрётся в тот же
-// лимит — сообщить об этом важнее, чем отдать очередное сообщение.
 func TestConnectionReportsEvictionCode(t *testing.T) {
 	h := hub.New(hub.Options{Logger: discardLogger()})
 	refs := []channel.Ref{{Private: mustID(t, chanPrivate), Public: mustID(t, chanOther), HasPublic: true}}
@@ -80,12 +69,7 @@ func TestConnectionReportsEvictionCode(t *testing.T) {
 	assert.Equalf(t, "4029: Too many connections", code.StatusText(), "вытеснение отдаётся клиенту кодом 4029")
 }
 
-// Переполнение буфера прикладного кода не имеет (ADR-0005), но сообщение, уже
-// лежавшее в очереди, теряться не должно: клиент получит его этим же ответом, а
-// остальное докачает по mid.
 func TestConnectionDeliversPendingMessageOnOverflow(t *testing.T) {
-	// Триста байт — одно сообщение (тело плюс protocol.outgoingOverhead): второе
-	// переполняет.
 	h := hub.New(hub.Options{BufferBytes: 300, Logger: discardLogger()})
 	refs := []channel.Ref{privateRef(t, chanPrivate)}
 	conn, wrapped := subscription(t, h, refs, 0)
@@ -98,17 +82,10 @@ func TestConnectionDeliversPendingMessageOnOverflow(t *testing.T) {
 
 	require.NotNilf(t, msg, "сообщение, попавшее в очередь до переполнения, обязано дойти до клиента")
 	assert.Equalf(t, "первое", msg.Message.GetBody(), "отдаётся то, что успело попасть в буфер")
-	// Какая из двух готовых веток select выиграла — не важно и не проверяется:
-	// важно, что прикладного кода у переполнения нет ни в одной из них, иначе
-	// клиент получил бы 4029 вместо своего сообщения (ADR-0005).
 	assert.Zerof(t, int(reason.Code()), "прикладного кода у переполнения буфера нет")
 }
 
-// Живая копия сообщения, уже отданного докачкой (ADR-0039), не уходит
-// клиенту ни одной веткой ожидания: ни очередным сообщением, ни остатком
-// буфера на истёкшем контексте или переполнении. Какую из готовых веток
-// выберет select, решает случай, поэтому сценарий повторяется 64 раза:
-// пропуск одной ветки виден с вероятностью 1 − 2⁻⁶⁴.
+// Повторы проверяют обе случайно выбираемые ветки select.
 func TestConnectionSkipsSeenMessageInEveryBranch(t *testing.T) {
 	seen := &pb.OutgoingMessage{Id: []byte("seen"), Body: "уже отдано докачкой"}
 	isSeen := func(m *pb.OutgoingMessage) bool { return string(m.GetId()) == "seen" }
@@ -133,8 +110,6 @@ func TestConnectionSkipsSeenMessageInEveryBranch(t *testing.T) {
 	}
 }
 
-// Опрос, снятый восстановлением шины, не отдаёт лежащее в очереди
-// (см. ReasonResync, ADR-0044).
 func TestConnectionDoesNotHandOutQueuedMessageOnBusResync(t *testing.T) {
 	h := hub.New(hub.Options{Logger: discardLogger()})
 	refs := []channel.Ref{privateRef(t, chanPrivate)}
@@ -149,10 +124,6 @@ func TestConnectionDoesNotHandOutQueuedMessageOnBusResync(t *testing.T) {
 	assert.Equalf(t, hub.ReasonResync, reason, "причина — восстановление шины")
 }
 
-// Сообщение, пришедшее, пока опрос читал курсор ответа по таймауту, опрос
-// отдаёт в ответе, если соединение ещё в реестре. Соединение, снятое
-// восстановлением шины, лежащего в очереди не отдаёт (см. ReasonResync,
-// ADR-0044).
 func TestConnectionHandsOutArrivedMessageOnlyWhileRegistered(t *testing.T) {
 	refs := []channel.Ref{privateRef(t, chanPrivate)}
 
@@ -173,9 +144,6 @@ func TestConnectionHandsOutArrivedMessageOnlyWhileRegistered(t *testing.T) {
 	assert.Equalf(t, hub.ReasonResync, reason, "причина — восстановление шины")
 }
 
-// Вытесненное лимитом канала соединение отвечает опросу кодом 4029, даже если
-// сообщение легло в его очередь до вытеснения (так же, как Next): связь занята
-// новым соединением той же пары.
 func TestConnectionArrivedAfterEvictionIsTooManyConnections(t *testing.T) {
 	h := hub.New(hub.Options{Logger: discardLogger()})
 	pair := []channel.Ref{{Private: mustID(t, chanPrivate), Public: mustID(t, chanPublic), HasPublic: true}}

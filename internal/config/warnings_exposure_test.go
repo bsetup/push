@@ -19,33 +19,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Предупреждения открытости (NFR-35): сочетания, которые работают, но
-// открывают процесс шире, чем эксплуатант, вероятно, задумал. Старт они не
-// блокируют.
-
-// storeOnly — основной файл без арендаторов и слушателей.
 const storeOnly = "[store]\ndsn = \"/tmp/s.db\"\n"
 
-// listenerAt — [[listener]] на address с маршрутами routes ("\"sub\"" и т. п.).
 func listenerAt(address, routes string) string {
 	return "[[listener]]\naddress = \"" + address + "\"\nroutes = [" + routes + "]\n"
 }
 
-// withTLS — секция TLS последнего [[listener]].
 func withTLS(cert, key string) string {
 	return "[listener.tls]\ncert_file = \"" + cert + "\"\nkey_file = \"" + key + "\"\n"
 }
 
-// basicPortal — basic-арендатор с hosts <id>.example и секретом публикации.
 func basicPortal(id, secret string) string {
 	return undeclaredPortal(id) + "publish_auth = \"basic\"\npublish_secret = \"" + secret + "\"\n"
 }
 
-// twoBasic — два basic-арендатора: сценарий изолированных порталов на одной
-// машине.
 var twoBasic = basicPortal("portal-a", secretA) + basicPortal("portal-b", secretB)
 
-// warningsOf — предупреждения конфигурации src, которая обязана приниматься.
 func warningsOf(t *testing.T, src string) []string {
 	t.Helper()
 	_, warnings, err := Parse([]byte(src), noEnv)
@@ -53,17 +42,13 @@ func warningsOf(t *testing.T, src string) []string {
 	return warnings
 }
 
-// Подписка с TLS — прямой выход к браузерам без прокси: без предела
-// соединений адреса и без ограничителя частоты подписки один адрес займёт
-// процесс. Предупреждение называет, что выключено, и что предел соединений до
-// рукопожатия ставит файрвол, а не процесс.
 func TestTLSSubscriptionWithoutLimitsIsWarned(t *testing.T) {
 	cert, key := tlsPair(t)
 	tlsSub := listenerAt("0.0.0.0:8443", `"sub"`) + withTLS(cert, key)
 	const addrOff, rateOff = "limits.max_connections_per_addr = 0", "выключенном ограничителе частоты подписки"
 	cases := map[string]struct {
 		src  string
-		want []string // пусто — предупреждения нет
+		want []string
 	}{
 		"пределов нет":       {src: tlsSub, want: []string{addrOff, rateOff}},
 		"есть предел адреса": {src: tlsSub + "[limits]\nmax_connections_per_addr = 20\n", want: []string{rateOff}},
@@ -104,11 +89,6 @@ func TestTLSSubscriptionWithoutLimitsIsWarned(t *testing.T) {
 	}
 }
 
-// Слушатель pub не на loopback без ограничителя частоты публикации даёт
-// предупреждение: любой, кто достаёт до порта, без предела заставляет читать
-// тела до max_payload. Ограничитель считается заданным при rate_limit_enabled
-// и ненулевом rate_limit_pub_rps. Loopback — любой адрес 127.0.0.0/8, ::1 и
-// имя localhost; другие имена хостов не разрешаются и loopback не считаются.
 func TestPublicationOffLoopbackWithoutRateLimitIsWarned(t *testing.T) {
 	const want = "не на loopback при выключенном ограничителе частоты публикации"
 	cases := map[string]struct {
@@ -142,12 +122,6 @@ func TestPublicationOffLoopbackWithoutRateLimitIsWarned(t *testing.T) {
 	}
 }
 
-// Доверенный pub на адресе, открытом всем сетям, защищает только сетевая
-// изоляция лишь у network-арендатора (NFR-21), в том числе единственного без
-// способа. basic-арендатор доказывает право паролем, облачный подписью, и о
-// них предупреждать нечего. Арендаторов таблицы валидатор не видит, поэтому
-// при tenants.source ≠ "config" предупреждение приходит всегда, кроме
-// облачного режима. Отключённого network-арендатора публикация не достигает.
 func TestTrustedRoutesOnWildcardAreWarned(t *testing.T) {
 	const networkCause, tableCause = "— network, без пароля", "арендаторов таблицы (tenants.source = "
 	cases := map[string]struct {
@@ -201,17 +175,9 @@ func TestTrustedRoutesOnWildcardAreWarned(t *testing.T) {
 	}
 }
 
-// cloudTenantsOnly — облачный режим с одним облачным арендатором, без
-// [store]: его даёт storeOnly.
 const cloudTenantsOnly = "[server]\ncloud_mode = true\n" +
 	"[[tenant]]\nid = \"default\"\nkey = \"" + key32 + "\"\nclient_id = \"" + cloudClientA + "\"\n"
 
-// При двух и более basic-арендаторах на одной машине слушатель loopback на
-// непривилегированном порту в окне перезапуска займёт сосед и получит пароли
-// Basic, события и подписанные CHANNEL_ID (ADR-0075, остаточный риск). Порт
-// ниже 1024 соседу не достаётся. Отключённый basic-арендатор считается: его
-// портал на машине остаётся. Совет в предупреждении называет дроп-ин с
-// CAP_NET_BIND_SERVICE.
 func TestUnprivilegedLoopbackPortsWithSeveralBasicTenantsAreWarned(t *testing.T) {
 	const want = "порт loopback от 1024 при двух и более basic-арендаторах"
 	pair := listenerAt("127.0.0.1:8080", `"sub"`) + listenerAt("127.0.0.1:9010", `"pub","rest"`)
@@ -268,9 +234,6 @@ func TestUnprivilegedLoopbackPortsWithSeveralBasicTenantsAreWarned(t *testing.T)
 	}
 }
 
-// Служебный слушатель с профилировщиком, открытым loopback, при двух и более
-// basic-арендаторах отдаёт дампы кучи и стеков любому локальному
-// пользователю — соседнему порталу тоже (ADR-0075, остаточный риск).
 func TestPprofOpenToLoopbackWithSeveralBasicTenantsIsWarned(t *testing.T) {
 	const want = "observability.pprof_allow пускает loopback при двух и более basic-арендаторах"
 	cases := map[string]struct {
@@ -301,8 +264,6 @@ func TestPprofOpenToLoopbackWithSeveralBasicTenantsIsWarned(t *testing.T) {
 	}
 }
 
-// tlsPairFor выписывает самоподписанный сертификат на имена names и кладёт его
-// парой файлов.
 func tlsPairFor(t *testing.T, names ...string) (certFile, keyFile string) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -326,11 +287,6 @@ func tlsPairFor(t *testing.T, names ...string) (certFile, keyFile string) {
 	return certFile, keyFile
 }
 
-// Слушатель отдаёт один сертификат (ADR-0077): имя из hosts облачного
-// арендатора, которого сертификат TLS-слушателя sub не покрывает, браузер
-// портала отвергнет на рукопожатии. Порт в hosts на имя не влияет; wildcard
-// сертификата покрывает поддомен. В обычном режиме hosts — имена за nginx, и
-// предупреждения нет; слушатель без sub браузерам не отвечает.
 func TestCertificateNotCoveringCloudTenantHostIsWarned(t *testing.T) {
 	cert, key := tlsPairFor(t, "push.example", "*.portals.example")
 	tenants := "[[tenant]]\nid = \"b\"\nkey = \"" + key32 + "-b\"\nclient_id = \"" + cloudClientB + "\"\n" +
@@ -355,9 +311,6 @@ func TestCertificateNotCoveringCloudTenantHostIsWarned(t *testing.T) {
 	)
 }
 
-// Облачный портал строит адреса от корня — https://<shared_server_address>/pub/
-// (ADR-0076): явный путь не от корня без nginx, переписывающего пути, портал
-// не найдёт. Путь, равный корневому умолчанию, и обычный режим — не повод.
 func TestCloudPathsNotAtRootAreWarned(t *testing.T) {
 	cases := map[string]struct {
 		src  string

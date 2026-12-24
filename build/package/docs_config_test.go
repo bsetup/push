@@ -11,29 +11,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// unitEnvironment и unitUser — окружение и пользователь юнита: с ними проверка
-// конфигурации видит то же, что юнит на старте. Окружение — EnvironmentFile
-// юнита (необязательный, как в юните). Под пользователем юнита conffile (0640
-// root:bsetup-pushd), каталоги conf.d и tenants.d (2750) и пара TLS читаются
-// теми же правами, что у ExecStartPre.
 const (
 	unitEnvironment = "EnvironmentFile=-/etc/default/bsetup-pushd"
 	unitUser        = "User=bsetup-pushd"
-	// checkCollect — временный юнит проверки выгружается и после отказа: без
-	// него отвергнувшая проверка остаётся юнитом в failed, и
-	// systemctl is-system-running отвечает degraded до перезагрузки.
+
 	checkCollect = "--collect"
 )
 
-// Проверка конфигурации на машине с пакетом идёт с окружением и пользователем
-// юнита: переменные BSPUSH_* администратор держит в /etc/default/bsetup-pushd,
-// файлы порталов открыты только группе сервиса, а голый «bsetup-pushd config»
-// в оболочке администратора не видит первого и проверяет второе правами root.
-// Окружение пишется с «-»: файла /etc/default пакет не ставит, и без «-»
-// systemd-run отказал бы там, где юнит стартует. Каждое предложение запустить
-// config в пакетном контексте несёт окружение, пользователя юнита и --collect.
-// ExecStartPre получает окружение от systemd. Без пакета источники окружения
-// другие, поэтому страницы запуска без пакета проверяются отдельно.
 func TestConfigCheckInstructionsCarryTheUnitEnvironment(t *testing.T) {
 	root := filepath.Join(publicDocsRoot, "deployment")
 	cliChecked := false
@@ -71,17 +55,13 @@ func TestConfigCheckInstructionsCarryTheUnitEnvironment(t *testing.T) {
 	}
 }
 
-// Пресеты и образцы уезжают в пакет в /usr/share/bsetup-pushd/examples/ и
-// копируются администратором целиком — вместе с комментарием, который
-// советовал бы голый «bsetup-pushd config». Проверяются и файлы репозитория,
-// и то, что из них легло в дерево пакета.
 func TestPresetConfigCheckInstructionsCarryTheUnitEnvironment(t *testing.T) {
 	presets, err := filepath.Glob(filepath.Join("..", "..", "configs", "*.toml"))
 	require.NoError(t, err)
 	var checked int
 	for _, path := range presets {
 		if filepath.Base(path) == "dev.toml" {
-			continue // конфигурация разработки в поставку не входит
+			continue
 		}
 		body, readErr := os.ReadFile(path)
 		require.NoErrorf(t, readErr, "пресет %s", path)
@@ -108,10 +88,6 @@ func TestPresetConfigCheckInstructionsCarryTheUnitEnvironment(t *testing.T) {
 	}
 }
 
-// checkConfigInstructions — каждое «pushd config» текста несёт окружение,
-// пользователя юнита и --collect в той же строке, строкой выше или в строках,
-// продолженных обратной косой чертой; возвращает, сколько таких предложений
-// нашлось.
 func checkConfigInstructions(t *testing.T, name, body string) int {
 	t.Helper()
 	lines := strings.Split(body, "\n")

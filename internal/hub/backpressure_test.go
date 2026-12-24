@@ -16,10 +16,6 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// Медленный подписчик расплачивается за медлительность сам: его буфер
-// переполняется, соединение закрывается, а рассылка остальным не страдает
-// (ADR-0005, NFR-24–NFR-26). У оригинала backpressure нет, воспроизводить
-// нечего.
 func TestSlowSubscriberIsClosedAloneOnBufferOverflow(t *testing.T) {
 	const buffer = 2
 	h := New(Options{BufferBytes: buffer * protocol.NewOutgoing(message(body(0))).Size()})
@@ -28,11 +24,8 @@ func TestSlowSubscriberIsClosedAloneOnBufferOverflow(t *testing.T) {
 	slow := h.Add(tenantA, rcpt, noLimit)
 	fast := h.Add(tenantA, rcpt, noLimit)
 
-	// Исправный подписчик вычитывается синхронно после каждой рассылки: при
-	// буфере в два сообщения у него копится не больше одного. Горутина-читатель
-	// здесь не годится: рассылка её не ждёт, и при GOMAXPROCS=1 она не
-	// успевает проснуться, а исправное соединение переполнялось бы наравне с
-	// медленным.
+	// Горутина-читатель может не успеть за рассылкой и переполнить буфер
+	// исправного соединения, особенно при GOMAXPROCS=1.
 	const count = buffer + 3
 	for i := range count {
 		h.Broadcast(tenantA, rcpt, message(body(i)))
@@ -49,9 +42,6 @@ func TestSlowSubscriberIsClosedAloneOnBufferOverflow(t *testing.T) {
 	assert.Equalf(t, ReasonActive, fast.Reason(), "исправное соединение не должно пострадать от соседа по каналу")
 }
 
-// Закрытие по переполнению буфера писателя считается метрикой: по счётчику
-// строится график «медленные клиенты отваливаются» (NFR-13, NFR-16,
-// ADR-0005).
 func TestBufferOverflowIsCounted(t *testing.T) {
 	const buffer = 1
 	m := &countingMetrics{}
@@ -68,8 +58,6 @@ func TestBufferOverflowIsCounted(t *testing.T) {
 	assert.Equalf(t, 1, m.overflows(), "закрытие по переполнению буфера обязано увеличивать счётчик ровно один раз")
 }
 
-// countingMetrics считает вызовы, которыми реестр сообщает наружу о
-// переполнении и вытеснении.
 type countingMetrics struct {
 	mu      sync.Mutex
 	count   int
@@ -100,8 +88,6 @@ func (m *countingMetrics) overflows() int {
 	return m.count
 }
 
-// Лимит связей канала вытесняет самую старую связь, а новое соединение
-// принимается всегда (FR-35). Клиенту вытеснение видно кодом 4029.
 func TestOldestConnectionOfPublicChannelIsEvicted(t *testing.T) {
 	const limit = 100
 	h := New(Options{})
@@ -122,8 +108,6 @@ func TestOldestConnectionOfPublicChannelIsEvicted(t *testing.T) {
 	assert.Equalf(t, "после вытеснения", next(t, newest).GetBody(), "принятое соединение обязано получать рассылку")
 }
 
-// Канал без публичной части лимитом не ограничивается: проверка оригинала
-// живёт в ветке, где у канала есть publicId (site/content/docs/compatibility/errors.md §9.1).
 func TestChannelWithoutPublicPartIsNotLimited(t *testing.T) {
 	const limit = 2
 	h := New(Options{})
@@ -141,8 +125,6 @@ func TestChannelWithoutPublicPartIsNotLimited(t *testing.T) {
 		"рассылка обязана дойти до всех %d связей приватного канала", limit+1)
 }
 
-// Подписка, отписка и рассылка идут из множества горутин одновременно: гонки
-// реестра ловит -race (NFR-02), осиротевшие записи — пустой Channels.
 func TestRegistryUnderConcurrentPublishAndSubscribe(t *testing.T) {
 	const (
 		subscribers = 32
@@ -150,8 +132,7 @@ func TestRegistryUnderConcurrentPublishAndSubscribe(t *testing.T) {
 		rounds      = 50
 	)
 	h := New(Options{BufferBytes: 16 * protocol.NewOutgoing(message("под нагрузкой")).Size()})
-	// Каналы разбираются здесь, в горутине теста: хелперы проверяют разбор
-	// через require, а FailNow из чужой горутины не останавливает тест.
+	// Хелперы с require вызываются в горутине теста, не в рабочих горутинах.
 	pairs := []channel.Ref{pairRef(t, privA, pubA), pairRef(t, privB, pubA)}
 	targets := [][]channel.Ref{
 		{privateRef(t, privA), publicRef(t, pubA)},
@@ -191,10 +172,6 @@ func TestRegistryUnderConcurrentPublishAndSubscribe(t *testing.T) {
 		"после снятия всех соединений реестр обязан остаться пустым, без осиротевших записей")
 }
 
-// Вытеснение лимитом канала устраивает клиент: любой пользователь портала
-// открывает сколько угодно соединений своего канала. Записи прореживаются по
-// причине и арендатору (logrepeat): окно получает одну запись, следующее
-// называет пропущенные, метрика считает каждое вытеснение.
 func TestEvictionsAreThinnedButEachIsCounted(t *testing.T) {
 	var out strings.Builder
 	m := &countingMetrics{}

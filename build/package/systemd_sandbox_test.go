@@ -9,26 +9,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// unitSandbox — песочница юнита: ключ и значение, которое юнит задаёт.
-// Причины, по которым процессу это не мешает, стоят в комментариях над
-// группами. Прогон под настоящим systemd (сервис стартует, отвечает /healthz,
-// /readyz и /metrics, пишет базу SQLite) — test/acceptance/deb-lifecycle.sh.
 var unitSandbox = map[string]string{
-	// Привилегий нет и взять их неоткуда: порты по умолчанию — от 1024,
-	// setuid-бинарей нет; порт ниже 1024 открывает дроп-ин администратора
-	// (NFR-36, TestPrivilegedPortsDropInGrantsOnlyBindService).
 	"NoNewPrivileges":       "yes",
 	"CapabilityBoundingSet": "",
 	"RestrictSUIDSGID":      "yes",
-	// Файловая система — только чтение, кроме своих каталогов.
+
 	"ProtectSystem":  "strict",
 	"ProtectHome":    "yes",
 	"PrivateTmp":     "yes",
 	"PrivateDevices": "yes",
-	"UMask":          "0027", // база и журналы — 0640 (site/content/docs/deployment/debian.md)
-	// Ядро и чужие процессы не видны и не трогаются. ProcSubset=pid не задан:
-	// коллектор процесса Prometheus читает /proc/stat (время загрузки для
-	// process_start_time_seconds), и /metrics отвечал бы 500.
+	"UMask":          "0027",
+
 	"ProtectKernelTunables": "yes",
 	"ProtectKernelModules":  "yes",
 	"ProtectKernelLogs":     "yes",
@@ -36,16 +27,15 @@ var unitSandbox = map[string]string{
 	"ProtectClock":          "yes",
 	"ProtectHostname":       "yes",
 	"ProtectProc":           "invisible",
-	// Сеть — только IP и сокеты Unix (Redis, MySQL, PostgreSQL по сокету).
+
 	"RestrictAddressFamilies": "AF_UNIX AF_INET AF_INET6",
 	"RestrictNamespaces":      "yes",
 	"RestrictRealtime":        "yes",
 	"LockPersonality":         "yes",
-	// Go не генерирует код во время работы: страницы W+X ему не нужны.
+
 	"MemoryDenyWriteExecute": "yes",
 	"RemoveIPC":              "yes",
-	// Системные вызовы — набор системной службы; запрещённый вызов получает
-	// EPERM, а не убивает процесс SIGSYS посреди работы.
+
 	"SystemCallFilter":        "@system-service",
 	"SystemCallErrorNumber":   "EPERM",
 	"SystemCallArchitectures": "native",
@@ -65,7 +55,6 @@ func TestUnitSandboxesTheService(t *testing.T) {
 		"ProcSubset=pid прячет /proc/stat, и коллектор процесса ломает /metrics")
 }
 
-// Каждый ключ юнита держит смысловой тест. Ключ вне списка — решение без теста.
 func TestUnitHasNoKeyWithoutATest(t *testing.T) {
 	tested := map[string]map[string]bool{
 		"Unit": {
@@ -97,16 +86,8 @@ func TestUnitHasNoKeyWithoutATest(t *testing.T) {
 	assert.Emptyf(t, untested, "ключи юнита без смыслового теста: %v", untested)
 }
 
-// privilegedPortsDropIn — первая строка блока дроп-ина CAP_NET_BIND_SERVICE в
-// site/content/docs/deployment/systemd.md: по ней блок находят этот тест и
-// test/acceptance/deb-lifecycle.sh, который его исполняет.
 const privilegedPortsDropIn = "# /etc/systemd/system/bsetup-pushd.service.d/privileged-ports.conf"
 
-// NFR-36: порт ниже 1024 открывает дроп-ин администратора, юнит не
-// расширяется. В юните права нет: CapabilityBoundingSet= пуст,
-// AmbientCapabilities= не задан. Дроп-ин документа даёт только
-// CAP_NET_BIND_SERVICE: его копируют на машину как есть, и лишнее право ушло бы
-// туда же.
 func TestPrivilegedPortsDropInGrantsOnlyBindService(t *testing.T) {
 	const name = "deployment/systemd.md"
 	var block string

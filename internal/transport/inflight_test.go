@@ -16,11 +16,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Короткий запрос (статистика каналов, батч с ответом), начатый в паузе
-// остановки и застигнутый отменой контекста запросов, получает настоящий
-// ответ (см. workContext, ADR-0007).
-
-// gate — задвижка шва: entered закрывается, когда шов вызван, hold держит его.
 type gate struct {
 	entered chan struct{}
 	enter   func()
@@ -35,8 +30,6 @@ func newGate() *gate {
 	return g
 }
 
-// wait держит шов до release или до отмены ctx — так ждёт драйвер, уважающий
-// контекст.
 func (g *gate) wait(ctx context.Context) error {
 	g.enter()
 	select {
@@ -47,7 +40,6 @@ func (g *gate) wait(ctx context.Context) error {
 	}
 }
 
-// heldPresence — присутствие, чьё чтение Online стоит на задвижке.
 type heldPresence struct {
 	push.Presence
 	gate *gate
@@ -60,8 +52,6 @@ func (p heldPresence) Online(ctx context.Context, tenant string, rcpt []channel.
 	return p.Presence.Online(ctx, tenant, rcpt)
 }
 
-// shutdownMidway прогоняет запрос с контекстом, который отменяется остановкой,
-// пока шов стоит на задвижке, и отпускает задвижку после отмены.
 func shutdownMidway(h *harness, r *http.Request, g *gate) *http.Response {
 	ctx, cancel := context.WithCancelCause(r.Context())
 	done := make(chan *http.Response, 1)
@@ -72,9 +62,6 @@ func shutdownMidway(h *harness, r *http.Request, g *gate) *http.Response {
 	return <-done
 }
 
-// GET /pub/, застигнутый остановкой посреди чтения присутствия, отвечает
-// настоящим присутствием: ответ не «все не в сети», а журнал не получает
-// записи об отказе драйвера присутствия.
 func TestChannelStatsInFlightAtShutdownAnswersPresence(t *testing.T) {
 	g := newGate()
 	h := newFullHarness(t, func(o *tuning) {
@@ -94,10 +81,6 @@ func TestChannelStatsInFlightAtShutdownAnswersPresence(t *testing.T) {
 	assert.Falsef(t, failed, "остановка — не отказ драйвера присутствия, лог: %v", h.logs.all())
 }
 
-// Батч /rest/ с ответом, застигнутый остановкой, пока ждёт исполнения своей
-// публикации, отдаёт кадр ответа. Остановка не считается уходом клиента: иначе
-// net/http отдал бы пустой 200 без Content-Type и без заголовка CORS, и
-// браузер увидел бы сетевую ошибку.
 func TestRestAnswerInFlightAtShutdownAnswersFrame(t *testing.T) {
 	st := (*hookStore)(nil)
 	h := newFullHarness(t, func(o *tuning) {
@@ -124,9 +107,6 @@ func TestRestAnswerInFlightAtShutdownAnswersFrame(t *testing.T) {
 	assert.NotNilf(t, got.GetResponses()[0].GetChannelStats(), "ответ — статистика каналов: %v", got)
 }
 
-// Уход клиента отменяет ожидание батча: писать ответ некому, и обработчик не
-// держится до исполнения публикации. Уход клиента не отказ сервера: записи
-// уровня ERROR в журнале нет.
 func TestRestAnswerStopsWaitingWhenClientLeaves(t *testing.T) {
 	st := (*hookStore)(nil)
 	h := newFullHarness(t, func(o *tuning) {

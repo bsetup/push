@@ -15,14 +15,6 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Since отдаёт накопленное строго после курсора: до maxPerKey ссылок с
-// каждого ключа индекса, затем общий срез в maxTotal самых свежих (FR-30).
-// Срез считается по ссылкам, а не по найденным телам, и дедупликации нет: так
-// делает оригинал, и клиент это видит (site/content/docs/compatibility/routes.md §1.5).
-//
-// Запрос на ключ, а не один запрос на всю подписку: предел maxPerKey
-// действует на каждый ключ отдельно, и это та же форма, что MULTI из
-// ZREVRANGEBYLEX у оригинала.
 func (s *Store) Since(
 	ctx context.Context, tenant string, rcpt []channel.Ref, cursor protocol.MessageID,
 ) ([]*pb.OutgoingMessage, error) {
@@ -62,10 +54,6 @@ func (s *Store) Since(
 
 	out := make([]*pb.OutgoingMessage, 0, len(ids))
 	for _, mid := range ids {
-		// Ссылка в индексе переживает тело: сообщение могло протухнуть по
-		// собственному expiry раньше, чем до индекса дошёл сборщик мусора.
-		// Оригинал в этом месте получает от MGET null и молча пропускает
-		// запись — воспроизводим.
 		if msg, alive := bodies[mid]; alive {
 			out = append(out, msg)
 		}
@@ -73,9 +61,7 @@ func (s *Store) Since(
 	return out, nil
 }
 
-// refs — ссылки одного ключа индекса, новее курсора: до maxPerKey самых
-// свежих. Отказ называет арендатора, а не канал: ядро пишет его в журнал, а
-// знание идентификатора приватного канала равно праву читать канал.
+// Идентификатор приватного канала не включается в журнал: он даёт доступ.
 func (s *Store) refs(ctx context.Context, tenant string, k indexKey, cursor string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, s.d.bind(
 		`SELECT mid FROM channel_index
@@ -101,15 +87,7 @@ func (s *Store) refs(ctx context.Context, tenant string, k indexKey, cursor stri
 	return out, nil
 }
 
-// bodies достаёт живые тела одним запросом по уникальным идентификаторам:
-// повторы в списке — это одно и то же сообщение, адресованное нескольким
-// каналам подписки, и второй раз читать его из базы незачем.
-//
-// Живость судят часы драйвера, а не СУБД (ADR-0025): правило одно на все
-// драйверы порта, а сравнение со временем сервера дало бы двое часов на одно
-// решение. Тело декодируется прямо из буфера драйвера (sql.RawBytes) без
-// копии на сообщение: после волны переподключений Since читает докачку на
-// каждого клиента разом. Порча данных не молчит: запись в журнал (NFR-13).
+// sql.RawBytes избегает копии тела при массовой докачке.
 func (s *Store) bodies(ctx context.Context, tenant string, ids []string) (map[string]*pb.OutgoingMessage, error) {
 	args := make([]any, 0, len(ids)+2)
 	args = append(args, tenant, s.now().Unix())
@@ -121,8 +99,6 @@ func (s *Store) bodies(ctx context.Context, tenant string, ids []string) (map[st
 		}
 	}
 
-	// В конкатенацию идут только знаки вопроса по числу идентификаторов;
-	// сами значения уходят аргументами запроса и в текст не попадают.
 	query := `SELECT mid, body FROM messages WHERE tenant = ? AND expires_at > ? AND mid IN (?` +
 		strings.Repeat(", ?", len(seen)-1) + `)`
 	rows, err := s.db.QueryContext(ctx, s.d.bind(query), args...)
@@ -154,10 +130,6 @@ func (s *Store) bodies(ctx context.Context, tenant string, ids []string) (map[st
 	return out, nil
 }
 
-// LastID отдаёт наибольший mid по всем ключам подписки — значение заголовка
-// Last-Message-Id. Считается по индексу, а не по живым телам: курсор,
-// указывающий на уже протухшее сообщение, работает и дальше, потому что
-// докачка идёт по mid, а не по позиции.
 func (s *Store) LastID(ctx context.Context, tenant string, rcpt []channel.Ref) (protocol.MessageID, error) {
 	keys, err := indexKeys(rcpt)
 	if err != nil {

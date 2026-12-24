@@ -15,13 +15,8 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// protoDir — схема, скопированная из оригинала дословно. Она и есть эталон:
-// сгенерированный код сверяется с ней, а не наоборот (FR-24).
 const protoDir = "../../api/proto"
 
-// protoFiles — файлы схемы и соответствующие им дескрипторы сгенерированного
-// пакета. Пара «файл ↔ дескриптор» задана явно: молчаливое расхождение состава
-// (файл добавили, генерацию не прогнали) обязано падать здесь.
 var protoFiles = map[string]protoreflect.FileDescriptor{
 	"receiver.proto": pb.File_receiver_proto,
 	"request.proto":  pb.File_request_proto,
@@ -29,9 +24,6 @@ var protoFiles = map[string]protoreflect.FileDescriptor{
 	"sender.proto":   pb.File_sender_proto,
 }
 
-// protoScalarKinds — соответствие скалярных типов схемы и видов поля в
-// дескрипторе. Различие fixed32 и uint32 здесь важно: на проводе это разные
-// wire type, и подмена не видна в тесте Go ↔ Go.
 var protoScalarKinds = map[string]protoreflect.Kind{
 	"bool":    protoreflect.BoolKind,
 	"bytes":   protoreflect.BytesKind,
@@ -60,9 +52,6 @@ var (
 	reEnumValue = regexp.MustCompile(`^([A-Za-z_]\w*) = (\d+);$`)
 )
 
-// Сгенерированный код обязан соответствовать схеме построчно: каждое
-// сообщение, каждое поле, каждый номер и каждый тип. Тест ловит и правку .proto
-// без перегенерации, и правку сгенерированного файла руками (FR-24).
 func TestGeneratedDescriptorsMatchProtoSchemaFieldByField(t *testing.T) {
 	for file, fd := range protoFiles {
 		t.Run(file, func(t *testing.T) {
@@ -127,8 +116,6 @@ func assertMessageMatches(t *testing.T, file string, m protoMessage, md protoref
 	}
 }
 
-// created — fixed32 с номером 4, а не uint32: «очевидная» правка на uint32
-// тихо ломает совместимость (site/content/docs/compatibility/formats.md §7.1, api/proto/README.md).
 func TestOutgoingMessageCreatedIsFixed32(t *testing.T) {
 	md := (&pb.OutgoingMessage{}).ProtoReflect().Descriptor()
 
@@ -145,9 +132,6 @@ func TestOutgoingMessageCreatedIsFixed32(t *testing.T) {
 		"соседнее поле expiry — обычный uint32: fixed32 у created выбран избирательно, а не по недосмотру")
 }
 
-// Схема — внешний контракт, а не наш файл, и к стилю она не приводится. Тест
-// закрепляет её отличия от «причёсанной» версии: php_namespace оригинала и
-// отсутствие package (api/proto/README.md, buf.yaml).
 func TestProtoSchemaKeepsOriginalShape(t *testing.T) {
 	for file := range protoFiles {
 		t.Run(file, func(t *testing.T) {
@@ -174,8 +158,6 @@ func readProtoFile(t *testing.T, path string) string {
 	return string(src)
 }
 
-// parseProtoFile читает схему как текст, а не через дескрипторы: смысл теста в
-// том, чтобы сравнить два независимых представления одного контракта.
 func parseProtoFile(t *testing.T, path string) ([]protoMessage, map[string]map[string]int32) {
 	t.Helper()
 

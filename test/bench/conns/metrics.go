@@ -13,8 +13,6 @@ import (
 	"time"
 )
 
-// sample — память и горутины процесса по его /metrics: коллекторы
-// процесса и рантайма Go (internal/stats).
 type sample struct {
 	rss, heap, stack, goroutines float64
 	ws, lp, overflow             float64
@@ -76,7 +74,6 @@ func mustScrape(url string) sample {
 	return s
 }
 
-// peak — наибольший RSS процесса, пока идёт сценарий: опрос раз в 100 мс.
 type peak struct {
 	mu   sync.Mutex
 	max  sample
@@ -119,7 +116,6 @@ func (p *peak) end() sample {
 func mib(v float64) string { return fmt.Sprintf("%.1f МиБ", v/(1<<20)) }
 func kib(v float64) string { return fmt.Sprintf("%.1f КиБ", v/1024) }
 
-// waitFor ждёт, пока метрика процесса не станет нужной.
 func waitFor(url string, what string, ok func(sample) bool, within time.Duration) sample {
 	until := time.Now().Add(within)
 	for {

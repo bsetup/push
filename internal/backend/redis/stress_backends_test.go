@@ -20,10 +20,6 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// Нагрузочные и отказные проверки Store поверх живого Redis: конкуренция
-// клиентов, очистка и вытеснение ключа счётчика, гонка сборщика мусора с
-// записью.
-
 func openStress(t *testing.T, o StoreOptions) *Store {
 	t.Helper()
 	if o.DSN == "" {
@@ -40,8 +36,6 @@ func openStress(t *testing.T, o StoreOptions) *Store {
 	return st
 }
 
-// Два клиента одного префикса выдают mid без повторов и в порядке счётчика:
-// секунда и счётчик берутся одним скриптом на сервере (ADR-0002).
 func TestTwoClientsIssueOrderedIDs(t *testing.T) {
 	a := openStress(t, StoreOptions{})
 	b := openStress(t, StoreOptions{})
@@ -49,9 +43,6 @@ func TestTwoClientsIssueOrderedIDs(t *testing.T) {
 	storestress.ConcurrentCommit(t, []storestress.Store{a, b}, "portal", 8, 150)
 }
 
-// Партии двух клиентов одного префикса видны читателю третьего целиком и по
-// порядку mid: скрипт партии Redis исполняет целиком, не перемежая его
-// командами соседа (ADR-0040).
 func TestPartitionsOfTwoClientsAreVisibleAsWhole(t *testing.T) {
 	prefix := testPrefix(t)
 	a := openStress(t, StoreOptions{KeyPrefix: prefix})
@@ -60,11 +51,7 @@ func TestPartitionsOfTwoClientsAreVisibleAsWhole(t *testing.T) {
 	storestress.VisibleAcrossPools(t, []storestress.Store{a, b}, reader, "portal")
 }
 
-// Очистка ключа счётчика в ту же секунду, что и последняя выдача, не даёт mid
-// меньше выданного (FR-32, см. push.Store.Commit): свежий счётчик заводится на
-// секунду вперёд. Счётчик, заведённый в ту же секунду, что и очистка, от неё
-// не защищает, поэтому каждый раунд сначала ждёт, пока часы сервера обгонят
-// его первую секунду (ADR-0040).
+// Свежий счётчик не защищён от очистки в секунду его создания.
 func TestWipeInSameSecondNeverIssuesSmallerID(t *testing.T) {
 	st := openStress(t, StoreOptions{})
 	raw := rawClient(t)
@@ -85,8 +72,6 @@ func TestWipeInSameSecondNeverIssuesSmallerID(t *testing.T) {
 	}
 }
 
-// Сброс кеша скриптов на сервере (SCRIPT FLUSH, перезапуск Redis) партии не
-// ломает: драйвер загружает скрипт заново.
 func TestCommitSurvivesScriptFlush(t *testing.T) {
 	st := openStress(t, StoreOptions{})
 	_, err := storestress.Publish(t.Context(), st, "portal", "m", 0)
@@ -98,11 +83,7 @@ func TestCommitSurvivesScriptFlush(t *testing.T) {
 	assert.NoErrorf(t, err, "партия после SCRIPT FLUSH обязана проходить")
 }
 
-// Сервер Redis с политикой вытеснения allkeys-* выбрасывает ключ счётчика под
-// давлением памяти, и mid выдаются заново с единицы, меньше уже разосланных
-// (FR-32), поэтому такой сервер отвергается при старте. Нужен отдельный
-// сервер: политику на общем тестовом сервере не переключить, соседние пакеты
-// работают с ним одновременно.
+// Политику общего Redis нельзя менять: соседние пакеты работают одновременно.
 func TestStoreRefusesEvictingMaxmemoryPolicy(t *testing.T) {
 	dsn := os.Getenv("TEST_REDIS_LRU_DSN")
 	if dsn == "" {
@@ -118,10 +99,6 @@ func TestStoreRefusesEvictingMaxmemoryPolicy(t *testing.T) {
 	require.Errorf(t, err, "Redis с политикой вытеснения allkeys-* обязан отвергаться при старте")
 }
 
-// Сборщик мусора, идущий одновременно с записью в каналы, молчавшие дольше
-// channel_ttl, не уносит свежие сообщения. Проход, который читает индекс
-// (ZRANGE) и удаляет его (DEL) двумя командами, уносил бы вместе с индексом
-// запись, попавшую между ними.
 func TestCollectGarbageRaceKeepsFreshMessages(t *testing.T) {
 	const channels = 20_000
 	t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
@@ -186,13 +163,7 @@ func TestCollectGarbageRaceKeepsFreshMessages(t *testing.T) {
 	assert.Zerof(t, lost, "сборка мусора параллельно с записью унесла %d свежих сообщений из %d", lost, channels)
 }
 
-// Запись, попавшая между выборкой молчащих индексов каналов и их удалением,
-// не уносится вместе с индексом: удаление одним скриптом перепроверяет время
-// последней записи в реестре (см. dropSilentScript). Гонку ставит точка
-// остановки gcPause, в отличие от нагрузки в
-// TestCollectGarbageRaceKeepsFreshMessages. Старые сообщения пишет сам
-// процесс сборщика: он обходит арендаторов, которым писал (ADR-0082), а
-// свежее — другой процесс.
+// gcPause ставит гонку детерминированно, в отличие от нагрузочного теста.
 func TestCollectGarbageRechecksActivityBeforeDropping(t *testing.T) {
 	t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	clock := storestress.NewClock(t0)
@@ -234,7 +205,6 @@ func TestCollectGarbageRechecksActivityBeforeDropping(t *testing.T) {
 	assert.Emptyf(t, left, "индекс канала, так и молчавшего дольше channel_ttl, обязан уйти целиком")
 }
 
-// Многобайтное тело в мегабайт возвращается без изменений: Redis хранит байты.
 func TestMultibyteBodyRoundTrips(t *testing.T) {
 	st := openStress(t, StoreOptions{})
 	body := strings.Repeat("😀", (1<<20)/4)
@@ -254,8 +224,6 @@ func TestMultibyteBodyRoundTrips(t *testing.T) {
 	)
 }
 
-// Сборщик мусора на крупной истории удаляет протухшую половину, а у активного
-// канала сохраняет свежую (ADR-0008).
 func TestCollectGarbageOnLargeHistory(t *testing.T) {
 	const n, channels = 20_000, 1_000
 	t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)

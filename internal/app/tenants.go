@@ -12,25 +12,12 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// tenantsOpReload — имя перезагрузки арендаторов в счётчике отказов драйверов.
-// Источник арендаторов не порт, но отказывает так же, и молчать об этом нельзя
-// (NFR-13).
 const tenantsOpReload = "reload"
 
-// loadTenants собирает реестр арендаторов и загружает его до открытия портов:
-// пустой ключ подписи и пустой союз арендаторов обязаны валить старт, а не
-// проявляться первой несошедшейся подписью (ADR-0006, ADR-0067, NFR-18).
-// Недоступная база арендаторов — тоже отказ при старте: процесс, не знающий
-// половины порталов, отвечал бы им 4036 без объяснений.
-//
-// logger — логгер вызывающего, inspect и serve передают каждый свой: в него
-// пишут источник из таблицы (предупреждения о ключах), реестр (достижимость
-// арендаторов, FR-64) и закрытие базы.
+// Недоступная база арендаторов делает запуск недостоверным (ADR-0067).
 func loadTenants(ctx context.Context, cfg config.Config, access dbAccess, logger *slog.Logger) (tenantSet, error) {
 	set := tenantSet{close: func() {}}
 	var sources []tenant.Source
-	// source = "sql" означает «вместо [[tenant]]», "both" — «вдобавок к ним»
-	// (site/content/docs/configuration/params.md).
 	if cfg.Tenants.Source != config.TenantSourceSQL {
 		set.listed = tenant.NewConfigSource(cfg.TenantList)
 		sources = append(sources, set.listed)
@@ -58,20 +45,13 @@ func loadTenants(ctx context.Context, cfg config.Config, access dbAccess, logger
 	return set, nil
 }
 
-// tenantSet — реестр арендаторов вместе с тем, что нужно перечитыванию и
-// остановке. close закрывает подключение к базе арендаторов, если оно
-// открывалось: у источника-конфига закрывать нечего, и вызывающему коду
-// незачем про это знать.
 type tenantSet struct {
 	registry *tenant.Registry
-	// listed — источник арендаторов конфигурации; nil при tenants.source =
-	// "sql".
+
 	listed *tenant.ConfigSource
 	close  func()
 }
 
-// dbAccess — как открывается база арендаторов: рантайм заводит таблицу сам,
-// inspect только читает (ADR-0041).
 type dbAccess bool
 
 const (
@@ -79,11 +59,6 @@ const (
 	readOnly  dbAccess = true
 )
 
-// openTenantDB открывает базу арендаторов и приводит таблицу к схеме — или, на
-// чтение, только сверяет её версию. Путь к файлу обслуживает драйвер sqlite,
-// сетевые адреса — sqldb: DDL диалектно зависим и принадлежит драйверу, а
-// запрос к таблице у всех общий (site/content/docs/configuration/params.md).
-// Запись о копии файла SQLite перед миграцией схемы (ADR-0072) идёт в logger.
 func openTenantDB(ctx context.Context, dsn string, access dbAccess, logger *slog.Logger) (*sql.DB, error) {
 	if sqldb.Dialect(dsn) == sqldb.DriverSQLite {
 		open := sqlite.Open

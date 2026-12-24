@@ -9,8 +9,6 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Колонки защиты публикации читаются из таблицы как есть: способ — строкой,
-// секрет — Secret; итоговый способ проставляет реестр.
 func TestSQLSourceReadsPublishColumns(t *testing.T) {
 	table := &fakeTable{}
 	table.set(
@@ -28,10 +26,6 @@ func TestSQLSourceReadsPublishColumns(t *testing.T) {
 	assert.Truef(t, loaded[1].PublishSecret.Empty(), "пустая колонка — секрета нет")
 }
 
-// Таблица, заведённая сборкой до 1.0.0, колонок защиты публикации не имеет, и
-// миграция её не дополняет (ADR-0034): чтение — явный отказ, называющий
-// причину и выход, а не «no such column» драйвера. Действующий снимок
-// перечитывание не трогает.
 func TestSQLSourceRefusesTableCreatedBeforePublishAuth(t *testing.T) {
 	table := &fakeTable{}
 	table.set(row("portal", regKey, true))

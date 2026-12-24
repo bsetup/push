@@ -4,31 +4,16 @@ BIN  := bin/bsetup-pushd
 CMD  := ./cmd/bsetup-pushd
 DIST := dist
 
-# Версия сборки (NFR-30): тег vX.Y.Z[-пре] без «v»; вне тега —
-# git describe (dev-сборка), без git — dev. Одна строка уходит в бинарь,
-# пакеты и образ; make release берёт её только из тега на чистом дереве
-# (scripts/release.sh, ADR-0047).
 VERSION ?= $(shell git describe --tags --always --dirty --match 'v[0-9]*' 2>/dev/null | sed 's/^v//' | grep . || echo dev)
 
-# Воспроизводимость: момент сборки — время коммита HEAD. Им датируются
-# changelog пакета, mtime файлов .deb и слои образа; двойная сборка одного
-# коммита даёт те же байты.
 SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
 REVISION          ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 export SOURCE_DATE_EPOCH
 
-# Тулчейн Go закреплён на одном патче для всего, что запускает make: audit,
-# сборка, линтер и govulncheck идут на той же версии, что записана в go.mod
-# директивой toolchain. Иначе локальный Go другого патча перехватывал бы
-# сборку. golangci-lint собирается этим же тулчейном и должен знать формат
-# данных экспорта его стандартной библиотеки: версия линтера идёт за
-# тулчейном (docs/dependencies/tools.md §5).
+# Версия golangci-lint должна поддерживать формат экспорта выбранного Go (docs/dependencies/tools.md §5).
 GOTOOLCHAIN ?= go1.27.4
 export GOTOOLCHAIN
 
-# Поставка. Версию пакета из VERSION выводит build/package/deb/build.sh
-# (пререлиз — «~», ревизия с кодовым именем дистрибутива); это единственное
-# место, где она считается.
 DEB_SCRIPT  := build/package/deb/build.sh
 DEB_DISTS   ?= bookworm trixie
 ARCHS       ?= amd64 arm64
@@ -38,15 +23,11 @@ DOCS_PORT         ?= 1313
 DOCS_PREVIEW_PORT ?= 4173
 DOCS_BASE_URL     ?= http://127.0.0.1:$(DOCS_PREVIEW_PORT)/
 
-# Фаззинг: срок поиска на одну цель; ночной прогон CI задаёт свой
-# (.github/workflows/nightly.yml).
 FUZZTIME ?= 30s
 
 LDFLAGS = -s -w -X bsetup-push/internal/version.Version=$(VERSION)
 
-# Бинари поставки собираются без отметки VCS: в сборке образа её нет (контекст
-# без .git), и бинарь dist/, пакета и образа одной архитектуры совпадают байт
-# в байт (ADR-0047).
+# Без VCS-метки бинарь совпадает со сборкой образа без .git (ADR-0047).
 GOBUILD_DIST = CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="$(LDFLAGS)"
 
 GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
@@ -54,9 +35,7 @@ BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.47.2
 GOVULNCHECK   := go run golang.org/x/vuln/cmd/govulncheck@v1.8.0
 ACTIONLINT    := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
-# Инструменты выпуска ставятся go install в bin/tools, а не зовутся
-# go run: анализ идёт под GOOS=linux, а go run собрал бы сам инструмент под
-# linux, и на macOS он не запустился бы.
+# go run под GOOS=linux собрал бы инструмент для Linux, а не для macOS.
 TOOLS               := $(abspath bin/tools)
 GO_LICENSES_VERSION := v2.0.1
 CYCLONEDX_VERSION   := v1.12.0
@@ -86,7 +65,6 @@ run: ## запустить локально в dev-режиме (text-логи, 
 docs/image: ## собрать образ Hugo для документации (нужен Docker BuildKit)
 	docker buildx build --load -t $(DOCS_IMAGE) -f site/Dockerfile site
 
-# Общий Git-каталог монтируется с сохранением относительного пути checkout:
 # linked worktree разрешает commondir относительно своего Git-каталога.
 define docs_git
 	git_dir="$$(git rev-parse --absolute-git-dir)" || { echo "Нужен checkout Git" >&2; exit 1; }; \
@@ -141,31 +119,20 @@ test/cover: ## тесты + HTML-отчёт покрытия
 	go test -race -coverprofile=cover.out ./...
 	go tool cover -html=cover.out
 
-# Пакеты идут параллельно, как в make test: схему на общей базе заводит
-# миграция под блокировкой (ADR-0034), а пространства данных тестов
-# различаются меткой прогона.
+# Параллельные тесты изолированы меткой прогона; миграция под блокировкой (ADR-0034).
 .PHONY: test/backends
 test/backends: ## тесты против живых redis/mysql/postgres (нужны DSN в окружении)
 	go test -race -count=1 -tags backends ./...
 
-# Драйвер redis на одноузловом Redis Cluster (ADR-0082): контейнер со всеми
-# слотами на одном узле и тесты драйвера с -race на этой машине — CROSSSLOT
-# ловится по слоту, а не по узлу.
+# CROSSSLOT проверяет слот, а не узел (ADR-0082).
 .PHONY: test/redis-cluster
 test/redis-cluster: ## драйвер redis на одноузловом Redis Cluster: контрактные наборы с -race (нужен Docker)
 	bash test/redis-cluster/run.sh
 
-# Драйвер redis на Redis Sentinel (ADR-0081) и Redis Cluster (ADR-0082): стенд
-# compose — мастер, реплика, три Sentinel и кластер из трёх мастеров с
-# репликами — и тесты драйвера в контейнере его сети: контрактные наборы и
-# переключение мастера, BSPUSH_REDIS_HA_FAILOVERS раз подряд (умолчание 3).
 .PHONY: test/redis-ha
 test/redis-ha: ## драйвер redis на Sentinel и Redis Cluster: контрактные наборы и переключение мастера на стенде compose (нужен Docker)
 	bash test/redis-ha/run.sh
 
-# PostgreSQL primary/standby (ADR-0083): стенд compose с потоковой репликацией
-# и тест выбора writer обеими формами многоадресной строки подключения на
-# хосте, с -race.
 .PHONY: test/sql-ha
 test/sql-ha: ## PostgreSQL primary/standby: репликация и выбор writer обеими формами DSN на стенде compose (нужен Docker)
 	bash test/sql-ha/run.sh
@@ -188,15 +155,10 @@ test/load: ## нагрузка WebSocket (NFR-23) и медленные клие
 	go test -count=1 -tags load -timeout 30m -run TestWebSocketHoldsManyConnections -v ./internal/transport/
 	go test -count=1 -tags load -timeout 30m -run TestSlowClientsKeepMemoryBounded -v ./internal/transport/
 
-# Linux-замеры приёмки выпуска: живой процесс и нагрузка в контейнерах одной
-# сети — цена соединения по метрикам процесса, рассылка, медленные клиенты,
-# волна переподключений с докачкой, доставка на sqlite и redis, make test/load.
 .PHONY: bench/linux
 bench/linux: ## Linux-замеры в контейнерах: 10 000 WS и LP, рассылка, медленные клиенты, волна докачки, доставка sqlite/redis (нужен Docker)
 	bash test/bench/linux.sh
 
-# Задержка межинстансной шины: два инстанса cluster на общем Redis и харнесс
-# test/stress/buslag в контейнерах одной сети (site/content/docs/deployment/capacity.md).
 .PHONY: bench/buslag
 bench/buslag: ## задержка шины в контейнерах: два инстанса cluster на Redis, test/stress/buslag; BSPUSH_BUSLAG_RUNS (нужен Docker)
 	bash test/bench/buslag.sh
@@ -243,12 +205,8 @@ licenses: ## пересобрать THIRD_PARTY_LICENSES go-licenses (нужна
 	GOBIN=$(TOOLS) go install github.com/google/go-licenses/v2@$(GO_LICENSES_VERSION)
 	go run ./scripts/licenses -tool $(TOOLS)/go-licenses -out THIRD_PARTY_LICENSES
 
-# SBOM выпуска — по платформе, без серийного номера и метки времени, и без
-# хешей самого генератора (scripts/sbom normalize): тот собран go install под
-# ОС сборщика с путями его кеша модулей, и SBOM одного тега на двух машинах
-# расходился только в них (ADR-0047, поправка). Без -licenses: генератор
-# определяет лицензии эвристически и у части модулей ошибается (ADR-0047);
-# лицензии выпуска — THIRD_PARTY_LICENSES.
+# Хеш генератора зависит от машины; нормализация убирает его для воспроизводимости.
+# -licenses не используем: эвристика ошибается, лицензии — в THIRD_PARTY_LICENSES (ADR-0047).
 .PHONY: sbom
 sbom: ## SBOM CycloneDX бинарей linux/amd64 и linux/arm64 в dist/ (cyclonedx-gomod; нужна сеть при установке)
 	GOBIN=$(TOOLS) go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@$(CYCLONEDX_VERSION)
@@ -259,8 +217,6 @@ sbom: ## SBOM CycloneDX бинарей linux/amd64 и linux/arm64 в dist/ (cycl
 	  go run ./scripts/sbom normalize $(DIST)/bsetup-pushd-$(VERSION)-linux-$$arch.cdx.json; \
 	done
 
-# Воспроизводимость SBOM: два make sbom — с кешами машины и с пустыми
-# GOMODCACHE и GOCACHE — дают одинаковые байты.
 .PHONY: test/sbom
 test/sbom: ## SBOM при двух разных сборках генератора (кеш модулей машины и пустой) совпадают байт в байт (нужна сеть)
 	bash test/sbom/run.sh
@@ -293,8 +249,6 @@ ci-local: ## повторить job'ы CI локально: audit и backends н
 proto: ## сгенерировать Go-код из api/proto (buf через go run, protoc в системе не нужен)
 	$(BUF) generate
 
-# Пакет несёт тот же бинарь, что build/linux кладёт в dist/: один артефакт на
-# архитектуру для обоих дистрибутивов, выпуска и образа (ADR-0047).
 .PHONY: package/deb
 package/deb: build/linux ## собрать .deb для Debian 12 и 13 (amd64, arm64) в dist/ с версией VERSION
 	@set -e; for dist in $(DEB_DISTS); do for arch in $(ARCHS); do \
@@ -303,17 +257,12 @@ package/deb: build/linux ## собрать .deb для Debian 12 и 13 (amd64, a
 	    --dist $$dist --arch $$arch --binary $(DIST)/bsetup-pushd-linux-$$arch; \
 	done; done
 
-# Файлы пакетов текущей VERSION: в dist/ могут лежать пакеты других версий.
 DEB_FILES = $(foreach d,$(DEB_DISTS),$(foreach a,$(ARCHS),$(DIST)/bsetup-pushd_$(shell bash $(DEB_SCRIPT) debversion --version $(VERSION) --dist $(d))_$(a).deb))
 
 .PHONY: lint/deb
 lint/deb: package/deb ## lintian по пакетам VERSION (нужен Docker): замечание сверх подавленных — отказ
 	bash test/acceptance/lintian.sh $(DEB_FILES)
 
-# Жизненный цикл пакета: два пакета архитектуры этой машины, кандидат и
-# выпуск одной версии (апгрейд заодно доказывает «~» в версии dpkg), и
-# харнесс под systemd на каждом дистрибутиве. Пакеты прочих апгрейдов
-# харнесс пересобирает из выпуска сам (docs/development/release.md).
 DEB_TEST_ARCH ?= $(shell go env GOARCH)
 DEB_TEST_OLD  := 0.0.1-rc.1
 DEB_TEST_NEW  := 0.0.1
@@ -329,12 +278,6 @@ test/deb: ## жизненный цикл .deb под systemd без сети н�
 	    $(DEB_TEST_OLD) $(DEB_TEST_NEW); \
 	done
 
-# Стенд приёмки выпуска: машина bitrix-env без живого портала — nginx роли
-# push-server, пакет под systemd с фрагментом bitrix-env, издатель PHP-формой и
-# клиенты pull.js; под трафиком — перечитывание без обрывов подписки, мягкая
-# остановка и апгрейд ACCEPT_OLD → ACCEPT_NEW. Пакеты — Debian 12, архитектура
-# этой машины, из рабочего дерева; кандидат выпуска гоняется теми же скриптами
-# на пакетах его тега (test/acceptance/CHECKLIST.md).
 ACCEPT_OLD ?= 0.0.1-rc.1
 ACCEPT_NEW ?= 0.0.1
 
@@ -347,10 +290,7 @@ test/acceptance: ## стенд bitrix-env: nginx роли, .deb под systemd, 
 	  $(DIST)/acceptance/new/bsetup-pushd_$$(bash $(DEB_SCRIPT) debversion --version $(ACCEPT_NEW) --dist bookworm)_$(DEB_TEST_ARCH).deb \
 	  $(ACCEPT_OLD) $(ACCEPT_NEW)
 
-# Образ: метки OCI, момент сборки из SOURCE_DATE_EPOCH, без аттестаций
-# buildx — в provenance время сборки, и образ одного коммита перестал бы
-# совпадать байт в байт (ADR-0047). CREATED — тот же момент в
-# RFC 3339 для метки org.opencontainers.image.created.
+# Provenance содержит время сборки и ломает воспроизводимость образа (ADR-0047).
 IMAGE_NAME    ?= ghcr.io/bsetup/push
 OCI_PLATFORMS ?= linux/amd64,linux/arm64
 OCI_ARCHIVE   ?= $(DIST)/bsetup-pushd-$(VERSION)-oci.tar
@@ -360,8 +300,6 @@ DOCKER_BUILD   = docker buildx build -f build/package/Dockerfile --provenance=fa
 	--build-arg VERSION=$(VERSION) --build-arg REVISION=$(REVISION) --build-arg CREATED=$(CREATED) \
 	--build-arg SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)
 
-# lint/release проверяет файлы dist/release/<версия>/, которые уходят в GitHub
-# Release (job release, release.yml); lint/deb пересобирает пакеты.
 .PHONY: lint/release
 lint/release: ## lintian по пакетам выпуска dist/release/$(VERSION)/ (нужен Docker)
 	bash test/acceptance/lintian.sh $(wildcard $(DIST)/release/$(VERSION)/*.deb)
@@ -380,33 +318,22 @@ package/oci: ## образ linux/amd64 и linux/arm64 одним архивом 
 test/image: ## образ $(IMAGE): version, метки, лицензии, отказ без ключа, ключ переменной, файлом и из таблицы, docker kill -s HUP, пробы, публикация снаружи, остановка (нужен Docker и python3; образ — make package/docker)
 	bash test/acceptance/image.sh $(IMAGE) $(VERSION)
 
-# trivy — образом по digest, только в контейнере; кеш базы уязвимостей — в
-# .cache/trivy под .gitignore. Отказ — HIGH или CRITICAL, у которой есть
-# исправление: неисправленную нечем закрыть, кроме смены базы.
+# Неисправленные уязвимости нельзя закрыть без смены базы.
 TRIVY_IMAGE := aquasec/trivy:0.76.0@sha256:2416d1f74045b57274df1a340eee6b510cacd73c66a6ccb8da092b117eb7d222
 TRIVY_CACHE ?= .cache/trivy
 TRIVY_SCAN  = --no-progress --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
-# Пакеты базы образа — без порога по степени: у исправления Debian Security
-# Advisory степень бывает UNKNOWN, и порог HIGH,CRITICAL её не видит
-# (пример: DSA-6572-1, отозванные корни ca-certificates). Любая исправленная
-# уязвимость пакета базы — повод поднять digest distroless.
-# Уязвимости Go в бинаре здесь не смотрятся: их с достижимостью судит
-# govulncheck (make vuln), а без порога trivy красил бы прогон и
-# недостижимыми.
+# Исправления Debian могут иметь степень UNKNOWN, поэтому порог не задаётся.
+# Go проверяет govulncheck с учётом достижимости, а не trivy без порога.
 TRIVY_BASE  = --no-progress --scanners vuln --pkg-types os --ignore-unfixed --exit-code 1
 
-# trivy_image <флаги> — образ $(IMAGE) из Docker.
 define trivy_image
 	@mkdir -p $(TRIVY_CACHE)
 	docker run --rm --name $${BSPUSH_CI_PREFIX:-bspush-ci}-trivy -v /var/run/docker.sock:/var/run/docker.sock \
 	  -v $(abspath $(TRIVY_CACHE)):/root/.cache/trivy $(TRIVY_IMAGE) image $(1) $(IMAGE)
 endef
 
-# trivy_oci <флаги> — архив выпуска по платформе: из макета OCI с
-# несколькими платформами trivy берёт первую и --platform не слушает
-# (scripts/oci). Макет — в своём каталоге на каждый прогон: Docker Desktop
-# может отдать контейнеру пустой вид каталога, удалённого и созданного заново
-# по тому же пути сразу после предыдущего скана (scan/oci, затем scan/oci/base).
+# trivy берёт первую платформу OCI и игнорирует --platform.
+# Новый каталог нужен: Docker Desktop может не увидеть повторно созданный mount.
 define trivy_oci
 	@mkdir -p $(TRIVY_CACHE) .cache/scan
 	@set -e; for arch in $(ARCHS); do \

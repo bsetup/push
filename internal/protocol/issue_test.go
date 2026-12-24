@@ -13,8 +13,6 @@ import (
 
 var issueSecond = time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC).Unix()
 
-// Партия получает mid одной секунды и счётчиками подряд, в порядке партии
-// (ADR-0040): на этом держится порядок видимости и рассылки (I1, ADR-0039).
 func TestIssueRangeGivesConsecutiveIDsOfOneSecond(t *testing.T) {
 	ids, err := IssueRange(issueSecond, 41, 3)
 
@@ -27,9 +25,6 @@ func TestIssueRangeGivesConsecutiveIDsOfOneSecond(t *testing.T) {
 	assert.Negativef(t, ids[0].Compare(ids[2]), "mid партии растут в её порядке: %s, %s", ids[0], ids[2])
 }
 
-// Счётчик за шестнадцатью цифрами — отказ всей партии (ADR-0020), и отказ
-// называет вышедшее за разряд значение. Последнее представимое значение
-// выдаётся.
 func TestIssueRangeRefusesCounterBeyondSixteenDigits(t *testing.T) {
 	ids, err := IssueRange(issueSecond, 9999999999999998, 2)
 	require.NoErrorf(t, err, "партия до последнего представимого значения обязана выдаваться")
@@ -40,8 +35,6 @@ func TestIssueRangeRefusesCounterBeyondSixteenDigits(t *testing.T) {
 	assert.ErrorContainsf(t, err, "10000000000000000", "отказ называет вышедшее за разряд значение: %v", err)
 }
 
-// Первое значение меньше единицы хранилище при приращении на размер партии
-// выдать не может: значение испорчено, и выдавать по нему mid нельзя.
 func TestIssueRangeRefusesCorruptedCounter(t *testing.T) {
 	for _, first := range []int64{0, -5} {
 		_, err := IssueRange(issueSecond, first, 1)
@@ -51,9 +44,6 @@ func TestIssueRangeRefusesCorruptedCounter(t *testing.T) {
 	assert.Errorf(t, err, "пустая партия mid не получает")
 }
 
-// Сообщение с выданным mid хранится и уходит докачкой с ним: id — сам mid,
-// created — его секунды, expiry — переданный срок; исходное сообщение не
-// меняется.
 func TestEncodeIssuedCarriesIDAndSecondsOfMid(t *testing.T) {
 	ids, err := IssueRange(issueSecond, 7, 1)
 	require.NoError(t, err)

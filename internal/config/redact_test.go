@@ -11,10 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Строку подключения печатают подкоманды config и inspect, а в ней пароль СУБД
-// (NFR-22). Форм у строки три: URL (redis, postgres, mysql://), ключ=значение
-// PostgreSQL и собственная нотация mysql. Все выходят наружу без пароля, а
-// строка с неизвестной границей пароля скрывается целиком.
 func TestRedactDSNHidesPassword(t *testing.T) {
 	cases := []struct {
 		name string
@@ -149,22 +145,14 @@ func TestRedactDSNHidesPassword(t *testing.T) {
 	}
 }
 
-// Адрес хранилища правят переменной окружения, а полная форма config печатает
-// итог (FR-49), поэтому после редакции адрес остаётся читаемым: напечатанное —
-// то, к чему процесс подключится, а не то, что записано в файле.
 func TestRedactDSNKeepsAddressReadable(t *testing.T) {
 	got := RedactDSN("redis://bs:s3cr3t@redis-01.internal:6379/3")
 
 	require.Containsf(t, got, "redis-01.internal:6379/3", "адрес обязан остаться читаемым: %q", got)
 }
 
-// auditDSN — одна форма строки подключения из набора аудита: драйвер,
-// строка и секрет, которого не должно быть в выводе.
 type auditDSN struct{ driver, dsn, secret string }
 
-// readAuditDSN читает формы DSN с паролем, собранные аудитом
-// (testdata/hostile/dsn.txt): двадцать восемь строк, каждая — драйвер, строка и
-// секрет через табуляцию.
 func readAuditDSN(t *testing.T) []auditDSN {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", "hostile", "dsn.txt"))
@@ -182,9 +170,6 @@ func readAuditDSN(t *testing.T) []auditDSN {
 	return out
 }
 
-// Ни одна из форм DSN, собранных аудитом, не выходит из RedactDSN с паролем:
-// её печатает подкоманда config, а config зовётся из ExecStartPre юнита, и
-// пароль ушёл бы в journald при каждом старте (NFR-22).
 func TestRedactDSNHidesPasswordOfEveryAuditForm(t *testing.T) {
 	for _, f := range readAuditDSN(t) {
 		t.Run(f.driver+" "+f.secret, func(t *testing.T) {
@@ -195,10 +180,6 @@ func TestRedactDSNHidesPasswordOfEveryAuditForm(t *testing.T) {
 	}
 }
 
-// Правило «@ вне учётных данных» живёт в config (шапка dsn.go) и одно на
-// RedactDSN и драйверы redis и sqldb: пароль, начатый «/», «?» или «#»,
-// url.Parse читает как порт и путь, query или фрагмент, и граница пароля в
-// такой строке неизвестна.
 func TestAtOutsideUserinfo(t *testing.T) {
 	for dsn, want := range map[string]bool{
 		"redis://:/s3cret@host:6379/0":     true,
@@ -215,10 +196,6 @@ func TestAtOutsideUserinfo(t *testing.T) {
 	}
 }
 
-// URL PostgreSQL с двумя «@» до первого «/» скрывается целиком: pgx режет
-// учётные данные по первому «@», url.Parse — по последнему, и граница пароля
-// неизвестна. У mysql:// и redis:// разборщики согласны с url.Parse,
-// и там скрывается только пароль.
 func TestRedactDSNHidesPostgresURLWithAmbiguousUserinfo(t *testing.T) {
 	for _, dsn := range []string{
 		"postgres://user:a@b@127.0.0.1:5432/db",
@@ -233,8 +210,6 @@ func TestRedactDSNHidesPostgresURLWithAmbiguousUserinfo(t *testing.T) {
 		"закодированный «@» в пароле — обычный пароль: «@» в отрезке один")
 }
 
-// Имя параметра-пароля в query сравнивается декодированным: pgx декодирует
-// ключ, и «pass%77ord=» для него — password.
 func TestRedactDSNHidesPercentEncodedPasswordKey(t *testing.T) {
 	for dsn, want := range map[string]string{
 		"postgres://u@h/db?pass%77ord=s3cret":        "postgres://u@h/db?pass%77ord=" + Redacted,

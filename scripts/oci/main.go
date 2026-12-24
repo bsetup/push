@@ -1,14 +1,4 @@
-// Command oci читает архив образа OCI, который собирает make package/oci
-// (buildx --output type=oci):
-//
-//	go run ./scripts/oci inspect <архив>                     # по платформе: метки и sha256 бинаря
-//	go run ./scripts/oci layout <архив> <os/arch> <каталог>  # макет OCI одной платформы
-//
-// inspect нужен проверке выпуска: версия образа и совпадение его бинаря с
-// бинарём выпуска видны без запуска и без эмуляции чужой архитектуры
-// (scripts/release.sh). layout — для trivy: из макета OCI с несколькими
-// платформами он выбирает первую и флаг --platform не слушает, поэтому каждая
-// платформа сканируется своим макетом (make scan/oci).
+// Trivy не выбирает платформу из OCI-макета, поэтому layout делает отдельный макет.
 package main
 
 import (
@@ -58,12 +48,10 @@ type manifest struct {
 	Layers        []descriptor `json:"layers"`
 }
 
-// image — то, что inspect сообщает о платформе.
 type image struct {
 	OS, Arch string
 	Labels   map[string]string
-	// Binary — sha256 файла usr/bin/bsetup-pushd в слоях платформы.
-	Binary string
+	Binary   string
 }
 
 func main() {
@@ -86,7 +74,6 @@ func main() {
 	}
 }
 
-// readArchive — содержимое архива по именам файлов.
 func readArchive(archive string) (map[string][]byte, error) {
 	f, err := os.Open(archive) //nolint:gosec // G304: путь к архиву задаёт make
 	if err != nil {
@@ -127,7 +114,6 @@ func blob(files map[string][]byte, digest string, into any) error {
 	return json.Unmarshal(body, into)
 }
 
-// platforms — манифесты платформ: index.json ссылается на индекс платформ.
 func platforms(files map[string][]byte) ([]descriptor, error) {
 	var root index
 	if err := json.Unmarshal(files["index.json"], &root); err != nil {
@@ -191,7 +177,6 @@ func inspect(archive string) ([]image, error) {
 	return images, nil
 }
 
-// fileInLayer — sha256 файла в слое tar+gzip или пустая строка, если его нет.
 func fileInLayer(layer []byte, name string) (string, error) {
 	gz, err := gzip.NewReader(strings.NewReader(string(layer)))
 	if err != nil {
@@ -217,8 +202,6 @@ func fileInLayer(layer []byte, name string) (string, error) {
 	}
 }
 
-// layout раскладывает архив в каталог макета OCI, оставляя в index.json одну
-// платформу.
 func layout(archive, want, out string) error {
 	files, err := readArchive(archive)
 	if err != nil {
@@ -255,6 +238,5 @@ func layout(archive, want, out string) error {
 	if err != nil {
 		return err
 	}
-	// Права те же, что у остальных файлов макета.
 	return os.WriteFile(filepath.Join(out, "index.json"), root, 0o644) //nolint:gosec // G306: макет для trivy в контейнере
 }

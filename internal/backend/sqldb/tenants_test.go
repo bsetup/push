@@ -18,13 +18,6 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Арендатор, добавленный строкой в таблицу MySQL или PostgreSQL, резолвится так
-// же, как арендатор из [[tenant]] конфига (FR-41): реестр арендаторов
-// собирается из конфига и таблицы вместе, а тест сравнивает поля разрешённых
-// записей, не только факт разрешения.
-//
-// Схему таблицы держит драйвер, потому что DDL зависит от диалекта; запрос к
-// таблице одинаков для sqlite, MySQL и PostgreSQL и живёт в internal/tenant.
 func TestTenantSourceResolvesLikeConfigSource(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -78,11 +71,6 @@ func TestTenantSourceResolvesLikeConfigSource(t *testing.T) {
 	}
 }
 
-// Идентификаторы арендаторов в таблице сравниваются по байтам: Portal и portal,
-// café и cafe — разные арендаторы со своей записью, ключом и историей, и
-// изоляция держится через SQL-источник. Колонка id у MySQL с utf8mb4_0900_ai_ci
-// сравнивалась бы без учёта регистра и диакритики, и вторая запись упиралась бы
-// в первичный ключ первой (см. mysqlTable).
 func TestTenantsDifferingByCaseAreDistinctInTenantTable(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -121,7 +109,6 @@ func TestTenantsDifferingByCaseAreDistinctInTenantTable(t *testing.T) {
 	}
 }
 
-// Схема идемпотентна: повторное применение её не ломает и не теряет строки.
 func TestEnsureTenantSchemaIsIdempotent(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -137,9 +124,6 @@ func TestEnsureTenantSchemaIsIdempotent(t *testing.T) {
 	}
 }
 
-// Источник отвечает явной ошибкой, а не пустым списком: пустота означала бы
-// «арендаторов нет», и при tenants.source = "both" реестр молча остался бы без
-// порталов таблицы (NFR-13).
 func TestTenantSourceFailsLoudlyWithoutTable(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -156,8 +140,6 @@ func TestTenantSourceFailsLoudlyWithoutTable(t *testing.T) {
 	}
 }
 
-// Колонки защиты публикации заводит первый шаг схемы на обоих диалектах, и
-// источник читает их так же, как на SQLite (ADR-0075).
 func TestTenantSourceReadsPublishColumns(t *testing.T) {
 	const secret = "publish-secret-0123456789abcdef0123456789"
 	for driver, fresh := range liveDialects() {
@@ -178,8 +160,7 @@ func TestTenantSourceReadsPublishColumns(t *testing.T) {
 	}
 }
 
-// legacyTenantSchema — таблица арендаторов, какой её заводила сборка до
-// колонок защиты публикации: та же версия 1 схемы, семь колонок.
+// Схема версии 1 до колонок защиты публикации.
 var legacyTenantSchema = map[string][]string{
 	DriverMySQL: {`CREATE TABLE IF NOT EXISTS tenants (
 		id        VARCHAR(190)  NOT NULL,
@@ -202,9 +183,6 @@ var legacyTenantSchema = map[string][]string{
 	)`},
 }
 
-// Таблицу, заведённую сборкой до 1.0.0, схема не дополняет: версия та же, и
-// миграции нет (ADR-0034). Чтение — явный отказ с причиной и выходом, а не
-// текст драйвера о неизвестной колонке.
 func TestTenantTableOfOlderBuildIsRefusedExplicitly(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -236,8 +214,6 @@ func openTenantDB(t *testing.T, driver, dsn string) *DB {
 	return db
 }
 
-// insertTenant — строка таблицы с явным publish_auth = network: при двух и
-// более арендаторах союза способ объявлен у каждого (FR-62).
 func insertTenant(t *testing.T, db *DB, id, name, key, algo, hosts, clientID string, enabled int) {
 	t.Helper()
 

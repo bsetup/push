@@ -1,10 +1,5 @@
 //go:build backends
 
-// Тесты драйвера sqldb против живых СУБД идут за тегом сборки backends: адреса
-// — в TEST_MYSQL_DSN и TEST_POSTGRES_DSN, отдельных от BSPUSH_* (это адреса
-// тестовых серверов, а не переопределение конфигурации). Тег и переменная
-// вместе держат обычный цикл разработки без сети и живых сервисов
-// (docs/development/testing.md §5).
 package sqldb
 
 import (
@@ -30,18 +25,11 @@ const (
 	postgresDSNEnv = "TEST_POSTGRES_DSN"
 )
 
-// seq различает базы и схемы внутри одного прогона: контрактные наборы требуют
-// пустого хранилища на каждый вызов фабрики, а сервер СУБД у всего прогона
-// один.
 var seq atomic.Int64
 
-// space — пустая база (MySQL) или схема (PostgreSQL) на живой СУБД: CREATE
-// DATABASE в PostgreSQL копирует шаблон template1, а схеме копировать нечего.
-// Отдаёт строку подключения к ней; уборка — на t.Cleanup.
+// Схема PostgreSQL пуста, в отличие от базы, копирующей объекты template1.
 type space func(t *testing.T) string
 
-// requireEnv отдаёт адрес тестового сервера или пропускает тест: make
-// test/backends гоняют и тогда, когда под рукой не все сервисы сразу.
 func requireEnv(t *testing.T, name string) string {
 	t.Helper()
 	dsn := os.Getenv(name)
@@ -51,10 +39,7 @@ func requireEnv(t *testing.T, name string) string {
 	return dsn
 }
 
-// runTag различает прогоны: пакеты тестов Go идут отдельными процессами
-// параллельно, а сервер СУБД у них один, и счётчик seq в каждом процессе
-// начинается с единицы. Остаток упавшего прогона тоже не должен мешать
-// следующему.
+// Метка различает параллельные прогоны и остатки упавшего прогона.
 var runTag = func() string {
 	b := make([]byte, 3)
 	if _, err := rand.Read(b); err != nil {
@@ -63,16 +48,12 @@ var runTag = func() string {
 	return hex.EncodeToString(b)
 }()
 
-// spaceName — имя базы или схемы теста. Всё, кроме букв, цифр и подчёркивания,
-// в именах СУБД пришлось бы экранировать, поэтому имя собирается из метки
-// прогона и счётчика, а не из имени теста: у подтестов контракта оно русское и
-// с пробелами. Имя короткое: из него же собирается имя пользователя MySQL, а
-// у того предел — 32 символа.
+// Имя не требует SQL-экранирования и достаточно коротко для
+// пользователя MySQL с пределом 32 символа.
 func spaceName() string {
 	return "bspush_t_" + runTag + "_" + strconv.FormatInt(seq.Add(1), 10)
 }
 
-// freshMySQL заводит отдельную базу и отдаёт строку подключения к ней.
 func freshMySQL(t *testing.T) string {
 	t.Helper()
 
@@ -93,8 +74,6 @@ func freshMySQL(t *testing.T) string {
 	return cfg.FormatDSN()
 }
 
-// freshPostgres заводит отдельную схему и отдаёт строку подключения, у которой
-// эта схема стоит в search_path.
 func freshPostgres(t *testing.T) string {
 	t.Helper()
 
@@ -117,8 +96,7 @@ func freshPostgres(t *testing.T) string {
 	return u.String()
 }
 
-// dropSpace убирает за тестом. Контекст здесь context.Background(): на
-// t.Cleanup контекст теста уже отменён.
+// К t.Cleanup контекст теста уже отменён.
 func dropSpace(t *testing.T, driver, dsn, stmt string) {
 	t.Helper()
 
@@ -130,9 +108,6 @@ func dropSpace(t *testing.T, driver, dsn, stmt string) {
 	require.NoErrorf(t, err, "уборка тестового пространства обязана пройти: %s", stmt)
 }
 
-// liveDialects — диалекты, у которых есть живой сервер. Имя подтеста совпадает
-// с именем драйвера в конфигурации, чтобы по красному было видно, какая СУБД
-// не сошлась.
 func liveDialects() map[string]space {
 	return map[string]space{
 		DriverMySQL:    freshMySQL,
@@ -140,9 +115,6 @@ func liveDialects() map[string]space {
 	}
 }
 
-// Ping драйверов спрашивает СУБД: ответ без спроса был бы зелёным и при
-// выключенном сервере (NFR-17). Живая СУБД даёт доступные порты, а закрытый
-// пул — ошибку.
 func TestDriversReportAvailabilityOfLiveDatabase(t *testing.T) {
 	for driver, fresh := range liveDialects() {
 		t.Run(driver, func(t *testing.T) {
@@ -153,8 +125,7 @@ func TestDriversReportAvailabilityOfLiveDatabase(t *testing.T) {
 			require.NoErrorf(t, st.Ping(t.Context()), "живая СУБД обязана считаться доступным хранилищем")
 			require.NoErrorf(t, pr.Ping(t.Context()), "живая СУБД обязана считаться доступным присутствием")
 
-			// Закрытый пул проверяется на отдельном экземпляре: закрыть тот,
-			// что уберёт t.Cleanup, значит закрыть его дважды.
+			// Отдельный пул: t.Cleanup уже закрывает исходный.
 			closed := newTestStore(t, driver, dsn, storetest.Options{})
 			require.NoError(t, closed.Close())
 			require.Errorf(t, closed.Ping(t.Context()), "закрытый пул доступным считаться не может")

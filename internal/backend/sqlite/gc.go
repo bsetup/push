@@ -9,20 +9,9 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// defaultGCPortion — сколько строк удаляет одна порция сборщика мусора. Порция
-// идёт одним выражением под очередью записи, и публикация, пришедшая посреди
-// большой уборки, ждёт одну порцию, а не весь проход.
+// Порции освобождают очередь записи между публикациями.
 const defaultGCPortion = 1000
 
-// CollectGarbage удаляет протухшее и возвращает число удалённых тел сообщений.
-// Три правила те же, что у memory.Store.CollectGarbage (ADR-0008).
-//
-// Сборщик пишет в тот же файл, что и публикации, и встаёт в ту же очередь
-// записи, но порциями, каждая в срок операции хранилища: проход одной
-// транзакцией под очередью без срока держал бы публикации на всю большую
-// уборку. Порции независимы: ссылка, пережившая тело между порциями,
-// безвредна, потому что Since пропускает ссылку без тела, как и ссылку на
-// протухшее; тела поэтому удаляются раньше ссылок.
 func (s *Store) CollectGarbage(ctx context.Context) (int, error) {
 	now := s.now()
 
@@ -44,10 +33,6 @@ func (s *Store) CollectGarbage(ctx context.Context) (int, error) {
 	return int(removed), nil
 }
 
-// collectPortions исполняет выражение удаления порциями по gcPortion строк,
-// пока порция не выйдет неполной, и возвращает число удалённых строк. Годится
-// там, где протухшее находится по индексу (тела — по expires_at): неполная
-// последняя порция тогда тоже дешёвая.
 func (s *Store) collectPortions(ctx context.Context, stmt string, arg any) (int64, error) {
 	var total int64
 	for {
@@ -66,17 +51,7 @@ func (s *Store) collectPortions(ctx context.Context, stmt string, arg any) (int6
 	}
 }
 
-// dropStaleRefs удаляет ссылки индекса старше горизонта message_ttl окнами
-// rowid по gcPortion строк: порция под очередью записи смотрит не больше
-// окна, а проход в целом охватывает всю таблицу.
-//
-// Отдельного индекса по mid у channel_index нет: он стоил бы вставки на
-// каждую ссылку каждой публикации. Без него поиск протухшего выражением
-// «mid < горизонта LIMIT n» на последней, неполной порции просматривал бы
-// всю таблицу под очередью записи, задерживая публикации, и отказ такой
-// порции по сроку операции обрывал бы проход раньше уборки каналов без
-// активности. Ссылки, записанные после начала прохода, лежат за последним
-// окном и свежие.
+// Окна rowid ограничивают проход без индекса mid под очередью записи.
 func (s *Store) dropStaleRefs(ctx context.Context, horizon string) error {
 	first, last, err := s.refSpan(ctx)
 	if err != nil || last < first {
@@ -99,8 +74,6 @@ func (s *Store) dropStaleRefs(ctx context.Context, horizon string) error {
 	return nil
 }
 
-// refSpan — наименьший и наибольший rowid индекса; у пустой таблицы — пустой
-// диапазон.
 func (s *Store) refSpan(ctx context.Context) (first, last int64, err error) {
 	ctx, cancel := s.op(ctx)
 	defer cancel()
@@ -114,10 +87,7 @@ func (s *Store) refSpan(ctx context.Context) (first, last int64, err error) {
 	return lo.Int64, hi.Int64, nil
 }
 
-// dropIdleChannels удаляет индексы каналов без активности дольше channel_ttl.
-// Кандидаты выбираются вне очереди записи, потому что чтение в режиме WAL
-// писателей не блокирует, а удаляются порцией под очередью с перепроверкой:
-// канал, в который успели написать между выборкой и удалением, остаётся.
+// WAL допускает выборку вне очереди; активность перепроверяется под записью.
 func (s *Store) dropIdleChannels(ctx context.Context, horizon string) error {
 	for {
 		idle, err := s.idleChannels(ctx, horizon)
@@ -155,14 +125,12 @@ func (s *Store) dropIdleChannels(ctx context.Context, horizon string) error {
 	}
 }
 
-// idleKey — индекс одного канала.
 type idleKey struct {
 	tenant  string
 	public  int
 	channel string
 }
 
-// idleChannels — до gcPortion каналов, чей последний mid старше горизонта.
 func (s *Store) idleChannels(ctx context.Context, horizon string) ([]idleKey, error) {
 	ctx, cancel := s.op(ctx)
 	defer cancel()
@@ -184,8 +152,6 @@ func (s *Store) idleChannels(ctx context.Context, horizon string) ([]idleKey, er
 	return out, rows.Err()
 }
 
-// portion исполняет одну порцию удаления под очередью записи в срок операции
-// хранилища.
 func (s *Store) portion(ctx context.Context, do func(context.Context) (int64, error)) (int64, error) {
 	ctx, cancel := s.op(ctx)
 	defer cancel()
@@ -197,16 +163,12 @@ func (s *Store) portion(ctx context.Context, do func(context.Context) (int64, er
 	return do(ctx)
 }
 
-// paused зовёт шов теста между порциями и между выборкой каналов без
-// активности и их удалением — очередь записи в этот момент свободна.
 func (s *Store) paused() {
 	if s.gcPause != nil {
 		s.gcPause()
 	}
 }
 
-// horizon — граница диапазона, как memory.horizon (ADR-0008), но строкой: в
-// том виде, в каком mid лежит в колонке.
 func horizon(at time.Time) (string, bool) {
 	id, err := protocol.NewMessageID(at, 0)
 	if err != nil {

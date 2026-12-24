@@ -18,14 +18,6 @@ import (
 	"bsetup-push/internal/protocol"
 )
 
-// Партии конвейера и их исходы (ADR-0040): пока исполняется одна партия,
-// группы копятся в очереди, и следующая партия забирает их все разом;
-// определённый отказ партии — повтор по одному, неизвестный — исход unknown
-// без рассылки.
-
-// Группы, накопившиеся за время фиксации, уходят хранилищу одной партией, а
-// расходятся в порядке очереди и mid: круг до хранилища — на партию, а не на
-// сообщение, и порядок от этого не меняется (I1).
 func TestQueuedGroupsAreCommittedAsOnePartition(t *testing.T) {
 	store := newGatedNext(t)
 	spy := &metricsSpy{}
@@ -51,9 +43,6 @@ func TestQueuedGroupsAreCommittedAsOnePartition(t *testing.T) {
 	assertDelivered(t, conn, "a", "b1", "b2", "c", "d1", "d2", "d3")
 }
 
-// Партия не больше partMessages сообщений (ADR-0040), и группа в ней не
-// делится никогда: группа, не поместившаяся в остаток, уходит следующей
-// партией целиком.
 func TestPartitionRespectsLimitAndNeverSplitsGroup(t *testing.T) {
 	store := newGatedNext(t)
 	spy := &metricsSpy{}
@@ -76,9 +65,6 @@ func TestPartitionRespectsLimitAndNeverSplitsGroup(t *testing.T) {
 		"группа из ста сообщений не дробится, чтобы добить партию до тысячи")
 }
 
-// Ядовитое сообщение (тело, которого хранилище не принимает) отказывает партии
-// целиком, и ядро повторяет её по одному (retry): яд получает свой отказ, а
-// соседи по партии расходятся с mid в порядке партии.
 func TestPoisonMessageDoesNotTakeNeighbours(t *testing.T) {
 	store := newFakeStore()
 	store.reject = func(d Draft) error {
@@ -104,9 +90,6 @@ func TestPoisonMessageDoesNotTakeNeighbours(t *testing.T) {
 	assert.Containsf(t, sink.String(), "повтор по одному", "журнал называет повтор партии")
 }
 
-// Хранилище, отказывающее всем быстро и определённо, получает повтор каждого
-// сообщения партии: отказ одного не повод считать отказавшими остальные, а
-// время повтора ограничено бюджетом (ADR-0040). Каждое сообщение — error.
 func TestRetryThroughDefiniteFailuresLosesEachSeparately(t *testing.T) {
 	store := newFakeStore()
 	store.commitErr = errors.New("хранилище отказывает всем")
@@ -124,9 +107,6 @@ func TestRetryThroughDefiniteFailuresLosesEachSeparately(t *testing.T) {
 	assert.Containsf(t, sink.String(), "повтор по одному", "журнал называет повтор партии")
 }
 
-// Неизвестный исход фиксации партию не повторяет и не рассылает (ADR-0040).
-// Повтор выдал бы тем же сообщениям новые mid, и в истории они лежали бы
-// дважды; рассылать нечего, потому что mid неизвестны.
 func TestUncertainPartitionIsNeitherRetriedNorDelivered(t *testing.T) {
 	store := newFakeStore()
 	store.commitErr = fmt.Errorf("%w: ответ на COMMIT потерян", ErrUncertain)
@@ -153,8 +133,6 @@ func TestUncertainPartitionIsNeitherRetriedNorDelivered(t *testing.T) {
 	)
 }
 
-// panicOnDelivered — метрики, первая доставка которых паникует: так выглядит
-// ошибка на пути рассылки уже зафиксированного сообщения.
 type panicOnDelivered struct {
 	*metricsSpy
 	once sync.Once
@@ -165,9 +143,6 @@ func (m *panicOnDelivered) Delivered(tenant string, n int) {
 	m.metricsSpy.Delivered(tenant, n)
 }
 
-// Паника при рассылке зафиксированного сообщения — исход unknown у него
-// одного: в истории оно есть, а дошло ли до подписчиков — неизвестно.
-// Остальные сообщения партии расходятся дальше.
 func TestPanicDuringDeliveryIsUnknownOnlyForThatMessage(t *testing.T) {
 	spy := &metricsSpy{}
 	sink := &logSink{}
@@ -187,11 +162,7 @@ func TestPanicDuringDeliveryIsUnknownOnlyForThatMessage(t *testing.T) {
 		"зафиксированное сообщение с неизвестной судьбой рассылки журнал называет по mid")
 }
 
-// panicOnce — метрики ядра, первая запись задержки хранилища которых
-// паникует. Замер стоит в отложенной функции фиксации уже после её recover():
-// паника в нём проходит мимо перехватов фиксации и рассылки и доходит до
-// runGuarded. Другого шва между ними у конвейера нет — до вызова драйвера
-// фиксация никого не зовёт.
+// Замер после recover пропускает панику к runGuarded.
 type panicOnce struct {
 	nopMetrics
 	once sync.Once
@@ -201,11 +172,6 @@ func (p *panicOnce) StoreOp(string, time.Duration) {
 	p.once.Do(func() { panic("счётчик сломался") })
 }
 
-// Паника вне фиксации и рассылки не роняет процесс и не оставляет ожидающих
-// без ответа: у партии отказ, в журнале запись со стеком, конвейер идёт дальше.
-// Её ловит последний рубеж, runGuarded: отказ и запись принадлежат ему, а не
-// перехвату фиксации. Партия к этому моменту уже зафиксирована, но рубеж этого
-// не знает и отвечает отказом, как на любую панику вне перехватов.
 func TestPanicOutsideCommitAndDeliveryKeepsLineRunning(t *testing.T) {
 	sink := &logSink{}
 	core := newCore(t, Options{Metrics: &panicOnce{}, Logger: sink.logger()})
@@ -225,8 +191,6 @@ func TestPanicOutsideCommitAndDeliveryKeepsLineRunning(t *testing.T) {
 	assert.Containsf(t, log, "счётчик сломался", "запись о панике несёт её значение")
 }
 
-// publishBodies — батч одного запроса: по сообщению на тело приватному
-// каналу.
 func publishBodies(t *testing.T, bodies ...string) PublishRequest {
 	t.Helper()
 	req := publishBatch(t, len(bodies), 1)
@@ -236,8 +200,6 @@ func publishBodies(t *testing.T, bodies ...string) PublishRequest {
 	return req
 }
 
-// assertDelivered проверяет, что соединение получило ровно эти тела в этом
-// порядке и с растущими mid.
 func assertDelivered(t *testing.T, conn *hub.Conn, bodies ...string) {
 	t.Helper()
 	var got []string
@@ -254,12 +216,6 @@ func assertDelivered(t *testing.T, conn *hub.Conn, bodies ...string) {
 	assert.Zerof(t, conn.Queued(), "лишних доставок нет")
 }
 
-// pickyStore — хранилище, у которого судьбу партии решает её содержимое:
-// партия из нескольких сообщений, где есть тело на «!», отказывает
-// определённо и сразу; одиночное сообщение ведёт себя по телу: «!яд» —
-// определённый отказ, «!долго» — определённый отказ через паузу, «!висит» —
-// ответа нет до срока операции, «!обрыв» — сразу неизвестный исход (обрыв
-// связи на фиксации). Остальное фиксируется.
 type pickyStore struct {
 	*fakeStore
 	slow time.Duration
@@ -268,7 +224,6 @@ type pickyStore struct {
 	calls []int
 }
 
-// attempts — размеры партий всех вызовов Commit, включая отказавшие.
 func (s *pickyStore) attempts() []int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -309,9 +264,6 @@ func (s *pickyStore) Commit(ctx context.Context, tn string, drafts []Draft) ([]p
 	return s.fakeStore.Commit(ctx, tn, drafts)
 }
 
-// Два ядовитых сообщения подряд — всё ещё ядовитые сообщения, а не
-// отказывающее хранилище: повтор по одному идёт дальше, и чужие сообщения
-// партии проходят (ADR-0040).
 func TestTwoPoisonMessagesInARowDoNotTakeNeighbours(t *testing.T) {
 	store := &pickyStore{fakeStore: newFakeStore()}
 	spy := &metricsSpy{}
@@ -329,12 +281,6 @@ func TestTwoPoisonMessagesInARowDoNotTakeNeighbours(t *testing.T) {
 	assertDelivered(t, conn, "до", "после", "в конце")
 }
 
-// Неизвестный исход посреди повтора означает, что хранилище не отвечает:
-// повтор останавливается, сообщение с неизвестным исходом получает unknown, а
-// неповторённый остаток — error (фиксации не было), с записью в журнале.
-// Исход приходит сразу, а не по сроку ядра, иначе повтор остановил бы и
-// бюджет. Журнал называет причиной хранилище, а не бюджет, даже когда драйвер
-// отказал собственным сроком (retry).
 func TestRetryStopsAtUnknownOutcome(t *testing.T) {
 	for _, body := range []string{"!обрыв", "!срок"} {
 		t.Run(body, func(t *testing.T) {
@@ -357,12 +303,6 @@ func TestRetryStopsAtUnknownOutcome(t *testing.T) {
 	}
 }
 
-// Повтор по одному ограничен бюджетом времени, сроком операции хранилища на
-// всю фазу повтора (retry, ADR-0040). Без бюджета хранилище, отказывающее
-// медленно через раз, держало бы конвейер, издателя и подписки с курсором до
-// размера партии сроков операции. Время — часы пузыря synctest: на реальных
-// часах порог зависит от загрузки машины, а без бюджета повтор прошёл бы все
-// «!долго» подряд и вышел за порог.
 func TestRetryFitsTimeBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const opTimeout = 120 * time.Millisecond
@@ -401,15 +341,9 @@ func TestRetryFitsTimeBudget(t *testing.T) {
 	})
 }
 
-// Каждый повтор ограничен остатком бюджета, а не полным сроком операции:
-// повтор, начатый в конце бюджета, продлил бы фазу повтора ещё на срок
-// операции, а для висящего хранилища это лишний срок у конвейера, издателя и
-// подписок с курсором.
 func TestRetryAttemptIsCappedByRemainingBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		// Бюджет кончается через opTimeout после начала повтора, а без потолка
-		// висящий повтор кончился бы через slow+opTimeout: порог — посередине,
-		// с запасом slow/2 в обе стороны.
+		// Порог посередине между opTimeout и slow+opTimeout.
 		const (
 			opTimeout = 400 * time.Millisecond
 			slow      = 300 * time.Millisecond

@@ -18,9 +18,6 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// routeProbes — по одному запросу на каждый из трёх HTTP-маршрутов. Метод
-// значим: он входит в ключ роутера, и чужой метод даёт 404 вместо маршрута
-// (site/content/docs/compatibility/routes.md §1.1).
 func routeProbes() []struct{ Route, Path, Method string } {
 	return []struct{ Route, Path, Method string }{
 		{config.RouteSub, "/bitrix/sub/", http.MethodGet},
@@ -29,9 +26,6 @@ func routeProbes() []struct{ Route, Path, Method string } {
 	}
 }
 
-// twoTenants — два арендатора, различимые по clientId и Host. При двух и более
-// арендаторах коды 4025 и 4036 становятся достижимы (site/content/docs/compatibility/requests.md §4.4),
-// а способ защиты публикации объявлен у каждого (FR-62).
 func twoTenants(t *testing.T) func(*tuning) {
 	t.Helper()
 	return func(o *tuning) {
@@ -55,12 +49,6 @@ func post(t *testing.T, target, payload string) *http.Request {
 	return r
 }
 
-// --- размер тела (FR-20) ---
-
-// Тело сверх limits.max_payload даёт 413 до входа в разбор и до вызова ядра.
-// Запрос здесь — настоящая публикация с валидным CHANNEL_ID и сроком жизни:
-// дойди она до обработчика, в хранилище осталась бы запись, и её отсутствие
-// доказывает отбраковку до ядра.
 func TestPayloadOverLimitAnswers413BeforeHandler(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) { o.Limits.MaxPayload = 64 })
 
@@ -84,9 +72,6 @@ func TestPayloadOverLimitAnswers413BeforeHandler(t *testing.T) {
 	assert.NotEmptyf(t, rec["request_id"], "request_id обязан быть и на отбраковке до разбора (NFR-15)")
 }
 
-// 413 и 4001 отвечают раньше 4025 и 4036: тело сверх предела и признак
-// протокола v5 отбраковываются и тогда, когда арендатор запроса не
-// определяется или неизвестен (порядок — route в chain.go).
 func TestTransportRejectionsOutrankTenantFailure(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -128,10 +113,6 @@ func TestTransportRejectionsOutrankTenantFailure(t *testing.T) {
 	}
 }
 
-// Размер тела (413) отвечает раньше признака протокола v5 (4001), а v5 раньше
-// ограничителя частоты (4029). Каждая пара проверяется запросом, нарушающим оба
-// правила сразу: проверка запросом с одним нарушением прошла бы и при обратном
-// порядке.
 func TestTransportRejectionsAreOrdered(t *testing.T) {
 	t.Run("413 раньше 4001", func(t *testing.T) {
 		h := newFullHarness(t, func(o *tuning) { o.Limits.MaxPayload = 64 })
@@ -154,8 +135,6 @@ func TestTransportRejectionsAreOrdered(t *testing.T) {
 	})
 }
 
-// Предел размера тела — поарендный (FR-44): у арендатора со своим max_payload
-// действует он, а не общий предел.
 func TestPayloadLimitIsPerTenant(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) {
 		o.Tenants = testTenants(t, o.Limits, config.Tenant{
@@ -171,9 +150,6 @@ func TestPayloadLimitIsPerTenant(t *testing.T) {
 		"собственный max_payload арендатора обязан действовать, а не игнорироваться молча")
 }
 
-// Ошибка MaxBytesReader отображается в 413 по типу *http.MaxBytesError: другая
-// ошибка с тем же текстом 413 не даёт. На живом теле тот же путь проверяет
-// TestPublishRejectsOversizedChunkedBody, здесь — сама failRequest.
 func TestFailMapsMaxBytesErrorTo413(t *testing.T) {
 	h := newFullHarness(t)
 	r := post(t, "/bitrix/rest/", "")
@@ -191,10 +167,6 @@ func TestFailMapsMaxBytesErrorTo413(t *testing.T) {
 		"переполнение MaxBytesReader — транспортный отказ 413, а не 500 (FR-20)")
 }
 
-// --- протокол v5 (FR-48, ADR-0011) ---
-
-// Признаки пятой версии протокола отвергаются кодом 4001 на каждом из трёх
-// HTTP-маршрутов, с записью в логе и не доходя до ядра.
 func TestProtocolV5MarkersRejectedOnEveryRoute(t *testing.T) {
 	for _, marker := range []string{"token=test", "jsonRpc=true"} {
 		for _, probe := range routeProbes() {
@@ -224,9 +196,6 @@ func TestProtocolV5MarkersRejectedOnEveryRoute(t *testing.T) {
 	}
 }
 
-// Портал с включённым протоколом v5 шлёт такие запросы потоком: подряд идущие
-// отказы дают одну запись в журнале (logrepeat), а метрика считает каждый
-// (NFR-13).
 func TestProtocolV5RejectionsAreThinnedInLogButEachIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))
@@ -244,16 +213,12 @@ func TestProtocolV5RejectionsAreThinnedInLogButEachIsCounted(t *testing.T) {
 	assert.Equalf(t, requests, v5, "метрика обязана считать каждый отказ, а не прореженные")
 }
 
-// jsonRpc со значением, отличным от «true», и пустой token не признаки v5:
-// jsonRpc сравнивается строго, как binaryMode (site/content/docs/compatibility/requests.md §2.1).
 func TestProtocolV5MarkersAreCompiledStrictly(t *testing.T) {
 	h := newFullHarness(t)
 
 	for _, query := range []string{"jsonRpc=false", "jsonRpc=1", "jsonRpc=True", "token="} {
 		t.Run(query, func(t *testing.T) {
-			// Запрос во всём остальном исправен: без CHANNEL_ID статистика
-			// каналов ответила бы 4017, тоже HTTP 400 (§1.4), и проверка «не
-			// 400» не отличила бы его от отказа по признаку v5.
+			// Без CHANNEL_ID статистика тоже ответила бы HTTP 400.
 			resp := h.do(get(t, "/bitrix/pub/?CHANNEL_ID="+chanPrivate+"&"+query))
 			defer func() { require.NoErrorf(t, resp.Body.Close(), "тело ответа закрывается") }()
 
@@ -263,9 +228,6 @@ func TestProtocolV5MarkersAreCompiledStrictly(t *testing.T) {
 	}
 }
 
-// Адрес источника, попадающий в лог и в ключ ограничителя частоты, берётся с
-// учётом security.trusted_proxies (NFR-20): за обратным прокси из доверенной
-// сети виден адрес клиента, а не самого прокси.
 func TestClientAddressComesFromTrustedProxyChain(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) { o.TrustedProxies = []string{"203.0.113.0/24"} })
 	r := get(t, "/bitrix/sub/?token=test")
@@ -280,8 +242,6 @@ func TestClientAddressComesFromTrustedProxyChain(t *testing.T) {
 		"за доверенным прокси в логе обязан быть адрес клиента, а не адрес прокси")
 }
 
-// Тот же заголовок от недоверенного пира игнорируется: иначе клиент назначал бы
-// себе адрес сам и обходил бы ограничитель частоты одной строкой заголовка.
 func TestClientAddressIgnoresChainFromUntrustedPeer(t *testing.T) {
 	h := newFullHarness(t)
 	r := get(t, "/bitrix/sub/?token=test")
@@ -296,9 +256,6 @@ func TestClientAddressIgnoresChainFromUntrustedPeer(t *testing.T) {
 		"без доверенных сетей заголовку цепочки верить нельзя — в логе адрес пира")
 }
 
-// --- идентификатор запроса (NFR-15) ---
-
-// Запись лога о запросе несёт request_id, и у двух запросов он разный.
 func TestRequestIDStampsRecordsOfRequest(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -310,8 +267,6 @@ func TestRequestIDStampsRecordsOfRequest(t *testing.T) {
 	records := h.logs.all()
 	ids := map[string]bool{}
 	for _, rec := range records {
-		// Запрос статистики каналов без CHANNEL_ID оставляет ровно одну запись
-		// на запрос — по ней и видно, что идентификаторы у запросов разные.
 		if rec["msg"] != "список каналов не разобран, статистика соберётся по пустому списку" {
 			continue
 		}
@@ -322,9 +277,6 @@ func TestRequestIDStampsRecordsOfRequest(t *testing.T) {
 	assert.Lenf(t, ids, 2, "два запроса обязаны получить разные идентификаторы, найдено %v", ids)
 }
 
-// --- арендатор (FR-45) ---
-
-// Предъявленный, но неизвестный clientId — 4036.
 func TestUnknownTenantAnswers4036(t *testing.T) {
 	h := newFullHarness(t, twoTenants(t))
 
@@ -334,7 +286,6 @@ func TestUnknownTenantAnswers4036(t *testing.T) {
 	assert.Equalf(t, "4036: Wrong Client Id.", body(t, resp), "неизвестный арендатор даёт 4036")
 }
 
-// Ни clientId, ни известный Host при нескольких арендаторах — 4025.
 func TestUndeterminedTenantAnswers4025(t *testing.T) {
 	h := newFullHarness(t, twoTenants(t))
 
@@ -344,7 +295,6 @@ func TestUndeterminedTenantAnswers4025(t *testing.T) {
 	assert.Equalf(t, "4025: Client Id is required.", body(t, resp), "неопределимый арендатор даёт 4025")
 }
 
-// Арендатор определяется и по заголовку Host, когда clientId не передан (FR-41).
 func TestTenantResolvedByHostHeader(t *testing.T) {
 	h := newFullHarness(t, twoTenants(t))
 	r := get(t, "/bitrix/sub/")
@@ -356,8 +306,6 @@ func TestTenantResolvedByHostHeader(t *testing.T) {
 		"арендатор обязан определяться по Host, когда clientId не передан")
 }
 
-// --- частота запросов (FR-36, ADR-0018) ---
-
 func rateLimited() func(*tuning) {
 	return func(o *tuning) {
 		o.Limits.RateLimitEnabled = true
@@ -366,8 +314,6 @@ func rateLimited() func(*tuning) {
 	}
 }
 
-// Превышение частоты отклоняется тем же кодом 4029 → HTTP 429, что и лимит
-// связей канала: собственного кода у ограничителя нет.
 func TestRateLimitRejectsExcessRequests(t *testing.T) {
 	h := newFullHarness(t, rateLimited())
 
@@ -380,8 +326,6 @@ func TestRateLimitRejectsExcessRequests(t *testing.T) {
 		"текст кода 4029 воспроизводится дословно, без дописанной точки (FR-25)")
 }
 
-// Ограничитель выключен по умолчанию (FR-36): без явного включения поток
-// запросов не отклоняется.
 func TestRateLimitIsOffByDefault(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -393,14 +337,9 @@ func TestRateLimitIsOffByDefault(t *testing.T) {
 	}
 }
 
-// --- безусловность preflight (FR-19) ---
-
-// CORS-preflight отвечает 200 раньше определения арендатора и ограничителя
-// частоты (route): ни 4025, ни 4029 на нём не появляются.
 func TestPreflightAnswersBeforeTenantAndRateLimit(t *testing.T) {
 	h := newFullHarness(t, twoTenants(t), rateLimited())
 
-	// Первый запрос выбирает всю корзину ограничителя.
 	spent := h.do(get(t, "/bitrix/sub/?clientId=a&CHANNEL_ID="+channelID(t, chanPrivate)))
 	require.NoErrorf(t, spent.Body.Close(), "тело ответа закрывается")
 
@@ -411,9 +350,6 @@ func TestPreflightAnswersBeforeTenantAndRateLimit(t *testing.T) {
 	assert.Emptyf(t, body(t, resp), "тело preflight пустое")
 }
 
-// FR-53: CHANNEL_ID, подписанный диагностическим ключом (ADR-0028), помечает
-// соединение тестовым, и отказ по размеру тела для него не журналируется. Сам
-// отказ остаётся: такой запрос тоже получает 413.
 func TestPayloadRejectionOfDiagnosticRequestIsNotLogged(t *testing.T) {
 	const diagKey = "диагностический ключ стенда"
 	h := newFullHarness(t, func(o *tuning) {
@@ -433,8 +369,6 @@ func TestPayloadRejectionOfDiagnosticRequestIsNotLogged(t *testing.T) {
 	assert.Falsef(t, logged, "для диагностического запроса запись в лог обязана подавляться, лог: %v", h.logs.all())
 }
 
-// Тот же отказ у обычного клиента журналируется, даже когда security.test_key
-// задан: подавление действует только при подписи CHANNEL_ID этим ключом.
 func TestPayloadRejectionOfOrdinaryRequestIsLoggedWithTestKeyConfigured(t *testing.T) {
 	const diagKey = "диагностический ключ стенда"
 	h := newFullHarness(t, func(o *tuning) {
@@ -451,7 +385,6 @@ func TestPayloadRejectionOfOrdinaryRequestIsLoggedWithTestKeyConfigured(t *testi
 	assert.Truef(t, logged, "боевой отказ по размеру обязан оставаться в логе, лог: %v", h.logs.all())
 }
 
-// testTenantsWithTestKey — реестр арендаторов с заданным security.test_key.
 func testTenantsWithTestKey(t *testing.T, limits config.Limits, testKey string) *tenant.Registry {
 	t.Helper()
 	reg := tenant.FromConfig(config.Config{
@@ -463,7 +396,6 @@ func testTenantsWithTestKey(t *testing.T, limits config.Limits, testKey string) 
 	return reg
 }
 
-// diagnosticChannel — CHANNEL_ID, подписанный диагностическим ключом (схема №1).
 func diagnosticChannel(t *testing.T, key, hexID string) string {
 	t.Helper()
 	mac := hmac.New(sha1.New, []byte(key))

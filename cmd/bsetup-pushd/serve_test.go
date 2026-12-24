@@ -17,8 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// syncBuffer — потокобезопасный буфер: serve пишет лог из горутины Run,
-// тест читает из своей.
 type syncBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -36,9 +34,6 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// serve поднимает процесс, применяет конфиг и ждёт сигнала; по SIGTERM он
-// завершается с кодом 0. Журнал json содержит записи «остановка начата» и
-// «остановка завершена», и каждая его строка — валидный JSON.
 func TestServeStopsWithZeroOnSigterm(t *testing.T) {
 	path := writeConfig(t, `
 [server]
@@ -81,12 +76,7 @@ address = "127.0.0.1:0"
 	}
 }
 
-// Конфигурация пакета с копией фрагмента bitrix-env, где адреса слушателей
-// заменены на WS_HOST, как велит комментарий фрагмента, проходит config и
-// биндится всеми восемью слушателями. В копии стоят адреса петли со
-// свободными портами: на машине теста может не быть ни внутреннего адреса, ни
-// свободных портов 8010–8015 и 9010–9011. Проверяется, что адрес копии
-// доходит до каждого слушателя.
+// Адресов bitrix-env может не быть на машине теста.
 func TestBitrixEnvFragmentCopyWithOwnAddressesBinds(t *testing.T) {
 	isolateEnvironment(t)
 	addresses := freeAddresses(t, 8)
@@ -149,8 +139,6 @@ func TestBitrixEnvFragmentCopyWithOwnAddressesBinds(t *testing.T) {
 	}
 }
 
-// freeAddresses выдаёт n адресов петли со свободными портами: порт занимается
-// и тут же отпускается.
 func freeAddresses(t *testing.T, n int) []string {
 	t.Helper()
 	out := make([]string, 0, n)
@@ -163,11 +151,7 @@ func freeAddresses(t *testing.T, n int) []string {
 	return out
 }
 
-// isolateEnvironment снимает на время теста все переменные BSPUSH_ окружения
-// разработчика (BSPUSH_LOAD_* нагрузочного сценария и прочие): тест,
-// утверждающий «предупреждений нет», иначе зависел бы от shell, в котором его
-// запустили. t.Setenv запоминает значение и вернёт его на t.Cleanup, а снимает
-// переменную os.Unsetenv.
+// Переменные BSPUSH_ разработчика иначе влияют на результаты тестов.
 func isolateEnvironment(t *testing.T) {
 	t.Helper()
 	for _, kv := range os.Environ() {

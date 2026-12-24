@@ -8,26 +8,15 @@ import (
 	"strings"
 )
 
-// Заголовки цепочки обратных прокси. Читаются только у запроса, пришедшего из
-// сети security.trusted_proxies: иначе любой клиент назначал бы себе адрес сам.
 const (
 	headerForwardedFor = "X-Forwarded-For"
 	headerRealIP       = "X-Real-IP"
 )
 
-// Allowlist — список доверенных сетей и решение «доверенный ли это адрес».
-// Один примитив на все такие списки, как требует ADR-0015: доверенные прокси
-// здесь же, в транспорте, а список доступа к pprof — в служебном слушателе
-// (internal/app). Экспортирован ради второго: заводить два независимых
-// сопоставления для одного и того же вопроса значило бы чинить ошибку дважды.
 type Allowlist struct {
 	nets []netip.Prefix
 }
 
-// NewAllowlist переводит записи конфигурации в сети. Валидатор конфига нотацию
-// уже проверил (NFR-20), но молча выброшенная запись недопустима: неразбираемая
-// сеть означала бы, что доверия нет там, где его задал эксплуатант, а у pprof —
-// что ограничения нет.
 func NewAllowlist(cidrs []string) (Allowlist, error) {
 	nets := make([]netip.Prefix, 0, len(cidrs))
 	for _, s := range cidrs {
@@ -40,10 +29,7 @@ func NewAllowlist(cidrs []string) (Allowlist, error) {
 	return Allowlist{nets: nets}, nil
 }
 
-// AllowsPeer отвечает, принадлежит ли списку фактический пир соединения.
-// Заголовки цепочки прокси здесь не читаются: их проставляет тот, кто уже
-// дозвонился, и доверять им в защитном списке означало бы отдавать доступ по
-// значению, которое клиент назначает себе сам.
+// AllowsPeer проверяет RemoteAddr: заголовок клиент может подделать.
 func (a Allowlist) AllowsPeer(r *http.Request) bool {
 	addr, ok := parseAddr(r.RemoteAddr)
 	return ok && a.contains(addr)
@@ -58,26 +44,14 @@ func (a Allowlist) contains(addr netip.Addr) bool {
 	return false
 }
 
-// clientAddr — адрес источника запроса для логов, метрик и ограничителя частоты.
-//
-// Сопоставление идёт сетями через netip.Prefix.Contains, а не подстрокой, как у
-// оригинала: запись 192.168.1.1 совпала бы у него и с 192.168.1.100 по
-// случайному совпадению начала строки (ADR-0015, NFR-20).
-//
-// Цепочка читается справа налево. Слева её дописывает кто угодно, справа
-// только собственные прокси, поэтому первый недоверенный справа — первый
-// адрес, за который никто из доверенных не ручается. Целиком доверенная цепочка
-// означает, что клиент сам сидит в доверенной сети, и тогда берётся её начало.
+// clientAddr идёт справа налево: первому недоверенному адресу дальше доверять нельзя (ADR-0015).
 func clientAddr(r *http.Request, trusted Allowlist) netip.Addr {
 	peer, ok := parseAddr(r.RemoteAddr)
 	if !ok || !trusted.contains(peer) {
 		return peer
 	}
 
-	// Строк заголовка бывает несколько: клиент вправе прислать свою, а прокси
-	// дописывает адрес отдельной строкой. Цепочка составляется из всех строк
-	// по порядку (ADR-0045, п. 4): по одной первой строке клиент назначал бы
-	// себе адрес сам.
+	// Все строки X-Forwarded-For нужны: прокси может добавить отдельную строку (ADR-0045).
 	if chain := forwardedChain(strings.Join(r.Header.Values(headerForwardedFor), ",")); len(chain) > 0 {
 		for i := len(chain) - 1; i >= 0; i-- {
 			if !trusted.contains(chain[i]) {
@@ -93,9 +67,6 @@ func clientAddr(r *http.Request, trusted Allowlist) netip.Addr {
 	return peer
 }
 
-// forwardedChain разбирает X-Forwarded-For. Неразбираемые записи пропускаются:
-// цепочку дописывает не только наш прокси, и мусор в её начале не повод терять
-// адреса, которые разобрались.
 func forwardedChain(value string) []netip.Addr {
 	if value == "" {
 		return nil
@@ -110,8 +81,6 @@ func forwardedChain(value string) []netip.Addr {
 	return chain
 }
 
-// parseAddr принимает и голый адрес, и запись host:port: RemoteAddr всегда несёт
-// порт, а прокси в цепочку его иногда дописывают, иногда нет.
 func parseAddr(s string) (netip.Addr, bool) {
 	if s == "" {
 		return netip.Addr{}, false
@@ -130,24 +99,12 @@ func parseAddr(s string) (netip.Addr, bool) {
 	return normalize(addr), true
 }
 
-// normalize снимает две формы записи, при которых Contains не сработал бы:
-// IPv4-in-IPv6 (::ffff:10.0.0.1 против сети 10.0.0.0/8) и зону интерфейса.
+// normalize убирает IPv4-in-IPv6 и зону, мешающие совпадению с CIDR.
 func normalize(addr netip.Addr) netip.Addr { return addr.Unmap().WithZone("") }
 
-// clientPrefixIPv6 — длина префикса, которым IPv6-клиент входит в ключ
-// источника: /64 — наименьшая сеть, которую провайдер выдаёт абоненту.
 const clientPrefixIPv6 = 64
 
-// clientKey — источник запроса ключом ограничителя частоты и предела
-// соединений адреса (ADR-0058, «Ключ клиента»; ADR-0056). IPv4 — адрес
-// целиком; IPv6 — его сеть /64: адресов в ней 2^64, и клиент, перебирающий
-// их, иначе получал бы свою корзину и свои места на каждый.
-// ::ffff:203.0.113.7 — IPv4-клиент двухстекового сокета: ключ у него тот же,
-// что у 203.0.113.7, иначе все такие клиенты попали бы в ::/64, в одну корзину
-// на весь IPv4. clientAddr отдаёт адрес уже без этой формы (normalize), но
-// ключ не полагается на то, откуда пришёл адрес. Неразобранный адрес даёт
-// пустой ключ: одна общая корзина честнее, чем строка «invalid IP»,
-// притворяющаяся адресом.
+// clientKey нормализует IPv4-in-IPv6 независимо от источника адреса (ADR-0058).
 func clientKey(addr netip.Addr) string {
 	addr = addr.Unmap()
 	if !addr.Is6() {
@@ -158,8 +115,6 @@ func clientKey(addr netip.Addr) string {
 	return p.String()
 }
 
-// clientText — адрес источника для журнала целиком, у IPv6 тоже: запись
-// называет клиента, а не его корзину. Неразобранный адрес — пустая строка.
 func clientText(addr netip.Addr) string {
 	if !addr.IsValid() {
 		return ""

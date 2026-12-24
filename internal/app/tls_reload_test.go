@@ -22,32 +22,20 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Перечитывание пары TLS слушателя по SIGHUP (FR-63, ADR-0077) проверяется
-// через Run, как перечитывание арендаторов. Пара лежит в файлах tls/cert.pem
-// и tls/key.pem каталога процесса, слушатель подписки работает на TLS,
-// публикация идёт открытым HTTP на loopback. Какую пару слушатель отдаёт,
-// видно по серийному номеру сертификата в рукопожатии.
-
-// Записи журнала о перечитывании пары.
 const (
 	pairReloaded = "пара TLS перечитана"
 	pairRefused  = "пара TLS не перечитана: действует прежняя"
 	pairMoved    = "пара TLS не перечитана: путь изменён, нужен перезапуск"
 )
 
-// notAfterSeries — серия срока сертификата слушателя подписки: метка — адрес
-// из конфигурации, а не тот, что занял слушатель.
+// Метка listener содержит адрес из конфигурации, не фактический порт.
 const notAfterSeries = `bsetup_push_tls_cert_not_after_seconds{listener="127.0.0.1:0"}`
 
-// tlsMain — reloadMain, у которого слушатель подписки — на TLS с парой
-// certFile и keyFile.
 func tlsMain(certFile, keyFile string) string {
 	return strings.Replace(reloadMain, "routes = [\"sub\"]\n",
 		fmt.Sprintf("routes = [\"sub\"]\n[listener.tls]\ncert_file = %q\nkey_file = %q\n", certFile, keyFile), 1)
 }
 
-// newTLSReloadable — процесс с окружением vars, подпиской по TLS с парой pair
-// в файлах tls/cert.pem и tls/key.pem и файлами files, не запущенный.
 func newTLSReloadable(t *testing.T, vars []string, pair testPair, files ...string) *reloadable {
 	t.Helper()
 	p := newReloadable(t, vars, files...)
@@ -56,24 +44,19 @@ func newTLSReloadable(t *testing.T, vars []string, pair testPair, files ...strin
 	return p
 }
 
-// path — абсолютный путь файла name каталога конфигурации.
 func (p *reloadable) path(name string) string { return filepath.Join(p.root, filepath.FromSlash(name)) }
 
-// writePair кладёт пару pair в файлы tls/cert.pem и tls/key.pem.
 func (p *reloadable) writePair(pair testPair) {
 	p.t.Helper()
 	p.write("tls/cert.pem", string(pair.cert), "tls/key.pem", string(pair.key))
 }
 
-// serial — серийный номер сертификата, который слушатель подписки предъявляет
-// новому рукопожатию: serverName — имя SNI, пусто — без SNI.
 func (p *reloadable) serial(serverName string, roots *x509.CertPool) string {
 	p.t.Helper()
 	serial, _ := handshake(p.t, routeAddress(p.t, p.out, config.RouteSub), serverName, roots)
 	return serial
 }
 
-// gauge — значение серии series в выдаче /metrics body.
 func gauge(t *testing.T, body, series string) float64 {
 	t.Helper()
 	for _, line := range strings.Split(body, "\n") {
@@ -87,7 +70,6 @@ func gauge(t *testing.T, body, series string) float64 {
 	return 0
 }
 
-// notAfterOf — время из атрибута not_after записи rec.
 func notAfterOf(t *testing.T, rec map[string]any) time.Time {
 	t.Helper()
 	text, _ := rec["not_after"].(string)
@@ -96,11 +78,7 @@ func notAfterOf(t *testing.T, rec map[string]any) time.Time {
 	return at
 }
 
-// После SIGHUP новое рукопожатие видит новую пару — и с SNI, и без него:
-// клиенту без SNI crypto/tls отдал бы первую пару списка Certificates, будь он
-// непуст. Неизменная пара — запись info с changed=false. Соединение, открытое
-// до подмены, живёт: WebSocket, подключённый до подмены пары, получает
-// публикацию после неё (FR-63).
+// Без SNI crypto/tls выбрал бы первую пару Certificates, если список непуст.
 func TestHangupSwapsTLSPairForNewHandshakes(t *testing.T) {
 	a, b := issuePair(t, 1), issuePair(t, 2)
 	roots := rootsOf(t, a, b)
@@ -143,9 +121,6 @@ func TestHangupSwapsTLSPairForNewHandshakes(t *testing.T) {
 	assert.Equalf(t, "тело", readText(t, conn), "соединение, открытое на прежней паре, живо")
 }
 
-// Битая пара не заменяет действующую и даёт свой отказ (запись error и
-// счётчик), а арендаторы того же перечитывания применяются: правило «отказ —
-// целиком» (ADR-0070, п. 7) пары не касается (ADR-0077).
 func TestHangupWithBrokenTLSPairKeepsItAndAppliesTenants(t *testing.T) {
 	a := issuePair(t, 1)
 	p := newTLSReloadable(t, nil, a, "tenants.d/a.toml", portalFile("a"), "tenants.d/b.toml", portalFile("b"))
@@ -168,8 +143,6 @@ func TestHangupWithBrokenTLSPairKeepsItAndAppliesTenants(t *testing.T) {
 	assert.Containsf(t, body, `bsetup_push_config_reloads_total{result="applied"} 1`, "арендаторы применены")
 }
 
-// Отказ арендаторов подмену пары не блокирует: битый файл арендаторов
-// отвергает набор, а новая пара действует для новых рукопожатий.
 func TestHangupWithRefusedTenantsStillSwapsTLSPair(t *testing.T) {
 	a, b := issuePair(t, 1), issuePair(t, 2)
 	p := newTLSReloadable(t, nil, a, "tenants.d/a.toml", portalFile("a"), "tenants.d/b.toml", portalFile("b"))
@@ -189,9 +162,6 @@ func TestHangupWithRefusedTenantsStillSwapsTLSPair(t *testing.T) {
 	assert.Containsf(t, body, `bsetup_push_config_reloads_total{result="refused"} 1`, "отказ арендаторов считается")
 }
 
-// Путь пары изменён, а файла по старому пути уже нет: путь меняет только
-// перезапуск, и процесс предупреждает об этом, продолжая на паре, прочитанной
-// при старте; для арендаторов это не отказ.
 func TestHangupWithMovedTLSPairWarnsAndAppliesTenants(t *testing.T) {
 	a, b := issuePair(t, 1), issuePair(t, 2)
 	p := newTLSReloadable(t, nil, a, "tenants.d/a.toml", portalFile("a"), "tenants.d/b.toml", portalFile("b"))
@@ -219,9 +189,6 @@ func TestHangupWithMovedTLSPairWarnsAndAppliesTenants(t *testing.T) {
 		"новая пара не действует — перечитывание пары не состоялось")
 }
 
-// FIFO на месте сертификата — отказ пары, а не чтение без срока: открытие
-// канала на чтение ждало бы писателя, и горутина перечитывания повисла бы
-// вместе со всеми следующими SIGHUP. Остаётся действующая пара.
 func TestHangupWithPairReplacedByFIFOKeepsIt(t *testing.T) {
 	a := issuePair(t, 1)
 	p := newTLSReloadable(t, nil, a, "tenants.d/a.toml", portalFile("a"))
@@ -244,8 +211,6 @@ func TestHangupWithPairReplacedByFIFOKeepsIt(t *testing.T) {
 	assert.Equalf(t, a.serial, p.serial(tlsHost, rootsOf(t, a)), "действует прежняя пара")
 }
 
-// Путь пары изменён, а файл по старому пути на месте: перечитывается пара по
-// пути, с которым запущен процесс, и это не отказ.
 func TestHangupWithMovedTLSPairRereadsOldPath(t *testing.T) {
 	a, b, c := issuePair(t, 1), issuePair(t, 2), issuePair(t, 3)
 	p := newTLSReloadable(t, nil, a, "tenants.d/a.toml", portalFile("a"))
@@ -261,10 +226,6 @@ func TestHangupWithMovedTLSPairRereadsOldPath(t *testing.T) {
 	assert.Emptyf(t, p.records(pairMoved), "прежний путь читается — предупреждать не о чем: %s", p.out.String())
 }
 
-// Рукопожатия идут, пока горутина перечитывания подменяет пару: указатель на
-// пару атомарный, и под -race ни рукопожатие, ни подмена гонки не видят;
-// каждое рукопожатие проходит и получает одну из пар целиком, а каждую
-// подмену видит хотя бы одно рукопожатие после неё.
 func TestTLSPairSwapRacesHandshakes(t *testing.T) {
 	a, b := issuePair(t, 1), issuePair(t, 2)
 	roots := rootsOf(t, a, b)

@@ -17,8 +17,6 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// metricsSpy — метрики глазами ядра. Значения задержек не проверяются: часы
-// теста ничего о них не знают, а вот сам факт замера — инвариант (NFR-16).
 type metricsSpy struct {
 	mu        sync.Mutex
 	published []string
@@ -51,8 +49,6 @@ func (m *metricsSpy) BusUnsent(reason string, envelopes int) {
 	m.unsent[reason] += envelopes
 }
 
-// courierEvents — сколько повторов отказавших пачек сделал отправитель в шину
-// и сколько конвертов не отправлено, по причине (courier_retry.go).
 func (m *metricsSpy) courierEvents() (retries int, unsent map[string]int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -71,8 +67,6 @@ func (m *metricsSpy) BusSequenceGap() {
 	m.gaps++
 }
 
-// sequenceEvents — сколько конвертов шины отброшено повтором и сколько
-// разрывов номеров увидел приём (sequence.go).
 func (m *metricsSpy) sequenceEvents() (duplicates, gaps int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -85,7 +79,6 @@ func (m *metricsSpy) UntrustedOverflow(tenant string) {
 	m.untrusted = append(m.untrusted, tenant)
 }
 
-// untrustedOverflows — арендаторы отказов квоты недоверенных, по сообщению.
 func (m *metricsSpy) untrustedOverflows() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -98,7 +91,6 @@ func (m *metricsSpy) CatchUpTruncated(reason string) {
 	m.truncated = append(m.truncated, reason)
 }
 
-// truncations — причины обрезок и отказов докачки по порядку.
 func (m *metricsSpy) truncations() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -114,7 +106,6 @@ func (m *metricsSpy) BusQueue(tenant string, envelopes int) {
 	m.busQueued[tenant] = append(m.busQueued[tenant], envelopes)
 }
 
-// busQueueDepths — значения глубины очереди шины арендатора по порядку.
 func (m *metricsSpy) busQueueDepths(tenant string) []int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -130,8 +121,6 @@ func (m *metricsSpy) PublishQueue(tenant string, messages int) {
 	m.queued[tenant] = messages
 }
 
-// waitQueued дожидается, пока очередь конвейера арендатора, как её видит
-// метрика, станет равна want.
 func (m *metricsSpy) waitQueued(t *testing.T, tenant string, want int) {
 	t.Helper()
 	require.Eventuallyf(t, func() bool {
@@ -155,7 +144,6 @@ func (m *metricsSpy) Delivered(tenant string, n int) {
 	m.tenants = append(m.tenants, tenant)
 }
 
-// publishTenants — арендаторы, под которыми считались публикации и доставки.
 func (m *metricsSpy) publishTenants() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -181,8 +169,6 @@ func (m *metricsSpy) snapshot() ([]string, []int, []string, []string) {
 		append([]string(nil), m.storeOps...), append([]string(nil), m.failures...)
 }
 
-// Публикация считается по исходу, а доставки — по числу соединений, до которых
-// сообщение дошло: одно сообщение уходит стольким, сколько висит на его каналах.
 func TestSuccessfulPublishIsCountedWithItsDeliveries(t *testing.T) {
 	spy := &metricsSpy{}
 	h := hub.New(hub.Options{})
@@ -202,9 +188,6 @@ func TestSuccessfulPublishIsCountedWithItsDeliveries(t *testing.T) {
 		"публикация и доставки считаются под арендатором: разбивку по порталам даёт только метрика")
 }
 
-// Отказ фиксации — отказ, который публикация возвращает вызывающему коду:
-// считается и как потерянная публикация, и как отказ драйвера
-// (site/content/docs/architecture/delivery.md §7.1, NFR-13).
 func TestPublishWithoutMessageIDIsCountedAsFailure(t *testing.T) {
 	spy := &metricsSpy{}
 	store := newFakeStore()
@@ -226,9 +209,6 @@ func TestPublishWithoutMessageIDIsCountedAsFailure(t *testing.T) {
 	)
 }
 
-// Неизвестный исход фиксации — и отказ драйвера, и публикация с исходом
-// unknown, а не error: партия могла и записаться, и журнал не утверждает
-// того, чего ядро не знает (ADR-0040).
 func TestUncertainCommitIsCountedAsUnknownPublication(t *testing.T) {
 	spy := &metricsSpy{}
 	store := newFakeStore()
@@ -244,8 +224,6 @@ func TestUncertainCommitIsCountedAsUnknownPublication(t *testing.T) {
 	assert.Containsf(t, failures, "store/commit", "неизвестный исход — отказ драйвера, получено %v", failures)
 }
 
-// Задержки хранилища замеряются на каждой операции порта: без commit не
-// увидеть деградацию публикации, без since и last_id — деградацию докачки.
 func TestStoreOperationsAreTimed(t *testing.T) {
 	spy := &metricsSpy{}
 	store := newFakeStore()
@@ -269,8 +247,6 @@ func TestStoreOperationsAreTimed(t *testing.T) {
 	}
 }
 
-// Отказ шины задерживает межинстансную доставку, локальная при этом
-// состоялась (site/content/docs/architecture/failures.md §9), — и молчать об отказе нельзя (NFR-13).
 func TestBusFailureIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	bus := newOutageBus()
@@ -289,8 +265,6 @@ func TestBusFailureIsCounted(t *testing.T) {
 	assert.Positivef(t, retries, "повтор отказавшей пачки обязан считаться")
 }
 
-// Отказы присутствия подписку и ответ не валят, поэтому единственным следом
-// был бы журнал: счётчик — второй след (NFR-13).
 func TestPresenceFailuresAreCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	presence := newFakePresence()
@@ -310,8 +284,6 @@ func TestPresenceFailuresAreCounted(t *testing.T) {
 	assert.Containsf(t, failures, "presence/online", "отказ чтения присутствия обязан считаться, получено %v", failures)
 }
 
-// Доставка с шины считается наравне с локальной публикацией: подписчику всё
-// равно, на каком инстансе опубликовали сообщение, которое он получил.
 func TestDeliveriesFromBusAreCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	bus := newFakeBus()

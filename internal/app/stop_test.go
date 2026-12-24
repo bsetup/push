@@ -17,10 +17,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Остановка процесса глазами клиента и реестра процессов: публикация
-// живёт до конца паузы, запись процесса убирается из реестра процессов.
-
-// routeAddress — фактический адрес слушателя, несущего маршрут route.
 func routeAddress(t *testing.T, out *syncBuffer, route string) string {
 	t.Helper()
 	for _, rec := range logRecords(t, out.String(), "слушатель поднят") {
@@ -35,8 +31,7 @@ func routeAddress(t *testing.T, out *syncBuffer, route string) string {
 	return ""
 }
 
-// metricsText снимает метрики без утверждений: им пользуются условия
-// require.Eventually, а они исполняются не в горутине теста.
+// Условия Eventually исполняются вне горутины теста и не делают утверждений.
 func metricsText(address string) string {
 	resp, err := http.Get("http://" + address + "/metrics")
 	if err != nil {
@@ -47,12 +42,7 @@ func metricsText(address string) string {
 	return string(body)
 }
 
-// dialSubscriber поднимает WebSocket-подписку на parkedChannel и ждёт, пока
-// процесс поставит её в реестр соединений. Ответ 101 приходит до регистрации
-// подписки: регистрация и докачка идут на установленном соединении, как
-// addToAdapter у оригинала. Остановка, начатая сразу за апгрейдом, законно не
-// находит такую подписку в реестре и закрывает её кодом 1001 без
-// предупреждения, поэтому тест, не дождавшийся регистрации, был бы нестабильным.
+// Ответ 101 предшествует регистрации; остановка без ожидания гоняется с ней.
 func dialSubscriber(t *testing.T, out *syncBuffer, address string) *websocket.Conn {
 	t.Helper()
 	conn, resp, err := websocket.Dial(t.Context(), "ws://"+address+"/bitrix/subws/?CHANNEL_ID="+parkedChannel, nil)
@@ -67,11 +57,6 @@ func dialSubscriber(t *testing.T, out *syncBuffer, address string) *websocket.Co
 	return conn
 }
 
-// Публикация принимается до конца паузы shutdown_delay (ADR-0042): подписчики
-// ещё подключены, и сообщение, опубликованное порталом в паузе, доходит до
-// них, а не теряется на закрытом порту. Раньше всех закрывается слушатель
-// подписки, потому что новым подписчикам взяться неоткуда; слушатель с
-// маршрутом pub закрывается вместе с отменой запросов, после паузы.
 func TestPublishListenerStaysOpenThroughShutdownDelay(t *testing.T) {
 	cfg := runConfig(t, "127.0.0.1:0")
 	cfg.Listeners = append(cfg.Listeners, config.Listener{Address: "127.0.0.1:0", Routes: []string{config.RoutePub}})
@@ -93,7 +78,6 @@ func TestPublishListenerStaysOpenThroughShutdownDelay(t *testing.T) {
 	require.NoErrorf(t, err, "предупреждение обязано прийти")
 	require.Containsf(t, string(frame), "SERVER_RESTART", "первым приходит предупреждение, получено %q", string(frame))
 
-	// Пауза идёт: подписка уже не принимает, публикация — принимает.
 	require.Eventuallyf(t, func() bool {
 		resp, dialErr := http.Get("http://" + sub + "/bitrix/sub/")
 		if dialErr != nil {
@@ -119,10 +103,7 @@ func TestPublishListenerStaysOpenThroughShutdownDelay(t *testing.T) {
 	require.NoError(t, waitDone(t, done))
 }
 
-// Штатная остановка убирает запись процесса из реестра процессов: иначе
-// реестр ещё online_ttl + online_delta показывал бы остальным инстансам и
-// inspect -processes процесс, которого уже нет. Реестр — общий файл SQLite
-// через sqldb, чтобы его можно было прочитать после возврата Run.
+// Общий файл SQLite позволяет прочитать реестр после завершения Run.
 func TestShutdownRemovesProcessRecord(t *testing.T) {
 	presencePath := filepath.Join(t.TempDir(), "presence.db")
 	cfg := runConfig(t, "127.0.0.1:0")

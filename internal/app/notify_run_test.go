@@ -13,11 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Уведомления systemd работающего процесса (NFR-31, ADR-0071) проверяются
-// через Run: NOTIFY_SOCKET приходит в окружении процесса (Reload.Environ), как
-// его даёт cmd/bsetup-pushd, а сокет «systemd» — notifySink.
-
-// Уведомления, которые тесты сверяют дословно.
 const (
 	readyCleared   = "READY=1\nSTATUS="
 	reloadingState = "RELOADING=1\nSTATUS=перечитывание конфигурации"
@@ -28,24 +23,18 @@ const (
 		"пара TLS не перечитана, действует прежняя; причина — в журнале"
 )
 
-// notifiedReloadable — процесс с сокетом уведомлений sink в окружении и одним
-// арендатором a, не запущенный.
 func notifiedReloadable(t *testing.T, sink *notifySink) *reloadable {
 	t.Helper()
 	return newReloadable(t, []string{"NOTIFY_SOCKET=" + sink.addr}, "config.toml", reloadMain,
 		"tenants.d/a.toml", portalFile("a"))
 }
 
-// awaitNotified ждёт, пока до sink дойдёт n уведомлений с префиксом prefix.
 func awaitNotified(t *testing.T, sink *notifySink, prefix string, n int) {
 	t.Helper()
 	require.Eventuallyf(t, func() bool { return sink.count(prefix) >= n }, 3*time.Second, 5*time.Millisecond,
 		"до systemd обязано дойти %d уведомлений %q, дошли: %q", n, prefix, sink.messages())
 }
 
-// READY=1 — обещание systemd, что процесс обслуживает: по нему возвращаются
-// systemctl start и перезапуск при апгрейде пакета. Он уходит после записи
-// «процесс запущен», когда слушатели обслуживают (ADR-0071, п. 4).
 func TestRunNotifiesReadyOnlyAfterListenersAccept(t *testing.T) {
 	sink := newNotifySink(t)
 	p := notifiedReloadable(t, sink)
@@ -63,9 +52,6 @@ func TestRunNotifiesReadyOnlyAfterListenersAccept(t *testing.T) {
 	assert.Equalf(t, http.StatusOK, p.publish("client-a"), "по READY=1 слушатель публикации обслуживает")
 }
 
-// Пока открываются хранилище и арендаторы, срок старта продлевается на
-// каждом шаге, а строка Status называет шаг; конец шага продлевает срок ещё
-// раз и убирает строку — остаток старта не висит с названием прошедшего шага.
 func TestRunExtendsStartTimeoutWhileOpeningBackends(t *testing.T) {
 	sink := newNotifySink(t)
 	p := notifiedReloadable(t, sink)
@@ -82,9 +68,6 @@ func TestRunExtendsStartTimeoutWhileOpeningBackends(t *testing.T) {
 	}, sink.messages(), "до готовности — продление срока на каждом долгом шаге старта")
 }
 
-// SIGHUP, пришедший во время старта, ждёт его конца (ADR-0070, п. 9), и его
-// RELOADING=1 приходит в systemd после первого READY=1 (ADR-0071, п. 4): юнит,
-// ещё не готовый, не уходит в reloading.
 func TestRunNotifiesReadyBeforeFirstReload(t *testing.T) {
 	sink := newNotifySink(t)
 	p := notifiedReloadable(t, sink)
@@ -99,10 +82,6 @@ func TestRunNotifiesReadyBeforeFirstReload(t *testing.T) {
 		"готовность старта — раньше перечитывания по SIGHUP старта")
 }
 
-// STOPPING=1 уходит в начале остановки, до записи «остановка начата» и
-// рассылки SERVER_RESTART (ADR-0071, п. 6): юнит deactivating, пока процесс
-// выдерживает паузу и ждёт начатые запросы. После него процесс не шлёт systemd
-// уведомлений: STOPPING=1 — последнее.
 func TestRunNotifiesStoppingAtShutdownStart(t *testing.T) {
 	sink := newNotifySink(t)
 	p := notifiedReloadable(t, sink)
@@ -121,10 +100,6 @@ func TestRunNotifiesStoppingAtShutdownStart(t *testing.T) {
 	assert.Equalf(t, "STOPPING=1\nSTATUS=остановка", got[len(got)-1], "STOPPING=1 — последнее уведомление: %q", got)
 }
 
-// Перечитывание по SIGHUP обрамляют RELOADING=1 и READY=1 при любом итоге
-// (ADR-0071, п. 5). Отказ оставляет строку Status, которую видит всякий, кто
-// вызвал systemctl status, поэтому в ней нет текста отказа и ключей (NFR-22);
-// применённое перечитывание строку убирает.
 func TestReloadNotifiesReloadingThenReady(t *testing.T) {
 	const secret = "ключ-портала-c-не-для-status"
 	cases := []struct {
@@ -142,7 +117,7 @@ func TestReloadNotifiesReloadingThenReady(t *testing.T) {
 			sink := newNotifySink(t)
 			p := notifiedReloadable(t, sink)
 			p.start()
-			awaitNotified(t, sink, "READY=1", 1) // готовность старта — до отсчёта
+			awaitNotified(t, sink, "READY=1", 1)
 			p.write("tenants.d/c.toml", c.file)
 			before := len(sink.messages())
 
@@ -158,19 +133,16 @@ func TestReloadNotifiesReloadingThenReady(t *testing.T) {
 	}
 }
 
-// Паника перечитывания — отказ, а не падение (ADR-0070, п. 10), и READY=1
-// уходит и после неё: иначе юнит оставался бы reloading, пока systemd не
-// оборвёт его по сроку.
 func TestPanickedReloadStillNotifiesReady(t *testing.T) {
 	sink := newNotifySink(t)
 	p := notifiedReloadable(t, sink)
 	p.onLoad = func(n int32) {
-		if n == 2 { // первая загрузка — старт, вторая — SIGHUP
+		if n == 2 {
 			panic("загрузчик упал на правленом файле")
 		}
 	}
 	p.start()
-	awaitNotified(t, sink, "READY=1", 1) // готовность старта — до отсчёта
+	awaitNotified(t, sink, "READY=1", 1)
 	before := len(sink.messages())
 
 	p.hangups <- syscall.SIGHUP
@@ -180,8 +152,6 @@ func TestPanickedReloadStillNotifiesReady(t *testing.T) {
 		"паника перечитывания — тот же отказ для systemd")
 }
 
-// Строка Status называет и пару TLS: отказ пары systemctl status показывает
-// своим текстом, отказ пары и арендаторов — обоими (ADR-0071, ADR-0077).
 func TestReloadStatusNamesRefusedTLSPair(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -199,15 +169,13 @@ func TestReloadStatusNamesRefusedTLSPair(t *testing.T) {
 			p := newTLSReloadable(t, []string{"NOTIFY_SOCKET=" + sink.addr}, issuePair(t, 1),
 				"tenants.d/a.toml", portalFile("a"))
 			p.start()
-			awaitNotified(t, sink, "READY=1", 1) // готовность старта — до отсчёта
+			awaitNotified(t, sink, "READY=1", 1)
 			p.write(c.files...)
 			before := len(sink.messages())
 
 			rec := p.hangup()
 
 			require.Equalf(t, c.outcome, rec["msg"], "итог перечитывания арендаторов: %v", rec)
-			// Путь пары не менялся, хотя набор не собрался: отказ пары — error,
-			// а не «нужен перезапуск».
 			assert.Lenf(t, p.records(pairRefused), 1, "битая пара — запись error, журнал: %s", p.out.String())
 			awaitNotified(t, sink, "READY=1", 2)
 			assert.Equalf(t, []string{reloadingState, "READY=1\nSTATUS=" + c.status}, sink.messages()[before:],

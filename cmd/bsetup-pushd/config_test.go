@@ -19,8 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// FR-49: config печатает итоговый набор драйверов и источник арендаторов
-// вместе с адресом. Пароль из строки подключения наружу не выходит (NFR-22).
 func TestConfigPrintsDriverAddressesWithoutSecrets(t *testing.T) {
 	path := writeConfig(t, `
 [server]
@@ -55,9 +53,6 @@ dsn = "bs:s3cr3t@tcp(10.0.0.1:3306)/push"
 		"пароль строки подключения не должен появляться в выводе (NFR-22)")
 }
 
-// Форма ключ=значение libpq — поддерживаемый адрес PostgreSQL у всех трёх
-// SQL-потребителей, и config его принимает. Пароль при этом не печатается
-// (NFR-22).
 func TestConfigAcceptsPostgresKeyValueForAllSQLConsumers(t *testing.T) {
 	path := writeConfig(t, `
 [server]
@@ -89,8 +84,6 @@ dsn = "host=db port=5432 user=push password=TENANTSPW dbname=push"
 	}
 }
 
-// Драйвер без строки подключения печатается без неё: скобка с пустым адресом
-// означала бы, что адрес забыли задать.
 func TestConfigPrintsDriverWithoutDSNPlain(t *testing.T) {
 	var out, errOut bytes.Buffer
 
@@ -101,9 +94,6 @@ func TestConfigPrintsDriverWithoutDSNPlain(t *testing.T) {
 	assert.Containsf(t, out.String(), "presence: memory\n", "presence без dsn печатается одним именем: %q", out.String())
 }
 
-// Шина redis печатается со сроком хранения потока (ADR-0080): ключ приходит и
-// файлом, и окружением, и по основному файлу не видно, с каким сроком
-// стартует процесс. У шины local срока нет — TestConfigPrintsDriverWithoutDSNPlain.
 func TestConfigPrintsRedisBusRetention(t *testing.T) {
 	path := writeConfig(t, `
 [server]
@@ -130,10 +120,6 @@ dsn = "redis://10.0.0.1:6379/0"
 		"у присутствия срока хранения нет: %q", out.String())
 }
 
-// config печатает набор драйверов, не открывая сетевых портов и не
-// подключаясь к драйверам. Адреса слушателей заняты самим тестом, и попытка
-// их занять дала бы отказ; строки подключения указывают в никуда, и попытка
-// подключиться дала бы отказ или зависание.
 func TestConfigNeitherBindsNorDialsAnything(t *testing.T) {
 	listener := hold(t)
 	service := hold(t)
@@ -171,8 +157,6 @@ address = %q
 	assert.Containsf(t, out.String(), "store: redis", "набор драйверов обязан печататься: %q", out.String())
 }
 
-// hold занимает адрес на время теста и возвращает его. Занятость доказывает,
-// что config адрес не трогает: попытка занять его дала бы отказ.
 func hold(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -181,11 +165,6 @@ func hold(t *testing.T) string {
 	return ln.Addr().String()
 }
 
-// config печатает адреса, которые процесс займёт: каждый слушатель с его
-// маршрутами и служебный слушатель — после всех слоёв, в том числе
-// окружения. Адрес, переопределённый переменной, по файлу не узнать. Пустой
-// адрес служебного слушателя печатается как «выключен», а слушатели по
-// умолчанию печатаются так же, как заданные.
 func TestConfigPrintsListenerAddresses(t *testing.T) {
 	cert, key := tlsFiles(t)
 	path := writeConfig(t, fmt.Sprintf(`
@@ -236,8 +215,6 @@ address = "127.0.0.1:19090"
 	)
 }
 
-// tlsFiles выписывает самоподписанную пару: config проверяет, что она
-// загружается.
 func tlsFiles(t *testing.T) (certFile, keyFile string) {
 	t.Helper()
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -258,9 +235,6 @@ func tlsFiles(t *testing.T) (certFile, keyFile string) {
 	return certFile, keyFile
 }
 
-// Отказ конфигурации печатается вместе с предупреждением о переменной с
-// опечаткой: оператору, у которого ключ «не задан», нужна эта строка
-// (loadConfig).
 func TestConfigRefusalShowsUnknownEnvironmentVariable(t *testing.T) {
 	path := writeConfig(t, "[store]\ndriver = \"memory\"\n")
 	t.Setenv("BSPUSH_SECURTY_KEY", "ключ-портала")

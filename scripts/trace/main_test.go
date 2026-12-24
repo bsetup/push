@@ -14,8 +14,6 @@ const (
 	nonfunctionalSource = "docs/requirements/nonfunctional.md"
 )
 
-// traceDoc — документ трассируемости с таблицей из перечисленных строк и
-// чужой таблицей следом: строки вне раздела не читаются.
 func traceDoc(rows ...string) *fstest.MapFile {
 	var text strings.Builder
 	text.WriteString("# Трассируемость требований\n\n" + sectionTitle + "\n\n")
@@ -41,8 +39,6 @@ var listed = map[string]map[string]bool{
 	"internal/b": {"TestOther": true},
 }
 
-// Полная таблица с существующими тестами и проверкой иначе чем тестом —
-// без замечаний.
 func TestCompleteTableHasNoProblems(t *testing.T) {
 	fsys := tree(traceDoc(
 		"| FR-01 | `internal/a.TestFirst`, `internal/a.FuzzSecond` | — |",
@@ -56,9 +52,6 @@ func TestCompleteTableHasNoProblems(t *testing.T) {
 	assert.Emptyf(t, problems, "полная таблица не даёт замечаний")
 }
 
-// Каждое расхождение названо: требование без строки, строка без требования,
-// повтор, строка без проверки, тест, которого нет в go test -list своего
-// пакета, тест без пакета.
 func TestEveryDivergenceIsNamed(t *testing.T) {
 	fsys := tree(traceDoc(
 		"| FR-01 | `internal/a.TestFirst` | — |",
@@ -80,8 +73,6 @@ func TestEveryDivergenceIsNamed(t *testing.T) {
 	}, problems, "замечания — в порядке строк таблицы")
 }
 
-// Одноимённый тест другого пакета не выдаёт себя за удалённый: тест ищется в
-// пакете, который назван в таблице.
 func TestSameNameInAnotherPackageDoesNotMask(t *testing.T) {
 	fsys := tree(traceDoc(
 		"| FR-01 | `internal/a.TestOther` | — |",
@@ -96,7 +87,6 @@ func TestSameNameInAnotherPackageDoesNotMask(t *testing.T) {
 		"TestOther есть только в internal/b, и строка FR-01 обязана об этом сказать")
 }
 
-// Требование без строки — замечание, даже если таблица сама по себе цела.
 func TestMissingRequirementIsReported(t *testing.T) {
 	problems, err := check(tree(traceDoc("| FR-01 | `internal/a.TestFirst` | — |")), listed)
 
@@ -193,8 +183,6 @@ func TestFencedExampleDoesNotSupplyRequirementDefinitions(t *testing.T) {
 	assert.ErrorContainsf(t, err, "docs/requirements/nonfunctional.md", "отказ называет главу без определений")
 }
 
-// Документ без раздела таблицы даёт ошибку, которая называет раздел и документ,
-// даже если строки требований стоят под другим заголовком.
 func TestMissingSectionIsAnError(t *testing.T) {
 	fsys := tree(&fstest.MapFile{Data: []byte("# Трассируемость требований\n\n## Другой раздел\n\n" +
 		"| FR-01 | `internal/a.TestFirst` | — |\n")})
@@ -206,8 +194,6 @@ func TestMissingSectionIsAnError(t *testing.T) {
 	assert.Containsf(t, err.Error(), tracePath, "отказ называет документ: %v", err)
 }
 
-// Вывод go test -list раскладывается по пакетам: имена — пакету, чья строка
-// итога идёт следом; сами строки итогов в имена не попадают.
 func TestParseListGroupsNamesByPackage(t *testing.T) {
 	out := "TestFirst\nFuzzSecond\nok  \tbsetup-push/internal/a\t0.1s\n?   \tbsetup-push/internal/c\t[no test files]\n" +
 		"ExampleThird\nTestFirst\nok  \tbsetup-push/cmd/b\t0.2s\n"

@@ -11,29 +11,20 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// hostRow — строка таблицы арендаторов с hosts и ключом полной длины.
 func hostRow(id, hosts string) []driver.Value {
 	return []driver.Value{id, "", regKey, "", hosts, "", true, network, ""}
 }
 
-// basicRow — включённый basic-арендатор таблицы с hosts и секретом.
 func basicRow(id, hosts, secret string) []driver.Value {
 	return []driver.Value{id, "", regKey, "", hosts, "", true, config.PublishAuthBasic, secret}
 }
 
-// Сообщения записей о достижимости (FR-64) — как их ищет эксплуатант.
 var (
 	msgPrefixOnly       = "арендатор " + config.ReachPrefixOnly.Summary()
 	msgNoBrowser        = "арендатор " + config.ReachNoBrowser.Summary()
 	msgOpenToNeighbours = "арендатор " + config.ReachOpenToNeighbours.Summary()
 )
 
-// Союз источников видит только реестр: default из файла без hosts один, и
-// валидатор молчит, а таблица добавляет второй портал, после чего подписка
-// браузера к default без префикса пути получает 4025. Реестр предупреждает об
-// этом при загрузке один раз, пока причина держится. Арендатор, ставший
-// единственным, забывается и при новом втором портале предупреждает заново
-// (FR-64).
 func TestRegistryWarnsAboutTenantUnreachableInUnionOfSources(t *testing.T) {
 	ctx := t.Context()
 	table := &fakeTable{}
@@ -71,10 +62,6 @@ func TestRegistryWarnsAboutTenantUnreachableInUnionOfSources(t *testing.T) {
 	assert.Equalf(t, 2, reload(), "второй портал вернулся — default снова недостижим, и предупреждение тоже")
 }
 
-// Память предупреждений ведётся по арендатору и причине: новая причина у того
-// же арендатора даёт новую запись, названная причина не повторяется. default
-// без hosts предупреждён; когда таблица переводит соседа на basic, default
-// (network) становится открыт соседям, и это другая причина со своей записью.
 func TestRegistryRemembersWarningsByTenantAndReason(t *testing.T) {
 	ctx := t.Context()
 	table := &fakeTable{}
@@ -104,8 +91,6 @@ func TestRegistryRemembersWarningsByTenantAndReason(t *testing.T) {
 	assert.Equalf(t, []any{msgPrefixOnly, msgOpenToNeighbours}, messages(), "причины прежние — записей нет")
 }
 
-// id не из латинских букв префиксом пути не служит: такой арендатор таблицы
-// без hosts недостижим для браузера, и совет о префиксе увёл бы не туда.
 func TestRegistryWarnsAboutNonLatinTenantWithoutHosts(t *testing.T) {
 	table := &fakeTable{}
 	table.set(hostRow("portal-b", "b.example"), hostRow("портал", ""))
@@ -123,10 +108,6 @@ func TestRegistryWarnsAboutNonLatinTenantWithoutHosts(t *testing.T) {
 	assert.Equalf(t, "портал", records[0]["tenant"], "запись называет арендатора: %v", records[0])
 }
 
-// Реестр не предупреждает о достижимых и о необслуживаемых арендаторах:
-// единственному достаётся любой запрос, отключённый не обслуживается,
-// арендатора с hosts браузер находит по Host, облачного — по clientId и
-// префиксу.
 func TestRegistryDoesNotWarnAboutReachableOrDisabledTenants(t *testing.T) {
 	cases := map[string]struct {
 		cloud   bool

@@ -11,9 +11,6 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Отказ 4036 цитирует clientId из query, а присылает его клиент: запись об
-// отказе росла бы с запросом до max_header_bytes. В тексте — не больше
-// maxQuotedClientID байт идентификатора, остальное постоянно.
 func TestUnknownClientIDIsQuotedBoundedInRefusal(t *testing.T) {
 	r := multiTenantRegistry(t)
 
@@ -33,7 +30,6 @@ func TestUnknownClientIDIsQuotedBoundedInRefusal(t *testing.T) {
 			_, err := r.Resolve(t.Context(), Selector{ClientID: clientID})
 
 			require.ErrorIsf(t, err, ErrUnknownTenant, "неизвестный clientId — по-прежнему 4036")
-			// Многоточие усечения — три байта.
 			assert.LessOrEqualf(t, len(err.Error()), fixed+maxQuotedClientID+len("…"),
 				"текст отказа не длиннее постоянной части и %d байт идентификатора, получено %d байт",
 				maxQuotedClientID, len(err.Error()))
@@ -42,8 +38,6 @@ func TestUnknownClientIDIsQuotedBoundedInRefusal(t *testing.T) {
 	}
 }
 
-// Короткий clientId цитируется целиком и без пометки усечения: оператор ищет
-// по записи то, что прислали.
 func TestShortUnknownClientIDIsQuotedWhole(t *testing.T) {
 	_, err := multiTenantRegistry(t).Resolve(t.Context(), Selector{ClientID: "нет-такого"})
 
@@ -52,8 +46,6 @@ func TestShortUnknownClientIDIsQuotedWhole(t *testing.T) {
 	assert.NotContainsf(t, err.Error(), "…", "пометка усечения только у усечённого: %v", err)
 }
 
-// All отдаёт копии: хосты у читателя — свой срез. Иначе правка читателя
-// переписала бы хосты действующего арендатора, которого находит Resolve.
 func TestAllReturnsCopiesOfHosts(t *testing.T) {
 	r := NewRegistry(Default{Algo: "sha1"}, NewConfigSource([]config.Tenant{
 		{ID: "a", Key: "key-a", Hosts: []string{"a.example.org"}, Enabled: true},

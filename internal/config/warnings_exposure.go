@@ -9,14 +9,6 @@ import (
 	"strings"
 )
 
-// Предупреждения открытости (NFR-35): сочетания, которые работают, но
-// открывают процесс шире, чем эксплуатант, вероятно, задумал. Это прямой
-// выход к браузерам без пределов, публикация вне loopback без ограничителя
-// частоты, непривилегированные порты и профилировщик рядом с соседними
-// порталами, сертификат не на все имена, пути облачного режима не от корня.
-// Отказом это не сделано: каждое сочетание законно в своей топологии —
-// за файрволом, в закрытой сети, за nginx, переписывающим пути.
-
 func (c Config) exposureWarnings(add reporter) {
 	c.tlsSubscriptionWithoutLimits(add)
 	c.publicationWithoutRateLimit(add)
@@ -27,10 +19,6 @@ func (c Config) exposureWarnings(add reporter) {
 	c.cloudPathsNotAtRoot(add)
 }
 
-// tlsSubscriptionWithoutLimits — sub с TLS: браузеры подключаются напрямую,
-// без прокси, и без предела соединений адреса и ограничителя частоты
-// подписки один адрес займёт процесс. Соединений до рукопожатия процесс не
-// ограничивает: их предел ставит файрвол (ADR-0077).
 func (c Config) tlsSubscriptionWithoutLimits(add reporter) {
 	var off, fix []string
 	if c.Limits.MaxConnectionsPerAddr == 0 {
@@ -55,11 +43,6 @@ func (c Config) tlsSubscriptionWithoutLimits(add reporter) {
 	}
 }
 
-// publicationWithoutRateLimit — pub не на loopback без ограничителя частоты
-// публикации: любой, кто достаёт до порта, без предела заставляет процесс
-// читать тела до max_payload арендатора, а неверная подпись тела облачного
-// режима тратит корзину, только если она есть (ADR-0076). Порог —
-// общей секции [limits]: арендаторы таблицы наследуют её.
 func (c Config) publicationWithoutRateLimit(add reporter) {
 	if c.Limits.RateLimitEnabled && c.Limits.RateLimitPubRPS > 0 {
 		return
@@ -78,14 +61,6 @@ func (c Config) publicationWithoutRateLimit(add reporter) {
 	}
 }
 
-// trustedRoutesOnWildcard предупреждает о доверенном pub на адресе, открытом
-// всем сетям, когда публикацию защищает только сеть (NFR-21): у
-// network-арендатора — в том числе единственного без способа — и у
-// арендаторов таблицы, которых валидатор не видит. basic-арендатор
-// доказывает право паролем, облачный — подписью: в облачном режиме правило
-// неприменимо. Отказом это не сделано: в контейнере и в топологии bitrix-env
-// с WS_HOST слушать шире loopback законно, если сеть закрыта снаружи
-// (site/content/docs/deployment/docker.md).
 func (c Config) trustedRoutesOnWildcard(add reporter) {
 	cause := c.networkPublication()
 	if cause == "" {
@@ -102,17 +77,13 @@ func (c Config) trustedRoutesOnWildcard(add reporter) {
 	}
 }
 
-// networkPublication — почему публикацию защищает только сеть: включённый
-// network-арендатор файлов или арендаторы таблицы; пусто — не защищает
-// только сеть.
 func (c Config) networkPublication() string {
 	if c.Server.CloudMode {
 		return ""
 	}
 	if c.Tenants.Source != TenantSourceSQL {
 		for _, t := range c.TenantList {
-			// Единственный арендатор без способа — network (ADR-0075); при
-			// двух и более без способа — отказ, и предупреждать о нём незачем.
+			// Единственный арендатор без publish_auth считается network (ADR-0075).
 			network := t.PublishAuth == PublishAuthNetwork || t.PublishAuth == "" && len(c.TenantList) == 1
 			if t.Enabled && network {
 				return tenantRef(t) + " — network, без пароля"
@@ -125,9 +96,7 @@ func (c Config) networkPublication() string {
 	return ""
 }
 
-// basicTenants — сколько basic-арендаторов объявлено в действующих файлах,
-// отключённых тоже: их портал на машине остаётся. Таблицу валидатор не
-// видит.
+// Отключённый арендатор тоже учитывается: его портал остаётся на машине.
 func (c Config) basicTenants() int {
 	if c.Server.CloudMode || c.Tenants.Source == TenantSourceSQL {
 		return 0
@@ -141,10 +110,6 @@ func (c Config) basicTenants() int {
 	return n
 }
 
-// unprivilegedLoopbackPorts — слушатель loopback на порту от 1024 при двух и
-// более basic-арендаторах: в окне перезапуска порт займёт сосед и получит
-// пароли Basic, события и подписанные CHANNEL_ID. Порт ниже 1024 без
-// CAP_NET_BIND_SERVICE соседу не достаётся (ADR-0075, ADR-0077).
 func (c Config) unprivilegedLoopbackPorts(add reporter) {
 	if c.basicTenants() < 2 {
 		return
@@ -161,10 +126,6 @@ func (c Config) unprivilegedLoopbackPorts(add reporter) {
 	}
 }
 
-// pprofOpenToNeighbours — профилировщик, открытый loopback, при двух и более
-// basic-арендаторах: дампы кучи и стеков процесса получит любой локальный
-// пользователь, соседний портал тоже (ADR-0075). Сеть — та же, что у
-// служебного слушателя: netip.Prefix (transport.NewAllowlist).
 func (c Config) pprofOpenToNeighbours(add reporter) {
 	o := c.Observability
 	if !o.PprofEnabled || o.Address == "" || c.basicTenants() < 2 {
@@ -186,11 +147,7 @@ func (c Config) pprofOpenToNeighbours(add reporter) {
 	}
 }
 
-// certificateMissesHosts — имя из hosts облачного арендатора, которого
-// сертификат TLS-слушателя sub не покрывает: браузер портала с этим именем
-// отвергнет рукопожатие. Слушатель отдаёт один сертификат, выбора по SNI нет
-// (ADR-0077). В обычном режиме hosts — имена за nginx, сертификат которых
-// процесс не знает. Пару, которая не загружается, отвергло своё правило.
+// В обычном режиме сертификаты hosts находятся за nginx и процессу неизвестны.
 func (c Config) certificateMissesHosts(add reporter) {
 	if !c.Server.CloudMode || c.Tenants.Source == TenantSourceSQL {
 		return
@@ -216,8 +173,6 @@ func (c Config) certificateMissesHosts(add reporter) {
 	}
 }
 
-// leafOf — сертификат пары TLS, которым слушатель отвечает: Leaf LoadPair
-// заполнен всегда.
 func leafOf(t TLS) (*x509.Certificate, error) {
 	pair, err := LoadPair(t)
 	if err != nil {
@@ -226,8 +181,6 @@ func leafOf(t TLS) (*x509.Certificate, error) {
 	return pair.Leaf, nil
 }
 
-// hostOnly — имя из записи hosts без порта: Host запроса несёт порт, если он
-// нестандартный, а сертификат выдан имени.
 func hostOnly(h string) string {
 	if host, _, err := net.SplitHostPort(h); err == nil {
 		return host
@@ -235,9 +188,6 @@ func hostOnly(h string) string {
 	return h
 }
 
-// cloudPathsNotAtRoot — явный путь облачного режима не от корня: портал
-// строит адреса строкой от корня (https://<shared_server_address>/pub/) и
-// без nginx, переписывающего пути, их не найдёт (ADR-0076).
 func (c Config) cloudPathsNotAtRoot(add reporter) {
 	if !c.Server.CloudMode {
 		return

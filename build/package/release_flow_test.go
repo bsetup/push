@@ -12,12 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Подменные инструменты выпуска: make раскладывает в dist/ поддельный набор
-// (бинари, пакеты с настоящими control и data, SBOM, архив), go отвечает
-// GOARCH и отчётами scripts/oci и scripts/sbom по сценариям FAKE_OCI и
-// FAKE_SBOM, docker печатает версию из присланного бинаря. Настоящие git, ar,
-// tar и sha256: самопроверка выпуска читает пакеты так же, как на настоящем
-// наборе.
+// Git и архиваторы настоящие: самопроверка читает полученные пакеты.
 const fakeMake = `#!/usr/bin/env bash
 set -euo pipefail
 for a in "$@"; do case "$a" in VERSION=*) V=${a#VERSION=} ;; esac; done
@@ -82,8 +77,6 @@ read -r _ version _
 echo "$version"
 `
 
-// runRelease — make release в репозитории dir настоящим make, а внутренние
-// make, go и docker — подменные.
 func runRelease(t *testing.T, dir string, env ...string) (string, error) {
 	t.Helper()
 
@@ -92,7 +85,6 @@ func runRelease(t *testing.T, dir string, env ...string) (string, error) {
 
 	realGit, err := exec.LookPath("git")
 	require.NoErrorf(t, err, "git обязан быть в системе")
-	// git — настоящий, кроме подкоманды FAKE_GIT_FAIL: она отказывает.
 	fakeGit := "#!/usr/bin/env bash\n[ \"${FAKE_GIT_FAIL:-}\" = \"$1\" ] && { echo \"fatal: подменный сбой git $1\" >&2; exit 128; }\nexec " +
 		realGit + " \"$@\"\n"
 
@@ -110,8 +102,6 @@ func runRelease(t *testing.T, dir string, env ...string) (string, error) {
 	return string(out), err
 }
 
-// Набор выпуска ложится в dist/release/<версия>/: выпуск и его кандидат одного
-// коммита лежат рядом — dist/release/1.0.0/ и dist/release/1.0.0-rc.1/.
 func TestReleaseLaysOutTheSetUnderItsVersion(t *testing.T) {
 	dir := releaseRepo(t)
 	git(t, dir, "tag", "v1.0.0-rc.1")
@@ -149,9 +139,6 @@ func TestReleaseLaysOutTheSetUnderItsVersion(t *testing.T) {
 	assert.Containsf(t, out, "release: OK   SBOM linux/amd64: платформа", "самопроверка SBOM обязана пройти:\n%s", out)
 }
 
-// Самопроверка SBOM: генератор берёт версию из git сам, и SBOM с чужой
-// версией или платформой иначе ушёл бы в выпуск. Непрочитанный SBOM тоже даёт
-// отказ.
 func TestReleaseRefusesWhenTheSBOMSelfCheckFails(t *testing.T) {
 	for _, tc := range []struct{ scenario, says string }{
 		{"fail", "scripts/sbom"},
@@ -172,13 +159,6 @@ func TestReleaseRefusesWhenTheSBOMSelfCheckFails(t *testing.T) {
 	}
 }
 
-// Самопроверка образа останавливает выпуск. Отчёт scripts/oci читается
-// подстановкой команды с `|| die`: код выхода подстановки процесса bash не
-// проверяет даже под set -euo pipefail, и упавший inspect дал бы «готово» без
-// единой проверки образа. Сценарии: fail (inspect не прочитал архив), one (в
-// отчёте одна платформа), foreign (ревизия чужого коммита), label (метка
-// версии не тега), binary (бинарь образа не бинарь выпуска). Каждый называет
-// причину, «release: готово» не печатается, SHA256SUMS не пишется.
 func TestReleaseRefusesWhenTheImageSelfCheckFails(t *testing.T) {
 	for _, tc := range []struct{ scenario, says string }{
 		{"fail", "scripts/oci"},
@@ -202,10 +182,6 @@ func TestReleaseRefusesWhenTheImageSelfCheckFails(t *testing.T) {
 	}
 }
 
-// Версия выпуска считается в подстановке команды, а там set -e в bash не
-// действует (ни в 3.2, ни в 5.x без inherit_errexit): отказавший git status дал
-// бы пустой список изменений, и выпуск собрался бы будто с чистого дерева.
-// Поэтому каждая команда функции версии отказывает явно.
 func TestReleaseRefusesWhenGitFailsWhileComputingTheVersion(t *testing.T) {
 	for _, sub := range []string{"status", "tag"} {
 		t.Run(sub, func(t *testing.T) {

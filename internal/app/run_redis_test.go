@@ -19,12 +19,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// Сквозная проводка драйвера redis из конфигурации: процесс с
-// bus.driver = "redis" публикует конверт в общий поток шины, и конверт несёт
-// uid этого процесса. uid рождается в internal/app (ADR-0019), и на нём
-// держится отбрасывание собственных конвертов приёмником (FR-38): с пустым
-// Origin каждый инстанс получал бы собственные сообщения, и заметна была бы
-// только двойная доставка в бою.
 func TestRunPublishesToRedisBusWithProcessUID(t *testing.T) {
 	dsn := os.Getenv("TEST_REDIS_DSN")
 	if dsn == "" {
@@ -42,8 +36,6 @@ func TestRunPublishesToRedisBusWithProcessUID(t *testing.T) {
 	address, _ := logRecord(t, out.String(), "слушатель поднят")["address"].(string)
 	require.NotEmptyf(t, address, "запись о слушателе обязана нести фактический адрес")
 
-	// Чтение общего потока шины сырым клиентом от его нынешнего конца: так
-	// конверт видно тем же способом, каким его увидел бы соседний инстанс.
 	opt, err := goredis.ParseURL(dsn)
 	require.NoErrorf(t, err, "адрес TEST_REDIS_DSN обязан разбираться")
 	client := goredis.NewClient(opt)
@@ -74,18 +66,13 @@ func TestRunPublishesToRedisBusWithProcessUID(t *testing.T) {
 			}
 		}
 	}
-	// Кодек конверта — частное дело драйвера и наружу не выставлен; здесь
-	// проверяется проводка, а не формат: обе строки лежат в конверте как есть.
+	// Кодек драйвера закрыт; обе проверяемые строки записаны в конверт как есть.
 	assert.Containsf(t, payload, uid, "конверт обязан нести uid процесса-издателя (FR-38), uid = %q", uid)
 
 	cancel()
 	require.NoError(t, waitDone(t, done))
 }
 
-// Фабрика шины доносит uid процесса до драйвера: на нём стоит приёмник,
-// отбрасывающий собственные конверты (FR-38). Тест проверяет поведение
-// собранного драйвера: конверт с чужим uid доходит, конверт с собственным —
-// нет.
 func TestRedisBusFactoryCarriesProcessUIDToDriver(t *testing.T) {
 	dsn := os.Getenv("TEST_REDIS_DSN")
 	if dsn == "" {
@@ -121,9 +108,6 @@ func busEnvelope(origin, body string) push.Envelope {
 	}
 }
 
-// redisRunConfig — конфигурация процесса с шиной и присутствием в Redis.
-// Хранилище остаётся локальным: в Redis уходят два порта из трёх, и это
-// сочетание конфиг считает рабочим с предупреждением.
 func redisRunConfig(t *testing.T, dsn string) config.Config {
 	t.Helper()
 	src := `

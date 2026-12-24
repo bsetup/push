@@ -11,9 +11,6 @@ import (
 	"bsetup-push/internal/hub"
 )
 
-// newSharedResyncStand — стенд resyncStand на хранилище st, общем с другими
-// ядрами теста: так выглядят инстансы кластера на одном Store, у каждого своя
-// шина. Подписка стенда — как у newResyncStand: приватный канал, без курсора.
 func newSharedResyncStand(t *testing.T, st Store) *resyncStand {
 	t.Helper()
 	s := &resyncStand{bus: newFakeBus(), presence: newFakePresence(), sink: &logSink{}, metrics: &metricsSpy{}}
@@ -36,14 +33,6 @@ func newSharedResyncStand(t *testing.T, st Store) *resyncStand {
 	return s
 }
 
-// Сосед публикует m1 за разрыв подписки на шину: в общем хранилище m1 есть,
-// а конверт сюда не пришёл. Локальная публикация L получает mid позже m1 из
-// того же счётчика (ADR-0002) и расходится подписчику сразу: конвейер
-// рассылает её, не глядя на шину (ADR-0039). Курсор клиента — mid L, уже за
-// m1, и докачка по нему m1 не вернёт: Since отдаёт записанное строго после
-// курсора. Драйвер, доказавший непрерывность, ставит отметку Resumed с
-// конвертом m1: соединение остаётся, m1 приходит живьём следом за L, и курсор
-// клиента откатывается к m1 (ADR-0080).
 func TestBusBreakDoesNotLetLocalMessageLeapOverPeerMessage(t *testing.T) {
 	shared := &historyStore{}
 	s := newSharedResyncStand(t, shared)

@@ -1,27 +1,15 @@
-# bsetup-pushd — юнит systemd. DEB-пакет ставит его в
-# /usr/lib/systemd/system/, а не в /lib/systemd/system/: в Debian 13 /lib —
-# симлинк на /usr/lib (слияние /usr, DEP17), и пакеты обязаны класть юниты в
-# канонический путь под /usr. См. site/content/docs/deployment/systemd.md.
-#
-# Память процесса здесь не ограничена: размер зависит от машины. Предел
-# задаётся дроп-ином парой MemoryMax и GOMEMLIMIT (site/content/docs/deployment/systemd.md);
-# GOMEMLIMIT без MemoryMax только гоняет сборщик мусора впустую.
+# GOMEMLIMIT задавайте вместе с MemoryMax в дроп-ине: один он память не ограничит.
 
 [Unit]
 Description=bsetup-pushd — push-сервер, совместимый по внешнему интерфейсу с bx-push-server
 Documentation=file:///usr/share/doc/bsetup-pushd/copyright
 After=network-online.target
 Wants=network-online.target
-# Конфигурация, которая не стартует (нет ключа подписи), не перезапускается
-# без конца: исчерпав попытки, юнит остаётся в failed.
 StartLimitIntervalSec=60
 StartLimitBurst=5
 
 [Service]
-# Процесс сообщает о готовности, когда слушатели обслуживают: systemctl start
-# и перезапуск при апгрейде пакета ждут её. Пока открываются хранилище и база
-# арендаторов (миграции схемы), процесс продлевает срок старта сам, и
-# TimeoutStartSec остаётся умолчанием systemd (site/content/docs/deployment/systemd.md, ADR-0071).
+# При миграциях процесс продлевает срок старта сам (ADR-0071).
 Type=notify
 User=bsetup-pushd
 Group=bsetup-pushd
@@ -31,18 +19,12 @@ EnvironmentFile=-/etc/default/bsetup-pushd
 
 ExecStartPre=/usr/bin/bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 ExecStart=/usr/bin/bsetup-pushd serve -config /etc/bsetup-pushd/config.toml
-# systemctl reload: подкоманда проверяет набор файлов со свежим окружением,
-# передаёт его процессу через RuntimeDirectory и шлёт SIGHUP; арендаторы
-# применяются без перезапуска (site/content/docs/deployment/systemd.md, ADR-0070).
 ExecReload=/usr/bin/bsetup-pushd reload -config /etc/bsetup-pushd/config.toml
 
 Restart=always
 RestartSec=2
-# Мягкая остановка занимает до server.shutdown_delay + server.shutdown_timeout
-# (5 с + 30 с по умолчанию), и три последних её шага вправе выйти за этот срок
-# до 250 мс каждый (ADR-0042). Срок с запасом, чтобы SIGKILL не пришёл посреди
-# рассылки SERVER_RESTART и ожидания запросов. Подняли shutdown_* — поднимите
-# и его.
+# TimeoutStopSec должен покрывать server.shutdown_delay + server.shutdown_timeout
+# и запас трёх шагов по 250 мс (ADR-0042); увеличивайте его вместе с ними.
 TimeoutStopSec=45
 
 LimitNOFILE=1048576
@@ -51,14 +33,12 @@ StateDirectory=bsetup-pushd
 StateDirectoryMode=0750
 LogsDirectory=bsetup-pushd
 LogsDirectoryMode=0750
-# Каталог передачи окружения от reload: в снимке ключи арендаторов.
+# Снимок окружения reload содержит ключи арендаторов.
 RuntimeDirectory=bsetup-pushd
 RuntimeDirectoryMode=0700
 UMask=0027
 
-# Песочница: файловая система — только чтение, кроме своих каталогов;
-# привилегий, устройств, ядра и чужих процессов нет. ProcSubset=pid не задан:
-# коллектор процесса Prometheus читает /proc/stat.
+# ProcSubset=pid не задан: коллектор Prometheus читает /proc/stat.
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 RestrictSUIDSGID=yes

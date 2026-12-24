@@ -8,14 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// limitsMain — основной файл с общими [limits] и своим арендатором: на нём
-// видно, что собственный лимит арендатора файла никому больше не достаётся.
 const limitsMain = tenantsMain + "[limits]\nmax_payload = 4096\nmessage_ttl = \"2h\"\n" + "[[tenant]]\nid = \"main\"\nkey = \"" +
 	key32 + "\"\nhosts = [\"main.example\"]\npublish_auth = \"network\"\n"
 
-// Лимиты арендатора файла наследуются по тем же правилам (FR-44): итоговые
-// общие [limits] и поверх — его собственные ключи. Собственные ключи каждого
-// арендатора остаются его, где бы он ни стоял: сосед по файлу их не получает.
 func TestTenantFileLimitsAreInherited(t *testing.T) {
 	fsys := layout("config.toml", limitsMain,
 		"tenants.d/a.toml", portal("a")+"[tenant.limits]\nmax_messages_per_request = 7\n"+portal("b"))
@@ -30,9 +25,6 @@ func TestTenantFileLimitsAreInherited(t *testing.T) {
 	assert.Equalf(t, 100, b.Limits.MaxMessagesPerRequest, "сосед по файлу чужого лимита не получает")
 }
 
-// Собственное нарушение правил лимитов арендатором файла называется с его id
-// и файлом, и только у него: соседям по файлу и арендатору основного файла
-// чужой ключ не достаётся.
 func TestTenantFileLimitViolationsNameTheFile(t *testing.T) {
 	for name, c := range map[string]struct{ limits, want string }{
 		"срок больше общего": {"message_ttl = \"3h\"\n", ": limits.message_ttl = 3h0m0s больше общего"},
@@ -55,11 +47,6 @@ func TestTenantFileLimitViolationsNameTheFile(t *testing.T) {
 	}
 }
 
-// Арендаторы файлов, дописанные к слитой конфигурации и перекодированные,
-// дают ту же конфигурацию, что их общее содержимое одним файлом. Формы
-// значений (литеральные и многострочные строки, восьмеричное и
-// шестнадцатеричное целое, встроенная таблица лимитов), enabled и собственные
-// лимиты каждого арендатора не теряются и не переезжают к соседу.
 func TestTenantFileKeepsEveryValueForm(t *testing.T) {
 	mainTenant := portal("main") + "[tenant.limits]\nmax_messages_per_request = 9\n"
 	fileA := "[[tenant]]\nid = 'portal-a'\nkey = \"" + key32 + "\"\nname = '''Портал\n\"А\"'''\nhosts = []\n" +

@@ -12,18 +12,6 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Порядок проверок батча и коды при нескольких бедах сразу — как у
-// processClientRequest оригинала для одного Request (application.js:301-470):
-// команда (4013, 4014) → число сообщений запроса (4016) → по сообщению список
-// получателей (4017, 4018) → по каналу 4019 у доверенного, 4020 и 4021 у
-// недоверенного. Оригинал обрабатывает из батча только requests[0] (ADR-0032),
-// поэтому всё, что решается внутри первого Request, решается здесь так же.
-
-// Пустой oneof command — 4013 «Wrong Request Data.», а не 4015: protobufjs
-// отдаёт команду undefined, и оригинал отвечает на неё так же, как на
-// неразобранное тело (application.js:318-327). 4015 у него — команда-строка
-// без обработчика, то есть registration у доверенного, а её у нас закрывает
-// 4014 (site/content/docs/compatibility/formats.md §7.3).
 func TestEmptyCommandIsWrongRequestData(t *testing.T) {
 	for _, trust := range []Trust{Trusted, Untrusted} {
 		t.Run(trust.String(), func(t *testing.T) {
@@ -37,10 +25,6 @@ func TestEmptyCommandIsWrongRequestData(t *testing.T) {
 	}
 }
 
-// Беда первого Request отвечает раньше бед следующих: оригинал видит только
-// requests[0], и его ответ на батч — ответ на первый Request. Мы проверяем
-// батч целиком (ADR-0032), но по запросу за раз и в порядке батча, поэтому
-// всё, что отверг бы оригинал, отвергается тем же кодом.
 func TestFirstRequestDecidesLikeOriginal(t *testing.T) {
 	over := make([]*pb.IncomingMessage, testLimits().MaxMessagesPerRequest+1)
 	for i := range over {
@@ -68,11 +52,6 @@ func TestFirstRequestDecidesLikeOriginal(t *testing.T) {
 	}
 }
 
-// Число сообщений запроса проверяется раньше получателей любого из них:
-// validateMessages оригинала сравнивает messages.length с пределом до цикла
-// validateChannels (application.js:399-414). [101 сообщение, у первого 101
-// получатель] — 4016, а не 4018; [101 сообщение, у первого получателей нет] —
-// 4016, а не 4017.
 func TestMessageCountOutranksReceiversOfFirstMessage(t *testing.T) {
 	limits := testLimits()
 	tooMany := make([]*pb.Receiver, limits.MaxChannelsPerRequest+1)
@@ -102,10 +81,6 @@ func TestMessageCountOutranksReceiversOfFirstMessage(t *testing.T) {
 	}
 }
 
-// Недоверенному сначала запрещён приватный канал, потом проверяется подпись
-// публичного, и всё это до длины идентификатора: оригинал длину у
-// недоверенного не проверяет (application.js:441-470). Короткий приватный
-// получатель — 4020, короткий публичный с неверной подписью — 4021.
 func TestUntrustedChecksPrivacyAndSignatureBeforeIDLength(t *testing.T) {
 	short := []byte("коротко")
 
@@ -128,11 +103,6 @@ func TestUntrustedChecksPrivacyAndSignatureBeforeIDLength(t *testing.T) {
 	}
 }
 
-// Текст отказа 4020 и 4021 называет канал номером в списке, а не
-// идентификатором: текст уходит в журнал, а знание приватного id равно праву
-// читать канал (NFR-22). Канал, названный публичным, тоже может быть
-// чужим приватным. Идентификатор присылает клиент, длину ограничивает только
-// тело запроса, а номер короток при любой.
 func TestRefusalTextNamesChannelByPosition(t *testing.T) {
 	long := make([]byte, 64<<10)
 	long[0] = 0xdd
@@ -159,10 +129,6 @@ func TestRefusalTextNamesChannelByPosition(t *testing.T) {
 	}
 }
 
-// Подпись публичного канала сошлась, а идентификатор не в 16 байт: оригинал
-// принял бы такой канал, у нас его нечем представить, потому что канал
-// занимает 16 байт, и отказ 4019 остаётся последней проверкой. Подписать такой
-// идентификатор может только сам портал, а настоящих он не выдаёт.
 func TestUntrustedSignedShortIDIsInvalidChannelID(t *testing.T) {
 	core := newCore(t, Options{})
 	short := []byte{0xbb, 0x01, 0x02}
@@ -171,8 +137,6 @@ func TestUntrustedSignedShortIDIsInvalidChannelID(t *testing.T) {
 	_, err := core.Prepare(request(t, Untrusted, batch(incoming(message("тело", 60, rcpt)))))
 	assert.Equalf(t, protocol.CodeInvalidChannelID, codeOf(t, err), "подписанный короткий получатель — 4019")
 
-	// channelStats проверяется тем же validateChannels, что и получатели: оригинал
-	// назвал бы такой канал офлайн, у нас тот же 4019 (ADR-0046).
 	_, err = core.Prepare(
 		request(t, Untrusted, batch(channelStats(&pb.ChannelId{Id: short, Signature: rcpt.GetSignature()}))),
 	)

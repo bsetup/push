@@ -14,12 +14,6 @@ import (
 
 var adrLinkRe = regexp.MustCompile(`\]\(\.\./\.\./\.\./\.\./docs/adr/((\d{4})-[a-z0-9-]+\.md)\)`)
 
-// NFR-05: всякое сознательное отклонение от оригинала зафиксировано ADR с
-// отвергнутой альтернативой. Раздел «Сводка отклонений от оригинала» находится
-// в site/content/docs/compatibility/deviations.md. Номера строк сводки сплошные и
-// без повторов, у каждой строки есть существующая запись, и каждая запись
-// каталога docs/adr/ либо в таблице, либо в списке записей, которые контракта
-// не меняют.
 func TestEveryDeviationOfCompatibilityHasADR(t *testing.T) {
 	const name = "compatibility/deviations.md"
 	const title = "## Сводка отклонений от оригинала"
@@ -39,7 +33,7 @@ func TestEveryDeviationOfCompatibilityHasADR(t *testing.T) {
 		}
 		n, err := strconv.Atoi(strings.TrimSpace(cells[1]))
 		if err != nil {
-			continue // заголовок таблицы
+			continue
 		}
 		rows++
 		assert.Equalf(t, rows, n, "строка %d сводки несёт номер %d — номера сплошные и без повторов", rows, n)

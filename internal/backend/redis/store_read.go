@@ -15,14 +15,8 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Since отдаёт накопленное строго после курсора: до maxPerKey ссылок с
-// каждого ключа индекса, затем общий срез в maxTotal самых свежих (FR-30).
-// Срез считается по ссылкам, а не по найденным телам, и дедупликации нет: так
-// делает оригинал, и клиент это видит (site/content/docs/compatibility/routes.md §1.5).
-//
-// Запрос на ключ, а не один на всю подписку: предел maxPerKey действует на
-// каждый ключ отдельно, и это та же форма, что MULTI из ZREVRANGEBYLEX у
-// оригинала. Здесь запросы собраны в один конвейер.
+// Since запрашивает каждый ключ отдельно: maxPerKey ограничивает каждый ключ,
+// а общий предел считается по ссылкам без дедупликации (FR-30).
 func (s *Store) Since(
 	ctx context.Context, tenant string, rcpt []channel.Ref, cursor protocol.MessageID,
 ) ([]*pb.OutgoingMessage, error) {
@@ -39,9 +33,6 @@ func (s *Store) Since(
 	}
 	defer cancel()
 
-	// Курсор — исключающая нижняя граница: сам он клиенту второй раз не
-	// приходит (FR-14). Нулевой курсор означает «с начала истории», и в
-	// лексикографическом порядке 26 нулей меньше любого выданного mid.
 	after := "(" + cursor.String()
 	pipe := s.client.Pipeline()
 	cmds := make([]*goredis.StringSliceCmd, len(keys))
@@ -54,8 +45,7 @@ func (s *Store) Since(
 		return nil, fmt.Errorf("чтение индексов арендатора %q: %w", tenant, execErr)
 	}
 
-	// Отказ называет арендатора, но не канал: текст уходит в журнал с отказом
-	// подписки, а знание приватного id равно праву читать канал.
+	// Приватный id канала не попадает в журнал: он даёт право читать канал.
 	var ids []string
 	for _, cmd := range cmds {
 		part, refErr := cmd.Result()
@@ -80,10 +70,7 @@ func (s *Store) Since(
 	now := s.now()
 	out := make([]*pb.OutgoingMessage, 0, len(ids))
 	for _, mid := range ids {
-		// Ссылка в индексе переживает тело: сообщение могло протухнуть по
-		// собственному expiry раньше, чем до индекса дошёл сборщик мусора.
-		// Оригинал в этом месте получает от MGET null и молча пропускает
-		// запись — воспроизводим, но без молчания в случае порчи данных.
+		// Тело может истечь раньше уборки ссылки сборщиком мусора.
 		body, alive := bodies[mid]
 		if !alive {
 			continue
@@ -100,13 +87,9 @@ func (s *Store) Since(
 			continue
 		}
 		if !id.Created().Add(time.Duration(msg.GetExpiry()) * time.Second).After(now) {
-			// Срок вышел по часам драйвера: судит драйвер, а не TTL ключа,
-			// у Redis он уборщик (ADR-0025). Отсчёт идёт от времени mid:
-			// у хранимого тела created нет.
+			// TTL Redis лишь убирает ключ, срок проверяют часы драйвера (ADR-0025).
 			continue
 		}
-		// Тело хранится без mid и created: их выдал скрипт партии, и других
-		// значений у сообщения быть не может (store_commit.go).
 		msg.Id = id.Bytes()
 		msg.Created = uint32(id.Created().Unix()) //nolint:gosec // секунды mid помещаются в uint32 до 2106 года
 		out = append(out, &msg)
@@ -114,9 +97,6 @@ func (s *Store) Since(
 	return out, nil
 }
 
-// bodies достаёт тела одним MGET по уникальным идентификаторам: повторы в
-// списке — это одно и то же сообщение, адресованное нескольким каналам
-// подписки, и второй раз читать его незачем.
 func (s *Store) bodies(ctx context.Context, tenant string, ids []string) (map[string][]byte, error) {
 	unique := make([]string, 0, len(ids))
 	seen := make(map[string]bool, len(ids))
@@ -143,7 +123,6 @@ func (s *Store) bodies(ctx context.Context, tenant string, ids []string) (map[st
 	for i, v := range values {
 		raw, ok := v.(string)
 		if !ok {
-			// Ключа нет — тело уже убрано уборщиком или сборщиком мусора.
 			continue
 		}
 		out[unique[i]] = []byte(raw)
@@ -151,10 +130,6 @@ func (s *Store) bodies(ctx context.Context, tenant string, ids []string) (map[st
 	return out, nil
 }
 
-// LastID отдаёт наибольший mid по всем ключам подписки — значение заголовка
-// Last-Message-Id. Считается по индексу, а не по живым телам: курсор,
-// указывающий на уже протухшее сообщение, работает и дальше, потому что
-// докачка идёт по mid, а не по позиции.
 func (s *Store) LastID(ctx context.Context, tenant string, rcpt []channel.Ref) (protocol.MessageID, error) {
 	keys, err := indexKeys(rcpt)
 	if err != nil {

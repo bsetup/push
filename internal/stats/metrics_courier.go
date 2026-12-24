@@ -2,14 +2,6 @@ package stats
 
 import "github.com/prometheus/client_golang/prometheus"
 
-// Отправитель в шину (ADR-0053, ADR-0080): отказавшая пачка повторяется, пока
-// шина её не примет, а конверт, которого шина так и не получила, считается по
-// причине. Отказ пачки — один на пачку — считает driver_errors_total.
-
-// Значения метки reason у bsetup_push_bus_unsent_total — почему конверт не
-// ушёл на шину: очередь отправителя полна, публикация пачки упала с
-// паникой, драйвер отверг пачку как неотправляемую, остановка не дождалась
-// шины.
 const (
 	BusUnsentOverflow = "overflow"
 	BusUnsentPanic    = "panic"
@@ -32,10 +24,8 @@ func newBusUnsent() *prometheus.CounterVec {
 	}, []string{"reason"})
 }
 
-// BusRetried считает повтор отказавшей пачки — одну попытку сверх первой.
 func (m *Metrics) BusRetried() { m.busRetries.Inc() }
 
-// BusUnsent считает конверты, не отправленные на шину, по причине.
 func (m *Metrics) BusUnsent(reason string, envelopes int) {
 	if envelopes <= 0 {
 		return

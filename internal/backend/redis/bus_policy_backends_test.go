@@ -13,11 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Политика allkeys-* у Redis шины — предупреждение при подписке, а не отказ
-// (ADR-0080, решение (г)): вытесненный поток ловит проверка непрерывности, и
-// шина работает. Запись одна, сколько бы якорей тишины ни поставила подписка
-// и сколько бы соединений ни открыла шина: пишется только новый ответ Redis
-// (ADR-0081). Нужен отдельный сервер с этой политикой (TEST_REDIS_LRU_DSN).
 func TestBusWarnsAboutEvictingPolicyOnceAndWorks(t *testing.T) {
 	dsn := requireLRUDSN(t)
 	prefix := testPrefix(t)
@@ -48,8 +43,6 @@ func TestBusWarnsAboutEvictingPolicyOnceAndWorks(t *testing.T) {
 		"предупреждение — одно на ответ Redis, а не на каждый якорь и соединение")
 }
 
-// Redis шины, недоступный при подписке, спрашивается о политике при первой
-// удачной связи, как хранилище (ADR-0035).
 func TestBusChecksEvictingPolicyOnFirstContact(t *testing.T) {
 	dsn := requireLRUDSN(t)
 	prefix := testPrefix(t)
@@ -69,8 +62,6 @@ func TestBusChecksEvictingPolicyOnFirstContact(t *testing.T) {
 		10*time.Millisecond, "политика обязана проверяться при первой удачной связи после подписки")
 }
 
-// Политика, которая ключей без срока не вытесняет, записи не оставляет:
-// предупреждать не о чем. Общий тестовый Redis — с noeviction по умолчанию.
 func TestBusIsQuietAboutNoeviction(t *testing.T) {
 	dsn := requireDSN(t)
 	prefix := testPrefix(t)
@@ -92,9 +83,7 @@ func TestBusIsQuietAboutNoeviction(t *testing.T) {
 	assert.Falsef(t, logs.has(hiddenBusPolicyRecord), "политика прочитана: записи о непроверенной нет")
 }
 
-// requireLRUDSN отдаёт адрес отдельного Redis с maxmemory-policy allkeys-lru
-// или пропускает тест: политику общего сервера не переключить, с ним
-// одновременно работают соседние пакеты.
+// Общему Redis нельзя переключать политику: его используют соседние пакеты.
 func requireLRUDSN(t *testing.T) string {
 	t.Helper()
 	dsn := os.Getenv("TEST_REDIS_LRU_DSN")
@@ -104,9 +93,7 @@ func requireLRUDSN(t *testing.T) string {
 	return dsn
 }
 
-// lruClient — клиент Redis с allkeys-lru в обход драйвера. Поток шины теста
-// он удаляет после прогона: dropKeys чистит только общий сервер. Контекст —
-// context.Background(): на t.Cleanup контекст теста уже отменён.
+// В t.Cleanup контекст теста уже отменён.
 func lruClient(t *testing.T, dsn, prefix string) *goredis.Client {
 	t.Helper()
 	opt, err := goredis.ParseURL(dsn)

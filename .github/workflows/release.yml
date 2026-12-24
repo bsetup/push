@@ -1,26 +1,5 @@
-# Выпуск (ADR-0047) по тегу vX.Y.Z[-пре]: тот же make release, что
-# собирается локально. Версия берётся из тега, полный набор лежит в
-# dist/release/<версия>/: бинари linux/amd64 и linux/arm64, четыре .deb
-# (bookworm и trixie на обе архитектуры), SBOM, THIRD_PARTY_LICENSES, архив
-# OCI обеих платформ и SHA256SUMS. Перед выкладкой идут make audit, lintian
-# по пакетам выпуска и trivy по каждой платформе образа: HIGH и CRITICAL с
-# исправлением, а у пакетов базы исправленное любой степени
-# (make scan/oci/base).
-#
-# Порядок выкладки (docs/development/release.md): GitHub Release черновиком
-# с набором; затем образ в ghcr.io под тегом версии тем же архивом OCI, без
-# пересборки; затем публикация черновика; тег latest образа последним и
-# только не для пререлиза. Job, упавший до публикации, оставляет черновик,
-# невидимый пользователям, а выпуска или образа версии без выпуска не
-# оставляет; job, упавший после образа, оставляет образ версии при черновике,
-# который допубликует перезапуск. Перезапуск идемпотентен: если черновик или
-# выпуск этого тега уже есть, его файлы заменяются (--clobber), образ той же
-# версии перезаписывается теми же байтами, публикация опубликованного ничего
-# не меняет.
-#
-# Выпуск запускает только явный push одного тега версии (docs/development/release.md).
-# git push --tags с четырьмя и больше тегами GitHub событий не создаёт,
-# а теги кандидатов vX.Y.Z-rc.* не пушатся: каждый запустил бы свой выпуск.
+# GitHub не создаёт события для git push --tags с четырьмя и более тегами;
+# теги кандидатов не пушатся, поскольку каждый запускает выпуск.
 name: release
 
 on:
@@ -42,26 +21,21 @@ jobs:
       contents: write
       packages: write
     env:
-      # Тег, по которому запущен выпуск: на коммите их бывает два — кандидат и
-      # выпуск после приёмки без правок (scripts/release.sh, RELEASE_TAG).
       RELEASE_TAG: ${{ github.ref_name }}
       GH_REPO: ${{ github.repository }}
     steps:
-      # Полная история — make release проверяет тег на HEAD и берёт из коммита
-      # SOURCE_DATE_EPOCH. Токен с правом записи не остаётся в .git/config на
-      # время make audit и make release.
+      # Полная история нужна для проверки тега на HEAD и SOURCE_DATE_EPOCH;
+      # токен записи не должен оставаться в .git/config во время сборки.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      # Без кеша setup-go: модули и сборка с других веток в выпуск не попадают.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: "1.27.4"
           cache: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          # BuildKit закреплён по digest, как в job image ci.yml (ADR-0047).
           driver-opts: image=moby/buildkit:v0.33.1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
       - name: make audit
         run: make audit
@@ -77,9 +51,6 @@ jobs:
         run: |
           version="${RELEASE_TAG#v}"
           make scan/oci/base OCI_ARCHIVE="dist/release/$version/bsetup-pushd-$version-oci.tar"
-      # Черновик — первым: до публикации его не видит никто, кроме
-      # сопровождающих, и упавший дальше job не оставляет образа версии без
-      # выпуска. gh release view находит и черновик.
       - name: GitHub Release — черновик
         env:
           GH_TOKEN: ${{ github.token }}

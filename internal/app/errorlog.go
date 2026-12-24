@@ -10,23 +10,12 @@ import (
 	"bsetup-push/internal/stats"
 )
 
-// Журнал ошибок серверов net/http (http.Server.ErrorLog). Пишет в него сама
-// библиотека о том, что до обработчика не дошло или вышло из него аварийно:
-// оборванное TLS-рукопожатие, паника обработчика, отказ приёма соединения.
-// Оборванные рукопожатия приходят потоком: каждый сканер, бросивший
-// рукопожатие или постучавший в TLS-слушатель открытым текстом, даёт запись
-// уровня error, и поток топил бы настоящие отказы и выбирал предел journald.
-// Поэтому записи прореживаются (logrepeat), а каждую считает
-// bsetup_push_http_server_errors_total (NFR-13).
+// Поток ошибок TLS-рукопожатия прореживается, чтобы не затопить журнал;
+// каждая ошибка учитывается счётчиком.
 
-// serverErrorHeadWords — сколько первых слов записи net/http называют её вид.
-// У всех записей сервера net/http они постоянны («http: TLS handshake …»,
-// «http: panic serving …», «http: Accept error: …»), а дальше идут адрес
-// клиента и подробности, которые ключом прореживания быть не могут.
+// Начало записи net/http задаёт её вид; хвост содержит адрес и детали клиента.
 const serverErrorHeadWords = 3
 
-// serverErrors — журнал ошибок серверов процесса: прореживатель у них общий,
-// окно — своё у каждого слушателя и вида записи.
 type serverErrors struct {
 	log     *slog.Logger
 	repeats *logrepeat.Repeats
@@ -37,13 +26,10 @@ func newServerErrors(logger *slog.Logger, metrics *stats.Metrics) serverErrors {
 	return serverErrors{log: logger, repeats: logrepeat.New(logrepeat.DefaultWindow, nil), metrics: metrics}
 }
 
-// errorLog собирает ErrorLog сервера слушателя listener. log.Logger отдаёт
-// писателю одну запись на вызов Write и сам упорядочивает вызовы.
 func (e serverErrors) errorLog(listener string) *log.Logger {
 	return log.New(serverErrorWriter{errors: e, listener: listener}, "", 0)
 }
 
-// serverErrorWriter — приёмник записей net/http одного слушателя.
 type serverErrorWriter struct {
 	errors   serverErrors
 	listener string
@@ -59,7 +45,6 @@ func (w serverErrorWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// serverErrorHead — вид записи: её первые serverErrorHeadWords слов.
 func serverErrorHead(msg string) string {
 	end := 0
 	for range serverErrorHeadWords {
@@ -72,9 +57,7 @@ func serverErrorHead(msg string) string {
 	return msg[:end-1]
 }
 
-// serverErrorKind — значение метки kind счётчика по началу записи. Незнакомое
-// начало — «прочие», а не потерянное событие: тексты принадлежат net/http, и
-// новая версия Go вправе завести свои.
+// net/http может добавить новые тексты ошибок; они учитываются как прочие.
 func serverErrorKind(msg string) string {
 	switch {
 	case strings.HasPrefix(msg, "http: TLS handshake error"):

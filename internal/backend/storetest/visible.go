@@ -17,36 +17,22 @@ import (
 )
 
 const (
-	// visibleWriters — пишущих горутин в проверке видимости. Выдачу mid и
-	// запись двумя шагами одним пишущим не поймать, и чем пишущих больше, тем
-	// надёжнее ловится такой драйвер.
+	// Один писатель не выявит разрыв между выдачей mid и записью.
 	visibleWriters = 8
-	// visiblePartitions — партий у каждого пишущего за раунд, размером 1…20.
+
 	visiblePartitions = 20
-	// visibleBudget — сколько проверка гоняет раунды на свежих каналах.
+
 	visibleBudget = 300 * time.Millisecond
 )
 
-// VisibleAsWhole проверяет видимость партий под конкурентным чтением:
-// visibleWriters пишущих горутин поровну раскладываются на pools (один
-// экземпляр драйвера или разные пулы на одной базе), reader читает историю
-// канала, пока они работают. Каждое чтение обязано видеть непрерывный
-// префикс счётчиков.
-//
-// Раунды идут на свежих каналах до истечения visibleBudget (хотя бы один), и
-// хотя бы один обязан застать перемежение: смену пишущего в видимой
-// последовательности, пока не закончили хотя бы двое. Не застал ни один
-// раунд — проверка ничего не проверила и падает. Раунды не прекращаются на
-// первом перемежении: окно между выдачей mid и записью у сломанного драйвера
-// узкое, и каждый следующий раунд — ещё одна возможность его поймать.
+// Раунды продолжаются после перемежения: окно ошибки может быть узким.
 func VisibleAsWhole(t *testing.T, pools []Store, reader Store, tenant string) {
 	t.Helper()
 	writers := make([]Store, visibleWriters)
 	for i := range writers {
 		writers[i] = pools[i%len(pools)]
 	}
-	// Свежий канал на каждый раунд: курсор раунда начинается с нуля, и
-	// чужая история в канале сломала бы проверку непрерывности.
+	// Свежий канал исключает чужую историю из проверки непрерывности.
 	var base [8]byte
 	_, _ = rand.Read(base[:]) // crypto/rand.Read не отказывает (Go 1.24+)
 	deadline := time.Now().Add(visibleBudget)
@@ -62,12 +48,9 @@ func VisibleAsWhole(t *testing.T, pools []Store, reader Store, tenant string) {
 		visibleBudget)
 }
 
-// visibleRound — один раунд: пишущие пишут в канал ref, читатель проверяет
-// непрерывность. Возвращает, застал ли раунд перемежение пишущих.
 func visibleRound(t *testing.T, writers []Store, reader Store, tenant string, ref channel.Ref) bool {
 	t.Helper()
-	// Счётчик арендатора к началу раунда: проба без получателей получает
-	// mid, а в историю не ложится, и mid раунда идут за ней подряд.
+	// Проба без получателей узнаёт счётчик, не добавляя историю.
 	probe, err := reader.Commit(t.Context(), tenant, []push.Draft{draft("проба", dayExpiry)})
 	require.NoErrorf(t, err, "проба счётчика обязана проходить")
 	seen := probe[0].Counter()
@@ -86,9 +69,7 @@ func visibleRound(t *testing.T, writers []Store, reader Store, tenant string, re
 					failed <- err
 					return
 				}
-				// Уступить читателю: драйвер в памяти без единой точки
-				// ожидания иначе дописывает всё раньше первого чтения, если
-				// процессор у теста один.
+				// Уступить читателю: memory-драйвер иначе может закончить до чтения.
 				runtime.Gosched()
 			}
 		}()
@@ -112,15 +93,11 @@ func visibleRound(t *testing.T, writers []Store, reader Store, tenant string, re
 		for i, m := range got {
 			id, err := protocol.MessageIDFromBytes(m.GetId())
 			require.NoErrorf(t, err, "mid из истории обязан разбираться")
-			// Сто сообщений — предел ключа (FR-30): тогда отдан свежий хвост, и
-			// начало выборки законно дальше курсора.
+			// При полном лимите ключа свежий хвост может начинаться позже курсора.
 			if i > 0 || len(got) < 100 {
 				require.Equalf(t, seen+1, id.Counter(),
 					"виден mid %s, а mid со счётчиком %d — ещё нет: партия видна не целиком", id, seen+1)
 			}
-			// Перемежение — смена пишущего в видимой последовательности,
-			// пока пишут хотя бы двое: читатель застал партии разных
-			// пишущих посреди их работы.
 			if previous != "" && m.GetBody() != previous && active >= 2 {
 				observed = true
 			}

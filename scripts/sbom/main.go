@@ -1,17 +1,4 @@
-// Command sbom приводит SBOM CycloneDX выпуска к воспроизводимому виду и
-// читает из него то, что сверяет самопроверка выпуска (ADR-0047, поправка
-// 2026-10-23):
-//
-//	go run ./scripts/sbom normalize <файл.cdx.json>...   # на месте: без хешей генератора
-//	go run ./scripts/sbom inspect <файл.cdx.json>        # «<версия> <os>/<arch>»
-//
-// cyclonedx-gomod пишет в metadata.tools хеши собственного бинаря, а тот
-// ставится go install под ОС сборщика, без -trimpath, с путями его кеша
-// модулей: SBOM одного тега на двух машинах, и даже на одной с другим
-// GOMODCACHE, расходился в этих хешах. normalize убирает их и не трогает
-// больше ни байта: порядок ключей, отступ в два пробела и экранирование
-// HTML остаются как у генератора (encoding/json). Хеши компонентов, то есть
-// модулей сборки, входят в содержимое SBOM и остаются.
+// Хеши генератора зависят от его сборки и мешают воспроизводимости SBOM (ADR-0047).
 package main
 
 import (
@@ -65,9 +52,6 @@ func normalizeFile(path string) error {
 	return os.WriteFile(path, out, 0o644) //nolint:gosec // G306: SBOM выпуска публичен по назначению
 }
 
-// normalize — SBOM без хешей генератора: metadata.tools[].hashes (форма
-// массива) и metadata.tools.components[].hashes (объектная форма CycloneDX
-// 1.5 и новее).
 func normalize(in []byte) ([]byte, error) {
 	root, err := decode(in)
 	if err != nil {
@@ -96,8 +80,6 @@ func normalize(in []byte) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// inspect — версия основного компонента и платформа сборки из его свойств
-// cdx:gomod:build:env:GOOS и GOARCH.
 func inspect(in []byte) (string, error) {
 	root, err := decode(in)
 	if err != nil {
@@ -121,7 +103,6 @@ func inspect(in []byte) (string, error) {
 	return version + " " + goos + "/" + goarch, nil
 }
 
-// decode разбирает SBOM, сохраняя порядок ключей; не CycloneDX — отказ.
 func decode(in []byte) (object, error) {
 	dec := json.NewDecoder(bytes.NewReader(in))
 	dec.UseNumber()

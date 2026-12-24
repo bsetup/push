@@ -7,10 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// prerm останавливает сервис перед снятием пакета (remove) и перед
-// деконфигурацией ради конфликтующего пакета (deconfigure), а на апгрейде не
-// трогает: новый бинарь подхватывает try-restart из postinst, и подписчики
-// переживают замену одним разрывом соединения вместо двух.
 func TestPrermStopsTheServiceOnRemovalButNotOnUpgrade(t *testing.T) {
 	stop := []string{"deb-systemd-invoke stop " + unitName}
 	for name, c := range map[string]struct {
@@ -33,12 +29,6 @@ func TestPrermStopsTheServiceOnRemovalButNotOnUpgrade(t *testing.T) {
 	}
 }
 
-// Автозапуск ведёт deb-systemd-helper по правилам dh_installsystemd,
-// systemctl disable в скриптах не вызывается: в prerm он снял бы и включение,
-// сделанное администратором, а в postrm файла юнита уже нет. Удаление
-// маскирует юнит, ссылки автозапуска остаются, и повторная установка
-// возвращает юнит, если администратор не снимал его сам. Вычистка снимает
-// ссылки и состояние.
 func TestUnitStateFollowsDhInstallsystemdOnRemoval(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 	prerm := commands(string(readTree(t, dest, "/DEBIAN/prerm")))
@@ -69,17 +59,12 @@ func TestPostrmKeepsDataOnRemoveAndDropsItOnPurge(t *testing.T) {
 			"remove обязан оставить %s: пакет снимают и ставят обратно, а история и порталы не одноразовые", dir)
 	}
 
-	// Учётную запись не удаляем: за ней могут остаться файлы вне каталогов
-	// пакета, и удаление uid отдало бы их следующему системному пользователю.
+	// Повторное использование uid открыло бы оставшиеся файлы другому пользователю.
 	for _, forbidden := range []string{"deluser", "userdel", "delgroup", "groupdel"} {
 		assert.NotContainsf(t, body, forbidden, "postrm не вправе удалять учётную запись: найдено %q", forbidden)
 	}
 }
 
-// Вычистка удаляет каталоги фрагментов и порталов (с ключами) и состояние
-// юнита, то есть ссылки и маску deb-systemd-helper. /etc/default/bsetup-pushd
-// пакет не ставит и не трогает: файл заводил администратор. Порядок: purge,
-// затем unmask, как у dh_installsystemd.
 func TestPostrmPurgeRemovesConfDirsAndUnitState(t *testing.T) {
 	m := newMaintainer(t).live().
 		file(etcConfD+"/50-log.toml", "[log]\nlevel = \"warn\"\n").
@@ -101,8 +86,6 @@ func TestPostrmPurgeRemovesConfDirsAndUnitState(t *testing.T) {
 	}, r.systemdCalls(), "ссылки и состояние снимаются, маска — после них")
 }
 
-// Удаление без вычистки оставляет фрагменты, порталы и данные и маскирует
-// юнит — и без живого systemd: ссылки ведёт deb-systemd-helper.
 func TestPostrmRemoveMasksTheUnitAndKeepsConfiguration(t *testing.T) {
 	m := newMaintainer(t).file(defaultTenantPath, defaultTenantFile(testKey)).file(stateDir+"/store.db", "база")
 
@@ -115,10 +98,6 @@ func TestPostrmRemoveMasksTheUnitAndKeepsConfiguration(t *testing.T) {
 		"без живого systemd — только маска deb-systemd-helper")
 }
 
-// Файлы, которые администратор положил в /etc/bsetup-pushd сам (пара TLS в
-// tls/, как советует site/content/docs/deployment/systemd.md), вычистка
-// оставляет вместе с каталогом и не отказывает: rmdir непустого каталога под
-// set -e провалил бы dpkg -P.
 func TestPostrmPurgeKeepsAdminFilesNextToTheConfig(t *testing.T) {
 	const cert = "/etc/bsetup-pushd/tls/cert.pem"
 	m := newMaintainer(t).live().file(defaultTenantPath, defaultTenantFile(testKey)).file(cert, "сертификат")

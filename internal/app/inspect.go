@@ -14,36 +14,14 @@ import (
 	"bsetup-push/internal/tenant"
 )
 
-// Подкоманда inspect читает состояние установки теми же портами, что и рантайм
-// (FR-50, ADR-0029). Отдельного пути чтения, например запроса к таблице
-// истории напрямую, нет: он был бы свой у каждого драйвера, разъезжался бы с
-// рабочим и врал бы в тот момент, когда его читают, то есть при разборе
-// происшествия.
-//
-// Изменять состояние inspect не умеет: из портов вызываются только читающие
-// методы, запись процесса в реестр процессов не публикуется, сборщик мусора
-// не запускается, слушатели не открываются. Драйверы и база арендаторов
-// открываются только на чтение (ADR-0041): файл SQLite, которого нет, не
-// создаётся, схема не мигрирует.
-
-// InspectOptions — что показать и куда написать.
 type InspectOptions struct {
-	// Tenant — арендатор, чьё состояние читается. Обязателен вместе с
-	// Channel: у каждого арендатора своё пространство ключей (FR-43), и
-	// умолчание «default» на многопортальной установке молча читало бы чужое.
 	Tenant string
 
-	// Channel — значение CHANNEL_ID в грамматике клиента: разбирается тем же
-	// кодом, что и запрос (site/content/docs/compatibility/requests.md §3.1).
 	Channel string
 
-	// History включает выдачу хранящихся сообщений канала, Since задаёт курсор
-	// докачки — тот же, что у клиента в параметре mid.
 	History bool
 	Since   string
 
-	// Presence включает подробные метки присутствия по частям канала,
-	// Processes — список живых процессов, Tenants — список арендаторов.
 	Presence  bool
 	Processes bool
 	Tenants   bool
@@ -52,30 +30,23 @@ type InspectOptions struct {
 	Logger *slog.Logger
 }
 
-// inspectTarget — разобранный запрос: чьё состояние читать и по каким каналам.
 type inspectTarget struct {
 	tenant string
 	refs   []channel.Ref
 	cursor protocol.MessageID
 }
 
-// inspectDrivers — открытые порты. Шины среди них нет: доставка между
-// инстансами состояния не хранит, и читать в ней нечего.
 type inspectDrivers struct {
 	store    store
 	presence presence
 }
 
-// Inspect собирает отчёт по запросу и пишет его в o.Out.
 func Inspect(ctx context.Context, cfg config.Config, o InspectOptions) error {
 	if err := o.validate(); err != nil {
 		return err
 	}
 	logger := o.logger()
 
-	// Реестр арендаторов собирается из тех же источников, что и у рантайма:
-	// арендатор, заведённый строкой в таблице БД, обязан быть виден наравне с
-	// записанным в [[tenant]] (FR-50).
 	set, err := loadTenants(ctx, cfg, readOnly, logger)
 	if err != nil {
 		return err
@@ -103,8 +74,6 @@ func Inspect(ctx context.Context, cfg config.Config, o InspectOptions) error {
 	return nil
 }
 
-// validate проверяет сочетание флагов до открытия чего бы то ни было: отказ по
-// опечатке в командной строке не должен стоить подключения к СУБД.
 func (o InspectOptions) validate() error {
 	if o.Channel == "" && !o.Processes && !o.Tenants {
 		return errors.New("нечего показывать: нужен -channel, -processes или -tenants")
@@ -133,11 +102,6 @@ func (o InspectOptions) logger() *slog.Logger {
 	return slog.Default()
 }
 
-// target разбирает запрос до открытия драйверов. CHANNEL_ID разбирается
-// проверяющим арендатора и с verifySignature = false — так же, как на
-// доверенном маршруте /pub/: подпись пары private:public проверяется всегда
-// (FR-06), а одиночный приватный канал эксплуатант приносит из журнала, где
-// подписи при нём нет.
 func (o InspectOptions) target(tenants *tenant.Registry) (inspectTarget, error) {
 	if o.Channel == "" {
 		return inspectTarget{}, nil
@@ -161,9 +125,6 @@ func (o InspectOptions) target(tenants *tenant.Registry) (inspectTarget, error) 
 	return target, nil
 }
 
-// findTenant ищет арендатора по идентификатору. Определение арендатора
-// запроса (KeyResolver) отвечает на вопрос, чей это clientId или Host, а
-// эксплуатант называет арендатора прямо.
 func findTenant(reg *tenant.Registry, id string) (*tenant.Tenant, error) {
 	all := reg.All()
 	for i := range all {
@@ -174,16 +135,11 @@ func findTenant(reg *tenant.Registry, id string) (*tenant.Tenant, error) {
 	return nil, fmt.Errorf("арендатор %q не найден среди %d известных: список — inspect -tenants", id, len(all))
 }
 
-// open поднимает только порты, нужные запросу: список арендаторов читается и
-// на машине, где ни СУБД, ни Redis не отвечают, и требовать их ради него
-// значило бы отнять диагностику там, где она нужнее всего.
 func (o InspectOptions) open(ctx context.Context, cfg config.Config, logger *slog.Logger) (inspectDrivers, error) {
 	var (
 		drivers inspectDrivers
 		err     error
 	)
-	// Метрики нужны общей подписи фабрик: реестр здесь свой, никуда не
-	// отдаётся и живёт столько же, сколько команда.
 	deps := driverDeps{Limits: cfg.Limits, Metrics: stats.NewMetrics(), Logger: logger, ReadOnly: true}
 
 	if o.Channel != "" || o.Processes {

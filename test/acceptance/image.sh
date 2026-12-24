@@ -1,24 +1,5 @@
 #!/usr/bin/env bash
-# image.sh — проверка собранного образа bsetup-pushd (make test/image, job
-# image в CI). Проверяется:
-#   - версия, метки, пользователь, сигнал остановки, лицензии, раскладка conf.d
-#     и tenants.d;
-#   - ключ портала: без него контейнер не стартует, с ключом переменной и из
-#     смонтированного файла (Docker secret) стартует; docker kill -s HUP
-#     перечитывает файл ключа без перезапуска; арендаторы из таблицы SQLite
-#     обходятся без ключа файла;
-#   - слушатель TLS с парой каталогом: docker kill -s HUP меняет пару без
-#     перезапуска; публикация basic с секретом из файла;
-#   - облачный процесс: подписка и подписанная публикация через префикс /<id>/;
-#   - пробы работающего контейнера, публикация снаружи и мягкая остановка.
-#
-#   test/acceptance/image.sh bsetup-pushd:local 1.0.0-rc.1
-#
-# Контейнеры временные: ${BSPUSH_CI_PREFIX:-bspush-acceptance}-image*, порты
-# только на 127.0.0.1 хоста со случайным номером; контейнеры удаляются вместе с
-# томами в любом исходе. Каталог секрета лежит в .cache/ репозитория:
-# временный каталог macOS Docker Desktop не монтирует. Каждая проверка печатает
-# OK или FAIL, любой FAIL — код 1.
+# Каталог секрета в .cache/: временный каталог macOS Docker Desktop не монтирует.
 set -euo pipefail
 
 image=${1:?образ}
@@ -35,8 +16,6 @@ channel=0123456789abcdef0123456789abcdef
 work="" secrets=""
 failures=0
 
-# Уборка ставится до первого каталога: оборванный между mktemp прогон не
-# оставляет ни временного каталога, ни каталога секрета в .cache/.
 cleanup() {
   docker rm -fv "$prefix" "$prefix-files" "$prefix-nokey" "$prefix-secret" "$prefix-sql" "$prefix-tls" "$prefix-cloud" \
     >/dev/null 2>&1 || true
@@ -50,10 +29,7 @@ secrets=$(mktemp -d "$root/.cache/image-secrets.XXXXXX")
 ok()   { echo "OK   $1"; }
 fail() { echo "FAIL $1"; failures=$((failures + 1)); }
 expect() { if [ "$2" = "$3" ]; then ok "$1"; else fail "$1: «$2», ожидалось «$3»"; fi; }
-# attempt <описание> <команда…> — OK, если команда на хосте успешна.
 attempt() { local what=$1; shift; if "$@"; then ok "$what"; else fail "$what"; fi; }
-# eventually <секунды> <команда…> — ждёт, пока команда на хосте не станет
-# успешной, вместо фиксированного sleep.
 eventually() {
   local deadline=$((SECONDS + $1)); shift
   until "$@"; do
@@ -66,17 +42,11 @@ port() { docker port "$1" "$2/tcp" | head -1; }
 probe() { curl -sf -m 2 --retry 20 --retry-delay 1 --retry-all-errors "$@" >/dev/null; }
 sign() { printf %s "$2" | openssl dgst -sha1 -hmac "$1" | awk '{print $NF}'; }
 
-# suburl <контейнер> — адрес подписки контейнера: TLS на 8443, если он
-# опубликован (самоподписанная пара — curl -k), иначе HTTP на 8080.
 suburl() {
   if docker port "$1" 8443/tcp >/dev/null 2>&1; then echo "https://$(port "$1" 8443)"; else echo "http://$(port "$1" 8080)"; fi
 }
 
-# delivered <описание> <контейнер> <ключ> [логин:пароль] — с хоста:
-# публикация на 9010 контейнера доходит до подписки с подписью ключом, из
-# истории по курсору; логин Basic предъявляет только публикация (FR-60).
-# Ответ читается целиком, а не в grep -q: под pipefail ранний выход grep
-# оборвал бы curl.
+# Ответ читается целиком: grep -q под pipefail может оборвать curl.
 probes=0
 delivered() {
   local what=$1 c=$2 k=$3 out="" auth=()
@@ -90,27 +60,20 @@ delivered() {
   if grep -q "\"command\":\"probe-$probes\"" <<<"$out"; then ok "$what"; else fail "$what: «${out:0:120}»"; fi
 }
 
-# refused <описание> <контейнер> <ключ> — подпись ключом не сходится: 400 с
-# кодом 4010. Сошедшаяся подпись без курсора встала бы в долгий опрос.
+# Верная подпись без курсора паркует long-polling до тайм-аута.
 refused() {
   local what=$1 out
   out=$(curl -s -m 5 -w ' %{http_code}' "http://$(port "$2" 8080)/bitrix/sub/?CHANNEL_ID=$channel.$(sign "$3" "$channel")&revision=19" || true)
   if [[ $out == 4010* && $out == *" 400" ]]; then ok "$what"; else fail "$what: «${out}»"; fi
 }
 
-# answered <описание> <код> <ответ curl -w ' %{http_code}'> — отказ процесса:
-# 400 и прикладной код в начале тела (4026 — нет верного пароля или подписи).
 answered() {
   if [[ $3 == "$2: "* && $3 == *" 400" ]]; then ok "$1"; else fail "$1: «$3»"; fi
 }
 
-# served <порт хоста> — серийный номер сертификата, который слушатель TLS
-# отдаёт новому рукопожатию; файл пары — того же openssl хоста.
 served() { openssl s_client -connect "$1" -servername localhost </dev/null 2>/dev/null | openssl x509 -noout -serial 2>/dev/null || true; }
 serves() { [ "$(served "$1")" = "$2" ]; }
 serial_of() { openssl x509 -noout -serial -in "$1"; }
-# issue <каталог> — самоподписанная пара на localhost во временных именах
-# каталога и mv: каждый файл подменяется атомарно, а HUP посылают после обоих mv.
 issue() {
   openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
     -keyout "$1/.privkey.pem.new" -out "$1/.fullchain.pem.new" >/dev/null 2>&1 &&
@@ -119,7 +82,7 @@ issue() {
 }
 
 exited() { [ "$(docker inspect -f '{{.State.Running}}' "$1")" = false ]; }
-reloaded() { # в журнале контейнера — запись о перечитывании, изменившем default
+reloaded() {
   local logs
   logs=$(docker logs "$1" 2>&1)
   grep -q '"msg":"конфигурация перечитана".*"changed":\["default"\]' <<<"$logs"
@@ -145,8 +108,6 @@ for f in LICENSE THIRD_PARTY_LICENSES; do
     fail "лицензия $f в образе"
   fi
 done
-# Раскладка пакета: пустой conf.d и портал default без ключа в tenants.d —
-# ключ задаёт переменная BSPUSH_TENANT_DEFAULT_KEY или …_KEY_FILE.
 if docker cp "$prefix-files:/etc/bsetup-pushd/conf.d" "$work/conf.d" >/dev/null 2>&1 && [ -z "$(ls -A "$work/conf.d")" ]; then
   ok "пустой /etc/bsetup-pushd/conf.d в образе"
 else
@@ -178,12 +139,7 @@ fi
 docker rm -fv "$prefix-nokey" >/dev/null
 
 echo "== смонтированный конфиг образ не трогает"
-# cluster.toml — pub на 10.0.1.10:9000 вторым слушателем. Переменная
-# адреса слушателя по индексу передвинула бы его на 9010; config печатает
-# разрешившиеся адреса без сети и без биндинга. Файлы приезжают docker cp,
-# а не монтированием: временный каталог macOS в Docker не проброшен. Ключей
-# арендаторов в пресете нет: их, как и пользователя, передают переменные
-# BSPUSH_TENANT_<ID>_KEY (site/content/docs/configuration/params.md, «Переменные окружения»).
+# Переменная адреса по индексу передвинула бы listener[1] на 9010.
 mkdir -p "$work/tls"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
   -keyout "$work/tls/privkey.pem" -out "$work/tls/fullchain.pem" >/dev/null 2>&1
@@ -201,8 +157,6 @@ else
   fail "pub смонтированного cluster.toml переехал:"; printf '%s\n' "$resolved"
 fi
 if grep -q '^observability: 0.0.0.0:9090$' <<<"$resolved"; then ok "служебный адрес образа — 0.0.0.0:9090"; else fail "служебный адрес образа"; fi
-# Два арендатора пресета объявляют способ защиты публикации — без него
-# конфигурацию отвергла бы проверка (FR-62).
 if grep -q '^арендатор portal-a: .*публикация network$' <<<"$resolved" &&
    grep -q '^арендатор portal-b: .*публикация network$' <<<"$resolved"; then
   ok "оба арендатора cluster.toml объявляют publish_auth = network"
@@ -211,9 +165,7 @@ else
 fi
 
 echo "== ключ портала из смонтированного файла (BSPUSH_TENANT_DEFAULT_KEY_FILE, ADR-0069)"
-# Секрет — каталог, смонтированный только на чтение, как /run/secrets у
-# Docker; файл ключа — 0644 владельца хоста, и пользователь образа 65532
-# читает его правами «прочих».
+# Пользователь образа 65532 читает файл владельца хоста правами прочих.
 printf '%s\n' "$file_key" >"$secrets/default-key"
 chmod 0755 "$secrets"
 chmod 0644 "$secrets/default-key"
@@ -235,10 +187,7 @@ refused "прежний ключ файла отвергнут — 4010" "$prefi
 docker rm -fv "$prefix-secret" >/dev/null
 
 echo "== слушатель TLS 8443 с парой каталогом: docker kill -s HUP меняет пару (FR-63); basic с секретом из файла (FR-60)"
-# Пара — каталог, смонтированный только на чтение: файл, смонтированный
-# поодиночке, атомарную замену (mv) внутри контейнера не увидел бы. Слушатель
-# подписки переезжает на 8443 с TLS переменными BSPUSH_LISTENER_0_*; секрет
-# публикации — файл каталога секретов, как ключ выше.
+# Монтируем каталог: отдельный файл не увидит атомарную замену через mv.
 tlsdir="$secrets/tls"
 mkdir -p "$tlsdir" && chmod 0755 "$tlsdir"
 printf '%s\n' "$publish_secret" >"$secrets/default-publish"
@@ -282,12 +231,8 @@ fi
 docker rm -fv "$prefix-tls" >/dev/null 2>&1 || true
 
 echo "== облачный режим: подписка и подписанная публикация через префикс /default/ (FR-61, FR-65)"
-# clientId облачного портала — getPublicHashKey(): md5('BITRIX'.ключ
-# лицензии.'LICENCE') (ADR-0076). Пути облачного режима идут от корня: портал
-# строит их из shared_server_address = <хост>/default строкой (ADR-0076,
-# ADR-0078). Публикация подписана ключом тела (схема №4) и несёт clientId
-# первым параметром, как Config::getPublishUrl (pull 26.100,
-# lib/config.php:197-216).
+# clientId — getPublicHashKey() (ADR-0076); clientId первым параметром,
+# как Config::getPublishUrl в pull 26.100, lib/config.php:197-216.
 client_id=$(printf %s "BITRIXimage-licence-keyLICENCE" | openssl dgst -md5 | awk '{print $NF}')
 if docker run -d --name "$prefix-cloud" -e BSPUSH_SERVER_CLOUD_MODE=true -e BSPUSH_TENANT_DEFAULT_KEY="$cloud_key" \
      -e BSPUSH_TENANT_DEFAULT_CLIENT_ID="$client_id" \
@@ -314,11 +259,8 @@ fi
 docker rm -fv "$prefix-cloud" >/dev/null 2>&1 || true
 
 echo "== арендаторы из таблицы: BSPUSH_TENANTS_SOURCE=sql без ключа файла"
-# Таблицу заводит python3 хоста по site/content/docs/configuration/params.md, все девять
-# колонок: таблицу без колонок защиты публикации процесс не дополняет, а
-# отвергает (ADR-0034). Версию схемы процесс записывает сам — файл ему нужен
-# на запись. Файл портала образа при sql не читается, и его пустой ключ
-# старту не мешает.
+# Неполную таблицу процесс отвергает (ADR-0034); файл должен быть доступен
+# на запись, поскольку процесс сам записывает версию схемы.
 if python3 -I - "$work/tenants.db" "$sql_key" <<'PY'
 import sqlite3, sys
 db = sqlite3.connect(sys.argv[1])

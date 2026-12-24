@@ -10,22 +10,12 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// upgradeRequest — запрос апгрейда байтами: метод, путь, Upgrade и
-// Connection задаёт случай, ключ и версия — правильные.
 func upgradeRequest(method, target, upgrade, connection string) string {
 	return method + " " + target + " HTTP/1.1\r\nHost: portal.example\r\n" +
 		"Upgrade: " + upgrade + "\r\nConnection: " + connection + "\r\n" +
 		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
 }
 
-// На слушателе с маршрутом sub любой запрос, который Node считает апгрейдом
-// (есть Upgrade и «upgrade» среди токенов Connection), оригинал отдаёт
-// ws.Server.handleUpgrade (server.js:72-90), и тот отказывает сырым ответом
-// abortHandshake всему, кроме GET с Upgrade: websocket на свой путь
-// (websocket-server.js:241-268): «400 Bad Request» мимо пути, 405 «Invalid
-// HTTP method» на чужой метод, 400 «Invalid Upgrade header» на чужой протокол.
-// Ответ text/html, Connection: close, без CORS. Апгрейд мимо пути WebSocket не
-// уходит в long-polling (вектор smoke.py №11).
 func TestUpgradeOnSubListenerIsRefusedLikeWS(t *testing.T) {
 	h := newFullHarness(t)
 	query := "?CHANNEL_ID=" + channelID(t, chanPrivate)
@@ -55,8 +45,6 @@ func TestUpgradeOnSubListenerIsRefusedLikeWS(t *testing.T) {
 	}
 }
 
-// rawHandshake — запрос апгрейда с заданными ключом и версией; пустое значение
-// означает, что заголовка нет.
 func rawHandshake(method, target, upgrade, key, version string) string {
 	req := method + " " + target + " HTTP/1.1\r\nHost: portal.example\r\nUpgrade: " + upgrade + "\r\nConnection: Upgrade\r\n"
 	if key != "" {
@@ -68,13 +56,6 @@ func rawHandshake(method, target, upgrade, key, version string) string {
 	return req + "\r\n"
 }
 
-// Порядок проверок рукопожатия — как у ws.Server.handleUpgrade
-// (websocket-server.js:241-268): метод, протокол в Upgrade, ключ
-// (^[+/0-9A-Za-z]{22}==$), версия (+значение равно 8 или 13; по Number() JS
-// « 13 », «13.0» и «0xd» тоже дают 13), и только потом путь. Запрос, нарушивший
-// два правила, получает отказ первой по порядку проверки. Отказ по версии несёт
-// Sec-WebSocket-Version: 13, 8 — версии, которые ws принимает
-// (websocket-server.js:259-264, RFC 6455 §4.4); прочие отказы его не несут.
 func TestHandshakeChecksFollowWSOrder(t *testing.T) {
 	h := newFullHarness(t)
 	const key = "dGhlIHNhbXBsZSBub25jZQ=="
@@ -93,8 +74,7 @@ func TestHandshakeChecksFollowWSOrder(t *testing.T) {
 		{"версия не число", http.MethodGet, "/bitrix/subws/" + query, "websocket", key, "abc", 400, "Missing or invalid Sec-WebSocket-Version header"},
 		{"метод раньше ключа", http.MethodPost, "/bitrix/subws/x" + query, "websocket", "", "", 405, "Invalid HTTP method"},
 		{"протокол раньше ключа", http.MethodGet, "/bitrix/subws/x" + query, "h2c", "", "", 400, "Invalid Upgrade header"},
-		// Регистр ws снимает toLowerCase со строки latin1: ни «ſ» (U+017F), ни
-		// знак кельвина (U+212A) в «s» и «k» не превращаются.
+		// ws приводит к нижнему регистру строку latin1, а не Unicode.
 		{"протокол «webſocket» на верном пути", http.MethodGet, "/bitrix/subws/" + query, "web\u017focket", key, "13", 400, "Invalid Upgrade header"},
 		{"протокол с кельвином на верном пути", http.MethodGet, "/bitrix/subws/" + query, "websoc\u212aet", key, "13", 400, "Invalid Upgrade header"},
 		{"протокол WebSocket в верхнем регистре, путь мимо", http.MethodGet, "/bitrix/subws/x" + query, "WEBSOCKET", key, "13", 400, "Bad Request"},
@@ -118,9 +98,6 @@ func TestHandshakeChecksFollowWSOrder(t *testing.T) {
 	}
 }
 
-// Повторы заголовка Upgrade Node склеивает через «, », как и прочие
-// неизвестные ему заголовки, поэтому два «Upgrade: websocket» для ws — не
-// websocket: 400 Invalid Upgrade header раньше проверки пути.
 func TestRepeatedUpgradeHeaderIsNotWebSocket(t *testing.T) {
 	h := newFullHarness(t)
 	req := "GET /bitrix/subws/x HTTP/1.1\r\nHost: portal.example\r\nUpgrade: websocket\r\nUpgrade: websocket\r\n" +
@@ -132,9 +109,6 @@ func TestRepeatedUpgradeHeaderIsNotWebSocket(t *testing.T) {
 	assert.Equalf(t, "Invalid Upgrade header", got.body, "склеенное «websocket, websocket» — не websocket")
 }
 
-// Токен «upgrade» в Connection может стоять не первым и с пробелом после
-// запятой — так его пишут прокси и браузеры («keep-alive, Upgrade»), и Node
-// считает такой запрос апгрейдом.
 func TestUpgradeTokenIsFoundAnywhereInConnection(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -148,9 +122,6 @@ func TestUpgradeTokenIsFoundAnywhereInConnection(t *testing.T) {
 		"апгрейд с «keep-alive, Upgrade» на путь WebSocket обязан проходить")
 }
 
-// Слушатель без маршрута sub не принимает апгрейдов: у оригинала на таком
-// сервере нет обработчика события upgrade, и Node обслуживает запрос как
-// обычный, по префиксу маршрута (server.js:56-91).
 func TestUpgradeOnListenerWithoutSubIsServedAsPlainRequest(t *testing.T) {
 	h := newHarness(t, []string{config.RoutePub, config.RouteRest})
 
@@ -169,9 +140,6 @@ func TestUpgradeOnListenerWithoutSubIsServedAsPlainRequest(t *testing.T) {
 	)
 }
 
-// Отказ рукопожатия виден эксплуатанту: счётчик отказов WebSocket на стадии
-// upgrade и запись в журнале с причиной; повторы записи прореживаются
-// (logrepeat).
 func TestRefusedUpgradeIsLoggedAndCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))

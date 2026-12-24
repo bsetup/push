@@ -33,8 +33,6 @@ func TestPackageInstallsBinaryUnitAndConfig(t *testing.T) {
 		"/etc/default/bsetup-pushd — файл администратора: пакет его не несёт (ADR-0073)")
 }
 
-// Всё, на что ссылается юнит, обязано приезжать тем же пакетом: разъехавшийся
-// путь виден не при установке, а при первом запуске.
 func TestPackageShipsEverythingTheUnitReferences(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 	u := readUnit(t)
@@ -47,9 +45,6 @@ func TestPackageShipsEverythingTheUnitReferences(t *testing.T) {
 			referenced[fields[len(fields)-1]] = key
 		}
 	}
-	// EnvironmentFile с «-» необязателен, и пакет его не несёт: это файл
-	// администратора (TestUnitReadsEnvironmentFileWithoutRequiringIt).
-
 	for path, key := range referenced {
 		assert.FileExistsf(t, inTree(t, dest, path),
 			"юнит ссылается на %s в %s, но пакет этого файла не содержит", path, key)
@@ -75,10 +70,6 @@ func TestPackageShipsEveryPresetAsExample(t *testing.T) {
 		"%s с общеизвестным ключом подписи и pprof — конфигурация разработки, не пресет поставки", devPreset)
 }
 
-// Образцы фрагмента conf.d и файла порталов tenants.d едут в examples/ своими
-// каталогами — дословными копиями configs/, а не conffile'ами: их копируют в
-// /etc/bsetup-pushd, и апгрейд копию не трогает. Фрагмент bitrix-env — то, чем
-// пакет встаёт под nginx bitrix-env (FR-46).
 func TestPackageShipsSamplesOfFragmentsAndTenantFiles(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 
@@ -125,8 +116,6 @@ func TestPackageContainsNothingBesidesTheDeclaredLayout(t *testing.T) {
 		"состав пакета разошёлся с объявленным в site/content/docs/deployment/debian.md")
 }
 
-// Под /etc едет только то, что администратор вправе править, и всё такое —
-// conffile: иначе апгрейд пакета молча затрёт правку.
 func TestConffilesCoverEveryFileUnderEtc(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 
@@ -144,8 +133,6 @@ func TestConffilesCoverEveryFileUnderEtc(t *testing.T) {
 		"список conffiles обязан совпадать с содержимым /etc в пакете")
 }
 
-// md5sums нужен dpkg --verify. Conffiles в него не попадают: их правит
-// администратор, и проверка обязана молчать на изменённом конфиге.
 func TestMd5sumsCoverEveryShippedFileExceptConffiles(t *testing.T) {
 	dest := stage(t, "bookworm", "amd64")
 

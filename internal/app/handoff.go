@@ -16,34 +16,17 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// Передача окружения от подкоманды reload работающему serve (FR-57,
-// ADR-0070). Окружение работающего процесса снаружи не меняется, а systemd
-// запускает ExecReload со свежим: заново прочитанным EnvironmentFile, после
-// daemon-reload — и с Environment= дроп-инов. Подкоманда оставляет снимок своих
-// переменных BSPUSH_ файлом в RuntimeDirectory юнита и шлёт SIGHUP; процесс
-// забирает файл, читает, удаляет его и перечитывает конфигурацию с этим
-// снимком.
-
-// handoffFile — имя файла передачи в каталоге RUNTIME_DIRECTORY; takenSuffix —
-// суффикс файла, забранного процессом на чтение; tempPattern — шаблон
-// временного файла, которым подкоманда reload пишет снимок.
 const (
 	handoffFile = "reload.json"
 	takenSuffix = ".taken"
 	tempPattern = "." + handoffFile + "-*"
 )
 
-// maxHandoffBytes — предел файла передачи (ADR-0070, п. 4). Снимок — только
-// переменные BSPUSH_ процесса; файл в мегабайт снимком быть не может, и читать
-// его в память целиком незачем.
 const maxHandoffBytes = 1 << 20
 
-// environment — снимок переменных BSPUSH_: по нему процесс перечитывает
-// конфигурацию. Значения — секрет наравне с файлом конфигурации: в них ключи
-// арендаторов (NFR-22).
+// environment содержит секреты арендаторов (NFR-22).
 type environment map[string]string
 
-// snapshotEnv — снимок переменных BSPUSH_ из перечня окружения environ.
 func snapshotEnv(environ []string) environment {
 	env := environment{}
 	for _, kv := range environ {
@@ -59,8 +42,6 @@ func (e environment) lookup(name string) (string, bool) {
 	return value, ok
 }
 
-// list — перечень снимка в форме os.Environ, по имени: по нему загрузка
-// предупреждает о переменных, не подошедших ни к одному ключу.
 func (e environment) list() []string {
 	out := make([]string, 0, len(e))
 	for name, value := range e {
@@ -70,14 +51,7 @@ func (e environment) list() []string {
 	return out
 }
 
-// HandOff оставляет снимок переменных BSPUSH_ перечня environ работающему serve
-// в dir/reload.json и зовёт signal — сигнал этому процессу. Файл пишется
-// атомарно, временным файлом в том же каталоге и переименованием, чтобы
-// процесс не прочёл его наполовину, и с правами 0600: в снимке ключи
-// арендаторов. Не дошедший сигнал файла не оставляет: его подхватил бы
-// следующий SIGHUP, посланный не подкомандой reload. Если не вышло удалить и
-// файл, ошибка удаления идёт рядом с ошибкой сигнала: reload называет обе, и
-// эксплуатант знает, что файл надо удалить самому.
+// Атомарная замена защищает читателя от частично записанного снимка.
 func HandOff(dir string, environ []string, signal func() error) error {
 	body, err := json.Marshal(snapshotEnv(environ))
 	if err != nil {
@@ -96,7 +70,6 @@ func HandOff(dir string, environ []string, signal func() error) error {
 	return nil
 }
 
-// writeAtomically пишет body в path через временный файл каталога dir.
 func writeAtomically(dir, path string, body []byte) (err error) {
 	tmp, err := os.CreateTemp(dir, tempPattern)
 	if err != nil {
@@ -120,16 +93,8 @@ func writeAtomically(dir, path string, body []byte) (err error) {
 	return os.Rename(tmp.Name(), path)
 }
 
-// takeHandoff забирает, читает и удаляет файл передачи каталога dir. При
-// found = false файла нет, и перечитывание идёт с действующим снимком.
-//
-// Файл сначала забирается переименованием в reload.json.taken: подкоманда
-// reload, запущенная следом, кладёт свой снимок под именем reload.json, и
-// удаление после чтения иначе могло бы снести уже его, а новое окружение
-// пропало бы молча. Забранный файл удаляется и тогда, когда он не разобран:
-// второй SIGHUP иначе споткнулся бы о тот же файл. Не удалённый файл —
-// отказ: следующий SIGHUP, посланный не подкомандой reload, взял бы
-// окружение, которое ему никто не передавал.
+// Переименование перед чтением не даёт удалить новый снимок,
+// который параллельный reload положит под прежним именем.
 func takeHandoff(dir string) (env environment, found bool, err error) {
 	path := filepath.Join(dir, handoffFile)
 	taken := path + takenSuffix
@@ -153,10 +118,8 @@ func takeHandoff(dir string) (env environment, found bool, err error) {
 	return env, true, nil
 }
 
-// readHandoff читает файл передачи не больше maxHandoffBytes — только обычный
-// файл и не по символической ссылке. Открытие не ждёт: FIFO на месте файла
-// иначе держал бы без срока единственную горутину перечитывания, а ссылка
-// увела бы чтение из каталога передачи.
+// Неблокирующее открытие исключает зависание на FIFO; O_NOFOLLOW
+// не позволяет ссылке увести чтение из каталога передачи.
 func readHandoff(path string) ([]byte, error) {
 	//nolint:gosec // G304: каталог — RUNTIME_DIRECTORY юнита, имя файла — своё
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
@@ -181,14 +144,9 @@ func readHandoff(path string) ([]byte, error) {
 	return body, nil
 }
 
-// errNotSnapshot — снимок не разобран. Текст постоянный: отказ encoding/json
-// цитирует знак значения, а в значениях ключи (NFR-22, ср.
-// internal/config/parse_errors.go); место отказа называется смещением в байтах.
+// Постоянный текст ошибки не раскрывает значения снимка (NFR-22).
 var errNotSnapshot = errors.New("ожидается объект JSON со строковыми значениями")
 
-// parseHandoff разбирает снимок: объект JSON со строковыми значениями и только
-// переменными BSPUSH_. Значения в текст отказа не попадают — в них ключи
-// (NFR-22).
 func parseHandoff(body []byte) (environment, error) {
 	var env environment
 	if err := json.Unmarshal(body, &env); err != nil {
@@ -214,12 +172,7 @@ func parseHandoff(body []byte) (environment, error) {
 	return env, nil
 }
 
-// removeStaleHandoff удаляет то, что осталось в каталоге передачи от прошлого
-// запуска: reload.json — окружение, переданное прошлому процессу, этому никто
-// не передавал; reload.json.taken — забранный, но не удалённый упавшим
-// процессом; временные файлы подкоманды reload, упавшей посреди записи. Под
-// systemd каталог RuntimeDirectory и так создаётся заново на каждый запуск;
-// остаток возможен при запуске вне юнита с тем же каталогом.
+// Вне systemd каталог может содержать снимок прошлого процесса.
 func removeStaleHandoff(dir string, log *slog.Logger) {
 	if dir == "" {
 		return

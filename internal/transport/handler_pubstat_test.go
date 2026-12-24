@@ -12,8 +12,6 @@ import (
 	"bsetup-push/internal/push"
 )
 
-// online подписывает соединение на канал: метку присутствия ставит сама
-// подписка (FR-39), и другого способа завести её у транспорта нет.
 func (h *harness) online(t *testing.T, refs ...channel.Ref) {
 	t.Helper()
 	sub, err := h.core.Subscribe(t.Context(), push.SubscribeRequest{Tenant: h.tenantOf(t, "", ""), Refs: refs})
@@ -21,9 +19,6 @@ func (h *harness) online(t *testing.T, refs ...channel.Ref) {
 	t.Cleanup(func() { h.core.Unsubscribe(sub.Conn) })
 }
 
-// GET /pub/ отдаёт присутствие каналов: только приватные и только онлайн,
-// Content-Type text/plain (FR-52, site/content/docs/compatibility/routes.md §1.4). Подпись канала
-// не нужна: маршрут доверенный (§3.5).
 func TestChannelStatsAnswersOnlinePrivateChannels(t *testing.T) {
 	h := newFullHarness(t)
 	h.online(t, privateRef(t, chanPrivate))
@@ -37,8 +32,6 @@ func TestChannelStatsAnswersOnlinePrivateChannels(t *testing.T) {
 		"офлайн-канал обязан исчезать из массива, а не приходить с признаком «не в сети»")
 }
 
-// Подпись приватного канала на доверенном /pub/ не проверяется, даже
-// присланная и неверная (site/content/docs/compatibility/requests.md §3.5).
 func TestChannelStatsIgnoresPrivateSignature(t *testing.T) {
 	h := newFullHarness(t)
 	h.online(t, privateRef(t, chanPrivate))
@@ -49,9 +42,7 @@ func TestChannelStatsIgnoresPrivateSignature(t *testing.T) {
 		"неверная подпись на доверенном маршруте не проверяется и ответ не меняет")
 }
 
-// Пара private:public даёт один ChannelId с isPrivate = true (statsChannels,
-// routing.js:149-155). Проверка идёт по кадру: текстовый ответ публичную часть
-// отфильтровал бы, и лишний вопрос про неё остался бы незамеченным.
+// Текстовый ответ скрыл бы лишний публичный канал; проверяется кадр.
 func TestChannelStatsAsksAboutPrivatePartOnly(t *testing.T) {
 	h := newFullHarness(t)
 	h.online(t, channel.Ref{Private: mustID(t, chanPrivate), Public: mustID(t, chanPublic), HasPublic: true})
@@ -68,8 +59,6 @@ func TestChannelStatsAsksAboutPrivatePartOnly(t *testing.T) {
 		"в текстовом ответе обязана быть одна запись — приватная часть канала")
 }
 
-// Пустой CHANNEL_ID на GET /pub/ даёт 4017, а не 4010 подписки
-// (statsChannels, application.js:542-551).
 func TestChannelStatsEmptyChannelIDAnswers4017(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -80,8 +69,6 @@ func TestChannelStatsEmptyChannelIDAnswers4017(t *testing.T) {
 		"пустой список каналов на GET /pub/ — это 4017, а не 4010")
 }
 
-// Неразобранный CHANNEL_ID тоже даёт 4017 и оставляет запись в журнале
-// (NFR-13, statsChannels).
 func TestChannelStatsUnparsableChannelIDAnswers4017AndLogs(t *testing.T) {
 	h := newFullHarness(t)
 
@@ -93,8 +80,6 @@ func TestChannelStatsUnparsableChannelIDAnswers4017AndLogs(t *testing.T) {
 	assert.Truef(t, found, "беда разбора обязана оставлять запись в журнале")
 }
 
-// Список длиннее limits.max_channels_per_request даёт 4018 и на GET /pub/
-// (FR-34, ADR-0032).
 func TestChannelStatsOverChannelLimitAnswers4018(t *testing.T) {
 	h := newFullHarness(t, func(o *tuning) { o.Limits.MaxChannelsPerRequest = 2 })
 
@@ -105,9 +90,6 @@ func TestChannelStatsOverChannelLimitAnswers4018(t *testing.T) {
 		"лимит каналов считается по списку CHANNEL_ID целиком")
 }
 
-// В binaryMode GET /pub/ отвечает кадром ResponseBatch, и офлайн-каналы в нём
-// остаются: отфильтровывает их только текстовый ответ (httprequest.js:35-50,
-// site/content/docs/compatibility/formats.md §7.2).
 func TestChannelStatsInBinaryModeAnswersFrameWithOfflineToo(t *testing.T) {
 	h := newFullHarness(t)
 	h.online(t, privateRef(t, chanPrivate))

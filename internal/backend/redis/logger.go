@@ -12,33 +12,23 @@ import (
 	"bsetup-push/internal/logrepeat"
 )
 
-// Журнал go-redis — в журнал процесса. Библиотека пишет свои
-// сообщения (неудавшееся подключение, сброшенное соединение) в stderr
-// собственным логгером мимо slog: в JSON-журнале такая строка не несёт ни
-// уровня, ни структуры. Логгер библиотеки глобальный, поэтому и замена одна
-// на процесс — при сборке первого клиента.
+// Логгер go-redis глобален; без подмены библиотека пишет в stderr
+// мимо структурированного журнала процесса.
 
-// adoptLog ставит логгер библиотеки один раз.
 var adoptLog sync.Once
 
-// libraryRepeats — прореживатель сообщений go-redis: один на процесс, как и
-// сам логгер библиотеки. Хранится атомарным указателем: тест подменяет его на
-// свежий, а горутины клиентов соседних тестов читают одновременно.
+// libraryRepeats подменяется тестом при одновременном чтении
+// горутинами клиентов.
 var libraryRepeats atomic.Pointer[logrepeat.Repeats]
 
 func init() { libraryRepeats.Store(logrepeat.New(logrepeat.DefaultWindow, nil)) }
 
-// useProcessLog направляет сообщения go-redis в slog.Default() — в тот логгер,
-// который DI-корень делает логгером процесса (slog.SetDefault в app.Run).
 func useProcessLog() {
 	adoptLog.Do(func() { goredis.SetLogger(libraryLog{}) })
 }
 
-// libraryLog — логгер go-redis поверх slog. Уровень — warn: библиотека
-// сообщает о деградации, а отказ операции порта и без того возвращается
-// ошибкой и пишется вызывающим. При недоступном Redis библиотека повторяет
-// одно и то же на каждую попытку подключения — записи прореживаются по строке
-// формата (logrepeat).
+// libraryLog пишет warn: отказ операции отдельно регистрирует
+// вызывающий код.
 type libraryLog struct{}
 
 func (libraryLog) Printf(ctx context.Context, format string, v ...any) {

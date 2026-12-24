@@ -10,33 +10,21 @@ import (
 	"bsetup-push/internal/transport"
 )
 
-// pathPprof — префикс профилировщика. Он же зашит в самих обработчиках
-// net/http/pprof: индекс собирает ссылки от этого пути, и перенести его на
-// другой префикс без своей навигации нельзя.
+// Индекс net/http/pprof строит ссылки с этим фиксированным префиксом.
 const pathPprof = "/debug/pprof/"
 
-// registerPprof подключает профилировщик, если он включён конфигурацией. Две
-// границы вместо одной (ADR-0015): выключен по умолчанию — от «забыли выключить
-// в проде», список сетей — от «включили на время инцидента и не ограничили».
-// Дампы кучи и стеков несут содержимое буферов процесса, поэтому второй границы
-// не миновать даже во внутренней сети.
+// Дампы содержат буферы процесса; список сетей обязателен (ADR-0015).
 func (o *observability) registerPprof(mux *http.ServeMux, cfg config.Observability) error {
 	if !cfg.PprofEnabled {
-		// Выключенный профилировщик не регистрируется, и его путь отвечает 404:
-		// отказ подтверждал бы наличие поверхности, которой у процесса нет.
 		return nil
 	}
 
-	// Тот же примитив, что и у security.trusted_proxies: сопоставление сетями,
-	// а не подстрокой, и IPv4-в-IPv6 нормализован (ADR-0015, NFR-20).
 	allow, err := transport.NewAllowlist(cfg.PprofAllow)
 	if err != nil {
 		return err
 	}
 
-	// Обработчики регистрируются поимённо, а не через pprof.Index на всём
-	// префиксе: Index отдаёт по префиксу только те профили, что зарегистрированы
-	// в runtime/pprof, а cmdline, profile, symbol и trace у него отдельные.
+	// pprof.Index не обслуживает cmdline, profile, symbol и trace.
 	profiles := http.NewServeMux()
 	profiles.HandleFunc(pathPprof, pprof.Index)
 	profiles.HandleFunc(pathPprof+"cmdline", pprof.Cmdline)
@@ -48,18 +36,10 @@ func (o *observability) registerPprof(mux *http.ServeMux, cfg config.Observabili
 	return nil
 }
 
-// allowOnly пропускает к профилировщику только адреса из списка. Отказ —
-// 403: посторонний узнаёт лишь то, что поверхность существует, а эксплуатант,
-// пришедший не с той машины, видит разницу между «pprof выключен» (404) и «ваш
-// адрес не в списке» (403) — иначе он чинил бы не ту половину конфигурации.
 func (o *observability) allowOnly(allow transport.Allowlist, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !allow.AllowsPeer(r) {
-			// Молчаливого отказа быть не должно (NFR-13): попытка добраться до
-			// дампов процесса с постороннего адреса — событие для журнала.
-			// Служебный адрес в образе слушает 0.0.0.0, и запись на каждый
-			// запрос выбирала бы предел journald, поэтому запись идёт через
-			// logrepeat, а счётчик видит каждый отказ.
+			// Повторные отказы прореживаются в журнале, но каждый попадает в счётчик.
 			o.metrics.ClientInputRejected(stats.InputPprofForbidden)
 			o.repeats.Log(r.Context(), o.log, slog.LevelWarn, "pprof", "доступ к pprof запрещён",
 				slog.String("peer", r.RemoteAddr), slog.String("path", r.URL.Path))

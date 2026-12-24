@@ -16,15 +16,10 @@ import (
 	"bsetup-push/internal/config"
 )
 
-// При tenants.source = "sql" арендаторы приходят из таблицы. Тест проверяет
-// это запросом: арендатор из таблицы обслуживается, неизвестный получает 4036,
-// то есть реестр арендаторов собран из БД.
 func TestRunResolvesTenantsFromDatabase(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "tenants.db")
 	db := openTenantsFile(t, dsn)
-	// Арендаторов двое: единственный резолвился бы на любой запрос, и по
-	// успеху нельзя было бы сказать, читалась таблица или нет
-	// (site/content/docs/compatibility/requests.md §4.4).
+	// Единственный арендатор обслуживает любой запрос независимо от clientId.
 	insertTenantRow(t, db, "portal-a", "client-a")
 	insertTenantRow(t, db, "portal-b", "client-b")
 
@@ -43,9 +38,6 @@ func TestRunResolvesTenantsFromDatabase(t *testing.T) {
 	require.NoErrorf(t, waitDone(t, done), "остановка процесса обязана завершаться без ошибки")
 }
 
-// Запись арендатора, добавленная на работающем процессе, подхватывается циклом
-// по tenants.reload_interval: без него новый портал получал бы 4036 на каждый
-// запрос до перезапуска процесса.
 func TestRunReloadsTenantsFromDatabase(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "tenants.db")
 	db := openTenantsFile(t, dsn)
@@ -70,9 +62,6 @@ func TestRunReloadsTenantsFromDatabase(t *testing.T) {
 	require.NoErrorf(t, waitDone(t, done), "остановка процесса обязана завершаться без ошибки")
 }
 
-// tenants.source = "sql" означает «вместо [[tenant]]», а не «вдобавок»
-// (site/content/docs/configuration/params.md). Разница видна только на конфиге, где есть и то и
-// другое: арендатор из файла обязан остаться неизвестным.
 func TestRunIgnoresConfigTenantsWhenSourceIsSQL(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "tenants.db")
 	db := openTenantsFile(t, dsn)
@@ -96,9 +85,6 @@ func TestRunIgnoresConfigTenantsWhenSourceIsSQL(t *testing.T) {
 	require.NoErrorf(t, waitDone(t, done), "остановка процесса обязана завершаться без ошибки")
 }
 
-// tenants.source = "both" складывает оба источника: конфликт между ними —
-// отказ при старте, а не молчаливое предпочтение одного из них. Тест проверяет
-// союз источников: конфиг и таблица по отдельности корректны.
 func TestRunFailsOnTenantConflictBetweenConfigAndDatabase(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "tenants.db")
 	insertTenantRow(t, openTenantsFile(t, dsn), "portal-a", "client-a")
@@ -112,13 +98,9 @@ func TestRunFailsOnTenantConflictBetweenConfigAndDatabase(t *testing.T) {
 	assert.Containsf(t, err.Error(), "portal-a", "ошибка обязана называть спорного арендатора: %v", err)
 }
 
-// Недоступная база арендаторов — отказ при старте: процесс, обслуживающий
-// запросы без половины арендаторов, отвечал бы им 4036 без объяснений.
-// Источник — "both" с арендатором в файле: проглоченный отказ базы оставил бы
-// объединение непустым, и старт прошёл бы, а не отказал по пустому набору.
+// Файловый арендатор исключает отказ из-за пустого набора.
 func TestRunFailsOnUnreachableTenantDatabase(t *testing.T) {
-	// Обычный файл на месте каталога делает путь непроходимым: драйвер sqlite
-	// каталог базы создаёт сам, и отсутствующего каталога для отказа мало.
+	// SQLite создаёт недостающие каталоги, поэтому путь блокирует файл.
 	blocked := filepath.Join(t.TempDir(), "file")
 	require.NoErrorf(t, os.WriteFile(blocked, []byte("не каталог"), 0o600), "файл на месте каталога записывается")
 	cfg := tenantsRunConfig(t, config.TenantSourceBoth, filepath.Join(blocked, "tenants.db"), "30s")
@@ -132,9 +114,6 @@ func TestRunFailsOnUnreachableTenantDatabase(t *testing.T) {
 		"отказ — недоступная база, а не пустой набор арендаторов: %v", err)
 }
 
-// tenantsRunConfig — конфиг с арендаторами из БД и маршрутом публикации:
-// публикация отвечает сразу и не держит соединение, поэтому по её коду видно
-// решение о арендаторе, не дожидаясь таймаута опроса.
 func tenantsRunConfig(t *testing.T, source, dsn, reload string) config.Config {
 	t.Helper()
 
@@ -160,8 +139,6 @@ format = "json"
 	return cfg
 }
 
-// publishAs публикует от имени арендатора и отдаёт код ответа: 200 — арендатор
-// известен, 400 — 4036.
 func publishAs(t *testing.T, address, clientID string) int {
 	t.Helper()
 
@@ -191,8 +168,6 @@ func openTenantsFile(t *testing.T, dsn string) *sql.DB {
 	return db
 }
 
-// insertTenantRow — строка таблицы с явным publish_auth = network: при двух и
-// более арендаторах союза способ объявлен у каждого (FR-62).
 func insertTenantRow(t *testing.T, db *sql.DB, id, clientID string) {
 	t.Helper()
 

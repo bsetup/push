@@ -17,8 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// tlsPair выписывает самоподписанный сертификат и кладёт его парой файлов —
-// так, как их положил бы эксплуатант.
 func tlsPair(t *testing.T) (certFile, keyFile string) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -47,13 +45,6 @@ func listenerWithTLS(cert, key string) string {
 		"[listener.tls]\ncert_file=\"" + cert + "\"\nkey_file=\"" + key + "\"\n"
 }
 
-// Пара файлов TLS проверяется уже разбором: нечитаемый сертификат иначе
-// обнаружился бы только при старте serve, с наполовину поднятыми слушателями.
-// Проверка загружает пару целиком, а не только открывает файлы:
-// сертификат от другого ключа тоже не работает. Хук certbot видит отказ по
-// коду выхода reload, а текст отказа reload пишет в stderr. Текст называет
-// слушателя и файлы: при отсутствующем файле этот файл, при сертификате не от
-// ключа оба файла пары.
 func TestListenerTLSPairIsLoadedByValidator(t *testing.T) {
 	cert, key := tlsPair(t)
 	otherCert, _ := tlsPair(t)
@@ -64,7 +55,7 @@ func TestListenerTLSPairIsLoadedByValidator(t *testing.T) {
 	noCert, noKey := filepath.Join(t.TempDir(), "нет.pem"), filepath.Join(t.TempDir(), "нет.key")
 	cases := map[string]struct {
 		cert, key string
-		named     []string // файлы, которые отказ обязан назвать
+		named     []string
 	}{
 		"нет файла сертификата":       {noCert, key, []string{noCert}},
 		"нет файла ключа":             {cert, noKey, []string{noKey}},
@@ -83,12 +74,6 @@ func TestListenerTLSPairIsLoadedByValidator(t *testing.T) {
 	}
 }
 
-// Перечитывание работающим процессом пару слушателя не загружает: её
-// перечитывает сам слушатель, своим итогом, и битая пара не отвергает
-// арендаторов (FR-63, ADR-0077). Подкоманды config и reload и старт serve
-// загружают её: отказ виден хуку certbot по коду reload. Половина пары
-// отвергается и перечитыванием: это правка файла конфигурации, а не
-// содержимое пары.
 func TestReloadEnvLeavesPairToListener(t *testing.T) {
 	cert, key := tlsPair(t)
 	file := filepath.Join(t.TempDir(), "config.toml")

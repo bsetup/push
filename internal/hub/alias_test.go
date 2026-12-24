@@ -11,13 +11,6 @@ import (
 	"bsetup-push/internal/channel"
 )
 
-// Публичный идентификатор транслируется в приватный по карте псевдонимов
-// реестра (site/content/docs/architecture/delivery.md §7.2). Здесь — её граничные случаи.
-
-// Рассылка арендатора B по публичному идентификатору арендатора A до
-// соединения A не доходит (FR-43). Доставку отсекает и ключ списка
-// соединений канала: арендатор входит и в него. Изоляцию самой карты
-// псевдонимов проверяет TestSamePublicIDOfTwoTenantsLeadsToOwnChannels.
 func TestPublicAliasIsTenantScoped(t *testing.T) {
 	h := New(Options{})
 	c := h.Add(tenantA, []channel.Ref{pairRef(t, privA, pubA)}, noLimit)
@@ -28,10 +21,6 @@ func TestPublicAliasIsTenantScoped(t *testing.T) {
 	assertNothing(t, c)
 }
 
-// Один публичный идентификатор у двух арендаторов ведёт каждому в его
-// приватный канал: арендатор входит в ключ карты псевдонимов. Ключ списка
-// соединений этот случай не прикрывает: без арендатора в ключе карты запись B
-// затирает запись A. Только этот тест убивает мутанта H04-alias-no-tenant.
 func TestSamePublicIDOfTwoTenantsLeadsToOwnChannels(t *testing.T) {
 	h := New(Options{})
 	a := h.Add(tenantA, []channel.Ref{pairRef(t, privA, pubA)}, noLimit)
@@ -48,11 +37,6 @@ func TestSamePublicIDOfTwoTenantsLeadsToOwnChannels(t *testing.T) {
 	assertNothing(t, a)
 }
 
-// Объявления псевдонима считаются по арендатору: одна пара приватного и
-// публичного идентификаторов у двух арендаторов — два счётчика. Снятие обоих
-// соединений уносит псевдонимы обоих, и новое соединение арендатора A на том
-// же приватном канале без публичного публикаций на публичный не получает.
-// Только этот тест убивает мутанта H14-alias-counter-no-tenant.
 func TestAliasDeclarationsAreCountedPerTenant(t *testing.T) {
 	h := New(Options{})
 	ref := pairRef(t, privA, pubA)
@@ -68,9 +52,6 @@ func TestAliasDeclarationsAreCountedPerTenant(t *testing.T) {
 	assertNothing(t, plain)
 }
 
-// Получатель, псевдонима которого в реестре нет, рассылку не обрывает:
-// остальные получатели того же сообщения его получают. Только этот тест
-// убивает мутанта H01-broadcast-break.
 func TestUnresolvedReceiverDoesNotStopBroadcast(t *testing.T) {
 	h := New(Options{})
 	c := h.Add(tenantA, []channel.Ref{privateRef(t, privA)}, noLimit)
@@ -81,13 +62,7 @@ func TestUnresolvedReceiverDoesNotStopBroadcast(t *testing.T) {
 	assert.Equalf(t, "дальше по списку", next(t, c).GetBody(), "получатель после неразрешённого обязан получить сообщение")
 }
 
-// Старое соединение пары (U, P) уходит, новое той же пары приходит
-// одновременно: две вкладки одного пользователя, переподключение
-// long-polling. Окно ставит точка остановки detachPause: снятие старого
-// останавливается между шагом списка канала (канал уже пуст) и шагом карты
-// псевдонимов, и в этот момент целиком проходит регистрация нового. Снятие,
-// продолжив, не удаляет псевдоним, который регистрация только что записала:
-// публикации на публичный U доходят до нового соединения.
+// detachPause останавливает снятие между списком канала и картой псевдонимов.
 func TestAliasSurvivesNewPairRegisteredWhileOldLeaves(t *testing.T) {
 	h := New(Options{})
 	ref := pairRef(t, privA, pubA)
@@ -106,10 +81,7 @@ func TestAliasSurvivesNewPairRegisteredWhileOldLeaves(t *testing.T) {
 	assertAliasDelivers(t, h, fresh)
 }
 
-// Зеркальное окно: регистрация нового соединения останавливается между двумя
-// своими шагами (attachPause), и в этот момент целиком проходит снятие
-// старого. Псевдоним переживает и такой порядок: его объявил не только
-// уходящий.
+// attachPause останавливает регистрацию, пока старое соединение снимается.
 func TestAliasSurvivesOldPairLeavingWhileNewRegisters(t *testing.T) {
 	h := New(Options{})
 	ref := pairRef(t, privA, pubA)
@@ -127,10 +99,6 @@ func TestAliasSurvivesOldPairLeavingWhileNewRegisters(t *testing.T) {
 	assertAliasDelivers(t, h, fresh)
 }
 
-// Вытесненное соединение снимается с учёта дважды: реестром при вытеснении и
-// транспортом, когда тот закрывает сокет (Unsubscribe). Второе снятие не
-// должно уносить псевдоним, который держит вытеснившее соединение: объявление
-// снимается вместе с членством в канале, а не на каждый вызов снятия.
 func TestAliasSurvivesRepeatedRemovalOfEvictedConnection(t *testing.T) {
 	h := New(Options{})
 	ref := pairRef(t, privA, pubA)
@@ -143,8 +111,6 @@ func TestAliasSurvivesRepeatedRemovalOfEvictedConnection(t *testing.T) {
 
 	assertAliasDelivers(t, h, fresh)
 
-	// Обратная сторона: объявления вытесненного сняты при вытеснении, поэтому
-	// с уходом вытеснившего псевдоним не переживает объявивших его.
 	plain := h.Add(tenantA, []channel.Ref{privateRef(t, privA)}, 1)
 	h.Remove(fresh)
 	assert.Zerof(t, h.Broadcast(tenantA, []channel.Ref{publicRef(t, pubA)}, message("по забытому псевдониму")),
@@ -152,13 +118,6 @@ func TestAliasSurvivesRepeatedRemovalOfEvictedConnection(t *testing.T) {
 	assertNothing(t, plain)
 }
 
-// Соединение, уже видимое в списке канала, учтено в счётчике псевдонима:
-// объявление идёт раньше членства (attach, ADR-0038). Третье соединение
-// регистрируется, пока регистрация нового стоит между двумя своими шагами
-// (attachPause), и публикация в этот момент находит его по псевдониму. При
-// обратном порядке шагов новое соединение было бы в списке, но не объявлено,
-// третье вытеснило бы его лимитом в одну связь и сняло бы с псевдонима чужое
-// объявление.
 func TestAliasIsDeclaredBeforeConnectionJoinsChannel(t *testing.T) {
 	h := New(Options{})
 	ref := pairRef(t, privA, pubA)
@@ -179,8 +138,6 @@ func TestAliasIsDeclaredBeforeConnectionJoinsChannel(t *testing.T) {
 		during,
 		"публикация в окне регистрации обязана найти по псевдониму соединение, уже стоящее в списке канала",
 	)
-	// Рассылка синхронна: сообщение уже лежит в буфере третьего соединения или
-	// его нет, и ожидать его через next не нужно.
 	require.Equalf(t, 1, third.Queued(), "сообщение обязано лежать в буфере соединения, зарегистрированного в окне")
 	assert.Equalf(
 		t,
@@ -197,10 +154,6 @@ func TestAliasIsDeclaredBeforeConnectionJoinsChannel(t *testing.T) {
 	assertAliasDelivers(t, h, fresh)
 }
 
-// Псевдоним, объявленный для двух приватных каналов, ведёт в канал,
-// объявленный позже, как pubChannels.set оригинала (adapter.js:55-58). Уход
-// прежнего владельца запись карты не уносит: она принадлежит уже другому
-// каналу.
 func TestAliasReassignedToAnotherChannelSurvivesPreviousOwner(t *testing.T) {
 	h := New(Options{})
 	first := h.Add(tenantA, []channel.Ref{pairRef(t, privA, pubA)}, noLimit)
@@ -214,12 +167,6 @@ func TestAliasReassignedToAnotherChannelSurvivesPreviousOwner(t *testing.T) {
 		"псевдоним ведёт в приватный канал, объявленный последним")
 }
 
-// Соединение на приватном канале одно, сколько бы элементов списка его ни
-// называли: два элемента с одним приватным каналом и разными публичными — это
-// одна связь канала и два псевдонима, как во множестве соединений оригинала
-// (adapter.js:31-58). Ядро убирает только совпадающие элементы (ADR-0037), а
-// такие элементы не совпадают, поэтому реестр не вытесняет соединение им же
-// самим и не доставляет ему копию на каждый элемент.
 func TestConnectionIsOnPrivateChannelOnce(t *testing.T) {
 	h := New(Options{})
 	c := h.Add(tenantA, []channel.Ref{pairRef(t, privA, pubA), pairRef(t, privA, pubB)}, 1)
@@ -238,10 +185,6 @@ func TestConnectionIsOnPrivateChannelOnce(t *testing.T) {
 	assert.Zerof(t, h.Channels(), "снятие обязано опустошить реестр")
 }
 
-// Тот же сценарий, что у теста с точками остановки, нагрузкой: старое и новое
-// соединение пары в своих горутинах, порядок шагов не управляется. Тест
-// ищет окна, которых точки остановки не покрывают. Соединения одного реестра
-// сменяют друг друга по цепочке, как переподключения одной вкладки.
 func TestAliasSurvivesConcurrentReconnectOfPair(t *testing.T) {
 	ref := pairRef(t, privA, pubA)
 	const iterations = 20_000
@@ -276,8 +219,6 @@ func TestAliasSurvivesConcurrentReconnectOfPair(t *testing.T) {
 	assert.Zerof(t, h.Channels(), "после снятия последнего соединения реестр обязан быть пуст")
 }
 
-// assertAliasDelivers проверяет, что публикация на публичный pubA доходит до
-// соединения c, и только до него.
 func assertAliasDelivers(t *testing.T, h *Hub, c *Conn) {
 	t.Helper()
 	require.NotNilf(t, c, "новое соединение обязано быть зарегистрировано")

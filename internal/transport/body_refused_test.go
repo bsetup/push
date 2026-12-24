@@ -13,17 +13,10 @@ import (
 	"bsetup-push/internal/logrepeat"
 )
 
-// Отказы по телу запроса, 413 и 408, проходят через bodyRefused: метрика
-// считает каждый, журнал получает одну запись warn на окно.
-
-// stalledBody — тело, чтение которого кончается сроком, как у клиента, не
-// дославшего тело за read_body_timeout.
 type stalledBody struct{}
 
 func (stalledBody) Read([]byte) (int, error) { return 0, os.ErrDeadlineExceeded }
 
-// Отказы 413 по объявленной длине и при чтении тела без неё дают одну запись
-// на окно, метрика считает каждый.
 func TestOversizedBodyRefusalsAreThinnedButEachIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy), func(o *tuning) { o.Limits.MaxPayload = 64 })
@@ -54,7 +47,6 @@ func TestOversizedBodyRefusalsAreThinnedButEachIsCounted(t *testing.T) {
 	})
 }
 
-// Отказы 408 дают одну запись на окно, метрика считает каждый.
 func TestStalledBodyRefusalsAreThinnedButEachIsCounted(t *testing.T) {
 	spy := &metricsSpy{}
 	h := newFullHarness(t, withMetrics(spy))

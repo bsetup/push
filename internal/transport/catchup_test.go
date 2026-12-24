@@ -15,14 +15,6 @@ import (
 	"bsetup-push/internal/protocol/pb"
 )
 
-// Файл проверяет глазами транспортов правило I2 (ADR-0039): подписка встаёт
-// в реестр раньше чтения истории. Живой поток может принести то, что уже
-// ушло докачкой, и клиент получает это один раз; долгое чтение истории не
-// стоит соединению буфера писателя; собранное за чтение соединению, снятому
-// восстановлением шины, не отдаётся (ADR-0044).
-
-// readBodies читает кадры легаси-потока, пока не наберётся want тел или не
-// придёт тело last.
 func readBodies(t *testing.T, read func() []string, last string, want int) []string {
 	t.Helper()
 	var got []string
@@ -32,11 +24,6 @@ func readBodies(t *testing.T, read func() []string, last string, want int) []str
 	return got
 }
 
-// Сообщение, отданное WebSocket-клиенту докачкой, не приходит ему второй раз
-// живьём. Подписка встаёт в реестр до партии B и читает историю, когда B уже
-// в ней, а разослан B позже. Докачка уходит после рассылки партии B (см.
-// settle, ADR-0040), и живая копия B к тому времени уже у подписки: следом
-// клиенту приходит только C.
 func TestWebSocketGetsMessageFromBacklogAndLiveOnce(t *testing.T) {
 	var st *hookStore
 	h := newWSHarness(t, func(o *tuning) {
@@ -71,14 +58,7 @@ func TestWebSocketGetsMessageFromBacklogAndLiveOnce(t *testing.T) {
 		"живая копия B, уже отданного докачкой, клиенту не уходит — следом приходит только C")
 }
 
-// Живое, пришедшее за время долгого чтения истории, WebSocket-клиент получает
-// докачкой по разу и по порядку, а соединение остаётся живым. Публикуется
-// столько сообщений, сколько вмещает буфер писателя: больше буфера подряд
-// переживает только сборщик, получивший процессор между рассылками, а
-// дождаться его через живой TCP нечем. Что сборщик забирает живое за время
-// чтения и буфер не переполняется, проверяет
-// push.TestSlowHistoryReadDoesNotOverflowWriterBuffer (synctest); здесь
-// проверяется, что транспорт отдаёт собранное клиенту.
+// Превышение буфера проверяет push.TestSlowHistoryReadDoesNotOverflowWriterBuffer: через TCP нельзя дождаться сборщика.
 func TestWebSocketSurvivesSlowHistoryRead(t *testing.T) {
 	const buffer = 4
 	var st *hookStore
@@ -115,11 +95,6 @@ func TestWebSocketSurvivesSlowHistoryRead(t *testing.T) {
 		"всё пришедшее за время чтения истории доходит по разу и по порядку")
 }
 
-// Long-polling не отдаёт повторно сообщение своего курсора. Первый опрос
-// встаёт в реестр до партии B и читает историю, когда B уже в ней, а разослан
-// ещё нет. Ответ уходит после рассылки партии B (см. settle, ADR-0040), и
-// живая копия B к тому времени собрана этим же опросом. Второй опрос с
-// курсором B ждёт следующего сообщения и отвечает C.
 func TestLongPollDoesNotRepeatCursorMessage(t *testing.T) {
 	h, st := hookHarness(t)
 	seed := h.publish(t, chanPrivate, `"seed"`, 3600)
@@ -151,9 +126,6 @@ func TestLongPollDoesNotRepeatCursorMessage(t *testing.T) {
 		"опрос с курсором B отвечает следующим сообщением, а не живой копией B")
 }
 
-// Таймаут опроса без курсора читает последний mid по каналам подписки без
-// повторов: повторы убираются до всех шагов, чтение истории входит в них
-// (ADR-0037, site/content/docs/compatibility/routes.md §1.5).
 func TestLongPollTimeoutReadsLastIDOfUniqueChannels(t *testing.T) {
 	h, st := hookHarness(t)
 	id := channelID(t, chanPrivate)
@@ -165,10 +137,6 @@ func TestLongPollTimeoutReadsLastIDOfUniqueChannels(t *testing.T) {
 	assert.Lenf(t, st.lastIDRefs(), 1, "последний mid читается по каждому каналу подписки один раз")
 }
 
-// Опрос без курсора, дождавшийся таймаута, не теряет партию, которая к чтению
-// последнего mid зафиксирована, но ещё не разослана (см. settle, ADR-0040).
-// Допустимы два исхода: 200 с сообщением m или 304 с курсором, после которого
-// докачка ещё отдаёт m.
 func TestLongPollTimeoutWithoutCursorDoesNotSkipPartitionSeenByLastID(t *testing.T) {
 	h, st := hookHarness(t)
 	h.publish(t, chanPrivate, `"seed"`, 3600)
@@ -179,7 +147,7 @@ func TestLongPollTimeoutWithoutCursorDoesNotSkipPartitionSeenByLastID(t *testing
 	read := st.watchLastID()
 	pub := h.publishAsync(t, chanPrivate, `"m"`)
 	<-stored
-	<-read // опрос дождался таймаута и прочитал последний mid: m в нём уже есть
+	<-read
 	release()
 	resp := <-done
 	require.NoErrorf(t, <-pub, "публикация m обязана приниматься")
@@ -204,10 +172,6 @@ func TestLongPollTimeoutWithoutCursorDoesNotSkipPartitionSeenByLastID(t *testing
 	}
 }
 
-// Опрос, снятый восстановлением шины, пока читал историю, отвечает как
-// припаркованный: 304 с курсором клиента. Живое, собранное за чтение, лежало
-// в очереди снятого соединения и не отдаётся: курсор его mid перешагнул бы
-// конверты, потерянные за разрыв (ADR-0044).
 func TestLongPollResyncedDuringHistoryReadAnswersWithCursor(t *testing.T) {
 	var st *hookStore
 	h := newFullHarness(t, func(o *tuning) {
@@ -240,9 +204,6 @@ func TestLongPollResyncedDuringHistoryReadAnswersWithCursor(t *testing.T) {
 	}
 }
 
-// WebSocket, снятый восстановлением шины, пока подписка читала историю,
-// закрывается кодом 1012 без кадра докачки: живое, собранное за чтение,
-// лежало в очереди снятого соединения (ADR-0044).
 func TestWebSocketResyncedDuringHistoryReadClosesWithoutBacklog(t *testing.T) {
 	var st *hookStore
 	h := newWSHarness(t, func(o *tuning) {

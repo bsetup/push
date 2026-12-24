@@ -1,17 +1,6 @@
-# bsetup-pushd — пресет single.
-#
-# Один процесс, но инфраструктура уже развёрнута: присутствие и межинстансная
-# шина — в Redis, история — в файле SQLite на машине процесса. Сетевая СУБД
-# для истории не нужна, пока инстанс один; замените store.driver на "mysql"
-# или "postgres" с сетевым dsn, если история должна пережить потерю диска
-# процесса. При переходе к cluster драйверы bus и presence не меняются:
-# меняется только store и добавляются узлы. См. site/content/docs/architecture/state.md §3.1.
-#
-# Запуск: bsetup-pushd serve -config single.toml
-# У пакета основной файл не правят: ключи этого пресета, которые нужно
-# поменять, пишут фрагментом в /etc/bsetup-pushd/conf.d/, порталы — файлами в
-# tenants.d/ (site/content/docs/deployment/debian.md). Проверка без запуска на машине с
-# пакетом — с окружением и пользователем юнита (site/content/docs/deployment/cli.md):
+# Для сохранения истории при потере диска используйте сетевой store.
+# В пакете изменения задают через conf.d/, порталы — через tenants.d/.
+# Проверка конфигурации без запуска демона — от пользователя и с окружением юнита:
 # systemd-run --pipe --wait --quiet --collect -p User=bsetup-pushd \
 #   -p EnvironmentFile=-/etc/default/bsetup-pushd bsetup-pushd config -config /etc/bsetup-pushd/config.toml
 
@@ -26,10 +15,8 @@ max_buffer_bytes = 1048576
 shutdown_delay = "5s"
 shutdown_timeout = "30s"
 
-# Наружу слушает только подписка; публикация и rest — на loopback:
-# /bitrix/pub/ доверенный и защищён только сетью (NFR-21). PHP-бэкенд на другой
-# машине — повод поставить сюда внутренний адрес и закрыть его файрволом, а не
-# открыть 0.0.0.0.
+# Публикацию защищает только сеть: для PHP на другой машине используйте
+# внутренний адрес и закройте его файрволом, не открывайте 0.0.0.0.
 [[listener]]
 address = "0.0.0.0:8080"
 routes = ["sub"]
@@ -44,20 +31,12 @@ subws = "/bitrix/subws/"
 pub   = "/bitrix/pub/"
 rest  = "/bitrix/rest/"
 
-# Алгоритм подписи арендатора без собственного algo. Ключ подписи — у
-# арендатора ниже.
 [security]
 algo = "sha1"
 trusted_proxies = []
 test_key = ""
 
-# Арендатор — портал, который обслуживает процесс. Без него процесс не
-# стартует (ADR-0067); в однопортальной установке он один, и ему достаётся
-# любой запрос.
-#
-# key обязан совпадать с pull.signature_key в .settings.php портала. Пресет —
-# шаблон, и ключ в нём пуст: процесс не стартует, пока ключ не задан здесь
-# либо переменной BSPUSH_TENANT_DEFAULT_KEY (ADR-0006).
+# Задайте pull.signature_key портала здесь или в BSPUSH_TENANT_DEFAULT_KEY: пустой ключ недопустим.
 [[tenant]]
 id = "default"
 key = ""
@@ -66,20 +45,12 @@ key = ""
 driver = "sqlite"
 dsn = "/var/lib/bsetup-pushd/store.db"
 
-# Шина — поток "bspush:{bus}" в базе из адреса: номер базы разделяет её, как
-# и прочие ключи. Префикс в конфигурации не задаётся: установки на одном
-# сервере Redis ставят на разные номера баз или разные серверы
-# (site/content/docs/configuration/params.md). Поток хранит записи bus.retention, 5 минут по
-# умолчанию: пропущенное за разрыв, который вместе с обнаружением и последней
-# паузой переподключения короче срока, процесс дочитывает, не закрывая
-# соединений. Пауза растёт до 30s, и разрыв, дошедший до её потолка,
-# дочитывает только срок больше минуты; 30s — санитарный минимум ключа
-# (ADR-0080).
+# Разделяйте установки разными базами или серверами Redis: префикс не настраивается.
+# Разрыв вместе с обнаружением и переподключением должен быть короче bus.retention.
 [bus]
 driver = "redis"
 dsn = "redis://redis.internal:6379/0"
 
-# Присутствие хранится в ключах, и номер базы их разделяет.
 [presence]
 driver = "redis"
 dsn = "redis://redis.internal:6379/1"
@@ -89,15 +60,12 @@ max_payload = 1048576
 max_messages_per_request = 100
 max_channels_per_request = 100
 max_conn_per_channel = 100
-# Места соединений подписки (WebSocket и long-polling) на процесс и на адрес
-# клиента; 0 — без предела, как у оригинала (ADR-0056). Включая предел адреса
-# за прокси, проверьте security.trusted_proxies: иначе адрес у всех клиентов один.
+# При ограничении по адресу за прокси проверьте security.trusted_proxies.
 max_connections = 0
 max_connections_per_addr = 0
 message_ttl = "24h"
 channel_ttl = "24h"
-# Не короче 40s — ожидания long-polling; ping идёт раз в online_ttl, но не
-# реже раза в 120s (ADR-0079).
+# Не короче 40s — времени ожидания long-polling (ADR-0079).
 online_ttl = "120s"
 online_delta = "10s"
 rate_limit_enabled = false

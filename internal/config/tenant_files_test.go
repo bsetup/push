@@ -7,26 +7,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// tenantsMain — основной файл, как conffile пакета: включает файлы
-// арендаторов tenants.d/*.toml, своих арендаторов в нём нет.
 const tenantsMain = "[store]\ndsn = \"/tmp/s.db\"\n[tenants]\ninclude = [\"tenants.d/*.toml\"]\n"
 
-// tenantsDir — каталог файлов арендаторов в тестовых файловых системах.
 const tenantsDir = etcDir + "tenants.d/"
 
-// portal — [[tenant]] с id, ключом полной длины, хостом <id>.example и
-// publish_auth = "network": наборы тестов собирают из них несколько
-// арендаторов, а при двух и более способ объявлен у каждого (FR-62).
 func portal(id string) string {
 	return undeclaredPortal(id) + "publish_auth = \"network\"\n"
 }
 
-// undeclaredPortal — portal без publish_auth.
 func undeclaredPortal(id string) string {
 	return "[[tenant]]\nid = \"" + id + "\"\nkey = \"" + key32 + "\"\nhosts = [\"" + id + ".example\"]\n"
 }
 
-// tenantIDs — id арендаторов итоговой конфигурации по порядку.
 func tenantIDs(cfg Config) []string {
 	ids := make([]string, 0, len(cfg.TenantList))
 	for _, tn := range cfg.TenantList {
@@ -35,9 +27,6 @@ func tenantIDs(cfg Config) []string {
 	return ids
 }
 
-// Имя файла арендаторов ничего не значит, как у pool.d php-fpm: id арендатора
-// задаёт сам [[tenant]], и в одном файле их может быть несколько. Каждый
-// арендатор помнит свой файл, а файлы арендаторов числятся среди прочитанных.
 func TestTenantFilesAcceptAnyNameAndSeveralTenants(t *testing.T) {
 	fsys := layout(
 		"config.toml", tenantsMain,
@@ -61,10 +50,6 @@ func TestTenantFilesAcceptAnyNameAndSeveralTenants(t *testing.T) {
 		cfg.Files(), "файлы арендаторов — среди прочитанных, по возрастанию имени")
 }
 
-// Арендаторы файлов дописываются после [[tenant]] основного файла: файлы
-// одного шаблона — по возрастанию имени, побайтно, шаблоны — по порядку
-// списка, арендаторы файла — по порядку в нём. Скрытые файлы и копии dpkg
-// файлами арендаторов не становятся: прочитанные, они были бы отказом.
 func TestTenantFilesConcatenateInLexicalOrder(t *testing.T) {
 	broken := "[server]\nmode = \"cluster\"\n"
 	fsys := layout(
@@ -89,9 +74,6 @@ func TestTenantFilesConcatenateInLexicalOrder(t *testing.T) {
 	}, cfg.Files(), "прочитанные файлы по порядку")
 }
 
-// Файл арендаторов без [[tenant]] (пустой, из одних комментариев или с пустым
-// массивом) допустим: арендаторов он не добавляет, но прочитан, как всякий
-// другой.
 func TestTenantFileWithoutTenantsAddsNone(t *testing.T) {
 	for name, file := range map[string]string{
 		"пустой файл":          "",
@@ -110,9 +92,6 @@ func TestTenantFileWithoutTenantsAddsNone(t *testing.T) {
 	}
 }
 
-// Явный id обязателен и в файле арендаторов. Номера у арендатора нет, а id
-// нечем назвать: отказ называет файл и причину, переменных такому арендатору
-// не подсказывает.
 func TestTenantFileWithoutIDIsRefused(t *testing.T) {
 	for name, id := range map[string]string{"ключа id нет": "", "id — пустая строка": "id = \"\"\n"} {
 		t.Run(name, func(t *testing.T) {
@@ -131,9 +110,6 @@ func TestTenantFileWithoutIDIsRefused(t *testing.T) {
 	}
 }
 
-// В файле арендаторов — только [[tenant]]: общая настройка в нём
-// действовала бы на все порталы из файла, который правили ради одного.
-// Отказ называет файл и лишние ключи.
 func TestTenantFileWithNonTenantKeysIsRefused(t *testing.T) {
 	for name, c := range map[string]struct{ extra, want string }{
 		"таблица":     {"[limits]\nmax_payload = 2048\n", "а здесь ещё limits"},
@@ -156,10 +132,6 @@ func TestTenantFileWithNonTenantKeysIsRefused(t *testing.T) {
 	}
 }
 
-// Один id в двух местах отвергается с обоими файлами: по одному файлу отказ не
-// сказал бы, какой из двух арендаторов лишний. Основной файл называется, если
-// второй арендатор из файла арендаторов; два арендатора основного файла
-// называются, как всякий его арендатор, только по id.
 func TestDuplicateIDAcrossFilesNamesBothFiles(t *testing.T) {
 	for name, c := range map[string]struct {
 		main  string
@@ -186,9 +158,6 @@ func TestDuplicateIDAcrossFilesNamesBothFiles(t *testing.T) {
 	}
 }
 
-// Каждый файл арендаторов разбирается строго сам, и отказ разбора называет
-// файл; нарушения и предупреждения валидатора об арендаторе файла называют
-// его id и файл — в слитой конфигурации ни файла, ни строки уже не найти.
 func TestTenantFileErrorsNameTheFile(t *testing.T) {
 	ref := `арендатор "a" (` + tenantsDir + `a.toml)`
 	for name, c := range map[string]struct{ file, want string }{
@@ -215,7 +184,6 @@ func TestTenantFileErrorsNameTheFile(t *testing.T) {
 	}
 }
 
-// Предупреждение об арендаторе файла тоже называет его id и файл.
 func TestTenantFileWarningsNameTheFile(t *testing.T) {
 	fsys := layout("config.toml", tenantsMain, "tenants.d/a.toml", "[[tenant]]\nid = \"a\"\nkey = \"short\"\n")
 
@@ -226,8 +194,6 @@ func TestTenantFileWarningsNameTheFile(t *testing.T) {
 		"предупреждение об арендаторе файла называет файл: %q", warnings)
 }
 
-// enabled у арендатора файла по умолчанию — true, как у арендатора основного
-// файла: и в [[tenant]], и во встроенной записи tenant = [{ … }].
 func TestTenantFileEnabledDefaultsToTrue(t *testing.T) {
 	fsys := layout("config.toml", tenantsMain+portal("main"),
 		"tenants.d/a.toml", portal("on")+portal("off")+"enabled = false\n",

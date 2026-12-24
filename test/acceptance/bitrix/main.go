@@ -1,42 +1,7 @@
 //go:build harness
 
-// Command bitrix — клиенты стенда приёмки (test/acceptance/stand):
-// издатель в форме PHP-модуля pull и подписчики по правилам pull.js. Живого
-// портала у приёмки нет, поэтому обе стороны повторяют код модуля по смыслу,
-// со ссылками на его строки (pull 26.100):
-//
-//   - публикация — ProtobufTransport::sendMessages
-//     (lib/protobuftransport.php:18): получатели события режутся по
-//     limit_max_channels_per_request, все сообщения хита идут в один Request,
-//     Request — в свой RequestBatch и свой POST на path_to_publish с
-//     binaryMode=true&hostname=…; текстовый путь — CPullChannel::Send
-//     (classes/general/pull_channel.php:556-617): каналы — по
-//     nginx_command_per_hit на POST, CHANNEL_ID через «/», Message-Expiry;
-//   - подписка — Connector pull.js (install/js/pull/connector/src/connector.js,
-//     install/js/pull/connector/src/transport/longpolling.js): курсор
-//     session.mid — mid последнего события, на 304 — Last-Message-Id, повторы
-//     по последним десяти mid, SERVER_RESTART — переподключение через 15
-//     секунд (install/js/pull/connector/src/connector.js:365), обрыв — по
-//     таблице задержек getConnectionAttemptDelay.
-//
-// Подкоманды:
-//
-//	bitrix php     — формы хита PHP: [100+50] и [60+60] одним Request, текстовый
-//	                 путь по nginx_command_per_hit каналов, channelStats; доставка
-//	                 каждому получателю
-//	bitrix traffic — клиенты LP и WS (текст и binaryMode, порт портала, 8893,
-//	                 8894 с TLS) под непрерывными публикациями PHP-формой, пока не
-//	                 появится файл -stop; итог — потери, инверсии, повторы, а в
-//	                 окне перечитывания (-reload) — доставки и обрывы подписки
-//
-// Облачный режим модуля (-cloud <clientId> -server https://хост[:порт]):
-// публикация с clientId и подписью signature= алгоритмом -algo, подписчики —
-// напрямую к TLS-слушателю bsetup-pushd на корневой /subws/; -prefix <id> —
-// префикс пути /<id>/ (shared_server_address = <хост>/<id>), в обычном режиме
-// — перед путями path_to_* (cloud.go).
-//
-// Собирается с тегом harness (make build/harness) под linux и запускается в
-// контейнере-клиенте стенда (test/acceptance/stand/run.sh).
+// Command bitrix воспроизводит издателя pull и подписчиков pull.js без портала
+// (pull 26.100, lib/protobuftransport.php:18 и install/js/pull/connector/src/connector.js).
 package main
 
 import (
@@ -48,9 +13,6 @@ import (
 	"time"
 )
 
-// options — адреса стенда и ключ. Значения по умолчанию — раскладка
-// test/acceptance/stand/compose.yaml: nginx под именем nginx, portal.bitrix.test
-// — домен портала.
 type options struct {
 	key      string
 	portal   string
@@ -60,16 +22,11 @@ type options struct {
 	hostname string
 	expiry   uint32
 
-	// algo — pull.signature_algo: подписи каналов и публикации.
 	algo string
-	// clientID — облачный режим: хеш лицензии портала (getPublicLicenseCode);
-	// пусто — обычный режим.
+	// clientID — хеш лицензии портала; пусто в обычном режиме.
 	clientID string
-	// server — облачный режим: TLS-слушатель bsetup-pushd, https://хост[:порт]
-	// — shared_server_address без префикса.
-	server string
-	// prefix — id арендатора префиксом пути /<id>/.
-	prefix string
+	server   string
+	prefix   string
 }
 
 func (o *options) register(fs *flag.FlagSet) {

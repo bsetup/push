@@ -13,16 +13,12 @@ import (
 
 const (
 	dockerfilePath = "Dockerfile"
-	// imageConfigSource — конфигурация образа по умолчанию.
+
 	imageConfigSource = "config/docker.toml"
-	// imageTenantSource — tenants.d/default.toml образа: портал default без
-	// ключа, ключ — переменной.
+
 	imageTenantSource = "config/docker-default.toml"
 )
 
-// dockerfile — инструкции файла без комментариев и пустых строк, в порядке
-// объявления. Продолжения строк (обратный слэш на конце) склеиваются: иначе
-// многострочный go build выглядит четырьмя разными инструкциями.
 func dockerfile(t *testing.T) []string {
 	t.Helper()
 
@@ -46,8 +42,6 @@ func dockerfile(t *testing.T) []string {
 	return instructions
 }
 
-// finalStage — инструкции после последнего FROM: то, из чего состоит
-// выкатываемый образ.
 func finalStage(t *testing.T) []string {
 	t.Helper()
 
@@ -70,17 +64,11 @@ func TestDockerfileBuildsTheSameStaticBinaryAsMake(t *testing.T) {
 		"версия обязана вшиваться через ldflags и в образе тоже (NFR-30)")
 	assert.Containsf(t, joined, "-trimpath",
 		"-trimpath задан и в make build: пути сборочной машины в бинаре не нужны")
-	// ADR-0047: бинарь образа совпадает с бинарём build/linux байт в байт —
-	// те же флаги, без отметки VCS (в контексте сборки нет .git).
 	assert.Containsf(t, joined, "-buildvcs=false", "флаги сборки — те же, что у build/linux")
 	assert.Containsf(t, joined, "GOTOOLCHAIN=local",
 		"тулчейн образа — закреплённый, а не скачанный по директиве go.mod посреди сборки")
 }
 
-// Сборочный слой идёт на платформе сборочной машины ($BUILDPLATFORM) и
-// кросс-компилирует под целевую: запуск под целевой платформой дал бы «exec
-// format error» у buildx linux/amd64 на машине arm64. Эмуляции не нужно ни для
-// одной архитектуры манифеста.
 func TestDockerfileCrossCompilesOnTheBuildPlatform(t *testing.T) {
 	all := dockerfile(t)
 
@@ -94,9 +82,6 @@ func TestDockerfileCrossCompilesOnTheBuildPlatform(t *testing.T) {
 	}
 }
 
-// Базы закреплены по digest: тег плавает, и образ одного
-// коммита собирался бы из разных баз. Тег golang — тот же патч, что
-// toolchain в go.mod.
 func TestDockerfilePinsBaseImagesByDigest(t *testing.T) {
 	gomod, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
 	require.NoError(t, err)
@@ -123,8 +108,6 @@ func TestDockerfilePinsBaseImagesByDigest(t *testing.T) {
 		"финальный слой — distroless/static на Debian 13 (у debian12 — tzdata DLA-4792-1)")
 }
 
-// OCI-метки — версия и коммит видны в реестре и в docker inspect без
-// запуска образа; source связывает образ ghcr.io с репозиторием.
 func TestDockerfileLabelsTheImage(t *testing.T) {
 	stage := strings.Join(finalStage(t), "\n")
 
@@ -141,11 +124,6 @@ func TestDockerfileLabelsTheImage(t *testing.T) {
 	}
 }
 
-// Образ останавливается тем же SIGTERM, что и юнит: мягкая остановка с
-// SERVER_RESTART (ADR-0007). VOLUME не объявлен: анонимный том на каждый
-// docker run без -v остаётся висеть после docker rm, а каталог данных нужен
-// только store.driver = "sqlite", и том подключают явно
-// (site/content/docs/deployment/docker.md).
 func TestDockerfileStopsWithSIGTERMAndDeclaresNoVolume(t *testing.T) {
 	stage := finalStage(t)
 
@@ -155,8 +133,6 @@ func TestDockerfileStopsWithSIGTERMAndDeclaresNoVolume(t *testing.T) {
 	}
 }
 
-// В образе — LICENSE и THIRD_PARTY_LICENSES, по тому же пути,
-// что в пакете.
 func TestDockerfileShipsLicenses(t *testing.T) {
 	assert.Containsf(t, finalStage(t), "COPY LICENSE THIRD_PARTY_LICENSES /usr/share/doc/bsetup-pushd/",
 		"образ обязан нести лицензию проекта и лицензии вкомпилированных модулей")

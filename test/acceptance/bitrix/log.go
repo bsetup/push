@@ -4,8 +4,6 @@ package main
 
 import "sync"
 
-// clientLog — что увидел клиент: доставки по меткам, порядок mid, коды, а в
-// окне перечитывания — доставки и обрывы подписки.
 type clientLog struct {
 	mu        sync.Mutex
 	got       map[string]int
@@ -15,8 +13,8 @@ type clientLog struct {
 	closes    map[int]int
 	statuses  map[int]int
 	err       error
-	reloadGot int // доставок в окне перечитывания
-	drops     int // обрывов подписки в окне перечитывания
+	reloadGot int
+	drops     int
 }
 
 func newClientLog() *clientLog {

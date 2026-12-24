@@ -14,12 +14,9 @@ import (
 // lineSet — номера новых строк файла; nil — новыми считаются все.
 type lineSet map[int]bool
 
-// hunkRe — заголовок фрагмента git diff -U0: «@@ -a[,b] +c[,d] @@».
 var hunkRe = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
 
-// parseHunks собирает номера добавленных строк из заголовков фрагментов
-// git diff -U0 одного файла; прочие строки вывода — пути, сами строки — не
-// читаются. Фрагмент «+c,0» строк не добавляет: это чистое удаление.
+// Фрагмент +c,0 не добавляет строк: это чистое удаление.
 func parseHunks(diff string) lineSet {
 	added := lineSet{}
 	for line := range strings.Lines(diff) {
@@ -39,9 +36,6 @@ func parseHunks(diff string) lineSet {
 	return added
 }
 
-// check возвращает новые строки длиннее limit знаков — «файл:строка: N
-// знаков» в порядке путей и строк. Блоки кода (``` и ~~~), строки таблиц,
-// заголовки и строки без места для переноса не проверяются.
 func check(fsys fs.FS, added map[string]lineSet, limit int) ([]string, error) {
 	paths := make([]string, 0, len(added))
 	for path := range added {
@@ -87,8 +81,6 @@ func check(fsys fs.FS, added map[string]lineSet, limit int) ([]string, error) {
 	return problems, nil
 }
 
-// fenceMarker — «```» или «~~~», если строка открывает или закрывает блок
-// кода, иначе пусто.
 func fenceMarker(trimmed string) string {
 	for _, marker := range []string{"```", "~~~"} {
 		if strings.HasPrefix(trimmed, marker) {
@@ -98,12 +90,8 @@ func fenceMarker(trimmed string) string {
 	return ""
 }
 
-// listMarkerRe — маркер пункта списка: «- », «* », «1. ».
 var listMarkerRe = regexp.MustCompile(`^(?:[-*+]|\d+[.)]) `)
 
-// wrappable — строку можно перенести: это не строка таблицы и не заголовок, и
-// после маркера списка в ней есть пробел. Строку из одного длинного слова —
-// ссылки или пути — перенос короче не сделает.
 func wrappable(trimmed string) bool {
 	if strings.HasPrefix(trimmed, "|") || strings.HasPrefix(trimmed, "#") {
 		return false
