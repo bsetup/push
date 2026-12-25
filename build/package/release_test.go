@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -39,7 +40,9 @@ func releaseRepo(t *testing.T) string {
 
 func gitEnv(t *testing.T) []string {
 	t.Helper()
-	return append(os.Environ(),
+	return append(slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		return strings.HasPrefix(entry, "RELEASE_TAG=")
+	}),
 		"HOME="+t.TempDir(),
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.org",
@@ -119,6 +122,8 @@ func TestReleaseRefusesDirtyTree(t *testing.T) {
 }
 
 func TestReleaseVersionIsTheTagWithoutV(t *testing.T) {
+	t.Setenv("RELEASE_TAG", "v1.0.0-rc.1")
+
 	for _, tag := range []string{"v1.0.0-rc.1", "v1.0.0", "v12.30.4-beta.2"} {
 		t.Run(tag, func(t *testing.T) {
 			dir := releaseRepo(t)

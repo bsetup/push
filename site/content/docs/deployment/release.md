@@ -1,12 +1,12 @@
 # Артефакты опубликованного выпуска
 
 Выберите версию на [GitHub Releases](https://github.com/bsetup/push/releases). Первый публичный
-кандидат — [v1.0.0-rc.1](https://github.com/bsetup/push/releases/tag/v1.0.0-rc.1).
+кандидат — [v1.0.0-rc.2](https://github.com/bsetup/push/releases/tag/v1.0.0-rc.2).
 Ссылки `latest` ниже работают только после публикации стабильного выпуска: на RC они не
-перенаправляют. Файлы конкретной версии доступны по её тегу, например [бинарь RC1 для amd64][rc1].
+перенаправляют. Файлы конкретной версии доступны по её тегу, например [бинарь RC2 для amd64][rc2].
 
-[rc1]:
-  https://github.com/bsetup/push/releases/download/v1.0.0-rc.1/bsetup-pushd-linux-amd64
+[rc2]:
+  https://github.com/bsetup/push/releases/download/v1.0.0-rc.2/bsetup-pushd-linux-amd64
 
 | Файл | Назначение и платформа |
 |---|---|
@@ -24,7 +24,7 @@
 
 Статический бинарь не устанавливает службу systemd и её конфигурацию. Для этого используйте
 [пакет Debian](debian.md): версия внутри пакета содержит ревизию дистрибутива, например
-`1.0.0~rc.1-1~bookworm1`, хотя имя файла выпуска не содержит версию. Имя локально собранного
+`1.0.0~rc.2-1~bookworm1`, хотя имя файла выпуска не содержит версию. Имя локально собранного
 пакета отличается: оно включает версию dpkg. OCI-архив предназначен для переноса в совместимый
 с OCI инструментарий; тот же образ доступен в реестре.
 
@@ -33,7 +33,7 @@
 В пустом каталоге выберите тег и файл из таблицы. Например, для Debian 12 amd64:
 
 ```bash
-tag=v1.0.0-rc.1
+tag=v1.0.0-rc.2
 artifact=bsetup-pushd_bookworm_amd64.deb
 base="https://github.com/bsetup/push/releases/download/$tag"
 curl -fLO "$base/SHA256SUMS" && curl -fLO "$base/$artifact" &&
@@ -52,7 +52,7 @@ curl -fLO "$base/SHA256SUMS" && curl -fLO "$base/$artifact" &&
 Для кандидата используйте версионный тег без `v`:
 
 ```bash
-docker pull ghcr.io/bsetup/push:1.0.0-rc.1
+docker pull ghcr.io/bsetup/push:1.0.0-rc.2
 ```
 
 Реестр выбирает между `linux/amd64` и `linux/arm64`. Для строгой фиксации используйте ссылку с
