@@ -21,7 +21,6 @@ jobs:
       contents: write
       packages: write
     env:
-      RELEASE_TAG: ${{ github.ref_name }}
       GH_REPO: ${{ github.repository }}
     steps:
       # Полная история нужна для проверки тега на HEAD и SOURCE_DATE_EPOCH;
@@ -33,6 +32,7 @@ jobs:
       - id: release_state
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: bash scripts/publish-release.sh state >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.release_state.outputs.mode == 'build'
@@ -48,17 +48,25 @@ jobs:
         run: make audit
       - name: make release
         if: steps.release_state.outputs.mode == 'build'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
         run: make release
       - name: make lint/release
         if: steps.release_state.outputs.mode == 'build'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
         run: make lint/release VERSION="${RELEASE_TAG#v}"
       - name: make scan/oci
         if: steps.release_state.outputs.mode == 'build'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           version="${RELEASE_TAG#v}"
           make scan/oci OCI_ARCHIVE="dist/release/$version/bsetup-pushd-oci.tar"
       - name: make scan/oci/base
         if: steps.release_state.outputs.mode == 'build'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           version="${RELEASE_TAG#v}"
           make scan/oci/base OCI_ARCHIVE="dist/release/$version/bsetup-pushd-oci.tar"
@@ -66,4 +74,5 @@ jobs:
         if: steps.release_state.outputs.mode != 'skip'
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: bash scripts/publish-release.sh publish
