@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -107,33 +108,24 @@ format = "json"
 [observability]
 address = "127.0.0.1:0"
 `)
-			out, errOut := &syncBuffer{}, &syncBuffer{}
-			done := make(chan int, 1)
-			go func() { done <- run([]string{"serve", "-config", path}, out, errOut) }()
-
-			exited := false
-			require.Eventuallyf(t, func() bool {
-				select {
-				case <-done:
-					exited = true
-					return true
-				default:
-					return strings.Contains(out.String(), "недоступн")
-				}
-			}, 10*time.Second, 10*time.Millisecond,
-				"serve обязан отказать или записать отказ драйвера, журнал: %q", out.String())
-			if !exited {
-				require.NoErrorf(t, syscall.Kill(os.Getpid(), syscall.SIGTERM), "отправка SIGTERM самому себе")
-				select {
-				case <-done:
-				case <-time.After(10 * time.Second):
-					t.Fatalf("serve не завершился после SIGTERM, журнал: %q", out.String())
-				}
+			p := launchServe(t, path)
+			p.eventually(t, func() bool {
+				out := p.out.String()
+				return p.done() || (strings.Contains(out, "недоступн") && strings.Contains(out, "процесс запущен"))
+			}, 10*time.Second, "serve обязан отказать или запуститься и записать отказ драйвера")
+			if p.done() {
+				var exitErr *exec.ExitError
+				require.ErrorAsf(t, p.err, &exitErr, "отказ запуска обязан завершиться с кодом 1, вывод: %q", p.out.String())
+				require.Equalf(t, 1, exitErr.ExitCode(), "отказ запуска обязан завершиться с кодом 1, вывод: %q", p.out.String())
+			} else {
+				p.signal(t, syscall.SIGTERM)
+				p.waitExit(t, 10*time.Second, "остановка после SIGTERM")
+				require.NoErrorf(t, p.err, "serve обязан завершиться штатно, вывод: %q", p.out.String())
 			}
 
-			assert.NotContainsf(t, out.String()+errOut.String(), f.secret,
-				"serve обязан обходиться без хвоста пароля формы %s, журнал: %q, stderr: %q",
-				f.driver, out.String(), errOut.String())
+			assert.NotContainsf(t, p.out.String(), f.secret,
+				"serve обязан обходиться без хвоста пароля формы %s, вывод: %q",
+				f.driver, p.out.String())
 		})
 	}
 }

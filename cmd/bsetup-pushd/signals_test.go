@@ -58,7 +58,7 @@ format = "json"
 address = "127.0.0.1:0"
 `
 
-func startServe(t *testing.T, path string, env ...string) *serveProcess {
+func launchServe(t *testing.T, path string, env ...string) *serveProcess {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperServe$")
 	cmd.Env = append(append(os.Environ(), env...), helperConfigVar+"="+path)
@@ -80,9 +80,18 @@ func startServe(t *testing.T, path string, env ...string) *serveProcess {
 		_ = cmd.Process.Kill()
 		<-p.exited
 	})
+	return p
+}
 
-	p.eventually(t, func() bool { return strings.Contains(p.out.String(), "процесс запущен") },
-		10*time.Second, "serve обязан сообщить о запуске")
+func startServe(t *testing.T, path string, env ...string) *serveProcess {
+	t.Helper()
+	p := launchServe(t, path, env...)
+	p.eventually(t, func() bool {
+		return p.done() || strings.Contains(p.out.String(), "процесс запущен")
+	}, 10*time.Second, "serve обязан сообщить о запуске")
+	if p.done() {
+		t.Fatalf("serve завершился до запуска: %v, вывод: %s", p.err, p.out.String())
+	}
 	return p
 }
 
