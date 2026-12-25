@@ -3,7 +3,7 @@
 Выберите [опубликованный образ](release.md#загрузить-образ-oci) и загрузите его:
 
 ```bash
-export BSPUSH_IMAGE=ghcr.io/bsetup/push:1.0.0-rc.2
+export BSPUSH_IMAGE=ghcr.io/bsetup/push:1.0.0-rc.3
 docker pull "$BSPUSH_IMAGE"
 ```
 

@@ -68,8 +68,15 @@ func TestImageBaseIsScannedWithoutSeverityThreshold(t *testing.T) {
 	assert.Equalf(t, []string{"make package/docker", "make scan/base"}, nightly,
 		"ночной job image собирает образ и сканирует пакеты базы без порога")
 
-	release := strings.Join(jobBlock(t, readWorkflow(t, "release.yml"), "release"), "\n")
-	assert.Containsf(t, release, "make scan/oci/base", "выпуск не выходит с исправленной уязвимостью базы")
+	workflow := readWorkflow(t, "release.yml")
+	for _, job := range []string{"release", "rehearsal"} {
+		block := strings.Join(jobBlock(t, workflow, job), "\n")
+		assert.Containsf(t, block, "uses: ./.github/actions/release-build",
+			"%s использует общую сборку выпуска", job)
+	}
+	action, err := os.ReadFile(filepath.Join("..", "..", ".github", "actions", "release-build", "action.yml"))
+	require.NoErrorf(t, err, "action сборки выпуска обязан читаться")
+	assert.Containsf(t, string(action), "make scan/oci/base", "выпуск не выходит с исправленной уязвимостью базы")
 }
 
 func TestCheckoutKeepsNoCredentials(t *testing.T) {

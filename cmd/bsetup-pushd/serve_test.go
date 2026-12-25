@@ -53,25 +53,15 @@ format = "json"
 [observability]
 address = "127.0.0.1:0"
 `)
-	out, errOut := &syncBuffer{}, &syncBuffer{}
-	done := make(chan int, 1)
-	go func() { done <- run([]string{"serve", "-config", path}, out, errOut) }()
+	p := startServe(t, path)
+	p.signal(t, syscall.SIGTERM)
+	p.waitExit(t, 5*time.Second, "остановка после SIGTERM")
+	require.NoErrorf(t, p.err, "по SIGTERM serve обязан выйти с кодом 0, вывод: %q", p.out.String())
 
-	require.Eventuallyf(t, func() bool { return strings.Contains(out.String(), "процесс запущен") },
-		5*time.Second, 10*time.Millisecond, "serve обязан сообщить о запуске записью «процесс запущен»")
-
-	require.NoErrorf(t, syscall.Kill(os.Getpid(), syscall.SIGTERM), "отправка SIGTERM самому себе")
-
-	select {
-	case code := <-done:
-		require.Zerof(t, code, "по SIGTERM serve обязан выйти с кодом 0, stderr: %q, лог: %q", errOut.String(), out.String())
-	case <-time.After(5 * time.Second):
-		t.Fatalf("serve не завершился за 5 секунд после SIGTERM, лог: %q", out.String())
-	}
-
-	assert.Containsf(t, out.String(), "остановка начата", "лог обязан фиксировать начало остановки: %q", out.String())
-	assert.Containsf(t, out.String(), "остановка завершена", "лог обязан фиксировать конец остановки: %q", out.String())
-	for i, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+	assert.Containsf(t, p.out.String(), "остановка начата", "лог обязан фиксировать начало остановки: %q", p.out.String())
+	assert.Containsf(t, p.out.String(), "остановка завершена",
+		"лог обязан фиксировать конец остановки: %q", p.out.String())
+	for i, line := range strings.Split(strings.TrimSpace(p.out.String()), "\n") {
 		assert.Truef(t, json.Valid([]byte(line)), "строка %d лога не является валидным JSON: %q", i, line)
 	}
 }
@@ -117,9 +107,7 @@ func TestBitrixEnvFragmentCopyWithOwnAddressesBinds(t *testing.T) {
 			"адрес listener[%d] — из копии фрагмента: %q", i, out.String())
 	}
 
-	log, serveErr := &syncBuffer{}, &syncBuffer{}
-	done := make(chan int, 1)
-	go func() { done <- run([]string{"serve", "-config", preset}, log, serveErr) }()
+	p := startServe(t, preset)
 	for _, a := range addresses {
 		require.Eventuallyf(t, func() bool {
 			conn, err := net.Dial("tcp", a)
@@ -128,15 +116,11 @@ func TestBitrixEnvFragmentCopyWithOwnAddressesBinds(t *testing.T) {
 			}
 			_ = conn.Close()
 			return true
-		}, 5*time.Second, 10*time.Millisecond, "слушатель %s обязан принимать соединения, stderr: %q", a, serveErr.String())
+		}, 5*time.Second, 10*time.Millisecond, "слушатель %s обязан принимать соединения, вывод: %q", a, p.out.String())
 	}
-	require.NoErrorf(t, syscall.Kill(os.Getpid(), syscall.SIGTERM), "отправка SIGTERM самому себе")
-	select {
-	case code := <-done:
-		require.Zerof(t, code, "serve обязан остановиться с кодом 0, stderr: %q", serveErr.String())
-	case <-time.After(15 * time.Second):
-		t.Fatalf("serve не остановился за 15 секунд, лог: %q", log.String())
-	}
+	p.signal(t, syscall.SIGTERM)
+	p.waitExit(t, 15*time.Second, "остановка после SIGTERM")
+	require.NoErrorf(t, p.err, "serve обязан остановиться с кодом 0, вывод: %q", p.out.String())
 }
 
 func freeAddresses(t *testing.T, n int) []string {
